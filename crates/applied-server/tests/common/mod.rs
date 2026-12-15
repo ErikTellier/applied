@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use applied_contracts::arrow::ArrowFields;
 use applied_contracts::brick::{Bricks, angle_step, groups_from_blob};
 use applied_contracts::change::parse_changes;
+use applied_contracts::chunk::BOARD_BACKGROUND;
 use applied_server::changes::{SavedBatch, save_changes};
 use applied_server::db::{migrate, open};
 use applied_server::http::{App, router};
@@ -455,12 +456,14 @@ pub fn same_pixels(a: &[u8], b: &[u8]) -> bool {
 /// pixels_within
 ///
 /// Args:    a, b: two PNGs; tolerance: the largest difference allowed on a channel
-/// Returns: whether they have the same size and every pixel's colour is within the tolerance
+/// Returns: whether they have the same size and every pixel's colour, seen on the board's own
+///          background, is within the tolerance
 /// Purpose: a preview patched once its palette is full paints a colour it lacks with the nearest
 /// one it holds (palette.rs, to_given_palette), so it may differ a little from a whole bake
 pub fn pixels_within(a: &[u8], b: &[u8], tolerance: u8) -> bool {
     let (a, a_width, a_height) = decode_png(a).expect("a PNG");
     let (b, b_width, b_height) = decode_png(b).expect("a PNG");
+    let (a_looks, b_looks) = (a.over(BOARD_BACKGROUND), b.over(BOARD_BACKGROUND));
     let rgb = |palette: &[u8], index: u8| {
         let at = usize::from(index) * 3;
         [palette[at], palette[at + 1], palette[at + 2]]
@@ -469,7 +472,7 @@ pub fn pixels_within(a: &[u8], b: &[u8], tolerance: u8) -> bool {
     a_width == b_width
         && a_height == b_height
         && a.indices.iter().zip(&b.indices).all(|(&i, &j)| {
-            let (p, q) = (rgb(&a.palette, i), rgb(&b.palette, j));
+            let (p, q) = (rgb(&a_looks, i), rgb(&b_looks, j));
             (0..3).all(|k| p[k].abs_diff(q[k]) <= tolerance)
         })
 }

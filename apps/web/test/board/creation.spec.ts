@@ -250,3 +250,35 @@ describe('the brick shown while dragging', () => {
     expect(creation.drawing?.shape).toBe(SHAPE_DIAMOND);
   });
 });
+
+describe('a page that snaps to its grid (docs/specs/page-settings.md)', () => {
+  const onGrid = (): Creation => {
+    const creation = new Creation();
+    creation.grid = { step: 16, x: 0, y: 0 };
+    return creation;
+  };
+
+  it('draws from and to its lines, its sides whole steps that are large enough', () => {
+    const creation = onGrid();
+    creation.press(at(101, 99));
+    creation.move(at(205, 110));
+    // 40 is the least: three steps of 16
+    expect(creation.drawing).toMatchObject({ x: 96, y: 96, width: 112, height: 48 });
+    expect(creation.release(at(3, 20))).toMatchObject({ x: 0, y: 16, width: 96, height: 80 });
+  });
+
+  it('puts a clicked brick’s corner on it', () => {
+    const creation = onGrid();
+    creation.press(at(101, 99));
+    expect(creation.release(at(101, 99))).toMatchObject({ x: 16, y: 64, width: 176, height: 72 });
+  });
+
+  it('is freed by Alt, while dragging and at the release', () => {
+    const creation = onGrid();
+    const alt = { alt: true };
+    creation.press(at(101, 99));
+    creation.move({ ...at(205, 199), ...alt });
+    expect(creation.drawing).toMatchObject({ x: 101, y: 99, width: 104, height: 100 });
+    expect(creation.release({ ...at(205, 199), ...alt })).toMatchObject({ x: 101, width: 104 });
+  });
+});

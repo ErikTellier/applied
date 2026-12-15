@@ -7,9 +7,11 @@
 // section is given back whole (its id, its region, its pages), and an arrangement written again.
 // Folders nest in folders and pages under pages without limit (docs/specs/page-tree-nesting.md):
 // a section's `parent` is the folder it lies in, 0 for the first level; every walk up a chain
-// stops at a row already met, so a broken chain cannot loop.
+// stops at a row already met, so a broken chain cannot loop. A page also carries its settings
+// (docs/specs/page-settings.md): its background, its grid, the snap to it, its colours and its
+// text styles, set by its PATCH, kept by a deletion and given back by its undo.
 
-use applied_contracts::brick::{INSIDE_COLUMNS, INSIDE_ORIGIN, INSIDE_SIDE, inside_at};
+use applied_contracts::brick::{INSIDE_COLUMNS, INSIDE_ORIGIN, INSIDE_SIDE, MAX_FONT, inside_at};
 use applied_contracts::chunk::cell_of;
 use applied_contracts::numbers::json_number;
 use applied_contracts::title::{
@@ -27,6 +29,18 @@ pub const SECTION_COLOURS: i64 = 8;
 
 /// The colour of a section made without one: Blue.
 pub const DEFAULT_SECTION_COLOUR: i64 = 2;
+
+/// The most colours and text styles a page holds (docs/specs/page-settings.md).
+pub const MAX_PAGE_COLOURS: usize = 24;
+pub const MAX_PAGE_STYLES: usize = 12;
+
+/// The longest name of a page's colour or text style, in characters.
+pub const MAX_SETTING_NAME: usize = 40;
+
+/// A page's grids: dots, none or lines, and the range of its step, in units (0 for the default, 20).
+pub const MAX_GRID: i64 = 2;
+pub const MIN_GRID_STEP: i64 = 4;
+pub const MAX_GRID_STEP: i64 = 128;
 
 /// Refused
 ///
@@ -59,10 +73,17 @@ struct PageRow {
     view: Option<(f64, f64, f64)>,
     // Whether its subpages are folded in the pages list (docs/specs/page-tree.md)
     folded: bool,
+    // Its settings (docs/specs/page-settings.md): its background (0 for none), its grid, the grid's
+    // step (0 for the default), the snap to it, then its colours and text styles as they are sent
+    background: i64,
+    grid: i64,
+    grid_step: i64,
+    snap: bool,
+    colours: Vec<Value>,
+    styles: Vec<Value>,
 }
 
-const PAGE_COLUMNS: &str =
-    "id, section, parent, ord, title, created, region, view_x, view_y, view_zoom, folded";
+const PAGE_COLUMNS: &str = "id, section, parent, ord, title, created, region, view_x, view_y, view_zoom, folded, background, grid, grid_step, snap";
 
 fn page_row(row: &Row) -> rusqlite::Result<PageRow> {
     let view = match (
@@ -84,6 +105,12 @@ fn page_row(row: &Row) -> rusqlite::Result<PageRow> {
         region: row.get(6)?,
         view,
         folded: row.get::<_, i64>(10)? != 0,
+        background: row.get(11)?,
+        grid: row.get(12)?,
+        grid_step: row.get(13)?,
+        snap: row.get::<_, i64>(14)? != 0,
+        colours: Vec::new(),
+        styles: Vec::new(),
     })
 }
 
@@ -98,6 +125,12 @@ fn page_json(page: &PageRow) -> Value {
         "region": page.region,
         "view": page.view.map_or(Value::Null, |(x, y, zoom)| json!({ "x": json_number(x), "y": json_number(y), "zoom": json_number(zoom) })),
         "folded": page.folded,
+        "background": page.background,
+        "grid": page.grid,
+        "gridStep": page.grid_step,
+        "snap": page.snap,
+        "colours": page.colours,
+        "textStyles": page.styles,
     })
 }
 
@@ -106,11 +139,51 @@ fn read_pages(connection: &Connection, filter: &str, id: i64) -> Result<Vec<Page
         "SELECT {PAGE_COLUMNS} FROM page WHERE {filter}
          ORDER BY (SELECT section.ord FROM section WHERE section.id = page.section), ord, id"
     ))?;
-    let rows = statement
+    let mut rows = statement
         .query_map([id], page_row)?
         .collect::<Result<Vec<_>, _>>()?;
+    read_colours_and_styles(connection, &mut rows)?;
 
     Ok(rows)
+}
+
+// The pages' colours and text styles, in their order, read in one query each whatever the number of
+// pages: few pages hold any
+fn read_colours_and_styles(connection: &Connection, pages: &mut [PageRow]) -> Result<(), DbError> {
+    let places: std::collections::HashMap<i64, usize> = pages
+        .iter()
+        .enumerate()
+        .map(|(at, page)| (page.id, at))
+        .collect();
+    let mut colours =
+        connection.prepare_cached("SELECT page, name, rgba FROM page_colour ORDER BY page, ord")?;
+    let mut rows = colours.query([])?;
+
+    while let Some(row) = rows.next()? {
+        if let Some(&at) = places.get(&row.get(0)?) {
+            pages[at]
+                .colours
+                .push(json!({ "name": row.get::<_, String>(1)?, "rgba": row.get::<_, i64>(2)? }));
+        }
+    }
+
+    let mut styles = connection.prepare_cached(
+        "SELECT page, name, font, size_px, line_height FROM page_text_style ORDER BY page, ord",
+    )?;
+    let mut rows = styles.query([])?;
+
+    while let Some(row) = rows.next()? {
+        if let Some(&at) = places.get(&row.get(0)?) {
+            pages[at].styles.push(json!({
+                "name": row.get::<_, String>(1)?,
+                "font": row.get::<_, i64>(2)?,
+                "size": row.get::<_, i64>(3)?,
+                "lineHeight": row.get::<_, i64>(4)?,
+            }));
+        }
+    }
+
+    Ok(())
 }
 
 fn all_pages(connection: &Connection) -> Result<Vec<PageRow>, DbError> {
@@ -261,6 +334,207 @@ fn integer_field(body: &Value, field: &str, min: i64, max: i64) -> Result<Option
     }
 }
 
+// A true or a false, None when the body does not give it
+fn switch_field(body: &Value, field: &str) -> Result<Option<bool>, Refused> {
+    match body.get(field) {
+        None => Ok(None),
+        Some(Value::Bool(value)) => Ok(Some(*value)),
+        Some(_) => Err(Refused {
+            status: 400,
+            message: format!("{field}: not true or false"),
+        }),
+    }
+}
+
+// A page's settings as a body gives them (docs/specs/page-settings.md), each checked, None for one
+// left as it is; the colours and the text styles are given whole, in their order
+struct PageSettings {
+    background: Option<i64>,
+    grid: Option<i64>,
+    grid_step: Option<i64>,
+    snap: Option<bool>,
+    colours: Option<Vec<(String, i64)>>,
+    styles: Option<Vec<(String, i64, i64, i64)>>,
+}
+
+impl PageSettings {
+    fn is_empty(&self) -> bool {
+        self.background.is_none()
+            && self.grid.is_none()
+            && self.grid_step.is_none()
+            && self.snap.is_none()
+            && self.colours.is_none()
+            && self.styles.is_none()
+    }
+}
+
+// A list of named entries of a body, each read by `entry`: None when the body does not give it,
+// refused past `most` entries, the entry named in the refusal
+fn named_list<T>(
+    body: &Value,
+    field: &str,
+    most: usize,
+    entry: impl Fn(&Value, String) -> Result<T, Refused>,
+) -> Result<Option<Vec<T>>, Refused> {
+    let refusal = |message: String| Refused {
+        status: 400,
+        message,
+    };
+    let Some(given) = body.get(field) else {
+        return Ok(None);
+    };
+    let Some(list) = given.as_array() else {
+        return Err(refusal(format!("{field}: not a list")));
+    };
+
+    if list.len() > most {
+        return Err(refusal(format!("{field}: more than {most}")));
+    }
+
+    list.iter()
+        .enumerate()
+        .map(|(at, value)| {
+            let place = format!("{field}.{at}");
+            let name = value
+                .get("name")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|name| (1..=MAX_SETTING_NAME).contains(&name.chars().count()))
+                .ok_or_else(|| {
+                    refusal(format!(
+                        "{place}.name: not a name of 1 to {MAX_SETTING_NAME} characters"
+                    ))
+                })?;
+
+            entry(value, name.to_owned()).map_err(|reason| Refused {
+                status: reason.status,
+                message: format!("{place}.{}", reason.message),
+            })
+        })
+        .collect::<Result<_, _>>()
+        .map(Some)
+}
+
+// A field every entry of a list must give
+fn needed(entry: &Value, field: &str, min: i64, max: i64) -> Result<i64, Refused> {
+    integer_field(entry, field, min, max)?.ok_or_else(|| Refused {
+        status: 400,
+        message: format!("{field}: missing"),
+    })
+}
+
+// A value of 0 (the default) or within its range
+fn zero_or_within(
+    value: i64,
+    field: &str,
+    range: std::ops::RangeInclusive<i64>,
+) -> Result<i64, Refused> {
+    if value == 0 || range.contains(&value) {
+        Ok(value)
+    } else {
+        Err(Refused {
+            status: 400,
+            message: format!(
+                "{field}: neither 0 nor from {} to {}",
+                range.start(),
+                range.end()
+            ),
+        })
+    }
+}
+
+fn page_settings(body: &Value) -> Result<PageSettings, Refused> {
+    let rgba = i64::from(u32::MAX);
+
+    Ok(PageSettings {
+        // A background is opaque: its opacity is ignored, so black seen through is not taken for none
+        background: integer_field(body, "background", 0, rgba)?
+            .map(|colour| if colour == 0 { 0 } else { colour | 0xff }),
+        grid: integer_field(body, "grid", 0, MAX_GRID)?,
+        grid_step: integer_field(body, "gridStep", 0, MAX_GRID_STEP)?
+            .map(|step| zero_or_within(step, "gridStep", MIN_GRID_STEP..=MAX_GRID_STEP))
+            .transpose()?,
+        snap: switch_field(body, "snap")?,
+        colours: named_list(body, "colours", MAX_PAGE_COLOURS, |entry, name| {
+            Ok((name, needed(entry, "rgba", 0, rgba)?))
+        })?,
+        styles: named_list(body, "textStyles", MAX_PAGE_STYLES, |entry, name| {
+            Ok((
+                name,
+                needed(entry, "font", 0, i64::from(MAX_FONT))?,
+                needed(entry, "size", 8, 128)?,
+                zero_or_within(
+                    needed(entry, "lineHeight", 0, 200)?,
+                    "lineHeight",
+                    100..=200,
+                )?,
+            ))
+        })?,
+    })
+}
+
+// A page's settings written, those given alone
+fn write_settings(
+    connection: &Connection,
+    id: i64,
+    settings: &PageSettings,
+) -> Result<(), DbError> {
+    connection.execute(
+        "UPDATE page SET background = coalesce(?2, background), grid = coalesce(?3, grid),
+         grid_step = coalesce(?4, grid_step), snap = coalesce(?5, snap) WHERE id = ?1",
+        params![
+            id,
+            settings.background,
+            settings.grid,
+            settings.grid_step,
+            settings.snap.map(i64::from)
+        ],
+    )?;
+
+    if let Some(colours) = &settings.colours {
+        connection.execute("DELETE FROM page_colour WHERE page = ?1", [id])?;
+
+        for (ord, (name, rgba)) in colours.iter().enumerate() {
+            connection.execute(
+                "INSERT INTO page_colour (page, ord, name, rgba) VALUES (?1, ?2, ?3, ?4)",
+                params![id, ord as i64, name, rgba],
+            )?;
+        }
+    }
+
+    if let Some(styles) = &settings.styles {
+        connection.execute("DELETE FROM page_text_style WHERE page = ?1", [id])?;
+
+        for (ord, (name, font, size, line_height)) in styles.iter().enumerate() {
+            connection.execute(
+                "INSERT INTO page_text_style (page, ord, name, font, size_px, line_height)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![id, ord as i64, name, font, size, line_height],
+            )?;
+        }
+    }
+
+    Ok(())
+}
+
+/// page_backgrounds
+///
+/// Args:    connection
+/// Returns: the background (0xRRGGBB) of each page that has one, by its region
+/// Purpose: the thumbnails painted on their page's background (docs/specs/page-settings.md)
+pub fn page_backgrounds(
+    connection: &Connection,
+) -> Result<std::collections::HashMap<u32, u32>, DbError> {
+    let backgrounds = connection
+        .prepare_cached("SELECT region, background FROM page WHERE background <> 0")?
+        .query_map([], |row| {
+            Ok((row.get::<_, u32>(0)?, row.get::<_, u32>(1)? >> 8))
+        })?
+        .collect::<Result<_, _>>()?;
+
+    Ok(backgrounds)
+}
+
 const SECTION_COLUMNS: &str = "id, name, colour, ord, parent";
 
 fn section_row(row: &Row) -> rusqlite::Result<Value> {
@@ -368,6 +642,10 @@ fn restore_page(connection: &Connection, page: &Value, section: i64) -> Outcome<
         Ok(title) => title.unwrap_or_default(),
         Err(refusal) => return Ok(Err(refusal)),
     };
+    let settings = match page_settings(page) {
+        Ok(settings) => settings,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
     let taken: bool = connection.query_row(
         "SELECT EXISTS (SELECT 1 FROM page WHERE id = ?1 OR region = ?2)",
         params![id, region],
@@ -400,6 +678,8 @@ fn restore_page(connection: &Connection, page: &Value, section: i64) -> Outcome<
             view.and_then(|view| view.get("zoom")).and_then(Value::as_f64).filter(|zoom| *zoom > 0.0),
         ],
     )?;
+
+    write_settings(connection, id, &settings)?;
 
     // Its cards turned back from "Deleted page" frames, those still there and still plain
     for card in page
@@ -726,6 +1006,8 @@ fn is_under(pages: &[PageRow], id: i64, ancestor: i64) -> bool {
 /// update_page
 ///
 /// Args:    connection; id: the page's; body: `{ title?, view?: { x, y, zoom }, folded? }`
+///          and its settings (docs/specs/page-settings.md), `{ background?, grid?, gridStep?, snap?,
+///          colours?: [{ name, rgba }], textStyles?: [{ name, font, size, lineHeight }] }`
 /// Returns: the page as it is now; 404 when there is none. A view kept changes nothing others
 ///          see, so it does not change the description; a fold (docs/specs/page-tree.md) does, as
 ///          the description carries the notebook and a reload must find the tree as it was left
@@ -750,10 +1032,13 @@ pub fn update_page(connection: &Connection, id: i64, body: &Value) -> Outcome {
         }
     };
 
-    let folded = match body.get("folded") {
-        None => None,
-        Some(Value::Bool(folded)) => Some(*folded),
-        Some(_) => return refused(400, "folded: not true or false"),
+    let folded = match switch_field(body, "folded") {
+        Ok(folded) => folded,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let settings = match page_settings(body) {
+        Ok(settings) => settings,
+        Err(refusal) => return Ok(Err(refusal)),
     };
 
     if read_pages(connection, "id = ?1", id)?.is_empty() {
@@ -766,6 +1051,13 @@ pub fn update_page(connection: &Connection, id: i64, body: &Value) -> Outcome {
             params![id, i64::from(folded)],
         )?;
         bump(connection)?;
+    }
+
+    if !settings.is_empty() {
+        let transaction = crate::db::nested(connection)?;
+        write_settings(&transaction, id, &settings)?;
+        bump(&transaction)?;
+        transaction.commit()?;
     }
 
     if let Some(title) = &title {

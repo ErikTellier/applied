@@ -1,6 +1,6 @@
 # Page settings: background, grid, snap, colours and text styles
 
-- **Status:** Approved (2026-12-14), with the proposed answers to the open questions.
+- **Status:** Built (2026-12-15), see "As built". The benchmark has not been run yet.
 - **Depends on:** the notebook and its pages (`docs/specs/notebook.md`, `docs/specs/page-tree.md`),
   free colours (`docs/specs/free-values.md`), typography (`docs/specs/typography.md`, for the
   styles' families), the inspector's page panel (`docs/specs/inspector-figma.md`). Wave 2.
@@ -75,3 +75,59 @@ None beyond `figma-like-pocs.md`'s.
 
 - `pnpm check`, `pnpm check:full`, `pnpm bench:quick -- -g preview` (the preview's background).
 - In the running app: a dark page zoomed out to its tiles, a lines grid with snap.
+
+## As built (2026-12-15)
+
+**What was built.** The migration `20270116000000_page_settings.sql`; `notebook.rs` carries the
+settings flat in a page's JSON (`background`, `grid`, `gridStep`, `snap`, `colours`, `textStyles`)
+and takes them in its `PATCH`, each checked and whole (a list replaces the list). A page deleted
+takes its colours and styles with it, by a trigger, and its undo gives them back. On the front,
+`board/page-look.ts` turns a page's settings into what is drawn; the page's panel sections are
+`ui/inspector/page-settings.tsx`, the page's styles in the Text section `ui/inspector/text-styles.tsx`,
+and `ui/page-design.ts` gives the page's colours and styles to the pickers by a React context.
+
+**Decisions the spec left open:**
+
+- **The grid's origin.** A page that never chose a step and does not snap keeps its dots where they
+  were, on the plane's multiples of 20. Once it has a step of its own or snaps, its grid starts at
+  the page's origin, so the X and Y shown in the inspector are multiples of the step.
+- **The grid's colour** is `#D5D9DF` on the default background; else the background mixed 16 % with
+  Ink when light, 20 % with white when dark. It fades out from a gap of 10 px to 5 px as today, so a
+  step of 8 is faint at 100 % and a step of 4 shows from 125 % up.
+- **The snap** puts a moved selection's top-left corner on the grid, and each side a handle moves. A
+  neighbour's line wins at an equal or smaller distance. A brick drawn has sides of whole steps, 40
+  units at least; a click puts its top-left corner on the grid. Not snapped: a resize that keeps its
+  proportions (Shift, a picture's corner, an icon), a turned brick, a frame's height when its tool
+  has a format, arrows, pencil lines, and what is dropped or pasted.
+- **The preview atlas** holds each colour with its opacity (a `tRNS` chunk), fitted on how it looks
+  over `#F8F9FA`, so a page without a background looks the same. On the tests' board, what is drawn is nearer the true
+  colours than before on that ground (0.8 levels off on average and 16 at most, against 2.6 and 17:
+  the empty ground no longer takes part in the fit), and 4 levels off on average on `#0F172A` (65 at most).
+  A tile patched after an edit and a whole bake may differ by 20 levels on a few pixels of a million
+  (the tests allowed 16 before). The atlases stored are
+  baked again once, at the first start, and the front asks for `?v=2` so that a browser's copy of
+  the old one is not used.
+- **A card** of a page with a background takes it as its tile's colour, its name and icon light on a
+  dark one; the card's own fill shows again once the page has none. The thumbnail is painted again
+  a second after the background changes.
+- **Over a dark background**, the zoom's percent and the empty page's hint are written in white.
+- **The polls.** A description asked for before the API took a change of the notebook is no longer
+  shown after it: it put a setting just chosen back until the next poll. Renames and moves in the
+  lists, sent the same way, are held to it too; a page or a folder being made is not.
+- **Undo:** each change in the panel is one step of the history of the page shown.
+- **Text styles** are applied to the texts of shapes, notes and free texts, not to a frame's title,
+  and not to arrows' labels. The menu reads "None" when the text has no style of the page.
+
+**Limits:**
+
+- A brick just drawn and pressed before its first bake reaches the page, then moved only after, does
+  not follow the pointer: it changes key in between (`selection.ts`' `moveFrom`). It is so on every
+  page, with or without these settings, and was left as it is.
+- Text colours do not follow the background: a free text in Ink on a dark page is dark until its
+  colour is changed.
+- The tools' bar (a tool's colour before drawing) still offers the theme's colours alone.
+- No MCP tool sets these yet: `set_page_style` is `mcp-visual-settings.md`'s (wave 3), on the
+  `PATCH /v1/pages/:id` built here. Until then a person sets them.
+
+**Not verified:** `pnpm bench` has not been run. To run: `-g preview`, then the selection, drag and
+rendering scenarios.

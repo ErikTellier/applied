@@ -27,6 +27,73 @@ export interface PageView {
   zoom: number;
 }
 
+/** A colour of a page's own: its name and its value, 0xRRGGBBAA (docs/specs/page-settings.md). */
+export interface PageColour {
+  name: string;
+  rgba: number;
+}
+
+/**
+ * PageTextStyle
+ *
+ * Usage:  a text style of a page (docs/specs/page-settings.md): its name, font (a brick's `font`:
+ *         its family and weight), size in units and line height (0 for the default, else percent).
+ */
+export interface PageTextStyle {
+  name: string;
+  font: number;
+  size: number;
+  lineHeight: number;
+}
+
+/**
+ * PageSettings
+ *
+ * Usage:  a page's settings (docs/specs/page-settings.md): its background (0xRRGGBBFF, 0 for none),
+ * grid (0 dots, 1 none, 2 lines), grid's step (0 for the default, 20), whether gestures snap to the
+ * grid, its colours and its text styles in their order.
+ */
+export interface PageSettings {
+  background: number;
+  grid: number;
+  gridStep: number;
+  snap: boolean;
+  colours: PageColour[];
+  textStyles: PageTextStyle[];
+}
+
+/** The settings of a page that has none, as every page made before them. */
+export const NO_SETTINGS: PageSettings = {
+  background: 0,
+  grid: 0,
+  gridStep: 0,
+  snap: false,
+  colours: [],
+  textStyles: [],
+};
+
+/** The most colours and text styles a page holds, and the longest name of either. */
+export const MAX_PAGE_COLOURS = 24;
+export const MAX_PAGE_STYLES = 12;
+export const MAX_SETTING_NAME = 40;
+
+/**
+ * settingsOf
+ *
+ * Args:    page: a page, its settings absent from an older API
+ * Returns: its settings, each there
+ */
+export function settingsOf(page: Partial<PageSettings>): PageSettings {
+  return {
+    background: page.background ?? NO_SETTINGS.background,
+    grid: page.grid ?? NO_SETTINGS.grid,
+    gridStep: page.gridStep ?? NO_SETTINGS.gridStep,
+    snap: page.snap ?? NO_SETTINGS.snap,
+    colours: page.colours ?? NO_SETTINGS.colours,
+    textStyles: page.textStyles ?? NO_SETTINGS.textStyles,
+  };
+}
+
 /**
  * NotebookPage
  *
@@ -34,9 +101,10 @@ export interface PageView {
  * none), its place in its section, title, creation date, the region of the plane its bricks
  * live in (0, the board), the view last kept on it, for a region past the board its bricks'
  * bounds (null when it holds none), and whether its subpages are folded in the pages list
- * (docs/specs/page-tree.md). Every page is a whiteboard (docs/specs/whiteboard-1-0.md).
+ * (docs/specs/page-tree.md), and its settings. Every page is a whiteboard
+ * (docs/specs/whiteboard-1-0.md).
  */
-export interface NotebookPage {
+export interface NotebookPage extends Partial<PageSettings> {
   id: number;
   section: number;
   parent: number;
@@ -149,7 +217,7 @@ export function deleteSection(id: number): Promise<DeletedSection> {
  * createPage, updatePage, deletePage
  *
  * Args:    a new page's section, title and parent, or a deleted page given back whole; a page's
- *          id and its new title or view
+ *          id and its new title, view or settings
  * Returns: the page as the API wrote it; the deleted page with the subpages it held
  */
 export function createPage(
@@ -166,7 +234,7 @@ export function createPage(
 
 export function updatePage(
   id: number,
-  body: { title?: string; view?: PageView; folded?: boolean },
+  body: { title?: string; view?: PageView; folded?: boolean } & Partial<PageSettings>,
 ): Promise<NotebookPage> {
   return send('PATCH', `/v1/pages/${String(id)}`, body);
 }

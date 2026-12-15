@@ -1438,8 +1438,9 @@ fn paints_again_every_tile_a_brick_covered_and_covers_moved_across_a_chunks_edge
             .expect("baked")
             .expect("a preview");
         // The seed's ellipses fill the palette with their edges' shades: a colour the patch lacks
-        // is painted with the nearest one the palette holds (13 levels apart at most, measured)
-        assert!(pixels_within(&stored_preview(&connection), &whole.png, 16));
+        // is painted with the nearest one the palette holds, and a whole bake fits its colours anew (20
+        // levels apart at most on 3 pixels of a million, measured; docs/specs/page-settings.md)
+        assert!(pixels_within(&stored_preview(&connection), &whole.png, 20));
     });
 }
 
@@ -1496,7 +1497,7 @@ fn keeps_a_brick_turned_and_paints_again_every_tile_its_turned_box_covered() {
         let whole = bake_preview(&read_all_bricks(&connection), &Paints::default())
             .expect("baked")
             .expect("a preview");
-        assert!(pixels_within(&stored_preview(&connection), &whole.png, 16));
+        assert!(pixels_within(&stored_preview(&connection), &whole.png, 20));
 
         // Moved far away, the tiles its turned box covered are painted again
         alone.save(

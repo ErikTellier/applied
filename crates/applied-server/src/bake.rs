@@ -9,13 +9,13 @@ use std::io::Write;
 
 use applied_contracts::brick::{Bricks, Paints, in_inside};
 use applied_contracts::chunk::{
-    BOARD_BACKGROUND, CELL_SIZE, CHUNK_CELLS, PREVIEW_TILE_PX, cell_of, chunk_of, encode_chunk,
+    CELL_SIZE, CHUNK_CELLS, PREVIEW_TILE_PX, cell_of, chunk_of, encode_chunk,
 };
 use flate2::Compression;
 use flate2::write::GzEncoder;
 
 use crate::db::DbError;
-use crate::palette::{to_given_palette, to_palette_image};
+use crate::palette::{to_given_palette, to_preview_image};
 use crate::png::{FAST, SMALLEST, decode_png, encode_png};
 use crate::raster::{TILE_PX, TilePixels, paint_tile, reduce_tiles};
 
@@ -161,7 +161,8 @@ pub fn bake_preview(bricks: &Bricks, paints: &Paints) -> Result<Option<BakedPrev
 ///   - places:  the chunks whose tile to paint again
 ///
 /// Returns: the atlas with those tiles painted again, the colours it lacks added while there is
-/// room; None when a tile with something on it falls outside the atlas (the board grew)
+/// room; None when a tile with something on it falls outside the atlas (the board grew), or when the
+/// atlas is an opaque one of before (docs/specs/page-settings.md)
 pub fn patch_preview(
     preview: &BakedPreview,
     bricks: &Bricks,
@@ -169,9 +170,12 @@ pub fn patch_preview(
     places: &[(i64, i64)],
 ) -> Result<Option<BakedPreview>, DbError> {
     let cells = cells_in_drawing_order(bricks, &sort_into_chunks(bricks));
-    let (image, width, height) = decode_png(&preview.png)?;
-    let mut palette = image.palette;
-    let mut indices = image.indices;
+    let (mut image, width, height) = decode_png(&preview.png)?;
+
+    if image.alphas.is_empty() {
+        return Ok(None);
+    }
+
     let empty = vec![0u8; PREVIEW_TILE_PX * PREVIEW_TILE_PX * CHANNELS];
 
     for &(cx, cy) in places {
@@ -187,23 +191,19 @@ pub fn patch_preview(
             continue;
         }
 
-        let painted = to_given_palette(tile.as_ref().unwrap_or(&empty), BOARD_BACKGROUND, &palette);
-        palette = painted.palette;
+        let painted = to_given_palette(tile.as_ref().unwrap_or(&empty), &image);
+        image.palette = painted.palette;
+        image.alphas = painted.alphas;
 
         for y in 0..PREVIEW_TILE_PX {
             let to =
                 (row as usize * PREVIEW_TILE_PX + y) * width + column as usize * PREVIEW_TILE_PX;
-            indices[to..to + PREVIEW_TILE_PX]
+            image.indices[to..to + PREVIEW_TILE_PX]
                 .copy_from_slice(&painted.indices[y * PREVIEW_TILE_PX..(y + 1) * PREVIEW_TILE_PX]);
         }
     }
 
-    let png = encode_png(
-        &crate::palette::PaletteImage { palette, indices },
-        width,
-        height,
-        FAST,
-    )?;
+    let png = encode_png(&image, width, height, FAST)?;
 
     Ok(Some(BakedPreview {
         png,
@@ -212,7 +212,7 @@ pub fn patch_preview(
 }
 
 // The atlas: the rectangle of chunks spanning the places, each one's tile at its place, the rest
-// the background; None when there is no place
+// seen through (the page's background shows under it); None when there is no place
 fn preview_atlas(
     bricks: &Bricks,
     paints: &Paints,
@@ -254,12 +254,7 @@ fn preview_atlas(
         }
     }
 
-    let png = encode_png(
-        &to_palette_image(&atlas, BOARD_BACKGROUND),
-        width,
-        height,
-        SMALLEST,
-    )?;
+    let png = encode_png(&to_preview_image(&atlas), width, height, SMALLEST)?;
 
     Ok(Some(BakedPreview {
         cx,
@@ -422,7 +417,7 @@ fn cells_in_drawing_order(bricks: &Bricks, chunks: &[ChunkOfBricks]) -> Cells {
 mod tests {
     use super::*;
     use applied_contracts::brick::Brick;
-    use applied_contracts::chunk::decode_chunk;
+    use applied_contracts::chunk::{BOARD_BACKGROUND, decode_chunk};
     use std::io::Read;
 
     fn brick(x: f64, y: f64, fill: u8) -> Brick {
@@ -481,12 +476,16 @@ mod tests {
         let whole = bake_preview(&moved, &paints).unwrap().unwrap();
         let (a, _, _) = decode_png(&patched.png).unwrap();
         let (b, _, _) = decode_png(&whole.png).unwrap();
-        let colour = |image: &crate::palette::PaletteImage, i: usize| {
-            let k = image.indices[i] as usize * 3;
-            image.palette[k..k + 3].to_vec()
+        let (a_looks, b_looks) = (a.over(BOARD_BACKGROUND), b.over(BOARD_BACKGROUND));
+        let colour = |looks: &[u8], index: u8| {
+            let k = usize::from(index) * 3;
+            looks[k..k + 3].to_vec()
         };
         for i in (0..a.indices.len()).step_by(997) {
-            assert_eq!(colour(&a, i), colour(&b, i));
+            assert_eq!(
+                colour(&a_looks, a.indices[i]),
+                colour(&b_looks, b.indices[i])
+            );
         }
         let mut far = bricks.clone();
         far.x[0] = 200_000.0;

@@ -525,7 +525,15 @@ async fn page_update(
     body: Bytes,
 ) -> Answer {
     let (id, body) = (integer(&id)?, json_body(&body)?);
-    notebook_change(&app, move |connection| update_page(connection, id, &body)).await
+    let painted = body.get("background").is_some();
+    let answer = notebook_change(&app, move |connection| update_page(connection, id, &body)).await;
+
+    // Its thumbnail is painted on its background (docs/specs/page-settings.md)
+    if painted && answer.is_ok() {
+        app.baker.page_painted();
+    }
+
+    answer
 }
 
 async fn page_delete(State(app): State<Arc<App>>, UrlPath(id): UrlPath<String>) -> Answer {

@@ -373,8 +373,13 @@ export function sharpUrl(version: number, inside: number, rev: number): string {
   return `/v1/board/${String(version)}/inside/${String(inside)}/${String(rev)}-sharp.png`;
 }
 
+/**
+ * previewUrl's `?v=2` sets the atlases seen through (docs/specs/page-settings.md) apart from the
+ * opaque ones of before, that a browser may hold for good under the same revision. index.html's
+ * bootstrap writes the same URL.
+ */
 export function previewUrl(version: number, rev: number): string {
-  return `/v1/board/${String(version)}/preview/${String(rev)}.png`;
+  return `/v1/board/${String(version)}/preview/${String(rev)}.png?v=2`;
 }
 
 /**
@@ -408,7 +413,7 @@ export async function fetchPreview(
     throw new Error(`GET ${url} answered ${String(response.status)}`);
   }
 
-  return createImageBitmap(await response.blob());
+  return createImageBitmap(await response.blob(), { premultiplyAlpha: 'premultiply' });
 }
 
 /**

@@ -161,6 +161,7 @@ import {
   deletePage,
   deleteSection,
   keepView,
+  settingsOf,
   updatePage,
   updateSection,
   writeOrder,
@@ -169,6 +170,8 @@ import {
   type Notebook,
   type NotebookOrder,
   type NotebookPage,
+  type PageSettings,
+  type PageTextStyle,
 } from '../api/notebook.js';
 import {
   arranged,
@@ -188,6 +191,8 @@ import {
   withPage,
   withSection,
 } from './notebook.js';
+import { pageLook } from './page-look.js';
+import { textStyleEdits } from './text-style-edits.js';
 import { GroupIds } from './group-ids.js';
 import { grouped, remapped, ungrouped, unitsOf } from './groups.js';
 import type { AlignEdge, DistributeAxis } from './align.js';
@@ -333,6 +338,8 @@ export interface BoardEngine {
   setUiHidden: (hidden: boolean) => void;
   rename: (title: string) => Promise<void>;
   edit: (property: InspectorProperty, value: number | boolean) => void;
+  /** A text style of the page applied to the texts selected (docs/specs/page-settings.md). */
+  applyTextStyle: (style: PageTextStyle) => void;
   duplicate: () => void;
   /** A brick selected alone and the view flown to it (a frame of the inspector, a search's pick). */
   showBlock: (key: string) => void;
@@ -412,6 +419,11 @@ export interface NotebookActions {
   deletePage: (id: number) => void;
   arrange: (order: NotebookOrder) => void;
   foldPage: (id: number, folded: boolean) => void;
+  /**
+   * A page's settings set, those given alone (docs/specs/page-settings.md), as one step of the
+   * history; nothing when each is so already.
+   */
+  setSettings: (id: number, settings: Partial<PageSettings>) => void;
   /**
    * A card of a page, centred on a point of the window (where a page of the lists was dropped,
    * docs/specs/ribbon-unified.md, item 12), at the view's centre without one; selected.
@@ -736,6 +748,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   let page = pageAsked(notebook);
   let pageLevel = page.region;
   let notebookPending = 0;
+  // When the API last took a change of it: a description asked for before may lack that change, and
+  // would put a setting just chosen back for the time of a poll
+  let notebookTakenAt = 0;
+  // The pages' settings sent last, the next ones waiting for their answer
+  let settingsSent: Promise<unknown> = Promise.resolve();
   let notebookSeen = board.notebook;
   // How many entries of the window's history this board pushed before the one shown: Back
   // leads somewhere of the board while there are some
@@ -999,6 +1016,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     selection.selectOnly([]);
     renderer.prefetch = [];
     page = next;
+    snapToPage();
     pageLevel = next.region;
     history.usePage(String(next.id));
     shell.set({ page: next.id });
@@ -1059,6 +1077,19 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     return true;
   };
 
+  // The pages' looks given to the renderer, and the grid of the page shown to the gestures when it
+  // snaps to it (docs/specs/page-settings.md)
+  const showLooks = (): void => {
+    renderer.setPages(notebook.pages);
+    snapToPage();
+  };
+  const snapToPage = (): void => {
+    const look = pageLook(page);
+    const grid = look.snap ? look.grid : undefined;
+    selection.grid = grid;
+    creation.grid = grid;
+  };
+
   // The notebook shown: the page shown followed (renamed, moved), or another shown when it is
   // gone (deleted elsewhere)
   const setNotebook = (next: Notebook): void => {
@@ -1079,6 +1110,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         window.history.replaceState({ page: shown.id, depth }, '', addressOf());
       }
     }
+
+    showLooks();
   };
 
   // A change of the notebook sent: the description's notebook waits until it is answered; a
@@ -1086,6 +1119,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   const sending = (request: () => Promise<unknown>): void => {
     notebookPending += 1;
     void request()
+      .then(() => {
+        notebookTakenAt = performance.now();
+      })
       .catch(() => {
         notebookSeen = undefined;
       })
@@ -1427,6 +1463,44 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         openPage(back.id);
       }, remove);
     },
+    setSettings: (id, settings) => {
+      const asked = notebook.pages.find((candidate) => candidate.id === id);
+
+      if (!asked) {
+        return;
+      }
+
+      const held = settingsOf(asked);
+      const before: Partial<PageSettings> = Object.fromEntries(
+        Object.keys(settings).map((key) => [key, held[key as keyof PageSettings]]),
+      );
+
+      if (JSON.stringify(before) === JSON.stringify({ ...before, ...settings })) {
+        return;
+      }
+
+      const set = (to: Partial<PageSettings>): void => {
+        const now = notebook.pages.find((candidate) => candidate.id === id);
+
+        if (now) {
+          setNotebook(withPage(notebook, { ...now, ...to }));
+          // One after the other: a list is written whole, so the last must arrive last
+          sending(() => {
+            settingsSent = settingsSent.catch(() => undefined).then(() => updatePage(id, to));
+            return settingsSent;
+          });
+        }
+      };
+      set(settings);
+      recordStep(
+        () => {
+          set(before);
+        },
+        () => {
+          set(settings);
+        },
+      );
+    },
     foldPage: (id, folded) => {
       const now = notebook.pages.find((candidate) => candidate.id === id);
 
@@ -1491,7 +1565,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     }
 
     // The notebook as the API holds it, once no change of it is under way
-    if (description.notebook && description.notebook !== notebookSeen && notebookPending === 0) {
+    if (
+      description.notebook &&
+      description.notebook !== notebookSeen &&
+      notebookPending === 0 &&
+      renderer.describedAt >= notebookTakenAt
+    ) {
       notebookSeen = description.notebook;
 
       if (JSON.stringify(description.notebook) !== JSON.stringify(notebook)) {
@@ -1728,6 +1807,18 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
     if (changes.length > 0) {
       history.apply(changes);
+    }
+  };
+
+  // A text style's values copied into the texts selected, in one step
+  // (docs/specs/page-settings.md, item 5)
+  const applyTextStyle = (style: PageTextStyle): void => {
+    const changes = textStyleEdits(picked(), style, renderer.measure);
+
+    if (changes.length > 0) {
+      refusing(() => {
+        history.apply(changes);
+      });
     }
   };
 
@@ -3163,6 +3254,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     return at.y >= top && at.y <= top + name.lines * name.size * TILE_LINE;
   };
 
+  showLooks();
+
   const detach = attachControls(renderer.canvas, {
     pan: (dx, dy) => {
       setView(pan(view, dx, dy));
@@ -3196,7 +3289,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
           );
         }
       } else if (drawsBricks(shell.get().tool)) {
-        creation.move(input(point, shift));
+        creation.move(input(point, shift, alt));
       } else if (drawsArrows(shell.get().tool)) {
         arrowCreation.move(input(point, shift));
       } else {
@@ -3206,11 +3299,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         });
       }
     },
-    release: (point, shift) => {
+    release: (point, shift, alt) => {
       if (shell.get().tool === 'pencil') {
         draw();
       } else if (drawsBricks(shell.get().tool)) {
-        create(input(point, shift));
+        create(input(point, shift, alt));
       } else if (drawsArrows(shell.get().tool)) {
         createArrow(input(point, shift));
       } else {
@@ -3315,6 +3408,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
     },
     edit,
+    applyTextStyle,
     duplicate,
     showBlock: (key) => {
       if (editor.fieldsOf(key)) {

@@ -79,6 +79,9 @@ export interface InspectorState {
   textSize: Common<number>;
   /** The texts' common size, in units (docs/specs/free-values.md). */
   textPx: Common<number>;
+  /** The texts' common font and line height, as a brick stores them, absent when both are 0. */
+  font?: Common<number>;
+  lineHeight?: Common<number>;
   align: Common<number>;
   shape: Common<number>;
   notes: boolean;
@@ -151,7 +154,11 @@ export function inspectorStateOf(
     return undefined;
   }
 
+  const font = common(bricks.map((brick) => brick.font ?? 0));
+  const lineHeight = common(bricks.map((brick) => brick.lineHeight ?? 0));
+
   return {
+    ...(font === 0 && lineHeight === 0 ? {} : { font, lineHeight }),
     count: bricks.length,
     name: bricks.length === 1 ? (bricks[0]?.text.split('\n', 1)[0] ?? '').trim() : undefined,
     fill: common(bricks.map((brick) => brick.fill)),

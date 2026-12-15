@@ -28,6 +28,7 @@ import {
   PILL_RADIUS,
 } from '@applied/contracts/look';
 import type { AlignEdge, DistributeAxis } from '../../board/align.js';
+import { TextStyleMenu } from './text-styles.js';
 import { DOT_FORM, SHAPE_FORMS, type InspectorProperty } from '../../board/inspector-edits.js';
 import type {
   Common,
@@ -680,22 +681,24 @@ export function TextSection({
   return (
     <Section title="Text">
       <Row>
-        <MenuField
-          label="Text style"
-          value={style?.label ?? 'Mixed'}
-          face={<span>{style?.label ?? 'Mixed'}</span>}
-          entries={TEXT_STYLES.map((entry) => ({
-            label: entry.label,
-            name: entry.label === 'Body' ? 'Body' : `Heading ${entry.label}`,
-            chosen: style === entry,
-            note: String(TEXT_SIZES[entry.code]),
-            choose: () => {
-              if (style !== entry) {
-                edit('textSize', entry.code);
-              }
-            },
-          }))}
-        />
+        <TextStyleMenu state={state}>
+          <MenuField
+            label="Text style"
+            value={style?.label ?? 'Mixed'}
+            face={<span>{style?.label ?? 'Mixed'}</span>}
+            entries={TEXT_STYLES.map((entry) => ({
+              label: entry.label,
+              name: entry.label === 'Body' ? 'Body' : `Heading ${entry.label}`,
+              chosen: style === entry,
+              note: String(TEXT_SIZES[entry.code]),
+              choose: () => {
+                if (style !== entry) {
+                  edit('textSize', entry.code);
+                }
+              },
+            }))}
+          />
+        </TextStyleMenu>
         {size}
       </Row>
       <Row>

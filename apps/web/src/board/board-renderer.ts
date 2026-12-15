@@ -73,6 +73,8 @@ import { createGlyphsKit } from './board-glyphs.js';
 import { ARROW_INSTANCE_FLOATS, KIND_NONE } from './arrows.js';
 import { BoardEditor } from './board-editor.js';
 import { BoardGrid } from './board-grid.js';
+import type { NotebookPage } from '../api/notebook.js';
+import { DEFAULT_LOOK, mix, pageLook, type PageLook } from './page-look.js';
 import { BoardTexts } from './board-texts.js';
 import { cutPreview, loadPreview, TILE_PX } from './board-tiles.js';
 import { installBrickFont, type BrickFont } from './brick-font.js';
@@ -214,6 +216,8 @@ export class BoardRenderer {
   private fadeStart = Number.NEGATIVE_INFINITY;
   // The background's colour now (tintBackground)
   private background = BOARD_BACKGROUND;
+  // The pages' looks by their region, those that have settings (docs/specs/page-settings.md)
+  private readonly looks = new Map<number, PageLook>();
   private readonly tileLayer = new Container();
   private readonly squareLayer = new Container();
   private readonly texts = new BoardTexts();
@@ -298,6 +302,8 @@ export class BoardRenderer {
   private unreadableArrows = 0;
   /** When the description was last read (performance.now()), undefined before. */
   lastSyncAt: number | undefined;
+  /** When the description held was asked for (performance.now()); 0 for the one opened with. */
+  describedAt = 0;
   /** Called when what the shell shows may have changed: the description, the saving's state. */
   onShell: () => void = () => undefined;
   /** Called when the selection changes (the inspector follows it). */
@@ -361,7 +367,10 @@ export class BoardRenderer {
     this.icons = new BoardIcons(() => {
       this.requestFrame();
     });
-    this.portals = new BoardPortals(() => gl.resolution);
+    this.portals = new BoardPortals(
+      () => gl.resolution,
+      (region) => this.looks.get(region)?.background,
+    );
     this.uploads = new UploadsLayer(host, () => {
       this.requestFrame();
     });
@@ -618,6 +627,7 @@ export class BoardRenderer {
     }
 
     this.syncing = true;
+    const asked = performance.now();
 
     try {
       const board = await fetchDescriptionSince(this.board, this.abort.signal);
@@ -625,6 +635,7 @@ export class BoardRenderer {
       this.lastSyncAt = performance.now();
 
       if (board && !this.abort.signal.aborted) {
+        this.describedAt = asked;
         this.applyBoard(board);
       }
     } catch {
@@ -1117,7 +1128,8 @@ export class BoardRenderer {
       }
     }
 
-    const gridShown = this.grid?.update(this.view, viewport) ?? false;
+    const gridShown =
+      this.grid?.update(this.view, viewport, this.looks.get(level) ?? DEFAULT_LOOK) ?? false;
     const liveShown = this.drawLive(viewport);
     const drawingShown = this.drawDrawing(viewport);
     const liveStrokesShown = this.drawLiveStrokes(viewport);
@@ -1238,14 +1250,36 @@ export class BoardRenderer {
     };
   }
 
-  // Inside a portal, the board's background tinted with a quarter of its fill, so that one
-  // knows one is inside (docs/specs/portals.md, item 6); set only when it changes
+  /**
+   * setPages
+   *
+   * Args:    pages: the notebook's, with their settings
+   * Purpose: the background and the grid of each page, and its cards' colour, as its settings say
+   *          (docs/specs/page-settings.md), at the next frame
+   */
+  setPages(pages: readonly NotebookPage[]): void {
+    this.looks.clear();
+
+    for (const page of pages) {
+      if (page.background || page.grid || page.gridStep || page.snap) {
+        this.looks.set(page.region, pageLook(page));
+      }
+    }
+
+    this.requestFrame();
+  }
+
+  // The page's own background (docs/specs/page-settings.md); without one, inside a portal, the
+  // board's background tinted with a quarter of its fill, so that one knows one is inside
+  // (docs/specs/portals.md, item 6); set only when it changes
   private tintBackground(level: number): void {
+    const own = this.looks.get(level)?.background;
     const fill = level === 0 ? undefined : this.insides.get(level)?.fill;
     const color =
-      fill === undefined
+      own ??
+      (fill === undefined
         ? BOARD_BACKGROUND
-        : mix(BOARD_BACKGROUND, boardPaints.rgba(FILL_ROW, fill) >>> 8, 0.5);
+        : mix(BOARD_BACKGROUND, boardPaints.rgba(FILL_ROW, fill) >>> 8, 0.5));
 
     if (color !== this.background) {
       this.background = color;
@@ -1770,14 +1804,6 @@ export class BoardRenderer {
 }
 
 const NO_RECTS: readonly Rect[] = [];
-
-// Two colours mixed, `share` of the second
-function mix(a: number, b: number, share: number): number {
-  const channel = (shift: number): number =>
-    Math.round(((a >> shift) & 0xff) * (1 - share) + ((b >> shift) & 0xff) * share) << shift;
-
-  return channel(16) | channel(8) | channel(0);
-}
 
 /**
  * boundsOf

@@ -102,3 +102,39 @@ describe('snapResize', () => {
     expect(snapped.guides).toEqual([]);
   });
 });
+
+describe('a page’s grid (docs/specs/page-settings.md)', () => {
+  // Lines at 3, 11, 19…
+  const grid = { step: 8, x: 3, y: 3 };
+  const lines = snapLines([rect(0, 0, 200, 100)]);
+
+  it('brings a moved box’s left and top sides onto it, however far', () => {
+    expect(snapMove(rect(306, 404, 50, 50), NO_LINES, 6, grid)).toMatchObject({ dx: 1, dy: -1 });
+    expect(snapMove(rect(307, 403, 50, 50), NO_LINES, 6, grid)).toMatchObject({ dx: 0, dy: 0 });
+  });
+
+  it('gives way to a neighbour’s line that is nearer', () => {
+    // Left side 198: the neighbour's right edge 200 at 2, the grid's 195 at 3
+    const near = snapMove(rect(198, 300, 50, 50), lines, 6, grid);
+    expect(near.dx).toBe(2);
+    expect(near.guides.map((guide) => guide.at)).toEqual([200]);
+    // Left side 196: the grid's 195 at 1, the neighbour's 200 at 4
+    const onGrid = snapMove(rect(196, 300, 50, 50), lines, 6, grid);
+    expect(onGrid.dx).toBe(-1);
+    expect(onGrid.guides).toEqual([]);
+  });
+
+  it('brings the sides a handle moves onto it, the others in place', () => {
+    const snapped = snapResize(rect(10, 10, 100, 100), 'se', NO_LINES, 6, grid);
+    expect(snapped.rect).toEqual({ minX: 10, minY: 10, maxX: 107, maxY: 107 });
+    expect(snapResize(rect(10, 10, 100, 100), 'w', NO_LINES, 6, grid).rect.minX).toBe(11);
+  });
+
+  it('keeps a brick from being too small, a step further', () => {
+    const wide = { step: 64, x: 0, y: 0 };
+    expect(snapResize(rect(0, 0, 41, 100), 'e', NO_LINES, 6, wide).rect.maxX).toBe(64);
+    expect(snapResize(rect(60, 0, 41, 100), 'w', NO_LINES, 6, wide).rect.minX).toBe(0);
+    // A shape that may be smaller is
+    expect(snapResize(rect(0, 0, 9, 9), 'e', NO_LINES, 6, grid, 8).rect.maxX).toBe(11);
+  });
+});

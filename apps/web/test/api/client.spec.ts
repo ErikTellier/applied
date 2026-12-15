@@ -263,13 +263,13 @@ describe('fetchPreview', () => {
 
   it("takes the bootstrap's image of the same version once, then asks again", async () => {
     const early = image('early');
-    window.boardPreview = Promise.resolve({ path: '/v1/board/3/preview/5.png', image: early });
+    window.boardPreview = Promise.resolve({ path: '/v1/board/3/preview/5.png?v=2', image: early });
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('again'));
 
     expect(await fetchPreview(3, 5, new AbortController().signal)).toBe(early);
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(await fetchPreview(3, 5, new AbortController().signal)).toMatchObject({ name: 'again' });
-    expect(fetchSpy).toHaveBeenCalledWith('/v1/board/3/preview/5.png', expect.anything());
+    expect(fetchSpy).toHaveBeenCalledWith('/v1/board/3/preview/5.png?v=2', expect.anything());
   });
 
   it("asks again when the bootstrap's image is of another version, closing it, or failed", async () => {
@@ -279,7 +279,7 @@ describe('fetchPreview', () => {
     const close = vi.fn();
     const other = image('other', close);
 
-    window.boardPreview = Promise.resolve({ path: '/v1/board/2/preview/5.png', image: other });
+    window.boardPreview = Promise.resolve({ path: '/v1/board/2/preview/5.png?v=2', image: other });
     expect(await fetchPreview(3, 5, new AbortController().signal)).toMatchObject({ name: 'mine' });
     expect(close).toHaveBeenCalled();
     window.boardPreview = Promise.reject(new Error('offline'));
@@ -297,7 +297,7 @@ describe('fetchPreview', () => {
 describe('chunkUrl and previewUrl', () => {
   it("name a chunk and the preview atlas under the board's version, by revision", () => {
     expect(chunkUrl(3, -1, 2, 7)).toBe('/v1/board/3/chunks/-1/2/7');
-    expect(previewUrl(3, 7)).toBe('/v1/board/3/preview/7.png');
+    expect(previewUrl(3, 7)).toBe('/v1/board/3/preview/7.png?v=2');
   });
 });
 

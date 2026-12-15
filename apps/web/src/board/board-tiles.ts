@@ -2,7 +2,8 @@
 // image, 512 × 512 px a chunk (PREVIEW_TILE_PX), as a game packs its sprites in one sheet: one request, one texture,
 // cut into a sprite a chunk that all draw in one batch. Decoded off the main thread
 // (createImageBitmap, by index.html's bootstrap as soon as it arrives) and given mipmaps, a
-// game's texture filtering, so zooming out never shimmers.
+// game's texture filtering, so zooming out never shimmers. The atlas is seen through where nothing
+// lies, so that the page's background shows under it (docs/specs/page-settings.md).
 import { PREVIEW_TILE_PX } from '@applied/contracts/chunk';
 import { ImageSource, Rectangle, Texture } from 'pixi.js';
 import { fetchPreview, type PreviewPlace } from '../api/client.js';
@@ -26,6 +27,7 @@ export async function loadPreview(
   return new Texture({
     source: new ImageSource({
       resource: bitmap,
+      alphaMode: 'premultiplied-alpha',
       autoGenerateMipmaps: true,
       scaleMode: 'linear',
       mipmapFilter: 'linear',
