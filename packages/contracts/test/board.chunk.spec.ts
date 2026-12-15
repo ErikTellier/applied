@@ -18,6 +18,7 @@ import {
   IMAGE_FIT_CONTAIN,
   packShadow,
   SHAPE_DIAMOND,
+  SHAPE_NOTE,
   SIZING_FILL,
   SIZING_HUG,
   sizingOf,
@@ -681,13 +682,17 @@ describe('extras (docs/specs/figma-like-pocs.md)', () => {
       expect(() => encode(0, 0, bricks), `${key} ${String(value)}`).toThrow(RangeError);
     }
 
-    const diamond = bricksOf([ONE]);
-    diamond.shape[0] = SHAPE_DIAMOND;
-    diamond.imageFit[0] = 1;
-    expect(() => encode(0, 0, diamond)).toThrow(RangeError);
-    diamond.imageFit[0] = 0;
-    diamond.image[0] = 'ab'.repeat(32);
-    expect(() => encode(0, 0, diamond)).toThrow(/no such image/);
+    const note = bricksOf([ONE]);
+    note.shape[0] = SHAPE_NOTE;
+    note.imageFit[0] = 1;
+    expect(() => encode(0, 0, note)).toThrow(RangeError);
+    note.imageFit[0] = 0;
+    note.image[0] = 'ab'.repeat(32);
+    expect(() => encode(0, 0, note)).toThrow(/no such image/);
+    // A diamond takes one, as the other shapes of a box (docs/specs/shadow-and-image-fill.md)
+    note.shape[0] = SHAPE_DIAMOND;
+    note.imageFit[0] = 1;
+    expect(() => encode(0, 0, note)).not.toThrow();
   });
 });
 

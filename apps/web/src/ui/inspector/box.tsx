@@ -24,6 +24,7 @@ import { MenuField, Section } from './controls.js';
 import {
   FillSection,
   LayoutSection,
+  ShadowSection,
   StrokeSection,
   TextSection,
   type PanelProps,
@@ -99,13 +100,14 @@ export function ShapeSection({ state, edit }: Omit<PanelProps, 'actions'>): Reac
  * Args:    see PanelProps
  * Returns: a box's sections in the canvas's order
  */
-export function BoxPanel({ state, edit }: PanelProps): ReactElement {
+export function BoxPanel({ state, edit, actions }: PanelProps): ReactElement {
   return (
     <>
       <ShapeSection state={state} edit={edit} />
       <LayoutSection state={state} edit={edit} corners />
-      <FillSection state={state} edit={edit} />
+      <FillSection state={state} edit={edit} onPicture={actions.onPictureFill} />
       <StrokeSection state={state} edit={edit} />
+      <ShadowSection state={state} edit={edit} />
       <TextSection state={state} edit={edit} />
     </>
   );

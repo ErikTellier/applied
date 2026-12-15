@@ -137,6 +137,9 @@ describe('inspectorStateOf', () => {
       ratio: false,
       autoWidth: false,
       lineStyles: { title: false, bold: false, italic: false, mono: false, bullet: false },
+      // No shadow yet, no picture (docs/specs/shadow-and-image-fill.md)
+      shadow: { none: true, x: 0, y: 0, blur: 0, color: 0 },
+      picture: undefined,
     });
     expect(inspectorStateOf([brick({ text: '' })])?.name).toBe('');
   });
@@ -187,6 +190,9 @@ describe('inspectorStateOf', () => {
       ratio: false,
       autoWidth: false,
       lineStyles: { title: false, bold: false, italic: false, mono: false, bullet: false },
+      // No shadow yet, no picture (docs/specs/shadow-and-image-fill.md)
+      shadow: { none: true, x: 0, y: 0, blur: 0, color: 0 },
+      picture: undefined,
     });
     expect(inspectorStateOf([brick({ border: BORDER_NONE })])?.bordered).toBe(false);
   });

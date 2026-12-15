@@ -128,4 +128,16 @@ describe('imageBrick and unavailableImage', () => {
     });
     expect(box.fill).toBeGreaterThan(0);
   });
+
+  it('leaves a box filled with one its own colour and text (docs/specs/shadow-and-image-fill.md)', () => {
+    const filled = {
+      ...imageBrick(HASH, { x: 10, y: 20 }, { width: 300, height: 200 }),
+      shape: SHAPE_RECTANGLE,
+      fill: 3,
+      text: 'Card',
+      imageFit: 1,
+    };
+
+    expect(unavailableImage(filled)).toEqual({ ...filled, image: '', imageFit: 0 });
+  });
 });

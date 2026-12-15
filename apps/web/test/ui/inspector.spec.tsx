@@ -285,6 +285,75 @@ describe('Inspector, each kind its sections (criterion 1)', () => {
   });
 });
 
+describe('Inspector, the shadow and the picture (docs/specs/shadow-and-image-fill.md)', () => {
+  const none = { none: true, x: 0, y: 0, blur: 0, color: 0 };
+
+  it('offers + alone without a shadow, which gives the Medium one', () => {
+    const calls = shown({ ...BOX, shadow: none });
+
+    expect(sections()).toContain('Shadow');
+    expect(within(section('Shadow')).queryAllByRole('textbox')).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Add a shadow' }));
+    expect(calls.onEdit).toHaveBeenCalledWith('shadowPreset', 1);
+  });
+
+  it('draws a shadow’s colour and opacity, its offsets and its blur', () => {
+    const calls = shown({ ...BOX, shadow: { none: false, x: 0, y: 4, blur: 12, color: 0 } });
+
+    type(screen.getByRole('textbox', { name: 'Shadow blur' }), '20');
+    expect(calls.onEdit).toHaveBeenCalledWith('shadowBlur', 20);
+    // Held to its range
+    type(screen.getByRole('textbox', { name: 'Shadow Y' }), '200');
+    expect(calls.onEdit).toHaveBeenCalledWith('shadowY', 63);
+    type(screen.getByRole('textbox', { name: 'Shadow colour opacity' }), '40');
+    expect(calls.onEdit).toHaveBeenCalledWith('shadowOpacity', 40);
+    fireEvent.click(screen.getByRole('button', { name: 'Shadow preset: Custom' }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Large' }));
+    expect(calls.onEdit).toHaveBeenCalledWith('shadowPreset', 2);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove the shadow' }));
+    expect(calls.onEdit).toHaveBeenCalledWith('shadowNone', true);
+  });
+
+  it('gives the file chosen under the fill’s colours to the boxes', () => {
+    const onPictureFill = vi.fn();
+    render(
+      <Inspector
+        state={BOX}
+        onEdit={vi.fn()}
+        onMoveToPage={vi.fn()}
+        onDelete={vi.fn()}
+        onOrder={vi.fn()}
+        orderable={() => ({ front: true, forward: true, backward: true, back: true })}
+        onPictureFill={onPictureFill}
+        onDone={vi.fn()}
+      />,
+    );
+
+    const input = screen.getByLabelText('Fill picture file');
+    const opened = vi.spyOn(input, 'click').mockImplementation(() => undefined);
+    fireEvent.click(within(section('Fill')).getByRole('button', { name: /choose a colour/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Picture…' }));
+    expect(opened).toHaveBeenCalled();
+
+    const file = new File(['x'], 'team.png', { type: 'image/png' });
+    fireEvent.change(input, { target: { files: [file] } });
+    expect(onPictureFill).toHaveBeenCalledWith(file);
+  });
+
+  it('shows the picture’s thumbnail and fit, and gives the colour back', () => {
+    const calls = shown({ ...BOX, picture: { hash: 'ab'.repeat(32), fit: 0 } });
+
+    expect(section('Fill').querySelector('img')?.getAttribute('src')).toBe(
+      `/v1/images/${'ab'.repeat(32)}/0`,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Picture: Cover' }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Contain' }));
+    expect(calls.onEdit).toHaveBeenCalledWith('imageFit', 1);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove the picture' }));
+    expect(calls.onEdit).toHaveBeenCalledWith('imageNone', true);
+  });
+});
+
 describe('Inspector, the Layout section (criterion 2)', () => {
   it('reads W, H, X and Y, and sets each on Enter or on leaving the field', () => {
     const calls = shown();

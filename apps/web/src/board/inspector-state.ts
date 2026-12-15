@@ -27,6 +27,12 @@ import { pointsOf } from './stroke-shape.js';
 import { linesOf, stylesOf, type LineStyle } from './rich-edits.js';
 import type { PageArrow } from './arrows.js';
 import { formOf } from './inspector-edits.js';
+import {
+  pictureStateOf,
+  shadowStateOf,
+  type PictureState,
+  type ShadowState,
+} from './shadow-edits.js';
 
 /** What the Page row asks for (docs/specs/notebook.md, item 4): Move to new page, Open. */
 export type PortalAction = 'make' | 'open';
@@ -128,6 +134,11 @@ export interface InspectorState {
    * has it; undefined when some brick has no text to style. While a text is written, its lines
    * under the caret. */
   lineStyles?: Record<LineStyle, boolean> | undefined;
+  /** The shadows (docs/specs/shadow-and-image-fill.md): undefined when no brick takes one. */
+  shadow?: ShadowState | undefined;
+  /** The picture filling the boxes (docs/specs/shadow-and-image-fill.md): undefined when none is
+   * filled with one. */
+  picture?: PictureState | undefined;
 }
 
 // The value every one has, or 'mixed'
@@ -190,6 +201,8 @@ export function inspectorStateOf(
     lineStyles: bricks.some((brick) => TEXTLESS.has(brick.shape))
       ? undefined
       : stylesOf(bricks.flatMap((brick) => linesOf(brick))),
+    shadow: shadowStateOf(bricks),
+    picture: pictureStateOf(bricks),
   };
 }
 

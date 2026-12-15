@@ -7,6 +7,7 @@ import {
   packShadow,
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
+  SHAPE_NOTE,
   SHAPE_RECTANGLE,
   type Bricks,
 } from '@applied/contracts/brick';
@@ -20,11 +21,14 @@ import {
   styleOf,
 } from '@applied/contracts/chunk';
 import {
+  BORDER_OFFSET,
   colorAt,
   FILL_OFFSET,
   holds,
   INSTANCE_BYTES,
   lookAt,
+  OWN_SHADOW_FLAG,
+  PICTURE_FLAG,
   shadowAt,
   toGpuLayout,
   angleAt,
@@ -202,6 +206,26 @@ describe('toGpuLayout', () => {
 
     expect([0, 1].map((i) => shadowAt(words, i))).toEqual([0, shadow]);
     expect(INSTANCE_BYTES).toBe(32);
+  });
+
+  it('marks a box filled with a picture and a note with its own shadow in the border’s byte (docs/specs/shadow-and-image-fill.md)', () => {
+    const bricks = bricksOf([
+      [0, 0, 100, 60, 0, 1, 0, 0, 0],
+      [200, 0, 100, 60, 0, 1, 0, 0, 0],
+      [400, 0, 100, 60, 0, 1, 0, 0, 0],
+    ]);
+    bricks.shape.set([SHAPE_DIAMOND, SHAPE_NOTE, SHAPE_NOTE]);
+    bricks.image[0] = 'ab'.repeat(32);
+    bricks.shadow[1] = packShadow({ x: 0, y: 4, blur: 12, color: 9 });
+
+    const bytes = new Uint8Array(toGpuLayout(decodeChunk(encode(0, 0, bricks))));
+    const flags = [0, 1, 2].map(
+      (i) => (bytes[i * INSTANCE_BYTES + BORDER_OFFSET] ?? 0) & (PICTURE_FLAG | OWN_SHADOW_FLAG),
+    );
+
+    expect(flags).toEqual([PICTURE_FLAG, OWN_SHADOW_FLAG, 0]);
+    // The width's bits are read without them
+    expect(borderHalvesAt(bytes, 0)).toBe(borderHalvesAt(bytes, 2));
   });
 
   it('holds a point within a rectangle’s outline only, when its look sets one', () => {

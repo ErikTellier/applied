@@ -4,7 +4,7 @@
 import type { ReactElement } from 'react';
 import { IconsIcon } from '../icons.js';
 import { ColourRow, IconButton, ICONS, Section } from './controls.js';
-import { COLORS, LayoutSection, type PanelProps } from './sections.js';
+import { COLORS, LayoutSection, ShadowSection, type PanelProps } from './sections.js';
 
 /**
  * IconPanel
@@ -44,6 +44,7 @@ export function IconPanel({ state, edit, actions }: PanelProps): ReactElement {
         />
       </Section>
       <LayoutSection state={state} edit={edit} />
+      <ShadowSection state={state} edit={edit} />
     </>
   );
 }

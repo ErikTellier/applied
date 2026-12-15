@@ -8,6 +8,7 @@ import {
   ALIGN_CENTER,
   BORDER_NONE,
   COLOR_INK,
+  hasImageFill,
   MAX_BRICK_SIDE,
   MIN_BRICK_SIDE,
   ORDER_TOP,
@@ -91,6 +92,27 @@ export function proportioned(
   return height === Math.round(width * ratio)
     ? { width, height }
     : { width: clamp(height / ratio), height };
+}
+
+/**
+ * pictureSpan
+ *
+ * Args:    width, height: a box's; ratio: its picture's width over its height, undefined while
+ *          unknown; contain: whether the picture is shown whole, else covering the box
+ * Returns: the share of the picture's width and height the box's sides span, centred: at most 1
+ *          each when it covers the box (the rest cropped), at least 1 each when it is contained
+ *          (the fill's colour around it)
+ * Purpose: a picture as a box's fill keeps its proportions (docs/specs/shadow-and-image-fill.md)
+ */
+export function pictureSpan(
+  width: number,
+  height: number,
+  ratio: number | undefined,
+  contain: boolean,
+): { x: number; y: number } {
+  const wider = ratio === undefined ? 1 : width / height / ratio;
+
+  return wider > 1 === contain ? { x: wider, y: 1 } : { x: 1, y: 1 / wider };
 }
 
 /**
@@ -203,6 +225,11 @@ const UNAVAILABLE_FILL = 1;
  * Purpose: a paste that still lands when the server lacks the picture
  */
 export function unavailableImage(fields: BrickFields): BrickFields {
+  // A box filled with it keeps everything but its picture (docs/specs/shadow-and-image-fill.md)
+  if (hasImageFill(fields.shape)) {
+    return { ...fields, image: NO_IMAGE, imageFit: 0 };
+  }
+
   return {
     ...fields,
     shape: SHAPE_RECTANGLE,

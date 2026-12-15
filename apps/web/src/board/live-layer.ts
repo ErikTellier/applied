@@ -12,6 +12,7 @@ import {
   BORDER_HALVES,
   borderHalves,
   NO_IMAGE,
+  NO_SHADOW,
   textBand,
   TEXT_SIZES,
   SHAPE_CARD,
@@ -53,6 +54,7 @@ import {
   angleStep,
   borderHalvesAt,
   chunkKey,
+  fillFlags,
   FILL_OFFSET,
   BORDER_OFFSET,
   LOCKED_FLAG,
@@ -700,18 +702,21 @@ export function writeLiveInstance(
     fields.handSized ? 1 : 0,
     fields.rich === true ? 1 : 0,
   );
-  // The angle, then the border's width in half units with the lock (docs/specs/lock.md) and the
+  const shadow = fields.shadow ?? NO_SHADOW;
+  // The angle, then the border's width in half units with the lock (docs/specs/lock.md), the
+  // picture's and the shadow's marks (docs/specs/shadow-and-image-fill.md) and the
   // text's own size in units, 0 for its preset's (docs/specs/free-values.md)
   new Uint16Array(instances.buffer, at * 4 + ANGLE_OFFSET, 2).set([
     angleStep(fields.angle),
     borderHalves(fields.border, fields.borderWidth) |
       (fields.locked ? LOCKED_FLAG : 0) |
+      fillFlags(fields.shape, fields.image !== NO_IMAGE, shadow) |
       ((fields.textPx ?? 0) << 8),
   ]);
   // The look (docs/specs/shape-settings.md, more-shapes.md)
   new Uint16Array(instances.buffer, at * 4 + LOOK_OFFSET, 2).set(lookHalves(fields.look ?? 0));
-  // The shadow, carried and not drawn yet (docs/specs/figma-like-pocs.md)
-  new Uint32Array(instances.buffer, at * 4 + SHADOW_OFFSET, 1)[0] = fields.shadow ?? 0;
+  // The shadow, read by the shadows' pass (docs/specs/shadow-and-image-fill.md)
+  new Uint32Array(instances.buffer, at * 4 + SHADOW_OFFSET, 1)[0] = shadow;
   instances[at + CHUNK_FLOATS] = rank;
 }
 

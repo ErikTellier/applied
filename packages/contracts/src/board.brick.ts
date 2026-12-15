@@ -544,11 +544,11 @@ export const DASH_DOTTED = 2;
  * hasImageFill
  *
  * Args:    shape: a brick's
- * Returns: whether a picture may fill it (docs/specs/figma-like-pocs.md): a rectangle, its
- *          figures (a rectangle's look) included, or an ellipse
+ * Returns: whether a picture may fill it (docs/specs/shadow-and-image-fill.md): a box's shape, a
+ *          rectangle, its figures (a rectangle's look) included, an ellipse or a diamond
  */
 export function hasImageFill(shape: number): boolean {
-  return shape === SHAPE_RECTANGLE || shape === SHAPE_ELLIPSE;
+  return shape === SHAPE_RECTANGLE || shape === SHAPE_ELLIPSE || shape === SHAPE_DIAMOND;
 }
 
 /** The largest size of an arrow's label: XL, as its two bits hold (docs/specs/free-text.md). */

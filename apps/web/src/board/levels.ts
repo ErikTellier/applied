@@ -7,15 +7,17 @@ import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { chunkBounds } from './chunk-queue.js';
 import { chunkKey } from './gpu-layout.js';
 import { intersects, type Rect } from './rect.js';
+import { SHADOW_REACH } from './shadows.js';
 
 /** Below this zoom (screen pixels per board unit), the board is drawn from its tiles only. */
 export const SQUARES_MIN_SCALE = 1 / 64;
 
 /**
  * How far a chunk's bricks may reach past its right and bottom edges: the diagonal of the largest
- * brick, turned (docs/specs/rotation.md).
+ * brick, turned (docs/specs/rotation.md), and its shadow past it
+ * (docs/specs/shadow-and-image-fill.md).
  */
-export const OVERHANG = MAX_REACH;
+export const OVERHANG = MAX_REACH + SHADOW_REACH;
 
 /**
  * Place
@@ -117,9 +119,10 @@ function reach(cx: number, cy: number): Rect {
   const bounds = chunkBounds(cx, cy);
 
   return {
-    // A turned brick may overhang its chunk left and up too (docs/specs/rotation.md)
-    minX: bounds.minX - TURNED_OVERHANG,
-    minY: bounds.minY - TURNED_OVERHANG,
+    // A turned brick may overhang its chunk left and up too (docs/specs/rotation.md), as any
+    // brick's shadow
+    minX: bounds.minX - TURNED_OVERHANG - SHADOW_REACH,
+    minY: bounds.minY - TURNED_OVERHANG - SHADOW_REACH,
     maxX: bounds.maxX + OVERHANG,
     maxY: bounds.maxY + OVERHANG,
   };

@@ -41,6 +41,8 @@ import {
   createBricksKit,
   createChunkMesh,
   createLiveMesh,
+  createShadowMesh,
+  liveGeometry,
   LIVE_INSTANCE_BYTES,
   setLiveInstances,
   updateChunkInstances,
@@ -90,6 +92,7 @@ import { frameWork, SQUARES_MIN_SCALE, type Place } from './levels.js';
 import { brickAt, bricksMeeting, bricksWithin, type Hit } from './hit-test.js';
 import { LiveLayer, writeLiveInstance } from './live-layer.js';
 import type { Rect } from './rect.js';
+import { anyShadow, gatherShadows, refreshShadows, type ChunkShadows } from './shadows.js';
 import { Creation } from './creation.js';
 import { Selection } from './selection.js';
 import {
@@ -180,6 +183,14 @@ export interface RenderStats {
   squaresAt: number | undefined;
 }
 
+// A chunk's shadows on the GPU: its bricks that have one, the chunk's instances they are copied
+// from, and their mesh
+interface DrawnShadows {
+  gathered: ChunkShadows;
+  instances: ArrayBuffer;
+  mesh: Mesh<Geometry, Shader>;
+}
+
 /**
  * BoardRenderer
  *
@@ -243,6 +254,7 @@ export class BoardRenderer {
       place: Place;
       mesh: Mesh<Geometry, Shader>;
       strokes: Mesh<Geometry, Shader>[];
+      shadows: DrawnShadows | undefined;
       count: number;
       bytes: number;
     }
@@ -250,6 +262,10 @@ export class BoardRenderer {
   // The live layer, its mesh, and the editing API over it
   private readonly live: LiveLayer;
   private liveMesh: Mesh<Geometry, Shader> | undefined;
+  // The shadows (docs/specs/shadow-and-image-fill.md): a mesh a chunk that has some, and the live
+  // bricks', drawn only while one of them has one
+  private readonly shadowLayer = new Container();
+  private liveShadows: Mesh<Geometry, Shader> | undefined;
   // The brick being drawn with a shape's tool (creation.ts): one instance drawn by the bricks' own
   // shader, so it shows during the drag the shape, look, fill and border the brick takes at the
   // release; written again only when the drag moved it
@@ -560,6 +576,12 @@ export class BoardRenderer {
     this.squareLayer.addChild(this.images.layer);
     this.icons.layer.zIndex = Number.MAX_SAFE_INTEGER;
     this.squareLayer.addChild(this.icons.layer);
+    // The shadows after every box, picture and icon: each falls on those under its brick
+    this.liveShadows = createShadowMesh(this.kit, this.liveMesh.geometry);
+    this.liveShadows.renderable = false;
+    this.shadowLayer.addChild(this.liveShadows);
+    this.shadowLayer.zIndex = Number.MAX_SAFE_INTEGER;
+    this.squareLayer.addChild(this.shadowLayer);
     // The live strokes after the live bricks, the pens' then the highlighters'
     this.liveStrokes = [false, true].map((highlighter) => {
       const mesh = createStrokeMesh(this.strokesKit, new Float32Array(0), highlighter, true);
@@ -888,6 +910,11 @@ export class BoardRenderer {
       destroyStrokeMesh(strokes);
     }
 
+    if (chunk.shadows) {
+      chunk.shadows.mesh.geometry.getBuffer('aRect').destroy();
+      chunk.shadows.mesh.destroy();
+    }
+
     this.stats.gpuBytes -= chunk.bytes;
     this.stats.loadedChunks = this.loaded.size;
   }
@@ -1081,8 +1108,12 @@ export class BoardRenderer {
       sprite.visible = false;
     }
 
-    for (const { mesh, strokes } of this.meshes.values()) {
+    for (const { mesh, strokes, shadows } of this.meshes.values()) {
       mesh.visible = false;
+
+      if (shadows) {
+        shadows.mesh.visible = false;
+      }
 
       for (const stroke of strokes) {
         stroke.visible = false;
@@ -1102,6 +1133,7 @@ export class BoardRenderer {
 
     let drawnSquares = 0;
     let strokeDraws = 0;
+    let shadowDraws = 0;
 
     for (const { cx, cy } of work.squares) {
       const chunk = this.meshes.get(chunkKey(cx, cy));
@@ -1113,6 +1145,11 @@ export class BoardRenderer {
         for (const stroke of chunk.strokes) {
           this.place(stroke, cx, cy, viewport, 1);
           strokeDraws += 1;
+        }
+
+        if (chunk.shadows) {
+          this.place(chunk.shadows.mesh, cx, cy, viewport, 1);
+          shadowDraws += 1;
         }
       }
     }
@@ -1227,6 +1264,8 @@ export class BoardRenderer {
         (drawnTiles > 0 ? 1 : 0) +
         work.squares.length +
         strokeDraws +
+        shadowDraws +
+        (this.liveShadows?.renderable === true ? 1 : 0) +
         liveStrokesShown +
         imageDraws +
         iconDraws +
@@ -1285,6 +1324,11 @@ export class BoardRenderer {
         for (const strokes of chunk.strokes) {
           updateStrokeVertices(strokes);
         }
+
+        if (chunk.shadows) {
+          refreshShadows(chunk.shadows.gathered, chunk.shadows.instances);
+          updateChunkInstances(chunk.shadows.mesh);
+        }
       }
 
       this.texts.invalidate(key);
@@ -1298,9 +1342,18 @@ export class BoardRenderer {
     if (this.live.dirty) {
       this.live.dirty = false;
       setLiveInstances(this.liveMesh, this.live.instances, this.live.count);
+
+      if (this.liveShadows) {
+        this.liveShadows.renderable = anyShadow(this.live.instances, this.live.count);
+      }
     }
 
     this.placeAt(this.liveMesh, this.live.origin.x, this.live.origin.y, viewport, 1);
+
+    if (this.liveShadows) {
+      this.placeAt(this.liveShadows, this.live.origin.x, this.live.origin.y, viewport, 1);
+    }
+
     this.live.markSent();
 
     return this.live.count > 0;
@@ -1670,13 +1723,16 @@ export class BoardRenderer {
       const strokeBytes = next.chunk.strokes
         ? next.chunk.strokes.pen.byteLength + next.chunk.strokes.highlighter.byteLength
         : 0;
+      const shadows = this.addShadows(next.chunk);
+      const shadowBytes = shadows?.gathered.instances.byteLength ?? 0;
       this.meshes.set(next.key, {
         place: next.place,
         mesh,
         strokes,
+        shadows,
         count: instances.byteLength / INSTANCE_BYTES,
-        // Its instances, its ranks (float32, one a brick) and its strokes
-        bytes: instances.byteLength + order.byteLength + strokeBytes,
+        // Its instances, its ranks (float32, one a brick), its strokes and its shadows
+        bytes: instances.byteLength + order.byteLength + strokeBytes + shadowBytes,
       });
       this.texts.add(next.place, instances, texts, order);
       this.chunksVersion += 1;
@@ -1704,7 +1760,7 @@ export class BoardRenderer {
       this.loaded.add(next.key);
       this.loadedRevs.set(next.key, next.place.rev);
       this.stats.loadedChunks = this.loaded.size;
-      this.stats.gpuBytes += instances.byteLength + order.byteLength + strokeBytes;
+      this.stats.gpuBytes += instances.byteLength + order.byteLength + strokeBytes + shadowBytes;
       this.settle();
     } while (performance.now() - start < UPLOAD_BUDGET_MS);
   }
@@ -1730,6 +1786,24 @@ export class BoardRenderer {
       this.squareLayer.addChild(mesh);
       return [mesh];
     });
+  }
+
+  // A chunk's shadows' mesh, when it has some (docs/specs/shadow-and-image-fill.md), its buffer
+  // uploaded now
+  private addShadows(chunk: LoadedChunk): DrawnShadows | undefined {
+    const gathered = gatherShadows(chunk);
+
+    if (!gathered) {
+      return undefined;
+    }
+
+    const geometry = liveGeometry(this.kit, gathered.instances, gathered.index.length);
+    const mesh = createShadowMesh(this.kit, geometry);
+    mesh.visible = false;
+    this.gl.buffer.updateBuffer(geometry.getBuffer('aRect'));
+    this.shadowLayer.addChild(mesh);
+
+    return { gathered, instances: chunk.instances, mesh };
   }
 
   // The canvas drawn again at the screen's density when it changes: a window moved to another

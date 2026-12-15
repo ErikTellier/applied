@@ -1,6 +1,7 @@
 # A shadow on any box, a picture as a box's fill
 
-- **Status:** Approved (2026-12-14), with the proposed answers to the open questions.
+- **Status:** Built (2026-12-15), on `feature/shadow-and-image-fill`, its bench not run yet; see
+  As built.
 - **Depends on:** images (`docs/specs/images.md`), notes' shadow (`docs/specs/note.md`), shape
   settings and free values, the Storage of `docs/specs/figma-like-pocs.md` (`shadow`, `imageFit`,
   `image` on a box). Wave 2.
@@ -70,3 +71,40 @@ None.
 
 - `pnpm check`, `pnpm check:full`, `pnpm bench:quick` (rendering).
 - In the running app: a card with a shadow, an avatar and a product photo, zoomed and turned.
+
+## As built
+
+The bench has not been run yet (criterion 3): its scenarios on rendering, pictures and selection
+are to be run once the machine is quiet.
+
+- **A pass of its own for the shadows**, rather than the brick shader's note shadow with a wider
+  quad: a wider quad and its distances would have been paid by every brick. `shadows.ts` gathers a
+  chunk's bricks with a shadow from its extras, and `board-bricks.ts`' `SHADOW_PASS` draws them as
+  a second mesh, over the same outline function. A chunk without shadows has no mesh, and the
+  bricks' quad is unchanged. A note's fixed shadow is drawn as before; a mark in the border's byte
+  (`OWN_SHADOW_FLAG`) turns it off for a note that has its own, and it returns with that one
+  removed.
+- **The order:** the shadows are drawn after the bricks, the pictures and the icons, at their
+  brick's depth, so a shadow falls on what is below its brick and never on what is above. It also
+  falls over the lower bricks' border, not over the lower texts, drawn after it.
+- **The offsets turn with the brick**, as a note's shadow does. A shadow is not drawn where its box
+  is under 2 px, or its reach under half a pixel.
+- **An icon's shadow is its silhouette's** (`board-icons.ts`), its blur made of samples; the
+  thumbnails paint the one of its square.
+- **Picture fills** (`board-picture-fills.ts`): a box with a hash leaves the bricks' mesh (a mark,
+  `PICTURE_FLAG`) and is drawn by the pictures' layer, with the bricks' own outline and border
+  code and the picture within. Its average colour stands in until it is loaded and past
+  `MAX_TEXTURED`, over the whole box even when contained. The picture takes the fill's opacity.
+- **Which shapes take a picture:** rectangles with every figure, ellipses, and now diamonds
+  (`hasImageFill` / `has_image_fill`, a rule of the code alone: no migration). Notes and frames
+  still refuse one.
+- **Dropping:** one picture dropped on an unlocked box fills it. Several at once, or a paste, land
+  as pictures, as before.
+- **The inspector:** the Shadow section has + (Medium), the presets, the colour with its opacity,
+  X, Y and the blur. An opaque colour chosen keeps the shadow's opacity. Each new pair of colour and
+  opacity is a colour of the board (docs/specs/free-values.md), numbered by the server first.
+- **The server:** `raster.rs` (tiles) and `thumbs.rs` (thumbnails) paint a filled box in its
+  picture's average colour within its outline; the thumbnails also paint the shadows.
+  `PAINT_VERSION` is 4, so the thumbnails kept are painted again.
+- **Limit:** a shadow of offsets 0, no blur and the Ink packs to 0, which means none; it would not
+  show anyway.

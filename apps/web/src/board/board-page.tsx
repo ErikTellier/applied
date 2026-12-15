@@ -688,6 +688,10 @@ function Shell({
       on.originalProportions();
       keyboardBack();
     },
+    onPictureFill: (file) => {
+      on.fillWithPicture(file);
+      keyboardBack();
+    },
     onReplaceIcon: () => {
       on.openLibrary('replace');
     },

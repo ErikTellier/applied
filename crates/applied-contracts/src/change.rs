@@ -109,12 +109,12 @@ pub struct BrickFields {
 /// (docs/specs/container-layout.md); corners, a slant and
 /// points are a rectangle's, a fill opacity a filled shape's, and a rectangle or an ellipse may be
 /// 8 a side (docs/specs/shape-settings.md); a stroke, an image and an icon have no rich text
-/// (docs/specs/rich-text.md); a rectangle (its figures too) and an ellipse may hold a picture, as
-/// their fill, and its fit (docs/specs/figma-like-pocs.md)
+/// (docs/specs/rich-text.md); a rectangle (its figures too), an ellipse and a diamond may hold
+/// a picture, as their fill, and its fit (docs/specs/shadow-and-image-fill.md)
 pub fn brick_rule(brick: &BrickFields, was: Option<u8>) -> Option<&'static str> {
-    // A picture fills a rectangle or an ellipse too (docs/specs/figma-like-pocs.md)
+    // A picture fills a box's shapes too (docs/specs/shadow-and-image-fill.md)
     if brick.image_fit != 0 && !has_image_fill(brick.shape) {
-        return Some("only a rectangle or an ellipse has an image fit");
+        return Some("only a rectangle, an ellipse or a diamond has an image fit");
     }
 
     if brick.inside.is_some_and(|inside| inside != 0) && brick.shape != SHAPE_CARD {
@@ -169,7 +169,7 @@ pub fn brick_rule(brick: &BrickFields, was: Option<u8>) -> Option<&'static str> 
     }
 
     if !brick.image.is_empty() && !has_image_fill(brick.shape) {
-        return Some("only an image, a rectangle or an ellipse has a hash");
+        return Some("only an image, a rectangle, an ellipse or a diamond has a hash");
     }
 
     let icon = brick.shape == SHAPE_ICON;

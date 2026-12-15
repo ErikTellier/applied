@@ -12,12 +12,14 @@
 // (docs/specs/shape-settings.md) paints the pixels whose centre lies in its outline (look.rs), and
 // a shape with a fill opacity blends its fill at it over what is under it. A rich free text
 // (docs/specs/rich-text.md) paints a bar a line instead of its box, a title's thicker, a divider's
-// thin and across it; a rich frame's title is the bar of its line, its markers not counted.
+// thin and across it; a rich frame's title is the bar of its line, its markers not counted. A box
+// filled with a picture (docs/specs/shadow-and-image-fill.md) paints the picture's average colour in
+// its outline; a shadow is left out, less than a pixel wide at a tile's scale.
 
 use applied_contracts::brick::{
     ALIGN_LEFT, ALIGN_RIGHT, BRICK_FILLS, Bricks, FRAME_TITLE_GAP, Paints, SHAPE_DIAMOND,
     SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT,
-    angle_of, text_units, turned_box,
+    angle_of, has_image_fill, text_units, turned_box,
 };
 use applied_contracts::chunk::CELL_SIZE;
 use applied_contracts::look::{
@@ -103,6 +105,8 @@ pub fn paint_tile(
                 OWN_COLOURED_ICON
             } else if shape == SHAPE_ICON {
                 tint(paints.color(bricks.color[i]) >> 8, ICON_TINT)
+            } else if is_pictured(bricks, i) {
+                bricks.image_average.get(i).copied().unwrap_or(0xff_ffff)
             } else {
                 // The preview paints a fill opaque: its opacity is the look's
                 // (docs/specs/free-values.md)
@@ -180,6 +184,15 @@ pub fn paint_tile(
     }
 
     pixels
+}
+
+/// is_pictured
+///
+/// Args:    bricks: bricks, i: one of them
+/// Returns: whether it is a box filled with a picture (docs/specs/shadow-and-image-fill.md), painted
+///          in the picture's average colour; not a picture itself, whose shape says it
+pub fn is_pictured(bricks: &Bricks, i: usize) -> bool {
+    has_image_fill(bricks.shape[i]) && bricks.image.get(i).is_some_and(|hash| !hash.is_empty())
 }
 
 // The bar a frame's title paints above it, from the frame's top-left corner, in board units: as
@@ -761,6 +774,31 @@ mod tests {
         bricks.x[0] = 4000.0;
         let tile = paint_tile(&bricks, &Paints::default(), 0.0, 0.0).unwrap();
         assert_eq!(&tile[at..at + 4], &[0xdc, 0xe8, 0xff, 128]);
+    }
+
+    #[test]
+    fn paints_a_box_filled_with_a_picture_in_its_average_inside_its_outline() {
+        let mut bricks = Bricks::default();
+        bricks.push(&Brick {
+            x: 0.0,
+            y: 0.0,
+            width: 1024.0,
+            height: 1024.0,
+            fill: 2,
+            shape: SHAPE_ELLIPSE,
+            image: "ab".repeat(32),
+            image_average: 0x12_34_56,
+            ..Brick::default()
+        });
+        let tile = paint_tile(&bricks, &Paints::default(), 0.0, 0.0).unwrap();
+        let side = (1024.0 / UNITS_PER_PX) as usize;
+        let pixel = |column: usize, row: usize| {
+            let at = (row * TILE_PX + column) * CHANNELS;
+            [tile[at], tile[at + 1], tile[at + 2], tile[at + 3]]
+        };
+        assert_eq!(pixel(side / 2, side / 2), [0x12, 0x34, 0x56, 255]);
+        // The corner of its box, out of the ellipse
+        assert_eq!(pixel(0, 0)[3], 0);
     }
 
     #[test]

@@ -881,6 +881,9 @@ export const paintHex = (kind: PaintKind, value: number): string =>
  *   - set:     called with a paint
  *   - opacity: the opacity's value and setter, where the selection has one
  *   - remove:  what − does, where taking the colour away has a meaning
+ *   - hex:     what the row reads, when it is not the paint's whole hex (a shadow's colour, whose
+ *              opacity stands beside it)
+ *   - more:    an entry under the colours, for a fill that is not one ("Picture…")
  *
  * Returns: the row: a swatch opening today's picker (the theme's colours, the board's own and +),
  *          the hex, the opacity; then − where it applies
@@ -896,6 +899,8 @@ export function ColourRow({
   set,
   opacity,
   remove,
+  hex,
+  more,
 }: {
   label: string;
   field: 'fill' | 'color';
@@ -907,6 +912,8 @@ export function ColourRow({
   set: (paint: number) => void;
   opacity?: { value: Common<number>; set: (percent: number) => void } | undefined;
   remove?: { label: string; press: () => void } | undefined;
+  hex?: string | undefined;
+  more?: { label: string; press: () => void } | undefined;
 }): ReactElement {
   const [button, setButton] = useState<HTMLButtonElement | null>(null);
   const [open, setOpen] = useState(false);
@@ -931,7 +938,7 @@ export function ColourRow({
           }}
         />
         <span className={mixed ? 'insp-hex insp-muted' : 'insp-hex'} aria-hidden="true">
-          {mixed ? 'Mixed' : paintHex(kind, value)}
+          {mixed ? 'Mixed' : (hex ?? paintHex(kind, value))}
         </span>
         <span className="insp-grow" />
         {opacity && <OpacityField label={`${label} opacity`} {...opacity} />}
@@ -959,6 +966,18 @@ export function ColourRow({
             }}
           />
           <CustomColours field={field} value={value} onPick={set} />
+          {more && (
+            <button
+              type="button"
+              className="insp-text-button"
+              onClick={() => {
+                setOpen(false);
+                more.press();
+              }}
+            >
+              {more.label}
+            </button>
+          )}
         </Popover>
       )}
     </div>
@@ -1074,6 +1093,12 @@ export const ICONS = {
   ratio: (): ReactElement => (
     <Glyph>
       <path d="M6.5 9.5 9.5 6.5M5 7.5l-1.5 1.5a2 2 0 0 0 3 3L8 10.5M11 8.5l1.5-1.5a2 2 0 0 0-3-3L8 5.5" />
+    </Glyph>
+  ),
+  blur: (): ReactElement => (
+    <Glyph>
+      <circle cx="8" cy="8" r="2" />
+      <path d="M8 2.5v.01M8 13.5v.01M2.5 8h.01M13.5 8h.01M4.1 4.1h.01M11.9 4.1h.01M4.1 11.9h.01M11.9 11.9h.01" />
     </Glyph>
   ),
   corners: (): ReactElement => (

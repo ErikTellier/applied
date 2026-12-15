@@ -6,8 +6,11 @@
 // within a memory budget), one draw each; the others, and those whose texture is not loaded yet,
 // are drawn in their average colour, all in one instanced draw. Positions are from the live
 // layer's origin, a chunk's corner near the view's centre, so they stay small and precise; a
-// buffer is sent to the GPU only when what it holds changed.
-import { borderHalves } from '@applied/contracts/brick';
+// buffer is sent to the GPU only when what it holds changed. A box filled with a picture
+// (docs/specs/shadow-and-image-fill.md) is found by the same walk, its texture taken from the same
+// cache and counted with the pictures'; it is drawn whole, cut to its outline, by
+// board-picture-fills.ts.
+import { borderHalves, NO_IMAGE, SHAPE_IMAGE } from '@applied/contracts/brick';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import {
   Buffer,
@@ -21,9 +24,12 @@ import {
   State,
   Texture,
 } from 'pixi.js';
+import { LIVE_INSTANCE_BYTES } from './board-bricks.js';
+import { PictureFills, type FilledBox } from './board-picture-fills.js';
 import { depthRank, DEPTH_GLSL } from './depth.js';
-import { angleAt, borderHalvesAt, COLOR_OFFSET, INSTANCE_BYTES } from './gpu-layout.js';
+import { angleAt, borderHalvesAt, COLOR_OFFSET, INSTANCE_BYTES, shapeAt } from './gpu-layout.js';
 import { ImageCache, imageUrl, levelFor, type Loaded } from './image-cache.js';
+import { pictureSpan } from './images.js';
 import { isImage, type BakedChunk, type LiveLayer } from './live-layer.js';
 import { boardPaints, PALETTES_GLSL } from './palette-glsl.js';
 import type { Rect } from './rect.js';
@@ -40,6 +46,9 @@ export const MIN_TEXTURED_PX = 12;
 
 // A chunk's instance: its floats
 const CHUNK_FLOATS = INSTANCE_BYTES / 4;
+
+// A live brick's words
+const LIVE_WORDS = LIVE_INSTANCE_BYTES / 4;
 
 // The quad's corners (a unit square) and its two triangles
 const QUAD_CORNERS = Float32Array.of(0, 0, 1, 0, 1, 1, 0, 1);
@@ -144,6 +153,15 @@ interface ImageItem {
   average: number;
 }
 
+// A chunk's instances as floats, bytes, shorts and words, and its boxes whose picture is contained
+interface ChunkViews {
+  floats: Float32Array;
+  bytes: Uint8Array;
+  shorts: Uint16Array;
+  words: Uint32Array;
+  contained: ReadonlySet<number>;
+}
+
 // A mesh drawing one picture with its texture: its instance (as floats, bytes and words, views
 // made once) and its texture
 interface TexturedSlot {
@@ -192,6 +210,20 @@ export class BoardImages {
   };
   private flatCount = 0;
   private texturedCount = 0;
+  // The boxes filled with a picture, the one the walk writes, and each picture's proportions
+  // (its width over its height), known once one of its textures was loaded
+  private readonly fills = new PictureFills();
+  private readonly box: FilledBox = {
+    words: new Uint32Array(0),
+    at: 0,
+    x: 0,
+    y: 0,
+    order: 0,
+    average: 0,
+    spanX: 1,
+    spanY: 1,
+  };
+  private readonly ratios = new Map<string, number>();
   // The frame's view, for the walk: the visible rect from the origin, the scale in device pixels
   // and the view's centre from the origin
   private left = 0;
@@ -201,11 +233,10 @@ export class BoardImages {
   private pixels = 1;
   private centreX = 0;
   private centreY = 0;
-  // A chunk's instances as floats and bytes, made once a chunk
-  private readonly views = new WeakMap<
-    ArrayBuffer,
-    { floats: Float32Array; bytes: Uint8Array; shorts: Uint16Array }
-  >();
+  // Made once a chunk
+  private readonly views = new WeakMap<ArrayBuffer, ChunkViews>();
+  // The live bricks' instances as words, made again when their buffer grew
+  private liveWords = new Uint32Array(0);
 
   constructor(
     requestFrame: () => void,
@@ -220,7 +251,7 @@ export class BoardImages {
       requestFrame,
     );
     this.flatMesh = this.mesh(this.flat, 0, undefined);
-    this.layer.addChild(this.flatMesh);
+    this.layer.addChild(this.flatMesh, this.fills.layer);
   }
 
   /**
@@ -234,7 +265,8 @@ export class BoardImages {
    *   - scale:   the view's, screen pixels a board unit; ratio: device pixels a screen pixel
    *   - centre:  the view's centre on the board
    *
-   * Returns: the draws made (one for the pictures in their colour, one a picture textured)
+   * Returns: the draws made (one for the pictures in their colour, one a picture textured, and the
+   *          same for the boxes filled with one)
    */
   update(
     squares: readonly { cx: number; cy: number }[],
@@ -254,6 +286,7 @@ export class BoardImages {
     this.centreY = centre.y - origin.y;
     this.flatCount = 0;
     this.texturedCount = 0;
+    this.fills.begin();
     this.cache.begin();
 
     for (const { cx, cy } of squares) {
@@ -264,10 +297,14 @@ export class BoardImages {
       }
     }
 
+    if (this.liveWords.buffer !== live.instances.buffer) {
+      this.liveWords = new Uint32Array(live.instances.buffer);
+    }
+
     for (const brick of live.drawn) {
       const fields = brick.fields;
 
-      if (!fields || !isImage(fields)) {
+      if (!fields || (!isImage(fields) && fields.image === NO_IMAGE)) {
         continue;
       }
 
@@ -282,7 +319,15 @@ export class BoardImages {
       item.color = fields.color;
       item.hash = fields.image;
       item.average = this.averages.get(fields.image) ?? 0xdde1e6;
-      this.draw(item);
+
+      if (isImage(fields)) {
+        this.draw(item);
+      } else {
+        this.box.words = this.liveWords;
+        this.box.at = brick.slot * LIVE_WORDS;
+        this.box.order = fields.order;
+        this.fill(item, fields.imageFit === 1);
+      }
     }
 
     this.cache.end();
@@ -296,7 +341,7 @@ export class BoardImages {
       }
     }
 
-    return (this.flatCount > 0 ? 1 : 0) + this.texturedCount;
+    return (this.flatCount > 0 ? 1 : 0) + this.texturedCount + this.fills.end();
   }
 
   /** The textures held, in bytes. */
@@ -304,9 +349,9 @@ export class BoardImages {
     return this.cache.bytes;
   }
 
-  /** The pictures drawn with their texture on the last frame. */
+  /** The pictures drawn with their texture on the last frame, the boxes filled with one too. */
   get texturedDrawn(): number {
-    return this.texturedCount;
+    return this.texturedCount + this.fills.texturedCount;
   }
 
   /**
@@ -334,11 +379,15 @@ export class BoardImages {
         floats: new Float32Array(chunk.instances),
         bytes: new Uint8Array(chunk.instances),
         shorts: new Uint16Array(chunk.instances),
+        words: new Uint32Array(chunk.instances),
+        contained: new Set(
+          chunk.extras?.index.filter((_, n) => ((chunk.extras?.fit[n] ?? 0) & 1) !== 0),
+        ),
       };
       this.views.set(chunk.instances, views);
     }
 
-    const { floats, bytes, shorts } = views;
+    const { floats, bytes, shorts, words, contained } = views;
     const chunkX = chunk.cx * CHUNK_SIZE - origin.x;
     const chunkY = chunk.cy * CHUNK_SIZE - origin.y;
     const item = this.item;
@@ -363,13 +412,64 @@ export class BoardImages {
       item.color = bytes[at * 4 + COLOR_OFFSET] ?? 0;
       item.hash = images.hashes[picture] ?? '';
       item.average = images.averages[picture] ?? 0;
-      this.draw(item);
+
+      if (shapeAt(bytes, i) === SHAPE_IMAGE) {
+        this.draw(item);
+      } else {
+        this.box.words = words;
+        this.box.at = at;
+        this.box.order = chunk.order[i] ?? 0;
+        this.fill(item, contained.has(i));
+      }
     }
   }
 
-  // A picture in view drawn: with its texture when large enough on the screen and loaded (or a
-  // level near it), else in its colour
-  private draw(item: ImageItem): void {
+  // A box filled with a picture in view drawn, with its texture as a picture is, its proportions
+  // taken from the texture itself
+  private fill(item: ImageItem, contain: boolean): void {
+    if (!this.inView(item)) {
+      return;
+    }
+
+    let ratio = this.ratios.get(item.hash);
+    let span = pictureSpan(item.width, item.height, ratio, contain);
+    let texture = this.textureOf(item, span);
+
+    if (texture && ratio === undefined) {
+      // The first texture met of this picture tells its proportions, and so the level it needs
+      ratio = texture.source.width / texture.source.height;
+      this.ratios.set(item.hash, ratio);
+      span = pictureSpan(item.width, item.height, ratio, contain);
+      texture = this.textureOf(item, span);
+    }
+
+    const box = this.box;
+    box.x = item.x;
+    box.y = item.y;
+    box.average = item.average;
+    box.spanX = span.x;
+    box.spanY = span.y;
+    this.fills.add(box, texture);
+  }
+
+  // The texture to draw a picture with, its box spanning a share of its sides: undefined when it
+  // is too small on the screen, not loaded yet, or past the textured draws a frame may take
+  private textureOf(item: ImageItem, span?: { x: number; y: number }): Texture | undefined {
+    const side = Math.max(item.width / (span?.x ?? 1), item.height / (span?.y ?? 1)) * this.pixels;
+
+    if (side < MIN_TEXTURED_PX || this.texturedDrawn >= MAX_TEXTURED || item.hash === '') {
+      return undefined;
+    }
+
+    const distance = Math.hypot(
+      item.x + item.width / 2 - this.centreX,
+      item.y + item.height / 2 - this.centreY,
+    );
+    return this.cache.want(item.hash, levelFor(side), distance);
+  }
+
+  // Whether a picture's box, turned, may be in the view
+  private inView(item: ImageItem): boolean {
     // The circle holding the brick turned, against the view
     const halfX = item.width / 2;
     const halfY = item.height / 2;
@@ -377,22 +477,22 @@ export class BoardImages {
     const cx = item.x + halfX;
     const cy = item.y + halfY;
 
-    if (
-      cx + reach < this.left ||
-      cx - reach > this.right ||
-      cy + reach < this.top ||
-      cy - reach > this.bottom
-    ) {
+    return (
+      cx + reach >= this.left &&
+      cx - reach <= this.right &&
+      cy + reach >= this.top &&
+      cy - reach <= this.bottom
+    );
+  }
+
+  // A picture in view drawn: with its texture when large enough on the screen and loaded (or a
+  // level near it), else in its colour
+  private draw(item: ImageItem): void {
+    if (!this.inView(item)) {
       return;
     }
 
-    const side = Math.max(item.width, item.height) * this.pixels;
-    let texture: Texture | undefined;
-
-    if (side >= MIN_TEXTURED_PX && this.texturedCount < MAX_TEXTURED && item.hash !== '') {
-      const distance = Math.hypot(cx - this.centreX, cy - this.centreY);
-      texture = this.cache.want(item.hash, levelFor(side), distance);
-    }
+    const texture = this.textureOf(item);
 
     if (texture) {
       this.drawTextured(item, texture);

@@ -42,6 +42,7 @@ import {
   FillSection,
   LayoutSection,
   nearestIndex,
+  ShadowSection,
   StrokeSection,
   TextSection,
   type Edit,
@@ -193,6 +194,7 @@ export function FramePanel({ state, edit }: PanelProps): ReactElement {
       <LayoutSection state={state} edit={edit} turns={false} />
       <FillSection state={state} edit={edit} />
       <StrokeSection state={state} edit={edit} />
+      <ShadowSection state={state} edit={edit} />
       <TextSection state={state} edit={edit} title />
     </>
   );
