@@ -25,6 +25,8 @@
 // An arrow is a line ARROW_PX thick, without its heads nor its label. One with values of its own
 // (docs/specs/arrow-free-values.md) shows them: its line as wide as it is set (no thinner than the
 // others for its width), its dots, its colour's opacity, and its label where it can be read.
+// A brick's shadow (docs/specs/shadow-and-image-fill.md) is painted before it, around its outline,
+// and a box filled with a picture is painted in the picture's average colour, as a picture is.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
@@ -33,10 +35,10 @@ use applied_contracts::arrow::{
     ARROW_THIN, ArrowFields, ROUTE_ELBOW, SIDE_E, SIDE_N, SIDE_S, SIDE_W,
 };
 use applied_contracts::brick::{
-    ALIGN_CENTER, BORDER_WIDTHS, Brick, Bricks, INSIDE_ORIGIN, INSIDE_PAD, INSIDE_SIDE, Paints,
-    SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_RECTANGLE,
-    SHAPE_STROKE, SHAPE_TEXT, angle_of, angle_step, inside_at, inside_origin, text_size_code,
-    text_units, turned_box,
+    ALIGN_CENTER, BORDER_WIDTHS, Brick, Bricks, INSIDE_ORIGIN, INSIDE_PAD, INSIDE_SIDE, NO_SHADOW,
+    Paints, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_RECTANGLE,
+    SHAPE_STROKE, SHAPE_TEXT, Shadow, angle_of, angle_step, inside_at, inside_origin,
+    text_size_code, text_units, turned_box, unpack_shadow,
 };
 use applied_contracts::chunk::{CHUNK_SIZE, cell_of};
 use applied_contracts::look::{
@@ -55,7 +57,9 @@ use crate::lettering::{
 };
 use crate::palette::{PaletteImage, to_palette_image};
 use crate::png::{FAST, decode_png, encode_png};
-use crate::raster::{HIGHLIGHTER_TINT, ICON_TINT, TEXT_BAR, is_rich, rich_bars, tint, title_bar};
+use crate::raster::{
+    HIGHLIGHTER_TINT, ICON_TINT, TEXT_BAR, is_pictured, is_rich, rich_bars, tint, title_bar,
+};
 
 /// A thumbnail's long side, in pixels.
 pub const THUMB_SIDE: usize = 384;
@@ -93,7 +97,8 @@ const TEXT_MIN_PX: f64 = 3.0;
 
 // The way thumbnails are painted: a change of it paints every inside again, as their sources
 // have not changed (2: the bricks' texts written; 3: the looks' outlines and opacities,
-// docs/specs/shape-settings.md; 4: the texts' fonts and line heights, docs/specs/typography.md)
+// docs/specs/shape-settings.md; 4: the texts' fonts and line heights, docs/specs/typography.md,
+// the shadows and the boxes filled with a picture, docs/specs/shadow-and-image-fill.md)
 const PAINT_VERSION: u32 = 4;
 
 /// Portal
@@ -704,7 +709,7 @@ fn region_bricks(connection: &Connection, inside: u32) -> Result<(Vec<i64>, Bric
     );
     let mut statement = connection.prepare_cached(
         "SELECT id, x, y, width, height, fill, text, text_size, shape, color, points, angle,
-         (SELECT average FROM image WHERE image.hash = brick.image), inside, align, look, rich, text_px FROM brick
+         (SELECT average FROM image WHERE image.hash = brick.image), inside, align, look, rich, text_px, image, shadow FROM brick
          WHERE cell_y BETWEEN ?1 AND ?2 AND cell_x BETWEEN ?3 AND ?4 ORDER BY ord, id",
     )?;
     let mut rows = statement.query(params![y0, y1, x0, x1])?;
@@ -731,6 +736,8 @@ fn region_bricks(connection: &Connection, inside: u32) -> Result<(Vec<i64>, Bric
             look: row.get(15)?,
             rich: row.get(16)?,
             text_px: row.get(17)?,
+            image: row.get::<_, Option<String>>(18)?.unwrap_or_default(),
+            shadow: row.get(19)?,
             ..Brick::default()
         });
     }
@@ -837,6 +844,18 @@ fn paint_inside(
             let angle = angle_of(bricks.angle[i]);
             let place = (x, y, width, height);
 
+            if let Some(shadow) = shadow_of(bricks, i) {
+                let seen = Seen::of(bricks, i, scale);
+                canvas.shadow(
+                    place,
+                    angle,
+                    shape,
+                    (shadow, paints.color(shadow.color)),
+                    scale,
+                    &seen,
+                );
+            }
+
             match shape {
                 SHAPE_STROKE => {
                     let (points, line) = stroke_points(&bricks.points[i]);
@@ -889,11 +908,17 @@ fn paint_inside(
                 }
                 _ => {
                     let seen = Seen::of(bricks, i, scale);
+                    // A box filled with a picture as its average colour, as a picture is
+                    let fill = if is_pictured(bricks, i) {
+                        bricks.image_average[i]
+                    } else {
+                        paints.fill_rgb(bricks.fill[i])
+                    };
                     canvas.shape(
                         place,
                         angle,
                         shape,
-                        paints.fill_rgb(bricks.fill[i]),
+                        fill,
                         Some((OUTLINE, outline)),
                         Some(&seen),
                     );
@@ -1132,6 +1157,19 @@ fn contents_bounds(bricks: &Bricks, lines: &[Line]) -> Option<[f64; 4]> {
         let (width, height) = (f64::from(bricks.width[i]), f64::from(bricks.height[i]));
         let (left, top, right, bottom) = turned_box(x, y, width, height, angle_of(bricks.angle[i]));
         add(left, top, right, bottom);
+
+        // Its shadow too, so the picture's edge does not cut it
+        if let Some(shadow) = shadow_of(bricks, i) {
+            let reach = shadow_reach(shadow);
+            let (left, top, right, bottom) = turned_box(
+                x - reach,
+                y - reach,
+                width + reach * 2.0,
+                height + reach * 2.0,
+                angle_of(bricks.angle[i]),
+            );
+            add(left, top, right, bottom);
+        }
 
         if bricks.shape[i] == SHAPE_FRAME
             && let Some((dx, dy, bar_width, bar_height)) = title_bar(bricks, i)
@@ -1399,6 +1437,65 @@ impl Canvas {
 
             if column < self.width && row < self.height {
                 self.set(column, row, outline.map_or(fill_rgba, |_| outline_rgba));
+            }
+        }
+    }
+
+    // A brick's shadow, its colour 0xRRGGBBAA (docs/specs/shadow-and-image-fill.md), as the board's
+    // shader draws it: the shape moved by the offset and blurred on both sides of its edge, outside
+    // the shape alone, blended over what is there. `seen` holds a rectangle's outline, if any
+    fn shadow(
+        &mut self,
+        place: (f64, f64, f64, f64),
+        angle: f64,
+        shape: u8,
+        (shadow, color): (Shadow, u32),
+        scale: f64,
+        seen: &Seen,
+    ) {
+        let (x, y, width, height) = place;
+        let reach = shadow_reach(shadow) * scale;
+        let (left, top, right, bottom) = turned_box(
+            x - reach,
+            y - reach,
+            width + reach * 2.0,
+            height + reach * 2.0,
+            angle,
+        );
+        let (sin, cos) = (angle * std::f64::consts::TAU).sin_cos();
+        let (center_x, center_y) = (x + width / 2.0, y + height / 2.0);
+        let half = ((width / 2.0).max(0.5), (height / 2.0).max(0.5));
+        let distance = |dx: f64, dy: f64| {
+            seen.distance(dx, dy)
+                .unwrap_or_else(|| shape_distance(shape, dx, dy, half.0, half.1))
+        };
+        let (drop_x, drop_y) = (f64::from(shadow.x) * scale, f64::from(shadow.y) * scale);
+        // A sharp shadow's edge is smoothed over a pixel
+        let blur = (f64::from(shadow.blur) * scale).max(0.5);
+        let alpha = f64::from(color & 0xff) / 255.0;
+        let rgba = rgba_of(color >> 8);
+        let x0 = left.floor().max(0.0) as usize;
+        let y0 = top.floor().max(0.0) as usize;
+        let x1 = (right.ceil().max(0.0) as usize).min(self.width);
+        let y1 = (bottom.ceil().max(0.0) as usize).min(self.height);
+
+        for row in y0..y1 {
+            for column in x0..x1 {
+                let (px, py) = (column as f64 + 0.5 - center_x, row as f64 + 0.5 - center_y);
+                let dx = px * cos + py * sin;
+                let dy = py * cos - px * sin;
+
+                if distance(dx, dy) <= 0.0 {
+                    continue;
+                }
+
+                let share =
+                    ((distance(dx - drop_x, dy - drop_y) + blur) / (2.0 * blur)).clamp(0.0, 1.0);
+                let shade = alpha * (1.0 - share * share * (3.0 - 2.0 * share));
+
+                if shade > 0.0 {
+                    self.blend(column, row, rgba, shade);
+                }
             }
         }
     }
@@ -1770,6 +1867,49 @@ fn within(shape: u8, dx: f64, dy: f64, half_x: f64, half_y: f64) -> bool {
     }
 }
 
+// The signed distance from a point of a shape's own frame (from its centre) to its outline, its half
+// axes given: negative inside; an ellipse's to first order, as the board's shader
+fn shape_distance(shape: u8, dx: f64, dy: f64, half_x: f64, half_y: f64) -> f64 {
+    match shape {
+        SHAPE_ELLIPSE => {
+            let k0 = (dx / half_x).hypot(dy / half_y);
+            let k1 = (dx / (half_x * half_x)).hypot(dy / (half_y * half_y));
+
+            if k0 < 1e-4 {
+                -half_x.min(half_y)
+            } else {
+                k0 * (k0 - 1.0) / k1
+            }
+        }
+        SHAPE_DIAMOND => {
+            // To the nearest side's segment
+            let (x, y) = (dx.abs(), dy.abs());
+            let (bx, by) = (half_x - 2.0 * x, half_y - 2.0 * y);
+            let length = half_x * half_x + half_y * half_y;
+            let t = ((bx * half_x - by * half_y) / length).clamp(-1.0, 1.0);
+            let distance = (x - 0.5 * half_x * (1.0 - t)).hypot(y - 0.5 * half_y * (1.0 + t));
+            distance * (x * half_y + y * half_x - half_x * half_y).signum()
+        }
+        _ => {
+            let (x, y) = (dx.abs() - half_x, dy.abs() - half_y);
+            x.max(0.0).hypot(y.max(0.0)) + x.max(y).min(0.0)
+        }
+    }
+}
+
+// A brick's shadow, if it has one to paint: a free text and a stroke have none
+fn shadow_of(bricks: &Bricks, i: usize) -> Option<Shadow> {
+    let shadow = bricks.shadow.get(i).copied().unwrap_or(NO_SHADOW);
+
+    (shadow != NO_SHADOW && !matches!(bricks.shape[i], SHAPE_TEXT | SHAPE_STROKE))
+        .then(|| unpack_shadow(shadow))
+}
+
+// How far a shadow reaches past its brick's box, in board units: its blur and its larger offset
+fn shadow_reach(shadow: Shadow) -> f64 {
+    f64::from(shadow.blur) + f64::from(shadow.x.unsigned_abs().max(shadow.y.unsigned_abs()))
+}
+
 fn rgba_of(color: u32) -> [u8; 4] {
     [(color >> 16) as u8, (color >> 8) as u8, color as u8, 255]
 }
@@ -1990,6 +2130,68 @@ mod tests {
         // A preset's label stays out of the thumbnails, as before
         let before = arrow_painted(|arrow| arrow.text = "HH".into(), &paints);
         assert!(red_at(&before, 200.0, 0.0) < 0x40);
+    }
+
+    #[test]
+    fn paints_a_shadow_around_its_brick_and_a_filled_box_in_its_pictures_average() {
+        use applied_contracts::brick::pack_shadow;
+
+        // A board's own black at 50 %
+        let paints = Paints::new(&[(9, 0x00_00_00_80)]);
+        let shadow = pack_shadow(Shadow {
+            x: 0,
+            y: 40,
+            blur: 20,
+            color: 9,
+        });
+        let painted = |shadow: u32, shape: u8, image: &str| {
+            let mut bricks = Bricks::default();
+            bricks.push(&Brick {
+                x: 0.0,
+                y: 0.0,
+                width: 400.0,
+                height: 400.0,
+                shape,
+                shadow,
+                image: image.to_owned(),
+                image_average: 0x12_34_56,
+                ..Brick::default()
+            });
+            paint_inside(
+                1,
+                &bricks,
+                &[1],
+                &[],
+                &paints,
+                &HashMap::new(),
+                0xffffff,
+                None,
+            )
+            .expect("a picture")
+        };
+        let red = |painted: &Painted, x: f64, y: f64| {
+            let scale = painted.width as f64 / (painted.bounds[2] - painted.bounds[0]);
+            let column = ((x - painted.bounds[0]) * scale) as usize;
+            let row = ((y - painted.bounds[1]) * scale) as usize;
+            painted.pixels[(row * painted.width + column) * CHANNELS]
+        };
+
+        let shaded = painted(shadow, SHAPE_RECTANGLE, "");
+        // Its bounds hold the shadow
+        assert!(shaded.bounds[3] >= 460.0);
+        // Below the box half black, above it nothing, and nothing through the white box
+        assert!((0x7c..=0x84).contains(&red(&shaded, 200.0, 410.0)));
+        assert_eq!(red(&shaded, 200.0, -10.0), 0xff);
+        assert_eq!(red(&shaded, 200.0, 380.0), 0xff);
+
+        // A free text has none
+        let text = painted(shadow, SHAPE_TEXT, "");
+        assert!(text.bounds[3] < 460.0);
+
+        // An ellipse filled with a picture: its average in it, the ground at its box's corner
+        let pictured = painted(0, SHAPE_ELLIPSE, &"ab".repeat(32));
+        assert_eq!(red(&pictured, 200.0, 200.0), 0x12);
+        assert_eq!(red(&pictured, 10.0, 10.0), 0xff);
     }
 
     #[test]

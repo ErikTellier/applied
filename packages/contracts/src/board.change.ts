@@ -180,8 +180,8 @@ export interface BrickFields {
  * (docs/specs/container-layout.md); corners, a slant and points are a rectangle's, a
  * fill opacity a filled shape's, and a rectangle or an ellipse may be 8 a side
  * (docs/specs/shape-settings.md); a stroke, an image and an icon have no rich text
- * (docs/specs/rich-text.md); a rectangle (its figures too) and an ellipse may hold a picture, as
- * their fill, and its fit (docs/specs/figma-like-pocs.md).
+ * (docs/specs/rich-text.md); a rectangle (its figures too), an ellipse and a diamond may hold a
+ * picture, as their fill, and its fit (docs/specs/shadow-and-image-fill.md).
  * The text, the points, the angle, the image, the inside, the layout, the look, the rich flag and
  * the image fit are checked only when given (an update may leave them).
  */
@@ -195,10 +195,10 @@ export function brickRule(
     >,
   was?: number,
 ): string | undefined {
-  // A picture fills a rectangle or an ellipse too (docs/specs/figma-like-pocs.md): a box of
+  // A picture fills a box's shapes too (docs/specs/shadow-and-image-fill.md): a box of
   // those shapes may hold a hash, and an image fit
   if (brick.imageFit !== undefined && brick.imageFit !== 0 && !hasImageFill(brick.shape)) {
-    return 'only a rectangle or an ellipse has an image fit';
+    return 'only a rectangle, an ellipse or a diamond has an image fit';
   }
 
   if (brick.inside !== undefined && brick.inside !== 0 && brick.shape !== SHAPE_CARD) {
@@ -254,7 +254,7 @@ export function brickRule(
   }
 
   if (brick.image !== undefined && brick.image !== NO_IMAGE && !hasImageFill(brick.shape)) {
-    return 'only an image, a rectangle or an ellipse has a hash';
+    return 'only an image, a rectangle, an ellipse or a diamond has a hash';
   }
 
   const icon = brick.shape === SHAPE_ICON;

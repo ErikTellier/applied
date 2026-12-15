@@ -44,6 +44,7 @@ import { IconChoices, ICONS, NumberField, Row, Section, Spacer } from './control
 import {
   FillSection,
   LayoutSection,
+  ShadowSection,
   StrokeSection,
   TextSection,
   type Edit,
@@ -195,6 +196,7 @@ export function FramePanel({ state, edit }: PanelProps): ReactElement {
       <LayoutSection state={state} edit={edit} turns={false} />
       <FillSection state={state} edit={edit} />
       <StrokeSection state={state} edit={edit} />
+      <ShadowSection state={state} edit={edit} />
       <TextSection state={state} edit={edit} title />
     </>
   );

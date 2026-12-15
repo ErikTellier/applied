@@ -11,8 +11,8 @@ const BOARD = { minX: 0, minY: 0, maxX: 3 * CHUNK_SIZE + 30, maxY: 2 * CHUNK_SIZ
 
 // The whole board in view, and a view inside chunk (1, 0)
 const ALL = { minX: -100, minY: -100, maxX: 4 * CHUNK_SIZE, maxY: 3 * CHUNK_SIZE };
-// past the overhang of chunk (0, 0)'s bricks
-const INSIDE = { minX: CHUNK_SIZE + 3_000, minY: 100, maxX: CHUNK_SIZE + 3_500, maxY: 500 };
+// past the overhang of chunk (0, 0)'s bricks and their shadows
+const INSIDE = { minX: CHUNK_SIZE + 3_100, minY: 100, maxX: CHUNK_SIZE + 3_500, maxY: 500 };
 
 const keys = (places: Place[]): string[] => places.map(({ cx, cy }) => chunkKey(cx, cy));
 const loadedOf = (...places: [number, number][]): Set<string> =>

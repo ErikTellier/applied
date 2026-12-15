@@ -149,6 +149,7 @@ function fakeEngine(): BoardEngine {
     cut: vi.fn(),
     paste: vi.fn(),
     addImages: vi.fn(),
+    fillWithPicture: vi.fn(),
     originalProportions: vi.fn(),
     openLibrary: vi.fn(),
     closeLibrary: vi.fn(),

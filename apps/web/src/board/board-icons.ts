@@ -9,7 +9,10 @@
 // colours, in any other colour tinted as Lucide's are (the instance's tint flag); a frame with no new icon in
 // view does no atlas work, and the texture is sent again only when a cell was written in.
 // Positions are from the live layer's origin, so they stay small and precise; the instances are
-// sent to the GPU only when they changed.
+// sent to the GPU only when they changed. An icon's shadow (docs/specs/shadow-and-image-fill.md)
+// is its silhouette's, not its square's, which nothing shows: a second draw over the same
+// instances, made only while an icon in view has one, blurs its cell's coverage.
+import { NO_SHADOW } from '@applied/contracts/brick';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import {
   Buffer,
@@ -25,7 +28,7 @@ import {
 } from 'pixi.js';
 import type { ChunkIcons } from './chunk-load.js';
 import { depthRank, DEPTH_GLSL } from './depth.js';
-import { angleAt, COLOR_OFFSET, INSTANCE_BYTES } from './gpu-layout.js';
+import { angleAt, COLOR_OFFSET, INSTANCE_BYTES, shadowAt } from './gpu-layout.js';
 import {
   ATLAS_SIDE,
   CELL_ICON_SHARE,
@@ -50,13 +53,18 @@ import {
 import { isIcon, type BakedChunk, type LiveLayer } from './live-layer.js';
 import { boardPaints, PALETTES_GLSL } from './palette-glsl.js';
 import type { Rect } from './rect.js';
+import { SHADOW_REACH } from './shadows.js';
 
 /**
  * The bytes of an icon's instance: its box, angle, rank, its cell, and its style (its colour,
- * whether its cell is thresholded, whether it is tinted, a byte spare) and a float spare.
+ * whether its cell is thresholded, whether it is tinted, a byte spare) and its shadow, packed as
+ * board.brick.ts packs it.
  */
 export const ICON_INSTANCE_BYTES = 48;
 const ICON_FLOATS = ICON_INSTANCE_BYTES / 4;
+
+// The word of an instance its shadow is, its last
+const SHADOW_WORD = ICON_FLOATS - 1;
 
 // A chunk's instance: its floats
 const CHUNK_FLOATS = INSTANCE_BYTES / 4;
@@ -136,6 +144,107 @@ void main() {
 }
 `;
 
+// The shadows' vertex shader: the cell widened by the shadow's reach, half a rank in front of the
+// icon (as a box's shadow, board-bricks.ts); an icon without a shadow put out of the clip space
+const SHADOW_VERTEX = /* glsl */ `#version 300 es
+in vec2 aPosition;
+in vec4 aRect;
+in float aAngle;
+in float aRank;
+in vec4 aCell;
+in vec4 aStyle;
+in vec4 aShadow;
+
+uniform mat3 uProjectionMatrix;
+uniform mat3 uWorldTransformMatrix;
+uniform mat3 uTransformMatrix;
+
+${DEPTH_GLSL}
+
+${PALETTES_GLSL}
+
+out vec2 vLocal;
+flat out vec4 vCell;
+flat out vec2 vSide;
+flat out float vSdf;
+flat out vec3 vShadow;
+flat out vec4 vShade;
+
+void main() {
+  mat3 model = uWorldTransformMatrix * uTransformMatrix;
+  vec4 shadow = floor(aShadow * 255.0 + 0.5);
+  vec2 drop = shadow.xy - 256.0 * step(128.0, shadow.xy);
+  vec2 centre = aRect.xy + aRect.zw * 0.5;
+  vSide = aRect.zw / ${CELL_ICON_SHARE.toFixed(8)};
+  vLocal = (aPosition - 0.5) * (vSide + 2.0 * (shadow.z + abs(drop)));
+  float turn = aAngle * 6.28318531;
+  float c = cos(turn);
+  float s = sin(turn);
+  vec2 corner = centre + vec2(vLocal.x * c - vLocal.y * s, vLocal.x * s + vLocal.y * c);
+  gl_Position = vec4((uProjectionMatrix * model * vec3(corner, 1.0)).xy, textDepth(aRank), 1.0);
+
+  if (shadow == vec4(0.0)) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+  }
+
+  vCell = aCell;
+  vSdf = aStyle.g;
+  vShadow = vec3(drop, shadow.z);
+  vShade = paintAt(COLOR_ROW, int(shadow.w));
+}
+`;
+
+// The shadows' fragment shader: the cell's coverage, moved by the offset, its mean over a disk of
+// the blur's radius weighted towards its centre (a fixed spiral of taps, so it does not shimmer),
+// outside the icon's own strokes
+const SHADOW_FRAGMENT = /* glsl */ `#version 300 es
+in vec2 vLocal;
+flat in vec4 vCell;
+flat in vec2 vSide;
+flat in float vSdf;
+flat in vec3 vShadow;
+flat in vec4 vShade;
+uniform sampler2D uAtlas;
+
+out vec4 finalColor;
+
+const int TAPS = 40;
+
+// The icon's coverage at a point of its own frame, none outside its cell
+float coverage(vec2 p) {
+  vec2 at = p / vSide + 0.5;
+
+  if (any(lessThan(at, vec2(0.0))) || any(greaterThan(at, vec2(1.0)))) {
+    return 0.0;
+  }
+
+  float a = textureLod(uAtlas, mix(vCell.xy, vCell.zw, at), 0.0).a;
+  return vSdf > 0.5 ? smoothstep(0.45, 0.55, a) : a;
+}
+
+void main() {
+  vec2 centre = vLocal - vShadow.xy;
+  float sum = 0.0;
+  float weights = 0.0;
+
+  for (int i = 0; i < TAPS; i++) {
+    float share = (float(i) + 0.5) / float(TAPS);
+    float angle = float(i) * 2.39996323;
+    float weight = exp(-2.0 * share);
+    sum += weight * coverage(centre + sqrt(share) * vShadow.z * vec2(cos(angle), sin(angle)));
+    weights += weight;
+  }
+
+  float shade = vShade.a * sum / weights * (1.0 - coverage(vLocal));
+
+  if (shade < 0.5 / 255.0) {
+    discard;
+  }
+
+  finalColor = vec4(vShade.rgb * shade, shade);
+}
+`;
+
 // The draws of the atlas's worker waiting for their answer
 interface Waiting {
   resolve: (bitmap: ImageBitmap) => void;
@@ -155,6 +264,9 @@ export class BoardIcons {
   private readonly context: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
   private readonly source: CanvasSource;
   private readonly mesh: Mesh<Geometry, Shader>;
+  // The shadows of the same instances, made at the first icon with one; how many have one
+  private shadowMesh: Mesh<Geometry, Shader> | undefined;
+  private shadowed = 0;
   private data: Float32Array<ArrayBuffer> = new Float32Array(64 * ICON_FLOATS);
   private bytes = new Uint8Array(this.data.buffer);
   private words = new Uint32Array(this.data.buffer);
@@ -176,7 +288,7 @@ export class BoardIcons {
   // A chunk's instances as floats and bytes, made once a chunk
   private readonly views = new WeakMap<
     ArrayBuffer,
-    { floats: Float32Array; bytes: Uint8Array; shorts: Uint16Array }
+    { floats: Float32Array; bytes: Uint8Array; shorts: Uint16Array; words: Uint32Array }
   >();
 
   constructor(
@@ -222,7 +334,7 @@ export class BoardIcons {
    *   - rect:    the board's visible rect
    *   - scale:   the view's, screen pixels a board unit; ratio: device pixels a screen pixel
    *
-   * Returns: the draws made: one when some icon is drawn, else none
+   * Returns: the draws made: one when some icon is drawn, one more when some has a shadow
    */
   update(
     squares: readonly { cx: number; cy: number }[],
@@ -238,6 +350,7 @@ export class BoardIcons {
     this.bottom = rect.maxY - origin.y;
     this.pixels = scale * ratio;
     this.count = 0;
+    this.shadowed = 0;
     this.atlas.begin();
 
     for (const { cx, cy } of squares) {
@@ -264,13 +377,15 @@ export class BoardIcons {
         fields.angle,
         depthRank(fields.order, false),
         fields.color,
+        fields.shadow ?? NO_SHADOW,
       );
     }
 
     this.writeCells();
     this.send();
+    this.showShadows();
 
-    return this.count > 0 ? 1 : 0;
+    return (this.count > 0 ? 1 : 0) + (this.shadowed > 0 ? 1 : 0);
   }
 
   /** The icons drawn on the last frame. */
@@ -302,11 +417,12 @@ export class BoardIcons {
         floats: new Float32Array(chunk.instances),
         bytes: new Uint8Array(chunk.instances),
         shorts: new Uint16Array(chunk.instances),
+        words: new Uint32Array(chunk.instances),
       };
       this.views.set(chunk.instances, views);
     }
 
-    const { floats, bytes, shorts } = views;
+    const { floats, bytes, shorts, words } = views;
     const chunkX = chunk.cx * CHUNK_SIZE - origin.x;
     const chunkY = chunk.cy * CHUNK_SIZE - origin.y;
 
@@ -328,6 +444,7 @@ export class BoardIcons {
         angleAt(shorts, at / (INSTANCE_BYTES / 4)),
         depthRank(chunk.order[i] ?? 0, false),
         bytes[at * 4 + COLOR_OFFSET] ?? 0,
+        shadowAt(words, i),
       );
     }
   }
@@ -342,10 +459,11 @@ export class BoardIcons {
     angle: number,
     rank: number,
     color: number,
+    shadow: number,
   ): void {
-    // The circle holding the icon's cell turned, against the view
+    // The circle holding the icon's cell turned, against the view, widened by its shadow's reach
     const half = Math.max(width, height) / CELL_ICON_SHARE / 2;
-    const reach = half * Math.SQRT2;
+    const reach = half * Math.SQRT2 + (shadow === NO_SHADOW ? 0 : SHADOW_REACH * Math.SQRT2);
     const cx = x + width / 2;
     const cy = y + height / 2;
 
@@ -391,6 +509,8 @@ export class BoardIcons {
       cellThresholded(cell, icon?.kind ?? 'stroke'),
       iconTinted(icon, color),
     );
+    this.words[this.count * ICON_FLOATS + SHADOW_WORD] = shadow;
+    this.shadowed += shadow === NO_SHADOW ? 0 : 1;
     this.count += 1;
   }
 
@@ -497,6 +617,33 @@ export class BoardIcons {
     this.mesh.renderable = count > 0;
   }
 
+  // The shadows drawn while some icon in view has one, after the icons: each falls on those under
+  // its own, and hides nothing (no depth written)
+  private showShadows(): void {
+    if (this.shadowed > 0 && !this.shadowMesh) {
+      const state = State.for2d();
+      state.depthTest = true;
+      state.depthMask = false;
+      this.shadowMesh = new Mesh({
+        geometry: this.mesh.geometry,
+        shader: new Shader({
+          glProgram: GlProgram.from({ vertex: SHADOW_VERTEX, fragment: SHADOW_FRAGMENT }),
+          resources: {
+            uAtlas: this.source,
+            uSampler: this.source.style,
+            uPalette: boardPaints.source,
+          },
+        }),
+        state,
+      });
+      this.layer.addChild(this.shadowMesh);
+    }
+
+    if (this.shadowMesh) {
+      this.shadowMesh.renderable = this.shadowed > 0;
+    }
+  }
+
   private makeMesh(texture: Texture): Mesh<Geometry, Shader> {
     const buffer = new Buffer({
       data: this.data,
@@ -520,6 +667,8 @@ export class BoardIcons {
         aRank: instanced('float32', 20),
         aCell: instanced('float32x4', 24),
         aStyle: instanced('unorm8x4', 40),
+        // Read by the shadows' program alone
+        aShadow: instanced('unorm8x4', SHADOW_WORD * 4),
       },
       indexBuffer: new Buffer({ data: QUAD_TRIANGLES, usage: BufferUsage.INDEX }),
       instanceCount: 0,

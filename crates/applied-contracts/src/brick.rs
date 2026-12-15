@@ -398,10 +398,10 @@ pub const DASH_DOTTED: u8 = 2;
 /// has_image_fill
 ///
 /// Args:    shape: a brick's
-/// Returns: whether a picture may fill it (docs/specs/figma-like-pocs.md): a rectangle, its
-///          figures included, or an ellipse
+/// Returns: whether a picture may fill it (docs/specs/shadow-and-image-fill.md): a box's shape, a
+///          rectangle, its figures included, an ellipse or a diamond
 pub fn has_image_fill(shape: u8) -> bool {
-    shape == SHAPE_RECTANGLE || shape == SHAPE_ELLIPSE
+    shape == SHAPE_RECTANGLE || shape == SHAPE_ELLIPSE || shape == SHAPE_DIAMOND
 }
 
 /// The largest size of an arrow's label: XL, as its two bits hold (docs/specs/free-text.md).

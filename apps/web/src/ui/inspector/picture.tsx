@@ -5,7 +5,7 @@
 import { useEffect, useState, type ReactElement } from 'react';
 import { fetchImageInfo, type ImageInfo } from '../../board/images.js';
 import { Section } from './controls.js';
-import { LayoutSection, StrokeSection, type PanelProps } from './sections.js';
+import { LayoutSection, ShadowSection, StrokeSection, type PanelProps } from './sections.js';
 
 // The pictures' names and sizes asked of the server, kept for the page's life
 const infos = new Map<string, Promise<ImageInfo | undefined>>();
@@ -73,6 +73,7 @@ export function PicturePanel({ state, edit, actions }: PanelProps): ReactElement
         original={actions.onOriginalProportions ?? (() => undefined)}
       />
       <StrokeSection state={state} edit={edit} colour={state.bordered} styles={false} />
+      <ShadowSection state={state} edit={edit} />
     </>
   );
 }

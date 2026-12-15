@@ -11,6 +11,8 @@ import {
   COLOR_INK,
   insideOrigin,
   isIconName,
+  BRICK_COLORS,
+  hasImageFill,
   MAX_BRICK_SIDE,
   MIN_BRICK_SIDE,
   ORDER_TOP,
@@ -43,7 +45,7 @@ import { graphRoute } from '@applied/contracts/graph';
 import type { BrickFields } from '@applied/contracts/change';
 import { toBase64 } from '@applied/contracts/stroke';
 import { LayoutOverflow } from './layouts.js';
-import { boardPaints } from './palette-glsl.js';
+import { boardPaints, COLOR_ROW } from './palette-glsl.js';
 import { attachControls, type Ink, type KeyInput } from './board-controls.js';
 import type { BoardEditor, EditChange } from './board-editor.js';
 import { iconBrick } from './icon-set.js';
@@ -107,6 +109,15 @@ import {
   type InspectorProperty,
   type Picked,
 } from './inspector-edits.js';
+import {
+  fillPictureEdits,
+  isPictureProperty,
+  isShadowProperty,
+  pictureEdits,
+  shadowColours,
+  shadowEdits,
+  type ShadowProperty,
+} from './shadow-edits.js';
 import { pickedArrowOf, type PickedArrow } from './arrow-copies.js';
 import { pastedText, pastedWith, readClipboard, toClipboard } from './clipboard.js';
 import {
@@ -159,7 +170,7 @@ import {
   type ToolSettings,
 } from './tool-settings.js';
 import type { RawPoint } from './stroke-shape.js';
-import { reserveGroups, saveTitle, type BoardDescription } from '../api/client.js';
+import { registerColour, reserveGroups, saveTitle, type BoardDescription } from '../api/client.js';
 import {
   createPage,
   createSection,
@@ -367,6 +378,8 @@ export interface BoardEngine {
   paste: (text: string) => boolean;
   /** Pictures chosen in a file picker, placed at the view's centre as a drop places them. */
   addImages: (files: readonly File[]) => void;
+  /** The boxes selected filled with a picture (docs/specs/shadow-and-image-fill.md). */
+  fillWithPicture: (file: File) => void;
   /** The pictures selected given their file's proportions, their width kept (docs/specs/images.md). */
   originalProportions: () => void;
   /**
@@ -1608,6 +1621,70 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     return `${prefix}${String(created)}`;
   };
 
+  // A colour's paint: the theme's, the board's own, or a new one numbered by the server first
+  const paintOf = async (rgba: number): Promise<number> => {
+    for (let paint = 0; paint < BRICK_COLORS.length; paint += 1) {
+      if (boardPaints.rgba(COLOR_ROW, paint) === rgba) {
+        return paint;
+      }
+    }
+
+    const known = boardPaints.idOf(rgba);
+
+    if (known !== undefined) {
+      return known;
+    }
+
+    const id = await registerColour(rgba);
+    boardPaints.add(id, rgba);
+
+    return id;
+  };
+
+  // Keys' bricks as they are now, those gone meanwhile left out
+  const bricksOfKeys = (keys: readonly string[]): Picked[] =>
+    keys.flatMap((key) => {
+      const fields = editor.fieldsOf(key);
+      return fields ? [{ key, fields }] : [];
+    });
+
+  // A press of the Shadow section (docs/specs/shadow-and-image-fill.md), one step: at once when it
+  // needs no colour, else once the server numbered it
+  const editShadow = (property: ShadowProperty, value: number): void => {
+    const bricks = picked();
+    const colours = shadowColours(bricks, property, value, (paint) =>
+      boardPaints.rgba(COLOR_ROW, paint),
+    );
+    const apply = (on: readonly Picked[], paints: ReadonlyMap<string, number>): void => {
+      const changes = shadowEdits(on, property, value, paints);
+
+      if (changes.length > 0) {
+        history.apply(changes);
+      }
+    };
+
+    if (colours.size === 0) {
+      apply(bricks, new Map());
+      return;
+    }
+
+    const distinct = [...new Set(colours.values())];
+    void Promise.all(distinct.map(paintOf)).then(
+      (ids) => {
+        const numbered = new Map(distinct.map((rgba, i) => [rgba, ids[i] ?? 0]));
+        apply(
+          bricksOfKeys(bricks.map(({ key }) => key)),
+          new Map([...colours].map(([key, rgba]) => [key, numbered.get(rgba) ?? 0])),
+        );
+      },
+      (error: unknown) => {
+        renderer.uploads.notice(
+          error instanceof Error ? error.message : 'This colour was not kept.',
+        );
+      },
+    );
+  };
+
   const edit = (property: InspectorProperty, value: number | boolean): void => {
     // The Pencil's card sets what its next line takes
     if (shell.get().tool === 'pencil') {
@@ -1738,6 +1815,22 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         refusing(() => {
           history.apply(changes);
         });
+      }
+
+      return;
+    }
+
+    // A shadow, or a box's picture (docs/specs/shadow-and-image-fill.md)
+    if (isShadowProperty(property)) {
+      editShadow(property, Number(value));
+      return;
+    }
+
+    if (isPictureProperty(property)) {
+      const changes = pictureEdits(picked(), property, Number(value));
+
+      if (changes.length > 0) {
+        history.apply(changes);
       }
 
       return;
@@ -2803,6 +2896,67 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     return true;
   };
 
+  // Boxes filled with a picture (docs/specs/shadow-and-image-fill.md): its file sent first, its
+  // progress over the first of them, then one step; the boxes' own colour, size and text kept
+  const fillBoxes = (keys: readonly string[], file: File): void => {
+    const [first] = bricksOfKeys(keys);
+
+    if (!first) {
+      return;
+    }
+
+    const { x, y, width, height } = first.fields;
+    const shown = renderer.uploads.add({ x, y, width, height });
+
+    const send = (): void => {
+      uploadImage(file, (share) => {
+        shown.progress(share);
+      })
+        .then((uploaded) => {
+          editor.imageAverages.set(uploaded.hash, uploaded.average);
+          const changes = fillPictureEdits(bricksOfKeys(keys), uploaded.hash);
+          shown.remove();
+
+          if (changes.length > 0) {
+            history.apply(changes);
+          }
+        })
+        .catch((error: unknown) => {
+          shown.fail(
+            error instanceof Error ? error.message : 'The picture could not be uploaded.',
+            send,
+          );
+        });
+    };
+
+    send();
+  };
+
+  // The box a picture dropped at a point of the board fills: the topmost brick there, when it is
+  // one and is not locked
+  const boxUnder = (at: Point): string | undefined => {
+    const key = renderer.bricksNear(at.x, at.y, 0, undefined)?.key;
+    const fields = key === undefined ? undefined : editor.fieldsOf(key);
+
+    return fields && hasImageFill(fields.shape) && !fields.locked ? key : undefined;
+  };
+
+  // The boxes selected filled with a picture chosen from the inspector's Fill
+  const fillWithPicture = (file: File): void => {
+    if (!isImageFile(file)) {
+      renderer.uploads.notice('Only images can be added');
+    } else if (file.size > MAX_IMAGE_BYTES) {
+      renderer.uploads.notice('An image can be 20 MB at most');
+    } else {
+      fillBoxes(
+        picked()
+          .filter(({ fields }) => hasImageFill(fields.shape) && !fields.locked)
+          .map(({ key }) => key),
+        file,
+      );
+    }
+  };
+
   // Pictures pasted or dropped (docs/specs/images.md): each shown at once as a grey box at its
   // place and final size while it uploads; its brick created, one step, once the server has it,
   // and the pictures of the paste or drop selected as they arrive. Other files refused with a
@@ -2824,6 +2978,15 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     const at = point
       ? screenToBoard(view, renderer.viewport, point)
       : { x: view.centerX, y: view.centerY };
+    const [only] = fitting;
+    const box = point && files.length === 1 ? boxUnder(at) : undefined;
+
+    // One picture dropped on a box fills it; a paste, and several, land as pictures
+    if (only && box !== undefined) {
+      fillBoxes([box], only);
+      return true;
+    }
+
     const made: string[] = [];
 
     void Promise.all(fitting.map(pixelSize)).then((sizes) => {
@@ -3384,6 +3547,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     addImages: (files) => {
       addFiles(files);
     },
+    fillWithPicture,
     copy,
     cut,
     paste,

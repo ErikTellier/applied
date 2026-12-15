@@ -97,6 +97,7 @@ import type { ArrowEdit, BrickEdit } from './board-editor.js';
 import { alongOf, inLayout, type LayoutParent, offersSize, shownSizes } from './layouts.js';
 import { normalAngle, turnedAbout, turnedBox } from './rotation.js';
 import { target } from './selection.js';
+import type { PictureProperty, ShadowProperty } from './shadow-edits.js';
 import { pointsOf } from './stroke-shape.js';
 import { fitBox, fitFreeText, textHeight, type Measure } from './text-layout.js';
 import {
@@ -174,6 +175,8 @@ export type InspectorProperty =
   | FontProperty
   | BoxProperty
   | SizeProperty
+  | ShadowProperty
+  | PictureProperty
   | LineProperty;
 
 /** A line style the Lines row toggles (docs/specs/rich-text.md, item 5): 'line' and the style. */

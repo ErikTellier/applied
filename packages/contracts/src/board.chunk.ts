@@ -60,7 +60,7 @@
 // shadow or a dotted border (uint32), then four uint8 columns, its font, its line height, its
 // sizing and its fit (bit 0 the image's fit, bit 1 a dotted border, whose style then says dashed),
 // then its shadow (uint32); a brick with none is not listed. From version 21 an image index applies
-// to any shape: a rectangle or an ellipse filled with a picture has one too. The style's bit 3, written 0 from version 7 to the first
+// to any shape: a rectangle, an ellipse or a diamond filled with a picture has one too. The style's bit 3, written 0 from version 7 to the first
 // chunks of version 17, marks a rich text (docs/specs/rich-text.md): a chunk written before reads
 // as plain texts, so the version did not change. Before version 7 that bit was the text size's,
 // and the style is read with bits 3–4 cleared.
@@ -646,7 +646,7 @@ export function encodeChunk(
     const image = shape === SHAPE_IMAGE;
     const held = hash !== NO_IMAGE;
 
-    // An image has a picture; a rectangle or an ellipse may (docs/specs/figma-like-pocs.md)
+    // An image has a picture; a box's shape may (docs/specs/shadow-and-image-fill.md)
     if (
       (image && !held) ||
       (held && !image && !hasImageFill(shape)) ||

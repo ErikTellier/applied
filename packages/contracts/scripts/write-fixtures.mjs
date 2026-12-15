@@ -756,6 +756,18 @@ const bodies = [
   },
   { changes: [{ op: 'create', ref: 'd', brick: { ...brick, shape: 3, image: 'ab'.repeat(32) } }] },
   { changes: [{ op: 'create', ref: 'd', brick: { ...brick, shape: 5, imageFit: 1 } }] },
+  // A picture fills a box's shapes alone (docs/specs/shadow-and-image-fill.md): not a note
+  {
+    changes: [
+      {
+        op: 'create',
+        ref: 'd',
+        brick: { ...brick, shape: 3, image: 'ab'.repeat(32), imageFit: 1 },
+      },
+    ],
+  },
+  { changes: [{ op: 'create', ref: 'n', brick: { ...brick, shape: 2, image: 'ab'.repeat(32) } }] },
+  { changes: [{ op: 'create', ref: 'n', brick: { ...brick, shape: 2, imageFit: 1 } }] },
   { changes: [{ op: 'create', kind: 'arrow', ref: 'r', arrow: { ...arrow, lineWidth: 25 } }] },
   { changes: [{ op: 'create', kind: 'arrow', ref: 'r', arrow: { ...arrow, textPx: 7 } }] },
   { changes: [{ op: 'create', kind: 'arrow', ref: 'r', arrow: { ...arrow, lineHeight: 50 } }] },

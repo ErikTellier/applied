@@ -6,6 +6,7 @@ import type { ReactElement } from 'react';
 import {
   FillSection,
   LayoutSection,
+  ShadowSection,
   StrokeSection,
   TextSection,
   type PanelProps,
@@ -25,6 +26,7 @@ export function MixedPanel({ state, edit }: PanelProps): ReactElement {
       <LayoutSection state={state} edit={edit} />
       {boxed && <FillSection state={state} edit={edit} />}
       {boxed && <StrokeSection state={state} edit={edit} />}
+      <ShadowSection state={state} edit={edit} />
       <TextSection state={state} edit={edit} />
     </>
   );

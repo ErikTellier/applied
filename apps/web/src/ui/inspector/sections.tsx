@@ -3,7 +3,7 @@
 // Fill, Stroke, Text, Align and Distribute, Arrange, and a locked selection's; with the palettes,
 // sizes and choices they offer. Each panel (box.tsx, note.tsx…) lists its own in its order; the
 // sessions of wave 2 add their rows here or in their panel's file.
-import { useState, type ReactElement } from 'react';
+import { useRef, useState, type ReactElement } from 'react';
 import {
   ALIGN_CENTER,
   ALIGN_LEFT,
@@ -21,8 +21,11 @@ import {
   MAX_BORDER_HALVES,
   MAX_BRICK_SIDE,
   MAX_LINE_HEIGHT,
+  MAX_SHADOW_BLUR,
+  MAX_SHADOW_OFFSET,
   MAX_TEXT_PX,
   MIN_LINE_HEIGHT,
+  MIN_SHADOW_OFFSET,
   MIN_TEXT_PX,
   SIZING_FILL,
   SIZING_FIXED,
@@ -44,7 +47,10 @@ import type {
   PortalAction,
   ShownInspector,
 } from '../../board/inspector-state.js';
+import { imageUrl } from '../../board/image-cache.js';
+import { boardPaints, COLOR_ROW } from '../../board/palette-glsl.js';
 import type { LineStyle } from '../../board/rich-edits.js';
+import { FIRST_PRESET, SHADOW_PRESETS, type PictureState } from '../../board/shadow-edits.js';
 import type { StackCommand } from '../../board/stacking.js';
 import { drawnFace, faceFamily } from '../../board/text-faces.js';
 import { BoldIcon, DeleteIcon, ItalicIcon, LockIcon, MoveToIcon, OrderIcon } from '../icons.js';
@@ -91,6 +97,8 @@ export interface InspectorActions {
   onLock?: () => void;
   onOriginalProportions?: () => void;
   onReplaceIcon?: () => void;
+  /** The boxes selected filled with a picture's file (docs/specs/shadow-and-image-fill.md). */
+  onPictureFill?: (file: File) => void;
   onPortal?: (action: PortalAction) => void;
   onAlign?: (edge: AlignEdge) => void;
   onDistribute?: (axis: DistributeAxis) => void;
@@ -485,21 +493,30 @@ export function LayoutSection({
 /**
  * FillSection
  *
- * Args:    state, edit: the panel's; dots: the theme's fills as dots above the row (a note's)
+ * Args:    state, edit: the panel's; dots: the theme's fills as dots above the row (a note's);
+ *          onPicture: a picture's file chosen to fill the boxes, where they take one
  * Returns: the fill's row (swatch, hex, opacity) and its −, which makes it see-through (opacity
- *          0), + giving it back; a body with no opacity keeps its row alone
+ *          0), + giving it back; a body with no opacity keeps its row alone. Under the colours of
+ *          its swatch, "Picture…" (docs/specs/shadow-and-image-fill.md); once there is one, its
+ *          row over the colour's, which shows around it when it is contained
  */
 export function FillSection({
   state,
   edit,
   dots = false,
+  onPicture,
 }: {
   state: InspectorState;
   edit: Edit;
   dots?: boolean;
+  onPicture?: ((file: File) => void) | undefined;
 }): ReactElement {
   const opacity = state.opacity;
   const gone = opacity === 0;
+  const file = useRef<HTMLInputElement>(null);
+  const choosePicture = (): void => {
+    file.current?.click();
+  };
 
   return (
     <Section
@@ -533,6 +550,26 @@ export function FillSection({
           ))}
         </div>
       )}
+      {onPicture && (
+        <input
+          ref={file}
+          type="file"
+          accept="image/*"
+          hidden
+          aria-label="Fill picture file"
+          onChange={(event) => {
+            const [chosen] = event.target.files ?? [];
+            event.target.value = '';
+
+            if (chosen) {
+              onPicture(chosen);
+            }
+          }}
+        />
+      )}
+      {!gone && state.picture && (
+        <PictureRow picture={state.picture} edit={edit} choose={choosePicture} />
+      )}
       {!gone && (
         <ColourRow
           label="Fill"
@@ -544,6 +581,7 @@ export function FillSection({
           set={(paint) => {
             edit('fill', paint);
           }}
+          more={onPicture && { label: 'Picture…', press: choosePicture }}
           opacity={
             opacity === undefined
               ? undefined
@@ -565,6 +603,183 @@ export function FillSection({
                 }
           }
         />
+      )}
+    </Section>
+  );
+}
+
+// A box's picture (docs/specs/shadow-and-image-fill.md, item 2): its thumbnail and its fit, whose
+// menu also chooses another; − gives the fill's colour back
+function PictureRow({
+  picture,
+  edit,
+  choose,
+}: {
+  picture: PictureState;
+  edit: Edit;
+  choose: () => void;
+}): ReactElement {
+  const fit = picture.fit === 'mixed' ? 'Mixed' : picture.fit === 1 ? 'Contain' : 'Cover';
+
+  return (
+    <Row>
+      <MenuField
+        label="Picture"
+        value={fit}
+        face={
+          <>
+            {picture.hash === 'mixed' ? (
+              <span className="insp-swatch insp-swatch-mixed" />
+            ) : (
+              <img className="insp-swatch insp-picture" src={imageUrl(picture.hash, 0)} alt="" />
+            )}
+            <span>{fit}</span>
+          </>
+        }
+        entries={[
+          ...['Cover', 'Contain'].map((label, value) => ({
+            label,
+            chosen: picture.fit === value,
+            choose: () => {
+              edit('imageFit', value);
+            },
+          })),
+          { label: 'Picture…', choose },
+        ]}
+      />
+      <IconButton
+        label="Remove the picture"
+        icon={<MinusIcon />}
+        press={() => {
+          edit('imageNone', true);
+        }}
+      />
+    </Row>
+  );
+}
+
+/**
+ * ShadowSection
+ *
+ * Args:    state, edit: the panel's
+ * Returns: the shadow (docs/specs/shadow-and-image-fill.md, item 1): + alone in its title with
+ *          none, which gives the Medium one; else its presets, its colour and opacity with − to
+ *          take it away, then its offsets and its blur. Nothing for bricks that take none
+ */
+export function ShadowSection({
+  state,
+  edit,
+}: {
+  state: InspectorState;
+  edit: Edit;
+}): ReactElement | null {
+  const shadow = state.shadow;
+
+  if (!shadow) {
+    return null;
+  }
+
+  const rgba = shadow.color === 'mixed' ? undefined : boardPaints.rgba(COLOR_ROW, shadow.color);
+  const preset = SHADOW_PRESETS.findIndex(
+    ({ x, y, blur, rgba: colour }) =>
+      shadow.x === x && shadow.y === y && shadow.blur === blur && rgba === colour,
+  );
+  const several = [shadow.x, shadow.y, shadow.blur, shadow.color].includes('mixed');
+  const name = several ? 'Mixed' : (SHADOW_PRESETS[preset]?.label ?? 'Custom');
+
+  return (
+    <Section
+      title="Shadow"
+      actions={
+        shadow.none ? (
+          <IconButton
+            label="Add a shadow"
+            icon={<PlusIcon />}
+            press={() => {
+              edit('shadowPreset', FIRST_PRESET);
+            }}
+          />
+        ) : undefined
+      }
+    >
+      {!shadow.none && (
+        <>
+          <Row>
+            <MenuField
+              label="Shadow preset"
+              value={name}
+              face={<span>{name}</span>}
+              entries={SHADOW_PRESETS.map(({ label }, index) => ({
+                label,
+                chosen: preset === index,
+                choose: () => {
+                  edit('shadowPreset', index);
+                },
+              }))}
+            />
+            <Spacer />
+          </Row>
+          <ColourRow
+            label="Shadow colour"
+            field="color"
+            value={shadow.color}
+            hex={
+              rgba === undefined
+                ? undefined
+                : (rgba >>> 8).toString(16).padStart(6, '0').toUpperCase()
+            }
+            entries={COLORS}
+            palette="Colours"
+            prefix="Colour"
+            set={(paint) => {
+              edit('shadowColor', paint);
+            }}
+            opacity={{
+              value: rgba === undefined ? 'mixed' : Math.round(((rgba & 0xff) / 255) * 100),
+              set: (percent) => {
+                edit('shadowOpacity', percent);
+              },
+            }}
+            remove={{
+              label: 'Remove the shadow',
+              press: () => {
+                edit('shadowNone', true);
+              },
+            }}
+          />
+          <Row>
+            <NumberField
+              label="Shadow X"
+              lead="X"
+              value={shadow.x}
+              min={MIN_SHADOW_OFFSET}
+              max={MAX_SHADOW_OFFSET}
+              set={(value) => {
+                edit('shadowX', value);
+              }}
+            />
+            <NumberField
+              label="Shadow Y"
+              lead="Y"
+              value={shadow.y}
+              min={MIN_SHADOW_OFFSET}
+              max={MAX_SHADOW_OFFSET}
+              set={(value) => {
+                edit('shadowY', value);
+              }}
+            />
+            <NumberField
+              label="Shadow blur"
+              lead={<ICONS.blur />}
+              value={shadow.blur}
+              min={0}
+              max={MAX_SHADOW_BLUR}
+              set={(value) => {
+                edit('shadowBlur', value);
+              }}
+            />
+          </Row>
+        </>
       )}
     </Section>
   );

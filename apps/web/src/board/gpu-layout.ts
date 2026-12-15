@@ -10,9 +10,10 @@
 // for the text's size, docs/specs/free-values.md), then the look (uint32, packed as
 // board.look.ts holds it: a rectangle's corners, slant and points, a fill's opacity,
 // docs/specs/shape-settings.md, its figure in bits 27 to 30, docs/specs/more-shapes.md), then the
-// shadow (uint32, packed as board.brick.ts holds it, docs/specs/figma-like-pocs.md: stored and
-// carried, not drawn yet, so the shaders do not read it). A locked
-// brick (docs/specs/lock.md) has the border's byte's bit 7 set: a width takes at most 5 bits. The
+// shadow (uint32, packed as board.brick.ts holds it, docs/specs/shadow-and-image-fill.md: read by
+// the shadows' pass alone, board-shadows.ts). The border's width takes at most 5 bits of its byte;
+// the three others are marks: a locked brick (docs/specs/lock.md), a box filled with a picture and
+// a note with a shadow of its own (docs/specs/shadow-and-image-fill.md). The
 // fill and the colour take their whole bytes, 0 to 255 (docs/specs/free-values.md). Positions are
 // kept relative to their chunk, as a game keeps them near a floating origin: small numbers keep float32's precision at
 // the largest zoom, where absolute ones would jitter. One buffer a chunk, uploaded once when it
@@ -20,9 +21,12 @@
 import {
   ANGLE_STEPS,
   borderHalves,
+  hasImageFill,
+  NO_SHADOW,
   SHAPE_DIAMOND,
   textSizeCode,
   SHAPE_ELLIPSE,
+  SHAPE_NOTE,
   SHAPE_RECTANGLE,
 } from '@applied/contracts/brick';
 import { hasOutline, holdsLook } from '@applied/contracts/look';
@@ -33,6 +37,7 @@ import {
   LETTERING_SIZE_MASK,
   letteringParts,
   letteringShape,
+  NO_IMAGE_INDEX,
   paintParts,
   type Chunk,
 } from '@applied/contracts/chunk';
@@ -114,7 +119,7 @@ export const LOOK_SHORT = LOOK_OFFSET / 2;
 
 /**
  * Where an instance's shadow lies, a uint32 packed as board.brick.ts packs it
- * (docs/specs/figma-like-pocs.md), 0 for none: the last four bytes.
+ * (docs/specs/shadow-and-image-fill.md), 0 for none: the last four bytes.
  */
 export const SHADOW_OFFSET = LOOK_OFFSET + 4;
 
@@ -193,7 +198,28 @@ export function textBandAt(bytes: Uint8Array, i: number): number {
  * bits that hold the width in half units (0 to MAX_BORDER_HALVES): the look's last bits hold a
  * figure (docs/specs/more-shapes.md). */
 export const LOCKED_FLAG = 0x80;
-export const BORDER_HALVES_MASK = 0x7f;
+export const BORDER_HALVES_MASK = 0x1f;
+
+/**
+ * The border byte's marks of docs/specs/shadow-and-image-fill.md, so the bricks' shader knows in
+ * one test what it leaves to another pass: a box filled with a picture, drawn whole by the
+ * pictures' layer (board-images.ts), and a note whose own shadow replaces the fixed one.
+ */
+export const PICTURE_FLAG = 0x40;
+export const OWN_SHADOW_FLAG = 0x20;
+
+/**
+ * fillFlags
+ *
+ * Args:    shape: a brick's; pictured: whether it has a picture; shadow: its shadow, packed
+ * Returns: the marks of its border byte, PICTURE_FLAG and OWN_SHADOW_FLAG, 0 for most bricks
+ */
+export function fillFlags(shape: number, pictured: boolean, shadow: number): number {
+  return (
+    (pictured && hasImageFill(shape) ? PICTURE_FLAG : 0) |
+    (shape === SHAPE_NOTE && shadow !== NO_SHADOW ? OWN_SHADOW_FLAG : 0)
+  );
+}
 
 /**
  * lockedAt
@@ -362,15 +388,33 @@ export function toGpuLayout(chunk: Chunk): ArrayBuffer {
     bytes[at + 1] = value(pair, n * 2 + 1);
   }
 
+  // The boxes filled with a picture (docs/specs/shadow-and-image-fill.md): none to look for in a
+  // chunk with no picture at all
+  if (chunk.imageHashes.length > 0) {
+    chunk.imageIndex.forEach((image, i) => {
+      if (image !== NO_IMAGE_INDEX) {
+        mark(bytes, i, fillFlags(shapeAt(bytes, i), true, NO_SHADOW));
+      }
+    });
+  }
+
   // The shadows, among the few bricks with a POC's value (docs/specs/figma-like-pocs.md)
   const { index: extra, shadow } = chunk.extras;
   const words = new Uint32Array(buffer);
 
   for (let n = 0; n < extra.length; n += 1) {
-    words[value(extra, n) * (INSTANCE_BYTES / 4) + SHADOW_WORD] = value(shadow, n);
+    const i = value(extra, n);
+    words[i * (INSTANCE_BYTES / 4) + SHADOW_WORD] = value(shadow, n);
+    mark(bytes, i, fillFlags(shapeAt(bytes, i), false, value(shadow, n)));
   }
 
   return buffer;
+}
+
+// A brick's marks added to its border byte
+function mark(bytes: Uint8Array, i: number, flags: number): void {
+  const at = i * INSTANCE_BYTES + BORDER_OFFSET;
+  bytes[at] = value(bytes, at) | flags;
 }
 
 // The value at i of a column, i within its length (the chunk's count): the fallback is never

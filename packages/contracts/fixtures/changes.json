@@ -4223,7 +4223,33 @@
         }
       ]
     },
-    "error": "0.brick: only an image, a rectangle or an ellipse has a hash"
+    "result": [
+      {
+        "op": "create",
+        "ref": "d",
+        "brick": {
+          "x": 100,
+          "y": -50,
+          "width": 120,
+          "height": 60,
+          "fill": 2,
+          "border": 1,
+          "dashed": false,
+          "text": "Requête",
+          "textSize": 0,
+          "align": 0,
+          "shape": 3,
+          "color": 0,
+          "handSized": false,
+          "points": "",
+          "order": -1,
+          "groups": [],
+          "angle": 0,
+          "locked": false,
+          "image": "abababababababababababababababababababababababababababababababab"
+        }
+      }
+    ]
   },
   {
     "body": {
@@ -4247,7 +4273,107 @@
         }
       ]
     },
-    "error": "0.brick: only a rectangle or an ellipse has an image fit"
+    "error": "0.brick: only a rectangle, an ellipse or a diamond has an image fit"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "d",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 120,
+            "height": 60,
+            "fill": 2,
+            "border": 1,
+            "dashed": false,
+            "text": "Requête",
+            "textSize": 0,
+            "shape": 3,
+            "image": "abababababababababababababababababababababababababababababababab",
+            "imageFit": 1
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "create",
+        "ref": "d",
+        "brick": {
+          "x": 100,
+          "y": -50,
+          "width": 120,
+          "height": 60,
+          "fill": 2,
+          "border": 1,
+          "dashed": false,
+          "text": "Requête",
+          "textSize": 0,
+          "align": 0,
+          "shape": 3,
+          "color": 0,
+          "handSized": false,
+          "points": "",
+          "order": -1,
+          "groups": [],
+          "angle": 0,
+          "locked": false,
+          "image": "abababababababababababababababababababababababababababababababab",
+          "imageFit": 1
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "n",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 120,
+            "height": 60,
+            "fill": 2,
+            "border": 1,
+            "dashed": false,
+            "text": "Requête",
+            "textSize": 0,
+            "shape": 2,
+            "image": "abababababababababababababababababababababababababababababababab"
+          }
+        }
+      ]
+    },
+    "error": "0.brick: only an image, a rectangle, an ellipse or a diamond has a hash"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "n",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 120,
+            "height": 60,
+            "fill": 2,
+            "border": 1,
+            "dashed": false,
+            "text": "Requête",
+            "textSize": 0,
+            "shape": 2,
+            "imageFit": 1
+          }
+        }
+      ]
+    },
+    "error": "0.brick: only a rectangle, an ellipse or a diamond has an image fit"
   },
   {
     "body": {

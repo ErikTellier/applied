@@ -351,6 +351,11 @@
   background: linear-gradient(135deg, #dbeafe 50%, #fef3c7 50%);
 }
 
+/* A box's picture as its swatch (docs/specs/shadow-and-image-fill.md) */
+.insp-picture {
+  object-fit: cover;
+}
+
 .insp-hex {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;

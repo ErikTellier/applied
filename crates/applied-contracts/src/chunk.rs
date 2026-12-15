@@ -47,7 +47,7 @@
 // or a dotted border (u32), then four u8 columns, its font, its line height, its sizing and its fit
 // (bit 0 the image's fit, bit 1 a dotted border, whose style then says dashed), then its shadow
 // (u32); a brick with none is not listed. From version 21 an image index applies to any shape: a
-// rectangle or an ellipse filled with a picture has one too.
+// rectangle, an ellipse or a diamond filled with a picture has one too.
 
 use crate::brick::{
     BORDER_WIDTHS, Bricks, DASH_DOTTED, FIRST_BOARD_COLOR, MAX_ALIGN, MAX_BRICK_SIDE, MAX_FONT,
@@ -296,7 +296,7 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
         let image = bricks.shape[i] == SHAPE_IMAGE;
         let held = !hash.is_empty();
 
-        // An image has a picture; a rectangle or an ellipse may (docs/specs/figma-like-pocs.md)
+        // An image has a picture; a box's shape may (docs/specs/shadow-and-image-fill.md)
         if (image && !held)
             || (held && !image && !has_image_fill(bricks.shape[i]))
             || (held && !is_image_hash(hash))
