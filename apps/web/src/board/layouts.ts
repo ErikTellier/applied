@@ -1062,19 +1062,19 @@ function huggedBox(
     return own;
   }
 
-  const { text, shape, look = 0 } = fields;
+  const { text, shape, look = 0, font = 0, lineHeight = 0 } = fields;
   const size = textSizeCode(fields.textSize, fields.textPx);
   const rich = fields.rich === true;
 
   if (sizes.width === SIZING_HUG && width === undefined) {
     own.width = Math.max(
-      fitBox(text, size, 0, 0, measure, shape, rich, look).width,
+      fitBox(text, size, 0, 0, measure, shape, rich, look, font, lineHeight).width,
       leastOf(fields).width,
     );
   }
 
   if (sizes.height === SIZING_HUG) {
-    own.height = textHeight(text, size, own.width, measure, shape, rich, look);
+    own.height = textHeight(text, size, own.width, measure, shape, rich, look, font, lineHeight);
   }
 
   return own;
