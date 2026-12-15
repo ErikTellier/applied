@@ -1,9 +1,9 @@
 // An arrow's panel (docs/specs/inspector-figma.md, item 3; the canvas's "Arrow";
 // docs/specs/arrows.md, arrow-heads-and-curves.md): its Path (the routes as icons, Auto route),
 // its Ends (two head pickers and the swap), its Stroke (colour, width, style), its Label's size,
-// its Free end (Follows its brick, a switch), then Arrange. The width and the label's size stay
-// today's presets: a value typed takes the nearest (free values come with
-// docs/specs/arrow-free-values.md).
+// its Free end (Follows its brick, a switch), then Arrange. The width and the label's size take any
+// value (docs/specs/arrow-free-values.md), their presets behind the chevron; the line's colour,
+// with its opacity, is its heads' and its label's too.
 import type { ReactElement } from 'react';
 import {
   ARROW_THICK,
@@ -12,7 +12,14 @@ import {
   ROUTE_ELBOW,
   ROUTE_STRAIGHT,
 } from '@applied/contracts/arrow';
-import { BORDER_WIDTHS, TEXT_SIZES } from '@applied/contracts/brick';
+import {
+  BORDER_WIDTHS,
+  MAX_BORDER_HALVES,
+  MAX_TEXT_PX,
+  MIN_TEXT_PX,
+  TEXT_SIZES,
+} from '@applied/contracts/brick';
+import { LINE_DASHED, LINE_DOTTED, LINE_SOLID } from '../../board/arrows.js';
 import type { ArrowInspectorState } from '../../board/inspector-state.js';
 import { CurvedIcon, ElbowIcon, HeadPicker, StraightIcon } from '../head-picker.js';
 import {
@@ -25,7 +32,7 @@ import {
   Section,
   Switch,
 } from './controls.js';
-import { BODY_SIZES, COLORS, nearestIndex, type Edit } from './sections.js';
+import { BODY_SIZES, COLORS, type Edit } from './sections.js';
 
 /** The routes, by value: their names and icons (docs/specs/arrow-heads-and-curves.md). */
 export const ROUTES = [
@@ -34,11 +41,12 @@ export const ROUTES = [
   { label: 'Curved', value: ROUTE_CURVED, icon: <CurvedIcon /> },
 ];
 
-// The arrows' widths in units, by their index (ARROW_THIN, ARROW_THICK)
+// The width's presets, in units, and its smallest value
 const WIDTHS = [
-  { label: 'Thin', index: ARROW_THIN },
-  { label: 'Thick', index: ARROW_THICK },
-].map(({ label, index }) => ({ label, index, value: BORDER_WIDTHS[index] ?? 0 }));
+  { label: 'Thin', value: BORDER_WIDTHS[ARROW_THIN] },
+  { label: 'Thick', value: BORDER_WIDTHS[ARROW_THICK] },
+];
+const MIN_WIDTH = 0.5;
 const LABEL_SIZES = BODY_SIZES.map((label, index) => ({ label, value: TEXT_SIZES[index] ?? 0 }));
 
 /**
@@ -54,11 +62,6 @@ export function ArrowPanel({
   state: ArrowInspectorState;
   edit: Edit;
 }): ReactElement {
-  const width =
-    state.width === 'mixed'
-      ? 'mixed'
-      : (WIDTHS.find((entry) => entry.index === state.width)?.value ?? 0);
-
   return (
     <>
       <Section title="Path">
@@ -124,23 +127,13 @@ export function ArrowPanel({
             <NumberField
               label="Stroke width"
               lead={<ICONS.strokeWidth />}
-              value={width}
-              min={WIDTHS[0]?.value ?? 0}
-              max={WIDTHS[WIDTHS.length - 1]?.value ?? 0}
+              value={state.width}
+              min={MIN_WIDTH}
+              max={MAX_BORDER_HALVES / 2}
               step={0.5}
               presets={WIDTHS}
               set={(value) => {
-                const index =
-                  WIDTHS[
-                    nearestIndex(
-                      WIDTHS.map((entry) => entry.value),
-                      value,
-                    )
-                  ]?.index;
-
-                if (index !== undefined) {
-                  edit('arrowWidth', index);
-                }
+                edit('arrowWidth', value);
               }}
             />
           </span>
@@ -148,9 +141,9 @@ export function ArrowPanel({
             label="Stroke style"
             value={state.dashed}
             choices={[
-              { label: 'Solid', value: false, icon: <ICONS.solid /> },
-              { label: 'Dashed', value: true, icon: <ICONS.dashed /> },
-              { label: 'Dotted', value: undefined, icon: <ICONS.dotted /> },
+              { label: 'Solid', value: LINE_SOLID, icon: <ICONS.solid /> },
+              { label: 'Dashed', value: LINE_DASHED, icon: <ICONS.dashed /> },
+              { label: 'Dotted', value: LINE_DOTTED, icon: <ICONS.dotted /> },
             ]}
             choose={(dashed) => {
               edit('arrowDashed', dashed);
@@ -164,18 +157,12 @@ export function ArrowPanel({
             <NumberField
               label="Label size"
               lead={<ICONS.textSize />}
-              value={state.textSize === 'mixed' ? 'mixed' : (TEXT_SIZES[state.textSize] ?? 0)}
-              min={TEXT_SIZES[0]}
-              max={TEXT_SIZES[BODY_SIZES.length - 1] ?? 0}
+              value={state.textPx}
+              min={MIN_TEXT_PX}
+              max={MAX_TEXT_PX}
               presets={LABEL_SIZES}
               set={(value) => {
-                edit(
-                  'arrowTextSize',
-                  nearestIndex(
-                    LABEL_SIZES.map((entry) => entry.value),
-                    value,
-                  ),
-                );
+                edit('arrowTextPx', value);
               }}
             />
           </span>

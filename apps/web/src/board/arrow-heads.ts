@@ -4,7 +4,10 @@
 // (board-arrows.ts, which draws the same numbers) and the inspector's icons (headShapes) agree.
 // A head is drawn in a frame of its own: its tip at the anchor, `u` going back along the line,
 // `v` across it.
+import { BORDER_WIDTHS } from '@applied/contracts/brick';
 import {
+  ARROW_THICK,
+  ARROW_THIN,
   HEAD_ARROW,
   HEAD_BAR,
   HEAD_CIRCLE,
@@ -19,20 +22,25 @@ import {
   HEAD_TRIANGLE,
   HEAD_ZERO_OR_MANY,
   HEAD_ZERO_OR_ONE,
-  ARROW_THICK,
 } from '@applied/contracts/arrow';
 
 /** How much larger a thick line's heads are than a thin one's. */
 export const THICK_HEAD_SCALE = 1.25;
 
+// The widths THICK_HEAD_SCALE was set for, in board units: the heads grow along this line
+const THIN_WIDTH = BORDER_WIDTHS[ARROW_THIN];
+const THICK_WIDTH = BORDER_WIDTHS[ARROW_THICK];
+
 /**
  * headScale
  *
- * Args:    width: an arrow's (ARROW_THIN or ARROW_THICK)
- * Returns: its heads' scale: 1, or THICK_HEAD_SCALE
+ * Args:    width: a line's width, in board units (strokeWidth)
+ * Returns: its heads' scale: 1 for a thin line and under, THICK_HEAD_SCALE for a thick one, and on
+ *          at the same pace past it (docs/specs/arrow-free-values.md, Key functionality 2)
  */
 export function headScale(width: number): number {
-  return width === ARROW_THICK ? THICK_HEAD_SCALE : 1;
+  const steps = (width - THIN_WIDTH) / (THICK_WIDTH - THIN_WIDTH);
+  return Math.max(1, 1 + steps * (THICK_HEAD_SCALE - 1));
 }
 
 /** Where the line stops under each head, from the anchor, thin: at a filled or hollow head's

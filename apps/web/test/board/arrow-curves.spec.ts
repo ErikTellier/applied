@@ -277,7 +277,7 @@ const storeWith = (fields: PageArrow): ArrowStore => {
     bricks.get(String(brick).startsWith('#') ? String(brick) : `#${String(brick)}`),
   );
   store.setMeasure(measure);
-  store.setDrawnSizes(0b1111);
+  store.setDrawnSizes(8);
   store.put('a#1', 1, fields, 1);
   store.update();
   return store;

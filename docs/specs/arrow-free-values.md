@@ -1,6 +1,6 @@
 # Arrows' free values: any width, dotted, any label size
 
-- **Status:** Approved (2026-12-14), with the proposed answers to the open questions.
+- **Status:** Built (2026-12-15), on `feature/arrow-free-values`; the bench not run yet. See As built.
 - **Depends on:** the Storage of `docs/specs/figma-like-pocs.md` (the arrow's `width`, `textPx`,
   `lineHeight`, `dashed` 2), the inspector's rework (`docs/specs/inspector-figma.md`, its
   `ui/inspector/arrow.tsx`). Wave 2.
@@ -61,3 +61,51 @@ None.
 
 - `pnpm check`, `pnpm check:full`, `pnpm bench:quick -- -g arrow`.
 - The gallery's "Links and routes" panel looked at, at 100 % and zoomed out.
+
+## As built
+
+- **Width:** the stored `lineWidth` (half units); typing 1.5 or 3 stores Thin or Thick and no own
+  width, any other value stores its half units beside the preset nearest to it. The field no longer
+  snaps. The heads' scale is `1 + (width - 1.5) / 6`, never under 1: 1.25 at Thick as before, 2.75
+  at 12.
+- **Dots** are round, as wide as the line. Their period is twice the width, fitted to the line's
+  length (by half a period over the whole line at most) so that a whole dot starts it and a whole
+  dot ends it. A label cuts the line between two dots; a dot that meets a corner goes around it. The
+  line stops a dot's width before a head it does not run under. Under about 3 px a period the dots
+  blend into their mean, as the dashes do. The inspector sends `dashed` and `dotted` together.
+- **Dashes** keep the bricks' fixed pattern (8 on, 6 off) at every width, so that an arrow matches a
+  box's dashed border.
+- **Opacity:** the line, heads and label already took the colour's alpha, but a head was blended
+  over the end of its line, darker there. The shader now leaves out of a see-through head what the
+  line under it drew. A see-through arrow made before therefore loses that darker spot; every opaque
+  arrow is drawn as before. Where the route turns within a head's length (a wide line on a short
+  first segment), the two still overlap.
+- **Label:** its size is any of 8 to 128 (`arrowTextPx` in the inspector's edits). A label over XL
+  wraps where XL does, its room growing with its size: at a fixed 200 units, a size of 128 cut every
+  word with "…". Its line height is applied in `arrows.ts` (`labelLineRatio`,
+  `arrowLabelLayout`), on top of the shared `layoutLabel`, which is unchanged.
+- **Readable sizes:** which labels are drawn at a zoom is one number, the smallest size drawn
+  (`smallestLabel`), in place of a bit a preset. Only the arrows whose label starts or stops being
+  drawn are written again.
+- **Hit test:** the distance is measured from the line's edge, not its middle, so every arrow is
+  picked on its whole width at any zoom; a Thin line gains 0.75 unit of reach. Dragging an arrow's
+  end onto a line reads the same distance.
+- **No label colour row:** the design shows one, but an arrow has a single colour (Key functionality
+  4), set in Stroke.
+- **The preview** holds no arrow: zoomed out, the board draws the arrows' own mesh, so it shows every
+  value. `raster.rs` paints no arrow and is unchanged.
+- **Page thumbnails** (`thumbs.rs`) paint an arrow as a line 1.5 px thick, without its heads nor its
+  label. An arrow with values of its own now shows its width (never thinner there than the others,
+  but for a line finer than Thin), its dots, its opacity and, where it can be read, a label of its
+  own size or line height, the line cut around it. Labels of the presets, dashes and heads are still
+  left out, so that a board of before keeps its thumbnails. A stored thumbnail is painted again only
+  when something of its page changes.
+- **The GPU instance** keeps its 14 floats: the dots' period takes `aKind.w` of the line's pieces, and
+  a head's unused point holds what its see-through drawing needs.
+- **Checked against before:** four pages of the gallery ("Shapes and links", with its Links and
+  routes, "Web platform architecture", "Data model" and "Order lifecycle") are the same to the pixel
+  with the front of before and with this one.
+- **Limit:** the open heads (triangle, diamond, circle) nearly close at a width of 12, as their
+  outline grows faster than they do.
+- **Bench:** not run yet; `-g arrows`, `-g free-anchors`, `-g quick-connect` and `-g interface-shell`
+  (zooming) are the scenarios to run.

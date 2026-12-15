@@ -8,7 +8,7 @@
 // the rectangle they were built for, or a size becomes readable or not.
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { Container, type Geometry, type Mesh, type Shader } from 'pixi.js';
-import type { ArrowStore, ShownLabel } from './arrows.js';
+import { smallestLabel, type ArrowStore, type ShownLabel } from './arrows.js';
 import {
   createGlyphMesh,
   setGlyphs,
@@ -19,13 +19,9 @@ import {
 import type { BrickFont } from './brick-font.js';
 import type { Rect } from './rect.js';
 import { writeGlyphs } from './text-glyphs.js';
-import { readable } from './text-layout.js';
 
 /** The selection's colour, #2563EB, a selected arrow's label drawn in it. */
 export const SELECTED_LABEL_COLOR = 0x2563eb;
-
-// The text sizes a label may have (TEXT_SIZES' indices)
-const SIZES = 4;
 
 /**
  * ArrowLabels
@@ -43,9 +39,11 @@ export class ArrowLabels {
   private font: BrickFont | undefined;
   private ink: Mesh<Geometry, Shader> | undefined;
   private selected: Mesh<Geometry, Shader> | undefined;
-  // What the glyphs were built for: the labels' edits, the sizes readable, the rectangle
+  // What the glyphs were built for: the labels' edits, the rectangle, and between which smallest
+  // sizes they stay the same (over the largest label left out, up to the smallest drawn)
   private builtEdits = -1;
-  private builtSizes = -1;
+  private builtOver = 0;
+  private builtUpTo = 0;
   private builtHidden: string | undefined;
   private built: Rect | undefined;
   private origin = { x: 0, y: 0 };
@@ -94,12 +92,7 @@ export class ArrowLabels {
       return 0;
     }
 
-    let sizes = 0;
-
-    for (let size = 0; size < SIZES; size += 1) {
-      sizes |= readable(size, scale) ? 1 << size : 0;
-    }
-
+    const from = smallestLabel(scale);
     const built = this.built;
     const inside =
       built !== undefined &&
@@ -111,11 +104,12 @@ export class ArrowLabels {
     if (
       !inside ||
       arrows.labelEdits !== this.builtEdits ||
-      sizes !== this.builtSizes ||
+      from <= this.builtOver ||
+      from > this.builtUpTo ||
       hidden !== this.builtHidden
     ) {
       this.builtHidden = hidden;
-      this.build(arrows, rect, sizes, font);
+      this.build(arrows, rect, from, font);
     }
 
     this.layer.visible = this.drawn > 0;
@@ -128,9 +122,9 @@ export class ArrowLabels {
     this.layer.destroy({ children: true });
   }
 
-  // The glyphs of the labels readable within the rectangle and half its size around it, from the
+  // The glyphs of the labels readable (`from` units and over) within the rectangle and half its size around it, from the
   // corner of the chunk of its centre
-  private build(arrows: ArrowStore, rect: Rect, sizes: number, font: BrickFont): void {
+  private build(arrows: ArrowStore, rect: Rect, from: number, font: BrickFont): void {
     const width = rect.maxX - rect.minX;
     const height = rect.maxY - rect.minY;
     const around = {
@@ -141,7 +135,6 @@ export class ArrowLabels {
     };
     this.built = around;
     this.builtEdits = arrows.labelEdits;
-    this.builtSizes = sizes;
     this.origin = {
       x: Math.floor((rect.minX + width / 2) / CHUNK_SIZE) * CHUNK_SIZE,
       y: Math.floor((rect.minY + height / 2) / CHUNK_SIZE) * CHUNK_SIZE,
@@ -150,13 +143,18 @@ export class ArrowLabels {
     const selected: number[] = [];
     this.shown.length = 0;
     this.drawn = 0;
+    this.builtOver = arrows.largestLabel;
+    this.builtUpTo = Infinity;
 
-    if (sizes !== 0) {
-      arrows.labelsIn(around, this.shown);
+    if (from <= arrows.largestLabel) {
+      arrows.labelsIn(around, this.shown, from);
+      this.builtOver = arrows.largestHidden;
     }
 
     for (const { key, label, selected: chosen } of this.shown) {
-      if ((sizes & (1 << label.textSize)) === 0 || key === this.builtHidden) {
+      this.builtUpTo = Math.min(this.builtUpTo, label.layout.fontSize);
+
+      if (key === this.builtHidden) {
         continue;
       }
 

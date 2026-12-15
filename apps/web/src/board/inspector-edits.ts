@@ -14,14 +14,19 @@ import {
   unpackLayout,
   type Layout,
 } from '@applied/contracts/layout';
+import { ARROW_THICK, ARROW_THIN } from '@applied/contracts/arrow';
 import {
   borderHalves,
   borderOfWidth,
   textOfSize,
+  MAX_BORDER_HALVES,
   MAX_BRICK_SIDE,
+  MAX_TEXT_PX,
   MIN_BRICK_SIDE,
   MIN_ICON_SIDE,
+  MIN_TEXT_PX,
   MIN_TEXT_SIDE,
+  TEXT_SIZES,
   textSizeCode,
   textUnits,
   ORDER_TOP,
@@ -61,7 +66,15 @@ import {
 import { extentAt } from './insides.js';
 import { toBase64, withLook } from '@applied/contracts/stroke';
 import { arrowCopies, copiedArrows, type PickedArrow } from './arrow-copies.js';
-import { arrowTarget, type PageArrow } from './arrows.js';
+import {
+  arrowDashOf,
+  arrowTarget,
+  arrowTextPxOf,
+  arrowWidthOf,
+  LINE_DOTTED,
+  strokeWidth,
+  type PageArrow,
+} from './arrows.js';
 import type { ArrowEdit, BrickEdit } from './board-editor.js';
 import { normalAngle, turnedAbout, turnedBox } from './rotation.js';
 import { target } from './selection.js';
@@ -135,7 +148,7 @@ export type InspectorProperty =
   | 'swapHeads'
   | 'route'
   | 'autoRoute'
-  | 'arrowTextSize'
+  | 'arrowTextPx'
   | 'follows'
   | 'form'
   | BoxProperty
@@ -731,11 +744,40 @@ export function followsChange(
   };
 }
 
+// A line's own width as a change: a preset's when it is one, else its half units, with the preset
+// nearest for what reads no own width (docs/specs/arrow-free-values.md)
+function lineWidthChange(units: number): Partial<PageArrow> {
+  const halves = Math.min(MAX_BORDER_HALVES, Math.max(1, Math.round(units * 2)));
+  const preset = [ARROW_THIN, ARROW_THICK].find((width) => strokeWidth(width) * 2 === halves);
+
+  return preset === undefined
+    ? { width: halves < 5 ? ARROW_THIN : ARROW_THICK, lineWidth: halves }
+    : { width: preset, lineWidth: 0 };
+}
+
+// How many sizes a label has as presets: S to XL, the first of TEXT_SIZES
+const LABEL_PRESETS = 4;
+
+// A label's size as a change: a preset's when it is one, else its units, with the largest preset
+// under it
+function labelSizeChange(units: number): Partial<PageArrow> {
+  const px = Math.min(MAX_TEXT_PX, Math.max(MIN_TEXT_PX, Math.round(units)));
+  const presets: readonly number[] = TEXT_SIZES.slice(0, LABEL_PRESETS);
+  const preset = presets.indexOf(px);
+
+  return preset === -1
+    ? { textSize: Math.max(0, presets.filter((size) => size < px).length - 1), textPx: px }
+    : { textSize: preset, textPx: 0 };
+}
+
 /**
  * arrowInspectorEdits
  *
  * Args:    arrows: the arrows selected; property: an arrow's property; value: to what
- * Returns: one `update` per arrow whose value differs (docs/specs/arrows.md, Key functionality 10)
+ *          ('arrowWidth' in board units, 0.5 to 12; 'arrowDashed' LINE_SOLID, LINE_DASHED or
+ *          LINE_DOTTED; 'arrowTextPx' in board units, 8 to 128)
+ * Returns: one `update` per arrow whose value differs (docs/specs/arrows.md, Key functionality 10;
+ *          docs/specs/arrow-free-values.md)
  */
 export function arrowInspectorEdits(
   arrows: readonly PickedArrow[],
@@ -747,10 +789,11 @@ export function arrowInspectorEdits(
   for (const { key, fields, ends } of arrows) {
     let change: Partial<PageArrow> | undefined;
 
-    if (property === 'arrowWidth' && fields.width !== value) {
-      change = { width: Number(value) };
-    } else if (property === 'arrowDashed' && fields.dashed !== value) {
-      change = { dashed: Boolean(value) };
+    if (property === 'arrowWidth' && arrowWidthOf(fields) !== value) {
+      change = lineWidthChange(Number(value));
+    } else if (property === 'arrowDashed' && arrowDashOf(fields) !== value) {
+      // Both always sent: the page applies a change as it is, so a dash alone would keep its dots
+      change = { dashed: Number(value) > 0, dotted: Number(value) === LINE_DOTTED };
     } else if ((property === 'startHead' || property === 'endHead') && fields[property] !== value) {
       change = { [property]: Number(value) };
     } else if (property === 'swapHeads' && fields.startHead !== fields.endHead) {
@@ -759,8 +802,8 @@ export function arrowInspectorEdits(
       change = { route: Number(value), bends: [] };
     } else if (property === 'autoRoute' && fields.bends.length > 0) {
       change = { bends: [] };
-    } else if (property === 'arrowTextSize' && fields.textSize !== value) {
-      change = { textSize: Number(value) };
+    } else if (property === 'arrowTextPx' && arrowTextPxOf(fields) !== value) {
+      change = labelSizeChange(Number(value));
     } else if (property === 'color' && fields.color !== value) {
       change = { color: Number(value) };
     } else if (property === 'follows' && ends) {

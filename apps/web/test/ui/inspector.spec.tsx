@@ -6,7 +6,6 @@
 // presets behind a field's chevron, Align and Distribute first for several, Arrange last, a locked
 // selection's Unlock, and Escape giving the keyboard back.
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { ARROW_THICK } from '@applied/contracts/arrow';
 import { BORDER_THIN, SHAPE_ELLIPSE, SHAPE_NOTE, SHAPE_RECTANGLE } from '@applied/contracts/brick';
 import { LAYOUT_COLUMN, packLayout, DEFAULT_LAYOUT } from '@applied/contracts/layout';
 import type {
@@ -14,6 +13,7 @@ import type {
   InspectorState,
   ShownInspector,
 } from '../../src/board/inspector-state.js';
+import { LINE_DOTTED, LINE_SOLID } from '../../src/board/arrows.js';
 import { SHAPE_FORMS } from '../../src/board/inspector-edits.js';
 import { Inspector } from '../../src/ui/inspector/index.js';
 
@@ -67,13 +67,13 @@ const ARROW: ArrowInspectorState = {
   kind: 'arrows',
   count: 1,
   lines: false,
-  width: 1,
-  dashed: false,
+  width: 1.5,
+  dashed: LINE_SOLID,
   start: 0,
   end: 1,
   route: 0,
   shaped: false,
-  textSize: 1,
+  textPx: 14,
   color: 0,
   follows: true,
 };
@@ -238,8 +238,13 @@ describe('Inspector, each kind its sections (criterion 1)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Curved' }));
     expect(calls.onEdit).toHaveBeenCalledWith('route', 2);
-    type(screen.getByRole('textbox', { name: 'Stroke width' }), '3');
-    expect(calls.onEdit).toHaveBeenCalledWith('arrowWidth', ARROW_THICK);
+    // Any width and label size, no longer the nearest preset (docs/specs/arrow-free-values.md)
+    type(screen.getByRole('textbox', { name: 'Stroke width' }), '2.5');
+    expect(calls.onEdit).toHaveBeenCalledWith('arrowWidth', 2.5);
+    fireEvent.click(screen.getByRole('button', { name: 'Dotted' }));
+    expect(calls.onEdit).toHaveBeenCalledWith('arrowDashed', LINE_DOTTED);
+    type(screen.getByRole('textbox', { name: 'Label size' }), '10');
+    expect(calls.onEdit).toHaveBeenCalledWith('arrowTextPx', 10);
     fireEvent.click(screen.getByRole('switch', { name: 'Follows its brick' }));
     expect(calls.onEdit).toHaveBeenCalledWith('follows', false);
     fireEvent.click(screen.getByRole('button', { name: 'Swap heads' }));
