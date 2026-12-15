@@ -309,7 +309,7 @@ export class HtmlTexts {
   // A label's element made or kept, its lines, place and colour written where they changed
   private writeLabel({ key, label, selected }: ShownLabel, originX: number, originY: number): void {
     const { layout } = label;
-    const content = `${String(label.textSize)}|${label.text}|${selected ? '1' : '0'}|${String(label.color)}`;
+    const content = `${String(label.textSize)}|${String(label.lineHeight)}|${label.text}|${selected ? '1' : '0'}|${String(label.color)}`;
     const place = `translate(${String(label.x - layout.width / 2 - originX)}px, ${String(
       label.y - layout.height / 2 - originY,
     )}px)`;

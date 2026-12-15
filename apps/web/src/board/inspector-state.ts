@@ -31,7 +31,7 @@ import type { BrickFields } from '@applied/contracts/change';
 import { STROKE_MEDIUM, STROKE_PEN, strokeLook } from '@applied/contracts/stroke';
 import { pointsOf } from './stroke-shape.js';
 import { linesOf, stylesOf, type LineStyle } from './rich-edits.js';
-import type { PageArrow } from './arrows.js';
+import { arrowDashOf, arrowTextPxOf, arrowWidthOf, type PageArrow } from './arrows.js';
 import { formOf } from './inspector-edits.js';
 import { inLayout, type LayoutParent, offersSize, shownSizes } from './layouts.js';
 
@@ -365,11 +365,13 @@ export interface PencilInspectorState {
  *   - kind:   'arrows'
  *   - count:  the arrows selected
  *   - lines:  whether every one is a line (no head)
- *   - width, dashed, start, end, route: each one's common value, or 'mixed' (start, end: that
+ *   - width, dashed, start, end, route: each one's common value, or 'mixed' (width: their lines',
+ *             in board units; dashed: LINE_SOLID, LINE_DASHED or LINE_DOTTED; start, end: that
  *             end's head, HEAD_NONE to HEAD_ZERO_OR_MANY; route: ROUTE_ELBOW to ROUTE_CURVED,
  *             docs/specs/arrow-heads-and-curves.md)
  *   - shaped: whether one at least has a route shaped by hand (docs/specs/arrow-shaping.md)
- *   - textSize: their labels' common size, or 'mixed' (docs/specs/arrow-text.md)
+ *   - textPx: their labels' common size in board units, or 'mixed' (docs/specs/arrow-text.md,
+ *             docs/specs/arrow-free-values.md)
  *   - color:  their common colour, or 'mixed' (docs/specs/diamond-and-colours.md)
  */
 export interface ArrowInspectorState {
@@ -377,12 +379,12 @@ export interface ArrowInspectorState {
   count: number;
   lines: boolean;
   width: Common<number>;
-  dashed: Common<boolean>;
+  dashed: Common<number>;
   start: Common<number>;
   end: Common<number>;
   route: Common<number>;
   shaped: boolean;
-  textSize: Common<number>;
+  textPx: Common<number>;
   color: Common<number>;
   /** Whether the free end follows the anchored one (docs/specs/free-anchors.md, item 3); left
    * out unless every arrow has exactly one end anchored. */
@@ -443,8 +445,8 @@ export function arrowInspectorStateOf(
     kind: 'arrows',
     count: arrows.length,
     lines: arrows.every((arrow) => arrow.startHead === HEAD_NONE && arrow.endHead === HEAD_NONE),
-    width: common(arrows.map((arrow) => arrow.width)),
-    dashed: common(arrows.map((arrow) => arrow.dashed)),
+    width: common(arrows.map(arrowWidthOf)),
+    dashed: common(arrows.map(arrowDashOf)),
     start: common(arrows.map((arrow) => arrow.startHead)),
     end: common(arrows.map((arrow) => arrow.endHead)),
     route: common(arrows.map((arrow) => arrow.route)),
@@ -453,7 +455,7 @@ export function arrowInspectorStateOf(
       (arrow) =>
         arrow.bends.length > 0 && (arrow.route === ROUTE_ELBOW || arrow.route === ROUTE_CURVED),
     ),
-    textSize: common(arrows.map((arrow) => arrow.textSize)),
+    textPx: common(arrows.map(arrowTextPxOf)),
     color: common(arrows.map((arrow) => arrow.color)),
     ...followsOf(arrows),
   };

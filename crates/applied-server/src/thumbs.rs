@@ -21,15 +21,22 @@
 // A rectangle with corners, a slant or points (docs/specs/shape-settings.md) is painted to its
 // outline (look.rs), its grey border along it; a shape with a fill opacity blends its fill at it
 // over what is under it, its border kept opaque.
+//
+// An arrow is a line ARROW_PX thick, without its heads nor its label. One with values of its own
+// (docs/specs/arrow-free-values.md) shows them: its line as wide as it is set (no thinner than the
+// others for its width), its dots, its colour's opacity, and its label where it can be read.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
-use applied_contracts::arrow::{ArrowFields, ROUTE_ELBOW, SIDE_E, SIDE_N, SIDE_S, SIDE_W};
+use applied_contracts::arrow::{
+    ARROW_THIN, ArrowFields, ROUTE_ELBOW, SIDE_E, SIDE_N, SIDE_S, SIDE_W,
+};
 use applied_contracts::brick::{
-    Brick, Bricks, INSIDE_ORIGIN, INSIDE_PAD, INSIDE_SIDE, Paints, SHAPE_DIAMOND, SHAPE_ELLIPSE,
-    SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, angle_of,
-    angle_step, inside_at, inside_origin, text_units, turned_box,
+    ALIGN_CENTER, BORDER_WIDTHS, Brick, Bricks, INSIDE_ORIGIN, INSIDE_PAD, INSIDE_SIDE, Paints,
+    SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_RECTANGLE,
+    SHAPE_STROKE, SHAPE_TEXT, angle_of, angle_step, inside_at, inside_origin, text_size_code,
+    text_units, turned_box,
 };
 use applied_contracts::chunk::{CHUNK_SIZE, cell_of};
 use applied_contracts::look::{
@@ -42,7 +49,10 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use crate::arrows::{ARROW_COLUMNS, fields_of};
 use crate::colours::board_paints;
 use crate::db::DbError;
-use crate::lettering::{TextFont, layout_rich, layout_text, paint_rich, paint_text};
+use crate::lettering::{
+    FREE_TEXT_PADDING, TextFont, TextLayout, layout_rich, layout_text, measure, paint_rich,
+    paint_text,
+};
 use crate::palette::{PaletteImage, to_palette_image};
 use crate::png::{FAST, decode_png, encode_png};
 use crate::raster::{HIGHLIGHTER_TINT, ICON_TINT, TEXT_BAR, is_rich, rich_bars, tint, title_bar};
@@ -68,6 +78,12 @@ const BOUNDS_PAD: f64 = 0.03;
 const OUTLINE: u32 = 0x868e9c;
 const OUTLINE_PX: f64 = 1.0;
 const ARROW_PX: f64 = 1.5;
+
+// An arrow's label, as the board lays it out (arrows.ts, arrowLabelLayout): the width it wraps at,
+// the size past which that width grows with it, the room the line leaves around it
+const LABEL_MAX_WIDTH: f64 = 200.0;
+const LABEL_LARGEST_PRESET: f64 = 24.0;
+const LABEL_GAP: f64 = 4.0;
 
 const CHANNELS: usize = 4;
 
@@ -779,9 +795,9 @@ fn paint_inside(
     sharp: Option<[f64; 4]>,
 ) -> Option<Painted> {
     let places: HashMap<i64, usize> = ids.iter().enumerate().map(|(i, &id)| (id, i)).collect();
-    let lines: Vec<(Vec<(f64, f64)>, u8)> = arrows
+    let lines: Vec<Line> = arrows
         .iter()
-        .map(|(_, arrow)| (arrow_points(arrow, bricks, &places), arrow.color))
+        .map(|(_, arrow)| Line::of(arrow, arrow_points(arrow, bricks, &places)))
         .collect();
     let (width, height, bounds, weight) = match sharp {
         Some(bounds) => {
@@ -921,13 +937,43 @@ fn paint_inside(
         }
     }
 
-    for (points, color) in &lines {
-        let points: Vec<(f64, f64)> = points.iter().map(|&(x, y)| at(x, y)).collect();
-        canvas.line(
-            &points,
-            ARROW_PX * weight * SUPERSAMPLE as f64,
-            paints.color_rgb(*color),
-        );
+    for line in &lines {
+        let points: Vec<(f64, f64)> = line.points.iter().map(|&(x, y)| at(x, y)).collect();
+        let common = ARROW_PX * weight * SUPERSAMPLE as f64;
+        let paint = paints.color(line.color);
+        let label = line
+            .label
+            .as_ref()
+            .filter(|label| label.layout.font_size * scale >= TEXT_MIN_PX * SUPERSAMPLE as f64);
+
+        if line.width.is_none() && !line.dotted && paint & 0xff == 0xff && label.is_none() {
+            canvas.line(&points, common, paint >> 8);
+            continue;
+        }
+
+        // Its own width, never thinner than the others' but for a line finer than Thin
+        let width = line.width.map_or(common, |units| {
+            (units * scale)
+                .max(common * (units / BORDER_WIDTHS[usize::from(ARROW_THIN)]).min(1.0))
+                .max(1.0)
+        });
+        let hole = label.filter(|label| label.cut).map(|label| {
+            let (left, top) = at(label.left - LABEL_GAP, label.top - LABEL_GAP);
+            let (right, bottom) = at(
+                label.left + label.width + LABEL_GAP,
+                label.top + label.height + LABEL_GAP,
+            );
+            [left, top, right, bottom]
+        });
+        canvas.own_line(&points, width, paint, line.dotted, hole);
+
+        if let Some(label) = label {
+            let centre = at(
+                label.left + label.width / 2.0,
+                label.top + label.height / 2.0,
+            );
+            canvas.label(&label.layout, centre, scale, paint);
+        }
     }
 
     Some(Painted {
@@ -938,9 +984,136 @@ fn paint_inside(
     })
 }
 
+// An arrow as a thumbnail paints it, in board units: its points, its colour, and its own values
+// (docs/specs/arrow-free-values.md), none for an arrow that has none: its line's width, whether it
+// is dotted, its label
+struct Line {
+    points: Vec<(f64, f64)>,
+    color: u8,
+    width: Option<f64>,
+    dotted: bool,
+    label: Option<Label>,
+}
+
+// A label of its own size or line height, laid out, its box, and whether the line is cut around it
+// (not on a line too short for it)
+struct Label {
+    layout: TextLayout,
+    left: f64,
+    top: f64,
+    width: f64,
+    height: f64,
+    cut: bool,
+}
+
+impl Line {
+    fn of(arrow: &ArrowFields, points: Vec<(f64, f64)>) -> Self {
+        Self {
+            color: arrow.color,
+            width: (arrow.line_width != 0).then(|| f64::from(arrow.line_width) / 2.0),
+            dotted: arrow.dotted,
+            label: (arrow.text_px != 0 || arrow.line_height != 0)
+                .then(|| Label::of(arrow, &points))
+                .flatten(),
+            points,
+        }
+    }
+}
+
+impl Label {
+    // The label laid out as the board lays it out and placed along the route, kept off its ends;
+    // None without a text
+    fn of(arrow: &ArrowFields, points: &[(f64, f64)]) -> Option<Self> {
+        let code = text_size_code(arrow.text_size, arrow.text_px);
+        let size = text_units(code);
+        let room = LABEL_MAX_WIDTH * (size / LABEL_LARGEST_PRESET).max(1.0);
+        let mut layout = layout_text(
+            &arrow.text,
+            code,
+            room + 2.0 * FREE_TEXT_PADDING,
+            f64::from(u32::MAX),
+            SHAPE_TEXT,
+            ALIGN_CENTER,
+            TextFont {
+                font: 0,
+                line_height: 0,
+            },
+        )?;
+
+        if layout.lines.is_empty() {
+            return None;
+        }
+
+        if arrow.line_height != 0 {
+            layout.line_height = size * f64::from(arrow.line_height) / 100.0;
+        }
+
+        let width = layout
+            .lines
+            .iter()
+            .filter_map(|line| measure(line))
+            .fold(0.0, f64::max)
+            * size;
+        let height = layout.lines.len() as f64 * layout.line_height;
+        let total = length_of(points);
+        let (first, last) = (points.first()?, points.last()?);
+        let taken = |from: &(f64, f64), to: &(f64, f64)| {
+            LABEL_GAP
+                + if (to.0 - from.0).abs() >= (to.1 - from.1).abs() {
+                    width / 2.0
+                } else {
+                    height / 2.0
+                }
+        };
+        let low = taken(first, points.get(1)?);
+        let high = total - taken(points.get(points.len() - 2)?, last);
+        let cut = low <= high;
+        let along = arrow.label_at * total;
+        let (x, y) = point_along(points, if cut { along.clamp(low, high) } else { along });
+
+        Some(Self {
+            layout,
+            left: x - width / 2.0,
+            top: y - height / 2.0,
+            width,
+            height,
+            cut,
+        })
+    }
+}
+
+// A polyline's length
+fn length_of(points: &[(f64, f64)]) -> f64 {
+    points
+        .windows(2)
+        .map(|pair| (pair[1].0 - pair[0].0).hypot(pair[1].1 - pair[0].1))
+        .sum()
+}
+
+// The point of a polyline `along` it from its start
+fn point_along(points: &[(f64, f64)], along: f64) -> (f64, f64) {
+    let mut left = along;
+
+    for pair in points.windows(2) {
+        let length = (pair[1].0 - pair[0].0).hypot(pair[1].1 - pair[0].1);
+
+        if left <= length && length > 0.0 {
+            let share = (left / length).max(0.0);
+            return (
+                pair[0].0 + (pair[1].0 - pair[0].0) * share,
+                pair[0].1 + (pair[1].1 - pair[0].1) * share,
+            );
+        }
+
+        left -= length;
+    }
+
+    points.last().copied().unwrap_or_default()
+}
+
 // The union of the bricks' boxes (turned, a frame's title above it) and the arrows' points; None
 // when there are none
-fn contents_bounds(bricks: &Bricks, lines: &[(Vec<(f64, f64)>, u8)]) -> Option<[f64; 4]> {
+fn contents_bounds(bricks: &Bricks, lines: &[Line]) -> Option<[f64; 4]> {
     let mut bounds = [
         f64::INFINITY,
         f64::INFINITY,
@@ -967,9 +1140,20 @@ fn contents_bounds(bricks: &Bricks, lines: &[(Vec<(f64, f64)>, u8)]) -> Option<[
         }
     }
 
-    for (points, _) in lines {
-        for &(x, y) in points {
-            add(x, y, x, y);
+    for line in lines {
+        let half = line.width.unwrap_or(0.0) / 2.0;
+
+        for &(x, y) in &line.points {
+            add(x - half, y - half, x + half, y + half);
+        }
+
+        if let Some(label) = &line.label {
+            add(
+                label.left,
+                label.top,
+                label.left + label.width,
+                label.top + label.height,
+            );
         }
     }
 
@@ -1348,6 +1532,156 @@ impl Canvas {
         }
     }
 
+    // An arrow's line with a value of its own (docs/specs/arrow-free-values.md): the pixels whose
+    // centre lies within half its width of it, cut square at its ends; or, dotted, in its round
+    // dots, twice the width apart (fitted so that one ends the line as one starts it). The pixels
+    // in `hole` (left, top, right, bottom), and the dots meeting it, are left out: its label's
+    // place. Each pixel is blended once, at the colour's opacity (0xRRGGBBAA)
+    fn own_line(
+        &mut self,
+        points: &[(f64, f64)],
+        width: f64,
+        color: u32,
+        dotted: bool,
+        hole: Option<[f64; 4]>,
+    ) {
+        let half = width / 2.0;
+        let held = |value: f64, most: usize| value.clamp(0.0, most as f64) as usize;
+        let (mut left, mut top) = (f64::INFINITY, f64::INFINITY);
+        let (mut right, mut bottom) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+
+        for &(x, y) in points {
+            (left, top) = (left.min(x), top.min(y));
+            (right, bottom) = (right.max(x), bottom.max(y));
+        }
+
+        let (x0, y0) = (
+            held((left - half).floor(), self.width),
+            held((top - half).floor(), self.height),
+        );
+        let (x1, y1) = (
+            held((right + half).ceil(), self.width),
+            held((bottom + half).ceil(), self.height),
+        );
+
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+
+        // The pixels the line covers, within its own box
+        let columns = x1 - x0;
+        let mut covered = vec![false; columns * (y1 - y0)];
+
+        if dotted {
+            let total = length_of(points);
+            let dots = ((total - width) / (2.0 * width)).round().max(0.0);
+            let period = if dots > 0.0 {
+                (total - width) / dots
+            } else {
+                0.0
+            };
+
+            for dot in 0..=dots as usize {
+                let (x, y) = point_along(points, half + dot as f64 * period);
+                let met = hole.is_some_and(|[left, top, right, bottom]| {
+                    x + half > left && x - half < right && y + half > top && y - half < bottom
+                });
+
+                if met {
+                    continue;
+                }
+
+                for row in held((y - half).floor(), y1).max(y0)..held((y + half).ceil(), y1) {
+                    for column in held((x - half).floor(), x1).max(x0)..held((x + half).ceil(), x1)
+                    {
+                        let (dx, dy) = (column as f64 + 0.5 - x, row as f64 + 0.5 - y);
+
+                        if dx.hypot(dy) <= half {
+                            covered[(row - y0) * columns + column - x0] = true;
+                        }
+                    }
+                }
+            }
+        } else {
+            let segments = points.len().saturating_sub(1);
+
+            for (i, pair) in points.windows(2).enumerate() {
+                let (from, to) = (pair[0], pair[1]);
+                let length = (to.0 - from.0).hypot(to.1 - from.1);
+
+                if length <= 0.0 {
+                    continue;
+                }
+
+                let (ux, uy) = ((to.0 - from.0) / length, (to.1 - from.1) / length);
+                let rows = held((from.1.min(to.1) - half).floor(), y1).max(y0)
+                    ..held((from.1.max(to.1) + half).ceil(), y1);
+
+                for row in rows {
+                    let dy = row as f64 + 0.5 - from.1;
+                    // The columns of the row near the line alone: a long diagonal's box is large
+                    let (mut first, mut last) =
+                        (from.0.min(to.0) - half - 1.0, from.0.max(to.0) + half + 1.0);
+
+                    if uy.abs() > 1e-6 {
+                        let middle = from.0 + dy * ux / uy;
+                        let reach = half / uy.abs() + half + 1.0;
+                        first = first.max(middle - reach);
+                        last = last.min(middle + reach);
+                    }
+
+                    for column in held(first.floor(), x1).max(x0)..held(last.ceil(), x1) {
+                        let dx = column as f64 + 0.5 - from.0;
+                        let along = dx * ux + dy * uy;
+
+                        // Cut square at the line's two ends, round at its corners
+                        if (i == 0 && along < 0.0) || (i + 1 == segments && along > length) {
+                            continue;
+                        }
+
+                        let on = along.clamp(0.0, length);
+
+                        if (dx - on * ux).hypot(dy - on * uy) <= half {
+                            covered[(row - y0) * columns + column - x0] = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        let rgba = rgba_of(color >> 8);
+        let opacity = f64::from(color & 0xff) / 255.0;
+
+        for (at, _) in covered.iter().enumerate().filter(|&(_, &on)| on) {
+            let (column, row) = (x0 + at % columns, y0 + at / columns);
+            let (x, y) = (column as f64 + 0.5, row as f64 + 0.5);
+            let hidden = hole.is_some_and(|[left, top, right, bottom]| {
+                x >= left && x <= right && y >= top && y <= bottom
+            });
+
+            if !hidden {
+                self.blend(column, row, rgba, opacity);
+            }
+        }
+    }
+
+    // An arrow's label written about its centre (in canvas pixels; scale: canvas pixels a board
+    // unit), in its line's colour at its opacity (0xRRGGBBAA)
+    fn label(&mut self, layout: &TextLayout, centre: (f64, f64), scale: f64, color: u32) {
+        let rgba = rgba_of(color >> 8);
+        let opacity = f64::from(color & 0xff) / 255.0;
+
+        paint_text(layout, centre, scale, |column, row, coverage| {
+            if let (Ok(column), Ok(row)) = (usize::try_from(column), usize::try_from(row))
+                && column < self.width
+                && row < self.height
+            {
+                let share = f64::from(coverage.clamp(0.0, 1.0)) * opacity;
+                self.blend(column, row, rgba, share);
+            }
+        });
+    }
+
     // A child's thumbnail drawn in a rectangle of canvas pixels, each pixel the nearest of its own
     fn picture(&mut self, place: (f64, f64, f64, f64), child: &Child) {
         let (x, y, width, height) = place;
@@ -1538,6 +1872,124 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    // An arrow from (0, 0) to (400, 0) over a white board 400 × 200
+    fn arrow_painted(change: impl FnOnce(&mut ArrowFields), paints: &Paints) -> Painted {
+        let end = |x: f64| applied_contracts::arrow::ArrowEnd {
+            brick: None,
+            side: SIDE_E,
+            at: 0.5,
+            x,
+            y: 0.0,
+            arrow: None,
+            carried: false,
+        };
+        let mut arrow = ArrowFields {
+            start: end(0.0),
+            end: end(400.0),
+            width: ARROW_THIN,
+            dashed: false,
+            start_head: 0,
+            end_head: 0,
+            route: applied_contracts::arrow::ROUTE_STRAIGHT,
+            bends: Vec::new(),
+            text: String::new(),
+            text_size: 1,
+            label_at: 0.5,
+            color: 0,
+            groups: Vec::new(),
+            locked: false,
+            line_width: 0,
+            text_px: 0,
+            line_height: 0,
+            dotted: false,
+        };
+        change(&mut arrow);
+
+        let arrows = [(1, arrow)];
+        // Sharp, over bounds of its own: 1 536 pixels for 400 units
+        paint_inside(
+            1,
+            &Bricks::default(),
+            &[],
+            &arrows,
+            paints,
+            &HashMap::new(),
+            0xffffff,
+            Some([0.0, -100.0, 400.0, 100.0]),
+        )
+        .expect("a picture")
+    }
+
+    // The red of a pixel at a place of the board, in an arrow's picture
+    fn red_at(painted: &Painted, x: f64, y: f64) -> u8 {
+        let scale = painted.width as f64 / 400.0;
+        let (column, row) = ((x * scale) as usize, ((y + 100.0) * scale) as usize);
+        painted.pixels[(row * painted.width + column) * CHANNELS]
+    }
+
+    #[test]
+    fn paints_an_arrows_own_width_and_dots_and_the_others_as_before() {
+        let paints = Paints::default();
+        let common = arrow_painted(|_| {}, &paints);
+        assert!(red_at(&common, 101.0, 0.0) < 0x40);
+        assert_eq!(red_at(&common, 101.0, 2.0), 0xff);
+
+        let wide = arrow_painted(|arrow| arrow.line_width = 24, &paints);
+        assert!(red_at(&wide, 101.0, 5.5) < 0x40 && red_at(&wide, 101.0, -5.5) < 0x40);
+        assert_eq!(red_at(&wide, 101.0, 6.5), 0xff);
+
+        // Dots of 12 near 24 apart (400 − 12 is 16 periods of 24.25): round, white between
+        let dotted = arrow_painted(
+            |arrow| {
+                arrow.line_width = 24;
+                arrow.dashed = true;
+                arrow.dotted = true;
+            },
+            &paints,
+        );
+        let centre = 6.0 + 24.25 * 4.0;
+        assert!(red_at(&dotted, centre, 0.0) < 0x40);
+        assert!(red_at(&dotted, centre, 5.5) < 0x40);
+        assert_eq!(red_at(&dotted, centre + 5.5, 5.5), 0xff);
+        assert_eq!(red_at(&dotted, centre + 12.0, 0.0), 0xff);
+    }
+
+    #[test]
+    fn paints_a_see_through_arrow_once_at_its_opacity() {
+        let paints = Paints::new(&[(100, 0x0000_0066)]);
+        let painted = arrow_painted(
+            |arrow| {
+                arrow.line_width = 24;
+                arrow.color = 100;
+            },
+            &paints,
+        );
+        // Black at 40 % over white
+        assert_eq!(red_at(&painted, 101.0, 0.0), 153);
+        assert_eq!(red_at(&painted, 101.0, 4.0), 153);
+    }
+
+    #[test]
+    fn writes_a_label_of_its_own_size_the_line_cut_around_it() {
+        let paints = Paints::default();
+        let painted = arrow_painted(
+            |arrow| {
+                arrow.text = "HH".into();
+                arrow.text_px = 40;
+            },
+            &paints,
+        );
+        let dark = |y: f64| (150..250).any(|x| red_at(&painted, f64::from(x), y) < 0x80);
+        // The capitals 10 units over the line; beside them, white where the line is cut, then the
+        // line
+        assert!(dark(-10.0) && !dark(30.0));
+        assert!(red_at(&painted, 100.0, 0.0) < 0x40);
+        assert_eq!(red_at(&painted, 168.0, 0.0), 0xff);
+        // A preset's label stays out of the thumbnails, as before
+        let before = arrow_painted(|arrow| arrow.text = "HH".into(), &paints);
+        assert!(red_at(&before, 200.0, 0.0) < 0x40);
     }
 
     #[test]

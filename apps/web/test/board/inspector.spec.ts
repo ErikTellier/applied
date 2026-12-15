@@ -599,12 +599,12 @@ describe('the arrows selected', () => {
       count: 2,
       lines: false,
       width: 'mixed',
-      dashed: false,
+      dashed: 0,
       start: HEAD_NONE,
       end: 'mixed',
       route: ROUTE_ELBOW,
       shaped: true,
-      textSize: 1,
+      textPx: 14,
       color: 0,
       // One end on a brick, the other free: whether it follows (docs/specs/free-anchors.md)
       follows: false,
@@ -643,7 +643,7 @@ describe('the arrows selected', () => {
     expect(arrowInspectorEdits(picked, 'swapHeads', true)).toEqual([
       { op: 'update', kind: 'arrow', id: 1, fields: { startHead: HEAD_ARROW, endHead: HEAD_NONE } },
     ]);
-    expect(arrowInspectorEdits(picked, 'arrowWidth', ARROW_THIN)).toEqual([]);
+    expect(arrowInspectorEdits(picked, 'arrowWidth', 1.5)).toEqual([]);
   });
 
   it('turns arrows Elbow, Straight or Curved, forgetting their bends', () => {

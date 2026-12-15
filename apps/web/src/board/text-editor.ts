@@ -14,7 +14,7 @@
 // brick rich.
 import { isRichMarker } from '@applied/contracts/rich-text';
 import { SHAPE_CARD, SHAPE_FRAME, textSizeCode } from '@applied/contracts/brick';
-import { isArrowKey, type ArrowStore } from './arrows.js';
+import { isArrowKey, labelLineRatio, type ArrowStore } from './arrows.js';
 import { boardToScreen, type View, type Viewport } from './camera.js';
 import { TILE_GAP, TILE_LINE, TILE_NAME_SIZE, TILE_PAD, tileLayout } from './card-tile.js';
 import {
@@ -362,12 +362,12 @@ export class TextEditor {
       return;
     }
 
-    const fontSize = textSizeOf(arrow.textSize) * view.scale;
-    const lineHeight = fontSize * LINE_HEIGHT_RATIO;
+    const fontSize = textSizeOf(textSizeCode(arrow.textSize, arrow.textPx)) * view.scale;
+    const lineHeight = fontSize * labelLineRatio(arrow.lineHeight);
     const screen = boardToScreen(view, viewport, centre);
     // Two pixels over the lines measured, so the field wraps where the label does
     const width = Math.max((label?.layout.width ?? 0) * view.scale + 2, fontSize);
-    const state = [screen.x, screen.y, width, fontSize, field.value].join(' ');
+    const state = [screen.x, screen.y, width, fontSize, lineHeight, field.value].join(' ');
 
     if (state === this.placed) {
       return;
