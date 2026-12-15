@@ -1,6 +1,6 @@
 # Frame sizing: free gap and padding, hug and fill
 
-- **Status:** Built (2026-12-15), on `feature/frame-sizing`; the bench not run yet, see As built.
+- **Status:** Built (2026-12-15), see As built.
 - **Depends on:** container layout and auto layout (`docs/specs/container-layout.md`,
   `docs/specs/auto-layout.md`, done), the Storage of `docs/specs/figma-like-pocs.md` (layout's
   free gap and padding, the brick's `sizing`), the inspector's rework (`ui/inspector/frame.tsx`).
@@ -126,4 +126,6 @@ that hugs its content, keeps its size or fills the space left.
   still snaps gaps and paddings, and its `width` and `height` set `handSized` without a `sizing`.
 - **Limits:** a child Fixed wider than its frame across, its frame not hugging, sticks out of it
   as before, and is lost to the layout at the next change.
-- **Figures:** the bench has not been run yet.
+- **Figures:** level with `dev` on the same PC, see the plan's As built (`figma-like-pocs.md`, Wave 2).
+- **A text that hugs** is measured in its own font and line height (`typography.md`), joined at the
+  merge.

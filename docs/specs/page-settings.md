@@ -1,6 +1,6 @@
 # Page settings: background, grid, snap, colours and text styles
 
-- **Status:** Built (2026-12-15), see "As built". The benchmark has not been run yet.
+- **Status:** Built (2026-12-15), see "As built".
 - **Depends on:** the notebook and its pages (`docs/specs/notebook.md`, `docs/specs/page-tree.md`),
   free colours (`docs/specs/free-values.md`), typography (`docs/specs/typography.md`, for the
   styles' families), the inspector's page panel (`docs/specs/inspector-figma.md`). Wave 2.
@@ -133,5 +133,7 @@ and `ui/page-design.ts` gives the page's colours and styles to the pickers by a 
 - No MCP tool sets these yet: `set_page_style` is `mcp-visual-settings.md`'s (wave 3), on the
   `PATCH /v1/pages/:id` built here. Until then a person sets them.
 
-**Not verified:** `pnpm bench` has not been run. To run: `-g preview`, then the selection, drag and
-rendering scenarios.
+**Bench:** level with `dev` on the same PC, see the plan's As built (`figma-like-pocs.md`, Wave 2).
+
+**Joined at the merge:** a text style goes through the Text section's font edits (`typography.md`), so
+a box that follows its text is sized in the style's own font and line height.

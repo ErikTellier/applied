@@ -1,6 +1,6 @@
 # Typography: a text's family, weight and line height
 
-- **Status:** Built (2026-12-15), on `feature/typography`; the bench not run yet; see As built.
+- **Status:** Built (2026-12-15), see As built.
 - **Depends on:** rich text (`docs/specs/rich-text.md`), HTML texts (`docs/specs/html-texts.md`),
   text sharpness (`docs/specs/text-sharpness.md`), free values (`docs/specs/free-values.md`), the
   Storage of `docs/specs/figma-like-pocs.md` (`font`, `lineHeight`). Wave 2.
@@ -141,5 +141,5 @@ desktop app works offline) and measured the same on the front and on the server.
   These are one text's figures; another varies by a few points (the most seen for Caveat is 21 %, as
   for Inter). `board-typography.spec.ts` holds Source Serif 4 within 20 %, the others within 24 %.
 
-- **Bench:** not run. To run: `pnpm bench -- -g text`, then the zoom and the opening scenarios (the
-  faces are all loaded with the first text). Criterion 3 is open until then.
+- **Bench:** the texts' scenarios level with `dev` on the same PC, see the plan's As built (`figma-like-pocs.md`, Wave 2). A
+  page of the four families zoomed out has no scenario: that part of criterion 3 is open.

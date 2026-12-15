@@ -316,6 +316,28 @@ describe('Frames and children sized per axis (docs/specs/frame-sizing.md)', () =
     expect(page.of(3).width).toBe(64);
   });
 
+  it('hugs a text in its own line height (docs/specs/typography.md)', () => {
+    const hugged = (lineHeight: number): number => {
+      const page = new Page({
+        '#1': brick({ shape: SHAPE_FRAME, width: 120, height: 400, order: 1, layout: row() }),
+        '#2': brick({
+          x: 10,
+          y: 10,
+          width: 80,
+          height: 40,
+          text: 'one two three four five six seven eight nine ten',
+          textSize: 1,
+          lineHeight,
+        }),
+      });
+      page.size(2, 'sizeHeight', SIZING_HUG);
+      return page.of(2).height;
+    };
+
+    expect(hugged(200)).toBeGreaterThan(hugged(0));
+    expect(hugged(100)).toBeLessThan(hugged(0));
+  });
+
   it('sets a hugging frame Fixed when a child is set to fill along it', () => {
     const page = buttons();
     page.size(3, 'sizeWidth', SIZING_FILL);

@@ -1,6 +1,6 @@
 # A shadow on any box, a picture as a box's fill
 
-- **Status:** Built (2026-12-15), on `feature/shadow-and-image-fill`, its bench not run yet; see
+- **Status:** Built (2026-12-15), see
   As built.
 - **Depends on:** images (`docs/specs/images.md`), notes' shadow (`docs/specs/note.md`), shape
   settings and free values, the Storage of `docs/specs/figma-like-pocs.md` (`shadow`, `imageFit`,
@@ -74,8 +74,8 @@ None.
 
 ## As built
 
-The bench has not been run yet (criterion 3): its scenarios on rendering, pictures and selection
-are to be run once the machine is quiet.
+The bench is level with `dev` on the same PC, see the plan's As built (`figma-like-pocs.md`, Wave 2).
+Criterion 3 stays open: no scenario has 100 000 shadows nor 400 picture fills yet.
 
 - **A pass of its own for the shadows**, rather than the brick shader's note shadow with a wider
   quad: a wider quad and its distances would have been paid by every brick. `shadows.ts` gathers a

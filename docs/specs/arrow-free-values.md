@@ -1,6 +1,6 @@
 # Arrows' free values: any width, dotted, any label size
 
-- **Status:** Built (2026-12-15), on `feature/arrow-free-values`; the bench not run yet. See As built.
+- **Status:** Built (2026-12-15), see As built.
 - **Depends on:** the Storage of `docs/specs/figma-like-pocs.md` (the arrow's `width`, `textPx`,
   `lineHeight`, `dashed` 2), the inspector's rework (`docs/specs/inspector-figma.md`, its
   `ui/inspector/arrow.tsx`). Wave 2.
@@ -111,5 +111,4 @@ None.
 - **Checked against before:** four pages of the gallery ("Shapes and links", with its Links and
   routes, "Web platform architecture", "Data model" and "Order lifecycle") are the same to the pixel
   with the front of before and with this one.
-- **Bench:** not run yet; `-g arrows`, `-g free-anchors`, `-g quick-connect` and `-g interface-shell`
-  (zooming) are the scenarios to run.
+- **Bench:** level with `dev` on the same PC, see the plan's As built (`figma-like-pocs.md`, Wave 2).

@@ -175,3 +175,22 @@ same files.
   frame drag's p95 was 11.1 ms against 5.7 ms, and passed twice when run alone (`-g frames.md`),
   its dropped share 0.002 against 0.004. Better than the baseline: a cold open's preview 124.7 ms
   (147.2), a paste 19.8 ms (28.8), a layout's sibling 10 ms (19). The baseline is not updated.
+
+### Wave 2 (2026-12-15)
+
+- **Built and merged into `dev`:** arrows, frame sizing, typography, shadow and image fill, page
+  settings, each with its own "As built". Wave 3 (`mcp-visual-settings.md`) is next.
+- **The bench, on a laptop** (Core Ultra 7 255U, 60 Hz), where `baseline.json` does not apply as it was
+  measured on another machine: `pnpm bench:quick` on `dev` before the wave and on each branch, then
+  the figures that stood out played again in turn with `dev`, three rounds.
+  - 1 000 000 bricks: 60 frames a second on every branch, as `dev`, in full view, with 10 000 on screen
+    and around 100 %. A cold open in 552 to 636 ms on the three branches played in
+    turn, `dev` 576 to 595 ms.
+  - 100 000 arrows around 100 %: the PC goes from a fast mode (about 1 % of frames dropped) to a slow
+    one (43 to 50 %) for a reason not found, `dev` as the branches. Level in the fast mode.
+  - A layout's child drawn in 17 to 21 ms (`dev` 19 to 20), a paste in 20 to 25 ms (`dev` 18 to 21).
+  - The merged result has not been benched. `baseline.json` is not updated.
+- **Not measured:** 100 000 shadows, 400 picture fills, a page of the four families zoomed out: no
+  scenario has them yet.
+- **Left for later:** a text in the default ink stays dark on a dark page; `pnpm fixtures` drops the
+  figures of `looks.json`; a brick pressed before its first bake may not follow the pointer.
