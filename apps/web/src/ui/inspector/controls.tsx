@@ -20,7 +20,7 @@ import {
 import { hexOf } from '@applied/contracts/brick';
 import type { Common } from '../../board/inspector-state.js';
 import { boardPaints, COLOR_ROW, FILL_ROW, TEXT_ROW } from '../../board/palette-glsl.js';
-import { CustomColours } from '../colour-picker.js';
+import { CustomColours, PageColours } from '../colour-picker.js';
 import { SOON } from '../shell/commands.js';
 
 /** The suffix a control's name takes when the bricks selected differ. */
@@ -988,6 +988,7 @@ export function ColourRow({
             setOpen(false);
           }}
         >
+          <PageColours row={ROWS[kind]} field={field} value={value} onPick={set} />
           <Palette
             label={palette}
             prefix={prefix}

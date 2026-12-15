@@ -36,6 +36,7 @@ pub fn encode_png(
         || !image.palette.len().is_multiple_of(3)
         || colors == 0
         || colors > 256
+        || image.alphas.len() > colors
     {
         return Err(format!(
             "encode_png: {} pixels and {} palette bytes for {width}×{height}",
@@ -62,6 +63,11 @@ pub fn encode_png(
     let mut png = SIGNATURE.to_vec();
     chunk(&mut png, b"IHDR", &header);
     chunk(&mut png, b"PLTE", &image.palette);
+
+    if !image.alphas.is_empty() {
+        chunk(&mut png, b"tRNS", &image.alphas);
+    }
+
     chunk(&mut png, b"IDAT", &data);
     chunk(&mut png, b"IEND", &[]);
 
@@ -79,6 +85,8 @@ pub fn decode_png(png: &[u8]) -> Result<(PaletteImage, usize, usize), DbError> {
 
     let mut header: Option<&[u8]> = None;
     let mut palette: Option<&[u8]> = None;
+    // The colours' opacities, none for an opaque image
+    let mut alphas: &[u8] = &[];
     let mut data = Vec::new();
     let mut at = 8;
 
@@ -92,6 +100,7 @@ pub fn decode_png(png: &[u8]) -> Result<(PaletteImage, usize, usize), DbError> {
         match kind {
             b"IHDR" => header = Some(body),
             b"PLTE" => palette = Some(body),
+            b"tRNS" => alphas = body,
             b"IDAT" => data.extend_from_slice(body),
             _ => {}
         }
@@ -129,6 +138,7 @@ pub fn decode_png(png: &[u8]) -> Result<(PaletteImage, usize, usize), DbError> {
     Ok((
         PaletteImage {
             palette: palette.to_vec(),
+            alphas: alphas.to_vec(),
             indices,
         },
         width,
@@ -155,10 +165,19 @@ mod tests {
     fn writes_and_reads_an_indexed_png() {
         let image = PaletteImage {
             palette: vec![1, 2, 3, 4, 5, 6],
+            alphas: Vec::new(),
             indices: vec![0, 1, 1, 0, 1, 0],
         };
         let png = encode_png(&image, 3, 2, SMALLEST).unwrap();
         assert_eq!(&png[0..8], &SIGNATURE);
-        assert_eq!(decode_png(&png).unwrap(), (image, 3, 2));
+        assert_eq!(decode_png(&png).unwrap(), (image.clone(), 3, 2));
+
+        // Seen through: the opacities written and read back
+        let clear = PaletteImage {
+            alphas: vec![0, 128],
+            ..image
+        };
+        let png = encode_png(&clear, 3, 2, SMALLEST).unwrap();
+        assert_eq!(decode_png(&png).unwrap(), (clear, 3, 2));
     }
 }

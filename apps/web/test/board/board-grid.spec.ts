@@ -1,8 +1,9 @@
 // The dotted board's geometry (docs/specs/interface-shell.md, criterion 4): the dots on the
 // multiples of GRID_STEP, their gap the view's, fully shown from a 10 px gap, fading to nothing at
 // 5 px, hidden under.
-import { GRID_STEP, gridOf } from '../../src/board/board-grid.js';
+import { gridOf } from '../../src/board/board-grid.js';
 import { boardToScreen, type View } from '../../src/board/camera.js';
+import { GRID_STEP } from '../../src/board/page-look.js';
 
 const VIEWPORT = { width: 1280, height: 800 };
 
@@ -56,5 +57,14 @@ describe('gridOf', () => {
     expect(alpha(0.375)).toBeCloseTo(0.5, 9);
     expect(alpha(0.25)).toBe(0);
     expect(alpha(0.1)).toBe(0);
+  });
+
+  it('puts a page’s grid on its step and its origin', () => {
+    const look = gridOf({ centerX: 5, centerY: 5, scale: 2 }, VIEWPORT, { step: 8, x: 3, y: 1 });
+
+    // The line at 3 lies 4 px left of the centre, the one at 1 lies 8 px above
+    expect(look.gap).toBe(16);
+    expect(onGrid(640 - 4, look.offsetX, look.gap)).toBe(true);
+    expect(onGrid(400 - 8, look.offsetY, look.gap)).toBe(true);
   });
 });

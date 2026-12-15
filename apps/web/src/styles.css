@@ -937,6 +937,12 @@ button.notebook-fold:hover {
   pointer-events: none;
 }
 
+/* On a page with a dark background (docs/specs/page-settings.md), the zoom and the hint lie on it */
+.board-area[data-dark] .zoom-percent:not(:hover, [aria-expanded='true']),
+.board-area[data-dark] .empty-hint {
+  color: rgb(255 255 255 / 80%);
+}
+
 /* The canvas gets every mouse and wheel event, never the page */
 .board-host {
   overflow: hidden;

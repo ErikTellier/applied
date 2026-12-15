@@ -60,11 +60,12 @@ export const NOTE_SIDES = [160, 200, 280] as const;
 /**
  * ToolSettings
  *
- * Usage:  every tool's settings. shapes: the kind, the fill (index in BRICK_FILLS), the line;
- *         arrow: the route (ROUTE_*), the heads, the colour (index in BRICK_COLORS), dashed;
+ * Usage:  every tool's settings. shapes: the kind, the fill (a paint), the line;
+ *         arrow: the route (ROUTE_*), the heads, the colour (a paint), dashed;
  *         text: the size (index in TEXT_SIZES), bold, italic, the alignment (ALIGN_*), the colour;
- *         note: the colour (its fill's index), the size (index in NOTE_SIDES); frame: the
- *         format, the background (its fill's index); draw: the Pencil's (pencil.ts).
+ *         note: the colour (a paint), the size (index in NOTE_SIDES); frame: the
+ *         format, the background (a paint); draw: the Pencil's (pencil.ts). A paint is a theme's
+ *         index or the id of a colour of the board.
  */
 export interface ToolSettings {
   shapes: { shape: ShapeKind; fill: number; line: LineKind };

@@ -8,6 +8,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -43,8 +44,10 @@ import {
 import type { Pick as Found } from '../ui/search-box.js';
 import { ZoomMenu } from '../ui/zoom-menu.js';
 import { CARD_SIZE, startBoard, ZOOM_STEP, type BoardEngine } from './board-engine.js';
-import type { Notebook } from '../api/notebook.js';
+import { settingsOf, type Notebook } from '../api/notebook.js';
+import { PageDesignContext, type PageDesign } from '../ui/page-design.js';
 import { PAGE_TYPES, tileColours } from './card-tile.js';
+import { isDark } from './page-look.js';
 import { draggedPage, PAGE_DRAG_TYPE } from './notebook.js';
 import { PageIcon } from '../ui/page-icon.js';
 import type { ShownInspector } from './inspector-state.js';
@@ -55,6 +58,11 @@ import { StatsOverlay } from './stats-overlay.js';
 // grow (docs/specs/whiteboard-shell.md, Technical requirements)
 const InspectorPanel = lazy(() =>
   import('../ui/shell/inspector-panel.js').then((module) => ({ default: module.InspectorPanel })),
+);
+const PageSettingsSections = lazy(() =>
+  import('../ui/inspector/page-settings.js').then((module) => ({
+    default: module.PageSettingsSections,
+  })),
 );
 const CommandPalette = lazy(() =>
   import('../ui/shell/command-palette.js').then((module) => ({ default: module.CommandPalette })),
@@ -416,6 +424,21 @@ function Shell({
       .catch(() => undefined);
   };
   const page = shell?.notebook.pages.find((candidate) => candidate.id === shell.page);
+  // The page's own colours and text styles, for the inspector's pickers and Text section
+  // (docs/specs/page-settings.md)
+  const design = useMemo<PageDesign>(
+    () => ({
+      title: page?.title ?? '',
+      colours: page?.colours ?? [],
+      textStyles: page?.textStyles ?? [],
+      applyTextStyle: (style) => {
+        engine?.applyTextStyle(style);
+      },
+    }),
+    [page, engine],
+  );
+  // What floats on a dark page without a ground of its own is written in white
+  const dark = page?.background ? isDark(page.background >>> 8) : false;
   const hidden = shell?.uiHidden ?? false;
   // The Pencil has no selection's tab: its pens are in Home (docs/specs/ribbon-unified.md, item 7)
   const tabOfSelection = inspector ? selectionTab(inspector) : undefined;
@@ -820,7 +843,7 @@ function Shell({
             />
           )}
           <div className="shell-row">
-            <div className="board-area">
+            <div className="board-area" data-dark={dark || undefined}>
               {!hidden && agentsOpen && (
                 <AgentsPanel state={agents} onState={setAgents} onClose={closeAgents} />
               )}
@@ -888,12 +911,14 @@ function Shell({
               )}
               {engine && shell && !hidden && (
                 <>
-                  <ToolBar
-                    tool={shell.tool}
-                    settings={toolSettings ?? engine.toolSettings.get()}
-                    onSetting={engine.setToolSetting}
-                    onDone={engine.focus}
-                  />
+                  <PageDesignContext value={design}>
+                    <ToolBar
+                      tool={shell.tool}
+                      settings={toolSettings ?? engine.toolSettings.get()}
+                      onSetting={engine.setToolSetting}
+                      onDone={engine.focus}
+                    />
+                  </PageDesignContext>
                   <Dock
                     tool={shell.tool}
                     shape={(toolSettings ?? engine.toolSettings.get()).shapes.shape}
@@ -924,37 +949,54 @@ function Shell({
             and selected, so its tab and search stay */}
             {engine && shell && !hidden && panelShown && (
               <Suspense fallback={null}>
-                <InspectorPanel
-                  key={inserting ? 'insert' : contextual}
-                  insert={
-                    inserting
-                      ? {
-                          mode: shell.library === 'replace' ? 'replace' : 'add',
-                          onPick: (name) => {
-                            if (shell.library === 'replace') {
-                              engine.replaceIcon(name);
-                            } else {
-                              engine.placeIcon(name);
-                            }
-                          },
-                          onBack: () => {
-                            engine.closeLibrary();
-                            engine.focus();
-                          },
-                        }
-                      : undefined
-                  }
-                  selection={inspector}
-                  page={page}
-                  notebook={shell.notebook}
-                  onFrame={(frame) => {
-                    engine.showBlock(frame.key);
-                  }}
-                  onOpenPage={(id) => {
-                    engine.notebook.openPage(id);
-                  }}
-                  {...inspectorActions(engine)}
-                />
+                <PageDesignContext value={design}>
+                  <InspectorPanel
+                    key={inserting ? 'insert' : contextual}
+                    pageSettings={
+                      page && (
+                        <PageSettingsSections
+                          key={page.id}
+                          settings={settingsOf(page)}
+                          set={(settings) => {
+                            engine.notebook.setSettings(page.id, settings);
+                          }}
+                          agents={agents?.mode}
+                          onAgents={() => {
+                            setAgentsOpen(!agentsOpen);
+                          }}
+                        />
+                      )
+                    }
+                    insert={
+                      inserting
+                        ? {
+                            mode: shell.library === 'replace' ? 'replace' : 'add',
+                            onPick: (name) => {
+                              if (shell.library === 'replace') {
+                                engine.replaceIcon(name);
+                              } else {
+                                engine.placeIcon(name);
+                              }
+                            },
+                            onBack: () => {
+                              engine.closeLibrary();
+                              engine.focus();
+                            },
+                          }
+                        : undefined
+                    }
+                    selection={inspector}
+                    page={page}
+                    notebook={shell.notebook}
+                    onFrame={(frame) => {
+                      engine.showBlock(frame.key);
+                    }}
+                    onOpenPage={(id) => {
+                      engine.notebook.openPage(id);
+                    }}
+                    {...inspectorActions(engine)}
+                  />
+                </PageDesignContext>
               </Suspense>
             )}
           </div>

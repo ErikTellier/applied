@@ -2,7 +2,8 @@
 // of blocks above the dock while the tool in use has settings, one block a setting, as on the
 // design canvas. A choice is kept for the next brick drawn with the tool (tool-settings.ts); the
 // bar only shows the settings and sends the choices. Each block is described as data (its name, its
-// buttons: name, icon, pressed, value), so a tool's bar is a list, not markup of its own.
+// buttons: name, icon, pressed, value), so a tool's bar is a list, not markup of its own. A block of
+// colours offers the page's own first, under its name (docs/specs/page-settings.md, item 4).
 import type { ReactElement, ReactNode } from 'react';
 import { ROUTE_CURVED, ROUTE_ELBOW, ROUTE_STRAIGHT } from '@applied/contracts/arrow';
 import {
@@ -25,6 +26,9 @@ import {
   type ShapeKind,
   type ToolSettings,
 } from '../../board/tool-settings.js';
+import { COLOR_ROW, FILL_ROW, TEXT_ROW } from '../../board/palette-glsl.js';
+import { PageColours } from '../colour-picker.js';
+import { usePageDesign } from '../page-design.js';
 import { PATHS, PathIcon, SwatchDot, WidthLine } from './dock-icons.js';
 import './dock.css';
 
@@ -68,10 +72,21 @@ interface Choice {
   text?: boolean;
 }
 
-// One block: a setting's name and its choices
+// What the page's own colours need in a block of colours: the palette's row and the field they are
+// drawn from, the paint held ('mixed' when it is not this block's), a button's name, the choice
+interface BlockPaint {
+  row: number;
+  field: 'fill' | 'color';
+  value: number | 'mixed';
+  nameOf: (name: string) => string;
+  choose: (paint: number) => void;
+}
+
+// One block: a setting's name, its choices, and its paint when it is a colour
 interface Block {
   label: string;
   choices: Choice[];
+  paint?: BlockPaint;
 }
 
 // A colour as CSS, from its 0xRRGGBB
@@ -207,6 +222,15 @@ export function toolBarBlocks(tool: Tool, settings: ToolSettings, set: SetToolSe
         },
         {
           label: 'Fill',
+          paint: {
+            row: FILL_ROW,
+            field: 'fill',
+            value: fill,
+            nameOf: (name) => `${name} fill`,
+            choose: (paint) => {
+              set('shapes', 'fill', paint);
+            },
+          },
           choices: SHAPE_FILLS.map(({ index, name }) => ({
             label: `${name} fill`,
             icon: swatch(BRICK_FILLS[index] ?? 0xffffff),
@@ -254,7 +278,7 @@ export function toolBarBlocks(tool: Tool, settings: ToolSettings, set: SetToolSe
             },
           })),
         },
-        inkBlock(color, (index) => {
+        inkBlock(COLOR_ROW, color, (index) => {
           set('arrow', 'color', index);
         }),
         {
@@ -323,7 +347,7 @@ export function toolBarBlocks(tool: Tool, settings: ToolSettings, set: SetToolSe
             },
           })),
         },
-        inkBlock(color, (index) => {
+        inkBlock(TEXT_ROW, color, (index) => {
           set('text', 'color', index);
         }),
       ];
@@ -334,6 +358,15 @@ export function toolBarBlocks(tool: Tool, settings: ToolSettings, set: SetToolSe
       return [
         {
           label: 'Colour',
+          paint: {
+            row: FILL_ROW,
+            field: 'fill',
+            value: color,
+            nameOf: (name) => `${name} note`,
+            choose: (paint) => {
+              set('note', 'color', paint);
+            },
+          },
           choices: NOTE_FILLS.map(({ index, name }) => ({
             label: `${name} note`,
             icon: swatch(BRICK_FILLS[index] ?? 0xffffff),
@@ -374,6 +407,15 @@ export function toolBarBlocks(tool: Tool, settings: ToolSettings, set: SetToolSe
         },
         {
           label: 'Background',
+          paint: {
+            row: FILL_ROW,
+            field: 'fill',
+            value: background,
+            nameOf: (name) => `${name} background`,
+            choose: (paint) => {
+              set('frame', 'background', paint);
+            },
+          },
           choices: FRAME_FILLS.map(({ index, name }) => ({
             label: `${name} background`,
             icon: swatch(BRICK_FILLS[index] ?? 0xffffff),
@@ -391,10 +433,20 @@ export function toolBarBlocks(tool: Tool, settings: ToolSettings, set: SetToolSe
         set('draw', 'kind', highlighter ? STROKE_HIGHLIGHTER : STROKE_PEN);
         set('draw', 'color', index);
       };
+      const paintOf = (highlighter: boolean): BlockPaint => ({
+        row: COLOR_ROW,
+        field: 'color',
+        value: (kind === STROKE_HIGHLIGHTER) === highlighter ? color : 'mixed',
+        nameOf: (name) => `${name} ${highlighter ? 'highlighter' : 'pen'}`,
+        choose: (paint) => {
+          ink(paint, highlighter)();
+        },
+      });
 
       return [
         {
           label: 'Pens',
+          paint: paintOf(false),
           choices: PENS.map(({ index, name }) => ({
             label: `${name} pen`,
             icon: swatch(BRICK_COLORS[index] ?? 0),
@@ -404,6 +456,7 @@ export function toolBarBlocks(tool: Tool, settings: ToolSettings, set: SetToolSe
         },
         {
           label: 'Highlighters',
+          paint: paintOf(true),
           choices: HIGHLIGHTERS.map(({ index, name }) => ({
             label: `${name} highlighter`,
             icon: swatch(BRICK_COLORS[index] ?? 0, true),
@@ -429,10 +482,11 @@ export function toolBarBlocks(tool: Tool, settings: ToolSettings, set: SetToolSe
   }
 }
 
-// The colours of an arrow or a text: their swatches, the one chosen pressed
-function inkBlock(color: number, choose: (index: number) => void): Block {
+// The colours of an arrow or a text (`row`, the palette's): their swatches, the one chosen pressed
+function inkBlock(row: number, color: number, choose: (index: number) => void): Block {
   return {
     label: 'Colour',
+    paint: { row, field: 'color', value: color, nameOf: (name) => `${name} colour`, choose },
     choices: INKS.map(({ index, name }) => ({
       label: `${name} colour`,
       icon: <SwatchDot color={css(BRICK_COLORS[index] ?? 0)} />,
@@ -452,6 +506,8 @@ function inkBlock(color: number, choose: (index: number) => void): Block {
  */
 export function ToolBar({ tool, settings, onSetting, onDone }: ToolBarProps): ReactElement | null {
   const blocks = toolBarBlocks(tool, settings, onSetting);
+  // A page without colours has the bar it always had
+  const ownColours = usePageDesign().colours.length > 0;
 
   if (blocks.length === 0) {
     return null;
@@ -459,26 +515,53 @@ export function ToolBar({ tool, settings, onSetting, onDone }: ToolBarProps): Re
 
   return (
     <div className="shell-tool-bar">
-      {blocks.map((block) => (
-        <div key={block.label} role="toolbar" aria-label={block.label} className="shell-tool-block">
-          {block.choices.map((choice) => (
-            <button
-              key={choice.label}
-              type="button"
-              className={choice.text ? 'shell-tool-button text' : 'shell-tool-button'}
-              aria-label={choice.label}
-              title={choice.label}
-              aria-pressed={choice.pressed}
-              onClick={() => {
-                choice.choose();
-                onDone?.();
-              }}
-            >
-              {choice.icon}
-            </button>
-          ))}
-        </div>
-      ))}
+      {blocks.map((block) => {
+        const choices = block.choices.map((choice) => (
+          <button
+            key={choice.label}
+            type="button"
+            className={choice.text ? 'shell-tool-button text' : 'shell-tool-button'}
+            aria-label={choice.label}
+            title={choice.label}
+            aria-pressed={choice.pressed}
+            onClick={() => {
+              choice.choose();
+              onDone?.();
+            }}
+          >
+            {choice.icon}
+          </button>
+        ));
+        const paint = ownColours ? block.paint : undefined;
+
+        return (
+          <div
+            // The tool named too: why a colour was not kept is not shown under another tool's
+            key={`${settingToolOf(tool) ?? ''} ${block.label}`}
+            role="toolbar"
+            aria-label={block.label}
+            className={paint ? 'shell-tool-block colours' : 'shell-tool-block'}
+          >
+            {paint ? (
+              <>
+                <PageColours
+                  row={paint.row}
+                  field={paint.field}
+                  value={paint.value}
+                  nameOf={paint.nameOf}
+                  onPick={(picked) => {
+                    paint.choose(picked);
+                    onDone?.();
+                  }}
+                />
+                <div className="shell-tool-theme">{choices}</div>
+              </>
+            ) : (
+              choices
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }

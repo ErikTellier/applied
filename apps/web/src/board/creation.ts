@@ -12,7 +12,9 @@
 // Frame tool (docs/specs/frames.md) makes a frame: a click puts its top-left corner at the point,
 // 800 × 600 units; a drag draws it as a box; white, a thin solid border in Grey, its title (its
 // text) of size M, empty until written. A tool's settings (docs/specs/whiteboard-shell.md, §4,
-// tool-settings.ts) may change that look and the click's size: a NewBrickStyle laid over it.
+// tool-settings.ts) may change that look and the click's size: a NewBrickStyle laid over it. On a
+// page that snaps to its grid (docs/specs/page-settings.md), a drag's corners land on it, and a
+// click's brick has its top-left corner on it; Alt frees both.
 import {
   ALIGN_CENTER,
   ALIGN_LEFT,
@@ -32,7 +34,9 @@ import {
 } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import type { Point } from './camera.js';
+import type { SnapGrid } from './page-look.js';
 import { DRAG_THRESHOLD_PX, type PointerInput } from './selection.js';
+import { gridSide, onGrid } from './snap.js';
 import { FREE_TEXT_PADDING, LINE_HEIGHT_RATIO, textSizeOf } from './text-layout.js';
 
 /** A brick made by a click: its width and height, in board units (the design's). */
@@ -229,6 +233,15 @@ function newFreeText(from: Point, to: Point, dragged: boolean, style: NewBrickSt
   };
 }
 
+// A press under way: where, on the board and on the screen, and what it draws
+interface Gesture {
+  from: Point;
+  screen: Point;
+  dragged: boolean;
+  shape: number;
+  style: NewBrickStyle;
+}
+
 /**
  * Creation
  *
@@ -240,10 +253,13 @@ export class Creation {
   drawing: BrickFields | undefined;
   /** Called when the brick drawn changed, for a frame to be drawn. */
   onChange: () => void = () => undefined;
+  /** The grid the bricks drawn land on, when the page snaps to it. */
+  grid: SnapGrid | undefined;
 
-  private gesture:
-    | { from: Point; screen: Point; dragged: boolean; shape: number; style: NewBrickStyle }
-    | undefined;
+  // The press and the pointer on the grid, written again at each move
+  private readonly from: Point = { x: 0, y: 0 };
+  private readonly to: Point = { x: 0, y: 0 };
+  private gesture: Gesture | undefined;
 
   /** Whether a press is under way. */
   get busy(): boolean {
@@ -270,7 +286,7 @@ export class Creation {
     gesture.dragged ||= beyond(gesture.screen, input.screen);
 
     if (gesture.dragged) {
-      this.drawing = newBrick(gesture.from, input.board, true, gesture.shape, gesture.style);
+      this.drawing = this.drawn(gesture, input);
       this.onChange();
     }
   }
@@ -291,7 +307,39 @@ export class Creation {
     const dragged = gesture.dragged || beyond(gesture.screen, input.screen);
     this.cancel();
 
-    return newBrick(gesture.from, input.board, dragged, gesture.shape, gesture.style);
+    if (dragged) {
+      return this.drawn(gesture, input);
+    }
+
+    const brick = newBrick(gesture.from, input.board, false, gesture.shape, gesture.style);
+    const grid = input.alt ? undefined : this.grid;
+
+    return grid
+      ? {
+          ...brick,
+          x: onGrid(brick.x, grid.x, grid.step),
+          y: onGrid(brick.y, grid.y, grid.step),
+        }
+      : brick;
+  }
+
+  // The brick a drag draws from the press to the pointer, both on the page's grid when it snaps
+  // to it, its sides whole steps that are at least its least side
+  private drawn(gesture: Gesture, input: PointerInput): BrickFields {
+    const grid = input.alt ? undefined : this.grid;
+
+    if (!grid) {
+      return newBrick(gesture.from, input.board, true, gesture.shape, gesture.style);
+    }
+
+    const { from, to } = this;
+    const least = gesture.shape === SHAPE_TEXT ? MIN_TEXT_SIDE : MIN_BRICK_SIDE;
+    from.x = onGrid(gesture.from.x, grid.x, grid.step);
+    from.y = onGrid(gesture.from.y, grid.y, grid.step);
+    to.x = cornerOnGrid(input.board.x, gesture.from.x, from.x, grid.x, grid.step, least);
+    to.y = cornerOnGrid(input.board.y, gesture.from.y, from.y, grid.y, grid.step, least);
+
+    return newBrick(from, to, true, gesture.shape, gesture.style);
   }
 
   /** The brick being drawn dropped (Escape, another tool). */
@@ -303,6 +351,22 @@ export class Creation {
       this.onChange();
     }
   }
+}
+
+// The pointer's place on the grid, on the side of the press it went: `from` is the press on the
+// grid, `pressed` where it was
+function cornerOnGrid(
+  at: number,
+  pressed: number,
+  from: number,
+  origin: number,
+  step: number,
+  least: number,
+): number {
+  // Held on its side of the press, whose place on the grid may lie past it
+  const side = at < pressed ? Math.min(at, from - step / 2) : Math.max(at, from);
+
+  return gridSide(side, from, origin, step, least);
 }
 
 // Whether the pointer went beyond the drag threshold from the press, on the screen

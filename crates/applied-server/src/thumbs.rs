@@ -55,6 +55,7 @@ use crate::lettering::{
     FREE_TEXT_PADDING, TextFont, TextLayout, layout_rich, layout_text, measure, paint_rich,
     paint_text,
 };
+use crate::notebook::page_backgrounds;
 use crate::palette::{PaletteImage, to_palette_image};
 use crate::png::{FAST, decode_png, encode_png};
 use crate::raster::{
@@ -289,7 +290,10 @@ pub fn paint_sharp(
     let arrows = read_region_arrows(connection)?;
     let (ids, bricks) = region_bricks(connection, inside)?;
     let paints = board_paints(connection)?;
-    let background = paints.fill_rgb(frame.fill);
+    let background = page_backgrounds(connection)?
+        .get(&inside)
+        .copied()
+        .unwrap_or_else(|| paints.fill_rgb(frame.fill));
     let Some(painted) = paint_inside(
         inside,
         &bricks,
@@ -411,6 +415,7 @@ fn plan_thumbs(connection: &Connection) -> Result<Option<ThumbBake>, DbError> {
     };
     let portals = read_portals(connection)?;
     let pages = read_page_regions(connection)?;
+    let backgrounds = page_backgrounds(connection)?;
     let stored = read_stored(connection)?;
 
     // Each inside once, shown by its first frame (a copy of a portal shares its inside: TODO.md);
@@ -457,7 +462,7 @@ fn plan_thumbs(connection: &Connection) -> Result<Option<ThumbBake>, DbError> {
             .collect();
         children.sort_unstable();
         let region_arrows = arrows.get(&inside).map_or(&[][..], Vec::as_slice);
-        let src = signature(
+        let mut src = signature(
             connection,
             inside,
             frame.fill,
@@ -465,6 +470,13 @@ fn plan_thumbs(connection: &Connection) -> Result<Option<ThumbBake>, DbError> {
             &children,
             &levels,
         )?;
+
+        // The page's own background (docs/specs/page-settings.md), named only when it has one: a
+        // page without keeps its signature, so its thumbnail is not painted again
+        if let Some(background) = backgrounds.get(&inside) {
+            src.push_str(&format!(";b{background:06x}"));
+        }
+
         let kept = stored.get(&inside);
 
         if let Some(kept) = kept.filter(|kept| kept.src == src) {
@@ -484,7 +496,10 @@ fn plan_thumbs(connection: &Connection) -> Result<Option<ThumbBake>, DbError> {
             pictures.insert(*child, child_picture(connection, *child, level)?);
         }
 
-        let background = paints.fill_rgb(frame.fill);
+        let background = backgrounds
+            .get(&inside)
+            .copied()
+            .unwrap_or_else(|| paints.fill_rgb(frame.fill));
         let painted = paint_inside(
             inside,
             &bricks,

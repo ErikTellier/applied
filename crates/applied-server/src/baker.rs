@@ -31,6 +31,8 @@ pub struct Baker {
     notify: Arc<Notify>,
     stopping: Arc<AtomicBool>,
     held: Arc<AtomicBool>,
+    // Whether a page's background changed since the thumbnails were baked last
+    painted: Arc<AtomicBool>,
 }
 
 /// BakesHeld
@@ -66,18 +68,21 @@ impl Baker {
         let notify = Arc::new(Notify::new());
         let stopping = Arc::new(AtomicBool::new(false));
         let held = Arc::new(AtomicBool::new(false));
+        let painted = Arc::new(AtomicBool::new(false));
         tokio::spawn(run(
             reader,
             writer,
             notify.clone(),
             stopping.clone(),
             held.clone(),
+            painted.clone(),
         ));
 
         Self {
             notify,
             stopping,
             held,
+            painted,
         }
     }
 
@@ -100,6 +105,15 @@ impl Baker {
     pub fn changed(&self) {
         self.notify.notify_one();
     }
+
+    /// page_painted
+    ///
+    /// Purpose: a page's background changed (docs/specs/page-settings.md): no chunk does, but the
+    ///          page's thumbnail is painted again, a second later as after a batch
+    pub fn page_painted(&self) {
+        self.painted.store(true, Ordering::Release);
+        self.notify.notify_one();
+    }
 }
 
 async fn run(
@@ -108,6 +122,7 @@ async fn run(
     notify: Arc<Notify>,
     stopping: Arc<AtomicBool>,
     held: Arc<AtomicBool>,
+    painted: Arc<AtomicBool>,
 ) {
     let reader = Arc::new(Mutex::new(reader));
     let mut last_bake: Option<Instant> = None;
@@ -165,6 +180,7 @@ async fn run(
 
         if chunks_due.is_some_and(|at| at <= now) {
             chunks_due = None;
+            thumbs_due |= painted.swap(false, Ordering::AcqRel);
             let (chunk_reader, chunk_writer) = (reader.clone(), writer.clone());
             let baked = tokio::task::spawn_blocking(move || {
                 let mut reader = chunk_reader

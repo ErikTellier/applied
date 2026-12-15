@@ -1,4 +1,5 @@
-// Any colour for a fill or a colour (docs/specs/free-values.md, item 1): under the theme's
+// Any colour for a fill or a colour (docs/specs/free-values.md, item 1): the page's own colours
+// first, under its name (docs/specs/page-settings.md, item 4); under the theme's
 // swatches, the board's own colours ("On this board"), then + opens a picker: a saturation and
 // value square, a hue slider, an opacity slider and the colour's hex. A colour is applied when the
 // pointer is released or the hex is entered, numbered by the server first, so the page and the
@@ -16,6 +17,7 @@ import {
 } from 'react';
 import { registerColour } from '../api/client.js';
 import { boardPaints, COLOR_ROW, FILL_ROW } from '../board/palette-glsl.js';
+import { usePageDesign } from './page-design.js';
 
 // A colour as the picker edits it: hue (0 to 360), saturation and value (0 to 1), alpha (0 to 1)
 interface Hsva {
@@ -72,27 +74,12 @@ function useBoardColours(): [number, number][] {
   return useMemo(() => boardPaints.colours(), [revision]);
 }
 
-/**
- * CustomColours
- *
- * Args:    field: 'fill' or 'color'; value: the selection's paint (an index, or 'mixed');
- *          onPick: called with a paint once it is the board's
- * Returns: the board's own colours and the picker that adds one
- */
-export function CustomColours({
-  field,
-  value,
-  onPick,
-}: {
-  field: 'fill' | 'color';
-  value: number | 'mixed';
-  onPick: (paint: number) => void;
-}): ReactElement {
-  const own = useBoardColours();
-  const [open, setOpen] = useState(false);
+// What applies any colour as a paint of a palette's row, and why the last one was not kept
+function usePaint(
+  row: number,
+  onPick: (paint: number) => void,
+): { apply: (rgba: number) => void; error: string | undefined } {
   const [error, setError] = useState<string | undefined>(undefined);
-  const row = field === 'fill' ? FILL_ROW : COLOR_ROW;
-  const name = field === 'fill' ? 'Fill' : 'Colour';
 
   // A colour applied: the theme's index when it is one, else the board's id, numbered first
   const apply = useCallback(
@@ -126,6 +113,94 @@ export function CustomColours({
     },
     [onPick, row],
   );
+
+  return { apply, error };
+}
+
+/**
+ * PageColours
+ *
+ * Args:    row: the palette's row the paint is drawn from; field: 'fill' or 'color'; value: the
+ *          selection's paint, or 'mixed'; onPick: called with a paint once it is the board's;
+ *          nameOf: a button's name from its colour's, the field's before it by default
+ * Returns: the page's own colours (docs/specs/page-settings.md, item 4) under the page's name;
+ *          nothing on a page without any
+ * Purpose: a colour picked is stored on the brick as any other, so that the page's list may change
+ *          without changing a brick
+ */
+export function PageColours({
+  row,
+  field,
+  value,
+  onPick,
+  nameOf = (name) => `${field === 'fill' ? 'Fill' : 'Colour'} ${name}`,
+}: {
+  row: number;
+  field: 'fill' | 'color';
+  value: number | 'mixed';
+  onPick: (paint: number) => void;
+  nameOf?: (name: string) => string;
+}): ReactElement | null {
+  const { title, colours } = usePageDesign();
+  const { apply, error } = usePaint(row, onPick);
+  const shown = title === '' ? 'This page' : title;
+  const held = value === 'mixed' ? undefined : boardPaints.rgba(row, value);
+
+  if (colours.length === 0) {
+    return null;
+  }
+
+  return (
+    <div className="colour-page">
+      <span className="colour-page-title" aria-hidden="true">
+        {shown}
+      </span>
+      <div role="group" aria-label={`Colours of ${shown}`} className="insp-swatches">
+        {colours.map(({ name, rgba }, index) => (
+          <button
+            // Two of them may have the same name and value: their place tells them apart
+            key={index}
+            type="button"
+            aria-label={nameOf(name)}
+            aria-pressed={held === rgba}
+            title={`${name} · ${hexOf(rgba).slice(1)}`}
+            style={{ background: cssOf(rgba) }}
+            onClick={() => {
+              apply(rgba);
+            }}
+          />
+        ))}
+      </div>
+      {error !== undefined && (
+        <p role="alert" className="colour-error">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * CustomColours
+ *
+ * Args:    field: 'fill' or 'color'; value: the selection's paint (an index, or 'mixed');
+ *          onPick: called with a paint once it is the board's
+ * Returns: the board's own colours and the picker that adds one
+ */
+export function CustomColours({
+  field,
+  value,
+  onPick,
+}: {
+  field: 'fill' | 'color';
+  value: number | 'mixed';
+  onPick: (paint: number) => void;
+}): ReactElement {
+  const own = useBoardColours();
+  const [open, setOpen] = useState(false);
+  const row = field === 'fill' ? FILL_ROW : COLOR_ROW;
+  const { apply, error } = usePaint(row, onPick);
+  const name = field === 'fill' ? 'Fill' : 'Colour';
 
   return (
     <div className="colour-custom">
@@ -172,16 +247,27 @@ export function CustomColours({
   );
 }
 
-// The picker: the square, the hue, the opacity and the hex; onApply once a choice is let go
-function ColourPicker({
+/**
+ * ColourPicker
+ *
+ * Args:    name: what it colours; start: the colour it opens on; onApply: called with a colour once
+ *          its choice is let go; opaque: whether a colour has no opacity (a page's background)
+ * Returns: the picker: the square, the hue, the opacity and the hex
+ */
+export function ColourPicker({
   name,
   start,
-  onApply,
+  onApply: applied,
+  opaque = false,
 }: {
   name: string;
   start: number;
   onApply: (rgba: number) => void;
+  opaque?: boolean;
 }): ReactElement {
+  const onApply = (rgba: number): void => {
+    applied(opaque ? (rgba | 0xff) >>> 0 : rgba);
+  };
   const [colour, setColour] = useState<Hsva>(() => hsvaOf(start));
   const [typed, setTyped] = useState<string | undefined>(undefined);
   const square = useRef<HTMLDivElement>(null);
@@ -263,28 +349,30 @@ function ColourPicker({
           onApply(rgba);
         }}
       />
-      <input
-        type="range"
-        className="colour-alpha"
-        aria-label="Opacity"
-        min={0}
-        max={100}
-        value={Math.round(colour.a * 100)}
-        style={{
-          backgroundImage: `linear-gradient(to right, transparent, ${hexOf((rgba | 0xff) >>> 0)})`,
-        }}
-        onChange={(event) => {
-          setColour({ ...colour, a: Number(event.target.value) / 100 });
-        }}
-        onPointerUp={() => {
-          onApply(rgba);
-        }}
-        onKeyUp={() => {
-          onApply(rgba);
-        }}
-      />
+      {!opaque && (
+        <input
+          type="range"
+          className="colour-alpha"
+          aria-label="Opacity"
+          min={0}
+          max={100}
+          value={Math.round(colour.a * 100)}
+          style={{
+            backgroundImage: `linear-gradient(to right, transparent, ${hexOf((rgba | 0xff) >>> 0)})`,
+          }}
+          onChange={(event) => {
+            setColour({ ...colour, a: Number(event.target.value) / 100 });
+          }}
+          onPointerUp={() => {
+            onApply(rgba);
+          }}
+          onKeyUp={() => {
+            onApply(rgba);
+          }}
+        />
+      )}
       <div className="colour-hex">
-        <span className="colour-chip" style={{ background: boardCss(rgba) }} />
+        <span className="colour-chip" style={{ background: cssOf(rgba) }} />
         <input
           type="text"
           aria-label="Hex"
@@ -298,13 +386,18 @@ function ColourPicker({
             setTyped(undefined);
           }}
         />
-        <span className="colour-alpha-value">{Math.round(colour.a * 100)} %</span>
+        {!opaque && <span className="colour-alpha-value">{Math.round(colour.a * 100)} %</span>}
       </div>
     </div>
   );
 }
 
-// A colour as CSS writes it, its alpha kept
-function boardCss(rgba: number): string {
+/**
+ * cssOf
+ *
+ * Args:    rgba: a colour, 0xRRGGBBAA
+ * Returns: it as CSS writes it, its alpha kept
+ */
+export function cssOf(rgba: number): string {
   return `rgba(${String(rgba >>> 24)}, ${String((rgba >>> 16) & 0xff)}, ${String((rgba >>> 8) & 0xff)}, ${((rgba & 0xff) / 255).toFixed(3)})`;
 }

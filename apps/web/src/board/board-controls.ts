@@ -85,7 +85,7 @@ export interface ControlHandlers {
   leftPans: () => boolean;
   press: (point: Point, shift: boolean, ink?: Ink) => void;
   move: (point: Point, shift: boolean, alt: boolean, trail?: readonly Ink[]) => void;
-  release: (point: Point, shift: boolean) => void;
+  release: (point: Point, shift: boolean, alt: boolean) => void;
   doubleClick: (point: Point) => void;
   leave: () => void;
   key: (input: KeyInput) => boolean;
@@ -199,7 +199,7 @@ export function attachControls(canvas: HTMLCanvasElement, handlers: ControlHandl
       dragging = undefined;
     } else if (selecting === event.pointerId) {
       selecting = undefined;
-      handlers.release(pointOf(event), event.shiftKey);
+      handlers.release(pointOf(event), event.shiftKey, event.altKey);
     }
 
     showCursor();

@@ -1,9 +1,10 @@
-// The dotted board (docs/specs/interface-shell.md, Key functionality 6): a dot of #D5D9DF every
-// GRID_STEP board units, on the multiples of GRID_STEP, under every brick. One quad covers the
+// The board's grid (docs/specs/interface-shell.md, Key functionality 6): a dot of #D5D9DF every
+// GRID_STEP board units, on the multiples of GRID_STEP, under every brick; or the dots or lines of
+// the page's own look (docs/specs/page-settings.md, page-look.ts). One quad covers the
 // screen, and its fragment shader draws each pixel's share of the nearest dot. The dot is a round
 // dot of 1 CSS pixel's radius at any zoom, smoothed over one device pixel, like the design's
 // `radial-gradient(#D5D9DF 1px, transparent 1px)` at 20 px. A frame sets the grid's uniforms:
-// no allocation, one draw call, no depth written. The dots fade out as their gap on the screen
+// no allocation, one draw call, no depth written. A line is one CSS pixel wide. The grid fades out as their gap on the screen
 // shrinks from GRID_FULL_PX to GRID_GONE_PX, and are not drawn under it.
 import {
   Buffer,
@@ -16,12 +17,7 @@ import {
   UniformGroup,
 } from 'pixi.js';
 import type { View, Viewport } from './camera.js';
-
-/** The gap between two dots, in board units. */
-export const GRID_STEP = 20;
-
-/** The dots' colour, the design's (tokens.css's --color-dot). */
-export const GRID_DOT_COLOR = 0xd5d9df;
+import { DEFAULT_LOOK, GRID_LINES, GRID_NONE, GRID_STEP, type PageLook } from './page-look.js';
 
 /** The gap on the screen, in CSS pixels, from which the dots are fully shown. */
 export const GRID_FULL_PX = 10;
@@ -49,21 +45,23 @@ export interface GridLook {
 /**
  * gridOf
  *
- * Args:    view, viewport: the view now
+ * Args:    view, viewport: the view now; grid: its step and a point of it, in board units (the
+ *          board's own by default)
  * Returns: the grid as the frame draws it. The offset is worked out from the view's centre
- * taken modulo GRID_STEP, in doubles, so a far board keeps its dots in place
+ * taken modulo the step, in doubles, so a far board keeps its dots in place
  */
-export function gridOf(view: View, viewport: Viewport): GridLook {
-  const gap = GRID_STEP * view.scale;
+export function gridOf(view: View, viewport: Viewport, grid = DEFAULT_LOOK.grid): GridLook {
+  const step = grid.step;
+  const gap = step * view.scale;
   const alpha = Math.min(Math.max((gap - GRID_GONE_PX) / (GRID_FULL_PX - GRID_GONE_PX), 0), 1);
   // The screen place of the grid's point nearest the view's centre, at or before it
-  const before = (centre: number) => (((centre % GRID_STEP) + GRID_STEP) % GRID_STEP) * view.scale;
+  const before = (centre: number) => (((centre % step) + step) % step) * view.scale;
   const wrap = (x: number) => ((x % gap) + gap) % gap;
 
   return {
     gap,
-    offsetX: wrap(viewport.width / 2 - before(view.centerX)),
-    offsetY: wrap(viewport.height / 2 - before(view.centerY)),
+    offsetX: wrap(viewport.width / 2 - before(view.centerX - grid.x)),
+    offsetY: wrap(viewport.height / 2 - before(view.centerY - grid.y)),
     alpha,
   };
 }
@@ -85,12 +83,7 @@ void main() {
 }
 `;
 
-const rgb = (color: number): string =>
-  [(color >>> 16) & 0xff, (color >>> 8) & 0xff, color & 0xff]
-    .map((channel) => (channel / 255).toFixed(4))
-    .join(', ');
-
-// The colour premultiplied by each pixel's share of the dot, as PixiJS blends
+// The colour premultiplied by each pixel's share of the dot or the line, as PixiJS blends
 const FRAGMENT = /* glsl */ `#version 300 es
 precision highp float;
 
@@ -100,23 +93,27 @@ uniform float uGap;
 uniform vec2 uOffset;
 uniform float uAlpha;
 uniform float uDevicePixel;
+uniform float uLines;
+// Not named uColor, which PixiJS sets itself on a mesh
+uniform vec3 uInk;
 
 out vec4 finalColor;
-
-const vec3 DOT = vec3(${rgb(GRID_DOT_COLOR)});
 
 void main() {
   // The distance to the nearest dot, in CSS pixels
   vec2 local = mod(vScreen - uOffset + 0.5 * uGap, uGap) - 0.5 * uGap;
-  float d = length(local);
-  // A dot of 1 CSS pixel's radius, smoothed over one device pixel
+  // A dot of 1 CSS pixel's radius, or the nearest line of half that on each side of its middle,
+  // smoothed over one device pixel. A line's middle is that of a device pixel, so that it is one
+  // pixel sharp rather than two half as strong
+  vec2 aside = abs(local - 0.5 * uDevicePixel);
+  float d = uLines > 0.5 ? min(aside.x, aside.y) + 0.5 : length(local);
   float cover = clamp((1.0 - d) / uDevicePixel + 0.5, 0.0, 1.0) * uAlpha;
 
   if (cover <= 0.0) {
     discard;
   }
 
-  finalColor = vec4(DOT * cover, cover);
+  finalColor = vec4(uInk * cover, cover);
 }
 `;
 
@@ -136,7 +133,11 @@ export class BoardGrid {
     uOffset: { value: Float32Array; type: 'vec2<f32>' };
     uAlpha: { value: number; type: 'f32' };
     uDevicePixel: { value: number; type: 'f32' };
+    uLines: { value: number; type: 'f32' };
+    uInk: { value: Float32Array; type: 'vec3<f32>' };
   }>;
+  // The look the uniforms hold
+  private look: PageLook | undefined;
 
   constructor(resolution: number) {
     const geometry = new Geometry({
@@ -157,6 +158,8 @@ export class BoardGrid {
       uOffset: { value: new Float32Array(2), type: 'vec2<f32>' },
       uAlpha: { value: 1, type: 'f32' },
       uDevicePixel: { value: 1 / resolution, type: 'f32' },
+      uLines: { value: 0, type: 'f32' },
+      uInk: { value: new Float32Array(3), type: 'vec3<f32>' },
     });
     const shader = new Shader({
       glProgram: GlProgram.from({ vertex: VERTEX, fragment: FRAGMENT }),
@@ -176,17 +179,27 @@ export class BoardGrid {
   /**
    * update
    *
-   * Args:    view, viewport: the view now
-   * Returns: whether the dots are drawn
+   * Args:    view, viewport: the view now; page: the look of the page shown
+   * Returns: whether the dots or the lines are drawn
    */
-  update(view: View, viewport: Viewport): boolean {
-    const look = gridOf(view, viewport);
-    const shown = look.alpha > 0;
-    this.alpha = look.alpha;
+  update(view: View, viewport: Viewport, page: PageLook = DEFAULT_LOOK): boolean {
+    const look = gridOf(view, viewport, page.grid);
+    const shown = look.alpha > 0 && page.kind !== GRID_NONE;
+    this.alpha = shown ? look.alpha : 0;
     this.mesh.visible = shown;
 
     if (shown) {
       const values = this.uniforms.uniforms;
+
+      // Another page, or its settings changed
+      if (page !== this.look) {
+        this.look = page;
+        values.uLines = page.kind === GRID_LINES ? 1 : 0;
+        values.uInk[0] = ((page.color >> 16) & 0xff) / 255;
+        values.uInk[1] = ((page.color >> 8) & 0xff) / 255;
+        values.uInk[2] = (page.color & 0xff) / 255;
+      }
+
       values.uSize[0] = viewport.width;
       values.uSize[1] = viewport.height;
       values.uGap = look.gap;

@@ -40,6 +40,7 @@ import {
   PILL_RADIUS,
 } from '@applied/contracts/look';
 import type { AlignEdge, DistributeAxis } from '../../board/align.js';
+import { TextStyleMenu } from './text-styles.js';
 import { DOT_FORM, SHAPE_FORMS, type InspectorProperty } from '../../board/inspector-edits.js';
 import type {
   Common,
@@ -81,6 +82,8 @@ import {
   type MenuEntry,
   type PaletteEntry,
 } from './controls.js';
+import { FILL_ROW } from '../../board/palette-glsl.js';
+import { PageColours } from '../colour-picker.js';
 
 /**
  * InspectorActions
@@ -533,6 +536,16 @@ export function FillSection({
         ) : undefined
       }
     >
+      {dots && !gone && (
+        <PageColours
+          row={FILL_ROW}
+          field="fill"
+          value={state.fill}
+          onPick={(paint) => {
+            edit('fill', paint);
+          }}
+        />
+      )}
       {dots && !gone && (
         <div role="group" aria-label="Note colours" className="insp-dots">
           {FILLS.map((entry, index) => (
@@ -1025,22 +1038,24 @@ export function TextSection({
   return (
     <Section title="Text">
       <Row>
-        <MenuField
-          label="Text style"
-          value={style?.label ?? 'Mixed'}
-          face={<span>{style?.label ?? 'Mixed'}</span>}
-          entries={TEXT_STYLES.map((entry) => ({
-            label: entry.label,
-            name: entry.label === 'Body' ? 'Body' : `Heading ${entry.label}`,
-            chosen: style === entry,
-            note: String(TEXT_SIZES[entry.code]),
-            choose: () => {
-              if (style !== entry) {
-                edit('textSize', entry.code);
-              }
-            },
-          }))}
-        />
+        <TextStyleMenu state={state}>
+          <MenuField
+            label="Text style"
+            value={style?.label ?? 'Mixed'}
+            face={<span>{style?.label ?? 'Mixed'}</span>}
+            entries={TEXT_STYLES.map((entry) => ({
+              label: entry.label,
+              name: entry.label === 'Body' ? 'Body' : `Heading ${entry.label}`,
+              chosen: style === entry,
+              note: String(TEXT_SIZES[entry.code]),
+              choose: () => {
+                if (style !== entry) {
+                  edit('textSize', entry.code);
+                }
+              },
+            }))}
+          />
+        </TextStyleMenu>
         {size}
       </Row>
       <FontRow state={state} edit={edit} />

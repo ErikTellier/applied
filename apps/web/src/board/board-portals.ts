@@ -70,8 +70,12 @@ export class BoardPortals {
   // The card a page was entered through, over its contents while it fades out
   private readonly backdrop: Tile;
 
-  // The canvas's resolution, read when a tile's texts are painted: PixiJS knows it once started
-  constructor(private readonly resolution: () => number) {
+  // The canvas's resolution, read when a tile's texts are painted: PixiJS knows it once started;
+  // and a page's own background by its region (docs/specs/page-settings.md)
+  constructor(
+    private readonly resolution: () => number,
+    private readonly backgroundOf: (region: number) => number | undefined = () => undefined,
+  ) {
     this.backdrop = this.made();
   }
 
@@ -204,6 +208,7 @@ export class BoardPortals {
       width,
       height,
       entry.fill,
+      this.backgroundOf(entry.id) ?? '',
       entry.title,
       layout.icon ? 'i' : '',
       layout.name ? String(layout.name.lines) : '',
@@ -241,7 +246,7 @@ export class BoardPortals {
     height: number,
     layout: TileLayout,
   ): void {
-    const colours = tileColours(entry.fill);
+    const colours = tileColours(entry.fill, this.backgroundOf(entry.id));
     // Over the box the GPU draws (a rectangle's, its corners rounded by TILE_RADIUS), its border
     // included, so that its edge does not show around the tile
     const out = TILE_BORDER / 2;

@@ -19,14 +19,14 @@
             return undefined;
           }
 
-          var path = '/v1/board/' + board.version + '/preview/' + board.preview.rev + '.png';
+          var path = '/v1/board/' + board.version + '/preview/' + board.preview.rev + '.png?v=2';
 
           return fetch(path)
             .then(function (response) {
               return response.ok ? response.blob() : Promise.reject(new Error(path));
             })
             .then(function (blob) {
-              return createImageBitmap(blob);
+              return createImageBitmap(blob, { premultiplyAlpha: 'premultiply' });
             })
             .then(function (image) {
               return { path: path, image: image };

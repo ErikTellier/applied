@@ -99,6 +99,7 @@ import {
   type Guide,
   type SnapLines,
 } from './snap.js';
+import type { SnapGrid } from './page-look.js';
 import { fitBox, fitFreeText, textHeight, type Measure } from './text-layout.js';
 import { handleAt as connectHandleAt, keepsHandles, showsHandles } from './quick-connect.js';
 
@@ -468,6 +469,8 @@ export class Selection {
   hovered: string | undefined;
   /** What the overlay draws changed this many times. */
   version = 0;
+  /** The grid the gestures land on, when the page snaps to it (docs/specs/page-settings.md). */
+  grid: SnapGrid | undefined;
   /** The version the last frame drew (the renderer sets it): drawn once it reaches `version`. */
   drawnVersion = 0;
   /** The cursor the pointer shows over the board. */
@@ -878,7 +881,31 @@ export class Selection {
       const dx = (input.screen.x - gesture.press.x) / input.scale;
       const dy = (input.screen.y - gesture.press.y) / input.scale;
       this.cursor = `${gesture.handle}-resize`;
-      this.scaleGroup(gesture, resized(gesture.start, gesture.handle, dx, dy, input.shift));
+      let next = resized(gesture.start, gesture.handle, dx, dy, input.shift);
+
+      // The group's frame onto the page's grid, as a brick's sides
+      if (this.grid && !input.alt && !input.shift) {
+        const { rect } = snapResize(
+          {
+            minX: next.x,
+            minY: next.y,
+            maxX: next.x + next.width,
+            maxY: next.y + next.height,
+          },
+          gesture.handle,
+          NO_LINES,
+          0,
+          this.grid,
+        );
+        next = {
+          x: rect.minX,
+          y: rect.minY,
+          width: rect.maxX - rect.minX,
+          height: rect.maxY - rect.minY,
+        };
+      }
+
+      this.scaleGroup(gesture, next);
       return;
     }
 
@@ -1981,6 +2008,7 @@ export class Selection {
             { minX: box.minX + dx, minY: box.minY + dy, maxX: box.maxX + dx, maxY: box.maxY + dy },
             lines,
             reach,
+            this.grid,
           )
         : undefined;
     const mx = clamp(dx + (snap?.dx ?? 0), minDx, maxDx);
@@ -2317,6 +2345,8 @@ export class Selection {
         handle,
         lines,
         reach,
+        this.grid,
+        free ? MIN_TEXT_SIDE : minSideOf(fields.shape),
       );
       const r = snapped.rect;
       next = { x: r.minX, y: r.minY, width: r.maxX - r.minX, height: r.maxY - r.minY };

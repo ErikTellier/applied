@@ -108,7 +108,7 @@ describe('attachControls', () => {
     expect(handlers.move).toHaveBeenCalledWith({ x: 30, y: 40 }, false, false, [
       expect.objectContaining({ x: 30, y: 40 }),
     ]);
-    expect(handlers.release).toHaveBeenCalledWith({ x: 30, y: 40 }, false);
+    expect(handlers.release).toHaveBeenCalledWith({ x: 30, y: 40 }, false, false);
     expect(handlers.pan).not.toHaveBeenCalled();
   });
 

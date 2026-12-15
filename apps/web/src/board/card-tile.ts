@@ -4,6 +4,7 @@
 // in a box of a given size, and what is left out once the tile is too small on the screen. The
 // drawing is board-portals.ts's.
 import { BRICK_COLORS, BRICK_FILLS, BRICK_TEXT_COLORS } from '@applied/contracts/brick';
+import { isDark, mix } from './page-look.js';
 
 /** The tile's space from its edges to its icon and texts, in board units. */
 export const TILE_PAD = 18;
@@ -76,11 +77,25 @@ export interface TileColours {
 /**
  * tileColours
  *
- * Args:    fill: the card's fill, an index in BRICK_FILLS
- * Returns: its tile's colours: the fill's light shade, a border between it and the colour, the
+ * Args:    fill: the card's fill, an index in BRICK_FILLS; background: its page's own background
+ *          (docs/specs/page-settings.md), undefined for none
+ * Returns: its tile's colours: the page's background when it has one, what is drawn on it dark or
+ *          light to be read; else the fill's light shade, a border between it and the colour, the
  *          icon in the colour and the word in its text shade; a white tile takes Grey's
  */
-export function tileColours(fill: number): TileColours {
+export function tileColours(fill: number, background?: number): TileColours {
+  if (background !== undefined) {
+    const over = isDark(background) ? 0xffffff : BRICK_TEXT_COLORS[0];
+
+    return {
+      fill: background,
+      border: mix(background, over, 0.2),
+      icon: mix(background, over, 0.6),
+      word: mix(background, over, 0.7),
+      name: over,
+    };
+  }
+
   const index = fill > 0 && fill < BRICK_COLORS.length ? fill : 0;
   const tone = index === 0 ? GREY : index;
   const light = BRICK_FILLS[index] ?? BRICK_FILLS[0];
@@ -93,17 +108,6 @@ export function tileColours(fill: number): TileColours {
     word: BRICK_TEXT_COLORS[tone] ?? BRICK_TEXT_COLORS[GREY],
     name: BRICK_TEXT_COLORS[0],
   };
-}
-
-// Two colours mixed, `share` of the second
-function mix(a: number, b: number, share: number): number {
-  const channel = (shift: number): number => {
-    const from = (a >> shift) & 0xff;
-    const to = (b >> shift) & 0xff;
-    return Math.round(from + (to - from) * share) << shift;
-  };
-
-  return channel(16) | channel(8) | channel(0);
 }
 
 /**
