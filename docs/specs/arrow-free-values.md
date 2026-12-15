@@ -66,8 +66,13 @@ None.
 
 - **Width:** the stored `lineWidth` (half units); typing 1.5 or 3 stores Thin or Thick and no own
   width, any other value stores its half units beside the preset nearest to it. The field no longer
-  snaps. The heads' scale is `1 + (width - 1.5) / 6`, never under 1: 1.25 at Thick as before, 2.75
-  at 12.
+  snaps.
+- **Heads' scale:** up to Thick, `1 + (width - 1.5) / 6`, never under 1, as before; past it,
+  `1.25 + (width - 3) × 0.35`: 1.6 at 4, 3 at 8, 4.4 at 12. At the first pace an open triangle closed
+  at 12, its outline taking its inside from both sides; now an open head's inside is always
+  wider than its line. Every head has this scale, so that a hollow head is as large as its
+  filled one. Where the line stops, the see-through head's cut, the label's room and the head's quad
+  all read it.
 - **Dots** are round, as wide as the line. Their period is twice the width, fitted to the line's
   length (by half a period over the whole line at most) so that a whole dot starts it and a whole
   dot ends it. A label cuts the line between two dots; a dot that meets a corner goes around it. The
@@ -89,7 +94,8 @@ None.
   drawn are written again.
 - **Hit test:** the distance is measured from the line's edge, not its middle, so every arrow is
   picked on its whole width at any zoom; a Thin line gains 0.75 unit of reach. Dragging an arrow's
-  end onto a line reads the same distance.
+  end onto a line reads the same distance. Past Thick, an arrow is also picked on its heads, each
+  taken as its box; up to it, the pointer's reach around the line covers them, as before.
 - **No label colour row:** the design shows one, but an arrow has a single colour (Key functionality
   4), set in Stroke.
 - **The preview** holds no arrow: zoomed out, the board draws the arrows' own mesh, so it shows every
@@ -105,7 +111,5 @@ None.
 - **Checked against before:** four pages of the gallery ("Shapes and links", with its Links and
   routes, "Web platform architecture", "Data model" and "Order lifecycle") are the same to the pixel
   with the front of before and with this one.
-- **Limit:** the open heads (triangle, diamond, circle) nearly close at a width of 12, as their
-  outline grows faster than they do.
 - **Bench:** not run yet; `-g arrows`, `-g free-anchors`, `-g quick-connect` and `-g interface-shell`
   (zooming) are the scenarios to run.

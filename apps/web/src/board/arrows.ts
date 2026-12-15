@@ -40,7 +40,7 @@ import {
   type ArrowFields,
 } from '@applied/contracts/arrow';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
-import { HEAD_BACK, HEAD_REACH, headScale } from './arrow-heads.js';
+import { HEAD_BACK, HEAD_HALF, HEAD_REACH, headScale } from './arrow-heads.js';
 import type { Obstacles } from './arrow-obstacles.js';
 import {
   anchorEnd,
@@ -1488,8 +1488,8 @@ export class ArrowStore {
    * arrowAt
    *
    * Args:    x, y: a board point; reach: how far from a line it may be, in board units
-   * Returns: the key of the arrow whose line, as wide as it is drawn, is nearest the point within
-   * `reach`, the one drawn last on a tie (two lines under the point); undefined when none is
+   * Returns: the key of the arrow whose line, as wide as it is drawn, or a wide line's head, is
+   * nearest the point within `reach`, the one drawn last on a tie (two lines under the point); undefined when none is
    */
   arrowAt(x: number, y: number, reach: number): string | undefined {
     const draft = this.byRef.get(DRAFT_KEY);
@@ -1510,7 +1510,7 @@ export class ArrowStore {
         Math.abs(x - label.x) <= label.layout.width / 2 + LABEL_GAP &&
         Math.abs(y - label.y) <= label.layout.height / 2 + LABEL_GAP
           ? 0
-          : this.distanceTo(slot, x, y, nearest);
+          : Math.min(this.distanceTo(slot, x, y, nearest), this.headsDistance(slot, x, y, nearest));
 
       if (distance <= nearest) {
         nearest = distance;
@@ -1744,6 +1744,57 @@ export class ArrowStore {
 
     const points = this.pathOf(slot);
     return Math.max(0, routeDistance(this.pathData, this.pathBase, points, x, y) - half);
+  }
+
+  // The distance from a point to the nearer of a slot's heads, each taken as its box, in board
+  // units; Infinity past `margin`. Only for a line wider than Thick: up to it, the pointer's reach
+  // around the line covers the heads
+  private headsDistance(slot: number, x: number, y: number, margin: number): number {
+    const width = this.widthOf(slot);
+
+    if (width <= BORDER_WIDTHS[ARROW_THICK]) {
+      return Infinity;
+    }
+
+    const scale = headScale(width);
+    let nearest = Infinity;
+
+    for (let end = 0; end < 2; end += 1) {
+      const kind = this.styles[slot * STYLE_BYTES + (end === 0 ? START_HEAD : END_HEAD)] ?? 0;
+
+      if (kind === HEAD_NONE) {
+        continue;
+      }
+
+      const long = (HEAD_REACH[kind] ?? 0) * scale;
+      const half = (HEAD_HALF[kind] ?? 0) * scale;
+      // A route's ends are its curve's: the path is read only for a point near the tip
+      const at = this.routeBase(slot) + (end === 0 ? 0 : ((this.counts[slot] ?? 0) - 1) * 2);
+      const px = x - (this.routeData[at] ?? 0);
+      const py = y - (this.routeData[at + 1] ?? 0);
+
+      if (Math.hypot(px, py) > long + half + margin) {
+        continue;
+      }
+
+      const points = this.pathOf(slot);
+      const tip = this.pathBase + (end === 0 ? 0 : (points - 1) * 2);
+      const next = end === 0 ? tip + 2 : tip - 2;
+      const dx = (this.pathData[next] ?? 0) - (this.pathData[tip] ?? 0);
+      const dy = (this.pathData[next + 1] ?? 0) - (this.pathData[tip + 1] ?? 0);
+      const length = Math.hypot(dx, dy);
+
+      if (length === 0) {
+        continue;
+      }
+
+      const back = (px * dx + py * dy) / length;
+      const across = Math.abs(px * dy - py * dx) / length;
+      const away = Math.hypot(Math.max(-back, back - long, 0), Math.max(across - half, 0));
+      nearest = Math.min(nearest, away);
+    }
+
+    return nearest;
   }
 
   // The key of a slot: its reference, else `a#id`

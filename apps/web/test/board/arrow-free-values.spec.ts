@@ -7,14 +7,17 @@ import {
   decodeArrowColumns,
   encodeArrows,
   HEAD_ARROW,
+  HEAD_CIRCLE,
   HEAD_NONE,
   HEAD_OPEN_ARROW,
+  HEAD_OPEN_DIAMOND,
+  HEAD_TRIANGLE,
   ROUTE_CURVED,
   ROUTE_ELBOW,
   SIDE_E,
   SIDE_W,
 } from '@applied/contracts/arrow';
-import { HEAD_REACH, headScale } from '../../src/board/arrow-heads.js';
+import { HEAD_HALF, HEAD_REACH, headScale, headShapes } from '../../src/board/arrow-heads.js';
 import {
   ARROW_INSTANCE_FLOATS,
   ArrowStore,
@@ -105,15 +108,76 @@ describe('a line’s own width', () => {
     }
   });
 
-  it('grows the heads at Thin’s to Thick’s pace, never under Thin’s', () => {
-    expect([0.5, 1.5, 3, 12].map(headScale)).toEqual([1, 1, 1.25, 2.75]);
+  it('keeps the heads as before up to Thick, then grows them faster, without a jump', () => {
+    expect([0.5, 1, 1.5, 2, 2.5, 3].map(headScale)).toEqual([1, 1, 1, 13 / 12, 7 / 6, 1.25]);
+    expect(headScale(3.001)).toBeCloseTo(1.25, 2);
+    expect(headScale(12)).toBeCloseTo(4.4);
 
     const pieces = drawn(storeWith(arrow({ lineWidth: 24, endHead: HEAD_ARROW })));
     const head = pieces.find((piece) => piece[KIND] === KIND_HEAD);
-    expect(head?.[SCALE]).toBe(2.75);
-    expect(head?.[PERIOD]).toBeCloseTo((HEAD_REACH[HEAD_ARROW] ?? 0) * 2.75);
+    expect(head?.[SCALE]).toBeCloseTo(4.4);
+    expect(head?.[PERIOD]).toBeCloseTo((HEAD_REACH[HEAD_ARROW] ?? 0) * 4.4, 4);
     // The line stops at the grown head's back
-    expect(pieces[0]?.[X1]).toBeCloseTo(400 - 10 * 2.75);
+    expect(pieces[0]?.[X1]).toBeCloseTo(400 - 10 * 4.4, 4);
+  });
+
+  it('leaves the inside of an open head wider than the line, at every width from Thick', () => {
+    // The radius of the largest circle in each head's outline, thin; its stroke lies inside it
+    const inradius = (head: number): number => {
+      const [shape] = headShapes(head);
+
+      if (shape?.kind === 'circle') {
+        return shape.radius;
+      }
+
+      const points = shape?.points ?? [];
+      let area = 0;
+      let around = 0;
+
+      for (let i = 0; i < points.length; i += 2) {
+        const [x0 = 0, y0 = 0] = points.slice(i, i + 2);
+        const x1 = points[(i + 2) % points.length] ?? 0;
+        const y1 = points[(i + 3) % points.length] ?? 0;
+        area += (x0 * y1 - x1 * y0) / 2;
+        around += Math.hypot(x1 - x0, y1 - y0);
+      }
+
+      return (2 * Math.abs(area)) / around;
+    };
+
+    for (const head of [HEAD_TRIANGLE, HEAD_OPEN_DIAMOND, HEAD_CIRCLE]) {
+      for (let width = 3; width <= 12; width += 0.5) {
+        const inside = 2 * (inradius(head) * headScale(width) - width);
+        expect(inside).toBeGreaterThan(width);
+      }
+    }
+  });
+
+  it('is picked on its wide heads, and as before on those of Thin and Thick', () => {
+    const half = (HEAD_HALF[HEAD_ARROW] ?? 0) * headScale(12);
+
+    for (const route of [ROUTE_ELBOW, ROUTE_CURVED]) {
+      const wide = storeWith(arrow({ lineWidth: 24, endHead: HEAD_ARROW, route }));
+      expect(wide.arrowAt(360, half - 1, 0.1)).toBe('a#1');
+      expect(wide.arrowAt(360, half + 1, 0.1)).toBeUndefined();
+      // Neither along the line before the head, nor past its tip, nor at the end without one
+      expect(wide.arrowAt(300, half - 1, 0.1)).toBeUndefined();
+      expect(wide.arrowAt(401, half - 1, 0.1)).toBeUndefined();
+      expect(wide.arrowAt(20, half - 1, 0.1)).toBeUndefined();
+    }
+
+    const started = storeWith(arrow({ lineWidth: 24, startHead: HEAD_ARROW }));
+    expect(started.arrowAt(40, half - 1, 0.1)).toBe('a#1');
+
+    const thick = storeWith(arrow({ width: ARROW_THICK, endHead: HEAD_ARROW }));
+    expect(thick.arrowAt(388, 5, 0.1)).toBeUndefined();
+  });
+
+  it('keeps its label clear of its grown head', () => {
+    const own = { text: 'HTTPS', labelAt: 1 };
+    const bare = storeWith(arrow({ ...own, lineWidth: 24 })).labelOf('a#1')?.x ?? 0;
+    const headed = storeWith(arrow({ ...own, lineWidth: 24, endHead: HEAD_ARROW }));
+    expect(bare - (headed.labelOf('a#1')?.x ?? 0)).toBeCloseTo(12 * 4.4, 3);
   });
 
   it('is picked on its whole width, at any zoom', () => {
