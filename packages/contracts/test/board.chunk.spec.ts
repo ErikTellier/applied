@@ -799,6 +799,14 @@ describe("a frame's children (docs/specs/layouts-without-limits.md)", () => {
     expect(Array.from(clipped.parent)).toEqual([4_294_967_295, 0, 7]);
     expect(Array.from(clipped.absolute)).toEqual([0, 0, 1]);
 
+    // Layout settings past the packed ones (step 4), of a child and of a brick of the board
+    bricks.layoutMore[0] = 'align:2';
+    bricks.layoutMore[1] = 'wrap:1 gap:600';
+    const more = encode(0, 0, bricks);
+    expect(more.byteLength % 4).toBe(0);
+    expect(chunkBricks(decodeChunk(more)).layoutMore).toEqual(['align:2', 'wrap:1 gap:600', '']);
+    expect(() => decodeChunk(more.slice(0, -4))).toThrow(RangeError);
+
     const v23 = plain.slice(0, plain.byteLength - 4);
     new DataView(v23).setUint32(4, CHUNK_VERSION_BEFORE_PARENTS, true);
     expect(Array.from(chunkBricks(decodeChunk(v23)).parent)).toEqual([0, 0, 0]);

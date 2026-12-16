@@ -121,6 +121,7 @@ const FIELDS: readonly (keyof BrickFields)[] = [
   'parent',
   'absolute',
   'clip',
+  'layoutMore',
 ];
 
 // The value a field has when a brick's fields leave it out: a brick made before the portals has
@@ -143,6 +144,7 @@ const ABSENT: Partial<Record<keyof BrickFields, unknown>> = {
   parent: null,
   absolute: false,
   clip: false,
+  layoutMore: '',
 };
 
 const ARROW_FIELDS: readonly (keyof PageArrow)[] = [

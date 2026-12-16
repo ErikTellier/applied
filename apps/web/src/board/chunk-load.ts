@@ -100,6 +100,7 @@ export async function loadChunk(url: string, load: typeof fetch = fetch): Promis
             index: chunk.parents.index.slice(),
             id: chunk.parents.id.slice(),
             placing: chunk.parents.placing.slice(),
+            more: chunk.parents.more,
           },
   };
 }

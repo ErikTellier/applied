@@ -919,13 +919,13 @@ function layoutFieldsOf(layouts: ChunkLayouts | undefined, index: number): { lay
   return layout === 0 ? {} : { layout };
 }
 
-// The frame holding a baked brick, whether its layout leaves it where it is, and whether it clips
-// what it holds, as its chunk lists them; nothing for a brick in none that clips nothing
-// (docs/specs/layouts-without-limits.md, steps 2 and 3)
+// The frame holding a baked brick, whether its layout leaves it where it is, whether it clips what it
+// holds and its layout settings' text, as its chunk lists them; nothing for a brick with none of them
+// (docs/specs/layouts-without-limits.md, steps 2 to 4)
 function parentFieldsOf(
   parents: ChunkParents | undefined,
   index: number,
-): { parent?: number; absolute?: boolean; clip?: boolean } {
+): { parent?: number; absolute?: boolean; clip?: boolean; layoutMore?: string } {
   const at = parentAtIndex(parents, index);
 
   if (at < 0) {
@@ -934,11 +934,13 @@ function parentFieldsOf(
 
   const parent = parents?.id[at] ?? 0;
   const placing = parents?.placing[at] ?? 0;
+  const layoutMore = parents?.more[at] ?? '';
 
   return {
     ...(parent === 0 ? {} : { parent }),
     ...((placing & PLACING_ABSOLUTE) === 0 ? {} : { absolute: true }),
     ...((placing & PLACING_CLIP) === 0 ? {} : { clip: true }),
+    ...(layoutMore === '' ? {} : { layoutMore }),
   };
 }
 

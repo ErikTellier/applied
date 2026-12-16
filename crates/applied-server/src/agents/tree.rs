@@ -83,6 +83,8 @@ pub struct Tree<'c> {
     bricks: HashMap<i64, Option<BrickFields>>,
     // Those changed, as they are in the board
     before: BTreeMap<i64, BrickFields>,
+    // Those changed as the call itself left them, before the layouts (given)
+    given: BTreeMap<i64, BrickFields>,
     children: HashMap<i64, Vec<i64>>,
     top: Option<u32>,
 }
@@ -93,6 +95,7 @@ impl<'c> Tree<'c> {
             connection,
             bricks: HashMap::new(),
             before: BTreeMap::new(),
+            given: BTreeMap::new(),
             children: HashMap::new(),
             top: None,
         }
@@ -111,6 +114,36 @@ impl<'c> Tree<'c> {
         self.bricks.insert(id, read.clone());
 
         Ok(read)
+    }
+
+    /// keep_given
+    ///
+    /// Returns: once the bricks as they now are are what `given` answers, whatever changes them next
+    pub fn keep_given(&mut self) {
+        self.given = self
+            .before
+            .keys()
+            .filter_map(|id| Some((*id, self.bricks.get(id)?.clone()?)))
+            .collect();
+    }
+
+    /// given, saved
+    ///
+    /// Args:    id: a brick's
+    /// Returns: it as the call left it, before any layout (keep_given); it as the board has it, the
+    ///          call's changes saved; None when there is none
+    pub fn given(&mut self, id: i64) -> Result<Option<BrickFields>, ToolError> {
+        match self.given.get(&id) {
+            Some(brick) => Ok(Some(brick.clone())),
+            None => self.saved(id),
+        }
+    }
+
+    pub fn saved(&mut self, id: i64) -> Result<Option<BrickFields>, ToolError> {
+        match self.before.get(&id) {
+            Some(brick) => Ok(Some(brick.clone())),
+            None => self.brick(id),
+        }
     }
 
     /// parent

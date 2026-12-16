@@ -7,15 +7,19 @@ import { allocateBricks, type Bricks, NO_STROKE_COLOR } from '../src/board.brick
 import { parseChanges } from '../src/board.change.js';
 import { chunkBricks, decodeChunk, encodeChunk } from '../src/board.chunk.js';
 import { arrangeGraph, type GraphLink, type GraphPlaced } from '../src/board.graph.js';
+import { formatMore, isLayoutMore, parseMore } from '../src/board.layout-more.js';
 import {
+  type Flow,
   type LayoutBox,
   type LayoutChild,
+  packLayout,
   type Placed,
   placeChildren,
   readingOrder,
   sizesOf,
   slotAt,
   unpackLayout,
+  withSpacing,
 } from '../src/board.layout.js';
 import {
   anchorOn,
@@ -73,6 +77,7 @@ type Row = Record<
   parent?: number;
   absolute?: number;
   clip?: number;
+  layoutMore?: string;
 };
 
 const read = <T>(name: string): T[] =>
@@ -141,6 +146,7 @@ describe('the shared fixtures', () => {
         bricks.parent[i] = row.parent ?? 0;
         bricks.absolute[i] = row.absolute ?? 0;
         bricks.clip[i] = row.clip ?? 0;
+        bricks.layoutMore[i] = row.layoutMore ?? '';
         bricks.text[i] = row.text;
         bricks.points[i] = bytesOf(row.points);
         bricks.groups[i] = row.groups;
@@ -174,6 +180,7 @@ describe('the shared fixtures', () => {
       }
 
       expect(back.image, fixture.name).toEqual(bricks.image);
+      expect(back.layoutMore, fixture.name).toEqual(bricks.layoutMore);
     }
   });
 
@@ -204,11 +211,28 @@ describe('the shared fixtures', () => {
         layout: number;
         sizing?: number;
         handSized?: boolean;
-        children: (LayoutChild & { sizing?: number; handSized?: boolean })[];
+        more?: string;
+        children: (Omit<LayoutChild, 'more'> & {
+          sizing?: number;
+          handSized?: boolean;
+          more?: string;
+        })[];
         placed: Placed;
       }[];
-      orders: { mode: number; boxes: (LayoutBox & { id: number })[]; order: number[] }[];
+      orders: {
+        mode: number;
+        flow?: Flow;
+        boxes: (LayoutBox & { id: number })[];
+        order: number[];
+      }[];
       slots: { mode: number; x: number; y: number; children: LayoutBox[]; slot: number }[];
+      mores: { text: string; valid: boolean }[];
+      spacings: {
+        layout: number;
+        more: string;
+        spacing: { gap?: number; padding?: [number, number, number, number]; columns?: number };
+        spaced: { layout: number; more: string };
+      }[];
     };
 
     // A brick's sizes as it stores them, none for a case without (docs/specs/frame-sizing.md)
@@ -216,15 +240,39 @@ describe('the shared fixtures', () => {
       sizesOf(of.sizing, of.handSized === true);
 
     for (const one of layouts.places) {
-      const children = one.children.map((child) => ({ ...child, sizes: sizesIn(child) }));
+      const children = one.children.map((child) => ({
+        ...child,
+        sizes: sizesIn(child),
+        more: parseMore(child.more),
+      }));
       expect(
-        placeChildren(one.frame, unpackLayout(one.layout), children, sizesIn(one)),
+        placeChildren(
+          one.frame,
+          unpackLayout(one.layout),
+          children,
+          sizesIn(one),
+          parseMore(one.more),
+        ),
         one.name,
       ).toEqual(one.placed);
     }
 
-    for (const { mode, boxes, order } of layouts.orders) {
-      expect(readingOrder(mode, boxes)).toEqual(order);
+    for (const { mode, flow, boxes, order } of layouts.orders) {
+      expect(readingOrder(mode, boxes, flow)).toEqual(order);
+    }
+
+    for (const { layout, more, spacing, spaced } of layouts.spacings) {
+      const [top, right, bottom, left] = spacing.padding ?? [0, 0, 0, 0];
+      const set = withSpacing(unpackLayout(layout), parseMore(more), {
+        ...spacing,
+        padding: spacing.padding && { top, right, bottom, left },
+      });
+      expect({ layout: packLayout(set.layout), more: formatMore(set.more) }).toEqual(spaced);
+      expect(isLayoutMore(spaced.more)).toBe(true);
+    }
+
+    for (const { text, valid } of layouts.mores) {
+      expect(isLayoutMore(text), text).toBe(valid);
     }
 
     for (const { mode, x, y, children, slot } of layouts.slots) {
@@ -239,13 +287,17 @@ describe('the shared fixtures', () => {
       layout: number;
       children: LayoutBox[];
       links: GraphLink[];
+      more?: string;
       placed: GraphPlaced;
     }>('graph-layouts');
 
     expect(graphs.length).toBeGreaterThan(5);
 
-    for (const { name, frame, layout, children, links, placed } of graphs) {
-      expect(arrangeGraph(frame, unpackLayout(layout), children, links), name).toEqual(placed);
+    for (const { name, frame, layout, children, links, more, placed } of graphs) {
+      expect(
+        arrangeGraph(frame, unpackLayout(layout), children, links, parseMore(more)),
+        name,
+      ).toEqual(placed);
     }
   });
 

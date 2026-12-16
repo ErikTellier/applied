@@ -22,11 +22,12 @@ import {
   DIRECTION_RIGHT,
   LAYOUT_LAYERS,
   LAYOUT_RADIAL,
-  layoutGap,
-  layoutPadding,
+  gapOf,
+  paddingsOf,
   type Layout,
   type LayoutBox,
 } from './board.layout.js';
+import { bounded, type LayoutMore, NO_MORE } from './board.layout-more.js';
 
 /**
  * GraphLink
@@ -85,6 +86,7 @@ export function graphRoute(mode: number): number {
  *   - layout:   its layout, a graph mode
  *   - children: the children's boxes, in their reading order
  *   - links:    the arrows between them; a link to itself or out of range is ignored
+ *   - more:     what its layout says past its number: its gap, its paddings, its bounds
  *
  * Returns: the frame's box, its corner kept and fitted to its children both ways (MIN_SIDE
  *          at least), each child's box, each link's sides and its bends; every value rounded to
@@ -97,10 +99,11 @@ export function arrangeGraph(
   layout: Layout,
   children: readonly LayoutBox[],
   links: readonly GraphLink[],
+  more: LayoutMore = NO_MORE,
 ): GraphPlaced {
   const count = children.length;
-  const gap = layoutGap(layout);
-  const padding = layoutPadding(layout);
+  const gap = gapOf(layout, more);
+  const pads = paddingsOf(layout, more);
   const valid = links.filter(
     (link) =>
       link.from !== link.to &&
@@ -181,8 +184,8 @@ export function arrangeGraph(
   }
 
   // Moved to the frame's inside, its corner kept
-  const dx = frame.x + padding - minX;
-  const dy = frame.y + padding - minY;
+  const dx = frame.x + pads.left - minX;
+  const dy = frame.y + pads.top - minY;
   const boxes = children.map((child, i) => {
     const box = boxAt(child, at(centres, i));
     return roundBox({ ...box, x: box.x + dx, y: box.y + dy });
@@ -192,8 +195,16 @@ export function arrangeGraph(
     frame: roundBox({
       x: frame.x,
       y: frame.y,
-      width: Math.max(MIN_FRAME_SIDE, maxX - minX + padding * 2),
-      height: Math.max(MIN_FRAME_SIDE, maxY - minY + padding * 2),
+      width: bounded(
+        Math.max(MIN_FRAME_SIDE, maxX - minX + (pads.left + pads.right)),
+        more,
+        'width',
+      ),
+      height: bounded(
+        Math.max(MIN_FRAME_SIDE, maxY - minY + (pads.top + pads.bottom)),
+        more,
+        'height',
+      ),
     }),
     children: boxes,
     sides: links.map((link) => sidesOf(layout.mode, down, link, centres, rank, children)),

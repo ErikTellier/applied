@@ -53,7 +53,13 @@
 // three bytes so the chunk ends on a multiple of 4; its paint keeps its text's colour. From version
 // 23 (docs/specs/layouts-without-limits.md) those colours are followed by the bricks with a side past
 // MAX_USUAL_SIDE: their count (u32), the index of each (u32), their widths, then their heights (f32);
-// such a brick's u16 sides hold what they can, 65535 at most.
+// such a brick's u16 sides hold what they can, 65535 at most. From version 24 the large bricks are
+// followed by the bricks a frame holds and the frames that clip: their count (u32), the index of each
+// (u32), its frame's id (u32, 0 for none) and its flags (u8): bit 0 one its layout leaves where it
+// is, bit 1 a frame that clips, bit 2 one with layout settings past the packed ones (layout_more.rs);
+// then zero to three bytes to a multiple of 4; then, for each with bit 2 in their order, the length
+// of its settings in bytes (u16) and the settings, zero to three bytes ending the chunk on a multiple
+// of 4. A chunk with no such brick holds what it held before that bit, so the version did not change.
 
 use crate::brick::{
     BORDER_WIDTHS, Bricks, DASH_DOTTED, FIRST_BOARD_COLOR, MAX_ALIGN, MAX_BRICK_SIDE, MAX_FONT,
@@ -464,10 +470,12 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
         .filter(|&i| f64::from(bricks.width[i].max(bricks.height[i])) > MAX_USUAL_SIDE)
         .collect();
 
-    // The bricks a frame holds and the frames that clip, in the chunk's order
-    // (docs/specs/layouts-without-limits.md)
+    // The bricks a frame holds, the frames that clip and the layouts' settings past the packed ones,
+    // in the chunk's order (docs/specs/layouts-without-limits.md)
     let held: Vec<usize> = (0..count)
-        .filter(|&i| bricks.parent[i] != 0 || bricks.clip[i] != 0)
+        .filter(|&i| {
+            bricks.parent[i] != 0 || bricks.clip[i] != 0 || !bricks.layout_more[i].is_empty()
+        })
         .collect();
 
     let table_at = (angles_at + count * 2).div_ceil(4) * 4;
@@ -483,7 +491,14 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
     let stroke_colors_at = extras_end(extras_at, extended.len());
     let large_at = stroke_colors_end(stroke_colors_at, stroked.len());
     let parents_at = large_end(large_at, large.len());
-    let mut out = vec![0u8; parents_end(parents_at, held.len())];
+    let mores_at = parents_end(parents_at, held.len());
+    let mores: usize = held
+        .iter()
+        .map(|&i| bricks.layout_more[i].len())
+        .filter(|&length| length > 0)
+        .map(|length| 2 + length)
+        .sum();
+    let mut out = vec![0u8; (mores_at + mores).div_ceil(4) * 4];
     out[0..4].copy_from_slice(CHUNK_MAGIC);
     out[4..8].copy_from_slice(&CHUNK_VERSION.to_le_bytes());
     out[8..12].copy_from_slice(&(count as u32).to_le_bytes());
@@ -735,6 +750,8 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
 
     put_u32(&mut out, parents_at, held.len() as u32);
 
+    let mut more_at = mores_at;
+
     for (k, &i) in held.iter().enumerate() {
         put_u32(&mut out, parents_at + 4 + k * 4, i as u32);
         put_u32(
@@ -742,13 +759,22 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
             parents_at + 4 + (held.len() + k) * 4,
             bricks.parent[i],
         );
-        // Bit 0 a child its layout leaves where it is, bit 1 a frame that clips
+        // Bit 0 a child its layout leaves where it is, bit 1 a frame that clips, bit 2 settings past
+        // the packed layout
         let absolute = if bricks.parent[i] == 0 {
             0
         } else {
             bricks.absolute[i]
         };
-        out[parents_at + 4 + held.len() * 8 + k] = absolute | (bricks.clip[i] << 1);
+        let more = bricks.layout_more[i].as_bytes();
+        out[parents_at + 4 + held.len() * 8 + k] =
+            absolute | (bricks.clip[i] << 1) | (u8::from(!more.is_empty()) << 2);
+
+        if !more.is_empty() {
+            out[more_at..more_at + 2].copy_from_slice(&(more.len() as u16).to_le_bytes());
+            out[more_at + 2..more_at + 2 + more.len()].copy_from_slice(more);
+            more_at += 2 + more.len();
+        }
     }
 
     Ok(out)
@@ -998,11 +1024,30 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
     } else {
         0
     };
-    let length = if parented {
+    let mores_at = if parented {
         parents_end(parents_at, parents)
     } else {
         length
     };
+    // Where the settings past the packed layouts are, one for each brick flagged
+    let mut mores: Vec<(usize, &[u8])> = Vec::new();
+    let mut length = mores_at;
+
+    if bytes.len() > mores_at {
+        for k in 0..parents {
+            if bytes[parents_at + 4 + parents * 8 + k] & 4 != 0 {
+                let more = bytes
+                    .get(length..length + 2)
+                    .map(|size| usize::from(u16::from_le_bytes([size[0], size[1]])))
+                    .and_then(|size| bytes.get(length + 2..length + 2 + size))
+                    .ok_or_else(|| ChunkError("A chunk without its layouts' settings.".into()))?;
+                mores.push((k, more));
+                length += 2 + more.len();
+            }
+        }
+
+        length = length.div_ceil(4) * 4;
+    }
 
     if bytes.len() != length {
         return Err(ChunkError("A chunk of the wrong length.".into()));
@@ -1141,7 +1186,7 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
         bricks.layout.push(0);
         bricks.look.push(0);
         bricks.push_extras(0, 0, 0, 0, 0, None);
-        bricks.push_parent(0, 0, 0);
+        bricks.push_parent(0, 0, 0, "");
     }
 
     for k in 0..insides {
@@ -1275,6 +1320,12 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
         let placing = bytes[parents_at + 4 + parents * 8 + k];
         bricks.absolute[i] = placing & 1;
         bricks.clip[i] = (placing >> 1) & 1;
+    }
+
+    for (k, more) in mores {
+        bricks.layout_more[get_u32(bytes, parents_at + 4 + k * 4) as usize] =
+            String::from_utf8(more.to_vec())
+                .map_err(|_| ChunkError("A layout's settings that are no text.".into()))?;
     }
 
     Ok(DecodedChunk {
@@ -1412,6 +1463,7 @@ mod tests {
             parent: 0,
             absolute: 0,
             clip: 0,
+            layout_more: String::new(),
         });
         bricks.push(&Brick {
             x: 32767.5,
@@ -1450,6 +1502,7 @@ mod tests {
             parent: 0,
             absolute: 0,
             clip: 0,
+            layout_more: String::new(),
         });
         bricks.push(&Brick {
             x: 5000.0,
@@ -1883,6 +1936,14 @@ mod tests {
         // Two indexes, two ids and two flags, then two bytes to a multiple of 4
         assert_eq!(bytes.len() - plain.len(), 20);
         assert_eq!(decode_chunk(&bytes).unwrap().bricks, held);
+
+        // Settings past the packed layout (step 4), of a child and of a brick of the board
+        held.layout_more[1] = "align:2".into();
+        held.layout_more[2] = "wrap:1 gap:600".into();
+        let bytes = encode_chunk(0, 0, &held, &[11, 3, 10]).unwrap();
+        assert_eq!(bytes.len() % 4, 0);
+        assert_eq!(decode_chunk(&bytes).unwrap().bricks, held);
+        assert!(decode_chunk(&bytes[..bytes.len() - 4]).is_err());
 
         // Version 23 ends with its large bricks
         let mut v23 = plain;

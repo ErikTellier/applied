@@ -252,7 +252,7 @@ fn as_batch(error: DbError) -> DbError {
 type Span = (i64, i64, i64, i64, i64, i64);
 
 /// The brick table's columns, in the order `brick_of_row` reads them.
-pub const BRICK_COLUMNS: &str = "x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image, inside, inside_scale, layout, look, rich, border_width, text_px, font, line_height, shadow, sizing, image_fit, stroke_color, parent, absolute, clip";
+pub const BRICK_COLUMNS: &str = "x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image, inside, inside_scale, layout, look, rich, border_width, text_px, font, line_height, shadow, sizing, image_fit, stroke_color, parent, absolute, clip, layout_more";
 
 // The order of a brick created without one: over the board's top, within the orders' range (at
 // its end, one order for every brick then created, the id deciding; docs/specs/stacking-order.md)
@@ -276,7 +276,7 @@ fn create_brick(connection: &Connection, brick: &BrickFields) -> Result<(i64, i6
     };
     known_image(connection, &brick.image)?;
     let id: i64 = connection.query_row(
-        &format!("INSERT INTO brick ({BRICK_COLUMNS}, cell_x, cell_y) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37) RETURNING id"),
+        &format!("INSERT INTO brick ({BRICK_COLUMNS}, cell_x, cell_y) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38) RETURNING id"),
         params![
             x,
             y,
@@ -313,6 +313,7 @@ fn create_brick(connection: &Connection, brick: &BrickFields) -> Result<(i64, i6
             brick.parent_id().map(|parent| parent as i64),
             brick.absolute,
             brick.clip,
+            brick.layout_more,
             cell_of(x),
             cell_of(y),
         ],
@@ -439,6 +440,10 @@ fn update_brick(connection: &Connection, id: u64, fields: &BrickPatch) -> Result
 
     if let Some(clip) = fields.clip {
         set("clip", i64::from(clip).into());
+    }
+
+    if let Some(more) = &fields.layout_more {
+        set("layout_more", more.clone().into());
     }
 
     if let Some(align) = fields.align {
@@ -694,6 +699,7 @@ pub fn brick_of_row(row: &rusqlite::Row, first: usize) -> rusqlite::Result<Brick
             .map_or(BrickRef::None, |parent| BrickRef::Id(parent as u64)),
         absolute: row.get::<_, i64>(at(33))? != 0,
         clip: row.get::<_, i64>(at(34))? != 0,
+        layout_more: row.get(at(35))?,
     })
 }
 
@@ -709,7 +715,7 @@ fn log_change(
     connection.execute(
         &format!(
             "INSERT INTO brick_change (seq, brick_id, op, from_cx, from_cy, from_cx2, from_cy2, from_bx, from_by, {BRICK_COLUMNS})
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43, ?44)"
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43, ?44, ?45)"
         ),
         params![
             seq,
@@ -763,6 +769,8 @@ fn log_change(
             brick.is_some_and(|b| b.absolute),
             // NOT NULL: a deletion logs a frame that does not clip
             brick.is_some_and(|b| b.clip),
+            // NOT NULL: a deletion logs no layout setting
+            brick.map_or("", |b| b.layout_more.as_str()),
         ],
     )?;
 

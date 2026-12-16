@@ -20,6 +20,7 @@ use crate::brick::{
 };
 use crate::chunk::CHUNK_STEP;
 use crate::layout::{NO_LAYOUT, is_layout};
+use crate::layout_more::is_layout_more;
 use crate::look::{NO_LOOK, is_look, look_rule};
 use crate::numbers::js_round;
 use crate::rich_text::has_rich_text;
@@ -98,6 +99,9 @@ pub struct BrickFields {
     pub absolute: bool,
     /// Whether a frame draws what it holds within its outline alone (step 3).
     pub clip: bool,
+    /// What its layout says past its number, and what it asks of its frame's (layout_more.rs, step
+    /// 4), empty for none.
+    pub layout_more: String,
 }
 
 impl BrickFields {
@@ -321,6 +325,7 @@ pub struct BrickPatch {
     pub parent: Option<BrickRef>,
     pub absolute: Option<bool>,
     pub clip: Option<bool>,
+    pub layout_more: Option<String>,
 }
 
 /// BrickRef
@@ -476,7 +481,7 @@ fn parse_change(change: &Value, path: &str) -> Checked<BoardChange> {
     }
 }
 
-const BRICK_FIELDS: [&str; 36] = [
+const BRICK_FIELDS: [&str; 37] = [
     "x",
     "y",
     "width",
@@ -513,6 +518,7 @@ const BRICK_FIELDS: [&str; 36] = [
     "parent",
     "absolute",
     "clip",
+    "layoutMore",
 ];
 
 // The brick fields present, checked in their order, after the keys are checked; `all` when every
@@ -579,6 +585,7 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
                     "parent",
                     "absolute",
                     "clip",
+                    "layoutMore",
                 ]
                 .contains(&name)
             {
@@ -636,6 +643,7 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
             "parent" => patch.parent = Some(brick_ref(field, &at)?),
             "absolute" => patch.absolute = Some(boolean(field, &at)?),
             "clip" => patch.clip = Some(boolean(field, &at)?),
+            "layoutMore" => patch.layout_more = Some(layout_more_value(field, &at)?),
             _ => patch.groups = Some(groups_value(field, &at)?),
         }
     }
@@ -718,6 +726,7 @@ fn parse_brick(value: Option<&Value>, path: &str) -> Checked<BrickFields> {
         parent: patch.parent.unwrap_or_default(),
         absolute: patch.absolute.unwrap_or_default(),
         clip: patch.clip.unwrap_or_default(),
+        layout_more: patch.layout_more.unwrap_or_default(),
     };
 
     match brick_rule(&brick, None) {
@@ -755,6 +764,14 @@ fn image_value(field: &Value, at: &str) -> Checked<String> {
     match field.as_str() {
         Some(hash) if hash.is_empty() || is_image_hash(hash) => Ok(hash.to_owned()),
         _ => refuse(at, "not an image's hash"),
+    }
+}
+
+// A layout's settings past its number, as layout_more.rs writes them, "" for none
+fn layout_more_value(field: &Value, at: &str) -> Checked<String> {
+    match field.as_str() {
+        Some(text) if is_layout_more(text) => Ok(text.to_owned()),
+        _ => refuse(at, "not a layout's settings"),
     }
 }
 

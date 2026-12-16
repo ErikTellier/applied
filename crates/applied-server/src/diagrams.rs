@@ -39,6 +39,7 @@ use applied_contracts::layout::{
     CHILDREN_FILL, DEFAULT_LAYOUT, DIRECTION_DOWN, LAYOUT_COLUMN, LAYOUT_LAYERS, LAYOUT_RADIAL,
     LAYOUT_TREE, Layout, LayoutBox, LayoutChild, pack_layout, place_children,
 };
+use applied_contracts::layout_more::LayoutMore;
 use applied_contracts::look::{
     CORNERS_PILL, Look as ShapeLook, LookBox, NO_LOOK, anchor_on, has_outline, pack_look,
     unpack_look,
@@ -600,7 +601,7 @@ impl Sheet {
         bricks.border_width.push(0);
         bricks.text_px.push(0);
         bricks.push_extras(0, 0, 0, 0, 0, None);
-        bricks.push_parent(0, 0, 0);
+        bricks.push_parent(0, 0, 0, "");
         self.containers.push(container);
 
         bricks.len() - 1
@@ -841,7 +842,13 @@ impl Sheet {
             .iter()
             .map(|&(from, to, _)| GraphLink { from, to })
             .collect();
-        let placed = arrange_graph(frame, layout, &children, &graph_links);
+        let placed = arrange_graph(
+            frame,
+            layout,
+            &children,
+            &graph_links,
+            &LayoutMore::default(),
+        );
         let f = placed.frame;
         let frame = self.push(
             f.x - self.origin.0,
@@ -2785,7 +2792,7 @@ mod tests {
     #[test]
     fn leaves_each_graph_as_the_front_would_arrange_it_again() {
         use applied_contracts::graph::{GraphLink, arrange_graph};
-        use applied_contracts::layout::{is_graph_mode, read_order, unpack_layout};
+        use applied_contracts::layout::{Flow, is_graph_mode, read_order, unpack_layout};
 
         let board = diagram_board();
         let bricks = &board.bricks;
@@ -2825,6 +2832,7 @@ mod tests {
                     .iter()
                     .map(|&i| (box_of(i), i as u32 + 1))
                     .collect::<Vec<_>>(),
+                Flow::default(),
             );
             let ordered: Vec<usize> = order.iter().map(|&k| children[k]).collect();
             let index = |brick: Option<u64>| {
@@ -2841,7 +2849,7 @@ mod tests {
                 })
                 .collect();
             let boxes: Vec<LayoutBox> = ordered.iter().map(|&i| box_of(i)).collect();
-            let placed = arrange_graph(f, layout, &boxes, &links);
+            let placed = arrange_graph(f, layout, &boxes, &links, &LayoutMore::default());
 
             assert_eq!(placed.frame, f, "frame {frame}");
             assert_eq!(placed.children, boxes, "frame {frame}");

@@ -21,7 +21,8 @@ import {
   SHAPE_RECTANGLE,
 } from '@applied/contracts/brick';
 import { FIGURE_NONE, figureOf } from '@applied/contracts/look';
-import { LAYOUT_COLUMN, layoutGap, unpackLayout, type LayoutBox } from '@applied/contracts/layout';
+import { gapOf, LAYOUT_COLUMN, unpackLayout, type LayoutBox } from '@applied/contracts/layout';
+import { parseMore } from '@applied/contracts/layout-more';
 import type { BrickFields } from '@applied/contracts/change';
 import {
   ROUTE_CURVED,
@@ -415,7 +416,7 @@ export class SelectionOverlay {
         const layout = unpackLayout(single.layout ?? 0);
         const name = LAYOUT_NAMES[layout.mode] ?? 'Layout';
         this.badge(
-          `${name} · ${String(layoutGap(layout))}`,
+          `${name} · ${String(gapOf(layout, parseMore(single.layoutMore)))}`,
           alone.x + alone.width,
           alone.y - BADGE_GAP_PX,
         );

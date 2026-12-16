@@ -80,6 +80,7 @@ function chunk(): BakedChunk & { parents: ChunkParents } {
       index: Uint32Array.of(0, 1, 2, 3),
       id: Uint32Array.of(0, 1, 1, 3),
       placing: Uint8Array.of(PLACING_CLIP, 0, 0, 0),
+      more: ['', '', '', ''],
     },
   };
 }

@@ -22,13 +22,17 @@ import { parseChanges } from '../dist/board.change.js';
 import { encodeChunk } from '../dist/board.chunk.js';
 import { foldText } from '../dist/board.fold.js';
 import { arrangeGraph } from '../dist/board.graph.js';
+import { formatMore, isLayoutMore, parseMore } from '../dist/board.layout-more.js';
 import {
+  flowOf,
   packLayout,
   placeChildren,
   readingOrder,
   sizesOf,
   slotAt,
   storedSizes,
+  unpackLayout,
+  withSpacing,
 } from '../dist/board.layout.js';
 import { anchorOn, lookDistance, outline, packFreeLook, packLook } from '../dist/board.look.js';
 import { parseLines, richPlain, writeLines } from '../dist/board.rich-text.js';
@@ -90,6 +94,7 @@ function chunkCase(
   outlined = false,
   large = false,
   held = false,
+  more = false,
 ) {
   const next = random(seed);
   const size = 32768;
@@ -255,6 +260,11 @@ function chunkCase(
     if (held && i % 5 === 0) {
       row.clip = 1;
     }
+
+    // Layouts' settings past the packed ones (step 4), in their case alone
+    if (more && i % 3 !== 0) {
+      row.layoutMore = ['wrap:1 gap:600', 'align:2', 'pad:1,2,3,4 tracks:240,s,h'][(i >> 1) % 3];
+    }
   });
   // In drawing order: by order, then by id
   rows.sort((a, b) => a.order - b.order || a.id - b.id);
@@ -304,6 +314,7 @@ function chunkCase(
     bricks.strokeColor[i] = row.strokeColor ?? NO_STROKE_COLOR;
     bricks.image[i] = row.image;
     bricks.rich[i] = row.rich ?? 0;
+    bricks.layoutMore[i] = row.layoutMore ?? '';
 
     bricks.text[i] = row.text;
     bricks.points[i] = Buffer.from(row.points, 'base64');
@@ -412,6 +423,24 @@ const chunks = [
     false,
     false,
     false,
+    true,
+  ),
+  chunkCase(
+    "layouts' settings past the packed ones",
+    2,
+    2,
+    25,
+    13,
+    0,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
     true,
   ),
 ];
@@ -876,14 +905,23 @@ const bodies = [
   update({ absolute: 1 }),
   update({ clip: true }),
   update({ clip: 1 }),
+  // A layout's settings past its number (step 4)
+  update({ layoutMore: 'pad:8,0,8,0 wrap:1 tracks:240,s,h gap:600' }),
+  update({ layoutMore: '' }),
+  update({ layoutMore: 'gap:8 wrap:1' }),
+  update({ layoutMore: 8 }),
   {
     changes: [
       {
         op: 'create',
         ref: 'f',
-        brick: { ...brick, shape: 5, width: 800, height: 600, clip: true },
+        brick: { ...brick, shape: 5, width: 800, height: 600, clip: true, layoutMore: 'wrap:1' },
       },
-      { op: 'create', ref: 'a', brick: { ...brick, clip: false, parent: 'f', absolute: true } },
+      {
+        op: 'create',
+        ref: 'a',
+        brick: { ...brick, clip: false, layoutMore: '', parent: 'f', absolute: true },
+      },
       { op: 'create', ref: 'b', brick: { ...brick, parent: null, absolute: false } },
       { op: 'create', kind: 'arrow', ref: 'r', arrow: { ...arrow, order: 7 } },
       { op: 'create', kind: 'arrow', ref: 's', arrow: { ...arrow, order: null } },
@@ -1315,6 +1353,232 @@ for (const [name, frame, layout, children] of [
     placed: placeChildren(frame, layout, placed, sizesOf(frame.sizing, frame.handSized)),
   });
 }
+// What a layout says past its number (docs/specs/layouts-without-limits.md, step 4): `more` is the
+// text a brick holds, '' for none
+const chips = Array.from({ length: 14 }, (_, i) => child(0, 0, 60 + ((i * 37) % 50), 28, 1));
+const withMore = (one, more) => ({ ...one, more });
+for (const [name, frame, layout, more, children] of [
+  [
+    'paddings by side and a gap past the packed ones',
+    { x: 10, y: 20, width: 400, height: 100 },
+    column(0, 0, 1),
+    { gap: 600, padding: [1200, 24, 0, 48] },
+    card,
+  ],
+  [
+    'use case 7: fourteen chips in a row that wraps, 320 wide',
+    sizedAs({ x: 0, y: 0, width: 320, height: 60 }, FIXED, HUG),
+    row(8, 16, 0),
+    { wrap: true },
+    chips,
+  ],
+  [
+    'a row that wraps, never sized, lines 24 apart, the lines packed in the middle',
+    { x: 0, y: 0, width: 320, height: 60 },
+    row(8, 16, 1),
+    { wrap: true, lineGap: 24, justify: 1 },
+    chips,
+  ],
+  [
+    'a row that wraps at gap 0: the borders overlap both ways',
+    sizedAs({ x: 0, y: 0, width: 320, height: 60 }, FIXED, HUG),
+    row(0, 16, 0),
+    { wrap: true },
+    chips,
+  ],
+  [
+    'a row that wraps in a frame taller than its lines, at the end, one filling its line',
+    sizedAs({ x: 0, y: 0, width: 320, height: 400 }, FIXED, FIXED),
+    row(8, 16, 2),
+    { wrap: true },
+    chips.map((one, i) => (i === 5 ? sizedAs(one, FILL, FILL, 40) : one)),
+  ],
+  [
+    'a row that wraps and hugs up to its largest width',
+    sizedAs({ x: 0, y: 0, width: 900, height: 60 }, HUG, HUG),
+    row(8, 16, 0),
+    { wrap: true, maxWidth: 400 },
+    chips,
+  ],
+  [
+    'a column that wraps: the next column',
+    sizedAs({ x: 0, y: 0, width: 60, height: 130 }, HUG, FIXED),
+    column(8, 16, 0),
+    { wrap: true, justify: 2 },
+    chips,
+  ],
+  [
+    'space between, a row wider than its children',
+    sizedAs({ x: 0, y: 0, width: 500.3, height: 60 }, FIXED, HUG),
+    row(8, 12, 1),
+    { justify: 3 },
+    card,
+  ],
+  [
+    'space between a child alone stays at the start',
+    sizedAs({ x: 0, y: 0, width: 500, height: 60 }, FIXED, HUG),
+    row(8, 12, 1),
+    { justify: 3 },
+    card.slice(0, 1),
+  ],
+  [
+    'packed at the end of a column held by its least height',
+    sizedAs({ x: 0, y: 0, width: 300, height: 60 }, FIXED, HUG),
+    column(8, 12, 1),
+    { justify: 2, minHeight: 600 },
+    card,
+  ],
+  [
+    'a frame narrower than its children at its largest width: they go past its edge',
+    sizedAs({ x: 0, y: 0, width: 300, height: 60 }, HUG, HUG),
+    row(8, 12, 0),
+    { maxWidth: 150, maxHeight: 40 },
+    card,
+  ],
+  [
+    'each child aligned apart',
+    sizedAs({ x: 0, y: 0, width: 300, height: 60 }, FIXED, HUG),
+    column(8, 12, 0),
+    {},
+    [
+      withMore(sizedAs(card[0], FIXED, FIXED), 'align:2'),
+      withMore(sizedAs(card[1], FIXED, FIXED), 'align:3'),
+      withMore(sizedAs(card[2], FILL, FIXED), 'align:4'),
+      withMore(card[0], 'align:3'),
+    ],
+  ],
+  [
+    'a child aligned apart in a frame that stretches its children',
+    { x: 0, y: 0, width: 300, height: 60 },
+    column(8, 12, 3),
+    {},
+    [card[0], withMore(card[1], 'align:2')],
+  ],
+  [
+    'shares held by their largest and their least, the others taking the rest',
+    sizedAs({ x: 0, y: 0, width: 600, height: 60 }, FIXED, FIXED),
+    row(10, 10, 0),
+    {},
+    [
+      withMore(sizedAs(card[0], FILL, FILL), 'maxw:50'),
+      withMore(sizedAs(card[1], FILL, FILL), 'minw:300'),
+      sizedAs(card[2], FILL, FILL),
+      withMore(sizedAs(card[0], FILL, FILL), 'maxw:400 maxh:20'),
+    ],
+  ],
+  [
+    'every share held by its largest',
+    sizedAs({ x: 0, y: 0, width: 600, height: 60 }, FIXED, FIXED),
+    row(10, 10, 0),
+    { justify: 2 },
+    card.map((one) => withMore(sizedAs(one, FILL, HUG), 'maxw:50')),
+  ],
+  [
+    'a least larger than the largest wins',
+    { x: 0, y: 0, width: 300, height: 60 },
+    column(8, 12, 0),
+    {},
+    [withMore(card[0], 'minw:200 maxw:100')],
+  ],
+  [
+    'a grid of twenty columns',
+    { x: 0, y: 0, width: 2000, height: 60 },
+    grid(4, 8, 3),
+    { columns: 20, lineGap: 30 },
+    Array.from({ length: 45 }, (_, i) => card[i % 3]),
+  ],
+  [
+    'a grid with a fixed column, a shared one and one that hugs',
+    { x: 0, y: 0, width: 600, height: 60 },
+    { ...grid(12, 16, 3), columns: 3 },
+    { tracks: [240, 0, -1] },
+    [...card, ...card],
+  ],
+  [
+    'a grid whose columns need more than its width',
+    { x: 0, y: 0, width: 300, height: 60 },
+    { ...grid(12, 16, 0), columns: 3 },
+    { tracks: [240, 0, 240] },
+    [...card, ...card],
+  ],
+  [
+    'a grid with children over several columns and rows',
+    { x: 0, y: 0, width: 600, height: 60 },
+    { ...grid(12, 16, 3), columns: 3 },
+    {},
+    [
+      withMore(card[0], 'spanc:2 spanr:2'),
+      card[1],
+      card[2],
+      withMore(card[1], 'spanc:3'),
+      withMore(sizedAs(card[2], FILL, FILL), 'spanr:3'),
+      withMore(card[0], 'spanc:2'),
+      withMore(card[0], 'spanc:9'),
+    ],
+  ],
+  [
+    'a grid with a lone tall child over two rows, gap 0',
+    { x: 0, y: 0, width: 600, height: 60 },
+    grid(0, 16, 0),
+    {},
+    [withMore(child(0, 0, 80, 300, 2), 'spanr:2'), child(0, 0, 80, 40, 2), child(0, 0, 80, 40, 2)],
+  ],
+]) {
+  const placed = children.map((one) => ({
+    ...one,
+    sizes: sizesOf(one.sizing, one.handSized),
+    more: parseMore(one.more),
+  }));
+  const { x, y, width, height, ...sizing } = frame;
+  layoutCases.push({
+    name,
+    frame: { x, y, width, height },
+    layout: packLayout(layout),
+    ...sizing,
+    more: formatMore(more),
+    children,
+    placed: placeChildren(
+      frame,
+      layout,
+      placed,
+      sizesOf(frame.sizing, frame.handSized),
+      parseMore(formatMore(more)),
+    ),
+  });
+}
+
+// Texts of settings, each with whether it is one
+const layoutMores = [
+  '',
+  'pad:24,24,12,24 wrap:1 tracks:240,s,h gap:600 lines:0 justify:3 cols:100',
+  'align:4 minw:1 maxw:32000 minh:20 maxh:40 spanc:2 spanr:100',
+  'tracks:s,h',
+  'tracks:h,s',
+  'tracks:s',
+  'wrap:0',
+  'gap:8 wrap:1',
+  'wrap:1 wrap:1',
+  'gap:08',
+  'gap:2001',
+  'gap:-1',
+  'gap:1.5',
+  'gap:',
+  'gap',
+  'pad:1,2,3',
+  'pad:1,2,3,2001',
+  'justify:0',
+  'justify:4',
+  'cols:101',
+  'align:5',
+  'minw:0',
+  'maxw:32001',
+  'spanc:1',
+  'color:3',
+  ' gap:8',
+  'gap:8 ',
+  'gap:8  lines:8',
+].map((text) => ({ text, valid: isLayoutMore(text) }));
+
 const boxes = [
   { id: 4, x: 200, y: 10, width: 80, height: 40 },
   { id: 2, x: 10, y: 12, width: 80, height: 40 },
@@ -1331,7 +1595,52 @@ const slots = [1, 2, 3].flatMap((mode) =>
     [400, 400],
   ].map(([x, y]) => ({ mode, x, y, children: boxes, slot: slotAt(mode, boxes, x, y) })),
 );
-const layouts = { places: layoutCases, orders, slots };
+// The same on several lines: the orders read from where each case above placed its children, and the
+// slots in a row and a column that wrap
+for (const one of layoutCases.filter(({ more }) => more !== undefined)) {
+  const layout = unpackLayout(one.layout);
+  const flow = flowOf(
+    layout,
+    parseMore(one.more),
+    one.children.map(({ border, more }) => ({ border, more: parseMore(more) })),
+  );
+  const placed = one.placed.children.map((box, i) => ({ id: i + 1, ...box })).reverse();
+  orders.push({
+    mode: layout.mode,
+    flow,
+    boxes: placed,
+    order: readingOrder(layout.mode, placed, flow),
+  });
+}
+// A layout's gap, padding and columns set, one after the other on the same layout
+let spaced = { layout: unpackLayout(packLayout(column(0, 0, 2))), more: parseMore('align:2') };
+const spacings = [
+  { gap: 8 },
+  { gap: 24, padding: 16 },
+  { padding: { top: 8, right: 16, bottom: 8, left: 16 } },
+  { gap: 600 },
+  { padding: { top: 300, right: 300, bottom: 300, left: 300 } },
+  { gap: 12.4, padding: 9_000 },
+  { padding: 24 },
+  { gap: 32 },
+  { columns: 40 },
+  { columns: 1 },
+  { columns: 7 },
+].map((spacing) => {
+  const from = { layout: packLayout(spaced.layout), more: formatMore(spaced.more) };
+  spaced = withSpacing(spaced.layout, spaced.more, spacing);
+  const { padding } = spacing;
+  const sides =
+    typeof padding === 'number'
+      ? [padding, padding, padding, padding]
+      : padding && [padding.top, padding.right, padding.bottom, padding.left];
+  return {
+    ...from,
+    spacing: { ...spacing, ...(sides ? { padding: sides } : {}) },
+    spaced: { layout: packLayout(spaced.layout), more: formatMore(spaced.more) },
+  };
+});
+const layouts = { places: layoutCases, orders, slots, mores: layoutMores, spacings };
 
 // The graph layouts' cases (docs/specs/auto-layout.md): a frame, its layout, its children's boxes
 // in their reading order and the links between them, and what arrangeGraph gives
@@ -1452,7 +1761,14 @@ const graphCases = [
     nodes.slice(0, 5),
     [graphLink(0, 1), graphLink(1, 2), graphLink(2, 3), graphLink(3, 4), graphLink(2, 0)],
   ],
-].map(([name, layout, children, links]) => {
+  [
+    'a tree with its own gap, its paddings by side and a least width',
+    graph(4, 0, 2, 0),
+    nodes,
+    tree,
+    'pad:300,40,0,20 gap:400 minw:3000',
+  ],
+].map(([name, layout, children, links, more]) => {
   const frame = { x: -40.4, y: 120.6, width: 300, height: 200 };
   return {
     name,
@@ -1460,7 +1776,8 @@ const graphCases = [
     layout: packLayout(layout),
     children,
     links,
-    placed: arrangeGraph(frame, layout, children, links),
+    ...(more === undefined ? {} : { more }),
+    placed: arrangeGraph(frame, layout, children, links, parseMore(more)),
   };
 });
 

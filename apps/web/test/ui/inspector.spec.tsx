@@ -13,7 +13,13 @@ import {
   SHAPE_NOTE,
   SHAPE_RECTANGLE,
 } from '@applied/contracts/brick';
-import { LAYOUT_COLUMN, packLayout, DEFAULT_LAYOUT } from '@applied/contracts/layout';
+import {
+  DEFAULT_LAYOUT,
+  LAYOUT_COLUMN,
+  LAYOUT_GRID,
+  LAYOUT_ROW,
+  packLayout,
+} from '@applied/contracts/layout';
 import type {
   ArrowInspectorState,
   InspectorState,
@@ -58,6 +64,7 @@ const BOX: InspectorState = {
   cards: false,
   portal: 0,
   layout: 0,
+  layoutMore: '',
   radius: 8,
   slant: 0,
   points: 0,
@@ -189,6 +196,91 @@ describe('Inspector, each kind its sections (criterion 1)', () => {
     type(gap, '23');
     expect(calls.onEdit).toHaveBeenCalledWith('layoutGap', 23);
     screen.getByRole('group', { name: 'Children' });
+  });
+
+  it('shows a layout’s further settings only where they do something', () => {
+    const frame = (mode: number, layoutMore: string): InspectorState => ({
+      ...BOX,
+      frames: true,
+      boxes: false,
+      rectangles: false,
+      rounded: false,
+      width: 600,
+      layout: packLayout({ ...DEFAULT_LAYOUT, mode, gap: 1 }),
+      layoutMore,
+    });
+    const field = (name: string) => screen.queryByRole('textbox', { name });
+    const press = (name: string): void => {
+      fireEvent.click(screen.getByRole('button', { name }));
+    };
+    let calls = shown(frame(LAYOUT_ROW, ''));
+
+    // A row on one line: where its children are packed, and whether it wraps
+    expect(field('Line gap')).toBeNull();
+    expect(field('Padding left')).toBeNull();
+    press('Space between');
+    press('Wrap');
+    expect(calls.onEdit.mock.calls).toEqual([
+      ['layoutJustify', 3],
+      ['layoutWrap', 1],
+    ]);
+    press('Padding by side');
+    type(screen.getByRole('textbox', { name: 'Padding left' }), '48');
+    expect(calls.onEdit).toHaveBeenLastCalledWith('layoutPadLeft', 48);
+    cleanup();
+
+    // One that wraps, its paddings different
+    calls = shown(frame(LAYOUT_ROW, 'pad:12,24,20,24 wrap:1'));
+    expect(field('Padding (mixed)')).toHaveProperty('placeholder', 'Mixed');
+    expect(field('Padding bottom')).toHaveProperty('value', '20');
+    type(screen.getByRole('textbox', { name: 'Line gap' }), '12');
+    expect(calls.onEdit).toHaveBeenLastCalledWith('layoutLineGap', 12);
+    cleanup();
+
+    // A grid: its columns one by one behind their button
+    calls = shown(frame(LAYOUT_GRID, 'tracks:240,s,h cols:13'));
+    expect(screen.queryByRole('button', { name: 'Wrap' })).toBeNull();
+    expect(field('Columns')).toHaveProperty('value', '13');
+    press('Columns, one by one');
+    expect(field('Column 1 width')).toHaveProperty('value', '240');
+    expect(field('Column 2 width')).toHaveProperty('value', 'Shared');
+    expect(field('Column 3 width')).toHaveProperty('value', 'Hug');
+    press('Column 2 width menu');
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Hug contents' }));
+    expect(calls.onEdit).toHaveBeenLastCalledWith('layoutTrack1', -1);
+  });
+
+  it('asks of a child’s layout: its bounds, its cells, its own alignment', () => {
+    const calls = shown({
+      ...BOX,
+      sizing: { width: 2, height: 0, widthOffers: 7, heightOffers: 7 },
+      child: {
+        minWidth: 0,
+        maxWidth: 480,
+        minHeight: 0,
+        maxHeight: 0,
+        align: 0,
+        spanColumns: 2,
+        spanRows: 1,
+      },
+    });
+
+    expect(screen.queryByRole('textbox', { name: 'Least width' })).toBeNull();
+    type(screen.getByRole('textbox', { name: 'Largest width' }), '500');
+    expect(calls.onEdit).toHaveBeenLastCalledWith('maxWidth', 500);
+    type(screen.getByRole('textbox', { name: 'Columns taken' }), '3');
+    expect(calls.onEdit).toHaveBeenLastCalledWith('spanColumns', 3);
+    const align = screen.getByRole('group', { name: 'Align in the frame' });
+    fireEvent.click(within(align).getByRole('button', { name: 'End' }));
+    expect(calls.onEdit).toHaveBeenLastCalledWith('alignSelf', 3);
+
+    // The one it has at first, none again once it has one
+    fireEvent.click(screen.getByRole('button', { name: 'Width sizing' }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /^Least width/ }));
+    expect(calls.onEdit).toHaveBeenLastCalledWith('minWidth', -1);
+    fireEvent.click(screen.getByRole('button', { name: 'Width sizing' }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /^Largest width/ }));
+    expect(calls.onEdit).toHaveBeenLastCalledWith('maxWidth', 0);
   });
 
   it('draws a picture: its Layout with the lock pressed and Original, its Stroke', () => {

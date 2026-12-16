@@ -33,6 +33,14 @@ import {
   TEXT_SIZES,
 } from '@applied/contracts/brick';
 import {
+  ALIGN_END,
+  ALIGN_FILL,
+  ALIGN_FRAME,
+  ALIGN_MIDDLE,
+  ALIGN_START,
+  MAX_GRID_COLUMNS,
+} from '@applied/contracts/layout-more';
+import {
   FIGURE_NONE,
   figureRounds,
   MAX_POINTS,
@@ -42,7 +50,9 @@ import {
 import type { AlignEdge, DistributeAxis } from '../../board/align.js';
 import { TextStyleMenu } from './text-styles.js';
 import { DOT_FORM, SHAPE_FORMS, type InspectorProperty } from '../../board/inspector-edits.js';
+import { OWN_SIDE } from '../../board/layout-edits.js';
 import type {
+  ChildState,
   Common,
   InspectorState,
   PortalAction,
@@ -54,7 +64,18 @@ import type { LineStyle } from '../../board/rich-edits.js';
 import { FIRST_PRESET, SHADOW_PRESETS, type PictureState } from '../../board/shadow-edits.js';
 import type { StackCommand } from '../../board/stacking.js';
 import { drawnFace, faceFamily } from '../../board/text-faces.js';
-import { BoldIcon, DeleteIcon, ItalicIcon, LockIcon, MoveToIcon, OrderIcon } from '../icons.js';
+import {
+  AlignEndIcon,
+  AlignMiddleIcon,
+  AlignStartIcon,
+  AlignStretchIcon,
+  BoldIcon,
+  DeleteIcon,
+  ItalicIcon,
+  LockIcon,
+  MoveToIcon,
+  OrderIcon,
+} from '../icons.js';
 import {
   AlignBottomsIcon,
   AlignCentresIcon,
@@ -77,6 +98,7 @@ import {
   Popover,
   Row,
   Section,
+  shownNumber,
   Spacer,
   type IconChoice,
   type MenuEntry,
@@ -262,24 +284,148 @@ function sizingOfField(
   const value = wide ? state.sizing.width : state.sizing.height;
   const offers = wide ? state.sizing.widthOffers : state.sizing.heightOffers;
   const offered = SIZINGS.filter((one) => (offers & (1 << one.value)) !== 0);
+  const bounds = boundsOf(side, state, edit);
   const tag = SIZINGS.find((one) => one.value === value)?.tag;
 
-  return offered.length < 2
+  return offered.length < 2 && bounds.length === 0
     ? { tag }
     : {
         tag,
         choices: {
           menu: `${side} sizing`,
-          entries: offered.map((one) => ({
-            label: one.label,
-            name: `${side} ${one.label}`,
-            chosen: one.value === value,
-            choose: () => {
-              edit(wide ? 'sizeWidth' : 'sizeHeight', one.value);
-            },
-          })),
+          entries: [
+            ...offered.map((one) => ({
+              label: one.label,
+              name: `${side} ${one.label}`,
+              chosen: one.value === value,
+              choose: () => {
+                edit(wide ? 'sizeWidth' : 'sizeHeight', one.value);
+              },
+            })),
+            ...bounds,
+          ],
         },
       };
+}
+
+// The bounds of each side (docs/specs/layouts-without-limits.md, step 4)
+const BOUNDS = {
+  Width: [
+    { property: 'minWidth', label: 'Least width', icon: <ICONS.leastWidth /> },
+    { property: 'maxWidth', label: 'Largest width', icon: <ICONS.largestWidth /> },
+  ],
+  Height: [
+    { property: 'minHeight', label: 'Least height', icon: <ICONS.leastHeight /> },
+    { property: 'maxHeight', label: 'Largest height', icon: <ICONS.largestHeight /> },
+  ],
+} as const;
+
+// The entries of W's or H's menu that hold the side within a bound: the one it has at first, its
+// field then shown under W and H; none again when it has one
+function boundsOf(side: 'Width' | 'Height', state: InspectorState, edit: Edit): MenuEntry[] {
+  const { child } = state;
+
+  return child
+    ? BOUNDS[side].map(({ property, label }, i) => {
+        const bound = child[property];
+        return {
+          label,
+          chosen: bound !== 0,
+          apart: i === 0,
+          note: typeof bound === 'number' && bound > 0 ? shownNumber(bound) : undefined,
+          choose: () => {
+            edit(property, bound === 0 ? OWN_SIDE : 0);
+          },
+        };
+      })
+    : [];
+}
+
+// A child's own alignment, by value (ALIGN_FRAME to ALIGN_FILL)
+const ALIGN_SELF = [
+  { label: 'As the frame says', value: ALIGN_FRAME, icon: <ICONS.asFrame /> },
+  { label: 'Start', value: ALIGN_START, icon: <AlignStartIcon /> },
+  { label: 'Middle', value: ALIGN_MIDDLE, icon: <AlignMiddleIcon /> },
+  { label: 'End', value: ALIGN_END, icon: <AlignEndIcon /> },
+  { label: 'Fill', value: ALIGN_FILL, icon: <AlignStretchIcon /> },
+];
+
+// The bounds that are set, under W and H: a row for the width's, one for the height's
+function BoundRows({ child, edit }: { child: ChildState; edit: Edit }): ReactElement {
+  return (
+    <>
+      {(['Width', 'Height'] as const).map((side) => {
+        const set = BOUNDS[side].filter(({ property }) => child[property] !== 0);
+
+        return set.length === 0 ? null : (
+          <Row key={side}>
+            {set.map(({ property, label, icon }) => (
+              <NumberField
+                key={property}
+                label={label}
+                lead={icon}
+                value={child[property]}
+                min={0}
+                max={MAX_BRICK_SIDE}
+                set={(value) => {
+                  edit(property, value);
+                }}
+              />
+            ))}
+            {set.length === 1 && <span className="insp-grow" />}
+            <Spacer />
+          </Row>
+        );
+      })}
+    </>
+  );
+}
+
+// What a child asks of its frame's layout: the cells of a grid it takes, and where it lies apart from
+// the others
+function ChildRows({ child, edit }: { child: ChildState; edit: Edit }): ReactElement {
+  return (
+    <>
+      {child.spanColumns !== undefined && child.spanRows !== undefined && (
+        <Row>
+          <NumberField
+            label="Columns taken"
+            lead={<ICONS.spanColumns />}
+            value={child.spanColumns}
+            min={1}
+            max={MAX_GRID_COLUMNS}
+            set={(value) => {
+              edit('spanColumns', value);
+            }}
+          />
+          <NumberField
+            label="Rows taken"
+            lead={<ICONS.spanRows />}
+            value={child.spanRows}
+            min={1}
+            max={MAX_GRID_COLUMNS}
+            set={(value) => {
+              edit('spanRows', value);
+            }}
+          />
+          <Spacer />
+        </Row>
+      )}
+      {child.align !== undefined && (
+        <Row>
+          <IconChoices
+            label="Align in the frame"
+            value={child.align}
+            choices={ALIGN_SELF}
+            choose={(value) => {
+              edit('alignSelf', value);
+            }}
+          />
+          <Spacer />
+        </Row>
+      )}
+    </>
+  );
 }
 
 /**
@@ -295,7 +441,8 @@ function sizingOfField(
  *
  * Returns: W and H (a free text's H reading Auto, its W Auto when it follows its text), the ratio
  *          lock, X and Y (a layout's child's and frame's W and H with how they are sized, and
- *          its menu: docs/specs/frame-sizing.md); the angle and a quarter turn; a rectangle's
+ *          its menu: docs/specs/frame-sizing.md; the bounds set there under them, then the cells it
+ *          takes and its own alignment: docs/specs/layouts-without-limits.md, step 4); the angle and a quarter turn; a rectangle's
  *          corners as a field and four icons, then its slant and points; beside a frame's corners,
  *          whether it clips what it holds (docs/specs/layouts-without-limits.md, item 12)
  */
@@ -372,6 +519,7 @@ export function LayoutSection({
           <Spacer />
         )}
       </Row>
+      {state.child && <BoundRows child={state.child} edit={edit} />}
       <Row>
         <NumberField
           label="X"
@@ -406,6 +554,7 @@ export function LayoutSection({
           />
         )}
       </Row>
+      {state.child && <ChildRows child={state.child} edit={edit} />}
       {(turns || rounded || original) && (
         <Row>
           {turns && (

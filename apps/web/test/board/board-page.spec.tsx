@@ -690,6 +690,7 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
         cards: false,
         portal: 0,
         layout: 0,
+        layoutMore: '',
         radius: 8,
         slant: 0,
         points: 0,

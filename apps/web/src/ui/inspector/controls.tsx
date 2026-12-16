@@ -260,6 +260,8 @@ export interface MenuEntry {
   note?: string | undefined;
   /** How its words are written: a font's name in its own font (docs/specs/typography.md). */
   style?: CSSProperties | undefined;
+  /** Whether a line parts it from the entries before. */
+  apart?: boolean;
   choose: () => void;
 }
 
@@ -315,7 +317,7 @@ export function Menu({
             role="menuitemradio"
             aria-checked={entry.chosen ?? false}
             aria-label={entry.name}
-            className="insp-menu-item"
+            className={entry.apart === true ? 'insp-menu-item insp-apart' : 'insp-menu-item'}
             onClick={() => {
               entry.choose();
               onClose();
@@ -1261,6 +1263,117 @@ export const ICONS = {
     <Glyph>
       <rect x="2.5" y="3" width="11" height="10" rx="1" />
       <path d="M6.2 3v10M9.8 3v10" />
+    </Glyph>
+  ),
+  // What a layout may say (docs/specs/layouts-without-limits.md, step 4)
+  lineGap: (): ReactElement => (
+    <Glyph>
+      <path d="M3 2.5h3M10 2.5h3M3 13.5h3M10 13.5h3M3 6h10M3 10h10" />
+    </Glyph>
+  ),
+  padSides: (): ReactElement => (
+    <Glyph>
+      <path d="M5 2.5h6M5 13.5h6M2.5 5v6M13.5 5v6" />
+    </Glyph>
+  ),
+  padLeft: (): ReactElement => (
+    <Glyph>
+      <rect x="3" y="3" width="10" height="10" rx="1" opacity=".45" />
+      <path d="M3 4v8" strokeWidth="2.2" />
+    </Glyph>
+  ),
+  padRight: (): ReactElement => (
+    <Glyph>
+      <rect x="3" y="3" width="10" height="10" rx="1" opacity=".45" />
+      <path d="M13 4v8" strokeWidth="2.2" />
+    </Glyph>
+  ),
+  padTop: (): ReactElement => (
+    <Glyph>
+      <rect x="3" y="3" width="10" height="10" rx="1" opacity=".45" />
+      <path d="M4 3h8" strokeWidth="2.2" />
+    </Glyph>
+  ),
+  padBottom: (): ReactElement => (
+    <Glyph>
+      <rect x="3" y="3" width="10" height="10" rx="1" opacity=".45" />
+      <path d="M4 13h8" strokeWidth="2.2" />
+    </Glyph>
+  ),
+  wrap: (): ReactElement => (
+    <Glyph>
+      <path d="M2.5 4.5H11a2.75 2.75 0 0 1 0 5.5H6M8 7.8 5.8 10 8 12.2" />
+    </Glyph>
+  ),
+  columnList: (): ReactElement => (
+    <Glyph>
+      <path d="M6 4h7.5M6 8h7.5M6 12h7.5M2.8 4h.01M2.8 8h.01M2.8 12h.01" />
+    </Glyph>
+  ),
+  packStart: (): ReactElement => (
+    <Glyph>
+      <path d="M2.5 2.5v11" />
+      <rect x="4.5" y="5" width="2.6" height="6" rx=".8" />
+      <rect x="8.6" y="5" width="2.6" height="6" rx=".8" />
+    </Glyph>
+  ),
+  packMiddle: (): ReactElement => (
+    <Glyph>
+      <path d="M8 2.5v11" />
+      <rect x="3.6" y="5" width="2.6" height="6" rx=".8" />
+      <rect x="9.8" y="5" width="2.6" height="6" rx=".8" />
+    </Glyph>
+  ),
+  packEnd: (): ReactElement => (
+    <Glyph>
+      <path d="M13.5 2.5v11" />
+      <rect x="4.8" y="5" width="2.6" height="6" rx=".8" />
+      <rect x="8.9" y="5" width="2.6" height="6" rx=".8" />
+    </Glyph>
+  ),
+  spaceBetween: (): ReactElement => (
+    <Glyph>
+      <path d="M2.2 2.5v11M13.8 2.5v11" />
+      <rect x="4" y="5" width="2.4" height="6" rx=".8" />
+      <rect x="9.6" y="5" width="2.4" height="6" rx=".8" />
+    </Glyph>
+  ),
+  asFrame: (): ReactElement => (
+    <Glyph>
+      <rect x="2.5" y="2.5" width="11" height="11" rx="1.5" strokeDasharray="2 1.8" />
+      <path d="M6 10.5 8 5.5l2 5M6.7 9h2.6" />
+    </Glyph>
+  ),
+  spanColumns: (): ReactElement => (
+    <Glyph>
+      <rect x="2.5" y="3.5" width="11" height="4" rx="1" fill="currentColor" fillOpacity=".25" />
+      <path d="M2.5 10.5H7V13H2.5zM9 10.5h4.5V13H9z" />
+    </Glyph>
+  ),
+  spanRows: (): ReactElement => (
+    <Glyph>
+      <rect x="3.5" y="2.5" width="4" height="11" rx="1" fill="currentColor" fillOpacity=".25" />
+      <path d="M10.5 2.5H13V7h-2.5zM10.5 9H13v4.5h-2.5z" />
+    </Glyph>
+  ),
+  leastWidth: (): ReactElement => (
+    <Glyph>
+      <path d="M8 3v10M1.5 8h4M14.5 8h-4M4 6.2 5.8 8 4 9.8M12 6.2 10.2 8 12 9.8" />
+    </Glyph>
+  ),
+  largestWidth: (): ReactElement => (
+    <Glyph>
+      <path d="M2.5 3v10M13.5 3v10M5 8h6M6.5 6.5 5 8l1.5 1.5M9.5 6.5 11 8 9.5 9.5" />
+    </Glyph>
+  ),
+  leastHeight: (): ReactElement => (
+    <Glyph>
+      <path d="M3 8h10M8 1.5v4M8 14.5v-4M6.2 4 8 5.8 9.8 4M6.2 12 8 10.2 9.8 12" />
+    </Glyph>
+  ),
+  largestHeight: (): ReactElement => (
+    <Glyph>
+      <path d="M3 2.5h10M3 13.5h10M8 5v6M6.5 6.5 8 5l1.5 1.5M6.5 9.5 8 11l1.5-1.5" />
     </Glyph>
   ),
   down: (): ReactElement => (

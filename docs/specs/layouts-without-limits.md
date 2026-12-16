@@ -1,6 +1,6 @@
 # Layouts without limits: any size, real containers, clipping, every layout
 
-- **Status:** Approved (2026-12-16), with the recommended answers to the open questions. Steps 1 to 3 are built (see As built); step 4 is not.
+- **Status:** Approved (2026-12-16), with the recommended answers to the open questions. Built in four steps (see As built).
 - **Depends on:** frames (`frames.md`), container layout and frame sizing (`container-layout.md`,
   `frame-sizing.md`), auto layout (`auto-layout.md`), the stacking order (`stacking-order.md`), the
   agents' tools (`mcp.md`, `mcp-visual-settings.md`). All built.
@@ -10,7 +10,8 @@
   shown before each of those steps is built. Step 2's: https://claude.ai/artifact/AkJj1Wb9Hfm9FAgY4Ab5rr (the
   Absolute button, the floating bar, the gestures and the order), approved on 2026-12-16. Step 3's:
   https://claude.ai/artifact/QxitKKGfUYSzqiSo4qBDQH (the Clip content button, what a click meets, the
-  drag), approved on 2026-12-16.
+  drag), approved on 2026-12-16. Step 4's: https://claude.ai/artifact/1816LrhMQHcr9SPvkF2AQV (a frame's
+  settings, a child's, and six examples), approved on 2026-12-16.
 
 ## Objective
 
@@ -311,3 +312,46 @@ and **4**, which both need 2 and may be swapped. Step 1 alone removes the refusa
   1 000 000 bricks (29.17 MB, of which 5 kB are this step's: the rest is the preview of a board baked
   again since it was seeded, 222 kB larger, as it was before this step) and a chunk's bake (719 to
   782 ms, 699 to 737 before).
+
+### Step 4
+
+- **Where it lives.** The placing is in `board.layout.ts` and `layout.rs`, the same arithmetic in the
+  same order, checked over `layouts.json`. The settings are read and written by `board.layout-more.ts`
+  and `layout_more.rs`. On the page, `layouts.ts` works out the frames and `layout-edits.ts` what the
+  inspector changes; for the agents, `agents/layout_args.rs`.
+- **What is stored.** The packed `layout` is as before, and one text more, `brick.layout_more`, for what
+  it cannot hold: `wrap:1 tracks:240,s,h minw:120`. It is empty on every board of before. A setting that
+  fits in the packed layout stays there, so a layout has one way to be written. Chunks stay at version
+  24: the text follows their list of parents, for the bricks that have one.
+- **Padding:** typing in Padding puts the four sides back together.
+- **The lines' gap** follows the children's until it is set to another value.
+- **A row that wraps** keeps its width and takes the height of its lines; one that filled its frame goes
+  on filling it. A frame that hugged gets a Fixed length when its children are put at the middle, the
+  end or apart, as there would be nothing to share out otherwise. Space between takes the gap as the
+  least there is.
+- **The order of the children** is read from where they were before the change, not after: on several
+  lines, one made taller or a frame made narrower would otherwise mix them up. One that is moved is
+  read where it is put.
+- **Align one child:** Fill is also its size's Fill across its frame. Choosing another size in its W or H
+  menu ends it.
+- **The least and the largest** are in the W and H menus, and have a field in the panel once set. The
+  first value is the side's own. A frame's largest wins over its contents, which
+  then run past its edge (Clip content cuts them).
+- **Grid:** the columns' widths are one by one behind a button, at most 100. A column without a width of
+  its own is shared, as before. A child over more columns than there are takes them all.
+- **Graphs** (Tree, Layered, Mind map) take the paddings by side and the bounds; the rest
+  says nothing to them.
+- **For the agents:** `padding` by side, `lineGap`, `wrap`, `justify`, `columns` as a list of widths in
+  `layout`; `minWidth` to `maxHeight`, `alignSelf`, `columnSpan` and `rowSpan` on a brick. A layout
+  changed in part keeps the rest.
+- **Criterion 3** was checked as for the steps before, on 27 pages: no pixel differs at three zooms.
+- **The figures** (`pnpm bench` and `pnpm bench:quick`, against this machine's baseline): a row of 1 000
+  chips that wraps, resized by its side at every frame among 1 000 000 bricks, median 5.6 ms, p95 5.7 ms,
+  none of 1 770 frames dropped (a scenario of its own). Dragging a cell across a grid of 500, panning
+  and zooming are within the baseline. An undo every frame on 1 000 bricks had a p95 of 11.1 ms in
+  the whole run, and 5.6 to 5.7 ms in three runs of its own, as it has done before. 1 000 000 usual
+  bricks open in 374 ms cold and 303 ms warm, with 119.7 MB of GPU memory. Past their bounds, as
+  before this step: the first JavaScript (401 kB, +6 kB here), the bytes of 1 000 000 bricks
+  (29.19 MB) and a chunk's bake (775 ms).
+- **Seen on the way, not changed:** the preview shown when zoomed far out is not drawn again on a board
+  wider or taller than 262 144 units (its picture would be past 4 096 px). It was so before this spec.

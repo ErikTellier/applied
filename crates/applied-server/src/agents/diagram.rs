@@ -13,13 +13,13 @@ use std::collections::HashMap;
 use applied_contracts::brick::{MAX_BRICK_SIDE, SHAPE_FRAME};
 use applied_contracts::change::{BrickFields, BrickRef};
 use applied_contracts::layout::{
-    LAYOUT_COLUMN, LAYOUT_GRID, LAYOUT_ROW, layout_padding, unpack_layout,
+    LAYOUT_COLUMN, LAYOUT_GRID, LAYOUT_ROW, gap_of, paddings_of, unpack_layout,
 };
+use applied_contracts::layout_more::parse_more;
 use serde_json::{Value, json};
 
-use super::board::{
-    Placer, Plan, Target, box_of, is_table, layout_named, new_brick, run_plan, shown_layout,
-};
+use super::board::{Placer, Plan, Target, box_of, is_table, new_brick, run_plan, shown_layout};
+use super::layout_args::layout_named;
 use super::{
     Region, ToolError, ToolResult, number_arg, refuse, required_integer, text_arg, whiteboard_of,
 };
@@ -40,6 +40,8 @@ const FRAME_FIELDS: [&str; 8] = [
     "fill", "color", "stroke", "corners", "opacity", "shadow", "font", "clip",
 ];
 const FREE_COLUMNS: usize = 4;
+// How much wider than tall the nodes of a layout that wraps are, about
+const WRAP_RATIO: f64 = 1.5;
 
 /// draw_diagram
 ///
@@ -69,9 +71,9 @@ pub fn draw_diagram(connection: &rusqlite::Connection, args: &Value) -> ToolResu
         ));
     }
 
-    let layout = match args.get("layout").filter(|value| !value.is_null()) {
-        Some(value) => layout_named(value, None)?,
-        None => layout_named(&json!("layers"), None)?,
+    let (layout, layout_more) = match args.get("layout").filter(|value| !value.is_null()) {
+        Some(value) => layout_named(value, None, "")?,
+        None => layout_named(&json!("layers"), None, "")?,
     };
     let title = text_arg(args, "title")?.unwrap_or_default();
     let origin = match (number_arg(args, "x")?, number_arg(args, "y")?) {
@@ -165,11 +167,31 @@ pub fn draw_diagram(connection: &rusqlite::Connection, args: &Value) -> ToolResu
         // row), within its padding, as its largest node, which the layout then keeps. A grid
         // starts as both. A graph sizes its frame itself.
         let settings = unpack_layout(layout);
-        let padding = layout_padding(settings);
-        let widest = boxes.iter().map(|b| b.width).fold(0.0, f64::max) + 2.0 * padding;
-        let tallest = boxes.iter().map(|b| b.height).fold(0.0, f64::max) + 2.0 * padding;
+        let more = parse_more(&layout_more);
+        let pads = paddings_of(settings, &more);
+        let (pad_x, pad_y) = (pads.left + pads.right, pads.top + pads.bottom);
+        let widest = boxes.iter().map(|b| b.width).fold(0.0, f64::max) + pad_x;
+        let tallest = boxes.iter().map(|b| b.height).fold(0.0, f64::max) + pad_y;
+        // One that wraps is given a length to do it in: that of a block half as wide again as tall
+        let gap = gap_of(settings, &more);
+        let area: f64 = boxes
+            .iter()
+            .map(|b| (b.width + gap) * (b.height + gap))
+            .sum();
 
         match settings.mode {
+            LAYOUT_COLUMN if more.wrap => (
+                origin.0,
+                origin.1,
+                widest,
+                tallest.max((area / WRAP_RATIO).sqrt().round() + pad_y),
+            ),
+            LAYOUT_ROW if more.wrap => (
+                origin.0,
+                origin.1,
+                widest.max((area * WRAP_RATIO).sqrt().round() + pad_x),
+                tallest,
+            ),
             LAYOUT_COLUMN => (origin.0, origin.1, widest, 40.0),
             LAYOUT_ROW => (origin.0, origin.1, 40.0, tallest),
             LAYOUT_GRID => (origin.0, origin.1, widest, tallest),
@@ -195,6 +217,7 @@ pub fn draw_diagram(connection: &rusqlite::Connection, args: &Value) -> ToolResu
     frame.height = frame_box.3.min(MAX_BRICK_SIDE);
     frame.layout = (layout != 0).then_some(layout);
     frame.hand_sized = layout == 0;
+    frame.layout_more = layout_more;
     let frame_ref = plan.add_brick(Some("frame"), frame)?;
     let mut node_refs: HashMap<String, String> = HashMap::new();
 

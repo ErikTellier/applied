@@ -58,6 +58,7 @@ import {
 } from './board.brick.js';
 import { CHUNK_STEP } from './board.chunk.js';
 import { isLayout, NO_LAYOUT } from './board.layout.js';
+import { isLayoutMore } from './board.layout-more.js';
 import { isLook, lookRule, NO_LOOK } from './board.look.js';
 import { hasRichText } from './board.rich-text.js';
 import { fromBase64, strokeRule } from './board.stroke.js';
@@ -171,6 +172,9 @@ export interface BrickFields {
   /** Whether a frame draws what it holds, at any depth, within its outline alone (step 3); absent
    * or false for one that hides nothing, and no meaning on another brick. */
   clip?: boolean;
+  /** What its layout says past its number, and what it asks of its frame's (step 4;
+   * board.layout-more.ts); absent or '' for nothing. */
+  layoutMore?: string;
 }
 
 /**
@@ -612,6 +616,13 @@ const FIELDS: { [K in keyof BrickFields]-?: (value: unknown, path: string) => Br
 
     return value;
   },
+  layoutMore: (value, path) => {
+    if (!isLayoutMore(value)) {
+      throw new ChangeError(path, "not a layout's settings");
+    }
+
+    return value;
+  },
 };
 
 // A line height (docs/specs/figma-like-pocs.md): 0 for the default, else 100 to 200 percent
@@ -801,7 +812,8 @@ export function parseFields(value: unknown, path: string, all: boolean): Partial
         name === 'parent' ||
         name === 'absolute' ||
         // Nor a clip: it hides nothing
-        name === 'clip'
+        name === 'clip' ||
+        name === 'layoutMore'
       ) {
         continue;
       }
@@ -860,6 +872,10 @@ export function parseFields(value: unknown, path: string, all: boolean): Partial
 
   if (all && fields.clip === false) {
     delete fields.clip;
+  }
+
+  if (all && fields.layoutMore === '') {
+    delete fields.layoutMore;
   }
 
   const rule = all ? brickRule(fields as BrickFields) : undefined;
