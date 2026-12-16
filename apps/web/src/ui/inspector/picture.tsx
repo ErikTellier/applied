@@ -7,7 +7,7 @@ import { fetchImageInfo, originalUrl, type ImageInfo } from '../../board/images.
 import { DownloadIcon } from '../icons.js';
 import { useSimplified } from '../shell/mode.js';
 import { IconButton, ICONS, Section } from './controls.js';
-import { LayoutSection, ShadowSection, StrokeSection, type PanelProps } from './sections.js';
+import { LayoutSection, EffectsSection, StrokeSection, type PanelProps } from './sections.js';
 
 // The pictures' names and sizes asked of the server, kept for the page's life
 const infos = new Map<string, Promise<ImageInfo | undefined>>();
@@ -99,7 +99,7 @@ export function PicturePanel({ state, edit, actions }: PanelProps): ReactElement
       )}
       <LayoutSection state={state} edit={edit} original={original} />
       <StrokeSection state={state} edit={edit} styles={false} />
-      <ShadowSection state={state} edit={edit} />
+      <EffectsSection state={state} set={actions.onEffects} />
     </>
   );
 }

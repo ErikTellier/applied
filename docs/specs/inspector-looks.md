@@ -230,3 +230,57 @@ once, each on its own branch from it, merged one after another.
 - E2E: a gradient made, reloaded, undone; a side taken off; corners one by one on a frame that clips; a frame
   faded; a child pinned right while its frame is dragged wider; a text cut at two lines.
 - In the running app: the gallery's "Visual POC" gains the nine use cases, looked at in both modes.
+
+## As built, step 2
+
+Items 9 to 12, with what items 19 to 21 ask of them.
+
+**Drawing** (`apps/web/src/board/`)
+
+- `effect-kinds.ts` says which effects a shape takes and what its look shows of them; `effects.ts` gathers
+  them, in the live bricks' layout, a list a pass; `board-effects.ts` draws them. The instance of the
+  bricks' mesh is still 32 bytes, and a chunk without effects has no mesh of them.
+- **Which takes what:** every effect for a box, a note, a frame and a card; the two shadows for a picture;
+  a drop shadow, without its spread, for an icon, as it is its silhouette's. A box filled with a picture is
+  not softened. A free text and a stroke take none.
+- **Drop shadows:** the first of the list stays in the `shadow` column while it can be held there (shown,
+  without a spread), its opacity in its colour; every other one is in `styleMore`, its colour opaque beside
+  its opacity. A shadow reaches 192 units at most.
+- **An inner shadow** is drawn over the body at half a depth step, under its border and its text.
+- **A layer blur** replaces the body by a softened one of its fill and its border, its brick taken out of
+  the chunk's mesh as a box filled with a picture is (`PICTURE_FLAG`). Its shadows are softened with it. A dashed
+  border is softened as a plain one.
+- **The outline's distance** is in functions that take the four corners' radii, equal for now: step 1 gives
+  them their own.
+- **Background blur** (`board-backdrop.ts`, loaded at the first box that asks for it): the page is drawn in
+  parts, by windows of depth, each copied, blurred in two passes and read by its box before what is over
+  it is drawn. The copy is at a share of 1 to 1/32, from the blur's radius on the screen, rather than always
+  a quarter: a small blur stays smooth and a large one costs no more. 8 boxes at most, the largest;
+  nothing under 24 px; its textures are freed 2 s after the last one leaves the screen.
+
+**Where a blurred background differs from the rest**
+
+- While one is on the screen, every text is drawn by the GPU rather than by the browser, so that it can be
+  behind the box.
+- What a page card shows of its page, and the insides of frames, are drawn over a blurred box that covers
+  them, not behind it.
+
+**The inspector**
+
+- `effects-section.tsx` lists them, the highest first, in Advanced alone. A row: a grip (dragged, or ↑ and ↓), its
+  kind, its settings, its eye, its −. The kind's menu also holds the shadow's three presets. One row is
+  open at a time. + gives the Medium shadow over the others.
+- A press writes the whole list to every box selected, in one step to undo (`effect-edits.ts`); a colour new to
+  the board is numbered first. It replaces `shadowEdits`.
+- Step 1's list of fills may take its markup and its classes (`insp-look…`).
+
+**The agents** (`agents/effects.rs`)
+
+- `effects` is the whole list, from the lowest to the highest: `dropShadow`, `innerShadow`, `layerBlur`,
+  `backgroundBlur`, with `x`, `y`, `blur`, `spread`, `color`, `opacity`, `hidden`. `shadow` sets and reads the first
+  drop shadow shown, wherever it is held, its spread kept.
+- `thumbs.rs` paints every drop shadow with its spread, and no other effect.
+
+**Left to the merge:** the gallery, the bench's two scenarios and its baseline. Step 1's fills, corners and
+sides are not read by the softened body, the inner shadows nor the blurred background; the object's opacity
+fades none of the shadows yet.

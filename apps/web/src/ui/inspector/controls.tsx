@@ -1192,6 +1192,29 @@ export const ICONS = {
       <path d="M6.5 9.5 9.5 6.5M5 7.5l-1.5 1.5a2 2 0 0 0 3 3L8 10.5M11 8.5l1.5-1.5a2 2 0 0 0-3-3L8 5.5" />
     </Glyph>
   ),
+  // How far a shadow's edge is moved out: a box, its sides pushed
+  spread: (): ReactElement => (
+    <Glyph>
+      <path d="M5.5 5.5h5v5h-5zM8 3V1.5M8 14.5V13M3 8H1.5M14.5 8H13" />
+    </Glyph>
+  ),
+  eye: (): ReactElement => (
+    <Glyph>
+      <path d="M1.8 8S4 3.8 8 3.8 14.2 8 14.2 8 12 12.2 8 12.2 1.8 8 1.8 8Z" />
+      <circle cx="8" cy="8" r="1.8" />
+    </Glyph>
+  ),
+  eyeOff: (): ReactElement => (
+    <Glyph>
+      <path d="M1.8 7.2C3 9.2 5.2 10.6 8 10.6s5-1.4 6.2-3.4M4.2 9.6 3.2 11.2M8 10.6v2M11.8 9.6l1 1.6" />
+    </Glyph>
+  ),
+  // What a row of a list is dragged by
+  grip: (): ReactElement => (
+    <Glyph>
+      <path d="M6 4.5v.01M10 4.5v.01M6 8v.01M10 8v.01M6 11.5v.01M10 11.5v.01" />
+    </Glyph>
+  ),
   blur: (): ReactElement => (
     <Glyph>
       <circle cx="8" cy="8" r="2" />

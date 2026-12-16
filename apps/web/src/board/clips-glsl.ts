@@ -28,7 +28,7 @@ highp vec4 clipTexel(int slot, int part) {
  * Returns: the same, telling the fragment stage the first clip above the brick
  */
 export function clippedVertex(source: string): string {
-  return `${withHeader(source, `in highp float aClip;\nflat out highp float vClip;\n${TABLE_GLSL}`)}
+  return `${withHeader(source, `in highp float aClip;\nflat out highp float vClip;\nuniform highp vec2 uClipDepths;\n${TABLE_GLSL}`)}
 void main() {
   unclipped();
   vClip = 0.0;
@@ -42,6 +42,11 @@ void main() {
     if (frame.x < 0.0) {
       gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     }
+  }
+
+  // Out of the part of the order drawn now (setDepths)
+  if (gl_Position.z < uClipDepths.x || gl_Position.z >= uClipDepths.y) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
   }
 }
 `;
@@ -122,6 +127,8 @@ class BoardClips {
   private group: UniformGroup | undefined;
   private readonly centre = new Float32Array(4);
   private readonly pixels = new Float32Array([0, 0, 1]);
+  // Past both ends of the clip space: everything drawn
+  private readonly depths = new Float32Array([-2, 3]);
 
   /** The table's texture, made the first time a program asks for it. */
   get source(): BufferImageSource {
@@ -143,6 +150,7 @@ class BoardClips {
       {
         uClipCentre: { value: this.centre, type: 'vec4<f32>' },
         uClipPixels: { value: this.pixels, type: 'vec3<f32>' },
+        uClipDepths: { value: this.depths, type: 'vec2<f32>' },
       },
       // Sent to a program when it changed, not at each draw call
       { isStatic: true },
@@ -176,6 +184,22 @@ class BoardClips {
     this.centre.set(values.slice(0, 4));
     this.pixels.set(values.slice(4));
     this.view.update();
+  }
+
+  /**
+   * setDepths
+   *
+   * Args:    near, far: clip-space depths (depth.ts); none for the whole order
+   * Purpose: only what lies from `near` to `far`, excluded, is drawn until the next call: a box that
+   *          blurs what is behind it has the page drawn in parts (docs/specs/inspector-looks.md,
+   *          item 12)
+   */
+  setDepths(near = -2, far = 3): void {
+    if (near !== this.depths[0] || far !== this.depths[1]) {
+      this.depths[0] = near;
+      this.depths[1] = far;
+      this.view.update();
+    }
   }
 
   /**

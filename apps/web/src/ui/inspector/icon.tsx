@@ -5,7 +5,7 @@ import type { ReactElement } from 'react';
 import { IconsIcon } from '../icons.js';
 import { useSimplified } from '../shell/mode.js';
 import { ColourRow, IconButton, ICONS, Section } from './controls.js';
-import { colourOf, LayoutSection, ShadowSection, type PanelProps } from './sections.js';
+import { colourOf, LayoutSection, EffectsSection, type PanelProps } from './sections.js';
 import { Swatches } from './swatches.js';
 
 /**
@@ -39,7 +39,7 @@ export function IconPanel({ state, edit, actions }: PanelProps): ReactElement {
         {simplified ? <Swatches {...colour} /> : <ColourRow {...colour} />}
       </Section>
       <LayoutSection state={state} edit={edit} />
-      <ShadowSection state={state} edit={edit} />
+      <EffectsSection state={state} set={actions.onEffects} />
     </>
   );
 }

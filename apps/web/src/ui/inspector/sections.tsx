@@ -14,7 +14,7 @@ export {
 } from './shared.js';
 export { CornerChoices, LayoutSection } from './layout-section.js';
 export { FillSection } from './fill-section.js';
-export { ShadowSection } from './effects-section.js';
+export { EffectsSection } from './effects-section.js';
 export { BORDER_WIDTHS, StrokeSection } from './border-section.js';
 export { TEXT_STYLES, TextSection } from './text-section.js';
 export { AlignSection, ORDER_ENTRIES, ArrangeSection, LockedSection } from './arrange-section.js';

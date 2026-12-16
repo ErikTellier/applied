@@ -2,7 +2,7 @@
 // colour as its Fill, then Arrange.
 import type { ReactElement } from 'react';
 import { ICONS, Section } from './controls.js';
-import { FillSection, LayoutSection, ShadowSection, type PanelProps } from './sections.js';
+import { FillSection, LayoutSection, EffectsSection, type PanelProps } from './sections.js';
 
 /**
  * CardPanel
@@ -32,7 +32,7 @@ export function CardPanel({ state, edit, actions }: PanelProps): ReactElement {
       )}
       <LayoutSection state={state} edit={edit} />
       <FillSection state={state} edit={edit} />
-      <ShadowSection state={state} edit={edit} />
+      <EffectsSection state={state} set={actions.onEffects} />
     </>
   );
 }

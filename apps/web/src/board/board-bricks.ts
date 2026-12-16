@@ -37,6 +37,7 @@ import {
   PICTURE_FLAG,
   SHADOW_OFFSET,
 } from './gpu-layout.js';
+import { SPREAD_ZERO } from './effect-kinds.js';
 import { boardPaints, PALETTES_GLSL } from './palette-glsl.js';
 
 // The quad's corners (a unit square) and its two triangles
@@ -52,7 +53,10 @@ const QUAD_TRIANGLES = Uint16Array.of(0, 1, 2, 0, 2, 3);
 // picture follow a brick's outline to the bit: the bricks' own, with no define; the shadows', with
 // SHADOW_PASS, whose quad is the brick widened by its shadow's reach; and the boxes' filled with a
 // picture, with PICTURE_FILL. The bricks' own holds none of the others' work: a million bricks pay
-// nothing for the shadows they do not have
+// nothing for the shadows they do not have. The effects (docs/specs/inspector-looks.md, step 2) are
+// drawn from the same source too, each pass from a list of instances of its own (GATHERED,
+// effects.ts): the drop shadows' (SHADOW_PASS), the inner shadows' (INNER_PASS), the softened
+// bodies' (SOFT_PASS) and the boxes' that blur what lies behind them (GLASS_PASS)
 const VERTEX = /* glsl */ `
 in vec2 aPosition;
 in vec4 aRect;
@@ -67,9 +71,9 @@ in float aRank;
 // Each brick's look (docs/specs/shape-settings.md, free-values.md), its uint32's two halves
 // normalised, the lock in bit 30
 in vec2 aLook;
-#ifdef SHADOW_PASS
-// Each brick's shadow, as board.brick.ts packs it: its two offsets (signed bytes), its blur and
-// its colour (docs/specs/shadow-and-image-fill.md), normalised
+#ifdef GATHERED
+// The shadow, as board.brick.ts packs it: its two offsets (signed bytes), its blur and
+// its colour (docs/specs/shadow-and-image-fill.md), normalised; the blur alone in the other passes
 in vec4 aShadow;
 #endif
 #ifdef PICTURE_FILL
@@ -103,10 +107,13 @@ flat out vec4 vPoly2;
 // Whether the brick is drawn from that polygon (1) or not (0), its corners' radius, and its
 // fill's opacity
 flat out vec3 vLook;
-#ifdef SHADOW_PASS
-// The shadow's offset and blur, in board units, and its colour
+#ifdef GATHERED
+// The shadow's offset and blur, in board units, its colour, its spread, and how far the brick's own
+// edge is softened (docs/specs/inspector-looks.md, item 11)
 flat out vec3 vShadow;
 flat out vec4 vShade;
+flat out float vSpread;
+flat out float vSoft;
 #endif
 #ifdef PICTURE_FILL
 out vec2 vUv;
@@ -334,16 +341,37 @@ void main() {
   int shape = frame ? 4 : card ? 0 : (style >> 5) & 3;
   // The border's byte: its width, then its marks (gpu-layout.ts)
   int border = int(aAngle.y * 65535.0 + 0.5);
-#ifdef SHADOW_PASS
+#ifdef GATHERED
   // A picture, drawn apart, is a box of square corners, as a frame
   bool picture = !card && (lettering & 128) != 0 && ((style >> 5) & 3) == 1;
   shape = picture ? 4 : shape;
   vec4 packed_ = floor(aShadow * 255.0 + 0.5);
   vec2 drop = packed_.xy - 256.0 * step(128.0, packed_.xy);
   vShadow = vec3(drop, packed_.z);
+#ifdef SOFT_PASS
+  vSoft = packed_.z;
+  vShade = vec4(0.0);
+  vSpread = 0.0;
+#else
+  // In the bytes a shadow has no use for (effects.ts): the fill's, the colour's and the text's size
+  vSoft = float((border >> 8) & 255);
   vShade = paintAt(COLOR_ROW, int(packed_.w));
-  // The quad holds the shadow: its blur on every side, its offsets
-  vec2 margin = 2.0 / scale + 2.0 * (packed_.z + abs(drop));
+  vShade.a *= floor(aFill.g * 255.0 + 0.5) / 100.0;
+  vSpread = floor(aFill.r * 255.0 + 0.5) - ${SPREAD_ZERO.toFixed(1)};
+#endif
+#ifdef GLASS_PASS
+  // How much of the pane shows: the brick's own opacity, 1 past its percentage; 0 for all of it
+  float seen = floor(aFill.g * 255.0 + 0.5);
+  vShade = vec4(0.0, 0.0, 0.0, seen < 0.5 ? 1.0 : (seen - 1.0) / 100.0);
+#endif
+  // How far the shadow shows past the brick's outline, or within it
+  vec2 thrown = packed_.z + abs(drop) + max(vSpread, 0.0);
+#ifdef SHADOW_PASS
+  // The quad holds the shadow: its blur on every side, its offsets, its spread
+  vec2 margin = 2.0 / scale + 2.0 * thrown;
+#else
+  vec2 margin = vec2(2.0 / scale + 2.0 * vSoft);
+#endif
 #else
   // A note with a shadow of its own has no fixed one (docs/specs/shadow-and-image-fill.md)
   bool own = (border & ${String(OWN_SHADOW_FLAG)}) != 0;
@@ -364,6 +392,9 @@ void main() {
     // Half a rank in front of its brick, as its text: over what lies under the brick, under what
     // lies over it
     textDepth(RANK),
+#elif defined(INNER_PASS)
+    // Over its brick's body, under its text
+    effectDepth(RANK),
 #else
     brickDepth(RANK),
 #endif
@@ -436,9 +467,15 @@ void main() {
 #ifdef SHADOW_PASS
   // Only a box has a shadow: not a free text, a stroke nor an icon (board-icons.ts draws its own),
   // nor a brick without one or too small to tell
-  if (tiny || (packed_.z + max(abs(drop.x), abs(drop.y))) * scale < 0.5 || (lettering & 32) != 0 || ((lettering & 128) != 0 && !card && !picture)) {
+  if (tiny || max(thrown.x, thrown.y) * scale < 0.5 || (lettering & 32) != 0 || ((lettering & 128) != 0 && !card && !picture)) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
   }
+#elif defined(INNER_PASS)
+  if (tiny || max(thrown.x, thrown.y) * scale < 0.5) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+  }
+#elif defined(GATHERED)
+  // The bodies these passes draw are chosen when they are gathered (effects.ts)
 #elif defined(PICTURE_FILL)
   vSpan = aSpan;
   vUv = offset / aRect.zw * aSpan + 0.5;
@@ -462,7 +499,7 @@ void main() {
   vInk = paintAt(COLOR_ROW, int(aFill.g * 255.0 + 0.5));
   vBorder = float(border & ${String(BORDER_HALVES_MASK)}) * 0.5;
   vDashed = float((style >> 2) & 1);
-#ifdef SHADOW_PASS
+#ifdef GATHERED
   vShape = float(shape);
 #else
   // A note without the fixed shadow, as 2.4: a note for all the rest
@@ -473,9 +510,11 @@ void main() {
 }
 `;
 
-// What the fragment shaders share: the brick's varyings and the distance to its outline, whatever
-// its shape and its look
-const OUTLINE_GLSL = /* glsl */ `
+/**
+ * What the fragment shaders share: the brick's varyings and the distance to its outline, whatever
+ * its shape and its look.
+ */
+export const OUTLINE_GLSL = /* glsl */ `
 in vec2 vLocal;
 flat in vec2 vHalf;
 flat in float vScale;
@@ -502,6 +541,13 @@ const float PERIOD = 14.0;
 float roundedBox(vec2 p, vec2 h, float r) {
   vec2 q = abs(p) - h + r;
   return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
+// The same with a radius a corner, top left, top right, bottom right, bottom left (y goes down): the
+// one of the quarter p is in
+float roundedBox(vec2 p, vec2 h, vec4 r) {
+  vec2 side = p.x < 0.0 ? r.xw : r.yz;
+  return roundedBox(p, h, p.y < 0.0 ? side.x : side.y);
 }
 
 // The signed distance from p to the diamond of half diagonals h centred on 0, sharp-cornered
@@ -723,10 +769,8 @@ float figurePolygon(vec2 p, int figure, vec2 h) {
   return (inside ? -1.0 : 1.0) * sqrt(d);
 }
 
-// The signed distance from p, in the brick's own frame, to its outline
-float bodyDistance(vec2 p) {
-  // A frame's corners are square (4, as the vertex shader gives it) unless its look rounds them
-  float radius = vShape > 3.5 ? 0.0 : abs(vShape - 2.0) < 0.5 ? NOTE_RADIUS : RADIUS;
+// The signed distance from p, in the brick's own frame, to its outline, a box's four corners given
+float bodyDistance(vec2 p, vec4 corners) {
   // A diamond's corners rounded as a rectangle's, but a small one's by a quarter of its side
   return vLook.x > 3.5
     ? figurePolygon(p, int(vPoly0.z + 0.5), vPoly0.xy) - vLook.y
@@ -740,7 +784,13 @@ float bodyDistance(vec2 p) {
     ? ellipse(p, vHalf)
     : abs(vShape - 3.0) < 0.5
     ? roundedDiamond(p, vHalf, min(RADIUS, 0.25 * min(vHalf.x, vHalf.y)))
-    : roundedBox(p, vHalf, min(radius, min(vHalf.x, vHalf.y)));
+    : roundedBox(p, vHalf, min(corners, vec4(min(vHalf.x, vHalf.y))));
+}
+
+// The same with the corners its shape gives it, all four alike
+float bodyDistance(vec2 p) {
+  // A frame's corners are square (4, as the vertex shader gives it) unless its look rounds them
+  return bodyDistance(p, vec4(vShape > 3.5 ? 0.0 : abs(vShape - 2.0) < 0.5 ? NOTE_RADIUS : RADIUS));
 }
 `;
 
@@ -883,22 +933,41 @@ void main() {
 }
 `;
 
+/**
+ * What the effects' fragment shaders share (docs/specs/inspector-looks.md, step 2), after
+ * OUTLINE_GLSL: what their instances say, and the share of a pixel within an edge, sharp or softened.
+ */
+export const EFFECTS_GLSL = /* glsl */ `
+flat in vec3 vShadow;
+flat in vec4 vShade;
+flat in float vSpread;
+flat in float vSoft;
+
+// The share inside an edge at the signed distance d: smoothed over a pixel, or over soft units on
+// both sides of it
+float within(float d, float soft) {
+  return soft > 0.0
+    ? 1.0 - smoothstep(-max(soft, 0.5 / vScale), max(soft, 0.5 / vScale), d)
+    : clamp(0.5 - d * vScale, 0.0, 1.0);
+}
+`;
+
 // The shadows' fragment shader (docs/specs/shadow-and-image-fill.md): the brick's outline moved by
 // the offset and blurred on both sides of its edge, as a note's layers are, outside the brick alone,
 // so a fill seen through shows no shadow under it. Along the brick's smoothed edge, the share of
-// the pixel the brick leaves
+// the pixel the brick leaves. A spread moves the shadow's edge out, or in
+// (docs/specs/inspector-looks.md, item 10); under a brick whose own edge is softened, the shadow goes
+// on as far as that edge lets it through
 const SHADOW_FRAGMENT = /* glsl */ `
 ${OUTLINE_GLSL}
-
-flat in vec3 vShadow;
-flat in vec4 vShade;
+${EFFECTS_GLSL}
 
 void main() {
-  float outside = 1.0 - clamp(0.5 - bodyDistance(vLocal) * vScale, 0.0, 1.0);
+  float outside = 1.0 - within(bodyDistance(vLocal), vSoft);
   // A sharp shadow's edge is smoothed over a pixel
   float blur = max(vShadow.z, 0.5 / vScale);
   float shade = vShade.a * outside
-    * (1.0 - smoothstep(-blur, blur, bodyDistance(vLocal - vShadow.xy)));
+    * (1.0 - smoothstep(-blur, blur, bodyDistance(vLocal - vShadow.xy) - vSpread));
 
   if (shade < 0.5 / 255.0) {
     discard;
@@ -913,6 +982,21 @@ function source(text: string, ...defines: string[]): string {
   const whole = ['#version 300 es', ...defines.map((name) => `#define ${name}`), text].join('\n');
   // Cut to the frames that clip the brick (docs/specs/layouts-without-limits.md, step 3)
   return text === VERTEX ? clippedVertex(whole) : clippedFragment(whole);
+}
+
+/**
+ * effectProgram
+ *
+ * Args:    fragment: a fragment shader over OUTLINE_GLSL and EFFECTS_GLSL; defines: its pass
+ *          (INNER_PASS, SOFT_PASS or GLASS_PASS), and what its own text asks for
+ * Returns: the program drawing a list of gathered instances (effects.ts) with it, its vertex stage
+ *          the bricks' own, so an effect follows its brick's outline
+ */
+export function effectProgram(fragment: string, ...defines: string[]): GlProgram {
+  return GlProgram.from({
+    vertex: source(VERTEX, 'GATHERED', ...defines),
+    fragment: source(fragment, ...defines),
+  });
 }
 
 /**
@@ -950,7 +1034,7 @@ export function createBricksKit(): BricksKit {
   return {
     program: GlProgram.from({ vertex: source(VERTEX), fragment: source(FRAGMENT) }),
     shadowProgram: GlProgram.from({
-      vertex: source(VERTEX, 'SHADOW_PASS'),
+      vertex: source(VERTEX, 'GATHERED', 'SHADOW_PASS'),
       fragment: source(SHADOW_FRAGMENT),
     }),
     corners: new Buffer({ data: QUAD_CORNERS, usage: BufferUsage.VERTEX }),
@@ -1155,8 +1239,8 @@ export function createLiveMesh(
 /**
  * createShadowMesh
  *
- * Args:    kit: the shared programs and quad; geometry: bricks that may have shadows
- *          (liveGeometry: the live layer's own, or a chunk's bricks gathered, shadows.ts)
+ * Args:    kit: the shared programs and quad; geometry: shadows gathered, one an instance
+ *          (liveGeometry over a list of effects.ts)
  * Returns: the mesh of their shadows (docs/specs/shadow-and-image-fill.md), drawn after every
  *          brick: tested against their depths so it falls on what lies under
  *          its brick alone, and not written, so it hides nothing

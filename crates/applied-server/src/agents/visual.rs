@@ -7,13 +7,12 @@
 use applied_contracts::arrow::{ARROW_TEXT_SIZE, ARROW_THICK, ARROW_THIN, ArrowFields};
 use applied_contracts::brick::{
     ALIGN_CENTER, ALIGN_LEFT, BORDER_THICK, FONT_FAMILIES, FONT_WEIGHTS, IMAGE_FIT_CONTAIN,
-    IMAGE_FIT_COVER, MAX_BORDER_HALVES, MAX_LABEL_TEXT_SIZE, MAX_LINE_HEIGHT, MAX_SHADOW_BLUR,
-    MAX_SHADOW_OFFSET, MAX_TEXT_UNITS, MIN_LINE_HEIGHT, MIN_SHADOW_OFFSET, MIN_TEXT_PX, NO_SHADOW,
-    Paints, SHAPE_CARD, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE,
-    SHAPE_NOTE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, SIZING_FILL, SIZING_FIXED, SIZING_HUG,
-    Shadow, angle_of, angle_step, border_halves, border_of_width, font_of, has_image_fill,
-    has_stroke_color, hex_of, is_image_hash, pack_shadow, text_of_size, text_size_code, text_units,
-    unpack_shadow,
+    IMAGE_FIT_COVER, MAX_BORDER_HALVES, MAX_LABEL_TEXT_SIZE, MAX_LINE_HEIGHT, MAX_TEXT_UNITS,
+    MIN_LINE_HEIGHT, MIN_TEXT_PX, Paints, SHAPE_CARD, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME,
+    SHAPE_ICON, SHAPE_IMAGE, SHAPE_NOTE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, SIZING_FILL,
+    SIZING_FIXED, SIZING_HUG, angle_of, angle_step, border_halves, border_of_width, font_of,
+    has_image_fill, has_stroke_color, hex_of, is_image_hash, text_of_size, text_size_code,
+    text_units,
 };
 use applied_contracts::change::BrickFields;
 use applied_contracts::layout::{
@@ -29,6 +28,7 @@ use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Map, Value, json};
 
 use super::board::{COLOR_NAMES, color_named, name_arg};
+use super::effects::{apply_effects, effects_view};
 use super::{ToolError, flag_arg, number_arg, refuse, text_arg};
 
 /// The lines' styles, by name.
@@ -42,13 +42,6 @@ pub const SIZING_NAMES: [&str; 3] = ["fixed", "hug", "fill"];
 
 /// How a picture fills its box, by value (IMAGE_FIT_COVER, IMAGE_FIT_CONTAIN).
 pub const IMAGE_FIT_NAMES: [&str; 2] = ["cover", "contain"];
-
-/// The shadows the inspector offers, by name: x, y, blur and colour (shadow-edits.ts).
-pub const SHADOW_PRESETS: [(&str, i8, i8, u8, &str); 3] = [
-    ("small", 0, 1, 3, "#1D21261A"),
-    ("medium", 0, 4, 12, "#1D212626"),
-    ("large", 0, 12, 32, "#1D212633"),
-];
 
 // Every icon of the library, by name, one a line (packages/icons, `pnpm icons` writes it)
 const ICON_NAMES: &str = include_str!("icon-names.txt");
@@ -281,7 +274,7 @@ pub fn apply_visual(
     apply_look(args, brick)?;
     apply_stroke(connection, args, brick)?;
     apply_text(connection, page, args, brick)?;
-    apply_shadow(connection, args, brick)?;
+    apply_effects(connection, args, brick)?;
 
     // The angle, in degrees clockwise
     if let Some(degrees) = ranged(args, "angle", "angle", -360.0, 360.0)? {
@@ -597,95 +590,6 @@ fn apply_text(
     Ok(())
 }
 
-// The shadow: a preset's name, "none", or its values over those it has (the medium one's at first)
-fn apply_shadow(
-    connection: &Connection,
-    args: &Value,
-    brick: &mut BrickFields,
-) -> Result<(), ToolError> {
-    let Some(given) = args.get("shadow").filter(|value| !value.is_null()) else {
-        return Ok(());
-    };
-
-    if matches!(brick.shape, SHAPE_STROKE | SHAPE_TEXT) {
-        return refuse("shadow: this brick has none");
-    }
-
-    if let Some(name) = given.as_str() {
-        if name == "none" {
-            brick.shadow = NO_SHADOW;
-            return Ok(());
-        }
-
-        let names: Vec<&str> = SHADOW_PRESETS.iter().map(|preset| preset.0).collect();
-        let Ok(index) = choice(name, &names, "shadow") else {
-            return refuse(format!(
-                "shadow: \"{name}\" is not none, {} or {{ x, y, blur, color }}",
-                names.join(", ")
-            ));
-        };
-        brick.shadow = pack_shadow(shadow_preset(connection, usize::from(index), None)?);
-
-        return Ok(());
-    }
-
-    known_fields(given, "shadow", &["x", "y", "blur", "color"])?;
-    let offset = |name: &str| {
-        ranged(
-            given,
-            name,
-            &format!("shadow.{name}"),
-            f64::from(MIN_SHADOW_OFFSET),
-            f64::from(MAX_SHADOW_OFFSET),
-        )
-    };
-    let x = offset("x")?;
-    let y = offset("y")?;
-    let blur = ranged(
-        given,
-        "blur",
-        "shadow.blur",
-        0.0,
-        f64::from(MAX_SHADOW_BLUR),
-    )?;
-    let color = text_arg(given, "color")?
-        .map(|name| color_named(connection, &name))
-        .transpose()?;
-    let before = if brick.shadow == NO_SHADOW {
-        shadow_preset(connection, 1, color)?
-    } else {
-        unpack_shadow(brick.shadow)
-    };
-
-    brick.shadow = pack_shadow(Shadow {
-        x: x.map_or(before.x, |x| x.round() as i8),
-        y: y.map_or(before.y, |y| y.round() as i8),
-        blur: blur.map_or(before.blur, |blur| blur.round() as u8),
-        color: color.unwrap_or(before.color),
-    });
-
-    Ok(())
-}
-
-// A preset's shadow, in the colour given or in its own, numbered among the board's only then
-fn shadow_preset(
-    connection: &Connection,
-    index: usize,
-    color: Option<u8>,
-) -> Result<Shadow, ToolError> {
-    let (_, x, y, blur, usual) = SHADOW_PRESETS[index];
-
-    Ok(Shadow {
-        x,
-        y,
-        blur,
-        color: match color {
-            Some(color) => color,
-            None => color_named(connection, usual)?,
-        },
-    })
-}
-
 /// hugs_text
 ///
 /// Args:    shape: a brick's
@@ -930,18 +834,7 @@ pub fn visual_view(
         value.insert("angle".into(), plain(brick.angle * 360.0));
     }
 
-    if brick.shadow != NO_SHADOW {
-        let shadow = unpack_shadow(brick.shadow);
-        value.insert(
-            "shadow".into(),
-            json!({
-                "x": shadow.x,
-                "y": shadow.y,
-                "blur": shadow.blur,
-                "color": color_view(shadow.color, paints),
-            }),
-        );
-    }
+    effects_view(brick, paints, value);
 
     if !brick.image.is_empty() {
         value.insert("image".into(), json!(brick.image));

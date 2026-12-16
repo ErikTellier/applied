@@ -9,6 +9,7 @@ import {
   BRICK_TEXT_COLORS,
 } from '@applied/contracts/brick';
 import type { AlignEdge, DistributeAxis } from '../../board/align.js';
+import type { EffectItem } from '../../board/effect-edits.js';
 import type { InspectorProperty } from '../../board/inspector-edits.js';
 import type { Common, InspectorState, PortalAction } from '../../board/inspector-state.js';
 import type { StackCommand } from '../../board/stacking.js';
@@ -23,6 +24,8 @@ export interface InspectorActions {
   onEdit: (property: InspectorProperty, value: number | boolean) => void;
   /** The looks past the columns changed (docs/specs/inspector-looks.md). */
   onStyle?: (change: Restyle) => void;
+  /** The bricks selected given a list of effects (docs/specs/inspector-looks.md, item 9). */
+  onEffects?: (list: readonly EffectItem[]) => void;
   onMoveToPage: () => void;
   onDelete: () => void;
   onOrder: (command: StackCommand) => void;

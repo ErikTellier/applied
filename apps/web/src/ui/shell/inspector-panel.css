@@ -192,6 +192,74 @@
   color: #6b7280;
 }
 
+/* A list of looks (docs/specs/inspector-looks.md): a row each, its settings under it once open */
+.insp-look-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.insp-look {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.insp-look-row {
+  gap: 2px;
+}
+
+.insp-look-row .insp-field {
+  margin-right: 2px;
+}
+
+.insp-look-hidden .insp-menu-field {
+  color: #9ca3af;
+}
+
+/* Where a row dragged would go */
+.insp-look-over::before,
+.insp-look-under::after {
+  position: absolute;
+  right: 0;
+  left: 0;
+  height: 2px;
+  border-radius: 1px;
+  background: #2563eb;
+  content: '';
+}
+
+.insp-look-over::before {
+  top: -5px;
+}
+
+.insp-look-under::after {
+  bottom: -5px;
+}
+
+.insp-grip {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 28px;
+  margin-left: -6px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: #9ca3af;
+  cursor: grab;
+  touch-action: none;
+}
+
+.insp-grip:focus-visible,
+.insp-grip:hover {
+  color: #4b5563;
+}
+
 .insp-file {
   margin: 0;
   overflow-wrap: anywhere;

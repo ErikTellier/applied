@@ -37,7 +37,7 @@ use applied_contracts::arrow::{
 use applied_contracts::brick::{
     ALIGN_CENTER, BORDER_WIDTHS, Brick, Bricks, INSIDE_ORIGIN, INSIDE_PAD, INSIDE_SIDE, NO_SHADOW,
     Paints, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_STROKE,
-    SHAPE_TEXT, Shadow, angle_of, angle_step, inside_at, inside_origin, text_size_code, text_units,
+    SHAPE_TEXT, angle_of, angle_step, inside_at, inside_origin, text_size_code, text_units,
     turned_box, unpack_shadow,
 };
 use applied_contracts::chunk::{CHUNK_SIZE, cell_of};
@@ -46,6 +46,7 @@ use applied_contracts::look::{
     outline_distance,
 };
 use applied_contracts::stroke::{STROKE_HIGHLIGHTER, stroke_points};
+use applied_contracts::style_more::{EffectKind, Shade, parse_style};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use crate::arrows::{ARROW_COLUMNS, fields_of};
@@ -736,7 +737,7 @@ fn region_bricks(connection: &Connection, inside: u32) -> Result<(Vec<i64>, Bric
     );
     let mut statement = connection.prepare_cached(
         "SELECT id, x, y, width, height, fill, text, text_size, shape, color, points, angle,
-         (SELECT average FROM image WHERE image.hash = brick.image), inside, align, look, rich, text_px, image, shadow, ord, parent FROM brick
+         (SELECT average FROM image WHERE image.hash = brick.image), inside, align, look, rich, text_px, image, shadow, ord, parent, style_more FROM brick
          WHERE cell_y BETWEEN ?1 AND ?2 AND cell_x BETWEEN ?3 AND ?4 AND hidden = 0 ORDER BY ord, id",
     )?;
     let mut rows = statement.query(params![y0, y1, x0, x1])?;
@@ -767,6 +768,7 @@ fn region_bricks(connection: &Connection, inside: u32) -> Result<(Vec<i64>, Bric
             shadow: row.get(19)?,
             order: row.get(20)?,
             parent: row.get::<_, Option<u32>>(21)?.unwrap_or(0),
+            style_more: row.get(22)?,
             ..Brick::default()
         });
     }
@@ -927,16 +929,10 @@ fn paint_inside(
         let angle = angle_of(bricks.angle[i]);
         let place = (x, y, width, height);
 
-        if let Some(shadow) = shadow_of(bricks, i) {
+        for shade in shadows_of(bricks, i) {
             let seen = Seen::of(bricks, i, scale);
-            canvas.shadow(
-                place,
-                angle,
-                shape,
-                (shadow, paints.color(shadow.color)),
-                scale,
-                &seen,
-            );
+            let color = paints.color(shade.color);
+            canvas.shadow(place, angle, shape, (&shade, color), scale, &seen);
         }
 
         match shape {
@@ -1214,9 +1210,9 @@ fn contents_bounds(bricks: &Bricks, clips: &Clips, lines: &[Line]) -> Option<[f6
         let (left, top, right, bottom) = turned_box(x, y, width, height, angle_of(bricks.angle[i]));
         add(seen, left, top, right, bottom);
 
-        // Its shadow too, so the picture's edge does not cut it
-        if let Some(shadow) = shadow_of(bricks, i) {
-            let reach = shadow_reach(shadow);
+        // Its shadows too, so the picture's edge does not cut them
+        for shade in shadows_of(bricks, i) {
+            let reach = shadow_reach(&shade);
             let (left, top, right, bottom) = turned_box(
                 x - reach,
                 y - reach,
@@ -1568,19 +1564,19 @@ impl Canvas {
     }
 
     // A brick's shadow, its colour 0xRRGGBBAA (docs/specs/shadow-and-image-fill.md), as the board's
-    // shader draws it: the shape moved by the offset and blurred on both sides of its edge, outside
-    // the shape alone, blended over what is there. `seen` holds a rectangle's outline, if any
+    // shader draws it: the shape moved by the offset, its edge by the spread, and blurred on both sides of it,
+    // outside the shape alone, blended over what is there. `seen` holds a rectangle's outline, if any
     fn shadow(
         &mut self,
         place: (f64, f64, f64, f64),
         angle: f64,
         shape: u8,
-        (shadow, color): (Shadow, u32),
+        (shade, color): (&Shade, u32),
         scale: f64,
         seen: &Seen,
     ) {
         let (x, y, width, height) = place;
-        let reach = shadow_reach(shadow) * scale;
+        let reach = shadow_reach(shade) * scale;
         let (left, top, right, bottom) = turned_box(
             x - reach,
             y - reach,
@@ -1595,10 +1591,11 @@ impl Canvas {
             seen.distance(dx, dy)
                 .unwrap_or_else(|| shape_distance(shape, dx, dy, half.0, half.1))
         };
-        let (drop_x, drop_y) = (f64::from(shadow.x) * scale, f64::from(shadow.y) * scale);
+        let (drop_x, drop_y) = (f64::from(shade.x) * scale, f64::from(shade.y) * scale);
+        let spread = f64::from(shade.spread) * scale;
         // A sharp shadow's edge is smoothed over a pixel
-        let blur = (f64::from(shadow.blur) * scale).max(0.5);
-        let alpha = f64::from(color & 0xff) / 255.0;
+        let blur = (f64::from(shade.blur) * scale).max(0.5);
+        let alpha = f64::from(color & 0xff) / 255.0 * f64::from(shade.opacity) / 100.0;
         let rgba = rgba_of(color >> 8);
         let x0 = left.floor().max(0.0) as usize;
         let y0 = top.floor().max(0.0) as usize;
@@ -1615,12 +1612,12 @@ impl Canvas {
                     continue;
                 }
 
-                let share =
-                    ((distance(dx - drop_x, dy - drop_y) + blur) / (2.0 * blur)).clamp(0.0, 1.0);
-                let shade = alpha * (1.0 - share * share * (3.0 - 2.0 * share));
+                let edge = distance(dx - drop_x, dy - drop_y) - spread;
+                let share = ((edge + blur) / (2.0 * blur)).clamp(0.0, 1.0);
+                let opacity = alpha * (1.0 - share * share * (3.0 - 2.0 * share));
 
-                if shade > 0.0 {
-                    self.blend(column, row, rgba, shade);
+                if opacity > 0.0 {
+                    self.blend(column, row, rgba, opacity);
                 }
             }
         }
@@ -2032,17 +2029,43 @@ fn shape_distance(shape: u8, dx: f64, dy: f64, half_x: f64, half_y: f64) -> f64 
     }
 }
 
-// A brick's shadow, if it has one to paint: a free text and a stroke have none
-fn shadow_of(bricks: &Bricks, i: usize) -> Option<Shadow> {
-    let shadow = bricks.shadow.get(i).copied().unwrap_or(NO_SHADOW);
+// The drop shadows a brick shows, from the lowest to the highest: its column's, then those of its look
+// (docs/specs/inspector-looks.md, item 10). A free text and a stroke have none
+fn shadows_of(bricks: &Bricks, i: usize) -> Vec<Shade> {
+    if matches!(bricks.shape[i], SHAPE_TEXT | SHAPE_STROKE) {
+        return Vec::new();
+    }
 
-    (shadow != NO_SHADOW && !matches!(bricks.shape[i], SHAPE_TEXT | SHAPE_STROKE))
-        .then(|| unpack_shadow(shadow))
+    let packed = bricks.shadow.get(i).copied().unwrap_or(NO_SHADOW);
+    let column = (packed != NO_SHADOW).then(|| {
+        let shadow = unpack_shadow(packed);
+        Shade {
+            x: shadow.x.into(),
+            y: shadow.y.into(),
+            blur: shadow.blur.into(),
+            spread: 0,
+            color: shadow.color,
+            opacity: 100,
+        }
+    });
+    let effects = match bricks.style_more.get(i) {
+        Some(look) if !look.is_empty() => parse_style(look).effects,
+        _ => Vec::new(),
+    };
+
+    column
+        .into_iter()
+        .chain(effects.into_iter().filter_map(|effect| match effect.kind {
+            EffectKind::Drop(shade) if !effect.hidden => Some(shade),
+            _ => None,
+        }))
+        .collect()
 }
 
-// How far a shadow reaches past its brick's box, in board units: its blur and its larger offset
-fn shadow_reach(shadow: Shadow) -> f64 {
-    f64::from(shadow.blur) + f64::from(shadow.x.unsigned_abs().max(shadow.y.unsigned_abs()))
+// How far a shadow reaches past its brick's box, in board units: its blur, its spread and its larger
+// offset
+fn shadow_reach(shade: &Shade) -> f64 {
+    f64::from((shade.blur + shade.spread + shade.x.abs().max(shade.y.abs())).max(0))
 }
 
 fn rgba_of(color: u32) -> [u8; 4] {
@@ -2276,7 +2299,7 @@ mod tests {
 
     #[test]
     fn paints_a_shadow_around_its_brick_and_a_filled_box_in_its_pictures_average() {
-        use applied_contracts::brick::pack_shadow;
+        use applied_contracts::brick::{Shadow, pack_shadow};
 
         // A board's own black at 50 %
         let paints = Paints::new(&[(9, 0x00_00_00_80)]);
@@ -2335,6 +2358,54 @@ mod tests {
         let pictured = painted(0, SHAPE_ELLIPSE, &"ab".repeat(32));
         assert_eq!(red(&pictured, 200.0, 200.0), 0x12);
         assert_eq!(red(&pictured, 10.0, 10.0), 0xff);
+    }
+
+    #[test]
+    fn paints_each_drop_shadow_of_a_look_with_its_spread_and_no_other_effect() {
+        let paints = Paints::new(&[(9, 0x0000_00ff)]);
+        let painted = |style_more: &str| {
+            let mut bricks = Bricks::default();
+            bricks.push(&Brick {
+                width: 400.0,
+                height: 400.0,
+                shape: SHAPE_RECTANGLE,
+                style_more: style_more.to_owned(),
+                ..Brick::default()
+            });
+            paint_inside(
+                1,
+                &bricks,
+                &[1],
+                &[],
+                &RegionClips::default(),
+                &paints,
+                &HashMap::new(),
+                0xffffff,
+                None,
+            )
+            .expect("a picture")
+        };
+        let red = |painted: &Painted, x: f64, y: f64| {
+            let scale = painted.width as f64 / (painted.bounds[2] - painted.bounds[0]);
+            let column = ((x - painted.bounds[0]) * scale) as usize;
+            let row = ((y - painted.bounds[1]) * scale) as usize;
+            painted.pixels[(row * painted.width + column) * CHANNELS]
+        };
+
+        // Sharp, 40 units all around at 50 %; a second one 60 below, black
+        let two = painted("effects:d,0,0,0,40,9,50;d,0,60,0,0,9,100");
+        assert!(two.bounds[0] <= -40.0 && two.bounds[3] >= 460.0);
+        assert!((0x7c..=0x84).contains(&red(&two, -20.0, 200.0)));
+        assert!((0x7c..=0x84).contains(&red(&two, 200.0, -20.0)));
+        assert!(red(&two, 200.0, 450.0) < 0x10);
+
+        // Hidden, inner or blurs: as without any
+        let none = painted("");
+        for look in ["effects:-d,0,0,0,40,9,50", "effects:i,0,0,8,0,9,50;l,8;b,8"] {
+            let other = painted(look);
+            assert_eq!(other.bounds, none.bounds, "{look}");
+            assert_eq!(other.pixels, none.pixels, "{look}");
+        }
     }
 
     #[test]

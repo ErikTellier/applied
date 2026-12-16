@@ -42,8 +42,6 @@ import {
   createChunkMesh,
   destroyChunkMesh,
   createLiveMesh,
-  createShadowMesh,
-  liveGeometry,
   LIVE_INSTANCE_BYTES,
   setLiveInstances,
   updateChunkInstances,
@@ -53,6 +51,8 @@ import { boardPaints, FILL_ROW } from './palette-glsl.js';
 import { ArrowCreation, type BricksNear } from './arrow-creation.js';
 import { ArrowLabels } from './arrow-labels.js';
 import { createArrowsMesh, setArrowInstances, setArrowsOrigin } from './board-arrows.js';
+import type { BoardBackdrop, PageParts } from './board-backdrop.js';
+import { BoardEffects } from './board-effects.js';
 import { BoardIcons } from './board-icons.js';
 import { BoardImages } from './board-images.js';
 import { UploadsLayer } from './uploads-layer.js';
@@ -96,7 +96,6 @@ import { boardClips } from './clips-glsl.js';
 import { brickAt, bricksMeeting, bricksWithin, type Hit } from './hit-test.js';
 import { LiveLayer, writeLiveInstance } from './live-layer.js';
 import type { Rect } from './rect.js';
-import { anyShadow, gatherShadows, refreshShadows, type ChunkShadows } from './shadows.js';
 import { Creation } from './creation.js';
 import { Selection } from './selection.js';
 import {
@@ -184,14 +183,6 @@ export interface RenderStats {
   squaresAt: number | undefined;
 }
 
-// A chunk's shadows on the GPU: its bricks that have one, the chunk's instances they are copied
-// from, and their mesh
-interface DrawnShadows {
-  gathered: ChunkShadows;
-  instances: ArrayBuffer;
-  mesh: Mesh<Geometry, Shader>;
-}
-
 /**
  * BoardRenderer
  *
@@ -257,7 +248,6 @@ export class BoardRenderer {
       place: Place;
       mesh: Mesh<Geometry, Shader>;
       strokes: Mesh<Geometry, Shader>[];
-      shadows: DrawnShadows | undefined;
       count: number;
       bytes: number;
     }
@@ -265,10 +255,13 @@ export class BoardRenderer {
   // The live layer, its mesh, and the editing API over it
   private readonly live: LiveLayer;
   private liveMesh: Mesh<Geometry, Shader> | undefined;
-  // The shadows (docs/specs/shadow-and-image-fill.md): a mesh a chunk that has some, and the live
-  // bricks', drawn only while one of them has one
-  private readonly shadowLayer = new Container();
-  private liveShadows: Mesh<Geometry, Shader> | undefined;
+  // The shadows and the blurs (docs/specs/inspector-looks.md, step 2): a mesh a chunk that has some,
+  // and the live bricks', drawn only while one of them has one
+  private readonly effects: BoardEffects;
+  // The blur of what lies behind a box, its code loaded at the first one, and the page as it draws it
+  private backdrop: BoardBackdrop | undefined;
+  private backdropAsked = false;
+  private pageParts: PageParts | undefined;
   // The brick being drawn with a shape's tool (creation.ts): one instance drawn by the bricks' own
   // shader, so it shows during the drag the shape, look, fill and border the brick takes at the
   // release; written again only when the drag moved it
@@ -383,6 +376,9 @@ export class BoardRenderer {
     }, this.editor.imageAverages);
     this.icons = new BoardIcons(() => {
       this.requestFrame();
+    });
+    this.effects = new BoardEffects(this.kit, (buffer) => {
+      this.gl.buffer.updateBuffer(buffer);
     });
     this.portals = new BoardPortals(
       () => gl.resolution,
@@ -565,6 +561,7 @@ export class BoardRenderer {
 
     this.images.destroy();
     this.icons.destroy();
+    this.backdrop?.destroy();
     this.uploads.destroy();
     this.stage.destroy({ children: true, texture: true, textureSource: true });
     this.portals.destroy();
@@ -588,12 +585,11 @@ export class BoardRenderer {
     this.squareLayer.addChild(this.images.layer);
     this.icons.layer.zIndex = Number.MAX_SAFE_INTEGER;
     this.squareLayer.addChild(this.icons.layer);
-    // The shadows after every box, picture and icon: each falls on those under its brick
-    this.liveShadows = createShadowMesh(this.kit, this.liveMesh.geometry);
-    this.liveShadows.renderable = false;
-    this.shadowLayer.addChild(this.liveShadows);
-    this.shadowLayer.zIndex = Number.MAX_SAFE_INTEGER;
-    this.squareLayer.addChild(this.shadowLayer);
+    // The softened bodies and the inner shadows over those, then the shadows after every box,
+    // picture and icon: each falls on those under its brick
+    this.effects.bodies.zIndex = Number.MAX_SAFE_INTEGER;
+    this.effects.shadows.zIndex = Number.MAX_SAFE_INTEGER;
+    this.squareLayer.addChild(this.effects.bodies, this.effects.shadows);
     // The live strokes after the live bricks, the pens' then the highlighters'
     this.liveStrokes = [false, true].map((highlighter) => {
       const mesh = createStrokeMesh(this.strokesKit, new Float32Array(0), highlighter, true);
@@ -923,10 +919,7 @@ export class BoardRenderer {
       destroyStrokeMesh(strokes);
     }
 
-    if (chunk.shadows) {
-      chunk.shadows.mesh.geometry.getBuffer('aRect').destroy();
-      chunk.shadows.mesh.destroy();
-    }
+    this.effects.removeChunk(key);
 
     this.stats.gpuBytes -= chunk.bytes;
     this.stats.loadedChunks = this.loaded.size;
@@ -1105,7 +1098,7 @@ export class BoardRenderer {
 
     const more = drawn.more;
     const drawCalls = drawn.calls;
-    this.gl.render({ container: this.stage, clear: true });
+    this.renderStage(viewport);
     this.stats.drawCalls = drawCalls;
     this.stats.liveBricks = this.editor.live;
     this.stats.pendingChanges = this.editor.pending;
@@ -1122,6 +1115,42 @@ export class BoardRenderer {
     if (this.arrived.length > 0 || more || this.editor.arrows.working) {
       this.requestFrame();
     }
+  }
+
+  // The stage drawn on the canvas, in parts when a box blurs what lies behind it
+  // (docs/specs/inspector-looks.md, item 12)
+  private renderStage(viewport: Viewport): void {
+    const { backdrop, grid } = this;
+
+    if (backdrop && grid && this.effects.glass.count > 0) {
+      this.pageParts ??= {
+        stage: this.stage,
+        ground: [grid.mesh, this.tileLayer],
+        over: [this.portals.layer, this.overlay.layer],
+      };
+      backdrop.draw(this.pageParts, this.effects.glass, this.view, viewport);
+      return;
+    }
+
+    backdrop?.rest();
+    this.gl.render({ container: this.stage, clear: true });
+  }
+
+  // What blurs the boxes' backgrounds, loaded at the first one in view: until then, and for good
+  // when it cannot be, they are drawn with their fills alone
+  private askBackdrop(): void {
+    this.backdropAsked = true;
+    import('./board-backdrop.js').then(
+      ({ BoardBackdrop }) => {
+        if (!this.abort.signal.aborted) {
+          this.backdrop = new BoardBackdrop(this.gl, this.kit);
+          this.requestFrame();
+        }
+      },
+      () => {
+        this.backdropAsked = false;
+      },
+    );
   }
 
   // The level placed with this.view: the tiles and chunks its level of detail asks for, the live
@@ -1148,18 +1177,15 @@ export class BoardRenderer {
       sprite.visible = false;
     }
 
-    for (const { mesh, strokes, shadows } of this.meshes.values()) {
+    for (const { mesh, strokes } of this.meshes.values()) {
       mesh.visible = false;
-
-      if (shadows) {
-        shadows.mesh.visible = false;
-      }
 
       for (const stroke of strokes) {
         stroke.visible = false;
       }
     }
 
+    this.effects.hide();
     let drawnTiles = 0;
 
     for (const { cx, cy } of work.tiles) {
@@ -1173,10 +1199,11 @@ export class BoardRenderer {
 
     let drawnSquares = 0;
     let strokeDraws = 0;
-    let shadowDraws = 0;
+    let effectDraws = 0;
 
     for (const { cx, cy } of work.squares) {
-      const chunk = this.meshes.get(chunkKey(cx, cy));
+      const key = chunkKey(cx, cy);
+      const chunk = this.meshes.get(key);
 
       if (chunk) {
         this.place(chunk.mesh, cx, cy, viewport, 1);
@@ -1187,9 +1214,9 @@ export class BoardRenderer {
           strokeDraws += 1;
         }
 
-        if (chunk.shadows) {
-          this.place(chunk.shadows.mesh, cx, cy, viewport, 1);
-          shadowDraws += 1;
+        for (const mesh of this.effects.meshesOf(key)) {
+          this.place(mesh, cx, cy, viewport, 1);
+          effectDraws += 1;
         }
       }
     }
@@ -1199,6 +1226,9 @@ export class BoardRenderer {
     const gridShown =
       this.grid?.update(this.view, viewport, this.looks.get(level) ?? DEFAULT_LOOK) ?? false;
     const liveShown = this.drawLive(viewport);
+    effectDraws += this.effects.placeLive((mesh) => {
+      this.placeAt(mesh, this.live.origin.x, this.live.origin.y, viewport, 1);
+    });
     const drawingShown = this.drawDrawing(viewport);
     const liveStrokesShown = this.drawLiveStrokes(viewport);
     const squares = scale >= SQUARES_MIN_SCALE ? work.squares : [];
@@ -1246,6 +1276,16 @@ export class BoardRenderer {
         : (card) => this.live.clipsAt(card, this.editor.fieldsOf(card) ?? {}),
     );
 
+    // The boxes whose background is blurred: the texts under them are then the GPU's, which alone can
+    // blur them
+    const glass = this.effects.pickGlass(squares, this.live, this.view, viewport) > 0;
+
+    if (glass && !this.backdropAsked) {
+      this.askBackdrop();
+    }
+
+    const blurred = glass && this.backdrop !== undefined;
+
     if (!this.fontAsked && (this.texts.wanted(this.view.scale) || this.selection.editing)) {
       void this.askFont();
     }
@@ -1258,8 +1298,8 @@ export class BoardRenderer {
         viewport,
         source: this.live,
         edited: this.selection.editing,
-        font: this.brickFont,
-        version: `${String(this.live.edits)}|${String(this.chunksVersion)}|${String(
+        font: blurred ? undefined : this.brickFont,
+        version: `${blurred ? 'blurred|' : ''}${String(this.live.edits)}|${String(this.chunksVersion)}|${String(
           this.editor.arrows.labelEdits,
         )}`,
         labels: this.view.scale >= SQUARES_MIN_SCALE ? this.editor.arrows : undefined,
@@ -1311,8 +1351,7 @@ export class BoardRenderer {
         (drawnTiles > 0 ? 1 : 0) +
         work.squares.length +
         strokeDraws +
-        shadowDraws +
-        (this.liveShadows?.renderable === true ? 1 : 0) +
+        effectDraws +
         liveStrokesShown +
         imageDraws +
         iconDraws +
@@ -1394,10 +1433,7 @@ export class BoardRenderer {
           updateStrokeVertices(strokes);
         }
 
-        if (chunk.shadows) {
-          refreshShadows(chunk.shadows.gathered, chunk.shadows.instances);
-          updateChunkInstances(chunk.shadows.mesh);
-        }
+        this.effects.chunkChanged(key);
       }
 
       this.texts.invalidate(key);
@@ -1411,17 +1447,10 @@ export class BoardRenderer {
     if (this.live.dirty) {
       this.live.dirty = false;
       setLiveInstances(this.liveMesh, this.live.instances, this.live.count);
-
-      if (this.liveShadows) {
-        this.liveShadows.renderable = anyShadow(this.live.instances, this.live.count);
-      }
+      this.effects.gatherLive(this.live);
     }
 
     this.placeAt(this.liveMesh, this.live.origin.x, this.live.origin.y, viewport, 1);
-
-    if (this.liveShadows) {
-      this.placeAt(this.liveShadows, this.live.origin.x, this.live.origin.y, viewport, 1);
-    }
 
     this.live.markSent();
 
@@ -1472,7 +1501,9 @@ export class BoardRenderer {
       this.drawingShown = drawing;
 
       if (drawing) {
-        writeLiveInstance(this.drawingInstance, 0, drawing, drawing, this.drawingRank(drawing));
+        // Drawn sharp whatever its look: its blurs show at the release (board-effects.ts)
+        const sharp = drawing.styleMore ? { ...drawing, styleMore: '' } : drawing;
+        writeLiveInstance(this.drawingInstance, 0, sharp, drawing, this.drawingRank(drawing));
       }
 
       setLiveInstances(mesh, this.drawingInstance, drawing ? 1 : 0);
@@ -1819,17 +1850,16 @@ export class BoardRenderer {
       const strokeBytes = next.chunk.strokes
         ? next.chunk.strokes.pen.byteLength + next.chunk.strokes.highlighter.byteLength
         : 0;
-      const shadows = this.addShadows(next.chunk, frames);
+      const { cx, cy } = next.place;
+      const effectBytes = this.effects.addChunk(next.key, cx, cy, next.chunk, frames);
       const frameBytes = frames?.byteLength ?? 0;
-      const shadowBytes = shadows?.gathered.instances.byteLength ?? 0;
       this.meshes.set(next.key, {
         place: next.place,
         mesh,
         strokes,
-        shadows,
         count: instances.byteLength / INSTANCE_BYTES,
-        // Its instances, its ranks and its frames (float32, one a brick), its strokes and its shadows
-        bytes: instances.byteLength + order.byteLength + frameBytes + strokeBytes + shadowBytes,
+        // Its instances, its ranks and its frames (float32, one a brick), its strokes and its effects
+        bytes: instances.byteLength + order.byteLength + frameBytes + strokeBytes + effectBytes,
       });
       this.texts.add(next.place, next.chunk, frames);
       this.chunksVersion += 1;
@@ -1862,7 +1892,7 @@ export class BoardRenderer {
       this.loadedRevs.set(next.key, next.place.rev);
       this.stats.loadedChunks = this.loaded.size;
       this.stats.gpuBytes +=
-        instances.byteLength + order.byteLength + frameBytes + strokeBytes + shadowBytes;
+        instances.byteLength + order.byteLength + frameBytes + strokeBytes + effectBytes;
       this.settle();
     } while (performance.now() - start < UPLOAD_BUDGET_MS);
   }
@@ -1888,24 +1918,6 @@ export class BoardRenderer {
       this.squareLayer.addChild(mesh);
       return [mesh];
     });
-  }
-
-  // A chunk's shadows' mesh, when it has some (docs/specs/shadow-and-image-fill.md), its buffer
-  // uploaded now
-  private addShadows(chunk: LoadedChunk, frames?: Float32Array): DrawnShadows | undefined {
-    const gathered = gatherShadows(chunk, frames);
-
-    if (!gathered) {
-      return undefined;
-    }
-
-    const geometry = liveGeometry(this.kit, gathered.instances, gathered.index.length);
-    const mesh = createShadowMesh(this.kit, geometry);
-    mesh.visible = false;
-    this.gl.buffer.updateBuffer(geometry.getBuffer('aRect'));
-    this.shadowLayer.addChild(mesh);
-
-    return { gathered, instances: chunk.instances, mesh };
   }
 
   // The canvas drawn again at the screen's density when it changes: a window moved to another

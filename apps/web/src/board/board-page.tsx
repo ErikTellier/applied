@@ -743,6 +743,10 @@ function Shell({
       on.restyle(change);
       keyboardBack();
     },
+    onEffects: (list) => {
+      on.setEffects(list);
+      keyboardBack();
+    },
     onMoveToPage: () => {
       on.portalAction('make');
       keyboardBack();

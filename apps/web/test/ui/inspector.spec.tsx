@@ -420,35 +420,7 @@ describe('Inspector, each kind its sections (criterion 1)', () => {
   });
 });
 
-describe('Inspector, the shadow and the picture (docs/specs/shadow-and-image-fill.md)', () => {
-  const none = { none: true, x: 0, y: 0, blur: 0, color: 0 };
-
-  it('offers + alone without a shadow, which gives the Medium one', () => {
-    const calls = shown({ ...BOX, shadow: none });
-
-    expect(sections()).toContain('Shadow');
-    expect(within(section('Shadow')).queryAllByRole('textbox')).toHaveLength(0);
-    fireEvent.click(screen.getByRole('button', { name: 'Add a shadow' }));
-    expect(calls.onEdit).toHaveBeenCalledWith('shadowPreset', 1);
-  });
-
-  it('draws a shadow’s colour and opacity, its offsets and its blur', () => {
-    const calls = shown({ ...BOX, shadow: { none: false, x: 0, y: 4, blur: 12, color: 0 } });
-
-    type(screen.getByRole('textbox', { name: 'Shadow blur' }), '20');
-    expect(calls.onEdit).toHaveBeenCalledWith('shadowBlur', 20);
-    // Held to its range
-    type(screen.getByRole('textbox', { name: 'Shadow Y' }), '200');
-    expect(calls.onEdit).toHaveBeenCalledWith('shadowY', 63);
-    type(screen.getByRole('textbox', { name: 'Shadow colour opacity' }), '40');
-    expect(calls.onEdit).toHaveBeenCalledWith('shadowOpacity', 40);
-    fireEvent.click(screen.getByRole('button', { name: 'Shadow preset: Custom' }));
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Large' }));
-    expect(calls.onEdit).toHaveBeenCalledWith('shadowPreset', 2);
-    fireEvent.click(screen.getByRole('button', { name: 'Remove the shadow' }));
-    expect(calls.onEdit).toHaveBeenCalledWith('shadowNone', true);
-  });
-
+describe('Inspector, the picture (docs/specs/shadow-and-image-fill.md)', () => {
   it('gives the file chosen under the fill’s colours to the boxes', () => {
     const onPictureFill = vi.fn();
     render(

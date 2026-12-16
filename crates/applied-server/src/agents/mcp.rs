@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use super::layout_args;
 use super::{
-    AgentMode, ToolError, ToolResult, board, diagram, page_style, pictures, tools, visual,
+    AgentMode, ToolError, ToolResult, board, diagram, effects, page_style, pictures, tools, visual,
 };
 use crate::http::{App, lock};
 use applied_contracts::brick::{FONT_FAMILIES, FONT_WEIGHTS, MAX_NAME_LENGTH};
@@ -238,6 +238,7 @@ pub const TOOLS: [Tool; 12] = [
                     "stroke": stroke_schema(),
                     "corners": corners_schema(),
                     "shadow": shadow_schema(),
+                    "effects": effects::effects_schema(color_schema()),
                     "x": { "type": "number", "description": "The diagram's top-left corner on the page." },
                     "y": { "type": "number" },
                 },
@@ -465,6 +466,7 @@ fn with_visual(mut fields: Value, without: &[&str]) -> Value {
         "opacity": { "type": "number", "minimum": 0, "maximum": 100, "description": "The fill's, in percent." },
         "stroke": stroke_schema(),
         "shadow": shadow_schema(),
+        "effects": effects::effects_schema(color_schema()),
         "angle": { "type": "number", "minimum": -360, "maximum": 360, "description": "Degrees, clockwise." },
         "image": { "type": "string", "description": "A picture's hash (upload_image): a picture brick's, or a box's fill. \"none\" removes a fill's." },
         "imageFit": { "type": "string", "enum": visual::IMAGE_FIT_NAMES },

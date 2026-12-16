@@ -43,6 +43,7 @@ import {
   paintParts,
   type Chunk,
 } from '@applied/contracts/chunk';
+import { effectsOf, softened } from './effect-kinds.js';
 
 /** The bytes of one instance. */
 export const INSTANCE_BYTES = 32;
@@ -221,6 +222,25 @@ export function fillFlags(shape: number, pictured: boolean, shadow: number): num
   return (
     (pictured && hasImageFill(shape) ? PICTURE_FLAG : 0) |
     (shape === SHAPE_NOTE && shadow !== NO_SHADOW ? OWN_SHADOW_FLAG : 0)
+  );
+}
+
+/**
+ * effectFlags
+ *
+ * Args:    shape: a brick's; pictured: whether it has a picture; styleMore: its look's settings
+ * Returns: PICTURE_FLAG for a body softened by a layer blur (docs/specs/inspector-looks.md, item
+ *          11), which the effects' layer draws whole (board-effects.ts); OWN_SHADOW_FLAG for a note
+ *          with a shadow among its effects; 0 for most bricks
+ */
+export function effectFlags(
+  shape: number,
+  pictured: boolean,
+  styleMore: string | undefined,
+): number {
+  return (
+    (softened(shape, pictured, styleMore) > 0 ? PICTURE_FLAG : 0) |
+    (shape === SHAPE_NOTE && effectsOf(styleMore).drops.length > 0 ? OWN_SHADOW_FLAG : 0)
   );
 }
 
@@ -438,6 +458,17 @@ export function toGpuLayout(chunk: Chunk): ArrayBuffer {
     const i = value(extra, n);
     words[i * (INSTANCE_BYTES / 4) + SHADOW_WORD] = value(shadow, n);
     mark(bytes, i, fillFlags(shapeAt(bytes, i), false, value(shadow, n)));
+  }
+
+  // The bodies softened by their look, the notes with a shadow in it (docs/specs/inspector-looks.md)
+  const { index: styled, style } = chunk.parents;
+
+  for (let n = 0; n < styled.length; n += 1) {
+    if (style[n]) {
+      const i = value(styled, n);
+      const pictured = (chunk.imageIndex[i] ?? NO_IMAGE_INDEX) !== NO_IMAGE_INDEX;
+      mark(bytes, i, effectFlags(shapeAt(bytes, i), pictured, style[n]));
+    }
   }
 
   return buffer;

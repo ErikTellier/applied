@@ -77,6 +77,7 @@ import {
   lookHalves,
   SHADOW_OFFSET,
   shapeAt,
+  effectFlags,
 } from './gpu-layout.js';
 import type { LargeBricks } from './large-bricks.js';
 import type { Rect } from './rect.js';
@@ -897,6 +898,7 @@ export function writeLiveInstance(
     borderHalves(fields.border, fields.borderWidth) |
       (fields.locked ? LOCKED_FLAG : 0) |
       fillFlags(fields.shape, fields.image !== NO_IMAGE, shadow) |
+      effectFlags(fields.shape, fields.image !== NO_IMAGE, fields.styleMore) |
       ((fields.textPx ?? 0) << 8),
   ]);
   // The look (docs/specs/shape-settings.md, more-shapes.md)

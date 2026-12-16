@@ -72,7 +72,7 @@ import {
   CornerChoices,
   FillSection,
   LayoutSection,
-  ShadowSection,
+  EffectsSection,
   StrokeSection,
   TextSection,
   type Edit,
@@ -416,7 +416,7 @@ function ColumnWidths({
  * Returns: a frame's sections in the canvas's order; in Simplified, its corners in place of its
  *          Layout
  */
-export function FramePanel({ state, edit }: PanelProps): ReactElement {
+export function FramePanel({ state, edit, actions }: PanelProps): ReactElement {
   const simplified = useSimplified();
 
   return (
@@ -435,7 +435,7 @@ export function FramePanel({ state, edit }: PanelProps): ReactElement {
       <LayoutSection state={state} edit={edit} turns={false} corners />
       <FillSection state={state} edit={edit} />
       <StrokeSection state={state} edit={edit} />
-      <ShadowSection state={state} edit={edit} />
+      <EffectsSection state={state} set={actions.onEffects} />
       <TextSection state={state} edit={edit} title />
     </>
   );
