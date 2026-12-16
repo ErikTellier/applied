@@ -7,6 +7,13 @@ import {
   BORDER_THIN,
   MAX_BORDER_HALVES,
 } from '@applied/contracts/brick';
+import {
+  ALL_SIDES,
+  SIDE_BOTTOM,
+  SIDE_LEFT,
+  SIDE_RIGHT,
+  SIDE_TOP,
+} from '@applied/contracts/style-more';
 import type { Common, InspectorState } from '../../board/inspector-state.js';
 import {
   ColourRow,
@@ -19,8 +26,12 @@ import {
   PlusIcon,
   Row,
   Section,
+  Spacer,
+  type IconChoice,
 } from './controls.js';
 import { useSimplified } from '../shell/mode.js';
+import { SIDE_ICONS } from './look-icons.js';
+import { useRestyle } from './restyle.js';
 import { Swatches } from './swatches.js';
 import { type Edit, COLORS } from './shared.js';
 
@@ -30,6 +41,14 @@ export const BORDER_WIDTHS = [
   { label: 'Thin', value: BORDER_THIN },
   { label: 'Thick', value: BORDER_THICK },
 ];
+
+// The sides it is drawn on (docs/specs/inspector-looks.md, item 7)
+const SIDES: readonly IconChoice<number>[] = [
+  { label: 'Top side', value: SIDE_TOP },
+  { label: 'Right side', value: SIDE_RIGHT },
+  { label: 'Bottom side', value: SIDE_BOTTOM },
+  { label: 'Left side', value: SIDE_LEFT },
+].map((side, i) => ({ ...side, icon: SIDE_ICONS[i] ?? <></> }));
 
 /** The lines' styles the Text section toggles (docs/specs/rich-text.md, item 5); a title line is
  * Ctrl+Alt+1, the menu's headings sizing the whole text. */
@@ -43,7 +62,8 @@ export const BORDER_WIDTHS = [
  *
  * Returns: the border's colour, − beside it taking the border away, its width (any half unit, its
  *          presets behind the chevron) and its style; with none, + alone in its title. Its colour is
- *          its own (docs/specs/stroke-colour.md). In Simplified, its colours as swatches and its style
+ *          its own (docs/specs/stroke-colour.md). In Simplified, its colours as swatches and its style.
+ *          Under it, a rectangle's or a frame's sides, pressed when drawn
  */
 export function StrokeSection({
   state,
@@ -56,6 +76,8 @@ export function StrokeSection({
 }): ReactElement {
   const none = state.borderWidth === 0;
   const simplified = useSimplified();
+  const restyle = useRestyle();
+  const sides = state.looks?.sides;
   const colour: ColourProps = {
     label: 'Stroke colour',
     field: 'color',
@@ -111,6 +133,30 @@ export function StrokeSection({
           ) : (
             <span className="insp-grow" />
           )}
+        </Row>
+      )}
+      {!none && !simplified && sides !== undefined && (
+        <Row>
+          <IconChoices
+            label="Stroke sides"
+            value={sides}
+            choices={SIDES}
+            pressed={({ value }) => sides !== 'mixed' && (sides & (value ?? 0)) !== 0}
+            choose={(side) => {
+              if (sides === side) {
+                // The last one gone, there is no stroke
+                remove.press();
+              } else {
+                restyle((style) => {
+                  const now = style.sides ?? ALL_SIDES;
+                  return {
+                    style: { ...style, sides: sides === 'mixed' ? now | side : now ^ side },
+                  };
+                });
+              }
+            }}
+          />
+          <Spacer />
         </Row>
       )}
     </Section>

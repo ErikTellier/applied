@@ -13,7 +13,9 @@ import {
   type Shadow,
 } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
+import { formatStyle } from '@applied/contracts/style-more';
 import type { BrickEdit } from './board-editor.js';
+import { pictureOver } from './fill-list.js';
 import { target } from './selection.js';
 import { holdsShadow } from './shadows.js';
 
@@ -228,7 +230,16 @@ export function pictureEdits(
 export function fillPictureEdits(bricks: readonly Picked[], hash: string): BrickEdit[] {
   return bricks
     .filter(({ fields }) => hasImageFill(fields.shape) && !fields.locked && fields.image !== hash)
-    .map(({ key }) => ({ op: 'update', id: target(key), fields: { image: hash } }));
+    .map(({ key, fields }) => {
+      // Over the fills that would hide it (docs/specs/inspector-looks.md, item 3)
+      const style = pictureOver(fields);
+
+      return {
+        op: 'update',
+        id: target(key),
+        fields: { image: hash, ...(style ? { styleMore: formatStyle(style) } : {}) },
+      };
+    });
 }
 
 /** A value the bricks share, or 'mixed' (as inspector-state.ts's Common). */

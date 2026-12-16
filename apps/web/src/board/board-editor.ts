@@ -1147,7 +1147,11 @@ export class BoardEditor {
 
     this.clippedAt = holding;
 
-    if (clips.clipping === 0 && !this.arrowsClipped && this.hiddenRead.ends.length === 0) {
+    if (
+      clips.clipping + clips.fading === 0 &&
+      !this.arrowsClipped &&
+      this.hiddenRead.ends.length === 0
+    ) {
       return;
     }
 

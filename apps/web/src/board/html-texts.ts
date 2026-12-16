@@ -160,6 +160,7 @@ interface Shown {
   content: string;
   place: string;
   clip: string;
+  fade: number;
   mask: string;
   seen: number;
 }
@@ -284,6 +285,7 @@ export class HtmlTexts {
         masked && (covers.length > 0 || !cut) ? maskOf(brick, covers) : '',
         originX,
         originY,
+        source.fadeAt?.(brick) ?? 1,
         font,
       );
       this.count += written ? 1 : 0;
@@ -294,7 +296,7 @@ export class HtmlTexts {
 
     for (const shownLabel of this.labels) {
       if (shownLabel.key !== edited) {
-        this.writeLabel(shownLabel, originX, originY);
+        this.writeLabel(shownLabel, originX, originY, source.clips?.fadeOf?.(shownLabel.clip) ?? 1);
         this.count += 1;
       }
     }
@@ -330,11 +332,20 @@ export class HtmlTexts {
     return this.mode;
   }
 
+  // An element drawn at its brick's opacity (docs/specs/inspector-looks.md, item 8)
+  private fade(shown: Shown, fade: number): void {
+    if (shown.fade !== fade) {
+      shown.fade = fade;
+      shown.element.style.opacity = fade === 1 ? '' : String(fade);
+    }
+  }
+
   // A label's element made or kept, its lines, place and colour written where they changed
   private writeLabel(
     { key, label, selected, clips }: ShownLabel,
     originX: number,
     originY: number,
+    fade: number,
   ): void {
     const { layout } = label;
     const content = `${String(label.textSize)}|${String(label.lineHeight)}|${label.text}|${selected ? '1' : '0'}|${String(label.color)}`;
@@ -350,11 +361,12 @@ export class HtmlTexts {
       // Its arrow, for the tests
       element.dataset['arrow'] = key;
       this.layer.appendChild(element);
-      shown = { element, content: '', place: '', clip: '', mask: '', seen: 0 };
+      shown = { element, content: '', place: '', clip: '', mask: '', fade: 1, seen: 0 };
       this.shown.set(id, shown);
     }
 
     shown.seen = this.frame;
+    this.fade(shown, fade);
     const { element } = shown;
 
     if (shown.content !== content) {
@@ -401,6 +413,7 @@ export class HtmlTexts {
     mask: string,
     originX: number,
     originY: number,
+    fade: number,
     { measure, faces }: NonNullable<TextsFrame['font']>,
   ): boolean {
     const { textSize, align } = letteringOfBrick(brick);
@@ -449,11 +462,12 @@ export class HtmlTexts {
       // Its brick, for the tests
       element.dataset['key'] = brick.key;
       this.layer.appendChild(element);
-      shown = { element, content: '', place: '', clip: '', mask: '', seen: 0 };
+      shown = { element, content: '', place: '', clip: '', mask: '', fade: 1, seen: 0 };
       this.shown.set(brick.key, shown);
     }
 
     shown.seen = this.frame;
+    this.fade(shown, fade);
     const { element } = shown;
 
     if (layout) {

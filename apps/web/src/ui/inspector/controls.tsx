@@ -188,18 +188,34 @@ export function Popover({
   const [place, setPlace] = useState<{ left: number; top: number }>({ left: 0, top: 0 });
 
   useLayoutEffect(() => {
-    const box = anchor?.getBoundingClientRect();
-    const width = panel.current?.offsetWidth ?? 0;
-    const height = panel.current?.offsetHeight ?? 0;
+    const put = (): void => {
+      const box = anchor?.getBoundingClientRect();
+      const width = panel.current?.offsetWidth ?? 0;
+      const height = panel.current?.offsetHeight ?? 0;
 
-    if (box) {
-      const below = box.bottom + 4;
-      const room = below + height <= window.innerHeight - 8;
-      setPlace({
-        left: Math.max(8, Math.min(box.right - width, window.innerWidth - width - 8)),
-        top: room ? below : Math.max(8, box.top - 4 - height),
-      });
+      if (box) {
+        const below = box.bottom + 4;
+        const room = below + height <= window.innerHeight - 8;
+        setPlace({
+          left: Math.max(8, Math.min(box.right - width, window.innerWidth - width - 8)),
+          top: room ? below : Math.max(8, box.top - 4 - height),
+        });
+      }
+    };
+
+    put();
+
+    // Placed again when what it holds grows: a picker unfolded, an editor that has just come
+    if (!panel.current || typeof ResizeObserver === 'undefined') {
+      return;
     }
+
+    const watch = new ResizeObserver(put);
+    watch.observe(panel.current);
+
+    return () => {
+      watch.disconnect();
+    };
   }, [anchor]);
 
   useEffect(() => {
@@ -931,6 +947,30 @@ export interface ColourProps {
 }
 
 /**
+ * ColourChoices
+ *
+ * Args:    see ColourProps
+ * Returns: the colours to choose from: the page's, the theme's, the board's own and +
+ */
+export function ColourChoices({
+  field,
+  kind = field,
+  value,
+  entries,
+  palette,
+  prefix,
+  set,
+}: ColourProps): ReactElement {
+  return (
+    <>
+      <PageColours row={PAINT_ROWS[kind]} field={field} value={value} onPick={set} />
+      <Palette label={palette} prefix={prefix} entries={entries} value={value} choose={set} />
+      <CustomColours field={field} value={value} onPick={set} />
+    </>
+  );
+}
+
+/**
  * ColourPopover
  *
  * Args:    see ColourProps; anchor: the button it opens from; more: an entry under the colours, for
@@ -939,34 +979,17 @@ export interface ColourProps {
  */
 export function ColourPopover({
   anchor,
-  label,
-  field,
-  kind = field,
-  value,
-  entries,
-  palette,
-  prefix,
-  set,
   more,
   onClose,
+  ...colour
 }: ColourProps & {
   anchor: HTMLElement | null;
   more?: { label: string; press: () => void } | undefined;
   onClose: () => void;
 }): ReactElement {
   return (
-    <Popover anchor={anchor} label={`${label} colours`} onClose={onClose}>
-      <PageColours row={PAINT_ROWS[kind]} field={field} value={value} onPick={set} />
-      <Palette
-        label={palette}
-        prefix={prefix}
-        entries={entries}
-        value={value}
-        choose={(index) => {
-          set(index);
-        }}
-      />
-      <CustomColours field={field} value={value} onPick={set} />
+    <Popover anchor={anchor} label={`${colour.label} colours`} onClose={onClose}>
+      <ColourChoices {...colour} />
       {more && (
         <button
           type="button"
@@ -1056,8 +1079,13 @@ export function ColourRow({
   );
 }
 
-// The opacity in a colour's row: a short number in %, typed
-function OpacityField({
+/**
+ * OpacityField
+ *
+ * Args:    label: its name; value: the opacity in percent, or 'mixed'; set: called with it typed
+ * Returns: the opacity in a colour's row: a short number in %, typed
+ */
+export function OpacityField({
   label,
   value,
   set,

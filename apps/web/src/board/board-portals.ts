@@ -96,6 +96,7 @@ export class BoardPortals {
    *   - editing:   the brick whose text is open: a card's name is not drawn under its field
    *   - clipsOf:   the outlines a card is seen through, by its key
    *                (docs/specs/layouts-without-limits.md, step 3)
+   *   - fadeOf:    the opacity a card is drawn at, by its key (docs/specs/inspector-looks.md)
    * Returns: the cards drawn
    * Purpose: places a tile over each card of the level on the screen, and the card the page was
    *          entered through over its contents while they load or fade in
@@ -109,6 +110,7 @@ export class BoardPortals {
     fade = 0,
     editing?: string,
     clipsOf: (card: string) => readonly ClipBox[] = () => [],
+    fadeOf: (card: string) => number = () => 1,
   ): number {
     let calls = 0;
     const seen = new Set<string>();
@@ -137,8 +139,9 @@ export class BoardPortals {
         this.tiles.set(entry.card, tile);
       }
 
-      this.place(tile, entry, entry.width, entry.height, x, y, view.scale, 1);
-      this.cut(tile, clipsOf(entry.key === '' ? entry.card : entry.key), entry, view, viewport);
+      const key = entry.key === '' ? entry.card : entry.key;
+      this.place(tile, entry, entry.width, entry.height, x, y, view.scale, fadeOf(key));
+      this.cut(tile, clipsOf(key), entry, view, viewport);
       tile.name.visible = tile.named && editing !== entry.card && editing !== entry.key;
       calls += 1;
     }

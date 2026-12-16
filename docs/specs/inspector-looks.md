@@ -230,3 +230,38 @@ once, each on its own branch from it, merged one after another.
 - E2E: a gradient made, reloaded, undone; a side taken off; corners one by one on a frame that clips; a frame
   faded; a child pinned right while its frame is dragged wider; a text cut at two lines.
 - In the running app: the gallery's "Visual POC" gains the nine use cases, looked at in both modes.
+
+## As built, step 1
+
+Items 1 to 8, with what items 19 to 21 ask of them.
+
+- **Where it lives.** The page: `board-styled.ts` (the layer), `style-table.ts` (the shared texture),
+  `styled-bricks.ts` (which bricks leave the mesh), `styles-glsl.ts`, `fill-list.ts` and `look-state.ts` (the
+  fills as one list, what several bricks share), `crop.ts`; in the inspector `look-list.tsx` (the list, which
+  knows nothing of fills: the effects can take it), `gradient-editor.tsx`, `restyle.ts`. The server:
+  `looks.rs` (the same outlines, sides and fills for the preview and the thumbnails),
+  `agents/looks.rs`. Both languages: `board.corners.ts`, `corners.rs`.
+- **What leaves the mesh.** A listed fill, corners, sides or a flip that changes what is drawn. A hidden fill
+  alone, an opacity alone, and what a shape does not take leave the brick where it was.
+- **Four fills in all**, the first one included, in the inspector and for the agents. `styleMore` itself could
+  hold four over the first.
+- **An object's opacity** is a slot of the clips' table, made for a frame and an opacity and shared by the
+  bricks that have both. On the server it is one more clip, without edges, in the brick's chain.
+- **Flip:** a rectangle, ellipse, diamond or figure, a picture and an icon. Not a note nor a frame: a note's
+  shadow and a frame's title have a side. The hover's outline follows the flip. **Arrows do not yet:** one tied
+  to a flipped figure ends on the outline it had before, as its ends read the packed look alone.
+- **The last side taken off takes the stroke off**, and "+" gives it back with its four sides.
+- **Crop:** a double press opens it on a picture, and on a box filled with one that has no text; on a
+  box with a text it writes, as before, and the button in the row crops. A picture seen whole ("Contain") has
+  nothing to crop: the button says so.
+- **The agents' `fills`** is the whole list, the lowest first. Read back, it replaces `fill` and
+  `opacity` when there is more than one colour to say. `fill` alone still sets the first fill; `opacity` alone is
+  refused when that first fill is a gradient, whose stops have their own.
+- **The preview's pictures:** baked again after a change, a picture is now its average colour, as
+  after a seed. It was black, or the box's own fill.
+- **The inspector left the first script.** The page only needed the name of what is selected, and held the
+  whole inspector for it: the name has its own file (`selection-tab.ts`) and the inspector loads with its
+  panel. First JavaScript, gzipped: 411.9 kB before, 404.2 kB after.
+- **Checked:** the diagrams' gallery and a board of 3 000 bricks drawn by the front of before and by this one
+  are the same to the pixel, at three zooms each.
+- **Left to the merge:** the gallery's nine use cases and the bench's two scenarios.

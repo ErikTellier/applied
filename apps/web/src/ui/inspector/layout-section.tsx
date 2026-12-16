@@ -18,9 +18,12 @@ import {
   MAX_SLANT,
   PILL_RADIUS,
 } from '@applied/contracts/look';
+import type { Corners } from '@applied/contracts/corners';
+import { FLIP_ACROSS, FLIP_DOWN, MAX_CORNER } from '@applied/contracts/style-more';
 import { DOT_FORM, SHAPE_FORMS } from '../../board/inspector-edits.js';
 import { OWN_SIDE } from '../../board/layout-edits.js';
-import type { ChildState, InspectorState } from '../../board/inspector-state.js';
+import type { ChildState, Common, InspectorState } from '../../board/inspector-state.js';
+import { cornersOf, type LookState } from '../../board/look-state.js';
 import { AlignEndIcon, AlignMiddleIcon, AlignStartIcon, AlignStretchIcon } from '../icons.js';
 import {
   IconButton,
@@ -35,6 +38,8 @@ import {
   type MenuEntry,
 } from './controls.js';
 import { useSimplified } from '../shell/mode.js';
+import { CORNER_ICONS, CornersApartIcon, FlipAcrossIcon, FlipDownIcon } from './look-icons.js';
+import { useRestyle } from './restyle.js';
 import { type Edit, percents } from './shared.js';
 
 /** A rectangle's corners as icons, presets of their radius in units (docs/specs/shape-settings.md). */
@@ -240,7 +245,7 @@ export function CornerChoices({
   return rounds(state) ? (
     <IconChoices
       label="Corners"
-      value={state.radius}
+      value={state.looks?.apart === true ? 'mixed' : state.radius}
       choices={CORNERS}
       choose={(value) => {
         edit('lookCorners', value);
@@ -248,6 +253,96 @@ export function CornerChoices({
     />
   ) : null;
 }
+
+// The four corners' one radius, or 'mixed'
+const oneOf = (corners: Common<Corners>): Common<number> =>
+  corners !== 'mixed' && corners.every((radius) => radius === corners[0]) ? corners[0] : 'mixed';
+
+// The corners as they lie, two a row, by their place in a look's: the top left one first, clockwise
+const CORNER_ROWS = [
+  [
+    { label: 'Top left corner', at: 0 },
+    { label: 'Top right corner', at: 1 },
+  ],
+  [
+    { label: 'Bottom left corner', at: 3 },
+    { label: 'Bottom right corner', at: 2 },
+  ],
+] as const;
+
+// The corners one by one (docs/specs/inspector-looks.md, item 4)
+function CornerFields({ corners }: { corners: Common<Corners> }): ReactElement {
+  const restyle = useRestyle();
+
+  return (
+    <>
+      {CORNER_ROWS.map((row) => (
+        <Row key={row[0].at}>
+          {row.map(({ label, at }) => (
+            <NumberField
+              key={at}
+              label={label}
+              lead={CORNER_ICONS[at]}
+              value={corners === 'mixed' ? 'mixed' : corners[at]}
+              min={0}
+              max={MAX_CORNER}
+              set={(radius) => {
+                restyle((style, fields) => {
+                  const next = cornersOf(fields, style).map((one, i) => (i === at ? radius : one));
+                  return { style: { ...style, corners: next as unknown as Corners } };
+                });
+              }}
+            />
+          ))}
+          <Spacer />
+        </Row>
+      ))}
+    </>
+  );
+}
+
+// What applies to the whole object (docs/specs/inspector-looks.md, items 6 and 8): its opacity, with
+// what it holds, and its flips
+function WholeRow({ looks }: { looks: LookState }): ReactElement {
+  const restyle = useRestyle();
+  const { flip, opacity } = looks;
+
+  return (
+    <Row>
+      <NumberField
+        label="Opacity"
+        lead={<ICONS.opacity />}
+        value={opacity}
+        unit=" %"
+        min={0}
+        max={100}
+        presets={percents([100, 75, 50, 25])}
+        set={(percent) => {
+          restyle((style) => ({ style: { ...style, opacity: percent } }));
+        }}
+      />
+      <span className="insp-whole">
+        {(flip === undefined ? [] : FLIPS).map(({ label, value, icon }) => (
+          <IconButton
+            key={value}
+            label={label}
+            icon={icon}
+            pressed={flip !== 'mixed' && ((flip ?? 0) & value) !== 0}
+            press={() => {
+              restyle((style) => ({ style: { ...style, flip: (style.flip ?? 0) ^ value } }));
+            }}
+          />
+        ))}
+      </span>
+      <Spacer />
+    </Row>
+  );
+}
+
+const FLIPS = [
+  { label: 'Flip left to right', value: FLIP_ACROSS, icon: <FlipAcrossIcon /> },
+  { label: 'Flip top to bottom', value: FLIP_DOWN, icon: <FlipDownIcon /> },
+];
 
 /**
  * LayoutSection
@@ -265,8 +360,9 @@ export function CornerChoices({
  *          its menu: docs/specs/frame-sizing.md; the bounds set there under them, then the cells it
  *          takes and its own alignment: docs/specs/layouts-without-limits.md, step 4); the angle and a quarter turn; a rectangle's
  *          corners as a field and four icons, then its slant and points; beside a frame's corners,
- *          whether it clips what it holds (docs/specs/layouts-without-limits.md, item 12); nothing
- *          in Simplified
+ *          whether it clips what it holds (docs/specs/layouts-without-limits.md, item 12); the
+ *          corners one by one behind a button, the whole object's opacity and its flips
+ *          (docs/specs/inspector-looks.md); nothing in Simplified
  */
 export function LayoutSection({
   state,
@@ -286,6 +382,10 @@ export function LayoutSection({
   // The lock's own state, its default by kind (a picture and an icon keep their ratio)
   const [ratio, setRatio] = useState(state.ratio);
   const simplified = useSimplified();
+  const { looks } = state;
+  // Opened by its button, and from the start for corners set one by one
+  const [byCorner, setByCorner] = useState<boolean | undefined>(undefined);
+  const apart = byCorner ?? looks?.apart === true;
   const free = state.texts;
   const auto = free && state.autoWidth === true && !state.sizing;
   const degrees = state.angle === 'mixed' ? 'mixed' : Math.round(state.angle * 360) % 360;
@@ -401,7 +501,7 @@ export function LayoutSection({
             <NumberField
               label="Corners"
               lead={<ICONS.corners />}
-              value={state.radius}
+              value={looks?.apart === true && looks.corners ? oneOf(looks.corners) : state.radius}
               min={0}
               max={PILL_RADIUS}
               presets={CORNERS.map(({ label, value }) => ({ label, value: value ?? 0 }))}
@@ -449,9 +549,22 @@ export function LayoutSection({
       {rounded && (
         <Row>
           <CornerChoices state={state} edit={edit} />
-          <Spacer />
+          {looks?.corners ? (
+            <IconButton
+              label="Corners one by one"
+              icon={<CornersApartIcon />}
+              pressed={apart}
+              press={() => {
+                setByCorner(!apart);
+              }}
+            />
+          ) : (
+            <Spacer />
+          )}
         </Row>
       )}
+      {rounded && apart && looks?.corners && <CornerFields corners={looks.corners} />}
+      {looks && <WholeRow looks={looks} />}
       {slanted && (
         <Row>
           <NumberField

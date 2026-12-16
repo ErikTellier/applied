@@ -36,6 +36,7 @@ import {
   styleParts,
 } from '@applied/contracts/chunk';
 import { STROKE_HIGHLIGHTER, toBase64 } from '@applied/contracts/stroke';
+import { parseStyle } from '@applied/contracts/style-more';
 import { LIVE_INSTANCE_BYTES } from './board-bricks.js';
 import { ClipTable, type ClipBox } from './clips.js';
 import {
@@ -81,6 +82,7 @@ import {
 import type { LargeBricks } from './large-bricks.js';
 import type { Rect } from './rect.js';
 import { KIND_HIDDEN, setStrokeKind, type ChunkStrokes } from './stroke-shape.js';
+import { drawnStyled } from './styled-bricks.js';
 
 // The floats of a live instance, and those of a chunk's
 const LIVE_FLOATS = LIVE_INSTANCE_BYTES / 4;
@@ -122,6 +124,9 @@ export interface BakedChunk {
   /** The slot of each brick's frame in the clips' table (ClipTable.chunkSlots), none when no frame
    * holds any of them. */
   frames?: Float32Array | undefined;
+  /** The places of its bricks' styles in the table of the styles, by their index (style-table.ts):
+   * those drawn with one alone. */
+  styles?: ReadonlyMap<number, number> | undefined;
 }
 
 /**
@@ -130,7 +135,8 @@ export interface BakedChunk {
  * Usage:  a brick of the live layer: its key (`#id` for a saved brick, the page's reference for
  * one created and not saved yet), its id once known, its state (null once deleted), the number
  * of its last change saved (0 while none is), its rank (its order, the last known while deleted),
- * the slot of the frame it is drawn within (clips.ts, 0 for none) and where its baked copy is hidden.
+ * the slot of the frame it is drawn within (clips.ts, 0 for none), its style's place in the table of
+ * the styles (set by the styled layer, 0 for none) and where its baked copy is hidden.
  */
 export interface LiveBrick {
   key: string;
@@ -140,6 +146,7 @@ export interface LiveBrick {
   rank: number;
   slot: number;
   clip: number;
+  style?: number;
   hidden: Hidden | undefined;
 }
 
@@ -344,10 +351,37 @@ export class LiveLayer {
    * Args:    key: a brick's; brick: the frame it is in, and whether it is hidden
    * Returns: the outlines it is seen through, the innermost first; none for most
    */
-  clipsAt(key: string, brick: Pick<BrickFields, 'parent' | 'hidden'>): readonly ClipBox[] {
+  clipsAt(
+    key: string,
+    brick: Pick<BrickFields, 'parent' | 'hidden' | 'styleMore'>,
+  ): readonly ClipBox[] {
     return this.clips.clipping === 0
       ? NO_CLIPS
       : this.clips.clipsOf(this.clips.slotFor(key, brick));
+  }
+
+  /**
+   * fadeAt
+   *
+   * Args:    brick: a live brick by its key and its fields, or a chunk's by its chunk and index
+   * Returns: the opacity it is drawn at (docs/specs/inspector-looks.md, item 8), its own times those
+   *          of the frames that hold it: for what the browser draws, the shaders reading the table
+   */
+  fadeAt(brick: {
+    key: string;
+    fields?: BrickFields | undefined;
+    chunk?: BakedChunk | undefined;
+    index: number;
+  }): number {
+    if (this.clips.fading === 0) {
+      return 1;
+    }
+
+    return this.clips.fadeOf(
+      brick.fields
+        ? this.clips.slotFor(brick.key, brick.fields)
+        : (brick.chunk?.frames?.[brick.index] ?? 0),
+    );
   }
 
   /** The outlines a brick of a loaded chunk is seen through, by its index in it. */
@@ -505,6 +539,7 @@ export class LiveLayer {
         rank: fields?.order ?? 0,
         slot: -1,
         clip: 0,
+        style: 0,
         hidden: undefined,
       };
       this.bricks.set(key, brick);
@@ -896,7 +931,12 @@ export function writeLiveInstance(
     angleStep(fields.angle),
     borderHalves(fields.border, fields.borderWidth) |
       (fields.locked ? LOCKED_FLAG : 0) |
-      fillFlags(fields.shape, fields.image !== NO_IMAGE, shadow) |
+      fillFlags(
+        fields.shape,
+        fields.image !== NO_IMAGE,
+        shadow,
+        drawnStyled(fields.shape, fields.look ?? 0, parseStyle(fields.styleMore)),
+      ) |
       ((fields.textPx ?? 0) << 8),
   ]);
   // The look (docs/specs/shape-settings.md, more-shapes.md)

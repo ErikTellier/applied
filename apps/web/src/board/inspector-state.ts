@@ -4,6 +4,7 @@
 // alone (docs/specs/inspector-figma.md, item 2: W, H, X and Y). The
 // strokes selected show their width and kind (docs/specs/pencil.md), and the Pencil's own card its
 // settings while the tool is on.
+import { lookStateOf, type LookState } from './look-state.js';
 import { HEAD_NONE, ROUTE_CURVED, ROUTE_ELBOW } from '@applied/contracts/arrow';
 import {
   borderHalves,
@@ -129,6 +130,8 @@ export interface InspectorState {
   layoutMore: Common<string>;
   /** What the looks say past the columns (docs/specs/inspector-looks.md), '' for nothing. */
   styleMore: Common<string>;
+  /** The same, as the sections show it. */
+  looks?: LookState | undefined;
   /** The rectangles' corners' radius in units (PILL_RADIUS for a pill), slant and points in
    * percents of the height (docs/specs/shape-settings.md, item 8; free-values.md): shown when
    * every brick is a rectangle (the radius, for frames too), today's values otherwise. */
@@ -403,6 +406,7 @@ export function inspectorStateOf(
       : 0,
     layoutMore: common(bricks.map((brick) => formatMore(frameMore(parseMore(brick.layoutMore))))),
     styleMore: common(bricks.map((brick) => brick.styleMore ?? '')),
+    looks: lookStateOf(bricks),
     portal: bricks.length === 1 && bricks[0]?.shape === SHAPE_CARD ? (bricks[0].inside ?? 0) : 0,
     ...looksOf(bricks),
     ...boxesOf(bricks),

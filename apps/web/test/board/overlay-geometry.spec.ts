@@ -231,6 +231,15 @@ describe('figureHalo (docs/specs/more-shapes.md)', () => {
     }
   });
 
+  it('flips with its figure, across or down', () => {
+    const still = figureHalo(box, look, box, 1).flat();
+    const across = figureHalo(box, look, box, 1, 0, 1).flat();
+    const middle = 2 * box.x + box.width;
+    expect(across).toHaveLength(still.length);
+    expect(across[0]).toBeCloseTo(middle - (still[0] ?? 0));
+    expect(across[1]).toBeCloseTo(still[1] ?? 0);
+  });
+
   it('turns with its brick about its centre', () => {
     const [still] = figureHalo(box, look, box, 1);
     const [turned] = figureHalo(box, look, box, 1, 0.5);

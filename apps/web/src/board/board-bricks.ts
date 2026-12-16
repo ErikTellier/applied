@@ -25,6 +25,7 @@
 // for every brick, and would write its depth over the texts and the pictures it falls on. A box
 // filled with a picture is left to the pictures' layer, which draws it whole with this shader.
 import { Buffer, BufferUsage, Geometry, GlProgram, Mesh, Shader, State } from 'pixi.js';
+import { ALL_SIDES } from '@applied/contracts/style-more';
 import { clippedFragment, clippedVertex, clipResources } from './clips-glsl.js';
 import { DEPTH_GLSL } from './depth.js';
 import {
@@ -38,6 +39,7 @@ import {
   SHADOW_OFFSET,
 } from './gpu-layout.js';
 import { boardPaints, PALETTES_GLSL } from './palette-glsl.js';
+import { STYLES_GLSL } from './styles-glsl.js';
 
 // The quad's corners (a unit square) and its two triangles
 const QUAD_CORNERS = Float32Array.of(0, 0, 1, 0, 1, 1, 0, 1);
@@ -52,7 +54,9 @@ const QUAD_TRIANGLES = Uint16Array.of(0, 1, 2, 0, 2, 3);
 // picture follow a brick's outline to the bit: the bricks' own, with no define; the shadows', with
 // SHADOW_PASS, whose quad is the brick widened by its shadow's reach; and the boxes' filled with a
 // picture, with PICTURE_FILL. The bricks' own holds none of the others' work: a million bricks pay
-// nothing for the shadows they do not have
+// nothing for the shadows they do not have. STYLED adds to any of them what a brick's style says past
+// its columns (docs/specs/inspector-looks.md): its fills, its corners and sides one by one, its flip,
+// read from the table of the styles (styles-glsl.ts)
 const VERTEX = /* glsl */ `
 in vec2 aPosition;
 in vec4 aRect;
@@ -72,6 +76,10 @@ in vec2 aLook;
 // its colour (docs/specs/shadow-and-image-fill.md), normalised
 in vec4 aShadow;
 #endif
+#ifdef STYLED
+// Its style's place in the table
+in float aStyled;
+#endif
 #ifdef PICTURE_FILL
 // The picture's average colour, and the share of it a box's sides span: past 1, it is contained
 in vec4 aAverage;
@@ -85,6 +93,16 @@ uniform mat3 uTransformMatrix;
 ${DEPTH_GLSL}
 
 ${PALETTES_GLSL}
+
+#ifdef STYLED
+${STYLES_GLSL}
+flat out highp float vStyled;
+// Its four corners' radii as drawn, below 0 when its look's one says them all
+flat out vec4 vCorners;
+// The four radii its sides stop at, whatever says them, and the sides drawn, as bits
+flat out vec4 vRounds;
+flat out float vSides;
+#endif
 
 out vec2 vLocal;
 flat out vec2 vHalf;
@@ -422,6 +440,35 @@ void main() {
     outlineOf(rounding, share, pointed, figure, aRect.zw, region, radius);
   }
 
+#ifdef STYLED
+  vStyled = aStyled;
+  vec4 marks = styleTexel(int(aStyled + 0.5), 1);
+  vCorners = vec4(-1.0);
+  vSides = ${ALL_SIDES.toFixed(1)};
+  bool plain = shape == 4 || (shape == 0 && share == 0.0 && pointed == 0.0 && figure == 0);
+  // Mirrored in its own frame: the fragment stage draws every part of it from there. A note and a
+  // frame are not flipped
+  vec2 mirror = shape == 2 || shape == 4
+    ? vec2(1.0)
+    : 1.0 - 2.0 * vec2(float(int(marks.y) & 1), float((int(marks.y) >> 1) & 1));
+
+  if (plain) {
+    vec4 asked = styleTexel(int(aStyled + 0.5), 0);
+    vRounds = vec4(outlined ? radius : shape == 4 ? 0.0 : min(8.0, min(aRect.z, aRect.w) * 0.5));
+    vSides = marks.x;
+
+    // As cornersIn (board.corners.ts): shrunk together when two do not fit along a side
+    if (asked.x >= 0.0) {
+      vec4 along = asked + asked.yzwx;
+      vec4 fits = aRect.zwzw / max(along, vec4(1e-6));
+      vCorners = asked * min(1.0, min(min(fits.x, fits.y), min(fits.z, fits.w)));
+      vRounds = vCorners;
+    }
+  }
+#else
+  const vec2 mirror = vec2(1.0);
+#endif
+
   vPoly0 = vec4(region[0], region[1]);
   vPoly1 = vec4(region[2], region[3]);
   vPoly2 = vec4(region[4], region[5]);
@@ -441,10 +488,18 @@ void main() {
   }
 #elif defined(PICTURE_FILL)
   vSpan = aSpan;
-  vUv = offset / aRect.zw * aSpan + 0.5;
+  vUv = offset * mirror / aRect.zw * aSpan + 0.5;
+#ifdef STYLED
+  // Its crop: a share of the way from the picture's start to its end, what the box spans left out
+  vec4 crop = styleTexel(int(aStyled + 0.5), 2);
+
+  if (crop.w > 0.5) {
+    vUv += (crop.xy - 0.5) * (1.0 - aSpan);
+  }
+#endif
   vAverage = aAverage.rgb;
   vOpacity = opacity;
-#else
+#elif !defined(STYLED_ONLY)
   // A free text (docs/specs/free-text.md, its lettering's bit 5) has no body, and a stroke
   // (docs/specs/pencil.md, bit 7), a picture or an icon is drawn apart (board-strokes.ts): its quad
   // is put out of the clip space, so no fragment is drawn and no branch is added per pixel. So is a
@@ -454,7 +509,7 @@ void main() {
   }
 #endif
 
-  vLocal = offset;
+  vLocal = offset * mirror;
   vHalf = aRect.zw * 0.5;
   vScale = scale;
   // The fill's and the colour's paints, the theme's or the board's own
@@ -489,6 +544,12 @@ flat in vec4 vPoly0;
 flat in vec4 vPoly1;
 flat in vec4 vPoly2;
 flat in vec3 vLook;
+#ifdef STYLED
+flat in highp float vStyled;
+flat in vec4 vCorners;
+flat in vec4 vRounds;
+flat in float vSides;
+#endif
 
 out vec4 finalColor;
 
@@ -503,6 +564,29 @@ float roundedBox(vec2 p, vec2 h, float r) {
   vec2 q = abs(p) - h + r;
   return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
 }
+
+#ifdef STYLED
+// The corners' places from the centre, the top left one first and clockwise
+const vec2 CORNERS[4] = vec2[4](vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(1.0, 1.0), vec2(-1.0, 1.0));
+
+// The signed distance from p to a box of half size h whose four corners have each its radius. One may
+// be longer than half a side: a corner is round over its own square, wherever the centre lies
+float corneredBox(vec2 p, vec2 h, vec4 radii) {
+  vec2 q = abs(p) - h;
+  float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
+
+  for (int i = 0; i < 4; i++) {
+    vec2 gap = h - p * CORNERS[i];
+    float r = radii[i];
+
+    if (gap.x < r && gap.y < r) {
+      d = max(d, length(r - gap) - r);
+    }
+  }
+
+  return d;
+}
+#endif
 
 // The signed distance from p to the diamond of half diagonals h centred on 0, sharp-cornered
 // (Inigo Quilez's rhombus)
@@ -725,6 +809,11 @@ float figurePolygon(vec2 p, int figure, vec2 h) {
 
 // The signed distance from p, in the brick's own frame, to its outline
 float bodyDistance(vec2 p) {
+#ifdef STYLED
+  if (vCorners.x >= 0.0) {
+    return corneredBox(p, vHalf, vCorners);
+  }
+#endif
   // A frame's corners are square (4, as the vertex shader gives it) unless its look rounds them
   float radius = vShape > 3.5 ? 0.0 : abs(vShape - 2.0) < 0.5 ? NOTE_RADIUS : RADIUS;
   // A diamond's corners rounded as a rectangle's, but a small one's by a quarter of its side
@@ -750,6 +839,11 @@ float bodyDistance(vec2 p) {
 const FRAGMENT = /* glsl */ `
 ${OUTLINE_GLSL}
 
+#ifdef STYLED
+${PALETTES_GLSL}
+${STYLES_GLSL}
+#endif
+
 #ifdef PICTURE_FILL
 in vec2 vUv;
 flat in vec2 vSpan;
@@ -759,18 +853,120 @@ flat in float vOpacity;
 uniform sampler2D uImage;
 #endif
 
-// The box's fill, premultiplied: the picture over the fill's colour, whole and centred when it is
-// contained (a span past 1), its sides then smoothed over a pixel
-vec4 pictured() {
-  vec4 under = vec4(vFill, 1.0) * vLook.z;
+// The picture, premultiplied, at an opacity: whole and centred when it is contained (a span past 1),
+// its sides then smoothed over a pixel
+vec4 pictureAt(float opacity) {
 #ifdef PICTURE_FLAT
-  vec4 picture = vec4(vAverage, 1.0) * vOpacity;
+  return vec4(vAverage, 1.0) * opacity;
 #else
   vec2 edge = (0.5 - abs(vUv - 0.5)) * 2.0 * vHalf * vScale / vSpan + 0.5;
   vec2 within = mix(vec2(1.0), clamp(edge, 0.0, 1.0), step(1.0001, vSpan));
-  vec4 picture = texture(uImage, clamp(vUv, 0.0, 1.0)) * vOpacity * within.x * within.y;
+  return texture(uImage, clamp(vUv, 0.0, 1.0)) * opacity * within.x * within.y;
 #endif
+}
+
+// The box's fill, premultiplied: the picture over the fill's colour
+vec4 pictured() {
+  vec4 under = vec4(vFill, 1.0) * vLook.z;
+#ifdef STYLED
+  // Among the fills, at its own opacity, rather than under them all
+  if (styleTexel(int(vStyled + 0.5), 1).w > 0.5) {
+    return under;
+  }
+#endif
+  vec4 picture = pictureAt(vOpacity);
   return picture + under * (1.0 - picture.a);
+}
+#endif
+
+#ifdef STYLED
+// A gradient's colour at a share of its way, premultiplied: mixed so, a stop seen through does not
+// darken the way to it
+vec4 gradientAt(int place, int texel, int count, float share) {
+  vec4 before = styleTexel(place, texel + 1);
+  vec4 after = before;
+
+  for (int i = 1; i < count && after.x < share; i++) {
+    before = after;
+    after = styleTexel(place, texel + 1 + i);
+  }
+
+  float way = clamp((share - before.x) / max(after.x - before.x, 1e-5), 0.0, 1.0);
+  vec4 from = paintAt(FILL_ROW, int(before.y + 0.5));
+  vec4 to = paintAt(FILL_ROW, int(after.y + 0.5));
+  float a = from.a * before.z;
+  float b = to.a * after.z;
+  return mix(vec4(from.rgb * a, a), vec4(to.rgb * b, b), way);
+}
+
+// What the style's fills, one over another, leave of the colour under them, premultiplied; at p, in
+// the brick's own frame
+vec4 styledOver(vec4 under, vec2 p) {
+  int place = int(vStyled + 0.5);
+  int count = int(styleTexel(place, 1).z + 0.5);
+  vec4 body = under;
+
+  for (int i = 0; i < count; i++) {
+    int texel = STYLE_HEAD + i * FILL_TEXELS;
+    vec4 fill = styleTexel(place, texel);
+    int kind = int(fill.x + 0.5);
+    vec4 over = vec4(0.0);
+
+    if (kind == FILL_COLOUR) {
+      vec4 paint = paintAt(FILL_ROW, int(fill.z + 0.5));
+      float a = paint.a * fill.y;
+      over = vec4(paint.rgb * a, a);
+    } else if (kind == FILL_LINEAR) {
+      // As CSS lays it: its line long enough for its ends to lie at the box's corners
+      vec2 way = vec2(sin(fill.y), -cos(fill.y));
+      float share = dot(p, way) / (2.0 * dot(abs(way), vHalf)) + 0.5;
+      over = gradientAt(place, texel, int(fill.z + 0.5), share);
+    } else if (kind == FILL_RADIAL) {
+      over = gradientAt(place, texel, int(fill.z + 0.5), length(p / vHalf));
+    } else {
+#ifdef PICTURE_FILL
+      over = pictureAt(fill.y);
+#endif
+    }
+
+    body = over + body * (1.0 - over.a);
+  }
+
+  return body;
+}
+
+// What the sides not drawn leave of the inside: where only some are, a pixel is past the border's
+// inner edge of those beside it alone, and a rounded corner has a border when both its sides do
+float sidedInner(vec2 p, float inner) {
+  int sides = int(vSides + 0.5);
+  float left = 1.0;
+  bool round_ = false;
+
+  for (int i = 0; i < 4; i++) {
+    vec2 gap = vHalf - p * CORNERS[i];
+
+    if (gap.x < vRounds[i] && gap.y < vRounds[i]) {
+      // The sides a corner joins: the one before it, clockwise from the left, and its own
+      bool both = (sides & (1 << ((i + 3) % 4))) != 0 && (sides & (1 << i)) != 0;
+      left = both ? min(left, inner) : left;
+      round_ = true;
+    }
+  }
+
+  if (round_) {
+    return left;
+  }
+
+  // From the top, the right, the bottom and the left edge
+  vec4 gaps = vec4(vHalf.y + p.y, vHalf.x - p.x, vHalf.y - p.y, vHalf.x + p.x);
+
+  for (int i = 0; i < 4; i++) {
+    if ((sides & (1 << i)) != 0) {
+      left = min(left, clamp(0.5 + (gaps[i] - vBorder) * vScale, 0.0, 1.0));
+    }
+  }
+
+  return left;
 }
 #endif
 
@@ -786,7 +982,13 @@ float shadowLayer(vec2 p, vec2 h, float offset, float blur, float opacity) {
 
 void main() {
   if (vCoverage >= 0.0) {
+#ifdef STYLED
 #ifdef PICTURE_FILL
+    finalColor = styledOver(pictured(), vec2(0.0)) * vCoverage;
+#else
+    finalColor = styledOver(vec4(vFill, 1.0) * vLook.z, vec2(0.0)) * vCoverage;
+#endif
+#elif defined(PICTURE_FILL)
     finalColor = vec4(vAverage, 1.0) * vCoverage * vOpacity;
 #else
     finalColor = vec4(vFill * vCoverage, vCoverage) * vLook.z;
@@ -802,6 +1004,11 @@ void main() {
   // The share of the pixel inside the brick, and inside its border's inner edge
   float outer = clamp(0.5 - d * vScale, 0.0, 1.0);
   float inner = clamp(0.5 - (d + vBorder) * vScale, 0.0, 1.0);
+#ifdef STYLED
+  if (vSides < ${(ALL_SIDES - 0.5).toFixed(1)}) {
+    inner = min(outer, sidedInner(vLocal, inner));
+  }
+#endif
 
   // A cylinder's top rim, its front half, drawn as its border (docs/specs/more-shapes.md)
   if (vLook.x > 3.5 && int(vPoly0.z + 0.5) == 7) {
@@ -857,6 +1064,12 @@ void main() {
     } else {
       // Along the nearest edge: the dashes run along x on the top and bottom, along y on the sides
       vec2 gap = vHalf - abs(vLocal);
+#ifdef STYLED
+      // A side not drawn is never the nearest
+      int sides = int(vSides + 0.5);
+      gap.y += (sides & (vLocal.y < 0.0 ? 1 : 4)) != 0 ? 0.0 : 1e6;
+      gap.x += (sides & (vLocal.x < 0.0 ? 8 : 2)) != 0 ? 0.0 : 1e6;
+#endif
       float along = gap.x < gap.y ? vLocal.y : vLocal.x;
       dash = step(mod(along, PERIOD), DASH);
     }
@@ -867,7 +1080,15 @@ void main() {
 
   // The brick over its shadow, along its smoothed edge, its fill at its opacity, its border opaque
   float inked = ring * on * vInk.a;
+#ifdef STYLED
 #ifdef PICTURE_FILL
+  vec4 body = styledOver(pictured(), vLocal);
+#else
+  vec4 body = styledOver(vec4(vFill, 1.0) * vLook.z, vLocal);
+#endif
+  body = body * (inner + ring * (1.0 - on)) + vec4(vInk.rgb * inked, inked);
+  finalColor = body + vec4(SHADOW * shade, shade) * (1.0 - outer);
+#elif defined(PICTURE_FILL)
   finalColor = pictured() * (inner + ring * (1.0 - on)) + vec4(vInk.rgb * inked, inked);
 #else
   float fill = (inner + ring * (1.0 - on)) * vLook.z;
@@ -970,8 +1191,23 @@ export function createBricksKit(): BricksKit {
  */
 export function pictureFillProgram(flat: boolean): GlProgram {
   return GlProgram.from({
-    vertex: source(VERTEX, 'PICTURE_FILL'),
-    fragment: source(FRAGMENT, 'PICTURE_FILL', ...(flat ? ['PICTURE_FLAT'] : [])),
+    vertex: source(VERTEX, 'STYLED', 'PICTURE_FILL'),
+    fragment: source(FRAGMENT, 'STYLED', 'PICTURE_FILL', ...(flat ? ['PICTURE_FLAT'] : [])),
+  });
+}
+
+/**
+ * styledProgram
+ *
+ * Args:    solid: whether it draws the pixels that hide what is under them, or the others
+ * Returns: the program drawing a brick with its style (docs/specs/inspector-looks.md): the bricks' own,
+ *          with what the table of the styles says past its columns
+ * Purpose: the styled layer (board-styled.ts) draws its bricks in these two goes
+ */
+export function styledProgram(solid: boolean): GlProgram {
+  return GlProgram.from({
+    vertex: source(VERTEX, 'STYLED', 'STYLED_ONLY'),
+    fragment: source(FRAGMENT, 'STYLED', solid ? 'SOLID_PASS' : 'CLEAR_PASS'),
   });
 }
 

@@ -36,8 +36,18 @@ pub const MAX_EDGES: usize = 1_000;
 const FREE_PADDING: f64 = 24.0;
 const FREE_STEP: (f64, f64) = (200.0, 120.0);
 // What the diagram's frame takes of the call's own values
-const FRAME_FIELDS: [&str; 9] = [
-    "fill", "color", "stroke", "corners", "opacity", "shadow", "font", "clip", "hidden",
+const FRAME_FIELDS: [&str; 11] = [
+    "fill",
+    "fills",
+    "color",
+    "stroke",
+    "corners",
+    "opacity",
+    "layerOpacity",
+    "shadow",
+    "font",
+    "clip",
+    "hidden",
 ];
 const FREE_COLUMNS: usize = 4;
 // How much wider than tall the nodes of a layout that wraps are, about

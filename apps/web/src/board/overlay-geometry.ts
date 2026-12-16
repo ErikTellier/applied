@@ -4,6 +4,7 @@
 // a line is a whole number of device pixels; the edges of a sharp shape lie on the device's
 // pixel grid; the frame is square cornered (docs/specs/selection-frame.md); a handle is a disc
 // centred on the frame's corner.
+import { FLIP_ACROSS, FLIP_DOWN } from '@applied/contracts/style-more';
 import { SHAPE_NOTE, SHAPE_RECTANGLE } from '@applied/contracts/brick';
 import { outline, type LookBox } from '@applied/contracts/look';
 
@@ -248,7 +249,8 @@ const ARC_STEPS = 6;
  *
  * Args:    box: a figure's brick's box, in board units; look: its packed look (a figure,
  *          docs/specs/more-shapes.md); rect: the same box on the screen, in CSS pixels; ratio: device
- *          pixels per CSS pixel; angle: how far it is turned, in turns
+ *          pixels per CSS pixel; angle: how far it is turned, in turns; flip: its FLIP_ bits
+ *          (docs/specs/inspector-looks.md, item 6), flipped in its box before it is turned
  * Returns: the halo's segments, [x0, y0, x1, y1] in device pixels, turned: the line HALO_PX wide
  *          around the figure's own outline, its centre HALO_PX / 2 outside it, its corners
  *          rounded about the figure's (the outline's shrunk polygon grown by its radius and that),
@@ -261,6 +263,7 @@ export function figureHalo(
   rect: CssRect,
   ratio: number,
   angle = 0,
+  flip = 0,
 ): number[][] {
   const scale = box.width > 0 ? (rect.width * ratio) / box.width : ratio;
   const { inner, radius } = outline(box, look);
@@ -299,8 +302,8 @@ export function figureHalo(
   }
 
   const turned = (x: number, y: number): [number, number] => {
-    const dx = x - centre.x;
-    const dy = y - centre.y;
+    const dx = (x - centre.x) * ((flip & FLIP_ACROSS) === 0 ? 1 : -1);
+    const dy = (y - centre.y) * ((flip & FLIP_DOWN) === 0 ? 1 : -1);
     return [centre.x + dx * c - dy * s, centre.y + dx * s + dy * c];
   };
   // The polygon's outward normal of the edge from a to b: clockwise on the screen (y down)

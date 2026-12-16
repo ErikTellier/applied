@@ -258,9 +258,9 @@ test('fills a box with a picture, covering it then contained, and gives its colo
     await expect.poll(() => near(-60, 30, RED)).toBeLessThan(40);
     expect(await near(-30, -80, fillColour)).toBeLessThan(24);
 
-    // Taken away: its colour back
+    // Taken away, the highest of the box's fills (docs/specs/inspector-looks.md, item 3): its colour back
     await page.mouse.click(centre.x, centre.y);
-    await fill.getByRole('button', { name: 'Remove the picture' }).click();
+    await fill.getByRole('button', { name: 'Remove fill 1' }).click();
     await expect.poll(() => near(-60, 30, fillColour)).toBeLessThan(24);
     await savedChanges(page);
     expect(await saved(id)).toMatchObject({ image: null, image_fit: 0 });

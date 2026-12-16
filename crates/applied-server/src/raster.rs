@@ -16,7 +16,9 @@
 // filled with a picture (docs/specs/shadow-and-image-fill.md) paints the picture's average colour in
 // its outline; a shadow is left out, less than a pixel wide at a tile's scale. A brick in a frame that
 // clips (docs/specs/layouts-without-limits.md, step 3) paints the pixels whose centre lies within
-// its clips (clips.rs) alone.
+// its clips (clips.rs) alone, at the opacity the frames it is in give it. What a look says past its
+// columns (docs/specs/inspector-looks.md) is read through looks.rs: several fills, gradients among
+// them, as their average colour, its corners one by one, its flip and its whole opacity.
 
 use applied_contracts::brick::{
     ALIGN_LEFT, ALIGN_RIGHT, BRICK_FILLS, Bricks, FRAME_TITLE_GAP, Paints, SHAPE_DIAMOND,
@@ -24,14 +26,13 @@ use applied_contracts::brick::{
     has_image_fill, text_units, turned_box,
 };
 use applied_contracts::chunk::CELL_SIZE;
-use applied_contracts::look::{
-    LookBox, LookPoint, Outline, drawn_look, opacity_of, outline, outline_distance,
-};
+use applied_contracts::look::{LookBox, opacity_of};
 use applied_contracts::numbers::js_round;
 use applied_contracts::rich_text::{LINE_BULLET, LINE_DIVIDER, LINE_TITLE, parse_lines};
 
-use crate::clips::{ClipBox, shown};
+use crate::clips::{ClipBox, fade_of, shown};
 use crate::lettering::{FREE_TEXT_PADDING, RULE_WIDTH, rich_line_size};
+use crate::looks::{Body, Fills, style_of};
 use applied_contracts::stroke::{STROKE_HIGHLIGHTER, stroke_points};
 
 /// The side of a tile, in pixels.
@@ -86,14 +87,24 @@ pub fn paint_tile(
                 .collect()
         });
 
+        let style = style_of(bricks, i);
+        // The whole object's opacity: its own and the frames' it is in
+        let whole = fade_of(&clips) * f64::from(style.opacity.unwrap_or(100)) / 100.0;
+
         if shape == SHAPE_STROKE {
             let points = bricks.points.get(i).map_or(&[][..], Vec::as_slice);
-            paint_stroke(
-                &mut pixels,
-                (x, y, width, height, angle),
-                points,
-                Fill::opaque(paints.color(bricks.color[i]) >> 8).within(&clips),
-            );
+            let place = (x, y, width, height, angle);
+            let ink = Fill::opaque(paints.color(bricks.color[i]) >> 8).within(&clips);
+
+            if whole >= 1.0 {
+                paint_stroke(&mut pixels, place, points, ink);
+            } else {
+                // Its line crosses itself: painted whole, then laid at its opacity
+                let mut line = None;
+                paint_stroke(&mut line, place, points, ink);
+                lay(&mut pixels, line, whole);
+            }
+
             continue;
         }
 
@@ -121,20 +132,23 @@ pub fn paint_tile(
         // A rectangle's outline, in board units from the tile's origin, and the fill's opacity
         // (docs/specs/shape-settings.md)
         let look = bricks.look.get(i).copied().unwrap_or(0);
-        let drawn = drawn_look(shape, look).map(|look| {
-            outline(
-                LookBox {
-                    x: bricks.x[i] - origin_x,
-                    y: bricks.y[i] - origin_y,
-                    width: f64::from(bricks.width[i]),
-                    height: f64::from(bricks.height[i]),
-                },
-                look,
-            )
-        });
+        let (wide, tall) = (f64::from(bricks.width[i]), f64::from(bricks.height[i]));
+        let drawn = Body::of(
+            shape,
+            look,
+            &style,
+            LookBox {
+                x: bricks.x[i] - origin_x,
+                y: bricks.y[i] - origin_y,
+                width: wide,
+                height: tall,
+            },
+        );
+        let (color, opacity) = Fills::of(bricks, i, &style, paints)
+            .map_or((color, opacity_of(look)), |fills| fills.average(wide, tall));
         let fill = Fill {
             color,
-            opacity: opacity_of(look),
+            opacity: opacity * whole,
             clips: &clips,
         };
 
@@ -183,7 +197,10 @@ pub fn paint_tile(
             paint_shape(
                 &mut pixels,
                 place,
-                Fill::opaque(TEXT_BAR).within(&clips),
+                Fill {
+                    opacity: whole,
+                    ..Fill::opaque(TEXT_BAR).within(&clips)
+                },
                 SHAPE_FRAME,
                 None,
             );
@@ -457,6 +474,10 @@ pub(crate) fn put_pixel(pixel: &mut [u8], fill: Fill) {
         return;
     }
 
+    if fill.opacity <= 0.0 {
+        return;
+    }
+
     let under = f64::from(pixel[3]) / 255.0;
     let alpha = fill.opacity + under * (1.0 - fill.opacity);
 
@@ -473,16 +494,33 @@ pub(crate) fn put_pixel(pixel: &mut [u8], fill: Fill) {
 
 // Whether a pixel's centre, in tile pixels, lies in a rectangle's outline given in board units
 // from the tile's origin; every pixel does for a brick with none
-fn in_outline(drawn: Option<&Outline>, x: f64, y: f64) -> bool {
-    drawn.is_none_or(|shape| {
-        outline_distance(
-            shape,
-            LookPoint {
-                x: x * UNITS_PER_PX,
-                y: y * UNITS_PER_PX,
+fn in_outline(drawn: Option<&Body>, x: f64, y: f64) -> bool {
+    drawn.is_none_or(|shape| shape.distance(x * UNITS_PER_PX, y * UNITS_PER_PX) <= 0.0)
+}
+
+// What was painted apart laid over a tile at an opacity
+fn lay(pixels: &mut Option<TilePixels>, over: Option<TilePixels>, opacity: f64) {
+    let Some(over) = over else {
+        return;
+    };
+    let pixels = pixels.get_or_insert_with(|| vec![0; TILE_PX * TILE_PX * CHANNELS]);
+
+    for (pixel, top) in pixels
+        .as_chunks_mut::<CHANNELS>()
+        .0
+        .iter_mut()
+        .zip(over.as_chunks::<CHANNELS>().0)
+        .filter(|(_, top)| top[3] != 0)
+    {
+        let color = (u32::from(top[0]) << 16) | (u32::from(top[1]) << 8) | u32::from(top[2]);
+        put_pixel(
+            pixel,
+            Fill {
+                opacity,
+                ..Fill::opaque(color)
             },
-        ) <= 0.0
-    })
+        );
+    }
 }
 
 // One shape's pixels, in tile pixels (place: x, y, width, height), with the fill given: the whole
@@ -494,7 +532,7 @@ fn paint_shape(
     place: (f64, f64, f64, f64),
     fill: Fill,
     shape: u8,
-    drawn: Option<&Outline>,
+    drawn: Option<&Body>,
 ) {
     let tile = TILE_PX as f64;
     let (x, y, width, height) = place;
@@ -558,7 +596,7 @@ fn paint_turned(
     place: (f64, f64, f64, f64, f64),
     fill: Fill,
     shape: u8,
-    drawn: Option<&Outline>,
+    drawn: Option<&Body>,
 ) {
     let tile = TILE_PX as f64;
     let (x, y, width, height, angle) = place;
@@ -697,7 +735,8 @@ mod tests {
             top: 0.0,
             right: 400.0,
             bottom: 400.0,
-            radius: 80.0,
+            corners: [80.0; 4],
+            opacity: 1.0,
         };
         let tile = paint_tile(&bricks, &[&[clip]], &Paints::default(), 0.0, 0.0).unwrap();
         // Every pixel is 8 units wide
@@ -820,6 +859,47 @@ mod tests {
         bricks.x[0] = 4000.0;
         let tile = paint_tile(&bricks, &[], &Paints::default(), 0.0, 0.0).unwrap();
         assert_eq!(&tile[at..at + 4], &[0xdc, 0xe8, 0xff, 128]);
+    }
+
+    #[test]
+    fn paints_the_fills_average_at_the_objects_opacity_and_a_faded_stroke_once() {
+        // Two of the board's own colours, red and blue
+        let paints = Paints::new(&[(20, 0xff_00_00_ff), (21, 0x00_00_ff_ff)]);
+        let painted = |style: &str, change: fn(&mut Brick)| {
+            let mut brick = Brick {
+                width: 1024.0,
+                height: 1024.0,
+                style_more: style.to_owned(),
+                ..Brick::default()
+            };
+            change(&mut brick);
+            let mut bricks = Bricks::default();
+            bricks.push(&brick);
+            let tile = paint_tile(&bricks, &[], &paints, 0.0, 0.0).unwrap();
+            move |column: usize, row: usize| {
+                let at = (row * TILE_PX + column) * CHANNELS;
+                [tile[at], tile[at + 1], tile[at + 2], tile[at + 3]]
+            }
+        };
+
+        let gradient = painted("fills:l,90,0,20,100,100,21,100 opacity:50", |_| ());
+        assert_eq!(gradient(60, 60), [0x80, 0, 0x80, 128]);
+        // Its top left corner alone, rounded by half its side, is cut
+        let cut = painted("corners:512,0,0,0", |_| ());
+        assert!(cut(2, 2)[3] == 0 && cut(125, 2)[3] == 255 && cut(2, 125)[3] == 255);
+
+        let stroke = painted("opacity:50", |brick| {
+            brick.shape = SHAPE_STROKE;
+            // A corner to the other, then the two others: it crosses itself in its middle
+            brick.points = [(0, 0), (255, 255), (255, 0), (0, 255)].iter().fold(
+                vec![1, 2, 0, 0],
+                |mut bytes, &(x, y)| {
+                    bytes.extend([x, x, y, y, 255]);
+                    bytes
+                },
+            );
+        });
+        assert_eq!(stroke(64, 64)[3], 128);
     }
 
     #[test]

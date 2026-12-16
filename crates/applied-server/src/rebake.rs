@@ -492,7 +492,8 @@ fn preview_bricks_around(
 ) -> Result<Bricks, DbError> {
     const COLUMNS: &str = "SELECT id, x, y, width, height, fill, shape, color, text_size,
          CASE WHEN shape = 5 OR (shape = 4 AND rich = 1) THEN text ELSE '' END, points, ord, angle,
-         look, align, rich, parent FROM brick";
+         look, align, rich, parent, style_more, image,
+         (SELECT average FROM image WHERE image.hash = brick.image) FROM brick";
     let mut usual = connection.prepare_cached(&format!(
         "{COLUMNS} WHERE hidden = 0 AND cell_y BETWEEN ?2 * ?3 - 2 AND ?2 * ?3 + ?3 AND cell_x BETWEEN ?1 * ?3 - 2 AND ?1 * ?3 + ?3"
     ))?;
@@ -531,6 +532,8 @@ fn preview_bricks_around(
                     row.get(14)?,
                     row.get(15)?,
                     row.get::<_, Option<u32>>(16)?.unwrap_or(0),
+                    row.get(17)?,
+                    picture_of(row, 18)?,
                 ),
             );
         }
@@ -558,6 +561,8 @@ fn preview_bricks_around(
             align,
             rich,
             parent,
+            style,
+            picture,
         ) = found[id].clone();
         push_shape(
             &mut bricks,
@@ -565,6 +570,8 @@ fn preview_bricks_around(
             (fill, shape, color, look),
             (text_size, title, points, align, rich),
             parent,
+            &style,
+            picture,
         );
         bricks.order.push(order);
         // The preview draws no group
@@ -582,7 +589,8 @@ fn all_preview_bricks(connection: &Connection) -> Result<Bricks, DbError> {
     let mut statement = connection.prepare(
         "SELECT x, y, width, height, fill, shape, color, text_size,
          CASE WHEN shape = 5 OR (shape = 4 AND rich = 1) THEN text ELSE '' END, points, ord, angle,
-         look, align, rich, parent FROM brick
+         look, align, rich, parent, style_more, image,
+         (SELECT average FROM image WHERE image.hash = brick.image) FROM brick
          WHERE x < ?1 AND y < ?1 AND hidden = 0 ORDER BY ord, id",
     )?;
     let mut rows = statement.query([INSIDE_ORIGIN])?;
@@ -607,6 +615,8 @@ fn all_preview_bricks(connection: &Connection) -> Result<Bricks, DbError> {
                 row.get(14)?,
             ),
             row.get::<_, Option<u32>>(15)?.unwrap_or(0),
+            &row.get::<_, String>(16)?,
+            picture_of(row, 17)?,
         );
         bricks.order.push(row.get(10)?);
         bricks.groups.push(Vec::new());
@@ -618,7 +628,8 @@ fn all_preview_bricks(connection: &Connection) -> Result<Bricks, DbError> {
 // A brick read for the preview: its place, size, fill, shape and colour, its text's size, a
 // frame's title or a rich free text's text (empty for another brick), a stroke's points (empty for
 // another brick), its order and its angle, in turns, its look (docs/specs/shape-settings.md), and
-// its alignment and rich flag (docs/specs/rich-text.md), and the frame it is in, 0 for none
+// its alignment and rich flag (docs/specs/rich-text.md), the frame it is in, 0 for none, its
+// look past its columns (docs/specs/inspector-looks.md), and its picture with its average colour
 type PreviewRow = (
     f64,
     f64,
@@ -636,7 +647,17 @@ type PreviewRow = (
     u8,
     u8,
     u32,
+    String,
+    (String, u32),
 );
+
+// A brick's picture and its average colour, from two columns: none for most
+fn picture_of(row: &rusqlite::Row, at: usize) -> Result<(String, u32), rusqlite::Error> {
+    Ok((
+        row.get::<_, Option<String>>(at)?.unwrap_or_default(),
+        row.get::<_, Option<i64>>(at + 1)?.unwrap_or(0) as u32,
+    ))
+}
 
 fn push_shape(
     bricks: &mut Bricks,
@@ -644,6 +665,8 @@ fn push_shape(
     paint: (u8, u8, u8, u32),
     title: (u8, String, Vec<u8>, u8, u8),
     parent: u32,
+    style: &str,
+    (image, average): (String, u32),
 ) {
     let (x, y, width, height, angle) = place;
     let (fill, shape, color, look) = paint;
@@ -665,8 +688,8 @@ fn push_shape(
     bricks.angle.push(angle_step(angle));
     // The preview draws no padlock
     bricks.locked.push(0);
-    bricks.image.push(String::new());
-    bricks.image_average.push(0);
+    bricks.image.push(image);
+    bricks.image_average.push(average);
     bricks.inside.push(0);
     bricks.inside_scale.push(1.0);
     bricks.layout.push(0);
@@ -682,5 +705,5 @@ fn push_shape(
     bricks.push_parent(parent, 0, 0, "");
     // One hidden is not read for the preview
     bricks.push_layer(0, "");
-    bricks.push_style("");
+    bricks.push_style(style);
 }

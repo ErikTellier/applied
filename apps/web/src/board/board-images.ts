@@ -13,6 +13,13 @@
 import { borderHalves, NO_IMAGE, SHAPE_IMAGE } from '@applied/contracts/brick';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import {
+  FLIP_ACROSS,
+  FLIP_DOWN,
+  NO_STYLE,
+  parseStyle,
+  type StyleMore,
+} from '@applied/contracts/style-more';
+import {
   Buffer,
   BufferUsage,
   Container,
@@ -37,14 +44,16 @@ import {
   shapeAt,
 } from './gpu-layout.js';
 import { ImageCache, imageUrl, levelFor, type Loaded } from './image-cache.js';
-import { pictureSpan } from './images.js';
+import { pictureSpan, setPart, WHOLE_SPAN, type PicturePart } from './images.js';
 import { isImage, type BakedChunk, type LiveLayer } from './live-layer.js';
 import { boardPaints, PALETTES_GLSL } from './palette-glsl.js';
 import type { Rect } from './rect.js';
+import { stylesOf } from './style-table.js';
 
-/** The bytes of a picture's instance: its box, angle, rank, average colour, border and the slot of
- * the frame it is drawn within (clips.ts). */
-export const IMAGE_INSTANCE_BYTES = 36;
+/** The bytes of a picture's instance: its box, angle, rank, average colour, border, the slot of the
+ * frame it is drawn within (clips.ts), then the part of the picture its box shows: its centre, and
+ * its sides, below 0 when it is mirrored (docs/specs/inspector-looks.md, items 5 and 6). */
+export const IMAGE_INSTANCE_BYTES = 52;
 const IMAGE_FLOATS = IMAGE_INSTANCE_BYTES / 4;
 
 /** The pictures drawn with their texture at most, one draw each; the others in their colour. */
@@ -71,6 +80,7 @@ in float aAngle;
 in float aRank;
 in vec4 aAverage;
 in vec4 aStyle;
+in vec4 aPart;
 
 uniform mat3 uProjectionMatrix;
 uniform mat3 uWorldTransformMatrix;
@@ -100,7 +110,7 @@ void main() {
   vec2 corner = centre + vec2(offset.x * c - offset.y * s, offset.x * s + offset.y * c);
   gl_Position = vec4((uProjectionMatrix * model * vec3(corner, 1.0)).xy, brickDepth(aRank), 1.0);
   vLocal = offset;
-  vUv = offset / aRect.zw + 0.5;
+  vUv = offset / aRect.zw * aPart.zw + aPart.xy;
   vHalf = aRect.zw * 0.5;
   vScale = scale;
   vAverage = aAverage.rgb;
@@ -163,6 +173,9 @@ interface ImageItem {
   average: number;
   /** The slot of the frame it is drawn within (clips.ts). */
   clip: number;
+  /** Its style (docs/specs/inspector-looks.md), NO_STYLE for most, and its place in the table. */
+  style: StyleMore;
+  place: number;
 }
 
 // A chunk's instances as floats, bytes, shorts and words, and its boxes whose picture is contained
@@ -172,6 +185,7 @@ interface ChunkViews {
   shorts: Uint16Array;
   words: Uint32Array;
   contained: ReadonlySet<number>;
+  styles: ReadonlyMap<number, StyleMore> | undefined;
 }
 
 // A mesh drawing one picture with its texture: its instance (as floats, bytes and words, views
@@ -220,6 +234,8 @@ export class BoardImages {
     hash: '',
     average: 0,
     clip: 0,
+    style: NO_STYLE,
+    place: 0,
   };
   private flatCount = 0;
   private texturedCount = 0;
@@ -236,8 +252,11 @@ export class BoardImages {
     average: 0,
     spanX: 1,
     spanY: 1,
+    style: 0,
   };
   private readonly ratios = new Map<string, number>();
+  // The part shown of the picture being drawn, reused
+  private readonly part: PicturePart = { centreX: 0.5, centreY: 0.5, x: 1, y: 1, flip: 0 };
   // The frame's view, for the walk: the visible rect from the origin, the scale in device pixels
   // and the view's centre from the origin
   private left = 0;
@@ -334,6 +353,8 @@ export class BoardImages {
       item.hash = fields.image;
       item.average = this.averages.get(fields.image) ?? 0xdde1e6;
       item.clip = brick.clip;
+      item.style = parseStyle(fields.styleMore);
+      item.place = brick.style ?? 0;
 
       if (isImage(fields)) {
         this.draw(item);
@@ -398,11 +419,12 @@ export class BoardImages {
         contained: new Set(
           chunk.extras?.index.filter((_, n) => ((chunk.extras?.fit[n] ?? 0) & 1) !== 0),
         ),
+        styles: stylesOf(chunk.parents),
       };
       this.views.set(chunk.instances, views);
     }
 
-    const { floats, bytes, shorts, words, contained } = views;
+    const { floats, bytes, shorts, words, contained, styles } = views;
     const chunkX = chunk.cx * CHUNK_SIZE - origin.x;
     const chunkY = chunk.cy * CHUNK_SIZE - origin.y;
     const item = this.item;
@@ -428,6 +450,8 @@ export class BoardImages {
       item.hash = images.hashes[picture] ?? '';
       item.average = images.averages[picture] ?? 0;
       item.clip = chunk.frames?.[i] ?? 0;
+      item.style = styles?.get(i) ?? NO_STYLE;
+      item.place = chunk.styles?.get(i) ?? 0;
 
       if (shapeAt(bytes, i) === SHAPE_IMAGE) {
         this.draw(item);
@@ -447,15 +471,17 @@ export class BoardImages {
       return;
     }
 
+    // Zoomed in its box (docs/specs/inspector-looks.md, item 5): the box spans less of it
+    const zoom = (item.style.crop?.zoom ?? 100) / 100;
     let ratio = this.ratios.get(item.hash);
-    let span = pictureSpan(item.width, item.height, ratio, contain);
+    let span = pictureSpan(item.width, item.height, ratio, contain, zoom);
     let texture = this.textureOf(item, span);
 
     if (texture && ratio === undefined) {
       // The first texture met of this picture tells its proportions, and so the level it needs
       ratio = texture.source.width / texture.source.height;
       this.ratios.set(item.hash, ratio);
-      span = pictureSpan(item.width, item.height, ratio, contain);
+      span = pictureSpan(item.width, item.height, ratio, contain, zoom);
       texture = this.textureOf(item, span);
     }
 
@@ -466,6 +492,7 @@ export class BoardImages {
     box.clip = item.clip;
     box.spanX = span.x;
     box.spanY = span.y;
+    box.style = item.place;
     this.fills.add(box, texture);
   }
 
@@ -509,10 +536,18 @@ export class BoardImages {
       return;
     }
 
-    const texture = this.textureOf(item);
+    let part = this.partOf(item);
+    let texture = this.textureOf(item, part);
+
+    // A crop needs its proportions, told by the first texture met of it
+    if (texture && item.style.crop && !this.ratios.has(item.hash)) {
+      this.ratios.set(item.hash, texture.source.width / texture.source.height);
+      part = this.partOf(item);
+      texture = this.textureOf(item, part);
+    }
 
     if (texture) {
-      this.drawTextured(item, texture);
+      this.drawTextured(item, part, texture);
       return;
     }
 
@@ -524,13 +559,23 @@ export class BoardImages {
       this.flatWords = new Uint32Array(grown.buffer);
     }
 
-    writeItem(this.flat, this.flatBytes, this.flatCount * IMAGE_FLOATS, item);
+    writeItem(this.flat, this.flatBytes, this.flatCount * IMAGE_FLOATS, item, part);
     this.flatCount += 1;
+  }
+
+  // The part of a picture its box shows: the whole of it, as today, unless it is cropped
+  private partOf(item: ImageItem): PicturePart {
+    const { crop, flip = 0 } = item.style;
+    const span = crop
+      ? pictureSpan(item.width, item.height, this.ratios.get(item.hash), false, crop.zoom / 100)
+      : WHOLE_SPAN;
+
+    return setPart(this.part, span, crop, flip);
   }
 
   // A picture drawn with its texture, by the next mesh of the pool; its instance and texture sent
   // only when they changed
-  private drawTextured(item: ImageItem, texture: Texture): void {
+  private drawTextured(item: ImageItem, part: PicturePart, texture: Texture): void {
     let slot = this.textured[this.texturedCount];
 
     if (!slot) {
@@ -549,7 +594,7 @@ export class BoardImages {
     this.texturedCount += 1;
     slot.mesh.renderable = true;
     scratch.set(slot.words);
-    writeItem(slot.data, slot.bytes, 0, item);
+    writeItem(slot.data, slot.bytes, 0, item, part);
 
     if (!sameWords(scratch, slot.words, IMAGE_FLOATS)) {
       slot.mesh.geometry.getBuffer('aRect').update();
@@ -611,6 +656,7 @@ export class BoardImages {
         aAverage: instanced('unorm8x4', 24),
         aStyle: instanced('unorm8x4', 28),
         aClip: instanced('float32', 32),
+        aPart: instanced('float32x4', 36),
       },
       indexBuffer: this.triangles,
       instanceCount: count,
@@ -641,8 +687,14 @@ export class BoardImages {
 }
 
 // A picture's instance written at `at`: its box, angle, rank, then its average colour and its
-// border and colour as bytes, and its frame's slot
-function writeItem(target: Float32Array, bytes: Uint8Array, at: number, item: ImageItem): void {
+// border and colour as bytes, its frame's slot, and the part of it shown
+function writeItem(
+  target: Float32Array,
+  bytes: Uint8Array,
+  at: number,
+  item: ImageItem,
+  part: PicturePart,
+): void {
   target[at] = item.x;
   target[at + 1] = item.y;
   target[at + 2] = item.width;
@@ -659,6 +711,10 @@ function writeItem(target: Float32Array, bytes: Uint8Array, at: number, item: Im
   bytes[b + 6] = 0;
   bytes[b + 7] = 0;
   target[at + 8] = item.clip;
+  target[at + 9] = part.centreX;
+  target[at + 10] = part.centreY;
+  target[at + 11] = (part.flip & FLIP_ACROSS) === 0 ? part.x : -part.x;
+  target[at + 12] = (part.flip & FLIP_DOWN) === 0 ? part.y : -part.y;
 }
 
 // The instance a textured mesh held, to tell whether it changed

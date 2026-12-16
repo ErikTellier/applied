@@ -14,6 +14,7 @@
 // instances, made only while an icon in view has one, blurs its cell's coverage.
 import { NO_SHADOW } from '@applied/contracts/brick';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
+import { FLIP_ACROSS, FLIP_DOWN, parseStyle, type StyleMore } from '@applied/contracts/style-more';
 import {
   Buffer,
   BufferUsage,
@@ -55,6 +56,7 @@ import { isIcon, type BakedChunk, type LiveLayer } from './live-layer.js';
 import { boardPaints, PALETTES_GLSL } from './palette-glsl.js';
 import type { Rect } from './rect.js';
 import { SHADOW_REACH } from './shadows.js';
+import { stylesOf } from './style-table.js';
 
 /**
  * The bytes of an icon's instance: its box, angle, rank, its cell, and its style (its colour,
@@ -292,7 +294,13 @@ export class BoardIcons {
   // A chunk's instances as floats and bytes, made once a chunk
   private readonly views = new WeakMap<
     ArrayBuffer,
-    { floats: Float32Array; bytes: Uint8Array; shorts: Uint16Array; words: Uint32Array }
+    {
+      floats: Float32Array;
+      bytes: Uint8Array;
+      shorts: Uint16Array;
+      words: Uint32Array;
+      styles: ReadonlyMap<number, StyleMore> | undefined;
+    }
   >();
 
   constructor(
@@ -383,6 +391,7 @@ export class BoardIcons {
         fields.color,
         fields.shadow ?? NO_SHADOW,
         brick.clip,
+        parseStyle(fields.styleMore).flip ?? 0,
       );
     }
 
@@ -423,11 +432,12 @@ export class BoardIcons {
         bytes: new Uint8Array(chunk.instances),
         shorts: new Uint16Array(chunk.instances),
         words: new Uint32Array(chunk.instances),
+        styles: stylesOf(chunk.parents),
       };
       this.views.set(chunk.instances, views);
     }
 
-    const { floats, bytes, shorts, words } = views;
+    const { floats, bytes, shorts, words, styles } = views;
     const chunkX = chunk.cx * CHUNK_SIZE - origin.x;
     const chunkY = chunk.cy * CHUNK_SIZE - origin.y;
 
@@ -451,6 +461,7 @@ export class BoardIcons {
         bytes[at * 4 + COLOR_OFFSET] ?? 0,
         shadowAt(words, i),
         chunk.frames?.[i] ?? 0,
+        styles?.get(i)?.flip ?? 0,
       );
     }
   }
@@ -467,6 +478,7 @@ export class BoardIcons {
     color: number,
     shadow: number,
     clip: number,
+    flip: number,
   ): void {
     // The circle holding the icon's cell turned, against the view, widened by its shadow's reach
     const half = Math.max(width, height) / CELL_ICON_SHARE / 2;
@@ -515,6 +527,7 @@ export class BoardIcons {
       color,
       cellThresholded(cell, icon?.kind ?? 'stroke'),
       iconTinted(icon, color),
+      flip,
     );
     this.words[this.count * ICON_FLOATS + SHADOW_WORD] = shadow;
     this.data[this.count * ICON_FLOATS + CLIP_WORD] = clip;
@@ -760,6 +773,8 @@ async function decodeImageCell(svg: string, level: number): Promise<ImageBitmap>
  *   - cell:          its cell; color: its brick's colour
  *   - thresholded:   whether its cell's coverage is thresholded (cellThresholded)
  *   - tinted:        whether it is drawn in its colour, else in its cell's own colours
+ *   - flip:          whether it is mirrored (docs/specs/inspector-looks.md, item 6), FLIP_ bits: its
+ *                    cell is read from its other side, by its shadow too
  *
  * Purpose: an icon's cell and style written into its instance (exported for its tests)
  */
@@ -771,11 +786,14 @@ export function writeCell(
   color: number,
   thresholded: boolean,
   tinted: boolean,
+  flip = 0,
 ): void {
-  target[at + 6] = cell.u0;
-  target[at + 7] = cell.v0;
-  target[at + 8] = cell.u1;
-  target[at + 9] = cell.v1;
+  const across = (flip & FLIP_ACROSS) !== 0;
+  const down = (flip & FLIP_DOWN) !== 0;
+  target[at + 6] = across ? cell.u1 : cell.u0;
+  target[at + 7] = down ? cell.v1 : cell.v0;
+  target[at + 8] = across ? cell.u0 : cell.u1;
+  target[at + 9] = down ? cell.v0 : cell.v1;
   const b = (at + 10) * 4;
   bytes[b] = color;
   bytes[b + 1] = thresholded ? 255 : 0;

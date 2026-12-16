@@ -12,6 +12,7 @@ use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use super::layout_args;
+use super::looks;
 use super::{
     AgentMode, ToolError, ToolResult, board, diagram, page_style, pictures, tools, visual,
 };
@@ -238,6 +239,8 @@ pub const TOOLS: [Tool; 12] = [
                     "stroke": stroke_schema(),
                     "corners": corners_schema(),
                     "shadow": shadow_schema(),
+                    "fills": looks::looks_schema(&fill_schema())["fills"],
+                    "layerOpacity": looks::looks_schema(&fill_schema())["layerOpacity"],
                     "x": { "type": "number", "description": "The diagram's top-left corner on the page." },
                     "y": { "type": "number" },
                 },
@@ -491,6 +494,7 @@ fn with_visual(mut fields: Value, without: &[&str]) -> Value {
         fields.extend(
             visual
                 .into_iter()
+                .chain(looks::looks_schema(&fill_schema()))
                 .filter(|(name, _)| !without.contains(&name.as_str())),
         );
     }
@@ -539,8 +543,9 @@ fn font_schema() -> Value {
 
 fn corners_schema() -> Value {
     json!({
-        "type": ["number", "string"],
-        "description": "A rectangle's or a frame's radius: 0 to 64 units, or \"pill\".",
+        "type": ["number", "string", "array"],
+        "items": { "type": "number", "minimum": 0, "maximum": 2000 },
+        "description": "A rectangle's or a frame's radius: 0 to 64 units, \"pill\", or four radii one by one: top left, top right, bottom right, bottom left (a sheet: [24, 24, 0, 0]).",
     })
 }
 
@@ -555,6 +560,11 @@ fn stroke_schema() -> Value {
             "color": color_schema(),
             "width": { "type": "number", "minimum": 0, "maximum": 12 },
             "style": line_style_schema(),
+            "sides": {
+                "type": ["array", "string"],
+                "items": { "type": "string", "enum": looks::SIDE_NAMES },
+                "description": "A rectangle's or a frame's: the sides drawn ([\"bottom\"] under a header), or \"all\".",
+            },
         },
         "additionalProperties": false,
         "description": "The border, or an arrow's line; \"none\" removes a border. Its color is a border's alone, the text keeping the brick's; an arrow, a picture and a page card have one colour for all.",

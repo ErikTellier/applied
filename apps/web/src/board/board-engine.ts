@@ -122,6 +122,7 @@ import { pastedText, pastedWith, readClipboard, toClipboard } from './clipboard.
 import {
   boardSize,
   fetchImageInfo,
+  originalUrl,
   IMAGE_MAX_WIDTH,
   imageBrick,
   isImageFile,
@@ -148,6 +149,8 @@ import {
 } from './inspector-state.js';
 import { childEdits, isChildProperty, isLayoutProperty, layoutEdits } from './layout-edits.js';
 import { type Restyle, styleEdits } from './style-edits.js';
+import { lookStateOf } from './look-state.js';
+import { mode } from '../ui/shell/mode.js';
 import { arrowKeyOf, arrowTarget, isArrowKey } from './arrows.js';
 import {
   connectArrow,
@@ -363,6 +366,9 @@ export interface BoardEngine {
   /** The looks past the columns of the bricks selected changed, one step of the history
    * (docs/specs/inspector-looks.md). */
   restyle: (change: Restyle) => void;
+  /** The crop of the picture selected, or of the one filling the box selected, opened on the board
+   * (docs/specs/inspector-looks.md, item 5). */
+  cropPicture: () => void;
   /** A text style of the page applied to the texts selected (docs/specs/page-settings.md). */
   applyTextStyle: (style: PageTextStyle) => void;
   duplicate: () => void;
@@ -1901,6 +1907,53 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     }
 
     refreshInspector();
+  };
+
+  // The crop open on the board, if any: what closes it without keeping it
+  let closeCrop: (() => void) | undefined;
+
+  const cropPicture = (): void => {
+    const [only, ...others] = picked();
+
+    if (!only || others.length > 0 || only.fields.locked) {
+      return;
+    }
+
+    const { key, fields } = only;
+
+    if (lookStateOf([fields]).crop !== 'yes') {
+      return;
+    }
+
+    void Promise.all([
+      import('./crop.js'),
+      // A picture's own brick stretches it over its sides, a box keeps its proportions
+      fields.shape === SHAPE_IMAGE ? undefined : fetchImageInfo(fields.image),
+    ]).then(
+      ([{ openCrop }, info]) => {
+        closeCrop?.();
+        closeCrop = openCrop({
+          host,
+          canvas: renderer.canvas,
+          fields,
+          url: originalUrl(fields.image),
+          ratio: info && info.width / info.height,
+          place: () => ({ view, viewport: renderer.viewport }),
+          keep: (crop) => {
+            const changes = styleEdits(picked([key]), (style) => ({ style: { ...style, crop } }));
+
+            if (changes.length > 0) {
+              history.apply(changes);
+            }
+
+            refreshInspector();
+          },
+        });
+      },
+      () => {
+        renderer.uploads.notice('The picture could not be opened.');
+      },
+    );
   };
 
   const edit = (property: InspectorProperty, value: number | boolean): void => {
@@ -3860,6 +3913,20 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
 
       selection.doubleClick(input(point, false));
+
+      // A picture is cropped where a box's text is written, and a box it fills that has no text yet;
+      // Enter writes there still (docs/specs/inspector-looks.md, item 5)
+      const [under] = mode() === 'advanced' ? picked() : [];
+
+      if (
+        under &&
+        selection.selected.size === 1 &&
+        lookStateOf([under.fields]).crop === 'yes' &&
+        (under.fields.shape === SHAPE_IMAGE || under.fields.text === '')
+      ) {
+        selection.close();
+        cropPicture();
+      }
     },
     leave: () => {
       pointer = undefined;
@@ -3941,6 +4008,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     },
     edit,
     restyle,
+    cropPicture,
     applyTextStyle,
     duplicate,
     showBlock: (key) => {

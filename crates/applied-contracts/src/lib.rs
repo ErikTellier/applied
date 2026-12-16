@@ -10,6 +10,7 @@ pub mod arrow;
 pub mod brick;
 pub mod change;
 pub mod chunk;
+pub mod corners;
 pub mod fold;
 pub mod graph;
 pub mod layout;
