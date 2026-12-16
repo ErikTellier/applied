@@ -27,8 +27,8 @@ import {
   SIDE_S,
   SIDE_W,
 } from '@applied/contracts/arrow';
-import { SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_RECTANGLE } from '@applied/contracts/brick';
-import { anchorOn, hasOutline } from '@applied/contracts/look';
+import { SHAPE_DIAMOND, SHAPE_ELLIPSE } from '@applied/contracts/brick';
+import { anchorOn, drawnLook } from '@applied/contracts/look';
 
 /** How far an anchored end's route goes straight out of its side, in board units. */
 export const STUB = 16;
@@ -147,10 +147,12 @@ export function anchorEnd(
     end.y -= dy(side) * end.inset;
   }
 
-  if (shape === SHAPE_RECTANGLE && hasOutline(look)) {
+  const drawn = drawnLook(shape, look);
+
+  if (drawn !== undefined) {
     // A pill's, a parallelogram's or a hexagon's outline lies in from the box: the end on it, as
     // on an ellipse, its inset the distance from the box's edge
-    const on = anchorOn({ x: left, y: top, width, height }, look, side, at);
+    const on = anchorOn({ x: left, y: top, width, height }, drawn, side, at);
     end.inset = Math.abs(on.x - end.x) + Math.abs(on.y - end.y);
     end.x = on.x;
     end.y = on.y;

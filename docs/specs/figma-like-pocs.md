@@ -179,7 +179,7 @@ same files.
 ### Wave 2 (2026-12-15)
 
 - **Built and merged into `dev`:** arrows, frame sizing, typography, shadow and image fill, page
-  settings, each with its own "As built". Wave 3 (`mcp-visual-settings.md`) is next.
+  settings, each with its own "As built". Wave 3 is `mcp-visual-settings.md`, built 2026-12-16.
 - **The bench, on a laptop** (Core Ultra 7 255U, 60 Hz), where `baseline.json` does not apply as it was
   measured on another machine: `pnpm bench:quick` on `dev` before the wave and on each branch, then
   the figures that stood out played again in turn with `dev`, three rounds.

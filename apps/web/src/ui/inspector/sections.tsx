@@ -290,7 +290,8 @@ function sizingOfField(
  *   - lock:        whether the ratio lock is offered (not for a free text)
  *   - turns:       whether the bricks turn (a frame does not): the angle's row
  *   - original:    a picture's Original proportions, pressed
- *   - corners:     whether a rectangle's corners, slant and points are offered here
+ *   - corners:     whether a rectangle's corners, slant and points, or a frame's corners, are
+ *                  offered here
  *
  * Returns: W and H (a free text's H reading Auto, its W Auto when it follows its text), the ratio
  *          lock, X and Y (a layout's child's and frame's W and H with how they are sized, and
@@ -320,7 +321,8 @@ export function LayoutSection({
   const form = typeof state.form === 'number' ? SHAPE_FORMS[state.form] : undefined;
   const figure = form?.figure ?? FIGURE_NONE;
   const outlined = corners && state.rectangles && state.form !== DOT_FORM;
-  const rounded = outlined && figureRounds(figure);
+  const rounded =
+    (outlined && figureRounds(figure)) || (corners && state.rounded && !state.rectangles);
   const slanted = outlined && figure === FIGURE_NONE;
 
   return (

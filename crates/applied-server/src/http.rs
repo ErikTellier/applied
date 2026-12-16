@@ -5,6 +5,7 @@
 // tokio's blocking threads, each kind on its own connection: one writer (batches, title), one
 // reader for the requests (a read never waits for a write, WAL), and the baker's own.
 
+use crate::agents::pictures::MAX_MCP_BODY;
 use crate::agents::routes::{MCP_PATH, agents_get, agents_put, agents_undo, mcp_other, mcp_post};
 use crate::agents::{AgentMode, Agents};
 use crate::project::{
@@ -197,7 +198,14 @@ pub fn api_routes() -> Router<Arc<App>> {
             get(crate::images::picture_file),
         )
         // The agents' way in (docs/specs/mcp.md)
-        .route(MCP_PATH, post(mcp_post).get(mcp_other).delete(mcp_other))
+        // A picture's bytes in a call of upload_image: its own body limit, as /v1/images has
+        .route(
+            MCP_PATH,
+            post(mcp_post)
+                .layer(DefaultBodyLimit::max(MAX_MCP_BODY))
+                .get(mcp_other)
+                .delete(mcp_other),
+        )
         .route("/v1/agents", get(agents_get).put(agents_put))
         .route("/v1/agents/undo", post(agents_undo))
         .route("/v1", axum::routing::any(not_found))

@@ -5,9 +5,11 @@
 //   Ctrl+Z gives it back;
 // - "Picture…" under the Fill's colours fills a box, cover by default: its edges cropped, its
 //   border over it; Contain shows it whole on the fill's colour; − gives the colour back;
+// - a box that shows nothing hides no shadow under it;
 // - one picture dropped on a box fills it rather than landing as a picture.
 // Each test deletes what it made.
-import { BRICK_FILLS, SHAPE_ELLIPSE, unpackShadow } from '@applied/contracts/brick';
+import { BRICK_FILLS, packShadow, SHAPE_ELLIPSE, unpackShadow } from '@applied/contracts/brick';
+import { packFreeLook } from '@applied/contracts/look';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
   distance,
@@ -176,6 +178,29 @@ test('gives a box a shadow, moves it, keeps it after a reload, takes it away and
     await savedChanges(page);
   } finally {
     await remove(page, [id]);
+  }
+});
+
+test('shows a shadow through a box that shows nothing', async ({ page }) => {
+  const corner = await emptyCorner();
+  const [text, clear] = ['Ombre vue', 'Vide'];
+  const shadow = packShadow({ x: 0, y: 40, blur: 4, color: 0 });
+  // Its fill at 0 % and no border, as a frame that only arranges its bricks, over the shadow
+  const look = packFreeLook({ radius: 8, slant: 0, points: 0, opacity: 0 });
+  const ids = await create(page, [
+    { ...brick(corner.x - 80, corner.y - 40, 160, 80, text), shadow },
+    { ...brick(corner.x - 100, corner.y + 42, 200, 80, clear), look, border: 0 },
+  ]);
+
+  try {
+    const screen = await viewAt(page, corner.x, corner.y, { texts: false });
+    const under = onScreen(screen, corner.x - 60, corner.y + 60);
+    const beside = onScreen(screen, corner.x - 95, corner.y + 110);
+    await expect
+      .poll(async () => distance(await colourAt(page, under), await colourAt(page, beside)))
+      .toBeGreaterThan(100);
+  } finally {
+    await remove(page, [...ids.values()]);
   }
 });
 

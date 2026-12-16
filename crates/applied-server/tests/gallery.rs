@@ -7,14 +7,17 @@
 
 mod common;
 
+use applied_server::agents::board::read_whiteboard;
 use applied_server::diagrams::{DIAGRAMS_TITLE, diagram_board};
 use applied_server::gallery::{
-    GALLERY_KEY, Gallery, fingerprint, forget_gallery, keep_gallery_current, seed_gallery,
+    GALLERY_KEY, Gallery, POC_TITLE, fingerprint, forget_gallery, keep_gallery_current,
+    seed_gallery,
 };
 use applied_server::seed::generate_bricks;
 use applied_server::store::write_title;
 use common::{TempBoard, counts};
 use rusqlite::Connection;
+use serde_json::json;
 
 // The fingerprint a board keeps, if any
 fn kept(connection: &Connection) -> Option<i64> {
@@ -68,10 +71,53 @@ fn leaves_the_latest_gallery_as_it_is_with_the_edits_made_on_it() {
     assert_eq!(counts(&connection), before);
 }
 
+// The visual proof of concept (docs/specs/mcp-visual-settings.md), drawn by the MCP's own tools: a
+// style on its page, its frames nested in one another, nothing left for the person to undo
+#[test]
+fn draws_a_visual_proof_of_concept_through_the_agents_tools() {
+    let board = TempBoard::new();
+    let mut connection = board.migrated();
+    seed_gallery(&mut connection, &mut |_, _| {}).expect("seeded");
+    let page: i64 = connection
+        .query_row("SELECT id FROM page WHERE title = ?1", [POC_TITLE], |row| {
+            row.get(0)
+        })
+        .expect("its page");
+    let read = read_whiteboard(&connection, &json!({ "page": page }))
+        .unwrap_or_else(|error| panic!("{}", error.0));
+    assert_eq!(read["page"]["style"]["background"], json!("#EEF1F6"));
+    let bricks = read["bricks"].as_array().expect("bricks");
+    assert_eq!(bricks.len(), 56);
+
+    // Every brick but the two screens lies in the frame that holds it
+    let side = |brick: &serde_json::Value, name: &str| brick[name].as_f64().expect("a number");
+
+    for brick in bricks {
+        let Some(frame) = bricks.iter().find(|one| one["id"] == brick["frame"]) else {
+            assert!(brick["text"] == "Dashboard" || brick["text"] == "Sign in");
+            continue;
+        };
+
+        for (at, size) in [("x", "width"), ("y", "height")] {
+            assert!(side(brick, at) >= side(frame, at), "{brick}");
+            assert!(
+                side(brick, at) + side(brick, size) <= side(frame, at) + side(frame, size) + 0.1,
+                "{brick} past {frame}"
+            );
+        }
+    }
+
+    let steps: i64 = connection
+        .query_row("SELECT count(*) FROM agent_step", [], |row| row.get(0))
+        .expect("steps");
+    assert_eq!(steps, 0);
+}
+
 #[test]
 fn seeds_an_older_gallery_again() {
     let gallery = diagram_board();
-    let count = i64::try_from(gallery.bricks.x.len()).expect("count");
+    // With the visual proof of concept's
+    let count = i64::try_from(gallery.bricks.x.len()).expect("count") + 56;
 
     // Seeded by older code: another fingerprint
     let board = TempBoard::seeded(&generate_bricks(40, 1), &[]);
@@ -153,8 +199,8 @@ fn makes_each_diagram_a_subpage_and_lists_a_lifted_page_after_its_holder() {
             .iter()
             .filter(|page| page.0 == "Diagrams" && page.2 == 1)
             .count(),
-        14,
-        "a subpage a diagram"
+        15,
+        "a subpage a diagram, and the visual proof of concept"
     );
     assert_eq!(
         pages

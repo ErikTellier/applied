@@ -193,7 +193,7 @@ export function FramePanel({ state, edit }: PanelProps): ReactElement {
   return (
     <>
       <AutoLayoutSection layout={state.layout} edit={edit} />
-      <LayoutSection state={state} edit={edit} turns={false} />
+      <LayoutSection state={state} edit={edit} turns={false} corners />
       <FillSection state={state} edit={edit} />
       <StrokeSection state={state} edit={edit} />
       <ShadowSection state={state} edit={edit} />

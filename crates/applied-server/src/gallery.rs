@@ -6,8 +6,13 @@
 // last until its code changes.
 
 use rusqlite::{Connection, OptionalExtension};
+use serde_json::{Value, json};
 
-use crate::db::DbError;
+use crate::agents::ToolError;
+use crate::agents::board::edit_whiteboard;
+use crate::agents::page_style::set_page_style;
+use crate::agents::tools::create_page_tool;
+use crate::db::{DbError, nested};
 use crate::diagrams::{
     DIAGRAMS_TITLE, Diagrams, MEETING_INSIDE, SKETCH_INSIDE, WELCOME_INSIDE, diagram_board,
 };
@@ -18,6 +23,12 @@ use crate::store::{BoardSummary, replace_bricks, write_title};
 /// The meta key holding the fingerprint of the gallery a board was seeded with.
 pub const GALLERY_KEY: &str = "gallery";
 
+/// The title of the page holding the visual proof of concept.
+pub const POC_TITLE: &str = "Visual POC";
+
+// The calls that draw it: its page's style, then its changes
+const POC: &str = include_str!("gallery-poc.json");
+
 // FNV-1a, 64 bits: a stable hash, the same in every build of the same gallery
 const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
@@ -25,10 +36,11 @@ const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 /// fingerprint
 ///
 /// Args:    diagrams: a gallery
-/// Returns: a hash of all its bricks and arrows, as SQLite stores an integer
+/// Returns: a hash of all its bricks and arrows, and of the visual proof of concept's calls, as
+///          SQLite stores an integer
 /// Purpose: telling the gallery a board holds from the one the code draws now
 pub fn fingerprint(diagrams: &Diagrams) -> i64 {
-    let drawn = format!("{:?}{:?}", diagrams.bricks, diagrams.arrows);
+    let drawn = format!("{:?}{:?}{POC}", diagrams.bricks, diagrams.arrows);
     let hash = drawn.bytes().fold(FNV_OFFSET, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME)
     });
@@ -60,6 +72,7 @@ pub fn seed_gallery(
     connection.execute("UPDATE section SET name = 'Diagrams'", [])?;
     pages_for_cards(connection)?;
     notes_section(connection)?;
+    poc_page(connection)?;
     connection.execute(
         "INSERT INTO meta (key, value) VALUES (?1, ?2)
            ON CONFLICT (key) DO UPDATE SET value = excluded.value",
@@ -67,6 +80,27 @@ pub fn seed_gallery(
     )?;
 
     Ok(summary)
+}
+
+// A visual proof of concept (docs/specs/mcp-visual-settings.md), a page under the gallery's: two
+// screens drawn as an agent draws them, by the MCP's own tools, from the calls kept in
+// gallery-poc.json. They leave no step for the person to undo
+fn poc_page(connection: &Connection) -> Result<(), DbError> {
+    let refused = |error: ToolError| DbError::from(format!("the gallery's POC: {}", error.0));
+    let mut calls: Value = serde_json::from_str(POC)?;
+    let transaction = nested(connection)?;
+    let made = create_page_tool(&transaction, &json!({ "title": POC_TITLE, "parent": 1 }))
+        .map_err(refused)?;
+    calls["style"]["page"] = made["page"].clone();
+    set_page_style(&transaction, &calls["style"]).map_err(refused)?;
+    edit_whiteboard(
+        &transaction,
+        &json!({ "page": made["page"], "changes": calls["changes"] }),
+    )
+    .map_err(refused)?;
+    transaction.execute("DELETE FROM agent_step", [])?;
+
+    transaction.commit()
 }
 
 // The notebook's own pages (diagrams.rs) in a section of their own, "Notes", after the diagrams:

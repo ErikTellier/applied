@@ -250,3 +250,15 @@ for (const entry of existsSync(cloud) ? readdirSync(cloud) : []) {
     console.warn(`cloud/${entry}: not a provider (${Object.keys(PROVIDERS).join(', ')}), left out`);
   }
 }
+
+// Every icon's name, one a line: the server checks the names the agents give against them
+// (docs/specs/mcp-visual-settings.md) without carrying the sets themselves
+const NAMED = ['icons', 'logos', ...Object.keys(PROVIDERS).map((provider) => `cloud-${provider}`)];
+const names = NAMED.map((set) => join(here, '..', `${set}.json`))
+  .filter((file) => existsSync(file))
+  .flatMap((file) => JSON.parse(readFileSync(file, 'utf8')).icons.map(({ n }) => n));
+writeFileSync(
+  join(here, '..', '..', '..', 'crates', 'applied-server', 'src', 'agents', 'icon-names.txt'),
+  `${[...new Set(names)].sort().join('\n')}\n`,
+);
+console.log(`icon-names.txt: ${String(names.length)} names`);

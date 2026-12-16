@@ -60,6 +60,7 @@ const BOX: InspectorState = {
   slant: 0,
   points: 0,
   rectangles: true,
+  rounded: true,
   form: 0,
   boxes: true,
   opacity: 100,
@@ -125,7 +126,15 @@ describe('Inspector, each kind its sections (criterion 1)', () => {
   });
 
   it('draws a note without a shape, its colours as dots above its fill', () => {
-    shown({ ...BOX, shape: SHAPE_NOTE, notes: true, boxes: false, form: -1, rectangles: false });
+    shown({
+      ...BOX,
+      shape: SHAPE_NOTE,
+      notes: true,
+      boxes: false,
+      form: -1,
+      rectangles: false,
+      rounded: false,
+    });
 
     expect(sections()).toEqual(['Layout', 'Fill', 'Stroke', 'Text', 'Arrange']);
     expect(
@@ -139,6 +148,7 @@ describe('Inspector, each kind its sections (criterion 1)', () => {
       texts: true,
       boxes: false,
       rectangles: false,
+      rounded: false,
       opacity: undefined,
       autoWidth: true,
     });
@@ -159,6 +169,7 @@ describe('Inspector, each kind its sections (criterion 1)', () => {
       frames: true,
       boxes: false,
       rectangles: false,
+      rounded: false,
       layout: packLayout({ ...DEFAULT_LAYOUT, mode: LAYOUT_COLUMN, gap: 2 }),
     });
 
@@ -184,6 +195,7 @@ describe('Inspector, each kind its sections (criterion 1)', () => {
       images: true,
       boxes: false,
       rectangles: false,
+      rounded: false,
       ratio: true,
       opacity: undefined,
     });
@@ -207,6 +219,7 @@ describe('Inspector, each kind its sections (criterion 1)', () => {
       icons: true,
       boxes: false,
       rectangles: false,
+      rounded: false,
       ratio: true,
       opacity: undefined,
     });
@@ -217,7 +230,14 @@ describe('Inspector, each kind its sections (criterion 1)', () => {
   });
 
   it('draws a stroke: Kind and Stroke; the Pencil has no Arrange', () => {
-    const calls = shown({ ...BOX, strokes: true, boxes: false, rectangles: false, strokeKind: 0 });
+    const calls = shown({
+      ...BOX,
+      strokes: true,
+      boxes: false,
+      rectangles: false,
+      rounded: false,
+      strokeKind: 0,
+    });
 
     expect(sections()).toEqual(['Kind', 'Stroke', 'Arrange']);
     fireEvent.click(
@@ -474,7 +494,7 @@ describe('Inspector, the Layout section (criterion 2)', () => {
   });
 
   it('offers no corners to an ellipse nor a curved figure', () => {
-    shown({ ...BOX, shape: SHAPE_ELLIPSE, rectangles: false, form: 1 });
+    shown({ ...BOX, shape: SHAPE_ELLIPSE, rectangles: false, rounded: false, form: 1 });
     expect(screen.queryByRole('group', { name: 'Corners' })).toBeNull();
 
     cleanup();
@@ -635,7 +655,7 @@ describe('Inspector, icons for choices (criterion 3) and the other controls', ()
   });
 
   it('gives a frame’s title a font, no line height', () => {
-    shown({ ...BOX, frames: true, rectangles: false, shape: SHAPE_FRAME });
+    shown({ ...BOX, frames: true, rectangles: false, rounded: false, shape: SHAPE_FRAME });
     const title = within(section('Title'));
 
     expect(title.getByRole('button', { name: 'Font: Inter' })).toBeTruthy();

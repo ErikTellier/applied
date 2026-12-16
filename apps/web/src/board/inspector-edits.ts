@@ -64,6 +64,7 @@ import {
   CORNERS_PILL,
   DEFAULT_LOOK,
   freeLookOf,
+  frameRadius,
   lookRule,
   NO_LOOK,
   packFreeLook,
@@ -592,7 +593,7 @@ export function isLookProperty(property: InspectorProperty): property is LookPro
  *
  * Args:    bricks: the bricks selected; property: a look setting; value: its value
  * Returns: one `update` per brick whose look changes and takes that setting (lookRule: the
- *          outline on a rectangle alone, the opacity on a body)
+ *          outline on a rectangle, the corners on a frame too, the opacity on a body)
  */
 export function lookEdits(
   bricks: readonly Picked[],
@@ -603,7 +604,10 @@ export function lookEdits(
 
   for (const { key, fields } of bricks) {
     const now = fields.look ?? NO_LOOK;
-    const packed = packFreeLook({ ...freeLookOf(now), [LOOK_FIELDS[property]]: value });
+    // A frame's corners are kept as its look counts them (frameRadius)
+    const given =
+      property === 'lookCorners' && fields.shape === SHAPE_FRAME ? frameRadius(value) : value;
+    const packed = packFreeLook({ ...freeLookOf(now), [LOOK_FIELDS[property]]: given });
 
     if (lookRule(fields.shape, packed) !== undefined || packed === now) {
       continue;

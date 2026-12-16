@@ -50,6 +50,7 @@ const ONE: InspectorState = {
   slant: 0,
   points: 0,
   rectangles: true,
+  rounded: true,
   form: 0,
   boxes: true,
   opacity: 100,

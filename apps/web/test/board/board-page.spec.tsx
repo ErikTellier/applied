@@ -692,6 +692,7 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
         slant: 0,
         points: 0,
         rectangles: true,
+        rounded: true,
         form: 0,
         boxes: true,
         opacity: 100,

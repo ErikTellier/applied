@@ -36,13 +36,13 @@ use applied_contracts::arrow::{
 };
 use applied_contracts::brick::{
     ALIGN_CENTER, BORDER_WIDTHS, Brick, Bricks, INSIDE_ORIGIN, INSIDE_PAD, INSIDE_SIDE, NO_SHADOW,
-    Paints, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_RECTANGLE,
-    SHAPE_STROKE, SHAPE_TEXT, Shadow, angle_of, angle_step, inside_at, inside_origin,
-    text_size_code, text_units, turned_box, unpack_shadow,
+    Paints, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_STROKE,
+    SHAPE_TEXT, Shadow, angle_of, angle_step, inside_at, inside_origin, text_size_code, text_units,
+    turned_box, unpack_shadow,
 };
 use applied_contracts::chunk::{CHUNK_SIZE, cell_of};
 use applied_contracts::look::{
-    LookBox, LookPoint, Outline, anchor_on, has_outline, opacity_of, outline as look_outline,
+    LookBox, LookPoint, Outline, anchor_on, drawn_look, opacity_of, outline as look_outline,
     outline_distance,
 };
 use applied_contracts::stroke::{STROKE_HIGHLIGHTER, stroke_points};
@@ -1257,7 +1257,7 @@ fn arrow_points(
         let (width, height) = (f64::from(bricks.width[i]), f64::from(bricks.height[i]));
         let look = bricks.look.get(i).copied().unwrap_or(0);
 
-        if bricks.shape[i] == SHAPE_RECTANGLE && has_outline(look) && end.side <= SIDE_W {
+        if let Some(look) = drawn_look(bricks.shape[i], look).filter(|_| end.side <= SIDE_W) {
             let point = anchor_on(
                 LookBox {
                     x,
@@ -1322,7 +1322,7 @@ impl Seen {
     fn of(bricks: &Bricks, i: usize, scale: f64) -> Self {
         let look = bricks.look.get(i).copied().unwrap_or(0);
         let (width, height) = (f64::from(bricks.width[i]), f64::from(bricks.height[i]));
-        let drawn = (bricks.shape[i] == SHAPE_RECTANGLE && has_outline(look)).then(|| {
+        let drawn = drawn_look(bricks.shape[i], look).map(|look| {
             look_outline(
                 LookBox {
                     x: 0.0,
@@ -1932,6 +1932,7 @@ fn rgba_of(color: u32) -> [u8; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use applied_contracts::brick::SHAPE_RECTANGLE;
 
     #[test]
     fn fits_the_contents_in_the_box_inset_by_its_margin_centred() {

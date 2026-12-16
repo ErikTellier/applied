@@ -10,10 +10,10 @@
 
 use std::collections::HashMap;
 
-use applied_contracts::brick::{BRICK_FILLS, MAX_BRICK_SIDE, SHAPE_FRAME};
+use applied_contracts::brick::{MAX_BRICK_SIDE, SHAPE_FRAME};
 use applied_contracts::change::BrickFields;
 use applied_contracts::layout::{
-    LAYOUT_COLUMN, LAYOUT_GRID, LAYOUT_PADDINGS, LAYOUT_ROW, unpack_layout,
+    LAYOUT_COLUMN, LAYOUT_GRID, LAYOUT_ROW, layout_padding, unpack_layout,
 };
 use serde_json::{Value, json};
 
@@ -35,6 +35,10 @@ pub const MAX_EDGES: usize = 1_000;
 // gives none: a grid of this step
 const FREE_PADDING: f64 = 24.0;
 const FREE_STEP: (f64, f64) = (200.0, 120.0);
+// What the diagram's frame takes of the call's own values
+const FRAME_FIELDS: [&str; 7] = [
+    "fill", "color", "stroke", "corners", "opacity", "shadow", "font",
+];
 const FREE_COLUMNS: usize = 4;
 
 /// draw_diagram
@@ -66,8 +70,8 @@ pub fn draw_diagram(connection: &rusqlite::Connection, args: &Value) -> ToolResu
     }
 
     let layout = match args.get("layout").filter(|value| !value.is_null()) {
-        Some(value) => layout_named(value)?,
-        None => layout_named(&json!("layers"))?,
+        Some(value) => layout_named(value, None)?,
+        None => layout_named(&json!("layers"), None)?,
     };
     let title = text_arg(args, "title")?.unwrap_or_default();
     let origin = match (number_arg(args, "x")?, number_arg(args, "y")?) {
@@ -118,11 +122,11 @@ pub fn draw_diagram(connection: &rusqlite::Connection, args: &Value) -> ToolResu
             }
         }
 
-        let mut brick = new_brick(connection, &spec, &region).map_err(at)?;
+        let mut brick = new_brick(connection, &spec, &region, page.id, None).map_err(at)?;
 
         if brick.fields.shape == SHAPE_FRAME {
             return Err(at(ToolError(
-                "kind: a node is a box, a note or a text".into(),
+                "kind: a node is a box, a note, a text, an icon or a picture".into(),
             )));
         }
 
@@ -161,10 +165,7 @@ pub fn draw_diagram(connection: &rusqlite::Connection, args: &Value) -> ToolResu
         // row), within its padding, as its largest node, which the layout then keeps. A grid
         // starts as both. A graph sizes its frame itself.
         let settings = unpack_layout(layout);
-        let padding = LAYOUT_PADDINGS
-            .get(settings.padding as usize)
-            .copied()
-            .unwrap_or(0.0);
+        let padding = layout_padding(settings);
         let widest = boxes.iter().map(|b| b.width).fold(0.0, f64::max) + 2.0 * padding;
         let tallest = boxes.iter().map(|b| b.height).fold(0.0, f64::max) + 2.0 * padding;
 
@@ -185,21 +186,20 @@ pub fn draw_diagram(connection: &rusqlite::Connection, args: &Value) -> ToolResu
     let mut frame_spec = json!({ "kind": "frame", "text": title });
 
     if let Some(record) = frame_spec.as_object_mut() {
-        for name in ["fill", "color"] {
+        for name in FRAME_FIELDS {
             if let Some(value) = args.get(name) {
                 record.insert(name.into(), value.clone());
             }
         }
     }
 
-    let mut frame = new_brick(connection, &frame_spec, &region)?.fields;
+    let mut frame = new_brick(connection, &frame_spec, &region, page.id, None)?.fields;
     frame.x = frame_box.0;
     frame.y = frame_box.1;
     frame.width = frame_box.2;
     frame.height = frame_box.3;
     frame.layout = (layout != 0).then_some(layout);
     frame.hand_sized = layout == 0;
-    debug_assert!(usize::from(frame.fill) < BRICK_FILLS.len());
     let frame_ref = plan.add_brick(Some("frame"), frame, None)?;
     let mut node_refs: HashMap<String, String> = HashMap::new();
 

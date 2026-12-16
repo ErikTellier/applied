@@ -324,8 +324,8 @@ void main() {
   bool tiny = min(sizePixels.x, sizePixels.y) < 2.0;
   int style = int(aFill.a * 255.0 + 0.5);
   int lettering = int(aFill.b * 255.0 + 0.5);
-  // A frame (docs/specs/frames.md, its lettering's bit 6) is a box of square corners, drawn in the
-  // frames' band behind every other brick
+  // A frame (docs/specs/frames.md, its lettering's bit 6) is a box of square corners unless its look
+  // gives it some, drawn in the frames' band behind every other brick
   bool frame = (lettering & 64) != 0;
   // A page card (docs/specs/page-cards-tile.md) is drawn apart's last shape (bits 3): its box is a
   // rectangle's, its icon and texts drawn over it (board-portals.ts)
@@ -369,7 +369,7 @@ void main() {
     1.0
   );
 
-  // The look: an outline for a rectangle alone, an opacity for every body
+  // The look: an outline for a rectangle, or a frame's corners, an opacity for every body
   float rounding;
   float share;
   float pointed;
@@ -387,7 +387,10 @@ void main() {
   );
   vec2 region[6] = vec2[6](vec2(0.0), vec2(0.0), vec2(0.0), vec2(0.0), vec2(0.0), vec2(0.0));
   float radius = 0.0;
-  bool outlined = shape == 0 && (rounding != 8.0 || share != 0.0 || pointed != 0.0 || figure != 0);
+  bool outlined = (shape == 0 || shape == 4) && (rounding != 8.0 || share != 0.0 || pointed != 0.0 || figure != 0);
+  // A frame's radius of 0 stands for 8, its square corners being the default (board.look.ts,
+  // frameRadius)
+  rounding = shape == 4 && rounding == 0.0 ? 8.0 : rounding;
 
   // A star (docs/specs/more-shapes.md) is no convex polygon: the fragment stage draws it from the
   // half size of the star its radius rounds, as board.look.ts's outline() holds the radius
@@ -721,7 +724,7 @@ float figurePolygon(vec2 p, int figure, vec2 h) {
 
 // The signed distance from p, in the brick's own frame, to its outline
 float bodyDistance(vec2 p) {
-  // A frame's corners are square (4, as the vertex shader gives it)
+  // A frame's corners are square (4, as the vertex shader gives it) unless its look rounds them
   float radius = vShape > 3.5 ? 0.0 : abs(vShape - 2.0) < 0.5 ? NOTE_RADIUS : RADIUS;
   // A diamond's corners rounded as a rectangle's, but a small one's by a quarter of its side
   return vLook.x > 3.5
@@ -870,6 +873,12 @@ void main() {
   vec4 brick = vec4(vFill * fill + vInk.rgb * inked, fill + inked);
   finalColor = brick + vec4(SHADOW * shade, shade) * (1.0 - outer);
 #endif
+
+  // Where nothing shows (a fill at 0 %, as a frame that only arranges its bricks), no depth either:
+  // it would hide what is drawn after it and lies under it, a shadow or a live brick
+  if (finalColor.a < 0.5 / 255.0) {
+    discard;
+  }
 }
 `;
 

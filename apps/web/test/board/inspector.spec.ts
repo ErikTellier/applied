@@ -137,6 +137,7 @@ describe('inspectorStateOf', () => {
       slant: 0,
       points: 0,
       rectangles: true,
+      rounded: true,
       form: 0,
       boxes: true,
       opacity: 100,
@@ -193,6 +194,7 @@ describe('inspectorStateOf', () => {
       slant: 0,
       points: 0,
       rectangles: true,
+      rounded: true,
       form: 0,
       boxes: true,
       opacity: 100,
@@ -367,6 +369,7 @@ describe('the looks (docs/specs/shape-settings.md, item 8)', () => {
 
     expect(inspectorStateOf([brick({ look: pill }), brick({ look: pill | half })])).toMatchObject({
       rectangles: true,
+      rounded: true,
       radius: PILL_RADIUS,
       slant: 0,
       points: 0,
@@ -376,6 +379,7 @@ describe('the looks (docs/specs/shape-settings.md, item 8)', () => {
     expect(inspectorStateOf([brick({ look: pill }), brick({ look: pill | half })])?.form).toBe(3);
     expect(inspectorStateOf([brick(), brick({ shape: SHAPE_NOTE })])).toMatchObject({
       rectangles: false,
+      rounded: false,
       form: 'mixed',
       boxes: false,
       radius: 8,

@@ -19,7 +19,9 @@ use super::{ToolError, refuse};
 use crate::arrows::{ARROW_COLUMNS, fields_of};
 use crate::changes::read_brick;
 use crate::db::{DbError, board_version};
-use crate::notebook::{delete_page, delete_section, notebook_json, update_page, write_order};
+use crate::notebook::{
+    delete_page, delete_section, notebook_json, read_page_settings, update_page, write_order,
+};
 use crate::store::arrow_json;
 
 /// How many steps the journal keeps: the older ones are forgotten.
@@ -188,6 +190,13 @@ impl Recorder {
 
                         if let Some(record) = fields.as_object_mut() {
                             record.remove("groups");
+
+                            // What it had not and may have now: back to its value for none
+                            for name in ["lineWidth", "textPx", "lineHeight"] {
+                                record.entry(name).or_insert(json!(0));
+                            }
+
+                            record.entry("dotted").or_insert(json!(false));
                         }
 
                         changes.push(json!({
@@ -314,8 +323,11 @@ pub fn brick_json(brick: &BrickFields) -> Value {
             record.insert("rich".into(), json!(true));
         }
 
-        // The POCs' values only when they are not today's (docs/specs/figma-like-pocs.md)
+        // The POCs' values only when they are not today's (docs/specs/figma-like-pocs.md), as the
+        // width and the size of its own (docs/specs/free-values.md)
         for (name, given) in [
+            ("borderWidth", u32::from(brick.border_width)),
+            ("textPx", u32::from(brick.text_px)),
             ("font", u32::from(brick.font)),
             ("lineHeight", u32::from(brick.line_height)),
             ("shadow", brick.shadow),
@@ -335,8 +347,12 @@ pub fn brick_json(brick: &BrickFields) -> Value {
     value
 }
 
-// The fields of `before` that differ from `now`, as an update carries them
-fn brick_difference(now: &BrickFields, before: &BrickFields) -> Map<String, Value> {
+/// brick_difference
+///
+/// Args:    now, before: two states of a brick
+/// Returns: the fields of `before` that differ from `now`, as an update carries them: what turns
+///          the first into the second
+pub fn brick_difference(now: &BrickFields, before: &BrickFields) -> Map<String, Value> {
     let full = brick_json(before);
     let current = brick_json(now);
     let mut fields = Map::new();
@@ -353,9 +369,10 @@ fn brick_difference(now: &BrickFields, before: &BrickFields) -> Map<String, Valu
             if !full.contains_key(name) {
                 let none = match name.as_str() {
                     "points" | "image" => json!(""),
-                    "inside" | "layout" | "look" => json!(0),
+                    "inside" | "layout" | "look" | "borderWidth" | "textPx" | "font"
+                    | "lineHeight" | "shadow" | "sizing" | "imageFit" => json!(0),
                     "insideScale" => json!(1),
-                    "rich" => json!(false),
+                    "rich" | "dotted" => json!(false),
                     _ => continue,
                 };
                 fields.insert(name.clone(), none);
@@ -598,6 +615,19 @@ fn undo_page(connection: &Connection, page: &Value) -> Result<(), ToolError> {
                 id,
                 &json!({ "title": page.get("title").cloned().unwrap_or(Value::Null) }),
             )?
+        }
+        "page_style" => {
+            let settings = read_page_settings(connection, id)?;
+            let set = page.get("now").and_then(Value::as_object);
+
+            if set.is_some_and(|set| {
+                set.iter()
+                    .any(|(name, value)| settings.get(name) != Some(value))
+            }) {
+                return refuse(format!("Page {id}'s style was changed since."));
+            }
+
+            update_page(connection, id, page.get("settings").unwrap_or(&Value::Null))?
         }
         "order" => {
             if order_of(connection)? != page.get("now").cloned().unwrap_or(Value::Null) {

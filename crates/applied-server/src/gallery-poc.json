@@ -1,0 +1,559 @@
+{
+  "style": {
+    "background": "#EEF1F6",
+    "grid": "none",
+    "colours": [
+      { "name": "Brand", "color": "#4F46E5" },
+      { "name": "Night", "color": "#111827" },
+      { "name": "Muted", "color": "#6B7280" },
+      { "name": "Line", "color": "#E5E7EB" },
+      { "name": "Up", "color": "#059669" }
+    ],
+    "textStyles": [
+      { "name": "Title", "font": { "weight": 700 }, "textSize": 28, "lineHeight": 120 },
+      { "name": "Figure", "font": { "weight": 700 }, "textSize": 32, "lineHeight": 110 },
+      { "name": "Heading", "font": { "weight": 600 }, "textSize": 16, "lineHeight": 130 },
+      { "name": "Caption", "font": { "weight": 500 }, "textSize": 13, "lineHeight": 140 }
+    ]
+  },
+  "changes": [
+    {
+      "op": "add",
+      "key": "app",
+      "kind": "frame",
+      "text": "Dashboard",
+      "x": 0,
+      "y": 0,
+      "width": 1180,
+      "height": 720,
+      "fill": "#F9FAFB",
+      "stroke": { "color": "#D8DEE8", "width": 1 },
+      "corners": 20,
+      "shadow": { "y": 24, "blur": 60, "color": "#11182726" },
+      "layout": { "mode": "row", "gap": 0, "padding": 0 },
+      "sizing": { "width": "fixed", "height": "fixed" }
+    },
+
+    {
+      "op": "add",
+      "key": "side",
+      "frame": "app",
+      "kind": "frame",
+      "width": 220,
+      "corners": 20,
+      "fill": "#111827",
+      "stroke": "none",
+      "layout": { "mode": "column", "gap": 6, "padding": 18 },
+      "sizing": { "width": "fixed", "height": "fill" }
+    },
+    {
+      "op": "add",
+      "key": "brand",
+      "frame": "side",
+      "kind": "frame",
+      "stroke": "none",
+      "opacity": 0,
+      "layout": { "mode": "row", "gap": 10, "padding": 8, "align": "center" },
+      "sizing": { "width": "fill", "height": "hug" }
+    },
+    {
+      "op": "add",
+      "frame": "brand",
+      "kind": "icon",
+      "icon": "orbit",
+      "width": 24,
+      "color": "#A5B4FC"
+    },
+    {
+      "op": "add",
+      "frame": "brand",
+      "kind": "text",
+      "text": "Orbit",
+      "textSize": 18,
+      "font": { "weight": 700 },
+      "color": "#FFFFFF"
+    },
+
+    {
+      "op": "add",
+      "key": "nav1",
+      "frame": "side",
+      "kind": "frame",
+      "stroke": "none",
+      "corners": 8,
+      "fill": "#4F46E5",
+      "layout": { "mode": "row", "gap": 10, "padding": 10, "align": "center" },
+      "sizing": { "width": "fill", "height": "hug" }
+    },
+    {
+      "op": "add",
+      "frame": "nav1",
+      "kind": "icon",
+      "icon": "layout-dashboard",
+      "width": 18,
+      "color": "#FFFFFF"
+    },
+    {
+      "op": "add",
+      "frame": "nav1",
+      "kind": "text",
+      "text": "Overview",
+      "font": { "weight": 600 },
+      "color": "#FFFFFF"
+    },
+    {
+      "op": "add",
+      "key": "nav2",
+      "frame": "side",
+      "kind": "frame",
+      "stroke": "none",
+      "opacity": 0,
+      "layout": { "mode": "row", "gap": 10, "padding": 10, "align": "center" },
+      "sizing": { "width": "fill", "height": "hug" }
+    },
+    {
+      "op": "add",
+      "frame": "nav2",
+      "kind": "icon",
+      "icon": "shopping-bag",
+      "width": 18,
+      "color": "#9CA3AF"
+    },
+    {
+      "op": "add",
+      "frame": "nav2",
+      "kind": "text",
+      "text": "Orders",
+      "font": { "weight": 500 },
+      "color": "#9CA3AF"
+    },
+    {
+      "op": "add",
+      "key": "nav3",
+      "frame": "side",
+      "kind": "frame",
+      "stroke": "none",
+      "opacity": 0,
+      "layout": { "mode": "row", "gap": 10, "padding": 10, "align": "center" },
+      "sizing": { "width": "fill", "height": "hug" }
+    },
+    {
+      "op": "add",
+      "frame": "nav3",
+      "kind": "icon",
+      "icon": "users",
+      "width": 18,
+      "color": "#9CA3AF"
+    },
+    {
+      "op": "add",
+      "frame": "nav3",
+      "kind": "text",
+      "text": "Customers",
+      "font": { "weight": 500 },
+      "color": "#9CA3AF"
+    },
+    {
+      "op": "add",
+      "key": "nav4",
+      "frame": "side",
+      "kind": "frame",
+      "stroke": "none",
+      "opacity": 0,
+      "layout": { "mode": "row", "gap": 10, "padding": 10, "align": "center" },
+      "sizing": { "width": "fill", "height": "hug" }
+    },
+    {
+      "op": "add",
+      "frame": "nav4",
+      "kind": "icon",
+      "icon": "settings",
+      "width": 18,
+      "color": "#9CA3AF"
+    },
+    {
+      "op": "add",
+      "frame": "nav4",
+      "kind": "text",
+      "text": "Settings",
+      "font": { "weight": 500 },
+      "color": "#9CA3AF"
+    },
+
+    {
+      "op": "add",
+      "key": "main",
+      "frame": "app",
+      "kind": "frame",
+      "stroke": "none",
+      "opacity": 0,
+      "layout": { "mode": "column", "gap": 24, "padding": 32 },
+      "sizing": { "width": "fill", "height": "fill" }
+    },
+    {
+      "op": "add",
+      "key": "top",
+      "frame": "main",
+      "kind": "frame",
+      "stroke": "none",
+      "opacity": 0,
+      "layout": { "mode": "row", "gap": 12, "padding": 0, "align": "center" },
+      "sizing": { "width": "fill", "height": "hug" }
+    },
+    {
+      "op": "add",
+      "key": "hello",
+      "frame": "top",
+      "kind": "text",
+      "text": "Good morning, Ada",
+      "style": "Title",
+      "color": "#111827",
+      "sizing": { "width": "fill" }
+    },
+    {
+      "op": "add",
+      "frame": "top",
+      "text": "New order",
+      "width": 120,
+      "height": 40,
+      "corners": 10,
+      "fill": "#4F46E5",
+      "color": "#FFFFFF",
+      "stroke": "none",
+      "font": { "weight": 600 },
+      "shadow": { "y": 2, "blur": 6, "color": "#4F46E559" }
+    },
+
+    {
+      "op": "add",
+      "key": "stats",
+      "frame": "main",
+      "kind": "frame",
+      "stroke": "none",
+      "opacity": 0,
+      "layout": { "mode": "row", "gap": 20, "padding": 0 },
+      "sizing": { "width": "fill", "height": "hug" }
+    },
+    {
+      "op": "add",
+      "key": "stat1",
+      "frame": "stats",
+      "kind": "frame",
+      "corners": 14,
+      "stroke": { "color": "#E5E7EB", "width": 1 },
+      "shadow": "small",
+      "layout": { "mode": "column", "gap": 6, "padding": 20 },
+      "sizing": { "width": "fill", "height": "hug" }
+    },
+    {
+      "op": "add",
+      "frame": "stat1",
+      "kind": "text",
+      "text": "Revenue",
+      "style": "Caption",
+      "color": "#6B7280"
+    },
+    {
+      "op": "add",
+      "frame": "stat1",
+      "kind": "text",
+      "text": "€48,200",
+      "style": "Figure",
+      "color": "#111827"
+    },
+    {
+      "op": "add",
+      "frame": "stat1",
+      "kind": "text",
+      "text": "+12.4 % this month",
+      "style": "Caption",
+      "color": "#059669"
+    },
+    {
+      "op": "add",
+      "key": "stat2",
+      "frame": "stats",
+      "kind": "frame",
+      "corners": 14,
+      "stroke": { "color": "#E5E7EB", "width": 1 },
+      "shadow": "small",
+      "layout": { "mode": "column", "gap": 6, "padding": 20 },
+      "sizing": { "width": "fill", "height": "hug" }
+    },
+    {
+      "op": "add",
+      "frame": "stat2",
+      "kind": "text",
+      "text": "Orders",
+      "style": "Caption",
+      "color": "#6B7280"
+    },
+    {
+      "op": "add",
+      "frame": "stat2",
+      "kind": "text",
+      "text": "1,284",
+      "style": "Figure",
+      "color": "#111827"
+    },
+    {
+      "op": "add",
+      "frame": "stat2",
+      "kind": "text",
+      "text": "+3.1 % this month",
+      "style": "Caption",
+      "color": "#059669"
+    },
+    {
+      "op": "add",
+      "key": "stat3",
+      "frame": "stats",
+      "kind": "frame",
+      "corners": 14,
+      "stroke": { "color": "#E5E7EB", "width": 1 },
+      "shadow": "small",
+      "layout": { "mode": "column", "gap": 6, "padding": 20 },
+      "sizing": { "width": "fill", "height": "hug" }
+    },
+    {
+      "op": "add",
+      "frame": "stat3",
+      "kind": "text",
+      "text": "Returns",
+      "style": "Caption",
+      "color": "#6B7280"
+    },
+    {
+      "op": "add",
+      "frame": "stat3",
+      "kind": "text",
+      "text": "2.6 %",
+      "style": "Figure",
+      "color": "#111827"
+    },
+    {
+      "op": "add",
+      "frame": "stat3",
+      "kind": "text",
+      "text": "Stable this month",
+      "style": "Caption",
+      "color": "#6B7280"
+    },
+
+    {
+      "op": "add",
+      "key": "chart",
+      "frame": "main",
+      "kind": "frame",
+      "corners": 14,
+      "stroke": { "color": "#E5E7EB", "width": 1 },
+      "shadow": "small",
+      "layout": { "mode": "column", "gap": 16, "padding": 24 },
+      "sizing": { "width": "fill", "height": "fill" }
+    },
+    {
+      "op": "add",
+      "frame": "chart",
+      "kind": "text",
+      "text": "Orders by day",
+      "style": "Heading",
+      "color": "#111827"
+    },
+    {
+      "op": "add",
+      "key": "bars",
+      "frame": "chart",
+      "kind": "frame",
+      "stroke": "none",
+      "opacity": 0,
+      "layout": { "mode": "row", "gap": 16, "padding": 0, "align": "end" },
+      "sizing": { "width": "fill", "height": "fill" }
+    },
+    {
+      "op": "add",
+      "frame": "bars",
+      "height": 120,
+      "corners": 8,
+      "fill": "#C7D2FE",
+      "stroke": "none",
+      "sizing": { "width": "fill", "height": "fixed" }
+    },
+    {
+      "op": "add",
+      "frame": "bars",
+      "height": 168,
+      "corners": 8,
+      "fill": "#C7D2FE",
+      "stroke": "none",
+      "sizing": { "width": "fill", "height": "fixed" }
+    },
+    {
+      "op": "add",
+      "frame": "bars",
+      "height": 140,
+      "corners": 8,
+      "fill": "#C7D2FE",
+      "stroke": "none",
+      "sizing": { "width": "fill", "height": "fixed" }
+    },
+    {
+      "op": "add",
+      "frame": "bars",
+      "height": 204,
+      "corners": 8,
+      "fill": "#C7D2FE",
+      "stroke": "none",
+      "sizing": { "width": "fill", "height": "fixed" }
+    },
+    {
+      "op": "add",
+      "frame": "bars",
+      "height": 248,
+      "corners": 8,
+      "fill": "#4F46E5",
+      "stroke": "none",
+      "sizing": { "width": "fill", "height": "fixed" }
+    },
+    {
+      "op": "add",
+      "frame": "bars",
+      "height": 92,
+      "corners": 8,
+      "fill": "#C7D2FE",
+      "stroke": "none",
+      "sizing": { "width": "fill", "height": "fixed" }
+    },
+    {
+      "op": "add",
+      "frame": "bars",
+      "height": 72,
+      "corners": 8,
+      "fill": "#C7D2FE",
+      "stroke": "none",
+      "sizing": { "width": "fill", "height": "fixed" }
+    },
+
+    {
+      "op": "add",
+      "key": "phone",
+      "kind": "frame",
+      "text": "Sign in",
+      "x": 1260,
+      "y": 0,
+      "width": 390,
+      "corners": 36,
+      "fill": "#FFFFFF",
+      "stroke": { "color": "#D8DEE8", "width": 1 },
+      "shadow": { "y": 24, "blur": 60, "color": "#11182726" },
+      "layout": { "mode": "column", "gap": 20, "padding": 32 },
+      "sizing": { "width": "fixed", "height": "hug" }
+    },
+    {
+      "op": "add",
+      "key": "logo",
+      "frame": "phone",
+      "kind": "frame",
+      "stroke": "none",
+      "opacity": 0,
+      "layout": { "mode": "row", "gap": 10, "padding": 0, "align": "center" },
+      "sizing": { "width": "fill", "height": "hug" }
+    },
+    {
+      "op": "add",
+      "frame": "logo",
+      "kind": "icon",
+      "icon": "orbit",
+      "width": 32,
+      "color": "#4F46E5"
+    },
+    {
+      "op": "add",
+      "frame": "logo",
+      "kind": "text",
+      "text": "Orbit",
+      "textSize": 20,
+      "font": { "weight": 700 },
+      "color": "#111827"
+    },
+    {
+      "op": "add",
+      "frame": "phone",
+      "kind": "text",
+      "text": "Welcome back",
+      "style": "Title",
+      "color": "#111827"
+    },
+    {
+      "op": "add",
+      "frame": "phone",
+      "kind": "text",
+      "text": "Sign in to see today's orders. We will send a link to your address, so there is no password to remember.",
+      "textSize": 15,
+      "lineHeight": 150,
+      "color": "#6B7280"
+    },
+    {
+      "op": "add",
+      "key": "field",
+      "frame": "phone",
+      "kind": "frame",
+      "corners": 10,
+      "stroke": { "color": "#D1D5DB", "width": 1 },
+      "layout": { "mode": "row", "gap": 10, "padding": 12, "align": "center" },
+      "sizing": { "width": "fill", "height": "hug" }
+    },
+    {
+      "op": "add",
+      "frame": "field",
+      "kind": "icon",
+      "icon": "mail",
+      "width": 18,
+      "color": "#6B7280"
+    },
+    {
+      "op": "add",
+      "frame": "field",
+      "kind": "text",
+      "text": "ada@example.com",
+      "textSize": 15,
+      "color": "#6B7280",
+      "sizing": { "width": "fill" }
+    },
+    {
+      "op": "add",
+      "frame": "phone",
+      "text": "Send the link",
+      "height": 48,
+      "corners": 10,
+      "fill": "#4F46E5",
+      "color": "#FFFFFF",
+      "stroke": "none",
+      "textSize": 15,
+      "font": { "weight": 600 },
+      "shadow": { "y": 4, "blur": 12, "color": "#4F46E559" },
+      "sizing": { "width": "fill", "height": "fixed" }
+    },
+    {
+      "op": "add",
+      "frame": "phone",
+      "text": "Continue with Google",
+      "height": 48,
+      "corners": 10,
+      "fill": "#F3F4F6",
+      "color": "#111827",
+      "stroke": "none",
+      "textSize": 15,
+      "font": { "weight": 600 },
+      "sizing": { "width": "fill", "height": "fixed" }
+    },
+    {
+      "op": "add",
+      "frame": "phone",
+      "kind": "text",
+      "text": "By going on, you accept the terms.",
+      "style": "Caption",
+      "align": "center",
+      "color": "#9CA3AF"
+    }
+  ]
+}

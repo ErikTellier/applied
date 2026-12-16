@@ -1003,6 +1003,26 @@ fn is_under(pages: &[PageRow], id: i64, ancestor: i64) -> bool {
     false
 }
 
+/// read_page_settings
+///
+/// Args:    connection; id: a page's
+/// Returns: its settings alone, as update_page takes them back; null when there is no such page
+/// Purpose: an agent's change of a page's style, and its undo (agents/page_style.rs)
+pub fn read_page_settings(connection: &Connection, id: i64) -> Result<Value, DbError> {
+    Ok(read_pages(connection, "id = ?1", id)?
+        .first()
+        .map_or(Value::Null, |page| {
+            json!({
+                "background": page.background,
+                "grid": page.grid,
+                "gridStep": page.grid_step,
+                "snap": page.snap,
+                "colours": page.colours,
+                "textStyles": page.styles,
+            })
+        }))
+}
+
 /// update_page
 ///
 /// Args:    connection; id: the page's; body: `{ title?, view?: { x, y, zoom }, folded? }`

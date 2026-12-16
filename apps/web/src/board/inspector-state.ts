@@ -26,7 +26,7 @@ import {
   SIZING_HUG,
 } from '@applied/contracts/brick';
 import type { Sizes } from '@applied/contracts/layout';
-import { freeLookOf, NO_LOOK } from '@applied/contracts/look';
+import { frameRadius, freeLookOf, NO_LOOK } from '@applied/contracts/look';
 import type { BrickFields } from '@applied/contracts/change';
 import { STROKE_MEDIUM, STROKE_PEN, strokeLook } from '@applied/contracts/stroke';
 import { pointsOf } from './stroke-shape.js';
@@ -117,12 +117,14 @@ export interface InspectorState {
   layout: Common<number>;
   /** The rectangles' corners' radius in units (PILL_RADIUS for a pill), slant and points in
    * percents of the height (docs/specs/shape-settings.md, item 8; free-values.md): shown when
-   * every brick is a rectangle, today's values otherwise. */
+   * every brick is a rectangle (the radius, for frames too), today's values otherwise. */
   radius: Common<number>;
   slant: Common<number>;
   points: Common<number>;
   /** Whether every brick is a rectangle, which takes corners, a slant and points. */
   rectangles: boolean;
+  /** Whether every brick has corners to round: all rectangles, or all frames. */
+  rounded: boolean;
   /** The Shape place's choice they all have (docs/specs/inspector-per-element.md, item 2): an
    * index in SHAPE_FORMS, -1 for an outline of its own, or 'mixed'; `boxes` whether every brick
    * is a rectangle, an ellipse or a diamond, the only ones it turns into one another. */
@@ -317,20 +319,27 @@ const FILLED: ReadonlySet<number> = new Set([
   SHAPE_FRAME,
 ]);
 
-// The bricks' common outline and opacity (docs/specs/shape-settings.md, item 8)
+// The bricks' common outline (a frame's corners) and opacity (docs/specs/shape-settings.md, item 8)
 function looksOf(bricks: readonly BrickFields[]): {
   radius: Common<number>;
   slant: Common<number>;
   points: Common<number>;
   rectangles: boolean;
+  rounded: boolean;
   opacity: Common<number> | undefined;
 } {
   const rectangles = bricks.every((brick) => brick.shape === SHAPE_RECTANGLE);
+  const frames = bricks.every((brick) => brick.shape === SHAPE_FRAME);
   const looks = bricks.map((brick) => freeLookOf(brick.look ?? NO_LOOK));
 
   return {
     rectangles,
-    radius: rectangles ? common(looks.map((look) => look.radius)) : 8,
+    rounded: rectangles || frames,
+    radius: rectangles
+      ? common(looks.map((look) => look.radius))
+      : frames
+        ? common(looks.map((look) => frameRadius(look.radius)))
+        : 8,
     slant: rectangles ? common(looks.map((look) => look.slant)) : 0,
     points: rectangles ? common(looks.map((look) => look.points)) : 0,
     opacity: bricks.every((brick) => FILLED.has(brick.shape))

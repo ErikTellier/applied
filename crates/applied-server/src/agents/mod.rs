@@ -13,6 +13,9 @@
 // - mcp.rs:     the protocol (JSON-RPC), the tools' list and schemas, the guidance sent at start
 // - tools.rs:   the notebook's tools (outline, search, sections and pages)
 // - board.rs:   the whiteboards' tools (read, edit, page cards), bricks and arrows as agents see them
+// - visual.rs:  the inspector's values (corners, stroke, font, shadow, sizing...) set and read
+// - page_style.rs: set_page_style, a page's background, grid, colours and text styles
+// - pictures.rs: upload_image, a picture of the computer kept in the project
 // - diagram.rs: draw_diagram, a diagram from nodes and edges laid out by applied's own modes
 // - layout.rs:  the layout frames placed again after an agent's change
 // - journal.rs: the agent journal and its undo
@@ -24,9 +27,12 @@ pub mod diagram;
 pub mod journal;
 pub mod layout;
 pub mod mcp;
+pub mod page_style;
+pub mod pictures;
 pub mod relay;
 pub mod routes;
 pub mod tools;
+pub mod visual;
 
 use std::net::SocketAddr;
 use std::sync::{Mutex, OnceLock};

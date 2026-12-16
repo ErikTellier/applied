@@ -16,9 +16,11 @@ use std::sync::OnceLock;
 
 use ab_glyph::{Font, FontRef, GlyphId, PxScale, ScaleFont, point};
 use applied_contracts::brick::{
-    ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT, FRAME_TITLE_GAP, SHAPE_DIAMOND, SHAPE_ELLIPSE,
-    SHAPE_FRAME, SHAPE_TEXT, font_of, text_size_up, text_units,
+    ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT, FRAME_TITLE_GAP, MAX_BRICK_SIDE, MIN_BRICK_SIDE,
+    MIN_TEXT_SIDE, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_NOTE, SHAPE_RECTANGLE,
+    SHAPE_TEXT, font_of, text_size_up, text_units,
 };
+use applied_contracts::look::{figure_text_shares, free_look_of};
 use applied_contracts::rich_text::{LINE_BULLET, LINE_DIVIDER, LINE_TITLE, RichLine, parse_lines};
 
 // The twenty faces that have a font of their own, in their indexes' order (docs/specs/typography.md):
@@ -290,6 +292,145 @@ pub fn layout_text(
         room: room_width,
         offset_y: 0.0,
     })
+}
+
+/// Lettered
+///
+/// Usage:  a brick's text as it is measured: its words, its size code (text_size_code), its brick's
+/// shape and look (a figure's text lies in a part of its box), whether it is rich, its font.
+pub struct Lettered<'a> {
+    pub text: &'a str,
+    pub size: u8,
+    pub shape: u8,
+    pub look: u32,
+    pub rich: bool,
+    pub font: TextFont,
+}
+
+/// text_height
+///
+/// Args:    lettered: a brick's text; width: its box's
+/// Returns: the height of a box as tall as its lines wrapped in that width, never under its
+///          shape's least; None when a face cannot be read
+/// Purpose: a brick that hugs its text (docs/specs/frame-sizing.md) as tall as the front makes it
+///          (text-layout.ts, textHeight), so that what an agent lays out does not move when it is
+///          next edited
+pub fn text_height(lettered: &Lettered, width: f64) -> Option<f64> {
+    let free = lettered.shape == SHAPE_TEXT;
+    let font_size = text_units(lettered.size);
+    let line_height = font_size * line_ratio(lettered.font.line_height);
+    let (across, down) = text_shares(lettered.shape, lettered.look);
+    let (padding, least) = if free {
+        (FREE_TEXT_PADDING, MIN_TEXT_SIDE)
+    } else {
+        (TEXT_PADDING, MIN_BRICK_SIDE)
+    };
+    let block = if lettered.rich {
+        // Laid out as a rectangle of the text's own width, its padding beside it
+        rich_rows(lettered, width * across)?
+            .iter()
+            .map(|row| row.height)
+            .sum()
+    } else {
+        let room = (width * across - 2.0 * padding).max(0.0) / font_size;
+        let face = face_of(lettered.font.font, false, false, false);
+        wrap(face, lettered.text, room, usize::MAX)?.len() as f64 * line_height
+    };
+    // A free text keeps one line's height when empty, and a box its smallest side
+    let block = if free { block.max(line_height) } else { block };
+
+    Some(
+        ((block + 2.0 * padding) / down)
+            .ceil()
+            .clamp(least, MAX_BRICK_SIDE),
+    )
+}
+
+/// hugged_width
+///
+/// Args:    lettered: a brick's text
+/// Returns: the width of a box as wide as its longest line (a note's longest word, as it wraps the
+///          rest), up to the width a box typed in grows to; None when a face cannot be read
+/// Purpose: as text_height, for text-layout.ts' fitBox
+pub fn hugged_width(lettered: &Lettered) -> Option<f64> {
+    let size = text_units(lettered.size);
+    let face = face_of(lettered.font.font, false, false, false);
+    let free = lettered.shape == SHAPE_TEXT;
+    let mut longest: f64 = 0.0;
+
+    if lettered.rich {
+        for row in &rich_rows(lettered, MAX_BRICK_SIDE * 4.0)? {
+            longest = longest.max(row.indent + measure_in(row.face, &row.text)? * row.font_size);
+        }
+    } else {
+        for paragraph in lettered.text.split('\n') {
+            if free {
+                longest = longest.max(measure_in(face, paragraph.trim())? * size);
+                continue;
+            }
+
+            let words: Vec<&str> = paragraph.split_whitespace().collect();
+
+            if lettered.shape == SHAPE_NOTE {
+                for word in words {
+                    longest = longest.max(measure_in(face, word)? * size);
+                }
+            } else {
+                longest = longest.max(measure_in(face, &words.join(" "))? * size);
+            }
+        }
+    }
+
+    // A hundredth of a unit over, so the line measured again fits the room it gave
+    Some(if free {
+        (longest.max(2.0 * size) + 2.0 * FREE_TEXT_PADDING + 0.01)
+            .ceil()
+            .clamp(MIN_TEXT_SIDE, MAX_BRICK_SIDE)
+    } else {
+        let (across, _) = text_shares(lettered.shape, lettered.look);
+        ((longest + 2.0 * TEXT_PADDING) / across + 0.01)
+            .ceil()
+            .clamp(MIN_BRICK_SIDE, HUG_MAX_WIDTH)
+    })
+}
+
+// A rich text's rows, every one kept, in a text box `width` wide: a free text's, or a box's
+fn rich_rows(lettered: &Lettered, width: f64) -> Option<Vec<RichRow>> {
+    let shape = if lettered.shape == SHAPE_TEXT {
+        SHAPE_TEXT
+    } else {
+        SHAPE_RECTANGLE
+    };
+
+    layout_rich(
+        lettered.text,
+        lettered.size,
+        width,
+        UNBOUNDED,
+        shape,
+        ALIGN_LEFT,
+        lettered.font,
+    )
+    .map(|layout| layout.rows)
+}
+
+// The widest a box grows to with its text (text-layout.ts, FIT_MAX_WIDTH)
+const HUG_MAX_WIDTH: f64 = 400.0;
+
+// A height no text reaches, in board units
+const UNBOUNDED: f64 = 1.0e7;
+
+// The shares of a brick's width and height its text's box spans (text-layout.ts, textSharesOf)
+fn text_shares(shape: u8, look: u32) -> (f64, f64) {
+    match shape {
+        SHAPE_ELLIPSE => (
+            std::f64::consts::FRAC_1_SQRT_2,
+            std::f64::consts::FRAC_1_SQRT_2,
+        ),
+        SHAPE_DIAMOND => (0.5, 0.5),
+        SHAPE_RECTANGLE => figure_text_shares(free_look_of(look).figure),
+        _ => (1.0, 1.0),
+    }
 }
 
 // A text's paragraphs wrapped at their words in the room (at a size of 1, in the face given), a

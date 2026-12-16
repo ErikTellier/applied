@@ -453,10 +453,17 @@ export function isLook(value: unknown): value is number {
  *
  * Args:    shape: a brick's shape; look: its packed look, as isLook accepts it
  * Returns: why the shape cannot have that look, or undefined when it can: corners, slant and points
- *          only on a rectangle; an opacity only on a rectangle, an ellipse, a diamond, a note or a
+ *          only on a rectangle, corners alone on a frame (frameRadius); an opacity only on a rectangle, an ellipse, a diamond, a note or a
  *          frame
  */
 export function lookRule(shape: number, look: number): string | undefined {
+  if (shape === SHAPE_FRAME) {
+    const { slant, points, figure } = freeLookOf(look);
+    return slant !== 0 || points !== 0 || figure !== undefined
+      ? 'a frame has corners, but no slant nor points'
+      : undefined;
+  }
+
   if (hasOutline(look) && shape !== SHAPE_RECTANGLE) {
     return 'only a rectangle has corners, a slant or points';
   }
@@ -496,6 +503,39 @@ export function hasOutline(look: number): boolean {
 
   const { radius, slant, points, figure } = freeLookOf(look);
   return radius !== 8 || slant !== 0 || points !== 0 || figure !== undefined;
+}
+
+/**
+ * frameRadius
+ *
+ * Args:    radius: a frame's look's radius, or the one its corners are drawn with
+ * Returns: the other one: 0 and 8 exchanged, the rest as they are
+ * Purpose: a look without corners means 8 units, a rectangle's, but a frame without any is square
+ *          (docs/specs/mcp-visual-settings.md): so the frames already drawn stay as they are, and a
+ *          frame may still have corners of 8
+ */
+export function frameRadius(radius: number): number {
+  return radius === 8 ? 0 : radius === 0 ? 8 : radius;
+}
+
+/**
+ * drawnLook
+ *
+ * Args:    shape: a brick's; look: its packed look
+ * Returns: the look outline() and anchorOn() draw it by, or undefined when it is drawn as a brick
+ *          without one: a rectangle's is its own, a frame's has the radius its corners are drawn with
+ */
+export function drawnLook(shape: number, look: number): number | undefined {
+  if ((shape !== SHAPE_RECTANGLE && shape !== SHAPE_FRAME) || !hasOutline(look)) {
+    return undefined;
+  }
+
+  if (shape === SHAPE_RECTANGLE) {
+    return look;
+  }
+
+  const free = freeLookOf(look);
+  return packFreeLook({ ...free, radius: frameRadius(free.radius) });
 }
 
 /**

@@ -14,27 +14,32 @@ use applied_contracts::arrow::{
 };
 use applied_contracts::brick::{
     ALIGN_CENTER, ALIGN_LEFT, BRICK_COLORS, BRICK_FILLS, MAX_BRICK_SIDE, MAX_TEXT_LENGTH,
-    MAX_TEXT_PX, MIN_BRICK_SIDE, MIN_TEXT_PX, Paints, SHAPE_CARD, SHAPE_DIAMOND, SHAPE_ELLIPSE,
+    MIN_BRICK_SIDE, MIN_ICON_SIDE, MIN_TEXT_SIDE, Paints, SHAPE_CARD, SHAPE_DIAMOND, SHAPE_ELLIPSE,
     SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_NOTE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT,
-    hex_of, parse_hex, text_of_size, text_size_code, text_units,
+    SIZING_FIXED, SIZING_HUG, hex_of, parse_hex, text_size_code, text_units,
 };
 use applied_contracts::change::{BrickFields, MAX_BATCH, parse_changes};
 use applied_contracts::chunk::cell_of;
 use applied_contracts::layout::{
     CHILDREN_FILL, DIRECTION_DOWN, DIRECTION_RIGHT, GRAPH_GAPS, LAYOUT_COLUMN, LAYOUT_GAPS,
     LAYOUT_GRID, LAYOUT_LAYERS, LAYOUT_NONE, LAYOUT_PADDINGS, LAYOUT_RADIAL, LAYOUT_ROW,
-    LAYOUT_TREE, Layout, MAX_LAYOUT_COLUMNS, MIN_LAYOUT_COLUMNS, is_graph_mode, pack_layout,
-    unpack_layout,
+    LAYOUT_TREE, Layout, MAX_LAYOUT_COLUMNS, MIN_LAYOUT_COLUMNS, Sizes, is_graph_mode, layout_gap,
+    layout_padding, pack_layout, sizes_of, unpack_layout,
 };
 use applied_contracts::look::{
     CORNERS_LARGE, CORNERS_PILL, DEFAULT_LOOK, FIGURE_NONE, FreeLook, Look, LookBox, NO_LOOK,
-    PILL_RADIUS, anchor_on, free_look_of, has_outline, pack_free_look, pack_look,
+    PILL_RADIUS, anchor_on, drawn_look, free_look_of, min_side_of, pack_free_look, pack_look,
 };
 use rusqlite::{Connection, params};
 use serde_json::{Map, Value, json};
 
-use super::journal::{Recorder, read_arrow, record};
-use super::layout::{Touch, relayout};
+use super::journal::{Recorder, brick_difference, read_arrow, record};
+use super::layout::{Touch, hugged_box, relayout};
+use super::page_style::page_style;
+use super::visual::{
+    TextStyle, apply_sizing, apply_visual, arrow_visual, arrow_visual_view, choice, hugs_text,
+    icon_given, known_fields, picture_size, ranged, text_styles, visual_view,
+};
 use super::{
     Page, Region, ToolError, ToolResult, flag_arg, integer_arg, number_arg, refuse,
     required_integer, text_arg, whiteboard_of,
@@ -117,6 +122,9 @@ const BOX_MAX_WIDTH: f64 = 240.0;
 const NOTE_SIDE: f64 = 200.0;
 // A new frame's size, as a click makes one
 const FRAME_SIZE: (f64, f64) = (800.0, 600.0);
+// An icon's side, as the library places one, and a picture's widest (images.ts, IMAGE_MAX_WIDTH)
+const ICON_SIDE: f64 = 64.0;
+const PICTURE_WIDTH: f64 = 800.0;
 // A page card's size, as a page dropped on a whiteboard makes one
 const CARD_SIZE: (f64, f64) = (320.0, 200.0);
 // How far below a page's content new things go, and how far apart along it
@@ -418,18 +426,6 @@ fn named(name: &str, names: &[&str], what: &str) -> Result<u8, ToolError> {
     }
 }
 
-/// text_size_of
-///
-/// Args:    size: a font size in board units
-/// Returns: the pair a brick stores, (text_size, text_px): the size rounded and held to 8 to 128,
-///          a preset's as that preset, another as its own (docs/specs/free-values.md)
-pub fn text_size_of(size: f64) -> (u8, u8) {
-    let held = size
-        .round()
-        .clamp(f64::from(MIN_TEXT_PX), f64::from(MAX_TEXT_PX));
-    text_of_size(held as u8)
-}
-
 /// shape_named
 ///
 /// Args:    name: one of BOX_SHAPES
@@ -501,42 +497,60 @@ fn shape_name(shape: u8, look: u32) -> &'static str {
 /// layout_named
 ///
 /// Args:    value: a layout as agents give it: a mode's name, or `{ mode, gap?, padding?,
-///          direction?, columns? }` (gap and padding in board units)
-/// Returns: the layout packed, or a refusal
-pub fn layout_named(value: &Value) -> Result<u32, ToolError> {
+///          direction?, columns?, align? }` (gap and padding in board units); now: the layout the
+///          frame has, for one changed
+/// Returns: the layout packed, or a refusal; without a mode, the one it has with the settings given
+pub fn layout_named(value: &Value, now: Option<u32>) -> Result<u32, ToolError> {
     let (mode, settings) = match value {
-        Value::String(mode) => (mode.clone(), &Value::Null),
-        Value::Object(record) => match record.get("mode").and_then(Value::as_str) {
-            Some(mode) => (mode.to_owned(), value),
-            None => return refuse("layout.mode: missing"),
-        },
+        Value::String(mode) => (Some(mode.clone()), &Value::Null),
+        Value::Object(_) => {
+            known_fields(
+                value,
+                "layout",
+                &["mode", "gap", "padding", "direction", "columns", "align"],
+            )?;
+            (text_arg(value, "mode")?, value)
+        }
         _ => return refuse("layout: not a mode's name nor { mode, ... }"),
     };
-    let mode = u32::from(named(&mode, &LAYOUT_NAMES, "layout")?);
+    let base = match &mode {
+        Some(mode) => {
+            let mode = u32::from(named(mode, &LAYOUT_NAMES, "layout")?);
 
-    if mode == LAYOUT_NONE {
-        return Ok(0);
-    }
+            if mode == LAYOUT_NONE {
+                return Ok(0);
+            }
 
-    let graph = is_graph_mode(mode);
-    let nearest = |wanted: Option<f64>, values: &[f64], default: usize| -> u32 {
-        let Some(wanted) = wanted else {
-            return default as u32;
-        };
-        let mut best = 0;
-
-        for (index, value) in values.iter().enumerate() {
-            if (value - wanted).abs() < (values[best] - wanted).abs() {
-                best = index;
+            Layout {
+                mode,
+                // A graph's gap is the space its siblings need to read apart; a table's rows touch
+                gap: 2,
+                padding: 2,
+                columns: MIN_LAYOUT_COLUMNS,
+                children: CHILDREN_FILL,
+                direction: DIRECTION_DOWN,
+                free: false,
             }
         }
-
-        best as u32
+        None => match now.filter(|&now| now != 0) {
+            Some(now) => unpack_layout(now),
+            None => return refuse("layout.mode: missing"),
+        },
     };
-    let gap = number_arg(settings, "gap")?;
-    let padding = number_arg(settings, "padding")?;
+    let units = |name: &str| {
+        ranged(
+            settings,
+            name,
+            &format!("layout.{name}"),
+            0.0,
+            MAX_LAYOUT_UNITS,
+        )
+    };
+    let gap = units("gap")?;
+    let padding = units("padding")?;
     let direction = match text_arg(settings, "direction")?.as_deref() {
-        None | Some("down") => DIRECTION_DOWN,
+        None => base.direction,
+        Some("down") => DIRECTION_DOWN,
         Some("right") => DIRECTION_RIGHT,
         Some(other) => {
             return refuse(format!(
@@ -544,40 +558,70 @@ pub fn layout_named(value: &Value) -> Result<u32, ToolError> {
             ));
         }
     };
-    let columns = integer_arg(settings, "columns")?
-        .unwrap_or(i64::from(MIN_LAYOUT_COLUMNS))
-        .clamp(i64::from(MIN_LAYOUT_COLUMNS), i64::from(MAX_LAYOUT_COLUMNS))
-        as u32;
-
-    Ok(pack_layout(Layout {
-        mode,
-        // A graph's gap is the space its siblings need to read apart; a table's rows touch
-        gap: if graph {
-            nearest(gap, &GRAPH_GAPS, 2)
-        } else {
-            nearest(gap, &LAYOUT_GAPS, 2)
-        },
-        padding: nearest(padding, &LAYOUT_PADDINGS, 2),
+    let columns = match integer_arg(settings, "columns")? {
+        Some(columns) => {
+            columns.clamp(i64::from(MIN_LAYOUT_COLUMNS), i64::from(MAX_LAYOUT_COLUMNS)) as u32
+        }
+        None => base.columns,
+    };
+    let children = match text_arg(settings, "align")? {
+        Some(align) => u32::from(choice(&align, &CHILDREN_NAMES, "layout.align")?),
+        None => base.children,
+    };
+    let layout = Layout {
         columns,
-        children: CHILDREN_FILL,
+        children,
         direction,
-        free: false,
-    }))
-}
+        ..base
+    };
 
-// A frame's layout as agents read it
-fn layout_view(layout: u32) -> Value {
-    let layout = unpack_layout(layout);
-    let mode = layout.mode as usize;
+    if gap.is_none() && padding.is_none() {
+        return Ok(pack_layout(layout));
+    }
+
+    // Both a preset's: kept as presets, as the inspector keeps them; any other in units
+    // (docs/specs/free-values.md)
+    let gap = gap.unwrap_or_else(|| layout_gap(base)).round();
+    let padding = padding.unwrap_or_else(|| layout_padding(base)).round();
     let gaps: &[f64] = if is_graph_mode(layout.mode) {
         &GRAPH_GAPS
     } else {
         &LAYOUT_GAPS
     };
+    let preset = |values: &[f64], value: f64| values.iter().position(|one| *one == value);
+
+    Ok(pack_layout(
+        match (preset(gaps, gap), preset(&LAYOUT_PADDINGS, padding)) {
+            (Some(gap), Some(padding)) => Layout {
+                gap: gap as u32,
+                padding: padding as u32,
+                free: false,
+                ..layout
+            },
+            _ => Layout {
+                gap: gap as u32,
+                padding: padding as u32,
+                free: true,
+                ..layout
+            },
+        },
+    ))
+}
+
+// The most a layout's gap or padding may be, in units, as its byte holds it
+const MAX_LAYOUT_UNITS: f64 = 255.0;
+
+/// Where a frame's children lie across it, by value (CHILDREN_FILL to CHILDREN_END).
+pub const CHILDREN_NAMES: [&str; 4] = ["stretch", "start", "center", "end"];
+
+// A frame's layout as agents read it
+fn layout_view(layout: u32) -> Value {
+    let layout = unpack_layout(layout);
+    let mode = layout.mode as usize;
     let mut value = json!({
         "mode": LAYOUT_NAMES.get(mode).copied().unwrap_or("none"),
-        "gap": gaps.get(layout.gap as usize).copied().unwrap_or(0.0),
-        "padding": LAYOUT_PADDINGS.get(layout.padding as usize).copied().unwrap_or(0.0),
+        "gap": number(layout_gap(layout)),
+        "padding": number(layout_padding(layout)),
     });
 
     if let Some(record) = value.as_object_mut() {
@@ -592,6 +636,12 @@ fn layout_view(layout: u32) -> Value {
 
         if layout.mode == LAYOUT_GRID {
             record.insert("columns".into(), json!(layout.columns));
+        }
+
+        if layout.children != CHILDREN_FILL
+            && let Some(align) = CHILDREN_NAMES.get(layout.children as usize)
+        {
+            record.insert("align".into(), json!(align));
         }
     }
 
@@ -690,7 +740,7 @@ pub fn anchor_point(brick: &BrickFields, side: u8) -> (f64, f64) {
 fn anchor_at(brick: &BrickFields, side: u8, at: f64) -> (f64, f64) {
     let look = brick.look.unwrap_or(NO_LOOK);
 
-    if brick.shape == SHAPE_RECTANGLE && has_outline(look) {
+    if let Some(look) = drawn_look(brick.shape, look) {
         let point = anchor_on(
             LookBox {
                 x: brick.x,
@@ -750,8 +800,10 @@ fn number(value: f64) -> Value {
 ///
 /// Args:    id, brick: a brick; region: its page's; frame: the frame holding it, if one; cards:
 ///          the pages shown by region (a frame showing one is a page card); paints: the board's
-///          colours, a colour of its own given by its hex (docs/specs/free-values.md)
-/// Returns: the brick as agents read it, in the page's coordinates
+///          colours, a colour of its own given by its hex (docs/specs/free-values.md); styles: the
+///          page's text styles
+/// Returns: the brick as agents read it, in the page's coordinates, each setting that is not its
+///          default named as edit_whiteboard takes it (visual.rs)
 pub fn brick_view(
     id: i64,
     brick: &BrickFields,
@@ -759,6 +811,7 @@ pub fn brick_view(
     frame: Option<i64>,
     cards: &HashMap<u32, i64>,
     paints: &Paints,
+    styles: &[TextStyle],
 ) -> Value {
     let inside = brick.inside.unwrap_or(0);
     let kind = match brick.shape {
@@ -782,7 +835,7 @@ pub fn brick_view(
         );
     }
 
-    if !brick.text.is_empty() && brick.shape != SHAPE_STROKE {
+    if !brick.text.is_empty() && !matches!(brick.shape, SHAPE_STROKE | SHAPE_ICON) {
         value.insert("text".into(), json!(brick.text));
     }
 
@@ -831,6 +884,8 @@ pub fn brick_view(
     {
         value.insert("layout".into(), layout_view(layout));
     }
+
+    visual_view(brick, paints, styles, &mut value);
 
     if kind == "card"
         && let Some(page) = cards.get(&inside)
@@ -1060,6 +1115,8 @@ pub fn arrow_view(
         value.insert("dashed".into(), json!(true));
     }
 
+    arrow_visual_view(arrow, &mut value);
+
     value.insert(
         "startHead".into(),
         json!(HEAD_NAMES[usize::from(arrow.start_head).min(13)]),
@@ -1276,6 +1333,7 @@ pub fn read_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
             .map(|(frame_id, _)| *frame_id)
     };
     let cards = cards_by_region(connection)?;
+    let styles = text_styles(connection, page.id)?;
     let ids: Vec<i64> = bricks.iter().map(|(id, _)| *id).collect();
     let mut arrows = arrows_on(connection, &ids)?;
 
@@ -1302,12 +1360,12 @@ pub fn read_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
         .collect();
     let shown = bricks.len() as i64;
     let mut answer = json!({
-        "page": { "id": page.id, "title": page.title },
+        "page": { "id": page.id, "title": page.title, "style": page_style(connection, page.id)? },
         "total": total,
         "offset": offset,
         "bricks": bricks
             .iter()
-            .map(|(id, brick)| brick_view(*id, brick, &region, holder(*id, brick), &cards, &paints))
+            .map(|(id, brick)| brick_view(*id, brick, &region, holder(*id, brick), &cards, &paints, &styles))
             .collect::<Vec<_>>(),
         "arrows": arrows
             .iter()
@@ -1353,28 +1411,23 @@ fn bricks_bounds(bricks: &[(i64, BrickFields)]) -> Option<((f64, f64), (f64, f64
 pub struct NewBrick {
     pub fields: BrickFields,
     pub placed: bool,
-    pub sized: bool,
 }
 
 /// new_brick
 ///
-/// Args:    args: `{ kind?, shape?, text?, x?, y?, width?, height?, fill?, color?, textSize?,
-///          dashed?, layout? }`; region: the page's
+/// Args:    connection: in the step's transaction; args: `{ kind?, shape?, text?, x?, y?, width?,
+///          height?, fill?, color?, textSize?, dashed?, layout?, icon?, image? }` and the
+///          inspector's values (visual.rs); region: the page's; page: its id; parent: the layout of
+///          the frame it joins, if it joins one
 /// Returns: the brick's values, its place in the board's units when one was given
 pub fn new_brick(
     connection: &Connection,
     args: &Value,
     region: &Region,
+    page: i64,
+    parent: Option<Layout>,
 ) -> Result<NewBrick, ToolError> {
     let kind = text_arg(args, "kind")?.unwrap_or_else(|| "box".into());
-    let text = text_arg(args, "text")?.unwrap_or_default();
-
-    if text.chars().count() > MAX_TEXT_LENGTH {
-        return refuse(format!(
-            "text: {MAX_TEXT_LENGTH} characters at most on a whiteboard; split longer texts into several bricks"
-        ));
-    }
-
     let (shape, look) = match kind.as_str() {
         "box" => match text_arg(args, "shape")? {
             Some(name) => shape_named(&name)?,
@@ -1383,68 +1436,32 @@ pub fn new_brick(
         "note" => (SHAPE_NOTE, NO_LOOK),
         "text" => (SHAPE_TEXT, NO_LOOK),
         "frame" => (SHAPE_FRAME, NO_LOOK),
+        "icon" => (SHAPE_ICON, NO_LOOK),
+        "picture" | "image" => (SHAPE_IMAGE, NO_LOOK),
         other => {
             return refuse(format!(
-                "kind: \"{other}\" is not box, note, text or frame (page cards: place_page_card)"
+                "kind: \"{other}\" is not box, note, text, frame, icon or picture (page cards: place_page_card)"
             ));
         }
     };
     let frame = shape == SHAPE_FRAME;
     let note = shape == SHAPE_NOTE;
     let free = shape == SHAPE_TEXT;
-    let (text_size, text_px) = match number_arg(args, "textSize")? {
-        Some(size) => text_size_of(size),
-        None if note => (NOTE_TEXT_SIZE, 0),
-        None => (BOX_TEXT_SIZE, 0),
+    let bare = matches!(shape, SHAPE_ICON | SHAPE_IMAGE);
+    let text = brick_text(args, shape)?;
+    let text = match (shape, icon_given(args)?) {
+        (SHAPE_ICON, Some(icon)) => icon,
+        (SHAPE_ICON, None) => {
+            return refuse("icon: missing (the library's name: \"database\", \"aws/lambda\")");
+        }
+        (_, Some(_)) => return refuse("icon: only for kind icon"),
+        _ => text.unwrap_or_default(),
     };
-    let fill = match text_arg(args, "fill")? {
-        Some(name) if !free => fill_named(connection, &name)?,
-        Some(_) => return refuse("fill: a free text has none"),
-        None if note => NOTE_FILL,
-        None => 0,
-    };
-    let color = match text_arg(args, "color")? {
-        Some(name) => color_named(connection, &name)?,
-        None if frame => FRAME_COLOR,
-        None => 0,
-    };
-    let layout = match args.get("layout").filter(|value| !value.is_null()) {
-        Some(value) if frame => layout_named(value)?,
-        Some(_) => return refuse("layout: only a frame has one"),
-        None => 0,
-    };
-    let least = if note {
-        (NOTE_SIDE, NOTE_SIDE)
-    } else if frame {
-        FRAME_SIZE
-    } else {
-        BOX_MIN
-    };
-    let width = number_arg(args, "width")?;
-    let height = number_arg(args, "height")?;
-    let sized = width.is_some() || height.is_some();
-    let fitted = if frame || note {
-        least
-    } else {
-        fit_box(
-            &text,
-            text_size_code(text_size, text_px),
-            shape,
-            look,
-            least,
-            TextFont::default(),
-        )
-    };
-    let side = |value: Option<f64>, fitted: f64| -> f64 {
-        value.unwrap_or(fitted).clamp(
-            if free {
-                MIN_BRICK_SIDE / 4.0
-            } else {
-                MIN_BRICK_SIDE
-            },
-            MAX_BRICK_SIDE,
-        )
-    };
+
+    if shape == SHAPE_IMAGE && text_arg(args, "image")?.is_none() {
+        return refuse("image: missing (the hash upload_image gives)");
+    }
+
     let x = number_arg(args, "x")?;
     let y = number_arg(args, "y")?;
     let placed = match (x, y) {
@@ -1456,169 +1473,267 @@ pub fn new_brick(
             );
         }
     };
+    let width = number_arg(args, "width")?;
+    let height = number_arg(args, "height")?;
+    let sized = width.is_some() || height.is_some();
+    let mut brick = BrickFields {
+        x: region.origin.0 + x.unwrap_or(0.0),
+        y: region.origin.1 + y.unwrap_or(0.0),
+        width: 0.0,
+        height: 0.0,
+        fill: match text_arg(args, "fill")? {
+            Some(_) if free || bare => return refuse(format!("fill: {kind}s have none")),
+            Some(name) => fill_named(connection, &name)?,
+            None if note => NOTE_FILL,
+            None => 0,
+        },
+        color: match text_arg(args, "color")? {
+            Some(name) => color_named(connection, &name)?,
+            None if frame => FRAME_COLOR,
+            None => 0,
+        },
+        border: if note || free || bare {
+            BORDER_NONE
+        } else {
+            BORDER_THIN
+        },
+        border_width: 0,
+        text_px: 0,
+        dashed: flag_arg(args, "dashed")?.unwrap_or(false),
+        text,
+        text_size: if note { NOTE_TEXT_SIZE } else { BOX_TEXT_SIZE },
+        align: if frame || free {
+            ALIGN_LEFT
+        } else {
+            ALIGN_CENTER
+        },
+        shape,
+        hand_sized: sized && !bare,
+        points: Vec::new(),
+        order: None,
+        groups: Vec::new(),
+        angle: 0.0,
+        locked: false,
+        image: String::new(),
+        inside: None,
+        inside_scale: None,
+        layout: match args.get("layout").filter(|value| !value.is_null()) {
+            Some(value) if frame => Some(layout_named(value, None)?).filter(|&layout| layout != 0),
+            Some(_) => return refuse("layout: only a frame has one"),
+            None => None,
+        },
+        look: (look != NO_LOOK).then_some(look),
+        rich: None,
+        font: 0,
+        line_height: 0,
+        shadow: 0,
+        sizing: 0,
+        image_fit: 0,
+        dotted: false,
+    };
+    apply_visual(connection, page, args, &mut brick)?;
+    let fitted = if frame {
+        FRAME_SIZE
+    } else if note {
+        (NOTE_SIDE, NOTE_SIDE)
+    } else if shape == SHAPE_ICON {
+        (ICON_SIDE, ICON_SIDE)
+    } else if shape == SHAPE_IMAGE {
+        picture_side(picture_size(connection, &brick.image)?)
+    } else {
+        fit_box(
+            &brick.text,
+            text_size_code(brick.text_size, brick.text_px),
+            shape,
+            brick.look.unwrap_or(NO_LOOK),
+            BOX_MIN,
+            TextFont {
+                font: brick.font,
+                line_height: brick.line_height,
+            },
+        )
+    };
+    (brick.width, brick.height) = sides_of(&brick, width, height, fitted);
+
+    // Given a width alone, it is as tall as its text wrapped in it
+    if width.is_some() && height.is_none() && hugs_text(shape) {
+        let wrapped = wrapped_height(&brick);
+        brick.height = if free {
+            wrapped
+        } else {
+            brick.height.max(wrapped)
+        };
+    }
+
+    size_brick(args, &mut brick, parent, true)?;
 
     Ok(NewBrick {
-        fields: BrickFields {
-            x: region.origin.0 + x.unwrap_or(0.0),
-            y: region.origin.1 + y.unwrap_or(0.0),
-            width: side(width, fitted.0),
-            height: side(height, fitted.1),
-            fill,
-            color,
-            border: if note || free {
-                BORDER_NONE
-            } else {
-                BORDER_THIN
-            },
-            border_width: 0,
-            text_px,
-            dashed: flag_arg(args, "dashed")?.unwrap_or(false),
-            text: if frame { text.replace('\n', " ") } else { text },
-            text_size,
-            align: if frame || free {
-                ALIGN_LEFT
-            } else {
-                ALIGN_CENTER
-            },
-            shape,
-            hand_sized: sized,
-            points: Vec::new(),
-            order: None,
-            groups: Vec::new(),
-            angle: 0.0,
-            locked: false,
-            image: String::new(),
-            inside: None,
-            inside_scale: None,
-            layout: (layout != 0).then_some(layout),
-            look: (look != NO_LOOK).then_some(look),
-            rich: None,
-            font: 0,
-            line_height: 0,
-            shadow: 0,
-            sizing: 0,
-            image_fit: 0,
-            dotted: false,
-        },
+        fields: brick,
         placed,
-        sized,
     })
 }
 
-// The fields an update changes, from an agent's arguments, with the brick as it is
+// A text an agent gives a brick of a shape: short enough, a frame's on one line; a refusal for a
+// brick without one
+fn brick_text(args: &Value, shape: u8) -> Result<Option<String>, ToolError> {
+    let Some(text) = text_arg(args, "text")? else {
+        return Ok(None);
+    };
+
+    if matches!(shape, SHAPE_ICON | SHAPE_IMAGE | SHAPE_STROKE) {
+        return if text.is_empty() {
+            Ok(None)
+        } else {
+            refuse("text: this brick has none; put a free text beside it")
+        };
+    }
+
+    if text.chars().count() > MAX_TEXT_LENGTH {
+        return refuse(format!(
+            "text: {MAX_TEXT_LENGTH} characters at most on a whiteboard; split longer texts into several bricks"
+        ));
+    }
+
+    Ok(Some(if shape == SHAPE_FRAME {
+        text.replace('\n', " ")
+    } else {
+        text
+    }))
+}
+
+// A picture's size on the board, from its file's in pixels, as one a person drops lands
+// (images.ts, boardSize)
+fn picture_side((width, height): (u32, u32)) -> (f64, f64) {
+    let (w, h) = (f64::from(width.max(1)), f64::from(height.max(1)));
+    let down = (PICTURE_WIDTH / w).min(MAX_BRICK_SIDE / h).min(1.0);
+    let up = (MIN_BRICK_SIDE / (w * down))
+        .max(MIN_BRICK_SIDE / (h * down))
+        .max(1.0);
+    let fit = |side: f64| {
+        (side * down * up)
+            .round()
+            .clamp(MIN_BRICK_SIDE, MAX_BRICK_SIDE)
+    };
+
+    (fit(w), fit(h))
+}
+
+// A brick's sides from those given, the others from `kept`: held to its shape's least, an icon
+// square, a picture in its proportions when one side alone is given
+fn sides_of(
+    brick: &BrickFields,
+    width: Option<f64>,
+    height: Option<f64>,
+    kept: (f64, f64),
+) -> (f64, f64) {
+    let least = match brick.shape {
+        SHAPE_TEXT => MIN_TEXT_SIDE,
+        SHAPE_ICON => MIN_ICON_SIDE,
+        shape => min_side_of(shape).unwrap_or(MIN_BRICK_SIDE),
+    };
+    let held = |side: f64| side.clamp(least, MAX_BRICK_SIDE);
+
+    match (brick.shape, width, height) {
+        (SHAPE_ICON, _, _) => {
+            let side = held(width.or(height).unwrap_or(kept.0));
+            (side, side)
+        }
+        (SHAPE_IMAGE, Some(width), None) => (held(width), held((width * kept.1 / kept.0).round())),
+        (SHAPE_IMAGE, None, Some(height)) => {
+            (held((height * kept.0 / kept.1).round()), held(height))
+        }
+        _ => (
+            held(width.unwrap_or(kept.0)),
+            held(height.unwrap_or(kept.1)),
+        ),
+    }
+}
+
+// How tall a brick must be for its text wrapped in its width
+fn wrapped_height(brick: &BrickFields) -> f64 {
+    let sizes = Sizes {
+        width: SIZING_FIXED,
+        height: SIZING_HUG,
+    };
+
+    hugged_box(brick, Some(sizes), Some(brick.width)).1
+}
+
+// How a brick is sized settled, and its sides along the axes it hugs its text's; its layout then
+// sizes what fills it
+fn size_brick(
+    args: &Value,
+    brick: &mut BrickFields,
+    parent: Option<Layout>,
+    fresh: bool,
+) -> Result<(), ToolError> {
+    apply_sizing(args, brick, parent, fresh)?;
+
+    if let Some(sizes) = sizes_of(brick.sizing, brick.hand_sized) {
+        (brick.width, brick.height) = hugged_box(brick, Some(sizes), None);
+    }
+
+    Ok(())
+}
+
+// A brick with an update's values on it, from an agent's arguments
 fn brick_update(
     connection: &Connection,
     args: &Value,
     brick: &BrickFields,
     region: &Region,
-) -> Result<Map<String, Value>, ToolError> {
-    let mut fields = Map::new();
-    let text = text_arg(args, "text")?;
+    page: &Page,
+) -> Result<BrickFields, ToolError> {
+    let mut after = brick.clone();
 
-    if let Some(text) = &text {
-        if text.chars().count() > MAX_TEXT_LENGTH {
-            return refuse(format!(
-                "text: {MAX_TEXT_LENGTH} characters at most on a whiteboard; split longer texts into several bricks"
-            ));
-        }
-
-        let text = if brick.shape == SHAPE_FRAME {
-            text.replace('\n', " ")
-        } else {
-            text.clone()
-        };
-        fields.insert("text".into(), json!(text));
-
+    if let Some(text) = brick_text(args, brick.shape)? {
+        after.text = text;
         // A rich text written again by an agent is plain text
-        if brick.rich == Some(true) {
-            fields.insert("rich".into(), json!(false));
+        after.rich = None;
+    }
+
+    if let Some(icon) = icon_given(args)? {
+        if brick.shape != SHAPE_ICON {
+            return refuse("icon: only for an icon");
         }
+
+        after.text = icon;
     }
 
     if let Some(x) = number_arg(args, "x")? {
-        fields.insert("x".into(), json!(region.origin.0 + x));
+        after.x = region.origin.0 + x;
     }
 
     if let Some(y) = number_arg(args, "y")? {
-        fields.insert("y".into(), json!(region.origin.1 + y));
+        after.y = region.origin.1 + y;
     }
-
-    let width = number_arg(args, "width")?;
-    let height = number_arg(args, "height")?;
-    let text_size = number_arg(args, "textSize")?.map(text_size_of);
-
-    if let Some((size, px)) = text_size {
-        fields.insert("textSize".into(), json!(size));
-        fields.insert("textPx".into(), json!(px));
-    }
-
-    let mut shape = brick.shape;
-    let mut look = brick.look.unwrap_or(NO_LOOK);
 
     if let Some(name) = text_arg(args, "shape")? {
         if !matches!(brick.shape, SHAPE_RECTANGLE | SHAPE_ELLIPSE | SHAPE_DIAMOND) {
             return refuse("shape: only a box changes its shape");
         }
 
-        let (new_shape, new_look) = shape_named(&name)?;
-        shape = new_shape;
-        look = new_look;
-        fields.insert("shape".into(), json!(new_shape));
-        fields.insert("look".into(), json!(new_look));
-    }
-
-    // A box whose text or size changes, not sized by hand, grows to hold its text
-    let grows = (text.is_some() || text_size.is_some())
-        && width.is_none()
-        && height.is_none()
-        && !brick.hand_sized
-        && matches!(shape, SHAPE_RECTANGLE | SHAPE_ELLIPSE | SHAPE_DIAMOND);
-
-    if grows {
-        let (fit_width, fit_height) = fit_box(
-            text.as_deref().unwrap_or(&brick.text),
-            text_size.map_or(
-                text_size_code(brick.text_size, brick.text_px),
-                |(size, px)| text_size_code(size, px),
-            ),
-            shape,
-            look,
-            (brick.width, brick.height),
-            TextFont {
-                font: brick.font,
-                line_height: brick.line_height,
-            },
-        );
-        fields.insert("width".into(), json!(fit_width));
-        fields.insert("height".into(), json!(fit_height));
-    }
-
-    if let Some(width) = width {
-        fields.insert(
-            "width".into(),
-            json!(width.clamp(MIN_BRICK_SIDE, MAX_BRICK_SIDE)),
-        );
-        fields.insert("handSized".into(), json!(true));
-    }
-
-    if let Some(height) = height {
-        fields.insert(
-            "height".into(),
-            json!(height.clamp(MIN_BRICK_SIDE, MAX_BRICK_SIDE)),
-        );
-        fields.insert("handSized".into(), json!(true));
+        let (shape, look) = shape_named(&name)?;
+        // Its fill keeps its opacity
+        let look = pack_free_look(FreeLook {
+            opacity: free_look_of(brick.look.unwrap_or(NO_LOOK)).opacity,
+            ..free_look_of(look)
+        });
+        after.shape = shape;
+        after.look = (look != NO_LOOK).then_some(look);
     }
 
     if let Some(name) = text_arg(args, "fill")? {
-        fields.insert("fill".into(), json!(fill_named(connection, &name)?));
+        after.fill = fill_named(connection, &name)?;
     }
 
     if let Some(name) = text_arg(args, "color")? {
-        fields.insert("color".into(), json!(color_named(connection, &name)?));
+        after.color = color_named(connection, &name)?;
     }
 
     if let Some(dashed) = flag_arg(args, "dashed")? {
-        fields.insert("dashed".into(), json!(dashed));
+        after.dashed = dashed;
+        after.dotted = false;
     }
 
     if let Some(layout) = args.get("layout").filter(|value| !value.is_null()) {
@@ -1626,10 +1741,92 @@ fn brick_update(
             return refuse("layout: only a frame has one");
         }
 
-        fields.insert("layout".into(), json!(layout_named(layout)?));
+        let layout = layout_named(layout, brick.layout)?;
+        after.layout = (layout != 0).then_some(layout);
     }
 
-    Ok(fields)
+    apply_visual(connection, page.id, args, &mut after)?;
+
+    let width = number_arg(args, "width")?;
+    let height = number_arg(args, "height")?;
+    let given = |name: &str| args.get(name).is_some_and(|value| !value.is_null());
+    let lettered = ["text", "textSize", "font", "lineHeight", "style"]
+        .into_iter()
+        .any(given);
+
+    if width.is_some() || height.is_some() {
+        (after.width, after.height) = sides_of(&after, width, height, (brick.width, brick.height));
+        // Given the size it has, as it was read, it is no more sized by hand than it was
+        after.hand_sized |= !matches!(brick.shape, SHAPE_ICON | SHAPE_IMAGE)
+            && ((after.width - brick.width).abs() >= SAME
+                || (after.height - brick.height).abs() >= SAME);
+    } else if lettered && brick.sizing == 0 && !brick.hand_sized {
+        if matches!(after.shape, SHAPE_RECTANGLE | SHAPE_ELLIPSE | SHAPE_DIAMOND) {
+            // A box whose text or size changes, not sized by hand, grows to hold its text
+            (after.width, after.height) = fit_box(
+                &after.text,
+                text_size_code(after.text_size, after.text_px),
+                after.shape,
+                after.look.unwrap_or(NO_LOOK),
+                (brick.width, brick.height),
+                TextFont {
+                    font: after.font,
+                    line_height: after.line_height,
+                },
+            );
+        } else if after.shape == SHAPE_TEXT {
+            // A free text follows its lines, shorter as well as longer
+            let sizes = Sizes {
+                width: SIZING_HUG,
+                height: SIZING_HUG,
+            };
+            (after.width, after.height) = hugged_box(&after, Some(sizes), None);
+        }
+    }
+
+    // A free text of a width of its own is as tall as its lines in it
+    if after.shape == SHAPE_TEXT
+        && after.hand_sized
+        && brick.sizing == 0
+        && height.is_none()
+        && (lettered || width.is_some())
+    {
+        after.height = wrapped_height(&after);
+    }
+
+    let parent = if given("sizing") {
+        layout_around(connection, region, required_integer(args, "id")?, brick)?
+    } else {
+        None
+    };
+    size_brick(args, &mut after, parent, false)?;
+
+    Ok(after)
+}
+
+// The layout of the frame a brick is in: the smallest that holds it, None when that one has none
+fn layout_around(
+    connection: &Connection,
+    region: &Region,
+    id: i64,
+    brick: &BrickFields,
+) -> Result<Option<Layout>, ToolError> {
+    let frames = bricks_in(
+        connection,
+        (
+            (brick.x - MAX_BRICK_SIDE).max(region.min.0),
+            (brick.y - MAX_BRICK_SIDE).max(region.min.1),
+        ),
+        (brick.x + SAME, brick.y + SAME),
+        &format!(" AND shape = {SHAPE_FRAME} AND inside = 0"),
+    )?;
+
+    Ok(frames
+        .iter()
+        .filter(|(other, frame)| *other != id && within(frame, brick))
+        .min_by(|a, b| (a.1.width * a.1.height).total_cmp(&(b.1.width * b.1.height)))
+        .map(|(_, frame)| unpack_layout(frame.layout.unwrap_or(0)))
+        .filter(|layout| layout.mode != LAYOUT_NONE))
 }
 
 /// Target
@@ -1798,7 +1995,7 @@ impl Plan {
             return refuse(format!("text: {MAX_TEXT_LENGTH} characters at most"));
         }
 
-        let arrow = json!({
+        let mut arrow = json!({
             "start": end(&from, &start_brick, start_side),
             "end": end(&to, &end_brick, end_side),
             "width": ARROW_THIN,
@@ -1822,6 +2019,11 @@ impl Plan {
                 None => 0,
             },
         });
+
+        if let Some(record) = arrow.as_object_mut() {
+            record.extend(arrow_visual(connection, style)?);
+        }
+
         let reference = self.reference(key, true)?;
 
         // An arrow drawn between two children of a graph lays it out again
@@ -1849,6 +2051,11 @@ impl Plan {
             Target::Brick(Value::String(reference)) => Ok(self.bricks.get(reference).cloned()),
             Target::Brick(id) => {
                 let id = id.as_i64().unwrap_or(0);
+
+                // As an update of this call leaves it
+                if let Some(brick) = self.bricks.get(&id.to_string()) {
+                    return Ok(Some(brick.clone()));
+                }
 
                 match read_brick(connection, id)? {
                     Some(brick) if region.holds(brick.x, brick.y) => Ok(Some(brick)),
@@ -1900,13 +2107,17 @@ pub fn edit_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
 
         match op.as_str() {
             "add" => {
-                let mut brick = new_brick(connection, change, &region).map_err(at)?;
                 let joins = match change.get("frame").filter(|value| !value.is_null()) {
                     Some(frame) => {
                         Some(layout_frame_of(connection, &plan, &region, frame).map_err(at)?)
                     }
                     None => None,
                 };
+                let parent = joins
+                    .as_ref()
+                    .map(|(_, frame)| unpack_layout(frame.layout.unwrap_or(0)));
+                let mut brick =
+                    new_brick(connection, change, &region, page.id, parent).map_err(at)?;
 
                 if let Some((frame_ref, frame)) = &joins {
                     // At the frame's end: the layout takes it as its last child
@@ -1942,27 +2153,28 @@ pub fn edit_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
                     continue;
                 }
 
-                let fields = brick_update(connection, change, &brick, &region).map_err(at)?;
+                // Over what an update before it in the call left
+                let brick = plan.bricks.get(&id.to_string()).cloned().unwrap_or(brick);
+                let after = brick_update(connection, change, &brick, &region, &page).map_err(at)?;
+                let fields = brick_difference(&brick, &after);
+
+                // Its layout given again, though the same, places what it holds again
+                if brick.shape == SHAPE_FRAME
+                    && ["layout", "sizing"]
+                        .iter()
+                        .any(|name| change.get(*name).is_some_and(|value| !value.is_null()))
+                {
+                    plan.touch.frames.push(json!(id));
+                }
+
+                plan.touch.boxes.push(box_of(&brick));
 
                 if fields.is_empty() {
                     continue;
                 }
 
-                plan.touch.boxes.push(box_of(&brick));
-                let mut after = brick.clone();
-                let number = |name: &str, kept: f64| {
-                    fields.get(name).and_then(Value::as_f64).unwrap_or(kept)
-                };
-                after.x = number("x", brick.x);
-                after.y = number("y", brick.y);
-                after.width = number("width", brick.width);
-                after.height = number("height", brick.height);
                 plan.touch.boxes.push(box_of(&after));
-
-                if brick.shape == SHAPE_FRAME && fields.contains_key("layout") {
-                    plan.touch.frames.push(json!(id));
-                }
-
+                plan.bricks.insert(id.to_string(), after);
                 plan.changes
                     .push(json!({ "op": "update", "id": id, "fields": fields }));
                 plan.changed += 1;
@@ -2252,6 +2464,7 @@ fn arrow_update(
 
     if let Some(dashed) = flag_arg(args, "dashed")? {
         fields.insert("dashed".into(), json!(dashed));
+        fields.insert("dotted".into(), json!(false));
     }
 
     if let Some(name) = text_arg(args, "route")? {
@@ -2270,6 +2483,8 @@ fn arrow_update(
     if let Some(name) = text_arg(args, "color")? {
         fields.insert("color".into(), json!(color_named(connection, &name)?));
     }
+
+    fields.extend(arrow_visual(connection, args)?);
 
     if flag_arg(args, "reverse")? == Some(true) {
         let end = |end: &applied_contracts::arrow::ArrowEnd| {
