@@ -87,7 +87,7 @@ fn draws_a_visual_proof_of_concept_through_the_agents_tools() {
         .unwrap_or_else(|error| panic!("{}", error.0));
     assert_eq!(read["page"]["style"]["background"], json!("#EEF1F6"));
     let bricks = read["bricks"].as_array().expect("bricks");
-    assert_eq!(bricks.len(), 57);
+    assert_eq!(bricks.len(), 92);
 
     // Its button and its input field are single bricks, a grey line around a dark text
     // (docs/specs/stroke-colour.md)
@@ -100,12 +100,16 @@ fn draws_a_visual_proof_of_concept_through_the_agents_tools() {
         assert_eq!(brick["stroke"]["color"], json!("#D1D5DB"), "{brick}");
     }
 
-    // Every brick but the two screens lies in the frame that holds it
+    // Every brick but the three screens lies in the frame that holds it
     let side = |brick: &serde_json::Value, name: &str| brick[name].as_f64().expect("a number");
 
     for brick in bricks {
         let Some(frame) = bricks.iter().find(|one| one["id"] == brick["frame"]) else {
-            assert!(brick["text"] == "Dashboard" || brick["text"] == "Sign in");
+            assert!(
+                ["Dashboard", "Sign in", "Looks"]
+                    .map(Into::into)
+                    .contains(&brick["text"])
+            );
             continue;
         };
 
@@ -128,7 +132,7 @@ fn draws_a_visual_proof_of_concept_through_the_agents_tools() {
 fn seeds_an_older_gallery_again() {
     let gallery = diagram_board();
     // With the visual proof of concept's
-    let count = i64::try_from(gallery.bricks.x.len()).expect("count") + 57;
+    let count = i64::try_from(gallery.bricks.x.len()).expect("count") + 92;
 
     // Seeded by older code: another fingerprint
     let board = TempBoard::seeded(&generate_bricks(40, 1), &[]);
