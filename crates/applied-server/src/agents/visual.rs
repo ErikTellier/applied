@@ -29,6 +29,7 @@ use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Map, Value, json};
 
 use super::board::{COLOR_NAMES, color_named, name_arg};
+use super::looks::{Before, apply_looks, looks_view};
 use super::text_looks::apply_text_looks;
 use super::{ToolError, flag_arg, number_arg, refuse, text_arg};
 
@@ -279,6 +280,7 @@ pub fn apply_visual(
     args: &Value,
     brick: &mut BrickFields,
 ) -> Result<(), ToolError> {
+    let before = Before::of(brick);
     apply_look(args, brick)?;
     apply_stroke(connection, args, brick)?;
     apply_text(connection, page, args, brick)?;
@@ -322,17 +324,21 @@ pub fn apply_visual(
         brick.image_fit = fit;
     }
 
-    Ok(())
+    apply_looks(connection, args, &before, brick)
 }
 
 // The corners of a rectangle or a frame, a rectangle's slant and points, and a fill's opacity
 fn apply_look(args: &Value, brick: &mut BrickFields) -> Result<(), ToolError> {
-    let corners = match args.get("corners").and_then(Value::as_str) {
-        Some("pill") => Some(f64::from(PILL_RADIUS)),
+    let corners = match args.get("corners") {
+        Some(Value::String(name)) if name == "pill" => Some(f64::from(PILL_RADIUS)),
+        // One by one (looks.rs)
+        Some(Value::Array(_)) => None,
         _ => match ranged(args, "corners", "corners", 0.0, f64::from(PILL_RADIUS)) {
             Ok(radius) => radius,
             Err(ToolError(message)) => {
-                return refuse(format!("{message} units, or \"pill\" (64 is a pill too)"));
+                return refuse(format!(
+                    "{message} units, \"pill\" (64 is a pill too), or four radii"
+                ));
             }
         },
     };
@@ -437,7 +443,9 @@ pub fn stroke_given(
         }));
     }
 
-    known_fields(stroke, "stroke", &["color", "width", "style"])?;
+    // A brick's has sides too (looks.rs), an arrow's line none
+    let names = ["color", "width", "style", "sides"];
+    known_fields(stroke, "stroke", &names[..if min == 0.0 { 4 } else { 3 }])?;
     let color = text_arg(stroke, "color")?
         .map(|name| color_named(connection, &name))
         .transpose()?;
@@ -900,7 +908,7 @@ pub fn text_styles(connection: &Connection, page: i64) -> Result<Vec<TextStyle>,
 }
 
 // A number to a hundredth, whole when it is
-fn plain(value: f64) -> Value {
+pub(super) fn plain(value: f64) -> Value {
     let rounded = (value * 100.0).round() / 100.0;
 
     if rounded.fract() == 0.0 {
@@ -966,6 +974,8 @@ pub fn visual_view(
             }),
         );
     }
+
+    looks_view(brick, paints, value);
 }
 
 fn look_view(brick: &BrickFields, value: &mut Map<String, Value>) {

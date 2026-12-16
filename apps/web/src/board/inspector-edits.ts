@@ -38,6 +38,7 @@ import {
   SIZING_HUG,
 } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
+import { formatStyle, parseStyle } from '@applied/contracts/style-more';
 import {
   minSideOf,
   CORNERS_PILL,
@@ -82,7 +83,6 @@ import { target } from './selection.js';
 import type { PinProperty } from './pin-edits.js';
 import type { PictureProperty, ShadowProperty } from './shadow-edits.js';
 import { pointsOf } from './stroke-shape.js';
-import { parseStyle } from '@applied/contracts/style-more';
 import { refitted } from './refit.js';
 import { fitBox, fitFreeText, textHeight, type Measure } from './text-layout.js';
 import {
@@ -467,7 +467,8 @@ export function formEdits(
       opacity: freeLookOf(now).opacity,
       ...(form.figure === undefined ? {} : { figure: form.figure }),
     });
-    const change: Partial<BrickFields> = {};
+    // A shape has its own corners
+    const change: Partial<BrickFields> = withoutCorners(fields);
 
     if (form.shape !== fields.shape) {
       change.shape = form.shape;
@@ -538,6 +539,13 @@ export function isLookProperty(property: InspectorProperty): property is LookPro
   return property in LOOK_FIELDS;
 }
 
+// What takes away a brick's corners set one by one, where it has some
+function withoutCorners(fields: BrickFields): Partial<BrickFields> {
+  const style = parseStyle(fields.styleMore);
+
+  return style.corners ? { styleMore: formatStyle({ ...style, corners: undefined }) } : {};
+}
+
 /**
  * lookEdits
  *
@@ -559,11 +567,18 @@ export function lookEdits(
       property === 'lookCorners' && fields.shape === SHAPE_FRAME ? frameRadius(value) : value;
     const packed = packFreeLook({ ...freeLookOf(now), [LOOK_FIELDS[property]]: given });
 
-    if (lookRule(fields.shape, packed) !== undefined || packed === now) {
+    const change: Partial<BrickFields> = packed === now ? {} : { look: packed };
+
+    // One radius for the four again (docs/specs/inspector-looks.md, item 4)
+    if (property === 'lookCorners') {
+      Object.assign(change, withoutCorners(fields));
+    }
+
+    if (lookRule(fields.shape, packed) !== undefined || Object.keys(change).length === 0) {
       continue;
     }
 
-    changes.push({ op: 'update', id: target(key), fields: { look: packed } });
+    changes.push({ op: 'update', id: target(key), fields: change });
   }
 
   return changes;

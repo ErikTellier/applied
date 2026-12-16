@@ -22,7 +22,15 @@ import {
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import type { BrickFields } from '@applied/contracts/change';
 import { opacityOf } from '@applied/contracts/look';
-import { extraIndexAt, textAt, type TextBlock } from './chunk-load.js';
+import { cornersHold, cornersIn, isPlainBox } from '@applied/contracts/corners';
+import {
+  FLIP_ACROSS,
+  FLIP_DOWN,
+  NO_STYLE,
+  parseStyle,
+  type StyleMore,
+} from '@applied/contracts/style-more';
+import { extraIndexAt, parentAtIndex, textAt, type TextBlock } from './chunk-load.js';
 import { hiddenBy, seenRect, seenThrough, type ClipBox } from './clips.js';
 import {
   angleAt,
@@ -68,7 +76,7 @@ export interface FrameReach {
 const SMALL_PX = 12;
 const SMALL_REACH_PX = 6;
 
-// Whether a brick's body meets a point: its shape (holds), or, smaller than SMALL_PX on the
+// Whether a brick's body meets a point: its shape (holds) as its style has it, or, smaller than SMALL_PX on the
 // screen, a disc of SMALL_REACH_PX about its centre
 function bodyHolds(
   x: number,
@@ -80,6 +88,7 @@ function bodyHolds(
   shape: number,
   look: number,
   scale: number | undefined,
+  style: StyleMore,
 ): boolean {
   if (scale !== undefined && Math.min(width, height) * scale < SMALL_PX) {
     const reach = SMALL_REACH_PX / scale;
@@ -89,7 +98,22 @@ function bodyHolds(
     }
   }
 
-  return holds(x, y, left, top, width, height, shape, look);
+  const { corners, flip = 0 } = style;
+
+  // Flipped (docs/specs/inspector-looks.md, item 6): met where the point's mirror meets it unflipped
+  const px = (flip & FLIP_ACROSS) === 0 ? x : 2 * left + width - x;
+  const py = (flip & FLIP_DOWN) === 0 ? y : 2 * top + height - y;
+
+  return corners && isPlainBox(shape, look)
+    ? cornersHold(width, height, cornersIn(width, height, corners), px - left, py - top)
+    : holds(px, py, left, top, width, height, shape, look);
+}
+
+// A chunk's brick's settings past its columns, NO_STYLE for most
+function styleIn(chunk: BakedChunk, i: number): StyleMore {
+  const at = parentAtIndex(chunk.parents, i);
+
+  return at < 0 ? NO_STYLE : parseStyle(chunk.parents?.style[at]);
 }
 
 // No band: a frame met on its title or its very border alone
@@ -200,6 +224,8 @@ function hides(
  *   - clips:           whether some frame clips what it holds
  *                      (docs/specs/layouts-without-limits.md, step 3), then the outlines a live
  *                      brick, or a chunk's by its index, is seen through: what they cut is not met
+ *   - fadeAt:          the opacity a brick met is drawn at (docs/specs/inspector-looks.md), for its
+ *                      text drawn by the browser; 1 when left out
  */
 export interface HitSource {
   chunkAt: (cx: number, cy: number) => BakedChunk | undefined;
@@ -207,7 +233,8 @@ export interface HitSource {
   /** The loaded chunks with large bricks, looked at wherever they are. */
   largeChunks?: () => Iterable<BakedChunk>;
   readonly all: Iterable<{ key: string; fields: BrickFields | null; rank: number }>;
-  readonly clips?: { readonly clipping: number };
+  readonly clips?: { readonly clipping: number; fadeOf?: (slot: number) => number };
+  fadeAt?: (brick: Met) => number;
   clipsAt?: (key: string, brick: Pick<BrickFields, 'parent' | 'hidden'>) => readonly ClipBox[];
   clipsIn?: (chunk: BakedChunk, index: number) => readonly ClipBox[];
 }
@@ -371,6 +398,7 @@ function seenAt(source: HitSource, x: number, y: number, reach: FrameReach): Fou
               fields.shape,
               fields.look ?? 0,
               reach.scale,
+              parseStyle(fields.styleMore),
             );
 
     if (met) {
@@ -747,7 +775,20 @@ function topInChunk(
       continue;
     }
 
-    if (bodyHolds(px, py, bx, by, width, height, shape, lookAt(shorts, i), reach.scale)) {
+    if (
+      bodyHolds(
+        px,
+        py,
+        bx,
+        by,
+        width,
+        height,
+        shape,
+        lookAt(shorts, i),
+        reach.scale,
+        styleIn(chunk, i),
+      )
+    ) {
       return hit();
     }
   }

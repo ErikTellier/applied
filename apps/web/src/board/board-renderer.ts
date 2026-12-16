@@ -93,6 +93,8 @@ import { nextChunks } from './chunk-queue.js';
 import { chunkKey, INSTANCE_BYTES } from './gpu-layout.js';
 import { frameWork, SQUARES_MIN_SCALE, type Place } from './levels.js';
 import { boardClips } from './clips-glsl.js';
+import { StyledLayer } from './board-styled.js';
+import { boardStyles } from './styles-glsl.js';
 import { brickAt, bricksMeeting, bricksWithin, type Hit } from './hit-test.js';
 import { LiveLayer, writeLiveInstance } from './live-layer.js';
 import type { Rect } from './rect.js';
@@ -269,6 +271,8 @@ export class BoardRenderer {
   // bricks', drawn only while one of them has one
   private readonly shadowLayer = new Container();
   private liveShadows: Mesh<Geometry, Shader> | undefined;
+  // The bricks drawn with a style past their columns (docs/specs/inspector-looks.md)
+  private readonly styled: StyledLayer;
   // The brick being drawn with a shape's tool (creation.ts): one instance drawn by the bricks' own
   // shader, so it shows during the drag the shape, look, fill and border the brick takes at the
   // release; written again only when the drag moved it
@@ -360,6 +364,7 @@ export class BoardRenderer {
     private readonly onResize: (viewport: Viewport) => void,
   ) {
     this.kit = createBricksKit();
+    this.styled = new StyledLayer(this.kit);
     this.strokesKit = createStrokesKit();
     this.pencil.onChange = () => {
       this.requestFrame();
@@ -576,6 +581,9 @@ export class BoardRenderer {
     this.warmShaders();
     this.host.appendChild(this.gl.canvas);
     this.squareLayer.sortableChildren = true;
+    // What hides what is under it of the styled bricks, before every brick (board-styled.ts)
+    this.styled.solid.zIndex = -1;
+    this.squareLayer.addChild(this.styled.solid);
     this.liveMesh = createLiveMesh(this.kit, this.live.instances, 0);
     this.liveMesh.zIndex = Number.MAX_SAFE_INTEGER;
     this.squareLayer.addChild(this.liveMesh);
@@ -586,6 +594,8 @@ export class BoardRenderer {
     // The pictures after every brick, so one seen through shows the bricks under it
     this.images.layer.zIndex = Number.MAX_SAFE_INTEGER;
     this.squareLayer.addChild(this.images.layer);
+    this.styled.clear.zIndex = Number.MAX_SAFE_INTEGER;
+    this.squareLayer.addChild(this.styled.clear);
     this.icons.layer.zIndex = Number.MAX_SAFE_INTEGER;
     this.squareLayer.addChild(this.icons.layer);
     // The shadows after every box, picture and icon: each falls on those under its brick
@@ -918,6 +928,7 @@ export class BoardRenderer {
     this.chunksVersion += 1;
     this.live.removeChunk(key);
     destroyChunkMesh(this.kit, chunk.mesh);
+    this.styled.drop(key);
 
     for (const strokes of chunk.strokes) {
       destroyStrokeMesh(strokes);
@@ -1160,6 +1171,7 @@ export class BoardRenderer {
       }
     }
 
+    this.styled.hide();
     let drawnTiles = 0;
 
     for (const { cx, cy } of work.tiles) {
@@ -1174,6 +1186,7 @@ export class BoardRenderer {
     let drawnSquares = 0;
     let strokeDraws = 0;
     let shadowDraws = 0;
+    let styledDraws = 0;
 
     for (const { cx, cy } of work.squares) {
       const chunk = this.meshes.get(chunkKey(cx, cy));
@@ -1191,6 +1204,10 @@ export class BoardRenderer {
           this.place(chunk.shadows.mesh, cx, cy, viewport, 1);
           shadowDraws += 1;
         }
+
+        styledDraws += this.styled.show(chunkKey(cx, cy), (mesh) => {
+          this.place(mesh, cx, cy, viewport, 1);
+        });
       }
     }
 
@@ -1199,6 +1216,9 @@ export class BoardRenderer {
     const gridShown =
       this.grid?.update(this.view, viewport, this.looks.get(level) ?? DEFAULT_LOOK) ?? false;
     const liveShown = this.drawLive(viewport);
+    styledDraws += this.styled.showLive((mesh) => {
+      this.placeAt(mesh, this.live.origin.x, this.live.origin.y, viewport, 1);
+    });
     const drawingShown = this.drawDrawing(viewport);
     const liveStrokesShown = this.drawLiveStrokes(viewport);
     const squares = scale >= SQUARES_MIN_SCALE ? work.squares : [];
@@ -1225,6 +1245,7 @@ export class BoardRenderer {
     this.stats.iconCells = this.icons.cells;
     const arrowsShown = this.drawArrows(viewport);
     boardClips.setTable(this.live.clips);
+    boardStyles.send();
     // The page cards' tiles, and inside a page the card it was entered through while its chunks
     // load, or fading out after a swap in by the zoom (docs/specs/page-cards-tile.md)
     const fade = Math.max(0, 1 - (performance.now() - this.fadeStart) / ENTER_FADE_MS);
@@ -1244,6 +1265,10 @@ export class BoardRenderer {
       this.live.clips.clipping === 0
         ? undefined
         : (card) => this.live.clipsAt(card, this.editor.fieldsOf(card) ?? {}),
+      this.live.clips.fading === 0
+        ? undefined
+        : (card) =>
+            this.live.clips.fadeOf(this.live.clips.slotFor(card, this.editor.fieldsOf(card) ?? {})),
     );
 
     if (!this.fontAsked && (this.texts.wanted(this.view.scale) || this.selection.editing)) {
@@ -1312,6 +1337,7 @@ export class BoardRenderer {
         work.squares.length +
         strokeDraws +
         shadowDraws +
+        styledDraws +
         (this.liveShadows?.renderable === true ? 1 : 0) +
         liveStrokesShown +
         imageDraws +
@@ -1400,6 +1426,7 @@ export class BoardRenderer {
         }
       }
 
+      this.styled.refresh(key);
       this.texts.invalidate(key);
       this.chunksVersion += 1;
     }
@@ -1411,6 +1438,7 @@ export class BoardRenderer {
     if (this.live.dirty) {
       this.live.dirty = false;
       setLiveInstances(this.liveMesh, this.live.instances, this.live.count);
+      this.styled.setLive(this.live.drawn, this.live.instances);
 
       if (this.liveShadows) {
         this.liveShadows.renderable = anyShadow(this.live.instances, this.live.count);
@@ -1821,7 +1849,10 @@ export class BoardRenderer {
         : 0;
       const shadows = this.addShadows(next.chunk, frames);
       const frameBytes = frames?.byteLength ?? 0;
-      const shadowBytes = shadows?.gathered.instances.byteLength ?? 0;
+      const styles = this.styled.add(next.key, next.chunk, frames);
+      // Counted with the shadows': gathered from the chunk's bricks too
+      const shadowBytes =
+        (shadows?.gathered.instances.byteLength ?? 0) + this.styled.bytesOf(next.key);
       this.meshes.set(next.key, {
         place: next.place,
         mesh,
@@ -1852,6 +1883,7 @@ export class BoardRenderer {
         layouts: next.chunk.layouts,
         parents: next.chunk.parents,
         frames,
+        styles,
         extras: next.chunk.extras,
         textColors: next.chunk.textColors,
         large: next.chunk.large,

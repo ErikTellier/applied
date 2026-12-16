@@ -41,15 +41,13 @@ use applied_contracts::brick::{
     turned_box, unpack_shadow,
 };
 use applied_contracts::chunk::{CHUNK_SIZE, cell_of};
-use applied_contracts::look::{
-    LookBox, LookPoint, Outline, anchor_on, drawn_look, opacity_of, outline as look_outline,
-    outline_distance,
-};
+use applied_contracts::look::{LookBox, anchor_on, drawn_look, opacity_of};
 use applied_contracts::stroke::{STROKE_HIGHLIGHTER, stroke_points};
+use applied_contracts::style_more::StyleMore;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use crate::arrows::{ARROW_COLUMNS, fields_of};
-use crate::clips::{ClipBox, Clips, Frames, seen_box, shown};
+use crate::clips::{ClipBox, Clips, Frames, fade_of, seen_box, shown};
 use crate::colours::board_paints;
 use crate::db::DbError;
 use crate::layers::Hidden;
@@ -57,6 +55,7 @@ use crate::lettering::{
     FREE_TEXT_PADDING, TextFont, TextLayout, layout_rich, layout_text, measure, paint_rich,
     paint_text,
 };
+use crate::looks::{Body, Fills, Sides, style_of};
 use crate::notebook::page_backgrounds;
 use crate::palette::{PaletteImage, to_palette_image};
 use crate::png::{FAST, decode_png, encode_png};
@@ -920,6 +919,9 @@ fn paint_inside(
 
         canvas.seen_through(clips.bricks.at(i), (bounds[0], bounds[1]), scale);
         let shape = bricks.shape[i];
+        // Its own opacity within its frames' (docs/specs/inspector-looks.md, item 8)
+        let style = style_of(bricks, i);
+        canvas.fade *= f64::from(style.opacity.unwrap_or(100)) / 100.0;
 
         let (x, y) = at(bricks.x[i], bricks.y[i]);
         let (width, height) = (
@@ -930,7 +932,7 @@ fn paint_inside(
         let place = (x, y, width, height);
 
         if let Some(shadow) = shadow_of(bricks, i) {
-            let seen = Seen::of(bricks, i, scale);
+            let seen = Seen::of(bricks, i, &style, paints, scale);
             canvas.shadow(
                 place,
                 angle,
@@ -962,7 +964,14 @@ fn paint_inside(
                         )
                     })
                     .collect();
-                canvas.line(&turned, (line * scale).max(SUPERSAMPLE as f64), ink);
+                let line = (line * scale).max(SUPERSAMPLE as f64);
+
+                if canvas.fade < 1.0 {
+                    // Laid once where it crosses itself
+                    canvas.own_line(&turned, line, (ink << 8) | 0xff, false, None);
+                } else {
+                    canvas.line(&turned, line, ink);
+                }
             }
             SHAPE_TEXT => {
                 if canvas.text(bricks, paints, i, place, scale, angle) {
@@ -992,7 +1001,7 @@ fn paint_inside(
                 canvas.shape(place, angle, shape, ink, None, None);
             }
             _ => {
-                let seen = Seen::of(bricks, i, scale);
+                let seen = Seen::of(bricks, i, &style, paints, scale);
                 // A box filled with a picture as its average colour, as a picture is
                 let fill = if is_pictured(bricks, i) {
                     bricks.image_average[i]
@@ -1356,37 +1365,38 @@ fn arrow_points(
 
 // A brick's look as a thumbnail paints it (docs/specs/shape-settings.md): a rectangle's outline,
 // in board units with its box's top-left corner at the origin, and its box's size; the canvas
-// pixels a board unit; the fill's opacity
+// pixels a board unit; the fill's opacity; its fills when it has several, and its border's sides when
+// some are off (docs/specs/inspector-looks.md)
 struct Seen {
-    drawn: Option<Outline>,
+    drawn: Option<Body>,
     width: f64,
     height: f64,
     scale: f64,
     opacity: f64,
+    fills: Option<Fills>,
+    sides: Option<Sides>,
 }
 
 impl Seen {
-    fn of(bricks: &Bricks, i: usize, scale: f64) -> Self {
+    fn of(bricks: &Bricks, i: usize, style: &StyleMore, paints: &Paints, scale: f64) -> Self {
         let look = bricks.look.get(i).copied().unwrap_or(0);
         let (width, height) = (f64::from(bricks.width[i]), f64::from(bricks.height[i]));
-        let drawn = drawn_look(bricks.shape[i], look).map(|look| {
-            look_outline(
-                LookBox {
-                    x: 0.0,
-                    y: 0.0,
-                    width,
-                    height,
-                },
-                look,
-            )
-        });
+        let shape = bricks.shape[i];
+        let place = LookBox {
+            x: 0.0,
+            y: 0.0,
+            width,
+            height,
+        };
 
         Self {
-            drawn,
+            drawn: Body::of(shape, look, style, place),
             width,
             height,
             scale,
             opacity: opacity_of(look),
+            fills: Fills::of(bricks, i, style, paints),
+            sides: Sides::of(shape, look, style, width, height),
         }
     }
 
@@ -1394,24 +1404,43 @@ impl Seen {
     // centre, in canvas pixels) to its outline; None for a brick drawn without one
     fn distance(&self, dx: f64, dy: f64) -> Option<f64> {
         self.drawn.as_ref().map(|shape| {
-            outline_distance(
-                shape,
-                LookPoint {
-                    x: dx / self.scale + self.width / 2.0,
-                    y: dy / self.scale + self.height / 2.0,
-                },
+            shape.distance(
+                dx / self.scale + self.width / 2.0,
+                dy / self.scale + self.height / 2.0,
             ) * self.scale
+        })
+    }
+
+    // Whether the border is drawn at such a point, `line` canvas pixels wide, where `edge` says the
+    // whole outline's would be
+    fn bordered(&self, dx: f64, dy: f64, line: f64, edge: bool) -> bool {
+        let (half_x, half_y) = (self.width / 2.0, self.height / 2.0);
+        let (x, y) = (dx / self.scale, dy / self.scale);
+
+        self.sides.as_ref().map_or(edge, |sides| {
+            let gaps = [half_y + y, half_x - x, half_y - y, half_x + x];
+            sides.draws(gaps, line / self.scale, edge)
+        })
+    }
+
+    // The fill's colour and opacity at such a point: its fills', or the one given
+    fn fill_at(&self, dx: f64, dy: f64, fill: u32) -> (u32, f64) {
+        self.fills.as_ref().map_or((fill, self.opacity), |fills| {
+            let (half_x, half_y) = (self.width / 2.0, self.height / 2.0);
+            fills.at(dx / self.scale, dy / self.scale, half_x, half_y)
         })
     }
 }
 
 // The pixels a thumbnail is painted in, at SUPERSAMPLE times its size, opaque, and the clips of what
-// is painted now, in those pixels (docs/specs/layouts-without-limits.md, step 3)
+// is painted now, in those pixels (docs/specs/layouts-without-limits.md, step 3), with the opacity it
+// is seen at: its frames' and its own (docs/specs/inspector-looks.md)
 struct Canvas {
     width: usize,
     height: usize,
     pixels: Vec<u8>,
     clips: Vec<ClipBox>,
+    fade: f64,
 }
 
 impl Canvas {
@@ -1421,6 +1450,7 @@ impl Canvas {
         self.clips.clear();
         self.clips
             .extend(clips.iter().map(|clip| clip.on(origin, scale)));
+        self.fade = fade_of(clips);
     }
 
     // An arrow as the board draws it: its line, its width, its dots and its label; at: a board
@@ -1441,7 +1471,12 @@ impl Canvas {
             .as_ref()
             .filter(|label| label.layout.font_size * scale >= TEXT_MIN_PX * SUPERSAMPLE as f64);
 
-        if line.width.is_none() && !line.dotted && paint & 0xff == 0xff && label.is_none() {
+        if self.fade >= 1.0
+            && line.width.is_none()
+            && !line.dotted
+            && paint & 0xff == 0xff
+            && label.is_none()
+        {
             self.line(&points, common, paint >> 8);
             return;
         }
@@ -1479,10 +1514,16 @@ impl Canvas {
             height,
             pixels: rgba.repeat(width * height),
             clips: Vec::new(),
+            fade: 1.0,
         }
     }
 
     fn set(&mut self, column: usize, row: usize, rgba: [u8; 4]) {
+        if self.fade < 1.0 {
+            self.blend(column, row, rgba, 1.0);
+            return;
+        }
+
         if !shown(&self.clips, column as f64 + 0.5, row as f64 + 0.5) {
             return;
         }
@@ -1546,11 +1587,17 @@ impl Canvas {
                     }
                 };
 
+                let edge = match (outline, seen) {
+                    (Some((_, line)), Some(seen)) => seen.bordered(dx, dy, line, edge),
+                    _ => edge,
+                };
+
                 if edge {
                     self.set(column, row, outline_rgba);
                 } else {
-                    let opacity = seen.map_or(1.0, |seen| seen.opacity);
-                    self.blend(column, row, fill_rgba, opacity);
+                    let (color, opacity) =
+                        seen.map_or((fill, 1.0), |seen| seen.fill_at(dx, dy, fill));
+                    self.blend(column, row, rgba_of(color), opacity);
                 }
 
                 painted = true;
@@ -1627,6 +1674,8 @@ impl Canvas {
 
     // A pixel painted with a colour at an opacity over what it holds: set when opaque
     fn blend(&mut self, column: usize, row: usize, rgba: [u8; 4], opacity: f64) {
+        let opacity = opacity * self.fade;
+
         if opacity >= 1.0 {
             self.set(column, row, rgba);
             return;
@@ -1678,7 +1727,7 @@ impl Canvas {
             }
 
             let at = (row as usize * self.width + column as usize) * CHANNELS;
-            let share = coverage.clamp(0.0, 1.0);
+            let share = coverage.clamp(0.0, 1.0) * self.fade as f32;
 
             for c in 0..3 {
                 let under = f32::from(self.pixels[at + c]);
@@ -2332,6 +2381,62 @@ mod tests {
         let pictured = painted(0, SHAPE_ELLIPSE, &"ab".repeat(32));
         assert_eq!(red(&pictured, 200.0, 200.0), 0x12);
         assert_eq!(red(&pictured, 10.0, 10.0), 0xff);
+    }
+
+    #[test]
+    fn paints_a_gradient_with_its_corners_its_sides_and_its_opacity() {
+        // Two of the board's own colours, red and blue
+        let paints = Paints::new(&[(20, 0xff_00_00_ff), (21, 0x00_00_ff_ff)]);
+        let painted = |style: &str| {
+            let mut bricks = Bricks::default();
+            bricks.push(&Brick {
+                width: 400.0,
+                height: 200.0,
+                style_more: style.to_owned(),
+                ..Brick::default()
+            });
+            paint_inside(
+                1,
+                &bricks,
+                &[1],
+                &[],
+                &RegionClips::default(),
+                &paints,
+                &HashMap::new(),
+                0xffffff,
+                None,
+            )
+            .expect("a picture")
+        };
+        let pixel = |painted: &Painted, x: f64, y: f64| {
+            let scale = painted.width as f64 / (painted.bounds[2] - painted.bounds[0]);
+            let column = ((x - painted.bounds[0]) * scale) as usize;
+            let row = ((y - painted.bounds[1]) * scale) as usize;
+            let at = (row * painted.width + column) * CHANNELS;
+            [
+                painted.pixels[at],
+                painted.pixels[at + 1],
+                painted.pixels[at + 2],
+            ]
+        };
+
+        let across = painted("fills:l,90,0,20,100,100,21,100 corners:100,0,0,0 sides:b");
+        let (left, right) = (pixel(&across, 20.0, 150.0), pixel(&across, 380.0, 50.0));
+        assert!(left[0] > 0xe0 && left[2] < 0x20, "{left:?}");
+        assert!(right[0] < 0x20 && right[2] > 0xe0, "{right:?}");
+        // Its top left corner is the ground, its top right one square, without a line
+        assert_eq!(pixel(&across, 10.0, 10.0), [0xff; 3]);
+        assert!(pixel(&across, 398.0, 2.0)[2] > 0xe0);
+        // A line under it alone
+        let line = |y: f64| (pixel(&across, 200.0, y)[1], pixel(&across, 200.0, 100.0)[1]);
+        let (under, inside) = line(199.0);
+        assert!(under > inside + 0x30, "{under} {inside}");
+        let (above, inside) = line(1.0);
+        assert!(above < inside + 0x10, "{above} {inside}");
+
+        // Whole, half of it seen: its line as well as its fill
+        let faded = painted("fills:c,20,100 opacity:50");
+        assert_eq!(pixel(&faded, 200.0, 100.0), [0xff, 0x80, 0x80]);
     }
 
     #[test]

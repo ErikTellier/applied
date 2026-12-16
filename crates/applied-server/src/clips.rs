@@ -3,7 +3,9 @@
 // agents' reading (agents/board.rs). A brick is seen within the outline, rounded corners included,
 // of every frame above it that clips, the innermost MAX_CLIPS alone, as the board's shader
 // (clips.ts) has it. A frame's own body and title are cut by the frames above it, never by it.
-// A hidden frame hides all it holds, at any depth: what is in it is seen through NOTHING.
+// A hidden frame hides all it holds, at any depth: what is in it is seen through NOTHING. A frame that
+// is seen through (docs/specs/inspector-looks.md, item 8) fades all it holds: one more clip, which
+// cuts nothing, carries the product of the opacities above a brick.
 //
 // Few frames clip: a board where none does is told by one look at an index and costs nothing more;
 // elsewhere a frame is read once, when a brick it holds asks for it.
@@ -11,34 +13,40 @@
 use std::collections::HashMap;
 
 use applied_contracts::brick::{Bricks, SHAPE_FRAME};
+use applied_contracts::corners::{Corners, corners_distance, corners_in};
 use applied_contracts::look::{LookBox, drawn_look, outline};
+use applied_contracts::style_more::parse_style;
 use rusqlite::{Connection, OptionalExtension};
 
 use crate::changes::MAX_FRAME_DEPTH;
 use crate::db::DbError;
+use crate::looks::opacity_in;
 
 /// The nested clips a brick is cut by at most, the innermost ones.
 pub const MAX_CLIPS: usize = 4;
 
 /// ClipBox
 ///
-/// Usage:  a clipping frame's outline: its box and its corners' radius, in the units of what is
-///         painted (board units, or a picture's pixels once through `on`).
+/// Usage:  a clipping frame's outline: its box and its corners' radii, in the units of what is
+///         painted (board units, or a picture's pixels once through `on`); or a fade, which holds
+///         every point and has an opacity.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ClipBox {
     pub left: f64,
     pub top: f64,
     pub right: f64,
     pub bottom: f64,
-    pub radius: f64,
+    pub corners: Corners,
+    pub opacity: f64,
 }
 
 impl ClipBox {
     /// of
     ///
-    /// Args:    place: a frame's x, y, width and height; look: its packed look
-    /// Returns: its outline
-    pub fn of((x, y, width, height): (f64, f64, f64, f64), look: u32) -> Self {
+    /// Args:    place: a frame's x, y, width and height; look: its packed look; style: what its look
+    ///          says past its columns (style_more.rs)
+    /// Returns: its outline, with its corners one by one when it has them
+    pub fn of((x, y, width, height): (f64, f64, f64, f64), look: u32, style: &str) -> Self {
         let look_box = LookBox {
             x,
             y,
@@ -51,8 +59,26 @@ impl ClipBox {
             top: y,
             right: x + width,
             bottom: y + height,
-            radius: drawn_look(SHAPE_FRAME, look)
-                .map_or(0.0, |look| outline(look_box, look).radius),
+            corners: parse_style(style).corners.map_or_else(
+                || {
+                    [drawn_look(SHAPE_FRAME, look)
+                        .map_or(0.0, |look| outline(look_box, look).radius); 4]
+                },
+                |corners| corners_in(width, height, corners.map(f64::from)),
+            ),
+            opacity: 1.0,
+        }
+    }
+
+    // What fades a brick and cuts none of it
+    fn fade(opacity: f64) -> Self {
+        Self {
+            left: f64::NEG_INFINITY,
+            top: f64::NEG_INFINITY,
+            right: f64::INFINITY,
+            bottom: f64::INFINITY,
+            corners: [0.0; 4],
+            opacity,
         }
     }
 
@@ -66,7 +92,8 @@ impl ClipBox {
             top: (self.top - origin.1) * scale,
             right: (self.right - origin.0) * scale,
             bottom: (self.bottom - origin.1) * scale,
-            radius: self.radius * scale,
+            corners: self.corners.map(|radius| radius * scale),
+            opacity: self.opacity,
         }
     }
 
@@ -75,15 +102,10 @@ impl ClipBox {
     /// Args:    x, y: a point
     /// Returns: whether it lies in the outline, its edge included
     pub fn holds(&self, x: f64, y: f64) -> bool {
-        if x < self.left || x > self.right || y < self.top || y > self.bottom {
-            return false;
-        }
-
-        // Past the corner's centre both ways, within its circle
-        let dx = (self.left + self.radius - x).max(x - self.right + self.radius);
-        let dy = (self.top + self.radius - y).max(y - self.bottom + self.radius);
-
-        dx <= 0.0 || dy <= 0.0 || dx.hypot(dy) <= self.radius
+        corners_distance(
+            [x - self.left, y - self.top, self.right - x, self.bottom - y],
+            self.corners,
+        ) <= 0.0
     }
 }
 
@@ -94,7 +116,8 @@ pub const NOTHING: ClipBox = ClipBox {
     top: 1.0,
     right: 0.0,
     bottom: 0.0,
-    radius: 0.0,
+    corners: [0.0; 4],
+    opacity: 1.0,
 };
 
 /// hides
@@ -103,6 +126,14 @@ pub const NOTHING: ClipBox = ClipBox {
 /// Returns: whether a hidden frame holds it: nothing of it is seen
 pub fn hides(clips: &[ClipBox]) -> bool {
     clips.iter().any(|clip| clip.left > clip.right)
+}
+
+/// fade_of
+///
+/// Args:    clips: a brick's clips
+/// Returns: the opacity that the frames it is in give it, 0 to 1
+pub fn fade_of(clips: &[ClipBox]) -> f64 {
+    clips.iter().map(|clip| clip.opacity).product()
 }
 
 /// shown
@@ -164,20 +195,23 @@ pub fn seen_box(clips: &[ClipBox], bounds: [f64; 4]) -> Option<[f64; 4]> {
     (clips.is_empty() || (held[0] < held[2] && held[1] < held[3])).then_some(held)
 }
 
-// A frame as the clips need it: the frame it is in (0 for none), its outline when it clips, and
-// whether it is hidden
+// A frame as the clips need it: the frame it is in (0 for none), its outline when it clips,
+// whether it is hidden, and its opacity
 #[derive(Clone, Copy)]
 struct Holder {
     parent: u32,
     clip: Option<ClipBox>,
     hidden: bool,
+    opacity: f64,
 }
 
-// The clips above a brick of the parent given, the innermost first; NOTHING alone under a hidden
+// The clips above a brick of the parent given, the innermost first, then the fade of the frames that
+// are seen through, all of them however many clip; NOTHING alone under a hidden
 // frame, however far above
 fn chain(parent: u32, mut holder_of: impl FnMut(u32) -> Option<Holder>) -> Vec<ClipBox> {
     let mut clips = Vec::new();
     let mut at = parent;
+    let mut opacity = 1.0;
 
     for _ in 0..MAX_FRAME_DEPTH {
         if at == 0 {
@@ -196,7 +230,12 @@ fn chain(parent: u32, mut holder_of: impl FnMut(u32) -> Option<Holder>) -> Vec<C
             clips.extend(holder.clip);
         }
 
+        opacity *= holder.opacity;
         at = holder.parent;
+    }
+
+    if opacity < 1.0 {
+        clips.push(ClipBox::fade(opacity));
     }
 
     clips
@@ -220,7 +259,9 @@ impl<'a> Frames<'a> {
         let any = connection
             .prepare_cached(
                 "SELECT EXISTS (SELECT 1 FROM brick WHERE clip = 1)
-                     OR EXISTS (SELECT 1 FROM brick WHERE hidden = 1 AND shape = 5)",
+                     OR EXISTS (SELECT 1 FROM brick WHERE hidden = 1 AND shape = 5)
+                     OR EXISTS (SELECT 1 FROM brick WHERE shape = 5 AND style_more <> ''
+                                AND style_more LIKE '%opacity:%')",
             )?
             .query_row([], |row| row.get(0))?;
 
@@ -233,7 +274,7 @@ impl<'a> Frames<'a> {
 
     /// any
     ///
-    /// Returns: whether a frame of the board clips or is hidden
+    /// Returns: whether a frame of the board clips, is hidden or is seen through
     pub fn any(&self) -> bool {
         self.any
     }
@@ -246,17 +287,19 @@ impl<'a> Frames<'a> {
         let holder = self
             .connection
             .prepare_cached(
-                "SELECT parent, clip, x, y, width, height, look, hidden FROM brick WHERE id = ?1 AND shape = 5",
+                "SELECT parent, clip, x, y, width, height, look, hidden, style_more FROM brick WHERE id = ?1 AND shape = 5",
             )?
             .query_row([id], |row| {
                 let clips = row.get::<_, i64>(1)? != 0;
                 let place = (row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?);
                 let look = row.get::<_, u32>(6)?;
+                let style = row.get::<_, String>(8)?;
 
                 Ok(Holder {
                     parent: row.get::<_, Option<u32>>(0)?.unwrap_or(0),
-                    clip: clips.then(|| ClipBox::of(place, look)),
+                    clip: clips.then(|| ClipBox::of(place, look, &style)),
                     hidden: row.get(7)?,
+                    opacity: opacity_in(&style),
                 })
             })
             .optional()?;
@@ -318,6 +361,15 @@ impl<'a> Frames<'a> {
     }
 }
 
+// Whether a brick is a frame seen through
+fn is_faded(bricks: &Bricks, i: usize) -> bool {
+    bricks.shape[i] == SHAPE_FRAME
+        && bricks
+            .style_more
+            .get(i)
+            .is_some_and(|style| opacity_in(style) < 1.0)
+}
+
 /// Clips
 ///
 /// Usage:  the clips of a list of bricks, by their place in it. Default: nothing is clipped.
@@ -354,6 +406,7 @@ impl Clips {
             .iter()
             .chain(&bricks.hidden)
             .all(|&set| set == 0)
+            && !(0..bricks.len()).any(|i| is_faded(bricks, i))
         {
             return Self::default();
         }
@@ -372,9 +425,11 @@ impl Clips {
                             f64::from(bricks.height[i]),
                         ),
                         bricks.look[i],
+                        &bricks.style_more[i],
                     )
                 }),
                 hidden: bricks.hidden[i] != 0,
+                opacity: opacity_in(&bricks.style_more[i]),
             })
         };
 
@@ -460,7 +515,8 @@ mod tests {
             top,
             right,
             bottom,
-            radius,
+            corners: [radius; 4],
+            opacity: 1.0,
         }
     }
 
@@ -519,6 +575,40 @@ mod tests {
         assert!(clips.at(0).is_empty());
         assert_eq!(clips.at(1).len(), 1);
         assert!(clips.at(7).is_empty());
+    }
+
+    #[test]
+    fn fades_what_a_frame_seen_through_holds_at_any_depth_and_cuts_along_its_corners() {
+        let mut bricks = Bricks::default();
+
+        // Six nested frames that clip, two of them seen through, then a brick in the innermost
+        for k in 0..6u32 {
+            bricks.push(&Brick {
+                width: 500.0,
+                height: 500.0,
+                shape: SHAPE_FRAME,
+                parent: k,
+                clip: 1,
+                style_more: match k {
+                    0 => "opacity:50".into(),
+                    5 => "corners:100,0,0,0 opacity:40".into(),
+                    _ => String::new(),
+                },
+                ..Brick::default()
+            });
+        }
+
+        bricks.push(&Brick {
+            parent: 6,
+            ..Brick::default()
+        });
+        let clips = Clips::of_board(&bricks);
+
+        assert!((fade_of(clips.at(0)) - 1.0).abs() < 1e-9);
+        assert!((fade_of(clips.at(1)) - 0.5).abs() < 1e-9);
+        assert!((fade_of(clips.at(6)) - 0.2).abs() < 1e-9);
+        assert!(!shown(clips.at(6), 10.0, 10.0) && shown(clips.at(6), 490.0, 10.0));
+        assert!(!hides(clips.at(1)) && !cuts(clips.at(1), (9.0, 9.0, 9.0, 9.0, 0.0)));
     }
 
     #[test]

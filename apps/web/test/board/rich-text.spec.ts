@@ -248,6 +248,7 @@ describe('the Lines row', () => {
       textSize: 1,
       shape: 0,
       handSized: false,
+      fill: 0,
       ...fields,
     }) as BrickFields;
 

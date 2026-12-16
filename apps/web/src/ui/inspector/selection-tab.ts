@@ -1,6 +1,6 @@
-// The name of what is selected, in a file of its own: the page reads it at once, while the inspector,
-// which shows it, is fetched once the board is shown. Imported from the inspector, it brought the whole
-// panel into the first script.
+// The name of the kind of what is selected, which the page asks of the first script. Apart from
+// index.tsx, so the page does not hold the whole inspector with it: that one loads with its panel
+// (docs/specs/inspector-looks.md, Technical requirements).
 import type { ShownInspector } from '../../board/inspector-state.js';
 
 /**

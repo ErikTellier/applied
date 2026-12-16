@@ -32,6 +32,7 @@ import {
 } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import { hasOutline, holdsLook } from '@applied/contracts/look';
+import { parseStyle } from '@applied/contracts/style-more';
 import {
   CELL_SIZE,
   CHUNK_CELLS,
@@ -43,6 +44,7 @@ import {
   paintParts,
   type Chunk,
 } from '@applied/contracts/chunk';
+import { drawnStyled } from './styled-bricks.js';
 
 /** The bytes of one instance. */
 export const INSTANCE_BYTES = 32;
@@ -206,7 +208,8 @@ export const BORDER_HALVES_MASK = 0x1f;
 /**
  * The border byte's marks of docs/specs/shadow-and-image-fill.md, so the bricks' shader knows in
  * one test what it leaves to another pass: a box filled with a picture, drawn whole by the
- * pictures' layer (board-images.ts), and a note whose own shadow replaces the fixed one.
+ * pictures' layer (board-images.ts), or with a style past its columns, drawn by the styled layer
+ * (board-styled.ts, docs/specs/inspector-looks.md), and a note whose own shadow replaces the fixed one.
  */
 export const PICTURE_FLAG = 0x40;
 export const OWN_SHADOW_FLAG = 0x20;
@@ -214,12 +217,18 @@ export const OWN_SHADOW_FLAG = 0x20;
 /**
  * fillFlags
  *
- * Args:    shape: a brick's; pictured: whether it has a picture; shadow: its shadow, packed
+ * Args:    shape: a brick's; pictured: whether it has a picture; shadow: its shadow, packed; styled:
+ *          whether its style draws it apart (drawnStyled)
  * Returns: the marks of its border byte, PICTURE_FLAG and OWN_SHADOW_FLAG, 0 for most bricks
  */
-export function fillFlags(shape: number, pictured: boolean, shadow: number): number {
+export function fillFlags(
+  shape: number,
+  pictured: boolean,
+  shadow: number,
+  styled = false,
+): number {
   return (
-    (pictured && hasImageFill(shape) ? PICTURE_FLAG : 0) |
+    ((pictured && hasImageFill(shape)) || styled ? PICTURE_FLAG : 0) |
     (shape === SHAPE_NOTE && shadow !== NO_SHADOW ? OWN_SHADOW_FLAG : 0)
   );
 }
@@ -429,6 +438,15 @@ export function toGpuLayout(chunk: Chunk): ArrayBuffer {
       }
     });
   }
+
+  // The bricks whose style draws them apart (docs/specs/inspector-looks.md)
+  chunk.parents.style.forEach((style, n) => {
+    const i = value(chunk.parents.index, n);
+
+    if (style !== '' && drawnStyled(shapeAt(bytes, i), lookAt(shorts, i), parseStyle(style))) {
+      mark(bytes, i, PICTURE_FLAG);
+    }
+  });
 
   // The shadows, among the few bricks with a POC's value (docs/specs/figma-like-pocs.md)
   const { index: extra, shadow } = chunk.extras;

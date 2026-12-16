@@ -33,6 +33,8 @@ export interface InspectorActions {
   onReplaceIcon?: () => void;
   /** The boxes selected filled with a picture's file (docs/specs/shadow-and-image-fill.md). */
   onPictureFill?: (file: File) => void;
+  /** The crop of the picture selected opened on the board (docs/specs/inspector-looks.md). */
+  onCrop?: () => void;
   onPortal?: (action: PortalAction) => void;
   onAlign?: (edge: AlignEdge) => void;
   onDistribute?: (axis: DistributeAxis) => void;

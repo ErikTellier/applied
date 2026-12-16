@@ -17,6 +17,7 @@ pub mod http;
 pub mod images;
 pub mod layers;
 pub mod lettering;
+pub mod looks;
 pub mod notebook;
 pub mod palette;
 pub mod png;

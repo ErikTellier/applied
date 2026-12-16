@@ -22,9 +22,11 @@ import { CLIP_OFFSET, LIVE_INSTANCE_BYTES, pictureFillProgram } from './board-br
 import { clipResources } from './clips-glsl.js';
 import { ANGLE_OFFSET, FILL_OFFSET, INSTANCE_BYTES, LOOK_OFFSET } from './gpu-layout.js';
 import { boardPaints } from './palette-glsl.js';
+import { boardStyles } from './styles-glsl.js';
 
-/** The bytes of a filled box: a live brick's, its picture's average colour, and its spans. */
-export const FILL_INSTANCE_BYTES = LIVE_INSTANCE_BYTES + 12;
+/** The bytes of a filled box: a live brick's, its picture's average colour, its spans, and its style's
+ * place (docs/specs/inspector-looks.md). */
+export const FILL_INSTANCE_BYTES = LIVE_INSTANCE_BYTES + 16;
 const WORDS = FILL_INSTANCE_BYTES / 4;
 const BRICK_WORDS = INSTANCE_BYTES / 4;
 const CLIP_WORD = CLIP_OFFSET / 4;
@@ -40,7 +42,8 @@ const QUAD_TRIANGLES = Uint16Array.of(0, 1, 2, 0, 2, 3);
  * Usage:  a box to draw this frame: its instance (`words` from word `at`, as the bricks' shader
  *         reads it), its place from the layer's origin, its order, the slot of the frame it is drawn
  *         within (clips.ts), its picture's average colour
- *         and the share of the picture its sides span (pictureSpan, images.ts).
+ *         and the share of the picture its sides span (pictureSpan, images.ts), and its style's
+ *         place in the table of the styles, 0 for none.
  */
 export interface FilledBox {
   words: Uint32Array;
@@ -52,6 +55,7 @@ export interface FilledBox {
   average: number;
   spanX: number;
   spanY: number;
+  style: number;
 }
 
 // Instances in a buffer the GPU holds too, as floats and words, and the mesh drawing them
@@ -166,6 +170,7 @@ export class PictureFills {
         aClip: instanced('float32', CLIP_OFFSET),
         aAverage: instanced('unorm8x4', LIVE_INSTANCE_BYTES),
         aSpan: instanced('float32x2', LIVE_INSTANCE_BYTES + 4),
+        aStyled: instanced('float32', LIVE_INSTANCE_BYTES + 12),
       },
       indexBuffer: this.triangles,
       instanceCount: 0,
@@ -177,12 +182,17 @@ export class PictureFills {
             uImage: texture.source,
             uSampler: texture.source.style,
             uPalette: boardPaints.source,
+            uStyles: boardStyles.source,
             ...clipResources(),
           },
         })
       : new Shader({
           glProgram: (this.flatProgram ??= pictureFillProgram(true)),
-          resources: { uPalette: boardPaints.source, ...clipResources() },
+          resources: {
+            uPalette: boardPaints.source,
+            uStyles: boardStyles.source,
+            ...clipResources(),
+          },
         });
     // Tested and written, as a brick is
     const state = State.for2d();
@@ -203,7 +213,7 @@ export class PictureFills {
 }
 
 // A box's own place, order, spans and frame, written as floats and read back as words
-const scratch = new Float32Array(6);
+const scratch = new Float32Array(7);
 const scratchWords = new Uint32Array(scratch.buffer);
 
 // A box written as instance `slot` of a batch, which is marked changed when a word differs
@@ -215,6 +225,7 @@ function write(batch: Batch, slot: number, box: FilledBox): void {
   scratch[3] = box.spanX;
   scratch[4] = box.spanY;
   scratch[5] = box.clip;
+  scratch[6] = box.style;
   put(batch, to, scratchWords[0] ?? 0);
   put(batch, to + 1, scratchWords[1] ?? 0);
 
@@ -233,6 +244,7 @@ function write(batch: Batch, slot: number, box: FilledBox): void {
   );
   put(batch, to + AVERAGE_WORD + 1, scratchWords[3] ?? 0);
   put(batch, to + AVERAGE_WORD + 2, scratchWords[4] ?? 0);
+  put(batch, to + AVERAGE_WORD + 3, scratchWords[6] ?? 0);
 }
 
 // A word of a batch set, the batch marked changed when it differs

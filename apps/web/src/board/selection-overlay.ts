@@ -21,6 +21,7 @@ import {
   SHAPE_RECTANGLE,
 } from '@applied/contracts/brick';
 import { FIGURE_NONE, figureOf } from '@applied/contracts/look';
+import { parseStyle } from '@applied/contracts/style-more';
 import { gapOf, LAYOUT_COLUMN, unpackLayout, type LayoutBox } from '@applied/contracts/layout';
 import { parseMore } from '@applied/contracts/layout-more';
 import type { BrickFields } from '@applied/contracts/change';
@@ -1102,6 +1103,7 @@ interface HaloBrick {
   shape?: number | undefined;
   angle?: number | undefined;
   look?: number | undefined;
+  styleMore?: string | undefined;
 }
 
 // A halo drawn around its brick's outline: a rounded rectangle, or an ellipse around an ellipse, a
@@ -1116,7 +1118,9 @@ function haloShape(
   const { shape = SHAPE_RECTANGLE, angle = 0, look = 0 } = brick;
 
   if (shape === SHAPE_RECTANGLE && figureOf(look) !== FIGURE_NONE) {
-    for (const ends of figureHalo(brick, look, rect, ratio, angle)) {
+    const { flip } = parseStyle(brick.styleMore);
+
+    for (const ends of figureHalo(brick, look, rect, ratio, angle, flip)) {
       shapes.segment(ends, halo.line, HALO);
     }
   } else if (shape === SHAPE_DIAMOND) {

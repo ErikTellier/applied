@@ -31,7 +31,6 @@ import { keepKeyboard } from './controls.js';
 import { FramePanel } from './frame.js';
 import { PanelHead } from './head.js';
 import { IconPanel } from './icon.js';
-import { selectionTab } from './kind.js';
 import { MixedPanel } from './mixed.js';
 import { NotePanel } from './note.js';
 import { PicturePanel } from './picture.js';
@@ -42,11 +41,16 @@ import {
   type InspectorActions,
   type PanelProps,
 } from './sections.js';
+import { CropContext, RestyleContext } from './restyle.js';
+import { selectionTab } from './selection-tab.js';
 import { StrokePanel } from './stroke.js';
 import { TextPanel } from './text.js';
 
 export type { InspectorActions } from './sections.js';
 export { ORDER_ENTRIES, FILLS, COLORS, ALIGNS, BODY_SIZES } from './sections.js';
+
+// Where there is no board, as in a panel's test
+const ignore = (): void => undefined;
 
 /**
  * InspectorProps
@@ -210,7 +214,9 @@ export function Inspector({ state, onHide, ...actions }: InspectorProps): ReactE
     >
       <PanelHead icon={<HeadIcon state={state} />} {...head} onHide={onHide} />
       {several && <AlignSection actions={actions} />}
-      {panel}
+      <RestyleContext.Provider value={actions.onStyle ?? ignore}>
+        <CropContext.Provider value={actions.onCrop}>{panel}</CropContext.Provider>
+      </RestyleContext.Provider>
       {!pencil && <ArrangeSection state={state} locked={locked} actions={actions} />}
       {simplified && !locked && !pencil && <AdvancedLine count={advancedInUse(state)} />}
     </div>
