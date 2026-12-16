@@ -1,6 +1,7 @@
 # Wide preview: a board of any extent seen from far out
 
-- **Status:** Approved (2026-12-16), with the recommended answer to the open question. Not built yet.
+- **Status:** Built (2026-12-16; approved the same day, with the recommended answer to the open question),
+  see As built.
 - **Depends on:** the preview (`engine-optimisation.md`, Baked assets; `live-layer.md`, its bakes;
   `page-settings.md`, its transparency), large bricks (`layouts-without-limits.md`, step 1). All built.
 - **Place in the plan:** found by the bench of `layouts-without-limits.md`, step 4, whose frames lie just
@@ -95,3 +96,26 @@ twice; past 1.6 % the bricks themselves are drawn.
 `cargo test` for the bakes (criteria 2 to 4), a unit test of the cut on the page, an e2e test for
 criterion 1, the previews compared before and after for criterion 5, then `pnpm check:full` and the
 bench.
+
+## As built
+
+- **The tile's side** is said in one place, `preview_tile_px` (`bake.rs`), from the columns and the rows.
+- **A board that fits in 8 chunks again** is seen in `rebake.rs` (`fits_finer_tiles`), before the patch
+  rather than in it: the patch only has the bricks around what changed. The bricks' bounds are read for
+  that only while the preview has the smaller tiles. A wide board emptied of all its bricks keeps its image, its
+  tiles painted empty.
+- **The front** no longer has any constant for the tile's side, so `PREVIEW_TILE_PX` went from
+  `packages/contracts` too. The GPU memory counted is the image's own size.
+- **Criterion 1:** `apps/e2e/tests/board-wide.spec.ts`, which fails on the server of before. Seen in the
+  app too, on a board whose preview that server had given up: all 24 boxes show once it is opened.
+- **Criteria 2 to 4:** `crates/applied-server/tests/wide_preview.rs`, with a preview left behind caught up at
+  the start.
+- **Criterion 5:** the gallery, Northline and 1 000 000 bricks baked by the server of before and by this
+  one: the same bytes. 1 000 000 bricks with a box put 150 000 units left of them, then taken away, give
+  the first image back, byte for byte.
+- **Criterion 6** (`pnpm bench:quick`, the scenarios concerned): the preview of 1 000 000 bricks shows in
+  117 ms cold, with 119.7 MB of GPU memory as before; its bake after a change takes 490 ms. The layouts' scenarios
+  are within the baseline, and no bake failed. Past their bounds, as before this spec: the bytes
+  transferred (28.96 MB) and a chunk's bake (741 ms).
+- **On 1 000 000 bricks past 8 chunks,** a patched bake takes about 0.5 s. A whole one, made when the board
+  crosses 8 chunks either way or grows out of its image, takes about 7 s, off any lock; the chunks' bakes wait for it.

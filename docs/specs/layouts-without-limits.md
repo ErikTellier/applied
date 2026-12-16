@@ -355,3 +355,4 @@ and **4**, which both need 2 and may be swapped. Step 1 alone removes the refusa
   (29.19 MB) and a chunk's bake (775 ms).
 - **Seen on the way, not changed:** the preview shown when zoomed far out is not drawn again on a board
   wider or taller than 262 144 units (its picture would be past 4 096 px). It was so before this spec.
+  Built since: `wide-preview.md`.
