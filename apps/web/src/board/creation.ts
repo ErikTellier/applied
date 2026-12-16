@@ -3,7 +3,7 @@
 // Note tool (docs/specs/note.md): a press and a release within 3 px make a brick of 176 × 72 units
 // (an ellipse 160 × 100, so its inscribed text holds a line or two; a diamond 200 × 120, for the
 // same reason; a note 200 × 200) centred on the point; a drag beyond 3 px draws it from the press
-// to the pointer, in any direction, its sides from 40 to 2 047 units. White, a thin solid border in
+// to the pointer, in any direction, its sides from 8 to 32 000 units. White, a thin solid border in
 // Ink, an empty text of size M (a note yellow, borderless, its text of size L). Shown while dragging as
 // the brick it will be; created at the release, following its text. The Text tool
 // (docs/specs/free-text.md) makes a free text: a click puts its first line's top-left corner at the
@@ -22,7 +22,7 @@ import {
   BORDER_THIN,
   COLOR_INK,
   MAX_BRICK_SIDE,
-  MIN_BRICK_SIDE,
+  MIN_HAND_SIDE,
   MIN_TEXT_SIDE,
   ORDER_TOP,
   SHAPE_DIAMOND,
@@ -101,7 +101,7 @@ export interface NewBrickStyle {
  *   - shape:   SHAPE_RECTANGLE, SHAPE_ELLIPSE, SHAPE_NOTE, SHAPE_DIAMOND, SHAPE_TEXT or SHAPE_FRAME
  *   - style:   the tool's settings, over its own look (none: the tool's own)
  * Returns: the brick to create: centred on `from` at the click's size, or spanning from `from`
- * to `to` (its sides kept from 40 to 2 047 units, grown away from the press, its height following
+ * to `to` (its sides kept from 8 to 32 000 units, grown away from the press, its height following
  * its width when the style keeps an aspect); a free text from `from`, one line high; a frame
  * clicked from its top-left corner at `from`
  */
@@ -173,7 +173,7 @@ export function newBrick(
   }
 
   const side = (start: number, end: number): { at: number; size: number } => {
-    const size = Math.min(Math.max(Math.abs(end - start), MIN_BRICK_SIDE), MAX_BRICK_SIDE);
+    const size = Math.min(Math.max(Math.abs(end - start), MIN_HAND_SIDE), MAX_BRICK_SIDE);
 
     return { at: end < start ? start - size : start, size };
   };
@@ -333,7 +333,7 @@ export class Creation {
     }
 
     const { from, to } = this;
-    const least = gesture.shape === SHAPE_TEXT ? MIN_TEXT_SIDE : MIN_BRICK_SIDE;
+    const least = gesture.shape === SHAPE_TEXT ? MIN_TEXT_SIDE : MIN_HAND_SIDE;
     from.x = onGrid(gesture.from.x, grid.x, grid.step);
     from.y = onGrid(gesture.from.y, grid.y, grid.step);
     to.x = cornerOnGrid(input.board.x, gesture.from.x, from.x, grid.x, grid.step, least);

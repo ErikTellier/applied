@@ -263,9 +263,9 @@ describe('BoardEditor', () => {
     expect(() => {
       editor.apply([
         { op: 'create', ref: 'a', brick: BAKED },
-        { op: 'update', id: 'a', fields: { width: 7 } },
+        { op: 'update', id: 'a', fields: { width: 0.5 } },
       ]);
-    }).toThrow(/8 a side at least/);
+    }).toThrow(/not within 1 and 32000/);
     expect(() => {
       editor.apply([{ op: 'update', id: 77, fields: { x: 1 } }]);
     }).toThrow(/no brick 77/);

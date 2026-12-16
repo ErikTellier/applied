@@ -71,6 +71,8 @@ import {
   SHADOW_OFFSET,
   shapeAt,
 } from './gpu-layout.js';
+import type { LargeBricks } from './large-bricks.js';
+import type { Rect } from './rect.js';
 import { KIND_HIDDEN, setStrokeKind, type ChunkStrokes } from './stroke-shape.js';
 
 // The floats of a live instance, and those of a chunk's
@@ -106,6 +108,7 @@ export interface BakedChunk {
   layouts?: ChunkLayouts | undefined;
   extras?: ChunkExtras | undefined;
   textColors?: ChunkTextColors | undefined;
+  large?: LargeBricks | undefined;
 }
 
 /**
@@ -220,6 +223,21 @@ export class LiveLayer {
   /** The loaded chunks. */
   get loadedChunks(): IterableIterator<BakedChunk> {
     return this.chunks.values();
+  }
+
+  /** How far the loaded chunks' large bricks reach, by chunk key, those with none left out
+   * (docs/specs/layouts-without-limits.md). */
+  readonly largeReaches = new Map<string, Rect>();
+
+  /** The loaded chunks with large bricks. */
+  *largeChunks(): IterableIterator<BakedChunk> {
+    for (const key of this.largeReaches.keys()) {
+      const chunk = this.chunks.get(key);
+
+      if (chunk) {
+        yield chunk;
+      }
+    }
   }
 
   /** The loaded chunk at (cx, cy), if any. */
@@ -502,6 +520,12 @@ export class LiveLayer {
     this.chunks.set(chunk.key, chunk);
     this.chunkVersion += 1;
 
+    if (chunk.large) {
+      this.largeReaches.set(chunk.key, chunk.large.reach);
+    } else {
+      this.largeReaches.delete(chunk.key);
+    }
+
     for (const brick of this.bricks.values()) {
       if (brick.id !== undefined && !brick.hidden) {
         this.hideIn(brick, chunk);
@@ -518,6 +542,7 @@ export class LiveLayer {
   removeChunk(key: string): void {
     this.chunkLayouts -= this.chunks.get(key)?.layouts?.index.length ?? 0;
     this.chunks.delete(key);
+    this.largeReaches.delete(key);
     this.chunkVersion += 1;
     this.changedChunks.delete(key);
 

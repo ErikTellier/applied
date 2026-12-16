@@ -11,7 +11,7 @@ import {
   insideOrigin,
   INSIDE_PAD,
   INSIDE_SIDE,
-  MAX_BRICK_SIDE,
+  MAX_USUAL_SIDE,
 } from '@applied/contracts/brick';
 import { BOARD_EXTENT } from '@applied/contracts/change';
 import type { PortalPlace } from '../api/client.js';
@@ -444,8 +444,8 @@ export function extentAt(x: number, y: number): Extent {
   return {
     minX: rect.minX,
     minY: rect.minY,
-    maxX: rect.maxX - MAX_BRICK_SIDE,
-    maxY: rect.maxY - MAX_BRICK_SIDE,
+    maxX: rect.maxX - MAX_USUAL_SIDE,
+    maxY: rect.maxY - MAX_USUAL_SIDE,
   };
 }
 

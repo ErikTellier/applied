@@ -220,9 +220,6 @@ export const MAX_ICON_NAME = 64;
 /** An icon's side, in board units, when it is placed. */
 export const ICON_SIDE = 64;
 
-/** The smallest side an icon may have, in board units. */
-export const MIN_ICON_SIDE = 16;
-
 /**
  * isIconName
  *
@@ -259,16 +256,24 @@ export const TEXT_SIZES = [12, 14, 18, 24, 32, 48, 64, 96] as const;
 /** The smallest text size of its own, in board units (docs/specs/free-values.md). */
 export const MIN_TEXT_PX = 8;
 
-/** The largest text size of its own, in board units (docs/specs/free-values.md). */
-export const MAX_TEXT_PX = 128;
+/** The largest text size of its own, in board units (docs/specs/layouts-without-limits.md). */
+export const MAX_TEXT_UNITS = 512;
+
+// Up to here a text's own size is its code, a unit a step; past it, a code is a step of 4 units, so
+// the largest size still fits the byte a chunk and the GPU hold it in
+const UNIT_TEXT_PX = 128;
+const LARGE_TEXT_STEP = 4;
+
+/** The highest code of a text's own size: MAX_TEXT_UNITS's. */
+export const MAX_TEXT_PX = UNIT_TEXT_PX + (MAX_TEXT_UNITS - UNIT_TEXT_PX) / LARGE_TEXT_STEP;
 
 /**
  * textSizeCode
  *
- * Args:    textSize: a brick's text size, an index in TEXT_SIZES; textPx: its own size in board
- *          units, 0 for its preset's
- * Returns: its size code: an index in TEXT_SIZES (0 to 7), or its own size (8 to 128). The two
- *          ranges never meet, so a function that took an index takes the code
+ * Args:    textSize: a brick's text size, an index in TEXT_SIZES; textPx: its own size's
+ *          code (textOfSize), 0 for its preset's
+ * Returns: its size code: an index in TEXT_SIZES (0 to 7), or its own size's (8 to MAX_TEXT_PX).
+ *          The two ranges never meet, so a function that took an index takes the code
  *          (docs/specs/free-values.md)
  */
 export function textSizeCode(textSize: number, textPx = 0): number {
@@ -282,6 +287,10 @@ export function textSizeCode(textSize: number, textPx = 0): number {
  * Returns: its font size, in board units: its preset's (M for no such preset), or its own
  */
 export function textUnits(code: number): number {
+  if (code > UNIT_TEXT_PX) {
+    return UNIT_TEXT_PX + (code - UNIT_TEXT_PX) * LARGE_TEXT_STEP;
+  }
+
   return code >= TEXT_SIZES.length ? code : (TEXT_SIZES[code] ?? TEXT_SIZES[1]);
 }
 
@@ -325,22 +334,39 @@ export function textSizeUp(code: number): number {
 /**
  * textOfSize
  *
- * Args:    px: a text size in board units, held to MIN_TEXT_PX to MAX_TEXT_PX
- * Returns: the pair a brick stores: a preset's size as that preset, another as its own with the
- *          preset of its band (docs/specs/free-values.md)
+ * Args:    px: a text size in board units, held to MIN_TEXT_PX to MAX_TEXT_UNITS, past 128 to a
+ *          multiple of 4
+ * Returns: the pair a brick stores: a preset's size as that preset, another as its own size's code
+ *          with the preset of its band (docs/specs/free-values.md)
  */
 export function textOfSize(px: number): { textSize: number; textPx: number } {
-  const held = Math.min(MAX_TEXT_PX, Math.max(MIN_TEXT_PX, Math.round(px)));
+  const units = Math.min(MAX_TEXT_UNITS, Math.max(MIN_TEXT_PX, Math.round(px)));
+  const held =
+    units > UNIT_TEXT_PX
+      ? UNIT_TEXT_PX + Math.round((units - UNIT_TEXT_PX) / LARGE_TEXT_STEP)
+      : units;
   const preset = (TEXT_SIZES as readonly number[]).indexOf(held);
 
   return preset >= 0 ? { textSize: preset, textPx: 0 } : { textSize: textBand(held), textPx: held };
 }
 
 /**
+ * heldTextUnits
+ *
+ * Args:    px: a text size asked for, in board units
+ * Returns: the size a text given it has: within its limits, past 128 a multiple of 4
+ */
+export function heldTextUnits(px: number): number {
+  const { textSize, textPx } = textOfSize(px);
+
+  return textUnits(textSizeCode(textSize, textPx));
+}
+
+/**
  * isTextPx
  *
- * Args:    textPx: a brick's own text size
- * Returns: whether it may be stored: 0, or a whole size from MIN_TEXT_PX to MAX_TEXT_PX that is
+ * Args:    textPx: a brick's own text size's code
+ * Returns: whether it may be stored: 0, or a whole code from MIN_TEXT_PX to MAX_TEXT_PX that is
  *          no preset's
  */
 export function isTextPx(textPx: number): boolean {
@@ -584,9 +610,29 @@ export const ALIGN_RIGHT = 2;
 /** The highest alignment. */
 export const MAX_ALIGN = ALIGN_RIGHT;
 
-/** The smallest and the largest side of a brick, in board units. */
+/** The side a box's text grows it to at least, in board units, and a picture lands at. */
 export const MIN_BRICK_SIDE = 40;
-export const MAX_BRICK_SIDE = 2047;
+
+/**
+ * The smallest side a brick may have, in board units (docs/specs/layouts-without-limits.md): given
+ * by an agent or typed; a free text's is MIN_TEXT_SIDE.
+ */
+export const MIN_SIDE = 1;
+
+/** The smallest side a handle or a drag gives a brick: under it, it could not be caught again. */
+export const MIN_HAND_SIDE = 8;
+
+/**
+ * The largest side of a brick, in board units (docs/specs/layouts-without-limits.md): under a
+ * chunk's, so a brick reaches no further than the chunk after its own.
+ */
+export const MAX_BRICK_SIDE = 32_000;
+
+/**
+ * The largest side of most bricks, in board units: the one a chunk holds in a uint16, by 1/32 of a
+ * unit. A larger brick is listed apart, and the places looked around for the others stay small.
+ */
+export const MAX_USUAL_SIDE = 2047;
 
 /**
  * The smallest side of a free text, in board units: under a line of size S and its padding, so a
@@ -640,14 +686,14 @@ export function angleOf(step: number): number {
 }
 
 /**
- * How far a brick may reach from its top-left corner, turned (docs/specs/rotation.md): the
- * diagonal of the largest brick, ceil(MAX_BRICK_SIDE × √2). It reaches right and down this far at
- * most, and left and up TURNED_OVERHANG.
+ * How far a brick of MAX_USUAL_SIDE at most may reach from its top-left corner, turned
+ * (docs/specs/rotation.md): its diagonal, ceil(MAX_USUAL_SIDE × √2). It reaches right and down this
+ * far at most, and left and up TURNED_OVERHANG. A larger brick's reach is its chunk's own to know.
  */
 export const MAX_REACH = 2895;
 
 /**
- * How far a turned brick may reach left of or above its top-left corner: half its longest side,
+ * How far a turned brick of MAX_USUAL_SIDE at most may reach left of or above its top-left corner: half its longest side,
  * as a long thin brick turned a quarter of a turn does (docs/specs/rotation.md).
  */
 export const TURNED_OVERHANG = 1024;
@@ -734,7 +780,7 @@ export function insideAt(x: number, y: number): number {
 }
 
 /** The longest text of a brick, in characters (code points). */
-export const MAX_TEXT_LENGTH = 500;
+export const MAX_TEXT_LENGTH = 5000;
 
 /**
  * Bricks
@@ -742,7 +788,7 @@ export const MAX_TEXT_LENGTH = 500;
  * Usage:  the bricks of a board or a chunk, as columns of the same length, in drawing order.
  * Fields:
  *   - x, y:          the top-left corner, in board units
- *   - width, height: the size, in board units (MIN_BRICK_SIDE to MAX_BRICK_SIDE)
+ *   - width, height: the size, in board units (MIN_SIDE to MAX_BRICK_SIDE)
  *   - fill:          the index of the fill in BRICK_FILLS
  *   - color:         the index of the colour in BRICK_COLORS (its text, and its border unless it
  *                    has a colour of its own)

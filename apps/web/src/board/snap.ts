@@ -5,7 +5,7 @@
 // a side no neighbour's line is nearer to lands on the grid, whatever the reach. Pure functions, in
 // board units: the selection applies them,
 // the overlay draws the guides.
-import { MAX_BRICK_SIDE, MIN_BRICK_SIDE } from '@applied/contracts/brick';
+import { MAX_BRICK_SIDE, MIN_HAND_SIDE } from '@applied/contracts/brick';
 import { BOARD_EXTENT } from '@applied/contracts/change';
 import type { SnapGrid } from './page-look.js';
 import type { Rect } from './rect.js';
@@ -125,7 +125,7 @@ export function snapMove(
  *
  * Args:    rect: the brick where a handle puts it; handle: the sides it moves (n, s, e, w);
  *          lines: the neighbours'; reach: in board units; grid: the page's, when it snaps to it;
- *          least: the smallest side the grid may give
+ *          least: the smallest side a snap may give
  * Returns: the rectangle, each side moved snapped onto the nearest line within the reach, or onto
  * the grid when that is nearer (a step further when the brick would be too small), the
  * opposite sides in place, a side kept where it was when the snap would take the brick past
@@ -137,7 +137,7 @@ export function snapResize(
   lines: SnapLines,
   reach: number,
   grid?: SnapGrid,
-  least = MIN_BRICK_SIDE,
+  least = MIN_HAND_SIDE,
 ): { rect: Rect; guides: Guide[] } {
   const next = { ...rect };
   const guides: Guide[] = [];
@@ -174,9 +174,8 @@ export function snapResize(
     const tried = { ...next, [side]: rect[side] + delta };
     const size = axis === 'x' ? tried.maxX - tried.minX : tried.maxY - tried.minY;
     const corner = axis === 'x' ? tried.minX : tried.minY;
-    const smallest = delta === byGrid ? least : MIN_BRICK_SIDE;
 
-    if (size < smallest || size > MAX_BRICK_SIDE || corner < -BOARD_EXTENT) {
+    if (size < least || size > MAX_BRICK_SIDE || corner < -BOARD_EXTENT) {
       continue;
     }
 

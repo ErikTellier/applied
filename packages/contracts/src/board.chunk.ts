@@ -53,7 +53,7 @@
 // brick's paint byte holds 0 in their place. From version 19 a look is a uint32. From version 20
 // the paints are followed by the bricks of free sizes, laid out as the paints: the index of each
 // brick whose border has a width of its own or whose text a size of its own, then that width in
-// half units and that size in board units (uint8 each, 0 for the preset's); such a brick's style
+// half units and that size's code (uint8 each, 0 for the preset's); such a brick's style
 // holds the preset nearest its width, its lettering the preset of its size's band. From version 21
 // (docs/specs/figma-like-pocs.md, the Storage) the sizes are followed by the bricks' extras: their
 // count (uint32), the index of each brick with a font, a line height, a sizing, an image fit, a
@@ -63,7 +63,10 @@
 // to any shape: a rectangle, an ellipse or a diamond filled with a picture has one too. From version
 // 22 (docs/specs/stroke-colour.md) the extras are followed by the borders' own colours: their count
 // (uint32), the index of each brick whose border has one (uint32), then that colour (uint8), then
-// zero to three bytes so the chunk ends on a multiple of 4; its paint keeps its text's colour. The
+// zero to three bytes so the chunk ends on a multiple of 4; its paint keeps its text's colour. From
+// version 23 (docs/specs/layouts-without-limits.md) those colours are followed by the bricks with a
+// side past MAX_USUAL_SIDE: their count (uint32), the index of each (uint32), their widths, then their
+// heights (float32); such a brick's uint16 sides hold what they can, 65535 at most. The
 // style's bit 3, written 0 from version 7 to the first
 // chunks of version 17, marks a rich text (docs/specs/rich-text.md): a chunk written before reads
 // as plain texts, so the version did not change. Before version 7 that bit was the text size's,
@@ -88,6 +91,7 @@ import {
   MAX_PAINT,
   type Bricks,
   MAX_BRICK_SIDE,
+  MAX_USUAL_SIDE,
   MAX_GROUP_DEPTH,
   MAX_GROUP_ID,
   MAX_INSIDE_ID,
@@ -115,7 +119,13 @@ import { hasRichText } from './board.rich-text.js';
 export const CHUNK_MAGIC = 'BRK1';
 
 /** The version of the format this codec reads and writes. */
-export const CHUNK_VERSION = 22;
+export const CHUNK_VERSION = 23;
+
+/**
+ * The version before the large bricks (docs/specs/layouts-without-limits.md): none after the
+ * borders' colours, read as bricks of MAX_USUAL_SIDE at most.
+ */
+export const CHUNK_VERSION_BEFORE_LARGE = 22;
 
 /**
  * The version before the borders' own colours (docs/specs/stroke-colour.md): none after the extras,
@@ -371,7 +381,7 @@ export interface Chunk {
   readonly paints: ChunkPaints;
   /**
    * The bricks of free sizes (docs/specs/free-values.md): the brick's index in the chunk, and its
-   * border's own width in half units and its text's own size in board units, each 0 for its
+   * border's own width in half units and its text's own size's code, each 0 for its
    * preset's (two bytes a brick), empty for a chunk with none. Laid out as the paints.
    */
   readonly sizes: ChunkPaints;
@@ -386,6 +396,22 @@ export interface Chunk {
    * index in the chunk and that colour, empty for a chunk with none.
    */
   readonly strokeColors: ChunkStrokeColors;
+  /**
+   * The bricks with a side past MAX_USUAL_SIDE (docs/specs/layouts-without-limits.md): the brick's
+   * index in the chunk, and its width and height in board units, empty for a chunk with none.
+   */
+  readonly large: ChunkLarge;
+}
+
+/**
+ * ChunkLarge
+ *
+ * Usage:  the sizes of a chunk's large bricks, as three columns of the same length.
+ */
+export interface ChunkLarge {
+  readonly index: Uint32Array<ArrayBuffer>;
+  readonly width: Float32Array<ArrayBuffer>;
+  readonly height: Float32Array<ArrayBuffer>;
 }
 
 /**
@@ -831,6 +857,16 @@ export function encodeChunk(
     strokeColors.push(i);
   }
 
+  // The bricks too large for their uint16 sides, in the chunk's order
+  // (docs/specs/layouts-without-limits.md)
+  const large: number[] = [];
+
+  for (let i = 0; i < count; i++) {
+    if (Math.max(at(bricks.width, i), at(bricks.height, i)) > MAX_USUAL_SIDE) {
+      large.push(i);
+    }
+  }
+
   const tableAt = imageTableAt(orderAt, count, groupLength);
   const insidesAt = insideTableAt(imagesEnd(tableAt, count, images.size));
   const layoutsAt = insidesEnd(insidesAt, insides.length);
@@ -839,7 +875,8 @@ export function encodeChunk(
   const sizesAt = paintsEnd(paintsAt, paints.length);
   const extrasAt = paintsEnd(sizesAt, sizes.length);
   const strokeColorsAt = extrasEnd(extrasAt, extras.length);
-  const buffer = new ArrayBuffer(strokeColorsEnd(strokeColorsAt, strokeColors.length));
+  const largeAt = strokeColorsEnd(strokeColorsAt, strokeColors.length);
+  const buffer = new ArrayBuffer(largeEnd(largeAt, large.length));
   const header = new DataView(buffer);
 
   for (let i = 0; i < CHUNK_MAGIC.length; i++) {
@@ -859,6 +896,7 @@ export function encodeChunk(
   header.setUint32(sizesAt, sizes.length, true);
   header.setUint32(extrasAt, extras.length, true);
   header.setUint32(strokeColorsAt, strokeColors.length, true);
+  header.setUint32(largeAt, large.length, true);
 
   const chunk = columns(buffer, cx, cy, count, textLength, CHUNK_VERSION, pointLength, groupLength);
   const idColumn = new Uint32Array(buffer, CHUNK_HEADER_BYTES, count);
@@ -1022,6 +1060,11 @@ export function encodeChunk(
     chunk.strokeColors.index[n] = i;
     chunk.strokeColors.color[n] = at(bricks.strokeColor, i);
   });
+  large.forEach((i, n) => {
+    chunk.large.index[n] = i;
+    chunk.large.width[n] = Math.round(at(bricks.width, i) / CHUNK_STEP) * CHUNK_STEP;
+    chunk.large.height[n] = Math.round(at(bricks.height, i) / CHUNK_STEP) * CHUNK_STEP;
+  });
 
   return buffer;
 }
@@ -1049,7 +1092,8 @@ export function decodeChunk(buffer: ArrayBuffer): Chunk {
 
   const version = header.getUint32(VERSION_OFFSET, true);
 
-  const outlined = version === CHUNK_VERSION;
+  const enlarged = version === CHUNK_VERSION;
+  const outlined = enlarged || version === CHUNK_VERSION_BEFORE_LARGE;
   const extended = outlined || version === CHUNK_VERSION_BEFORE_STROKE_COLORS;
   const sized = extended || version === CHUNK_VERSION_BEFORE_EXTRAS;
   const wideLooks = sized || version === CHUNK_VERSION_BEFORE_SIZES;
@@ -1185,6 +1229,14 @@ export function decodeChunk(buffer: ArrayBuffer): Chunk {
 
       length = strokeColorsEnd(length, header.getUint32(length, true));
     }
+
+    if (enlarged) {
+      if (buffer.byteLength < length + 4) {
+        throw new RangeError(`A chunk of ${String(count)} bricks lacks its large bricks.`);
+      }
+
+      length = largeEnd(length, header.getUint32(length, true));
+    }
   }
 
   if (buffer.byteLength !== length) {
@@ -1292,6 +1344,12 @@ export function chunkBricks(chunk: Chunk): Bricks {
     bricks.strokeColor[at(chunk.strokeColors.index, n)] = at(chunk.strokeColors.color, n);
   }
 
+  for (let n = 0; n < chunk.large.index.length; n++) {
+    const i = at(chunk.large.index, n);
+    bricks.width[i] = at(chunk.large.width, n);
+    bricks.height[i] = at(chunk.large.height, n);
+  }
+
   chunkTexts(chunk).forEach((text, i) => {
     bricks.text[i] = text;
   });
@@ -1371,14 +1429,15 @@ function steps(value: number, origin: number, index: number): number {
   return Math.min(Math.round(exact), CHUNK_STEPS - 1);
 }
 
-// A width or a height in steps, rounded; throws when not within a brick's limits (a stroke's
-// smallest: the changes hold a box and a free text to their own)
+// A width or a height in steps, rounded, held to a uint16 for a large brick, whose own sizes are
+// listed apart; throws when not within a brick's limits (a stroke's smallest: the changes hold a
+// free text to its own)
 function side(value: number, index: number): number {
   if (!(value >= MIN_STROKE_SIDE && value <= MAX_BRICK_SIDE)) {
     throw new RangeError(`Brick ${String(index)}: a side of ${String(value)} is out of range.`);
   }
 
-  return Math.round(value / CHUNK_STEP);
+  return Math.min(Math.round(value / CHUNK_STEP), CELL_MASK);
 }
 
 // Where the texts' offsets start: after the header, the ids and the four uint16 columns,
@@ -1445,6 +1504,12 @@ function extrasEnd(extrasAt: number, extras: number): number {
 // extras end, already on one
 function strokeColorsEnd(strokeColorsAt: number, strokeColors: number): number {
   return Math.ceil((strokeColorsAt + 4 + strokeColors * 5) / 4) * 4;
+}
+
+// Where a chunk of version 23 ends: its large bricks' count, then their indexes (uint32), widths and
+// heights (float32); they start where the borders' colours end, already on a multiple of 4
+function largeEnd(largeAt: number, large: number): number {
+  return largeAt + 4 + large * 12;
 }
 
 // Where the orders start (version 10): after the points, on the next multiple of 4
@@ -1544,6 +1609,7 @@ function columns(
     sizes: sizeColumns(buffer, version, orderAt, count, groupLength),
     extras: extraColumns(buffer, version, orderAt, count, groupLength),
     strokeColors: strokeColorColumns(buffer, version, orderAt, count, groupLength),
+    large: largeColumns(buffer, version, orderAt, count, groupLength),
   };
 }
 
@@ -1718,7 +1784,7 @@ function strokeColorColumns(
   count: number,
   groupLength: number,
 ): ChunkStrokeColors {
-  if (version < CHUNK_VERSION) {
+  if (version < CHUNK_VERSION_BEFORE_LARGE) {
     return { index: new Uint32Array(0), color: new Uint8Array(0) };
   }
 
@@ -1729,6 +1795,29 @@ function strokeColorColumns(
   return {
     index: new Uint32Array(buffer, colorsAt + 4, colors),
     color: new Uint8Array(buffer, colorsAt + 4 + colors * 4, colors),
+  };
+}
+
+// The large bricks' sizes of a chunk of version 23, views on its buffer; none before
+function largeColumns(
+  buffer: ArrayBuffer,
+  version: number,
+  orderAt: number,
+  count: number,
+  groupLength: number,
+): ChunkLarge {
+  if (version < CHUNK_VERSION) {
+    return { index: new Uint32Array(0), width: new Float32Array(0), height: new Float32Array(0) };
+  }
+
+  const colors = strokeColorColumns(buffer, version, orderAt, count, groupLength);
+  const largeAt = strokeColorsEnd(colors.index.byteOffset - 4, colors.index.length);
+  const large = new DataView(buffer).getUint32(largeAt, true);
+
+  return {
+    index: new Uint32Array(buffer, largeAt + 4, large),
+    width: new Float32Array(buffer, largeAt + 4 + large * 4, large),
+    height: new Float32Array(buffer, largeAt + 4 + large * 8, large),
   };
 }
 

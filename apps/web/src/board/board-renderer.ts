@@ -1136,7 +1136,14 @@ export class BoardRenderer {
     this.tintBackground(level);
     // An inside's chunks are drawn at any zoom: it has no tiles
     const scale = inside ? Math.max(this.view.scale, SQUARES_MIN_SCALE) : this.view.scale;
-    const work = frameWork(rect, scale, this.board.bounds, this.board.chunks, this.loaded);
+    const work = frameWork(
+      rect,
+      scale,
+      this.board.bounds,
+      this.board.chunks,
+      this.loaded,
+      this.live.largeReaches,
+    );
 
     for (const sprite of this.tiles.values()) {
       sprite.visible = false;
@@ -1779,7 +1786,7 @@ export class BoardRenderer {
         // Its instances, its ranks (float32, one a brick), its strokes and its shadows
         bytes: instances.byteLength + order.byteLength + strokeBytes + shadowBytes,
       });
-      this.texts.add(next.place, instances, texts, order, next.chunk.extras, next.chunk.textColors);
+      this.texts.add(next.place, next.chunk);
       this.chunksVersion += 1;
       // The live bricks it holds hidden in it, before its first frame
       this.live.addChunk({
@@ -1800,6 +1807,7 @@ export class BoardRenderer {
         layouts: next.chunk.layouts,
         extras: next.chunk.extras,
         textColors: next.chunk.textColors,
+        large: next.chunk.large,
       });
       // The arrows anchored to its bricks routed from them
       this.editor.arrows.bricksArrived(next.place.cx, next.place.cy, ids, instances);

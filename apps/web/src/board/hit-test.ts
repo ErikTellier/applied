@@ -32,6 +32,7 @@ import {
   lookAt,
   shapeAt,
 } from './gpu-layout.js';
+import { largeMeet } from './large-bricks.js';
 import { keyOf, type BakedChunk } from './live-layer.js';
 import type { Rect } from './rect.js';
 import { turnedBox, unturned, type Box } from './rotation.js';
@@ -183,6 +184,8 @@ const seen = (hit: Hit): number => depthRank(hit.rank, hit.shape === SHAPE_FRAME
 export interface HitSource {
   chunkAt: (cx: number, cy: number) => BakedChunk | undefined;
   readonly loadedChunks: Iterable<BakedChunk>;
+  /** The loaded chunks with large bricks, looked at wherever they are. */
+  largeChunks?: () => Iterable<BakedChunk>;
   readonly all: Iterable<{ key: string; fields: BrickFields | null; rank: number }>;
 }
 
@@ -251,6 +254,27 @@ export function brickAt(
     }
   }
 
+  // The chunks further away whose large bricks may reach the point
+  for (const chunk of source.largeChunks?.() ?? []) {
+    const scanned =
+      Math.abs(chunk.cx - cx) <= 1 &&
+      Math.abs(chunk.cy - cy) <= 1 &&
+      (chunk.cy <= cy || below) &&
+      (chunk.cx <= cx || right);
+    const ox = chunk.cx * CHUNK_SIZE;
+    const oy = chunk.cy * CHUNK_SIZE;
+
+    if (scanned || !largeMeet(chunk.large, ox, oy, { minX: x, minY: y, maxX: x, maxY: y })) {
+      continue;
+    }
+
+    const hit = topInChunk(chunk, x - ox, y - oy, reach);
+
+    if (hit && (!top || seen(hit) > seen(top))) {
+      top = hit;
+    }
+  }
+
   for (const brick of source.all) {
     const fields = brick.fields;
 
@@ -313,7 +337,10 @@ export function bricksWithin(source: HitSource, rect: Rect): Hit[] {
   const maxCy = Math.floor((rect.maxY + TURNED_OVERHANG) / CHUNK_SIZE);
 
   for (const chunk of source.loadedChunks) {
-    if (chunk.cx < minCx || chunk.cx > maxCx || chunk.cy < minCy || chunk.cy > maxCy) {
+    if (
+      (chunk.cx < minCx || chunk.cx > maxCx || chunk.cy < minCy || chunk.cy > maxCy) &&
+      !largeMeet(chunk.large, chunk.cx * CHUNK_SIZE, chunk.cy * CHUNK_SIZE, rect)
+    ) {
       continue;
     }
 
@@ -413,6 +440,19 @@ export function bricksMeeting(
         if (found.length > limit) {
           return found;
         }
+      }
+    }
+  }
+
+  // The large bricks of the chunks further away
+  for (const chunk of source.largeChunks?.() ?? []) {
+    const read = chunk.cx >= minCx && chunk.cx <= maxCx && chunk.cy >= minCy && chunk.cy <= maxCy;
+
+    if (!read && largeMeet(chunk.large, chunk.cx * CHUNK_SIZE, chunk.cy * CHUNK_SIZE, rect)) {
+      meetingInChunk(chunk, rect, found, ranks);
+
+      if (found.length > limit) {
+        return found;
       }
     }
   }

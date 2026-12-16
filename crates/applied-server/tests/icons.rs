@@ -49,7 +49,7 @@ fn makes_an_icon_named_by_its_text_square_and_bakes_it_in_its_chunk() {
             icon("database", json!({ "fill": 2 })),
             icon("database", json!({ "border": 1 })),
             icon("database", json!({ "width": 80 })),
-            icon("database", json!({ "width": 12, "height": 12 })),
+            icon("database", json!({ "width": 0.5, "height": 0.5 })),
         ] {
             let refused = post_changes(
                 &app,

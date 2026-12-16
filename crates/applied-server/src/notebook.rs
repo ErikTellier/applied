@@ -462,7 +462,7 @@ fn page_settings(body: &Value) -> Result<PageSettings, Refused> {
             Ok((
                 name,
                 needed(entry, "font", 0, i64::from(MAX_FONT))?,
-                needed(entry, "size", 8, 128)?,
+                needed(entry, "size", 8, 512)?,
                 zero_or_within(
                     needed(entry, "lineHeight", 0, 200)?,
                     "lineHeight",

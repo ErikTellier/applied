@@ -23,8 +23,9 @@ use applied_contracts::arrow::{
 };
 use applied_contracts::brick::{
     ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT, BORDER_WIDTHS, BRICK_COLORS, BRICK_FILLS, Bricks,
-    MIN_BRICK_SIDE, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_NOTE,
-    SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, Shadow, angle_step, numbered_order, pack_shadow,
+    MAX_BRICK_SIDE, MIN_BRICK_SIDE, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_ICON,
+    SHAPE_IMAGE, SHAPE_NOTE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, Shadow, angle_step,
+    numbered_order, pack_shadow,
 };
 use applied_contracts::look::{CORNERS_PILL, DEFAULT_LOOK, Look, pack_look};
 use applied_contracts::stroke::{STROKE_FORMAT, STROKE_HIGHLIGHTER, STROKE_PEN, STROKE_WIDTHS};
@@ -559,6 +560,31 @@ pub fn add_border_colours(bricks: &mut Bricks, count: usize) {
     for i in spread_boxes(bricks, count) {
         bricks.border[i] = 1;
         bricks.stroke_color[i] = Some((bricks.color[i] + 1) % BRICK_COLORS.len() as u8);
+    }
+}
+
+/// add_large
+///
+/// Args:    bricks: the board's; count: the boxes to make large
+/// Purpose: `count` of the boxes, spread evenly over them, made frames without a title of 5 000 to
+/// 32 000 units by a tenth of that, a column then a row in turn, under the bricks they span
+/// (docs/specs/layouts-without-limits.md, the bench's board)
+pub fn add_large(bricks: &mut Bricks, count: usize) {
+    for (n, i) in spread_boxes(bricks, count).into_iter().enumerate() {
+        // The lengths in turn, 27 steps of 1 000
+        let length = 5_000.0 + (n * 7 % 28) as f32 * 1_000.0;
+        let length = length.min(MAX_BRICK_SIDE as f32);
+        let (width, height) = if n % 2 == 0 {
+            (length / 10.0, length)
+        } else {
+            (length, length / 10.0)
+        };
+        bricks.shape[i] = SHAPE_FRAME;
+        bricks.text[i] = String::new();
+        bricks.align[i] = ALIGN_LEFT;
+        bricks.angle[i] = 0;
+        bricks.width[i] = width;
+        bricks.height[i] = height;
     }
 }
 

@@ -9,8 +9,10 @@ import {
   borderOfWidth,
   MAX_BORDER_HALVES,
   MAX_TEXT_PX,
+  MAX_USUAL_SIDE,
   MIN_TEXT_PX,
   textOfSize,
+  textUnits,
   MAX_PAINT,
   COLOR_INK,
   MAX_ALIGN,
@@ -31,8 +33,6 @@ import {
   angleOf,
   angleStep,
   MAX_TEXT_LENGTH,
-  MIN_BRICK_SIDE,
-  MIN_ICON_SIDE,
   MIN_STROKE_SIDE,
   MIN_TEXT_SIDE,
   SHAPE_RECTANGLE,
@@ -58,7 +58,7 @@ import {
 } from './board.brick.js';
 import { CHUNK_STEP } from './board.chunk.js';
 import { isLayout, NO_LAYOUT } from './board.layout.js';
-import { isLook, lookRule, minSideOf, NO_LOOK } from './board.look.js';
+import { isLook, lookRule, NO_LOOK } from './board.look.js';
 import { hasRichText } from './board.rich-text.js';
 import { fromBase64, strokeRule } from './board.stroke.js';
 import {
@@ -170,7 +170,7 @@ export interface BrickFields {
  *   - brick: a brick as created, or as it is once updated
  *   - was:   its shape before the update, none for a create
  * Returns: why it breaks a rule no field alone can say (docs/specs/free-text.md), or undefined: a
- * free text has no fill and no border; a box is MIN_BRICK_SIDE a side at least, only a free text
+ * free text has no fill and no border; a brick is MIN_SIDE a side at least, a free text
  * goes down to MIN_TEXT_SIDE; a free text never becomes a shape, nor a shape a free text; a
  * frame's title is one line, and a frame never becomes another shape, nor another shape a frame
  * (docs/specs/frames.md); a stroke has points, no text, no fill and no border, goes down to
@@ -178,12 +178,11 @@ export interface BrickFields {
  * has no points (docs/specs/pencil.md); a frame is not turned (docs/specs/rotation.md); an image
  * has a hash, no text and no fill, never becomes another shape nor another shape an image, and no
  * other shape has a hash (docs/specs/images.md); an icon has a name of its form, no fill and no
- * border, is square and MIN_ICON_SIDE a side at least, and never becomes another shape nor another
+ * border, is square, and never becomes another shape nor another
  * shape an icon (docs/specs/icon-library.md); only a card has an inside, its page's region, and a
  * card always has one (docs/specs/page-cards-tile.md); only a frame has a layout
  * (docs/specs/container-layout.md); corners, a slant and points are a rectangle's, a
- * fill opacity a filled shape's, and a rectangle or an ellipse may be 8 a side
- * (docs/specs/shape-settings.md); a stroke, an image and an icon have no rich text
+ * fill opacity a filled shape's (docs/specs/shape-settings.md); a stroke, an image and an icon have no rich text
  * (docs/specs/rich-text.md); a rectangle (its figures too), an ellipse and a diamond may hold a
  * picture, as their fill, and its fit (docs/specs/shadow-and-image-fill.md); only a brick with a
  * border and a text has a border's colour of its own (docs/specs/stroke-colour.md).
@@ -266,9 +265,7 @@ export function brickRule(
       return 'an image has no fill';
     }
 
-    return brick.width < MIN_BRICK_SIDE || brick.height < MIN_TEXT_SIDE
-      ? 'a side under 40 is for a free text alone'
-      : undefined;
+    return undefined;
   }
 
   if (brick.image !== undefined && brick.image !== NO_IMAGE && !hasImageFill(brick.shape)) {
@@ -298,7 +295,7 @@ export function brickRule(
       return 'an icon is square';
     }
 
-    return brick.width < MIN_ICON_SIDE ? 'an icon is 16 a side at least' : undefined;
+    return undefined;
   }
 
   const free = brick.shape === SHAPE_TEXT;
@@ -351,24 +348,9 @@ export function brickRule(
     return 'a free text has no fill and no border';
   }
 
-  // A rectangle or an ellipse may be a dot (docs/specs/shape-settings.md, item 5)
-  const least = minSideOf(brick.shape);
-
-  if (least !== undefined) {
-    return brick.width < least || brick.height < least
-      ? 'a rectangle or an ellipse is 8 a side at least'
-      : undefined;
-  }
-
-  if (brick.width < MIN_TEXT_SIDE || brick.height < MIN_TEXT_SIDE) {
-    return 'a side under 16 is for a stroke alone';
-  }
-
-  if (!free && (brick.width < MIN_BRICK_SIDE || brick.height < MIN_BRICK_SIDE)) {
-    return 'a side under 40 is for a free text alone';
-  }
-
-  return undefined;
+  return free && (brick.width < MIN_TEXT_SIDE || brick.height < MIN_TEXT_SIDE)
+    ? 'a free text is 16 a side at least'
+    : undefined;
 }
 
 /**
@@ -436,8 +418,8 @@ export class ChangeError extends Error {
 
 // Each field's check: the value rounded or kept, or a ChangeError
 const FIELDS: { [K in keyof BrickFields]-?: (value: unknown, path: string) => BrickFields[K] } = {
-  x: (value, path) => placed(value, path, MAX_BRICK_SIDE, INSIDE_END_X),
-  y: (value, path) => placed(value, path, MAX_BRICK_SIDE, INSIDE_END_Y),
+  x: (value, path) => placed(value, path, MAX_USUAL_SIDE, INSIDE_END_X),
+  y: (value, path) => placed(value, path, MAX_USUAL_SIDE, INSIDE_END_Y),
   width: (value, path) => rounded(value, path, MIN_STROKE_SIDE, MAX_BRICK_SIDE),
   height: (value, path) => rounded(value, path, MIN_STROKE_SIDE, MAX_BRICK_SIDE),
   fill: (value, path) => integer(value, path, MAX_PAINT),
@@ -814,7 +796,7 @@ export function parseFields(value: unknown, path: string, all: boolean): Partial
   // As the border: a text's own size sets its band with it, a preset's as that preset; a size of
   // 0 keeps the size given; a size alone clears its own (docs/specs/free-values.md)
   if (typeof fields.textPx === 'number' && fields.textPx !== 0) {
-    Object.assign(fields, textOfSize(fields.textPx));
+    Object.assign(fields, textOfSize(textUnits(fields.textPx)));
   } else if (fields.textPx === undefined && fields.textSize !== undefined && !all) {
     fields.textPx = 0;
   }

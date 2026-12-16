@@ -8,7 +8,7 @@ use applied_contracts::arrow::{ARROW_TEXT_SIZE, ARROW_THICK, ARROW_THIN, ArrowFi
 use applied_contracts::brick::{
     ALIGN_CENTER, ALIGN_LEFT, BORDER_THICK, FONT_FAMILIES, FONT_WEIGHTS, IMAGE_FIT_CONTAIN,
     IMAGE_FIT_COVER, MAX_BORDER_HALVES, MAX_LABEL_TEXT_SIZE, MAX_LINE_HEIGHT, MAX_SHADOW_BLUR,
-    MAX_SHADOW_OFFSET, MAX_TEXT_PX, MIN_LINE_HEIGHT, MIN_SHADOW_OFFSET, MIN_TEXT_PX, NO_SHADOW,
+    MAX_SHADOW_OFFSET, MAX_TEXT_UNITS, MIN_LINE_HEIGHT, MIN_SHADOW_OFFSET, MIN_TEXT_PX, NO_SHADOW,
     Paints, SHAPE_CARD, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE,
     SHAPE_NOTE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, SIZING_FILL, SIZING_FIXED, SIZING_HUG,
     Shadow, angle_of, angle_step, border_halves, border_of_width, font_of, has_image_fill,
@@ -113,17 +113,21 @@ pub fn known_fields(value: &Value, at: &str, names: &[&str]) -> Result<(), ToolE
 /// text_px_of
 ///
 /// Args:    args: holding a `textSize`
-/// Returns: the size in whole units, None when it is left out; a refusal out of 8 to 128
-pub fn text_px_of(args: &Value) -> Result<Option<u8>, ToolError> {
+/// Returns: the size in units, as a text is given it (whole, past 128 a multiple of 4), None when it
+///          is left out; a refusal out of 8 to 512
+pub fn text_px_of(args: &Value) -> Result<Option<f64>, ToolError> {
     let size = ranged(
         args,
         "textSize",
         "textSize",
         f64::from(MIN_TEXT_PX),
-        f64::from(MAX_TEXT_PX),
+        MAX_TEXT_UNITS,
     )?;
 
-    Ok(size.map(|size| size.round() as u8))
+    Ok(size.map(|size| {
+        let (preset, own) = text_of_size(size);
+        text_units(text_size_code(preset, own))
+    }))
 }
 
 /// line_height_of
@@ -555,7 +559,7 @@ fn apply_text(
             });
         };
         brick.font = style.font;
-        (brick.text_size, brick.text_px) = text_of_size(style.size);
+        (brick.text_size, brick.text_px) = text_of_size(f64::from(style.size));
 
         // A frame's title is one line
         if brick.shape != SHAPE_FRAME {
@@ -857,7 +861,8 @@ pub fn color_view(color: u8, paints: &Paints) -> Value {
 pub struct TextStyle {
     pub name: String,
     pub font: u8,
-    pub size: u8,
+    /// In units, as the page's settings keep it.
+    pub size: u16,
     pub line_height: u8,
 }
 
@@ -1094,7 +1099,15 @@ pub fn arrow_visual(
         // Its presets stop at XL: a larger one's size is its own
         let kept = own == 0 && preset <= MAX_LABEL_TEXT_SIZE;
         fields.insert("textSize".into(), json!(preset.min(MAX_LABEL_TEXT_SIZE)));
-        fields.insert("textPx".into(), json!(if kept { 0 } else { size }));
+        fields.insert(
+            "textPx".into(),
+            json!(match (kept, own) {
+                (true, _) => 0,
+                // A preset past XL: its size is its own code
+                (false, 0) => size as u8,
+                (false, own) => own,
+            }),
+        );
     }
 
     if let Some(line_height) = line_height_of(args)? {

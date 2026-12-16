@@ -172,12 +172,12 @@ describe('placeChildren', () => {
     ]);
   });
 
-  it('keeps an empty frame, never fits one under a brick side, and rounds to 1/32', () => {
+  it('keeps an empty frame, fits one to a small child, and rounds to 1/32', () => {
     expect(placeChildren(frame, DEFAULT_LAYOUT, []).frame).toEqual(frame);
     expect(
       placeChildren(frame, layout({ padding: 0, children: CHILDREN_START }), [box(0, 0, 16, 16)])
         .frame.height,
-    ).toBe(40);
+    ).toBe(16);
     expect(
       placeChildren({ x: -0.01, y: 0.3, width: 99.99, height: 40 }, DEFAULT_LAYOUT, [
         box(0, 0, 10, 40),

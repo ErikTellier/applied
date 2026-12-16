@@ -8,7 +8,7 @@
 // by a hash of 1 024-unit cells in typed arrays, built again when the live layer changed (its
 // `edits`). Frames are never obstacles. The boxes found are written grown by the clearance into a
 // kept array: nothing is allocated per query.
-import { SHAPE_FRAME, SHAPE_STROKE } from '@applied/contracts/brick';
+import { MAX_USUAL_SIDE, SHAPE_FRAME, SHAPE_STROKE } from '@applied/contracts/brick';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { INSTANCE_BYTES, shapeAt } from './gpu-layout.js';
 import type { BakedChunk, LiveBrick } from './live-layer.js';
@@ -45,8 +45,10 @@ export interface ObstacleSource {
 
 // A chunk's index: for each cell, where its bricks start in `items` (cells + 1 values), the
 // bricks' indices in the chunk, and the largest side of its bricks (a cell's bricks reach that far
-// right and down from it)
+// right and down from it); its large bricks are listed apart, so one of them does not have every
+// query read the whole chunk (docs/specs/layouts-without-limits.md)
 interface ChunkIndex {
+  large: number[];
   floats: Float32Array;
   starts: Uint32Array;
   items: Uint32Array;
@@ -80,6 +82,8 @@ export class Obstacles {
   private tableKeys = new Float64Array(128);
   private tableHeads = new Int32Array(128);
   private liveReach = 0;
+  // The large ones among them, out of the hash for the reason a chunk's are
+  private readonly liveLarge: number[] = [];
 
   constructor(private readonly source: ObstacleSource) {}
 
@@ -139,11 +143,40 @@ export class Obstacles {
         const ox = cx * CHUNK_SIZE;
         const oy = cy * CHUNK_SIZE;
 
-        if (right - ox < 0 || bottom - oy < 0 || left - index.reach - ox >= CHUNK_SIZE) {
+        if (right - ox < 0 || bottom - oy < 0) {
           continue;
         }
 
         const floats = index.floats;
+
+        for (const i of index.large) {
+          const id = chunk.ids[i] ?? 0;
+          const width = floats[i * FLOATS + 2] ?? 0;
+
+          if (
+            width !== 0 &&
+            id !== idA &&
+            id !== idB &&
+            !this.gather(
+              minX,
+              minY,
+              maxX,
+              maxY,
+              ox + (floats[i * FLOATS] ?? 0),
+              oy + (floats[i * FLOATS + 1] ?? 0),
+              width,
+              floats[i * FLOATS + 3] ?? 0,
+            )
+          ) {
+            full = true;
+            break;
+          }
+        }
+
+        if (full || left - index.reach - ox >= CHUNK_SIZE) {
+          continue;
+        }
+
         const c0 = clampCell(Math.floor((left - index.reach - ox) / CELL));
         const c1 = clampCell(Math.floor((right - ox) / CELL));
         const r0 = clampCell(Math.floor((top - index.reach - oy) / CELL));
@@ -188,6 +221,28 @@ export class Obstacles {
     this.indexLive();
     const keyA = typeof skipA === 'string' ? skipA : undefined;
     const keyB = typeof skipB === 'string' ? skipB : undefined;
+    const own = (i: number): boolean => {
+      const id = this.liveIds[i] ?? NaN;
+      const key = this.liveKeys[i];
+      return id === idA || id === idB || (key !== undefined && (key === keyA || key === keyB));
+    };
+    const gathered = (i: number): boolean =>
+      this.gather(
+        minX,
+        minY,
+        maxX,
+        maxY,
+        this.liveBoxes[i * 4] ?? 0,
+        this.liveBoxes[i * 4 + 1] ?? 0,
+        this.liveBoxes[i * 4 + 2] ?? 0,
+        this.liveBoxes[i * 4 + 3] ?? 0,
+      );
+
+    for (const i of this.liveLarge) {
+      if (!full && !own(i) && !gathered(i)) {
+        full = true;
+      }
+    }
 
     for (
       let cy = Math.floor((top - this.liveReach) / LIVE_CELL);
@@ -200,27 +255,7 @@ export class Obstacles {
         cx += 1
       ) {
         for (let i = this.liveHead(cx, cy); i >= 0; i = this.liveNext[i] ?? -1) {
-          const id = this.liveIds[i] ?? NaN;
-          const key = this.liveKeys[i];
-
-          if (id === idA || id === idB || (key !== undefined && (key === keyA || key === keyB))) {
-            continue;
-          }
-
-          const at = i * 4;
-
-          if (
-            !this.gather(
-              minX,
-              minY,
-              maxX,
-              maxY,
-              this.liveBoxes[at] ?? 0,
-              this.liveBoxes[at + 1] ?? 0,
-              this.liveBoxes[at + 2] ?? 0,
-              this.liveBoxes[at + 3] ?? 0,
-            )
-          ) {
+          if (!own(i) && !gathered(i)) {
             full = true;
             break;
           }
@@ -323,6 +358,7 @@ export class Obstacles {
     const count = chunk.instances.byteLength / INSTANCE_BYTES;
     const starts = new Uint32Array(CELLS * CELLS + 1);
     const cells = new Uint32Array(count);
+    const large: number[] = [];
     let reach = 0;
     let listed = 0;
 
@@ -333,12 +369,20 @@ export class Obstacles {
         continue;
       }
 
+      const side = Math.max(floats[i * FLOATS + 2] ?? 0, floats[i * FLOATS + 3] ?? 0);
+
+      if (side > MAX_USUAL_SIDE) {
+        cells[i] = CELLS * CELLS;
+        large.push(i);
+        continue;
+      }
+
       const cell =
         clampCell(Math.floor((floats[i * FLOATS + 1] ?? 0) / CELL)) * CELLS +
         clampCell(Math.floor((floats[i * FLOATS] ?? 0) / CELL));
       cells[i] = cell;
       starts[cell + 1] = (starts[cell + 1] ?? 0) + 1;
-      reach = Math.max(reach, floats[i * FLOATS + 2] ?? 0, floats[i * FLOATS + 3] ?? 0);
+      reach = Math.max(reach, side);
       listed += 1;
     }
 
@@ -361,7 +405,7 @@ export class Obstacles {
     // The sizes of the copies hidden now are not known: such a brick, shown again wider than
     // every other of its chunk, is missed until the chunk is loaded again (a brick changed is
     // baked into a new chunk soon after)
-    const index = { floats, starts, items, reach };
+    const index = { floats, starts, items, reach, large };
     this.indexes.set(chunk, index);
     this.indexed += 1;
 
@@ -378,6 +422,7 @@ export class Obstacles {
     this.liveEdits = this.source.edits;
     let n = 0;
     let reach = 0;
+    this.liveLarge.length = 0;
 
     for (const brick of this.source.all) {
       const fields = brick.fields;
@@ -396,7 +441,14 @@ export class Obstacles {
       this.liveBoxes[n * 4 + 3] = fields.height;
       this.liveIds[n] = brick.id ?? NaN;
       this.liveKeys[n] = brick.key;
-      reach = Math.max(reach, fields.width, fields.height);
+      const side = Math.max(fields.width, fields.height);
+
+      if (side > MAX_USUAL_SIDE) {
+        this.liveLarge.push(n);
+      } else {
+        reach = Math.max(reach, side);
+      }
+
       n += 1;
     }
 
@@ -417,6 +469,12 @@ export class Obstacles {
     this.tableHeads.fill(-1);
 
     for (let i = 0; i < n; i += 1) {
+      if (
+        Math.max(this.liveBoxes[i * 4 + 2] ?? 0, this.liveBoxes[i * 4 + 3] ?? 0) > MAX_USUAL_SIDE
+      ) {
+        continue;
+      }
+
       const cx = Math.floor((this.liveBoxes[i * 4] ?? 0) / LIVE_CELL);
       const cy = Math.floor((this.liveBoxes[i * 4 + 1] ?? 0) / LIVE_CELL);
       const slot = this.tableSlot(cx, cy, true);

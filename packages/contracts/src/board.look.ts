@@ -19,11 +19,14 @@
 // bits or less is read as before, so no brick is rewritten.
 
 import {
+  MIN_SIDE,
+  MIN_TEXT_SIDE,
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
   SHAPE_FRAME,
   SHAPE_NOTE,
   SHAPE_RECTANGLE,
+  SHAPE_TEXT,
 } from './board.brick.js';
 
 /** The look of every brick before shape settings: default corners, no slant, no points, opaque. */
@@ -49,9 +52,6 @@ export const POINTS = [0, 0.15, 0.25, 0.5] as const;
 
 /** The fill's opacities by index; the border and the text stay opaque. */
 export const OPACITIES = [1, 0.75, 0.5, 0.25] as const;
-
-/** The least side of a rectangle or an ellipse (docs/specs/shape-settings.md, item 5). */
-export const MIN_SHAPE_SIDE = 8;
 
 /**
  * Look
@@ -482,11 +482,11 @@ const FILLED = new Set([SHAPE_RECTANGLE, SHAPE_ELLIPSE, SHAPE_DIAMOND, SHAPE_NOT
  * minSideOf
  *
  * Args:    shape: a brick's shape
- * Returns: its least side: MIN_SHAPE_SIDE for a rectangle or an ellipse, undefined for the others,
- *          which keep the brick's (MIN_BRICK_SIDE, or none for a free text, a stroke or an icon)
+ * Returns: its least side (docs/specs/layouts-without-limits.md): MIN_TEXT_SIDE for a free text,
+ *          MIN_SIDE for the others
  */
-export function minSideOf(shape: number): number | undefined {
-  return shape === SHAPE_RECTANGLE || shape === SHAPE_ELLIPSE ? MIN_SHAPE_SIDE : undefined;
+export function minSideOf(shape: number): number {
+  return shape === SHAPE_TEXT ? MIN_TEXT_SIDE : MIN_SIDE;
 }
 
 /**

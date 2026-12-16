@@ -73,6 +73,10 @@ pub const RULE_WIDTH: f64 = 1.5;
 /// The space between a brick's edge and its text, in board units.
 pub const TEXT_PADDING: f64 = 12.0;
 
+/// What that space becomes, the widest first, where a text would be cut otherwise (text-layout.ts,
+/// TIGHT_PADDINGS).
+const TIGHT_PADDINGS: [f64; 3] = [8.0, 4.0, 2.0];
+
 /// The space between a free text's edge and its text, in board units.
 pub const FREE_TEXT_PADDING: f64 = 4.0;
 
@@ -267,14 +271,121 @@ pub fn layout_text(
         SHAPE_DIAMOND => 0.5,
         _ => 1.0,
     };
-    let padding = if shape == SHAPE_TEXT {
-        FREE_TEXT_PADDING
-    } else {
-        TEXT_PADDING
+    let within = |padding: f64| {
+        lines_within(
+            text,
+            face,
+            font_size,
+            line_height,
+            (width * share, height * share),
+            padding,
+        )
+        .map(|(lines, room)| TextLayout {
+            lines,
+            face,
+            font_size,
+            line_height,
+            align,
+            room,
+            offset_y: 0.0,
+        })
     };
-    let room_width = (width * share - 2.0 * padding).max(0.0);
+
+    let inset = line_inset(shape, width, height, width * share, font_size);
+
+    uncut(
+        shape,
+        inset,
+        within,
+        |layout: &TextLayout| {
+            layout.lines.iter().any(|line| line.ends_with(ELLIPSIS))
+                && bare(layout.lines.iter().map(String::as_str)) != bare([text])
+        },
+        |layout| layout.lines.len(),
+    )
+}
+
+// The padding that gives one line the width an ellipse or a diamond has at its letters' top and
+// bottom, its text's box given (text-layout.ts, lineRoom); None for the other shapes, or when that is no more
+// than the box's
+fn line_inset(shape: u8, width: f64, height: f64, across: f64, font_size: f64) -> Option<f64> {
+    let least = TIGHT_PADDINGS[TIGHT_PADDINGS.len() - 1];
+    let share = (font_size / height).min(1.0);
+    let room = match shape {
+        SHAPE_ELLIPSE => width * (1.0 - share * share).sqrt(),
+        SHAPE_DIAMOND => width * (1.0 - share),
+        _ => return None,
+    };
+    let inset = (across - (room - 2.0 * least)) / 2.0;
+
+    (inset < least).then_some(inset)
+}
+
+// A text laid out with the usual padding of its shape or, when a box would cut it, with the
+// widest of the tighter ones that shows it whole, or with `inset` when that shows it on one line;
+// with the usual one again when none does
+fn uncut<T>(
+    shape: u8,
+    inset: Option<f64>,
+    within: impl Fn(f64) -> Option<T>,
+    is_cut: impl Fn(&T) -> bool,
+    lines: impl Fn(&T) -> usize,
+) -> Option<T> {
+    if shape == SHAPE_TEXT {
+        return within(FREE_TEXT_PADDING);
+    }
+
+    let usual = within(TEXT_PADDING)?;
+
+    if !is_cut(&usual) {
+        return Some(usual);
+    }
+
+    // The least first: most texts cut are too long for any padding
+    if is_cut(&within(TIGHT_PADDINGS[TIGHT_PADDINGS.len() - 1])?) {
+        if let Some(inset) = inset {
+            let single = within(inset)?;
+
+            if lines(&single) == 1 && !is_cut(&single) {
+                return Some(single);
+            }
+        }
+
+        return Some(usual);
+    }
+
+    for padding in TIGHT_PADDINGS {
+        let layout = within(padding)?;
+
+        if !is_cut(&layout) {
+            return Some(layout);
+        }
+    }
+
+    Some(usual)
+}
+
+// A text's characters, its spaces apart
+fn bare<'a>(parts: impl IntoIterator<Item = &'a str>) -> String {
+    parts
+        .into_iter()
+        .flat_map(str::chars)
+        .filter(|c| !c.is_whitespace())
+        .collect()
+}
+
+// A plain text's lines in a box of those sides less the padding, and the width of their room
+fn lines_within(
+    text: &str,
+    face: usize,
+    font_size: f64,
+    line_height: f64,
+    (width, height): (f64, f64),
+    padding: f64,
+) -> Option<(Vec<String>, f64)> {
+    let room_width = (width - 2.0 * padding).max(0.0);
     let room = room_width / font_size;
-    let most = (((height * share - 2.0 * padding) / line_height + 0.001).floor() as usize).max(1);
+    let most = (((height - 2.0 * padding) / line_height + 0.001).floor() as usize).max(1);
     let mut lines = wrap(face, text, room, most + 1)?;
 
     if lines.len() > most {
@@ -283,15 +394,7 @@ pub fn layout_text(
         lines.push(fit(face, &last, room)?);
     }
 
-    Some(TextLayout {
-        lines,
-        face,
-        font_size,
-        line_height,
-        align,
-        room: room_width,
-        offset_y: 0.0,
-    })
+    Some((lines, room_width))
 }
 
 /// Lettered
@@ -681,13 +784,32 @@ pub fn layout_rich(
         SHAPE_DIAMOND => 0.5,
         _ => 1.0,
     };
-    let padding = if shape == SHAPE_TEXT {
-        FREE_TEXT_PADDING
-    } else {
-        TEXT_PADDING
-    };
-    let room = (width * share - 2.0 * padding).max(0.0);
-    let available = height * share - 2.0 * padding;
+    let whole = bare(lines.iter().map(|line| line.text.as_str()));
+
+    uncut(
+        shape,
+        line_inset(shape, width, height, width * share, text_units(text_size)),
+        |padding| {
+            let room = (width * share - 2.0 * padding).max(0.0);
+            let available = height * share - 2.0 * padding;
+
+            rows_within(text, &lines, text_size, room, available, align, font)
+        },
+        |layout| bare(layout.rows.iter().map(|row| row.text.as_str())) != whole,
+        |layout| layout.rows.len(),
+    )
+}
+
+// A rich text's rows in a room of that width and height
+fn rows_within(
+    text: &str,
+    lines: &[RichLine],
+    text_size: u8,
+    room: f64,
+    available: f64,
+    align: u8,
+    font: TextFont,
+) -> Option<RichLayout> {
     let mut rows: Vec<RichRow> = Vec::new();
 
     if text.trim().is_empty() {
@@ -701,7 +823,7 @@ pub fn layout_rich(
     let mut used = 0.0;
     let mut cut = false;
 
-    'lines: for line in &lines {
+    'lines: for line in lines {
         let first = rich_row(line, text_size, room, align, font)?;
         let column = ((room - first.indent) / first.font_size).max(0.0);
         let words = if line.kind == LINE_DIVIDER || line.text.trim().is_empty() {
@@ -923,6 +1045,29 @@ mod tests {
         .expect("Inter is built in");
         assert_eq!(layout.lines.len(), 1);
         assert!(layout.lines[0].ends_with('…'), "{:?}", layout.lines);
+    }
+
+    // As the board does (text-layout.ts): the thumbnails show the same lines
+    #[test]
+    fn a_text_the_padding_would_cut_takes_less_of_it() {
+        let lines = |text: &str, size: u8, width: f64, height: f64, shape: u8| {
+            let font = TextFont::default();
+            let layout = layout_text(text, size, width, height, shape, 0, font).expect("built in");
+            (layout.lines, layout.room)
+        };
+
+        // A label of 48, an avatar of 24 whose line is as wide as the circle is there
+        assert_eq!(
+            lines("Late", 11, 48.0, 20.0, SHAPE_RECTANGLE).0,
+            vec!["Late"]
+        );
+        let (avatar, room) = lines("MR", 10, 24.0, 24.0, SHAPE_ELLIPSE);
+        assert_eq!(avatar, vec!["MR"]);
+        assert!((17.0..18.0).contains(&room), "{room}");
+        // Cut whatever the padding: the usual one
+        let (cut, room) = lines("Delivered", 14, 60.0, 40.0, SHAPE_RECTANGLE);
+        assert!(cut[0].ends_with('…'), "{cut:?}");
+        assert_eq!(room, 36.0);
     }
 
     #[test]

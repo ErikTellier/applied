@@ -36,16 +36,20 @@ import {
   SHAPE_NOTE,
   SHAPE_RECTANGLE,
   SHAPE_TEXT,
-  MAX_TEXT_PX,
-  TEXT_SIZES,
   textSizeUp,
   textUnits,
+  MAX_TEXT_UNITS,
 } from '@applied/contracts/brick';
 import { FIGURE_NONE, figureOf, figureTextBox } from '@applied/contracts/look';
 import { faceOf } from './text-faces.js';
 
 /** The space between a brick's edge and its text, in board units. */
 export const TEXT_PADDING = 12;
+
+// What that space becomes, the widest first, where a text would be cut otherwise: "MR" in a circle
+// of 24 (docs/specs/layouts-without-limits.md, item 4)
+const TIGHT_PADDINGS = [8, 4, 2] as const;
+const LEAST_PADDING = 2;
 
 /** The space between a free text's edge and its text, in board units (docs/specs/free-text.md). */
 export const FREE_TEXT_PADDING = 4;
@@ -72,7 +76,7 @@ export const FIT_MAX_WIDTH = 400;
 /** The widest an arrow's label grows before it wraps, in board units (docs/specs/arrow-text.md). */
 export const LABEL_MAX_WIDTH = 200;
 
-// The most lines a label shows: its text's 500 characters, a word a line
+// The most lines a label shows
 const LABEL_MAX_LINES = 500;
 
 /** Below this height on the screen, in pixels, a text is not drawn: a smudge, not a text. */
@@ -137,6 +141,8 @@ export interface TextLayout {
   face?: number | undefined;
   /** A rich text's rows, `lines` their texts; undefined for a plain text. */
   rows?: TextRow[] | undefined;
+  /** The space kept between its shape's text box and the text (negative for a line wider). */
+  padding?: number | undefined;
   /** The rows' height together, in board units: a rich text's block. */
   blockHeight?: number | undefined;
 }
@@ -166,8 +172,7 @@ export function rowStart(row: TextRow, centreX: number, layout: TextLayout): num
  * The highest a frame's title reaches above it, in board units: a line of the largest size and
  * its gap, a unit over (docs/specs/frames.md). A title, one line, takes no line height of its own.
  */
-export const TITLE_REACH =
-  Math.ceil(Math.max(...TEXT_SIZES, MAX_TEXT_PX) * LINE_HEIGHT_RATIO + FRAME_TITLE_GAP) + 1;
+export const TITLE_REACH = Math.ceil(MAX_TEXT_UNITS * LINE_HEIGHT_RATIO + FRAME_TITLE_GAP) + 1;
 
 /** A frame's title is drawn at least this high on the screen, in CSS pixels (docs/specs/text-sharpness.md). */
 export const TITLE_MIN_PX = 11;
@@ -318,7 +323,9 @@ export function readable(textSize: number, scale: number): boolean {
  *
  * Returns: the lines that fit within the padding, one at least, each no wider than the room (a
  * word wider than the room cut too); a line break starts a line, an empty line kept as a gap;
- * when some do not fit, the last line shown ends in "…". A text of spaces alone gives no line.
+ * when some do not fit, the last line shown ends in "…". A text of spaces alone gives no line. A
+ * text the padding would cut takes less of it, 2 units at least, when that shows it whole, or in an
+ * ellipse or a diamond the width they have at its one line; one cut all the same keeps it all.
  */
 export function layoutText(
   text: string,
@@ -333,15 +340,103 @@ export function layoutText(
   font = 0,
   line = 0,
 ): TextLayout {
-  const fontSize = textSizeOf(textSize);
-  const lineHeight = fontSize * lineRatio(line);
-
   if (shape === SHAPE_FRAME) {
     return layoutTitle(text, textSize, width, height, measure, rich, font);
   }
 
-  const { across, down, lower } = textSharesOf(shape, look);
+  const within = (padding: number): TextLayout =>
+    layoutWithin(
+      padding,
+      text,
+      textSize,
+      width,
+      height,
+      measure,
+      shape,
+      align,
+      rich,
+      look,
+      font,
+      line,
+    );
   const padding = paddingOf(shape);
+  const usual = within(padding);
+
+  if (padding <= LEAST_PADDING || shape === SHAPE_TEXT || !isCut(usual, text, rich)) {
+    return usual;
+  }
+
+  // The least first: most texts cut are too long for any padding, and cost two layouts, not four
+  const tightest = within(LEAST_PADDING);
+
+  if (isCut(tightest, text, rich)) {
+    // One line alone may be wider than the box inscribed in an ellipse or a diamond: as wide as
+    // the shape is at the letters' top and bottom, the padding that gives it that much
+    const room = lineRoom(shape, width, height, tightest.fontSize) - 2 * LEAST_PADDING;
+    const inset = (width * textSharesOf(shape, look).across - room) / 2;
+
+    if (inset < LEAST_PADDING) {
+      const single = within(inset);
+      return single.lines.length === 1 && !isCut(single, text, rich) ? single : usual;
+    }
+
+    return usual;
+  }
+
+  for (const tight of TIGHT_PADDINGS) {
+    const layout = tight === LEAST_PADDING ? tightest : within(tight);
+
+    if (tight === LEAST_PADDING || !isCut(layout, text, rich)) {
+      return layout;
+    }
+  }
+
+  /* v8 ignore next */
+  return tightest;
+}
+
+// How wide an ellipse or a diamond is at the top and the bottom of one line of that font size in its
+// middle; 0 for the other shapes, whose text's box is their own
+function lineRoom(shape: number, width: number, height: number, fontSize: number): number {
+  const share = Math.min(fontSize / height, 1);
+
+  return shape === SHAPE_ELLIPSE
+    ? width * Math.sqrt(1 - share * share)
+    : shape === SHAPE_DIAMOND
+      ? width * (1 - share)
+      : 0;
+}
+
+// Whether a text laid out lost characters to a "…": what its lines show, spaces apart, is not it
+function isCut(layout: TextLayout, text: string, rich: boolean): boolean {
+  if (!rich && !layout.lines.some((part) => part.endsWith(ELLIPSIS))) {
+    return false;
+  }
+
+  const whole = rich ? parseLines(text).map((part) => part.text) : [text];
+  const bare = (parts: readonly string[]): string => parts.join('').replace(/\s+/gu, '');
+
+  return bare(layout.lines) !== bare(whole);
+}
+
+// layoutText with a padding given, a frame's title apart
+function layoutWithin(
+  padding: number,
+  text: string,
+  textSize: number,
+  width: number,
+  height: number,
+  measure: Measure,
+  shape: number,
+  align: number,
+  rich: boolean,
+  look: number,
+  font: number,
+  line: number,
+): TextLayout {
+  const fontSize = textSizeOf(textSize);
+  const lineHeight = fontSize * lineRatio(line);
+  const { across, down, lower } = textSharesOf(shape, look);
   const roomWidth = Math.max(width * across - 2 * padding, 0);
   const offsetY = lower * height;
 
@@ -355,7 +450,7 @@ export function layoutText(
       font,
       line,
     );
-    return { ...richLayout(rows, fontSize, lineHeight, align, roomWidth), offsetY };
+    return { ...richLayout(rows, fontSize, lineHeight, align, roomWidth), offsetY, padding };
   }
 
   const face = faceOf(false, false, false, font);
@@ -365,7 +460,7 @@ export function layoutText(
   const lines = wrap(text, room, faced, most + 1);
 
   if (lines.length <= most) {
-    return { lines, fontSize, lineHeight, align, room: roomWidth, offsetY, face };
+    return { lines, fontSize, lineHeight, align, room: roomWidth, offsetY, face, padding };
   }
 
   const shown = lines.slice(0, most);
@@ -374,7 +469,7 @@ export function layoutText(
   const last = shown[most - 1] ?? '';
   shown[most - 1] = fit(last, room, faced, ELLIPSIS);
 
-  return { lines: shown, fontSize, lineHeight, align, room: roomWidth, offsetY, face };
+  return { lines: shown, fontSize, lineHeight, align, room: roomWidth, offsetY, face, padding };
 }
 
 // The widths of a face alone: the font's own for Inter 400, as every text was measured

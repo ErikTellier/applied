@@ -14,6 +14,7 @@
 // brick rich.
 import { isRichMarker } from '@applied/contracts/rich-text';
 import { SHAPE_CARD, SHAPE_FRAME, textSizeCode } from '@applied/contracts/brick';
+import type { BrickFields } from '@applied/contracts/change';
 import { isArrowKey, labelLineRatio, type ArrowStore } from './arrows.js';
 import { boardToScreen, type View, type Viewport } from './camera.js';
 import { TILE_GAP, TILE_LINE, TILE_NAME_SIZE, TILE_PAD, tileLayout } from './card-tile.js';
@@ -32,6 +33,7 @@ import { faceFont, faceOf } from './text-faces.js';
 import {
   LINE_HEIGHT_RATIO,
   lineRatio,
+  layoutText,
   paddingOf,
   textSharesOf,
   textSizeOf,
@@ -100,6 +102,10 @@ export class TextEditor {
   /** Told when the caret or the selection moves in the field: the Lines row follows it. */
   onCaret: (() => void) | undefined;
 
+  // The text's padding in its box, and the text and the box it was worked out for
+  private padding = 0;
+  private paddedFor = '';
+
   constructor(
     private readonly host: HTMLElement,
     private readonly canvas: HTMLCanvasElement,
@@ -153,7 +159,7 @@ export class TextEditor {
     }
 
     const corner = boardToScreen(view, viewport, fields);
-    const padding = paddingOf(fields.shape) * view.scale;
+    const padding = this.paddingIn(fields, field.value) * view.scale;
     // The text's box: the brick for a rectangle, the rectangle inscribed in an ellipse, the same
     // centre; a figure's own (docs/specs/more-shapes.md); the padding within
     const { across, down, lower } = textSharesOf(fields.shape, fields.look ?? 0);
@@ -198,6 +204,33 @@ export class TextEditor {
     field.style.height = `${String(height)}px`;
     field.style.top = `${String(box.y + (box.height - height) / 2)}px`;
     this.mirrorField(field, rich);
+  }
+
+  // The space the board keeps around the text as it is written, less where it would be cut
+  // (docs/specs/layouts-without-limits.md, item 4); laid out again only when it may have changed
+  private paddingIn(fields: BrickFields, text: string): number {
+    const measure = this.measure();
+
+    if (!measure) {
+      return paddingOf(fields.shape);
+    }
+
+    const size = textSizeCode(fields.textSize, fields.textPx);
+    const rich = fields.rich === true;
+    const look = fields.look ?? 0;
+    const font = fields.font ?? 0;
+    const line = fields.lineHeight ?? 0;
+    const { width, height, shape } = fields;
+    const of = [width, height, shape, size, rich, look, font, line, text].join(' ');
+
+    if (of !== this.paddedFor) {
+      this.paddedFor = of;
+      this.padding =
+        layoutText(text, size, width, height, measure, shape, fields.align, rich, look, font, line)
+          .padding ?? paddingOf(shape);
+    }
+
+    return this.padding;
   }
 
   // The rich text's layer set on the field: the same box, font and text, its markers dimmed, the

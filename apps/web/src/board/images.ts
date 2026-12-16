@@ -10,7 +10,9 @@ import {
   COLOR_INK,
   hasImageFill,
   MAX_BRICK_SIDE,
+  MAX_USUAL_SIDE,
   MIN_BRICK_SIDE,
+  MIN_SIDE,
   ORDER_TOP,
   NO_IMAGE,
   SHAPE_IMAGE,
@@ -55,7 +57,7 @@ export function isImageFile(file: { type: string; name: string }): boolean {
  * boardSize
  *
  * Args:    width, height: the picture's size in pixels
- * Returns: its size on the board: a unit a pixel, at most IMAGE_MAX_WIDTH wide and MAX_BRICK_SIDE
+ * Returns: its size on the board: a unit a pixel, at most IMAGE_MAX_WIDTH wide and MAX_USUAL_SIDE
  *          a side, at least MIN_BRICK_SIDE a side (a tiny icon grown), its proportions kept but
  *          where a side would pass both limits
  * Purpose: the size a picture lands at (docs/specs/images.md, functionality 2)
@@ -63,10 +65,10 @@ export function isImageFile(file: { type: string; name: string }): boolean {
 export function boardSize(width: number, height: number): { width: number; height: number } {
   const w = Math.max(width, 1);
   const h = Math.max(height, 1);
-  const down = Math.min(1, IMAGE_MAX_WIDTH / w, MAX_BRICK_SIDE / h);
+  const down = Math.min(1, IMAGE_MAX_WIDTH / w, MAX_USUAL_SIDE / h);
   const up = Math.max(1, MIN_BRICK_SIDE / (w * down), MIN_BRICK_SIDE / (h * down));
   const fit = (side: number): number =>
-    Math.min(Math.max(Math.round(side * down * up), MIN_BRICK_SIDE), MAX_BRICK_SIDE);
+    Math.min(Math.max(Math.round(side * down * up), MIN_BRICK_SIDE), MAX_USUAL_SIDE);
 
   return { width: fit(w), height: fit(h) };
 }
@@ -86,7 +88,7 @@ export function proportioned(
 ): { width: number; height: number } {
   const ratio = pixelHeight / pixelWidth;
   const clamp = (side: number): number =>
-    Math.min(Math.max(Math.round(side), MIN_BRICK_SIDE), MAX_BRICK_SIDE);
+    Math.min(Math.max(Math.round(side), MIN_SIDE), MAX_BRICK_SIDE);
   const height = clamp(width * ratio);
 
   return height === Math.round(width * ratio)

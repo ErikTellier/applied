@@ -17,7 +17,10 @@
 // (bits 7–13: −40 to 40 % of the height, plus 40), the points (bits 14–19: 0 to 50 %) and the
 // fill's transparency (bits 20–26: 0 to 100 %). A look of 9 bits or less is read as before.
 
-use crate::brick::{SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_NOTE, SHAPE_RECTANGLE};
+use crate::brick::{
+    MIN_SIDE, MIN_TEXT_SIDE, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_NOTE,
+    SHAPE_RECTANGLE, SHAPE_TEXT,
+};
 
 /// The look of every brick before shape settings: default corners, no slant, no points, opaque.
 pub const NO_LOOK: u32 = 0;
@@ -40,9 +43,6 @@ pub const POINTS: [f64; 4] = [0.0, 0.15, 0.25, 0.5];
 
 /// The fill's opacities by index; the border and the text stay opaque.
 pub const OPACITIES: [f64; 4] = [1.0, 0.75, 0.5, 0.25];
-
-/// The least side of a rectangle or an ellipse (docs/specs/shape-settings.md, item 5).
-pub const MIN_SHAPE_SIDE: f64 = 8.0;
 
 /// Look
 ///
@@ -537,14 +537,13 @@ pub fn look_rule(shape: u8, look: u32) -> Option<&'static str> {
 /// min_side_of
 ///
 /// Args:    shape: a brick's shape
-/// Returns: its least side: MIN_SHAPE_SIDE for a rectangle or an ellipse, None for the others,
-///          which keep the brick's (MIN_BRICK_SIDE, or none for a free text, a stroke or an icon)
-/// Purpose: the brick's rule lets a rectangle or an ellipse be a dot
-pub fn min_side_of(shape: u8) -> Option<f64> {
-    if shape == SHAPE_RECTANGLE || shape == SHAPE_ELLIPSE {
-        Some(MIN_SHAPE_SIDE)
+/// Returns: its least side (docs/specs/layouts-without-limits.md): MIN_TEXT_SIDE for a free text,
+///          MIN_SIDE for the others
+pub fn min_side_of(shape: u8) -> f64 {
+    if shape == SHAPE_TEXT {
+        MIN_TEXT_SIDE
     } else {
-        None
+        MIN_SIDE
     }
 }
 
@@ -1250,8 +1249,8 @@ mod tests {
         assert!(!has_outline(look(0, 0, 0, 2)));
         assert!(has_outline(look(0, 1, 0, 0)));
         assert_eq!(opacity_of(look(0, 0, 0, 2)), 0.5);
-        assert_eq!(min_side_of(SHAPE_ELLIPSE), Some(MIN_SHAPE_SIDE));
-        assert_eq!(min_side_of(SHAPE_DIAMOND), None);
+        assert_eq!(min_side_of(SHAPE_ELLIPSE), MIN_SIDE);
+        assert_eq!(min_side_of(SHAPE_TEXT), MIN_TEXT_SIDE);
     }
 
     #[test]

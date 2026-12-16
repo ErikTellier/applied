@@ -17,6 +17,7 @@ import {
   SIDE_S,
   SIDE_W,
 } from './board.arrow.js';
+import { MIN_SIDE } from './board.brick.js';
 import {
   DIRECTION_RIGHT,
   LAYOUT_LAYERS,
@@ -58,7 +59,7 @@ interface Point {
 }
 
 // The smallest side a layout gives its frame, in board units: a brick's
-const MIN_FRAME_SIDE = 40;
+const MIN_FRAME_SIDE = MIN_SIDE;
 
 // How far apart a Tree's levels and the Layers' layers are, in gaps
 const LEVEL_GAPS = 1.5;
@@ -85,7 +86,7 @@ export function graphRoute(mode: number): number {
  *   - children: the children's boxes, in their reading order
  *   - links:    the arrows between them; a link to itself or out of range is ignored
  *
- * Returns: the frame's box, its corner kept and fitted to its children both ways (MIN_BRICK_SIDE
+ * Returns: the frame's box, its corner kept and fitted to its children both ways (MIN_SIDE
  *          at least), each child's box, each link's sides and its bends; every value rounded to
  *          1/32 unit
  * Purpose: the one rule of the graph layouts (docs/specs/auto-layout.md, items 2 to 8, and

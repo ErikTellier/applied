@@ -22,7 +22,7 @@ use applied_server::db::{DbError, migrate, open};
 use applied_server::gallery::{Gallery, forget_gallery, keep_gallery_current, seed_gallery};
 use applied_server::images::{decode_picture, keep_picture};
 use applied_server::seed::{
-    SEED_SHADOW_COLOR, add_border_colours, add_fills, add_icons, add_images, add_looks,
+    SEED_SHADOW_COLOR, add_border_colours, add_fills, add_icons, add_images, add_large, add_looks,
     add_shadows, add_strokes, generate_arrows, generate_bricks, seed_pictures, turn_bricks,
 };
 use applied_server::site::{ServerOptions, start};
@@ -203,6 +203,11 @@ fn seed(options: HashMap<String, String>) -> Result<(), DbError> {
         add_border_colours(
             &mut bricks,
             usize::try_from(number(&options, "border-colours", Some(0))?)?,
+        );
+        // Long frames when asked for (docs/specs/layouts-without-limits.md)
+        add_large(
+            &mut bricks,
+            usize::try_from(number(&options, "large", Some(0))?)?,
         );
 
         let summary = replace_bricks(&mut connection, &bricks, &arrows, &mut print_step)?;

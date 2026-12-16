@@ -2,7 +2,7 @@
 // shared lines merged; a moved box snapped onto the nearest line of each axis within the reach,
 // its guides from the box to every brick on the line; the sides a handle moves snapped, the
 // opposite ones in place, the brick's limits kept.
-import { MIN_BRICK_SIDE } from '@applied/contracts/brick';
+import { MIN_HAND_SIDE } from '@applied/contracts/brick';
 import { NO_LINES, snapLines, snapMove, snapResize } from '../../src/board/snap.js';
 import type { Rect } from '../../src/board/rect.js';
 
@@ -96,7 +96,7 @@ describe('snapResize', () => {
 
   it('keeps a side where it was when snapping would make the brick too small', () => {
     // East side at 103: snapping to 100 would make it narrower than the least
-    const tiny = rect(103 - MIN_BRICK_SIDE, 300, MIN_BRICK_SIDE, 50);
+    const tiny = rect(103 - MIN_HAND_SIDE, 300, MIN_HAND_SIDE, 50);
     const snapped = snapResize(tiny, 'e', lines, 6);
     expect(snapped.rect).toEqual(tiny);
     expect(snapped.guides).toEqual([]);
@@ -132,8 +132,8 @@ describe('a page’s grid (docs/specs/page-settings.md)', () => {
 
   it('keeps a brick from being too small, a step further', () => {
     const wide = { step: 64, x: 0, y: 0 };
-    expect(snapResize(rect(0, 0, 41, 100), 'e', NO_LINES, 6, wide).rect.maxX).toBe(64);
-    expect(snapResize(rect(60, 0, 41, 100), 'w', NO_LINES, 6, wide).rect.minX).toBe(0);
+    expect(snapResize(rect(0, 0, 20, 100), 'e', NO_LINES, 6, wide).rect.maxX).toBe(64);
+    expect(snapResize(rect(60, 0, 41, 100), 'w', NO_LINES, 6, wide, 40).rect.minX).toBe(0);
     // A shape that may be smaller is
     expect(snapResize(rect(0, 0, 9, 9), 'e', NO_LINES, 6, grid, 8).rect.maxX).toBe(11);
   });

@@ -384,6 +384,15 @@ export function toGpuLayout(chunk: Chunk): ArrayBuffer {
     bytes[at + TEXT_PX_OFFSET] = value(sizes, n * 2 + 1);
   }
 
+  // The bricks too large for the chunk's uint16 sides (docs/specs/layouts-without-limits.md)
+  const { index: large, width, height } = chunk.large;
+
+  for (let n = 0; n < large.length; n += 1) {
+    const at = value(large, n) * FLOATS_PER_INSTANCE;
+    floats[at + 2] = value(width, n);
+    floats[at + 3] = value(height, n);
+  }
+
   // The looks, the few bricks that have one (docs/specs/shape-settings.md); the others stay 0
   const { index, look } = chunk.looks;
 

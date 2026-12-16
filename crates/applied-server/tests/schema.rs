@@ -139,11 +139,11 @@ fn keeps_within_a_bricks_limits() {
             ("x", "0"),
             ("y", "0"),
             ("width", "40"),
-            ("height", "2047"),
+            ("height", "32000"),
             ("fill", "7"),
             ("border", "2"),
             ("dashed", "2"),
-            ("text", "(SELECT replace(printf('%.500c', 'x'), 'x', 'é'))"),
+            ("text", "(SELECT replace(printf('%.5000c', 'x'), 'x', 'é'))"),
             ("text_size", "7"),
             ("shape", "5"),
             ("hand_sized", "1"),
@@ -181,15 +181,15 @@ fn keeps_within_a_bricks_limits() {
     let text: String = connection
         .query_row("SELECT text FROM brick", [], |row| row.get(0))
         .expect("text");
-    assert_eq!(text.chars().count(), 500);
+    assert_eq!(text.chars().count(), 5000);
 
     for (column, value, check) in [
-        ("width", "0.9", "width BETWEEN 1 AND 2047"),
-        ("height", "2048", "height BETWEEN 1 AND 2047"),
+        ("width", "0.9", "width BETWEEN 1 AND 32000"),
+        ("height", "32001", "height BETWEEN 1 AND 32000"),
         ("fill", "255", "fill BETWEEN 0 AND 254"),
         ("border", "3", "border BETWEEN 0 AND 2"),
         ("dashed", "3", "dashed BETWEEN 0 AND 2"),
-        ("text", "printf('%.501c', 'a')", "length(text) <= 500"),
+        ("text", "printf('%.5001c', 'a')", "length(text) <= 5000"),
         ("text_size", "8", "text_size BETWEEN 0 AND 7"),
         ("shape", "10", "shape BETWEEN 0 AND 9"),
         ("points", "zeroblob(5125)", "length(points) <= 5124"),
@@ -499,7 +499,7 @@ fn gives_the_arrows_there_an_empty_label_at_the_middle_and_keeps_a_label_within_
         "UPDATE arrow SET text_size = 4 WHERE id = 1",
         "UPDATE arrow SET label_at = 1.5 WHERE id = 1",
         "UPDATE arrow SET label_at = -0.1 WHERE id = 1",
-        "UPDATE arrow SET text = printf('%.501c', 'a') WHERE id = 1",
+        "UPDATE arrow SET text = printf('%.5001c', 'a') WHERE id = 1",
     ] {
         assert!(refused(&connection, sql).contains("CHECK"), "{sql}");
     }

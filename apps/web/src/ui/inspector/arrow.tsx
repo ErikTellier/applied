@@ -15,7 +15,7 @@ import {
 import {
   BORDER_WIDTHS,
   MAX_BORDER_HALVES,
-  MAX_TEXT_PX,
+  MAX_TEXT_UNITS,
   MIN_TEXT_PX,
   TEXT_SIZES,
 } from '@applied/contracts/brick';
@@ -159,7 +159,7 @@ export function ArrowPanel({
               lead={<ICONS.textSize />}
               value={state.textPx}
               min={MIN_TEXT_PX}
-              max={MAX_TEXT_PX}
+              max={MAX_TEXT_UNITS}
               presets={LABEL_SIZES}
               set={(value) => {
                 edit('arrowTextPx', value);

@@ -13,7 +13,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use applied_contracts::brick::{
-    Bricks, INSIDE_ORIGIN, angle_step, groups_from_blob, in_inside, turned_box,
+    Bricks, INSIDE_ORIGIN, MAX_BRICK_SIDE, angle_step, groups_from_blob, in_inside, turned_box,
 };
 use applied_contracts::chunk::{CHUNK_CELLS, CHUNK_SIZE, chunk_of};
 use applied_contracts::numbers::f32_stored;
@@ -403,24 +403,35 @@ pub fn bake_preview_again(
 
 // The bricks of the chunks given, of the two cells left of and above them and of the cell right of
 // and below them (a turned brick reaches at most MAX_REACH from its corner, into the second cell
-// on, and overhangs at most half a cell before it; docs/specs/rotation.md), in drawing order
-// (by order, then id), their places, sizes, fills, shapes and angles
+// on, and overhangs at most half a cell before it; docs/specs/rotation.md), and the large bricks,
+// found by their own index, that may reach them from further (docs/specs/layouts-without-limits.md),
+// in drawing order (by order, then id), their places, sizes, fills, shapes and angles
 fn preview_bricks_around(
     connection: &Connection,
     places: &[(i64, i64)],
 ) -> Result<Bricks, DbError> {
-    let mut statement = connection.prepare_cached(
-        "SELECT id, x, y, width, height, fill, shape, color, text_size,
+    const COLUMNS: &str = "SELECT id, x, y, width, height, fill, shape, color, text_size,
          CASE WHEN shape = 5 OR (shape = 4 AND rich = 1) THEN text ELSE '' END, points, ord, angle,
-         look, align, rich FROM brick
-         WHERE cell_y BETWEEN ?2 * ?3 - 2 AND ?2 * ?3 + ?3 AND cell_x BETWEEN ?1 * ?3 - 2 AND ?1 * ?3 + ?3",
-    )?;
+         look, align, rich FROM brick";
+    let mut usual = connection.prepare_cached(&format!(
+        "{COLUMNS} WHERE cell_y BETWEEN ?2 * ?3 - 2 AND ?2 * ?3 + ?3 AND cell_x BETWEEN ?1 * ?3 - 2 AND ?1 * ?3 + ?3"
+    ))?;
+    // A large brick turned reaches as far as its two sides together, right and down, and half the
+    // longest left and up
+    let mut large = connection.prepare_cached(&format!(
+        "{COLUMNS} WHERE (width > 2047 OR height > 2047)
+         AND y BETWEEN ?2 * ?3 - 2 * ?4 AND (?2 + 1) * ?3 + ?4 AND x BETWEEN ?1 * ?3 - 2 * ?4 AND (?1 + 1) * ?3 + ?4"
+    ))?;
     let mut found: HashMap<i64, PreviewRow> = HashMap::new();
 
     for &(cx, cy) in places {
-        let mut rows = statement.query(params![cx, cy, CHUNK_CELLS])?;
+        let mut rows = usual.query(params![cx, cy, CHUNK_CELLS])?;
+        let mut more = large.query(params![cx, cy, CHUNK_SIZE, MAX_BRICK_SIDE])?;
 
-        while let Some(row) = rows.next()? {
+        while let Some(row) = match rows.next()? {
+            Some(row) => Some(row),
+            None => more.next()?,
+        } {
             found.insert(
                 row.get(0)?,
                 (

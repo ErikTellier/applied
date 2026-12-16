@@ -7,9 +7,10 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 
-use applied_contracts::brick::{Bricks, Paints, in_inside};
+use applied_contracts::brick::{Bricks, MAX_USUAL_SIDE, Paints, angle_of, in_inside, turned_box};
+use applied_contracts::change::BOARD_EXTENT;
 use applied_contracts::chunk::{
-    CELL_SIZE, CHUNK_CELLS, PREVIEW_TILE_PX, cell_of, chunk_of, encode_chunk,
+    CELL_SIZE, CHUNK_CELLS, CHUNK_SIZE, PREVIEW_TILE_PX, cell_of, chunk_of, encode_chunk,
 };
 use flate2::Compression;
 use flate2::write::GzEncoder;
@@ -178,7 +179,14 @@ pub fn patch_preview(
 
     let empty = vec![0u8; PREVIEW_TILE_PX * PREVIEW_TILE_PX * CHANNELS];
 
+    let edge = (BOARD_EXTENT / CHUNK_SIZE) as i64;
+
     for &(cx, cy) in places {
+        // Past the board's edge, where a large brick may reach: the atlas has no tile there
+        if cx >= edge || cy >= edge {
+            continue;
+        }
+
         let tile = preview_tile(bricks, paints, &cells, cx, cy);
         let column = cx - preview.cx;
         let row = cy - preview.cy;
@@ -284,8 +292,11 @@ fn preview_chunks(bricks: &Bricks) -> Vec<(i64, i64)> {
             y + f64::from(bricks.height[i]),
         );
 
-        for cy in first.1..=last.1 {
-            for cx in first.0..=last.0 {
+        // A large brick may reach past the board's edge: the atlas stops there
+        let edge = (BOARD_EXTENT / CHUNK_SIZE) as i64 - 1;
+
+        for cy in first.1..=last.1.min(edge) {
+            for cx in first.0..=last.0.min(edge) {
                 places.insert((cy, cx), ());
             }
         }
@@ -295,7 +306,7 @@ fn preview_chunks(bricks: &Bricks) -> Vec<(i64, i64)> {
 }
 
 // A chunk's preview tile: each of its 256 cells painted at level 0 with the bricks that may reach
-// it (its own and those of the cells left and above), in drawing order, reduced until
+// it (its own, those of the cells left and above, and the large ones over it), in drawing order, reduced until
 // TILES_A_PREVIEW tiles a side are left, then joined; None when nothing lies on it
 fn preview_tile(
     bricks: &Bricks,
@@ -311,7 +322,8 @@ fn preview_tile(
         for column in 0..CHUNK_CELLS {
             let gx = cx * CHUNK_CELLS + column;
             let gy = cy * CHUNK_CELLS + row;
-            let mut reaching: Vec<u32> = Vec::new();
+            // Every large brick that meets the cell, wherever it starts
+            let mut reaching = cells.large.get(&(gx, gy)).cloned().unwrap_or_default();
 
             for key in [(gx - 1, gy - 1), (gx, gy - 1), (gx - 1, gy), (gx, gy)] {
                 if let Some(list) = cells.by_key.get(&key) {
@@ -384,14 +396,18 @@ fn join_tiles(tiles: &[Option<TilePixels>], size: usize) -> Option<TilePixels> {
     Some(joined)
 }
 
-// The board's bricks by cell, each list in drawing order, and each brick's rank in that order
+// The board's bricks by cell, each list in drawing order, and each brick's rank in that order. A
+// brick is listed in its corner's cell; a large one, which reaches past the next cell, is listed
+// apart in every cell its box meets (docs/specs/layouts-without-limits.md)
 struct Cells {
     by_key: HashMap<(i64, i64), Vec<u32>>,
+    large: HashMap<(i64, i64), Vec<u32>>,
     rank: Vec<u32>,
 }
 
 fn cells_in_drawing_order(bricks: &Bricks, chunks: &[ChunkOfBricks]) -> Cells {
     let mut by_key: HashMap<(i64, i64), Vec<u32>> = HashMap::new();
+    let mut large: HashMap<(i64, i64), Vec<u32>> = HashMap::new();
     let mut rank = vec![0u32; bricks.len()];
     let mut next = 0u32;
     // The whole board by order, then id: the preview paints a brick over those below it
@@ -403,14 +419,33 @@ fn cells_in_drawing_order(bricks: &Bricks, chunks: &[ChunkOfBricks]) -> Cells {
 
     {
         for &i in &drawn {
-            let key = (cell_of(bricks.x[i as usize]), cell_of(bricks.y[i as usize]));
-            by_key.entry(key).or_default().push(i);
+            let at = i as usize;
+            let (x, y) = (bricks.x[at], bricks.y[at]);
+            let (width, height) = (f64::from(bricks.width[at]), f64::from(bricks.height[at]));
+
+            if width.max(height) > MAX_USUAL_SIDE {
+                let angle = angle_of(bricks.angle.get(at).copied().unwrap_or(0));
+                let (left, top, right, bottom) = turned_box(x, y, width, height, angle);
+
+                for cell_y in cell_of(top)..=cell_of(bottom) {
+                    for cell_x in cell_of(left)..=cell_of(right) {
+                        large.entry((cell_x, cell_y)).or_default().push(i);
+                    }
+                }
+            } else {
+                by_key.entry((cell_of(x), cell_of(y))).or_default().push(i);
+            }
+
             rank[i as usize] = next;
             next += 1;
         }
     }
 
-    Cells { by_key, rank }
+    Cells {
+        by_key,
+        large,
+        rank,
+    }
 }
 
 #[cfg(test)]

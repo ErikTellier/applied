@@ -339,7 +339,7 @@ fn refuses_a_value_by_its_field_and_range() {
             (json!({ "slant": 50 }), "slant: -40 to 40"),
             (json!({ "points": -1 }), "points: 0 to 50"),
             (json!({ "opacity": 101 }), "opacity: 0 to 100"),
-            (json!({ "textSize": 6 }), "textSize: 8 to 128"),
+            (json!({ "textSize": 6 }), "textSize: 8 to 512"),
             (json!({ "lineHeight": 90 }), "lineHeight: 100 to 200"),
             (
                 json!({ "stroke": { "width": 40 } }),
@@ -490,6 +490,41 @@ fn parts_a_borders_colour_from_its_text() {
         holds(
             of(&read(&app).await, "bricks", &ids["p"]),
             &json!({ "color": "blue", "stroke": { "width": 1.5, "style": "solid" } }),
+        );
+    });
+}
+
+// A column far past 2 047 units, and bricks smaller than 8: nothing is refused for its size
+// (docs/specs/layouts-without-limits.md)
+#[test]
+fn draws_a_column_past_2_047_units_and_a_bar_of_2() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        writing(&app).await;
+        let mut changes = vec![
+            json!({ "op": "add", "key": "list", "kind": "frame", "text": "Orders", "x": 0, "y": 0,
+                "width": 400, "layout": { "mode": "column", "gap": 8, "padding": 16 } }),
+            json!({ "op": "add", "key": "bar", "x": 600, "y": 0, "width": 120, "height": 2 }),
+            json!({ "op": "add", "key": "title", "kind": "text", "x": 600, "y": 100, "text": "Big",
+                "textSize": 300 }),
+        ];
+
+        for i in 0..110 {
+            changes.push(
+                json!({ "op": "add", "key": format!("row{i}"), "frame": "list",
+                "text": format!("Order {i}"), "height": 72 }),
+            );
+        }
+
+        let ids = edit(&app, json!(changes)).await;
+        let seen = read(&app).await;
+        let list = of(&seen, "bricks", &ids["list"]);
+        assert_eq!(number(&list["height"]), 110.0 * 72.0 + 109.0 * 8.0 + 32.0);
+        assert_eq!(number(&of(&seen, "bricks", &ids["bar"])["height"]), 2.0);
+        assert_eq!(
+            number(&of(&seen, "bricks", &ids["title"])["textSize"]),
+            300.0
         );
     });
 }
@@ -738,7 +773,7 @@ fn sets_a_pages_style_and_undoes_it() {
             (json!({ "colours": [{ "name": "a" }] }), "colours[0]"),
             (
                 json!({ "textStyles": [{ "name": "a", "textSize": 4 }] }),
-                "textStyles[0]: textSize: 8 to 128",
+                "textStyles[0]: textSize: 8 to 512",
             ),
         ] {
             let mut given = given;

@@ -186,15 +186,23 @@ pub const TEXT_SIZES: [f64; 8] = [12.0, 14.0, 18.0, 24.0, 32.0, 48.0, 64.0, 96.0
 /// The smallest text size of its own, in board units (docs/specs/free-values.md).
 pub const MIN_TEXT_PX: u8 = 8;
 
-/// The largest text size of its own, in board units (docs/specs/free-values.md).
-pub const MAX_TEXT_PX: u8 = 128;
+/// The largest text size of its own, in board units (docs/specs/layouts-without-limits.md).
+pub const MAX_TEXT_UNITS: f64 = 512.0;
+
+// Up to here a text's own size is its code, a unit a step; past it, a code is a step of 4 units,
+// so the largest size still fits the byte a chunk and the GPU hold it in
+const UNIT_TEXT_PX: u8 = 128;
+const LARGE_TEXT_STEP: f64 = 4.0;
+
+/// The highest code of a text's own size: MAX_TEXT_UNITS's.
+pub const MAX_TEXT_PX: u8 = 224;
 
 /// text_size_code
 ///
-/// Args:    text_size: a brick's text size, an index in TEXT_SIZES; text_px: its own size in
-///          board units, 0 for its preset's
-/// Returns: its size code: an index in TEXT_SIZES (0 to 7), or its own size (8 to 128). The two
-///          ranges never meet, so a function that took an index takes the code
+/// Args:    text_size: a brick's text size, an index in TEXT_SIZES; text_px: its own size's
+///          code (text_of_size), 0 for its preset's
+/// Returns: its size code: an index in TEXT_SIZES (0 to 7), or its own size's (8 to MAX_TEXT_PX).
+///          The two ranges never meet, so a function that took an index takes the code
 ///          (docs/specs/free-values.md)
 pub fn text_size_code(text_size: u8, text_px: u8) -> u8 {
     if text_px != 0 { text_px } else { text_size }
@@ -205,7 +213,9 @@ pub fn text_size_code(text_size: u8, text_px: u8) -> u8 {
 /// Args:    code: a text's size code (text_size_code)
 /// Returns: its font size, in board units: its preset's (the largest past them), or its own
 pub fn text_units(code: u8) -> f64 {
-    if usize::from(code) >= TEXT_SIZES.len() {
+    if code > UNIT_TEXT_PX {
+        f64::from(UNIT_TEXT_PX) + f64::from(code - UNIT_TEXT_PX) * LARGE_TEXT_STEP
+    } else if usize::from(code) >= TEXT_SIZES.len() {
         f64::from(code)
     } else {
         TEXT_SIZES[usize::from(code)]
@@ -246,11 +256,18 @@ pub fn text_size_up(code: u8) -> u8 {
 
 /// text_of_size
 ///
-/// Args:    px: a text size in board units, held to MIN_TEXT_PX to MAX_TEXT_PX
+/// Args:    px: a text size in board units, held to MIN_TEXT_PX to MAX_TEXT_UNITS, past 128 to a
+///          multiple of 4
 /// Returns: the pair a brick stores, (text_size, text_px): a preset's size as that preset,
-///          another as its own with the preset of its band (docs/specs/free-values.md)
-pub fn text_of_size(px: u8) -> (u8, u8) {
-    let held = px.clamp(MIN_TEXT_PX, MAX_TEXT_PX);
+///          another as its own size's code with the preset of its band (docs/specs/free-values.md)
+pub fn text_of_size(px: f64) -> (u8, u8) {
+    let units = js_round(px).clamp(f64::from(MIN_TEXT_PX), MAX_TEXT_UNITS);
+    let unit = f64::from(UNIT_TEXT_PX);
+    let held = if units > unit {
+        UNIT_TEXT_PX + js_round((units - unit) / LARGE_TEXT_STEP) as u8
+    } else {
+        units as u8
+    };
 
     match TEXT_SIZES.iter().position(|&size| size == f64::from(held)) {
         Some(preset) => (preset as u8, 0),
@@ -260,8 +277,8 @@ pub fn text_of_size(px: u8) -> (u8, u8) {
 
 /// is_text_px
 ///
-/// Args:    text_px: a brick's own text size
-/// Returns: whether it may be stored: 0, or a size from MIN_TEXT_PX to MAX_TEXT_PX that is no
+/// Args:    text_px: a brick's own text size's code
+/// Returns: whether it may be stored: 0, or a code from MIN_TEXT_PX to MAX_TEXT_PX that is no
 ///          preset's
 pub fn is_text_px(text_px: u8) -> bool {
     text_px == 0
@@ -465,9 +482,6 @@ pub const SHAPE_CARD: u8 = 9;
 /// The longest name an icon may have, in characters.
 pub const MAX_ICON_NAME: usize = 64;
 
-/// The smallest side an icon may have, in board units.
-pub const MIN_ICON_SIDE: f64 = 16.0;
-
 /// The highest shape a brick may have.
 pub const MAX_SHAPE: u8 = SHAPE_CARD;
 
@@ -496,9 +510,20 @@ pub fn is_image_hash(value: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-/// The smallest and the largest side of a brick, in board units.
+/// The side a box's text grows it to at least, in board units, and a picture lands at.
 pub const MIN_BRICK_SIDE: f64 = 40.0;
-pub const MAX_BRICK_SIDE: f64 = 2047.0;
+
+/// The smallest side a brick may have, in board units (docs/specs/layouts-without-limits.md); a
+/// free text's is MIN_TEXT_SIDE.
+pub const MIN_SIDE: f64 = 1.0;
+
+/// The largest side of a brick, in board units (docs/specs/layouts-without-limits.md): under a
+/// chunk's, so a brick reaches no further than the chunk after its own.
+pub const MAX_BRICK_SIDE: f64 = 32_000.0;
+
+/// The largest side of most bricks, in board units: the one a chunk holds in a u16, by 1/32 of a
+/// unit. A larger brick is listed apart, and the places looked around for the others stay small.
+pub const MAX_USUAL_SIDE: f64 = 2047.0;
 
 /// The smallest side of a free text, in board units: under a line of size S and its padding, so
 /// a text of one line is never refused (docs/specs/free-text.md).
@@ -536,8 +561,8 @@ pub fn angle_of(step: u16) -> f64 {
     f64::from(step) / ANGLE_STEPS
 }
 
-/// How far a brick may reach from its top-left corner's cell, turned (docs/specs/rotation.md): the
-/// diagonal of the largest brick, ceil(MAX_BRICK_SIDE × √2).
+/// How far a brick of MAX_USUAL_SIDE at most may reach from its top-left corner's cell, turned
+/// (docs/specs/rotation.md): its diagonal, ceil(MAX_USUAL_SIDE × √2).
 pub const MAX_REACH: f64 = 2895.0;
 
 /// turned_box
@@ -696,7 +721,7 @@ pub fn in_inside(x: f64, y: f64) -> bool {
 }
 
 /// The longest text of a brick, in characters (code points).
-pub const MAX_TEXT_LENGTH: usize = 500;
+pub const MAX_TEXT_LENGTH: usize = 5000;
 
 /// Bricks
 ///

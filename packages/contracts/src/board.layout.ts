@@ -12,6 +12,7 @@
 // The frame and each child may be sized per axis (docs/specs/frame-sizing.md): Fixed, Hug or Fill,
 // read from a brick's `sizing` by sizesOf; without any, a layout places as it did before them.
 import {
+  MIN_SIDE,
   SIZING_FILL,
   SIZING_FIXED,
   SIZING_HUG,
@@ -329,8 +330,8 @@ export interface Placed {
   readonly children: LayoutBox[];
 }
 
-/** The smallest side a layout gives its frame, in board units: a brick's (MIN_BRICK_SIDE). */
-const MIN_FRAME_SIDE = 40;
+/** The smallest side a layout gives its frame, in board units: a brick's. */
+const MIN_FRAME_SIDE = MIN_SIDE;
 
 /**
  * placeChildren
@@ -338,7 +339,7 @@ const MIN_FRAME_SIDE = 40;
  * Args:    frame: the frame's box; layout: its layout, not LAYOUT_NONE; children: its children in
  *          their order (readingOrder); sizes: the frame's, once set (sizesOf)
  * Returns: the frame's box, and each child's. Along the layout's direction the frame fits its
- *          children (never under MIN_BRICK_SIDE; past MAX_BRICK_SIDE when they are too many, which
+ *          children (never under MIN_SIDE; past MAX_BRICK_SIDE when they are too many, which
  *          the caller refuses), or keeps its length when Fixed, never under what its children
  *          need, the ones that fill sharing what the others leave equally; across, it keeps its
  *          side (never under the least of a child that fills it), or is as wide as its widest child
