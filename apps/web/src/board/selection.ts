@@ -320,6 +320,8 @@ export interface SelectionEditor {
   joins?: (entries: readonly StepEntry[]) => EditChange[];
   /** Every key a brick is known by: an arrow may name it by its reference or by its id. */
   keysOf?: (key: string) => string[];
+  /** Whether an object is hidden, on its own or by what holds it (docs/specs/layers-and-modes.md). */
+  hides?: (key: string) => boolean;
 }
 
 // The gesture under way, from its press (on the screen) on
@@ -584,7 +586,7 @@ export class Selection {
       scale < SQUARES_MIN_SCALE ||
       this.editing !== undefined ||
       (kind !== 'none' && kind !== 'rotate') ||
-      this.locked
+      this.fixed
     ) {
       return undefined;
     }
@@ -653,6 +655,74 @@ export class Selection {
     return isArrowKey(key)
       ? this.editor.arrowOf?.(key)?.locked === true
       : this.editor.fieldsOf(key)?.locked === true;
+  }
+
+  /** Whether the selection takes no handle: it holds a locked object, or one that is not drawn
+   * (docs/specs/layers-and-modes.md, item 27). */
+  get fixed(): boolean {
+    return this.locked || [...this.selected].some((key) => this.isHidden(key));
+  }
+
+  /**
+   * isHidden
+   *
+   * Args:    key: a brick's or an arrow's
+   * Returns: whether it is hidden, on its own or by what holds it
+   */
+  isHidden(key: string): boolean {
+    return this.editor.hides?.(key) === true;
+  }
+
+  /** Whether all that is selected is hidden on its own. */
+  get hidden(): boolean {
+    return this.selected.size > 0 && [...this.selected].every((key) => this.hiddenAlone(key));
+  }
+
+  private hiddenAlone(key: string): boolean {
+    const fields = isArrowKey(key) ? this.editor.arrowOf?.(key) : this.editor.fieldsOf(key);
+    return fields?.hidden === true;
+  }
+
+  /**
+   * hoverRow
+   *
+   * Args:    key: the object whose row is under the pointer in the layers, undefined for none
+   * Purpose: it is outlined on the board, as one under the pointer there
+   */
+  hoverRow(key: string | undefined): void {
+    if (this.gesture.kind === 'none') {
+      this.setHovered(key);
+    }
+  }
+
+  /**
+   * toggleHide
+   *
+   * Returns: whether there was a selection to hide or show
+   * Purpose: the selection hidden, all of it, when some of it is not on its own; else shown again
+   *          (docs/specs/layers-and-modes.md, item 27): one step of the history
+   */
+  toggleHide(): boolean {
+    this.close();
+    this.prune();
+    const keys = [...this.selected];
+
+    if (keys.length === 0) {
+      return false;
+    }
+
+    const hidden = !this.hidden;
+    this.editor.apply(
+      keys
+        .filter((key) => this.hiddenAlone(key) !== hidden)
+        .map((key): EditChange =>
+          isArrowKey(key)
+            ? { op: 'update', kind: 'arrow', id: arrowTarget(key), fields: { hidden } }
+            : { op: 'update', id: target(key), fields: { hidden } },
+        ),
+    );
+    this.changed();
+    return true;
   }
 
   /**
@@ -1203,6 +1273,18 @@ export class Selection {
   }
 
   /**
+   * selectRows
+   *
+   * Args:    keys: the objects whose rows are selected in the layers; scope: the groups their list is
+   *          in, from the outermost (docs/specs/groups.md)
+   * Purpose: they become the selection, alone, as if reached inside those groups on the board
+   */
+  selectRows(keys: string[], scope: readonly number[]): void {
+    this.scope = [...scope];
+    this.selectOnly(keys, true);
+  }
+
+  /**
    * selectWithin
    *
    * Args:    rect: a board rectangle (Select all: the level's)
@@ -1220,7 +1302,7 @@ export class Selection {
     for (const key of met) {
       if (!taken.has(key)) {
         for (const member of this.unitKeys(key)) {
-          if (!this.isLocked(member)) {
+          if (!this.isLocked(member) && !this.isHidden(member)) {
             taken.add(member);
           }
         }
@@ -1804,6 +1886,7 @@ export class Selection {
       key === undefined ||
       !fields ||
       fields.locked ||
+      this.isHidden(key) ||
       input.scale < SQUARES_MIN_SCALE ||
       this.editing !== undefined
     ) {
@@ -2062,7 +2145,13 @@ export class Selection {
     const key = this.alone;
     const arrow = key !== undefined && isArrowKey(key) ? this.editor.arrowRoute?.(key) : undefined;
 
-    if (key === undefined || !arrow || arrow.count < 2 || arrow.fields.locked) {
+    if (
+      key === undefined ||
+      !arrow ||
+      arrow.count < 2 ||
+      arrow.fields.locked ||
+      this.isHidden(key)
+    ) {
       return undefined;
     }
 
@@ -2431,7 +2520,7 @@ export class Selection {
    * Returns: the handle of the group selected's frame within reach of the pointer, and the frame
    */
   groupHandleAt(input: PointerInput): { handle: Handle; start: Rect } | undefined {
-    if (input.scale < SQUARES_MIN_SCALE || this.editing !== undefined || this.locked) {
+    if (input.scale < SQUARES_MIN_SCALE || this.editing !== undefined || this.fixed) {
       return undefined;
     }
 

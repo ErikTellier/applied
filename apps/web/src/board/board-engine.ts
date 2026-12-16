@@ -171,6 +171,7 @@ import {
   type ToolSettings,
 } from './tool-settings.js';
 import type { RawPoint } from './stroke-shape.js';
+import { fetchHidden } from '../api/layers.js';
 import { registerColour, reserveGroups, saveTitle, type BoardDescription } from '../api/client.js';
 import {
   createPage,
@@ -249,6 +250,9 @@ const GRAPH_KEYS: Partial<Record<string, number>> = {
 
 // How long a flight into a portal or out of it takes, in ms (docs/specs/portals.md, item 5)
 const FLIGHT_MS = 250;
+// An object reached whose chunk is not read yet: how often it is looked for, and for how long, in ms
+const REACH_EVERY_MS = 30;
+const REACH_MS = 15_000;
 
 // The tools' shortcuts (letters, any case, without Ctrl)
 const TOOL_KEYS: Record<string, Tool> = {
@@ -367,6 +371,20 @@ export interface BoardEngine {
   ungroup: () => void;
   /** Ctrl+Shift+L and the inspector's padlock (docs/specs/lock.md). */
   toggleLock: () => void;
+  /** Ctrl+Shift+H and the inspector's "Show all" (docs/specs/layers-and-modes.md, item 27). */
+  toggleHide: () => void;
+  showHidden: () => void;
+  /** Whether a change to a locked object is one the server refuses. */
+  lockedOut: (change: EditChange) => boolean;
+  /**
+   * An object the page may not hold yet, its chunk read next (docs/specs/layers-and-modes.md): true
+   * once it is held, false when it does not come.
+   */
+  reach: (key: string, box: Rect) => Promise<boolean>;
+  /** Told of each change of the selection, the hover and the objects; gives what stops it. */
+  onObjects: (listener: () => void) => () => void;
+  /** The box of what the page shown holds, undefined for an empty one. */
+  pageBounds: () => Rect | undefined;
   /**
    * The whiteboard shell's selection bar and context menu (docs/specs/whiteboard-shell.md, items
    * 5 and 6): the selection's box on the screen; the objects selected lined up or spaced, one
@@ -376,7 +394,12 @@ export interface BoardEngine {
   align: (edge: AlignEdge) => void;
   distribute: (axis: DistributeAxis) => void;
   selectAll: () => void;
-  openContextMenu: (x: number, y: number, on?: 'selection' | 'board') => void;
+  openContextMenu: (
+    x: number,
+    y: number,
+    on?: 'selection' | 'board',
+    onRename?: () => void,
+  ) => void;
   closeContextMenu: () => void;
   removeSelected: () => void;
   undo: () => void;
@@ -513,6 +536,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     page: 0,
     canBack: false,
     canForward: false,
+    hidden: 0,
+    saves: 0,
   });
   // The title's revision last shown from the description, the title the API last gave, and
   // whether one is being saved (the description's title then waits for its new revision)
@@ -616,6 +641,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         ...(covered && 'lineStyles' in shown && shown.lineStyles ? { lineStyles: covered } : {}),
         ...grouping(bricks),
         ...(selection.locked ? { locked: true } : {}),
+        ...(selection.hidden ? { hidden: true } : {}),
       },
     );
   };
@@ -1591,6 +1617,73 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     }
   };
 
+  // Whether a place is on the page shown, not on another page's region
+  const isOnPage = (place: { x: number; y: number } | undefined): boolean =>
+    place !== undefined && spaceOf({ centerX: place.x, centerY: place.y, scale: 1 }) === level;
+
+  // What is hidden on the page, for the inspector's "3 hidden objects": as the server last said, and
+  // as the page changed it since. What it says of a chunk still to come is taken as it is
+  const hiddenOnPage = (): { bricks: string[]; arrows: string[] } => {
+    const { bricks, arrows } = editor.hiddenKeys();
+    const endOf = (key: string): { x: number; y: number } | undefined => {
+      const arrow = editor.arrowOf(key);
+      const brick = arrow?.start.brick ?? arrow?.end.brick;
+      return brick === null || brick === undefined
+        ? arrow?.start
+        : (editor.fieldsOf(brick) ?? { x: 0, y: 0 });
+    };
+
+    return {
+      bricks: bricks.filter((key) => {
+        const fields = editor.fieldsOf(key);
+        return fields === undefined || isOnPage(fields);
+      }),
+      arrows: arrows.filter((key) => isOnPage(endOf(key))),
+    };
+  };
+  const countHidden = (): void => {
+    const { bricks, arrows } = hiddenOnPage();
+    shell.set({ hidden: bricks.length + arrows.length });
+  };
+
+  // What is hidden asked of the server again, once a change of the board is known: the arrows hidden
+  // by a brick whose chunk is still to come, and the objects to count there
+  let hiddenSaid = '';
+  let hiddenAsked: { page: number; seq: number } | undefined;
+  const askHidden = async (): Promise<void> => {
+    const asked = { page: page.id, seq: editor.seq };
+
+    if (hiddenAsked?.page === asked.page && hiddenAsked.seq === asked.seq) {
+      return;
+    }
+
+    hiddenAsked = asked;
+    const hidden = await fetchHidden(asked.page);
+    const said = JSON.stringify(hidden);
+
+    if (hidden && page.id === asked.page && said !== hiddenSaid) {
+      hiddenSaid = said;
+      editor.noteHidden(hidden);
+    }
+
+    countHidden();
+  };
+
+  // Those told of the objects' changes: the layers
+  const objectListeners = new Set<() => void>();
+  const tellObjects = (): void => {
+    for (const listener of objectListeners) {
+      listener();
+    }
+  };
+  const onObjects = (listener: () => void): (() => void) => {
+    objectListeners.add(listener);
+
+    return () => {
+      objectListeners.delete(listener);
+    };
+  };
+
   // What the shell shows, read again from the description, the editor and the poll
   renderer.onShell = () => {
     const description = renderer.description;
@@ -1622,12 +1715,21 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       empty: (page.region === 0 ? description.count === 0 : !page.bounds) && editor.live === 0,
       save: saveStateOf(editor.pending, editor.retrying, renderer.pollFailing, editor.givenUp),
       unreadable: renderer.unreadable,
+      saves: editor.seq,
     });
+
+    if (!selection.busy) {
+      countHidden();
+      void askHidden();
+    }
+
     refreshInspector();
+    tellObjects();
   };
   renderer.onSelection = () => {
     shell.set({ hasSelection: selection.selected.size > 0 });
     refreshInspector();
+    tellObjects();
   };
   renderer.onShell();
 
@@ -2971,7 +3073,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   };
 
   // Whether a change would touch a locked object in a way the server refuses: anything but its
-  // lock and its order
+  // lock, its order, its name (a frame's is its title) and being hidden
   const lockedOut = (change: EditChange): boolean => {
     if (change.op === 'create') {
       return false;
@@ -2997,6 +3099,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       ([name, value]) =>
         name !== 'locked' &&
         name !== 'order' &&
+        name !== 'hidden' &&
+        name !== 'name' &&
+        !(name === 'text' && 'shape' in now && now.shape === SHAPE_FRAME) &&
         JSON.stringify(value) !== JSON.stringify(fields[name]),
     );
   };
@@ -3009,6 +3114,58 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
     selection.toggleLock();
     refreshInspector();
+  };
+
+  // Ctrl+Shift+H: the selection hidden, or shown again (docs/specs/layers-and-modes.md, item 27)
+  const toggleHide = (): void => {
+    if (shell.get().tool !== 'select' || selection.busy) {
+      return;
+    }
+
+    selection.toggleHide();
+    countHidden();
+    refreshInspector();
+  };
+
+  // "Show all": every object of the page hidden on its own shown again, one step; those whose chunk
+  // is still to come are left out
+  const showHidden = (): void => {
+    const { bricks, arrows } = hiddenOnPage();
+    const changes: EditChange[] = [
+      ...bricks
+        .filter((key) => editor.fieldsOf(key)?.hidden === true)
+        .map((key): EditChange => ({ op: 'update', id: target(key), fields: { hidden: false } })),
+      ...arrows.map((key): EditChange => ({
+        op: 'update',
+        kind: 'arrow',
+        id: arrowTarget(key),
+        fields: { hidden: false },
+      })),
+    ];
+
+    if (changes.length > 0 && !selection.busy) {
+      history.apply(changes);
+      countHidden();
+    }
+  };
+
+  const reach = async (key: string, box: Rect): Promise<boolean> => {
+    const asked = page.id;
+    const until = performance.now() + REACH_MS;
+
+    while (editor.fieldsOf(key) === undefined) {
+      if (page.id !== asked || performance.now() > until) {
+        return false;
+      }
+
+      // Again each time: a card hovered meanwhile takes its place
+      renderer.prefetch = [box];
+      renderer.requestFrame();
+      await new Promise((resolve) => setTimeout(resolve, REACH_EVERY_MS));
+    }
+
+    renderer.prefetch = [];
+    return page.id === asked;
   };
 
   // The bricks and arrows selected as the clipboard's text; nothing during a gesture or with none
@@ -3383,6 +3540,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         return true;
       }
 
+      // Ctrl+Shift+H: the selection hidden or shown (docs/specs/layers-and-modes.md, item 27)
+      if (pressed.shift && (letter === 'h' || pressed.code === 'KeyH')) {
+        toggleHide();
+        return true;
+      }
+
       // Ctrl+Alt+F: a frame drawn around the selection (docs/specs/insides.md)
       if (pressed.alt && (letter === 'f' || pressed.code === 'KeyF')) {
         moveToNewPage();
@@ -3527,12 +3690,29 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     moved();
   };
 
+  // The box of an arrow's line
+  const routeBox = (
+    key: string,
+  ): { x: number; y: number; width: number; height: number } | undefined => {
+    const drawn = editor.arrowRoute(key);
+
+    if (!drawn || drawn.count === 0) {
+      return undefined;
+    }
+
+    const points = Array.from(drawn.route.slice(0, drawn.count * 2));
+    const across = points.filter((_, i) => i % 2 === 0);
+    const down = points.filter((_, i) => i % 2 === 1);
+    const [x, y] = [Math.min(...across), Math.min(...down)];
+    return { x, y, width: Math.max(...across) - x, height: Math.max(...down) - y };
+  };
+
   const zoomToSelection = (): void => {
     let frame: { minX: number; minY: number; maxX: number; maxY: number } | undefined;
 
     // At most MAX_SELECTED bricks, read once when asked
     for (const key of selection.selected) {
-      const fields = editor.fieldsOf(key);
+      const fields = isArrowKey(key) ? routeBox(key) : editor.fieldsOf(key);
 
       if (!fields) {
         continue;
@@ -3760,6 +3940,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     group,
     ungroup,
     toggleLock,
+    toggleHide,
+    showHidden,
+    lockedOut,
+    reach,
+    onObjects,
+    pageBounds: levelBounds,
     align: tools.align,
     distribute: tools.distribute,
     selectAll: tools.selectAll,

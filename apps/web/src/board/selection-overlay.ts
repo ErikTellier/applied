@@ -318,7 +318,8 @@ export class SelectionOverlay {
       );
     }
 
-    // Each brick's frame, and the frame holding them all; grey for a locked selection
+    // Each brick's frame, and the frame holding them all; grey for a locked selection, and for one
+    // hidden, selected in the layers (docs/specs/layers-and-modes.md, item 27)
     const frames = this.frames;
     const frameColor = selection.locked ? LOCKED : SELECTED;
     frames.begin();
@@ -338,7 +339,8 @@ export class SelectionOverlay {
       // Its frame turned with it (docs/specs/rotation.md); the common one holds the turned boxes
       const rect = screenRect(fields);
       const frame = frameOutline(rect, ratio);
-      frames.rounded(frame.box, frame.radius, frame.line, frameColor, NONE, fields.angle);
+      const color = selection.isHidden(key) ? LOCKED : frameColor;
+      frames.rounded(frame.box, frame.radius, frame.line, color, NONE, fields.angle);
       alone = rect;
       const turned = turnedBox(fields);
       const topLeft = boardToScreen(view, viewport, { x: turned.minX, y: turned.minY });
@@ -351,10 +353,11 @@ export class SelectionOverlay {
     if (frames.size > 1) {
       const rect = { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
       const frame = frameOutline(rect, ratio);
-      frames.rounded(frame.box, frame.radius, frame.line, frameColor, NONE);
+      const fixed = selection.fixed;
+      frames.rounded(frame.box, frame.radius, frame.line, fixed ? LOCKED : frameColor, NONE);
 
       // A group selected alone: the handles of its frame (docs/specs/groups.md, functionality 4)
-      if (detailed && selection.group !== undefined && !selection.busy && !selection.locked) {
+      if (detailed && selection.group !== undefined && !selection.busy && !fixed) {
         this.drawHandles(rect);
       }
     }
@@ -403,8 +406,8 @@ export class SelectionOverlay {
     const single = selection.alone === undefined ? undefined : bricks.fieldsOf(selection.alone);
 
     if (single && frames.size === 1 && alone && detailed) {
-      // A locked one has neither (docs/specs/lock.md)
-      if (!single.locked) {
+      // A locked one has neither (docs/specs/lock.md), nor a hidden one
+      if (!selection.fixed) {
         this.drawHandles(alone, single.angle);
         const bottom = boardToScreen(view, viewport, { x: 0, y: turnedBox(single).maxY }).y;
         this.sizeLabel(single, alone.x + alone.width / 2, bottom);
@@ -558,7 +561,7 @@ export class SelectionOverlay {
           const label = bricks.labelOf?.(key);
 
           // A locked arrow shows no grip (docs/specs/lock.md)
-          if (!arrow.fields.locked) {
+          if (!arrow.fields.locked && !selection.isHidden(key)) {
             this.drawArrow(arrow.route, arrow.count, arrow.fields, view, viewport, label);
           }
 

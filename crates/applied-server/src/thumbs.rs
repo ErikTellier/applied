@@ -52,6 +52,7 @@ use crate::arrows::{ARROW_COLUMNS, fields_of};
 use crate::clips::{ClipBox, Clips, Frames, seen_box, shown};
 use crate::colours::board_paints;
 use crate::db::DbError;
+use crate::layers::Hidden;
 use crate::lettering::{
     FREE_TEXT_PADDING, TextFont, TextLayout, layout_rich, layout_text, measure, paint_rich,
     paint_text,
@@ -696,7 +697,8 @@ fn signature(
 const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 
-// The arrows whose start lies in an inside's region, by inside (through the partial index)
+// The arrows whose start lies in an inside's region, by inside (through the partial index), the
+// hidden ones left out (docs/specs/layers-and-modes.md)
 fn read_region_arrows(
     connection: &Connection,
 ) -> Result<HashMap<u32, Vec<(i64, ArrowFields)>>, DbError> {
@@ -705,8 +707,13 @@ fn read_region_arrows(
     ))?;
     let mut rows = statement.query([INSIDE_ORIGIN])?;
     let mut arrows: HashMap<u32, Vec<(i64, ArrowFields)>> = HashMap::new();
+    let hidden = Hidden::read(connection)?;
 
     while let Some(row) = rows.next()? {
+        if hidden.arrow(row.get(0)?) {
+            continue;
+        }
+
         let arrow = fields_of(row, 1)?;
         let inside = inside_at(arrow.start.x, arrow.start.y);
 
@@ -719,7 +726,7 @@ fn read_region_arrows(
 }
 
 // The bricks of an inside's region, in drawing order (by order, then id), with their ids: those
-// whose corner lies in it, read through the cells' index
+// whose corner lies in it, read through the cells' index, the hidden ones left out
 fn region_bricks(connection: &Connection, inside: u32) -> Result<(Vec<i64>, Bricks), DbError> {
     let (left, top) = region_corner(inside);
     let (x0, y0) = (cell_of(left), cell_of(top));
@@ -730,7 +737,7 @@ fn region_bricks(connection: &Connection, inside: u32) -> Result<(Vec<i64>, Bric
     let mut statement = connection.prepare_cached(
         "SELECT id, x, y, width, height, fill, text, text_size, shape, color, points, angle,
          (SELECT average FROM image WHERE image.hash = brick.image), inside, align, look, rich, text_px, image, shadow, ord, parent FROM brick
-         WHERE cell_y BETWEEN ?1 AND ?2 AND cell_x BETWEEN ?3 AND ?4 ORDER BY ord, id",
+         WHERE cell_y BETWEEN ?1 AND ?2 AND cell_x BETWEEN ?3 AND ?4 AND hidden = 0 ORDER BY ord, id",
     )?;
     let mut rows = statement.query(params![y0, y1, x0, x1])?;
     let mut ids = Vec::new();
@@ -2176,6 +2183,8 @@ mod tests {
             line_height: 0,
             dotted: false,
             order: None,
+            hidden: false,
+            name: String::new(),
         };
         change(&mut arrow);
 

@@ -57,7 +57,7 @@ export type Common<T> = T | 'mixed';
  * Usage:  what the inspector card shows; undefined when nothing is selected.
  * Fields:
  *   - count:     the bricks selected
- *   - name:      the first line of the text of the one brick, "" for none; undefined for several
+ *   - name:      the name given to the one brick, else the first line of its text, "" for none; undefined for several
  *   - fill, border, dashed, textSize, align: each property's common value, or 'mixed'
  *   - color:     the colour every brick and arrow selected has, or 'mixed'
  *                (docs/specs/diamond-and-colours.md)
@@ -361,7 +361,10 @@ export function inspectorStateOf(
 
   return {
     count: bricks.length,
-    name: bricks.length === 1 ? (bricks[0]?.text.split('\n', 1)[0] ?? '').trim() : undefined,
+    name:
+      bricks.length === 1
+        ? ([bricks[0]?.name, bricks[0]?.text.split('\n', 1)[0]?.trim()].find(Boolean) ?? '')
+        : undefined,
     fill: common(bricks.map((brick) => brick.fill)),
     color: common([...bricks.map((brick) => brick.color), ...arrows.map((arrow) => arrow.color)]),
     ...coloursOf(bricks, arrows),
@@ -570,6 +573,9 @@ export interface GroupingState {
   /** Whether the selection holds a locked object (docs/specs/lock.md): the look rows hidden,
    * Unlock shown. */
   locked?: boolean | undefined;
+  /** Whether all of the selection is hidden on its own (docs/specs/layers-and-modes.md): its menu
+   * then offers Show. */
+  hidden?: boolean | undefined;
 }
 
 /** What the inspector card shows: for bricks, for arrows alone, or the Pencil's settings. */

@@ -18,6 +18,8 @@ import {
   readingOrder,
   sizesOf,
   slotAt,
+  hiddenPlaces,
+  hiddenSlots,
   unpackLayout,
   withSpacing,
 } from '../src/board.layout.js';
@@ -78,6 +80,9 @@ type Row = Record<
   absolute?: number;
   clip?: number;
   layoutMore?: string;
+  // Only in the case of layers (docs/specs/layers-and-modes.md)
+  hidden?: number;
+  name?: string;
 };
 
 const read = <T>(name: string): T[] =>
@@ -147,6 +152,8 @@ describe('the shared fixtures', () => {
         bricks.absolute[i] = row.absolute ?? 0;
         bricks.clip[i] = row.clip ?? 0;
         bricks.layoutMore[i] = row.layoutMore ?? '';
+        bricks.hidden[i] = row.hidden ?? 0;
+        bricks.name[i] = row.name ?? '';
         bricks.text[i] = row.text;
         bricks.points[i] = bytesOf(row.points);
         bricks.groups[i] = row.groups;
@@ -175,12 +182,14 @@ describe('the shared fixtures', () => {
         'parent',
         'absolute',
         'clip',
+        'hidden',
       ] as const) {
         expect(Array.from(back[key]), `${fixture.name}: ${key}`).toEqual(Array.from(bricks[key]));
       }
 
       expect(back.image, fixture.name).toEqual(bricks.image);
       expect(back.layoutMore, fixture.name).toEqual(bricks.layoutMore);
+      expect(back.name, fixture.name).toEqual(bricks.name);
     }
   });
 
@@ -198,6 +207,9 @@ describe('the shared fixtures', () => {
       expect(decodeArrows(bytesOf(fixture.bytes)).arrows.map((arrow) => arrow.order)).toEqual(
         fixture.arrows.map((arrow) => arrow.order),
       );
+      expect(
+        decodeArrows(bytesOf(fixture.bytes)).arrows.map(({ hidden, name }) => ({ hidden, name })),
+      ).toEqual(fixture.arrows.map(({ hidden, name }) => ({ hidden, name })));
     }
   });
 
@@ -226,6 +238,14 @@ describe('the shared fixtures', () => {
         order: number[];
       }[];
       slots: { mode: number; x: number; y: number; children: LayoutBox[]; slot: number }[];
+      hiddens: {
+        mode: number;
+        shown: LayoutBox[];
+        hidden: { x: number; y: number }[];
+        frame: LayoutBox;
+        slots: [number, number][];
+        places?: number[];
+      }[];
       mores: { text: string; valid: boolean }[];
       spacings: {
         layout: number;
@@ -273,6 +293,18 @@ describe('the shared fixtures', () => {
 
     for (const { text, valid } of layouts.mores) {
       expect(isLayoutMore(text), text).toBe(valid);
+    }
+
+    for (const { mode, shown, hidden, frame, slots, places } of layouts.hiddens) {
+      expect(hiddenSlots(mode, shown, hidden).map(({ index, slot }) => [index, slot])).toEqual(
+        slots,
+      );
+
+      if (places) {
+        expect(hiddenPlaces(mode, places, shown, frame)).toEqual(hidden);
+        // Each read back where it was kept
+        expect(slots).toEqual(places.map((slot, index) => [index, slot]));
+      }
     }
 
     for (const { mode, x, y, children, slot } of layouts.slots) {

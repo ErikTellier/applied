@@ -9,8 +9,8 @@ use applied_contracts::chunk::{decode_chunk, encode_chunk};
 use applied_contracts::fold::fold;
 use applied_contracts::graph::{GraphLink, arrange_graph};
 use applied_contracts::layout::{
-    Flow, LayoutBox, LayoutChild, SizedChild, Spacing, pack_layout, place_children, place_sized,
-    read_order, sizes_of, slot_at, unpack_layout, with_spacing,
+    Flow, LayoutBox, LayoutChild, SizedChild, Spacing, hidden_places, hidden_slots, pack_layout,
+    place_children, place_sized, read_order, sizes_of, slot_at, unpack_layout, with_spacing,
 };
 use applied_contracts::layout_more::{LayoutMore, format_more, is_layout_more, parse_more};
 use applied_contracts::look::{LookBox, LookPoint, anchor_on, look_distance, outline};
@@ -126,6 +126,8 @@ fn encodes_each_chunk_to_the_bytes_recorded() {
                 absolute: row["absolute"].as_u64().unwrap_or_default() as u8,
                 clip: row["clip"].as_u64().unwrap_or_default() as u8,
                 layout_more: row["layoutMore"].as_str().unwrap_or_default().to_owned(),
+                hidden: row["hidden"].as_u64().unwrap_or_default() as u8,
+                name: row["name"].as_str().unwrap_or_default().to_owned(),
             });
         }
 
@@ -173,6 +175,8 @@ fn encodes_each_chunk_to_the_bytes_recorded() {
         assert_eq!(decoded.bricks.absolute, bricks.absolute, "{name}");
         assert_eq!(decoded.bricks.clip, bricks.clip, "{name}");
         assert_eq!(decoded.bricks.layout_more, bricks.layout_more, "{name}");
+        assert_eq!(decoded.bricks.hidden, bricks.hidden, "{name}");
+        assert_eq!(decoded.bricks.name, bricks.name, "{name}");
         assert_eq!(decoded.bricks.color, bricks.color, "{name}");
         assert_eq!(decoded.bricks.image, bricks.image, "{name}");
     }
@@ -231,6 +235,8 @@ fn encodes_each_arrows_snapshot_to_the_bytes_recorded() {
                 dotted: arrow["dotted"].as_bool().unwrap_or(false),
                 // Left out for an arrow over every brick (docs/specs/layouts-without-limits.md)
                 order: arrow["order"].as_u64().map(|order| order as u32),
+                hidden: arrow["hidden"].as_bool().unwrap_or_default(),
+                name: arrow["name"].as_str().unwrap_or_default().to_owned(),
             })
             .collect();
 
@@ -349,6 +355,12 @@ fn change_json(change: &BoardChange) -> Value {
             if !brick.layout_more.is_empty() {
                 fields.insert("layoutMore".into(), json!(brick.layout_more));
             }
+            if brick.hidden {
+                fields.insert("hidden".into(), json!(true));
+            }
+            if !brick.name.is_empty() {
+                fields.insert("name".into(), json!(brick.name));
+            }
             Value::Object(change)
         })
         .unwrap(),
@@ -377,6 +389,8 @@ fn change_json(change: &BoardChange) -> Value {
                 fields.points.as_deref().map(|v| json!(to_base64(v))),
             );
             put("order", fields.order.map(|v| json!(v)));
+            put("hidden", fields.hidden.map(|v| json!(v)));
+            put("name", fields.name.as_ref().map(|v| json!(v)));
             put("groups", fields.groups.as_ref().map(|v| json!(v)));
             put("angle", fields.angle.map(json_number));
             put("locked", fields.locked.map(|v| json!(v)));
@@ -402,6 +416,8 @@ fn change_json(change: &BoardChange) -> Value {
             put("absolute", fields.absolute.map(|v| json!(v)));
             put("clip", fields.clip.map(|v| json!(v)));
             put("layoutMore", fields.layout_more.as_ref().map(|v| json!(v)));
+            put("hidden", fields.hidden.map(|v| json!(v)));
+            put("name", fields.name.as_ref().map(|v| json!(v)));
 
             json!({ "op": "update", "id": id, "fields": patch })
         }
@@ -440,6 +456,12 @@ fn change_json(change: &BoardChange) -> Value {
             if let Some(order) = arrow.order {
                 fields.insert("order".into(), json!(order));
             }
+            if arrow.hidden {
+                fields.insert("hidden".into(), json!(true));
+            }
+            if !arrow.name.is_empty() {
+                fields.insert("name".into(), json!(arrow.name));
+            }
             Value::Object(change)
         })
         .unwrap(),
@@ -469,6 +491,8 @@ fn change_json(change: &BoardChange) -> Value {
             put("lineHeight", fields.line_height.map(|v| json!(v)));
             put("dotted", fields.dotted.map(|v| json!(v)));
             put("order", fields.order.map(|v| json!(v)));
+            put("hidden", fields.hidden.map(|v| json!(v)));
+            put("name", fields.name.as_ref().map(|v| json!(v)));
 
             json!({ "op": "update", "kind": "arrow", "id": id, "fields": patch })
         }
@@ -649,6 +673,27 @@ fn places_each_layout_reads_each_order_and_finds_each_slot_as_recorded() {
             case["valid"].as_bool().unwrap(),
             "{text}"
         );
+    }
+
+    for case in layouts["hiddens"].as_array().unwrap() {
+        let mode = number(&case["mode"]) as u32;
+        let shown = boxes_of(&case["shown"]);
+        let hidden: Vec<(f64, f64)> = case["hidden"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|place| (number(&place["x"]), number(&place["y"])))
+            .collect();
+
+        assert_eq!(json!(hidden_slots(mode, &shown, &hidden)), case["slots"]);
+
+        if let Some(places) = case["places"].as_array() {
+            let slots: Vec<usize> = places.iter().map(|slot| number(slot) as usize).collect();
+            assert_eq!(
+                hidden_places(mode, &slots, &shown, &box_of(&case["frame"])),
+                hidden
+            );
+        }
     }
 
     for case in layouts["slots"].as_array().unwrap() {

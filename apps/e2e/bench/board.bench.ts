@@ -2616,10 +2616,10 @@ async function htmlDragFrames(
         };
 
         if (
-          point.x < rect.left + 150 ||
-          point.x > rect.right - 150 ||
-          point.y < rect.top + 150 ||
-          point.y > rect.bottom - 250
+          point.x < rect.left + 60 ||
+          point.x > rect.right - 60 ||
+          point.y < rect.top + 60 ||
+          point.y > rect.bottom - 60
         ) {
           continue;
         }
@@ -4739,4 +4739,192 @@ test('layouts-without-limits.md: panning and zooming over 10 000 frames of 5 000
     framesOf('large-zoom', zoomed),
   );
   expectSmooth(zoomed);
+});
+
+// The layers' scenarios (docs/specs/layers-and-modes.md, Performance): the browser in Advanced, where the
+// layers are shown, before the page opens
+async function inAdvanced(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    localStorage.setItem('applied.mode', 'advanced');
+  });
+}
+
+// A block of layers is aimed at under this (the spec's Performance)
+const LAYERS_BLOCK_MAX_MS = 50;
+
+test('layers-and-modes.md: the layers of a page of 1 000 000 scrolled from top to bottom', async ({
+  page,
+}, testInfo) => {
+  await ensureBoard(BENCH_1M, 1_000_000);
+  await inAdvanced(page);
+  await warmUp(page, BENCH_1M);
+
+  // Opened as fast as in Simplified, which the first scenarios measure
+  const { squares } = await sampleOpenings(page, BENCH_1M);
+  record(
+    testInfo,
+    'layers. 1 000 000, cold, in Advanced: every brick',
+    describeTimes(squares),
+    timesOf('layers-open-cold', squares),
+  );
+  expect.soft(median(squares)).toBeLessThanOrEqual(COLD_SQUARES_MAX_MS);
+
+  await page.goto(`${BENCH_1M.baseUrl}/?stats`);
+  await markTime(page, SQUARES_MARK);
+  const tree = page.getByRole('tree', { name: 'Layers of the page' });
+  await expect(tree.getByRole('treeitem').first()).toBeVisible();
+
+  const measured = await page.evaluate(async (duration) => {
+    const list = document.querySelector('[aria-label="Layers of the page"]');
+
+    if (!list) {
+      throw new Error('No layers');
+    }
+
+    performance.clearResourceTimings();
+    performance.setResourceTimingBufferSize(10_000);
+    const bottom = list.scrollHeight - list.clientHeight;
+    const frames = await new Promise<number[]>((resolve) => {
+      const recorded: number[] = [];
+      requestAnimationFrame((first) => {
+        let last = first;
+        const tick = (now: number): void => {
+          recorded.push(now - last);
+          last = now;
+          list.scrollTop = bottom * Math.min(1, (now - first) / duration);
+
+          if (now - first >= duration) {
+            resolve(recorded);
+          } else {
+            requestAnimationFrame(tick);
+          }
+        };
+        requestAnimationFrame(tick);
+      });
+    });
+    // At rest at the bottom: how long until its rows are there
+    const still = performance.now();
+
+    while (list.querySelector('.layers-waiting') || !list.querySelector('[role="treeitem"]')) {
+      if (performance.now() - still > 10_000) {
+        throw new Error('The last rows never came');
+      }
+
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+
+    const filled = performance.now() - still;
+    // Single blocks then, one at a time, across the page
+    const blocks: number[] = [];
+    const [asked] = performance
+      .getEntriesByType('resource')
+      .filter(({ name }) => name.includes('/layers?'));
+
+    if (!asked) {
+      throw new Error('No block read');
+    }
+
+    for (let at = 0; at < 20; at += 1) {
+      const url = new URL(asked.name);
+      url.searchParams.set('from', String(at * 50_000));
+      const start = performance.now();
+      await (await fetch(url)).json();
+      blocks.push(performance.now() - start);
+    }
+
+    return { frames, filled, blocks, rows: list.scrollHeight };
+  }, PLAY_MS);
+
+  const frames = summarize(measured.frames);
+  record(
+    testInfo,
+    'layers. 1 000 000: the layers scrolled from top to bottom',
+    `${describeFrames(frames)}, the last rows ${measured.filled.toFixed(0)} ms after the scroll stopped`,
+    framesOf('layers-scroll', frames),
+  );
+  record(
+    testInfo,
+    'layers. 1 000 000: one block of 200 rows read, anywhere on the page',
+    describeTimes(measured.blocks),
+    timesOf('layers-block', measured.blocks),
+  );
+  expectSmooth(frames);
+  expect.soft(median(measured.blocks)).toBeLessThanOrEqual(LAYERS_BLOCK_MAX_MS);
+});
+
+// A frame with no layout, 1 000 bricks in it
+const HIDDEN_FRAME: LayoutMade = {
+  count: LIVE_BATCH,
+  columns: 25,
+  cell: { width: 80, height: 40 },
+  layout: 0,
+  layoutMore: '',
+  handSized: true,
+};
+
+test('layers-and-modes.md: a frame of 1 000 hidden and shown at every frame on 1 000 000', async ({
+  page,
+}, testInfo) => {
+  await inAdvanced(page);
+  const bricks = await makeLayoutGrid(page, HIDDEN_FRAME);
+
+  try {
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as LayoutHooks).__board.pending), {
+        timeout: 30_000,
+      })
+      .toBe(0);
+    const measured = await page.evaluate(async (duration) => {
+      const hooks = window as unknown as LayoutHooks & {
+        __board: { childrenOf: (key: string) => string[]; idOf: (key: string) => number };
+      };
+      const editor = hooks.__board;
+      const [key = ''] = hooks.__selection.selected;
+      const id = editor.idOf(key);
+      const held = editor.childrenOf(key).length;
+      let missed = 0;
+      let hidden = false;
+      let pressed: number | undefined;
+      const frames = await new Promise<number[]>((resolve) => {
+        const recorded: number[] = [];
+        requestAnimationFrame((first) => {
+          let last = first;
+          const tick = (now: number): void => {
+            recorded.push(now - last);
+            last = now;
+
+            if (pressed !== undefined && editor.drawnEdits < pressed) {
+              missed += 1;
+            }
+
+            if (now - first >= duration) {
+              resolve(recorded);
+              return;
+            }
+
+            hidden = !hidden;
+            editor.apply([{ op: 'update', id, fields: { hidden } }]);
+            pressed = editor.edits;
+            requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        });
+      });
+
+      return { frames, missed, held };
+    }, PLAY_MS);
+
+    const frames = summarize(measured.frames);
+    record(
+      testInfo,
+      `layers. 1 000 000: a frame of ${String(measured.held)} bricks hidden and shown every frame`,
+      `${describeFrames(frames)}, ${String(measured.missed)} not drawn at the next frame`,
+      framesOf('layers-hide', frames),
+    );
+    expectSmooth(frames);
+    expect.soft(measured.held).toBe(LIVE_BATCH);
+    expect.soft(measured.missed).toBe(0);
+  } finally {
+    await removeLayoutGrid(page, bricks);
+  }
 });

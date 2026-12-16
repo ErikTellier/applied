@@ -60,6 +60,9 @@
 // then zero to three bytes to a multiple of 4; then, for each with bit 2 in their order, the length
 // of its settings in bytes (u16) and the settings, zero to three bytes ending the chunk on a multiple
 // of 4. A chunk with no such brick holds what it held before that bit, so the version did not change.
+// The same list holds the bricks hidden and those given a name (docs/specs/layers-and-modes.md): bit 3
+// a hidden one, bit 4 one with a name, which follows its settings (or stands in their place) written
+// as they are. A chunk with neither is byte for byte what it was.
 
 use crate::brick::{
     BORDER_WIDTHS, Bricks, DASH_DOTTED, FIRST_BOARD_COLOR, MAX_ALIGN, MAX_BRICK_SIDE, MAX_FONT,
@@ -97,6 +100,12 @@ pub const CHUNK_VERSION_BEFORE_EXTRAS: u32 = 20;
 
 // The extras' fit bit marking a dotted border
 const DOTTED_FIT: u8 = 2;
+
+// The flags of a brick the parents' list holds, past its placing: settings past the packed layout, a
+// brick hidden, one with a name
+const PLACING_MORE: u8 = 4;
+const PLACING_HIDDEN: u8 = 8;
+const PLACING_NAMED: u8 = 16;
 
 /// The version before the free sizes (docs/specs/free-values.md): no sizes after the paints.
 pub const CHUNK_VERSION_BEFORE_SIZES: u32 = 19;
@@ -472,11 +481,16 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
         .filter(|&i| f64::from(bricks.width[i].max(bricks.height[i])) > MAX_USUAL_SIDE)
         .collect();
 
-    // The bricks a frame holds, the frames that clip and the layouts' settings past the packed ones,
-    // in the chunk's order (docs/specs/layouts-without-limits.md)
+    // The bricks a frame holds, the frames that clip, the layouts' settings past the packed ones
+    // (docs/specs/layouts-without-limits.md), the bricks hidden and the named ones
+    // (docs/specs/layers-and-modes.md), in the chunk's order
     let held: Vec<usize> = (0..count)
         .filter(|&i| {
-            bricks.parent[i] != 0 || bricks.clip[i] != 0 || !bricks.layout_more[i].is_empty()
+            bricks.parent[i] != 0
+                || bricks.clip[i] != 0
+                || !bricks.layout_more[i].is_empty()
+                || bricks.hidden[i] != 0
+                || !bricks.name[i].is_empty()
         })
         .collect();
 
@@ -496,7 +510,7 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
     let mores_at = parents_end(parents_at, held.len());
     let mores: usize = held
         .iter()
-        .map(|&i| bricks.layout_more[i].len())
+        .flat_map(|&i| [bricks.layout_more[i].len(), bricks.name[i].len()])
         .filter(|&length| length > 0)
         .map(|length| 2 + length)
         .sum();
@@ -769,13 +783,18 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
             bricks.absolute[i]
         };
         let more = bricks.layout_more[i].as_bytes();
-        out[parents_at + 4 + held.len() * 8 + k] =
-            absolute | (bricks.clip[i] << 1) | (u8::from(!more.is_empty()) << 2);
+        let name = bricks.name[i].as_bytes();
+        // Bit 3 a brick hidden, bit 4 one with a name
+        out[parents_at + 4 + held.len() * 8 + k] = absolute
+            | (bricks.clip[i] << 1)
+            | (u8::from(!more.is_empty()) * PLACING_MORE)
+            | (bricks.hidden[i] * PLACING_HIDDEN)
+            | (u8::from(!name.is_empty()) * PLACING_NAMED);
 
-        if !more.is_empty() {
-            out[more_at..more_at + 2].copy_from_slice(&(more.len() as u16).to_le_bytes());
-            out[more_at + 2..more_at + 2 + more.len()].copy_from_slice(more);
-            more_at += 2 + more.len();
+        for text in [more, name].into_iter().filter(|text| !text.is_empty()) {
+            out[more_at..more_at + 2].copy_from_slice(&(text.len() as u16).to_le_bytes());
+            out[more_at + 2..more_at + 2 + text.len()].copy_from_slice(text);
+            more_at += 2 + text.len();
         }
     }
 
@@ -1031,20 +1050,28 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
     } else {
         length
     };
-    // Where the settings past the packed layouts are, one for each brick flagged
-    let mut mores: Vec<(usize, &[u8])> = Vec::new();
+    // Where the settings past the packed layouts are, then the names, one for each brick flagged
+    let mut mores: Vec<(usize, u8, &[u8])> = Vec::new();
     let mut length = mores_at;
 
     if bytes.len() > mores_at {
         for k in 0..parents {
-            if bytes[parents_at + 4 + parents * 8 + k] & 4 != 0 {
-                let more = bytes
+            let placing = bytes[parents_at + 4 + parents * 8 + k];
+
+            for bit in [PLACING_MORE, PLACING_NAMED] {
+                if placing & bit == 0 {
+                    continue;
+                }
+
+                let text = bytes
                     .get(length..length + 2)
                     .map(|size| usize::from(u16::from_le_bytes([size[0], size[1]])))
                     .and_then(|size| bytes.get(length + 2..length + 2 + size))
-                    .ok_or_else(|| ChunkError("A chunk without its layouts' settings.".into()))?;
-                mores.push((k, more));
-                length += 2 + more.len();
+                    .ok_or_else(|| {
+                        ChunkError("A chunk without its layouts' settings or its names.".into())
+                    })?;
+                mores.push((k, bit, text));
+                length += 2 + text.len();
             }
         }
 
@@ -1189,6 +1216,7 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
         bricks.look.push(0);
         bricks.push_extras(0, 0, 0, 0, 0, None);
         bricks.push_parent(0, 0, 0, "");
+        bricks.push_layer(0, "");
     }
 
     for k in 0..insides {
@@ -1322,12 +1350,19 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
         let placing = bytes[parents_at + 4 + parents * 8 + k];
         bricks.absolute[i] = placing & 1;
         bricks.clip[i] = (placing >> 1) & 1;
+        bricks.hidden[i] = u8::from(placing & PLACING_HIDDEN != 0);
     }
 
-    for (k, more) in mores {
-        bricks.layout_more[get_u32(bytes, parents_at + 4 + k * 4) as usize] =
-            String::from_utf8(more.to_vec())
-                .map_err(|_| ChunkError("A layout's settings that are no text.".into()))?;
+    for (k, bit, text) in mores {
+        let i = get_u32(bytes, parents_at + 4 + k * 4) as usize;
+        let text = String::from_utf8(text.to_vec())
+            .map_err(|_| ChunkError("A layout's settings or a name that are no text.".into()))?;
+
+        if bit == PLACING_NAMED {
+            bricks.name[i] = text;
+        } else {
+            bricks.layout_more[i] = text;
+        }
     }
 
     Ok(DecodedChunk {
@@ -1466,6 +1501,8 @@ mod tests {
             absolute: 0,
             clip: 0,
             layout_more: String::new(),
+            hidden: 0,
+            name: String::new(),
         });
         bricks.push(&Brick {
             x: 32767.5,
@@ -1505,6 +1542,8 @@ mod tests {
             absolute: 0,
             clip: 0,
             layout_more: String::new(),
+            hidden: 0,
+            name: String::new(),
         });
         bricks.push(&Brick {
             x: 5000.0,
@@ -1946,6 +1985,20 @@ mod tests {
         assert_eq!(bytes.len() % 4, 0);
         assert_eq!(decode_chunk(&bytes).unwrap().bricks, held);
         assert!(decode_chunk(&bytes[..bytes.len() - 4]).is_err());
+
+        // A hidden brick, one given a name, and both beside the settings
+        // (docs/specs/layers-and-modes.md)
+        held.hidden[1] = 1;
+        held.name[1] = "Étape 1".into();
+        held.name[0] = "Écran".into();
+        let bytes = encode_chunk(0, 0, &held, &[11, 3, 10]).unwrap();
+        assert_eq!(decode_chunk(&bytes).unwrap().bricks, held);
+        let mut hidden = two();
+        hidden.hidden[0] = 1;
+        let bytes = encode_chunk(0, 0, &hidden, &[11, 3, 10]).unwrap();
+        // An index, an id and a flag, then three bytes to a multiple of 4
+        assert_eq!(bytes.len() - plain.len(), 12);
+        assert_eq!(decode_chunk(&bytes).unwrap().bricks, hidden);
 
         // Version 23 ends with its large bricks
         let mut v23 = plain;

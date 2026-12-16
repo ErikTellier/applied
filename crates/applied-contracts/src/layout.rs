@@ -1358,6 +1358,99 @@ pub fn slot_at(mode: u32, children: &[LayoutBox], x: f64, y: f64) -> usize {
         .count()
 }
 
+/// How far before the child that follows it a hidden child is kept, in board units: the step places
+/// are stored by, so that the order still reads from where each is.
+pub const HIDDEN_STEP: f64 = 1.0 / 32.0;
+
+/// hidden_slots
+///
+/// Args:    mode: a layout's mode, not LAYOUT_NONE; shown: the boxes of the children shown, in their
+///          order; hidden: the hidden ones' places
+/// Returns: the hidden ones in their order, each as its index among them and how many of the shown
+///          come before it
+/// Purpose: a hidden child leaves its slot and takes it back when it is shown
+///          (docs/specs/layers-and-modes.md, item 27): the layout keeps it a HIDDEN_STEP before the
+///          child that follows it (hidden_places), where it is found here; one the layout has not
+///          placed yet is read where it lies
+pub fn hidden_slots(mode: u32, shown: &[LayoutBox], hidden: &[(f64, f64)]) -> Vec<(usize, usize)> {
+    let column = mode == LAYOUT_COLUMN;
+    // Along the layout's axis, then across it
+    let axes = |x: f64, y: f64| if column { (y, x) } else { (x, y) };
+    let reach = (hidden.len() as f64 + 0.5) * HIDDEN_STEP;
+    let mut slots: Vec<(usize, usize)> = hidden
+        .iter()
+        .enumerate()
+        .map(|(index, &(x, y))| {
+            let (along, across) = axes(x, y);
+            let mut found = None;
+            let mut nearest = reach;
+
+            for (i, child) in shown.iter().enumerate() {
+                let (child_along, child_across) = axes(child.x, child.y);
+                let before = child_along - along;
+
+                if before > 0.0
+                    && before < nearest
+                    && (child_across - across).abs() < HIDDEN_STEP / 2.0
+                {
+                    found = Some(i);
+                    nearest = before;
+                }
+            }
+
+            (index, found.unwrap_or_else(|| slot_at(mode, shown, x, y)))
+        })
+        .collect();
+
+    slots.sort_by(|a, b| {
+        let along = |index: usize| axes(hidden[index].0, hidden[index].1).0;
+
+        a.1.cmp(&b.1)
+            .then(along(a.0).total_cmp(&along(b.0)))
+            .then(a.0.cmp(&b.0))
+    });
+
+    slots
+}
+
+/// hidden_places
+///
+/// Args:    mode: a layout's mode, not LAYOUT_NONE; slots: the hidden children in their order, as
+///          how many of the shown come before each; shown: the boxes the layout gave those; frame:
+///          its own box
+/// Returns: the place of each hidden child: HIDDEN_STEP before the one that follows it, hidden or
+///          not; the last ones after the last child's end, in the frame's corner when none is shown
+pub fn hidden_places(
+    mode: u32,
+    slots: &[usize],
+    shown: &[LayoutBox],
+    frame: &LayoutBox,
+) -> Vec<(f64, f64)> {
+    let column = mode == LAYOUT_COLUMN;
+    let moved = |(x, y): (f64, f64), by: f64| if column { (x, y + by) } else { (x + by, y) };
+    let end = shown.last().map_or((frame.x, frame.y), |last| {
+        moved(
+            (last.x, last.y),
+            if column { last.height } else { last.width },
+        )
+    });
+
+    slots
+        .iter()
+        .enumerate()
+        .map(|(k, slot)| match shown.get(*slot) {
+            Some(next) => {
+                let left = slots[k..].iter().filter(|other| *other == slot).count();
+                moved((next.x, next.y), -(left as f64) * HIDDEN_STEP)
+            }
+            None => {
+                let first = slots.iter().position(|other| other == slot).unwrap_or(k);
+                moved(end, (k - first + 1) as f64 * HIDDEN_STEP)
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

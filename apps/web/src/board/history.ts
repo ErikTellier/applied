@@ -122,6 +122,9 @@ const FIELDS: readonly (keyof BrickFields)[] = [
   'absolute',
   'clip',
   'layoutMore',
+  // Hidden and named in the layers (docs/specs/layers-and-modes.md): undone as any other change
+  'hidden',
+  'name',
 ];
 
 // The value a field has when a brick's fields leave it out: a brick made before the portals has
@@ -145,6 +148,8 @@ const ABSENT: Partial<Record<keyof BrickFields, unknown>> = {
   absolute: false,
   clip: false,
   layoutMore: '',
+  hidden: false,
+  name: '',
 };
 
 const ARROW_FIELDS: readonly (keyof PageArrow)[] = [
@@ -169,6 +174,9 @@ const ARROW_FIELDS: readonly (keyof PageArrow)[] = [
   'dotted',
   // Its place among the bricks (docs/specs/layouts-without-limits.md, item 10)
   'order',
+  // Hidden and named in the layers (docs/specs/layers-and-modes.md)
+  'hidden',
+  'name',
 ];
 
 // The value an arrow's field has when its fields leave it out: an arrow made before the POCs has
@@ -179,6 +187,8 @@ const ARROW_ABSENT: Partial<Record<keyof PageArrow, unknown>> = {
   lineHeight: 0,
   dotted: false,
   order: null,
+  hidden: false,
+  name: '',
 };
 
 const isArrow = (state: State): state is PageArrow => 'start' in state;
@@ -314,6 +324,10 @@ export class History implements SelectionEditor {
 
   frameOf(key: string): string | undefined {
     return this.editor.frameOf?.(key);
+  }
+
+  hides(key: string): boolean {
+    return this.editor.hides?.(key) ?? false;
   }
 
   childrenOf(frame: string): string[] {

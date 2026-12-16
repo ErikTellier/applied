@@ -28,6 +28,8 @@ import {
   packLayout,
   placeChildren,
   readingOrder,
+  hiddenPlaces,
+  hiddenSlots,
   sizesOf,
   slotAt,
   storedSizes,
@@ -95,6 +97,7 @@ function chunkCase(
   large = false,
   held = false,
   more = false,
+  layered = false,
 ) {
   const next = random(seed);
   const size = 32768;
@@ -265,6 +268,16 @@ function chunkCase(
     if (more && i % 3 !== 0) {
       row.layoutMore = ['wrap:1 gap:600', 'align:2', 'pad:1,2,3,4 tracks:240,s,h'][(i >> 1) % 3];
     }
+
+    // Bricks hidden and bricks named (docs/specs/layers-and-modes.md), in their case alone, some in
+    // a frame and some not
+    if (layered && i % 3 === 0) {
+      row.hidden = 1;
+    }
+
+    if (layered && i % 4 !== 1) {
+      row.name = ['Buy button', 'Écran d’accueil', '🚀 Launch', 'x'.repeat(200)][(i >> 2) % 4];
+    }
   });
   // In drawing order: by order, then by id
   rows.sort((a, b) => a.order - b.order || a.id - b.id);
@@ -307,6 +320,7 @@ function chunkCase(
       'parent',
       'absolute',
       'clip',
+      'hidden',
     ]) {
       bricks[key][i] = row[key] ?? 0;
     }
@@ -315,6 +329,7 @@ function chunkCase(
     bricks.image[i] = row.image;
     bricks.rich[i] = row.rich ?? 0;
     bricks.layoutMore[i] = row.layoutMore ?? '';
+    bricks.name[i] = row.name ?? '';
 
     bricks.text[i] = row.text;
     bricks.points[i] = Buffer.from(row.points, 'base64');
@@ -443,6 +458,26 @@ const chunks = [
     true,
     true,
   ),
+  // Bricks hidden and named, among children and layouts' settings (docs/specs/layers-and-modes.md)
+  chunkCase(
+    'layers',
+    2,
+    3,
+    25,
+    14,
+    0,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    true,
+    true,
+  ),
 ];
 
 // The labels the arrows' cases draw from: none, short, accented, wrapped, beyond the BMP
@@ -498,6 +533,15 @@ function arrowsCase(name, count, seed, origin = 0) {
     // A place among the bricks (docs/specs/layouts-without-limits.md, step 2)
     if (i % 4 === 0) {
       arrow.order = (i * 104_729) % 4_194_304;
+    }
+
+    // Hidden and named arrows (docs/specs/layers-and-modes.md)
+    if (i % 8 === 3) {
+      arrow.hidden = true;
+    }
+
+    if (i % 8 === 3 || i % 8 === 6) {
+      arrow.name = ['To the server', 'Réponse ✓'][(i >> 3) % 2];
     }
   });
 
@@ -910,6 +954,34 @@ const bodies = [
   update({ layoutMore: '' }),
   update({ layoutMore: 'gap:8 wrap:1' }),
   update({ layoutMore: 8 }),
+  // An object hidden and one named (docs/specs/layers-and-modes.md)
+  update({ hidden: true, name: 'Buy button' }),
+  update({ hidden: false, name: '' }),
+  update({ hidden: 1 }),
+  update({ name: 8 }),
+  update({ name: 'Two\nlines' }),
+  update({ name: 'é'.repeat(200) }),
+  update({ name: 'é'.repeat(201) }),
+  {
+    changes: [
+      {
+        op: 'create',
+        ref: 'f',
+        brick: { ...brick, shape: 5, width: 800, height: 600, name: 'Screen' },
+      },
+    ],
+  },
+  {
+    changes: [
+      { op: 'create', ref: 'a', brick: { ...brick, hidden: true, name: 'Button' } },
+      { op: 'create', ref: 'b', brick: { ...brick, hidden: false, name: '' } },
+      { op: 'create', kind: 'arrow', ref: 'r', arrow: { ...arrow, hidden: true, name: 'Reply' } },
+      { op: 'create', kind: 'arrow', ref: 's', arrow: { ...arrow, hidden: false, name: '' } },
+      { op: 'update', kind: 'arrow', id: 3, fields: { hidden: true, name: 'Reply' } },
+    ],
+  },
+  { changes: [{ op: 'update', kind: 'arrow', id: 3, fields: { name: null } }] },
+  { changes: [{ op: 'update', kind: 'arrow', id: 3, fields: { hidden: 'no' } }] },
   {
     changes: [
       {
@@ -1612,6 +1684,38 @@ for (const one of layoutCases.filter(({ more }) => more !== undefined)) {
     order: readingOrder(layout.mode, placed, flow),
   });
 }
+// Hidden children (docs/specs/layers-and-modes.md): where the layout keeps them among those shown,
+// and the slots read back from there; then one read where it lay before it was hidden
+const hiddenFrame = { x: 0, y: 0, width: 400, height: 400 };
+const inColumn = [0, 48, 96].map((y) => ({ x: 8, y, width: 100, height: 40 }));
+const inRow = [0, 110, 220].map((x, i) => ({ x, y: i * 4, width: 100, height: 40 - i * 8 }));
+const hiddens = [
+  ...[
+    [1, inColumn, [0, 0, 2, 3, 3]],
+    [2, inRow, [1, 1, 1, 2, 3]],
+    [3, [...inRow, ...inRow.map((box) => ({ ...box, y: box.y + 60 }))], [0, 3, 3, 4, 6]],
+    [1, [], [0, 0]],
+  ].map(([mode, shown, slots]) => ({
+    mode,
+    shown,
+    hidden: hiddenPlaces(mode, slots, shown, hiddenFrame),
+    places: slots,
+  })),
+  {
+    mode: 1,
+    shown: inColumn,
+    hidden: [
+      { x: 8, y: 300 },
+      { x: 8, y: 47 },
+      { x: 60, y: 90 },
+    ],
+  },
+  { mode: 2, shown: inRow, hidden: [{ x: 109, y: 0 }] },
+].map((one) => ({
+  ...one,
+  frame: hiddenFrame,
+  slots: hiddenSlots(one.mode, one.shown, one.hidden).map(({ index, slot }) => [index, slot]),
+}));
 // A layout's gap, padding and columns set, one after the other on the same layout
 let spaced = { layout: unpackLayout(packLayout(column(0, 0, 2))), more: parseMore('align:2') };
 const spacings = [
@@ -1640,7 +1744,7 @@ const spacings = [
     spaced: { layout: packLayout(spaced.layout), more: formatMore(spaced.more) },
   };
 });
-const layouts = { places: layoutCases, orders, slots, mores: layoutMores, spacings };
+const layouts = { places: layoutCases, orders, slots, hiddens, mores: layoutMores, spacings };
 
 // The graph layouts' cases (docs/specs/auto-layout.md): a frame, its layout, its children's boxes
 // in their reading order and the links between them, and what arrangeGraph gives

@@ -23,7 +23,7 @@ import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import type { BrickFields } from '@applied/contracts/change';
 import { opacityOf } from '@applied/contracts/look';
 import { extraIndexAt, textAt, type TextBlock } from './chunk-load.js';
-import { seenRect, seenThrough, type ClipBox } from './clips.js';
+import { hiddenBy, seenRect, seenThrough, type ClipBox } from './clips.js';
 import {
   angleAt,
   holds,
@@ -208,7 +208,7 @@ export interface HitSource {
   largeChunks?: () => Iterable<BakedChunk>;
   readonly all: Iterable<{ key: string; fields: BrickFields | null; rank: number }>;
   readonly clips?: { readonly clipping: number };
-  clipsAt?: (key: string, parent: BrickFields['parent']) => readonly ClipBox[];
+  clipsAt?: (key: string, brick: Pick<BrickFields, 'parent' | 'hidden'>) => readonly ClipBox[];
   clipsIn?: (chunk: BakedChunk, index: number) => readonly ClipBox[];
 }
 
@@ -221,7 +221,7 @@ const chunkClips = (source: HitSource, chunk: BakedChunk): HitSource['clipsIn'] 
 const liveClips = (
   source: HitSource,
   brick: { key: string; fields: BrickFields | null },
-): readonly ClipBox[] => source.clipsAt?.(brick.key, brick.fields?.parent) ?? NO_CLIPS;
+): readonly ClipBox[] => (brick.fields && source.clipsAt?.(brick.key, brick.fields)) ?? NO_CLIPS;
 
 /**
  * Hit
@@ -533,6 +533,12 @@ export function bricksMeeting(
     const fields = brick.fields;
 
     if (fields && brick.rank >= ranks.min && brick.rank <= ranks.max && meets(fields, rect)) {
+      const clips = liveClips(source, brick);
+
+      if (hiddenBy(clips)) {
+        continue;
+      }
+
       found.push({
         key: brick.key,
         rank: brick.rank,
@@ -540,7 +546,7 @@ export function bricksMeeting(
         chunk: undefined,
         index: -1,
         fields,
-        clips: liveClips(source, brick),
+        clips,
       });
     }
   }
@@ -616,6 +622,12 @@ function meetingInChunk(
         ? x <= rect.maxX && y <= rect.maxY && x + width >= rect.minX && y + height >= rect.minY
         : meets({ x, y, width, height, angle }, rect)
     ) {
+      const clips = clipsIn?.(chunk, i) ?? NO_CLIPS;
+
+      if (hiddenBy(clips)) {
+        continue;
+      }
+
       found.push({
         key: keyOf(chunk.ids[i] ?? 0),
         rank: chunk.order[i] ?? 0,
@@ -629,7 +641,7 @@ function meetingInChunk(
         chunk,
         index: i,
         fields: undefined,
-        clips: clipsIn?.(chunk, i) ?? NO_CLIPS,
+        clips,
       });
     }
   }

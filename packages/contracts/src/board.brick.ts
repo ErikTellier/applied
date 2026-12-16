@@ -782,6 +782,9 @@ export function insideAt(x: number, y: number): number {
 /** The longest text of a brick, in characters (code points). */
 export const MAX_TEXT_LENGTH = 5000;
 
+/** The longest name of a brick or of an arrow, in characters (docs/specs/layers-and-modes.md). */
+export const MAX_NAME_LENGTH = 200;
+
 /**
  * Bricks
  *
@@ -836,6 +839,8 @@ export const MAX_TEXT_LENGTH = 5000;
  *   - clip:          1 for a frame that clips what it holds, 0 otherwise
  *   - layoutMore:    what its layout says past its number, and what it asks of its frame's
  *                    (board.layout-more.ts), '' for none
+ *   - hidden:        1 for a brick hidden, 0 otherwise (docs/specs/layers-and-modes.md)
+ *   - name:          the name it was given in the layers, '' for none
  *
  * x and y are float64: a brick in an inside lies past INSIDE_ORIGIN, where a float32 no longer
  * holds a 1/32 unit.
@@ -879,6 +884,8 @@ export interface Bricks {
   readonly absolute: Uint8Array<ArrayBuffer>;
   readonly clip: Uint8Array<ArrayBuffer>;
   readonly layoutMore: string[];
+  readonly hidden: Uint8Array<ArrayBuffer>;
+  readonly name: string[];
 }
 
 // The points of a brick that is not a stroke, shared
@@ -937,5 +944,7 @@ export function allocateBricks(count: number): Bricks {
     absolute: new Uint8Array(count),
     clip: new Uint8Array(count),
     layoutMore: new Array<string>(count).fill(''),
+    hidden: new Uint8Array(count),
+    name: new Array<string>(count).fill(''),
   };
 }

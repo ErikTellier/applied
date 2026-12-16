@@ -67,6 +67,11 @@ describe('toClipboard and fromClipboard', () => {
     expect(fromClipboard(text)).toEqual([one, two, three]);
   });
 
+  it('keep the name given to a brick, and its being hidden', () => {
+    const named = brick({ name: 'Button', hidden: true });
+    expect(fromClipboard(toClipboard([{ key: '#1', fields: named }]))).toEqual([named]);
+  });
+
   it('give none for a text not marked, another version, broken JSON or bricks all refused', () => {
     expect(fromClipboard('Bonjour')).toBeUndefined();
     expect(fromClipboard('{"bricks": []')).toBeUndefined();

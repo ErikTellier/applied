@@ -1147,6 +1147,105 @@ export function slotAt(
   return before;
 }
 
+/** How far before the child that follows it a hidden child is kept, in board units: the step places
+ * are stored by, so that the order still reads from where each is. */
+export const HIDDEN_STEP = 1 / 32;
+
+/**
+ * HiddenSlot
+ *
+ * Usage:  where a hidden child stands among those shown: its index among the hidden ones, and how
+ *         many of the shown come before it.
+ */
+export interface HiddenSlot {
+  index: number;
+  slot: number;
+}
+
+/**
+ * hiddenSlots
+ *
+ * Args:    mode: a layout's mode, not LAYOUT_NONE; shown: the boxes of the children shown, in their
+ *          order; hidden: the hidden ones' places
+ * Returns: the hidden ones in their order, each with its slot
+ * Purpose: a hidden child leaves its slot and takes it back when it is shown
+ *          (docs/specs/layers-and-modes.md, item 27): the layout keeps it a HIDDEN_STEP before the
+ *          child that follows it (hiddenPlaces), where it is found here; one the layout has not
+ *          placed yet is read where it lies
+ */
+export function hiddenSlots(
+  mode: number,
+  shown: readonly LayoutBox[],
+  hidden: readonly { readonly x: number; readonly y: number }[],
+): HiddenSlot[] {
+  const column = mode === LAYOUT_COLUMN;
+  const along = (box: { x: number; y: number }): number => (column ? box.y : box.x);
+  const across = (box: { x: number; y: number }): number => (column ? box.x : box.y);
+  const reach = (hidden.length + 0.5) * HIDDEN_STEP;
+
+  return hidden
+    .map((box, index) => {
+      let slot = -1;
+      let nearest = reach;
+
+      shown.forEach((child, i) => {
+        const before = along(child) - along(box);
+
+        if (
+          before > 0 &&
+          before < nearest &&
+          Math.abs(across(child) - across(box)) < HIDDEN_STEP / 2
+        ) {
+          slot = i;
+          nearest = before;
+        }
+      });
+
+      return { index, slot: slot < 0 ? slotAt(mode, shown, box.x, box.y) : slot };
+    })
+    .sort(
+      (a, b) =>
+        a.slot - b.slot ||
+        along(hidden[a.index] ?? ORIGIN) - along(hidden[b.index] ?? ORIGIN) ||
+        a.index - b.index,
+    );
+}
+
+const ORIGIN = { x: 0, y: 0 };
+
+/**
+ * hiddenPlaces
+ *
+ * Args:    mode: a layout's mode, not LAYOUT_NONE; slots: the hidden children in their order, as
+ *          how many of the shown come before each; shown: the boxes the layout gave those; frame:
+ *          its own box
+ * Returns: the place of each hidden child: HIDDEN_STEP before the one that follows it, hidden or
+ *          not; the last ones after the last child's end, in the frame's corner when none is shown
+ */
+export function hiddenPlaces(
+  mode: number,
+  slots: readonly number[],
+  shown: readonly LayoutBox[],
+  frame: LayoutBox,
+): { x: number; y: number }[] {
+  const column = mode === LAYOUT_COLUMN;
+  const moved = (box: { x: number; y: number }, by: number): { x: number; y: number } =>
+    column ? { x: box.x, y: box.y + by } : { x: box.x + by, y: box.y };
+  const last = shown[shown.length - 1];
+  const end = last ? moved(last, column ? last.height : last.width) : frame;
+
+  return slots.map((slot, k) => {
+    const next = shown[slot];
+
+    if (next) {
+      const left = slots.filter((other, n) => n >= k && other === slot).length;
+      return moved(next, -left * HIDDEN_STEP);
+    }
+
+    return moved(end, (k - slots.indexOf(slot) + 1) * HIDDEN_STEP);
+  });
+}
+
 // The slot in a layout on several lines: after every line before the pointer's, then after the
 // children of that line whose middle the pointer is past. A line starts where a child is not after
 // the one before it

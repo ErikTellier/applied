@@ -32,6 +32,7 @@ import {
   ORDER_TOP,
   angleOf,
   angleStep,
+  MAX_NAME_LENGTH,
   MAX_TEXT_LENGTH,
   MIN_STROKE_SIDE,
   MIN_TEXT_SIDE,
@@ -175,6 +176,12 @@ export interface BrickFields {
   /** What its layout says past its number, and what it asks of its frame's (step 4;
    * board.layout-more.ts); absent or '' for nothing. */
   layoutMore?: string;
+  /** Whether it is hidden (docs/specs/layers-and-modes.md): not drawn nor met, its place kept; what
+   * a hidden frame holds, at any depth, is hidden with it. Absent or false for one shown. */
+  hidden?: boolean;
+  /** The name it was given in the layers; absent or '' for none. A frame and a card have none: their
+   * title is their name. */
+  name?: string;
 }
 
 /**
@@ -199,7 +206,8 @@ export interface BrickFields {
  * fill opacity a filled shape's (docs/specs/shape-settings.md); a stroke, an image and an icon have no rich text
  * (docs/specs/rich-text.md); a rectangle (its figures too), an ellipse and a diamond may hold a
  * picture, as their fill, and its fit (docs/specs/shadow-and-image-fill.md); only a brick with a
- * border and a text has a border's colour of its own (docs/specs/stroke-colour.md).
+ * border and a text has a border's colour of its own (docs/specs/stroke-colour.md); a frame and a
+ * card have no name but their title (docs/specs/layers-and-modes.md).
  * The text, the points, the angle, the image, the inside, the layout, the look, the rich flag, the
  * image fit and the border's colour are checked only when given (an update may leave them).
  */
@@ -218,6 +226,7 @@ export function brickRule(
         | 'rich'
         | 'imageFit'
         | 'strokeColor'
+        | 'name'
       >
     >,
   was?: number,
@@ -226,6 +235,10 @@ export function brickRule(
   // those shapes may hold a hash, and an image fit
   if (brick.imageFit !== undefined && brick.imageFit !== 0 && !hasImageFill(brick.shape)) {
     return 'only a rectangle, an ellipse or a diamond has an image fit';
+  }
+
+  if ((brick.name ?? '') !== '' && (brick.shape === SHAPE_FRAME || brick.shape === SHAPE_CARD)) {
+    return 'a frame and a page card have their title for a name';
   }
 
   if ((brick.strokeColor ?? null) !== null && !hasStrokeColor(brick.shape)) {
@@ -623,7 +636,31 @@ const FIELDS: { [K in keyof BrickFields]-?: (value: unknown, path: string) => Br
 
     return value;
   },
+  hidden: hiddenOf,
+  name: nameOf,
 };
+
+// Whether an object is hidden (docs/specs/layers-and-modes.md)
+function hiddenOf(value: unknown, path: string): boolean {
+  if (typeof value !== 'boolean') {
+    throw new ChangeError(path, 'not a boolean');
+  }
+
+  return value;
+}
+
+// An object's name: one line of MAX_NAME_LENGTH characters at most, '' for none
+function nameOf(value: unknown, path: string): string {
+  if (
+    typeof value !== 'string' ||
+    value.includes('\n') ||
+    Array.from(value).length > MAX_NAME_LENGTH
+  ) {
+    throw new ChangeError(path, `not a line of ${String(MAX_NAME_LENGTH)} characters at most`);
+  }
+
+  return value;
+}
 
 // A line height (docs/specs/figma-like-pocs.md): 0 for the default, else 100 to 200 percent
 function lineHeightOf(value: unknown, path: string): number {
@@ -813,7 +850,10 @@ export function parseFields(value: unknown, path: string, all: boolean): Partial
         name === 'absolute' ||
         // Nor a clip: it hides nothing
         name === 'clip' ||
-        name === 'layoutMore'
+        name === 'layoutMore' ||
+        // Nor hidden, nor a name of its own (layers-and-modes.md)
+        name === 'hidden' ||
+        name === 'name'
       ) {
         continue;
       }
@@ -878,6 +918,10 @@ export function parseFields(value: unknown, path: string, all: boolean): Partial
     delete fields.layoutMore;
   }
 
+  if (all) {
+    withoutLayer(fields);
+  }
+
   const rule = all ? brickRule(fields as BrickFields) : undefined;
 
   if (rule !== undefined) {
@@ -885,6 +929,17 @@ export function parseFields(value: unknown, path: string, all: boolean): Partial
   }
 
   return fields as Partial<BrickFields>;
+}
+
+// A create shown and with no name leaves both fields out, as every object before the layers
+function withoutLayer(fields: { hidden?: unknown; name?: unknown }): void {
+  if (fields.hidden === false) {
+    delete fields.hidden;
+  }
+
+  if (fields.name === '') {
+    delete fields.name;
+  }
 }
 
 // One change of a batch, checked
@@ -979,6 +1034,8 @@ const ARROW_FIELDS = [
   'lineHeight',
   'dotted',
   'order',
+  'hidden',
+  'name',
 ] as const;
 
 /**
@@ -1059,7 +1116,9 @@ export function parseArrowFields(
         name === 'textPx' ||
         name === 'lineHeight' ||
         name === 'dotted' ||
-        name === 'order'
+        name === 'order' ||
+        name === 'hidden' ||
+        name === 'name'
       ) {
         continue;
       }
@@ -1137,6 +1196,12 @@ export function parseArrowFields(
       case 'order':
         fields.order = received === null ? null : integer(received, at, MAX_ORDER);
         break;
+      case 'hidden':
+        fields.hidden = hiddenOf(received, at);
+        break;
+      case 'name':
+        fields.name = nameOf(received, at);
+        break;
       case 'heads': {
         // Bit 0 a head at the start, bit 1 at the end: Arrow heads, unless named apart
         const bits = integer(received, at, 3);
@@ -1173,6 +1238,7 @@ export function parseArrowFields(
   }
 
   if (all) {
+    withoutLayer(fields);
     fields.startHead ??= HEAD_NONE;
     fields.endHead ??= HEAD_NONE;
     fields.route ??= ROUTE_ELBOW;

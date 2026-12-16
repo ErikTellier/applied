@@ -1,7 +1,7 @@
 # Simplified and advanced: one switch, a Figma-like tree, layers
 
-- **Status:** Approved (2026-12-16), with the recommended answers to the open questions. Step 1, the
-  panels, is built (see As built); step 2, the layers, is not.
+- **Status:** Approved (2026-12-16), with the recommended answers to the open questions. Both steps,
+  the panels and the layers, are built (see As built).
 - **Depends on:** the shell (`whiteboard-shell.md`), the tree (`page-tree.md`,
   `page-tree-nesting.md`, `page-tree-sections.md`, `page-tree-figma.md`), the inspector
   (`inspector-figma.md`), the real containers and the clips (`layouts-without-limits.md`, steps 2 and
@@ -281,3 +281,33 @@ Items 1 to 19, with these differences and additions:
 
 First JavaScript: 406.4 kB compressed, 404.9 before. The bench was not run: nothing of the drawing, the
 loading or the saving of the board changed.
+
+### Step 2, the layers (2026-12-16)
+
+Items 20 to 32, with these differences and additions:
+
+- **A block is read by its index** (`from`), not after a cursor: a list scrolled far jumps straight to its
+  rows. `/layers/arrows` counts the arrows of each list, `/layers/path` says where an object is, for the
+  row of what is selected on the board, and `/layers/hidden` gives the hidden of a page.
+- **At most four blocks are asked at once,** for the lines in view. Scrolled fast, a page of a million
+  asked for all it passed over, and its last rows came 2.3 s after the scroll stopped.
+- **After a change** the rows shown follow the page's own objects at once (name, eye, padlock), and the
+  lists are read again 200 ms after the save: a row dropped takes its new place then.
+- **Arrows' rows are not dragged:** their place in the order is the stacking commands'.
+- **A row dragged into or out of an unfolded group** joins or leaves it.
+- **The height of the section** is also set by the keyboard, Up and Down on its edge. A double press gives
+  back the first height.
+- **A name typed then left by Escape was kept** when the field lost the keyboard as it closed. Fixed, for
+  the pages as well.
+- **The inspector's header** shows the name given, else the text.
+- **The bench** looks for a brick to drag nearer the edges in its HTML texts' scenario: since a page opens
+  whole, none lay in the part it looked in.
+
+Measured at 1 000 000 bricks (`pnpm bench:quick`, 180 Hz display): the layers scrolled from top to bottom,
+median 5.6 ms a frame, none dropped, the last rows there when the scroll stops; a block of 200 rows in
+8 ms; a frame of 1 000 hidden and shown at every frame, median 5.6 ms, none dropped; a page opened in
+353 ms in Advanced, 356 in Simplified. First JavaScript: 410 kB compressed, 406.4 before.
+
+The bench's baseline gains these four figures alone. The figures worse than the baseline of version 1.0
+(the first JavaScript, the bytes of a page, the bake of a chunk) were so before this step and are left for a
+decision of their own.

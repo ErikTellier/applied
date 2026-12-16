@@ -129,6 +129,12 @@ const MAX_INSTANCES = Math.max(MAX_SHAPED_POINTS * 2, MAX_BENDS_PIECES * QUADS_A
 /** The space between a label's text and the line cut around it, in board units. */
 export const LABEL_GAP = 4;
 
+// The most arrows followed from one to the one it is on, when one of them is hidden
+const MAX_HOSTS = 16;
+
+/** The frames as the arrows read them: which slot cuts an arrow, and what is hidden. */
+export type ArrowClips = Pick<ClipTable, 'shared' | 'clipsOf' | 'hidesAll' | 'hiddenSlot'>;
+
 /**
  * Label
  *
@@ -638,7 +644,12 @@ export class ArrowStore {
   // step 3: an arrow is clipped when both its ends are in the frame)
   private within: ReadonlyMap<string, number> = new Map();
   private readonly clips = new Map<number, number>();
-  private table: Pick<ClipTable, 'shared' | 'clipsOf'> | undefined;
+  private table: ArrowClips | undefined;
+  // The arrows hidden on their own and those with a name, by slot (docs/specs/layers-and-modes.md),
+  // and the ids of those the server says an end hides while the page does not hold that end's brick
+  private readonly hides = new Set<number>();
+  private readonly names = new Map<number, string>();
+  private away: ReadonlySet<number> = new Set();
   private selected = new Set<number>();
   // The instances no arrow uses
   private unused = 0;
@@ -872,6 +883,18 @@ export class ArrowStore {
   }
 
   /**
+   * passBrick
+   *
+   * Args:    brickKey: a brick hidden or shown with the frame it is in
+   * Purpose: the elbow arrows near it routed again: it is in their way, or no longer is
+   */
+  passBrick(brickKey: string): void {
+    if (this.obstacles && this.avoidingCount > 0) {
+      this.moved.add(brickKey);
+    }
+  }
+
+  /**
    * anchoredTo
    *
    * Args:    brickKey: a brick's key
@@ -1091,14 +1114,31 @@ export class ArrowStore {
    * reclip
    *
    * Args:    within: the bricks in a frame that clips, at any depth, by each of their keys: the
-   *          slot of the frame they are in; table: the frames
-   * Purpose: the arrows whose both ends are in such a frame cut to it, at the next update(); the
-   *          others given back whole
+   *          slot of the frame they are in, the hidden bricks with theirs; table: the frames; away:
+   *          the ids of the arrows hidden by a brick the page does not hold
+   * Purpose: the arrows whose both ends are in such a frame cut to it, at the next update(), those
+   *          with an end hidden no longer drawn; the others given back whole
    */
-  reclip(within: ReadonlyMap<string, number>, table: Pick<ClipTable, 'shared' | 'clipsOf'>): void {
+  reclip(
+    within: ReadonlyMap<string, number>,
+    table: ArrowClips,
+    away: ReadonlySet<number> = new Set(),
+  ): void {
     const before = this.within;
+    const gone = this.away;
     this.within = within;
     this.table = table;
+    this.away = away;
+
+    for (const ids of [gone, away]) {
+      for (const id of ids) {
+        const slot = gone.has(id) === away.has(id) ? undefined : this.byId.get(id);
+
+        if (slot !== undefined) {
+          this.reclipOne(slot, 0);
+        }
+      }
+    }
 
     for (const keys of [before.keys(), within.keys()]) {
       for (const key of keys) {
@@ -1106,18 +1146,62 @@ export class ArrowStore {
         const slots = id === undefined ? this.anchorsByRef.get(key) : this.anchoredSlots(id);
 
         for (const slot of slots ?? []) {
-          if (this.clipOf(slot) !== (this.clips.get(slot) ?? 0)) {
-            this.rewrite.add(slot);
-          }
+          this.reclipOne(slot, 0);
         }
       }
     }
   }
 
-  // The slot of the innermost frame holding both ends of an arrow, when one of those above clips
+  // The arrow written again when what it is drawn within changed, and those on it with it: they are
+  // hidden with their host
+  private reclipOne(slot: number, depth: number): void {
+    if (this.clipOf(slot) === (this.clips.get(slot) ?? 0) && depth === 0) {
+      return;
+    }
+
+    this.rewrite.add(slot);
+
+    if (depth < MAX_HOSTS) {
+      for (const guest of this.guests.get(this.keyOf(slot)) ?? []) {
+        this.reclipOne(guest, depth + 1);
+      }
+    }
+  }
+
+  // Whether an arrow is hidden: on its own, by a brick or a frame hidden at either end, or with the
+  // arrow it is on (docs/specs/layers-and-modes.md, item 27)
+  private hiddenAt(slot: number, depth: number): boolean {
+    if (this.hides.has(slot) || this.away.has(this.ids[slot] ?? NaN)) {
+      return true;
+    }
+
+    for (let end = 0; end < 2; end += 1) {
+      const within = this.within.get(this.ownKey(slot, end)) ?? 0;
+
+      if (within !== 0 && this.table?.hidesAll(within) === true) {
+        return true;
+      }
+
+      const host = this.hostOf.get(slot * 2 + end);
+      const on = host === undefined ? undefined : this.slotOf(host);
+
+      if (on !== undefined && depth < MAX_HOSTS && this.hiddenAt(on, depth + 1)) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  // The slot of the innermost frame holding both ends of an arrow, when one of those above clips;
+  // the hidden bricks' for an arrow that is hidden
   private clipOf(slot: number): number {
-    if (this.within.size === 0) {
+    if (this.within.size === 0 && this.hides.size === 0 && this.away.size === 0) {
       return 0;
+    }
+
+    if (this.table && this.hiddenAt(slot, 0)) {
+      return this.table.hiddenSlot;
     }
 
     const a = this.within.get(this.ownKey(slot, 0)) ?? 0;
@@ -1995,6 +2079,18 @@ export class ArrowStore {
       fields.order = order;
     }
 
+    // Absent for an arrow shown or with no name, as the server sends them
+    // (docs/specs/layers-and-modes.md)
+    if (this.hides.has(slot)) {
+      fields.hidden = true;
+    }
+
+    const name = this.names.get(slot);
+
+    if (name !== undefined) {
+      fields.name = name;
+    }
+
     return fields;
   }
 
@@ -2030,6 +2126,7 @@ export class ArrowStore {
 
     this.setBends(slot, fields.bends);
     this.setOrder(slot, fields.order ?? undefined);
+    this.setLayer(slot, fields.hidden === true, fields.name ?? '');
   }
 
   // A slot's groups: kept apart only when there are some
@@ -2057,6 +2154,19 @@ export class ArrowStore {
     }
 
     return keys;
+  }
+
+  /** Whether an arrow is hidden, on its own or by what it is on. */
+  hidden(key: string): boolean {
+    const slot = this.slotOf(key);
+    return slot !== undefined && this.hiddenAt(slot, 0);
+  }
+
+  /** The keys of the arrows hidden on their own that the page holds. */
+  hiddenKeys(): string[] {
+    return [...this.hides]
+      .filter((slot) => this.states[slot] === HELD)
+      .map((slot) => this.keyOf(slot));
   }
 
   // A slot's text: kept apart only when there is one
@@ -2153,6 +2263,22 @@ export class ArrowStore {
     this.setBends(slot, bendsOf(snapshot, i));
     const order = snapshot.orders[i] ?? NO_ARROW_ORDER;
     this.setOrder(slot, order === NO_ARROW_ORDER ? undefined : order);
+    this.setLayer(slot, snapshot.hidden[i] === 1, snapshot.names.get(i) ?? '');
+  }
+
+  // Whether a slot's arrow is hidden, and its name: kept apart only for the few that are or have one
+  private setLayer(slot: number, hidden: boolean, name: string): void {
+    if (hidden) {
+      this.hides.add(slot);
+    } else {
+      this.hides.delete(slot);
+    }
+
+    if (name === '') {
+      this.names.delete(slot);
+    } else {
+      this.names.set(slot, name);
+    }
   }
 
   // An end's brick: by id, by reference, or none (a free end)
@@ -2256,6 +2382,7 @@ export class ArrowStore {
     this.setHost(slot, 1, undefined, false);
     this.bends.delete(slot);
     this.orders.delete(slot);
+    this.setLayer(slot, false, '');
     this.texts.delete(slot);
     this.groups.delete(slot);
     this.dropLabel(slot);

@@ -55,6 +55,8 @@ import {
   columnsOf,
   flowOf,
   gapOf,
+  hiddenPlaces,
+  hiddenSlots,
   isGraphMode,
   LAYOUT_COLUMN,
   LAYOUT_GRID,
@@ -639,6 +641,7 @@ export class Layouts {
     }
 
     const resized: string[] = [];
+    batch.keepHidden(key, layout.mode, placed.children, placed.frame);
 
     ordered.forEach((child, i) => {
       const box = placed.children[i] ?? child.box;
@@ -662,7 +665,7 @@ export class Layouts {
     links: Links,
   ): Placing {
     const { world } = batch;
-    const keys = batch.placedIn(key);
+    const keys = batch.placedIn(key).filter((child) => batch.stateOf(child)?.hidden !== true);
     // A child that hugs its text takes its size first; the graph then places every box as it is
     const children = keys.flatMap((child) => {
       const own = batch.stateOf(child);
@@ -730,6 +733,7 @@ export class Layouts {
 
       batch.write(child.key, child.fields, box);
     });
+    batch.keepHidden(key, layout.mode, placed.children, placed.frame);
     const fitted = batch.fit(key, frame, placed.frame);
 
     // The links' sides and routes, where they differ; a locked arrow is left as it is
@@ -874,6 +878,38 @@ class Batch {
     });
   }
 
+  // The hidden children of a frame kept beside the child that follows them, as the server does
+  // (agents/layout.rs, keep_hidden), so that each takes its slot back when it is shown
+  // (docs/specs/layers-and-modes.md, item 27): `shown` is where the layout puts the others. Asked
+  // before those are written, as the order is read from where they were
+  keepHidden(frame: string, mode: number, shown: readonly LayoutBox[], box: LayoutBox): void {
+    const hidden: { key: string; fields: BrickFields }[] = [];
+    const slots: number[] = [];
+    let before = 0;
+
+    if (!this.placedIn(frame).some((key) => this.stateOf(key)?.hidden === true)) {
+      return;
+    }
+
+    for (const key of this.orderOf(frame)) {
+      const fields = this.stateOf(key);
+
+      if (fields?.hidden === true) {
+        hidden.push({ key, fields });
+        slots.push(before);
+      } else if (fields) {
+        before += 1;
+      }
+    }
+
+    const places = hiddenPlaces(mode, slots, shown, box);
+
+    hidden.forEach(({ key, fields }, i) => {
+      const { width, height } = fields;
+      this.write(key, fields, { ...(places[i] ?? fields), width, height });
+    });
+  }
+
   // A brick as the batch leaves it, before any layout placed it
   private given(key: string): BrickFields | undefined {
     return this.before.get(key) ?? this.stateOf(key);
@@ -883,7 +919,7 @@ class Batch {
   // layout placed them, as the server does (agents/layout.rs, order_of). Those that were in it are
   // read as its layout had left them, by the layout and the sizes of then, so that one made taller
   // does not join the next line, nor a layout changed shuffle them; unless the batch moved one, which
-  // is then read where it was put
+  // is then read where it was put. The hidden ones are among them, each in its slot
   orderOf(frame: string): string[] {
     let order = this.orders.get(frame);
 
@@ -936,7 +972,18 @@ class Batch {
       !isGraphMode(modeOf(now))
         ? was
         : undefined;
-    const read = children.map(({ fields, old }) => (earlier && old ? old : fields));
+    const at = children.map(({ key, fields, old }) => {
+      const { x, y, width, height } = earlier && old ? old : fields;
+      const by = earlier && old ? { x: x + dx, y: y + dy } : { x, y };
+      return { ...by, width, height, id: idOf(key) };
+    });
+    // One that was hidden is read by the child it was kept beside (keepHidden)
+    const hides = children.map(({ fields, old }) => (old ?? fields).hidden === true);
+    const seen = children.flatMap((_, i) => (hides[i] ? [] : [i]));
+    const kept = children.flatMap((_, i) => (hides[i] ? [i] : []));
+    const read = seen.flatMap((i) =>
+      children.slice(i, i + 1).map(({ fields, old }) => (earlier && old ? old : fields)),
+    );
     const layout = unpackLayout((earlier ?? now).layout ?? 0);
     const flow = flowOf(
       layout,
@@ -944,15 +991,34 @@ class Batch {
       read.map((fields) => ({ border: borderOf(fields), more: parseMore(fields.layoutMore) })),
     );
 
-    return readingOrder(
-      layout.mode,
-      children.map(({ key, old }, i) => {
-        const { x, y, width, height } = read[i] ?? now;
-        const by = earlier && old ? { x: x + dx, y: y + dy } : { x, y };
-        return { ...by, width, height, id: idOf(key) };
-      }),
-      flow,
-    ).flatMap((i) => children.slice(i, i + 1).map(({ key }) => key));
+    const boxes = seen.flatMap((i) => at.slice(i, i + 1));
+    const order = readingOrder(layout.mode, boxes, flow);
+    const keyAt = (i: number | undefined): string[] =>
+      i === undefined ? [] : children.slice(i, i + 1).map(({ key }) => key);
+
+    if (kept.length === 0) {
+      return order.flatMap((i) => keyAt(seen[i]));
+    }
+
+    // In lines, a place is found as in a grid's
+    const slots = hiddenSlots(
+      flow.wraps && layout.mode === LAYOUT_ROW ? LAYOUT_GRID : layout.mode,
+      order.flatMap((i) => boxes.slice(i, i + 1)),
+      kept.flatMap((i) => at.slice(i, i + 1)),
+    );
+    const found: string[] = [];
+
+    for (let i = 0; i <= order.length; i += 1) {
+      for (const { index, slot } of slots) {
+        if (slot === i) {
+          found.push(...keyAt(kept[index]));
+        }
+      }
+
+      found.push(...keyAt(i < order.length ? seen[order[i] ?? 0] : undefined));
+    }
+
+    return found;
   }
 
   // What a frame holds, at any depth, moved with it, but the locked bricks, which stay
@@ -1369,7 +1435,9 @@ function leastFilled(
 function orderedChildren(key: string, batch: Batch): Child[] {
   return batch.orderOf(key).flatMap((child) => {
     const fields = batch.stateOf(child);
-    return fields ? [{ key: child, fields, box: childOf(child, fields, batch) }] : [];
+    return fields && fields.hidden !== true
+      ? [{ key: child, fields, box: childOf(child, fields, batch) }]
+      : [];
   });
 }
 

@@ -1,0 +1,158 @@
+/* The page's layers under the pages (docs/specs/layers-and-modes.md, items 20 to 28), in the page
+   tree's colours and rows (page-tree.css): a line it is sized by, the "Layers" title, then rows of
+   28 px, a chevron, an icon, the name, the padlock and the eye under the pointer. */
+
+.layers {
+  position: relative;
+  display: flex;
+  flex: 0 1 320px;
+  flex-direction: column;
+  box-sizing: border-box;
+  min-height: 120px;
+  border-top: 1px solid var(--tree-line);
+}
+
+.layers-edge {
+  position: absolute;
+  z-index: 5;
+  top: -4px;
+  right: 0;
+  left: 0;
+  height: 8px;
+  cursor: row-resize;
+  touch-action: none;
+}
+
+.layers-edge:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -3px;
+}
+
+.layers-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+  scrollbar-width: none;
+  outline: none;
+}
+
+.layers-space {
+  position: relative;
+  min-height: 8px;
+  margin: 0 8px 8px;
+}
+
+.layers-rows {
+  position: absolute;
+  right: 0;
+  left: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.layers-row {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 28px;
+  padding-right: 4px;
+  border-radius: 6px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.layers-row:hover {
+  background: var(--tree-hover);
+}
+
+.layers-selected,
+.layers-selected:hover {
+  background: var(--tree-open);
+  color: var(--color-accent);
+}
+
+.layers-scroll:focus-visible .layers-current {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
+.layers-fold {
+  flex: 0 0 16px;
+  width: 16px;
+}
+
+.layers-kind {
+  display: flex;
+  flex: 0 0 16px;
+  align-items: center;
+  justify-content: center;
+  margin: 0 8px 0 4px;
+  color: var(--tree-muted);
+}
+
+.layers-kind svg {
+  width: 15px;
+  height: 15px;
+}
+
+.layers-selected .layers-kind {
+  color: var(--color-accent);
+}
+
+.layers-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  line-height: 28px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.layers-hidden .layers-name,
+.layers-hidden .layers-kind {
+  opacity: 0.45;
+}
+
+.layers-waiting {
+  cursor: default;
+}
+
+.layers-count {
+  margin: 0 6px;
+}
+
+/* The padlock and the eye: under the pointer, and kept shown while set */
+.layers-flags {
+  display: flex;
+  flex: none;
+}
+
+.layers-flags button {
+  display: none;
+}
+
+.layers-row:hover .layers-flags button,
+.layers-flags .layers-set {
+  display: flex;
+}
+
+.layers-flags svg {
+  width: 14px;
+  height: 14px;
+}
+
+.layers-empty {
+  margin: 0;
+  padding: 4px 16px;
+  color: var(--tree-muted);
+}
+
+.layers-drop {
+  position: absolute;
+  z-index: 4;
+  right: 0;
+  height: 2px;
+  background: var(--color-accent);
+  pointer-events: none;
+}

@@ -30,6 +30,7 @@ import {
   NO_IMAGE_INDEX,
   PLACING_ABSOLUTE,
   PLACING_CLIP,
+  PLACING_HIDDEN,
   shapeBytes,
   styleOf,
   styleParts,
@@ -291,8 +292,20 @@ export class LiveLayer {
     return keys;
   }
 
-  /** Grows when a frame gains or loses a brick, or which frames clip changes: which arrows lie in a
-   * frame that clips is told again then. */
+  /** The keys of the hidden bricks the page holds: the live ones as they are now, the baked ones that
+   * are not live. */
+  *hiddenBricks(): IterableIterator<string> {
+    yield* this.children.hiddenKeys;
+
+    for (const id of this.children.hiddenIds) {
+      if (!this.byId.has(id)) {
+        yield keyOf(id);
+      }
+    }
+  }
+
+  /** Grows when a frame gains or loses a brick, which frames clip changes, or a brick is hidden or
+   * shown: which arrows lie in a frame that clips, or on a hidden brick, is told again then. */
   get holding(): number {
     return this.children.version + this.clips.structure;
   }
@@ -328,13 +341,13 @@ export class LiveLayer {
   /**
    * clipsAt
    *
-   * Args:    key: a brick's; parent: the frame it is in
+   * Args:    key: a brick's; brick: the frame it is in, and whether it is hidden
    * Returns: the outlines it is seen through, the innermost first; none for most
    */
-  clipsAt(key: string, parent: BrickFields['parent']): readonly ClipBox[] {
+  clipsAt(key: string, brick: Pick<BrickFields, 'parent' | 'hidden'>): readonly ClipBox[] {
     return this.clips.clipping === 0
       ? NO_CLIPS
-      : this.clips.clipsOf(this.clips.slotFor(key, parent));
+      : this.clips.clipsOf(this.clips.slotFor(key, brick));
   }
 
   /** The outlines a brick of a loaded chunk is seen through, by its index in it. */
@@ -505,6 +518,7 @@ export class LiveLayer {
     brick.rank = fields?.order ?? brick.rank;
     brick.seq = Math.max(brick.seq, seq);
     this.children.setLive(key, brick.fields?.parent, fields?.parent);
+    this.children.hideLive(key, fields?.hidden === true);
     this.strokesDirty ||= isStroke(brick.fields) || isStroke(fields);
     brick.fields = fields;
     this.clips.setFrame(key, fields);
@@ -556,6 +570,7 @@ export class LiveLayer {
     }
 
     this.children.setLive(key, brick.fields?.parent, undefined);
+    this.children.hideLive(key, false);
     this.freeSlot(brick);
     const hidden = brick.hidden;
     this.show(brick);
@@ -812,7 +827,7 @@ export class LiveLayer {
       return;
     }
 
-    brick.clip = this.clips.slotFor(brick.key, fields.parent);
+    brick.clip = this.clips.slotFor(brick.key, fields);
     writeLiveInstance(this.instances, brick.slot, fields, this.origin, brick.rank, brick.clip);
     this.dirty = true;
     this.edits += 1;
@@ -920,12 +935,13 @@ function layoutFieldsOf(layouts: ChunkLayouts | undefined, index: number): { lay
 }
 
 // The frame holding a baked brick, whether its layout leaves it where it is, whether it clips what it
-// holds and its layout settings' text, as its chunk lists them; nothing for a brick with none of them
-// (docs/specs/layouts-without-limits.md, steps 2 to 4)
+// holds, its layout settings' text, whether it is hidden and its name, as its chunk lists them;
+// nothing for a brick with none of them (docs/specs/layouts-without-limits.md, steps 2 to 4;
+// docs/specs/layers-and-modes.md)
 function parentFieldsOf(
   parents: ChunkParents | undefined,
   index: number,
-): { parent?: number; absolute?: boolean; clip?: boolean; layoutMore?: string } {
+): Pick<BrickFields, 'absolute' | 'clip' | 'layoutMore' | 'hidden' | 'name'> & { parent?: number } {
   const at = parentAtIndex(parents, index);
 
   if (at < 0) {
@@ -935,12 +951,15 @@ function parentFieldsOf(
   const parent = parents?.id[at] ?? 0;
   const placing = parents?.placing[at] ?? 0;
   const layoutMore = parents?.more[at] ?? '';
+  const name = parents?.name[at] ?? '';
 
   return {
     ...(parent === 0 ? {} : { parent }),
     ...((placing & PLACING_ABSOLUTE) === 0 ? {} : { absolute: true }),
     ...((placing & PLACING_CLIP) === 0 ? {} : { clip: true }),
     ...(layoutMore === '' ? {} : { layoutMore }),
+    ...((placing & PLACING_HIDDEN) === 0 ? {} : { hidden: true }),
+    ...(name === '' ? {} : { name }),
   };
 }
 

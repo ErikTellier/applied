@@ -23,15 +23,20 @@ use crate::db::{DbError, next_value};
 /// The columns of an arrow, in the order they are written and read.
 pub const ARROW_COLUMNS: &str = "start_brick, start_side, start_at, start_x, start_y, end_brick, end_side, end_at, \
      end_x, end_y, width, dashed, start_head, end_head, route, bends, text, text_size, label_at, color, groups, locked, \
-     start_arrow, end_arrow, start_carried, end_carried, line_width, text_px, line_height, ord";
+     start_arrow, end_arrow, start_carried, end_carried, line_width, text_px, line_height, ord, hidden, name";
 
 // The number of ARROW_COLUMNS
-const ARROW_COLUMN_COUNT: usize = 30;
+const ARROW_COLUMN_COUNT: usize = 32;
 
 // The last ARROW_COLUMNS but `ord`, the hosts and the carried flags (docs/specs/free-anchors.md),
 // then the POCs' values (docs/specs/figma-like-pocs.md), which arrow_change keeps NOT NULL: a
 // deletion's change writes them 0
 const ZERO_COLUMNS: std::ops::Range<usize> = 22..29;
+
+// `hidden` and `name` (docs/specs/layers-and-modes.md), NOT NULL as well: 0 and '' in a deletion's
+// change
+const HIDDEN_COLUMN: usize = 30;
+const NAME_COLUMN: usize = 31;
 
 /// The most arrows a chain of hosts holds, the arrow and those it sits on, through others
 /// (docs/specs/free-anchors.md: a note on a message on a lifeline on a frame's line).
@@ -99,6 +104,8 @@ pub fn save_arrow_create(
         line_height: arrow.line_height,
         dotted: arrow.dotted,
         order: arrow.order,
+        hidden: arrow.hidden,
+        name: arrow.name.clone(),
     };
     let id: i64 = connection.query_row(
         &format!(
@@ -214,6 +221,14 @@ pub fn save_arrow_update(
         set("locked", i64::from(locked).into());
     }
 
+    if let Some(hidden) = fields.hidden {
+        set("hidden", i64::from(hidden).into());
+    }
+
+    if let Some(name) = &fields.name {
+        set("name", name.clone().into());
+    }
+
     let arrow = connection.query_row(
         &format!(
             "UPDATE arrow SET {} WHERE id = ?1 RETURNING {ARROW_COLUMNS}",
@@ -223,13 +238,16 @@ pub fn save_arrow_update(
         |row| fields_of(row, 0),
     )?;
 
-    // A locked arrow takes no change but to its lock and its order (docs/specs/lock.md): a page sends an
+    // A locked arrow takes no change but to its lock, its order (docs/specs/lock.md), its name and
+    // whether it is hidden (docs/specs/layers-and-modes.md): a page sends an
     // arrow's fields whole, so what changed is read on the arrow as it now is
     if prior.locked
         && prior
             != (ArrowFields {
                 locked: true,
                 order: prior.order,
+                hidden: prior.hidden,
+                name: prior.name.clone(),
                 ..arrow.clone()
             })
     {
@@ -473,6 +491,10 @@ pub fn fields_of(row: &Row, first: usize) -> rusqlite::Result<ArrowFields> {
         order: row
             .get::<_, Option<i64>>(first + 29)?
             .map(|order| order as u32),
+        hidden: flag(HIDDEN_COLUMN)?,
+        name: row
+            .get::<_, Option<String>>(first + NAME_COLUMN)?
+            .unwrap_or_default(),
     })
 }
 
@@ -489,8 +511,10 @@ fn log_arrow(
     match arrow {
         Some(arrow) => values.extend(values_of(arrow)),
         None => values.extend((0..ARROW_COLUMN_COUNT).map(|k| {
-            if ZERO_COLUMNS.contains(&k) {
+            if ZERO_COLUMNS.contains(&k) || k == HIDDEN_COLUMN {
                 rusqlite::types::Value::Integer(0)
+            } else if k == NAME_COLUMN {
+                rusqlite::types::Value::Text(String::new())
             } else {
                 rusqlite::types::Value::Null
             }
@@ -784,6 +808,8 @@ fn values_of(arrow: &ArrowFields) -> Vec<rusqlite::types::Value> {
         i64::from(arrow.text_px).into(),
         i64::from(arrow.line_height).into(),
         arrow.order.map(i64::from).into(),
+        i64::from(arrow.hidden).into(),
+        arrow.name.clone().into(),
     ]
 }
 

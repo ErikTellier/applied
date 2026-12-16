@@ -24,8 +24,9 @@ use applied_contracts::brick::{
 use applied_contracts::change::BrickFields;
 use applied_contracts::graph::{GraphLink, arrange_graph, graph_route};
 use applied_contracts::layout::{
-    CHILDREN_FILL, LAYOUT_COLUMN, LAYOUT_NONE, LAYOUT_ROW, Layout, LayoutBox, LayoutChild,
-    SizedChild, Sizes, flow_of, is_graph_mode, place_sized, read_order, sizes_of, unpack_layout,
+    CHILDREN_FILL, LAYOUT_COLUMN, LAYOUT_GRID, LAYOUT_NONE, LAYOUT_ROW, Layout, LayoutBox,
+    LayoutChild, SizedChild, Sizes, flow_of, hidden_places, hidden_slots, is_graph_mode,
+    place_sized, read_order, sizes_of, unpack_layout,
 };
 use applied_contracts::layout_more::parse_more;
 use applied_contracts::look::min_side_of;
@@ -155,7 +156,7 @@ impl Pass<'_> {
         let children = self.ordered_children(id)?;
         let mut resized: Vec<i64> = Vec::new();
 
-        let mut frame_box = if is_graph_mode(layout.mode) {
+        let (mut frame_box, boxes) = if is_graph_mode(layout.mode) {
             let links = self.graph_links(&children)?;
             let placed = arrange_graph(
                 box_of(&frame),
@@ -187,7 +188,7 @@ impl Pass<'_> {
                 self.linked(*arrow, *sides, route, bends);
             }
 
-            placed.frame
+            (placed.frame, placed.children)
         } else {
             let mut boxes = self.sized_children(&children)?;
             let sizes = child_sizes(&frame);
@@ -218,8 +219,9 @@ impl Pass<'_> {
                 }
             }
 
-            placed.frame
+            (placed.frame, placed.children)
         };
+        self.keep_hidden(id, layout.mode, &boxes, &frame_box)?;
 
         // Past a brick's largest side it stops there, and what it holds goes on past its edge
         if frame_box.width > MAX_BRICK_SIDE || frame_box.height > MAX_BRICK_SIDE {
@@ -239,9 +241,55 @@ impl Pass<'_> {
         Ok(Placing { fitted, resized })
     }
 
+    // The hidden children of a frame kept beside the child that follows them, as layouts.ts does, so
+    // that each takes its slot back when it is shown (docs/specs/layers-and-modes.md, item 27):
+    // `shown` is where the layout put the others
+    fn keep_hidden(
+        &mut self,
+        id: i64,
+        mode: u32,
+        shown: &[LayoutBox],
+        frame: &LayoutBox,
+    ) -> Result<(), ToolError> {
+        let mut hidden = Vec::new();
+        let mut slots = Vec::new();
+        let mut before = 0;
+
+        for (child, brick) in self.in_order(id)? {
+            if brick.hidden {
+                hidden.push((child, brick));
+                slots.push(before);
+            } else {
+                before += 1;
+            }
+        }
+
+        for ((child, brick), (x, y)) in hidden.iter().zip(hidden_places(mode, &slots, shown, frame))
+        {
+            self.moved(
+                *child,
+                &LayoutBox {
+                    x,
+                    y,
+                    ..box_of(brick)
+                },
+            )?;
+        }
+
+        Ok(())
+    }
+
     // The children a frame's layout places, in their order: not a pencil stroke, nor a locked brick,
-    // nor one out of the layout (absolute)
+    // nor one out of the layout (absolute), nor a hidden one
     fn ordered_children(&mut self, id: i64) -> Result<Vec<(i64, BrickFields)>, ToolError> {
+        let mut children = self.in_order(id)?;
+        children.retain(|(_, brick)| !brick.hidden);
+
+        Ok(children)
+    }
+
+    // The same with the hidden ones, each in its slot
+    fn in_order(&mut self, id: i64) -> Result<Vec<(i64, BrickFields)>, ToolError> {
         let order = match self.orders.get(&id) {
             Some(order) => order.clone(),
             None => {
@@ -304,6 +352,10 @@ impl Pass<'_> {
             children.push((child, brick, old));
         }
 
+        let was_hidden: HashMap<i64, bool> = children
+            .iter()
+            .filter_map(|(child, _, old)| Some((*child, old.as_ref()?.hidden)))
+            .collect();
         let mode = |brick: &BrickFields| unpack_layout(brick.layout.unwrap_or(0)).mode;
         let earlier = was.filter(|was| {
             !moved
@@ -311,7 +363,7 @@ impl Pass<'_> {
                 && !is_graph_mode(mode(was))
                 && !is_graph_mode(mode(&now))
         });
-        let read: Vec<(i64, BrickFields)> = children
+        let mut read: Vec<(i64, BrickFields)> = children
             .into_iter()
             .map(
                 |(child, brick, old)| match old.filter(|_| earlier.is_some()) {
@@ -329,6 +381,12 @@ impl Pass<'_> {
             .collect();
         let frame = earlier.as_ref().unwrap_or(&now);
         let layout = unpack_layout(frame.layout.unwrap_or(0));
+        // One that was hidden is read by the child it was kept beside (keep_hidden)
+        let kept: Vec<(i64, BrickFields)> = read
+            .extract_if(.., |(child, brick)| {
+                was_hidden.get(child).copied().unwrap_or(brick.hidden)
+            })
+            .collect();
         let flow = flow_of(
             layout,
             &parse_more(&frame.layout_more),
@@ -344,11 +402,29 @@ impl Pass<'_> {
             .map(|(child, brick)| (box_of(brick), *child as u32))
             .collect();
 
-        Ok(read_order(layout.mode, &boxes, flow)
-            .into_iter()
-            .map(|i| read[i].0)
-            .chain(waiting)
-            .collect())
+        let order = read_order(layout.mode, &boxes, flow);
+        // In lines, a place is found as in a grid's
+        let lined = if flow.wraps && layout.mode == LAYOUT_ROW {
+            LAYOUT_GRID
+        } else {
+            layout.mode
+        };
+        let shown: Vec<LayoutBox> = order.iter().map(|&i| boxes[i].0).collect();
+        let places: Vec<(f64, f64)> = kept.iter().map(|(_, brick)| (brick.x, brick.y)).collect();
+        let mut slots = hidden_slots(lined, &shown, &places).into_iter().peekable();
+        let mut found = Vec::with_capacity(order.len() + kept.len());
+
+        for at in 0..=order.len() {
+            while let Some((index, _)) = slots.next_if(|&(_, slot)| slot == at) {
+                found.push(kept[index].0);
+            }
+
+            found.extend(order.get(at).map(|&i| read[i].0));
+        }
+
+        found.extend(waiting);
+
+        Ok(found)
     }
 
     // A brick as it was before the step, None for one the step made

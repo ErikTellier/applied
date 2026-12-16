@@ -54,7 +54,7 @@ export interface SelectionTools {
   align: (edge: AlignEdge) => void;
   distribute: (axis: DistributeAxis) => void;
   selectAll: () => void;
-  openMenu: (x: number, y: number, on?: 'selection' | 'board') => void;
+  openMenu: (x: number, y: number, on?: 'selection' | 'board', onRename?: () => void) => void;
   closeMenu: () => void;
   detach: () => void;
 }
@@ -114,9 +114,19 @@ export function selectionTools(host: SelectionToolsHost): SelectionTools {
     }
   };
 
-  const openMenu = (x: number, y: number, on?: 'selection' | 'board'): void => {
+  const openMenu = (
+    x: number,
+    y: number,
+    on?: 'selection' | 'board',
+    onRename?: () => void,
+  ): void => {
     shell.set({
-      contextMenu: { x, y, on: on ?? (selection.selected.size > 0 ? 'selection' : 'board') },
+      contextMenu: {
+        x,
+        y,
+        on: on ?? (selection.selected.size > 0 ? 'selection' : 'board'),
+        ...(onRename ? { onRename } : {}),
+      },
     });
   };
 

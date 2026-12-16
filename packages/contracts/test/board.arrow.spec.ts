@@ -141,9 +141,10 @@ describe('the arrows snapshot', () => {
 
     // The groups on the next multiple of 4: 4 offsets, then the two arrows' two groups each;
     // then the hosts, two uint32 an arrow; then the colours, three bytes padded to 4; then the
-    // POCs' four bytes an arrow (docs/specs/figma-like-pocs.md), then no order of their own
+    // POCs' four bytes an arrow (docs/specs/figma-like-pocs.md), then no order of their own, then
+    // none hidden nor named
     expect(bytes.byteLength).toBe(
-      Math.ceil(texts / 4) * 4 + 4 * 4 + 4 * 4 + 3 * 8 + 4 + 3 * POC_ARROW_BYTES + 4,
+      Math.ceil(texts / 4) * 4 + 4 * 4 + 4 * 4 + 3 * 8 + 4 + 3 * POC_ARROW_BYTES + 8,
     );
     expect(decodeArrows(bytes)).toEqual({ ids: [3, 9, 11], arrows: [anchored, free, anchored] });
   });
@@ -158,7 +159,7 @@ describe('the arrows snapshot', () => {
     expect(decodeArrows(bytes).arrows[1]).toEqual(hosted);
 
     // Version 8: the same bytes without the hosts' columns, the colours' nor the POCs'
-    const v8 = bytes.slice(0, bytes.byteLength - 2 * 8 - 4 - 2 * POC_ARROW_BYTES - 4);
+    const v8 = bytes.slice(0, bytes.byteLength - 2 * 8 - 4 - 2 * POC_ARROW_BYTES - 8);
     new DataView(v8.buffer).setUint32(4, 8, true);
     const read = decodeArrows(v8).arrows[1];
     expect(read?.start.arrow).toBeUndefined();
@@ -171,7 +172,7 @@ describe('the arrows snapshot', () => {
     expect(decodeArrows(bytes).arrows.map((arrow) => arrow.color)).toEqual([200, 6]);
 
     // Version 9: no colours' column, the theme's colour in the style, none for the board's own
-    const v9 = bytes.slice(0, bytes.byteLength - 4 - 2 * POC_ARROW_BYTES - 4);
+    const v9 = bytes.slice(0, bytes.byteLength - 4 - 2 * POC_ARROW_BYTES - 8);
     new DataView(v9.buffer).setUint32(4, 9, true);
     expect(decodeArrows(v9).arrows.map((arrow) => arrow.color)).toEqual([0, 6]);
   });
@@ -189,7 +190,7 @@ describe('the arrows snapshot', () => {
     expect(decodeArrows(bytes).arrows).toEqual([styled, anchored]);
 
     // Version 10: no POCs' columns, every value 0, the fields absent
-    const v10 = bytes.slice(0, bytes.byteLength - 2 * POC_ARROW_BYTES - 4);
+    const v10 = bytes.slice(0, bytes.byteLength - 2 * POC_ARROW_BYTES - 8);
     new DataView(v10.buffer).setUint32(4, 10, true);
     const [read] = decodeArrows(v10).arrows;
     expect(read).toEqual({ ...anchored, dashed: true });
@@ -200,9 +201,22 @@ describe('the arrows snapshot', () => {
     const bytes = encodeArrows([3, 5], [anchored, ranked]);
     expect(decodeArrows(bytes).arrows).toEqual([anchored, ranked]);
 
-    const v11 = encodeArrows([3], [anchored]).slice(0, -4);
+    const v11 = encodeArrows([3], [anchored]).slice(0, -8);
     new DataView(v11.buffer).setUint32(4, 11, true);
     expect(decodeArrows(v11).arrows).toEqual([anchored]);
+  });
+
+  it('keeps an arrow hidden and its name, and reads version 12 with neither', () => {
+    const hidden: ArrowFields = { ...anchored, hidden: true };
+    const named: ArrowFields = { ...free, order: 8, name: 'Réponse' };
+    const bytes = encodeArrows([3, 5, 7], [hidden, anchored, named]);
+    expect(bytes.byteLength % 4).toBe(0);
+    expect(decodeArrows(bytes).arrows).toEqual([hidden, anchored, named]);
+    expect(() => decodeArrows(bytes.slice(0, -4))).toThrow(/wrong length/);
+
+    const v12 = encodeArrows([3], [{ ...anchored, order: 8 }]).slice(0, -4);
+    new DataView(v12.buffer).setUint32(4, 12, true);
+    expect(decodeArrows(v12).arrows).toEqual([{ ...anchored, order: 8 }]);
   });
 
   it('reads a snapshot of version 5 as arrows in no group', () => {

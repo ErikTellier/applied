@@ -364,15 +364,17 @@ impl Group {
     }
 }
 
-// The objects whose text holds the words: the bricks, then the arrows by their label. An arrow's
+// The objects whose name or text holds the words: the bricks, then the arrows by their label. An arrow's
 // box goes from one end to the other, an anchored end at its brick's middle: the place kept with
 // it is the one it had when it was last written
-const BRICKS_HOLDING: &str = "SELECT b.id, b.text, b.x, b.y, b.width, b.height, f.text, b.rich
+const BRICKS_HOLDING: &str =
+    "SELECT b.id, b.text, b.x, b.y, b.width, b.height, f.text, b.rich, b.name
      FROM brick b LEFT JOIN brick f ON f.id = b.parent
-     WHERE b.text <> '' AND holds_folded(b.text, ?1) ORDER BY b.id";
+     WHERE (b.text <> '' AND holds_folded(b.text, ?1))
+        OR (b.name <> '' AND holds_folded(b.name, ?1)) ORDER BY b.id";
 const ARROWS_HOLDING: &str =
-    "SELECT id, text, min(ax, bx), min(ay, by), abs(ax - bx), abs(ay - by), NULL, 0
-     FROM (SELECT a.id, a.text,
+    "SELECT id, text, min(ax, bx), min(ay, by), abs(ax - bx), abs(ay - by), NULL, 0, name
+     FROM (SELECT a.id, a.text, a.name,
                   coalesce(s.x + s.width / 2, a.start_x) AS ax,
                   coalesce(s.y + s.height / 2, a.start_y) AS ay,
                   coalesce(e.x + e.width / 2, a.end_x) AS bx,
@@ -380,7 +382,8 @@ const ARROWS_HOLDING: &str =
              FROM arrow a
              LEFT JOIN brick s ON s.id = a.start_brick
              LEFT JOIN brick e ON e.id = a.end_brick
-            WHERE a.text <> '' AND holds_folded(a.text, ?1))
+            WHERE (a.text <> '' AND holds_folded(a.text, ?1))
+               OR (a.name <> '' AND holds_folded(a.name, ?1)))
      ORDER BY id";
 
 /// search_from
@@ -388,7 +391,7 @@ const ARROWS_HOLDING: &str =
 /// Args:    connection; query: the words typed; page: the page shown
 /// Returns: what the tree's search lists (docs/specs/layers-and-modes.md, item 17):
 ///          `{ pages, here, elsewhere }`, each `{ found, more }`, SEARCH_LIMIT found at most: the
-///          pages by title, then the bricks by text and the arrows by label, `{ kind, id, text, x,
+///          pages by title, then the bricks by name or text and the arrows by name or label, `{ kind, id, text, x,
 ///          y, width, height, page }`, those of the page shown apart, with their frame's title
 ///          (`frame`) when they are in one
 pub fn search_from(connection: &Connection, query: &str, page: i64) -> Result<Value, DbError> {
@@ -420,6 +423,11 @@ pub fn search_from(connection: &Connection, query: &str, page: i64) -> Result<Va
             let mut text: String = row.get(1)?;
             if row.get::<_, i64>(7)? != 0 {
                 text = rich_plain(&text);
+            }
+            // Its name, when that is what was found
+            let name: String = row.get(8)?;
+            if fold(&name).contains(&wanted) {
+                text = name;
             }
             let mut result = json!({
                 "kind": kind,

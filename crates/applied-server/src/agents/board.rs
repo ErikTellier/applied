@@ -5,7 +5,7 @@
 // a person could have drawn. Every write records what it touched (journal.rs) and lays the layout
 // frames it touched out again (layout.rs).
 
-use crate::clips::{ClipBox, Clips, cuts};
+use crate::clips::{ClipBox, Clips, cuts, hides};
 use crate::colours::colour_id;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -14,10 +14,11 @@ use applied_contracts::arrow::{
     SIDE_E, SIDE_N, SIDE_S, SIDE_W,
 };
 use applied_contracts::brick::{
-    ALIGN_CENTER, ALIGN_LEFT, BRICK_COLORS, BRICK_FILLS, MAX_BRICK_SIDE, MAX_TEXT_LENGTH,
-    MAX_USUAL_SIDE, MIN_BRICK_SIDE, Paints, SHAPE_CARD, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME,
-    SHAPE_ICON, SHAPE_IMAGE, SHAPE_NOTE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, SIZING_FILL,
-    SIZING_FIXED, SIZING_HUG, hex_of, parse_hex, text_size_code, text_units,
+    ALIGN_CENTER, ALIGN_LEFT, BRICK_COLORS, BRICK_FILLS, MAX_BRICK_SIDE, MAX_NAME_LENGTH,
+    MAX_TEXT_LENGTH, MAX_USUAL_SIDE, MIN_BRICK_SIDE, Paints, SHAPE_CARD, SHAPE_DIAMOND,
+    SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_NOTE, SHAPE_RECTANGLE, SHAPE_STROKE,
+    SHAPE_TEXT, SIZING_FILL, SIZING_FIXED, SIZING_HUG, hex_of, parse_hex, text_size_code,
+    text_units,
 };
 use applied_contracts::change::{BrickFields, BrickRef, MAX_BATCH, parse_changes};
 use applied_contracts::chunk::cell_of;
@@ -650,6 +651,10 @@ pub fn brick_view(
         );
     }
 
+    if !brick.name.is_empty() {
+        value.insert("name".into(), json!(brick.name));
+    }
+
     if !brick.text.is_empty() && !matches!(brick.shape, SHAPE_STROKE | SHAPE_ICON) {
         value.insert("text".into(), json!(brick.text));
     }
@@ -732,8 +737,14 @@ pub fn brick_view(
     // A part of it, or all of it, is hidden by a frame that clips (item 14)
     let place = (brick.x, brick.y, brick.width, brick.height, brick.angle);
 
-    if cuts(clips, place) {
+    if hides(clips) {
+        value.insert("hiddenByFrame".into(), json!(true));
+    } else if cuts(clips, place) {
         value.insert("clipped".into(), json!(true));
+    }
+
+    if brick.hidden {
+        value.insert("hidden".into(), json!(true));
     }
 
     if brick.locked {
@@ -833,7 +844,7 @@ fn arrow_line(
 }
 
 // The bricks among `bricks` a line passes through, by their boxes: their ids, but the arrow's own
-// two bricks', frames' (containers behind it) and strokes'
+// two bricks', frames' (containers behind it), strokes' and hidden ones'
 fn crossed(line: &[(f64, f64)], arrow: &ArrowFields, bricks: &[(i64, BrickFields)]) -> Vec<i64> {
     let own = [arrow.start.brick, arrow.end.brick];
 
@@ -842,6 +853,7 @@ fn crossed(line: &[(f64, f64)], arrow: &ArrowFields, bricks: &[(i64, BrickFields
         .filter(|(id, brick)| {
             brick.shape != SHAPE_FRAME
                 && brick.shape != SHAPE_STROKE
+                && !brick.hidden
                 && !own.contains(&Some(*id as u64))
                 && brick.width > CROSS_INSET * 2.0
                 && brick.height > CROSS_INSET * 2.0
@@ -920,6 +932,10 @@ pub fn arrow_view(
     value.insert("from".into(), end(&arrow.start));
     value.insert("to".into(), end(&arrow.end));
 
+    if !arrow.name.is_empty() {
+        value.insert("name".into(), json!(arrow.name));
+    }
+
     if !arrow.text.is_empty() {
         value.insert("text".into(), json!(arrow.text));
     }
@@ -977,6 +993,10 @@ pub fn arrow_view(
 
     if arrow.locked {
         value.insert("locked".into(), json!(true));
+    }
+
+    if arrow.hidden {
+        value.insert("hidden".into(), json!(true));
     }
 
     Value::Object(value)
@@ -1243,7 +1263,8 @@ pub struct NewBrick {
 /// new_brick
 ///
 /// Args:    connection: in the step's transaction; args: `{ kind?, shape?, text?, x?, y?, width?,
-///          height?, fill?, color?, textSize?, dashed?, layout?, clip?, icon?, image? }` and the
+///          height?, fill?, color?, textSize?, dashed?, layout?, clip?, name?, hidden?, icon?,
+///          image? }` and the
 ///          inspector's values (visual.rs); region: the page's; page: its id; parent: the layout of
 ///          the frame it joins, if it joins one and takes a place in it
 /// Returns: the brick's values, its place in the board's units when one was given
@@ -1363,6 +1384,11 @@ pub fn new_brick(
         absolute: false,
         clip: flag_arg(args, "clip")?.unwrap_or(false),
         layout_more,
+        hidden: flag_arg(args, "hidden")?.unwrap_or(false),
+        name: match name_arg(args)? {
+            Some(name) if !frame => name,
+            _ => String::new(),
+        },
     };
 
     if brick.clip && !frame {
@@ -1411,10 +1437,32 @@ pub fn new_brick(
     })
 }
 
+/// name_arg
+///
+/// Args:    args: what an agent gave a brick or an arrow
+/// Returns: the name it gives it in the layers, on one line, "" to take it away; None for none given
+pub fn name_arg(args: &Value) -> Result<Option<String>, ToolError> {
+    let Some(name) = text_arg(args, "name")? else {
+        return Ok(None);
+    };
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+
+    if name.chars().count() > MAX_NAME_LENGTH {
+        return refuse(format!("name: {MAX_NAME_LENGTH} characters at most"));
+    }
+
+    Ok(Some(name))
+}
+
 // A text an agent gives a brick of a shape: short enough, a frame's on one line; a refusal for a
 // brick without one
 fn brick_text(args: &Value, shape: u8) -> Result<Option<String>, ToolError> {
-    let Some(text) = text_arg(args, "text")? else {
+    let text = match text_arg(args, "text")? {
+        // A frame's title is its name (docs/specs/layers-and-modes.md, item 21)
+        None if shape == SHAPE_FRAME => name_arg(args)?,
+        text => text,
+    };
+    let Some(text) = text else {
         return Ok(None);
     };
 
@@ -1588,6 +1636,18 @@ fn brick_update(
         }
 
         after.clip = clip;
+    }
+
+    if let Some(hidden) = flag_arg(args, "hidden")? {
+        after.hidden = hidden;
+    }
+
+    if let Some(name) = name_arg(args)?.filter(|_| brick.shape != SHAPE_FRAME) {
+        if brick.shape == SHAPE_CARD {
+            return refuse("name: a page card has its page's title");
+        }
+
+        after.name = name;
     }
 
     apply_visual(connection, page.id, args, &mut after)?;
@@ -2482,6 +2542,8 @@ impl DefaultBrick for Option<BrickFields> {
             absolute: false,
             clip: false,
             layout_more: String::new(),
+            hidden: false,
+            name: String::new(),
         })
     }
 }
@@ -2607,6 +2669,8 @@ pub fn place_page_card(connection: &Connection, args: &Value) -> ToolResult {
         absolute: false,
         clip: false,
         layout_more: String::new(),
+        hidden: false,
+        name: String::new(),
     };
     plan.add_brick(Some("card"), card)?;
     let summary = format!("Placed a card of “{}” on “{}”", shown.title, page.title);

@@ -199,15 +199,20 @@ fn bump(connection: &Connection) -> Result<(), DbError> {
 ///
 /// Args:    connection; region: an inside's id, past 0
 /// Returns: the bounds of the bricks in its region, None when it holds none: read through the
-///          cells' index, the region's square of cells
+///          cells' index, the region's square of cells. Those hidden are left out
+///          (docs/specs/layers-and-modes.md)
 pub fn region_bounds(connection: &Connection, region: i64) -> Result<Option<Value>, DbError> {
     let index = (region - 1).max(0);
     let columns = i64::from(INSIDE_COLUMNS);
     let min_x = INSIDE_ORIGIN + (index % columns) as f64 * INSIDE_SIDE;
     let min_y = INSIDE_ORIGIN + (index / columns) as f64 * INSIDE_SIDE;
+    let hidden = crate::layers::HIDDEN_HELD;
     let bounds = connection.query_row(
-        "SELECT min(x), min(y), max(x + width), max(y + height) FROM brick
-         WHERE cell_y BETWEEN ?1 AND ?2 AND cell_x BETWEEN ?3 AND ?4",
+        &format!(
+            "{hidden} SELECT min(x), min(y), max(x + width), max(y + height) FROM brick
+             WHERE cell_y BETWEEN ?1 AND ?2 AND cell_x BETWEEN ?3 AND ?4
+               AND id NOT IN (SELECT id FROM held)"
+        ),
         params![
             cell_of(min_y),
             cell_of(min_y + INSIDE_SIDE) - 1,
