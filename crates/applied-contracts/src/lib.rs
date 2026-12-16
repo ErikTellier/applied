@@ -18,4 +18,5 @@ pub mod look;
 pub mod numbers;
 pub mod rich_text;
 pub mod stroke;
+pub mod style_more;
 pub mod title;

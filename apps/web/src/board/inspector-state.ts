@@ -127,6 +127,8 @@ export interface InspectorState {
   /** What the frames' layout says past it (docs/specs/layouts-without-limits.md, step 4), without
    * what they ask of the frame they are in themselves; '' for none. */
   layoutMore: Common<string>;
+  /** What the looks say past the columns (docs/specs/inspector-looks.md), '' for nothing. */
+  styleMore: Common<string>;
   /** The rectangles' corners' radius in units (PILL_RADIUS for a pill), slant and points in
    * percents of the height (docs/specs/shape-settings.md, item 8; free-values.md): shown when
    * every brick is a rectangle (the radius, for frames too), today's values otherwise. */
@@ -400,6 +402,7 @@ export function inspectorStateOf(
       ? common(bricks.map((brick) => brick.layout ?? 0))
       : 0,
     layoutMore: common(bricks.map((brick) => formatMore(frameMore(parseMore(brick.layoutMore))))),
+    styleMore: common(bricks.map((brick) => brick.styleMore ?? '')),
     portal: bricks.length === 1 && bricks[0]?.shape === SHAPE_CARD ? (bricks[0].inside ?? 0) : 0,
     ...looksOf(bricks),
     ...boxesOf(bricks),

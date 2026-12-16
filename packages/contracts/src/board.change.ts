@@ -60,6 +60,7 @@ import {
 import { CHUNK_STEP } from './board.chunk.js';
 import { isLayout, NO_LAYOUT } from './board.layout.js';
 import { isLayoutMore } from './board.layout-more.js';
+import { isStyleMore } from './board.style-more.js';
 import { isLook, lookRule, NO_LOOK } from './board.look.js';
 import { hasRichText } from './board.rich-text.js';
 import { fromBase64, strokeRule } from './board.stroke.js';
@@ -182,6 +183,9 @@ export interface BrickFields {
   /** The name it was given in the layers; absent or '' for none. A frame and a card have none: their
    * title is their name. */
   name?: string;
+  /** What its look says past its other fields (docs/specs/inspector-looks.md; board.style-more.ts);
+   * absent or '' for nothing. */
+  styleMore?: string;
 }
 
 /**
@@ -638,6 +642,13 @@ const FIELDS: { [K in keyof BrickFields]-?: (value: unknown, path: string) => Br
   },
   hidden: hiddenOf,
   name: nameOf,
+  styleMore: (value, path) => {
+    if (!isStyleMore(value)) {
+      throw new ChangeError(path, "not a look's settings");
+    }
+
+    return value;
+  },
 };
 
 // Whether an object is hidden (docs/specs/layers-and-modes.md)
@@ -851,6 +862,8 @@ export function parseFields(value: unknown, path: string, all: boolean): Partial
         // Nor a clip: it hides nothing
         name === 'clip' ||
         name === 'layoutMore' ||
+        // Nor a look past its other fields (inspector-looks.md)
+        name === 'styleMore' ||
         // Nor hidden, nor a name of its own (layers-and-modes.md)
         name === 'hidden' ||
         name === 'name'
@@ -916,6 +929,10 @@ export function parseFields(value: unknown, path: string, all: boolean): Partial
 
   if (all && fields.layoutMore === '') {
     delete fields.layoutMore;
+  }
+
+  if (all && fields.styleMore === '') {
+    delete fields.styleMore;
   }
 
   if (all) {

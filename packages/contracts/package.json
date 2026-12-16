@@ -45,6 +45,11 @@
       "types": "./dist/board.layout.d.ts",
       "default": "./dist/board.layout.js"
     },
+    "./style-more": {
+      "@applied/source": "./src/board.style-more.ts",
+      "types": "./dist/board.style-more.d.ts",
+      "default": "./dist/board.style-more.js"
+    },
     "./layout-more": {
       "@applied/source": "./src/board.layout-more.ts",
       "types": "./dist/board.layout-more.d.ts",

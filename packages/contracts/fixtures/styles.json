@@ -1,0 +1,287 @@
+[
+  {
+    "text": "",
+    "valid": true,
+    "written": ""
+  },
+  {
+    "text": "fills:l,90,0,12,100,40,254,60,100,13,0;-r,0,1,100,100,2,100;p,80;c,3,50 corners:24,0,2000,8 sides:tb flip:hv crop:0,1000,800 opacity:0 effects:d,-64,63,64,-32,12,35;-i,0,1,0,64,1,45;l,8;b,64 spacing:-10 case:title valign:bottom lines:20",
+    "valid": true,
+    "written": "fills:l,90,0,12,100,40,254,60,100,13,0;-r,0,1,100,100,2,100;p,80;c,3,50 corners:24,0,2000,8 sides:tb flip:hv crop:0,1000,800 opacity:0 effects:d,-64,63,64,-32,12,35;-i,0,1,0,64,1,45;l,8;b,64 spacing:-10 case:title valign:bottom lines:20"
+  },
+  {
+    "text": "fills:c,0,100",
+    "valid": true,
+    "written": "fills:c,0,100"
+  },
+  {
+    "text": "fills:r,50,0,0,50,254,100",
+    "valid": true,
+    "written": "fills:r,50,0,0,50,254,100"
+  },
+  {
+    "text": "fills:l,359,0,1,100,10,1,100,20,1,100,30,1,100,40,1,100,100,1,100",
+    "valid": true,
+    "written": "fills:l,359,0,1,100,10,1,100,20,1,100,30,1,100,40,1,100,100,1,100"
+  },
+  {
+    "text": "effects:l,0",
+    "valid": true,
+    "written": "effects:l,0"
+  },
+  {
+    "text": "corners:0,0,0,0",
+    "valid": true,
+    "written": "corners:0,0,0,0"
+  },
+  {
+    "text": "sides:trb",
+    "valid": true,
+    "written": "sides:trb"
+  },
+  {
+    "text": "crop:500,500,101",
+    "valid": true,
+    "written": "crop:500,500,101"
+  },
+  {
+    "text": "lines:1",
+    "valid": true,
+    "written": "lines:1"
+  },
+  {
+    "text": "fills:",
+    "valid": false,
+    "written": ""
+  },
+  {
+    "text": "fills:c,255,100",
+    "valid": false,
+    "written": ""
+  },
+  {
+    "text": "fills:c,1,101",
+    "valid": false,
+    "written": ""
+  },
+  {
+    "text": "fills:c,1",
+    "valid": false,
+    "written": ""
+  },
+  {
+    "text": "fills:x,1,100",
+    "valid": false,
+    "written": ""
+  },
+  {
+    "text": "fills:l,360,0,1,100,100,2,100",
+    "valid": false,
+    "written": ""
+  },
+  {
+    "text": "fills:l,90,0,1,100",
+    "valid": false,
+    "written": ""
+  },
+  {
+    "text": "fills:l,90,60,1,100,40,2,100",
+    "valid": false,
+    "written": ""
+  },
+  {
+    "text": "fills:l,90,0,1,100,10,1,100,20,1,100,30,1,100,40,1,100,50,1,100,60,1,100",
+    "valid": false,
+    "written": ""
+  },
+  {
+    "text": "fills:l,90,0,1,100,100,2",
+    "valid": false,
+    "written": ""
+  },
+  {
+    "text": "fills:p,100;p,50",
+    "valid": false,
+    "written": ""
+  },
+  {
+    "text": "fills:c,1,1;c,1,1;c,1,1;c,1,1;c,1,1",
+    "valid": false,
+    "written": ""
+  },
+  {
+    "text": "fills:--c,1,100",
+    "valid": false,
+    "written": ""
+  },
+  {
+    "text": "corners:8",
+    "valid": false,
+    "written": ""
+  },
+  {
+    "text": "corners:8,8,8,2001",
+    "valid": false,
+    "written": ""
+  },
+  {
+    "text": "corners:8,8,8,-1",
+    "valid": false,
+    "written": ""
+  },
+  {
+    "text": "corners:8,8,8,-0",
+    "valid": false,
+    "written": "corners:8,8,8,0"
+  },
+  {
+    "text": "sides:trbl",
+    "valid": false,
+    "written": ""
+  },
+  {
+    "text": "sides:rt",
+    "valid": false,
+    "written": "sides:tr"
+  },
+  {
+    "text": "sides:tt",
+    "valid": false,
+    "written": "sides:t"
+  },
+  {
+    "text": "sides:x",
+    "valid": false,
+    "written": ""
+  },
+  {
+    "text": "sides:",
+    "valid": false,
+    "written": ""
+  },
+  {
+    "text": "flip:vh",
+    "valid": false,
+    "written": "flip:hv"
+  },
+  {
+    "text": "crop:500,500,100",
+    "valid": false,
+    "written": ""
+  },
+  {
+    "text": "crop:0,0,99",
+    "valid": false,
+    "written": ""
+  },
+  {
+    "text": "crop:0,1001,100",
+    "valid": false,
+    "written": ""
+  },
+  {
+    "text": "opacity:100",
+    "valid": false,
+    "written": ""
+  },
+  {
+    "text": "opacity:040",
+    "valid": false,
+    "written": "opacity:40"
+  },
+  {
+    "text": "effects:d,-65,0,0,0,1,100",
+    "valid": false,
+    "written": ""
+  },
+  {
+    "text": "effects:d,0,0,0,65,1,100",
+    "valid": false,
+    "written": ""
+  },
+  {
+    "text": "effects:i,0,0,65,0,1,100",
+    "valid": false,
+    "written": ""
+  },
+  {
+    "text": "effects:l,4;l,5",
+    "valid": false,
+    "written": ""
+  },
+  {
+    "text": "effects:b,4;-b,5",
+    "valid": false,
+    "written": ""
+  },
+  {
+    "text": "spacing:0",
+    "valid": false,
+    "written": ""
+  },
+  {
+    "text": "spacing:-11",
+    "valid": false,
+    "written": ""
+  },
+  {
+    "text": "spacing:51",
+    "valid": false,
+    "written": ""
+  },
+  {
+    "text": "spacing:1.5",
+    "valid": false,
+    "written": ""
+  },
+  {
+    "text": "case:UPPER",
+    "valid": false,
+    "written": ""
+  },
+  {
+    "text": "valign:center",
+    "valid": false,
+    "written": ""
+  },
+  {
+    "text": "lines:0",
+    "valid": false,
+    "written": ""
+  },
+  {
+    "text": "lines:21",
+    "valid": false,
+    "written": ""
+  },
+  {
+    "text": "opacity:40 opacity:40",
+    "valid": false,
+    "written": "opacity:40"
+  },
+  {
+    "text": "opacity:40 corners:8,8,0,0",
+    "valid": false,
+    "written": "corners:8,8,0,0 opacity:40"
+  },
+  {
+    "text": "opacity:40  lines:2",
+    "valid": false,
+    "written": ""
+  },
+  {
+    "text": " opacity:40",
+    "valid": false,
+    "written": ""
+  },
+  {
+    "text": "toString:1",
+    "valid": false,
+    "written": ""
+  },
+  {
+    "text": "opacity",
+    "valid": false,
+    "written": ""
+  }
+]

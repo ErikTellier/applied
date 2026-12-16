@@ -401,6 +401,10 @@ pub fn brick_json(brick: &BrickFields) -> Value {
         if !brick.layout_more.is_empty() {
             record.insert("layoutMore".into(), json!(brick.layout_more));
         }
+
+        if !brick.style_more.is_empty() {
+            record.insert("styleMore".into(), json!(brick.style_more));
+        }
     }
 
     value
@@ -431,7 +435,7 @@ pub fn brick_difference(now: &BrickFields, before: &BrickFields) -> Map<String, 
                     "inside" | "layout" | "look" | "borderWidth" | "textPx" | "font"
                     | "lineHeight" | "shadow" | "sizing" | "imageFit" => json!(0),
                     "insideScale" => json!(1),
-                    "layoutMore" | "name" => json!(""),
+                    "layoutMore" | "name" | "styleMore" => json!(""),
                     "rich" | "dotted" | "absolute" | "clip" | "hidden" => json!(false),
                     "strokeColor" | "parent" => Value::Null,
                     _ => continue,

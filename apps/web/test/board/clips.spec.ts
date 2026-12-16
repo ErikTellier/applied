@@ -90,6 +90,7 @@ function chunk(): BakedChunk & { parents: ChunkParents } {
       placing: Uint8Array.of(PLACING_CLIP, 0, 0, 0),
       more: ['', '', '', ''],
       name: ['', '', '', ''],
+      style: ['', '', '', ''],
     },
   };
 }
@@ -381,6 +382,7 @@ describe('what is hidden', () => {
       placing: Uint8Array.of(PLACING_HIDDEN, PLACING_HIDDEN | PLACING_NAMED),
       more: ['', ''],
       name: ['', 'Invoice'],
+      style: ['', ''],
     };
     baked.frames = layer.clips.chunkSlots(baked.parents, baked.ids.length);
     layer.addChunk(baked);

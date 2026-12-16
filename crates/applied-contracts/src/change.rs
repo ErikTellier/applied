@@ -25,6 +25,7 @@ use crate::look::{NO_LOOK, is_look, look_rule};
 use crate::numbers::js_round;
 use crate::rich_text::has_rich_text;
 use crate::stroke::{from_base64, stroke_rule};
+use crate::style_more::is_style_more;
 
 /// The farthest a brick's corner may lie from the origin, in board units.
 pub const BOARD_EXTENT: f64 = 262_144.0;
@@ -102,6 +103,9 @@ pub struct BrickFields {
     /// What its layout says past its number, and what it asks of its frame's (layout_more.rs, step
     /// 4), empty for none.
     pub layout_more: String,
+    /// What its look says past its other fields (style_more.rs, docs/specs/inspector-looks.md),
+    /// empty for nothing
+    pub style_more: String,
     /// Whether it is hidden, and the name it was given in the layers, empty for none
     /// (docs/specs/layers-and-modes.md). A frame's name is its text, its title.
     pub hidden: bool,
@@ -335,6 +339,7 @@ pub struct BrickPatch {
     pub absolute: Option<bool>,
     pub clip: Option<bool>,
     pub layout_more: Option<String>,
+    pub style_more: Option<String>,
     pub hidden: Option<bool>,
     pub name: Option<String>,
 }
@@ -494,7 +499,7 @@ fn parse_change(change: &Value, path: &str) -> Checked<BoardChange> {
     }
 }
 
-const BRICK_FIELDS: [&str; 39] = [
+const BRICK_FIELDS: [&str; 40] = [
     "x",
     "y",
     "width",
@@ -534,6 +539,7 @@ const BRICK_FIELDS: [&str; 39] = [
     "layoutMore",
     "hidden",
     "name",
+    "styleMore",
 ];
 
 // The brick fields present, checked in their order, after the keys are checked; `all` when every
@@ -604,6 +610,8 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
                     // Nor hidden, nor a name of its own (docs/specs/layers-and-modes.md)
                     "hidden",
                     "name",
+                    // Nor a look past its other fields (docs/specs/inspector-looks.md)
+                    "styleMore",
                 ]
                 .contains(&name)
             {
@@ -662,6 +670,7 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
             "absolute" => patch.absolute = Some(boolean(field, &at)?),
             "clip" => patch.clip = Some(boolean(field, &at)?),
             "layoutMore" => patch.layout_more = Some(layout_more_value(field, &at)?),
+            "styleMore" => patch.style_more = Some(style_more_value(field, &at)?),
             "hidden" => patch.hidden = Some(boolean(field, &at)?),
             "name" => patch.name = Some(name_value(field, &at)?),
             _ => patch.groups = Some(groups_value(field, &at)?),
@@ -747,6 +756,7 @@ fn parse_brick(value: Option<&Value>, path: &str) -> Checked<BrickFields> {
         absolute: patch.absolute.unwrap_or_default(),
         clip: patch.clip.unwrap_or_default(),
         layout_more: patch.layout_more.unwrap_or_default(),
+        style_more: patch.style_more.unwrap_or_default(),
         hidden: patch.hidden.unwrap_or_default(),
         name: patch.name.unwrap_or_default(),
     };
@@ -794,6 +804,14 @@ fn layout_more_value(field: &Value, at: &str) -> Checked<String> {
     match field.as_str() {
         Some(text) if is_layout_more(text) => Ok(text.to_owned()),
         _ => refuse(at, "not a layout's settings"),
+    }
+}
+
+// A look's settings past its other fields, as style_more.rs writes them, "" for none
+fn style_more_value(field: &Value, at: &str) -> Checked<String> {
+    match field.as_str() {
+        Some(text) if is_style_more(text) => Ok(text.to_owned()),
+        _ => refuse(at, "not a look's settings"),
     }
 }
 

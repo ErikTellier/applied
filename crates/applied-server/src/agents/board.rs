@@ -1384,6 +1384,7 @@ pub fn new_brick(
         absolute: false,
         clip: flag_arg(args, "clip")?.unwrap_or(false),
         layout_more,
+        style_more: String::new(),
         hidden: flag_arg(args, "hidden")?.unwrap_or(false),
         name: match name_arg(args)? {
             Some(name) if !frame => name,
@@ -2542,6 +2543,7 @@ impl DefaultBrick for Option<BrickFields> {
             absolute: false,
             clip: false,
             layout_more: String::new(),
+            style_more: String::new(),
             hidden: false,
             name: String::new(),
         })
@@ -2669,6 +2671,7 @@ pub fn place_page_card(connection: &Connection, args: &Value) -> ToolResult {
         absolute: false,
         clip: false,
         layout_more: String::new(),
+        style_more: String::new(),
         hidden: false,
         name: String::new(),
     };

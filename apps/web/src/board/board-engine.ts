@@ -147,6 +147,7 @@ import {
   type PortalAction,
 } from './inspector-state.js';
 import { childEdits, isChildProperty, isLayoutProperty, layoutEdits } from './layout-edits.js';
+import { type Restyle, styleEdits } from './style-edits.js';
 import { arrowKeyOf, arrowTarget, isArrowKey } from './arrows.js';
 import {
   connectArrow,
@@ -359,6 +360,9 @@ export interface BoardEngine {
   setUiHidden: (hidden: boolean) => void;
   rename: (title: string) => Promise<void>;
   edit: (property: InspectorProperty, value: number | boolean) => void;
+  /** The looks past the columns of the bricks selected changed, one step of the history
+   * (docs/specs/inspector-looks.md). */
+  restyle: (change: Restyle) => void;
   /** A text style of the page applied to the texts selected (docs/specs/page-settings.md). */
   applyTextStyle: (style: PageTextStyle) => void;
   duplicate: () => void;
@@ -1887,6 +1891,16 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         );
       },
     );
+  };
+
+  const restyle = (change: Restyle): void => {
+    const changes = styleEdits(picked(), change);
+
+    if (changes.length > 0) {
+      history.apply(changes);
+    }
+
+    refreshInspector();
   };
 
   const edit = (property: InspectorProperty, value: number | boolean): void => {
@@ -3926,6 +3940,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
     },
     edit,
+    restyle,
     applyTextStyle,
     duplicate,
     showBlock: (key) => {

@@ -125,6 +125,8 @@ const FIELDS: readonly (keyof BrickFields)[] = [
   // Hidden and named in the layers (docs/specs/layers-and-modes.md): undone as any other change
   'hidden',
   'name',
+  // What its look says past its other fields (docs/specs/inspector-looks.md)
+  'styleMore',
 ];
 
 // The value a field has when a brick's fields leave it out: a brick made before the portals has
@@ -150,6 +152,7 @@ const ABSENT: Partial<Record<keyof BrickFields, unknown>> = {
   layoutMore: '',
   hidden: false,
   name: '',
+  styleMore: '',
 };
 
 const ARROW_FIELDS: readonly (keyof PageArrow)[] = [

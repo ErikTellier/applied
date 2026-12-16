@@ -739,6 +739,10 @@ function Shell({
       on.edit(property, value);
       keyboardBack();
     },
+    onStyle: (change) => {
+      on.restyle(change);
+      keyboardBack();
+    },
     onMoveToPage: () => {
       on.portalAction('make');
       keyboardBack();

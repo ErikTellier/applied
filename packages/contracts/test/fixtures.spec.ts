@@ -33,6 +33,7 @@ import {
 } from '../src/board.look.js';
 import { foldText } from '../src/board.fold.js';
 import { parseLines, type RichLine, richPlain, writeLines } from '../src/board.rich-text.js';
+import { formatStyle, isStyleMore, parseStyle } from '../src/board.style-more.js';
 import { parseTitle } from '../src/board.title.js';
 
 type Row = Record<
@@ -83,6 +84,8 @@ type Row = Record<
   // Only in the case of layers (docs/specs/layers-and-modes.md)
   hidden?: number;
   name?: string;
+  // Only in the case of looks past the columns (docs/specs/inspector-looks.md)
+  styleMore?: string;
 };
 
 const read = <T>(name: string): T[] =>
@@ -154,6 +157,7 @@ describe('the shared fixtures', () => {
         bricks.layoutMore[i] = row.layoutMore ?? '';
         bricks.hidden[i] = row.hidden ?? 0;
         bricks.name[i] = row.name ?? '';
+        bricks.styleMore[i] = row.styleMore ?? '';
         bricks.text[i] = row.text;
         bricks.points[i] = bytesOf(row.points);
         bricks.groups[i] = row.groups;
@@ -190,6 +194,7 @@ describe('the shared fixtures', () => {
       expect(back.image, fixture.name).toEqual(bricks.image);
       expect(back.layoutMore, fixture.name).toEqual(bricks.layoutMore);
       expect(back.name, fixture.name).toEqual(bricks.name);
+      expect(back.styleMore, fixture.name).toEqual(bricks.styleMore);
     }
   });
 
@@ -210,6 +215,15 @@ describe('the shared fixtures', () => {
       expect(
         decodeArrows(bytesOf(fixture.bytes)).arrows.map(({ hidden, name }) => ({ hidden, name })),
       ).toEqual(fixture.arrows.map(({ hidden, name }) => ({ hidden, name })));
+    }
+  });
+
+  it('reads each look past the columns as recorded', () => {
+    for (const { text, valid, written } of read<{ text: string; valid: boolean; written: string }>(
+      'styles',
+    )) {
+      expect(isStyleMore(text), text).toBe(valid);
+      expect(formatStyle(parseStyle(text)), text).toBe(written);
     }
   });
 

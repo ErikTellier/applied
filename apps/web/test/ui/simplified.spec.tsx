@@ -53,6 +53,7 @@ const BOX: InspectorState = {
   portal: 0,
   layout: 0,
   layoutMore: '',
+  styleMore: '',
   radius: 8,
   slant: 0,
   points: 0,
@@ -199,6 +200,8 @@ describe('Simplified', () => {
     expect(advancedInUse(set)).toBe(3);
     expect(advancedInUse({ ...BOX, angle: 'mixed' })).toBe(1);
     expect(advancedInUse({ ...BOX, opacity: 0 })).toBe(0);
+    expect(advancedInUse({ ...BOX, styleMore: 'sides:b opacity:40' })).toBe(2);
+    expect(advancedInUse({ ...BOX, styleMore: 'mixed' })).toBe(1);
     expect(advancedInUse({ ...BOX, sizing } as InspectorState)).toBe(1);
 
     shown(set);

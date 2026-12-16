@@ -102,6 +102,7 @@ export async function loadChunk(url: string, load: typeof fetch = fetch): Promis
             placing: chunk.parents.placing.slice(),
             more: chunk.parents.more,
             name: chunk.parents.name,
+            style: chunk.parents.style,
           },
   };
 }

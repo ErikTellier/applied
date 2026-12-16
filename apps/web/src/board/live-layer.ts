@@ -935,13 +935,16 @@ function layoutFieldsOf(layouts: ChunkLayouts | undefined, index: number): { lay
 }
 
 // The frame holding a baked brick, whether its layout leaves it where it is, whether it clips what it
-// holds, its layout settings' text, whether it is hidden and its name, as its chunk lists them;
+// holds, its layout settings' text, whether it is hidden, its name and its look's settings, as its
+// chunk lists them;
 // nothing for a brick with none of them (docs/specs/layouts-without-limits.md, steps 2 to 4;
 // docs/specs/layers-and-modes.md)
 function parentFieldsOf(
   parents: ChunkParents | undefined,
   index: number,
-): Pick<BrickFields, 'absolute' | 'clip' | 'layoutMore' | 'hidden' | 'name'> & { parent?: number } {
+): Pick<BrickFields, 'absolute' | 'clip' | 'layoutMore' | 'hidden' | 'name' | 'styleMore'> & {
+  parent?: number;
+} {
   const at = parentAtIndex(parents, index);
 
   if (at < 0) {
@@ -952,6 +955,7 @@ function parentFieldsOf(
   const placing = parents?.placing[at] ?? 0;
   const layoutMore = parents?.more[at] ?? '';
   const name = parents?.name[at] ?? '';
+  const styleMore = parents?.style[at] ?? '';
 
   return {
     ...(parent === 0 ? {} : { parent }),
@@ -960,6 +964,7 @@ function parentFieldsOf(
     ...(layoutMore === '' ? {} : { layoutMore }),
     ...((placing & PLACING_HIDDEN) === 0 ? {} : { hidden: true }),
     ...(name === '' ? {} : { name }),
+    ...(styleMore === '' ? {} : { styleMore }),
   };
 }
 

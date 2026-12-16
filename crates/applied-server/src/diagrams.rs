@@ -603,6 +603,7 @@ impl Sheet {
         bricks.push_extras(0, 0, 0, 0, 0, None);
         bricks.push_parent(0, 0, 0, "");
         bricks.push_layer(0, "");
+        bricks.push_style("");
         self.containers.push(container);
 
         bricks.len() - 1
