@@ -264,3 +264,8 @@ scale }`. `case` is `typed`, `upper`, `lower` or `title`; `maxLines: 0` takes th
   change.
 - **The same on both sides:** `text-looks.json` holds the lines, the heights and the widths of sixteen texts,
   checked by the page and by the server. The thumbnails are painted again once (`PAINT_VERSION` 5).
+- **The first JavaScript:** 393.6 kB compressed, 405.7 before. The step alone made it 410.0: one name
+  read by the page (`selectionTab`) brought the whole inspector into the first script, though it is meant to be
+  fetched once the board is shown. The name is in `kind.ts` now.
+- **A board of before:** four pages of the gallery, drawn by the front of the base and by this one, have the same
+  pixels at 25, 100 and 400 %. The bench was not run here.
