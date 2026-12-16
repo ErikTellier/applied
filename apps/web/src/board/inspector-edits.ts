@@ -96,6 +96,17 @@ import { LINE_STYLES, linesOf, stylesOf, toggleAll, type LineStyle } from './ric
 /** How far a copy lies from its brick, right and down, in board units: a step of the dots. */
 export const DUPLICATE_OFFSET = 20;
 
+/**
+ * PaintedEdit
+ *
+ * Usage:  a change of the bricks selected in colours the board may not hold yet, 0xRRGGBBAA: the
+ *         engine has each numbered, then applies the edits made with their paints, as one step.
+ */
+export interface PaintedEdit {
+  colours: readonly number[];
+  edits: (bricks: readonly Picked[], paint: (rgba: number) => number) => BrickEdit[];
+}
+
 /** A brick selected: its key and its fields. */
 export interface Picked {
   key: string;

@@ -3,7 +3,8 @@
 // blur softens. Each is a pass of its own over the instances gathered for it (effects.ts), with the
 // bricks' own vertex stage and outlines (board-bricks.ts), so an effect follows its brick's shape, look
 // and turn; a mesh a chunk for each pass it has bricks in, none for the others, and one for the live
-// bricks. Their programs are compiled at the first one shown.
+// bricks. Loaded at the first brick with a shadow or an effect (board-renderer.ts), each program
+// compiled at the first one of its pass.
 //
 // An inner shadow is drawn over its brick's body, under its border and its text. A softened body is
 // drawn in the place of the sharp one, which its chunk's mesh leaves out: its half within the edge
@@ -20,9 +21,7 @@ import {
   type GlProgram,
 } from 'pixi.js';
 import {
-  createShadowMesh,
   effectProgram,
-  EFFECTS_GLSL,
   liveGeometry,
   OUTLINE_GLSL,
   setLiveInstances,
@@ -45,6 +44,50 @@ import type { LiveLayer } from './live-layer.js';
 import { boardPaints, FILL_ROW } from './palette-glsl.js';
 import { NO_IMAGE, NO_SHADOW } from '@applied/contracts/brick';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
+
+/**
+ * What the effects' fragment shaders share (docs/specs/inspector-looks.md, step 2), after
+ * OUTLINE_GLSL: what their instances say, and the share of a pixel within an edge, sharp or softened.
+ */
+export const EFFECTS_GLSL = /* glsl */ `
+flat in vec3 vShadow;
+flat in vec4 vShade;
+flat in float vSpread;
+flat in float vSoft;
+
+// The share inside an edge at the signed distance d: smoothed over a pixel, or over soft units on
+// both sides of it
+float within(float d, float soft) {
+  return soft > 0.0
+    ? 1.0 - smoothstep(-max(soft, 0.5 / vScale), max(soft, 0.5 / vScale), d)
+    : clamp(0.5 - d * vScale, 0.0, 1.0);
+}
+`;
+
+// The shadows' fragment shader (docs/specs/shadow-and-image-fill.md): the brick's outline moved by
+// the offset and blurred on both sides of its edge, as a note's layers are, outside the brick alone,
+// so a fill seen through shows no shadow under it. Along the brick's smoothed edge, the share of
+// the pixel the brick leaves. A spread moves the shadow's edge out, or in
+// (docs/specs/inspector-looks.md, item 10); under a brick whose own edge is softened, the shadow goes
+// on as far as that edge lets it through
+const SHADOW_FRAGMENT = /* glsl */ `
+${OUTLINE_GLSL}
+${EFFECTS_GLSL}
+
+void main() {
+  float outside = 1.0 - within(bodyDistance(vLocal), vSoft);
+  // A sharp shadow's edge is smoothed over a pixel
+  float blur = max(vShadow.z, 0.5 / vScale);
+  float shade = vShade.a * outside
+    * (1.0 - smoothstep(-blur, blur, bodyDistance(vLocal - vShadow.xy) - vSpread));
+
+  if (shade < 0.5 / 255.0) {
+    discard;
+  }
+
+  finalColor = vec4(vShade.rgb * shade, shade);
+}
+`;
 
 // An inner shadow: what the brick's outline, its border left out, moved by the offset and drawn in by
 // the spread, does not cover of itself, blurred on both sides of its edge
@@ -138,16 +181,20 @@ const DRAWN_PASSES = ['drop', 'inner', 'soft'] as const;
 // A fill's paint's opacity, as the board has it now
 const fillAlpha = (paint: number): number => boardPaints.rgba(FILL_ROW, paint) & 0xff;
 
+/** The layers of the stage the effects are drawn in. */
+export interface EffectLayers {
+  readonly bodies: Container;
+  readonly shadows: Container;
+}
+
 /**
  * BoardEffects
  *
- * Usage:  `bodies` in the stage after the bricks, the pictures and the icons, `shadows` after it;
- *         addChunk(), chunkChanged() and removeChunk() as chunks reach, change on and leave the GPU;
+ * Usage:  made with its two layers: `bodies` in the stage after the bricks, the pictures and the icons,
+ *         `shadows` after it;         addChunk(), chunkChanged() and removeChunk() as chunks reach, change on and leave the GPU;
  *         each frame, hide(), then the meshes of the chunks drawn placed (meshesOf), then update().
  */
 export class BoardEffects {
-  readonly bodies = new Container();
-  readonly shadows = new Container();
   /** The boxes whose background is blurred this frame. */
   readonly glass = new GlassPicker();
   // The softened bodies' halves within their edges, the inner shadows, then the halves past the edges,
@@ -160,19 +207,22 @@ export class BoardEffects {
   private readonly liveGlass = new EffectList();
   // The live bricks' instances as words, made again when their buffer grew
   private liveWords = new Uint32Array(0);
+  private shadowProgram: GlProgram | undefined;
   private innerProgram: GlProgram | undefined;
   private corePrograms: { core: GlProgram; rim: GlProgram } | undefined;
 
   /**
    * constructor
    *
-   * Args:    kit: the bricks' programs and quad; upload: a buffer sent to the GPU now
+   * Args:    layers: those it draws in; kit: the bricks' program and quad; upload: a buffer sent to the
+   *          GPU now
    */
   constructor(
+    private readonly layers: EffectLayers,
     private readonly kit: BricksKit,
     private readonly upload: (buffer: Buffer) => void,
   ) {
-    this.bodies.addChild(this.cores, this.inners, this.rims);
+    layers.bodies.addChild(this.cores, this.inners, this.rims);
     this.live = DRAWN_PASSES.map((pass) => ({ pass, list: new EffectList(), meshes: [] }));
   }
 
@@ -409,7 +459,8 @@ export class BoardEffects {
   // The meshes drawing a pass's instances, in its layer
   private meshes(pass: EffectPass, geometry: Geometry): EffectMesh[] {
     if (pass === 'drop') {
-      return [add(this.shadows, createShadowMesh(this.kit, geometry))];
+      this.shadowProgram ??= effectProgram(SHADOW_FRAGMENT, 'SHADOW_PASS');
+      return [add(this.layers.shadows, effectMesh(geometry, this.shadowProgram, false))];
     }
 
     if (pass === 'inner') {

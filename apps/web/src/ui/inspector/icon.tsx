@@ -39,7 +39,7 @@ export function IconPanel({ state, edit, actions }: PanelProps): ReactElement {
         {simplified ? <Swatches {...colour} /> : <ColourRow {...colour} />}
       </Section>
       <LayoutSection state={state} edit={edit} />
-      <EffectsSection state={state} set={actions.onEffects} />
+      <EffectsSection state={state} actions={actions} />
     </>
   );
 }

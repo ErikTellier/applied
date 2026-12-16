@@ -27,13 +27,8 @@ import {
   UniformGroup,
   type WebGLRenderer,
 } from 'pixi.js';
-import {
-  effectProgram,
-  EFFECTS_GLSL,
-  liveGeometry,
-  OUTLINE_GLSL,
-  type BricksKit,
-} from './board-bricks.js';
+import { effectProgram, liveGeometry, OUTLINE_GLSL, type BricksKit } from './board-bricks.js';
+import { EFFECTS_GLSL } from './board-effects.js';
 import type { View, Viewport } from './camera.js';
 import { boardClips, clipResources } from './clips-glsl.js';
 import { depthBehind } from './depth.js';

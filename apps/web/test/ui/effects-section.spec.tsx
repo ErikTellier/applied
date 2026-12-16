@@ -4,9 +4,9 @@
 // its order by the arrows and by a drag; nothing in Simplified.
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { Effect } from '@applied/contracts/style-more';
-import type { EffectsState } from '../../src/board/effect-edits.js';
+import type { EffectsState } from '../../src/board/effect-state.js';
 import type { InspectorState } from '../../src/board/inspector-state.js';
-import { EffectsSection } from '../../src/ui/inspector/effects-section.js';
+import { EffectsList } from '../../src/ui/inspector/effects-section.js';
 import { setMode } from '../../src/ui/shell/mode.js';
 
 beforeEach(() => {
@@ -23,7 +23,7 @@ const LAYER: Effect = { kind: 'layer', blur: 6 };
 
 function shown(list: EffectsState['list'], kinds = ALL) {
   const set = vi.fn();
-  render(<EffectsSection state={{ effects: { list, kinds } } as InspectorState} set={set} />);
+  render(<EffectsList state={{ effects: { list, kinds } } as InspectorState} set={set} />);
   return set;
 }
 
@@ -38,7 +38,7 @@ const type = (name: string, text: string): void => {
 const rows = (): (string | null)[] =>
   screen.getAllByRole('listitem').map((row) => row.getAttribute('aria-label'));
 
-describe('EffectsSection', () => {
+describe('EffectsList', () => {
   it('offers + alone without any effect, which gives the Medium shadow', () => {
     const set = shown([]);
     expect(screen.queryAllByRole('listitem')).toHaveLength(0);

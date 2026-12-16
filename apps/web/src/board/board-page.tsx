@@ -26,7 +26,8 @@ import {
 } from '../api/project.js';
 import { fetchAgents, type AgentsState } from '../api/agents.js';
 import { AgentsPanel } from '../ui/agents-panel.js';
-import { selectionTab, type InspectorActions } from '../ui/inspector/index.js';
+import type { InspectorActions } from '../ui/inspector/index.js';
+import { selectionTab } from '../ui/inspector/selection-tab.js';
 import { PageTree, treeSearch } from '../ui/shell/page-tree.js';
 import { pagePath } from '../ui/shell/page-tree-rows.js';
 import { TopBar } from '../ui/shell/top-bar.js';
@@ -743,8 +744,8 @@ function Shell({
       on.restyle(change);
       keyboardBack();
     },
-    onEffects: (list) => {
-      on.setEffects(list);
+    onPainted: (edit) => {
+      on.editPainted(edit);
       keyboardBack();
     },
     onMoveToPage: () => {

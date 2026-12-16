@@ -35,7 +35,7 @@ import { pointsOf } from './stroke-shape.js';
 import { linesOf, stylesOf, type LineStyle } from './rich-edits.js';
 import { arrowDashOf, arrowTextPxOf, arrowWidthOf, type PageArrow } from './arrows.js';
 import { lineColorOf } from './gpu-layout.js';
-import { effectsStateOf, type EffectsState } from './effect-edits.js';
+import { effectsStateOf, type EffectsState } from './effect-state.js';
 import { formOf } from './inspector-edits.js';
 import { frameMore, shownAlign } from './layout-edits.js';
 import { inLayout, type LayoutParent, offersSize, shownSizes } from './layouts.js';

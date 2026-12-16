@@ -112,7 +112,7 @@ export function BoxPanel({ state, edit, actions }: PanelProps): ReactElement {
       <LayoutSection state={state} edit={edit} corners />
       <FillSection state={state} edit={edit} onPicture={actions.onPictureFill} />
       <StrokeSection state={state} edit={edit} />
-      <EffectsSection state={state} set={actions.onEffects} />
+      <EffectsSection state={state} actions={actions} />
       <TextSection state={state} edit={edit} />
     </>
   );

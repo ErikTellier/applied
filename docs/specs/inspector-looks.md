@@ -238,7 +238,8 @@ Items 9 to 12, with what items 19 to 21 ask of them.
 **Drawing** (`apps/web/src/board/`)
 
 - `effect-kinds.ts` says which effects a shape takes and what its look shows of them; `effects.ts` gathers
-  them, in the live bricks' layout, a list a pass; `board-effects.ts` draws them. The instance of the
+  them, in the live bricks' layout, a list a pass; `board-effects.ts` draws them, loaded at the first brick with a shadow or an
+  effect. The instance of the
   bricks' mesh is still 32 bytes, and a chunk without effects has no mesh of them.
 - **Which takes what:** every effect for a box, a note, a frame and a card; the two shadows for a picture;
   a drop shadow, without its spread, for an icon, as it is its silhouette's. A box filled with a picture is
@@ -271,7 +272,11 @@ Items 9 to 12, with what items 19 to 21 ask of them.
   kind, its settings, its eye, its −. The kind's menu also holds the shadow's three presets. One row is
   open at a time. + gives the Medium shadow over the others.
 - A press writes the whole list to every box selected, in one step to undo (`effect-edits.ts`); a colour new to
-  the board is numbered first. It replaces `shadowEdits`.
+  the board is numbered first, by the engine's `editPainted`, which takes any edit in such colours: step 1
+  may use it for its fills and its stops. It replaces `shadowEdits`.
+- **The first JavaScript goes from 411.9 to 397.9 kB compressed.** The page imported one function of the
+  inspector, which brought the whole of it in the first script; it is now a file of its own
+  (`selection-tab.ts`), and the inspector is loaded with its panel, as was meant.
 - Step 1's list of fills may take its markup and its classes (`insp-look…`).
 
 **The agents** (`agents/effects.rs`)

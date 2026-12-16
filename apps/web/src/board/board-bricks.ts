@@ -933,50 +933,6 @@ void main() {
 }
 `;
 
-/**
- * What the effects' fragment shaders share (docs/specs/inspector-looks.md, step 2), after
- * OUTLINE_GLSL: what their instances say, and the share of a pixel within an edge, sharp or softened.
- */
-export const EFFECTS_GLSL = /* glsl */ `
-flat in vec3 vShadow;
-flat in vec4 vShade;
-flat in float vSpread;
-flat in float vSoft;
-
-// The share inside an edge at the signed distance d: smoothed over a pixel, or over soft units on
-// both sides of it
-float within(float d, float soft) {
-  return soft > 0.0
-    ? 1.0 - smoothstep(-max(soft, 0.5 / vScale), max(soft, 0.5 / vScale), d)
-    : clamp(0.5 - d * vScale, 0.0, 1.0);
-}
-`;
-
-// The shadows' fragment shader (docs/specs/shadow-and-image-fill.md): the brick's outline moved by
-// the offset and blurred on both sides of its edge, as a note's layers are, outside the brick alone,
-// so a fill seen through shows no shadow under it. Along the brick's smoothed edge, the share of
-// the pixel the brick leaves. A spread moves the shadow's edge out, or in
-// (docs/specs/inspector-looks.md, item 10); under a brick whose own edge is softened, the shadow goes
-// on as far as that edge lets it through
-const SHADOW_FRAGMENT = /* glsl */ `
-${OUTLINE_GLSL}
-${EFFECTS_GLSL}
-
-void main() {
-  float outside = 1.0 - within(bodyDistance(vLocal), vSoft);
-  // A sharp shadow's edge is smoothed over a pixel
-  float blur = max(vShadow.z, 0.5 / vScale);
-  float shade = vShade.a * outside
-    * (1.0 - smoothstep(-blur, blur, bodyDistance(vLocal - vShadow.xy) - vSpread));
-
-  if (shade < 0.5 / 255.0) {
-    discard;
-  }
-
-  finalColor = vec4(vShade.rgb * shade, shade);
-}
-`;
-
 // A program's source: its version and its defines, then the shared text
 function source(text: string, ...defines: string[]): string {
   const whole = ['#version 300 es', ...defines.map((name) => `#define ${name}`), text].join('\n');
@@ -987,8 +943,8 @@ function source(text: string, ...defines: string[]): string {
 /**
  * effectProgram
  *
- * Args:    fragment: a fragment shader over OUTLINE_GLSL and EFFECTS_GLSL; defines: its pass
- *          (INNER_PASS, SOFT_PASS or GLASS_PASS), and what its own text asks for
+ * Args:    fragment: a fragment shader over OUTLINE_GLSL (board-effects.ts); defines: its pass
+ *          (SHADOW_PASS, INNER_PASS, SOFT_PASS or GLASS_PASS), and what its own text asks for
  * Returns: the program drawing a list of gathered instances (effects.ts) with it, its vertex stage
  *          the bricks' own, so an effect follows its brick's outline
  */
@@ -1002,12 +958,10 @@ export function effectProgram(fragment: string, ...defines: string[]): GlProgram
 /**
  * BricksKit
  *
- * Usage:  what every chunk's mesh shares: the bricks' program, the shadows' (compiled at the first
- * shadow shown) and the quad's buffers.
+ * Usage:  what every chunk's mesh shares: the bricks' program and the quad's buffers.
  */
 export interface BricksKit {
   program: GlProgram;
-  shadowProgram: GlProgram;
   corners: Buffer;
   triangles: Buffer;
   /** One zero, read by every brick of a chunk that no frame holds any of (createChunkMesh). */
@@ -1033,10 +987,6 @@ const ONCE_A_DRAW = 0x3fffffff;
 export function createBricksKit(): BricksKit {
   return {
     program: GlProgram.from({ vertex: source(VERTEX), fragment: source(FRAGMENT) }),
-    shadowProgram: GlProgram.from({
-      vertex: source(VERTEX, 'GATHERED', 'SHADOW_PASS'),
-      fragment: source(SHADOW_FRAGMENT),
-    }),
     corners: new Buffer({ data: QUAD_CORNERS, usage: BufferUsage.VERTEX }),
     triangles: new Buffer({ data: QUAD_TRIANGLES, usage: BufferUsage.INDEX }),
     unheld: new Buffer({ data: new Float32Array(1), usage: BufferUsage.VERTEX }),
@@ -1198,7 +1148,7 @@ export function liveGeometry(
       aFill: instanced('unorm8x4', FILL_OFFSET),
       aAngle: instanced('unorm16x2', ANGLE_OFFSET),
       aLook: instanced('unorm16x2', LOOK_OFFSET),
-      // Read by the shadows' program alone (createShadowMesh)
+      // Read by the shadows' program alone (board-effects.ts)
       aShadow: instanced('unorm8x4', SHADOW_OFFSET),
       aRank: instanced('float32', INSTANCE_BYTES),
       aClip: instanced('float32', CLIP_OFFSET),
@@ -1230,30 +1180,6 @@ export function createLiveMesh(
     geometry,
     shader: new Shader({
       glProgram: kit.program,
-      resources: { uPalette: boardPaints.source, ...clipResources() },
-    }),
-    state,
-  });
-}
-
-/**
- * createShadowMesh
- *
- * Args:    kit: the shared programs and quad; geometry: shadows gathered, one an instance
- *          (liveGeometry over a list of effects.ts)
- * Returns: the mesh of their shadows (docs/specs/shadow-and-image-fill.md), drawn after every
- *          brick: tested against their depths so it falls on what lies under
- *          its brick alone, and not written, so it hides nothing
- */
-export function createShadowMesh(kit: BricksKit, geometry: Geometry): Mesh<Geometry, Shader> {
-  const state = State.for2d();
-  state.depthTest = true;
-  state.depthMask = false;
-
-  return new Mesh({
-    geometry,
-    shader: new Shader({
-      glProgram: kit.shadowProgram,
       resources: { uPalette: boardPaints.source, ...clipResources() },
     }),
     state,

@@ -79,8 +79,10 @@ test('draws shadows with their spread, inner ones and a softened body, live then
       expect(distance(await seen(218, 20), fill)).toBeLessThan(20);
       expect(isBoard(await seen(194, 40))).toBe(true);
 
-      // Past its edge, between the board and its own colours; its middle as it was
-      expect(isBoard(await seen(396, 40))).toBe(false);
+      // Past its edge, between the board and its own colours, warmer than either the board or a dot of
+      // its grid; its middle as it was
+      const [red = 0, , blue = 0] = await seen(396, 40);
+      expect(red - blue).toBeGreaterThan(20);
       expect(distance(await seen(430, 20), fill)).toBeLessThan(20);
 
       expect(isBoard(await seen(190, 200))).toBe(true);

@@ -133,7 +133,7 @@ function fakeEngine(): BoardEngine {
     rename: vi.fn(() => Promise.resolve()),
     edit: vi.fn(),
     restyle: vi.fn(),
-    setEffects: vi.fn(),
+    editPainted: vi.fn(),
     duplicate: vi.fn(),
     showBlock: vi.fn(),
     stack: vi.fn(),

@@ -106,6 +106,7 @@ import {
   clipEdits,
   sizingEdits,
   type InspectorProperty,
+  type PaintedEdit,
   type Picked,
 } from './inspector-edits.js';
 import { fillPictureEdits, isPictureProperty, pictureEdits } from './shadow-edits.js';
@@ -139,7 +140,6 @@ import {
   type PortalAction,
 } from './inspector-state.js';
 import { childEdits, isChildProperty, isLayoutProperty, layoutEdits } from './layout-edits.js';
-import { effectColours, effectEdits, type EffectItem } from './effect-edits.js';
 import { type Restyle, styleEdits } from './style-edits.js';
 import { arrowKeyOf, arrowTarget, isArrowKey } from './arrows.js';
 import {
@@ -356,8 +356,9 @@ export interface BoardEngine {
   /** The looks past the columns of the bricks selected changed, one step of the history
    * (docs/specs/inspector-looks.md). */
   restyle: (change: Restyle) => void;
-  /** The bricks selected given a list of effects (docs/specs/inspector-looks.md, item 9). */
-  setEffects: (list: readonly EffectItem[]) => void;
+  /** The bricks selected changed in colours that may be new to the board, as their effects are
+   * (docs/specs/inspector-looks.md, item 9). */
+  editPainted: (edit: PaintedEdit) => void;
   /** A text style of the page applied to the texts selected (docs/specs/page-settings.md). */
   applyTextStyle: (style: PageTextStyle) => void;
   duplicate: () => void;
@@ -1855,11 +1856,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       });
 
   // A press of the Effects section (docs/specs/inspector-looks.md, item 9), one step: at once when the
-  // board holds every colour of the list, else once the server numbered the others
-  const setEffects = (list: readonly EffectItem[]): void => {
+  // board holds every colour it needs, else once the server numbered the others
+  const editPainted = ({ colours, edits }: PaintedEdit): void => {
     const bricks = picked();
     const apply = (on: readonly Picked[]): void => {
-      const changes = effectEdits(on, list, (rgba) => knownPaint(rgba) ?? COLOR_INK);
+      const changes = edits(on, (rgba) => knownPaint(rgba) ?? COLOR_INK);
 
       if (changes.length > 0) {
         history.apply(changes);
@@ -1867,7 +1868,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
       refreshInspector();
     };
-    const unknown = effectColours(list).filter((rgba) => knownPaint(rgba) === undefined);
+    const unknown = colours.filter((rgba) => knownPaint(rgba) === undefined);
 
     if (unknown.length === 0) {
       apply(bricks);
@@ -3929,7 +3930,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     },
     edit,
     restyle,
-    setEffects,
+    editPainted,
     applyTextStyle,
     duplicate,
     showBlock: (key) => {

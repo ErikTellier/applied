@@ -99,7 +99,7 @@ export function PicturePanel({ state, edit, actions }: PanelProps): ReactElement
       )}
       <LayoutSection state={state} edit={edit} original={original} />
       <StrokeSection state={state} edit={edit} styles={false} />
-      <EffectsSection state={state} set={actions.onEffects} />
+      <EffectsSection state={state} actions={actions} />
     </>
   );
 }

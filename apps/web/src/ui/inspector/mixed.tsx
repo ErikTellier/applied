@@ -26,7 +26,7 @@ export function MixedPanel({ state, edit, actions }: PanelProps): ReactElement {
       <LayoutSection state={state} edit={edit} />
       {boxed && <FillSection state={state} edit={edit} />}
       {boxed && <StrokeSection state={state} edit={edit} />}
-      <EffectsSection state={state} set={actions.onEffects} />
+      <EffectsSection state={state} actions={actions} />
       <TextSection state={state} edit={edit} />
     </>
   );

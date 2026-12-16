@@ -1,9 +1,10 @@
 // What a brick's look asks for as effects (docs/specs/inspector-looks.md, step 2), read from its
 // `styleMore`, and which of them its shape takes: what the passes gather their instances from
 // (effects.ts), what leaves a softened body out of its chunk's mesh (gpu-layout.ts) and what the
-// inspector offers (ui/inspector/effect-edits.ts). Apart from PixiJS and from the GPU's layout.
+// inspector offers (effect-edits.ts). Apart from PixiJS and from the GPU's layout.
 import {
   hasImageFill,
+  NO_SHADOW,
   packShadow,
   SHAPE_ICON,
   SHAPE_IMAGE,
@@ -124,3 +125,12 @@ export function softened(shape: number, pictured: boolean, styleMore: string | u
   const { layer } = effectsOf(styleMore);
   return layer > 0 && effectKinds(shape, pictured).includes('layer') ? layer : 0;
 }
+
+/**
+ * showsEffects
+ *
+ * Args:    shadow: a brick's, styleMore: its look's settings
+ * Returns: whether it may have an effect to draw, so whether what draws them is to be loaded
+ */
+export const showsEffects = (shadow: number | undefined, styleMore: string | undefined): boolean =>
+  (shadow ?? NO_SHADOW) !== NO_SHADOW || styleMore?.includes('effects:') === true;

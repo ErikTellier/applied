@@ -11,17 +11,15 @@ import {
   SHAPE_TEXT,
 } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
+import { effectColours, effectEdits, type EffectItem } from '../../src/board/effect-edits.js';
+import { effectsStateOf } from '../../src/board/effect-state.js';
 import {
-  effectColours,
-  effectEdits,
   effectItems,
-  effectsStateOf,
-  type EffectItem,
   kindsLeft,
   moved,
   presetItem,
   withKind,
-} from '../../src/board/effect-edits.js';
+} from '../../src/board/effect-list.js';
 import { FIRST_PRESET } from '../../src/board/shadow-edits.js';
 
 const SHADOW = packShadow({ x: 2, y: 4, blur: 12, color: 9 });

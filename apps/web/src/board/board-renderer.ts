@@ -52,7 +52,9 @@ import { ArrowCreation, type BricksNear } from './arrow-creation.js';
 import { ArrowLabels } from './arrow-labels.js';
 import { createArrowsMesh, setArrowInstances, setArrowsOrigin } from './board-arrows.js';
 import type { BoardBackdrop, PageParts } from './board-backdrop.js';
-import { BoardEffects } from './board-effects.js';
+import type { BoardEffects } from './board-effects.js';
+import { showsEffects } from './effect-kinds.js';
+import type { EffectsSource } from './effects.js';
 import { BoardIcons } from './board-icons.js';
 import { BoardImages } from './board-images.js';
 import { UploadsLayer } from './uploads-layer.js';
@@ -256,8 +258,15 @@ export class BoardRenderer {
   private readonly live: LiveLayer;
   private liveMesh: Mesh<Geometry, Shader> | undefined;
   // The shadows and the blurs (docs/specs/inspector-looks.md, step 2): a mesh a chunk that has some,
-  // and the live bricks', drawn only while one of them has one
-  private readonly effects: BoardEffects;
+  // and the live bricks', drawn only while one of them has one; their code loaded at the first one,
+  // the chunks read meanwhile waiting for it
+  private effects: BoardEffects | undefined;
+  private effectsAsked = false;
+  private readonly effectLayers = { bodies: new Container(), shadows: new Container() };
+  private readonly effectsWaiting = new Map<
+    string,
+    { cx: number; cy: number; chunk: EffectsSource; frames: Float32Array | undefined }
+  >();
   // The blur of what lies behind a box, its code loaded at the first one, and the page as it draws it
   private backdrop: BoardBackdrop | undefined;
   private backdropAsked = false;
@@ -376,9 +385,6 @@ export class BoardRenderer {
     }, this.editor.imageAverages);
     this.icons = new BoardIcons(() => {
       this.requestFrame();
-    });
-    this.effects = new BoardEffects(this.kit, (buffer) => {
-      this.gl.buffer.updateBuffer(buffer);
     });
     this.portals = new BoardPortals(
       () => gl.resolution,
@@ -587,9 +593,10 @@ export class BoardRenderer {
     this.squareLayer.addChild(this.icons.layer);
     // The softened bodies and the inner shadows over those, then the shadows after every box,
     // picture and icon: each falls on those under its brick
-    this.effects.bodies.zIndex = Number.MAX_SAFE_INTEGER;
-    this.effects.shadows.zIndex = Number.MAX_SAFE_INTEGER;
-    this.squareLayer.addChild(this.effects.bodies, this.effects.shadows);
+    const { bodies, shadows } = this.effectLayers;
+    bodies.zIndex = Number.MAX_SAFE_INTEGER;
+    shadows.zIndex = Number.MAX_SAFE_INTEGER;
+    this.squareLayer.addChild(bodies, shadows);
     // The live strokes after the live bricks, the pens' then the highlighters'
     this.liveStrokes = [false, true].map((highlighter) => {
       const mesh = createStrokeMesh(this.strokesKit, new Float32Array(0), highlighter, true);
@@ -919,7 +926,8 @@ export class BoardRenderer {
       destroyStrokeMesh(strokes);
     }
 
-    this.effects.removeChunk(key);
+    this.effects?.removeChunk(key);
+    this.effectsWaiting.delete(key);
 
     this.stats.gpuBytes -= chunk.bytes;
     this.stats.loadedChunks = this.loaded.size;
@@ -1121,19 +1129,82 @@ export class BoardRenderer {
   // (docs/specs/inspector-looks.md, item 12)
   private renderStage(viewport: Viewport): void {
     const { backdrop, grid } = this;
+    const glass = this.effects?.glass;
 
-    if (backdrop && grid && this.effects.glass.count > 0) {
+    if (backdrop && grid && glass && glass.count > 0) {
       this.pageParts ??= {
         stage: this.stage,
         ground: [grid.mesh, this.tileLayer],
         over: [this.portals.layer, this.overlay.layer],
       };
-      backdrop.draw(this.pageParts, this.effects.glass, this.view, viewport);
+      backdrop.draw(this.pageParts, glass, this.view, viewport);
       return;
     }
 
     backdrop?.rest();
     this.gl.render({ container: this.stage, clear: true });
+  }
+
+  // A chunk's effects on the GPU, and the bytes they take there; those of a chunk read before what
+  // draws them is here wait for it
+  private addEffects(
+    key: string,
+    cx: number,
+    cy: number,
+    chunk: EffectsSource,
+    frames: Float32Array | undefined,
+  ): number {
+    if (this.effects) {
+      return this.effects.addChunk(key, cx, cy, chunk, frames);
+    }
+
+    if (
+      chunk.extras?.shadow.some((shadow) => showsEffects(shadow, undefined)) === true ||
+      chunk.parents?.style.some((style) => showsEffects(undefined, style)) === true
+    ) {
+      this.effectsWaiting.set(key, { cx, cy, chunk, frames });
+      this.askEffects();
+    }
+
+    return 0;
+  }
+
+  // What draws the shadows and the blurs, loaded at the first brick with one, out of the first
+  // script; one that cannot be is asked for again at the next such brick
+  private askEffects(): void {
+    if (this.effectsAsked) {
+      return;
+    }
+
+    this.effectsAsked = true;
+    import('./board-effects.js').then(
+      ({ BoardEffects }) => {
+        if (this.abort.signal.aborted) {
+          return;
+        }
+
+        this.effects = new BoardEffects(this.effectLayers, this.kit, (buffer) => {
+          this.gl.buffer.updateBuffer(buffer);
+        });
+
+        for (const [key, { cx, cy, chunk, frames }] of this.effectsWaiting) {
+          const bytes = this.effects.addChunk(key, cx, cy, chunk, frames);
+          const held = this.meshes.get(key);
+          this.stats.gpuBytes += bytes;
+
+          if (held) {
+            held.bytes += bytes;
+          }
+        }
+
+        this.effectsWaiting.clear();
+        this.live.dirty = true;
+        this.requestFrame();
+      },
+      () => {
+        this.effectsAsked = false;
+      },
+    );
   }
 
   // What blurs the boxes' backgrounds, loaded at the first one in view: until then, and for good
@@ -1185,7 +1256,7 @@ export class BoardRenderer {
       }
     }
 
-    this.effects.hide();
+    this.effects?.hide();
     let drawnTiles = 0;
 
     for (const { cx, cy } of work.tiles) {
@@ -1214,7 +1285,7 @@ export class BoardRenderer {
           strokeDraws += 1;
         }
 
-        for (const mesh of this.effects.meshesOf(key)) {
+        for (const mesh of this.effects?.meshesOf(key) ?? []) {
           this.place(mesh, cx, cy, viewport, 1);
           effectDraws += 1;
         }
@@ -1226,9 +1297,10 @@ export class BoardRenderer {
     const gridShown =
       this.grid?.update(this.view, viewport, this.looks.get(level) ?? DEFAULT_LOOK) ?? false;
     const liveShown = this.drawLive(viewport);
-    effectDraws += this.effects.placeLive((mesh) => {
-      this.placeAt(mesh, this.live.origin.x, this.live.origin.y, viewport, 1);
-    });
+    effectDraws +=
+      this.effects?.placeLive((mesh) => {
+        this.placeAt(mesh, this.live.origin.x, this.live.origin.y, viewport, 1);
+      }) ?? 0;
     const drawingShown = this.drawDrawing(viewport);
     const liveStrokesShown = this.drawLiveStrokes(viewport);
     const squares = scale >= SQUARES_MIN_SCALE ? work.squares : [];
@@ -1278,7 +1350,7 @@ export class BoardRenderer {
 
     // The boxes whose background is blurred: the texts under them are then the GPU's, which alone can
     // blur them
-    const glass = this.effects.pickGlass(squares, this.live, this.view, viewport) > 0;
+    const glass = (this.effects?.pickGlass(squares, this.live, this.view, viewport) ?? 0) > 0;
 
     if (glass && !this.backdropAsked) {
       this.askBackdrop();
@@ -1433,7 +1505,7 @@ export class BoardRenderer {
           updateStrokeVertices(strokes);
         }
 
-        this.effects.chunkChanged(key);
+        this.effects?.chunkChanged(key);
       }
 
       this.texts.invalidate(key);
@@ -1447,7 +1519,14 @@ export class BoardRenderer {
     if (this.live.dirty) {
       this.live.dirty = false;
       setLiveInstances(this.liveMesh, this.live.instances, this.live.count);
-      this.effects.gatherLive(this.live);
+
+      if (this.effects) {
+        this.effects.gatherLive(this.live);
+      } else if (
+        this.live.drawn.some(({ fields }) => showsEffects(fields?.shadow, fields?.styleMore))
+      ) {
+        this.askEffects();
+      }
     }
 
     this.placeAt(this.liveMesh, this.live.origin.x, this.live.origin.y, viewport, 1);
@@ -1851,7 +1930,7 @@ export class BoardRenderer {
         ? next.chunk.strokes.pen.byteLength + next.chunk.strokes.highlighter.byteLength
         : 0;
       const { cx, cy } = next.place;
-      const effectBytes = this.effects.addChunk(next.key, cx, cy, next.chunk, frames);
+      const effectBytes = this.addEffects(next.key, cx, cy, next.chunk, frames);
       const frameBytes = frames?.byteLength ?? 0;
       this.meshes.set(next.key, {
         place: next.place,

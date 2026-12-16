@@ -10,15 +10,8 @@ import {
   MIN_EFFECT_OFFSET,
   MIN_SPREAD,
 } from '@applied/contracts/style-more';
-import {
-  effectItems,
-  isShade,
-  kindsLeft,
-  moved,
-  presetItem,
-  withKind,
-  type EffectItem,
-} from '../../board/effect-edits.js';
+import { effectsEdit, isShade, type EffectItem } from '../../board/effect-edits.js';
+import { effectItems, kindsLeft, moved, presetItem, withKind } from '../../board/effect-list.js';
 import type { EffectKind } from '../../board/effect-kinds.js';
 import type { InspectorState } from '../../board/inspector-state.js';
 import { boardPaints, COLOR_ROW } from '../../board/palette-glsl.js';
@@ -51,17 +44,40 @@ const NAMES: Record<EffectKind, string> = {
 /**
  * EffectsSection
  *
- * Args:    state: the panel's; set: gives the bricks selected a list (InspectorActions.onEffects)
+ * Args:    state: the panel's; actions: the engine's
+ * Returns: the effects of the bricks selected, a press giving them all the list it makes
+ */
+export function EffectsSection({
+  state,
+  actions,
+}: {
+  state: InspectorState;
+  actions: InspectorActions;
+}): ReactElement {
+  return (
+    <EffectsList
+      state={state}
+      set={(list) => {
+        actions.onPainted?.(effectsEdit(list));
+      }}
+    />
+  );
+}
+
+/**
+ * EffectsList
+ *
+ * Args:    state: the panel's; set: gives the bricks selected a list
  * Returns: the effects: + in its title gives a drop shadow over the others, the Medium one, or alone
  *          in their place when the bricks differ; a row each. Nothing for bricks that take none, nor
  *          in Simplified
  */
-export function EffectsSection({
+export function EffectsList({
   state,
   set,
 }: {
   state: InspectorState;
-  set: InspectorActions['onEffects'];
+  set: (list: readonly EffectItem[]) => void;
 }): ReactElement | null {
   const { effects } = state;
   const simplified = useSimplified();
@@ -80,7 +96,7 @@ export function EffectsSection({
       ? []
       : effectItems(effects.list, (paint) => boardPaints.rgba(COLOR_ROW, paint));
   const change = (next: readonly EffectItem[]): void => {
-    set?.(next);
+    set(next);
   };
   const move = (from: number, to: number): void => {
     if (to !== from && to >= 0 && to < items.length) {

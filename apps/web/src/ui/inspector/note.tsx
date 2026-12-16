@@ -23,7 +23,7 @@ export function NotePanel({ state, edit, actions }: PanelProps): ReactElement {
       <LayoutSection state={state} edit={edit} />
       <FillSection state={state} edit={edit} dots />
       <StrokeSection state={state} edit={edit} />
-      <EffectsSection state={state} set={actions.onEffects} />
+      <EffectsSection state={state} actions={actions} />
       <TextSection state={state} edit={edit} />
     </>
   );
