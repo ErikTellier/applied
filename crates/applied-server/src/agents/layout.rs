@@ -25,8 +25,9 @@ use applied_contracts::change::BrickFields;
 use applied_contracts::graph::{GraphLink, arrange_graph, graph_route};
 use applied_contracts::layout::{
     CHILDREN_FILL, LAYOUT_COLUMN, LAYOUT_NONE, LAYOUT_ROW, Layout, LayoutBox, LayoutChild,
-    SizedChild, Sizes, is_graph_mode, place_sized, read_order, sizes_of, unpack_layout,
+    SizedChild, Sizes, flow_of, is_graph_mode, place_sized, read_order, sizes_of, unpack_layout,
 };
+use applied_contracts::layout_more::parse_more;
 use applied_contracts::look::min_side_of;
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -58,8 +59,11 @@ pub fn relayout(
 ) -> Result<Vec<i64>, ToolError> {
     let mut tree = Tree::new(connection);
     let mut queue = settle(&mut tree, region, touched)?;
+    tree.keep_given();
     let mut pass = Pass {
         tree,
+        recorder,
+        orders: HashMap::new(),
         fresh: touched
             .placed
             .iter()
@@ -108,15 +112,19 @@ pub fn relayout(
 
     let mut changes = pass.tree.changes();
     changes.extend(pass.arrows.into_values());
+    let stopped = pass.stopped.into_iter().collect();
     save_changes_json(connection, Some(recorder), changes)?;
 
-    Ok(pass.stopped.into_iter().collect())
+    Ok(stopped)
 }
 
-// The layouts of one change being placed: the page's bricks, those it adds to a frame, the arrows
-// read with the changes made to them, and the frames stopped at the largest side
+// The layouts of one change being placed: the page's bricks, as they were before the step, the order
+// of each frame's children, those it adds to a frame, the arrows read with the changes made to them,
+// and the frames stopped at the largest side
 struct Pass<'c> {
     tree: Tree<'c>,
+    recorder: &'c Recorder,
+    orders: HashMap<i64, Vec<i64>>,
     fresh: BTreeSet<i64>,
     links: HashMap<i64, ArrowFields>,
     arrows: BTreeMap<i64, Value>,
@@ -143,7 +151,8 @@ impl Pass<'_> {
             return Ok(Placing::default());
         }
 
-        let children = self.ordered_children(id, layout)?;
+        let more = parse_more(&frame.layout_more);
+        let children = self.ordered_children(id)?;
         let mut resized: Vec<i64> = Vec::new();
 
         let mut frame_box = if is_graph_mode(layout.mode) {
@@ -164,6 +173,7 @@ impl Pass<'_> {
                     })
                     .collect::<Vec<_>>(),
                 &links.iter().map(|(_, link)| *link).collect::<Vec<_>>(),
+                &more,
             );
 
             for ((child, _), placed) in children.iter().zip(&placed.children) {
@@ -181,12 +191,12 @@ impl Pass<'_> {
         } else {
             let mut boxes = self.sized_children(&children)?;
             let sizes = child_sizes(&frame);
-            let mut placed = place_sized(box_of(&frame), sizes, layout, &boxes);
+            let mut placed = place_sized(box_of(&frame), sizes, layout, &more, &boxes);
 
             // A text that hugs its height is as tall as its lines wrapped in the width it was just
             // given: placed again with it
             if fit_heights(&self.fresh, &children, &mut boxes, &placed.children) {
-                placed = place_sized(box_of(&frame), sizes, layout, &boxes);
+                placed = place_sized(box_of(&frame), sizes, layout, &more, &boxes);
             }
 
             for (((child, brick), sized), placed) in
@@ -229,37 +239,124 @@ impl Pass<'_> {
         Ok(Placing { fitted, resized })
     }
 
-    // The children a frame's layout places, in their reading order: not a pencil stroke, nor a
-    // locked brick, nor one out of the layout (absolute)
-    fn ordered_children(
-        &mut self,
-        id: i64,
-        layout: Layout,
-    ) -> Result<Vec<(i64, BrickFields)>, ToolError> {
-        let mut children: Vec<(i64, BrickFields)> = Vec::new();
+    // The children a frame's layout places, in their order: not a pencil stroke, nor a locked brick,
+    // nor one out of the layout (absolute)
+    fn ordered_children(&mut self, id: i64) -> Result<Vec<(i64, BrickFields)>, ToolError> {
+        let order = match self.orders.get(&id) {
+            Some(order) => order.clone(),
+            None => {
+                let order = self.order_of(id)?;
+                self.orders.insert(id, order.clone());
+                order
+            }
+        };
+        let mut children = Vec::with_capacity(order.len());
 
-        for child in self.tree.children(id)? {
-            if let Some(brick) = self.tree.brick(child)?
-                && brick.shape != SHAPE_STROKE
-                && !brick.locked
-                && !brick.absolute
-            {
+        for child in order {
+            if let Some(brick) = self.tree.brick(child)? {
                 children.push((child, brick));
             }
         }
 
-        let order = read_order(
-            layout.mode,
-            &children
-                .iter()
-                .map(|(child, brick)| (box_of(brick), *child as u32))
-                .collect::<Vec<_>>(),
-        );
+        Ok(children)
+    }
 
-        Ok(order
+    // The order of a frame's children, read once a step from where they were before any layout placed
+    // them (layouts.ts, orderOf). Those that were in it are read as its layout had left them, by the
+    // layout and the sizes of then, so that one made taller does not join the next line, nor a layout
+    // changed shuffle them; unless the call moved one, which is then read where it was put. Those
+    // added wait under the frame, in the order they were made, and come last
+    fn order_of(&mut self, id: i64) -> Result<Vec<i64>, ToolError> {
+        let Some(now) = self.tree.given(id)? else {
+            return Ok(Vec::new());
+        };
+        let was = self.before(id)?;
+        let (dx, dy) = was
+            .as_ref()
+            .map_or((0.0, 0.0), |was| (now.x - was.x, now.y - was.y));
+        // Each child as the call left it, and as it was in the frame
+        let mut children: Vec<(i64, BrickFields, Option<BrickFields>)> = Vec::new();
+        let mut waiting: Vec<i64> = Vec::new();
+        let mut moved = false;
+
+        for child in self.tree.children(id)? {
+            let Some(brick) = self.tree.given(child)?.filter(flows) else {
+                continue;
+            };
+            let old = self
+                .before(child)?
+                .filter(|old| was.is_some() && old.parent_id() == Some(id as u64) && flows(old));
+
+            match &old {
+                None if brick.y >= now.y + now.height => {
+                    waiting.push(child);
+                    continue;
+                }
+                None => {}
+                Some(old) => {
+                    moved |= ((brick.x - old.x - dx).abs() >= SAME
+                        || (brick.y - old.y - dy).abs() >= SAME)
+                        && (brick.width - old.width).abs() < SAME
+                        && (brick.height - old.height).abs() < SAME;
+                }
+            }
+
+            children.push((child, brick, old));
+        }
+
+        let mode = |brick: &BrickFields| unpack_layout(brick.layout.unwrap_or(0)).mode;
+        let earlier = was.filter(|was| {
+            !moved
+                && mode(was) != LAYOUT_NONE
+                && !is_graph_mode(mode(was))
+                && !is_graph_mode(mode(&now))
+        });
+        let read: Vec<(i64, BrickFields)> = children
+            .into_iter()
+            .map(
+                |(child, brick, old)| match old.filter(|_| earlier.is_some()) {
+                    Some(old) => (
+                        child,
+                        BrickFields {
+                            x: old.x + dx,
+                            y: old.y + dy,
+                            ..old
+                        },
+                    ),
+                    None => (child, brick),
+                },
+            )
+            .collect();
+        let frame = earlier.as_ref().unwrap_or(&now);
+        let layout = unpack_layout(frame.layout.unwrap_or(0));
+        let flow = flow_of(
+            layout,
+            &parse_more(&frame.layout_more),
+            read.iter().map(|(_, brick)| {
+                (
+                    border_of(brick),
+                    parse_more(&brick.layout_more).span_rows.unwrap_or(1),
+                )
+            }),
+        );
+        let boxes: Vec<(LayoutBox, u32)> = read
             .iter()
-            .filter_map(|&i| children.get(i).cloned())
+            .map(|(child, brick)| (box_of(brick), *child as u32))
+            .collect();
+
+        Ok(read_order(layout.mode, &boxes, flow)
+            .into_iter()
+            .map(|i| read[i].0)
+            .chain(waiting)
             .collect())
+    }
+
+    // A brick as it was before the step, None for one the step made
+    fn before(&mut self, id: i64) -> Result<Option<BrickFields>, ToolError> {
+        match self.recorder.before(id) {
+            Some(brick) => Ok(brick.cloned()),
+            None => self.tree.saved(id),
+        }
     }
 
     // A brick given a new box
@@ -354,20 +451,25 @@ fn lettered(brick: &BrickFields) -> Lettered<'_> {
 /// Args:    brick; sizes: how each of its sides is sized; width: the width its layout gave it, if
 ///          it did
 /// Returns: its size, along the axes it hugs its text's (layouts.ts, huggedBox): as wide as its
-///          longest line, as tall as its lines wrapped; its own along the others
+///          longest line, as tall as its lines wrapped; its own along the others. Within its own
+///          least and largest sides, its lines wrapped in the width these leave it
 pub fn hugged_box(brick: &BrickFields, sizes: Option<Sizes>, width: Option<f64>) -> (f64, f64) {
-    let mut own = (width.unwrap_or(brick.width), brick.height);
+    let more = parse_more(&brick.layout_more);
+    let mut own = (
+        more.bound_width(width.unwrap_or(brick.width)),
+        more.bound_height(brick.height),
+    );
     let Some(sizes) = sizes.filter(|_| hugs_text(brick.shape)) else {
         return own;
     };
     let text = lettered(brick);
 
     if sizes.width == SIZING_HUG && width.is_none() {
-        own.0 = hugged_width(&text).unwrap_or(own.0);
+        own.0 = more.bound_width(hugged_width(&text).unwrap_or(own.0));
     }
 
     if sizes.height == SIZING_HUG {
-        own.1 = text_height(&text, own.0).unwrap_or(own.1);
+        own.1 = more.bound_height(text_height(&text, own.0).unwrap_or(own.1));
     }
 
     own
@@ -465,11 +567,11 @@ impl Pass<'_> {
                     y: brick.y,
                     width,
                     height,
-                    // Its own width, or its preset's (docs/specs/free-values.md)
-                    border: f64::from(border_halves(brick.border, brick.border_width)) / 2.0,
+                    border: border_of(brick),
                 },
                 sizes,
                 least: Some(self.least_filled(*id, brick, sizes)?),
+                more: parse_more(&brick.layout_more),
             });
         }
 
@@ -502,7 +604,7 @@ impl Pass<'_> {
             return Ok(least);
         }
 
-        let children = self.ordered_children(id, layout)?;
+        let children = self.ordered_children(id)?;
         let own = box_of(brick);
         let shut = if wide {
             LayoutBox { width: 0.0, ..own }
@@ -510,7 +612,8 @@ impl Pass<'_> {
             LayoutBox { height: 0.0, ..own }
         };
         let boxes = self.sized_children(&children)?;
-        let needed = place_sized(shut, sizes, layout, &boxes).frame;
+        let needed =
+            place_sized(shut, sizes, layout, &parse_more(&brick.layout_more), &boxes).frame;
 
         Ok(if wide {
             (side.max(needed.width), side)
@@ -570,6 +673,17 @@ fn differs(brick: &BrickFields, placed: &LayoutBox) -> bool {
         || (placed.y - brick.y).abs() >= SAME
         || (placed.width - brick.width).abs() >= SAME
         || (placed.height - brick.height).abs() >= SAME
+}
+
+// A brick's border's width: its own, or its preset's (docs/specs/free-values.md)
+fn border_of(brick: &BrickFields) -> f64 {
+    f64::from(border_halves(brick.border, brick.border_width)) / 2.0
+}
+
+// Whether a layout places a brick it holds: not a pencil stroke, nor a locked one, nor one left where
+// it is
+fn flows(brick: &BrickFields) -> bool {
+    brick.shape != SHAPE_STROKE && !brick.locked && !brick.absolute
 }
 
 fn box_of(brick: &BrickFields) -> LayoutBox {

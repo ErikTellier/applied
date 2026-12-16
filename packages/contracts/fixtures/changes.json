@@ -4445,6 +4445,78 @@
     "body": {
       "changes": [
         {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "layoutMore": "pad:8,0,8,0 wrap:1 tracks:240,s,h gap:600"
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "update",
+        "id": 1,
+        "fields": {
+          "layoutMore": "pad:8,0,8,0 wrap:1 tracks:240,s,h gap:600"
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "layoutMore": ""
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "update",
+        "id": 1,
+        "fields": {
+          "layoutMore": ""
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "layoutMore": "gap:8 wrap:1"
+          }
+        }
+      ]
+    },
+    "error": "0.fields.layoutMore: not a layout's settings"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "layoutMore": 8
+          }
+        }
+      ]
+    },
+    "error": "0.fields.layoutMore: not a layout's settings"
+  },
+  {
+    "body": {
+      "changes": [
+        {
           "op": "create",
           "ref": "f",
           "brick": {
@@ -4458,7 +4530,8 @@
             "text": "Requête",
             "textSize": 0,
             "shape": 5,
-            "clip": true
+            "clip": true,
+            "layoutMore": "wrap:1"
           }
         },
         {
@@ -4475,6 +4548,7 @@
             "text": "Requête",
             "textSize": 0,
             "clip": false,
+            "layoutMore": "",
             "parent": "f",
             "absolute": true
           }
@@ -4590,7 +4664,8 @@
           "angle": 0,
           "locked": false,
           "image": "",
-          "clip": true
+          "clip": true,
+          "layoutMore": "wrap:1"
         }
       },
       {

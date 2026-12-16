@@ -26,6 +26,7 @@ pub mod board;
 pub mod diagram;
 pub mod journal;
 pub mod layout;
+pub mod layout_args;
 pub mod mcp;
 pub mod page_style;
 pub mod pictures;

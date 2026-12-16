@@ -207,7 +207,8 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
              font, line_height, shadow, sizing, image_fit, -- 0, none, for one before the POCs
              stroke_color, -- null, its colour's, for one before the borders' own colours
              parent, absolute, -- null and 0, in no frame, for one before the containers
-             clip -- 0, a frame that hides nothing, for one before the clips
+             clip, -- 0, a frame that hides nothing, for one before the clips
+             layout_more -- '', none, for one before the layouts' further settings
              FROM brick_change WHERE seq > ?1 GROUP BY brick_id ORDER BY brick_id",
         )?
         .query_map([baked], |row| {
@@ -320,6 +321,13 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
                 // A frame that clips what it holds (step 3)
                 if row.get::<_, i64>(38)? != 0 {
                     fields.insert("clip".into(), json!(true));
+                }
+
+                // What its layout says past its number (step 4)
+                let more: String = row.get(39)?;
+
+                if !more.is_empty() {
+                    fields.insert("layoutMore".into(), json!(more));
                 }
             }
 
@@ -719,8 +727,8 @@ pub fn replace_bricks(
 
     {
         let mut insert = transaction.prepare(
-            "INSERT INTO brick (id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image, inside, inside_scale, layout, look, rich, border_width, text_px, font, line_height, shadow, sizing, image_fit, stroke_color, parent, absolute, clip, cell_x, cell_y)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38)",
+            "INSERT INTO brick (id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image, inside, inside_scale, layout, look, rich, border_width, text_px, font, line_height, shadow, sizing, image_fit, stroke_color, parent, absolute, clip, layout_more, cell_x, cell_y)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39)",
         )?;
 
         for i in 0..bricks.len() {
@@ -763,6 +771,7 @@ pub fn replace_bricks(
                 (bricks.parent[i] != 0).then_some(bricks.parent[i]),
                 bricks.absolute[i],
                 bricks.clip[i],
+                bricks.layout_more[i],
                 cell_of(x),
                 cell_of(y),
             ])?;

@@ -377,8 +377,8 @@ fn refuses_a_value_by_its_field_and_range() {
             (json!({ "kind": "text", "shadow": "small" }), "shadow"),
             (json!({ "sizing": { "width": "fill" } }), "sizing.width"),
             (
-                json!({ "kind": "frame", "layout": { "mode": "column", "gap": 300 } }),
-                "layout.gap: 0 to 255",
+                json!({ "kind": "frame", "layout": { "mode": "column", "gap": 2001 } }),
+                "layout.gap: 0 to 2000",
             ),
             (
                 json!({ "kind": "frame", "layout": { "mode": "grid" }, "sizing": { "width": "hug" } }),

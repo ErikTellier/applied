@@ -791,6 +791,9 @@ pub struct Bricks {
     pub absolute: Vec<u8>,
     /// 1 for a frame that clips what it holds (step 3), 0 otherwise.
     pub clip: Vec<u8>,
+    /// What its layout says past its number, and what it asks of its frame's (layout_more.rs, step
+    /// 4), empty for none.
+    pub layout_more: Vec<String>,
 }
 
 impl Bricks {
@@ -848,6 +851,7 @@ impl Bricks {
             parent: Vec::with_capacity(count),
             absolute: Vec::with_capacity(count),
             clip: Vec::with_capacity(count),
+            layout_more: Vec::with_capacity(count),
         }
     }
 
@@ -877,12 +881,14 @@ impl Bricks {
     ///
     /// Args:    parent: the frame holding the brick pushed last on the other columns, 0 for none;
     ///          absolute: 1 when its layout leaves it where it is; clip: 1 for a frame that clips
-    ///          what it holds (docs/specs/layouts-without-limits.md, steps 2 and 3)
+    ///          what it holds; layout_more: its layout's settings past the packed ones, "" for none
+    ///          (docs/specs/layouts-without-limits.md, steps 2 to 4)
     /// Returns: nothing
-    pub fn push_parent(&mut self, parent: u32, absolute: u8, clip: u8) {
+    pub fn push_parent(&mut self, parent: u32, absolute: u8, clip: u8, layout_more: &str) {
         self.parent.push(parent);
         self.absolute.push(absolute);
         self.clip.push(clip);
+        self.layout_more.push(layout_more.to_owned());
     }
 
     /// len
@@ -939,7 +945,7 @@ impl Bricks {
             brick.image_fit,
             brick.stroke_color,
         );
-        self.push_parent(brick.parent, brick.absolute, brick.clip);
+        self.push_parent(brick.parent, brick.absolute, brick.clip, &brick.layout_more);
     }
 
     /// subset_shapes
@@ -998,7 +1004,12 @@ impl Bricks {
                 self.image_fit[i],
                 self.stroke_color[i],
             );
-            picked.push_parent(self.parent[i], self.absolute[i], self.clip[i]);
+            picked.push_parent(
+                self.parent[i],
+                self.absolute[i],
+                self.clip[i],
+                &self.layout_more[i],
+            );
         }
 
         picked
@@ -1048,7 +1059,12 @@ impl Bricks {
                 self.image_fit[i],
                 self.stroke_color[i],
             );
-            picked.push_parent(self.parent[i], self.absolute[i], self.clip[i]);
+            picked.push_parent(
+                self.parent[i],
+                self.absolute[i],
+                self.clip[i],
+                &self.layout_more[i],
+            );
         }
 
         picked
@@ -1098,6 +1114,7 @@ pub struct Brick {
     pub parent: u32,
     pub absolute: u8,
     pub clip: u8,
+    pub layout_more: String,
 }
 
 impl Default for Brick {
@@ -1139,6 +1156,7 @@ impl Default for Brick {
             parent: 0,
             absolute: 0,
             clip: 0,
+            layout_more: String::new(),
         }
     }
 }

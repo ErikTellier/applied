@@ -13,6 +13,7 @@ pub mod chunk;
 pub mod fold;
 pub mod graph;
 pub mod layout;
+pub mod layout_more;
 pub mod look;
 pub mod numbers;
 pub mod rich_text;

@@ -95,14 +95,12 @@ import {
   inspectorEdits,
   isBoxProperty,
   isFontProperty,
-  isLayoutProperty,
   isSizeProperty,
   formEdits,
   isLookProperty,
   lineEdits,
   lineStyleOf,
   layoutBoxEdits,
-  layoutEdits,
   lookEdits,
   absoluteEdits,
   clipEdits,
@@ -143,10 +141,12 @@ import {
   groupSummary,
   inspectorStateOf,
   placeStateOf,
+  childStateOf,
   sizingStateOf,
   type GroupingState,
   type PortalAction,
 } from './inspector-state.js';
+import { childEdits, isChildProperty, isLayoutProperty, layoutEdits } from './layout-edits.js';
 import { arrowKeyOf, arrowTarget, isArrowKey } from './arrows.js';
 import {
   connectArrow,
@@ -595,11 +595,13 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     const covered = renderer.textField?.covered();
     // W and H's menus, for a layout's children and frames (docs/specs/frame-sizing.md)
     const sizing = sizingStateOf(bricks, (key) => editor.layoutParentOf(key));
+    const child = childStateOf(bricks, (key) => editor.layoutParentOf(key));
     inspector.set(
       shown && {
         ...shown,
         ...placeStateOf(bricks, frameFields, pageOrigin()),
         ...(sizing ? { sizing } : {}),
+        ...(child ? { child } : {}),
         ...(covered && 'lineStyles' in shown && shown.lineStyles ? { lineStyles: covered } : {}),
         ...grouping(bricks),
         ...(selection.locked ? { locked: true } : {}),
@@ -1850,10 +1852,26 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return;
     }
 
-    // A frame's layout settings (docs/specs/container-layout.md, item 9), refused with a message
-    // past a layout's bound
+    // What a child asks of its layout, and the sides a brick stays within
+    // (docs/specs/layouts-without-limits.md, step 4)
+    if (isChildProperty(property)) {
+      const changes = childEdits(picked(), property, Number(value), (key) =>
+        editor.layoutParentOf(key),
+      );
+
+      if (changes.length > 0) {
+        history.apply(changes);
+      }
+
+      refreshInspector();
+      return;
+    }
+
+    // A frame's layout settings (docs/specs/container-layout.md, item 9)
     if (isLayoutProperty(property)) {
-      const changes = layoutEdits(picked(), property, Number(value));
+      const changes = layoutEdits(picked(), property, Number(value), (key) =>
+        editor.layoutParentOf(key),
+      );
 
       if (changes.length > 0) {
         history.apply(changes);

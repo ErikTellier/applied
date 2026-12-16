@@ -555,6 +555,29 @@
   white-space: nowrap;
 }
 
+.insp-menu-item.insp-apart {
+  position: relative;
+  margin-top: 9px;
+}
+
+.insp-menu-item.insp-apart::before {
+  position: absolute;
+  top: -5px;
+  right: 0;
+  left: 0;
+  height: 1px;
+  background: var(--color-line);
+  content: '';
+}
+
+/* A grid's column in the list of them: its number, then its width */
+.insp-track-number {
+  flex: none;
+  width: 18px;
+  color: #6b7280;
+  font-size: 11px;
+}
+
 .insp-menu-item:hover,
 .insp-menu-item:focus-visible {
   background: #f3f4f6;

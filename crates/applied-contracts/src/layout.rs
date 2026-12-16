@@ -11,8 +11,19 @@
 //
 // The frame and each child may be sized per axis (docs/specs/frame-sizing.md): Fixed, Hug or Fill,
 // read from a brick's `sizing` by sizes_of; without any, a layout places as it did before them.
+//
+// What does not fit that number (docs/specs/layouts-without-limits.md, step 4: paddings by side,
+// lines, where the children are packed, a grid's columns, a child's own alignment, bounds and
+// spans) comes beside it, read by parse_more (layout_more.rs); without any, nothing changes.
+
+use std::collections::HashSet;
 
 use crate::brick::{MIN_SIDE, SIZING_FILL, SIZING_FIXED, SIZING_HUG, sizing_of};
+use crate::layout_more::{
+    ALIGN_END, ALIGN_START, JUSTIFY_BETWEEN, JUSTIFY_END, JUSTIFY_MIDDLE, LayoutMore,
+    MAX_GRID_COLUMNS, MAX_SPACING, Track,
+};
+use crate::numbers::js_round;
 
 /// The layouts a frame may have: none (as every frame before), a column, a row or a grid.
 pub const LAYOUT_NONE: u32 = 0;
@@ -207,6 +218,111 @@ pub fn layout_padding(layout: Layout) -> f64 {
         .unwrap_or(0.0)
 }
 
+/// Paddings
+///
+/// Usage:  the space between each of a frame's edges and what it holds, in board units.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Paddings {
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+    pub left: f64,
+}
+
+/// gap_of, line_gap_of, columns_of, paddings_of
+///
+/// Args:    layout: a frame's layout, unpacked; more: what it says past it
+/// Returns: in board units, the gap between the children, the one between the lines or a grid's rows
+/// (the gap when it is not set), a grid's columns, and the paddings
+pub fn gap_of(layout: Layout, more: &LayoutMore) -> f64 {
+    more.gap.map_or_else(|| layout_gap(layout), f64::from)
+}
+
+pub fn line_gap_of(layout: Layout, more: &LayoutMore) -> f64 {
+    more.line_gap
+        .map_or_else(|| gap_of(layout, more), f64::from)
+}
+
+pub fn columns_of(layout: Layout, more: &LayoutMore) -> u32 {
+    more.columns.unwrap_or(layout.columns)
+}
+
+pub fn paddings_of(layout: Layout, more: &LayoutMore) -> Paddings {
+    let [top, right, bottom, left] = more
+        .padding
+        .map_or([layout_padding(layout); 4], |sides| sides.map(f64::from));
+
+    Paddings {
+        top,
+        right,
+        bottom,
+        left,
+    }
+}
+
+/// Spacing
+///
+/// Usage:  what with_spacing sets, None for what it keeps: a gap, the paddings (top, right, bottom,
+/// left), a grid's columns.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Spacing {
+    pub gap: Option<f64>,
+    pub padding: Option<[f64; 4]>,
+    pub columns: Option<f64>,
+}
+
+/// with_spacing
+///
+/// Args:    layout: a frame's layout, unpacked; more: what it says past it; spacing: what to set
+/// Returns: the layout with it, in its number as long as it fits it (the presets by their indexes,
+/// so a frame of today's sizes keeps its bits), past it else: one way to write each setting
+pub fn with_spacing(
+    mut layout: Layout,
+    mut more: LayoutMore,
+    spacing: Spacing,
+) -> (Layout, LayoutMore) {
+    if let Some(columns) = spacing.columns {
+        let columns = js_round(columns).clamp(1.0, f64::from(MAX_GRID_COLUMNS)) as u32;
+        layout.columns = columns.clamp(MIN_LAYOUT_COLUMNS, MAX_LAYOUT_COLUMNS);
+        more.columns = Some(columns).filter(|&columns| columns != layout.columns);
+    }
+
+    if spacing.gap.is_none() && spacing.padding.is_none() {
+        return (layout, more);
+    }
+
+    let unit = |value: f64| js_round(value).clamp(0.0, f64::from(MAX_SPACING)) as u32;
+    let pads = paddings_of(layout, &more);
+    let gap = unit(spacing.gap.unwrap_or_else(|| gap_of(layout, &more)));
+    let sides = spacing
+        .padding
+        .unwrap_or([pads.top, pads.right, pads.bottom, pads.left])
+        .map(unit);
+    let least = sides[0].min(sides[1]).min(sides[2]).min(sides[3]);
+    let kept = sides == [least; 4] && least <= MAX_FREE_SPACING;
+    let packed_gap = gap.min(MAX_FREE_SPACING);
+    let packed_padding = least.min(MAX_FREE_SPACING);
+    let gaps: &[f64] = if is_graph_mode(layout.mode) {
+        &GRAPH_GAPS
+    } else {
+        &LAYOUT_GAPS
+    };
+    let preset =
+        |values: &[f64], value: u32| values.iter().position(|one| *one == f64::from(value));
+
+    (layout.gap, layout.padding, layout.free) = match (
+        preset(gaps, packed_gap),
+        preset(&LAYOUT_PADDINGS, packed_padding),
+    ) {
+        (Some(gap), Some(padding)) => (gap as u32, padding as u32, false),
+        _ => (packed_gap, packed_padding, true),
+    };
+    more.gap = (gap != packed_gap).then_some(gap);
+    more.padding = (!kept).then_some(sides);
+
+    (layout, more)
+}
+
 /// is_layout
 ///
 /// Args:    value: a number
@@ -308,12 +424,14 @@ pub fn stored_sizes(sizes: Sizes) -> (u8, bool) {
 /// SizedChild
 ///
 /// Usage:  a child with its sizes, once set (a child that hugs comes with its content's size,
-/// measured by the caller), and the least width and height a Fill gives it (None: no bound).
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// measured by the caller), the least width and height a Fill gives it (None: no bound), and what it
+/// asks of the layout (its alignment, its bounds, its spans).
+#[derive(Clone, Debug, PartialEq)]
 pub struct SizedChild {
     pub child: LayoutChild,
     pub sizes: Option<Sizes>,
     pub least: Option<(f64, f64)>,
+    pub more: LayoutMore,
 }
 
 /// Placed
@@ -337,28 +455,33 @@ pub fn place_children(frame: LayoutBox, layout: Layout, children: &[LayoutChild]
             child,
             sizes: None,
             least: None,
+            more: LayoutMore::default(),
         })
         .collect();
 
-    place_sized(frame, None, layout, &sized)
+    place_sized(frame, None, layout, &LayoutMore::default(), &sized)
 }
 
 /// place_sized
 ///
 /// Args:    frame: the frame's box; sizes: its own, once set (sizes_of); layout: its layout, not
-///          LAYOUT_NONE; children: its children in their order (read_order)
+///          LAYOUT_NONE; more: what it says past its number (parse_more); children: its children in
+///          their order (read_order)
 /// Returns: the frame's box, and each child's. Along the layout's direction the frame fits its
 /// children (never under MIN_SIDE; past MAX_BRICK_SIDE when they are too many, which the
 /// caller refuses), or keeps its length when Fixed, never under what its children need, the ones
 /// that fill sharing what the others leave equally; across, it keeps its side (never under the least
-/// of a child that fills it), or is as wide as its widest child when it hugs. Every value is rounded to 1/32 unit half away from zero. A frame with
-/// no child keeps its box.
+/// of a child that fills it), or is as wide as its widest child when it hugs. One that wraps goes to
+/// the next line when the next child does not fit, and holds every line across. The room left along a
+/// line goes where `justify` says. No box is under its least nor over its largest side. Every value
+/// is rounded to 1/32 unit half away from zero. A frame with no child keeps its box.
 /// Purpose: the one rule of the layouts (docs/specs/container-layout.md, items 1, 3 and 4;
-/// docs/specs/frame-sizing.md, items 2 and 3)
+/// docs/specs/frame-sizing.md, items 2 and 3; docs/specs/layouts-without-limits.md, items 16 to 22)
 pub fn place_sized(
     frame: LayoutBox,
     sizes: Option<Sizes>,
     layout: Layout,
+    more: &LayoutMore,
     children: &[SizedChild],
 ) -> Placed {
     if children.is_empty() || layout.mode == LAYOUT_NONE {
@@ -371,13 +494,12 @@ pub fn place_sized(
         };
     }
 
-    let gap = layout_gap(layout);
-    let padding = layout_padding(layout);
-
     if layout.mode == LAYOUT_GRID {
-        return place_grid(frame, sizes, layout, children, gap, padding);
+        return place_grid(frame, sizes, layout, more, children);
     }
 
+    let gap = gap_of(layout, more);
+    let pads = paddings_of(layout, more);
     // Along: the axis children follow each other on; across: the other
     let column = layout.mode == LAYOUT_COLUMN;
     let (along_axis, across_axis) = if column {
@@ -385,84 +507,158 @@ pub fn place_sized(
     } else {
         (Axis::Width, Axis::Height)
     };
-    let (own_along, own_across) = if column {
-        (frame.height, frame.width)
+    let (pad_along, pad_across) = if column {
+        (pads.top + pads.bottom, pads.left + pads.right)
     } else {
-        (frame.width, frame.height)
+        (pads.left + pads.right, pads.top + pads.bottom)
     };
-    let hugs_across = sizes.is_some_and(|own| across_axis.sizing(own) == SIZING_HUG);
-    let inner = if hugs_across {
-        widest(children, across_axis).max(MIN_FRAME_SIDE - padding * 2.0)
+    let (start_along, start_across) = if column {
+        (frame.y + pads.top, frame.x + pads.left)
     } else {
-        own_across - padding * 2.0
+        (frame.x + pads.left, frame.y + pads.top)
     };
-    // Never under the least side of a child that fills it
-    let room = children
-        .iter()
-        .filter(|child| fills_across(child, across_axis, layout))
-        .filter_map(|child| across_axis.least(child))
-        .fold(inner, f64::max);
-    let start_along = (if column { frame.y } else { frame.x }) + padding;
-    let start_across = (if column { frame.x } else { frame.y }) + padding;
-    // None: the frame hugs its children, and one that fills keeps its own length, as there is no
-    // space left to share
-    let share = sizes
-        .filter(|own| along_axis.sizing(*own) != SIZING_HUG)
-        .map(|_| share_of(children, along_axis, own_along - padding * 2.0, gap));
-    let mut placed = Vec::with_capacity(children.len());
-    let mut cursor = start_along;
-    let mut previous: Option<&SizedChild> = None;
+    let wraps = more.wrap;
+    // One that wraps and was never sized keeps its length and holds its lines
+    let hugs_across = sizes.map_or(wraps, |own| across_axis.sizing(own) == SIZING_HUG);
+    let mut fixed = sizes.map_or(wraps, |own| along_axis.sizing(own) != SIZING_HUG);
+    let mut own = along_axis.bounded(along_axis.of(frame), more);
+    // The most a line holds
+    let mut limit = if fixed {
+        own
+    } else {
+        along_axis.bounded(f64::INFINITY, more)
+    } - pad_along;
 
-    for child in children {
-        if let Some(before) = previous {
-            cursor += gap - shared(&before.child, &child.child, gap);
+    // A frame that hugs is as long as its children, until one of its bounds holds it
+    if !fixed && !wraps {
+        let natural = length_of(children, along_axis, gap, None) + pad_along;
+        let held = along_axis.bounded(natural, more);
+
+        if held != natural {
+            fixed = true;
+            own = held;
+            limit = own - pad_along;
         }
-
-        let shares = share.filter(|_| fills(child, along_axis));
-        let length = shares.map_or(along_axis.side(child), |share| {
-            share.max(along_axis.least(child).unwrap_or(0.0))
-        });
-        let size = if fills_across(child, across_axis, layout) {
-            room
-        } else {
-            across_axis.side(child)
-        };
-        let offset = aligned(layout.children, room, size);
-        // A share's end is rounded rather than its length, so the shares never add up past the frame
-        let long = if shares.is_some() {
-            round32(cursor + length) - round32(cursor)
-        } else {
-            length
-        };
-        placed.push(round_box(if column {
-            LayoutBox {
-                x: start_across + offset,
-                y: cursor,
-                width: size,
-                height: long,
-            }
-        } else {
-            LayoutBox {
-                x: cursor,
-                y: start_across + offset,
-                width: long,
-                height: size,
-            }
-        }));
-        cursor += length;
-        previous = Some(child);
     }
 
-    let needed = MIN_FRAME_SIDE.max(cursor - start_along + padding * 2.0);
-    let along = if share.is_none() {
-        needed
+    let lines: Vec<Line> = if wraps {
+        lines_of(children, along_axis, gap, limit)
     } else {
-        held_over(own_along, needed)
+        vec![children]
+    }
+    .into_iter()
+    .map(|children| {
+        let share = fixed.then(|| share_of(children, along_axis, limit, gap));
+        Line {
+            children,
+            share,
+            length: length_of(children, along_axis, gap, share),
+            thick: least_room(children, widest(children, across_axis), across_axis, layout),
+        }
+    })
+    .collect();
+    let longest = lines
+        .iter()
+        .map(|line| line.length)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let room_along = if fixed {
+        limit
+    } else {
+        longest.max(along_axis.bounded(0.0, more) - pad_along)
     };
-    let across = if hugs_across || room > inner {
-        room + padding * 2.0
+
+    // Across: one line alone has the frame's inside, several are each as thick as their children
+    let own_across = across_axis.bounded(across_axis.of(frame), more);
+    let line_gap = line_gap_of(layout, more);
+    // At gap 0 the lines overlap by the children's border, as a grid's rows
+    let line_step = line_gap - overlap_of(children, line_gap);
+    let single = lines.len() == 1;
+    let mut room = 0.0;
+    let mut block_at = 0.0;
+
+    let across = if single {
+        let inner = if hugs_across {
+            let hugged = widest(children, across_axis).max(MIN_FRAME_SIDE - pad_across);
+            across_axis.bounded(hugged + pad_across, more) - pad_across
+        } else {
+            own_across - pad_across
+        };
+        // Never under the least side of a child that fills it
+        room = least_room(children, inner, across_axis, layout);
+
+        if hugs_across || room > inner {
+            room + pad_across
+        } else {
+            own_across
+        }
     } else {
-        own_across
+        let total =
+            lines.iter().map(|line| line.thick).sum::<f64>() + (lines.len() - 1) as f64 * line_step;
+        let needed = MIN_FRAME_SIDE.max(total + pad_across);
+        let across = if hugs_across {
+            across_axis.bounded(needed, more)
+        } else {
+            held_over(own_across, needed)
+        };
+        block_at = aligned(layout.children, across - pad_across, total).max(0.0);
+        across
+    };
+
+    let mut placed = Vec::with_capacity(children.len());
+    let mut line_at = start_across + block_at;
+
+    for line in &lines {
+        let thickness = if single { room } else { line.thick };
+        let (before, between) = packed(more.justify, room_along - line.length, line.children.len());
+        let mut cursor = start_along + before;
+        let mut previous: Option<&SizedChild> = None;
+
+        for child in line.children {
+            if let Some(before) = previous {
+                cursor += gap - shared(&before.child, &child.child, gap) + between;
+            }
+
+            let length = length_in(child, along_axis, line.share);
+            let size = if fills_across(child, across_axis, layout) {
+                across_axis.bounded(thickness, &child.more)
+            } else {
+                side_of(child, across_axis)
+            };
+            let offset = aligned(align_of(child, layout), thickness, size);
+            // A share's end is rounded rather than its length, so the shares never add up past the
+            // frame
+            let long = if line.share.is_some() && fills(child, along_axis) {
+                round32(cursor + length) - round32(cursor)
+            } else {
+                length
+            };
+            placed.push(round_box(if column {
+                LayoutBox {
+                    x: line_at + offset,
+                    y: cursor,
+                    width: size,
+                    height: long,
+                }
+            } else {
+                LayoutBox {
+                    x: cursor,
+                    y: line_at + offset,
+                    width: long,
+                    height: size,
+                }
+            }));
+            cursor += length;
+            previous = Some(child);
+        }
+
+        line_at += thickness + line_step;
+    }
+
+    let needed = MIN_FRAME_SIDE.max(if fixed { longest } else { room_along } + pad_along);
+    let along = if fixed {
+        held_over(own, needed)
+    } else {
+        needed
     };
     let (width, height) = if column {
         (across, along)
@@ -472,79 +668,290 @@ pub fn place_sized(
 
     Placed {
         frame: round_box(LayoutBox {
-            width,
-            height,
+            width: at_most(width, more, Axis::Width),
+            height: at_most(height, more, Axis::Height),
             ..frame
         }),
         children: placed,
     }
 }
 
+// A line of a layout: its children, what each that fills takes, how long it is and how thick
+struct Line<'a> {
+    children: &'a [SizedChild],
+    share: Option<f64>,
+    length: f64,
+    thick: f64,
+}
+
+// The children of a layout that wraps, line by line: one goes to the next line when it does not fit
+// after those before it, one that fills counted at its least. Each line has one child at least
+fn lines_of(children: &[SizedChild], axis: Axis, gap: f64, limit: f64) -> Vec<&[SizedChild]> {
+    let mut lines = Vec::new();
+    let mut start = 0;
+    let mut used = 0.0;
+
+    for (i, child) in children.iter().enumerate() {
+        let length = length_in(child, axis, Some(0.0));
+
+        if i == start {
+            used = length;
+            continue;
+        }
+
+        let next = used + gap - shared(&children[i - 1].child, &child.child, gap) + length;
+
+        // Less than a step over is the sum's rounding
+        if next > limit + 1.0 / 32.0 {
+            lines.push(&children[start..i]);
+            start = i;
+            used = length;
+        } else {
+            used = next;
+        }
+    }
+
+    lines.push(&children[start..]);
+    lines
+}
+
 // A grid: the frame's inside cut into `columns` cells a row, each row as tall as its tallest child
-// (one that fills its height aside, when another does not)
+// (one that fills its height aside, when another does not). A child may take several columns and
+// rows, the next ones going to the first cells free after it; a column may have a width of its own
 fn place_grid(
     frame: LayoutBox,
     sizes: Option<Sizes>,
     layout: Layout,
+    more: &LayoutMore,
     children: &[SizedChild],
-    gap: f64,
-    padding: f64,
 ) -> Placed {
-    let columns = layout.columns as usize;
-    let inner = frame.width - padding * 2.0;
+    let gap = gap_of(layout, more);
+    let line_gap = line_gap_of(layout, more);
+    let pads = paddings_of(layout, more);
+    let pad_across = pads.left + pads.right;
+    let columns = columns_of(layout, more) as usize;
+    let own_width = more.bound_width(frame.width);
+    let inner = own_width - pad_across;
     // At gap 0 the cells overlap by the children's border, the first child's for every cell
-    let overlap = if gap == 0.0 {
-        children.first().map_or(0.0, |child| child.child.border)
-    } else {
-        0.0
+    let step = gap - overlap_of(children, gap);
+    let line_step = line_gap - overlap_of(children, line_gap);
+    let cell = (inner - (columns as f64 - 1.0) * step) / columns as f64;
+    let cells = cells_of(children, columns);
+    // Where each column starts, from the frame's inside, and where one after the last would: only
+    // for columns of their own widths, the others being all alike
+    let starts = (!more.tracks.is_empty())
+        .then(|| starts_of(&more.tracks, columns, children, &cells, inner, step));
+    let left_of = |at: &Cell| {
+        starts
+            .as_ref()
+            .map_or(at.column as f64 * (cell + step), |starts| starts[at.column])
     };
-    let cell = (inner - (columns as f64 - 1.0) * (gap - overlap)) / columns as f64;
-    let mut placed = Vec::with_capacity(children.len());
-    let mut top = frame.y + padding;
+    let width_of = |at: &Cell| {
+        starts.as_ref().map_or(
+            cell * at.across as f64 + (at.across as f64 - 1.0) * step,
+            |starts| starts[at.column + at.across] - starts[at.column] - step,
+        )
+    };
+    let heights = rows_of(children, &cells, line_step);
+    let mut tops = Vec::with_capacity(heights.len());
+    let mut top = frame.y + pads.top;
 
-    for row in children.chunks(columns) {
-        let height = widest(row, Axis::Height);
-
-        for (i, child) in row.iter().enumerate() {
-            let width = if fills_across(child, Axis::Width, layout) {
-                cell.max(Axis::Width.least(child).unwrap_or(cell))
-            } else {
-                child.child.width
-            };
-            let left = frame.x + padding + i as f64 * (cell + gap - overlap);
-            placed.push(round_box(LayoutBox {
-                x: left + aligned(layout.children, cell, width),
-                y: top,
-                width,
-                height: if fills(child, Axis::Height) {
-                    height.max(Axis::Height.least(child).unwrap_or(0.0))
-                } else {
-                    child.child.height
-                },
-            }));
-        }
-
-        top += height + gap - overlap;
+    for height in &heights {
+        tops.push(top);
+        top += height + line_step;
     }
 
+    let placed = children
+        .iter()
+        .zip(&cells)
+        .map(|(child, at)| {
+            let room = width_of(at);
+            let width = if fills_across(child, Axis::Width, layout) {
+                child
+                    .more
+                    .bound_width(room.max(Axis::Width.least(child).unwrap_or(room)))
+            } else {
+                side_of(child, Axis::Width)
+            };
+
+            round_box(LayoutBox {
+                x: frame.x
+                    + pads.left
+                    + left_of(at)
+                    + aligned(align_of(child, layout), room, width),
+                y: tops[at.row],
+                width,
+                height: length_in(
+                    child,
+                    Axis::Height,
+                    Some(height_of(at, &heights, line_step)),
+                ),
+            })
+        })
+        .collect();
+
     // The last row added its gap: take it back
-    let bottom = top - (gap - overlap);
-    let needed = MIN_FRAME_SIDE.max(bottom - frame.y + padding);
+    let bottom = top - line_step;
+    let needed = MIN_FRAME_SIDE.max(bottom - frame.y + pads.bottom);
+    let height = if sizes.is_some_and(|own| own.height != SIZING_HUG) {
+        held_over(more.bound_height(frame.height), needed)
+    } else {
+        more.bound_height(needed)
+    };
+    // Columns of their own widths may need more than the frame has
+    let width = starts.as_ref().map_or(own_width, |starts| {
+        held_over(own_width, starts[columns] - step + pad_across)
+    });
 
     Placed {
         frame: round_box(LayoutBox {
-            height: if sizes.is_some_and(|own| own.height != SIZING_HUG) {
-                held_over(frame.height, needed)
-            } else {
-                needed
-            },
+            width: at_most(width, more, Axis::Width),
+            height: at_most(height, more, Axis::Height),
             ..frame
         }),
         children: placed,
     }
 }
 
-// An axis of a box, to read a side, a sizing or a least side along it
+// The cells a child of a grid takes: its first row and column, and how many of each
+struct Cell {
+    row: usize,
+    column: usize,
+    across: usize,
+    down: usize,
+}
+
+// The cells of a grid's children, in their order: one after the other, a child that takes several
+// going to the first place after the one before where they are all free
+fn cells_of(children: &[SizedChild], columns: usize) -> Vec<Cell> {
+    let mut taken: HashSet<usize> = HashSet::new();
+    let mut at = 0;
+
+    children
+        .iter()
+        .map(|child| {
+            let across = (child.more.span_columns.unwrap_or(1) as usize).min(columns);
+            let down = child.more.span_rows.unwrap_or(1) as usize;
+            let places = |from: usize| {
+                (0..down).flat_map(move |r| (0..across).map(move |c| from + r * columns + c))
+            };
+
+            while at % columns + across > columns || places(at).any(|place| taken.contains(&place))
+            {
+                at += 1;
+            }
+
+            let cell = Cell {
+                row: at / columns,
+                column: at % columns,
+                across,
+                down,
+            };
+
+            // Only a child over several rows takes a cell after the next child's
+            if down > 1 {
+                taken.extend(places(at));
+            }
+
+            at += across;
+            cell
+        })
+        .collect()
+}
+
+// Where each of a grid's columns starts, from the frame's inside, and where one after the last would:
+// each has its own width, its widest child's, or an equal part of what the others leave (one unit at
+// least)
+fn starts_of(
+    tracks: &[Track],
+    columns: usize,
+    children: &[SizedChild],
+    cells: &[Cell],
+    inner: f64,
+    step: f64,
+) -> Vec<f64> {
+    let widths: Vec<Option<f64>> = (0..columns)
+        .map(
+            |column| match tracks.get(column).copied().unwrap_or(Track::Shared) {
+                Track::Shared => None,
+                Track::Fixed(width) => Some(f64::from(width)),
+                Track::Hug => {
+                    let held: Vec<SizedChild> = children
+                        .iter()
+                        .zip(cells)
+                        .filter(|(_, at)| at.column == column && at.across == 1)
+                        .map(|(child, _)| child.clone())
+                        .collect();
+                    Some(if held.is_empty() {
+                        MIN_FRAME_SIDE
+                    } else {
+                        widest(&held, Axis::Width)
+                    })
+                }
+            },
+        )
+        .collect();
+    let sharing = widths.iter().filter(|width| width.is_none()).count();
+    let left = inner - (columns as f64 - 1.0) * step - widths.iter().flatten().sum::<f64>();
+    let share = MIN_FRAME_SIDE.max(left / sharing.max(1) as f64);
+    let mut starts = vec![0.0];
+    let mut start = 0.0;
+
+    for width in widths {
+        start += width.unwrap_or(share) + step;
+        starts.push(start);
+    }
+
+    starts
+}
+
+// The height of each of a grid's rows: its tallest child's, of those that take it alone; then the
+// last row of a child over several grows when they leave it too little (one that fills takes the rows
+// as the others make them, unless they are empty)
+fn rows_of(children: &[SizedChild], cells: &[Cell], line_step: f64) -> Vec<f64> {
+    let count = cells.iter().map(|at| at.row + at.down).max().unwrap_or(0);
+    let mut rows: Vec<Vec<SizedChild>> = vec![Vec::new(); count];
+
+    for (child, at) in children.iter().zip(cells) {
+        if at.down == 1 {
+            rows[at.row].push(child.clone());
+        }
+    }
+
+    let mut heights: Vec<f64> = rows
+        .iter()
+        .map(|row| {
+            if row.is_empty() {
+                0.0
+            } else {
+                widest(row, Axis::Height)
+            }
+        })
+        .collect();
+
+    for (child, at) in children.iter().zip(cells) {
+        if at.down > 1 {
+            let room = height_of(at, &heights, line_step);
+            let missing = side_of(child, Axis::Height) - room;
+            let empty = room <= (at.down as f64 - 1.0) * line_step;
+
+            if missing > 0.0 && (!fills(child, Axis::Height) || empty) {
+                heights[at.row + at.down - 1] += missing;
+            }
+        }
+    }
+
+    heights
+}
+
+// How tall the rows a child takes are, with the gaps between them
+fn height_of(at: &Cell, heights: &[f64], line_step: f64) -> f64 {
+    heights[at.row + 1..at.row + at.down]
+        .iter()
+        .fold(heights[at.row], |height, next| height + (line_step + next))
+}
+
+// An axis of a box, to read a side, a sizing, a least side or a bound along it
 #[derive(Clone, Copy)]
 enum Axis {
     Width,
@@ -552,10 +959,10 @@ enum Axis {
 }
 
 impl Axis {
-    fn side(self, child: &SizedChild) -> f64 {
+    fn of(self, b: LayoutBox) -> f64 {
         match self {
-            Axis::Width => child.child.width,
-            Axis::Height => child.child.height,
+            Axis::Width => b.width,
+            Axis::Height => b.height,
         }
     }
 
@@ -572,6 +979,13 @@ impl Axis {
             Axis::Height => height,
         })
     }
+
+    fn bounded(self, value: f64, more: &LayoutMore) -> f64 {
+        match self {
+            Axis::Width => more.bound_width(value),
+            Axis::Height => more.bound_height(value),
+        }
+    }
 }
 
 // Whether a child was set to fill an axis
@@ -581,13 +995,70 @@ fn fills(child: &SizedChild, axis: Axis) -> bool {
         .is_some_and(|sizes| axis.sizing(sizes) == SIZING_FILL)
 }
 
-// Whether a child is as large as the frame's room across: its own setting, else the frame's
+// Whether a child is as large as the frame's room across: its own setting, else the frame's, unless
+// it is aligned apart
 fn fills_across(child: &SizedChild, axis: Axis, layout: Layout) -> bool {
     child
         .sizes
-        .map_or(layout.children == CHILDREN_FILL, |sizes| {
+        .map_or(align_of(child, layout) == CHILDREN_FILL, |sizes| {
             axis.sizing(sizes) == SIZING_FILL
         })
+}
+
+// Where a child lies across: its own alignment (ALIGN_START to ALIGN_END are the frame's values),
+// else the frame's
+fn align_of(child: &SizedChild, layout: Layout) -> u32 {
+    child
+        .more
+        .align
+        .filter(|align| (ALIGN_START..=ALIGN_END).contains(align))
+        .unwrap_or(layout.children)
+}
+
+// A child's side, within its bounds
+fn side_of(child: &SizedChild, axis: Axis) -> f64 {
+    let side = match axis {
+        Axis::Width => child.child.width,
+        Axis::Height => child.child.height,
+    };
+
+    axis.bounded(side, &child.more)
+}
+
+// How long a child is along an axis: what each that fills takes, never under its least, or its own
+// side (always, with no share)
+fn length_in(child: &SizedChild, axis: Axis, share: Option<f64>) -> f64 {
+    match share.filter(|_| fills(child, axis)) {
+        Some(share) => axis.bounded(share.max(axis.least(child).unwrap_or(0.0)), &child.more),
+        None => side_of(child, axis),
+    }
+}
+
+// How long children following each other are, their gaps and the borders they share included
+fn length_of(children: &[SizedChild], axis: Axis, gap: f64, share: Option<f64>) -> f64 {
+    let mut length = 0.0;
+    let mut previous: Option<&SizedChild> = None;
+
+    for child in children {
+        if let Some(before) = previous {
+            length += gap - shared(&before.child, &child.child, gap);
+        }
+
+        length += length_in(child, axis, share);
+        previous = Some(child);
+    }
+
+    length
+}
+
+// Where the room left along a line goes: before its first child, and between each two
+fn packed(justify: Option<u32>, left: f64, count: usize) -> (f64, f64) {
+    match justify {
+        Some(JUSTIFY_MIDDLE) if left > 0.0 => (left / 2.0, 0.0),
+        Some(JUSTIFY_END) if left > 0.0 => (left, 0.0),
+        Some(JUSTIFY_BETWEEN) if left > 0.0 && count > 1 => (0.0, left / (count as f64 - 1.0)),
+        _ => (0.0, 0.0),
+    }
 }
 
 // The largest side of the children along an axis: those that fill it aside, whose side is the
@@ -598,16 +1069,26 @@ fn widest(children: &[SizedChild], axis: Axis) -> f64 {
     children
         .iter()
         .filter(|child| all || !fills(child, axis))
-        .map(|child| axis.side(child))
+        .map(|child| side_of(child, axis))
         .fold(f64::NEG_INFINITY, f64::max)
 }
 
+// A line's thickness, never under the least side of a child that fills it
+fn least_room(children: &[SizedChild], room: f64, axis: Axis, layout: Layout) -> f64 {
+    children
+        .iter()
+        .filter(|child| fills_across(child, axis, layout))
+        .filter_map(|child| axis.least(child))
+        .fold(room, f64::max)
+}
+
 // What each child that fills takes of a frame's inside along the layout: the space the others, the
-// gaps and the borders shared leave, in equal parts; the ones under their least side take it, and
-// the others share what that leaves
+// gaps and the borders shared leave, in equal parts; the ones a bound holds take it, and the others
+// share what that leaves
 fn share_of(children: &[SizedChild], axis: Axis, inner: f64, gap: f64) -> f64 {
     let mut left = inner;
-    let mut filling: Vec<f64> = Vec::new();
+    // The least and the most of each that fills
+    let mut filling: Vec<(f64, f64)> = Vec::new();
     let mut previous: Option<&SizedChild> = None;
 
     for child in children {
@@ -616,9 +1097,12 @@ fn share_of(children: &[SizedChild], axis: Axis, inner: f64, gap: f64) -> f64 {
         }
 
         if fills(child, axis) {
-            filling.push(axis.least(child).unwrap_or(0.0));
+            filling.push((
+                length_in(child, axis, Some(0.0)),
+                length_in(child, axis, Some(f64::INFINITY)),
+            ));
         } else {
-            left -= axis.side(child);
+            left -= side_of(child, axis);
         }
 
         previous = Some(child);
@@ -630,21 +1114,31 @@ fn share_of(children: &[SizedChild], axis: Axis, inner: f64, gap: f64) -> f64 {
         } else {
             left.max(0.0) / filling.len() as f64
         };
-        let held: Vec<f64> = filling
-            .iter()
-            .copied()
-            .filter(|&least| least <= share)
-            .collect();
+        // What the least sides ask past the share, less what the largest ones leave of it: the side
+        // that weighs more is settled, as the other may no longer be held once it is
+        let mut over = 0.0;
 
-        if held.len() == filling.len() {
+        for (least, most) in &filling {
+            over += (least - share).max(0.0) - (share - most).max(0.0);
+        }
+
+        let (rest, settled): (Vec<_>, Vec<_>) = filling.into_iter().partition(|&(least, most)| {
+            if over > 0.0 {
+                least <= share
+            } else {
+                most >= share
+            }
+        });
+
+        if over == 0.0 || rest.is_empty() {
             return share;
         }
 
-        for least in filling {
-            left -= if least > share { least } else { 0.0 };
+        for (least, most) in settled {
+            left -= if over > 0.0 { least } else { most };
         }
 
-        filling = held;
+        filling = rest;
     }
 }
 
@@ -659,6 +1153,16 @@ fn held_over(own: f64, needed: f64) -> f64 {
     }
 }
 
+// A frame's side, no larger than it may be: past that, what it holds goes on past its edge
+fn at_most(side: f64, more: &LayoutMore, axis: Axis) -> f64 {
+    let most = match axis {
+        Axis::Width => more.max_width,
+        Axis::Height => more.max_height,
+    };
+
+    most.map_or(side, |_| axis.bounded(side, more))
+}
+
 // How much two neighbours overlap at gap 0: the thinner of their borders, so the lines coincide
 fn shared(a: &LayoutChild, b: &LayoutChild, gap: f64) -> f64 {
     if gap == 0.0 {
@@ -668,9 +1172,18 @@ fn shared(a: &LayoutChild, b: &LayoutChild, gap: f64) -> f64 {
     }
 }
 
-// Where a child of `size` lies within `room`, by the children's setting
-fn aligned(children: u32, room: f64, size: f64) -> f64 {
-    match children {
+// How much the lines or the cells overlap at gap 0: the first child's border, for all of them
+fn overlap_of(children: &[SizedChild], gap: f64) -> f64 {
+    if gap == 0.0 {
+        children.first().map_or(0.0, |child| child.child.border)
+    } else {
+        0.0
+    }
+}
+
+// Where a child of `size` lies within `room`, by an alignment
+fn aligned(align: u32, room: f64, size: f64) -> f64 {
+    match align {
         CHILDREN_MIDDLE => (room - size) / 2.0,
         CHILDREN_END => room - size,
         _ => 0.0,
@@ -700,55 +1213,125 @@ fn round_box(b: LayoutBox) -> LayoutBox {
     }
 }
 
+/// Flow
+///
+/// Usage:  how a layout's children follow each other, past its mode: whether it wraps, whether one of
+/// a grid's children takes several rows, and how much its lines overlap (the border they share at
+/// gap 0). The default is one line.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Flow {
+    pub wraps: bool,
+    pub spans: bool,
+    pub overlap: f64,
+}
+
+/// flow_of
+///
+/// Args:    layout: a frame's, unpacked; more: what it says past it; children: each child's border,
+///          and the rows it takes
+/// Returns: how they follow each other, for read_order
+pub fn flow_of(
+    layout: Layout,
+    more: &LayoutMore,
+    children: impl IntoIterator<Item = (f64, u32)>,
+) -> Flow {
+    let touches = line_gap_of(layout, more) == 0.0;
+    let mut flow = Flow {
+        wraps: more.wrap,
+        ..Flow::default()
+    };
+
+    for (border, rows) in children {
+        flow.spans |= rows > 1;
+        flow.overlap = flow.overlap.max(if touches { border } else { 0.0 });
+    }
+
+    flow
+}
+
+// How much a line may start before the last one's end and still be another, in board units: the
+// boxes' corners and sides are each rounded to 1/32
+const LINE_SLACK: f64 = 1.0 / 16.0;
+
 /// read_order
 ///
-/// Args:    mode: a layout's mode, not LAYOUT_NONE; boxes: the children's boxes, each with its id
+/// Args:    mode: a layout's mode, not LAYOUT_NONE; boxes: the children's boxes, each with its id;
+///          flow: how they follow each other (flow_of)
 /// Returns: the indexes of the boxes in their reading order: top to bottom in a column, left to
-/// right in a row, row by row in a grid (a box starts a new row when its top lies below the bottom
-/// of every box of the row before); ties go to the lower id
-pub fn read_order(mode: u32, boxes: &[(LayoutBox, u32)]) -> Vec<usize> {
+/// right in a row, row by row in a grid and in a row that wraps (a box starts a new row when its top
+/// lies below the bottom of every box of the row before, or of one of them when some take several
+/// rows), column by column in a column that wraps; ties go to the lower id
+pub fn read_order(mode: u32, boxes: &[(LayoutBox, u32)], flow: Flow) -> Vec<usize> {
     let mut indexes: Vec<usize> = (0..boxes.len()).collect();
     let by = |a: f64, b: f64| a.partial_cmp(&b).unwrap_or(std::cmp::Ordering::Equal);
-
-    if mode == LAYOUT_ROW {
-        indexes.sort_by(|&a, &b| {
-            let (p, q) = (&boxes[a], &boxes[b]);
-            by(p.0.x, q.0.x).then(by(p.0.y, q.0.y)).then(p.1.cmp(&q.1))
-        });
-        return indexes;
-    }
-
-    indexes.sort_by(|&a, &b| {
-        let (p, q) = (&boxes[a], &boxes[b]);
+    let by_left = |a: &usize, b: &usize| {
+        let (p, q) = (&boxes[*a], &boxes[*b]);
+        by(p.0.x, q.0.x).then(by(p.0.y, q.0.y)).then(p.1.cmp(&q.1))
+    };
+    let by_top = |a: &usize, b: &usize| {
+        let (p, q) = (&boxes[*a], &boxes[*b]);
         by(p.0.y, q.0.y).then(by(p.0.x, q.0.x)).then(p.1.cmp(&q.1))
-    });
+    };
 
-    if mode != LAYOUT_GRID {
+    if mode != LAYOUT_GRID && (!flow.wraps || is_graph_mode(mode)) {
+        if mode == LAYOUT_ROW {
+            indexes.sort_by(by_left);
+        } else {
+            indexes.sort_by(by_top);
+        }
+
         return indexes;
     }
 
-    let mut rows: Vec<Vec<usize>> = Vec::new();
-    let mut bottom = f64::NEG_INFINITY;
+    // The lines are rows, but for a Column that wraps
+    let rowed = mode != LAYOUT_COLUMN;
+
+    if rowed {
+        indexes.sort_by(by_top);
+    } else {
+        indexes.sort_by(by_left);
+    }
+
+    let mut lines: Vec<Vec<usize>> = Vec::new();
+    let mut end = f64::NEG_INFINITY;
 
     for i in indexes {
         let b = boxes[i].0;
+        let (start, until) = if rowed {
+            (b.y, b.y + b.height)
+        } else {
+            (b.x, b.x + b.width)
+        };
 
-        match rows.last_mut() {
-            Some(row) if b.y < bottom => {
-                row.push(i);
-                bottom = bottom.max(b.y + b.height);
+        match lines.last_mut() {
+            Some(line) if start < end - flow.overlap - LINE_SLACK => {
+                line.push(i);
+                end = if flow.spans {
+                    end.min(until)
+                } else {
+                    end.max(until)
+                };
             }
             _ => {
-                rows.push(vec![i]);
-                bottom = b.y + b.height;
+                lines.push(vec![i]);
+                end = until;
             }
         }
     }
 
-    rows.into_iter()
-        .flat_map(|mut row| {
-            row.sort_by(|&a, &b| by(boxes[a].0.x, boxes[b].0.x).then(boxes[a].1.cmp(&boxes[b].1)));
-            row
+    lines
+        .into_iter()
+        .flat_map(|mut line| {
+            line.sort_by(|&a, &b| {
+                let (p, q) = (&boxes[a], &boxes[b]);
+                if rowed {
+                    by(p.0.x, q.0.x)
+                } else {
+                    by(p.0.y, q.0.y)
+                }
+                .then(p.1.cmp(&q.1))
+            });
+            line
         })
         .collect()
 }

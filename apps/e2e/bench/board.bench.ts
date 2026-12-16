@@ -24,7 +24,13 @@ import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { ARROWS_VERSION } from '@applied/contracts/arrow';
 import { CHUNK_SIZE, CHUNK_VERSION } from '@applied/contracts/chunk';
-import { DEFAULT_LAYOUT, LAYOUT_TREE, packLayout } from '@applied/contracts/layout';
+import {
+  CHILDREN_START,
+  DEFAULT_LAYOUT,
+  LAYOUT_ROW,
+  LAYOUT_TREE,
+  packLayout,
+} from '@applied/contracts/layout';
 import {
   chromium,
   expect,
@@ -3314,6 +3320,37 @@ const LAYOUT_CELL = { width: 160, height: 40 };
 // Grid (3), gap 0, padding 0, columns − 2 at bit 7, children Fill (board.layout.ts)
 const LAYOUT_GRID = 3 | ((LAYOUT_COLUMNS - 2) << 7);
 const LAYOUT_TEXT = 'Bench layout';
+
+// What a layout scenario makes: count bricks in columns cells, in a frame of that layout
+interface LayoutMade {
+  count: number;
+  columns: number;
+  cell: { width: number; height: number };
+  layout: number;
+  layoutMore: string;
+  // The frame keeps the width it is given
+  handSized: boolean;
+}
+
+const CELLS_GRID: LayoutMade = {
+  count: LAYOUT_CELLS,
+  columns: LAYOUT_COLUMNS,
+  cell: LAYOUT_CELL,
+  layout: LAYOUT_GRID,
+  layoutMore: '',
+  handSized: false,
+};
+
+// The wrapping scenario (docs/specs/layouts-without-limits.md, step 4): 1 000 chips in a row that
+// wraps, gap 8 and padding 16, the children at the start
+const CHIPS_ROW: LayoutMade = {
+  count: 1_000,
+  columns: 30,
+  cell: { width: 90, height: 28 },
+  layout: packLayout({ ...DEFAULT_LAYOUT, mode: LAYOUT_ROW, gap: 1, children: CHILDREN_START }),
+  layoutMore: 'wrap:1',
+  handSized: true,
+};
 // The Ctrl+Right presses timed, each undone before the next
 const SIBLING_PRESSES = 10;
 
@@ -3325,7 +3362,9 @@ interface Sized extends Placed {
 interface LayoutHooks {
   __board: Editor & {
     apply: (changes: unknown[]) => void;
-    fieldsOf: (key: string) => { x: number; y: number; shape: number } | undefined;
+    fieldsOf: (
+      key: string,
+    ) => { x: number; y: number; width: number; height: number; shape: number } | undefined;
     edits: number;
     drawnEdits: number;
   };
@@ -3335,10 +3374,10 @@ interface LayoutHooks {
   };
 }
 
-// The grid made: LAYOUT_CELLS bricks near the view's centre sized as cells and moved left of the
+// The frame made (a grid of cells, else a row of chips): its bricks, taken near the view's centre sized as cells and moved left of the
 // board, where nothing lies, the frame created around them (laid out by the page), the view zoomed
 // on it; returns the bricks as they were, to put back
-async function makeLayoutGrid(page: Page): Promise<Sized[]> {
+async function makeLayoutGrid(page: Page, made = CELLS_GRID): Promise<Sized[]> {
   await ensureBoard(BENCH_1M, 1_000_000);
   await page.goto(`${BENCH_1M.baseUrl}/?stats`);
   await markTime(page, SQUARES_MARK);
@@ -3371,7 +3410,7 @@ async function makeLayoutGrid(page: Page): Promise<Sized[]> {
   const near = await query<Sized>(
     `SELECT id, x, y, width, height FROM brick
       ORDER BY (x - ?1) * (x - ?1) + (y - ?2) * (y - ?2) LIMIT ?3`,
-    [centre.x, centre.y, LAYOUT_CELLS],
+    [centre.x, centre.y, made.count],
     BENCH_1M.database,
   );
   const [bounds] = await query<{ x: number; y: number }>(
@@ -3382,7 +3421,7 @@ async function makeLayoutGrid(page: Page): Promise<Sized[]> {
   const corner = { x: Math.round((bounds?.x ?? 0) - 3_000), y: Math.round(bounds?.y ?? 0) };
 
   await page.evaluate(
-    ({ ids, corner, cell, columns, layout, text }) => {
+    ({ ids, corner, cell, columns, layout, layoutMore, handSized, text }) => {
       const hooks = window as unknown as LayoutHooks;
       hooks.__board.apply(
         ids.map((id, i) => ({
@@ -3414,8 +3453,9 @@ async function makeLayoutGrid(page: Page): Promise<Sized[]> {
             textSize: 1,
             align: 1,
             shape: 5,
-            handSized: false,
+            handSized,
             layout,
+            layoutMore,
           },
         },
       ]);
@@ -3424,9 +3464,7 @@ async function makeLayoutGrid(page: Page): Promise<Sized[]> {
     {
       ids: near.map(({ id }) => id),
       corner,
-      cell: LAYOUT_CELL,
-      columns: LAYOUT_COLUMNS,
-      layout: LAYOUT_GRID,
+      ...made,
       text: LAYOUT_TEXT,
     },
   );
@@ -3605,6 +3643,108 @@ test('container-layout.md: Ctrl+Right on the last cell of a grid of 500 on 1 000
       describeTimes(times),
       timesOf('layout-sibling', times),
     );
+  } finally {
+    await removeLayoutGrid(page, bricks);
+  }
+});
+
+test('layouts-without-limits.md: a row of 1 000 chips that wraps resized at every frame on 1 000 000', async ({
+  page,
+}, testInfo) => {
+  const bricks = await makeLayoutGrid(page, CHIPS_ROW);
+
+  try {
+    const stat = async (name: string, attribute: string): Promise<number> =>
+      Number(await page.locator(`[data-stat="${name}"]`).getAttribute(attribute));
+    const view = {
+      scale: await stat('scale', 'data-scale'),
+      x: await stat('center', 'data-x'),
+      y: await stat('center', 'data-y'),
+    };
+    const measured = await page.evaluate(
+      async ({ view, duration }) => {
+        const hooks = window as unknown as LayoutHooks;
+        const editor = hooks.__board;
+        const canvas = document.querySelector('canvas');
+        const [key] = [...hooks.__selection.selected];
+        const before = key === undefined ? undefined : editor.fieldsOf(key);
+
+        if (!canvas || key === undefined || !before) {
+          throw new Error('No canvas, or no frame selected');
+        }
+
+        const rect = canvas.getBoundingClientRect();
+        const pointer = (type: string, x: number, y: number): void => {
+          canvas.dispatchEvent(
+            new PointerEvent(type, {
+              pointerId: 1,
+              button: 0,
+              clientX: x,
+              clientY: y,
+              bubbles: true,
+            }),
+          );
+        };
+        // The frame's right side, at its middle
+        const pressed = {
+          x: rect.left + rect.width / 2 + (before.x + before.width - view.x) * view.scale,
+          y: rect.top + rect.height / 2 + (before.y + before.height / 2 - view.y) * view.scale,
+        };
+        const reach = before.width * view.scale * 0.35;
+        pointer('pointermove', pressed.x, pressed.y);
+        pointer('pointerdown', pressed.x, pressed.y);
+        let missed = 0;
+        let narrowest = before.width;
+        let moved: number | undefined;
+        const frames = await new Promise<number[]>((resolve) => {
+          const recorded: number[] = [];
+          requestAnimationFrame((first) => {
+            let last = first;
+            let step = 0;
+            const tick = (now: number): void => {
+              recorded.push(now - last);
+              last = now;
+
+              if (moved !== undefined && editor.drawnEdits < moved) {
+                missed += 1;
+              }
+
+              // Narrower then as wide again: the lines break elsewhere at every frame
+              step += 1;
+              pointer(
+                'pointermove',
+                pressed.x - ((1 - Math.cos(step * 0.02)) / 2) * reach * 2,
+                pressed.y,
+              );
+              moved = editor.edits;
+              narrowest = Math.min(narrowest, editor.fieldsOf(key)?.width ?? narrowest);
+
+              if (now - first >= duration) {
+                resolve(recorded);
+              } else {
+                requestAnimationFrame(tick);
+              }
+            };
+            requestAnimationFrame(tick);
+          });
+        });
+        pointer('pointerup', pressed.x, pressed.y);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        return { frames, missed, narrowed: narrowest / before.width };
+      },
+      { view, duration: PLAY_MS },
+    );
+    // The side was the one held: the frame went down to a third of its width
+    expect(measured.narrowed).toBeLessThan(0.5);
+    const frames = summarize(measured.frames);
+    record(
+      testInfo,
+      'layouts: 1 000 000, a row of 1 000 chips that wraps resized at every frame',
+      `${describeFrames(frames)}, ${String(measured.missed)} moves not drawn at the next frame`,
+      framesOf('layout-wrap', frames),
+    );
+    expectSmooth(frames);
+    expect.soft(measured.missed).toBe(0);
   } finally {
     await removeLayoutGrid(page, bricks);
   }

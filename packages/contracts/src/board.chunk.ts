@@ -408,9 +408,10 @@ export interface Chunk {
    */
   readonly large: ChunkLarge;
   /**
-   * The bricks with a parent and the frames that clip (docs/specs/layouts-without-limits.md, steps
-   * 2 and 3): the brick's index in the chunk, its frame's id (0 for none), and PLACING_ABSOLUTE and
-   * PLACING_CLIP, empty for a chunk with none.
+   * The bricks with a parent, the frames that clip and the bricks with layout settings past the
+   * packed ones (docs/specs/layouts-without-limits.md, steps 2 to 4): the brick's index in the
+   * chunk, its frame's id (0 for none), the PLACING bits, and the settings ('' for none), empty for
+   * a chunk with none.
    */
   readonly parents: ChunkParents;
 }
@@ -418,18 +419,22 @@ export interface Chunk {
 /**
  * ChunkParents
  *
- * Usage:  the frames holding a chunk's bricks, as three columns of the same length, by increasing
- * index.
+ * Usage:  the frames holding a chunk's bricks, as columns of the same length, by increasing index.
  */
 export interface ChunkParents {
   readonly index: Uint32Array<ArrayBuffer>;
   readonly id: Uint32Array<ArrayBuffer>;
   readonly placing: Uint8Array<ArrayBuffer>;
+  readonly more: readonly string[];
 }
 
-/** ChunkParents' placing bits: a child its frame's layout leaves where it is; a frame that clips. */
+/**
+ * ChunkParents' placing bits: a child its frame's layout leaves where it is; a frame that clips; a
+ * brick with layout settings past the packed ones, kept after the parents (board.layout-more.ts).
+ */
 export const PLACING_ABSOLUTE = 1;
 export const PLACING_CLIP = 2;
+export const PLACING_MORE = 4;
 
 /**
  * ChunkLarge
@@ -895,13 +900,23 @@ export function encodeChunk(
     }
   }
 
-  // The bricks a frame holds and the frames that clip, in the chunk's order
-  // (docs/specs/layouts-without-limits.md)
+  // The bricks a frame holds, the frames that clip and the layouts' settings past the packed ones,
+  // in the chunk's order (docs/specs/layouts-without-limits.md)
   const parents: number[] = [];
+  const mores: Uint8Array[] = [];
+  let moreLength = 0;
 
   for (let i = 0; i < count; i++) {
-    if (at(bricks.parent, i) !== 0 || at(bricks.clip, i) !== 0) {
+    const more = bricks.layoutMore[i] ?? '';
+
+    if (at(bricks.parent, i) !== 0 || at(bricks.clip, i) !== 0 || more !== '') {
       parents.push(i);
+    }
+
+    if (more !== '') {
+      const bytes = new TextEncoder().encode(more);
+      mores.push(bytes);
+      moreLength += 2 + bytes.length;
     }
   }
 
@@ -915,7 +930,8 @@ export function encodeChunk(
   const strokeColorsAt = extrasEnd(extrasAt, extras.length);
   const largeAt = strokeColorsEnd(strokeColorsAt, strokeColors.length);
   const parentsAt = largeEnd(largeAt, large.length);
-  const buffer = new ArrayBuffer(parentsEnd(parentsAt, parents.length));
+  const moresAt = parentsEnd(parentsAt, parents.length);
+  const buffer = new ArrayBuffer(Math.ceil((moresAt + moreLength) / 4) * 4);
   const header = new DataView(buffer);
 
   for (let i = 0; i < CHUNK_MAGIC.length; i++) {
@@ -1110,8 +1126,16 @@ export function encodeChunk(
     chunk.parents.id[n] = at(bricks.parent, i);
     chunk.parents.placing[n] =
       (at(bricks.parent, i) !== 0 && at(bricks.absolute, i) !== 0 ? PLACING_ABSOLUTE : 0) |
-      (at(bricks.clip, i) !== 0 ? PLACING_CLIP : 0);
+      (at(bricks.clip, i) !== 0 ? PLACING_CLIP : 0) |
+      (bricks.layoutMore[i] ? PLACING_MORE : 0);
   });
+  let moreAt = moresAt;
+
+  for (const bytes of mores) {
+    header.setUint16(moreAt, bytes.length, true);
+    new Uint8Array(buffer, moreAt + 2, bytes.length).set(bytes);
+    moreAt += 2 + bytes.length;
+  }
 
   return buffer;
 }
@@ -1291,7 +1315,13 @@ export function decodeChunk(buffer: ArrayBuffer): Chunk {
         throw new RangeError(`A chunk of ${String(count)} bricks lacks its parents.`);
       }
 
-      length = parentsEnd(length, header.getUint32(length, true));
+      const parentsAt = length;
+      const parents = header.getUint32(parentsAt, true);
+      length = parentsEnd(parentsAt, parents);
+
+      if (buffer.byteLength > length) {
+        length = moresEnd(header, parentsAt, parents);
+      }
     }
   }
 
@@ -1412,6 +1442,7 @@ export function chunkBricks(chunk: Chunk): Bricks {
     const placing = at(chunk.parents.placing, n);
     bricks.absolute[i] = (placing & PLACING_ABSOLUTE) !== 0 ? 1 : 0;
     bricks.clip[i] = (placing & PLACING_CLIP) !== 0 ? 1 : 0;
+    bricks.layoutMore[i] = chunk.parents.more[n] ?? '';
   }
 
   chunkTexts(chunk).forEach((text, i) => {
@@ -1580,6 +1611,25 @@ function largeEnd(largeAt: number, large: number): number {
 // (uint32), whether each is absolute (uint8), then up to three bytes, so it ends on a multiple of 4
 function parentsEnd(parentsAt: number, parents: number): number {
   return Math.ceil((parentsAt + 4 + parents * 9) / 4) * 4;
+}
+
+// Where a chunk of version 24 with layout settings past the packed ones ends: after the parents, for
+// each flagged PLACING_MORE in their order, the settings' length (uint16) and their bytes, then up to
+// three bytes, so it ends on a multiple of 4; the buffer's end and one when it lacks some
+function moresEnd(view: DataView, parentsAt: number, parents: number): number {
+  let end = parentsEnd(parentsAt, parents);
+
+  for (let n = 0; n < parents; n++) {
+    if ((view.getUint8(parentsAt + 4 + parents * 8 + n) & PLACING_MORE) !== 0) {
+      if (end + 2 > view.byteLength) {
+        return view.byteLength + 1;
+      }
+
+      end += 2 + view.getUint16(end, true);
+    }
+  }
+
+  return Math.ceil(end / 4) * 4;
 }
 
 // Where the orders start (version 10): after the points, on the next multiple of 4
@@ -1901,17 +1951,35 @@ function parentColumns(
   groupLength: number,
 ): ChunkParents {
   if (version < CHUNK_VERSION) {
-    return { index: new Uint32Array(0), id: new Uint32Array(0), placing: new Uint8Array(0) };
+    return {
+      index: new Uint32Array(0),
+      id: new Uint32Array(0),
+      placing: new Uint8Array(0),
+      more: [],
+    };
   }
 
   const large = largeColumns(buffer, version, orderAt, count, groupLength);
   const parentsAt = largeEnd(large.index.byteOffset - 4, large.index.length);
-  const parents = new DataView(buffer).getUint32(parentsAt, true);
+  const view = new DataView(buffer);
+  const parents = view.getUint32(parentsAt, true);
+  const placing = new Uint8Array(buffer, parentsAt + 4 + parents * 8, parents);
+  let moreAt = parentsEnd(parentsAt, parents);
 
   return {
     index: new Uint32Array(buffer, parentsAt + 4, parents),
     id: new Uint32Array(buffer, parentsAt + 4 + parents * 4, parents),
-    placing: new Uint8Array(buffer, parentsAt + 4 + parents * 8, parents),
+    placing,
+    more: Array.from(placing, (bits) => {
+      // Nothing yet while a chunk is being written: its flags are still 0
+      if ((bits & PLACING_MORE) === 0) {
+        return '';
+      }
+
+      const from = moreAt + 2;
+      moreAt = from + view.getUint16(moreAt, true);
+      return new TextDecoder().decode(new Uint8Array(buffer, from, moreAt - from));
+    }),
   };
 }
 

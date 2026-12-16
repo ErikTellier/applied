@@ -9,9 +9,10 @@ use applied_contracts::chunk::{decode_chunk, encode_chunk};
 use applied_contracts::fold::fold;
 use applied_contracts::graph::{GraphLink, arrange_graph};
 use applied_contracts::layout::{
-    LayoutBox, LayoutChild, SizedChild, place_children, place_sized, read_order, sizes_of, slot_at,
-    unpack_layout,
+    Flow, LayoutBox, LayoutChild, SizedChild, Spacing, pack_layout, place_children, place_sized,
+    read_order, sizes_of, slot_at, unpack_layout, with_spacing,
 };
+use applied_contracts::layout_more::{LayoutMore, format_more, is_layout_more, parse_more};
 use applied_contracts::look::{LookBox, LookPoint, anchor_on, look_distance, outline};
 use applied_contracts::numbers::json_number;
 use applied_contracts::rich_text::{RichLine, parse_lines, rich_plain, write_lines};
@@ -124,6 +125,7 @@ fn encodes_each_chunk_to_the_bytes_recorded() {
                 parent: row["parent"].as_u64().unwrap_or_default() as u32,
                 absolute: row["absolute"].as_u64().unwrap_or_default() as u8,
                 clip: row["clip"].as_u64().unwrap_or_default() as u8,
+                layout_more: row["layoutMore"].as_str().unwrap_or_default().to_owned(),
             });
         }
 
@@ -170,6 +172,7 @@ fn encodes_each_chunk_to_the_bytes_recorded() {
         assert_eq!(decoded.bricks.parent, bricks.parent, "{name}");
         assert_eq!(decoded.bricks.absolute, bricks.absolute, "{name}");
         assert_eq!(decoded.bricks.clip, bricks.clip, "{name}");
+        assert_eq!(decoded.bricks.layout_more, bricks.layout_more, "{name}");
         assert_eq!(decoded.bricks.color, bricks.color, "{name}");
         assert_eq!(decoded.bricks.image, bricks.image, "{name}");
     }
@@ -343,6 +346,9 @@ fn change_json(change: &BoardChange) -> Value {
             if brick.clip {
                 fields.insert("clip".into(), json!(true));
             }
+            if !brick.layout_more.is_empty() {
+                fields.insert("layoutMore".into(), json!(brick.layout_more));
+            }
             Value::Object(change)
         })
         .unwrap(),
@@ -395,6 +401,7 @@ fn change_json(change: &BoardChange) -> Value {
             put("parent", fields.parent.as_ref().map(brick_json));
             put("absolute", fields.absolute.map(|v| json!(v)));
             put("clip", fields.clip.map(|v| json!(v)));
+            put("layoutMore", fields.layout_more.as_ref().map(|v| json!(v)));
 
             json!({ "op": "update", "id": id, "fields": patch })
         }
@@ -506,6 +513,11 @@ fn box_of(value: &Value) -> LayoutBox {
     }
 }
 
+// What a layout or a child says past its number, none for a case without
+fn more_of(value: &Value) -> LayoutMore {
+    parse_more(value["more"].as_str().unwrap_or(""))
+}
+
 fn boxes_of(value: &Value) -> Vec<LayoutBox> {
     value.as_array().unwrap().iter().map(box_of).collect()
 }
@@ -549,13 +561,17 @@ fn places_each_layout_reads_each_order_and_finds_each_slot_as_recorded() {
                 least: value["least"]
                     .as_object()
                     .map(|least| (number(&least["width"]), number(&least["height"]))),
+                more: more_of(value),
             })
             .collect();
         let frame = box_of(&case["frame"]);
         let layout = unpack_layout(number(&case["layout"]) as u32);
-        let placed = place_sized(frame, sizes(case), layout, &sized);
+        let placed = place_sized(frame, sizes(case), layout, &more_of(case), &sized);
 
-        if sizes(case).is_none() && sized.iter().all(|one| one.sizes.is_none()) {
+        if sizes(case).is_none()
+            && case["more"].is_null()
+            && sized.iter().all(|one| one.sizes.is_none())
+        {
             assert_eq!(place_children(frame, layout, &children), placed);
         }
 
@@ -587,7 +603,52 @@ fn places_each_layout_reads_each_order_and_finds_each_slot_as_recorded() {
             .map(|i| number(i) as usize)
             .collect();
 
-        assert_eq!(read_order(number(&case["mode"]) as u32, &boxes), order);
+        let flow = case["flow"]
+            .as_object()
+            .map(|flow| Flow {
+                wraps: flow["wraps"].as_bool().unwrap(),
+                spans: flow["spans"].as_bool().unwrap(),
+                overlap: number(&flow["overlap"]),
+            })
+            .unwrap_or_default();
+
+        assert_eq!(
+            read_order(number(&case["mode"]) as u32, &boxes, flow),
+            order
+        );
+    }
+
+    for case in layouts["spacings"].as_array().unwrap() {
+        let spacing = &case["spacing"];
+        let (layout, more) = with_spacing(
+            unpack_layout(number(&case["layout"]) as u32),
+            more_of(case),
+            Spacing {
+                gap: spacing["gap"].as_f64(),
+                padding: spacing["padding"]
+                    .as_array()
+                    .map(|sides| std::array::from_fn(|i| number(&sides[i]))),
+                columns: spacing["columns"].as_f64(),
+            },
+        );
+
+        assert_eq!(
+            (f64::from(pack_layout(layout)), json!(format_more(&more))),
+            (
+                number(&case["spaced"]["layout"]),
+                case["spaced"]["more"].clone()
+            ),
+            "{case}"
+        );
+    }
+
+    for case in layouts["mores"].as_array().unwrap() {
+        let text = case["text"].as_str().unwrap();
+        assert_eq!(
+            is_layout_more(text),
+            case["valid"].as_bool().unwrap(),
+            "{text}"
+        );
     }
 
     for case in layouts["slots"].as_array().unwrap() {
@@ -624,6 +685,7 @@ fn arranges_each_graph_as_recorded() {
             unpack_layout(number(&case["layout"]) as u32),
             &boxes_of(&case["children"]),
             &links,
+            &more_of(&case),
         );
         let sides: Vec<(u8, u8)> = case["placed"]["sides"]
             .as_array()

@@ -26,13 +26,9 @@ import {
   unpackLayout,
 } from '@applied/contracts/layout';
 import type { EditChange } from '../../src/board/board-editor.js';
-import {
-  layoutBoxEdits,
-  layoutEdits,
-  type Picked,
-  sizingEdits,
-} from '../../src/board/inspector-edits.js';
+import { layoutBoxEdits, type Picked, sizingEdits } from '../../src/board/inspector-edits.js';
 import { sizingStateOf } from '../../src/board/inspector-state.js';
+import { layoutEdits } from '../../src/board/layout-edits.js';
 import {
   type LayoutParent,
   Layouts,

@@ -17,9 +17,10 @@ use applied_contracts::brick::{
 };
 use applied_contracts::change::BrickFields;
 use applied_contracts::layout::{
-    CHILDREN_FILL, LAYOUT_GRID, LAYOUT_NONE, LAYOUT_ROW, Layout, Sizes, is_graph_mode, sizes_of,
-    stored_sizes, unpack_layout,
+    CHILDREN_FILL, LAYOUT_COLUMN, LAYOUT_GRID, LAYOUT_NONE, LAYOUT_ROW, Layout, Sizes,
+    is_graph_mode, sizes_of, stored_sizes, unpack_layout,
 };
+use applied_contracts::layout_more::parse_more;
 use applied_contracts::look::{
     FIGURE_NONE, MAX_POINTS, MAX_SLANT, NO_LOOK, PILL_RADIUS, figure_rounds, frame_radius,
     free_look_of, pack_free_look,
@@ -723,8 +724,13 @@ pub fn can_hug(brick: &BrickFields, wide: bool) -> bool {
 // a layout hugs along its direction; a child fills across a frame that stretches its children; a
 // free text's height is its lines'; the rest is as long as it was given, and a text or a frame
 // with a layout that was given no length hugs
-fn default_sizes(brick: &BrickFields, parent: Option<Layout>, given: (bool, bool)) -> Sizes {
+pub(super) fn default_sizes(
+    brick: &BrickFields,
+    parent: Option<Layout>,
+    given: (bool, bool),
+) -> Sizes {
     let mode = mode_of(brick);
+    let wraps = matches!(mode, LAYOUT_COLUMN | LAYOUT_ROW) && parse_more(&brick.layout_more).wrap;
     let stretched = parent
         .filter(|parent| parent.children == CHILDREN_FILL && !is_graph_mode(parent.mode))
         .map(|parent| parent.mode != LAYOUT_ROW);
@@ -733,11 +739,15 @@ fn default_sizes(brick: &BrickFields, parent: Option<Layout>, given: (bool, bool
             SIZING_HUG
         } else if given {
             SIZING_FIXED
-        } else if mode != LAYOUT_NONE && wide == (mode == LAYOUT_ROW) {
+        } else if mode != LAYOUT_NONE && (wide == (mode == LAYOUT_ROW)) != wraps {
+            // Along its layout, or across it for one that wraps
             SIZING_HUG
         } else if stretched == Some(wide) {
             SIZING_FILL
-        } else if can_hug(brick, wide) && (mode != LAYOUT_NONE || brick.shape == SHAPE_TEXT) {
+        } else if !wraps
+            && can_hug(brick, wide)
+            && (mode != LAYOUT_NONE || brick.shape == SHAPE_TEXT)
+        {
             SIZING_HUG
         } else {
             SIZING_FIXED

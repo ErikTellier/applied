@@ -97,6 +97,14 @@ impl Recorder {
         self.arrows.entry(id).or_insert(None);
     }
 
+    /// before
+    ///
+    /// Args:    id: a brick's
+    /// Returns: it as it was before the step, when the step touched it: none inside for one it made
+    pub fn before(&self, id: i64) -> Option<Option<&BrickFields>> {
+        self.bricks.get(&id).map(Option::as_ref)
+    }
+
     /// is_empty
     ///
     /// Returns: whether the step touched no brick and no arrow
@@ -379,6 +387,10 @@ pub fn brick_json(brick: &BrickFields) -> Value {
         if brick.clip {
             record.insert("clip".into(), json!(true));
         }
+
+        if !brick.layout_more.is_empty() {
+            record.insert("layoutMore".into(), json!(brick.layout_more));
+        }
     }
 
     value
@@ -409,6 +421,7 @@ pub fn brick_difference(now: &BrickFields, before: &BrickFields) -> Map<String, 
                     "inside" | "layout" | "look" | "borderWidth" | "textPx" | "font"
                     | "lineHeight" | "shadow" | "sizing" | "imageFit" => json!(0),
                     "insideScale" => json!(1),
+                    "layoutMore" => json!(""),
                     "rich" | "dotted" | "absolute" | "clip" => json!(false),
                     "strokeColor" | "parent" => Value::Null,
                     _ => continue,

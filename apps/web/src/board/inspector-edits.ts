@@ -5,25 +5,7 @@
 // points' header, the rest of it left as it is (docs/specs/pencil.md); an angle set on each brick
 // but a frame, or the set turned a quarter about its centre (docs/specs/rotation.md); a duplicate 20 units right and down, one `create` per brick,
 // in drawing order, within the board's extent. Pure functions: the engine applies what they give.
-import {
-  DEFAULT_LAYOUT,
-  GRAPH_GAPS,
-  isGraphMode,
-  isLayout,
-  LAYOUT_GAPS,
-  LAYOUT_GRID,
-  LAYOUT_NONE,
-  LAYOUT_PADDINGS,
-  layoutGap,
-  layoutPadding,
-  MAX_FREE_SPACING,
-  NO_LAYOUT,
-  packLayout,
-  type Sizes,
-  storedSizes,
-  unpackLayout,
-  type Layout,
-} from '@applied/contracts/layout';
+import { LAYOUT_GRID, type Sizes, storedSizes } from '@applied/contracts/layout';
 import { ARROW_THICK, ARROW_THIN } from '@applied/contracts/arrow';
 import {
   borderHalves,
@@ -93,6 +75,7 @@ import {
   type PageArrow,
 } from './arrows.js';
 import type { ArrowEdit, BrickEdit } from './board-editor.js';
+import type { ChildProperty, LayoutProperty } from './layout-edits.js';
 import { alongOf, inLayout, type LayoutParent, offersSize, shownSizes } from './layouts.js';
 import { normalAngle, turnedAbout, turnedBox } from './rotation.js';
 import { target } from './selection.js';
@@ -163,6 +146,7 @@ const codeOf = (fields: BrickFields): number => textSizeCode(fields.textSize, fi
 export type InspectorProperty =
   | BrickProperty
   | LayoutProperty
+  | ChildProperty
   | LookProperty
   | 'arrowWidth'
   | 'arrowDashed'
@@ -959,94 +943,6 @@ export function sizingEdits(
   }
 
   return [...changes.values()];
-}
-
-/** A frame's layout settings the inspector sets (docs/specs/container-layout.md, item 9): the
- * mode, the gap and the padding in units (0 to 255, docs/specs/frame-sizing.md), the children's
- * alignment and the columns, 2 to 12. */
-export type LayoutProperty =
-  | 'layoutMode'
-  | 'layoutGap'
-  | 'layoutPadding'
-  | 'layoutColumns'
-  | 'layoutChildren'
-  | 'layoutDirection';
-
-const LAYOUT_FIELDS: Record<LayoutProperty, Exclude<keyof Layout, 'free'>> = {
-  layoutMode: 'mode',
-  layoutGap: 'gap',
-  layoutPadding: 'padding',
-  layoutColumns: 'columns',
-  layoutChildren: 'children',
-  layoutDirection: 'direction',
-};
-
-/**
- * isLayoutProperty
- *
- * Args:    property: one the inspector sets
- * Returns: whether it is a frame's layout setting
- */
-export function isLayoutProperty(property: InspectorProperty): property is LayoutProperty {
-  return property in LAYOUT_FIELDS;
-}
-
-// A layout with a gap or a padding in units: by their indexes when both are presets of its mode, so
-// a frame of today's sizes keeps its bits, else as free values
-function withSpacing(layout: Layout, property: 'gap' | 'padding', units: number): Layout {
-  const value = Math.min(MAX_FREE_SPACING, Math.max(0, Math.round(units)));
-  const gap = property === 'gap' ? value : layoutGap(layout);
-  const padding = property === 'padding' ? value : layoutPadding(layout);
-  const gaps: readonly number[] = isGraphMode(layout.mode) ? GRAPH_GAPS : LAYOUT_GAPS;
-  const presets = {
-    gap: gaps.indexOf(gap),
-    padding: LAYOUT_PADDINGS.findIndex((p) => p === padding),
-  };
-
-  return presets.gap >= 0 && presets.padding >= 0
-    ? { ...layout, ...presets, free: false }
-    : { ...layout, gap, padding, free: true };
-}
-
-/**
- * layoutEdits
- *
- * Args:    bricks: the bricks selected; property: a layout setting; value: to what
- * Returns: one `update` per frame (not a portal) whose layout changes: a frame with none given the
- *          default layout with that setting, so choosing Column alone makes a usable table; [] for
- *          a value out of its range
- */
-export function layoutEdits(
-  bricks: readonly Picked[],
-  property: LayoutProperty,
-  value: number,
-): BrickEdit[] {
-  const changes: BrickEdit[] = [];
-
-  for (const { key, fields } of bricks) {
-    if (fields.shape !== SHAPE_FRAME || (fields.inside ?? 0) > 0) {
-      continue;
-    }
-
-    const now = fields.layout ?? NO_LAYOUT;
-    const from = now === NO_LAYOUT ? DEFAULT_LAYOUT : unpackLayout(now);
-    const field = LAYOUT_FIELDS[property];
-    const next =
-      field === 'gap' || field === 'padding'
-        ? withSpacing(from, field, value)
-        : { ...from, [field]: value };
-    const packed = packLayout(next);
-
-    if (next.mode !== LAYOUT_NONE && !isLayout(packed)) {
-      continue;
-    }
-
-    if (packed !== now) {
-      changes.push({ op: 'update', id: target(key), fields: { layout: packed } });
-    }
-  }
-
-  return changes;
 }
 
 // Whether an end is anchored, to a brick or to an arrow (docs/specs/free-anchors.md)

@@ -26,7 +26,8 @@ import {
   SIZING_FIXED,
   SIZING_HUG,
 } from '@applied/contracts/brick';
-import type { Sizes } from '@applied/contracts/layout';
+import { isGraphMode, LAYOUT_GRID, type Sizes } from '@applied/contracts/layout';
+import { formatMore, parseMore } from '@applied/contracts/layout-more';
 import { frameRadius, freeLookOf, NO_LOOK } from '@applied/contracts/look';
 import type { BrickFields } from '@applied/contracts/change';
 import { STROKE_MEDIUM, STROKE_PEN, strokeLook } from '@applied/contracts/stroke';
@@ -35,6 +36,7 @@ import { linesOf, stylesOf, type LineStyle } from './rich-edits.js';
 import { arrowDashOf, arrowTextPxOf, arrowWidthOf, type PageArrow } from './arrows.js';
 import { lineColorOf } from './gpu-layout.js';
 import { formOf } from './inspector-edits.js';
+import { frameMore, shownAlign } from './layout-edits.js';
 import { inLayout, type LayoutParent, offersSize, shownSizes } from './layouts.js';
 import {
   pictureStateOf,
@@ -122,6 +124,9 @@ export interface InspectorState {
   /** The frames' layout, packed (docs/specs/container-layout.md, item 9): 0 for none, or for
    * anything but frames. */
   layout: Common<number>;
+  /** What the frames' layout says past it (docs/specs/layouts-without-limits.md, step 4), without
+   * what they ask of the frame they are in themselves; '' for none. */
+  layoutMore: Common<string>;
   /** The rectangles' corners' radius in units (PILL_RADIUS for a pill), slant and points in
    * percents of the height (docs/specs/shape-settings.md, item 8; free-values.md): shown when
    * every brick is a rectangle (the radius, for frames too), today's values otherwise. */
@@ -150,6 +155,9 @@ export interface InspectorState {
    * and the frames with a layout: each side SIZING_FIXED to SIZING_FILL or 'mixed', and which of
    * them every brick may take, a bit each (1 << sizing). Undefined when some brick is neither. */
   sizing?: SizingState | undefined;
+  /** What they ask of their layout (docs/specs/layouts-without-limits.md, step 4): for the same
+   * bricks as `sizing`. */
+  child?: ChildState | undefined;
   /** Whether the bricks are absolute in their layout frames (docs/specs/layouts-without-limits.md,
    * item 8), X and Y then counted from their frame's corner; undefined unless each is in one. */
   absolute?: Common<boolean> | undefined;
@@ -178,6 +186,26 @@ export interface SizingState {
   height: Common<number>;
   widthOffers: number;
   heightOffers: number;
+}
+
+/**
+ * ChildState
+ *
+ * Usage:  what a layout's children and the frames with a layout ask of it.
+ * Fields:
+ *   - minWidth to maxHeight: the sides they stay within, 0 for none
+ *   - align:                 ALIGN_FRAME to ALIGN_FILL; left out unless each is in a Column, a Row
+ *                            or a Grid
+ *   - spanColumns, spanRows: the cells they take; left out unless each is in a Grid
+ */
+export interface ChildState {
+  minWidth: Common<number>;
+  maxWidth: Common<number>;
+  minHeight: Common<number>;
+  maxHeight: Common<number>;
+  align?: Common<number>;
+  spanColumns?: Common<number>;
+  spanRows?: Common<number>;
 }
 
 // The most bricks whose layout frames are looked for at a selection: each is a search
@@ -224,6 +252,49 @@ export function sizingStateOf(
     height: common(sizes.map((size) => size.height)),
     widthOffers: offers.width,
     heightOffers: offers.height,
+  };
+}
+
+/**
+ * childStateOf
+ *
+ * Args:    bricks: the bricks selected; parentOf: the layout frame a brick is a child of
+ * Returns: what they ask of their layout; undefined when sizingStateOf is
+ */
+export function childStateOf(
+  bricks: readonly { key: string; fields: BrickFields }[],
+  parentOf: (key: string) => LayoutParent | undefined,
+): ChildState | undefined {
+  if (bricks.length === 0 || bricks.length > MOST_SIZED) {
+    return undefined;
+  }
+
+  const read = bricks.map(({ key, fields }) => ({
+    fields,
+    more: parseMore(fields.layoutMore),
+    parent: fields.shape === SHAPE_STROKE ? undefined : parentOf(key),
+  }));
+
+  if (!read.every(({ fields, parent }) => inLayout(fields, parent))) {
+    return undefined;
+  }
+
+  const aligns = read.flatMap(({ fields, parent }) =>
+    parent && !isGraphMode(parent.mode) ? [shownAlign(fields, parent)] : [],
+  );
+
+  return {
+    minWidth: common(read.map(({ more }) => more.minWidth ?? 0)),
+    maxWidth: common(read.map(({ more }) => more.maxWidth ?? 0)),
+    minHeight: common(read.map(({ more }) => more.minHeight ?? 0)),
+    maxHeight: common(read.map(({ more }) => more.maxHeight ?? 0)),
+    ...(aligns.length === read.length ? { align: common(aligns) } : {}),
+    ...(read.every(({ parent }) => parent?.mode === LAYOUT_GRID)
+      ? {
+          spanColumns: common(read.map(({ more }) => more.spanColumns ?? 1)),
+          spanRows: common(read.map(({ more }) => more.spanRows ?? 1)),
+        }
+      : {}),
   };
 }
 
@@ -325,6 +396,7 @@ export function inspectorStateOf(
     layout: bricks.every((brick) => brick.shape === SHAPE_FRAME && (brick.inside ?? 0) === 0)
       ? common(bricks.map((brick) => brick.layout ?? 0))
       : 0,
+    layoutMore: common(bricks.map((brick) => formatMore(frameMore(parseMore(brick.layoutMore))))),
     portal: bricks.length === 1 && bricks[0]?.shape === SHAPE_CARD ? (bricks[0].inside ?? 0) : 0,
     ...looksOf(bricks),
     ...boxesOf(bricks),

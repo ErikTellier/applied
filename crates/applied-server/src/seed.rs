@@ -239,7 +239,7 @@ pub fn generate_bricks(count: usize, seed: i64) -> Bricks {
         bricks.border_width.push(0);
         bricks.text_px.push(0);
         bricks.push_extras(0, 0, 0, 0, 0, None);
-        bricks.push_parent(0, 0, 0);
+        bricks.push_parent(0, 0, 0, "");
     }
 
     bricks
@@ -320,7 +320,7 @@ pub fn add_strokes(bricks: &mut Bricks, spread: usize, count: usize, seed: i64) 
         bricks.border_width.push(0);
         bricks.text_px.push(0);
         bricks.push_extras(0, 0, 0, 0, 0, None);
-        bricks.push_parent(0, 0, 0);
+        bricks.push_parent(0, 0, 0, "");
     }
 }
 

@@ -11,6 +11,7 @@
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
+use super::layout_args;
 use super::{
     AgentMode, ToolError, ToolResult, board, diagram, page_style, pictures, tools, visual,
 };
@@ -205,7 +206,7 @@ pub const TOOLS: [Tool; 12] = [
                                 "width": { "type": "number" }, "height": { "type": "number" },
                                 "x": { "type": "number", "description": "Only with layout none: within the diagram." },
                                 "y": { "type": "number" },
-                            }), &["sizing"]),
+                            }), &["sizing", "alignSelf"]),
                             "required": ["key"],
                         },
                     },
@@ -375,8 +376,10 @@ pub const TOOLS: [Tool; 12] = [
 ];
 
 fn layout_schema() -> Value {
+    let spacing = json!({ "type": "number", "minimum": 0, "maximum": 2000 });
+
     json!({
-        "description": "A mode's name (none, column, row, grid, tree, layers, radial), or { mode, direction: down|right (tree, layers), gap, padding (units, 0 to 255), columns (grid), align (the children across a column, row or grid) }. An update may leave mode out to change the rest alone. Layers by default in draw_diagram.",
+        "description": "A mode's name (none, column, row, grid, tree, layers, radial), or { mode, direction: down|right (tree, layers), gap, padding (units, 0 to 2000; padding may be { top, right, bottom, left }), align (the children across a column, row or grid), wrap (a row goes to the next line when it is full, a column to the next column; chips, tags, cards), lineGap (between these lines or a grid's rows; the gap by default), justify (where a row's or a column's children are when there is room left: between spreads them, the gap then the least), columns (a grid's: 1 to 100, or each one's width: \"share\" of the room left, \"hug\" its widest child, or units) }. A frame made to wrap or to justify keeps its length (fixed, or fill in a frame that stretches it) unless sizing says otherwise. An update may leave mode out to change the rest alone. Layers by default in draw_diagram.",
         "anyOf": [
             { "type": "string", "enum": board::LAYOUT_NAMES },
             {
@@ -384,10 +387,31 @@ fn layout_schema() -> Value {
                 "properties": {
                     "mode": { "type": "string", "enum": board::LAYOUT_NAMES },
                     "direction": { "type": "string", "enum": ["down", "right"] },
-                    "gap": { "type": "number", "minimum": 0, "maximum": 255 },
-                    "padding": { "type": "number", "minimum": 0, "maximum": 255 },
-                    "columns": { "type": "integer", "minimum": 2, "maximum": 12 },
-                    "align": { "type": "string", "enum": board::CHILDREN_NAMES },
+                    "gap": spacing,
+                    "lineGap": spacing,
+                    "padding": { "anyOf": [
+                        spacing,
+                        {
+                            "type": "object",
+                            "properties": { "top": spacing, "right": spacing, "bottom": spacing, "left": spacing },
+                            "additionalProperties": false,
+                        },
+                    ] },
+                    "wrap": { "type": "boolean" },
+                    "justify": { "type": "string", "enum": layout_args::JUSTIFY_NAMES },
+                    "columns": { "anyOf": [
+                        { "type": "integer", "minimum": 1, "maximum": 100 },
+                        {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 100,
+                            "items": { "anyOf": [
+                                { "type": "string", "enum": ["share", "hug"] },
+                                { "type": "number", "minimum": 1, "maximum": 32000 },
+                            ] },
+                        },
+                    ] },
+                    "align": { "type": "string", "enum": layout_args::CHILDREN_NAMES },
                 },
             },
         ],
@@ -448,6 +472,13 @@ fn with_visual(mut fields: Value, without: &[&str]) -> Value {
             "additionalProperties": false,
             "description": "For a frame with a layout or a brick in one: fixed, hug its content, or fill its frame.",
         },
+        "minWidth": side_schema("The least width of a frame with a layout or of a brick in one (a column that fills but never under 200), 0 for none."),
+        "maxWidth": side_schema("The largest, 0 for none: past it a frame's children go on past its edge, and one that wraps goes to the next line."),
+        "minHeight": side_schema("As minWidth."),
+        "maxHeight": side_schema("As maxWidth."),
+        "alignSelf": { "type": "string", "enum": layout_args::ALIGN_SELF_NAMES, "description": "A brick's in a column, row or grid: where it lies across its frame, apart from the others; auto as the frame says." },
+        "columnSpan": { "type": "integer", "minimum": 1, "maximum": 100, "description": "In a grid: how many columns it takes." },
+        "rowSpan": { "type": "integer", "minimum": 1, "maximum": 100, "description": "In a grid: how many rows it takes." },
     });
 
     if let (Some(fields), Value::Object(visual)) = (fields.as_object_mut(), visual) {
@@ -459,6 +490,11 @@ fn with_visual(mut fields: Value, without: &[&str]) -> Value {
     }
 
     fields
+}
+
+// A least or a largest side
+fn side_schema(description: &str) -> Value {
+    json!({ "type": "number", "minimum": 0, "maximum": 32000, "description": description })
 }
 
 fn clip_schema() -> Value {

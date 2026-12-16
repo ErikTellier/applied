@@ -22,10 +22,8 @@ use applied_contracts::brick::{
 use applied_contracts::change::{BrickFields, BrickRef, MAX_BATCH, parse_changes};
 use applied_contracts::chunk::cell_of;
 use applied_contracts::layout::{
-    CHILDREN_FILL, DIRECTION_DOWN, DIRECTION_RIGHT, GRAPH_GAPS, LAYOUT_COLUMN, LAYOUT_GAPS,
-    LAYOUT_GRID, LAYOUT_LAYERS, LAYOUT_NONE, LAYOUT_PADDINGS, LAYOUT_RADIAL, LAYOUT_ROW,
-    LAYOUT_TREE, Layout, MAX_LAYOUT_COLUMNS, MIN_LAYOUT_COLUMNS, Sizes, is_graph_mode, layout_gap,
-    layout_padding, pack_layout, sizes_of, stored_sizes, unpack_layout,
+    LAYOUT_COLUMN, LAYOUT_GRID, LAYOUT_NONE, LAYOUT_RADIAL, LAYOUT_ROW, Layout, Sizes,
+    is_graph_mode, sizes_of, stored_sizes, unpack_layout,
 };
 use applied_contracts::look::{
     CORNERS_LARGE, CORNERS_PILL, DEFAULT_LOOK, FIGURE_NONE, FreeLook, Look, LookBox, NO_LOOK,
@@ -36,11 +34,12 @@ use serde_json::{Map, Value, json};
 
 use super::journal::{Recorder, brick_difference, read_arrow, record};
 use super::layout::{hugged_box, relayout};
+use super::layout_args::{apply_child, child_view, layout_named, layout_view, suit_sizes};
 use super::page_style::page_style;
 use super::tree::Touch;
 use super::visual::{
-    TextStyle, apply_sizing, apply_visual, arrow_visual, arrow_visual_view, choice, hugs_text,
-    icon_given, known_fields, picture_size, ranged, text_styles, visual_view,
+    TextStyle, apply_sizing, apply_visual, arrow_visual, arrow_visual_view, hugs_text, icon_given,
+    picture_size, text_styles, visual_view,
 };
 use super::{
     Page, Region, ToolError, ToolResult, flag_arg, integer_arg, number_arg, refuse,
@@ -382,7 +381,7 @@ pub fn side_named(name: &str) -> Result<u8, ToolError> {
     named(name, &SIDE_NAMES, "side")
 }
 
-fn named(name: &str, names: &[&str], what: &str) -> Result<u8, ToolError> {
+pub(super) fn named(name: &str, names: &[&str], what: &str) -> Result<u8, ToolError> {
     let wanted = name.trim().to_lowercase().replace(['_', '-'], " ");
 
     match names.iter().position(|candidate| *candidate == wanted) {
@@ -460,160 +459,6 @@ fn shape_name(shape: u8, look: u32) -> &'static str {
             }
         }
     }
-}
-
-/// layout_named
-///
-/// Args:    value: a layout as agents give it: a mode's name, or `{ mode, gap?, padding?,
-///          direction?, columns?, align? }` (gap and padding in board units); now: the layout the
-///          frame has, for one changed
-/// Returns: the layout packed, or a refusal; without a mode, the one it has with the settings given
-pub fn layout_named(value: &Value, now: Option<u32>) -> Result<u32, ToolError> {
-    let (mode, settings) = match value {
-        Value::String(mode) => (Some(mode.clone()), &Value::Null),
-        Value::Object(_) => {
-            known_fields(
-                value,
-                "layout",
-                &["mode", "gap", "padding", "direction", "columns", "align"],
-            )?;
-            (text_arg(value, "mode")?, value)
-        }
-        _ => return refuse("layout: not a mode's name nor { mode, ... }"),
-    };
-    let base = match &mode {
-        Some(mode) => {
-            let mode = u32::from(named(mode, &LAYOUT_NAMES, "layout")?);
-
-            if mode == LAYOUT_NONE {
-                return Ok(0);
-            }
-
-            Layout {
-                mode,
-                // A graph's gap is the space its siblings need to read apart; a table's rows touch
-                gap: 2,
-                padding: 2,
-                columns: MIN_LAYOUT_COLUMNS,
-                children: CHILDREN_FILL,
-                direction: DIRECTION_DOWN,
-                free: false,
-            }
-        }
-        None => match now.filter(|&now| now != 0) {
-            Some(now) => unpack_layout(now),
-            None => return refuse("layout.mode: missing"),
-        },
-    };
-    let units = |name: &str| {
-        ranged(
-            settings,
-            name,
-            &format!("layout.{name}"),
-            0.0,
-            MAX_LAYOUT_UNITS,
-        )
-    };
-    let gap = units("gap")?;
-    let padding = units("padding")?;
-    let direction = match text_arg(settings, "direction")?.as_deref() {
-        None => base.direction,
-        Some("down") => DIRECTION_DOWN,
-        Some("right") => DIRECTION_RIGHT,
-        Some(other) => {
-            return refuse(format!(
-                "layout.direction: \"{other}\" is not down or right"
-            ));
-        }
-    };
-    let columns = match integer_arg(settings, "columns")? {
-        Some(columns) => {
-            columns.clamp(i64::from(MIN_LAYOUT_COLUMNS), i64::from(MAX_LAYOUT_COLUMNS)) as u32
-        }
-        None => base.columns,
-    };
-    let children = match text_arg(settings, "align")? {
-        Some(align) => u32::from(choice(&align, &CHILDREN_NAMES, "layout.align")?),
-        None => base.children,
-    };
-    let layout = Layout {
-        columns,
-        children,
-        direction,
-        ..base
-    };
-
-    if gap.is_none() && padding.is_none() {
-        return Ok(pack_layout(layout));
-    }
-
-    // Both a preset's: kept as presets, as the inspector keeps them; any other in units
-    // (docs/specs/free-values.md)
-    let gap = gap.unwrap_or_else(|| layout_gap(base)).round();
-    let padding = padding.unwrap_or_else(|| layout_padding(base)).round();
-    let gaps: &[f64] = if is_graph_mode(layout.mode) {
-        &GRAPH_GAPS
-    } else {
-        &LAYOUT_GAPS
-    };
-    let preset = |values: &[f64], value: f64| values.iter().position(|one| *one == value);
-
-    Ok(pack_layout(
-        match (preset(gaps, gap), preset(&LAYOUT_PADDINGS, padding)) {
-            (Some(gap), Some(padding)) => Layout {
-                gap: gap as u32,
-                padding: padding as u32,
-                free: false,
-                ..layout
-            },
-            _ => Layout {
-                gap: gap as u32,
-                padding: padding as u32,
-                free: true,
-                ..layout
-            },
-        },
-    ))
-}
-
-// The most a layout's gap or padding may be, in units, as its byte holds it
-const MAX_LAYOUT_UNITS: f64 = 255.0;
-
-/// Where a frame's children lie across it, by value (CHILDREN_FILL to CHILDREN_END).
-pub const CHILDREN_NAMES: [&str; 4] = ["stretch", "start", "center", "end"];
-
-// A frame's layout as agents read it
-fn layout_view(layout: u32) -> Value {
-    let layout = unpack_layout(layout);
-    let mode = layout.mode as usize;
-    let mut value = json!({
-        "mode": LAYOUT_NAMES.get(mode).copied().unwrap_or("none"),
-        "gap": number(layout_gap(layout)),
-        "padding": number(layout_padding(layout)),
-    });
-
-    if let Some(record) = value.as_object_mut() {
-        if matches!(layout.mode, LAYOUT_TREE | LAYOUT_LAYERS) {
-            let direction = if layout.direction == DIRECTION_RIGHT {
-                "right"
-            } else {
-                "down"
-            };
-            record.insert("direction".into(), json!(direction));
-        }
-
-        if layout.mode == LAYOUT_GRID {
-            record.insert("columns".into(), json!(layout.columns));
-        }
-
-        if layout.children != CHILDREN_FILL
-            && let Some(align) = CHILDREN_NAMES.get(layout.children as usize)
-        {
-            record.insert("align".into(), json!(align));
-        }
-    }
-
-    value
 }
 
 /// fit_box
@@ -754,7 +599,7 @@ pub fn facing_sides(from: &BrickFields, to: &BrickFields) -> (u8, u8) {
 }
 
 // A number as JSON: whole when it is, to a hundredth otherwise
-fn number(value: f64) -> Value {
+pub(super) fn number(value: f64) -> Value {
     let rounded = (value * 100.0).round() / 100.0;
 
     if rounded.fract() == 0.0 && rounded.abs() < 9.0e15 {
@@ -863,8 +708,10 @@ pub fn brick_view(
     if let Some(layout) = brick.layout.filter(|&layout| layout != 0)
         && kind == "frame"
     {
-        value.insert("layout".into(), layout_view(layout));
+        value.insert("layout".into(), layout_view(layout, &brick.layout_more));
     }
+
+    child_view(brick, &mut value);
 
     if brick.clip && kind == "frame" {
         value.insert("clip".into(), json!(true));
@@ -1456,6 +1303,11 @@ pub fn new_brick(
     let width = number_arg(args, "width")?;
     let height = number_arg(args, "height")?;
     let sized = width.is_some() || height.is_some();
+    let (layout, layout_more) = match args.get("layout").filter(|value| !value.is_null()) {
+        Some(value) if frame => layout_named(value, None, "")?,
+        Some(_) => return refuse("layout: only a frame has one"),
+        None => (0, String::new()),
+    };
     let mut brick = BrickFields {
         x: region.origin.0 + x.unwrap_or(0.0),
         y: region.origin.1 + y.unwrap_or(0.0),
@@ -1497,11 +1349,7 @@ pub fn new_brick(
         image: String::new(),
         inside: None,
         inside_scale: None,
-        layout: match args.get("layout").filter(|value| !value.is_null()) {
-            Some(value) if frame => Some(layout_named(value, None)?).filter(|&layout| layout != 0),
-            Some(_) => return refuse("layout: only a frame has one"),
-            None => None,
-        },
+        layout: (layout != 0).then_some(layout),
         look: (look != NO_LOOK).then_some(look),
         rich: None,
         font: 0,
@@ -1514,6 +1362,7 @@ pub fn new_brick(
         parent: BrickRef::None,
         absolute: false,
         clip: flag_arg(args, "clip")?.unwrap_or(false),
+        layout_more,
     };
 
     if brick.clip && !frame {
@@ -1653,6 +1502,8 @@ fn size_brick(
     fresh: bool,
 ) -> Result<(), ToolError> {
     apply_sizing(args, brick, parent, fresh)?;
+    apply_child(args, brick, parent)?;
+    suit_sizes(args, brick, parent);
 
     if let Some(sizes) = sizes_of(brick.sizing, brick.hand_sized) {
         (brick.width, brick.height) = hugged_box(brick, Some(sizes), None);
@@ -1726,8 +1577,9 @@ fn brick_update(
             return refuse("layout: only a frame has one");
         }
 
-        let layout = layout_named(layout, brick.layout)?;
+        let (layout, more) = layout_named(layout, brick.layout, &brick.layout_more)?;
         after.layout = (layout != 0).then_some(layout);
+        after.layout_more = more;
     }
 
     if let Some(clip) = flag_arg(args, "clip")? {
@@ -1787,7 +1639,8 @@ fn brick_update(
         after.height = wrapped_height(&after);
     }
 
-    let parent = if given("sizing") && !after.absolute {
+    let sized = given("sizing") || given("alignSelf") || given("layout");
+    let parent = if sized && !after.absolute {
         layout_around(connection, &after)?
     } else {
         None
@@ -2280,9 +2133,16 @@ pub fn edit_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
 
                 // Its layout given again, though the same, places what it holds again
                 if brick.shape == SHAPE_FRAME
-                    && ["layout", "sizing"]
-                        .iter()
-                        .any(|name| change.get(*name).is_some_and(|value| !value.is_null()))
+                    && [
+                        "layout",
+                        "sizing",
+                        "minWidth",
+                        "maxWidth",
+                        "minHeight",
+                        "maxHeight",
+                    ]
+                    .iter()
+                    .any(|name| change.get(*name).is_some_and(|value| !value.is_null()))
                 {
                     plan.touch.frames.push(json!(id));
                 }
@@ -2621,6 +2481,7 @@ impl DefaultBrick for Option<BrickFields> {
             parent: BrickRef::None,
             absolute: false,
             clip: false,
+            layout_more: String::new(),
         })
     }
 }
@@ -2745,6 +2606,7 @@ pub fn place_page_card(connection: &Connection, args: &Value) -> ToolResult {
         parent: BrickRef::None,
         absolute: false,
         clip: false,
+        layout_more: String::new(),
     };
     plan.add_brick(Some("card"), card)?;
     let summary = format!("Placed a card of “{}” on “{}”", shown.title, page.title);
