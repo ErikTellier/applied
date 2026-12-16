@@ -1,4 +1,5 @@
-// The page tree, the shell's left column (docs/specs/whiteboard-shell.md, §1 and §2): one tree,
+// The page tree, the shell's left column (docs/specs/whiteboard-shell.md, §1 and §2; its look,
+// docs/specs/page-tree-figma.md): one tree,
 // the notebook's sections as its folders (their colour the tint of their icon), each with its
 // pages and subpages under it. At its top the project's name (its menu, project-menu.tsx), the
 // search (Ctrl+K) and + (New page: Whiteboard and Folder); at its
@@ -1003,7 +1004,6 @@ export function PageTree({
         }
         row={row}
         current={row.kind === 'page' && row.page.id === page}
-        above={row.kind === 'page' && above.has(row.page.id)}
         guides={guides[place] ?? []}
         holdsCurrent={
           row.kind === 'folder'
@@ -1192,6 +1192,16 @@ export function PageTree({
           className="page-tree-list"
           aria-label="Pages"
           onDragOver={(event) => {
+            // Between two folders, in a block's padding: the drop stays where its line is
+            if (
+              dropAt &&
+              event.target instanceof Element &&
+              event.target.classList.contains('page-tree-block')
+            ) {
+              event.preventDefault();
+              return;
+            }
+
             if (!dragged || event.target !== event.currentTarget) {
               return;
             }
@@ -1261,7 +1271,6 @@ export function PageTree({
 function Row({
   row,
   current,
-  above,
   guides,
   holdsCurrent,
   target,
@@ -1280,7 +1289,6 @@ function Row({
 }: {
   row: TreeRow;
   current: boolean;
-  above: boolean;
   guides: readonly number[];
   holdsCurrent: boolean;
   target: boolean;
@@ -1318,10 +1326,6 @@ function Row({
 
   if (holdsCurrent) {
     classes.push('page-tree-holds-current');
-  }
-
-  if (above) {
-    classes.push('page-tree-above');
   }
 
   const style: CSSProperties = { paddingLeft: levelIndent(treeLevel(row)) };
@@ -1369,21 +1373,11 @@ function Row({
         onMenu(event.clientX, event.clientY);
       }}
     >
-      {/* The guide lines under its parent pages' icons, grey; the open page's own, blue */}
-      {guides.map((left, at) => (
-        <span
-          key={left}
-          aria-hidden="true"
-          className={
-            current && at === guides.length - 1
-              ? 'page-tree-guide page-tree-guide-current'
-              : 'page-tree-guide'
-          }
-          style={{ left }}
-        />
+      {/* The guide lines under its parent pages' icons */}
+      {guides.map((left) => (
+        <span key={left} aria-hidden="true" className="page-tree-guide" style={{ left }} />
       ))}
-      {/* A section is a title: its colour, then its name in capitals (item 1); a folder inside
-          another, its folder icon in its colour, filled when folded */}
+      {/* A section is a title: its colour, then its name; a folder inside another, its folder icon in its colour, filled when folded */}
       {row.kind === 'folder' && inner ? (
         <span className="page-tree-kind" aria-hidden="true">
           <FolderIcon color={folderColour(row.section.colour)} size={16} filled={row.folded} />
@@ -1462,7 +1456,7 @@ function Row({
             tabIndex={-1}
             onClick={onAdd}
           >
-            <TreePlusIcon size={13} />
+            <TreePlusIcon size={14} />
           </button>
         )}
       </span>

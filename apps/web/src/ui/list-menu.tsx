@@ -14,6 +14,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from 'react';
+import { ChevronIcon } from './icons.js';
 
 /**
  * MenuEntry
@@ -255,7 +256,7 @@ function MenuPanel({
             </span>
             <span className="list-menu-label">{entry.label}</span>
             <span className="list-menu-shortcut" aria-hidden="true">
-              {hasSubmenu ? '›' : (entry.shortcut ?? '')}
+              {hasSubmenu ? <ChevronIcon /> : (entry.shortcut ?? '')}
             </span>
           </button>
         );

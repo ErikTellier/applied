@@ -298,6 +298,45 @@ describe('the page tree', () => {
     expect(names()).toContain('Meeting');
   });
 
+  it('keeps a drop where its line is between two folders, in a block’s padding', () => {
+    const on = handlers();
+    render(
+      <PageTree
+        notebook={notebook()}
+        page={3}
+        on={on}
+        save="saved"
+        project="Shop"
+        onSearch={vi.fn()}
+      />,
+    );
+    const rowOf = (name: string): Element => {
+      const row = screen.getByRole('button', { name }).closest('li');
+
+      if (!row) {
+        throw new Error(`no row ${name}`);
+      }
+
+      return row;
+    };
+    const block = rowOf('Gallery').closest('.page-tree-block');
+
+    if (!block) {
+      throw new Error('no block');
+    }
+
+    // Nothing dragged: the padding takes no drop (fireEvent gives false once it is accepted)
+    expect(fireEvent.dragOver(block)).toBe(true);
+
+    fireEvent.dragStart(rowOf('Notes'), { dataTransfer: { setData: vi.fn() } });
+    fireEvent.dragOver(rowOf('Diagrams'));
+    expect(block.querySelectorAll('.page-tree-drop')).toHaveLength(1);
+    expect(fireEvent.dragOver(block)).toBe(false);
+    expect(block.querySelectorAll('.page-tree-drop')).toHaveLength(1);
+    fireEvent.drop(block);
+    expect(on.arrange).toHaveBeenCalledOnce();
+  });
+
   it('makes a whiteboard after the current page from +, its title then ready to type', () => {
     const on = handlers();
     const before = notebook();

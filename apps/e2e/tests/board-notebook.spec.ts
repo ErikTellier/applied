@@ -156,9 +156,10 @@ test('adds folders and pages, each its own bricks, renamed, arranged, the same a
   await rowMenu(page, 'folder', 'Plans');
   await page.getByRole('menuitemradio', { name: 'Colour Red' }).click();
 
-  // The first page dragged under "Welds", after its subpage
+  // The first page dragged under "Welds", after its subpage: on the subpage's icon, the middle of
+  // its level (a level is 16 px from 8, page-tree-rows.ts)
   const rows = pageRows(page);
-  await rows.nth(0).dragTo(rows.nth(2), { targetPosition: { x: 40, y: 20 } });
+  await rows.nth(0).dragTo(rows.nth(2), { targetPosition: { x: 32, y: 20 } });
   await expect(rows).toHaveText([
     'Welds',
     DEFAULT_PAGE_TITLE,
