@@ -79,8 +79,11 @@ import type { ChildProperty, LayoutProperty } from './layout-edits.js';
 import { alongOf, inLayout, type LayoutParent, offersSize, shownSizes } from './layouts.js';
 import { normalAngle, turnedAbout, turnedBox } from './rotation.js';
 import { target } from './selection.js';
+import type { PinProperty } from './pin-edits.js';
 import type { PictureProperty, ShadowProperty } from './shadow-edits.js';
 import { pointsOf } from './stroke-shape.js';
+import { parseStyle } from '@applied/contracts/style-more';
+import { refitted } from './refit.js';
 import { fitBox, fitFreeText, textHeight, type Measure } from './text-layout.js';
 import {
   CLICK_HEIGHT,
@@ -89,7 +92,6 @@ import {
   DIAMOND_CLICK_WIDTH,
   ELLIPSE_CLICK_HEIGHT,
   ELLIPSE_CLICK_WIDTH,
-  NOTE_CLICK_SIDE,
 } from './creation.js';
 import { LINE_STYLES, linesOf, stylesOf, toggleAll, type LineStyle } from './rich-edits.js';
 
@@ -147,6 +149,7 @@ export type InspectorProperty =
   | BrickProperty
   | LayoutProperty
   | ChildProperty
+  | PinProperty
   | LookProperty
   | 'arrowWidth'
   | 'arrowDashed'
@@ -182,7 +185,7 @@ export function lineStyleOf(property: InspectorProperty): LineStyle | undefined 
 }
 
 // The shapes with no text to style
-const TEXTLESS: ReadonlySet<number> = new Set([SHAPE_STROKE, SHAPE_IMAGE, SHAPE_ICON]);
+export const TEXTLESS: ReadonlySet<number> = new Set([SHAPE_STROKE, SHAPE_IMAGE, SHAPE_ICON]);
 
 /**
  * lineEdits
@@ -230,6 +233,7 @@ export function lineEdits(
         true,
         fields.font ?? 0,
         fields.lineHeight ?? 0,
+        parseStyle(fields.styleMore),
       );
       change.width = box.width;
       change.height = box.height;
@@ -245,6 +249,7 @@ export function lineEdits(
         fields.look ?? 0,
         fields.font ?? 0,
         fields.lineHeight ?? 0,
+        parseStyle(fields.styleMore),
       );
 
       if (box.width > fields.width) {
@@ -317,50 +322,7 @@ export function fontEdits(
 
     const change: Partial<BrickFields> =
       property === 'lineHeight' ? { lineHeight: line } : { font };
-    const code = codeOf(fields);
-    const rich = fields.rich === true;
-    const look = fields.look ?? 0;
-
-    if (measure && fields.shape === SHAPE_TEXT) {
-      const box = fitFreeText(
-        fields.text,
-        code,
-        fields.width,
-        fields.handSized,
-        measure,
-        rich,
-        font,
-        line,
-      );
-      change.width = box.width;
-      change.height = box.height;
-    } else if (measure && !fields.handSized && !frame) {
-      const { text, width, height, shape } = fields;
-      const needed = textHeight(
-        text,
-        code,
-        width,
-        measure,
-        shape,
-        rich,
-        look,
-        before,
-        fields.lineHeight ?? 0,
-      );
-      // As tall as its text needed: it may shrink with it, not below a new box's height
-      const made = shape === SHAPE_NOTE ? NOTE_CLICK_SIDE : (CLICK_SIZES[shape]?.height ?? height);
-      const least = height === needed ? Math.min(height, made) : height;
-      const box = fitBox(text, code, width, least, measure, shape, rich, look, font, line);
-
-      if (box.width > width) {
-        change.width = box.width;
-      }
-
-      if (box.height !== height) {
-        change.height = box.height;
-      }
-    }
-
+    Object.assign(change, refitted(fields, { ...fields, ...change }, measure));
     changes.push({ op: 'update', id: target(key), fields: change });
   }
 
@@ -419,7 +381,7 @@ export const DOT_SIDE = 16;
 const BOXES: ReadonlySet<number> = new Set([SHAPE_RECTANGLE, SHAPE_ELLIPSE, SHAPE_DIAMOND]);
 
 // The size a brick leaving a dot takes: a click's, of its new shape (creation.ts)
-const CLICK_SIZES: Readonly<Record<number, { width: number; height: number }>> = {
+export const CLICK_SIZES: Readonly<Record<number, { width: number; height: number }>> = {
   [SHAPE_RECTANGLE]: { width: CLICK_WIDTH, height: CLICK_HEIGHT },
   [SHAPE_ELLIPSE]: { width: ELLIPSE_CLICK_WIDTH, height: ELLIPSE_CLICK_HEIGHT },
   [SHAPE_DIAMOND]: { width: DIAMOND_CLICK_WIDTH, height: DIAMOND_CLICK_HEIGHT },
@@ -546,6 +508,7 @@ export function formEdits(
         change.look ?? now,
         fields.font ?? 0,
         fields.lineHeight ?? 0,
+        parseStyle(fields.styleMore),
       );
 
       if (box.width > fields.width) {
@@ -723,6 +686,7 @@ export function layoutBoxEdits(
           rich,
           fields.font ?? 0,
           fields.lineHeight ?? 0,
+          parseStyle(fields.styleMore),
         );
         changes.push({
           op: 'update',
@@ -770,6 +734,7 @@ export function layoutBoxEdits(
         0,
         fields.font ?? 0,
         fields.lineHeight ?? 0,
+        parseStyle(fields.styleMore),
       );
     }
 
@@ -1214,6 +1179,7 @@ export function inspectorEdits(
         fields.rich === true,
         fields.font ?? 0,
         fields.lineHeight ?? 0,
+        parseStyle(fields.styleMore),
       );
       change.width = box.width;
       change.height = box.height;
@@ -1236,6 +1202,7 @@ export function inspectorEdits(
         fields.look ?? 0,
         fields.font ?? 0,
         fields.lineHeight ?? 0,
+        parseStyle(fields.styleMore),
       );
 
       if (box.width > fields.width) {

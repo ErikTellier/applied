@@ -35,6 +35,7 @@ use serde_json::{Value, json};
 
 use super::board::{SAME, save_changes_json};
 use super::journal::Recorder;
+use super::pins::Pins;
 use super::tree::{Touched, Tree, settle};
 use super::visual::{can_hug, hugs_text};
 use super::{Region, ToolError};
@@ -74,7 +75,12 @@ pub fn relayout(
         links: HashMap::new(),
         arrows: BTreeMap::new(),
         stopped: BTreeSet::new(),
+        pins: Pins::default(),
     };
+    // The frames the call itself gave another size: what is pinned in them follows first
+    pass.pins
+        .follow_given(&mut pass.tree, pass.recorder, &touched.changed)?;
+    queue.extend(pass.pins.take_stretched());
     let mut depths: HashMap<i64, usize> = HashMap::new();
     let mut placements = 0;
 
@@ -109,6 +115,7 @@ pub fn relayout(
         }
 
         queue.extend(placed.resized);
+        queue.extend(pass.pins.take_stretched());
     }
 
     let mut changes = pass.tree.changes();
@@ -121,7 +128,7 @@ pub fn relayout(
 
 // The layouts of one change being placed: the page's bricks, as they were before the step, the order
 // of each frame's children, those it adds to a frame, the arrows read with the changes made to them,
-// and the frames stopped at the largest side
+// the frames stopped at the largest side, and the pinned bricks (pins.rs)
 struct Pass<'c> {
     tree: Tree<'c>,
     recorder: &'c Recorder,
@@ -130,6 +137,7 @@ struct Pass<'c> {
     links: HashMap<i64, ArrowFields>,
     arrows: BTreeMap<i64, Value>,
     stopped: BTreeSet<i64>,
+    pins: Pins,
 }
 
 // What placing a frame did: whether its own box changed, and the layout frames in it given another
@@ -236,6 +244,7 @@ impl Pass<'_> {
 
         if fitted {
             self.boxed(id, &frame_box)?;
+            self.follow(id, &frame, (frame.x, frame.y))?;
         }
 
         Ok(Placing { fitted, resized })
@@ -462,7 +471,20 @@ impl Pass<'_> {
             self.tree.carry(id, dx, dy, &BTreeSet::new())?;
         }
 
-        self.boxed(id, placed)
+        self.boxed(id, placed)?;
+        self.follow(id, &brick, (placed.x, placed.y))
+    }
+
+    // What is pinned in a brick that was given another size placed again, from the corner it now lies
+    // from
+    fn follow(&mut self, id: i64, was: &BrickFields, corner: (f64, f64)) -> Result<(), ToolError> {
+        self.pins.follow(
+            &mut self.tree,
+            self.recorder,
+            id,
+            (was.width, was.height),
+            corner,
+        )
     }
 
     // A graph's link given its sides, its route and its bends when they differ (a link that skips
@@ -515,10 +537,7 @@ fn lettered(brick: &BrickFields) -> Lettered<'_> {
         shape: brick.shape,
         look: brick.look.unwrap_or(0),
         rich: brick.rich == Some(true),
-        font: TextFont {
-            font: brick.font,
-            line_height: brick.line_height,
-        },
+        font: TextFont::of(brick.font, brick.line_height, &brick.style_more),
     }
 }
 
@@ -595,7 +614,7 @@ fn fit_heights(
 // A child's sizes as set (layouts.ts, childSizes): an icon is square and a graph fits itself, so
 // neither is ever stretched; a side with nothing to hug is Fixed, and a free text's height is its
 // lines'
-fn child_sizes(brick: &BrickFields) -> Option<Sizes> {
+pub(super) fn child_sizes(brick: &BrickFields) -> Option<Sizes> {
     let sizes = sizes_of(brick.sizing, brick.hand_sized);
     let graph =
         brick.shape == SHAPE_FRAME && is_graph_mode(unpack_layout(brick.layout.unwrap_or(0)).mode);

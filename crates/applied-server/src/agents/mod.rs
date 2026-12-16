@@ -14,10 +14,12 @@
 // - tools.rs:   the notebook's tools (outline, search, sections and pages)
 // - board.rs:   the whiteboards' tools (read, edit, page cards), bricks and arrows as agents see them
 // - visual.rs:  the inspector's values (corners, stroke, font, shadow, sizing...) set and read
+// - text_looks.rs: a text's spacing, case, place and lines, and a brick's pins, set and read
 // - page_style.rs: set_page_style, a page's background, grid, colours and text styles
 // - pictures.rs: upload_image, a picture of the computer kept in the project
 // - diagram.rs: draw_diagram, a diagram from nodes and edges laid out by applied's own modes
 // - layout.rs:  the layout frames placed again after an agent's change
+// - pins.rs:    the pinned bricks placed again when their frame's size changes
 // - journal.rs: the agent journal and its undo
 // - routes.rs:  the HTTP routes (/mcp, /v1/agents)
 // - relay.rs:   the stdio relay `applied.exe mcp` runs
@@ -30,8 +32,10 @@ pub mod layout_args;
 pub mod mcp;
 pub mod page_style;
 pub mod pictures;
+mod pins;
 pub mod relay;
 pub mod routes;
+pub mod text_looks;
 pub mod tools;
 mod tree;
 pub mod visual;

@@ -43,6 +43,7 @@ import {
   type ChunkTextColors,
   type LoadedChunk,
   type TextBlock,
+  parentAtIndex,
 } from './chunk-load.js';
 import {
   angleAt,
@@ -61,6 +62,8 @@ import type { LargeBricks } from './large-bricks.js';
 import type { LiveLayer } from './live-layer.js';
 import { GLYPH_FLOATS, GLYPH_RANK, GLYPH_U0, titleTurn, writeGlyphs } from './text-glyphs.js';
 import { layoutText, readable } from './text-layout.js';
+import { parseStyle } from '@applied/contracts/style-more';
+import type { ChunkParents } from '@applied/contracts/chunk';
 
 // The time a frame may spend building texts, as it may uploading chunks
 const BUILD_BUDGET_MS = 4;
@@ -84,6 +87,8 @@ interface ChunkTexts {
   extras: ChunkExtras | undefined;
   // Its texts' colours its instances do not hold (docs/specs/stroke-colour.md)
   textColors: ChunkTextColors | undefined;
+  // Its bricks' looks past their columns (docs/specs/inspector-looks.md), for those that have one
+  parents: ChunkParents | undefined;
   // Its large bricks, whose texts are a cell of their own
   large: LargeBricks | undefined;
   // The slots of their bricks' frames, when some are in one (clips.ts)
@@ -226,7 +231,11 @@ export class BoardTexts {
       extras,
       textColors,
       large,
-    }: Pick<LoadedChunk, 'instances' | 'texts' | 'order' | 'extras' | 'textColors' | 'large'>,
+      parents,
+    }: Pick<
+      LoadedChunk,
+      'instances' | 'texts' | 'order' | 'extras' | 'textColors' | 'large' | 'parents'
+    >,
     frames?: Float32Array,
   ): void {
     this.remove(chunkKey(place.cx, place.cy));
@@ -240,6 +249,7 @@ export class BoardTexts {
       order,
       extras,
       textColors,
+      parents,
       large,
       frames,
       cells: SIZES.map(() => undefined),
@@ -541,6 +551,7 @@ export class BoardTexts {
         lookAt(shorts, i),
         extras?.font[extra] ?? 0,
         extras?.lineHeight[extra] ?? 0,
+        parseStyle(chunk.parents?.style[parentAtIndex(chunk.parents, i)]),
       );
 
       if (layout.lines.length === 0) {
@@ -648,7 +659,7 @@ export class BoardTexts {
 
       // Its own size, or its preset's; its layer is its band's (docs/specs/free-values.md)
       const code = textSizeCode(fields.textSize, fields.textPx);
-      const key = `${String(fields.color)}|${String(code)}|${String(fields.align)}|${String(fields.shape)}|${String(fields.look ?? 0)}|${String(fields.width)}|${String(fields.height)}|${fields.rich === true ? 'r' : ''}|${String(fields.font ?? 0)}|${String(fields.lineHeight ?? 0)}|${fields.text}`;
+      const key = `${String(fields.color)}|${String(code)}|${String(fields.align)}|${String(fields.shape)}|${String(fields.look ?? 0)}|${String(fields.width)}|${String(fields.height)}|${fields.rich === true ? 'r' : ''}|${String(fields.font ?? 0)}|${String(fields.lineHeight ?? 0)}|${fields.styleMore ?? ''}|${fields.text}`;
       let glyphs = kept.get(key) ?? this.liveGlyphs.get(key);
 
       // Written before one of its pages was emptied: again
@@ -671,6 +682,7 @@ export class BoardTexts {
           fields.look ?? 0,
           fields.font ?? 0,
           fields.lineHeight ?? 0,
+          parseStyle(fields.styleMore),
         );
         font.pages.met = 0;
         writeGlyphs(out, layout, 0, 0, 0, font, fields.color);

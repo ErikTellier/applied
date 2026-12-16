@@ -10,11 +10,11 @@ import { LayoutSection, TextSection, type PanelProps } from './sections.js';
  * Args:    see PanelProps
  * Returns: a free text's sections in the canvas's order
  */
-export function TextPanel({ state, edit }: PanelProps): ReactElement {
+export function TextPanel({ state, edit, actions }: PanelProps): ReactElement {
   return (
     <>
       <LayoutSection state={state} edit={edit} lock={false} />
-      <TextSection state={state} edit={edit} />
+      <TextSection state={state} edit={edit} onStyle={actions.onStyle} />
     </>
   );
 }

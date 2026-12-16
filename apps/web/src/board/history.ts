@@ -340,6 +340,7 @@ export class History implements SelectionEditor {
   /** Opens a step, unless one is open: the changes until `end()` make it. */
   begin(): void {
     this.open ??= new Map();
+    this.editor.begin?.();
   }
 
   /** Closes the step open, if any: recorded unless it changed nothing. */
@@ -352,6 +353,7 @@ export class History implements SelectionEditor {
 
     this.join(open);
     this.open = undefined;
+    this.editor.end?.();
 
     const step: Step = [];
 

@@ -11,8 +11,10 @@
 // text with its markers dimmed, the field's own letters transparent over it, so the caret, the
 // selection, the input methods and the undo stay the browser's. Its keys toggle a style on the
 // lines the caret covers, and Enter continues a list; a style applied or a marker typed makes the
-// brick rich.
+// brick rich. Its look's letter spacing, capitals and place are the browser's over the text as typed
+// (docs/specs/inspector-looks.md, items 13 to 17), which shows whole whatever its lines at most.
 import { isRichMarker } from '@applied/contracts/rich-text';
+import { parseStyle } from '@applied/contracts/style-more';
 import { SHAPE_CARD, SHAPE_FRAME, textSizeCode } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import { isArrowKey, labelLineRatio, type ArrowStore } from './arrows.js';
@@ -40,17 +42,34 @@ import {
   titleBox,
   type Measure,
 } from './text-layout.js';
+import { placedDown } from './text-looks.js';
 
 // The CSS text-align of each alignment, ALIGN_CENTER to ALIGN_RIGHT (docs/specs/free-text.md)
 const CSS_ALIGN = ['center', 'left', 'right'];
+
+// The CSS text-transform of each case: what is typed stays as typed
+const CSS_CASES = { upper: 'uppercase', lower: 'lowercase', title: 'capitalize' } as const;
+
+// What the layer of a rich text takes from the field
+const MIRRORED = [
+  'font',
+  'textAlign',
+  'left',
+  'top',
+  'width',
+  'height',
+  'whiteSpace',
+  'letterSpacing',
+  'textTransform',
+];
 
 /**
  * styleKey
  *
  * Args:    event: a key pressed in the field
  * Returns: the line style it toggles (docs/specs/rich-text.md, Key functionality 4): Ctrl+B bold,
- *          Ctrl+I italic, Ctrl+E mono, Ctrl+Alt+1 title, Ctrl+Shift+8 bullet; undefined for
- *          another key. The digits are read by their place on the keyboard, so a layout whose
+ *          Ctrl+I italic, Ctrl+U underlined, Ctrl+E mono, Ctrl+Alt+1 title, Ctrl+Shift+8 bullet,
+ *          Ctrl+Shift+X struck through; undefined for another key. The digits are read by their place on the keyboard, so a layout whose
  *          digits need Shift still has them
  */
 export function styleKey(
@@ -68,13 +87,22 @@ export function styleKey(
     return 'bullet';
   }
 
-  if (event.altKey || event.shiftKey) {
-    return undefined;
+  const key = event.key.toLowerCase();
+
+  if (event.shiftKey && !event.altKey && key === 'x') {
+    return 'strike';
   }
 
-  const key = event.key.toLowerCase();
-  return key === 'b' ? 'bold' : key === 'i' ? 'italic' : key === 'e' ? 'mono' : undefined;
+  return event.altKey || event.shiftKey ? undefined : STYLE_KEYS[key];
 }
+
+// The letters that toggle a line's style with Ctrl
+const STYLE_KEYS: Readonly<Partial<Record<string, LineStyle>>> = {
+  b: 'bold',
+  i: 'italic',
+  u: 'underline',
+  e: 'mono',
+};
 
 // How many lines start with a marker (a title, a bullet, a divider)
 const markedLines = (text: string): number =>
@@ -175,7 +203,9 @@ export class TextEditor {
     };
     const align = CSS_ALIGN[fields.align] ?? 'center';
     const rich = fields.rich === true;
+    const style = parseStyle(fields.styleMore);
     const state = [
+      fields.styleMore ?? '',
       box.x,
       box.y,
       box.width,
@@ -197,12 +227,22 @@ export class TextEditor {
     field.style.textAlign = align;
     field.style.font = `${faceFont(face, fontSize, lineHeight)}, sans-serif`;
     field.style.left = `${String(box.x)}px`;
-    field.style.width = `${String(box.width)}px`;
-    // Its lines' height, centred in the box as the board centres a text
+    // The space the browser adds after a line's last letter too: room for it, as the board leaves it
+    // out, so that the lines wrap and stand where they will be drawn
+    const spacing = ((style.spacing ?? 0) / 100) * fontSize;
+    field.style.letterSpacing = spacing === 0 ? '' : `${String(spacing)}px`;
+    field.style.textTransform = style.case === undefined ? '' : CSS_CASES[style.case];
+    field.style.width = `${String(Math.max(box.width + spacing, 0))}px`;
+    // Its lines' height, placed in the box as the board places a text; one the board cuts at its lines
+    // at most is written whole, from the box's top down past its edge
     field.style.height = '0px';
-    const height = Math.min(Math.max(field.scrollHeight, lineHeight), box.height);
+    const whole = Math.max(field.scrollHeight, lineHeight);
+    const height = style.lines === undefined ? Math.min(whole, box.height) : whole;
     field.style.height = `${String(height)}px`;
-    field.style.top = `${String(box.y + (box.height - height) / 2)}px`;
+    const left = Math.max(box.height - height, 0);
+    field.style.top = `${String(
+      box.y + left / 2 + placedDown(style.vertical, box.height, height),
+    )}px`;
     this.mirrorField(field, rich);
   }
 
@@ -220,13 +260,14 @@ export class TextEditor {
     const look = fields.look ?? 0;
     const font = fields.font ?? 0;
     const line = fields.lineHeight ?? 0;
-    const { width, height, shape } = fields;
-    const of = [width, height, shape, size, rich, look, font, line, text].join(' ');
+    const { width, height, shape, align, styleMore = '' } = fields;
+    const style = parseStyle(styleMore);
+    const of = [width, height, shape, size, rich, look, font, line, styleMore, text].join(' ');
 
     if (of !== this.paddedFor) {
       this.paddedFor = of;
       this.padding =
-        layoutText(text, size, width, height, measure, shape, fields.align, rich, look, font, line)
+        layoutText(text, size, width, height, measure, shape, align, rich, look, font, line, style)
           .padding ?? paddingOf(shape);
     }
 
@@ -262,7 +303,7 @@ export class TextEditor {
       field.classList.add('brick-text-rich');
     }
 
-    for (const property of ['font', 'textAlign', 'left', 'top', 'width', 'height', 'whiteSpace']) {
+    for (const property of MIRRORED) {
       mirror.style.setProperty(
         property.replace(/[A-Z]/gu, (c) => `-${c.toLowerCase()}`),
         field.style.getPropertyValue(property.replace(/[A-Z]/gu, (c) => `-${c.toLowerCase()}`)),

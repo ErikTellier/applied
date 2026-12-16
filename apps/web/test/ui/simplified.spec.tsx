@@ -68,7 +68,15 @@ const BOX: InspectorState = {
   height: 72,
   ratio: false,
   autoWidth: false,
-  lineStyles: { title: false, bold: true, italic: false, mono: false, bullet: false },
+  lineStyles: {
+    title: false,
+    bold: true,
+    italic: false,
+    underline: false,
+    strike: false,
+    mono: false,
+    bullet: false,
+  },
 };
 
 function shown(state: ShownInspector) {
@@ -77,6 +85,7 @@ function shown(state: ShownInspector) {
     <Inspector
       state={state}
       onEdit={onEdit}
+      onStyle={vi.fn()}
       onMoveToPage={vi.fn()}
       onDelete={vi.fn()}
       onOrder={vi.fn()}
@@ -209,6 +218,30 @@ describe('Simplified', () => {
     expect(mode()).toBe('advanced');
     expect(sections()).toContain('Layout');
     expect(screen.queryByText(/advanced settings/i)).toBeNull();
+  });
+
+  it('counts the pins for one and each look of a text, and shows neither (inspector-looks.md)', () => {
+    const looked = {
+      ...BOX,
+      pinAcross: 'end',
+      pinDown: 'both',
+      styleMore: 'spacing:6 case:upper lines:2',
+      lettering: { spacing: 6, case: 'upper', vertical: 'middle', lines: 2 },
+    } as const;
+
+    expect(advancedInUse({ ...BOX, pinAcross: 'start', pinDown: 'start' })).toBe(0);
+    expect(advancedInUse(looked)).toBe(4);
+    shown(looked);
+    expect(screen.queryByRole('textbox', { name: 'Letter spacing' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Underline' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Pins' })).toBeNull();
+
+    cleanup();
+    setMode('advanced');
+    shown(looked);
+    expect(screen.getByRole('textbox', { name: 'Letter spacing' })).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Underline' })).toBeDefined();
+    expect(screen.getByRole('group', { name: 'Pins' })).toBeDefined();
   });
 
   it('shows a locked selection without the line', () => {

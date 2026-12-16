@@ -27,6 +27,8 @@ const NL = String.fromCharCode(10);
 const line = (kind: number, text: string, faces: Partial<RichLine> = {}): RichLine => ({
   kind,
   bold: false,
+  underline: false,
+  strike: false,
   italic: false,
   mono: false,
   text,
@@ -51,6 +53,18 @@ describe('parseLines', () => {
     expect(parseLines('`x`')).toEqual([line(LINE_PLAIN, 'x', { mono: true })]);
     expect(parseLines('# **_`Order`_**')).toEqual([
       line(LINE_TITLE, 'Order', { bold: true, italic: true, mono: true }),
+    ]);
+    expect(parseLines('**__~~_`x`_~~__**')).toEqual([
+      line(LINE_PLAIN, 'x', {
+        bold: true,
+        underline: true,
+        strike: true,
+        italic: true,
+        mono: true,
+      }),
+    ]);
+    expect(parseLines('___x___')).toEqual([
+      line(LINE_PLAIN, 'x', { underline: true, italic: true }),
     ]);
     // Out of order, the inner markers are text
     expect(parseLines('_**x**_')).toEqual([line(LINE_PLAIN, '**x**', { italic: true })]);
@@ -78,6 +92,9 @@ describe('writeLines', () => {
       '# **Order**',
       'trailing  ',
       '**_**',
+      '__a__',
+      '~~a~~',
+      '_____',
       `${NL}${NL}`,
     ]) {
       expect(writeLines(parseLines(text))).toBe(text);

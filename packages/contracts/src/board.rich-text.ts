@@ -1,7 +1,7 @@
 // A rich text (docs/specs/rich-text.md): a brick's text read as a small Markdown, one style a line.
 // A line is a title ("# "), a bullet ("- ") or a divider ("---" alone), and its text may be wrapped
-// whole in `**…**` (bold), `_…_` (italic) and `` `…` `` (mono), nested in that order. Nothing else
-// is read, so an asterisk inside a line stays an asterisk. The text is stored as it is typed, and the
+// whole in `**…**` (bold), `__…__` (underlined), `~~…~~` (struck through), `_…_` (italic) and
+// `` `…` `` (mono), nested in that order (docs/specs/inspector-looks.md, item 16). Nothing else is read, so an asterisk inside a line stays an asterisk. The text is stored as it is typed, and the
 // lines are a pure function of it, written once here and once in Rust
 // (crates/applied-contracts/src/rich_text.rs): the page that lays a text out and the server that
 // draws its thumbnails read it alike. The shared fixtures (fixtures/rich-text.json) hold the cases
@@ -30,6 +30,8 @@ export const LINE_DIVIDER = 3;
 export interface RichLine {
   kind: number;
   bold: boolean;
+  underline: boolean;
+  strike: boolean;
   italic: boolean;
   mono: boolean;
   text: string;
@@ -51,6 +53,8 @@ const TITLE_MARKER = '# ';
 const BULLET_MARKER = '- ';
 const DIVIDER = '---';
 const BOLD = '**';
+const UNDERLINE = '__';
+const STRIKE = '~~';
 const ITALIC = '_';
 const MONO = '`';
 
@@ -69,8 +73,8 @@ export function parseLines(text: string): RichLine[] {
  * writeLines
  *
  * Args:    lines: a rich text's lines
- * Returns: their text: each line's kind marker, then its `**`, `_` and `` ` `` wrappers in that
- *          order around a non-empty text, the lines joined by '\n'
+ * Returns: their text: each line's kind marker, then its `**`, `__`, `~~`, `_` and `` ` ``
+ *          wrappers in that order around a non-empty text, the lines joined by '\n'
  * Purpose: the editor's keys write a line's new style back into the text; writeLines(parseLines(t))
  * is t for every text
  */
@@ -104,7 +108,15 @@ export function richPlain(text: string): string {
 // One line: its kind from its marker, then its wrappers peeled off from the outside in
 function parseLine(line: string): RichLine {
   if (line === DIVIDER) {
-    return { kind: LINE_DIVIDER, bold: false, italic: false, mono: false, text: '' };
+    return {
+      kind: LINE_DIVIDER,
+      bold: false,
+      underline: false,
+      strike: false,
+      italic: false,
+      mono: false,
+      text: '',
+    };
   }
 
   let kind = LINE_PLAIN;
@@ -120,12 +132,17 @@ function parseLine(line: string): RichLine {
 
   const bold = wrapped(rest, BOLD);
   rest = bold ? unwrap(rest, BOLD) : rest;
+  // Two underscores before one: `___x___` is underlined and italic
+  const underline = wrapped(rest, UNDERLINE);
+  rest = underline ? unwrap(rest, UNDERLINE) : rest;
+  const strike = wrapped(rest, STRIKE);
+  rest = strike ? unwrap(rest, STRIKE) : rest;
   const italic = wrapped(rest, ITALIC);
   rest = italic ? unwrap(rest, ITALIC) : rest;
   const mono = wrapped(rest, MONO);
   rest = mono ? unwrap(rest, MONO) : rest;
 
-  return { kind, bold, italic, mono, text: rest };
+  return { kind, bold, underline, strike, italic, mono, text: rest };
 }
 
 // One line written back: a divider alone, else its marker and the wrappers of a non-empty text
@@ -139,6 +156,8 @@ function writeLine(line: RichLine): string {
   if (text !== '') {
     text = line.mono ? MONO + text + MONO : text;
     text = line.italic ? ITALIC + text + ITALIC : text;
+    text = line.strike ? STRIKE + text + STRIKE : text;
+    text = line.underline ? UNDERLINE + text + UNDERLINE : text;
     text = line.bold ? BOLD + text + BOLD : text;
   }
 

@@ -35,6 +35,7 @@ import {
   type MenuEntry,
 } from './controls.js';
 import { useSimplified } from '../shell/mode.js';
+import { PinsRow } from './pins.js';
 import { type Edit, percents } from './shared.js';
 
 /** A rectangle's corners as icons, presets of their radius in units (docs/specs/shape-settings.md). */
@@ -263,7 +264,8 @@ export function CornerChoices({
  * Returns: W and H (a free text's H reading Auto, its W Auto when it follows its text), the ratio
  *          lock, X and Y (a layout's child's and frame's W and H with how they are sized, and
  *          its menu: docs/specs/frame-sizing.md; the bounds set there under them, then the cells it
- *          takes and its own alignment: docs/specs/layouts-without-limits.md, step 4); the angle and a quarter turn; a rectangle's
+ *          takes and its own alignment: docs/specs/layouts-without-limits.md, step 4); the pins of
+ *          a child no layout places (docs/specs/inspector-looks.md, item 18); the angle and a quarter turn; a rectangle's
  *          corners as a field and four icons, then its slant and points; beside a frame's corners,
  *          whether it clips what it holds (docs/specs/layouts-without-limits.md, item 12); nothing
  *          in Simplified
@@ -382,6 +384,9 @@ export function LayoutSection({
         )}
       </Row>
       {state.child && <ChildRows child={state.child} edit={edit} />}
+      {state.pinAcross !== undefined && state.pinDown !== undefined && (
+        <PinsRow across={state.pinAcross} down={state.pinDown} edit={edit} />
+      )}
       {(turns || rounded || original) && (
         <Row>
           {turns && (

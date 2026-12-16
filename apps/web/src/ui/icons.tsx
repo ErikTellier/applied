@@ -344,6 +344,18 @@ export const ItalicIcon = (): ReactElement => (
   </Icon>
 );
 
+export const UnderlineIcon = (): ReactElement => (
+  <Icon>
+    <path d="M6 3.5v6a4 4 0 0 0 8 0v-6M5 16.5h10" />
+  </Icon>
+);
+
+export const StrikeIcon = (): ReactElement => (
+  <Icon>
+    <path d="M3.5 10h13M13.5 6.2A3.6 3.6 0 0 0 10 3.8c-4 0-4.4 3.6-1.8 5M6.5 13.6A3.6 3.6 0 0 0 10 16.2c3.6 0 4.6-2.6 3.2-4.6" />
+  </Icon>
+);
+
 export const BulletsIcon = (): ReactElement => (
   <Icon>
     <path d="M8 5.5h9M8 10h9M8 14.5h9" />

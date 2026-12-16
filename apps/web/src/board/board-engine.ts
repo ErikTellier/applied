@@ -148,6 +148,7 @@ import {
 } from './inspector-state.js';
 import { childEdits, isChildProperty, isLayoutProperty, layoutEdits } from './layout-edits.js';
 import { type Restyle, styleEdits } from './style-edits.js';
+import { isPinProperty, pinEdits } from './pin-edits.js';
 import { arrowKeyOf, arrowTarget, isArrowKey } from './arrows.js';
 import {
   connectArrow,
@@ -1894,7 +1895,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   };
 
   const restyle = (change: Restyle): void => {
-    const changes = styleEdits(picked(), change);
+    const changes = styleEdits(picked(), change, renderer.measure);
 
     if (changes.length > 0) {
       history.apply(changes);
@@ -1995,6 +1996,18 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       const changes = childEdits(picked(), property, Number(value), (key) =>
         editor.layoutParentOf(key),
       );
+
+      if (changes.length > 0) {
+        history.apply(changes);
+      }
+
+      refreshInspector();
+      return;
+    }
+
+    // What a child no layout places follows of its frame (docs/specs/inspector-looks.md, item 18)
+    if (isPinProperty(property)) {
+      const changes = pinEdits(picked(), property, Number(value), frameFields);
 
       if (changes.length > 0) {
         history.apply(changes);

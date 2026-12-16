@@ -22,7 +22,7 @@ import { parseChanges } from '../dist/board.change.js';
 import { encodeChunk } from '../dist/board.chunk.js';
 import { foldText } from '../dist/board.fold.js';
 import { arrangeGraph } from '../dist/board.graph.js';
-import { formatMore, isLayoutMore, parseMore } from '../dist/board.layout-more.js';
+import { formatMore, isLayoutMore, parseMore, PINS, pinSide } from '../dist/board.layout-more.js';
 import {
   flowOf,
   packLayout,
@@ -1661,6 +1661,13 @@ for (const [name, frame, layout, more, children] of [
 
 // Texts of settings, each with whether it is one
 const layoutMores = [
+  'spanr:2 pins:end,start',
+  'pins:start,scaled',
+  'pins:both,centre',
+  'pins:start,start',
+  'pins:end',
+  'pins:end,center',
+  'pins:end,end gap:600',
   '',
   'pad:24,24,12,24 wrap:1 tracks:240,s,h gap:600 lines:0 justify:3 cols:100',
   'align:4 minw:1 maxw:32000 minh:20 maxh:40 spanc:2 spanr:100',
@@ -1784,7 +1791,23 @@ const spacings = [
     spaced: { layout: packLayout(spaced.layout), more: formatMore(spaced.more) },
   };
 });
-const layouts = { places: layoutCases, orders, slots, hiddens, mores: layoutMores, spacings };
+
+// A child's place along one axis of its frame, made another size, for each pin
+// (docs/specs/inspector-looks.md, item 18)
+const pins = PINS.flatMap((pin) =>
+  [
+    { at: 40, side: 100, was: 400, now: 600 },
+    { at: 40, side: 100, was: 400, now: 100 },
+    { at: 40, side: 100, was: 400, now: 600, own: 80 },
+    { at: -20.5, side: 33, was: 321, now: 1024, most: 120 },
+    { at: 250, side: 150, was: 400, now: 300, least: 60 },
+  ].map((one) => {
+    const { at, side, was, now, own, least = 1, most = 32_000 } = one;
+    const placed = pinSide(pin, at, side, was, now, { own, least, most });
+    return { pin, at, side, was, now, own, least, most, gives: [placed.at, placed.side] };
+  }),
+);
+const layouts = { places: layoutCases, orders, slots, hiddens, mores: layoutMores, spacings, pins };
 
 // The graph layouts' cases (docs/specs/auto-layout.md): a frame, its layout, its children's boxes
 // in their reading order and the links between them, and what arrangeGraph gives
@@ -2027,7 +2050,15 @@ const lookCases = [
 // that do not read back as themselves (a marker typed in a plain line's text, a style on an empty
 // text, a divider's text), with the text they write and the lines that text reads as
 const NL = String.fromCharCode(10);
-const plain = (text) => ({ kind: 0, bold: false, italic: false, mono: false, text });
+const plain = (text) => ({
+  kind: 0,
+  bold: false,
+  underline: false,
+  strike: false,
+  italic: false,
+  mono: false,
+  text,
+});
 const richTexts = [
   ['an empty text', ''],
   ['a plain line', 'Order service'],
@@ -2042,6 +2073,14 @@ const richTexts = [
   ['bold', '**Total**'],
   ['italic', '_pay()_'],
   ['mono', '`total: Money`'],
+  ['underlined', '__Total__'],
+  ['struck through', '~~12 €~~'],
+  ['underlined and italic', '___x___'],
+  ['every style', '- **__~~_`all`_~~__**'],
+  ['underlined inside struck through is not read as underlined', '~~__x__~~'],
+  ['an italic line that starts with an underscore', '__x_'],
+  ['four and five underscores', `____${NL}_____`],
+  ['four tildes', '~~~~'],
   ['bold italic', '**_note_**'],
   ['italic mono', '_`pay()`_'],
   ['bold italic mono', '**_`all`_**'],
@@ -2078,10 +2117,7 @@ const unstable = [
   ['a dash and a space in a plain line', [plain('- not a bullet')]],
   ['a plain line of three dashes', [plain('---')]],
   ['bold on an empty text', [{ ...plain(''), bold: true }]],
-  [
-    'a divider with a text and a face',
-    [{ kind: 3, bold: true, italic: false, mono: false, text: 'x' }],
-  ],
+  ['a divider with a text and a face', [{ ...plain('x'), kind: 3, bold: true }]],
   ['bold on a text wrapped in underscores', [{ ...plain('_x_'), bold: true }]],
 ].map(([name, lines]) => {
   const written = writeLines(lines);

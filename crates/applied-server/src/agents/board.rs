@@ -37,6 +37,7 @@ use super::journal::{Recorder, brick_difference, read_arrow, record};
 use super::layout::{hugged_box, relayout};
 use super::layout_args::{apply_child, child_view, layout_named, layout_view, suit_sizes};
 use super::page_style::page_style;
+use super::text_looks::{LETTERING, apply_pins, text_looks_view};
 use super::tree::Touch;
 use super::visual::{
     TextStyle, apply_sizing, apply_visual, arrow_visual, arrow_visual_view, hugs_text, icon_given,
@@ -49,7 +50,7 @@ use super::{
 use crate::arrows::{ARROW_COLUMNS, fields_of};
 use crate::changes::{BRICK_COLUMNS, SavedBatch, apply_changes, brick_of_row, read_brick};
 use crate::lettering::{
-    FREE_TEXT_PADDING, TEXT_PADDING, TextFont, face_of, layout_text, line_ratio, measure_in,
+    FREE_TEXT_PADDING, TEXT_PADDING, TextFont, layout_text, line_ratio, written_width,
 };
 
 /// The most objects one call changes: a larger job takes several calls.
@@ -466,7 +467,7 @@ fn shape_name(shape: u8, look: u32) -> &'static str {
 ///
 /// Args:    text, text_size: a box's text and its size (index in TEXT_SIZES); shape, look: its
 ///          shape and look (a pill, hexagon or parallelogram is wider by its ends); least: the
-///          size it keeps at least; lettered: its font and line height
+///          size it keeps at least; lettered: its font, its line height and its look's words
 /// Returns: the size that holds its text: as wide as its longest line (up to a few words more
 ///          than a short label), then as tall as its lines at that width, on 8 units
 /// Purpose: a box an agent adds fits its text, as one a person types in grows to it
@@ -481,14 +482,13 @@ pub fn fit_box(
     // A size code: a preset's index or a size of its own (docs/specs/free-values.md)
     let font = text_units(text_size);
     let line_height = font * line_ratio(lettered.line_height);
-    let face = face_of(lettered.font, false, false, false);
 
     if shape == SHAPE_TEXT {
         let longest = text
             .split('\n')
-            .map(|line| measure_in(face, line).unwrap_or(0.0) * font)
+            .map(|line| written_width(lettered, line).unwrap_or(0.0) * font)
             .fold(0.0, f64::max);
-        let lines = text.split('\n').count().max(1) as f64;
+        let lines = lettered.looks.most(text.split('\n').count()).max(1) as f64;
 
         return (
             on_eight(longest + 2.0 * FREE_TEXT_PADDING + 1.0)
@@ -506,7 +506,7 @@ pub fn fit_box(
         .split('\n')
         .map(|paragraph| {
             let words: Vec<&str> = paragraph.split_whitespace().collect();
-            measure_in(face, &words.join(" ")).unwrap_or(0.0) * font
+            written_width(lettered, &words.join(" ")).unwrap_or(0.0) * font
         })
         .fold(0.0, f64::max);
     let wanted = ((longest + 2.0 * TEXT_PADDING) / share + 0.01).ceil();
@@ -717,6 +717,7 @@ pub fn brick_view(
     }
 
     child_view(brick, &mut value);
+    text_looks_view(brick, &mut value);
 
     if brick.clip && kind == "frame" {
         value.insert("clip".into(), json!(true));
@@ -1412,10 +1413,7 @@ pub fn new_brick(
             shape,
             brick.look.unwrap_or(NO_LOOK),
             BOX_MIN,
-            TextFont {
-                font: brick.font,
-                line_height: brick.line_height,
-            },
+            TextFont::of(brick.font, brick.line_height, &brick.style_more),
         )
     };
     (brick.width, brick.height) = sides_of(&brick, width, height, fitted);
@@ -1553,6 +1551,7 @@ fn size_brick(
     apply_sizing(args, brick, parent, fresh)?;
     apply_child(args, brick, parent)?;
     suit_sizes(args, brick, parent);
+    apply_pins(args, brick)?;
 
     if let Some(sizes) = sizes_of(brick.sizing, brick.hand_sized) {
         (brick.width, brick.height) = hugged_box(brick, Some(sizes), None);
@@ -1658,6 +1657,7 @@ fn brick_update(
     let given = |name: &str| args.get(name).is_some_and(|value| !value.is_null());
     let lettered = ["text", "textSize", "font", "lineHeight", "style"]
         .into_iter()
+        .chain(LETTERING)
         .any(given);
 
     if width.is_some() || height.is_some() {
@@ -1675,10 +1675,7 @@ fn brick_update(
                 after.shape,
                 after.look.unwrap_or(NO_LOOK),
                 (brick.width, brick.height),
-                TextFont {
-                    font: after.font,
-                    line_height: after.line_height,
-                },
+                TextFont::of(after.font, after.line_height, &after.style_more),
             );
         } else if after.shape == SHAPE_TEXT {
             // A free text follows its lines, shorter as well as longer
@@ -2192,18 +2189,23 @@ pub fn edit_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
                     frame_update(connection, change, &plan, &region, &mut after).map_err(at)?;
                 let fields = brick_difference(&brick, &after);
 
-                // Its layout given again, though the same, places what it holds again
+                // Its layout given again, though the same, places what it holds again; so does
+                // another size, as when a person drags its edge
+                let sized = (after.width - brick.width).abs() >= SAME
+                    || (after.height - brick.height).abs() >= SAME;
+
                 if brick.shape == SHAPE_FRAME
-                    && [
-                        "layout",
-                        "sizing",
-                        "minWidth",
-                        "maxWidth",
-                        "minHeight",
-                        "maxHeight",
-                    ]
-                    .iter()
-                    .any(|name| change.get(*name).is_some_and(|value| !value.is_null()))
+                    && (sized
+                        || [
+                            "layout",
+                            "sizing",
+                            "minWidth",
+                            "maxWidth",
+                            "minHeight",
+                            "maxHeight",
+                        ]
+                        .iter()
+                        .any(|name| change.get(*name).is_some_and(|value| !value.is_null())))
                 {
                     plan.touch.frames.push(json!(id));
                 }

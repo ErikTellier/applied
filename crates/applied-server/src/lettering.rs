@@ -11,6 +11,10 @@
 // rule across the text box, half a line tall. The faces besides Inter Regular are fontsource's
 // latin subsets (@fontsource/inter, source-serif-4, jetbrains-mono and caveat), turned from WOFF into
 // TTF by scripts/woff-to-ttf.mjs; Inter's licence is fonts/OFL.txt, the others' fonts/OFL-*.txt.
+//
+// A look may ask more of a text (docs/specs/inspector-looks.md, items 13 to 17; text_looks.rs): space
+// between its letters, capitals, its place from top to bottom, the most lines it shows; and a line
+// may be underlined or struck through.
 
 use std::sync::OnceLock;
 
@@ -22,6 +26,8 @@ use applied_contracts::brick::{
 };
 use applied_contracts::look::{figure_text_shares, free_look_of};
 use applied_contracts::rich_text::{LINE_BULLET, LINE_DIVIDER, LINE_TITLE, RichLine, parse_lines};
+
+use crate::text_looks::TextLooks;
 
 // The twenty faces that have a font of their own, in their indexes' order (docs/specs/typography.md):
 // a face is five bits, a brick's font (its family in bits 0-1, its weight in bits 2-3, font_of) and
@@ -69,6 +75,12 @@ pub const BULLET: &str = "• ";
 
 /// A divider rule's thickness, in board units.
 pub const RULE_WIDTH: f64 = 1.5;
+
+// A line's underline and the rule through it, as shares of its size (text-layout.ts, UNDERLINE_DROP,
+// STRIKE_RISE, RULE_SHARE), a board unit thick at least
+const UNDERLINE_DROP: f64 = 0.12;
+const STRIKE_RISE: f64 = 0.3;
+const RULE_SHARE: f64 = 1.0 / 14.0;
 
 /// The space between a brick's edge and its text, in board units.
 pub const TEXT_PADDING: f64 = 12.0;
@@ -194,11 +206,46 @@ pub fn measure_in(face: usize, text: &str) -> Option<f64> {
     )
 }
 
+// What writes a line: its face, and the space its look adds after each letter but the last, as a
+// share of its size
+#[derive(Clone, Copy)]
+struct Hand {
+    face: usize,
+    spacing: f64,
+}
+
+impl Hand {
+    // A line's width at a size of 1
+    fn width(self, text: &str) -> Option<f64> {
+        let width = measure_in(self.face, text)?;
+
+        Some(if self.spacing == 0.0 {
+            width
+        } else {
+            width + text.chars().count().saturating_sub(1) as f64 * self.spacing
+        })
+    }
+}
+
+/// written_width
+///
+/// Args:    font: how a plain text is lettered; line: one of its lines, as typed
+/// Returns: its width at a size of 1 as it is drawn: in its case, its letters spaced; None when the
+///          face cannot be read
+pub fn written_width(font: TextFont, line: &str) -> Option<f64> {
+    Hand {
+        face: face_of(font.font, false, false, false),
+        spacing: font.looks.spaced(),
+    }
+    .width(&font.looks.drawn(line))
+}
+
 /// TextLayout
 ///
 /// Usage:  a text ready to paint, in board units: its lines, their face, font size and line height, its
-/// alignment in the room's width, and how far below its box's centre the lines' centre lies
-/// (a frame's title lies above its frame).
+/// alignment in the room's width, how far below its box's centre the lines' centre lies
+/// (a frame's title lies above its frame), and the space after each letter but a line's last, as a
+/// share of its size.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextLayout {
     pub lines: Vec<String>,
@@ -208,17 +255,33 @@ pub struct TextLayout {
     pub align: u8,
     pub room: f64,
     pub offset_y: f64,
+    pub spacing: f64,
 }
 
 /// TextFont
 ///
 /// Usage:  how a brick's text is lettered besides its size (docs/specs/typography.md): its font
-/// (font_of) and its line height in percent of its size, 0 for the default; the default is what
-/// every text had before, Inter 400.
+/// (font_of), its line height in percent of its size, 0 for the default, and what its look says of
+/// it; the default is what every text had before, Inter 400.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TextFont {
     pub font: u8,
     pub line_height: u8,
+    pub looks: TextLooks,
+}
+
+impl TextFont {
+    /// of
+    ///
+    /// Args:    font, line_height, style_more: a brick's
+    /// Returns: how its text is lettered
+    pub fn of(font: u8, line_height: u8, style_more: &str) -> Self {
+        Self {
+            font,
+            line_height,
+            looks: TextLooks::of(style_more),
+        }
+    }
 }
 
 /// layout_text
@@ -252,7 +315,7 @@ pub fn layout_text(
         } else if measure_in(face, line)? <= room {
             vec![line.to_owned()]
         } else {
-            vec![fit(face, line, room)?]
+            vec![fit(Hand { face, spacing: 0.0 }, line, room)?]
         };
 
         return Some(TextLayout {
@@ -263,6 +326,7 @@ pub fn layout_text(
             align: ALIGN_LEFT,
             room: width,
             offset_y: -(height / 2.0 + FRAME_TITLE_GAP + line_height / 2.0),
+            spacing: 0.0,
         });
     }
 
@@ -271,23 +335,31 @@ pub fn layout_text(
         SHAPE_DIAMOND => 0.5,
         _ => 1.0,
     };
+    let looks = font.looks;
+    let text = &*looks.drawn(text);
+    let spacing = looks.spaced();
     let within = |padding: f64| {
         lines_within(
             text,
-            face,
+            Hand { face, spacing },
             font_size,
             line_height,
             (width * share, height * share),
             padding,
+            looks,
         )
         .map(|(lines, room)| TextLayout {
+            offset_y: looks.placed_down(
+                height * share - 2.0 * padding,
+                lines.len() as f64 * line_height,
+            ),
             lines,
             face,
             font_size,
             line_height,
             align,
             room,
-            offset_y: 0.0,
+            spacing,
         })
     };
 
@@ -297,8 +369,10 @@ pub fn layout_text(
         shape,
         inset,
         within,
+        // One that shows all the lines its look lets it is not cut by its box
         |layout: &TextLayout| {
-            layout.lines.iter().any(|line| line.ends_with(ELLIPSIS))
+            layout.lines.len() < looks.most(usize::MAX)
+                && layout.lines.iter().any(|line| line.ends_with(ELLIPSIS))
                 && bare(layout.lines.iter().map(String::as_str)) != bare([text])
         },
         |layout| layout.lines.len(),
@@ -377,21 +451,23 @@ fn bare<'a>(parts: impl IntoIterator<Item = &'a str>) -> String {
 // A plain text's lines in a box of those sides less the padding, and the width of their room
 fn lines_within(
     text: &str,
-    face: usize,
+    hand: Hand,
     font_size: f64,
     line_height: f64,
     (width, height): (f64, f64),
     padding: f64,
+    looks: TextLooks,
 ) -> Option<(Vec<String>, f64)> {
     let room_width = (width - 2.0 * padding).max(0.0);
     let room = room_width / font_size;
     let most = (((height - 2.0 * padding) / line_height + 0.001).floor() as usize).max(1);
-    let mut lines = wrap(face, text, room, most + 1)?;
+    let most = looks.most(most);
+    let mut lines = wrap(hand, text, room, most + 1)?;
 
     if lines.len() > most {
         lines.truncate(most);
         let last = lines.pop().unwrap_or_default();
-        lines.push(fit(face, &last, room)?);
+        lines.push(fit(hand, &last, room)?);
     }
 
     Some((lines, room_width))
@@ -400,7 +476,7 @@ fn lines_within(
 /// Lettered
 ///
 /// Usage:  a brick's text as it is measured: its words, its size code (text_size_code), its brick's
-/// shape and look (a figure's text lies in a part of its box), whether it is rich, its font.
+/// shape and look (a figure's text lies in a part of its box), whether it is rich, how it is lettered.
 pub struct Lettered<'a> {
     pub text: &'a str,
     pub size: u8,
@@ -413,7 +489,7 @@ pub struct Lettered<'a> {
 /// text_height
 ///
 /// Args:    lettered: a brick's text; width: its box's
-/// Returns: the height of a box as tall as its lines wrapped in that width, never under its
+/// Returns: the height of a box as tall as its lines wrapped in that width, those its look shows, never under its
 ///          shape's least; None when a face cannot be read
 /// Purpose: a brick that hugs its text (docs/specs/frame-sizing.md) as tall as the front makes it
 ///          (text-layout.ts, textHeight), so that what an agent lays out does not move when it is
@@ -436,8 +512,15 @@ pub fn text_height(lettered: &Lettered, width: f64) -> Option<f64> {
             .sum()
     } else {
         let room = (width * across - 2.0 * padding).max(0.0) / font_size;
-        let face = face_of(lettered.font.font, false, false, false);
-        wrap(face, lettered.text, room, usize::MAX)?.len() as f64 * line_height
+        let looks = lettered.font.looks;
+        let most = looks.most(usize::MAX);
+        let lines = wrap(
+            plain_hand(lettered),
+            &looks.drawn(lettered.text),
+            room,
+            most,
+        )?;
+        lines.len().min(most) as f64 * line_height
     };
     // A free text keeps one line's height when empty, and a box its smallest side
     let block = if free { block.max(line_height) } else { block };
@@ -457,18 +540,26 @@ pub fn text_height(lettered: &Lettered, width: f64) -> Option<f64> {
 /// Purpose: as text_height, for text-layout.ts' fitBox
 pub fn hugged_width(lettered: &Lettered) -> Option<f64> {
     let size = text_units(lettered.size);
-    let face = face_of(lettered.font.font, false, false, false);
+    let hand = plain_hand(lettered);
     let free = lettered.shape == SHAPE_TEXT;
     let mut longest: f64 = 0.0;
 
     if lettered.rich {
-        for row in &rich_rows(lettered, MAX_BRICK_SIDE * 4.0)? {
-            longest = longest.max(row.indent + measure_in(row.face, &row.text)? * row.font_size);
+        // Those past its lines at most too: the box keeps its width while its text is written whole
+        let mut every = Lettered { ..*lettered };
+        every.font.looks.lines = None;
+
+        for row in &rich_rows(&every, MAX_BRICK_SIDE * 4.0)? {
+            let hand = Hand {
+                face: row.face,
+                ..hand
+            };
+            longest = longest.max(row.indent + hand.width(&row.text)? * row.font_size);
         }
     } else {
-        for paragraph in lettered.text.split('\n') {
+        for paragraph in lettered.font.looks.drawn(lettered.text).split('\n') {
             if free {
-                longest = longest.max(measure_in(face, paragraph.trim())? * size);
+                longest = longest.max(hand.width(paragraph.trim())? * size);
                 continue;
             }
 
@@ -476,10 +567,10 @@ pub fn hugged_width(lettered: &Lettered) -> Option<f64> {
 
             if lettered.shape == SHAPE_NOTE {
                 for word in words {
-                    longest = longest.max(measure_in(face, word)? * size);
+                    longest = longest.max(hand.width(word)? * size);
                 }
             } else {
-                longest = longest.max(measure_in(face, &words.join(" "))? * size);
+                longest = longest.max(hand.width(&words.join(" "))? * size);
             }
         }
     }
@@ -497,7 +588,15 @@ pub fn hugged_width(lettered: &Lettered) -> Option<f64> {
     })
 }
 
-// A rich text's rows, every one kept, in a text box `width` wide: a free text's, or a box's
+// What writes a plain text's lines
+fn plain_hand(lettered: &Lettered) -> Hand {
+    Hand {
+        face: face_of(lettered.font.font, false, false, false),
+        spacing: lettered.font.looks.spaced(),
+    }
+}
+
+// A rich text's rows, every one its look shows, in a text box `width` wide: a free text's, or a box's
 fn rich_rows(lettered: &Lettered, width: f64) -> Option<Vec<RichRow>> {
     let shape = if lettered.shape == SHAPE_TEXT {
         SHAPE_TEXT
@@ -536,9 +635,9 @@ fn text_shares(shape: u8, look: u32) -> (f64, f64) {
     }
 }
 
-// A text's paragraphs wrapped at their words in the room (at a size of 1, in the face given), a
+// A text's paragraphs wrapped at their words in the room (at a size of 1, by the hand given), a
 // word wider than it cut with "…"; no more than limit lines
-fn wrap(face: usize, text: &str, room: f64, limit: usize) -> Option<Vec<String>> {
+fn wrap(hand: Hand, text: &str, room: f64, limit: usize) -> Option<Vec<String>> {
     let mut lines = Vec::new();
 
     if text.trim().is_empty() {
@@ -555,7 +654,7 @@ fn wrap(face: usize, text: &str, room: f64, limit: usize) -> Option<Vec<String>>
                 format!("{line} {word}")
             };
 
-            if measure_in(face, &joined)? <= room {
+            if hand.width(&joined)? <= room {
                 line = joined;
                 continue;
             }
@@ -564,10 +663,10 @@ fn wrap(face: usize, text: &str, room: f64, limit: usize) -> Option<Vec<String>>
                 lines.push(line);
             }
 
-            line = if measure_in(face, word)? <= room {
+            line = if hand.width(word)? <= room {
                 word.to_owned()
             } else {
-                fit(face, word, room)?
+                fit(hand, word, room)?
             };
 
             if lines.len() >= limit {
@@ -585,14 +684,14 @@ fn wrap(face: usize, text: &str, room: f64, limit: usize) -> Option<Vec<String>>
     Some(lines)
 }
 
-// A line cut, a character at a time, until it and "…" fit the room (in the face given)
-fn fit(face: usize, text: &str, room: f64) -> Option<String> {
+// A line cut, a character at a time, until it and "…" fit the room (by the hand given)
+fn fit(hand: Hand, text: &str, room: f64) -> Option<String> {
     let mut characters: Vec<char> = text.chars().collect();
 
     while characters.len() > 1 {
         let cut: String = characters.iter().collect();
 
-        if measure_in(face, &format!("{cut}{ELLIPSIS}"))? <= room {
+        if hand.width(&format!("{cut}{ELLIPSIS}"))? <= room {
             break;
         }
 
@@ -625,6 +724,7 @@ pub fn paint_text(
     let scaled = lettering
         .font
         .as_scaled(PxScale::from(size as f32 * lettering.height_per_em));
+    let spacing = layout.spacing * size;
     let (centre_x, centre_y) = centre;
     let mut baseline = centre_y + layout.offset_y * scale
         - layout.lines.len() as f64 * line_height / 2.0
@@ -632,7 +732,7 @@ pub fn paint_text(
 
     for line in &layout.lines {
         let ids: Vec<GlyphId> = line.chars().map(|c| scaled.glyph_id(c)).collect();
-        let width: f64 = ids.iter().map(|&id| f64::from(scaled.h_advance(id))).sum();
+        let width: f64 = line_width(&scaled, &ids, spacing);
         let mut pen = match layout.align {
             ALIGN_LEFT => centre_x - room / 2.0,
             ALIGN_RIGHT => centre_x + room / 2.0 - width,
@@ -654,11 +754,22 @@ pub fn paint_text(
                 });
             }
 
-            pen += f64::from(scaled.h_advance(id));
+            pen += f64::from(scaled.h_advance(id)) + spacing;
         }
 
         baseline += line_height;
     }
+}
+
+// The width of a line's glyphs, with the space between them, in pixels
+fn line_width(
+    scaled: &ab_glyph::PxScaleFont<&FontRef<'static>>,
+    ids: &[GlyphId],
+    spacing: f64,
+) -> f64 {
+    let advances: f64 = ids.iter().map(|&id| f64::from(scaled.h_advance(id))).sum();
+
+    advances + ids.len().saturating_sub(1) as f64 * spacing
 }
 
 /// RichRow
@@ -666,7 +777,7 @@ pub fn paint_text(
 /// Usage:  one row of a rich text laid out, in board units: its words (empty for a divider and an
 /// empty line), its face (face_of), font size and height, its alignment in its column, how far its
 /// column starts from the room's left (a bullet's hanging indent), whether a "•" goes before it (a
-/// bullet's first row) and whether it is a divider's rule.
+/// bullet's first row), whether it is a divider's rule, and whether a rule lies under it or through it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RichRow {
     pub text: String,
@@ -677,17 +788,21 @@ pub struct RichRow {
     pub indent: f64,
     pub bullet: bool,
     pub divider: bool,
+    pub underline: bool,
+    pub strike: bool,
 }
 
 /// RichLayout
 ///
 /// Usage:  a rich text ready to paint, in board units: its rows from the top, the room's width,
-/// and how far below its box's centre the rows' centre lies (a frame's title lies above it).
+/// how far below its box's centre the rows' centre lies (a frame's title lies above it), and the space
+/// after each letter but a row's last, as a share of its size.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RichLayout {
     pub rows: Vec<RichRow>,
     pub room: f64,
     pub offset_y: f64,
+    pub spacing: f64,
 }
 
 /// rich_line_size
@@ -742,12 +857,12 @@ pub fn layout_rich(
     align: u8,
     font: TextFont,
 ) -> Option<RichLayout> {
-    let lines = parse_lines(text);
+    let mut lines = parse_lines(text);
 
     if shape == SHAPE_FRAME {
         let font = TextFont {
-            line_height: 0,
-            ..font
+            font: font.font,
+            ..TextFont::default()
         };
         let line = &lines[0];
         let mut rows = Vec::new();
@@ -763,7 +878,14 @@ pub fn layout_rich(
             row.text = if measure_in(row.face, words)? <= column {
                 words.to_owned()
             } else {
-                fit(row.face, words, column)?
+                fit(
+                    Hand {
+                        face: row.face,
+                        spacing: 0.0,
+                    },
+                    words,
+                    column,
+                )?
             };
             rows.push(row);
         }
@@ -776,7 +898,14 @@ pub fn layout_rich(
             rows,
             room: width,
             offset_y: -(height / 2.0 + FRAME_TITLE_GAP + line_height / 2.0),
+            spacing: 0.0,
         });
+    }
+
+    if font.looks.case.is_some() {
+        for line in &mut lines {
+            line.text = font.looks.drawn(&line.text).into_owned();
+        }
     }
 
     let share = match shape {
@@ -795,7 +924,10 @@ pub fn layout_rich(
 
             rows_within(text, &lines, text_size, room, available, align, font)
         },
-        |layout| bare(layout.rows.iter().map(|row| row.text.as_str())) != whole,
+        |layout| {
+            layout.rows.len() < font.looks.most(usize::MAX)
+                && bare(layout.rows.iter().map(|row| row.text.as_str())) != whole
+        },
         |layout| layout.rows.len(),
     )
 }
@@ -811,12 +943,15 @@ fn rows_within(
     font: TextFont,
 ) -> Option<RichLayout> {
     let mut rows: Vec<RichRow> = Vec::new();
+    let spacing = font.looks.spaced();
+    let most = font.looks.most(usize::MAX);
 
     if text.trim().is_empty() {
         return Some(RichLayout {
             rows,
             room,
             offset_y: 0.0,
+            spacing,
         });
     }
 
@@ -829,12 +964,16 @@ fn rows_within(
         let words = if line.kind == LINE_DIVIDER || line.text.trim().is_empty() {
             vec![String::new()]
         } else {
-            wrap(first.face, &line.text, column, usize::MAX)?
+            let hand = Hand {
+                face: first.face,
+                spacing,
+            };
+            wrap(hand, &line.text, column, usize::MAX)?
         };
 
         for (k, words) in words.into_iter().enumerate() {
-            // The rows the box holds, one at least
-            if !rows.is_empty() && used + first.height > available + 0.001 {
+            // The rows the box holds and its look shows, one at least
+            if !rows.is_empty() && (used + first.height > available + 0.001 || rows.len() >= most) {
                 cut = true;
                 break 'lines;
             }
@@ -850,7 +989,10 @@ fn rows_within(
 
     if cut && let Some(last) = rows.last_mut().filter(|row| !row.text.is_empty()) {
         last.text = fit(
-            last.face,
+            Hand {
+                face: last.face,
+                spacing,
+            },
             &last.text,
             ((room - last.indent) / last.font_size).max(0.0),
         )?;
@@ -859,12 +1001,13 @@ fn rows_within(
     Some(RichLayout {
         rows,
         room,
-        offset_y: 0.0,
+        offset_y: font.looks.placed_down(available, used),
+        spacing,
     })
 }
 
 // A line's first row, its words left out: its face, size, height, alignment (a title centred) and
-// a bullet's indent, the advance of "• " in its face
+// a bullet's indent, the advance of "• " in its face, each with the space its look adds after it
 fn rich_row(
     line: &RichLine,
     text_size: u8,
@@ -876,7 +1019,8 @@ fn rich_row(
     let face = line_face(line, font.font);
     let bullet = line.kind == LINE_BULLET;
     let indent = if bullet {
-        (measure_in(face, BULLET)? * font_size).min(room)
+        let spaces = BULLET.chars().count() as f64 * font.looks.spaced();
+        ((measure_in(face, BULLET)? + spaces) * font_size).min(room)
     } else {
         0.0
     };
@@ -894,6 +1038,8 @@ fn rich_row(
         indent,
         bullet,
         divider: line.kind == LINE_DIVIDER,
+        underline: line.underline,
+        strike: line.strike,
     })
 }
 
@@ -904,7 +1050,8 @@ fn rich_row(
 /// Purpose: a rich text's rows painted where the board draws them: centred on the box as a whole,
 ///          each in its face, aligned in its column, its capitals centred in its height; a bullet's
 ///          "•" in the indent before its first row; a divider's rule RULE_WIDTH thick (a pixel at
-///          least) across the room, in the middle of its row
+///          least) across the room, in the middle of its row; an underline and the rule through a
+///          line as long as its text
 pub fn paint_rich(
     layout: &RichLayout,
     centre: (f64, f64),
@@ -922,16 +1069,7 @@ pub fn paint_rich(
 
         if row.divider {
             let thick = (RULE_WIDTH * scale).max(1.0);
-            let (from, to) = (top + (height - thick) / 2.0, top + (height + thick) / 2.0);
-
-            for y in from.floor() as i64..to.ceil() as i64 {
-                // The share of the pixel's height the rule covers
-                let coverage = (to.min(y as f64 + 1.0) - from.max(y as f64)).clamp(0.0, 1.0);
-
-                for x in left.round() as i64..(left + room).round() as i64 {
-                    plot(x, y, coverage as f32);
-                }
-            }
+            draw_rule(left, room, top + (height - thick) / 2.0, thick, &mut plot);
         } else if let Some(lettering) = lettering(row.face) {
             let size = row.font_size * scale;
             let scaled = lettering
@@ -940,8 +1078,9 @@ pub fn paint_rich(
             let baseline = top + (height + lettering.centring * size) / 2.0;
             let indent = row.indent * scale;
             let column = room - indent;
+            let spacing = layout.spacing * size;
             let ids: Vec<GlyphId> = row.text.chars().map(|c| scaled.glyph_id(c)).collect();
-            let width: f64 = ids.iter().map(|&id| f64::from(scaled.h_advance(id))).sum();
+            let width = line_width(&scaled, &ids, spacing);
             let pen = left
                 + indent
                 + match row.align {
@@ -958,24 +1097,56 @@ pub fn paint_rich(
                     &bullet,
                     pen - indent,
                     baseline,
+                    spacing,
                     &mut plot,
                 );
             }
 
-            draw_glyphs(lettering, &scaled, &ids, pen, baseline, &mut plot);
+            draw_glyphs(lettering, &scaled, &ids, pen, baseline, spacing, &mut plot);
+
+            if !ids.is_empty() {
+                let thick = (row.font_size * RULE_SHARE).max(1.0) * scale;
+                // As long as the browser's: the space after the last letter with it
+                let long = width + spacing;
+
+                if row.underline {
+                    let under = baseline + UNDERLINE_DROP * size;
+                    draw_rule(pen, long, under, thick, &mut plot);
+                }
+
+                if row.strike {
+                    let through = baseline - STRIKE_RISE * size - thick / 2.0;
+                    draw_rule(pen, long, through, thick, &mut plot);
+                }
+            }
         }
 
         top += height;
     }
 }
 
-// Glyphs drawn one after the other from the pen, on the baseline
+// A rule from `left`, `long` pixels long and `thick` thick, its top at `from`
+fn draw_rule(left: f64, long: f64, from: f64, thick: f64, plot: &mut impl FnMut(i64, i64, f32)) {
+    let to = from + thick;
+
+    for y in from.floor() as i64..to.ceil() as i64 {
+        // The share of the pixel's height the rule covers
+        let coverage = (to.min(y as f64 + 1.0) - from.max(y as f64)).clamp(0.0, 1.0);
+
+        for x in left.round() as i64..(left + long).round() as i64 {
+            plot(x, y, coverage as f32);
+        }
+    }
+}
+
+// Glyphs drawn one after the other from the pen, on the baseline, that space after each
 fn draw_glyphs(
     lettering: &Lettering,
     scaled: &ab_glyph::PxScaleFont<&FontRef<'static>>,
     ids: &[GlyphId],
     mut pen: f64,
     baseline: f64,
+    spacing: f64,
     plot: &mut impl FnMut(i64, i64, f32),
 ) {
     for &id in ids {
@@ -992,7 +1163,7 @@ fn draw_glyphs(
             });
         }
 
-        pen += f64::from(scaled.h_advance(id));
+        pen += f64::from(scaled.h_advance(id)) + spacing;
     }
 }
 
@@ -1303,7 +1474,7 @@ mod tests {
                 400.0,
                 SHAPE_RECTANGLE,
                 0,
-                TextFont { font, line_height },
+                TextFont::of(font, line_height, ""),
             )
             .expect("built in")
         };
@@ -1320,10 +1491,7 @@ mod tests {
             400.0,
             SHAPE_RECTANGLE,
             0,
-            TextFont {
-                font: font_of(1, 2),
-                line_height: 150,
-            },
+            TextFont::of(font_of(1, 2), 150, ""),
         )
         .expect("built in")
         .rows;
@@ -1340,12 +1508,62 @@ mod tests {
                 300.0,
                 SHAPE_FRAME,
                 0,
-                TextFont {
-                    font: 0,
-                    line_height,
-                },
+                TextFont::of(0, line_height, ""),
             )
         };
         assert_eq!(title(200), title(0));
+    }
+
+    // The texts' looks laid out as the page does (apps/web/test/board/text-looks-fixture.spec.ts, over
+    // the same fixture): what hugs a text is as tall and as wide on both sides
+    #[test]
+    fn a_texts_looks_are_laid_out_as_the_fronts() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../packages/contracts/fixtures/text-looks.json"
+        );
+        let text = std::fs::read_to_string(path).expect("the fixture is committed");
+        let cases: Vec<serde_json::Value> = serde_json::from_str(&text).expect("JSON");
+        assert!(cases.len() > 10);
+        // JetBrains Mono
+        let mono = 2;
+
+        for case in &cases {
+            let words = |name: &str| case[name].as_str().expect("a text");
+            let units = |name: &str| case[name].as_f64().expect("a number");
+            let rich = case["rich"].as_bool().expect("a flag");
+            let (size, shape) = (units("size") as u8, units("shape") as u8);
+            let (width, height) = (units("width"), units("height"));
+            let font = TextFont::of(mono, 0, words("style"));
+            let (lines, offset): (Vec<String>, f64) = if rich {
+                let layout = layout_rich(words("text"), size, width, height, shape, 0, font)
+                    .expect("built in");
+                let rows = layout.rows.iter().map(|row| row.text.clone()).collect();
+                (rows, layout.offset_y)
+            } else {
+                let layout = layout_text(words("text"), size, width, height, shape, 0, font)
+                    .expect("built in");
+                (layout.lines, layout.offset_y)
+            };
+            let wanted: Vec<&str> = case["lines"]
+                .as_array()
+                .expect("lines")
+                .iter()
+                .map(|line| line.as_str().expect("a line"))
+                .collect();
+            assert_eq!(lines, wanted, "{case}");
+            assert!((offset - units("offset")).abs() < 0.001, "{offset}: {case}");
+
+            let lettered = Lettered {
+                text: words("text"),
+                size,
+                shape,
+                look: 0,
+                rich,
+                font,
+            };
+            assert_eq!(text_height(&lettered, width), Some(units("tall")), "{case}");
+            assert_eq!(hugged_width(&lettered), Some(units("hug")), "{case}");
+        }
     }
 }

@@ -230,3 +230,42 @@ once, each on its own branch from it, merged one after another.
 - E2E: a gradient made, reloaded, undone; a side taken off; corners one by one on a frame that clips; a frame
   faded; a child pinned right while its frame is dragged wider; a text cut at two lines.
 - In the running app: the gallery's "Visual POC" gains the nine use cases, looked at in both modes.
+
+## As built, step 3
+
+Items 13 to 18, with what items 19 to 21 ask of them.
+
+- **Top to bottom:** unset is the middle for every text, a free one too. Its box hugs its lines, so the top
+  and the middle are the same place there, and no pixel of an older board moves. The middle is never written.
+- **Frames' titles and page cards' names** take none of the five looks of a text; the inspector shows no field
+  for them and an agent is refused. A selection with one of them shows no field either.
+- **Title** raises the first letter of each word and leaves the others as typed. An apostrophe is inside
+  its word, a hyphen is not: `l'été à saint-jean` is drawn `L'été À Saint-Jean`.
+- **Letter spacing** is added after each letter but a line's last. An underline and the rule through a line
+  go on past that last letter by it, as the browser draws them.
+- **Lines at most** counts a rich text's rows, dividers included. A box that hugs is as tall as the lines
+  shown, and as wide as all of them, so that it does not jump when its text is opened.
+- **Underlined and struck through** mark a whole line, as Bold does; Ctrl+U and Ctrl+Shift+X. They are
+  shown in Advanced alone. A rule is a pixel thick at least on the screen, and lighter when it should be thinner: at
+  25 % it fell between two rows and was not drawn. A divider, drawn the same way, gains it too, at zooms under
+  100 %.
+- **Pins:** `pins:<across>,<down>`, each `start`, `end`, `both`, `centre` or `scaled`, the last word of
+  `layout_more`. `pin_side` places a side in both languages, over `layouts.json`; `pins.ts` and
+  `agents/pins.rs` apply it.
+  - What follows the start keeps its place on the board, so dragging a frame's left edge leaves it.
+  - An icon and a pencil stroke are moved, never stretched. A text's height is its lines' in its new width. A
+    width that hugged its text is Fixed once it is to stretch.
+  - A locked child, and one the same change places or makes, stay where they are.
+  - In one gesture, places are worked out from its start: a frame made small then large gives them back.
+  - Beside the square, two menus say what is followed in words, with Center and Scale, which have no edge.
+- **Agents:** `pins` is `{ across: left | right | both | center | scale, down: top | bottom | both | center |
+scale }`. `case` is `typed`, `upper`, `lower` or `title`; `maxLines: 0` takes the limit away. An agent giving a
+  frame with a layout another size now has it placed again, as by a person's drag: it was left as it was until its next
+  change.
+- **The same on both sides:** `text-looks.json` holds the lines, the heights and the widths of sixteen texts,
+  checked by the page and by the server. The thumbnails are painted again once (`PAINT_VERSION` 5).
+- **The first JavaScript:** 393.6 kB compressed, 405.7 before. The step alone made it 410.0: one name
+  read by the page (`selectionTab`) brought the whole inspector into the first script, though it is meant to be
+  fetched once the board is shown. The name is in `kind.ts` now.
+- **A board of before:** four pages of the gallery, drawn by the front of the base and by this one, have the same
+  pixels at 25, 100 and 400 %. The bench was not run here.

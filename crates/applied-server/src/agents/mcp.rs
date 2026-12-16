@@ -12,6 +12,7 @@ use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use super::layout_args;
+use super::text_looks::text_looks_schema;
 use super::{
     AgentMode, ToolError, ToolResult, board, diagram, page_style, pictures, tools, visual,
 };
@@ -493,6 +494,10 @@ fn with_visual(mut fields: Value, without: &[&str]) -> Value {
                 .into_iter()
                 .filter(|(name, _)| !without.contains(&name.as_str())),
         );
+
+        if let Value::Object(looks) = text_looks_schema() {
+            fields.extend(looks);
+        }
     }
 
     fields

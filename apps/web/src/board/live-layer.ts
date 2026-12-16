@@ -292,6 +292,11 @@ export class LiveLayer {
     return keys;
   }
 
+  /** Whether the page holds any brick with pins (docs/specs/inspector-looks.md, item 18). */
+  get anyPinned(): boolean {
+    return this.children.anyPinned;
+  }
+
   /** The keys of the hidden bricks the page holds: the live ones as they are now, the baked ones that
    * are not live. */
   *hiddenBricks(): IterableIterator<string> {
@@ -519,6 +524,7 @@ export class LiveLayer {
     brick.seq = Math.max(brick.seq, seq);
     this.children.setLive(key, brick.fields?.parent, fields?.parent);
     this.children.hideLive(key, fields?.hidden === true);
+    this.children.pinLive(key, fields?.layoutMore);
     this.strokesDirty ||= isStroke(brick.fields) || isStroke(fields);
     brick.fields = fields;
     this.clips.setFrame(key, fields);
@@ -571,6 +577,7 @@ export class LiveLayer {
 
     this.children.setLive(key, brick.fields?.parent, undefined);
     this.children.hideLive(key, false);
+    this.children.pinLive(key, undefined);
     this.freeSlot(brick);
     const hidden = brick.hidden;
     this.show(brick);
