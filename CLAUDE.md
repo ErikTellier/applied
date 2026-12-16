@@ -62,7 +62,7 @@ database server, no Docker. The development board is `boards/dev.db`.
   on its SQLite file `apps/e2e/boards/e2e-<i>.db`. A file's tests run in turn on their worker's
   board. Specs import `E2E` from `servers.ts`, which is the current worker's stand. Turbo builds
   the server and the front first.
-- The benchmark uses its own stands (ports 4329–4338, SQLite files in `apps/e2e/boards/`),
+- The benchmark uses its own stands (ports 4327–4338, SQLite files in `apps/e2e/boards/`),
   seeded once and kept between runs. Its desktop scenario drives `target/release/applied.exe`
   (built by `pnpm desktop:build`) over WebView2's debugging port 4339, and is skipped when the app
   is not built. The bench opens an Edge window (and the app's) that must stay visible, because a

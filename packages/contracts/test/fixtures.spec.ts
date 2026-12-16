@@ -7,7 +7,13 @@ import { allocateBricks, type Bricks, NO_STROKE_COLOR } from '../src/board.brick
 import { parseChanges } from '../src/board.change.js';
 import { chunkBricks, decodeChunk, encodeChunk } from '../src/board.chunk.js';
 import { arrangeGraph, type GraphLink, type GraphPlaced } from '../src/board.graph.js';
-import { formatMore, isLayoutMore, parseMore } from '../src/board.layout-more.js';
+import {
+  formatMore,
+  isLayoutMore,
+  parseMore,
+  type Pin,
+  pinSide,
+} from '../src/board.layout-more.js';
 import {
   type Flow,
   type LayoutBox,
@@ -33,6 +39,7 @@ import {
 } from '../src/board.look.js';
 import { foldText } from '../src/board.fold.js';
 import { parseLines, type RichLine, richPlain, writeLines } from '../src/board.rich-text.js';
+import { formatStyle, isStyleMore, parseStyle } from '../src/board.style-more.js';
 import { parseTitle } from '../src/board.title.js';
 
 type Row = Record<
@@ -83,6 +90,8 @@ type Row = Record<
   // Only in the case of layers (docs/specs/layers-and-modes.md)
   hidden?: number;
   name?: string;
+  // Only in the case of looks past the columns (docs/specs/inspector-looks.md)
+  styleMore?: string;
 };
 
 const read = <T>(name: string): T[] =>
@@ -154,6 +163,7 @@ describe('the shared fixtures', () => {
         bricks.layoutMore[i] = row.layoutMore ?? '';
         bricks.hidden[i] = row.hidden ?? 0;
         bricks.name[i] = row.name ?? '';
+        bricks.styleMore[i] = row.styleMore ?? '';
         bricks.text[i] = row.text;
         bricks.points[i] = bytesOf(row.points);
         bricks.groups[i] = row.groups;
@@ -190,6 +200,7 @@ describe('the shared fixtures', () => {
       expect(back.image, fixture.name).toEqual(bricks.image);
       expect(back.layoutMore, fixture.name).toEqual(bricks.layoutMore);
       expect(back.name, fixture.name).toEqual(bricks.name);
+      expect(back.styleMore, fixture.name).toEqual(bricks.styleMore);
     }
   });
 
@@ -210,6 +221,15 @@ describe('the shared fixtures', () => {
       expect(
         decodeArrows(bytesOf(fixture.bytes)).arrows.map(({ hidden, name }) => ({ hidden, name })),
       ).toEqual(fixture.arrows.map(({ hidden, name }) => ({ hidden, name })));
+    }
+  });
+
+  it('reads each look past the columns as recorded', () => {
+    for (const { text, valid, written } of read<{ text: string; valid: boolean; written: string }>(
+      'styles',
+    )) {
+      expect(isStyleMore(text), text).toBe(valid);
+      expect(formatStyle(parseStyle(text)), text).toBe(written);
     }
   });
 
@@ -247,6 +267,17 @@ describe('the shared fixtures', () => {
         places?: number[];
       }[];
       mores: { text: string; valid: boolean }[];
+      pins: {
+        pin: Pin;
+        at: number;
+        side: number;
+        was: number;
+        now: number;
+        own?: number;
+        least: number;
+        most: number;
+        gives: [number, number];
+      }[];
       spacings: {
         layout: number;
         more: string;
@@ -289,6 +320,11 @@ describe('the shared fixtures', () => {
       });
       expect({ layout: packLayout(set.layout), more: formatMore(set.more) }).toEqual(spaced);
       expect(isLayoutMore(spaced.more)).toBe(true);
+    }
+
+    for (const { pin, at, side, was, now, own, least, most, gives } of layouts.pins) {
+      const placed = pinSide(pin, at, side, was, now, { own, least, most });
+      expect([placed.at, placed.side]).toEqual(gives);
     }
 
     for (const { text, valid } of layouts.mores) {

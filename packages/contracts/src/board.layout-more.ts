@@ -1,7 +1,8 @@
 // What a layout says past the 32 bits of its packed number (docs/specs/layouts-without-limits.md,
 // step 4): paddings by side, a gap between the lines, wrapping, where the children are packed, a
 // grid's columns one by one, and what a child asks of the layout it is in (its own alignment, its
-// least and largest sides, the columns and rows it takes).
+// least and largest sides, the columns and rows it takes); and what a child no layout places follows
+// when its frame is given another size, its pins (docs/specs/inspector-looks.md, item 18).
 //
 // A brick holds it as a short text, `layoutMore`, empty for every brick of before: words in a fixed
 // order, each a key and its value ("pad:24,24,12,24 wrap:1 tracks:240,s,h"). One way to write each
@@ -36,6 +37,15 @@ export const ALIGN_END = 3;
 export const ALIGN_FILL = 4;
 
 /**
+ * What a child follows along an axis when its frame's side changes: its start (the left, the top),
+ * its end, both (it stretches), its middle, or the frame's whole side (it is scaled with it).
+ */
+export type Pin = 'start' | 'end' | 'both' | 'centre' | 'scaled';
+
+/** The pins, the default first. */
+export const PINS: readonly Pin[] = ['start', 'end', 'both', 'centre', 'scaled'];
+
+/**
  * LayoutMore
  *
  * Usage:  the settings read from the text, each left out when it is not set.
@@ -51,6 +61,8 @@ export const ALIGN_FILL = 4;
  *   - align:       a child's, ALIGN_START to ALIGN_FILL
  *   - minWidth to maxHeight: the least and the largest sides, of a frame or of a child
  *   - spanColumns, spanRows: the columns and rows of a grid a child takes, from 2
+ *   - pins:        what a child no layout places follows of its frame, across then down; none: its
+ *                  start both ways, as every brick of before
  */
 export interface LayoutMore {
   readonly gap?: number | undefined;
@@ -67,6 +79,7 @@ export interface LayoutMore {
   readonly maxHeight?: number | undefined;
   readonly spanColumns?: number | undefined;
   readonly spanRows?: number | undefined;
+  readonly pins?: readonly [Pin, Pin] | undefined;
 }
 
 /** Nothing said past the packed layout: every brick of before. */
@@ -92,8 +105,8 @@ const NUMBERS = [
  *
  * Args:    more: settings, each within its range
  * Returns: the text a brick holds for them, '' for none: the paddings, the wrapping and the columns'
- *          widths first, then the numbers in their fixed order; trailing shared columns, and a value
- *          that says nothing (a start, a span of 1), are left out
+ *          widths first, then the numbers in their fixed order, then the pins; trailing shared columns,
+ *          and a value that says nothing (a start, a span of 1), are left out
  */
 export function formatMore(more: LayoutMore): string {
   const words: string[] = [];
@@ -127,6 +140,10 @@ export function formatMore(more: LayoutMore): string {
     if (value !== undefined && value >= least) {
       words.push(`${key}:${value.toString()}`);
     }
+  }
+
+  if (more.pins?.some((pin) => pin !== 'start') === true) {
+    words.push(`pins:${more.pins.join(',')}`);
   }
 
   return words.join(' ');
@@ -176,6 +193,14 @@ function read(text: string): LayoutMore | undefined {
       }
 
       more.tracks = tracks;
+    } else if (key === 'pins') {
+      const pins = value.split(',').map((name) => PINS.find((pin) => pin === name));
+
+      if (pins.length !== 2 || pins.includes(undefined)) {
+        return undefined;
+      }
+
+      more.pins = pins as [Pin, Pin];
     } else {
       const found = NUMBERS.find(([name]) => name === key);
       const number = found && whole(value, found[2], found[3]);
@@ -251,4 +276,44 @@ export function bounded(value: number, more: LayoutMore, axis: 'width' | 'height
   const most = axis === 'width' ? more.maxWidth : more.maxHeight;
 
   return Math.max(least ?? -Infinity, Math.min(most ?? Infinity, value));
+}
+
+/**
+ * pinSide
+ *
+ * Args:
+ *   - pin:       what a child follows along an axis
+ *   - at, side:  its place from its frame's start, and its side, along that axis
+ *   - was, now:  the frame's side before and after
+ *   - hold:      `own`, the side the child has whatever its frame's, when it has one (a text's
+ *                lines, an icon): it then moves and is not stretched; else its least and largest
+ *
+ * Returns: its place from the frame's start and its side, in the frame's new one
+ * Purpose: one rule for the page and the server (docs/specs/inspector-looks.md, item 18). Given the
+ *          place and the sides of before a whole change, it does not depend on the steps between
+ */
+export function pinSide(
+  pin: Pin,
+  at: number,
+  side: number,
+  was: number,
+  now: number,
+  hold: { own?: number | undefined; least: number; most: number },
+): { at: number; side: number } {
+  const ratio = was > 0 ? now / was : 1;
+  const wanted = pin === 'both' ? side + now - was : pin === 'scaled' ? side * ratio : side;
+  const stretches = pin === 'both' || pin === 'scaled';
+  const next = hold.own ?? (stretches ? Math.max(hold.least, Math.min(hold.most, wanted)) : side);
+
+  switch (pin) {
+    case 'start':
+    case 'both':
+      return { at, side: next };
+    case 'end':
+      return { at: now - (was - at - side) - next, side: next };
+    case 'centre':
+      return { at: at + side / 2 + (now - was) / 2 - next / 2, side: next };
+    case 'scaled':
+      return { at: (at + side / 2) * ratio - next / 2, side: next };
+  }
 }

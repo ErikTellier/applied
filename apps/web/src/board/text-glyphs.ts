@@ -6,14 +6,18 @@
 // (docs/specs/rotation.md) is laid out unturned; each glyph carries the brick's centre and angle,
 // and the vertex shader turns it about that centre. A rich text's rows (docs/specs/rich-text.md)
 // are written each in its face and size, a bullet's mark before its text, a divider as the font's
-// solid patch stretched across the room.
+// solid patch stretched across the room, as an underline and the rule through a line are. The space a
+// look adds between its letters (docs/specs/inspector-looks.md, item 13) moves the pen.
 import {
   BULLET,
   DIVIDER_THICKNESS,
   lineStart,
   rowStart,
+  ruleThickness,
+  STRIKE_RISE,
   type TextLayout,
   type TextRow,
+  UNDERLINE_DROP,
 } from './text-layout.js';
 
 /**
@@ -150,6 +154,7 @@ export function writeGlyphs(
   const { lines, fontSize, lineHeight } = layout;
   // A plain text's lines are in one face, its brick's font (docs/specs/typography.md)
   const face = layout.face ?? 0;
+  const spacing = layout.spacing ?? 0;
   // The baseline of the first line: its capitals centred in its height (a frame's title moved
   // above its frame)
   let baseline =
@@ -162,7 +167,9 @@ export function writeGlyphs(
   for (const line of lines) {
     const characters = Array.from(line);
     const width =
-      characters.reduce((sum, c) => sum + (font.glyphOf(c, face)?.advance ?? 0), 0) * fontSize;
+      (characters.reduce((sum, c) => sum + (font.glyphOf(c, face)?.advance ?? 0), 0) +
+        Math.max(characters.length - 1, 0) * spacing) *
+      fontSize;
     let pen = lineStart(width, centreX, layout);
 
     for (const character of characters) {
@@ -191,7 +198,7 @@ export function writeGlyphs(
         written += 1;
       }
 
-      pen += glyph.advance * fontSize;
+      pen += (glyph.advance + spacing) * fontSize;
     }
 
     baseline += lineHeight;
@@ -228,6 +235,7 @@ function writeRows(
   const anchorX = title ? title.x : centreX;
   const anchorY = title ? title.y : centreY;
   const turn = title ? titleTurn(title) : angle;
+  const spacing = layout.spacing ?? 0;
   let written = 0;
 
   const quad = (
@@ -285,7 +293,7 @@ function writeRows(
           );
         }
 
-        pen += glyph.advance * size;
+        pen += (glyph.advance + spacing) * size;
       }
     };
 
@@ -294,6 +302,20 @@ function writeRows(
     }
 
     writeText(row.text, start + row.indent);
+
+    if ((row.underline || row.strike) && font.solid && row.text !== '') {
+      const rule = ruleThickness(size);
+      // As long as the browser's: the space after the last letter with it
+      const width = row.width - row.indent + spacing * size;
+
+      if (row.underline) {
+        quad(start + row.indent, baseline + UNDERLINE_DROP * size, width, rule, font.solid);
+      }
+
+      if (row.strike) {
+        quad(start + row.indent, baseline - STRIKE_RISE * size - rule / 2, width, rule, font.solid);
+      }
+    }
   }
 
   return written;

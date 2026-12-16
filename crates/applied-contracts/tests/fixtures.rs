@@ -12,11 +12,14 @@ use applied_contracts::layout::{
     Flow, LayoutBox, LayoutChild, SizedChild, Spacing, hidden_places, hidden_slots, pack_layout,
     place_children, place_sized, read_order, sizes_of, slot_at, unpack_layout, with_spacing,
 };
-use applied_contracts::layout_more::{LayoutMore, format_more, is_layout_more, parse_more};
+use applied_contracts::layout_more::{
+    LayoutMore, Pin, PinnedSide, format_more, is_layout_more, parse_more, pin_side,
+};
 use applied_contracts::look::{LookBox, LookPoint, anchor_on, look_distance, outline};
 use applied_contracts::numbers::json_number;
 use applied_contracts::rich_text::{RichLine, parse_lines, rich_plain, write_lines};
 use applied_contracts::stroke::to_base64;
+use applied_contracts::style_more::{format_style, is_style_more, parse_style};
 use applied_contracts::title::parse_title;
 use serde_json::{Map, Value, json};
 
@@ -80,6 +83,24 @@ fn small(value: &Value) -> u8 {
 }
 
 #[test]
+fn reads_each_look_past_the_columns_as_recorded() {
+    for case in read("styles") {
+        let text = case["text"].as_str().unwrap();
+        assert_eq!(
+            is_style_more(text),
+            case["valid"].as_bool().unwrap(),
+            "{text}"
+        );
+        // A text refused says nothing; one of another order is written again in the one order
+        assert_eq!(
+            format_style(&parse_style(text)),
+            case["written"].as_str().unwrap(),
+            "{text}"
+        );
+    }
+}
+
+#[test]
 fn encodes_each_chunk_to_the_bytes_recorded() {
     for fixture in read("chunks") {
         let mut bricks = Bricks::default();
@@ -128,6 +149,7 @@ fn encodes_each_chunk_to_the_bytes_recorded() {
                 layout_more: row["layoutMore"].as_str().unwrap_or_default().to_owned(),
                 hidden: row["hidden"].as_u64().unwrap_or_default() as u8,
                 name: row["name"].as_str().unwrap_or_default().to_owned(),
+                style_more: row["styleMore"].as_str().unwrap_or_default().to_owned(),
             });
         }
 
@@ -175,6 +197,7 @@ fn encodes_each_chunk_to_the_bytes_recorded() {
         assert_eq!(decoded.bricks.absolute, bricks.absolute, "{name}");
         assert_eq!(decoded.bricks.clip, bricks.clip, "{name}");
         assert_eq!(decoded.bricks.layout_more, bricks.layout_more, "{name}");
+        assert_eq!(decoded.bricks.style_more, bricks.style_more, "{name}");
         assert_eq!(decoded.bricks.hidden, bricks.hidden, "{name}");
         assert_eq!(decoded.bricks.name, bricks.name, "{name}");
         assert_eq!(decoded.bricks.color, bricks.color, "{name}");
@@ -361,6 +384,9 @@ fn change_json(change: &BoardChange) -> Value {
             if !brick.name.is_empty() {
                 fields.insert("name".into(), json!(brick.name));
             }
+            if !brick.style_more.is_empty() {
+                fields.insert("styleMore".into(), json!(brick.style_more));
+            }
             Value::Object(change)
         })
         .unwrap(),
@@ -418,6 +444,7 @@ fn change_json(change: &BoardChange) -> Value {
             put("layoutMore", fields.layout_more.as_ref().map(|v| json!(v)));
             put("hidden", fields.hidden.map(|v| json!(v)));
             put("name", fields.name.as_ref().map(|v| json!(v)));
+            put("styleMore", fields.style_more.as_ref().map(|v| json!(v)));
 
             json!({ "op": "update", "id": id, "fields": patch })
         }
@@ -696,6 +723,23 @@ fn places_each_layout_reads_each_order_and_finds_each_slot_as_recorded() {
         }
     }
 
+    for case in layouts["pins"].as_array().unwrap() {
+        let placed = pin_side(
+            Pin::named(case["pin"].as_str().unwrap()).unwrap(),
+            number(&case["at"]),
+            number(&case["side"]),
+            number(&case["was"]),
+            number(&case["now"]),
+            PinnedSide {
+                own: case["own"].as_f64(),
+                least: number(&case["least"]),
+                most: number(&case["most"]),
+            },
+        );
+        let gives = (number(&case["gives"][0]), number(&case["gives"][1]));
+        assert_eq!(placed, gives, "{case}");
+    }
+
     for case in layouts["slots"].as_array().unwrap() {
         assert_eq!(
             slot_at(
@@ -840,6 +884,8 @@ fn rich_lines(value: &Value) -> Vec<RichLine> {
         .map(|line| RichLine {
             kind: small(&line["kind"]),
             bold: line["bold"].as_bool().unwrap(),
+            underline: line["underline"].as_bool().unwrap(),
+            strike: line["strike"].as_bool().unwrap(),
             italic: line["italic"].as_bool().unwrap(),
             mono: line["mono"].as_bool().unwrap(),
             text: line["text"].as_str().unwrap().to_owned(),

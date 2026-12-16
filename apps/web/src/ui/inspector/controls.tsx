@@ -188,18 +188,34 @@ export function Popover({
   const [place, setPlace] = useState<{ left: number; top: number }>({ left: 0, top: 0 });
 
   useLayoutEffect(() => {
-    const box = anchor?.getBoundingClientRect();
-    const width = panel.current?.offsetWidth ?? 0;
-    const height = panel.current?.offsetHeight ?? 0;
+    const put = (): void => {
+      const box = anchor?.getBoundingClientRect();
+      const width = panel.current?.offsetWidth ?? 0;
+      const height = panel.current?.offsetHeight ?? 0;
 
-    if (box) {
-      const below = box.bottom + 4;
-      const room = below + height <= window.innerHeight - 8;
-      setPlace({
-        left: Math.max(8, Math.min(box.right - width, window.innerWidth - width - 8)),
-        top: room ? below : Math.max(8, box.top - 4 - height),
-      });
+      if (box) {
+        const below = box.bottom + 4;
+        const room = below + height <= window.innerHeight - 8;
+        setPlace({
+          left: Math.max(8, Math.min(box.right - width, window.innerWidth - width - 8)),
+          top: room ? below : Math.max(8, box.top - 4 - height),
+        });
+      }
+    };
+
+    put();
+
+    // Placed again when what it holds grows: a picker unfolded, an editor that has just come
+    if (!panel.current || typeof ResizeObserver === 'undefined') {
+      return;
     }
+
+    const watch = new ResizeObserver(put);
+    watch.observe(panel.current);
+
+    return () => {
+      watch.disconnect();
+    };
   }, [anchor]);
 
   useEffect(() => {
@@ -931,6 +947,30 @@ export interface ColourProps {
 }
 
 /**
+ * ColourChoices
+ *
+ * Args:    see ColourProps
+ * Returns: the colours to choose from: the page's, the theme's, the board's own and +
+ */
+export function ColourChoices({
+  field,
+  kind = field,
+  value,
+  entries,
+  palette,
+  prefix,
+  set,
+}: ColourProps): ReactElement {
+  return (
+    <>
+      <PageColours row={PAINT_ROWS[kind]} field={field} value={value} onPick={set} />
+      <Palette label={palette} prefix={prefix} entries={entries} value={value} choose={set} />
+      <CustomColours field={field} value={value} onPick={set} />
+    </>
+  );
+}
+
+/**
  * ColourPopover
  *
  * Args:    see ColourProps; anchor: the button it opens from; more: an entry under the colours, for
@@ -939,34 +979,17 @@ export interface ColourProps {
  */
 export function ColourPopover({
   anchor,
-  label,
-  field,
-  kind = field,
-  value,
-  entries,
-  palette,
-  prefix,
-  set,
   more,
   onClose,
+  ...colour
 }: ColourProps & {
   anchor: HTMLElement | null;
   more?: { label: string; press: () => void } | undefined;
   onClose: () => void;
 }): ReactElement {
   return (
-    <Popover anchor={anchor} label={`${label} colours`} onClose={onClose}>
-      <PageColours row={PAINT_ROWS[kind]} field={field} value={value} onPick={set} />
-      <Palette
-        label={palette}
-        prefix={prefix}
-        entries={entries}
-        value={value}
-        choose={(index) => {
-          set(index);
-        }}
-      />
-      <CustomColours field={field} value={value} onPick={set} />
+    <Popover anchor={anchor} label={`${colour.label} colours`} onClose={onClose}>
+      <ColourChoices {...colour} />
       {more && (
         <button
           type="button"
@@ -1056,8 +1079,13 @@ export function ColourRow({
   );
 }
 
-// The opacity in a colour's row: a short number in %, typed
-function OpacityField({
+/**
+ * OpacityField
+ *
+ * Args:    label: its name; value: the opacity in percent, or 'mixed'; set: called with it typed
+ * Returns: the opacity in a colour's row: a short number in %, typed
+ */
+export function OpacityField({
   label,
   value,
   set,
@@ -1190,6 +1218,29 @@ export const ICONS = {
   ratio: (): ReactElement => (
     <Glyph>
       <path d="M6.5 9.5 9.5 6.5M5 7.5l-1.5 1.5a2 2 0 0 0 3 3L8 10.5M11 8.5l1.5-1.5a2 2 0 0 0-3-3L8 5.5" />
+    </Glyph>
+  ),
+  // How far a shadow's edge is moved out: a box, its sides pushed
+  spread: (): ReactElement => (
+    <Glyph>
+      <path d="M5.5 5.5h5v5h-5zM8 3V1.5M8 14.5V13M3 8H1.5M14.5 8H13" />
+    </Glyph>
+  ),
+  eye: (): ReactElement => (
+    <Glyph>
+      <path d="M1.8 8S4 3.8 8 3.8 14.2 8 14.2 8 12 12.2 8 12.2 1.8 8 1.8 8Z" />
+      <circle cx="8" cy="8" r="1.8" />
+    </Glyph>
+  ),
+  eyeOff: (): ReactElement => (
+    <Glyph>
+      <path d="M1.8 7.2C3 9.2 5.2 10.6 8 10.6s5-1.4 6.2-3.4M4.2 9.6 3.2 11.2M8 10.6v2M11.8 9.6l1 1.6" />
+    </Glyph>
+  ),
+  // What a row of a list is dragged by
+  grip: (): ReactElement => (
+    <Glyph>
+      <path d="M6 4.5v.01M10 4.5v.01M6 8v.01M10 8v.01M6 11.5v.01M10 11.5v.01" />
     </Glyph>
   ),
   blur: (): ReactElement => (

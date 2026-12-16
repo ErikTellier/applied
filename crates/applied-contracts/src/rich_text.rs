@@ -1,7 +1,8 @@
 // A rich text (docs/specs/rich-text.md), read as packages/contracts/src/board.rich-text.ts reads
 // it: a brick's text as a small Markdown, one style a line. A line is a title ("# "), a bullet
-// ("- ") or a divider ("---" alone), and its text may be wrapped whole in `**…**` (bold), `_…_`
-// (italic) and `` `…` `` (mono), nested in that order; nothing else is read. The server lays the
+// ("- ") or a divider ("---" alone), and its text may be wrapped whole in `**…**` (bold), `__…__`
+// (underlined), `~~…~~` (struck through), `_…_` (italic) and `` `…` `` (mono), nested in that order
+// (docs/specs/inspector-looks.md, item 16); nothing else is read. The server lays the
 // lines out for the portal thumbnails and draws their bars in the preview tiles, so it reads a text
 // as the page does; the shared fixtures (packages/contracts/fixtures/rich-text.json) hold both
 // sides to the same lines.
@@ -34,6 +35,8 @@ const TITLE_MARKER: &str = "# ";
 const BULLET_MARKER: &str = "- ";
 const DIVIDER: &str = "---";
 const BOLD: &str = "**";
+const UNDERLINE: &str = "__";
+const STRIKE: &str = "~~";
 const ITALIC: &str = "_";
 const MONO: &str = "`";
 
@@ -45,6 +48,8 @@ const MONO: &str = "`";
 pub struct RichLine {
     pub kind: u8,
     pub bold: bool,
+    pub underline: bool,
+    pub strike: bool,
     pub italic: bool,
     pub mono: bool,
     pub text: String,
@@ -62,8 +67,8 @@ pub fn parse_lines(text: &str) -> Vec<RichLine> {
 /// write_lines
 ///
 /// Args:    lines: a rich text's lines
-/// Returns: their text: each line's kind marker, then its `**`, `_` and `` ` `` wrappers in that
-/// order around a non-empty text, the lines joined by '\n'
+/// Returns: their text: each line's kind marker, then its `**`, `__`, `~~`, `_` and `` ` ``
+/// wrappers in that order around a non-empty text, the lines joined by '\n'
 /// Purpose: the gallery writes its rich bricks with it; write_lines(parse_lines(t)) is t for
 /// every text
 pub fn write_lines(lines: &[RichLine]) -> String {
@@ -109,12 +114,17 @@ fn parse_line(line: &str) -> RichLine {
         (LINE_PLAIN, line)
     };
     let bold = peel(&mut rest, BOLD);
+    // Two underscores before one: `___x___` is underlined and italic
+    let underline = peel(&mut rest, UNDERLINE);
+    let strike = peel(&mut rest, STRIKE);
     let italic = peel(&mut rest, ITALIC);
     let mono = peel(&mut rest, MONO);
 
     RichLine {
         kind,
         bold,
+        underline,
+        strike,
         italic,
         mono,
         text: rest.to_owned(),
@@ -136,6 +146,14 @@ fn write_line(line: &RichLine) -> String {
 
         if line.italic {
             text = format!("{ITALIC}{text}{ITALIC}");
+        }
+
+        if line.strike {
+            text = format!("{STRIKE}{text}{STRIKE}");
+        }
+
+        if line.underline {
+            text = format!("{UNDERLINE}{text}{UNDERLINE}");
         }
 
         if line.bold {
@@ -178,6 +196,7 @@ mod tests {
             italic,
             mono,
             text: text.into(),
+            ..RichLine::default()
         }
     }
 
@@ -196,6 +215,21 @@ mod tests {
         assert_eq!(
             parse_lines("**_`all`_**"),
             vec![line(LINE_PLAIN, true, true, true, "all")]
+        );
+        assert_eq!(
+            parse_lines("**__~~_`all`_~~__**\n___x___\n__x_"),
+            vec![
+                RichLine {
+                    underline: true,
+                    strike: true,
+                    ..line(LINE_PLAIN, true, true, true, "all")
+                },
+                RichLine {
+                    underline: true,
+                    ..line(LINE_PLAIN, false, true, false, "x")
+                },
+                line(LINE_PLAIN, false, true, false, "_x"),
+            ]
         );
         assert_eq!(parse_lines(""), vec![RichLine::default()]);
     }
@@ -229,6 +263,7 @@ mod tests {
             "a  ",
             "**x**",
             "**_**",
+            "__Total__\n~~old~~\n____\n_____\n~~~~",
             "`_x_`",
             "--- \n-x\n****",
         ] {

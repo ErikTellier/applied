@@ -6,6 +6,8 @@
       {
         "kind": 0,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": false,
         "text": ""
@@ -21,6 +23,8 @@
       {
         "kind": 0,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": false,
         "text": "Order service"
@@ -36,6 +40,8 @@
       {
         "kind": 1,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": false,
         "text": "Order"
@@ -51,6 +57,8 @@
       {
         "kind": 1,
         "bold": true,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": false,
         "text": "Order"
@@ -66,6 +74,8 @@
       {
         "kind": 2,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": false,
         "text": "item"
@@ -81,6 +91,8 @@
       {
         "kind": 2,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": true,
         "text": "id: int"
@@ -96,6 +108,8 @@
       {
         "kind": 3,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": false,
         "text": ""
@@ -111,6 +125,8 @@
       {
         "kind": 0,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": false,
         "text": "--- "
@@ -126,6 +142,8 @@
       {
         "kind": 0,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": false,
         "text": "-x"
@@ -141,6 +159,8 @@
       {
         "kind": 0,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": false,
         "text": "#Order"
@@ -156,6 +176,8 @@
       {
         "kind": 0,
         "bold": true,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": false,
         "text": "Total"
@@ -171,6 +193,8 @@
       {
         "kind": 0,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": true,
         "mono": false,
         "text": "pay()"
@@ -186,6 +210,8 @@
       {
         "kind": 0,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": true,
         "text": "total: Money"
@@ -195,12 +221,159 @@
     "plain": "total: Money"
   },
   {
+    "name": "underlined",
+    "text": "__Total__",
+    "lines": [
+      {
+        "kind": 0,
+        "bold": false,
+        "underline": true,
+        "strike": false,
+        "italic": false,
+        "mono": false,
+        "text": "Total"
+      }
+    ],
+    "written": "__Total__",
+    "plain": "Total"
+  },
+  {
+    "name": "struck through",
+    "text": "~~12 €~~",
+    "lines": [
+      {
+        "kind": 0,
+        "bold": false,
+        "underline": false,
+        "strike": true,
+        "italic": false,
+        "mono": false,
+        "text": "12 €"
+      }
+    ],
+    "written": "~~12 €~~",
+    "plain": "12 €"
+  },
+  {
+    "name": "underlined and italic",
+    "text": "___x___",
+    "lines": [
+      {
+        "kind": 0,
+        "bold": false,
+        "underline": true,
+        "strike": false,
+        "italic": true,
+        "mono": false,
+        "text": "x"
+      }
+    ],
+    "written": "___x___",
+    "plain": "x"
+  },
+  {
+    "name": "every style",
+    "text": "- **__~~_`all`_~~__**",
+    "lines": [
+      {
+        "kind": 2,
+        "bold": true,
+        "underline": true,
+        "strike": true,
+        "italic": true,
+        "mono": true,
+        "text": "all"
+      }
+    ],
+    "written": "- **__~~_`all`_~~__**",
+    "plain": "all"
+  },
+  {
+    "name": "underlined inside struck through is not read as underlined",
+    "text": "~~__x__~~",
+    "lines": [
+      {
+        "kind": 0,
+        "bold": false,
+        "underline": false,
+        "strike": true,
+        "italic": true,
+        "mono": false,
+        "text": "_x_"
+      }
+    ],
+    "written": "~~__x__~~",
+    "plain": "_x_"
+  },
+  {
+    "name": "an italic line that starts with an underscore",
+    "text": "__x_",
+    "lines": [
+      {
+        "kind": 0,
+        "bold": false,
+        "underline": false,
+        "strike": false,
+        "italic": true,
+        "mono": false,
+        "text": "_x"
+      }
+    ],
+    "written": "__x_",
+    "plain": "_x"
+  },
+  {
+    "name": "four and five underscores",
+    "text": "____\n_____",
+    "lines": [
+      {
+        "kind": 0,
+        "bold": false,
+        "underline": false,
+        "strike": false,
+        "italic": true,
+        "mono": false,
+        "text": "__"
+      },
+      {
+        "kind": 0,
+        "bold": false,
+        "underline": true,
+        "strike": false,
+        "italic": false,
+        "mono": false,
+        "text": "_"
+      }
+    ],
+    "written": "____\n_____",
+    "plain": "__\n_"
+  },
+  {
+    "name": "four tildes",
+    "text": "~~~~",
+    "lines": [
+      {
+        "kind": 0,
+        "bold": false,
+        "underline": false,
+        "strike": false,
+        "italic": false,
+        "mono": false,
+        "text": "~~~~"
+      }
+    ],
+    "written": "~~~~",
+    "plain": "~~~~"
+  },
+  {
     "name": "bold italic",
     "text": "**_note_**",
     "lines": [
       {
         "kind": 0,
         "bold": true,
+        "underline": false,
+        "strike": false,
         "italic": true,
         "mono": false,
         "text": "note"
@@ -216,6 +389,8 @@
       {
         "kind": 0,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": true,
         "mono": true,
         "text": "pay()"
@@ -231,6 +406,8 @@
       {
         "kind": 0,
         "bold": true,
+        "underline": false,
+        "strike": false,
         "italic": true,
         "mono": true,
         "text": "all"
@@ -246,6 +423,8 @@
       {
         "kind": 1,
         "bold": true,
+        "underline": false,
+        "strike": false,
         "italic": true,
         "mono": true,
         "text": "Order"
@@ -261,6 +440,8 @@
       {
         "kind": 0,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": true,
         "mono": false,
         "text": "**x**"
@@ -276,6 +457,8 @@
       {
         "kind": 0,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": true,
         "text": "_x_"
@@ -291,6 +474,8 @@
       {
         "kind": 0,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": false,
         "text": "a * b"
@@ -306,6 +491,8 @@
       {
         "kind": 0,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": false,
         "text": "****"
@@ -321,6 +508,8 @@
       {
         "kind": 0,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": false,
         "text": "**"
@@ -328,6 +517,8 @@
       {
         "kind": 0,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": false,
         "text": "__"
@@ -335,6 +526,8 @@
       {
         "kind": 0,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": false,
         "text": "``"
@@ -350,6 +543,8 @@
       {
         "kind": 0,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": false,
         "text": "**bold"
@@ -365,6 +560,8 @@
       {
         "kind": 0,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": false,
         "text": "a **bold** word"
@@ -380,6 +577,8 @@
       {
         "kind": 1,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": false,
         "text": ""
@@ -395,6 +594,8 @@
       {
         "kind": 2,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": false,
         "text": ""
@@ -410,6 +611,8 @@
       {
         "kind": 0,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": false,
         "text": "Order  "
@@ -425,6 +628,8 @@
       {
         "kind": 2,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": false,
         "text": "item "
@@ -440,6 +645,8 @@
       {
         "kind": 0,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": false,
         "text": "**x** "
@@ -455,6 +662,8 @@
       {
         "kind": 0,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": false,
         "text": "one"
@@ -462,6 +671,8 @@
       {
         "kind": 0,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": false,
         "text": ""
@@ -469,6 +680,8 @@
       {
         "kind": 0,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": false,
         "text": "two"
@@ -484,6 +697,8 @@
       {
         "kind": 1,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": false,
         "text": "Order"
@@ -491,6 +706,8 @@
       {
         "kind": 3,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": false,
         "text": ""
@@ -498,6 +715,8 @@
       {
         "kind": 0,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": true,
         "text": "id: UUID"
@@ -505,6 +724,8 @@
       {
         "kind": 0,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": true,
         "text": "total: Money"
@@ -512,6 +733,8 @@
       {
         "kind": 3,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": false,
         "text": ""
@@ -519,6 +742,8 @@
       {
         "kind": 0,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": true,
         "text": "pay(): void"
@@ -526,6 +751,8 @@
       {
         "kind": 0,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": true,
         "mono": false,
         "text": "cancel()"
@@ -541,6 +768,8 @@
       {
         "kind": 0,
         "bold": true,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": false,
         "text": "Next steps"
@@ -548,6 +777,8 @@
       {
         "kind": 2,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": true,
         "text": "deploy"
@@ -555,6 +786,8 @@
       {
         "kind": 2,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": false,
         "text": "ask _Ana_"
@@ -562,6 +795,8 @@
       {
         "kind": 2,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": false,
         "text": "🔑 keys"
@@ -576,6 +811,8 @@
       {
         "kind": 0,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": false,
         "text": "# not a title"
@@ -586,6 +823,8 @@
       {
         "kind": 1,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": false,
         "text": "not a title"
@@ -598,6 +837,8 @@
       {
         "kind": 0,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": false,
         "text": "- not a bullet"
@@ -608,6 +849,8 @@
       {
         "kind": 2,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": false,
         "text": "not a bullet"
@@ -620,6 +863,8 @@
       {
         "kind": 0,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": false,
         "text": "---"
@@ -630,6 +875,8 @@
       {
         "kind": 3,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": false,
         "text": ""
@@ -642,6 +889,8 @@
       {
         "kind": 0,
         "bold": true,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": false,
         "text": ""
@@ -652,6 +901,8 @@
       {
         "kind": 0,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": false,
         "text": ""
@@ -664,6 +915,8 @@
       {
         "kind": 3,
         "bold": true,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": false,
         "text": "x"
@@ -674,6 +927,8 @@
       {
         "kind": 3,
         "bold": false,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": false,
         "text": ""
@@ -686,6 +941,8 @@
       {
         "kind": 0,
         "bold": true,
+        "underline": false,
+        "strike": false,
         "italic": false,
         "mono": false,
         "text": "_x_"
@@ -696,6 +953,8 @@
       {
         "kind": 0,
         "bold": true,
+        "underline": false,
+        "strike": false,
         "italic": true,
         "mono": false,
         "text": "x"

@@ -38,6 +38,7 @@ import {
   SIZING_HUG,
 } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
+import { formatStyle, parseStyle } from '@applied/contracts/style-more';
 import {
   minSideOf,
   CORNERS_PILL,
@@ -79,8 +80,10 @@ import type { ChildProperty, LayoutProperty } from './layout-edits.js';
 import { alongOf, inLayout, type LayoutParent, offersSize, shownSizes } from './layouts.js';
 import { normalAngle, turnedAbout, turnedBox } from './rotation.js';
 import { target } from './selection.js';
-import type { PictureProperty, ShadowProperty } from './shadow-edits.js';
+import type { PinProperty } from './pin-edits.js';
+import type { PictureProperty } from './shadow-edits.js';
 import { pointsOf } from './stroke-shape.js';
+import { refitted } from './refit.js';
 import { fitBox, fitFreeText, textHeight, type Measure } from './text-layout.js';
 import {
   CLICK_HEIGHT,
@@ -89,12 +92,22 @@ import {
   DIAMOND_CLICK_WIDTH,
   ELLIPSE_CLICK_HEIGHT,
   ELLIPSE_CLICK_WIDTH,
-  NOTE_CLICK_SIDE,
 } from './creation.js';
 import { LINE_STYLES, linesOf, stylesOf, toggleAll, type LineStyle } from './rich-edits.js';
 
 /** How far a copy lies from its brick, right and down, in board units: a step of the dots. */
 export const DUPLICATE_OFFSET = 20;
+
+/**
+ * PaintedEdit
+ *
+ * Usage:  a change of the bricks selected in colours the board may not hold yet, 0xRRGGBBAA: the
+ *         engine has each numbered, then applies the edits made with their paints, as one step.
+ */
+export interface PaintedEdit {
+  colours: readonly number[];
+  edits: (bricks: readonly Picked[], paint: (rgba: number) => number) => BrickEdit[];
+}
 
 /** A brick selected: its key and its fields. */
 export interface Picked {
@@ -147,6 +160,7 @@ export type InspectorProperty =
   | BrickProperty
   | LayoutProperty
   | ChildProperty
+  | PinProperty
   | LookProperty
   | 'arrowWidth'
   | 'arrowDashed'
@@ -163,7 +177,6 @@ export type InspectorProperty =
   | FontProperty
   | BoxProperty
   | SizeProperty
-  | ShadowProperty
   | PictureProperty
   | LineProperty;
 
@@ -182,7 +195,7 @@ export function lineStyleOf(property: InspectorProperty): LineStyle | undefined 
 }
 
 // The shapes with no text to style
-const TEXTLESS: ReadonlySet<number> = new Set([SHAPE_STROKE, SHAPE_IMAGE, SHAPE_ICON]);
+export const TEXTLESS: ReadonlySet<number> = new Set([SHAPE_STROKE, SHAPE_IMAGE, SHAPE_ICON]);
 
 /**
  * lineEdits
@@ -230,6 +243,7 @@ export function lineEdits(
         true,
         fields.font ?? 0,
         fields.lineHeight ?? 0,
+        parseStyle(fields.styleMore),
       );
       change.width = box.width;
       change.height = box.height;
@@ -245,6 +259,7 @@ export function lineEdits(
         fields.look ?? 0,
         fields.font ?? 0,
         fields.lineHeight ?? 0,
+        parseStyle(fields.styleMore),
       );
 
       if (box.width > fields.width) {
@@ -317,50 +332,7 @@ export function fontEdits(
 
     const change: Partial<BrickFields> =
       property === 'lineHeight' ? { lineHeight: line } : { font };
-    const code = codeOf(fields);
-    const rich = fields.rich === true;
-    const look = fields.look ?? 0;
-
-    if (measure && fields.shape === SHAPE_TEXT) {
-      const box = fitFreeText(
-        fields.text,
-        code,
-        fields.width,
-        fields.handSized,
-        measure,
-        rich,
-        font,
-        line,
-      );
-      change.width = box.width;
-      change.height = box.height;
-    } else if (measure && !fields.handSized && !frame) {
-      const { text, width, height, shape } = fields;
-      const needed = textHeight(
-        text,
-        code,
-        width,
-        measure,
-        shape,
-        rich,
-        look,
-        before,
-        fields.lineHeight ?? 0,
-      );
-      // As tall as its text needed: it may shrink with it, not below a new box's height
-      const made = shape === SHAPE_NOTE ? NOTE_CLICK_SIDE : (CLICK_SIZES[shape]?.height ?? height);
-      const least = height === needed ? Math.min(height, made) : height;
-      const box = fitBox(text, code, width, least, measure, shape, rich, look, font, line);
-
-      if (box.width > width) {
-        change.width = box.width;
-      }
-
-      if (box.height !== height) {
-        change.height = box.height;
-      }
-    }
-
+    Object.assign(change, refitted(fields, { ...fields, ...change }, measure));
     changes.push({ op: 'update', id: target(key), fields: change });
   }
 
@@ -419,7 +391,7 @@ export const DOT_SIDE = 16;
 const BOXES: ReadonlySet<number> = new Set([SHAPE_RECTANGLE, SHAPE_ELLIPSE, SHAPE_DIAMOND]);
 
 // The size a brick leaving a dot takes: a click's, of its new shape (creation.ts)
-const CLICK_SIZES: Readonly<Record<number, { width: number; height: number }>> = {
+export const CLICK_SIZES: Readonly<Record<number, { width: number; height: number }>> = {
   [SHAPE_RECTANGLE]: { width: CLICK_WIDTH, height: CLICK_HEIGHT },
   [SHAPE_ELLIPSE]: { width: ELLIPSE_CLICK_WIDTH, height: ELLIPSE_CLICK_HEIGHT },
   [SHAPE_DIAMOND]: { width: DIAMOND_CLICK_WIDTH, height: DIAMOND_CLICK_HEIGHT },
@@ -505,7 +477,8 @@ export function formEdits(
       opacity: freeLookOf(now).opacity,
       ...(form.figure === undefined ? {} : { figure: form.figure }),
     });
-    const change: Partial<BrickFields> = {};
+    // A shape has its own corners
+    const change: Partial<BrickFields> = withoutCorners(fields);
 
     if (form.shape !== fields.shape) {
       change.shape = form.shape;
@@ -546,6 +519,7 @@ export function formEdits(
         change.look ?? now,
         fields.font ?? 0,
         fields.lineHeight ?? 0,
+        parseStyle(fields.styleMore),
       );
 
       if (box.width > fields.width) {
@@ -575,6 +549,13 @@ export function isLookProperty(property: InspectorProperty): property is LookPro
   return property in LOOK_FIELDS;
 }
 
+// What takes away a brick's corners set one by one, where it has some
+function withoutCorners(fields: BrickFields): Partial<BrickFields> {
+  const style = parseStyle(fields.styleMore);
+
+  return style.corners ? { styleMore: formatStyle({ ...style, corners: undefined }) } : {};
+}
+
 /**
  * lookEdits
  *
@@ -596,11 +577,18 @@ export function lookEdits(
       property === 'lookCorners' && fields.shape === SHAPE_FRAME ? frameRadius(value) : value;
     const packed = packFreeLook({ ...freeLookOf(now), [LOOK_FIELDS[property]]: given });
 
-    if (lookRule(fields.shape, packed) !== undefined || packed === now) {
+    const change: Partial<BrickFields> = packed === now ? {} : { look: packed };
+
+    // One radius for the four again (docs/specs/inspector-looks.md, item 4)
+    if (property === 'lookCorners') {
+      Object.assign(change, withoutCorners(fields));
+    }
+
+    if (lookRule(fields.shape, packed) !== undefined || Object.keys(change).length === 0) {
       continue;
     }
 
-    changes.push({ op: 'update', id: target(key), fields: { look: packed } });
+    changes.push({ op: 'update', id: target(key), fields: change });
   }
 
   return changes;
@@ -723,6 +711,7 @@ export function layoutBoxEdits(
           rich,
           fields.font ?? 0,
           fields.lineHeight ?? 0,
+          parseStyle(fields.styleMore),
         );
         changes.push({
           op: 'update',
@@ -770,6 +759,7 @@ export function layoutBoxEdits(
         0,
         fields.font ?? 0,
         fields.lineHeight ?? 0,
+        parseStyle(fields.styleMore),
       );
     }
 
@@ -1214,6 +1204,7 @@ export function inspectorEdits(
         fields.rich === true,
         fields.font ?? 0,
         fields.lineHeight ?? 0,
+        parseStyle(fields.styleMore),
       );
       change.width = box.width;
       change.height = box.height;
@@ -1236,6 +1227,7 @@ export function inspectorEdits(
         fields.look ?? 0,
         fields.font ?? 0,
         fields.lineHeight ?? 0,
+        parseStyle(fields.styleMore),
       );
 
       if (box.width > fields.width) {

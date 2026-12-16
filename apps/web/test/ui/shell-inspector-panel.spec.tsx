@@ -54,6 +54,7 @@ const ONE: InspectorState = {
   portal: 0,
   layout: 0,
   layoutMore: '',
+  styleMore: '',
   radius: 8,
   slant: 0,
   points: 0,

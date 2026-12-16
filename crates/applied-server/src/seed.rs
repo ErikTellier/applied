@@ -241,6 +241,7 @@ pub fn generate_bricks(count: usize, seed: i64) -> Bricks {
         bricks.push_extras(0, 0, 0, 0, 0, None);
         bricks.push_parent(0, 0, 0, "");
         bricks.push_layer(0, "");
+        bricks.push_style("");
     }
 
     bricks
@@ -323,6 +324,7 @@ pub fn add_strokes(bricks: &mut Bricks, spread: usize, count: usize, seed: i64) 
         bricks.push_extras(0, 0, 0, 0, 0, None);
         bricks.push_parent(0, 0, 0, "");
         bricks.push_layer(0, "");
+        bricks.push_style("");
     }
 }
 
@@ -591,6 +593,53 @@ pub fn add_large(bricks: &mut Bricks, count: usize) {
         bricks.height[i] = height;
     }
 }
+
+/// add_styles
+///
+/// Args:    bricks: the board's; count: the boxes to give a style
+/// Purpose: `count` of the rectangles, spread evenly over them, given in turn a gradient from their
+/// fill to the next, corners and sides of their own, or two shadows
+/// (docs/specs/inspector-looks.md, the bench's board)
+pub fn add_styles(bricks: &mut Bricks, count: usize) {
+    let boxes: Vec<usize> = (0..bricks.len())
+        .filter(|&i| bricks.shape[i] == SHAPE_RECTANGLE)
+        .collect();
+    let count = count.min(boxes.len());
+
+    for n in 0..count {
+        let i = boxes[n * boxes.len() / count];
+        let (from, to) = (
+            bricks.fill[i],
+            (bricks.fill[i] + 1) % BRICK_FILLS.len() as u8,
+        );
+        bricks.style_more[i] = match n % 3 {
+            0 => format!("fills:l,{},0,{from},100,100,{to},100", n % 4 * 45),
+            1 => "corners:24,24,4,4 sides:tb".to_owned(),
+            _ => format!("effects:d,0,2,4,0,{SEED_SHADE},20;d,0,12,28,-4,{SEED_SHADE},25"),
+        };
+    }
+}
+
+// The theme's colour of those shadows: Ink
+const SEED_SHADE: u8 = 0;
+
+/// add_blurs
+///
+/// Args:    bricks: the board's; count: the boxes to make blurred panes
+/// Purpose: `count` of the boxes, spread evenly over them, made panes of 1 600 × 800 units, their
+/// fill at 50 %, that blur what lies behind them (docs/specs/inspector-looks.md, the bench's board)
+pub fn add_blurs(bricks: &mut Bricks, count: usize) {
+    for i in spread_boxes(bricks, count) {
+        bricks.shape[i] = SHAPE_RECTANGLE;
+        bricks.angle[i] = 0;
+        bricks.width[i] = SEED_PANE.0;
+        bricks.height[i] = SEED_PANE.1;
+        bricks.look[i] = pack_look(SEED_SEE_THROUGH);
+        bricks.style_more[i] = "effects:b,48".to_owned();
+    }
+}
+
+const SEED_PANE: (f32, f32) = (1_600.0, 800.0);
 
 /// add_fills
 ///

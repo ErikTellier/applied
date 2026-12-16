@@ -405,7 +405,8 @@ export interface Chunk {
    * The bricks with a parent, the frames that clip, the bricks with layout settings past the packed
    * ones (docs/specs/layouts-without-limits.md, steps 2 to 4), those hidden and those named
    * (docs/specs/layers-and-modes.md): the brick's index in the chunk, its frame's id (0 for none),
-   * the PLACING bits, the settings and the name ('' for none), empty for a chunk with none.
+   * the PLACING bits, the settings, the name and the look's settings (docs/specs/inspector-looks.md),
+   * '' for none, empty for a chunk with none.
    */
   readonly parents: ChunkParents;
 }
@@ -421,18 +422,21 @@ export interface ChunkParents {
   readonly placing: Uint8Array<ArrayBuffer>;
   readonly more: readonly string[];
   readonly name: readonly string[];
+  readonly style: readonly string[];
 }
 
 /**
  * ChunkParents' placing bits: a child its frame's layout leaves where it is; a frame that clips; a
  * brick with layout settings past the packed ones, kept after the parents (board.layout-more.ts); a
- * brick hidden; one with a name, kept after its settings.
+ * brick hidden; one with a name, kept after its settings; one whose look says more than its columns,
+ * kept after its name (board.style-more.ts).
  */
 export const PLACING_ABSOLUTE = 1;
 export const PLACING_CLIP = 2;
 export const PLACING_MORE = 4;
 export const PLACING_HIDDEN = 8;
 export const PLACING_NAMED = 16;
+export const PLACING_STYLED = 32;
 
 /**
  * ChunkLarge
@@ -908,18 +912,20 @@ export function encodeChunk(
   for (let i = 0; i < count; i++) {
     const more = bricks.layoutMore[i] ?? '';
     const name = bricks.name[i] ?? '';
+    const style = bricks.styleMore[i] ?? '';
 
     if (
       at(bricks.parent, i) !== 0 ||
       at(bricks.clip, i) !== 0 ||
       at(bricks.hidden, i) !== 0 ||
       more !== '' ||
-      name !== ''
+      name !== '' ||
+      style !== ''
     ) {
       parents.push(i);
     }
 
-    for (const text of [more, name]) {
+    for (const text of [more, name, style]) {
       if (text !== '') {
         const bytes = new TextEncoder().encode(text);
         mores.push(bytes);
@@ -1137,7 +1143,8 @@ export function encodeChunk(
       (at(bricks.clip, i) !== 0 ? PLACING_CLIP : 0) |
       (bricks.layoutMore[i] ? PLACING_MORE : 0) |
       (at(bricks.hidden, i) !== 0 ? PLACING_HIDDEN : 0) |
-      (bricks.name[i] ? PLACING_NAMED : 0);
+      (bricks.name[i] ? PLACING_NAMED : 0) |
+      (bricks.styleMore[i] ? PLACING_STYLED : 0);
   });
   let moreAt = moresAt;
 
@@ -1455,6 +1462,7 @@ export function chunkBricks(chunk: Chunk): Bricks {
     bricks.layoutMore[i] = chunk.parents.more[n] ?? '';
     bricks.hidden[i] = (placing & PLACING_HIDDEN) !== 0 ? 1 : 0;
     bricks.name[i] = chunk.parents.name[n] ?? '';
+    bricks.styleMore[i] = chunk.parents.style[n] ?? '';
   }
 
   chunkTexts(chunk).forEach((text, i) => {
@@ -1626,7 +1634,7 @@ function parentsEnd(parentsAt: number, parents: number): number {
 }
 
 // Where a chunk of version 24 with layout settings past the packed ones or names ends: after the
-// parents, for each flagged PLACING_MORE then PLACING_NAMED in their order, the text's length
+// parents, for each flagged PLACING_MORE, PLACING_NAMED then PLACING_STYLED in their order, the text's length
 // (uint16) and its bytes, then up to three bytes, so it ends on a multiple of 4; the buffer's end and
 // one when it lacks some
 function moresEnd(view: DataView, parentsAt: number, parents: number): number {
@@ -1635,7 +1643,7 @@ function moresEnd(view: DataView, parentsAt: number, parents: number): number {
   for (let n = 0; n < parents; n++) {
     const placing = view.getUint8(parentsAt + 4 + parents * 8 + n);
 
-    for (const bit of [PLACING_MORE, PLACING_NAMED]) {
+    for (const bit of [PLACING_MORE, PLACING_NAMED, PLACING_STYLED]) {
       if ((placing & bit) === 0) {
         continue;
       }
@@ -1976,6 +1984,7 @@ function parentColumns(
       placing: new Uint8Array(0),
       more: [],
       name: [],
+      style: [],
     };
   }
 
@@ -1986,6 +1995,7 @@ function parentColumns(
   const placing = new Uint8Array(buffer, parentsAt + 4 + parents * 8, parents);
   const more = new Array<string>(parents).fill('');
   const name = new Array<string>(parents).fill('');
+  const style = new Array<string>(parents).fill('');
   let textAt = parentsEnd(parentsAt, parents);
 
   // Nothing yet while a chunk is being written: its flags are still 0
@@ -1993,6 +2003,7 @@ function parentColumns(
     for (const [bit, texts] of [
       [PLACING_MORE, more],
       [PLACING_NAMED, name],
+      [PLACING_STYLED, style],
     ] as const) {
       if ((bits & bit) !== 0) {
         const from = textAt + 2;
@@ -2008,6 +2019,7 @@ function parentColumns(
     placing,
     more,
     name,
+    style,
   };
 }
 

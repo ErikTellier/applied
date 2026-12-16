@@ -7,6 +7,7 @@
 use applied_contracts::brick::{
     FIRST_BOARD_COLOR, MAX_BOARD_COLORS, MAX_PAINT, Paints, hex_of, parse_hex,
 };
+use applied_contracts::style_more::parse_style;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Value, json};
 
@@ -115,8 +116,8 @@ pub fn register_colour(connection: &mut Connection, hex: &str) -> Result<(u8, u3
 /// names_colours
 ///
 /// Args:    body: a batch of changes, as received
-/// Returns: whether one of its `fill`, `color` or `strokeColor` is a hex or one of the board's own ids: only
-/// then is the writer taken to resolve them, so a batch in the theme's colours costs nothing more
+/// Returns: whether one of its `fill`, `color` or `strokeColor` is a hex or one of the board's own ids, or
+/// its `styleMore` holds such an id (docs/specs/inspector-looks.md): only then is the writer taken to resolve them, so a batch in the theme's colours costs nothing more
 pub fn names_colours(body: &Value) -> bool {
     let Some(changes) = body.get("changes").and_then(Value::as_array) else {
         return false;
@@ -132,7 +133,9 @@ pub fn names_colours(body: &Value) -> bool {
                                 .as_u64()
                                 .is_some_and(|id| id >= u64::from(FIRST_BOARD_COLOR))
                     })
-                })
+                }) || style_paints(fields.get("styleMore").and_then(Value::as_str))
+                    .next()
+                    .is_some()
             })
         })
     })
@@ -190,11 +193,18 @@ pub fn resolve_colours_in(connection: &Connection, body: &mut Value) -> Result<(
                 } else if let Some(id) = value.as_u64()
                     && id >= u64::from(FIRST_BOARD_COLOR)
                     && id <= u64::from(MAX_PAINT)
-                    && connection
-                        .query_row("SELECT 1 FROM colour WHERE id = ?1", [id], |_| Ok(()))
-                        .optional()?
-                        .is_none()
+                    && !is_known(connection, id)?
                 {
+                    return Err(refused(&at, "not one of the board's colours"));
+                }
+            }
+
+            // A look past the columns names its colours by their ids, numbered beforehand
+            let style = fields.get("styleMore").and_then(Value::as_str);
+
+            for id in style_paints(style) {
+                if !is_known(connection, id)? {
+                    let at = format!("{i}.{record}.styleMore");
                     return Err(refused(&at, "not one of the board's colours"));
                 }
             }
@@ -202,6 +212,24 @@ pub fn resolve_colours_in(connection: &Connection, body: &mut Value) -> Result<(
     }
 
     Ok(())
+}
+
+// The board's own colours that a brick's look past its columns holds (style_more.rs), none for the
+// theme's nor for a text the contracts will refuse
+fn style_paints(style: Option<&str>) -> impl Iterator<Item = u64> + use<> {
+    style
+        .map_or_else(Vec::new, |text| parse_style(text).paints())
+        .into_iter()
+        .filter(|&id| id >= FIRST_BOARD_COLOR)
+        .map(u64::from)
+}
+
+// Whether the board has numbered a colour so
+fn is_known(connection: &Connection, id: u64) -> Result<bool, DbError> {
+    Ok(connection
+        .query_row("SELECT 1 FROM colour WHERE id = ?1", [id], |_| Ok(()))
+        .optional()?
+        .is_some())
 }
 
 // A batch refused for one of its colours, named as the contracts name a field

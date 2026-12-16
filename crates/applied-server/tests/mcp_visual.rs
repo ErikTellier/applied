@@ -396,6 +396,173 @@ fn refuses_a_value_by_its_field_and_range() {
     });
 }
 
+// Every effect of the inspector's list (docs/specs/inspector-looks.md, items 9 to 12 and 21), and
+// `shadow` the first drop shadow shown, wherever the brick holds it
+#[test]
+fn sets_and_reads_back_the_effects_the_first_shadow_among_them() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        writing(&app).await;
+        let image = {
+            use base64::Engine;
+            let data = base64::engine::general_purpose::STANDARD.encode(picture());
+            ok(&app, "upload_image", json!({ "data": data })).await["image"].clone()
+        };
+        let drop = json!({ "kind": "dropShadow", "x": 1, "y": -2, "blur": 3, "spread": 4,
+                           "color": "red", "opacity": 50 });
+        let plain = json!({ "kind": "dropShadow", "x": 0, "y": 4, "blur": 12, "spread": 0,
+                            "color": "#1D2126", "opacity": 15 });
+        let inner = json!({ "kind": "innerShadow", "x": 0, "y": 0, "blur": 9, "spread": -6,
+                            "color": "#123456", "opacity": 80, "hidden": true });
+        let layer = json!({ "kind": "layerBlur", "blur": 8 });
+        let behind = json!({ "kind": "backgroundBlur", "blur": 12 });
+        let medium = json!({ "x": 0, "y": 4, "blur": 12, "color": "#1D212626" });
+
+        // The whole list, its first one in the column: given, read, given back, undone
+        let all = json!([plain, inner, layer, behind]);
+        let ids = edit(
+            &app,
+            json!([{ "op": "add", "key": "a" }, { "op": "add", "key": "b", "kind": "frame" }]),
+        )
+        .await;
+        let before = of(&read(&app).await, "bricks", &ids["a"]).clone();
+        assert!(before.get("effects").is_none());
+        edit(
+            &app,
+            json!([{ "op": "update", "id": ids["a"], "effects": all },
+                   { "op": "update", "id": ids["b"], "effects": [drop, plain] }]),
+        )
+        .await;
+        let seen = read(&app).await;
+        let a = of(&seen, "bricks", &ids["a"]).clone();
+        holds(&a, &json!({ "effects": all, "shadow": medium }));
+        assert!(number(&a["id"]) > 0.0);
+        // A spread: in the look's text, and `shadow` still says it
+        let b = of(&seen, "bricks", &ids["b"]);
+        assert_eq!(b["effects"], json!([drop, plain]));
+        assert_eq!(
+            (&b["shadow"]["x"], &b["shadow"]["y"], &b["shadow"]["blur"]),
+            (&json!(1), &json!(-2), &json!(3))
+        );
+
+        let mut again = a.clone();
+        again["op"] = json!("update");
+        edit(&app, json!([again])).await;
+        assert_eq!(*of(&read(&app).await, "bricks", &ids["a"]), a);
+        assert_eq!(undo(&app).await, StatusCode::OK);
+        assert_eq!(*of(&read(&app).await, "bricks", &ids["a"]), before);
+
+        // `shadow` sets the first drop shadow shown, keeps its spread and the others; "none" takes it
+        let ids = edit(
+            &app,
+            json!([{ "op": "add", "key": "a", "effects": [layer, drop] }]),
+        )
+        .await;
+        let set = async |shadow: Value| {
+            edit(
+                &app,
+                json!([{ "op": "update", "id": ids["a"], "shadow": shadow }]),
+            )
+            .await;
+            of(&read(&app).await, "bricks", &ids["a"]).clone()
+        };
+        let mut wider = drop.clone();
+        wider["blur"] = json!(20);
+        assert_eq!(
+            set(json!({ "blur": 20 })).await["effects"],
+            json!([layer, wider])
+        );
+        let without = set(json!("none")).await;
+        assert_eq!(without["effects"], json!([layer]));
+        assert!(without.get("shadow").is_none());
+        // Then one goes under the others, in the column
+        let with = set(json!("medium")).await;
+        holds(
+            &with,
+            &json!({ "effects": [plain, layer], "shadow": medium }),
+        );
+        edit(
+            &app,
+            json!([{ "op": "update", "id": ids["a"], "effects": [] }]),
+        )
+        .await;
+        let bare = read(&app).await;
+        let bare = of(&bare, "bricks", &ids["a"]);
+        assert!(bare.get("effects").is_none() && bare.get("shadow").is_none());
+
+        for (change, words) in [
+            (json!({ "effects": "blur" }), "effects: a list"),
+            (
+                json!({ "effects": [drop, drop, drop, drop, drop] }),
+                "4 at most",
+            ),
+            (
+                json!({ "effects": [{ "blur": 3 }] }),
+                "effects[0].kind: missing",
+            ),
+            (
+                json!({ "effects": [{ "kind": "glow" }] }),
+                "dropShadow, innerShadow",
+            ),
+            (
+                json!({ "effects": [layer, { "kind": "dropShadow", "spread": 65 }] }),
+                "effects[1].spread: -32 to 64",
+            ),
+            (
+                json!({ "effects": [{ "kind": "layerBlur", "x": 1 }] }),
+                "effects[0].x: unknown",
+            ),
+            (json!({ "effects": [layer, layer] }), "one layerBlur"),
+            (
+                json!({ "effects": [{ "kind": "dropShadow", "color": "#12" }] }),
+                "not a colour",
+            ),
+            (
+                json!({ "effects": [drop, drop, drop, drop], "kind": "text" }),
+                "takes no dropShadow",
+            ),
+            (
+                json!({ "kind": "icon", "icon": "database", "effects": [inner] }),
+                "takes no innerShadow",
+            ),
+            (
+                json!({ "kind": "picture", "image": image, "effects": [behind] }),
+                "takes no backgroundBlur",
+            ),
+            (
+                json!({ "effects": [inner, inner, inner, inner], "shadow": "small" }),
+                "4 effects at most",
+            ),
+        ] {
+            let mut change = change;
+            change["op"] = json!("add");
+            let message = refused(&app, change.clone()).await;
+            assert!(message.contains(words), "{change}: {message}");
+        }
+
+        // A diagram's nodes, and its frame
+        let drawn = ok(
+            &app,
+            "draw_diagram",
+            json!({
+                "page": 1, "title": "Soft", "effects": [drop],
+                "nodes": [{ "key": "n", "text": "N", "effects": [inner, behind] }],
+            }),
+        )
+        .await;
+        let seen = read(&app).await;
+        assert_eq!(
+            of(&seen, "bricks", &drawn["frame"])["effects"],
+            json!([drop])
+        );
+        assert_eq!(
+            of(&seen, "bricks", &drawn["nodes"]["n"])["effects"],
+            json!([inner, behind])
+        );
+    });
+}
+
 // A brick's two colours (docs/specs/stroke-colour.md): `color` alone sets the text and a border
 // that follows it, `stroke.color` the border alone, and what has one colour refuses two
 #[test]

@@ -106,22 +106,16 @@ import {
   clipEdits,
   sizingEdits,
   type InspectorProperty,
+  type PaintedEdit,
   type Picked,
 } from './inspector-edits.js';
-import {
-  fillPictureEdits,
-  isPictureProperty,
-  isShadowProperty,
-  pictureEdits,
-  shadowColours,
-  shadowEdits,
-  type ShadowProperty,
-} from './shadow-edits.js';
+import { fillPictureEdits, isPictureProperty, pictureEdits } from './shadow-edits.js';
 import { pickedArrowOf, type PickedArrow } from './arrow-copies.js';
 import { pastedText, pastedWith, readClipboard, toClipboard } from './clipboard.js';
 import {
   boardSize,
   fetchImageInfo,
+  originalUrl,
   IMAGE_MAX_WIDTH,
   imageBrick,
   isImageFile,
@@ -147,6 +141,10 @@ import {
   type PortalAction,
 } from './inspector-state.js';
 import { childEdits, isChildProperty, isLayoutProperty, layoutEdits } from './layout-edits.js';
+import { type Restyle, styleEdits } from './style-edits.js';
+import { isPinProperty, pinEdits } from './pin-edits.js';
+import { lookStateOf } from './look-state.js';
+import { mode } from '../ui/shell/mode.js';
 import { arrowKeyOf, arrowTarget, isArrowKey } from './arrows.js';
 import {
   connectArrow,
@@ -359,6 +357,15 @@ export interface BoardEngine {
   setUiHidden: (hidden: boolean) => void;
   rename: (title: string) => Promise<void>;
   edit: (property: InspectorProperty, value: number | boolean) => void;
+  /** The looks past the columns of the bricks selected changed, one step of the history
+   * (docs/specs/inspector-looks.md). */
+  restyle: (change: Restyle) => void;
+  /** The crop of the picture selected, or of the one filling the box selected, opened on the board
+   * (docs/specs/inspector-looks.md, item 5). */
+  cropPicture: () => void;
+  /** The bricks selected changed in colours that may be new to the board, as their effects are
+   * (docs/specs/inspector-looks.md, item 9). */
+  editPainted: (edit: PaintedEdit) => void;
   /** A text style of the page applied to the texts selected (docs/specs/page-settings.md). */
   applyTextStyle: (style: PageTextStyle) => void;
   duplicate: () => void;
@@ -1820,15 +1827,20 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     return `${prefix}${String(created)}`;
   };
 
-  // A colour's paint: the theme's, the board's own, or a new one numbered by the server first
-  const paintOf = async (rgba: number): Promise<number> => {
+  // A colour's paint when the page holds it: the theme's, or the board's own
+  const knownPaint = (rgba: number): number | undefined => {
     for (let paint = 0; paint < BRICK_COLORS.length; paint += 1) {
       if (boardPaints.rgba(COLOR_ROW, paint) === rgba) {
         return paint;
       }
     }
 
-    const known = boardPaints.idOf(rgba);
+    return boardPaints.idOf(rgba);
+  };
+
+  // A colour's paint, or a new one numbered by the server first
+  const paintOf = async (rgba: number): Promise<number> => {
+    const known = knownPaint(rgba);
 
     if (known !== undefined) {
       return known;
@@ -1850,41 +1862,91 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         return fields ? [{ key, fields }] : [];
       });
 
-  // A press of the Shadow section (docs/specs/shadow-and-image-fill.md), one step: at once when it
-  // needs no colour, else once the server numbered it
-  const editShadow = (property: ShadowProperty, value: number): void => {
+  // A press of the Effects section (docs/specs/inspector-looks.md, item 9), one step: at once when the
+  // board holds every colour it needs, else once the server numbered the others
+  const editPainted = ({ colours, edits }: PaintedEdit): void => {
     const bricks = picked();
-    const colours = shadowColours(bricks, property, value, (paint) =>
-      boardPaints.rgba(COLOR_ROW, paint),
-    );
-    const apply = (on: readonly Picked[], paints: ReadonlyMap<string, number>): void => {
-      const changes = shadowEdits(on, property, value, paints);
+    const apply = (on: readonly Picked[]): void => {
+      const changes = edits(on, (rgba) => knownPaint(rgba) ?? COLOR_INK);
 
       if (changes.length > 0) {
         history.apply(changes);
       }
-    };
 
-    if (colours.size === 0) {
-      apply(bricks, new Map());
+      refreshInspector();
+    };
+    const unknown = colours.filter((rgba) => knownPaint(rgba) === undefined);
+
+    if (unknown.length === 0) {
+      apply(bricks);
       return;
     }
 
-    const distinct = [...new Set(colours.values())];
-    void Promise.all(distinct.map(paintOf)).then(
-      (ids) => {
-        const numbered = new Map(distinct.map((rgba, i) => [rgba, ids[i] ?? 0]));
-        apply(
-          bricksOfKeys(bricks.map(({ key }) => key)),
-          new Map(
-            [...colours].map(([key, rgba]) => [history.resolve(key), numbered.get(rgba) ?? 0]),
-          ),
-        );
+    void Promise.all(unknown.map(paintOf)).then(
+      () => {
+        apply(bricksOfKeys(bricks.map(({ key }) => key)));
       },
       (error: unknown) => {
         renderer.uploads.notice(
           error instanceof Error ? error.message : 'This colour was not kept.',
         );
+      },
+    );
+  };
+
+  const restyle = (change: Restyle): void => {
+    const changes = styleEdits(picked(), change, renderer.measure);
+
+    if (changes.length > 0) {
+      history.apply(changes);
+    }
+
+    refreshInspector();
+  };
+
+  // The crop open on the board, if any: what closes it without keeping it
+  let closeCrop: (() => void) | undefined;
+
+  const cropPicture = (): void => {
+    const [only, ...others] = picked();
+
+    if (!only || others.length > 0 || only.fields.locked) {
+      return;
+    }
+
+    const { key, fields } = only;
+
+    if (lookStateOf([fields]).crop !== 'yes') {
+      return;
+    }
+
+    void Promise.all([
+      import('./crop.js'),
+      // A picture's own brick stretches it over its sides, a box keeps its proportions
+      fields.shape === SHAPE_IMAGE ? undefined : fetchImageInfo(fields.image),
+    ]).then(
+      ([{ openCrop }, info]) => {
+        closeCrop?.();
+        closeCrop = openCrop({
+          host,
+          canvas: renderer.canvas,
+          fields,
+          url: originalUrl(fields.image),
+          ratio: info && info.width / info.height,
+          place: () => ({ view, viewport: renderer.viewport }),
+          keep: (crop) => {
+            const changes = styleEdits(picked([key]), (style) => ({ style: { ...style, crop } }));
+
+            if (changes.length > 0) {
+              history.apply(changes);
+            }
+
+            refreshInspector();
+          },
+        });
+      },
+      () => {
+        renderer.uploads.notice('The picture could not be opened.');
       },
     );
   };
@@ -1990,6 +2052,18 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return;
     }
 
+    // What a child no layout places follows of its frame (docs/specs/inspector-looks.md, item 18)
+    if (isPinProperty(property)) {
+      const changes = pinEdits(picked(), property, Number(value), frameFields);
+
+      if (changes.length > 0) {
+        history.apply(changes);
+      }
+
+      refreshInspector();
+      return;
+    }
+
     // A frame's layout settings (docs/specs/container-layout.md, item 9)
     if (isLayoutProperty(property)) {
       const changes = layoutEdits(picked(), property, Number(value), (key) =>
@@ -2054,12 +2128,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return;
     }
 
-    // A shadow, or a box's picture (docs/specs/shadow-and-image-fill.md)
-    if (isShadowProperty(property)) {
-      editShadow(property, Number(value));
-      return;
-    }
-
+    // A box's picture (docs/specs/shadow-and-image-fill.md)
     if (isPictureProperty(property)) {
       const changes = pictureEdits(picked(), property, Number(value));
 
@@ -3846,6 +3915,20 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
 
       selection.doubleClick(input(point, false));
+
+      // A picture is cropped where a box's text is written, and a box it fills that has no text yet;
+      // Enter writes there still (docs/specs/inspector-looks.md, item 5)
+      const [under] = mode() === 'advanced' ? picked() : [];
+
+      if (
+        under &&
+        selection.selected.size === 1 &&
+        lookStateOf([under.fields]).crop === 'yes' &&
+        (under.fields.shape === SHAPE_IMAGE || under.fields.text === '')
+      ) {
+        selection.close();
+        cropPicture();
+      }
     },
     leave: () => {
       pointer = undefined;
@@ -3926,6 +4009,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
     },
     edit,
+    restyle,
+    cropPicture,
+    editPainted,
     applyTextStyle,
     duplicate,
     showBlock: (key) => {

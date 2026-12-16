@@ -157,7 +157,13 @@ describe('a step and the frames', () => {
     });
     expect(editor.fieldsOf('b')?.y).toBe(was?.y);
     expect(editor.layoutParentOf('a')).toBeUndefined();
-    expect(shown()).toEqual({ absolute: true, x: was?.x, y: was?.y });
+    expect(shown()).toEqual({
+      absolute: true,
+      x: was?.x,
+      y: was?.y,
+      pinAcross: 'start',
+      pinDown: 'start',
+    });
 
     history.apply(absoluteEdits(picked(), false, (key) => editor.layoutParentOf(key)));
     expect(shown().absolute).toBe(false);

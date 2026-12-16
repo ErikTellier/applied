@@ -5,6 +5,7 @@ import type { ReactElement } from 'react';
 import { SIZING_FIXED } from '@applied/contracts/brick';
 import { LAYOUT_NONE, paddingsOf, unpackLayout } from '@applied/contracts/layout';
 import { JUSTIFY_START, parseMore } from '@applied/contracts/layout-more';
+import { parseStyle } from '@applied/contracts/style-more';
 import type { Common, InspectorState, ShownInspector } from '../../board/inspector-state.js';
 import { SlidersIcon } from '../icons.js';
 import { setMode } from '../shell/mode.js';
@@ -36,14 +37,19 @@ function layoutInUse(state: InspectorState): number {
   ].filter(Boolean).length;
 }
 
+// What a look says past its columns (docs/specs/inspector-looks.md), none of it shown by Simplified:
+// each of its settings for one, a list of fills or of effects too; bricks that differ for one
+const styleInUse = (state: InspectorState): number =>
+  state.styleMore === 'mixed' ? 1 : Object.keys(parseStyle(state.styleMore)).length;
+
 /**
  * advancedInUse
  *
  * Args:    state: what is selected
  * Returns: how many advanced settings it uses: an angle, an opacity, a shadow, a font or a weight, a
  *          line height, a size that fills or hugs, a least or a largest size, a padding by side, a
- *          wrap, a distribution, a clip, an absolute position, a picture as a fill; 0 for arrows
- *          and for the Pencil
+ *          wrap, a distribution, a clip, an absolute position, a picture as a fill, its pins, each
+ *          setting of a look past the columns; 0 for arrows and for the Pencil
  */
 export function advancedInUse(state: ShownInspector): number {
   if ('kind' in state) {
@@ -70,7 +76,10 @@ export function advancedInUse(state: ShownInspector): number {
       state.clip !== undefined && state.clip !== false,
       state.absolute !== undefined && state.absolute !== false,
       state.picture !== undefined,
-    ].filter(Boolean).length + layoutInUse(state)
+      (state.pinAcross ?? 'start') !== 'start' || (state.pinDown ?? 'start') !== 'start',
+    ].filter(Boolean).length +
+    layoutInUse(state) +
+    styleInUse(state)
   );
 }
 

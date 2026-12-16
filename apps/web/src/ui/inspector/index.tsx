@@ -34,6 +34,7 @@ import { IconPanel } from './icon.js';
 import { MixedPanel } from './mixed.js';
 import { NotePanel } from './note.js';
 import { PicturePanel } from './picture.js';
+import { selectionTab } from './selection-tab.js';
 import {
   AlignSection,
   ArrangeSection,
@@ -41,11 +42,15 @@ import {
   type InspectorActions,
   type PanelProps,
 } from './sections.js';
+import { CropContext, RestyleContext } from './restyle.js';
 import { StrokePanel } from './stroke.js';
 import { TextPanel } from './text.js';
 
 export type { InspectorActions } from './sections.js';
 export { ORDER_ENTRIES, FILLS, COLORS, ALIGNS, BODY_SIZES } from './sections.js';
+
+// Where there is no board, as in a panel's test
+const ignore = (): void => undefined;
 
 /**
  * InspectorProps
@@ -55,40 +60,6 @@ export { ORDER_ENTRIES, FILLS, COLORS, ALIGNS, BODY_SIZES } from './sections.js'
 export interface InspectorProps extends InspectorActions {
   state: ShownInspector;
   onHide?: (() => void) | undefined;
-}
-
-/**
- * selectionTab
- *
- * Args:    state: what the selection has, as the inspector shows it
- * Returns: the name of its kind (docs/specs/notebook.md, Key functionality 7): Pen while the
- *          Pencil is held, Arrow or Line, Picture, Icon, Card, Stroke, Frame, Text, Note, Group,
- *          else Shape
- */
-export function selectionTab(state: ShownInspector): string {
-  if ('kind' in state) {
-    return state.kind === 'pencil' ? 'Pen' : state.lines ? 'Line' : 'Arrow';
-  }
-
-  if (state.grouping === 'ungroup') {
-    return 'Group';
-  }
-
-  return state.images
-    ? 'Picture'
-    : state.icons
-      ? 'Icon'
-      : state.cards
-        ? 'Card'
-        : state.strokes
-          ? 'Stroke'
-          : state.frames
-            ? 'Frame'
-            : state.texts
-              ? 'Text'
-              : state.notes
-                ? 'Note'
-                : 'Shape';
 }
 
 /**
@@ -243,7 +214,9 @@ export function Inspector({ state, onHide, ...actions }: InspectorProps): ReactE
     >
       <PanelHead icon={<HeadIcon state={state} />} {...head} onHide={onHide} />
       {several && <AlignSection actions={actions} />}
-      {panel}
+      <RestyleContext.Provider value={actions.onStyle ?? ignore}>
+        <CropContext.Provider value={actions.onCrop}>{panel}</CropContext.Provider>
+      </RestyleContext.Provider>
       {!pencil && <ArrangeSection state={state} locked={locked} actions={actions} />}
       {simplified && !locked && !pencil && <AdvancedLine count={advancedInUse(state)} />}
     </div>

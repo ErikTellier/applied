@@ -48,7 +48,9 @@ import {
   BENCH_IMAGES,
   BENCH_LOOKS,
   BENCH_BORDERS,
+  BENCH_BLURS,
   BENCH_LARGE,
+  BENCH_STYLES,
   BENCH_SHADOWS,
   BENCH_STROKES,
   seedBoard,
@@ -95,6 +97,10 @@ const BENCH_BORDER_COUNT = 100_000;
 // The bricks made long frames on their board (docs/specs/layouts-without-limits.md)
 const BENCH_LARGE_COUNT = 10_000;
 const BENCH_FILL_COUNT = 130_000;
+// The boxes with a style, and the panes that blur what is behind them, some 15 on the screen at the
+// pan's zoom, of which the 8 largest are blurred (docs/specs/inspector-looks.md, Performance)
+const BENCH_STYLE_COUNT = 100_000;
+const BENCH_BLUR_COUNT = 5_000;
 const ICON_QUERY = 'database';
 const TEXTURE_BUDGET_BYTES = 256 * 1024 * 1024;
 const DRAWN_POINTS = 600;
@@ -218,6 +224,8 @@ async function ensureBoard(
   fills = 0,
   borders = 0,
   large = 0,
+  styles = 0,
+  blurs = 0,
 ): Promise<void> {
   const response = await fetch(`${on.apiUrl}/v1/board`);
   // A board the API cannot describe (baked by an older seed) is seeded again too
@@ -241,9 +249,24 @@ async function ensureBoard(
     (shadows > 0 && (await shadowsOf(on)) !== shadows) ||
     (fills > 0 && (await fillsOf(on)) !== fills) ||
     (borders > 0 && (await bordersOf(on)) !== borders) ||
-    (large > 0 && (await shapesOf(on, 5)) !== large)
+    (large > 0 && (await shapesOf(on, 5)) !== large) ||
+    (styles + blurs > 0 && (await stylesOf(on)) !== styles + blurs)
   ) {
-    seedBoard(count, on, arrows, strokes, images, icons, looks, shadows, fills, borders, large);
+    seedBoard(
+      count,
+      on,
+      arrows,
+      strokes,
+      images,
+      icons,
+      looks,
+      shadows,
+      fills,
+      borders,
+      large,
+      styles,
+      blurs,
+    );
   }
 }
 
@@ -291,6 +314,16 @@ async function fillsOf(on: Stand): Promise<number> {
 async function bordersOf(on: Stand): Promise<number> {
   const [row] = await query<{ count: number }>(
     'SELECT count(*) AS count FROM brick WHERE stroke_color IS NOT NULL',
+    [],
+    on.database,
+  );
+  return row?.count ?? 0;
+}
+
+// The bricks with a style on the stand's board (docs/specs/inspector-looks.md)
+async function stylesOf(on: Stand): Promise<number> {
+  const [row] = await query<{ count: number }>(
+    "SELECT count(*) AS count FROM brick WHERE style_more != ''",
     [],
     on.database,
   );
@@ -4739,6 +4772,51 @@ test('layouts-without-limits.md: panning and zooming over 10 000 frames of 5 000
     framesOf('large-zoom', zoomed),
   );
   expectSmooth(zoomed);
+});
+
+test('inspector-looks.md: panning and zooming over 100 000 styles among 1 000 000', async ({
+  page,
+}, testInfo) => {
+  await ensureBoard(BENCH_STYLES, 1_000_000, 0, 0, 0, 0, 0, 0, 0, 0, 0, BENCH_STYLE_COUNT);
+  await warmUp(page, BENCH_STYLES);
+
+  // About 3 000 bricks on screen, some 100 with a gradient, 100 with corners and sides of their own
+  // and 100 with two shadows: a pan, then the zoom out and in over them
+  const shrunk = Math.log(BOARD_SHRINK) / WHEEL_ZOOM_PER_PIXEL;
+  const panned = await play(page, -Math.round(ZOOM_TEN_TIMES_PX * 1.25 + shrunk), false, 0);
+  record(
+    testInfo,
+    'styles: panning, about 3 000 on screen, one in ten with a style',
+    describeFrames(panned),
+    framesOf('styles-pan', panned),
+  );
+  expectSmooth(panned);
+  const zoomed = await play(page, 0);
+  record(
+    testInfo,
+    'styles: zooming out and in over them',
+    describeFrames(zoomed),
+    framesOf('styles-zoom', zoomed),
+  );
+  expectSmooth(zoomed);
+});
+
+test('inspector-looks.md: panning over 8 blurred backgrounds on 1 000 000', async ({
+  page,
+}, testInfo) => {
+  await ensureBoard(BENCH_BLURS, 1_000_000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, BENCH_BLUR_COUNT);
+  await warmUp(page, BENCH_BLURS);
+
+  // The page is drawn in parts, each copied and blurred for the pane over it, at every frame
+  const shrunk = Math.log(BOARD_SHRINK) / WHEEL_ZOOM_PER_PIXEL;
+  const panned = await play(page, -Math.round(ZOOM_TEN_TIMES_PX * 1.25 + shrunk), false, 0);
+  record(
+    testInfo,
+    'blurs: panning, about 3 000 on screen, the 8 largest panes blurred',
+    describeFrames(panned),
+    framesOf('blurs-pan', panned),
+  );
+  expectSmooth(panned);
 });
 
 // The layers' scenarios (docs/specs/layers-and-modes.md, Performance): the browser in Advanced, where the

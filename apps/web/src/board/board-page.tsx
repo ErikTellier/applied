@@ -26,7 +26,8 @@ import {
 } from '../api/project.js';
 import { fetchAgents, type AgentsState } from '../api/agents.js';
 import { AgentsPanel } from '../ui/agents-panel.js';
-import { selectionTab, type InspectorActions } from '../ui/inspector/index.js';
+import type { InspectorActions } from '../ui/inspector/index.js';
+import { selectionTab } from '../ui/inspector/selection-tab.js';
 import { PageTree, treeSearch } from '../ui/shell/page-tree.js';
 import { pagePath } from '../ui/shell/page-tree-rows.js';
 import { TopBar } from '../ui/shell/top-bar.js';
@@ -739,6 +740,18 @@ function Shell({
       on.edit(property, value);
       keyboardBack();
     },
+    onStyle: (change) => {
+      on.restyle(change);
+
+      // A gradient's stop or a list's grip moved by the arrows keeps them
+      if (!(document.activeElement instanceof HTMLButtonElement)) {
+        keyboardBack();
+      }
+    },
+    onPainted: (edit) => {
+      on.editPainted(edit);
+      keyboardBack();
+    },
     onMoveToPage: () => {
       on.portalAction('make');
       keyboardBack();
@@ -754,6 +767,9 @@ function Shell({
     onPictureFill: (file) => {
       on.fillWithPicture(file);
       keyboardBack();
+    },
+    onCrop: () => {
+      on.cropPicture();
     },
     onReplaceIcon: () => {
       on.openLibrary('replace');

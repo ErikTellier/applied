@@ -4,6 +4,7 @@
 // has its final size), and the upload itself, with its progress, to POST /v1/images. The bricks'
 // creation, the waiting boxes and the messages are the engine's (board-engine.ts) and the
 // uploads layer's (uploads-layer.ts); this module holds what can be tested without a page.
+import { CROP_PLACES, type Crop } from '@applied/contracts/style-more';
 import {
   ALIGN_CENTER,
   BORDER_NONE,
@@ -100,7 +101,8 @@ export function proportioned(
  * pictureSpan
  *
  * Args:    width, height: a box's; ratio: its picture's width over its height, undefined while
- *          unknown; contain: whether the picture is shown whole, else covering the box
+ *          unknown; contain: whether the picture is shown whole, else covering the box; zoom: how
+ *          much larger than that it is (docs/specs/inspector-looks.md, item 5), 1 when left out
  * Returns: the share of the picture's width and height the box's sides span, centred: at most 1
  *          each when it covers the box (the rest cropped), at least 1 each when it is contained
  *          (the fill's colour around it)
@@ -111,10 +113,64 @@ export function pictureSpan(
   height: number,
   ratio: number | undefined,
   contain: boolean,
+  zoom = 1,
 ): { x: number; y: number } {
   const wider = ratio === undefined ? 1 : width / height / ratio;
 
-  return wider > 1 === contain ? { x: wider, y: 1 } : { x: 1, y: 1 / wider };
+  return wider > 1 === contain
+    ? { x: wider / zoom, y: 1 / zoom }
+    : { x: 1 / zoom, y: 1 / wider / zoom };
+}
+
+/** The whole of a picture's sides. */
+export const WHOLE_SPAN: { readonly x: number; readonly y: number } = { x: 1, y: 1 };
+
+/**
+ * PicturePart
+ *
+ * Usage:  the part of a picture its box shows (docs/specs/inspector-looks.md, items 5 and 6): its
+ *         centre and its sides, as shares of the picture's, and the FLIP_ bits it is mirrored by.
+ */
+export interface PicturePart {
+  centreX: number;
+  centreY: number;
+  x: number;
+  y: number;
+  flip: number;
+}
+
+/**
+ * cropCentre
+ *
+ * Args:    place: a crop's along an axis, 0 to CROP_PLACES; span: the share of the picture the box
+ *          spans along it
+ * Returns: where the box's centre lies in the picture, as a share: from the picture's start at the
+ *          box's, to its end at the box's
+ */
+export function cropCentre(place: number, span: number): number {
+  return 0.5 + (place / CROP_PLACES - 0.5) * (1 - span);
+}
+
+/**
+ * setPart
+ *
+ * Args:    part: the part to write, so none is made a frame; span: the shares of the picture the box
+ *          spans; crop: the picture's, undefined for its middle; flip: FLIP_ bits
+ * Returns: the part
+ */
+export function setPart(
+  part: PicturePart,
+  span: { readonly x: number; readonly y: number },
+  crop: Crop | undefined,
+  flip: number,
+): PicturePart {
+  part.x = span.x;
+  part.y = span.y;
+  part.centreX = cropCentre(crop?.x ?? CROP_PLACES / 2, span.x);
+  part.centreY = cropCentre(crop?.y ?? CROP_PLACES / 2, span.y);
+  part.flip = flip;
+
+  return part;
 }
 
 /**

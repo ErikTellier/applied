@@ -37,19 +37,17 @@ use applied_contracts::arrow::{
 use applied_contracts::brick::{
     ALIGN_CENTER, BORDER_WIDTHS, Brick, Bricks, INSIDE_ORIGIN, INSIDE_PAD, INSIDE_SIDE, NO_SHADOW,
     Paints, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_STROKE,
-    SHAPE_TEXT, Shadow, angle_of, angle_step, inside_at, inside_origin, text_size_code, text_units,
+    SHAPE_TEXT, angle_of, angle_step, inside_at, inside_origin, text_size_code, text_units,
     turned_box, unpack_shadow,
 };
 use applied_contracts::chunk::{CHUNK_SIZE, cell_of};
-use applied_contracts::look::{
-    LookBox, LookPoint, Outline, anchor_on, drawn_look, opacity_of, outline as look_outline,
-    outline_distance,
-};
+use applied_contracts::look::{LookBox, anchor_on, drawn_look, opacity_of};
 use applied_contracts::stroke::{STROKE_HIGHLIGHTER, stroke_points};
+use applied_contracts::style_more::{EffectKind, Shade, StyleMore};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use crate::arrows::{ARROW_COLUMNS, fields_of};
-use crate::clips::{ClipBox, Clips, Frames, seen_box, shown};
+use crate::clips::{ClipBox, Clips, Frames, fade_of, seen_box, shown};
 use crate::colours::board_paints;
 use crate::db::DbError;
 use crate::layers::Hidden;
@@ -57,6 +55,7 @@ use crate::lettering::{
     FREE_TEXT_PADDING, TextFont, TextLayout, layout_rich, layout_text, measure, paint_rich,
     paint_text,
 };
+use crate::looks::{Body, Fills, Sides, style_of};
 use crate::notebook::page_backgrounds;
 use crate::palette::{PaletteImage, to_palette_image};
 use crate::png::{FAST, decode_png, encode_png};
@@ -101,8 +100,9 @@ const TEXT_MIN_PX: f64 = 3.0;
 // The way thumbnails are painted: a change of it paints every inside again, as their sources
 // have not changed (2: the bricks' texts written; 3: the looks' outlines and opacities,
 // docs/specs/shape-settings.md; 4: the texts' fonts and line heights, docs/specs/typography.md,
-// the shadows and the boxes filled with a picture, docs/specs/shadow-and-image-fill.md)
-const PAINT_VERSION: u32 = 4;
+// the shadows and the boxes filled with a picture, docs/specs/shadow-and-image-fill.md; 5: the
+// texts' spacing, case, place and lines, their underlines, docs/specs/inspector-looks.md)
+const PAINT_VERSION: u32 = 5;
 
 /// Portal
 ///
@@ -736,7 +736,7 @@ fn region_bricks(connection: &Connection, inside: u32) -> Result<(Vec<i64>, Bric
     );
     let mut statement = connection.prepare_cached(
         "SELECT id, x, y, width, height, fill, text, text_size, shape, color, points, angle,
-         (SELECT average FROM image WHERE image.hash = brick.image), inside, align, look, rich, text_px, image, shadow, ord, parent FROM brick
+         (SELECT average FROM image WHERE image.hash = brick.image), inside, align, look, rich, text_px, image, shadow, ord, parent, style_more FROM brick
          WHERE cell_y BETWEEN ?1 AND ?2 AND cell_x BETWEEN ?3 AND ?4 AND hidden = 0 ORDER BY ord, id",
     )?;
     let mut rows = statement.query(params![y0, y1, x0, x1])?;
@@ -767,6 +767,7 @@ fn region_bricks(connection: &Connection, inside: u32) -> Result<(Vec<i64>, Bric
             shadow: row.get(19)?,
             order: row.get(20)?,
             parent: row.get::<_, Option<u32>>(21)?.unwrap_or(0),
+            style_more: row.get(22)?,
             ..Brick::default()
         });
     }
@@ -918,6 +919,9 @@ fn paint_inside(
 
         canvas.seen_through(clips.bricks.at(i), (bounds[0], bounds[1]), scale);
         let shape = bricks.shape[i];
+        // Its own opacity within its frames' (docs/specs/inspector-looks.md, item 8)
+        let style = style_of(bricks, i);
+        canvas.fade *= f64::from(style.opacity.unwrap_or(100)) / 100.0;
 
         let (x, y) = at(bricks.x[i], bricks.y[i]);
         let (width, height) = (
@@ -927,16 +931,10 @@ fn paint_inside(
         let angle = angle_of(bricks.angle[i]);
         let place = (x, y, width, height);
 
-        if let Some(shadow) = shadow_of(bricks, i) {
-            let seen = Seen::of(bricks, i, scale);
-            canvas.shadow(
-                place,
-                angle,
-                shape,
-                (shadow, paints.color(shadow.color)),
-                scale,
-                &seen,
-            );
+        for shade in shadows_of(bricks, i, &style) {
+            let seen = Seen::of(bricks, i, &style, paints, scale);
+            let color = paints.color(shade.color);
+            canvas.shadow(place, angle, shape, (&shade, color), scale, &seen);
         }
 
         match shape {
@@ -960,7 +958,14 @@ fn paint_inside(
                         )
                     })
                     .collect();
-                canvas.line(&turned, (line * scale).max(SUPERSAMPLE as f64), ink);
+                let line = (line * scale).max(SUPERSAMPLE as f64);
+
+                if canvas.fade < 1.0 {
+                    // Laid once where it crosses itself
+                    canvas.own_line(&turned, line, (ink << 8) | 0xff, false, None);
+                } else {
+                    canvas.line(&turned, line, ink);
+                }
             }
             SHAPE_TEXT => {
                 if canvas.text(bricks, paints, i, place, scale, angle) {
@@ -990,7 +995,7 @@ fn paint_inside(
                 canvas.shape(place, angle, shape, ink, None, None);
             }
             _ => {
-                let seen = Seen::of(bricks, i, scale);
+                let seen = Seen::of(bricks, i, &style, paints, scale);
                 // A box filled with a picture as its average colour, as a picture is
                 let fill = if is_pictured(bricks, i) {
                     bricks.image_average[i]
@@ -1111,10 +1116,7 @@ impl Label {
             f64::from(u32::MAX),
             SHAPE_TEXT,
             ALIGN_CENTER,
-            TextFont {
-                font: 0,
-                line_height: 0,
-            },
+            TextFont::default(),
         )?;
 
         if layout.lines.is_empty() {
@@ -1214,9 +1216,9 @@ fn contents_bounds(bricks: &Bricks, clips: &Clips, lines: &[Line]) -> Option<[f6
         let (left, top, right, bottom) = turned_box(x, y, width, height, angle_of(bricks.angle[i]));
         add(seen, left, top, right, bottom);
 
-        // Its shadow too, so the picture's edge does not cut it
-        if let Some(shadow) = shadow_of(bricks, i) {
-            let reach = shadow_reach(shadow);
+        // Its shadows too, so the picture's edge does not cut them
+        for shade in shadows_of(bricks, i, &style_of(bricks, i)) {
+            let reach = shadow_reach(&shade);
             let (left, top, right, bottom) = turned_box(
                 x - reach,
                 y - reach,
@@ -1357,37 +1359,38 @@ fn arrow_points(
 
 // A brick's look as a thumbnail paints it (docs/specs/shape-settings.md): a rectangle's outline,
 // in board units with its box's top-left corner at the origin, and its box's size; the canvas
-// pixels a board unit; the fill's opacity
+// pixels a board unit; the fill's opacity; its fills when it has several, and its border's sides when
+// some are off (docs/specs/inspector-looks.md)
 struct Seen {
-    drawn: Option<Outline>,
+    drawn: Option<Body>,
     width: f64,
     height: f64,
     scale: f64,
     opacity: f64,
+    fills: Option<Fills>,
+    sides: Option<Sides>,
 }
 
 impl Seen {
-    fn of(bricks: &Bricks, i: usize, scale: f64) -> Self {
+    fn of(bricks: &Bricks, i: usize, style: &StyleMore, paints: &Paints, scale: f64) -> Self {
         let look = bricks.look.get(i).copied().unwrap_or(0);
         let (width, height) = (f64::from(bricks.width[i]), f64::from(bricks.height[i]));
-        let drawn = drawn_look(bricks.shape[i], look).map(|look| {
-            look_outline(
-                LookBox {
-                    x: 0.0,
-                    y: 0.0,
-                    width,
-                    height,
-                },
-                look,
-            )
-        });
+        let shape = bricks.shape[i];
+        let place = LookBox {
+            x: 0.0,
+            y: 0.0,
+            width,
+            height,
+        };
 
         Self {
-            drawn,
+            drawn: Body::of(shape, look, style, place),
             width,
             height,
             scale,
             opacity: opacity_of(look),
+            fills: Fills::of(bricks, i, style, paints),
+            sides: Sides::of(shape, look, style, width, height),
         }
     }
 
@@ -1395,24 +1398,43 @@ impl Seen {
     // centre, in canvas pixels) to its outline; None for a brick drawn without one
     fn distance(&self, dx: f64, dy: f64) -> Option<f64> {
         self.drawn.as_ref().map(|shape| {
-            outline_distance(
-                shape,
-                LookPoint {
-                    x: dx / self.scale + self.width / 2.0,
-                    y: dy / self.scale + self.height / 2.0,
-                },
+            shape.distance(
+                dx / self.scale + self.width / 2.0,
+                dy / self.scale + self.height / 2.0,
             ) * self.scale
+        })
+    }
+
+    // Whether the border is drawn at such a point, `line` canvas pixels wide, where `edge` says the
+    // whole outline's would be
+    fn bordered(&self, dx: f64, dy: f64, line: f64, edge: bool) -> bool {
+        let (half_x, half_y) = (self.width / 2.0, self.height / 2.0);
+        let (x, y) = (dx / self.scale, dy / self.scale);
+
+        self.sides.as_ref().map_or(edge, |sides| {
+            let gaps = [half_y + y, half_x - x, half_y - y, half_x + x];
+            sides.draws(gaps, line / self.scale, edge)
+        })
+    }
+
+    // The fill's colour and opacity at such a point: its fills', or the one given
+    fn fill_at(&self, dx: f64, dy: f64, fill: u32) -> (u32, f64) {
+        self.fills.as_ref().map_or((fill, self.opacity), |fills| {
+            let (half_x, half_y) = (self.width / 2.0, self.height / 2.0);
+            fills.at(dx / self.scale, dy / self.scale, half_x, half_y)
         })
     }
 }
 
 // The pixels a thumbnail is painted in, at SUPERSAMPLE times its size, opaque, and the clips of what
-// is painted now, in those pixels (docs/specs/layouts-without-limits.md, step 3)
+// is painted now, in those pixels (docs/specs/layouts-without-limits.md, step 3), with the opacity it
+// is seen at: its frames' and its own (docs/specs/inspector-looks.md)
 struct Canvas {
     width: usize,
     height: usize,
     pixels: Vec<u8>,
     clips: Vec<ClipBox>,
+    fade: f64,
 }
 
 impl Canvas {
@@ -1422,6 +1444,7 @@ impl Canvas {
         self.clips.clear();
         self.clips
             .extend(clips.iter().map(|clip| clip.on(origin, scale)));
+        self.fade = fade_of(clips);
     }
 
     // An arrow as the board draws it: its line, its width, its dots and its label; at: a board
@@ -1442,7 +1465,12 @@ impl Canvas {
             .as_ref()
             .filter(|label| label.layout.font_size * scale >= TEXT_MIN_PX * SUPERSAMPLE as f64);
 
-        if line.width.is_none() && !line.dotted && paint & 0xff == 0xff && label.is_none() {
+        if self.fade >= 1.0
+            && line.width.is_none()
+            && !line.dotted
+            && paint & 0xff == 0xff
+            && label.is_none()
+        {
             self.line(&points, common, paint >> 8);
             return;
         }
@@ -1480,10 +1508,16 @@ impl Canvas {
             height,
             pixels: rgba.repeat(width * height),
             clips: Vec::new(),
+            fade: 1.0,
         }
     }
 
     fn set(&mut self, column: usize, row: usize, rgba: [u8; 4]) {
+        if self.fade < 1.0 {
+            self.blend(column, row, rgba, 1.0);
+            return;
+        }
+
         if !shown(&self.clips, column as f64 + 0.5, row as f64 + 0.5) {
             return;
         }
@@ -1547,11 +1581,17 @@ impl Canvas {
                     }
                 };
 
+                let edge = match (outline, seen) {
+                    (Some((_, line)), Some(seen)) => seen.bordered(dx, dy, line, edge),
+                    _ => edge,
+                };
+
                 if edge {
                     self.set(column, row, outline_rgba);
                 } else {
-                    let opacity = seen.map_or(1.0, |seen| seen.opacity);
-                    self.blend(column, row, fill_rgba, opacity);
+                    let (color, opacity) =
+                        seen.map_or((fill, 1.0), |seen| seen.fill_at(dx, dy, fill));
+                    self.blend(column, row, rgba_of(color), opacity);
                 }
 
                 painted = true;
@@ -1568,19 +1608,19 @@ impl Canvas {
     }
 
     // A brick's shadow, its colour 0xRRGGBBAA (docs/specs/shadow-and-image-fill.md), as the board's
-    // shader draws it: the shape moved by the offset and blurred on both sides of its edge, outside
-    // the shape alone, blended over what is there. `seen` holds a rectangle's outline, if any
+    // shader draws it: the shape moved by the offset, its edge by the spread, and blurred on both sides of it,
+    // outside the shape alone, blended over what is there. `seen` holds a rectangle's outline, if any
     fn shadow(
         &mut self,
         place: (f64, f64, f64, f64),
         angle: f64,
         shape: u8,
-        (shadow, color): (Shadow, u32),
+        (shade, color): (&Shade, u32),
         scale: f64,
         seen: &Seen,
     ) {
         let (x, y, width, height) = place;
-        let reach = shadow_reach(shadow) * scale;
+        let reach = shadow_reach(shade) * scale;
         let (left, top, right, bottom) = turned_box(
             x - reach,
             y - reach,
@@ -1595,10 +1635,11 @@ impl Canvas {
             seen.distance(dx, dy)
                 .unwrap_or_else(|| shape_distance(shape, dx, dy, half.0, half.1))
         };
-        let (drop_x, drop_y) = (f64::from(shadow.x) * scale, f64::from(shadow.y) * scale);
+        let (drop_x, drop_y) = (f64::from(shade.x) * scale, f64::from(shade.y) * scale);
+        let spread = f64::from(shade.spread) * scale;
         // A sharp shadow's edge is smoothed over a pixel
-        let blur = (f64::from(shadow.blur) * scale).max(0.5);
-        let alpha = f64::from(color & 0xff) / 255.0;
+        let blur = (f64::from(shade.blur) * scale).max(0.5);
+        let alpha = f64::from(color & 0xff) / 255.0 * f64::from(shade.opacity) / 100.0;
         let rgba = rgba_of(color >> 8);
         let x0 = left.floor().max(0.0) as usize;
         let y0 = top.floor().max(0.0) as usize;
@@ -1615,12 +1656,12 @@ impl Canvas {
                     continue;
                 }
 
-                let share =
-                    ((distance(dx - drop_x, dy - drop_y) + blur) / (2.0 * blur)).clamp(0.0, 1.0);
-                let shade = alpha * (1.0 - share * share * (3.0 - 2.0 * share));
+                let edge = distance(dx - drop_x, dy - drop_y) - spread;
+                let share = ((edge + blur) / (2.0 * blur)).clamp(0.0, 1.0);
+                let opacity = alpha * (1.0 - share * share * (3.0 - 2.0 * share));
 
-                if shade > 0.0 {
-                    self.blend(column, row, rgba, shade);
+                if opacity > 0.0 {
+                    self.blend(column, row, rgba, opacity);
                 }
             }
         }
@@ -1628,6 +1669,8 @@ impl Canvas {
 
     // A pixel painted with a colour at an opacity over what it holds: set when opaque
     fn blend(&mut self, column: usize, row: usize, rgba: [u8; 4], opacity: f64) {
+        let opacity = opacity * self.fade;
+
         if opacity >= 1.0 {
             self.set(column, row, rgba);
             return;
@@ -1679,7 +1722,7 @@ impl Canvas {
             }
 
             let at = (row as usize * self.width + column as usize) * CHANNELS;
-            let share = coverage.clamp(0.0, 1.0);
+            let share = coverage.clamp(0.0, 1.0) * self.fade as f32;
 
             for c in 0..3 {
                 let under = f32::from(self.pixels[at + c]);
@@ -1687,11 +1730,9 @@ impl Canvas {
             }
         };
 
-        // Its family, weight and line height (docs/specs/typography.md)
-        let font = TextFont {
-            font: bricks.font[i],
-            line_height: bricks.line_height[i],
-        };
+        // Its family, weight and line height (docs/specs/typography.md), and what its look says of it
+        // (docs/specs/inspector-looks.md, items 13 to 17)
+        let font = TextFont::of(bricks.font[i], bricks.line_height[i], &bricks.style_more[i]);
 
         // A rich text a line at a time, each in its face and size (docs/specs/rich-text.md)
         if is_rich(bricks, i) {
@@ -2032,17 +2073,43 @@ fn shape_distance(shape: u8, dx: f64, dy: f64, half_x: f64, half_y: f64) -> f64 
     }
 }
 
-// A brick's shadow, if it has one to paint: a free text and a stroke have none
-fn shadow_of(bricks: &Bricks, i: usize) -> Option<Shadow> {
-    let shadow = bricks.shadow.get(i).copied().unwrap_or(NO_SHADOW);
+// The drop shadows a brick shows, from the lowest to the highest: its column's, then those of its look
+// (docs/specs/inspector-looks.md, item 10). A free text and a stroke have none
+fn shadows_of(bricks: &Bricks, i: usize, style: &StyleMore) -> Vec<Shade> {
+    if matches!(bricks.shape[i], SHAPE_TEXT | SHAPE_STROKE) {
+        return Vec::new();
+    }
 
-    (shadow != NO_SHADOW && !matches!(bricks.shape[i], SHAPE_TEXT | SHAPE_STROKE))
-        .then(|| unpack_shadow(shadow))
+    let packed = bricks.shadow.get(i).copied().unwrap_or(NO_SHADOW);
+    let column = (packed != NO_SHADOW).then(|| {
+        let shadow = unpack_shadow(packed);
+        Shade {
+            x: shadow.x.into(),
+            y: shadow.y.into(),
+            blur: shadow.blur.into(),
+            spread: 0,
+            color: shadow.color,
+            opacity: 100,
+        }
+    });
+    column
+        .into_iter()
+        .chain(
+            style
+                .effects
+                .iter()
+                .filter_map(|effect| match &effect.kind {
+                    EffectKind::Drop(shade) if !effect.hidden => Some(*shade),
+                    _ => None,
+                }),
+        )
+        .collect()
 }
 
-// How far a shadow reaches past its brick's box, in board units: its blur and its larger offset
-fn shadow_reach(shadow: Shadow) -> f64 {
-    f64::from(shadow.blur) + f64::from(shadow.x.unsigned_abs().max(shadow.y.unsigned_abs()))
+// How far a shadow reaches past its brick's box, in board units: its blur, its spread and its larger
+// offset
+fn shadow_reach(shade: &Shade) -> f64 {
+    f64::from((shade.blur + shade.spread + shade.x.abs().max(shade.y.abs())).max(0))
 }
 
 fn rgba_of(color: u32) -> [u8; 4] {
@@ -2276,7 +2343,7 @@ mod tests {
 
     #[test]
     fn paints_a_shadow_around_its_brick_and_a_filled_box_in_its_pictures_average() {
-        use applied_contracts::brick::pack_shadow;
+        use applied_contracts::brick::{Shadow, pack_shadow};
 
         // A board's own black at 50 %
         let paints = Paints::new(&[(9, 0x00_00_00_80)]);
@@ -2335,6 +2402,110 @@ mod tests {
         let pictured = painted(0, SHAPE_ELLIPSE, &"ab".repeat(32));
         assert_eq!(red(&pictured, 200.0, 200.0), 0x12);
         assert_eq!(red(&pictured, 10.0, 10.0), 0xff);
+    }
+
+    #[test]
+    fn paints_a_gradient_with_its_corners_its_sides_and_its_opacity() {
+        // Two of the board's own colours, red and blue
+        let paints = Paints::new(&[(20, 0xff_00_00_ff), (21, 0x00_00_ff_ff)]);
+        let painted = |style: &str| {
+            let mut bricks = Bricks::default();
+            bricks.push(&Brick {
+                width: 400.0,
+                height: 200.0,
+                style_more: style.to_owned(),
+                ..Brick::default()
+            });
+            paint_inside(
+                1,
+                &bricks,
+                &[1],
+                &[],
+                &RegionClips::default(),
+                &paints,
+                &HashMap::new(),
+                0xffffff,
+                None,
+            )
+            .expect("a picture")
+        };
+        let pixel = |painted: &Painted, x: f64, y: f64| {
+            let scale = painted.width as f64 / (painted.bounds[2] - painted.bounds[0]);
+            let column = ((x - painted.bounds[0]) * scale) as usize;
+            let row = ((y - painted.bounds[1]) * scale) as usize;
+            let at = (row * painted.width + column) * CHANNELS;
+            [
+                painted.pixels[at],
+                painted.pixels[at + 1],
+                painted.pixels[at + 2],
+            ]
+        };
+
+        let across = painted("fills:l,90,0,20,100,100,21,100 corners:100,0,0,0 sides:b");
+        let (left, right) = (pixel(&across, 20.0, 150.0), pixel(&across, 380.0, 50.0));
+        assert!(left[0] > 0xe0 && left[2] < 0x20, "{left:?}");
+        assert!(right[0] < 0x20 && right[2] > 0xe0, "{right:?}");
+        // Its top left corner is the ground, its top right one square, without a line
+        assert_eq!(pixel(&across, 10.0, 10.0), [0xff; 3]);
+        assert!(pixel(&across, 398.0, 2.0)[2] > 0xe0);
+        // A line under it alone
+        let line = |y: f64| (pixel(&across, 200.0, y)[1], pixel(&across, 200.0, 100.0)[1]);
+        let (under, inside) = line(199.0);
+        assert!(under > inside + 0x30, "{under} {inside}");
+        let (above, inside) = line(1.0);
+        assert!(above < inside + 0x10, "{above} {inside}");
+
+        // Whole, half of it seen: its line as well as its fill
+        let faded = painted("fills:c,20,100 opacity:50");
+        assert_eq!(pixel(&faded, 200.0, 100.0), [0xff, 0x80, 0x80]);
+    }
+
+    #[test]
+    fn paints_each_drop_shadow_of_a_look_with_its_spread_and_no_other_effect() {
+        let paints = Paints::new(&[(9, 0x0000_00ff)]);
+        let painted = |style_more: &str| {
+            let mut bricks = Bricks::default();
+            bricks.push(&Brick {
+                width: 400.0,
+                height: 400.0,
+                shape: SHAPE_RECTANGLE,
+                style_more: style_more.to_owned(),
+                ..Brick::default()
+            });
+            paint_inside(
+                1,
+                &bricks,
+                &[1],
+                &[],
+                &RegionClips::default(),
+                &paints,
+                &HashMap::new(),
+                0xffffff,
+                None,
+            )
+            .expect("a picture")
+        };
+        let red = |painted: &Painted, x: f64, y: f64| {
+            let scale = painted.width as f64 / (painted.bounds[2] - painted.bounds[0]);
+            let column = ((x - painted.bounds[0]) * scale) as usize;
+            let row = ((y - painted.bounds[1]) * scale) as usize;
+            painted.pixels[(row * painted.width + column) * CHANNELS]
+        };
+
+        // Sharp, 40 units all around at 50 %; a second one 60 below, black
+        let two = painted("effects:d,0,0,0,40,9,50;d,0,60,0,0,9,100");
+        assert!(two.bounds[0] <= -40.0 && two.bounds[3] >= 460.0);
+        assert!((0x7c..=0x84).contains(&red(&two, -20.0, 200.0)));
+        assert!((0x7c..=0x84).contains(&red(&two, 200.0, -20.0)));
+        assert!(red(&two, 200.0, 450.0) < 0x10);
+
+        // Hidden, inner or blurs: as without any
+        let none = painted("");
+        for look in ["effects:-d,0,0,0,40,9,50", "effects:i,0,0,8,0,9,50;l,8;b,8"] {
+            let other = painted(look);
+            assert_eq!(other.bounds, none.bounds, "{look}");
+            assert_eq!(other.pixels, none.pixels, "{look}");
+        }
     }
 
     #[test]

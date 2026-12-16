@@ -841,6 +841,7 @@ export const MAX_NAME_LENGTH = 200;
  *                    (board.layout-more.ts), '' for none
  *   - hidden:        1 for a brick hidden, 0 otherwise (docs/specs/layers-and-modes.md)
  *   - name:          the name it was given in the layers, '' for none
+ *   - styleMore:     what its look says past these columns (board.style-more.ts), '' for nothing
  *
  * x and y are float64: a brick in an inside lies past INSIDE_ORIGIN, where a float32 no longer
  * holds a 1/32 unit.
@@ -886,6 +887,7 @@ export interface Bricks {
   readonly layoutMore: string[];
   readonly hidden: Uint8Array<ArrayBuffer>;
   readonly name: string[];
+  readonly styleMore: string[];
 }
 
 // The points of a brick that is not a stroke, shared
@@ -946,5 +948,6 @@ export function allocateBricks(count: number): Bricks {
     layoutMore: new Array<string>(count).fill(''),
     hidden: new Uint8Array(count),
     name: new Array<string>(count).fill(''),
+    styleMore: new Array<string>(count).fill(''),
   };
 }

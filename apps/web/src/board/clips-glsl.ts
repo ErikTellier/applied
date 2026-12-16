@@ -4,7 +4,9 @@
 // the first frame from there that clips, the fragment stage takes from what is drawn the part of the
 // pixel outside its outline and those of the clips above it, MAX_CLIPS at most. So a chunk stays one
 // draw call whatever clips its bricks, with no stencil nor scissor; a brick nothing clips pays one
-// comparison a pixel, and toggling, moving or rounding a frame writes two texels. What is hidden lies
+// comparison a pixel, and toggling, moving or rounding a frame writes three texels. The slot's opacity,
+// its frame's times those above it (docs/specs/inspector-looks.md, item 8), multiplies what is drawn
+// within it. What is hidden lies
 // in a slot whose sides are negative (clips.ts): its vertices are put out of the view.
 import { BufferImageSource, UniformGroup } from 'pixi.js';
 import type { View, Viewport } from './camera.js';
@@ -28,20 +30,27 @@ highp vec4 clipTexel(int slot, int part) {
  * Returns: the same, telling the fragment stage the first clip above the brick
  */
 export function clippedVertex(source: string): string {
-  return `${withHeader(source, `in highp float aClip;\nflat out highp float vClip;\n${TABLE_GLSL}`)}
+  return `${withHeader(source, `in highp float aClip;\nflat out highp float vClip;\nflat out float vFade;\nuniform highp vec2 uClipDepths;\n${TABLE_GLSL}`)}
 void main() {
   unclipped();
   vClip = 0.0;
+  vFade = 1.0;
   int slot = int(aClip + 0.5);
 
   if (slot > 0) {
     vec4 frame = clipTexel(slot, 1);
     vClip = frame.z >= 0.0 ? float(slot) : frame.w;
+    vFade = abs(frame.z) - 1.0;
 
     // Hidden, or held by a hidden frame: out of the view, so that not a pixel of it is asked
     if (frame.x < 0.0) {
       gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     }
+  }
+
+  // Out of the part of the order drawn now (setDepths)
+  if (gl_Position.z < uClipDepths.x || gl_Position.z >= uClipDepths.y) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
   }
 }
 `;
@@ -57,6 +66,7 @@ export function clippedFragment(source: string): string {
   return `${withHeader(
     source,
     `flat in highp float vClip;
+flat in float vFade;
 ${TABLE_GLSL}
 // The view's centre: its cell, and its place in it
 uniform highp vec4 uClipCentre;
@@ -72,8 +82,21 @@ float clipShare(int slot) {
     highp vec4 place = clipTexel(slot, 0);
     highp vec4 frame = clipTexel(slot, 1);
     highp vec2 corner = (place.xy - uClipCentre.xy) * ${CLIP_CELL.toFixed(1)} + (place.zw - uClipCentre.zw);
-    highp vec2 q = abs(at - corner - frame.xy * 0.5) - frame.xy * 0.5 + frame.z;
-    highp float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - frame.z;
+    highp vec2 from = at - corner - frame.xy * 0.5;
+    highp vec2 q = abs(from) - frame.xy * 0.5;
+    highp float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
+    // Each corner round over its own square, as a box's (corneredBox, board-bricks.ts)
+    highp vec4 radii = clipTexel(slot, 2);
+
+    for (int i = 0; i < 4; i++) {
+      highp vec2 gap = frame.xy * 0.5 - from * vec2(i == 1 || i == 2 ? 1.0 : -1.0, i > 1 ? 1.0 : -1.0);
+      highp float r = radii[i];
+
+      if (gap.x < r && gap.y < r) {
+        d = max(d, length(r - gap) - r);
+      }
+    }
+
     share *= clamp(0.5 - d * uClipPixels.z, 0.0, 1.0);
     slot = int(frame.w + 0.5);
   }
@@ -94,6 +117,26 @@ void main() {
 
     finalColor *= share;
   }
+
+  if (vFade < 1.0) {
+    if (vFade <= 0.0) {
+      discard;
+    }
+
+    finalColor *= vFade;
+  }
+#ifdef SOLID_PASS
+  // The pixels that hide what is under them, alone (board-styled.ts)
+  if (finalColor.a < 0.999) {
+    discard;
+  }
+#endif
+#ifdef CLEAR_PASS
+  // The others
+  if (finalColor.a >= 0.9995) {
+    discard;
+  }
+#endif
 }
 `;
 }
@@ -122,6 +165,8 @@ class BoardClips {
   private group: UniformGroup | undefined;
   private readonly centre = new Float32Array(4);
   private readonly pixels = new Float32Array([0, 0, 1]);
+  // Past both ends of the clip space: everything drawn
+  private readonly depths = new Float32Array([-2, 3]);
 
   /** The table's texture, made the first time a program asks for it. */
   get source(): BufferImageSource {
@@ -143,6 +188,7 @@ class BoardClips {
       {
         uClipCentre: { value: this.centre, type: 'vec4<f32>' },
         uClipPixels: { value: this.pixels, type: 'vec3<f32>' },
+        uClipDepths: { value: this.depths, type: 'vec2<f32>' },
       },
       // Sent to a program when it changed, not at each draw call
       { isStatic: true },
@@ -176,6 +222,22 @@ class BoardClips {
     this.centre.set(values.slice(0, 4));
     this.pixels.set(values.slice(4));
     this.view.update();
+  }
+
+  /**
+   * setDepths
+   *
+   * Args:    near, far: clip-space depths (depth.ts); none for the whole order
+   * Purpose: only what lies from `near` to `far`, excluded, is drawn until the next call: a box that
+   *          blurs what is behind it has the page drawn in parts (docs/specs/inspector-looks.md,
+   *          item 12)
+   */
+  setDepths(near = -2, far = 3): void {
+    if (near !== this.depths[0] || far !== this.depths[1]) {
+      this.depths[0] = near;
+      this.depths[1] = far;
+      this.view.update();
+    }
   }
 
   /**

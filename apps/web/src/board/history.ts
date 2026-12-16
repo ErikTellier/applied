@@ -125,6 +125,8 @@ const FIELDS: readonly (keyof BrickFields)[] = [
   // Hidden and named in the layers (docs/specs/layers-and-modes.md): undone as any other change
   'hidden',
   'name',
+  // What its look says past its other fields (docs/specs/inspector-looks.md)
+  'styleMore',
 ];
 
 // The value a field has when a brick's fields leave it out: a brick made before the portals has
@@ -150,6 +152,7 @@ const ABSENT: Partial<Record<keyof BrickFields, unknown>> = {
   layoutMore: '',
   hidden: false,
   name: '',
+  styleMore: '',
 };
 
 const ARROW_FIELDS: readonly (keyof PageArrow)[] = [
@@ -337,6 +340,7 @@ export class History implements SelectionEditor {
   /** Opens a step, unless one is open: the changes until `end()` make it. */
   begin(): void {
     this.open ??= new Map();
+    this.editor.begin?.();
   }
 
   /** Closes the step open, if any: recorded unless it changed nothing. */
@@ -349,6 +353,7 @@ export class History implements SelectionEditor {
 
     this.join(open);
     this.open = undefined;
+    this.editor.end?.();
 
     const step: Step = [];
 
@@ -603,6 +608,11 @@ export class History implements SelectionEditor {
         const fields: Partial<BrickFields> = {};
 
         for (const field of FIELDS) {
+          // Most fields are not the step's: left out before anything is worked out
+          if (goal[field] === left[field]) {
+            continue;
+          }
+
           const known = (state: BrickFields): unknown =>
             (field === 'parent' ? this.parentNow(state.parent) : state[field]) ?? ABSENT[field];
           const wanted = known(goal);

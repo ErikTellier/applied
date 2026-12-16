@@ -26,7 +26,7 @@ import {
   CornerChoices,
   FillSection,
   LayoutSection,
-  ShadowSection,
+  EffectsSection,
   StrokeSection,
   TextSection,
   type PanelProps,
@@ -112,8 +112,8 @@ export function BoxPanel({ state, edit, actions }: PanelProps): ReactElement {
       <LayoutSection state={state} edit={edit} corners />
       <FillSection state={state} edit={edit} onPicture={actions.onPictureFill} />
       <StrokeSection state={state} edit={edit} />
-      <ShadowSection state={state} edit={edit} />
-      <TextSection state={state} edit={edit} />
+      <EffectsSection state={state} actions={actions} />
+      <TextSection state={state} edit={edit} onStyle={actions.onStyle} />
     </>
   );
 }

@@ -10,6 +10,11 @@
 // drawn within a slot of the table that holds no point, and a hidden frame's slot holds none, nor
 // does that of any frame it holds, at any depth. Hiding a frame writes the slots of the frames, not
 // one of the bricks in them.
+//
+// So does an object's whole opacity (docs/specs/inspector-looks.md, item 8): a slot holds the product of
+// the opacities of its frame and of those above it, which every shader multiplies by. A brick faded
+// on its own, a frame's body among them, is drawn within a slot made for its frame and its opacity,
+// shared by all those alike. Fading a frame writes the slots of the frames in it alone.
 import { SHAPE_FRAME } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import {
@@ -18,7 +23,9 @@ import {
   PLACING_HIDDEN,
   type ChunkParents,
 } from '@applied/contracts/chunk';
+import { cornersHold, cornersIn, type Corners } from '@applied/contracts/corners';
 import { drawnLook, outline } from '@applied/contracts/look';
+import { parseStyle } from '@applied/contracts/style-more';
 import { INSTANCE_BYTES, lookAt, shapeAt } from './gpu-layout.js';
 import type { Rect } from './rect.js';
 import { corners, turnedBox, type Box } from './rotation.js';
@@ -26,8 +33,8 @@ import { corners, turnedBox, type Box } from './rotation.js';
 /** The nested clips a brick is cut by at most, the innermost ones. */
 export const MAX_CLIPS = 4;
 
-/** The floats of a slot: two texels. */
-export const CLIP_FLOATS = 8;
+/** The floats of a slot: three texels. */
+export const CLIP_FLOATS = 12;
 
 /** The cells the frames' corners are told from, in board units: exact in float32, as the place in
  * the cell is, wherever the board is. */
@@ -36,8 +43,8 @@ export const CLIP_CELL = 2_048;
 /** The slots in a row of the table's texture, and its rows at first; its rows double when full. */
 export const CLIP_ROW = 512;
 
-// A slot's columns on the CPU: the frame's x, y, width, height and radius
-const PLACE = 5;
+// A slot's columns on the CPU: the frame's x, y, width, height and its corners' four radii
+const PLACE = 8;
 
 // The deepest frames nest (the server's MAX_FRAME_DEPTH), past which a chain is not followed
 const MAX_DEPTH = 1_000;
@@ -55,10 +62,12 @@ const CORNER_POINTS = 8;
 /**
  * ClipBox
  *
- * Usage:  a clipping frame's outline on the board: its box and its corners' radius.
+ * Usage:  a clipping frame's outline on the board: its box and its corners' radius, the largest when
+ *         they differ, each then in `corners`.
  */
 export interface ClipBox extends Rect {
   radius: number;
+  corners?: Corners | undefined;
 }
 
 /** The outline that holds no point. */
@@ -101,6 +110,11 @@ export function clipHolds(clip: ClipBox, x: number, y: number): boolean {
     return false;
   }
 
+  if (clip.corners) {
+    const { minX, minY, maxX, maxY, corners: radii } = clip;
+    return cornersHold(maxX - minX, maxY - minY, radii, x - minX, y - minY);
+  }
+
   // Past the corner's centre both ways, within its circle
   const dx = Math.max(clip.minX + clip.radius - x, x - clip.maxX + clip.radius);
   const dy = Math.max(clip.minY + clip.radius - y, y - clip.maxY + clip.radius);
@@ -116,8 +130,9 @@ export function clipHolds(clip: ClipBox, x: number, y: number): boolean {
  */
 export class ClipTable {
   /** The slots, CLIP_FLOATS each, CLIP_ROW a row, as the shaders read them: the corner's cell and
-   * its place in it; then the size, the radius (-1 for a frame that does not clip) and the next
-   * frame above that clips, its slot and one (0 for none). */
+   * its place in it; then the size, the opacity of all it holds and one, below zero for a frame that
+   * does not clip, and the next frame above that clips, its slot and one (0 for none); then its four
+   * corners' radii. */
   data = new Float32Array(CLIP_ROW * CLIP_FLOATS);
   /** The slots written since clean(): from `dirtyFrom` to `dirtyTo`, excluded. */
   dirtyFrom = Infinity;
@@ -128,6 +143,8 @@ export class ClipTable {
   /** How many frames clip or are hidden, the slot of the hidden bricks among them once it is asked
    * for: 0 when every brick is seen whole. */
   clipping = 0;
+  /** How many slots are faded on their own: 0 when every object is at its full opacity. */
+  fading = 0;
 
   private count = 0;
   private places = new Float64Array(CLIP_ROW * PLACE);
@@ -137,6 +154,11 @@ export class ClipTable {
   // Whether a frame is hidden, and whether it or one above it is (told by refresh)
   private hides = new Uint8Array(CLIP_ROW);
   private gone = new Uint8Array(CLIP_ROW);
+  // The opacity of each on its own, and times those above it (told by refresh), from 0 to 1
+  private fades = new Float32Array(CLIP_ROW).fill(1);
+  private shown = new Float32Array(CLIP_ROW).fill(1);
+  // The slots of the bricks faded on their own, by their frame's slot and their opacity
+  private readonly faded = new Map<number, number>();
   // The slot the hidden bricks are drawn within, and one; 0 until one is hidden
   private nothing = 0;
   // The slots by the frames' ids, and by the references of those made here
@@ -182,7 +204,7 @@ export class ClipTable {
   get hiddenSlot(): number {
     if (this.nothing === 0) {
       this.nothing = this.added() + 1;
-      this.hang(this.nothing - 1, 0, false, true);
+      this.hang(this.nothing - 1, 0, false, true, 1);
     }
 
     return this.nothing;
@@ -208,12 +230,56 @@ export class ClipTable {
   /**
    * slotFor
    *
-   * Args:    key: a brick's; brick: the frame it is in, and whether it is hidden
-   * Returns: the slot it is drawn within, and one: its frame's, or the hidden bricks'; 0 for none,
-   *          or while a drag holds the brick and not its frame: it is then seen whole
+   * Args:    key: a brick's; brick: the frame it is in, whether it is hidden, and its style, for its
+   *          own opacity
+   * Returns: the slot it is drawn within, and one: its frame's, that of the bricks of the frame faded
+   *          as it is, or the hidden bricks'; 0 for none, or while a drag holds the brick and not
+   *          its frame: it is then seen whole
    */
-  slotFor(key: string, brick: Pick<BrickFields, 'parent' | 'hidden'>): number {
-    return brick.hidden === true ? this.hiddenSlot : this.frameSlot(key, brick.parent);
+  slotFor(key: string, brick: Pick<BrickFields, 'parent' | 'hidden' | 'styleMore'>): number {
+    return brick.hidden === true
+      ? this.hiddenSlot
+      : this.fadedSlot(this.frameSlot(key, brick.parent), brick.styleMore);
+  }
+
+  // The slot of the bricks of a frame with a style's opacity, made when none has it yet; the frame's
+  // own for a brick at its full opacity
+  private fadedSlot(within: number, styleMore: string | undefined): number {
+    const opacity = opacityIn(styleMore);
+
+    if (opacity === 100) {
+      return within;
+    }
+
+    const key = within * 101 + opacity;
+    const known = this.faded.get(key);
+
+    if (known !== undefined) {
+      return known;
+    }
+
+    const slot = this.added() + 1;
+    this.hang(slot - 1, within, false, false, opacity / 100);
+    this.faded.set(key, slot);
+
+    return slot;
+  }
+
+  /**
+   * fadeOf
+   *
+   * Args:    slot: a slot and one, as slotFor gives it
+   * Returns: the opacity of what is drawn within it, from 0 to 1: what the shaders multiply by, for
+   *          what the browser and PixiJS draw themselves
+   */
+  fadeOf(slot: number): number {
+    if (slot === 0 || this.fading === 0) {
+      return 1;
+    }
+
+    this.refresh();
+
+    return this.shown[slot - 1] ?? 1;
   }
 
   private frameSlot(key: string, parent: BrickFields['parent']): number {
@@ -234,19 +300,28 @@ export class ClipTable {
       const was = id === undefined ? this.byRef.get(key) : this.byId.get(id);
 
       if (was !== undefined) {
-        this.hang(was, 0, false, false);
+        this.hang(was, 0, false, false, 1);
       }
 
       return;
     }
 
     const slot = this.slotOf(key) - 1;
-    this.place(slot, fields.x, fields.y, fields.width, fields.height, fields.look ?? 0);
+    this.place(
+      slot,
+      fields.x,
+      fields.y,
+      fields.width,
+      fields.height,
+      fields.look ?? 0,
+      fields.styleMore,
+    );
     this.hang(
       slot,
       this.frameSlot(key, fields.parent),
       fields.clip === true,
       fields.hidden === true,
+      opacityIn(fields.styleMore) / 100,
     );
   }
 
@@ -303,6 +378,7 @@ export class ClipTable {
       const slot = this.slotOf(id) - 1;
       const own = parents?.index[entry] === i;
       const placing = own ? (parents.placing[entry] ?? 0) : 0;
+      const style = own ? parents.style[entry] : undefined;
       this.place(
         slot,
         chunk.cx * CHUNK_SIZE + (floats[at] ?? 0),
@@ -310,12 +386,14 @@ export class ClipTable {
         floats[at + 2] ?? 0,
         floats[at + 3] ?? 0,
         lookAt(shorts, i),
+        style,
       );
       this.hang(
         slot,
         own ? this.slotOf(parents.id[entry]) : 0,
         (placing & PLACING_CLIP) !== 0,
         (placing & PLACING_HIDDEN) !== 0,
+        opacityIn(style) / 100,
       );
     }
   }
@@ -325,14 +403,19 @@ export class ClipTable {
    *
    * Args:    parents: a chunk's; count: its bricks
    * Returns: the slot each brick is drawn within and one, 0 for none; undefined when no frame holds
-   *          any and none is hidden
+   *          any and none is hidden nor faded
    */
   chunkSlots(
     parents: ChunkParents | undefined,
     count: number,
   ): Float32Array<ArrayBuffer> | undefined {
     if (
-      !parents?.id.some((id, n) => id !== 0 || ((parents.placing[n] ?? 0) & PLACING_HIDDEN) !== 0)
+      !parents?.id.some(
+        (id, n) =>
+          id !== 0 ||
+          ((parents.placing[n] ?? 0) & PLACING_HIDDEN) !== 0 ||
+          opacityIn(parents.style[n]) !== 100,
+      )
     ) {
       return undefined;
     }
@@ -341,7 +424,9 @@ export class ClipTable {
 
     for (let n = 0; n < parents.index.length; n += 1) {
       const hidden = ((parents.placing[n] ?? 0) & PLACING_HIDDEN) !== 0;
-      slots[parents.index[n] ?? 0] = hidden ? this.hiddenSlot : this.slotOf(parents.id[n]);
+      slots[parents.index[n] ?? 0] = hidden
+        ? this.hiddenSlot
+        : this.fadedSlot(this.slotOf(parents.id[n]), parents.style[n]);
     }
 
     return slots;
@@ -373,8 +458,9 @@ export class ClipTable {
   /**
    * refresh
    *
-   * Purpose: each slot's next clip above, and whether it holds nothing at all, worked out again when
-   *          a frame changed holder or clip, was hidden or shown: before `data` is read
+   * Purpose: each slot's next clip above, its opacity times those above, and whether it holds nothing
+   *          at all, worked out again when a frame changed holder, clip or opacity, was hidden or
+   *          shown: before `data` is read
    */
   refresh(): void {
     if (this.linked) {
@@ -397,12 +483,32 @@ export class ClipTable {
       const gone = this.underHidden(slot) ? 1 : 0;
       const next = gone === 0 && above !== 0 && this.clips[above - 1] === 1 ? above : 0;
 
-      if (this.data[slot * CLIP_FLOATS + 7] !== next || this.gone[slot] !== gone) {
+      const shown = this.fading === 0 ? 1 : Math.fround(this.fadeDown(slot));
+
+      if (
+        this.data[slot * CLIP_FLOATS + 7] !== next ||
+        this.gone[slot] !== gone ||
+        this.shown[slot] !== shown
+      ) {
         this.gone[slot] = gone;
+        this.shown[slot] = shown;
         this.data[slot * CLIP_FLOATS + 7] = next;
         this.outlined(slot);
       }
     }
+  }
+
+  // A slot's opacity times those of the slots above it
+  private fadeDown(slot: number): number {
+    let at = slot + 1;
+    let product = 1;
+
+    for (let depth = 0; at !== 0 && depth < MAX_DEPTH; depth += 1) {
+      product *= this.fades[at - 1] ?? 1;
+      at = this.parents[at - 1] ?? 0;
+    }
+
+    return product;
   }
 
   // Whether a slot or one above it is hidden, however far
@@ -464,7 +570,7 @@ export class ClipTable {
         minY: y,
         maxX: x + (this.places[p + 2] ?? 0),
         maxY: y + (this.places[p + 3] ?? 0),
-        radius: this.places[p + 4] ?? 0,
+        ...this.roundingOf(p),
       });
       at = this.data[(at - 1) * CLIP_FLOATS + 7] ?? 0;
     }
@@ -498,20 +604,33 @@ export class ClipTable {
     return 0;
   }
 
-  /** The frames that clip or are hidden, by their names: `#id`, or the reference they were made by. */
+  // A slot's corners as an outline holds them: one radius, or the largest and the four
+  private roundingOf(p: number): Pick<ClipBox, 'radius' | 'corners'> {
+    const corners: Corners = [
+      this.places[p + 4] ?? 0,
+      this.places[p + 5] ?? 0,
+      this.places[p + 6] ?? 0,
+      this.places[p + 7] ?? 0,
+    ];
+    const radius = Math.max(...corners);
+
+    return corners.every((corner) => corner === radius) ? { radius } : { radius, corners };
+  }
+
+  /** The frames that clip, are hidden or faded, by their names: `#id`, or the reference they were made by. */
   *clippingFrames(): IterableIterator<string> {
-    if (this.clipping === 0) {
+    if (this.clipping === 0 && this.fading === 0) {
       return;
     }
 
     for (const [id, slot] of this.byId) {
-      if (this.clips[slot] === 1 || this.hides[slot] === 1) {
+      if (this.clips[slot] === 1 || this.hides[slot] === 1 || this.fades[slot] !== 1) {
         yield `#${String(id)}`;
       }
     }
 
     for (const [key, slot] of this.byRef) {
-      if (this.clips[slot] === 1 || this.hides[slot] === 1) {
+      if (this.clips[slot] === 1 || this.hides[slot] === 1 || this.fades[slot] !== 1) {
         yield key;
       }
     }
@@ -525,17 +644,25 @@ export class ClipTable {
     width: number,
     height: number,
     look: number,
+    styleMore: string | undefined,
   ): void {
     const p = slot * PLACE;
     const at = slot * CLIP_FLOATS;
-    const radius = clipRadius({ x, y, width, height }, look);
+    const asked = parseStyle(styleMore).corners;
+    const one = asked ? 0 : clipRadius({ x, y, width, height }, look);
+    const [tl, tr, br, bl]: Corners = asked
+      ? cornersIn(width, height, asked)
+      : [one, one, one, one];
 
     if (
       this.places[p] === x &&
       this.places[p + 1] === y &&
       this.places[p + 2] === width &&
       this.places[p + 3] === height &&
-      this.places[p + 4] === radius
+      this.places[p + 4] === tl &&
+      this.places[p + 5] === tr &&
+      this.places[p + 6] === br &&
+      this.places[p + 7] === bl
     ) {
       return;
     }
@@ -544,7 +671,10 @@ export class ClipTable {
     this.places[p + 1] = y;
     this.places[p + 2] = width;
     this.places[p + 3] = height;
-    this.places[p + 4] = radius;
+    this.places[p + 4] = tl;
+    this.places[p + 5] = tr;
+    this.places[p + 6] = br;
+    this.places[p + 7] = bl;
     const cellX = Math.floor(x / CLIP_CELL);
     const cellY = Math.floor(y / CLIP_CELL);
     this.data[at] = cellX;
@@ -554,15 +684,21 @@ export class ClipTable {
     this.outlined(slot);
   }
 
-  // What the shaders cut by: a frame's size and radius, -1 when it does not clip; no point of what
-  // holds nothing
+  // What the shaders cut and fade by: a frame's size, its opacity and one, below zero when it does not
+  // clip, and its corners; no point of what holds nothing
   private outlined(slot: number): void {
     const p = slot * PLACE;
     const at = slot * CLIP_FLOATS;
     const gone = this.gone[slot] === 1;
     this.data[at + 4] = gone ? NO_SIDE : (this.places[p + 2] ?? 0);
     this.data[at + 5] = gone ? NO_SIDE : (this.places[p + 3] ?? 0);
-    this.data[at + 6] = gone ? 0 : this.clips[slot] === 1 ? (this.places[p + 4] ?? 0) : -1;
+    const shown = 1 + (this.shown[slot] ?? 1);
+    this.data[at + 6] = gone || this.clips[slot] === 1 ? shown : -shown;
+
+    for (let corner = 0; corner < 4; corner += 1) {
+      this.data[at + 8 + corner] = this.places[p + 4 + corner] ?? 0;
+    }
+
     this.written(slot);
   }
 
@@ -583,8 +719,8 @@ export class ClipTable {
     this.version += 1;
   }
 
-  // The frame above a frame, whether it clips and whether it is hidden
-  private hang(slot: number, parent: number, clip: boolean, hidden: boolean): void {
+  // The frame above a frame, whether it clips, whether it is hidden and its own opacity
+  private hang(slot: number, parent: number, clip: boolean, hidden: boolean, fade: number): void {
     const was = this.clips[slot] === 1 || this.hides[slot] === 1;
 
     if (
@@ -592,6 +728,7 @@ export class ClipTable {
       (this.clips[slot] === 1) === clip &&
       (this.hides[slot] === 1) === hidden
     ) {
+      this.fade(slot, fade);
       return;
     }
 
@@ -600,8 +737,29 @@ export class ClipTable {
     this.hides[slot] = hidden ? 1 : 0;
     this.clipping += (clip || hidden ? 1 : 0) - (was ? 1 : 0);
     this.linked = false;
+    this.fade(slot, fade);
     this.outlined(slot);
     this.structure += 1;
+  }
+
+  // A slot's own opacity; which arrows lie within it is told again only when it is first faded, or
+  // no longer is
+  private fade(slot: number, fade: number): void {
+    const was = this.fades[slot] ?? 1;
+    const now = Math.fround(fade);
+
+    if (was === now) {
+      return;
+    }
+
+    this.fades[slot] = now;
+    this.linked = false;
+    this.version += 1;
+
+    if ((was === 1) !== (now === 1)) {
+      this.fading += now === 1 ? -1 : 1;
+      this.structure += 1;
+    }
   }
 
   // Room for the slots in use, whole rows
@@ -617,22 +775,33 @@ export class ClipTable {
     const clips = new Uint8Array(size);
     const hides = new Uint8Array(size);
     const gone = new Uint8Array(size);
+    const fades = new Float32Array(size).fill(1);
+    const shown = new Float32Array(size).fill(1);
     data.set(this.data);
     places.set(this.places);
     parents.set(this.parents);
     clips.set(this.clips);
     hides.set(this.hides);
     gone.set(this.gone);
+    fades.set(this.fades);
+    shown.set(this.shown);
     this.data = data;
     this.places = places;
     this.parents = parents;
     this.clips = clips;
     this.hides = hides;
     this.gone = gone;
+    this.fades = fades;
+    this.shown = shown;
   }
 }
 
 const NO_CLIPS: readonly ClipBox[] = [];
+
+// A style's whole opacity, in percent: 100 for none. Most styles have none, told without reading them
+function opacityIn(styleMore: string | undefined): number {
+  return !styleMore?.includes('opacity:') ? 100 : (parseStyle(styleMore).opacity ?? 100);
+}
 
 // A saved brick's id from its key (`#id`), undefined for a reference
 function savedId(key: string): number | undefined {
@@ -766,17 +935,19 @@ function polygonOf(clip: ClipBox): { x: number; y: number }[] {
     ];
   }
 
+  const [tl, tr, br, bl] = clip.corners ?? [radius, radius, radius, radius];
   const centres = [
-    { x: minX + radius, y: minY + radius },
-    { x: maxX - radius, y: minY + radius },
-    { x: maxX - radius, y: maxY - radius },
-    { x: minX + radius, y: maxY - radius },
+    { x: minX + tl, y: minY + tl, r: tl },
+    { x: maxX - tr, y: minY + tr, r: tr },
+    { x: maxX - br, y: maxY - br, r: br },
+    { x: minX + bl, y: maxY - bl, r: bl },
   ];
 
-  return centres.flatMap((centre, quarter) =>
-    Array.from({ length: CORNER_POINTS + 1 }, (_, i) => {
+  return centres.flatMap(({ x, y, r }, quarter) =>
+    // A square corner is one point
+    Array.from({ length: r === 0 ? 1 : CORNER_POINTS + 1 }, (_, i) => {
       const angle = Math.PI + (quarter + i / CORNER_POINTS) * (Math.PI / 2);
-      return { x: centre.x + radius * Math.cos(angle), y: centre.y + radius * Math.sin(angle) };
+      return { x: x + r * Math.cos(angle), y: y + r * Math.sin(angle) };
     }),
   );
 }

@@ -10,10 +10,12 @@
 // view does no atlas work, and the texture is sent again only when a cell was written in.
 // Positions are from the live layer's origin, so they stay small and precise; the instances are
 // sent to the GPU only when they changed. An icon's shadow (docs/specs/shadow-and-image-fill.md)
-// is its silhouette's, not its square's, which nothing shows: a second draw over the same
-// instances, made only while an icon in view has one, blurs its cell's coverage.
+// is its silhouette's, not its square's, which nothing shows: a second draw, made only while an
+// icon in view has one, blurs its cell's coverage, one instance a shadow
+// (docs/specs/inspector-looks.md, item 10), each the icon's with the shadow in it.
 import { NO_SHADOW } from '@applied/contracts/brick';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
+import { FLIP_ACROSS, FLIP_DOWN, parseStyle, type StyleMore } from '@applied/contracts/style-more';
 import {
   Buffer,
   BufferUsage,
@@ -26,9 +28,10 @@ import {
   State,
   Texture,
 } from 'pixi.js';
-import type { ChunkIcons } from './chunk-load.js';
+import { parentAtIndex, type ChunkIcons } from './chunk-load.js';
 import { clippedFragment, clippedVertex, clipResources } from './clips-glsl.js';
 import { DEPTH_GLSL } from './depth.js';
+import { effectsOf, type Shade } from './effect-kinds.js';
 import { angleAt, COLOR_OFFSET, INSTANCE_BYTES, shadowAt } from './gpu-layout.js';
 import {
   ATLAS_SIDE,
@@ -55,10 +58,11 @@ import { isIcon, type BakedChunk, type LiveLayer } from './live-layer.js';
 import { boardPaints, PALETTES_GLSL } from './palette-glsl.js';
 import type { Rect } from './rect.js';
 import { SHADOW_REACH } from './shadows.js';
+import { stylesOf } from './style-table.js';
 
 /**
  * The bytes of an icon's instance: its box, angle, rank, its cell, and its style (its colour,
- * whether its cell is thresholded, whether it is tinted, a byte spare) and its shadow, packed as
+ * whether its cell is thresholded, whether it is tinted, its shadow's opacity) and its shadow, packed as
  * board.brick.ts packs it.
  */
 export const ICON_INSTANCE_BYTES = 52;
@@ -66,6 +70,11 @@ const ICON_FLOATS = ICON_INSTANCE_BYTES / 4;
 
 // The word of an instance its shadow is, its last
 const SHADOW_WORD = ICON_FLOATS - 2;
+
+// The word of an instance its style is
+const STYLE_WORD = 10;
+
+const NO_DROPS: readonly Shade[] = [];
 
 // Where the slot of its frame lies (clips.ts)
 const CLIP_WORD = ICON_FLOATS - 1;
@@ -195,6 +204,7 @@ void main() {
   vSdf = aStyle.g;
   vShadow = vec3(drop, shadow.z);
   vShade = paintAt(COLOR_ROW, int(shadow.w));
+  vShade.a *= floor(aStyle.a * 255.0 + 0.5) / 100.0;
 }
 `);
 
@@ -249,6 +259,17 @@ void main() {
 }
 `);
 
+// Instances to draw, those last sent to the GPU, and the geometry drawing them
+interface Batch {
+  data: Float32Array<ArrayBuffer>;
+  bytes: Uint8Array;
+  words: Uint32Array;
+  sent: Uint32Array;
+  sentCount: number;
+  count: number;
+  geometry: Geometry;
+}
+
 // The draws of the atlas's worker waiting for their answer
 interface Waiting {
   resolve: (bitmap: ImageBitmap) => void;
@@ -268,15 +289,10 @@ export class BoardIcons {
   private readonly context: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
   private readonly source: CanvasSource;
   private readonly mesh: Mesh<Geometry, Shader>;
-  // The shadows of the same instances, made at the first icon with one; how many have one
+  private readonly icons = batch();
+  // Their shadows, one an instance, made at the first icon with one
+  private shadows: Batch | undefined;
   private shadowMesh: Mesh<Geometry, Shader> | undefined;
-  private shadowed = 0;
-  private data: Float32Array<ArrayBuffer> = new Float32Array(64 * ICON_FLOATS);
-  private bytes = new Uint8Array(this.data.buffer);
-  private words = new Uint32Array(this.data.buffer);
-  private sent = new Uint32Array(64 * ICON_FLOATS);
-  private sentCount = 0;
-  private count = 0;
   // The sets loaded (null: a cloud pack not built), and those asked for
   private readonly sets = new Map<IconSetId, IconSet | null>();
   private readonly asked = new Set<IconSetId>();
@@ -292,7 +308,13 @@ export class BoardIcons {
   // A chunk's instances as floats and bytes, made once a chunk
   private readonly views = new WeakMap<
     ArrayBuffer,
-    { floats: Float32Array; bytes: Uint8Array; shorts: Uint16Array; words: Uint32Array }
+    {
+      floats: Float32Array;
+      bytes: Uint8Array;
+      shorts: Uint16Array;
+      words: Uint32Array;
+      styles: ReadonlyMap<number, StyleMore> | undefined;
+    }
   >();
 
   constructor(
@@ -353,8 +375,12 @@ export class BoardIcons {
     this.right = rect.maxX - origin.x;
     this.bottom = rect.maxY - origin.y;
     this.pixels = scale * ratio;
-    this.count = 0;
-    this.shadowed = 0;
+    this.icons.count = 0;
+
+    if (this.shadows) {
+      this.shadows.count = 0;
+    }
+
     this.atlas.begin();
 
     for (const { cx, cy } of squares) {
@@ -383,19 +409,22 @@ export class BoardIcons {
         fields.color,
         fields.shadow ?? NO_SHADOW,
         brick.clip,
+        parseStyle(fields.styleMore).flip ?? 0,
+        effectsOf(fields.styleMore).drops,
       );
     }
 
     this.writeCells();
-    this.send();
+    send(this.icons);
+    this.mesh.renderable = this.icons.count > 0;
     this.showShadows();
 
-    return (this.count > 0 ? 1 : 0) + (this.shadowed > 0 ? 1 : 0);
+    return (this.icons.count > 0 ? 1 : 0) + ((this.shadows?.count ?? 0) > 0 ? 1 : 0);
   }
 
   /** The icons drawn on the last frame. */
   get drawn(): number {
-    return this.count;
+    return this.icons.count;
   }
 
   /** The atlas's cells held or being drawn. */
@@ -423,11 +452,12 @@ export class BoardIcons {
         bytes: new Uint8Array(chunk.instances),
         shorts: new Uint16Array(chunk.instances),
         words: new Uint32Array(chunk.instances),
+        styles: stylesOf(chunk.parents),
       };
       this.views.set(chunk.instances, views);
     }
 
-    const { floats, bytes, shorts, words } = views;
+    const { floats, bytes, shorts, words, styles } = views;
     const chunkX = chunk.cx * CHUNK_SIZE - origin.x;
     const chunkY = chunk.cy * CHUNK_SIZE - origin.y;
 
@@ -451,6 +481,10 @@ export class BoardIcons {
         bytes[at * 4 + COLOR_OFFSET] ?? 0,
         shadowAt(words, i),
         chunk.frames?.[i] ?? 0,
+        styles?.get(i)?.flip ?? 0,
+        chunk.parents
+          ? effectsOf(chunk.parents.style[parentAtIndex(chunk.parents, i)]).drops
+          : NO_DROPS,
       );
     }
   }
@@ -467,10 +501,14 @@ export class BoardIcons {
     color: number,
     shadow: number,
     clip: number,
+    flip: number,
+    drops: readonly Shade[],
   ): void {
     // The circle holding the icon's cell turned, against the view, widened by its shadow's reach
     const half = Math.max(width, height) / CELL_ICON_SHARE / 2;
-    const reach = half * Math.SQRT2 + (shadow === NO_SHADOW ? 0 : SHADOW_REACH * Math.SQRT2);
+    const reach =
+      half * Math.SQRT2 +
+      (shadow === NO_SHADOW && drops.length === 0 ? 0 : SHADOW_REACH * Math.SQRT2);
     const cx = x + width / 2;
     const cy = y + height / 2;
 
@@ -498,28 +536,41 @@ export class BoardIcons {
       return;
     }
 
-    if ((this.count + 1) * ICON_FLOATS > this.data.length) {
-      const grown = new Float32Array(this.data.length * 2);
-      grown.set(this.data);
-      this.data = grown;
-      this.bytes = new Uint8Array(grown.buffer);
-      this.words = new Uint32Array(grown.buffer);
-    }
-
-    writeIcon(this.data, this.count * ICON_FLOATS, x, y, width, height, angle, rank);
+    const icons = this.icons;
+    const at = room(icons);
+    writeIcon(icons.data, at, x, y, width, height, angle, rank);
     writeCell(
-      this.data,
-      this.bytes,
-      this.count * ICON_FLOATS,
+      icons.data,
+      icons.bytes,
+      at,
       cell,
       color,
       cellThresholded(cell, icon?.kind ?? 'stroke'),
       iconTinted(icon, color),
+      flip,
     );
-    this.words[this.count * ICON_FLOATS + SHADOW_WORD] = shadow;
-    this.data[this.count * ICON_FLOATS + CLIP_WORD] = clip;
-    this.shadowed += shadow === NO_SHADOW ? 0 : 1;
-    this.count += 1;
+    icons.data[at + CLIP_WORD] = clip;
+
+    if (shadow !== NO_SHADOW) {
+      this.drawShadow(at, shadow, 100);
+    }
+
+    for (const drop of drops) {
+      this.drawShadow(at, drop.packed, drop.opacity);
+    }
+  }
+
+  // A shadow of the icon written at `from`: its instance, with the shadow and its opacity
+  private drawShadow(from: number, shadow: number, opacity: number): void {
+    const shadows = (this.shadows ??= batch());
+    const at = room(shadows);
+
+    for (let word = 0; word < ICON_FLOATS; word += 1) {
+      shadows.words[at + word] = this.icons.words[from + word] ?? 0;
+    }
+
+    shadows.words[at + SHADOW_WORD] = shadow;
+    shadows.bytes[(at + STYLE_WORD) * 4 + 3] = opacity;
   }
 
   // A set asked for once, a frame asked for when it is in
@@ -603,37 +654,21 @@ export class BoardIcons {
     this.source.update();
   }
 
-  // The instances sent, when they changed
-  private send(): void {
-    const count = this.count;
-    const floats = count * ICON_FLOATS;
-    const buffer = this.mesh.geometry.getBuffer('aRect');
-
-    if (buffer.data !== this.data) {
-      buffer.data = this.data;
-    } else if (count !== this.sentCount || !sameWords(this.words, this.sent, floats)) {
-      buffer.update();
-    }
-
-    if (this.sent.length < this.words.length) {
-      this.sent = new Uint32Array(this.words.length);
-    }
-
-    this.sent.set(this.words.subarray(0, floats));
-    this.sentCount = count;
-    this.mesh.geometry.instanceCount = count;
-    this.mesh.renderable = count > 0;
-  }
-
   // The shadows drawn while some icon in view has one, after the icons: each falls on those under
   // its own, and hides nothing (no depth written)
   private showShadows(): void {
-    if (this.shadowed > 0 && !this.shadowMesh) {
+    if (!this.shadows) {
+      return;
+    }
+
+    send(this.shadows);
+
+    if (!this.shadowMesh) {
       const state = State.for2d();
       state.depthTest = true;
       state.depthMask = false;
       this.shadowMesh = new Mesh({
-        geometry: this.mesh.geometry,
+        geometry: this.shadows.geometry,
         shader: new Shader({
           glProgram: GlProgram.from({ vertex: SHADOW_VERTEX, fragment: SHADOW_FRAGMENT }),
           resources: {
@@ -648,41 +683,10 @@ export class BoardIcons {
       this.layer.addChild(this.shadowMesh);
     }
 
-    if (this.shadowMesh) {
-      this.shadowMesh.renderable = this.shadowed > 0;
-    }
+    this.shadowMesh.renderable = this.shadows.count > 0;
   }
 
   private makeMesh(texture: Texture): Mesh<Geometry, Shader> {
-    const buffer = new Buffer({
-      data: this.data,
-      usage: BufferUsage.VERTEX | BufferUsage.COPY_DST,
-    });
-    const instanced = (format: 'float32x4' | 'unorm8x4' | 'float32', offset: number) => ({
-      buffer,
-      format,
-      stride: ICON_INSTANCE_BYTES,
-      offset,
-      instance: true,
-    });
-    const geometry = new Geometry({
-      attributes: {
-        aPosition: {
-          buffer: new Buffer({ data: QUAD_CORNERS, usage: BufferUsage.VERTEX }),
-          format: 'float32x2',
-        },
-        aRect: instanced('float32x4', 0),
-        aAngle: instanced('float32', 16),
-        aRank: instanced('float32', 20),
-        aCell: instanced('float32x4', 24),
-        aStyle: instanced('unorm8x4', 40),
-        // Read by the shadows' program alone
-        aShadow: instanced('unorm8x4', SHADOW_WORD * 4),
-        aClip: instanced('float32', CLIP_WORD * 4),
-      },
-      indexBuffer: new Buffer({ data: QUAD_TRIANGLES, usage: BufferUsage.INDEX }),
-      instanceCount: 0,
-    });
     const shader = new Shader({
       glProgram: GlProgram.from({ vertex: VERTEX, fragment: FRAGMENT }),
       resources: {
@@ -696,11 +700,93 @@ export class BoardIcons {
     const state = State.for2d();
     state.depthTest = true;
     state.depthMask = true;
-    const mesh = new Mesh({ geometry, shader, state });
+    const mesh = new Mesh({ geometry: this.icons.geometry, shader, state });
     mesh.renderable = false;
 
     return mesh;
   }
+}
+
+// Room for instances, and the geometry drawing them
+function batch(): Batch {
+  const data = new Float32Array(64 * ICON_FLOATS);
+  const buffer = new Buffer({
+    data,
+    usage: BufferUsage.VERTEX | BufferUsage.COPY_DST,
+  });
+  const instanced = (format: 'float32x4' | 'unorm8x4' | 'float32', offset: number) => ({
+    buffer,
+    format,
+    stride: ICON_INSTANCE_BYTES,
+    offset,
+    instance: true,
+  });
+  const geometry = new Geometry({
+    attributes: {
+      aPosition: {
+        buffer: new Buffer({ data: QUAD_CORNERS, usage: BufferUsage.VERTEX }),
+        format: 'float32x2',
+      },
+      aRect: instanced('float32x4', 0),
+      aAngle: instanced('float32', 16),
+      aRank: instanced('float32', 20),
+      aCell: instanced('float32x4', 24),
+      aStyle: instanced('unorm8x4', 40),
+      // Read by the shadows' program alone
+      aShadow: instanced('unorm8x4', SHADOW_WORD * 4),
+      aClip: instanced('float32', CLIP_WORD * 4),
+    },
+    indexBuffer: new Buffer({ data: QUAD_TRIANGLES, usage: BufferUsage.INDEX }),
+    instanceCount: 0,
+  });
+
+  return {
+    data,
+    bytes: new Uint8Array(data.buffer),
+    words: new Uint32Array(data.buffer),
+    sent: new Uint32Array(64 * ICON_FLOATS),
+    sentCount: 0,
+    count: 0,
+    geometry,
+  };
+}
+
+// One more instance in a batch, which grows when it is full: its first float
+function room(to: Batch): number {
+  const at = to.count * ICON_FLOATS;
+
+  if (at + ICON_FLOATS > to.data.length) {
+    const grown = new Float32Array(to.data.length * 2);
+    const words = new Uint32Array(grown.buffer);
+    words.set(to.words);
+    to.data = grown;
+    to.bytes = new Uint8Array(grown.buffer);
+    to.words = words;
+  }
+
+  to.count += 1;
+
+  return at;
+}
+
+// A batch's instances sent, when they changed
+function send(of: Batch): void {
+  const floats = of.count * ICON_FLOATS;
+  const buffer = of.geometry.getBuffer('aRect');
+
+  if (buffer.data !== of.data) {
+    buffer.data = of.data;
+  } else if (of.count !== of.sentCount || !sameWords(of.words, of.sent, floats)) {
+    buffer.update();
+  }
+
+  if (of.sent.length < of.words.length) {
+    of.sent = new Uint32Array(of.words.length);
+  }
+
+  of.sent.set(of.words.subarray(0, floats));
+  of.sentCount = of.count;
+  of.geometry.instanceCount = of.count;
 }
 
 // An icon's box, angle and rank written at `at`
@@ -760,6 +846,8 @@ async function decodeImageCell(svg: string, level: number): Promise<ImageBitmap>
  *   - cell:          its cell; color: its brick's colour
  *   - thresholded:   whether its cell's coverage is thresholded (cellThresholded)
  *   - tinted:        whether it is drawn in its colour, else in its cell's own colours
+ *   - flip:          whether it is mirrored (docs/specs/inspector-looks.md, item 6), FLIP_ bits: its
+ *                    cell is read from its other side, by its shadow too
  *
  * Purpose: an icon's cell and style written into its instance (exported for its tests)
  */
@@ -771,11 +859,14 @@ export function writeCell(
   color: number,
   thresholded: boolean,
   tinted: boolean,
+  flip = 0,
 ): void {
-  target[at + 6] = cell.u0;
-  target[at + 7] = cell.v0;
-  target[at + 8] = cell.u1;
-  target[at + 9] = cell.v1;
+  const across = (flip & FLIP_ACROSS) !== 0;
+  const down = (flip & FLIP_DOWN) !== 0;
+  target[at + 6] = across ? cell.u1 : cell.u0;
+  target[at + 7] = down ? cell.v1 : cell.v0;
+  target[at + 8] = across ? cell.u0 : cell.u1;
+  target[at + 9] = down ? cell.v0 : cell.v1;
   const b = (at + 10) * 4;
   bytes[b] = color;
   bytes[b + 1] = thresholded ? 255 : 0;

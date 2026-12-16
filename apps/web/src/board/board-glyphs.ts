@@ -31,6 +31,7 @@ import {
 } from 'pixi.js';
 import { clippedFragment, clippedVertex, clipResources } from './clips-glsl.js';
 import { DEPTH_GLSL } from './depth.js';
+import { PAGE_PX } from './glyph-pages.js';
 import { boardPaints, PALETTES_GLSL } from './palette-glsl.js';
 import { COLOR_STEP, GLYPH_CLIP, GLYPH_FLOATS, GLYPH_RANK, PAGE_STEP } from './text-glyphs.js';
 import { TITLE_MAX_GROWTH, TITLE_MIN_PX } from './text-layout.js';
@@ -40,6 +41,10 @@ const QUAD_CORNERS = Float32Array.of(0, 0, 1, 0, 1, 1, 0, 1);
 const QUAD_TRIANGLES = Uint16Array.of(0, 1, 2, 0, 2, 3);
 
 const GLYPH_BYTES = GLYPH_FLOATS * 4;
+
+// Wider on its page than the solid patch a rule samples (4 px), narrower than any letter's cell, its
+// margins within it (12 px and more, brick-font.ts)
+const SOLID_SPAN = 8 / PAGE_PX;
 
 // The title sizes, for the vertex shader
 const TEXT_SIZES_GLSL = TEXT_SIZES.map((size) => size.toFixed(1)).join(', ');
@@ -89,7 +94,17 @@ void main() {
     ? paintAt(TEXT_ROW, index)
     : (uInkRow < 1.5 ? paintAt(COLOR_ROW, index) : vec4(uInk, 1.0));
   mat3 model = uWorldTransformMatrix * uTransformMatrix;
-  vec2 corner = aGlyph.xy + aPosition * aGlyph.zw;
+  vec4 box = aGlyph;
+
+  // A rule, the solid patch stretched (no letter is as narrow on its page): thinner than a pixel it
+  // would fall between two rows of the screen, so it is a pixel thick, and as much lighter
+  if (uv.z - uv.x < ${SOLID_SPAN.toFixed(6)} && box.w * uZoom < 1.0) {
+    vInk.a *= max(box.w * uZoom, 0.5);
+    box.y += (box.w - 1.0 / uZoom) * 0.5;
+    box.w = 1.0 / uZoom;
+  }
+
+  vec2 corner = box.xy + aPosition * box.zw;
 
   if (aTurn.z < -0.5) {
     // A frame's title: its size code and its frame's width packed as -(1 + code + 256 × width);

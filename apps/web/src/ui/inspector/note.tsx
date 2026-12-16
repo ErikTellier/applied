@@ -5,7 +5,7 @@ import type { ReactElement } from 'react';
 import {
   FillSection,
   LayoutSection,
-  ShadowSection,
+  EffectsSection,
   StrokeSection,
   TextSection,
   type PanelProps,
@@ -17,14 +17,14 @@ import {
  * Args:    see PanelProps
  * Returns: a note's sections in the canvas's order
  */
-export function NotePanel({ state, edit }: PanelProps): ReactElement {
+export function NotePanel({ state, edit, actions }: PanelProps): ReactElement {
   return (
     <>
       <LayoutSection state={state} edit={edit} />
       <FillSection state={state} edit={edit} dots />
       <StrokeSection state={state} edit={edit} />
-      <ShadowSection state={state} edit={edit} />
-      <TextSection state={state} edit={edit} />
+      <EffectsSection state={state} actions={actions} />
+      <TextSection state={state} edit={edit} onStyle={actions.onStyle} />
     </>
   );
 }

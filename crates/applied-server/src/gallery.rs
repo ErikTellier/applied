@@ -29,6 +29,9 @@ pub const POC_TITLE: &str = "Visual POC";
 // The calls that draw it: its page's style, then its changes
 const POC: &str = include_str!("gallery-poc.json");
 
+// Where those calls name its photo
+const PICTURE: &str = "{picture}";
+
 // FNV-1a, 64 bits: a stable hash, the same in every build of the same gallery
 const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
@@ -82,20 +85,70 @@ pub fn seed_gallery(
     Ok(summary)
 }
 
+// The proof of concept's photo: a sun low over dunes, each ridge with its ripples so that a blur over
+// it is seen, the same every time
+fn landscape() -> Vec<u8> {
+    let mix = |from: [f64; 3], to: [f64; 3], share: f64| {
+        let share = share.clamp(0.0, 1.0);
+        image::Rgb([0, 1, 2].map(|c| (from[c] + (to[c] - from[c]) * share).round() as u8))
+    };
+    let picture = image::RgbImage::from_fn(1050, 540, |column, row| {
+        let (x, y) = (f64::from(column), f64::from(row));
+
+        for (top, height, wave, dark) in [
+            (430.0, 46.0, 170.0, [96.0, 44.0, 58.0]),
+            (360.0, 40.0, 230.0, [168.0, 78.0, 66.0]),
+            (300.0, 26.0, 310.0, [214.0, 122.0, 86.0]),
+        ] {
+            let ridge = top + height * (x / wave + top).sin();
+
+            if y > ridge {
+                let ripple =
+                    (((y - ridge) / 9.0 + (x / 60.0).sin() * 2.0).sin() * 0.5 + 0.5) * 0.35;
+                return mix(dark, [255.0, 190.0, 130.0], ripple);
+            }
+        }
+
+        if (x - 760.0).hypot(y - 190.0) < 54.0 {
+            return image::Rgb([255, 244, 214]);
+        }
+
+        mix([72.0, 96.0, 168.0], [255.0, 186.0, 138.0], y / 320.0)
+    });
+    let mut file = std::io::Cursor::new(Vec::new());
+    picture
+        .write_to(&mut file, image::ImageFormat::Png)
+        .expect("a picture in memory encodes");
+    file.into_inner()
+}
+
 // A visual proof of concept (docs/specs/mcp-visual-settings.md), a page under the gallery's: two
-// screens drawn as an agent draws them, by the MCP's own tools, from the calls kept in
-// gallery-poc.json. They leave no step for the person to undo
+// screens, then the use cases of the looks (docs/specs/inspector-looks.md), drawn as an agent draws
+// them, by the MCP's own tools, from the calls kept in gallery-poc.json. They leave no step for the person to undo
 fn poc_page(connection: &Connection) -> Result<(), DbError> {
     let refused = |error: ToolError| DbError::from(format!("the gallery's POC: {}", error.0));
-    let mut calls: Value = serde_json::from_str(POC)?;
+    // Its photo kept as an upload keeps one, then named by its hash in the calls
+    let file = landscape();
+    let photo = decode_picture(&file, "image/png")?;
+    keep_picture(connection, &photo, &file, "dunes.png")?;
+    let mut calls: Value = serde_json::from_str(&POC.replace(PICTURE, &photo.hash))?;
     let transaction = nested(connection)?;
     let made = create_page_tool(&transaction, &json!({ "title": POC_TITLE, "parent": 1 }))
         .map_err(refused)?;
     calls["style"]["page"] = made["page"].clone();
     set_page_style(&transaction, &calls["style"]).map_err(refused)?;
-    edit_whiteboard(
+    let drawn = edit_whiteboard(
         &transaction,
         &json!({ "page": made["page"], "changes": calls["changes"] }),
+    )
+    .map_err(refused)?;
+    // Then its search bar made wider, for its pins to place what it holds
+    let mut change = calls["later"]["change"].clone();
+    let bar = calls["later"]["key"].as_str().unwrap_or_default();
+    change["id"] = drawn["ids"][bar].clone();
+    edit_whiteboard(
+        &transaction,
+        &json!({ "page": made["page"], "changes": [change] }),
     )
     .map_err(refused)?;
     transaction.execute("DELETE FROM agent_step", [])?;

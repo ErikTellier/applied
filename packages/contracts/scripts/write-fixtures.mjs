@@ -22,7 +22,7 @@ import { parseChanges } from '../dist/board.change.js';
 import { encodeChunk } from '../dist/board.chunk.js';
 import { foldText } from '../dist/board.fold.js';
 import { arrangeGraph } from '../dist/board.graph.js';
-import { formatMore, isLayoutMore, parseMore } from '../dist/board.layout-more.js';
+import { formatMore, isLayoutMore, parseMore, PINS, pinSide } from '../dist/board.layout-more.js';
 import {
   flowOf,
   packLayout,
@@ -39,6 +39,7 @@ import {
 import { anchorOn, lookDistance, outline, packFreeLook, packLook } from '../dist/board.look.js';
 import { parseLines, richPlain, writeLines } from '../dist/board.rich-text.js';
 import { encodeStroke } from '../dist/board.stroke.js';
+import { formatStyle, isStyleMore, parseStyle } from '../dist/board.style-more.js';
 import { parseTitle } from '../dist/board.title.js';
 import { FACES } from './faces.mjs';
 
@@ -58,6 +59,12 @@ function random(seed) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
+
+// A look with every setting (docs/specs/inspector-looks.md)
+const LONGEST_STYLE =
+  'fills:l,90,0,12,100,40,254,60,100,13,0;-r,0,1,100,100,2,100;p,80;c,3,50 corners:24,0,2000,8 ' +
+  'sides:tb flip:hv crop:0,1000,800 opacity:0 effects:d,-64,63,64,-32,12,35;-i,0,1,0,64,1,45;l,8;b,64 ' +
+  'spacing:-10 case:title valign:bottom lines:20';
 
 const TEXTS = ['', 'Requête', 'Clé 🔑 à part', 'a'.repeat(500), 'é'.repeat(500), 'Deux\nlignes'];
 
@@ -98,6 +105,7 @@ function chunkCase(
   held = false,
   more = false,
   layered = false,
+  styled = false,
 ) {
   const next = random(seed);
   const size = 32768;
@@ -278,6 +286,11 @@ function chunkCase(
     if (layered && i % 4 !== 1) {
       row.name = ['Buy button', 'Écran d’accueil', '🚀 Launch', 'x'.repeat(200)][(i >> 2) % 4];
     }
+
+    // Looks that say more than their columns (docs/specs/inspector-looks.md), in their case alone
+    if (styled && i % 3 !== 2) {
+      row.styleMore = [LONGEST_STYLE, 'opacity:40', 'sides:b spacing:6 case:upper'][(i >> 1) % 3];
+    }
   });
   // In drawing order: by order, then by id
   rows.sort((a, b) => a.order - b.order || a.id - b.id);
@@ -330,6 +343,7 @@ function chunkCase(
     bricks.rich[i] = row.rich ?? 0;
     bricks.layoutMore[i] = row.layoutMore ?? '';
     bricks.name[i] = row.name ?? '';
+    bricks.styleMore[i] = row.styleMore ?? '';
 
     bricks.text[i] = row.text;
     bricks.points[i] = Buffer.from(row.points, 'base64');
@@ -474,6 +488,27 @@ const chunks = [
     false,
     false,
     false,
+    true,
+    true,
+    true,
+  ),
+  // Looks that say more than their columns, among the rest (docs/specs/inspector-looks.md)
+  chunkCase(
+    'looks past the columns',
+    3,
+    3,
+    25,
+    15,
+    0,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
     true,
     true,
     true,
@@ -958,6 +993,11 @@ const bodies = [
   update({ hidden: true, name: 'Buy button' }),
   update({ hidden: false, name: '' }),
   update({ hidden: 1 }),
+  // A look past the other fields (docs/specs/inspector-looks.md)
+  update({ styleMore: LONGEST_STYLE }),
+  update({ styleMore: '' }),
+  update({ styleMore: 'sides:b corners:8,8,0,0' }),
+  update({ styleMore: null }),
   update({ name: 8 }),
   update({ name: 'Two\nlines' }),
   update({ name: 'é'.repeat(200) }),
@@ -1621,6 +1661,13 @@ for (const [name, frame, layout, more, children] of [
 
 // Texts of settings, each with whether it is one
 const layoutMores = [
+  'spanr:2 pins:end,start',
+  'pins:start,scaled',
+  'pins:both,centre',
+  'pins:start,start',
+  'pins:end',
+  'pins:end,center',
+  'pins:end,end gap:600',
   '',
   'pad:24,24,12,24 wrap:1 tracks:240,s,h gap:600 lines:0 justify:3 cols:100',
   'align:4 minw:1 maxw:32000 minh:20 maxh:40 spanc:2 spanr:100',
@@ -1744,7 +1791,23 @@ const spacings = [
     spaced: { layout: packLayout(spaced.layout), more: formatMore(spaced.more) },
   };
 });
-const layouts = { places: layoutCases, orders, slots, hiddens, mores: layoutMores, spacings };
+
+// A child's place along one axis of its frame, made another size, for each pin
+// (docs/specs/inspector-looks.md, item 18)
+const pins = PINS.flatMap((pin) =>
+  [
+    { at: 40, side: 100, was: 400, now: 600 },
+    { at: 40, side: 100, was: 400, now: 100 },
+    { at: 40, side: 100, was: 400, now: 600, own: 80 },
+    { at: -20.5, side: 33, was: 321, now: 1024, most: 120 },
+    { at: 250, side: 150, was: 400, now: 300, least: 60 },
+  ].map((one) => {
+    const { at, side, was, now, own, least = 1, most = 32_000 } = one;
+    const placed = pinSide(pin, at, side, was, now, { own, least, most });
+    return { pin, at, side, was, now, own, least, most, gives: [placed.at, placed.side] };
+  }),
+);
+const layouts = { places: layoutCases, orders, slots, hiddens, mores: layoutMores, spacings, pins };
 
 // The graph layouts' cases (docs/specs/auto-layout.md): a frame, its layout, its children's boxes
 // in their reading order and the links between them, and what arrangeGraph gives
@@ -1987,7 +2050,15 @@ const lookCases = [
 // that do not read back as themselves (a marker typed in a plain line's text, a style on an empty
 // text, a divider's text), with the text they write and the lines that text reads as
 const NL = String.fromCharCode(10);
-const plain = (text) => ({ kind: 0, bold: false, italic: false, mono: false, text });
+const plain = (text) => ({
+  kind: 0,
+  bold: false,
+  underline: false,
+  strike: false,
+  italic: false,
+  mono: false,
+  text,
+});
 const richTexts = [
   ['an empty text', ''],
   ['a plain line', 'Order service'],
@@ -2002,6 +2073,14 @@ const richTexts = [
   ['bold', '**Total**'],
   ['italic', '_pay()_'],
   ['mono', '`total: Money`'],
+  ['underlined', '__Total__'],
+  ['struck through', '~~12 €~~'],
+  ['underlined and italic', '___x___'],
+  ['every style', '- **__~~_`all`_~~__**'],
+  ['underlined inside struck through is not read as underlined', '~~__x__~~'],
+  ['an italic line that starts with an underscore', '__x_'],
+  ['four and five underscores', `____${NL}_____`],
+  ['four tildes', '~~~~'],
   ['bold italic', '**_note_**'],
   ['italic mono', '_`pay()`_'],
   ['bold italic mono', '**_`all`_**'],
@@ -2038,15 +2117,75 @@ const unstable = [
   ['a dash and a space in a plain line', [plain('- not a bullet')]],
   ['a plain line of three dashes', [plain('---')]],
   ['bold on an empty text', [{ ...plain(''), bold: true }]],
-  [
-    'a divider with a text and a face',
-    [{ kind: 3, bold: true, italic: false, mono: false, text: 'x' }],
-  ],
+  ['a divider with a text and a face', [{ ...plain('x'), kind: 3, bold: true }]],
   ['bold on a text wrapped in underscores', [{ ...plain('_x_'), bold: true }]],
 ].map(([name, lines]) => {
   const written = writeLines(lines);
   return { name, lines, written, reads: parseLines(written) };
 });
+
+// Texts of looks past the columns (docs/specs/inspector-looks.md), each with whether it is one, and
+// as it is written again once read ('' for one refused)
+const styleCases = [
+  '',
+  LONGEST_STYLE,
+  'fills:c,0,100',
+  'fills:r,50,0,0,50,254,100',
+  'fills:l,359,0,1,100,10,1,100,20,1,100,30,1,100,40,1,100,100,1,100',
+  'effects:l,0',
+  'corners:0,0,0,0',
+  'sides:trb',
+  'crop:500,500,101',
+  'lines:1',
+  // Refused: out of its range, out of order, twice, of no meaning, or not as it is written
+  'fills:',
+  'fills:c,255,100',
+  'fills:c,1,101',
+  'fills:c,1',
+  'fills:x,1,100',
+  'fills:l,360,0,1,100,100,2,100',
+  'fills:l,90,0,1,100',
+  'fills:l,90,60,1,100,40,2,100',
+  'fills:l,90,0,1,100,10,1,100,20,1,100,30,1,100,40,1,100,50,1,100,60,1,100',
+  'fills:l,90,0,1,100,100,2',
+  'fills:p,100;p,50',
+  'fills:c,1,1;c,1,1;c,1,1;c,1,1;c,1,1',
+  'fills:--c,1,100',
+  'corners:8',
+  'corners:8,8,8,2001',
+  'corners:8,8,8,-1',
+  'corners:8,8,8,-0',
+  'sides:trbl',
+  'sides:rt',
+  'sides:tt',
+  'sides:x',
+  'sides:',
+  'flip:vh',
+  'crop:500,500,100',
+  'crop:0,0,99',
+  'crop:0,1001,100',
+  'opacity:100',
+  'opacity:040',
+  'effects:d,-65,0,0,0,1,100',
+  'effects:d,0,0,0,65,1,100',
+  'effects:i,0,0,65,0,1,100',
+  'effects:l,4;l,5',
+  'effects:b,4;-b,5',
+  'spacing:0',
+  'spacing:-11',
+  'spacing:51',
+  'spacing:1.5',
+  'case:UPPER',
+  'valign:center',
+  'lines:0',
+  'lines:21',
+  'opacity:40 opacity:40',
+  'opacity:40 corners:8,8,0,0',
+  'opacity:40  lines:2',
+  ' opacity:40',
+  'toString:1',
+  'opacity',
+].map((text) => ({ text, valid: isStyleMore(text), written: formatStyle(parseStyle(text)) }));
 
 for (const [name, cases] of Object.entries({
   chunks,
@@ -2059,6 +2198,7 @@ for (const [name, cases] of Object.entries({
   looks: lookCases,
   'rich-text': [...richTexts, ...unstable],
   faces: FACES,
+  styles: styleCases,
 })) {
   writeFileSync(new URL(`${name}.json`, FIXTURES), `${JSON.stringify(cases, null, 2)}\n`);
 }

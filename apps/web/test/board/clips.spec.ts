@@ -90,6 +90,7 @@ function chunk(): BakedChunk & { parents: ChunkParents } {
       placing: Uint8Array.of(PLACING_CLIP, 0, 0, 0),
       more: ['', '', '', ''],
       name: ['', '', '', ''],
+      style: ['', '', '', ''],
     },
   };
 }
@@ -153,7 +154,7 @@ describe('ClipTable', () => {
     expect(table.data[at + 6]).toBeGreaterThanOrEqual(0);
 
     table.setFrame('#7', frame(-100, CLIP_CELL + 30, 300, 200));
-    expect(table.data[at + 6]).toBe(-1);
+    expect(table.data[at + 6]).toBe(-2);
     expect(table.clipping).toBe(0);
   });
 
@@ -166,6 +167,37 @@ describe('ClipTable', () => {
     }
 
     expect(table.clipsOf(table.slotOf(6)).map((clip) => clip.minX)).toEqual([60, 50, 40, 30]);
+  });
+
+  it('fades what a frame holds by every opacity above it, a brick faded on its own too', () => {
+    const table = new ClipTable();
+    table.setFrame('#1', frame(0, 0, 500, 500, { styleMore: 'opacity:50' }));
+    table.setFrame('#2', frame(0, 0, 400, 400, { parent: 1, styleMore: 'opacity:40' }));
+    table.setFrame('#3', frame(0, 0, 300, 300, { parent: 2 }));
+    table.refresh();
+
+    expect(table.fadeOf(0)).toBe(1);
+    expect(table.fadeOf(table.slotOf(1))).toBeCloseTo(0.5);
+    expect(table.fadeOf(table.slotOf(3))).toBeCloseTo(0.2);
+    // Nothing is cut by a frame that only fades
+    expect(table.clipsOf(table.slotOf(3))).toEqual([]);
+
+    // A frame faded writes its slot alone: what it holds keeps its own
+    const held = table.slotOf(3);
+    table.setFrame('#1', frame(0, 0, 500, 500));
+    table.refresh();
+    expect(table.slotOf(3)).toBe(held);
+    expect(table.fadeOf(held)).toBeCloseTo(0.4);
+  });
+
+  it('cuts along the four corners of a frame', () => {
+    const table = new ClipTable();
+    const styleMore = 'corners:100,0,0,0';
+    table.setFrame('#1', frame(0, 0, 200, 200, { clip: true, styleMore }));
+    const [clip] = table.clipsOf(table.slotOf(1));
+
+    expect(clip && clipHolds(clip, 10, 10)).toBe(false);
+    expect(clip && clipHolds(clip, 195, 5)).toBe(true);
   });
 
   it('keeps one slot for a frame made here once it has its id, and grows', () => {
@@ -381,6 +413,7 @@ describe('what is hidden', () => {
       placing: Uint8Array.of(PLACING_HIDDEN, PLACING_HIDDEN | PLACING_NAMED),
       more: ['', ''],
       name: ['', 'Invoice'],
+      style: ['', ''],
     };
     baked.frames = layer.clips.chunkSlots(baked.parents, baked.ids.length);
     layer.addChunk(baked);

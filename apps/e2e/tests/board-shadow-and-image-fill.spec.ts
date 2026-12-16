@@ -1,6 +1,6 @@
 // A shadow and a picture as a fill, as a person sets them (docs/specs/shadow-and-image-fill.md), at
 // zoom 100 % left of the board, where it is empty:
-// - + in the inspector's Shadow gives the Medium one, drawn below the box and not above it; its
+// - + in the inspector's Effects gives the Medium one, drawn below the box and not above it; its
 //   offset typed moves it; saved, drawn again after a reload; taken away, the board is back, and
 //   Ctrl+Z gives it back;
 // - "Picture…" under the Fill's colours fills a box, cover by default: its edges cropped, its
@@ -100,9 +100,9 @@ test('gives its shadow to a box baked while the server numbers the colour', asyn
       brick(corner.x - 80, corner.y - 40, 160, 80, text),
     );
     await page.mouse.click(centre.x, centre.y);
-    const shadow = inspectorOf(page).getByRole('region', { name: 'Shadow' });
+    const shadow = inspectorOf(page).getByRole('region', { name: 'Effects' });
     const opacity = shadow.getByRole('textbox', { name: 'Shadow colour opacity' });
-    const add = shadow.getByRole('button', { name: 'Add a shadow' });
+    const add = shadow.getByRole('button', { name: 'Add an effect' });
     await add.click();
     await expect(opacity).toBeVisible({ timeout: 15_000 });
     // An opacity the board may not know yet, for the server to have a colour to number
@@ -131,7 +131,7 @@ test('gives a box a shadow, moves it, keeps it after a reload, takes it away and
   try {
     const screen = await viewAt(page, corner.x, corner.y, { texts: false });
     const centre = onScreen(screen, corner.x, corner.y);
-    const shadow = inspectorOf(page).getByRole('region', { name: 'Shadow' });
+    const shadow = inspectorOf(page).getByRole('region', { name: 'Effects' });
 
     // The brightest pixel of 60 at a height (the grid's dots are darker), as the sum of its channels
     const brightest = async (y: number): Promise<number> => {
@@ -142,8 +142,8 @@ test('gives a box a shadow, moves it, keeps it after a reload, takes it away and
     const board = await brightest(40 + 60);
 
     await page.mouse.click(centre.x, centre.y);
-    await shadow.getByRole('button', { name: 'Add a shadow' }).click();
-    await expect(shadow.getByRole('button', { name: 'Shadow preset: Medium' })).toBeVisible();
+    await shadow.getByRole('button', { name: 'Add an effect' }).click();
+    await expect(shadow.getByRole('button', { name: 'Drop shadow: 0, 4, 12' })).toBeVisible();
     await savedChanges(page);
     expect(unpackShadow((await saved(id))?.shadow ?? 0)).toMatchObject({ x: 0, y: 4, blur: 12 });
 
@@ -169,7 +169,7 @@ test('gives a box a shadow, moves it, keeps it after a reload, takes it away and
 
     // Taken away, then given back by Ctrl+Z
     await page.mouse.click(centre.x, centre.y);
-    await shadow.getByRole('button', { name: 'Remove the shadow' }).click();
+    await shadow.getByRole('button', { name: 'Remove Drop shadow' }).click();
     await pressBoardCorner(page);
     await expect.poll(() => brightest(40 + 30)).toBeGreaterThan(board - 3 * 2);
     await page.keyboard.press('Control+z');
@@ -258,9 +258,9 @@ test('fills a box with a picture, covering it then contained, and gives its colo
     await expect.poll(() => near(-60, 30, RED)).toBeLessThan(40);
     expect(await near(-30, -80, fillColour)).toBeLessThan(24);
 
-    // Taken away: its colour back
+    // Taken away, the highest of the box's fills (docs/specs/inspector-looks.md, item 3): its colour back
     await page.mouse.click(centre.x, centre.y);
-    await fill.getByRole('button', { name: 'Remove the picture' }).click();
+    await fill.getByRole('button', { name: 'Remove fill 1' }).click();
     await expect.poll(() => near(-60, 30, fillColour)).toBeLessThan(24);
     await savedChanges(page);
     expect(await saved(id)).toMatchObject({ image: null, image_fit: 0 });

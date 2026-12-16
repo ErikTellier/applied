@@ -165,6 +165,7 @@ export class BoardEditor {
     nameOf: (frame) => this.idOf(frame) ?? frame,
     framesMeeting: (rect) => framesMeeting(this.layer, rect),
     anyLayoutFrame: () => this.layer.chunkLayouts > 0 || this.layer.layoutKeys.size > 0,
+    anyPinned: () => this.layer.anyPinned,
     // A graph's links (docs/specs/auto-layout.md)
     arrowsOf: (brick) => this.brickKeys(brick).flatMap((one) => this.arrows.anchoredTo(one)),
     keysOf: (brick) => this.brickKeys(brick),
@@ -590,6 +591,20 @@ export class BoardEditor {
 
   land(): EditChange[] {
     return this.layouts.land(this.layoutWorld);
+  }
+
+  /**
+   * begin / end
+   *
+   * Purpose: a step's changes between them, so that a frame resized back and forth in a drag gives
+   *          its pinned children back as they were (pins.ts)
+   */
+  begin(): void {
+    this.layouts.begin();
+  }
+
+  end(): void {
+    this.layouts.end();
   }
 
   /** The slot a drag would land in, as the last batch found it (the overlay's line). */
@@ -1147,7 +1162,11 @@ export class BoardEditor {
 
     this.clippedAt = holding;
 
-    if (clips.clipping === 0 && !this.arrowsClipped && this.hiddenRead.ends.length === 0) {
+    if (
+      clips.clipping + clips.fading === 0 &&
+      !this.arrowsClipped &&
+      this.hiddenRead.ends.length === 0
+    ) {
       return;
     }
 

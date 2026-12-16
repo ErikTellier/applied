@@ -7,7 +7,9 @@ import { fetchImageInfo, originalUrl, type ImageInfo } from '../../board/images.
 import { DownloadIcon } from '../icons.js';
 import { useSimplified } from '../shell/mode.js';
 import { IconButton, ICONS, Section } from './controls.js';
-import { LayoutSection, ShadowSection, StrokeSection, type PanelProps } from './sections.js';
+import { CropIcon } from './look-icons.js';
+import { useCrop } from './restyle.js';
+import { LayoutSection, EffectsSection, StrokeSection, type PanelProps } from './sections.js';
 
 // The pictures' names and sizes asked of the server, kept for the page's life
 const infos = new Map<string, Promise<ImageInfo | undefined>>();
@@ -69,6 +71,7 @@ const download = (hash: string) => (): void => {
 export function PicturePanel({ state, edit, actions }: PanelProps): ReactElement {
   const info = useImageInfo(state.image);
   const simplified = useSimplified();
+  const crop = useCrop();
   const original = actions.onOriginalProportions ?? (() => undefined);
 
   return (
@@ -79,6 +82,9 @@ export function PicturePanel({ state, edit, actions }: PanelProps): ReactElement
             <p className="insp-muted insp-file insp-grow">
               {info && `${info.name} · ${pixels(info.width)} × ${pixels(info.height)} px`}
             </p>
+            {!simplified && crop && state.looks?.crop === 'yes' && (
+              <IconButton label="Crop the picture" icon={<CropIcon />} press={crop} />
+            )}
             <IconButton
               label="Download the image"
               icon={<DownloadIcon />}
@@ -99,7 +105,7 @@ export function PicturePanel({ state, edit, actions }: PanelProps): ReactElement
       )}
       <LayoutSection state={state} edit={edit} original={original} />
       <StrokeSection state={state} edit={edit} styles={false} />
-      <ShadowSection state={state} edit={edit} />
+      <EffectsSection state={state} actions={actions} />
     </>
   );
 }

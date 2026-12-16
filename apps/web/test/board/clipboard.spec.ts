@@ -4,7 +4,7 @@
 // extent; a text from elsewhere pasted as one brick holding it, grown to it, cut at 500. Version 2
 // carries the arrows (docs/specs/arrows.md, criterion 6): anchored to the copies of their bricks,
 // free elsewhere, moved with the group.
-import { MAX_USUAL_SIDE, MAX_TEXT_LENGTH, ORDER_TOP } from '@applied/contracts/brick';
+import { MAX_USUAL_SIDE, MAX_TEXT_LENGTH, ORDER_TOP, SHAPE_FRAME } from '@applied/contracts/brick';
 import { BOARD_EXTENT, type BrickFields } from '@applied/contracts/change';
 import { HEAD_ARROW, SIDE_E, SIDE_W } from '@applied/contracts/arrow';
 import type { PageArrow } from '../../src/board/arrows.js';
@@ -70,6 +70,33 @@ describe('toClipboard and fromClipboard', () => {
   it('keep the name given to a brick, and its being hidden', () => {
     const named = brick({ name: 'Button', hidden: true });
     expect(fromClipboard(toClipboard([{ key: '#1', fields: named }]))).toEqual([named]);
+  });
+
+  it('keep the looks of a text and the pins of a child, its frame copied with it', () => {
+    const frame = brick({ shape: SHAPE_FRAME, width: 400, height: 300 });
+    const child = brick({
+      x: 20,
+      y: 20,
+      order: 1,
+      styleMore: 'spacing:20 case:upper valign:bottom lines:2',
+      layoutMore: 'pins:end,both',
+    });
+    const copied = fromClipboard(
+      toClipboard(
+        [
+          { key: '#1', fields: frame },
+          { key: '#2', fields: child },
+        ],
+        [],
+        (key) => (key === '#2' ? '#1' : undefined),
+      ),
+    );
+
+    expect(copied?.[1]).toMatchObject({
+      parent: '0',
+      styleMore: child.styleMore,
+      layoutMore: child.layoutMore,
+    });
   });
 
   it('give none for a text not marked, another version, broken JSON or bricks all refused', () => {

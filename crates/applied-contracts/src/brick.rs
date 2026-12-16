@@ -801,6 +801,9 @@ pub struct Bricks {
     /// (docs/specs/layers-and-modes.md).
     pub hidden: Vec<u8>,
     pub name: Vec<String>,
+    /// What its look says past its columns (style_more.rs, docs/specs/inspector-looks.md), "" for
+    /// none
+    pub style_more: Vec<String>,
 }
 
 impl Bricks {
@@ -861,6 +864,7 @@ impl Bricks {
             layout_more: Vec::with_capacity(count),
             hidden: Vec::with_capacity(count),
             name: Vec::with_capacity(count),
+            style_more: Vec::with_capacity(count),
         }
     }
 
@@ -908,6 +912,15 @@ impl Bricks {
     pub fn push_layer(&mut self, hidden: u8, name: &str) {
         self.hidden.push(hidden);
         self.name.push(name.to_owned());
+    }
+
+    /// push_style
+    ///
+    /// Args:    style_more: what the look of the brick pushed last on the other columns says past
+    ///          them, "" for none (docs/specs/inspector-looks.md)
+    /// Returns: nothing
+    pub fn push_style(&mut self, style_more: &str) {
+        self.style_more.push(style_more.to_owned());
     }
 
     /// len
@@ -966,6 +979,7 @@ impl Bricks {
         );
         self.push_parent(brick.parent, brick.absolute, brick.clip, &brick.layout_more);
         self.push_layer(brick.hidden, &brick.name);
+        self.push_style(&brick.style_more);
     }
 
     /// subset_shapes
@@ -1031,6 +1045,7 @@ impl Bricks {
                 &self.layout_more[i],
             );
             picked.push_layer(self.hidden[i], &self.name[i]);
+            picked.push_style(&self.style_more[i]);
         }
 
         picked
@@ -1087,6 +1102,7 @@ impl Bricks {
                 &self.layout_more[i],
             );
             picked.push_layer(self.hidden[i], &self.name[i]);
+            picked.push_style(&self.style_more[i]);
         }
 
         picked
@@ -1139,6 +1155,7 @@ pub struct Brick {
     pub layout_more: String,
     pub hidden: u8,
     pub name: String,
+    pub style_more: String,
 }
 
 impl Default for Brick {
@@ -1183,6 +1200,7 @@ impl Default for Brick {
             layout_more: String::new(),
             hidden: 0,
             name: String::new(),
+            style_more: String::new(),
         }
     }
 }

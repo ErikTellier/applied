@@ -19,25 +19,28 @@ import { opacityOf } from '@applied/contracts/look';
 import type { ArrowStore, ShownLabel } from './arrows.js';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { visibleRect, type View, type Viewport } from './camera.js';
-import { extraIndexAt, hasText, textAt, textColorAt } from './chunk-load.js';
+import { extraIndexAt, hasText, parentAtIndex, textAt, textColorAt } from './chunk-load.js';
 import type { FaceLoads } from './face-loads.js';
 import { letteringAt, lookAt, richAt } from './gpu-layout.js';
 import { clipPolygon, cutBy, seenRect, type ClipBox } from './clips.js';
 import { bricksMeeting, type HitSource, type Met } from './hit-test.js';
 import type { Rect } from './rect.js';
 import { corners, turnedBox, unturned, type Box } from './rotation.js';
+import { parseStyle } from '@applied/contracts/style-more';
 import { faceFamily, faceFont, faceOf, faceWeight } from './text-faces.js';
 import { boardPaints, COLOR_ROW, TEXT_ROW } from './palette-glsl.js';
 import {
   BULLET,
   DIVIDER_THICKNESS,
   layoutText,
+  RULE_SHARE,
   type TextLayout,
   TITLE_REACH,
   titleBox,
   titleGrowth,
   type Measure,
   type TextRow,
+  UNDERLINE_DROP,
 } from './text-layout.js';
 
 // The labels' colours: their lines' (the board's paints, palette-glsl.ts), and the selection's
@@ -160,6 +163,7 @@ interface Shown {
   content: string;
   place: string;
   clip: string;
+  fade: number;
   mask: string;
   seen: number;
 }
@@ -284,6 +288,7 @@ export class HtmlTexts {
         masked && (covers.length > 0 || !cut) ? maskOf(brick, covers) : '',
         originX,
         originY,
+        source.fadeAt?.(brick) ?? 1,
         font,
       );
       this.count += written ? 1 : 0;
@@ -294,7 +299,7 @@ export class HtmlTexts {
 
     for (const shownLabel of this.labels) {
       if (shownLabel.key !== edited) {
-        this.writeLabel(shownLabel, originX, originY);
+        this.writeLabel(shownLabel, originX, originY, source.clips?.fadeOf?.(shownLabel.clip) ?? 1);
         this.count += 1;
       }
     }
@@ -330,11 +335,20 @@ export class HtmlTexts {
     return this.mode;
   }
 
+  // An element drawn at its brick's opacity (docs/specs/inspector-looks.md, item 8)
+  private fade(shown: Shown, fade: number): void {
+    if (shown.fade !== fade) {
+      shown.fade = fade;
+      shown.element.style.opacity = fade === 1 ? '' : String(fade);
+    }
+  }
+
   // A label's element made or kept, its lines, place and colour written where they changed
   private writeLabel(
     { key, label, selected, clips }: ShownLabel,
     originX: number,
     originY: number,
+    fade: number,
   ): void {
     const { layout } = label;
     const content = `${String(label.textSize)}|${String(label.lineHeight)}|${label.text}|${selected ? '1' : '0'}|${String(label.color)}`;
@@ -350,11 +364,12 @@ export class HtmlTexts {
       // Its arrow, for the tests
       element.dataset['arrow'] = key;
       this.layer.appendChild(element);
-      shown = { element, content: '', place: '', clip: '', mask: '', seen: 0 };
+      shown = { element, content: '', place: '', clip: '', mask: '', fade: 1, seen: 0 };
       this.shown.set(id, shown);
     }
 
     shown.seen = this.frame;
+    this.fade(shown, fade);
     const { element } = shown;
 
     if (shown.content !== content) {
@@ -401,6 +416,7 @@ export class HtmlTexts {
     mask: string,
     originX: number,
     originY: number,
+    fade: number,
     { measure, faces }: NonNullable<TextsFrame['font']>,
   ): boolean {
     const { textSize, align } = letteringOfBrick(brick);
@@ -408,7 +424,8 @@ export class HtmlTexts {
     const color = colorOfBrick(brick);
     const look = lookOfBrick(brick);
     const { font, lineHeight } = fontOfBrick(brick);
-    const content = `${rich ? 'r' : ''}${String(textSize)}|${String(align)}|${String(brick.shape)}|${String(look)}|${String(color)}|${String(brick.width)}|${String(brick.height)}|${String(font)}|${String(lineHeight)}|${text}`;
+    const style = styleOfBrick(brick);
+    const content = `${rich ? 'r' : ''}${String(textSize)}|${String(align)}|${String(brick.shape)}|${String(look)}|${String(color)}|${String(brick.width)}|${String(brick.height)}|${String(font)}|${String(lineHeight)}|${style}|${text}`;
     // The box the text lies in: its brick's, or a frame's title line above it
     const box = textRectOf(brick);
     // Turned about the box's centre, the element's transform origin (docs/specs/rotation.md)
@@ -436,6 +453,7 @@ export class HtmlTexts {
         look,
         font,
         lineHeight,
+        parseStyle(style),
       );
 
       if (faces.missing !== 0) {
@@ -449,11 +467,12 @@ export class HtmlTexts {
       // Its brick, for the tests
       element.dataset['key'] = brick.key;
       this.layer.appendChild(element);
-      shown = { element, content: '', place: '', clip: '', mask: '', seen: 0 };
+      shown = { element, content: '', place: '', clip: '', mask: '', fade: 1, seen: 0 };
       this.shown.set(brick.key, shown);
     }
 
     shown.seen = this.frame;
+    this.fade(shown, fade);
     const { element } = shown;
 
     if (layout) {
@@ -467,8 +486,12 @@ export class HtmlTexts {
       // Its lines aligned in the room the layout gave, as the board aligns them
       element.style.paddingInline = `${String((box.maxX - box.minX - layout.room) / 2)}px`;
       // A figure's text moved down to its own box (docs/specs/more-shapes.md): its centre
-      // offsetY below the box's, the element centring its lines in what the padding leaves
-      element.style.paddingTop = layout.offsetY > 0 ? `${String(2 * layout.offsetY)}px` : '';
+      // offsetY below the box's, the element centring its lines in what the padding leaves; a text
+      // set at its box's top, above it (docs/specs/inspector-looks.md, item 15). A title's element is
+      // its line
+      const { offsetY, spacing } = layout;
+      element.style.paddingTop = offsetY > 0 ? `${String(2 * offsetY)}px` : '';
+      element.style.paddingBottom = offsetY < 0 && !titled ? `${String(-2 * offsetY)}px` : '';
       element.style.textAlign = CSS_ALIGN[layout.align] ?? 'center';
       element.style.fontSize = `${String(layout.fontSize)}px`;
       element.style.lineHeight = `${String(layout.lineHeight)}px`;
@@ -485,6 +508,12 @@ export class HtmlTexts {
               return row;
             })),
       );
+
+      if (spacing !== undefined) {
+        for (const row of element.children) {
+          spaceRow(row as HTMLElement, spacing);
+        }
+      }
     }
 
     if (shown.place !== place) {
@@ -581,6 +610,24 @@ function fontOfBrick(brick: Met): { font: number; lineHeight: number } {
     : { font: extras?.font[at] ?? 0, lineHeight: extras?.lineHeight[at] ?? 0 };
 }
 
+// A brick's look past its columns (docs/specs/inspector-looks.md): from its chunk's list, or its live
+// fields
+function styleOfBrick(brick: Met): string {
+  if (brick.fields) {
+    return brick.fields.styleMore ?? '';
+  }
+
+  const parents = brick.chunk?.parents;
+  return parents?.style[parentAtIndex(parents, brick.index)] ?? '';
+}
+
+// The space between a row's letters, a share of its size: the browser adds it after the last one too,
+// which the margin takes back, so the row is centred or set at the right by its letters alone
+function spaceRow(row: HTMLElement, spacing: number): void {
+  row.style.letterSpacing = `${String(spacing)}em`;
+  row.style.marginRight = `${String(-spacing)}em`;
+}
+
 // A rich text's row as an element (docs/specs/rich-text.md): its face, size and height; a bullet
 // its mark and a space before its text (their width is its indent), a wrapped row of a bullet its
 // indent as padding, a title centred, a divider a rule across the room in the text's colour
@@ -608,6 +655,22 @@ function richRow(row: TextRow): HTMLElement {
 
   if (row.indent > 0 && !row.bullet) {
     element.style.paddingLeft = `${String(row.indent)}px`;
+  }
+
+  if ((row.underline || row.strike) && row.text !== '') {
+    // The rules under the line's text alone, not its bullet's mark (docs/specs/inspector-looks.md,
+    // item 16)
+    const ruled = document.createElement('span');
+    ruled.textContent = row.text;
+    ruled.style.textDecorationLine = [
+      ...(row.underline ? ['underline'] : []),
+      ...(row.strike ? ['line-through'] : []),
+    ].join(' ');
+    ruled.style.textDecorationThickness = `${String(RULE_SHARE)}em`;
+    ruled.style.textUnderlineOffset = `${String(UNDERLINE_DROP)}em`;
+    ruled.style.textDecorationSkipInk = 'none';
+    element.append(...(row.bullet ? [`${BULLET} `] : []), ruled);
+    return element;
   }
 
   const text = row.bullet ? `${BULLET} ${row.text}` : row.text;

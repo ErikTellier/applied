@@ -36,6 +36,7 @@ import {
   styleParts,
 } from '@applied/contracts/chunk';
 import { STROKE_HIGHLIGHTER, toBase64 } from '@applied/contracts/stroke';
+import { parseStyle } from '@applied/contracts/style-more';
 import { LIVE_INSTANCE_BYTES } from './board-bricks.js';
 import { ClipTable, type ClipBox } from './clips.js';
 import {
@@ -77,10 +78,12 @@ import {
   lookHalves,
   SHADOW_OFFSET,
   shapeAt,
+  effectFlags,
 } from './gpu-layout.js';
 import type { LargeBricks } from './large-bricks.js';
 import type { Rect } from './rect.js';
 import { KIND_HIDDEN, setStrokeKind, type ChunkStrokes } from './stroke-shape.js';
+import { drawnStyled } from './styled-bricks.js';
 
 // The floats of a live instance, and those of a chunk's
 const LIVE_FLOATS = LIVE_INSTANCE_BYTES / 4;
@@ -122,6 +125,9 @@ export interface BakedChunk {
   /** The slot of each brick's frame in the clips' table (ClipTable.chunkSlots), none when no frame
    * holds any of them. */
   frames?: Float32Array | undefined;
+  /** The places of its bricks' styles in the table of the styles, by their index (style-table.ts):
+   * those drawn with one alone. */
+  styles?: ReadonlyMap<number, number> | undefined;
 }
 
 /**
@@ -130,7 +136,8 @@ export interface BakedChunk {
  * Usage:  a brick of the live layer: its key (`#id` for a saved brick, the page's reference for
  * one created and not saved yet), its id once known, its state (null once deleted), the number
  * of its last change saved (0 while none is), its rank (its order, the last known while deleted),
- * the slot of the frame it is drawn within (clips.ts, 0 for none) and where its baked copy is hidden.
+ * the slot of the frame it is drawn within (clips.ts, 0 for none), its style's place in the table of
+ * the styles (set by the styled layer, 0 for none) and where its baked copy is hidden.
  */
 export interface LiveBrick {
   key: string;
@@ -140,6 +147,7 @@ export interface LiveBrick {
   rank: number;
   slot: number;
   clip: number;
+  style?: number;
   hidden: Hidden | undefined;
 }
 
@@ -190,6 +198,8 @@ export class LiveLayer {
   // The brick in each slot, in slot order
   private slots: LiveBrick[] = [];
   private readonly chunks = new Map<string, BakedChunk>();
+  // The one bakedFields() found its last brick in
+  private lastRead: BakedChunk | undefined;
   private readonly changedChunks = new Set<string>();
 
   /**
@@ -292,6 +302,11 @@ export class LiveLayer {
     return keys;
   }
 
+  /** Whether the page holds any brick with pins (docs/specs/inspector-looks.md, item 18). */
+  get anyPinned(): boolean {
+    return this.children.anyPinned;
+  }
+
   /** The keys of the hidden bricks the page holds: the live ones as they are now, the baked ones that
    * are not live. */
   *hiddenBricks(): IterableIterator<string> {
@@ -344,10 +359,37 @@ export class LiveLayer {
    * Args:    key: a brick's; brick: the frame it is in, and whether it is hidden
    * Returns: the outlines it is seen through, the innermost first; none for most
    */
-  clipsAt(key: string, brick: Pick<BrickFields, 'parent' | 'hidden'>): readonly ClipBox[] {
+  clipsAt(
+    key: string,
+    brick: Pick<BrickFields, 'parent' | 'hidden' | 'styleMore'>,
+  ): readonly ClipBox[] {
     return this.clips.clipping === 0
       ? NO_CLIPS
       : this.clips.clipsOf(this.clips.slotFor(key, brick));
+  }
+
+  /**
+   * fadeAt
+   *
+   * Args:    brick: a live brick by its key and its fields, or a chunk's by its chunk and index
+   * Returns: the opacity it is drawn at (docs/specs/inspector-looks.md, item 8), its own times those
+   *          of the frames that hold it: for what the browser draws, the shaders reading the table
+   */
+  fadeAt(brick: {
+    key: string;
+    fields?: BrickFields | undefined;
+    chunk?: BakedChunk | undefined;
+    index: number;
+  }): number {
+    if (this.clips.fading === 0) {
+      return 1;
+    }
+
+    return this.clips.fadeOf(
+      brick.fields
+        ? this.clips.slotFor(brick.key, brick.fields)
+        : (brick.chunk?.frames?.[brick.index] ?? 0),
+    );
   }
 
   /** The outlines a brick of a loaded chunk is seen through, by its index in it. */
@@ -373,66 +415,82 @@ export class LiveLayer {
    *          no loaded chunk holds it
    */
   bakedFields(id: number): BrickFields | undefined {
-    for (const chunk of this.chunks.values()) {
-      const index = indexOf(chunk, id);
+    // The chunk of the last one read first: those read in turn are neighbours most often, and a
+    // search in every chunk, for each of a thousand bricks at each frame, shows
+    const { lastRead } = this;
 
-      if (index < 0) {
-        continue;
+    if (lastRead && this.chunks.get(lastRead.key) === lastRead) {
+      const index = indexOf(lastRead, id);
+
+      if (index >= 0) {
+        return this.fieldsIn(lastRead, index, id);
       }
+    }
 
-      const floats = new Float32Array(chunk.instances);
-      const bytes = new Uint8Array(chunk.instances);
-      const shorts = new Uint16Array(chunk.instances);
-      const look = lookAt(shorts, index);
-      const halves = borderHalvesAt(bytes, index);
-      const at = index * CHUNK_FLOATS;
-      const hidden = this.byId.get(id)?.hidden;
-      const { border, dashed, handSized, rich } = styleParts(bytes[at * 4 + FILL_OFFSET + 3] ?? 0);
-      // Its size code: the band its lettering holds, and its own size (docs/specs/free-values.md)
-      const { textSize: code, align } = letteringAt(bytes, index);
-      const shape = shapeAt(bytes, index);
+    for (const chunk of this.chunks.values()) {
+      const index = chunk === lastRead ? -1 : indexOf(chunk, id);
 
-      return {
-        x: chunk.cx * CHUNK_SIZE + (floats[at] ?? 0),
-        y: chunk.cy * CHUNK_SIZE + (floats[at + 1] ?? 0),
-        width: hidden?.chunk === chunk ? hidden.width : (floats[at + 2] ?? 0),
-        height: hidden?.chunk === chunk ? hidden.height : (floats[at + 3] ?? 0),
-        fill: bytes[at * 4 + FILL_OFFSET] ?? 0,
-        color: textColorAt(bytes, index, chunk.textColors),
-        border,
-        dashed: dashed === 1,
-        // An icon's name is kept apart from the texts (chunk-load.ts)
-        text: shape === SHAPE_ICON ? iconNameAt(chunk.icons, index) : textAt(chunk.texts, index),
-        textSize: textBand(code),
-        align,
-        shape,
-        handSized: handSized === 1,
-        points: chunk.points ? toBase64(pointsAt(chunk.points, index)) : '',
-        order: chunk.order[index] ?? 0,
-        groups: chunk.groups ? groupsAt(chunk.groups, index) : [],
-        angle: angleAt(shorts, index),
-        locked: ((bytes[at * 4 + BORDER_OFFSET] ?? 0) & LOCKED_FLAG) !== 0,
-        image: imageOf(chunk.images, index),
-        ...insideFieldsOf(chunk.insides, index),
-        ...layoutFieldsOf(chunk.layouts, index),
-        // As the layout: absent for today's look (docs/specs/shape-settings.md)
-        ...(look === 0 ? {} : { look }),
-        // Absent for a plain text, as the server sends it (docs/specs/rich-text.md)
-        ...(rich === 1 ? { rich: true } : {}),
-        // Absent for a preset's width, as the server sends it (docs/specs/free-values.md)
-        ...((BORDER_HALVES as readonly number[]).includes(halves) ? {} : { borderWidth: halves }),
-        ...(code >= TEXT_SIZES.length ? { textPx: code } : {}),
-        // Absent for today's values, as the server sends them (docs/specs/figma-like-pocs.md)
-        ...extraFieldsAt(chunk.extras, index),
-        // Absent for a border that follows its colour (docs/specs/stroke-colour.md)
-        ...(extraIndexAt(chunk.textColors, index) < 0
-          ? {}
-          : { strokeColor: lineColorAt(bytes, index) }),
-        ...parentFieldsOf(chunk.parents, index),
-      };
+      if (index >= 0) {
+        this.lastRead = chunk;
+        return this.fieldsIn(chunk, index, id);
+      }
     }
 
     return undefined;
+  }
+
+  // A brick's state at its index in its chunk, as it was baked
+  private fieldsIn(chunk: BakedChunk, index: number, id: number): BrickFields {
+    const floats = new Float32Array(chunk.instances);
+    const bytes = new Uint8Array(chunk.instances);
+    const shorts = new Uint16Array(chunk.instances);
+    const look = lookAt(shorts, index);
+    const halves = borderHalvesAt(bytes, index);
+    const at = index * CHUNK_FLOATS;
+    const hidden = this.byId.get(id)?.hidden;
+    const { border, dashed, handSized, rich } = styleParts(bytes[at * 4 + FILL_OFFSET + 3] ?? 0);
+    // Its size code: the band its lettering holds, and its own size (docs/specs/free-values.md)
+    const { textSize: code, align } = letteringAt(bytes, index);
+    const shape = shapeAt(bytes, index);
+
+    return {
+      x: chunk.cx * CHUNK_SIZE + (floats[at] ?? 0),
+      y: chunk.cy * CHUNK_SIZE + (floats[at + 1] ?? 0),
+      width: hidden?.chunk === chunk ? hidden.width : (floats[at + 2] ?? 0),
+      height: hidden?.chunk === chunk ? hidden.height : (floats[at + 3] ?? 0),
+      fill: bytes[at * 4 + FILL_OFFSET] ?? 0,
+      color: textColorAt(bytes, index, chunk.textColors),
+      border,
+      dashed: dashed === 1,
+      // An icon's name is kept apart from the texts (chunk-load.ts)
+      text: shape === SHAPE_ICON ? iconNameAt(chunk.icons, index) : textAt(chunk.texts, index),
+      textSize: textBand(code),
+      align,
+      shape,
+      handSized: handSized === 1,
+      points: chunk.points ? toBase64(pointsAt(chunk.points, index)) : '',
+      order: chunk.order[index] ?? 0,
+      groups: chunk.groups ? groupsAt(chunk.groups, index) : [],
+      angle: angleAt(shorts, index),
+      locked: ((bytes[at * 4 + BORDER_OFFSET] ?? 0) & LOCKED_FLAG) !== 0,
+      image: imageOf(chunk.images, index),
+      ...insideFieldsOf(chunk.insides, index),
+      ...layoutFieldsOf(chunk.layouts, index),
+      // As the layout: absent for today's look (docs/specs/shape-settings.md)
+      ...(look === 0 ? {} : { look }),
+      // Absent for a plain text, as the server sends it (docs/specs/rich-text.md)
+      ...(rich === 1 ? { rich: true } : {}),
+      // Absent for a preset's width, as the server sends it (docs/specs/free-values.md)
+      ...((BORDER_HALVES as readonly number[]).includes(halves) ? {} : { borderWidth: halves }),
+      ...(code >= TEXT_SIZES.length ? { textPx: code } : {}),
+      // Absent for today's values, as the server sends them (docs/specs/figma-like-pocs.md)
+      ...extraFieldsAt(chunk.extras, index),
+      // Absent for a border that follows its colour (docs/specs/stroke-colour.md)
+      ...(extraIndexAt(chunk.textColors, index) < 0
+        ? {}
+        : { strokeColor: lineColorAt(bytes, index) }),
+      ...parentFieldsOf(chunk.parents, index),
+    };
   }
 
   /**
@@ -505,6 +563,7 @@ export class LiveLayer {
         rank: fields?.order ?? 0,
         slot: -1,
         clip: 0,
+        style: 0,
         hidden: undefined,
       };
       this.bricks.set(key, brick);
@@ -519,6 +578,7 @@ export class LiveLayer {
     brick.seq = Math.max(brick.seq, seq);
     this.children.setLive(key, brick.fields?.parent, fields?.parent);
     this.children.hideLive(key, fields?.hidden === true);
+    this.children.pinLive(key, fields?.layoutMore);
     this.strokesDirty ||= isStroke(brick.fields) || isStroke(fields);
     brick.fields = fields;
     this.clips.setFrame(key, fields);
@@ -571,6 +631,7 @@ export class LiveLayer {
 
     this.children.setLive(key, brick.fields?.parent, undefined);
     this.children.hideLive(key, false);
+    this.children.pinLive(key, undefined);
     this.freeSlot(brick);
     const hidden = brick.hidden;
     this.show(brick);
@@ -896,7 +957,13 @@ export function writeLiveInstance(
     angleStep(fields.angle),
     borderHalves(fields.border, fields.borderWidth) |
       (fields.locked ? LOCKED_FLAG : 0) |
-      fillFlags(fields.shape, fields.image !== NO_IMAGE, shadow) |
+      fillFlags(
+        fields.shape,
+        fields.image !== NO_IMAGE,
+        shadow,
+        drawnStyled(fields.shape, fields.look ?? 0, parseStyle(fields.styleMore)),
+      ) |
+      effectFlags(fields.shape, fields.image !== NO_IMAGE, fields.styleMore) |
       ((fields.textPx ?? 0) << 8),
   ]);
   // The look (docs/specs/shape-settings.md, more-shapes.md)
@@ -935,13 +1002,16 @@ function layoutFieldsOf(layouts: ChunkLayouts | undefined, index: number): { lay
 }
 
 // The frame holding a baked brick, whether its layout leaves it where it is, whether it clips what it
-// holds, its layout settings' text, whether it is hidden and its name, as its chunk lists them;
+// holds, its layout settings' text, whether it is hidden, its name and its look's settings, as its
+// chunk lists them;
 // nothing for a brick with none of them (docs/specs/layouts-without-limits.md, steps 2 to 4;
 // docs/specs/layers-and-modes.md)
 function parentFieldsOf(
   parents: ChunkParents | undefined,
   index: number,
-): Pick<BrickFields, 'absolute' | 'clip' | 'layoutMore' | 'hidden' | 'name'> & { parent?: number } {
+): Pick<BrickFields, 'absolute' | 'clip' | 'layoutMore' | 'hidden' | 'name' | 'styleMore'> & {
+  parent?: number;
+} {
   const at = parentAtIndex(parents, index);
 
   if (at < 0) {
@@ -952,6 +1022,7 @@ function parentFieldsOf(
   const placing = parents?.placing[at] ?? 0;
   const layoutMore = parents?.more[at] ?? '';
   const name = parents?.name[at] ?? '';
+  const styleMore = parents?.style[at] ?? '';
 
   return {
     ...(parent === 0 ? {} : { parent }),
@@ -960,6 +1031,7 @@ function parentFieldsOf(
     ...(layoutMore === '' ? {} : { layoutMore }),
     ...((placing & PLACING_HIDDEN) === 0 ? {} : { hidden: true }),
     ...(name === '' ? {} : { name }),
+    ...(styleMore === '' ? {} : { styleMore }),
   };
 }
 

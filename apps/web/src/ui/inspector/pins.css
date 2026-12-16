@@ -1,0 +1,93 @@
+/* The pins' square (docs/specs/inspector-looks.md, item 18): the object in the middle of its frame,
+   a bar from each of its edges to the frame's, each one pressed */
+.insp-pins {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.insp-pins-square {
+  position: relative;
+  flex: none;
+  width: 64px;
+  height: 64px;
+  border-radius: 6px;
+  background: #f4f5f7;
+}
+
+.insp-pins-square > span {
+  position: absolute;
+  inset: 22px;
+  box-sizing: border-box;
+  border: 1.5px solid #4b5563;
+  border-radius: 4px;
+  background: #fff;
+}
+
+.insp-pins-square > button {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+}
+
+.insp-pins-square > button::before {
+  width: 2px;
+  height: 14px;
+  border-radius: 1px;
+  background: #a9b0b9;
+  content: '';
+}
+
+.insp-pins-square > button[data-edge='top'] {
+  top: 0;
+  left: 21px;
+}
+
+.insp-pins-square > button[data-edge='bottom'] {
+  bottom: 0;
+  left: 21px;
+}
+
+.insp-pins-square > button[data-edge='left'] {
+  top: 21px;
+  left: 0;
+}
+
+.insp-pins-square > button[data-edge='right'] {
+  top: 21px;
+  right: 0;
+}
+
+.insp-pins-square > button[data-edge='left']::before,
+.insp-pins-square > button[data-edge='right']::before {
+  width: 14px;
+  height: 2px;
+}
+
+.insp-pins-square > button:hover::before {
+  background: #4b5563;
+}
+
+.insp-pins-square > button[aria-pressed='true']::before {
+  background: #2563eb;
+}
+
+.insp-pins-menus {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* A field stretches along a row: in this column it would give up its height */
+.insp-pins-menus .insp-field {
+  flex: none;
+}
