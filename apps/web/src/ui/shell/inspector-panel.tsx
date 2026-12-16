@@ -29,6 +29,7 @@ export type { PanelFrame };
  *   - now: the time now, for "Today, 10:42" (a fixed one in the tests)
  *   - insert: the Insert mode's props while icons are inserted, which it then shows instead
  *   - pageSettings: the page's settings' sections (docs/specs/page-settings.md)
+ *   - onHide: the header's button that hides the panel pressed
  */
 export interface InspectorPanelProps extends InspectorActions {
   selection: ShownInspector | null | undefined;
@@ -41,6 +42,7 @@ export interface InspectorPanelProps extends InspectorActions {
   now?: () => Date;
   insert?: InsertPanelProps | undefined;
   pageSettings?: ReactNode;
+  onHide?: (() => void) | undefined;
 }
 
 /**
@@ -61,6 +63,7 @@ export function InspectorPanel({
   now = () => new Date(),
   insert,
   pageSettings,
+  onHide,
   ...actions
 }: InspectorPanelProps): ReactElement {
   if (insert) {
@@ -74,7 +77,7 @@ export function InspectorPanel({
   return (
     <aside aria-label="Inspector" className="shell-inspector">
       {selection ? (
-        <Inspector state={selection} {...actions} />
+        <Inspector state={selection} onHide={onHide} {...actions} />
       ) : (
         <PagePanel
           page={page}
@@ -85,6 +88,7 @@ export function InspectorPanel({
           onOpenPage={onOpenPage}
           now={now()}
           settings={pageSettings}
+          onHide={onHide}
         />
       )}
     </aside>

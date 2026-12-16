@@ -9,7 +9,7 @@ use crate::agents::pictures::MAX_MCP_BODY;
 use crate::agents::routes::{MCP_PATH, agents_get, agents_put, agents_undo, mcp_other, mcp_post};
 use crate::agents::{AgentMode, Agents};
 use crate::project::{
-    Desktop, action_named, check_project_file, project_json, project_name, search,
+    Desktop, action_named, check_project_file, project_json, project_name, search, search_from,
 };
 use crate::site::new_token;
 use std::io::Read;
@@ -459,13 +459,23 @@ async fn project_action(
     Ok(json_response(StatusCode::ACCEPTED, b"{}".to_vec()))
 }
 
-// The search (docs/specs/notebook.md, use case 8): `?q=`
+// The search (docs/specs/notebook.md, use case 8): `?q=`; with the page shown, `&page=`, the tree's
+// search, in three groups (docs/specs/layers-and-modes.md, item 17)
 async fn find(
     State(app): State<Arc<App>>,
     axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Answer {
     let words = query.get("q").cloned().unwrap_or_default();
-    let found = blocking(move || search(&*lock(&app.reader)?, &words)).await?;
+    let page = query.get("page").and_then(|page| page.parse().ok());
+    let found = blocking(move || {
+        let connection = lock(&app.reader)?;
+
+        match page {
+            Some(page) => search_from(&connection, &words, page),
+            None => search(&connection, &words),
+        }
+    })
+    .await?;
 
     Ok(json_response(
         StatusCode::OK,

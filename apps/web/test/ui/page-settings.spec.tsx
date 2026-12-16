@@ -11,11 +11,16 @@ import { PageDesignContext } from '../../src/ui/page-design.js';
 import { ColourRow } from '../../src/ui/inspector/controls.js';
 import { PageSettingsSections } from '../../src/ui/inspector/page-settings.js';
 import { TextStyleMenu } from '../../src/ui/inspector/text-styles.js';
+import { setMode } from '../../src/ui/shell/mode.js';
 
 const BRAND = { name: 'Brand', rgba: 0x2563ebff };
 const INK = { name: 'Ink', rgba: 0x0f172aff };
 const H1 = { name: 'H1', font: fontOf(0, 2), size: 32, lineHeight: 120 };
 const BODY = { name: 'Text', font: 0, size: 14, lineHeight: 0 };
+
+beforeEach(() => {
+  setMode('advanced');
+});
 
 afterEach(() => {
   cleanup();

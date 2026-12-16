@@ -368,6 +368,23 @@ export const ListsIcon = (): ReactElement => (
   </Icon>
 );
 
+/** A window with its right column marked: the inspector shown or hidden. */
+export const InspectorIcon = (): ReactElement => (
+  <Icon>
+    <rect x="3" y="4" width="14" height="12" rx="1.5" />
+    <path d="M12 4v12" />
+  </Icon>
+);
+
+/** Two sliders: the switch between the simplified and the advanced settings. */
+export const SlidersIcon = (): ReactElement => (
+  <Icon>
+    <path d="M3 7h7M14.5 7H17M3 13h2.5M10 13h7" />
+    <circle cx="12.2" cy="7" r="2.2" />
+    <circle cx="7.8" cy="13" r="2.2" />
+  </Icon>
+);
+
 export const BackIcon = (): ReactElement => (
   <Icon>
     <path d="M12 4.5L6.5 10l5.5 5.5" />

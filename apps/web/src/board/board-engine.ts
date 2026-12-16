@@ -449,13 +449,13 @@ export interface NotebookActions {
    */
   addCard: (id: number, point?: Point) => void;
   /**
-   * A search's result: its page opened, the view flown to the brick found on it, if any, and that
-   * brick selected once there.
+   * A search's result: its page opened, the view flown to the object found on it, if any, and that
+   * object, a brick or an arrow by its key, selected once there.
    */
   find: (
     id: number,
     box?: { x: number; y: number; width: number; height: number },
-    brick?: number,
+    object?: string,
   ) => void;
 }
 
@@ -1241,7 +1241,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     addCard: (id, point) => {
       addCard(id, point);
     },
-    find: (id, box, brick) => {
+    find: (id, box, object) => {
       openPage(id);
 
       if (page.id === id && box) {
@@ -1254,8 +1254,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
           ),
           () => {
             // Selected once there, its chunk loaded by the flight, so it shows which one it was
-            if (brick !== undefined && page.id === id) {
-              selection.selectOnly([`#${String(brick)}`]);
+            if (object !== undefined && page.id === id) {
+              selection.selectOnly([object]);
             }
           },
         );

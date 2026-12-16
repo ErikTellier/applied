@@ -8,10 +8,9 @@
 // field's; Escape gives it back to the board.
 import type { ReactElement } from 'react';
 import { SHAPE_NOTE } from '@applied/contracts/brick';
-import { originalUrl } from '../../board/images.js';
+import { SHAPE_FORMS } from '../../board/inspector-edits.js';
 import type { ShownInspector } from '../../board/inspector-state.js';
 import {
-  DownloadIcon,
   ElbowArrowIcon,
   FrameIcon,
   IconsIcon,
@@ -22,12 +21,15 @@ import {
   TextIcon,
 } from '../icons.js';
 import { PageIcon } from '../page-icon.js';
+import { useSimplified } from '../shell/mode.js';
 import { SelectionIcon } from '../shell/panel-icons.js';
+import { AdvancedLine, advancedInUse } from './advanced.js';
 import { ArrowPanel } from './arrow.js';
 import { BoxPanel, FORM_ICONS } from './box.js';
 import { CardPanel } from './card.js';
-import { IconButton, keepKeyboard } from './controls.js';
+import { keepKeyboard } from './controls.js';
 import { FramePanel } from './frame.js';
+import { PanelHead } from './head.js';
 import { IconPanel } from './icon.js';
 import { MixedPanel } from './mixed.js';
 import { NotePanel } from './note.js';
@@ -52,6 +54,7 @@ export { ORDER_ENTRIES, FILLS, COLORS, ALIGNS, BODY_SIZES } from './sections.js'
  */
 export interface InspectorProps extends InspectorActions {
   state: ShownInspector;
+  onHide?: (() => void) | undefined;
 }
 
 /**
@@ -92,9 +95,9 @@ export function selectionTab(state: ShownInspector): string {
  * selectionHead
  *
  * Args:    state: what is selected
- * Returns: the panel's heading for it and its kind on the right: "3 objects" and "Selection" for
- *          several, the brick's name (else its kind) and its kind ("Shape", "Arrow") for one, "Pen"
- *          and "Next stroke" while the Pencil is held
+ * Returns: the panel's heading for it and its kind, under it: "3 objects" and "Selection" for
+ *          several, the brick's name (else its kind) and its kind ("Rectangle", "Arrow") for one,
+ *          "Pen" and "Next stroke" while the Pencil is held
  */
 export function selectionHead(state: ShownInspector): { name: string; kind: string } {
   if ('kind' in state && state.kind === 'pencil') {
@@ -111,7 +114,13 @@ export function selectionHead(state: ShownInspector): { name: string; kind: stri
   }
 
   const name = 'name' in state ? state.name?.split('\n')[0]?.trim() : undefined;
-  return { name: name === undefined || name === '' ? tab : name, kind: tab };
+  // A box is told by its shape, as its picker names it
+  const form =
+    tab === 'Shape' && 'form' in state && typeof state.form === 'number'
+      ? SHAPE_FORMS[state.form]?.name
+      : undefined;
+  const kind = form ?? tab;
+  return { name: name === undefined || name === '' ? kind : name, kind };
 }
 
 // The head's icon: the kind's, the shape's for a box
@@ -153,14 +162,6 @@ function HeadIcon({ state }: { state: ShownInspector }): ReactElement {
   );
 }
 
-// A press that downloads a picture's original file
-const download = (hash: string) => (): void => {
-  const link = document.createElement('a');
-  link.href = originalUrl(hash);
-  link.download = '';
-  link.click();
-};
-
 /**
  * Inspector
  *
@@ -177,14 +178,16 @@ const download = (hash: string) => (): void => {
  *   - onPortal: Open page pressed (docs/specs/notebook.md, item 6)
  *   - onAlign, onDistribute: an alignment pressed, for two bricks or more
  *   - onDone: Escape pressed, the keyboard to give back to the board
+ *   - onHide: the header's button that hides the panel pressed
  *
- * Returns: the head, then the kind's panel and Arrange
+ * Returns: the head, then the kind's panel and Arrange; in Simplified, the line that opens Advanced
+ *          last (docs/specs/layers-and-modes.md, item 7)
  */
-export function Inspector({ state, ...actions }: InspectorProps): ReactElement {
+export function Inspector({ state, onHide, ...actions }: InspectorProps): ReactElement {
+  const simplified = useSimplified();
   const locked = 'locked' in state && state.locked === true;
   const pencil = 'kind' in state && state.kind === 'pencil';
   const head = selectionHead(state);
-  const picture = !('kind' in state) && state.images && state.image !== undefined;
   const edit = actions.onEdit;
   const several = !locked && !('kind' in state) && state.count > 1;
 
@@ -238,22 +241,11 @@ export function Inspector({ state, ...actions }: InspectorProps): ReactElement {
       }}
       onMouseDown={keepKeyboard}
     >
-      <div className="shell-insp-head">
-        <HeadIcon state={state} />
-        <h2 className="shell-insp-name">{head.name}</h2>
-        {picture ? (
-          <IconButton
-            label="Download the image"
-            icon={<DownloadIcon />}
-            press={download(state.image ?? '')}
-          />
-        ) : (
-          <span className="shell-insp-kind">{head.kind}</span>
-        )}
-      </div>
+      <PanelHead icon={<HeadIcon state={state} />} {...head} onHide={onHide} />
       {several && <AlignSection actions={actions} />}
       {panel}
       {!pencil && <ArrangeSection state={state} locked={locked} actions={actions} />}
+      {simplified && !locked && !pencil && <AdvancedLine count={advancedInUse(state)} />}
     </div>
   );
 }

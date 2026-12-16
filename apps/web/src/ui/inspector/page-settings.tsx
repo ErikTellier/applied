@@ -35,6 +35,7 @@ import {
   MIN_GRID_STEP,
 } from '../../board/page-look.js';
 import { ColourPicker, cssOf } from '../colour-picker.js';
+import { useSimplified } from '../shell/mode.js';
 import {
   IconButton,
   IconChoices,
@@ -123,7 +124,8 @@ const GRIDS: readonly IconChoice<number>[] = [
  *   - agents:   what agents may do in the notebook, undefined while it is not known
  *   - onAgents: opens the Agents panel
  *
- * Returns: the sections Background, Grid, Colours, Text styles and Agents
+ * Returns: the sections Background, Grid, Colours, Text styles and Agents; the first two in
+ *          Simplified
  */
 export function PageSettingsSections({
   settings,
@@ -136,6 +138,8 @@ export function PageSettingsSections({
   agents?: AgentMode | undefined;
   onAgents: () => void;
 }): ReactElement {
+  const simplified = useSimplified();
+
   return (
     <>
       <Section title="Background">
@@ -174,23 +178,27 @@ export function PageSettingsSections({
           }}
         />
       </Section>
-      <Colours settings={settings} set={set} />
-      <TextStyles settings={settings} set={set} />
-      <Section title="Agents">
-        <div className="insp-row insp-switch-row">
-          <span>Through MCP</span>
-          <span className="insp-grow" />
-          <button
-            type="button"
-            data-agents-opener=""
-            className="insp-field insp-button-field insp-agents"
-            title="What agents may do in this notebook"
-            onClick={onAgents}
-          >
-            {agents === undefined ? 'Agents…' : MODES[agents]}
-          </button>
-        </div>
-      </Section>
+      {!simplified && (
+        <>
+          <Colours settings={settings} set={set} />
+          <TextStyles settings={settings} set={set} />
+          <Section title="Agents">
+            <div className="insp-row insp-switch-row">
+              <span>Through MCP</span>
+              <span className="insp-grow" />
+              <button
+                type="button"
+                data-agents-opener=""
+                className="insp-field insp-button-field insp-agents"
+                title="What agents may do in this notebook"
+                onClick={onAgents}
+              >
+                {agents === undefined ? 'Agents…' : MODES[agents]}
+              </button>
+            </div>
+          </Section>
+        </>
+      )}
     </>
   );
 }

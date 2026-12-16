@@ -1,5 +1,5 @@
-// The project's menu (docs/specs/whiteboard-shell.md, §2): the "A" mark and the project's name at
-// the top of the page tree, which open one menu holding what the File tab and the desktop app's
+// The project's menu (docs/specs/whiteboard-shell.md, §2): the project's name at the top
+// of the page tree, which opens one menu holding what the File tab and the desktop app's
 // project menu held: Rename project (in place, as the title bar did), New project, Open, Save a
 // copy, the three recent projects, Agents (its panel opened or closed), and About with the
 // version, checking for updates, and restarting to install one downloaded (docs/specs/
@@ -56,7 +56,7 @@ export interface ProjectMenuProps {
  * ProjectMenu
  *
  * Args:    see ProjectMenuProps
- * Returns: the mark and the project's name, a button opening the menu; while renaming, a field
+ * Returns: the project's name, a button opening the menu; while renaming, a field
  *          in its place (Enter or leaving saves, Escape gives back the name before)
  */
 export function ProjectMenu({
@@ -78,9 +78,6 @@ export function ProjectMenu({
   if (renaming && onRename) {
     return (
       <div className="page-tree-project">
-        <span className="page-tree-mark" aria-hidden="true">
-          A
-        </span>
         <ProjectNameField
           value={project}
           onDone={(next) => {
@@ -128,9 +125,6 @@ export function ProjectMenu({
           setMenu(menu ? undefined : { x: box.left, y: box.bottom + 4 });
         }}
       >
-        <span className="page-tree-mark" aria-hidden="true">
-          A
-        </span>
         <span className="page-tree-project-name">{name}</span>
         <TreeMenuIcon />
       </button>

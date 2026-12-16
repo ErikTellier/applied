@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 use applied_contracts::brick::inside_at;
 use applied_contracts::fold::{fold, fold_into};
+use applied_contracts::rich_text::rich_plain;
 use rusqlite::Connection;
 use rusqlite::functions::FunctionFlags;
 use serde_json::{Value, json};
@@ -248,44 +249,9 @@ pub fn search(connection: &Connection, query: &str) -> Result<Value, DbError> {
         return Ok(json!({ "pages": [], "bricks": [] }));
     }
 
-    let mut pages = Vec::new();
-    let mut regions = Vec::new();
-    let mut statement =
-        connection.prepare("SELECT id, title, region FROM page ORDER BY section, ord")?;
-    let mut rows = statement.query([])?;
-
-    while let Some(row) = rows.next()? {
-        let (id, title, region): (i64, String, i64) = (row.get(0)?, row.get(1)?, row.get(2)?);
-        regions.push((region, id));
-
-        if pages.len() < SEARCH_LIMIT && fold(&title).contains(&wanted) {
-            pages.push(json!({ "id": id, "title": title }));
-        }
-    }
-
-    let page_of = |region: i64| {
-        regions
-            .iter()
-            .find(|(candidate, _)| *candidate == region)
-            .map(|(_, id)| *id)
-    };
-
-    // The bricks' texts folded by SQLite as it reads them, one buffer for them all, so a text
-    // that does not hold the words is never copied out
-    connection.create_scalar_function(
-        "holds_folded",
-        2,
-        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
-        |context| {
-            let text = context.get_raw(0).as_str().unwrap_or("");
-            let wanted = context.get_raw(1).as_str().unwrap_or("");
-            Ok(FOLDED.with(|folded| {
-                let mut folded = folded.borrow_mut();
-                fold_into(text, &mut folded);
-                folded.contains(wanted)
-            }))
-        },
-    )?;
+    let (pages, _, regions) = pages_titled(connection, &wanted)?;
+    let page_of = |region: i64| page_of(&regions, region);
+    register_fold(connection)?;
     let mut bricks = Vec::new();
     let mut statement = connection.prepare(
         "SELECT id, text, x, y, width, height FROM brick
@@ -314,6 +280,179 @@ pub fn search(connection: &Connection, query: &str) -> Result<Value, DbError> {
     }
 
     Ok(json!({ "pages": pages, "bricks": bricks }))
+}
+
+// A page's region and its id, every page's
+type Regions = Vec<(i64, i64)>;
+
+// The page a region is, None for a region of no page
+fn page_of(regions: &Regions, region: i64) -> Option<i64> {
+    regions
+        .iter()
+        .find(|(candidate, _)| *candidate == region)
+        .map(|(_, id)| *id)
+}
+
+// The pages whose title holds the words, SEARCH_LIMIT at most, whether there are more, and every
+// page's region
+fn pages_titled(
+    connection: &Connection,
+    wanted: &str,
+) -> Result<(Vec<Value>, bool, Regions), DbError> {
+    let mut pages = Vec::new();
+    let mut more = false;
+    let mut regions = Vec::new();
+    let mut statement =
+        connection.prepare("SELECT id, title, region FROM page ORDER BY section, ord")?;
+    let mut rows = statement.query([])?;
+
+    while let Some(row) = rows.next()? {
+        let (id, title, region): (i64, String, i64) = (row.get(0)?, row.get(1)?, row.get(2)?);
+        regions.push((region, id));
+
+        if fold(&title).contains(wanted) {
+            if pages.len() < SEARCH_LIMIT {
+                pages.push(json!({ "id": id, "title": title }));
+            } else {
+                more = true;
+            }
+        }
+    }
+
+    Ok((pages, more, regions))
+}
+
+// The texts folded by SQLite as it reads them, one buffer for them all, so a text that does not
+// hold the words is never copied out
+fn register_fold(connection: &Connection) -> Result<(), DbError> {
+    connection.create_scalar_function(
+        "holds_folded",
+        2,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |context| {
+            let text = context.get_raw(0).as_str().unwrap_or("");
+            let wanted = context.get_raw(1).as_str().unwrap_or("");
+            Ok(FOLDED.with(|folded| {
+                let mut folded = folded.borrow_mut();
+                fold_into(text, &mut folded);
+                folded.contains(wanted)
+            }))
+        },
+    )?;
+
+    Ok(())
+}
+
+// A group of the tree's search: its first SEARCH_LIMIT results, and whether there are more
+#[derive(Default)]
+struct Group {
+    found: Vec<Value>,
+    more: bool,
+}
+
+impl Group {
+    fn push(&mut self, result: Value) {
+        if self.found.len() < SEARCH_LIMIT {
+            self.found.push(result);
+        } else {
+            self.more = true;
+        }
+    }
+
+    fn json(self) -> Value {
+        json!({ "found": self.found, "more": self.more })
+    }
+}
+
+// The objects whose text holds the words: the bricks, then the arrows by their label. An arrow's
+// box goes from one end to the other, an anchored end at its brick's middle: the place kept with
+// it is the one it had when it was last written
+const BRICKS_HOLDING: &str = "SELECT b.id, b.text, b.x, b.y, b.width, b.height, f.text, b.rich
+     FROM brick b LEFT JOIN brick f ON f.id = b.parent
+     WHERE b.text <> '' AND holds_folded(b.text, ?1) ORDER BY b.id";
+const ARROWS_HOLDING: &str =
+    "SELECT id, text, min(ax, bx), min(ay, by), abs(ax - bx), abs(ay - by), NULL, 0
+     FROM (SELECT a.id, a.text,
+                  coalesce(s.x + s.width / 2, a.start_x) AS ax,
+                  coalesce(s.y + s.height / 2, a.start_y) AS ay,
+                  coalesce(e.x + e.width / 2, a.end_x) AS bx,
+                  coalesce(e.y + e.height / 2, a.end_y) AS by
+             FROM arrow a
+             LEFT JOIN brick s ON s.id = a.start_brick
+             LEFT JOIN brick e ON e.id = a.end_brick
+            WHERE a.text <> '' AND holds_folded(a.text, ?1))
+     ORDER BY id";
+
+/// search_from
+///
+/// Args:    connection; query: the words typed; page: the page shown
+/// Returns: what the tree's search lists (docs/specs/layers-and-modes.md, item 17):
+///          `{ pages, here, elsewhere }`, each `{ found, more }`, SEARCH_LIMIT found at most: the
+///          pages by title, then the bricks by text and the arrows by label, `{ kind, id, text, x,
+///          y, width, height, page }`, those of the page shown apart, with their frame's title
+///          (`frame`) when they are in one
+pub fn search_from(connection: &Connection, query: &str, page: i64) -> Result<Value, DbError> {
+    let wanted = fold(query.trim());
+    let mut here = Group::default();
+    let mut elsewhere = Group::default();
+
+    if wanted.is_empty() {
+        return Ok(json!({
+            "pages": Group::default().json(),
+            "here": here.json(),
+            "elsewhere": elsewhere.json(),
+        }));
+    }
+
+    let (pages, more, regions) = pages_titled(connection, &wanted)?;
+    register_fold(connection)?;
+
+    for (kind, sql) in [("brick", BRICKS_HOLDING), ("arrow", ARROWS_HOLDING)] {
+        let mut statement = connection.prepare(sql)?;
+        let mut rows = statement.query([&wanted])?;
+
+        while let Some(row) = rows.next()? {
+            let (x, y): (f64, f64) = (row.get(2)?, row.get(3)?);
+            let Some(on) = page_of(&regions, i64::from(inside_at(x, y))) else {
+                continue;
+            };
+            // A rich text as it reads, its markers taken away
+            let mut text: String = row.get(1)?;
+            if row.get::<_, i64>(7)? != 0 {
+                text = rich_plain(&text);
+            }
+            let mut result = json!({
+                "kind": kind,
+                "id": row.get::<_, i64>(0)?,
+                "text": text,
+                "x": x,
+                "y": y,
+                "width": row.get::<_, f64>(4)?,
+                "height": row.get::<_, f64>(5)?,
+                "page": on,
+            });
+
+            if on == page {
+                if let Some(frame) = row.get::<_, Option<String>>(6)? {
+                    result["frame"] = frame.into();
+                }
+
+                here.push(result);
+            } else {
+                elsewhere.push(result);
+            }
+
+            if here.more && elsewhere.more {
+                break;
+            }
+        }
+    }
+
+    Ok(json!({
+        "pages": Group { found: pages, more }.json(),
+        "here": here.json(),
+        "elsewhere": elsewhere.json(),
+    }))
 }
 
 // The buffer the search folds each brick's text into

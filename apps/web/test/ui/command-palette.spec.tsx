@@ -6,7 +6,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { Notebook } from '../../src/api/notebook.js';
 import type { Found } from '../../src/api/project.js';
-import { SEARCH_WAIT_MS } from '../../src/ui/search-box.js';
+import { SEARCH_WAIT_MS } from '../../src/ui/found-text.js';
 import { CommandPalette, type PaletteCommand } from '../../src/ui/shell/command-palette.js';
 
 beforeAll(() => {
@@ -101,7 +101,7 @@ describe('CommandPalette', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(SEARCH_WAIT_MS);
     });
-    expect(calls.search).toHaveBeenCalledWith('check', expect.anything(), 10);
+    expect(calls.search).toHaveBeenCalledWith('check', expect.anything());
     expect(screen.getAllByRole('group').map((group) => group.getAttribute('aria-label'))).toEqual([
       'Pages',
       'On this page',
@@ -116,7 +116,7 @@ describe('CommandPalette', () => {
     );
     expect(calls.onPick).toHaveBeenCalledWith({
       page: 10,
-      brick: 4,
+      object: '#4',
       box: { x: 1, y: 2, width: 3, height: 4 },
     });
   });

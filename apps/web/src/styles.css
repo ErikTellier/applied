@@ -34,6 +34,7 @@ body {
   position: relative;
   flex: 1;
   min-width: 0;
+  min-height: 0;
   background: var(--color-board);
 }
 
@@ -1787,8 +1788,7 @@ button.notebook-fold:hover {
   height: 14px;
 }
 
-.project-menu-list,
-.search-results {
+.project-menu-list {
   position: absolute;
   top: calc(100% + 6px);
   z-index: 30;
@@ -1830,140 +1830,6 @@ button.notebook-fold:hover {
   padding: 8px 10px 2px;
   font-size: var(--text-xs);
   color: var(--color-muted);
-}
-
-/* The search, in the middle of the title bar (docs/specs/notebook.md, use case 8) */
-.search-box {
-  position: relative;
-  display: flex;
-  align-items: center;
-  width: 100%;
-}
-
-/* The search's button in the title row, its shortcut beside the magnifier (selection-tab.md,
-   revision 3, item 5) */
-.search-button-host {
-  position: relative;
-  flex: none;
-}
-
-.search-button {
-  gap: 6px;
-  width: auto;
-  padding: 0 8px;
-}
-
-.search-button-keys {
-  color: var(--color-muted);
-  font-size: var(--text-xs);
-}
-
-.search-button[aria-expanded='true'] {
-  background: var(--color-accent-soft);
-  color: var(--color-accent);
-}
-
-/* Its box and results dropped under it, over the board, at its right edge */
-.search-pop {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 30;
-  box-sizing: border-box;
-  width: min(420px, 60vw);
-  padding: 8px;
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-xl);
-  background: var(--color-surface);
-  box-shadow: var(--shadow-card);
-}
-
-.search-pop .search-box {
-  flex-wrap: wrap;
-}
-
-.search-pop .search-box input {
-  flex: 1 1 100%;
-}
-
-.search-pop .search-results {
-  position: static;
-  flex: 1 1 100%;
-  margin-top: 6px;
-  padding: 0;
-  border: 0;
-  box-shadow: none;
-}
-
-.search-icon {
-  position: absolute;
-  left: 10px;
-  display: flex;
-  color: var(--color-muted);
-  pointer-events: none;
-}
-
-.search-box input {
-  box-sizing: border-box;
-  width: 100%;
-  height: 28px;
-  padding: 0 10px 0 32px;
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-sm);
-  background: var(--color-surface);
-  font: inherit;
-  color: var(--color-text);
-}
-
-.search-box input:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: -1px;
-}
-
-.search-results {
-  right: 0;
-  left: 0;
-  max-height: 60vh;
-  overflow-y: auto;
-}
-
-.search-row {
-  display: flex;
-  gap: 12px;
-  justify-content: space-between;
-  padding: 6px 10px;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-}
-
-.search-row-current,
-.search-row:hover {
-  background: var(--color-line);
-}
-
-.search-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.search-detail,
-.search-none {
-  flex: none;
-  font-size: var(--text-xs);
-  color: var(--color-muted);
-}
-
-.search-none {
-  padding: 6px 10px;
-}
-
-/* The words a result matched (search-box.tsx) */
-.search-mark {
-  border-radius: 2px;
-  background: color-mix(in srgb, var(--color-accent) 22%, transparent);
-  color: inherit;
-  font-weight: 600;
 }
 
 /* The recent projects in the project's menu: the one open marked, the others each with its ×
@@ -2516,17 +2382,11 @@ button.notebook-fold:hover {
 }
 
 /* The shell (docs/specs/whiteboard-shell.md, item 1): the tree on the left, then a column of the
-   top bar over a row of the board and the inspector */
+   top bar over the board, then the inspector, the two panels from the top to the bottom of the window
+   (docs/specs/layers-and-modes.md, item 8) */
 .shell-main {
   display: flex;
   flex: 1;
   flex-direction: column;
   min-width: 0;
-}
-
-.shell-row {
-  position: relative;
-  display: flex;
-  flex: 1;
-  min-height: 0;
 }

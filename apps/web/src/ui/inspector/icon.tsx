@@ -3,8 +3,10 @@
 // Colour, its Layout (the ratio lock pressed: an icon stays square), then Arrange.
 import type { ReactElement } from 'react';
 import { IconsIcon } from '../icons.js';
+import { useSimplified } from '../shell/mode.js';
 import { ColourRow, IconButton, ICONS, Section } from './controls.js';
-import { COLORS, LayoutSection, ShadowSection, type PanelProps } from './sections.js';
+import { colourOf, LayoutSection, ShadowSection, type PanelProps } from './sections.js';
+import { Swatches } from './swatches.js';
 
 /**
  * IconPanel
@@ -13,6 +15,9 @@ import { COLORS, LayoutSection, ShadowSection, type PanelProps } from './section
  * Returns: an icon's sections in the canvas's order
  */
 export function IconPanel({ state, edit, actions }: PanelProps): ReactElement {
+  const simplified = useSimplified();
+  const colour = colourOf(state.color, edit);
+
   return (
     <>
       {state.count === 1 && (
@@ -31,17 +36,7 @@ export function IconPanel({ state, edit, actions }: PanelProps): ReactElement {
         </Section>
       )}
       <Section title="Colour">
-        <ColourRow
-          label="Colour"
-          field="color"
-          value={state.color}
-          entries={COLORS}
-          palette="Colours"
-          prefix="Colour"
-          set={(paint) => {
-            edit('color', paint);
-          }}
-        />
+        {simplified ? <Swatches {...colour} /> : <ColourRow {...colour} />}
       </Section>
       <LayoutSection state={state} edit={edit} />
       <ShadowSection state={state} edit={edit} />

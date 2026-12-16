@@ -5,8 +5,18 @@
 import type { ReactElement } from 'react';
 import { STROKE_HIGHLIGHTER, STROKE_PEN, STROKE_WIDTHS } from '@applied/contracts/stroke';
 import type { Common } from '../../board/inspector-state.js';
-import { ColourRow, IconChoices, ICONS, NumberField, Row, Section } from './controls.js';
-import { COLORS, nearestIndex, type Edit } from './sections.js';
+import { useSimplified } from '../shell/mode.js';
+import {
+  ColourRow,
+  IconChoices,
+  ICONS,
+  LineWeight,
+  NumberField,
+  Row,
+  Section,
+} from './controls.js';
+import { colourOf, nearestIndex, type Edit } from './sections.js';
+import { Swatches } from './swatches.js';
 
 /** The strokes' widths and kinds, by value (docs/specs/pencil.md). */
 export const STROKE_WIDTH_NAMES = ['Thin', 'Medium', 'Thick'];
@@ -14,6 +24,13 @@ export const STROKE_KINDS = [
   { label: 'Pen', value: STROKE_PEN, icon: <ICONS.pen /> },
   { label: 'Highlighter', value: STROKE_HIGHLIGHTER, icon: <ICONS.highlighter /> },
 ];
+
+// The widths as Simplified offers them, by eye
+const THICKNESSES = [1.2, 2.4, 4].map((drawn, value) => ({
+  label: STROKE_WIDTH_NAMES[value] ?? '',
+  value,
+  icon: <LineWeight width={drawn} />,
+}));
 
 /**
  * StrokePanel
@@ -33,6 +50,9 @@ export function StrokePanel({
   kind: Common<number>;
   edit: Edit;
 }): ReactElement {
+  const simplified = useSimplified();
+  const paint = colourOf(color, edit);
+
   return (
     <>
       <Section title="Kind">
@@ -46,35 +66,36 @@ export function StrokePanel({
         />
       </Section>
       <Section title="Stroke">
-        <ColourRow
-          label="Colour"
-          field="color"
-          value={color}
-          entries={COLORS}
-          palette="Colours"
-          prefix="Colour"
-          set={(paint) => {
-            edit('color', paint);
-          }}
-        />
-        <Row>
-          <span className="insp-fixed">
-            <NumberField
-              label="Stroke width"
-              lead={<ICONS.strokeWidth />}
-              value={width === 'mixed' ? 'mixed' : (STROKE_WIDTHS[width] ?? 0)}
-              min={STROKE_WIDTHS[0]}
-              max={STROKE_WIDTHS[STROKE_WIDTHS.length - 1] ?? 0}
-              presets={STROKE_WIDTH_NAMES.map((label, index) => ({
-                label,
-                value: STROKE_WIDTHS[index] ?? 0,
-              }))}
-              set={(value) => {
-                edit('strokeWidth', nearestIndex(STROKE_WIDTHS, value));
-              }}
-            />
-          </span>
-        </Row>
+        {simplified ? <Swatches {...paint} /> : <ColourRow {...paint} />}
+        {simplified ? (
+          <IconChoices
+            label="Stroke width"
+            value={width}
+            choices={THICKNESSES}
+            choose={(value) => {
+              edit('strokeWidth', value);
+            }}
+          />
+        ) : (
+          <Row>
+            <span className="insp-fixed">
+              <NumberField
+                label="Stroke width"
+                lead={<ICONS.strokeWidth />}
+                value={width === 'mixed' ? 'mixed' : (STROKE_WIDTHS[width] ?? 0)}
+                min={STROKE_WIDTHS[0]}
+                max={STROKE_WIDTHS[STROKE_WIDTHS.length - 1] ?? 0}
+                presets={STROKE_WIDTH_NAMES.map((label, index) => ({
+                  label,
+                  value: STROKE_WIDTHS[index] ?? 0,
+                }))}
+                set={(value) => {
+                  edit('strokeWidth', nearestIndex(STROKE_WIDTHS, value));
+                }}
+              />
+            </span>
+          </Row>
+        )}
       </Section>
     </>
   );

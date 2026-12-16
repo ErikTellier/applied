@@ -4,7 +4,8 @@
 // where the bricks differ, the ratio lock by kind (criterion 2's inspector side), every choice an
 // icon with its name in its tooltip (criterion 3), the colours' rows and their pickers, the
 // presets behind a field's chevron, Align and Distribute first for several, Arrange last, a locked
-// selection's Unlock, and Escape giving the keyboard back.
+// selection's Unlock, and Escape giving the keyboard back. All in Advanced: Simplified is
+// simplified.spec.tsx's.
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import {
   BORDER_THIN,
@@ -28,6 +29,11 @@ import type {
 import { LINE_DOTTED, LINE_SOLID } from '../../src/board/arrows.js';
 import { SHAPE_FORMS } from '../../src/board/inspector-edits.js';
 import { Inspector } from '../../src/ui/inspector/index.js';
+import { setMode } from '../../src/ui/shell/mode.js';
+
+beforeEach(() => {
+  setMode('advanced');
+});
 
 afterEach(() => {
   cleanup();

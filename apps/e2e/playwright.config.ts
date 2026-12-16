@@ -25,6 +25,14 @@ export default defineConfig({
   use: {
     // Evaluated again in each worker, where E2E is that worker's stand
     baseURL: E2E.baseUrl,
+    // The inspector in Advanced, every setting in it, as the specs drive it; Simplified, the one a
+    // person starts in, is board-modes.spec.ts's (docs/specs/layers-and-modes.md)
+    storageState: {
+      cookies: [],
+      origins: [
+        { origin: E2E.baseUrl, localStorage: [{ name: 'applied.mode', value: 'advanced' }] },
+      ],
+    },
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
     launchOptions: { args: GPU_ARGS },

@@ -887,7 +887,12 @@ export function Palette({
 /** Which of the palette's rows a colour is drawn from: a fill's, a line's, a text's. */
 export type PaintKind = 'fill' | 'color' | 'text';
 
-const ROWS: Record<PaintKind, number> = { fill: FILL_ROW, color: COLOR_ROW, text: TEXT_ROW };
+/** The palette's row of each. */
+export const PAINT_ROWS: Record<PaintKind, number> = {
+  fill: FILL_ROW,
+  color: COLOR_ROW,
+  text: TEXT_ROW,
+};
 
 /**
  * paintCss, paintHex
@@ -896,15 +901,15 @@ const ROWS: Record<PaintKind, number> = { fill: FILL_ROW, color: COLOR_ROW, text
  * Returns: its CSS colour, and its hex as the row reads it ("FFFFFF")
  */
 export const paintCss = (kind: PaintKind, value: number): string =>
-  boardPaints.css(ROWS[kind], value);
+  boardPaints.css(PAINT_ROWS[kind], value);
 
 export const paintHex = (kind: PaintKind, value: number): string =>
-  hexOf(boardPaints.rgba(ROWS[kind], value)).slice(1);
+  hexOf(boardPaints.rgba(PAINT_ROWS[kind], value)).slice(1);
 
 /**
- * ColourRow
+ * ColourProps
  *
- * Args:
+ * Usage:  a colour to choose, the same in Advanced's row and in Simplified's swatches:
  *   - label:   the colour's name ("Fill", "Colour", "Text colour")
  *   - field:   'fill' or 'color': which paints it takes
  *   - kind:    the palette's row it is drawn from, the field's by default ('text' for a text's)
@@ -913,16 +918,27 @@ export const paintHex = (kind: PaintKind, value: number): string =>
  *   - palette: the picker's group's name ("Fill colors", "Colours"), its colours named after
  *              `prefix` ("Fill purple", "Colour Red")
  *   - set:     called with a paint
- *   - opacity: the opacity's value and setter, where the selection has one
- *   - remove:  what − does, where taking the colour away has a meaning
- *   - hex:     what the row reads, when it is not the paint's whole hex (a shadow's colour, whose
- *              opacity stands beside it)
- *   - more:    an entry under the colours, for a fill that is not one ("Picture…")
- *
- * Returns: the row: a swatch opening today's picker (the theme's colours, the board's own and +),
- *          the hex, the opacity; then − where it applies
  */
-export function ColourRow({
+export interface ColourProps {
+  label: string;
+  field: 'fill' | 'color';
+  kind?: PaintKind | undefined;
+  value: Common<number>;
+  entries: readonly PaletteEntry[];
+  palette: string;
+  prefix: string;
+  set: (paint: number) => void;
+}
+
+/**
+ * ColourPopover
+ *
+ * Args:    see ColourProps; anchor: the button it opens from; more: an entry under the colours, for
+ *          a fill that is not one ("Picture…"); onClose: closes it
+ * Returns: the colour's picker: the page's colours, the theme's, the board's own and +
+ */
+export function ColourPopover({
+  anchor,
   label,
   field,
   kind = field,
@@ -931,24 +947,68 @@ export function ColourRow({
   palette,
   prefix,
   set,
+  more,
+  onClose,
+}: ColourProps & {
+  anchor: HTMLElement | null;
+  more?: { label: string; press: () => void } | undefined;
+  onClose: () => void;
+}): ReactElement {
+  return (
+    <Popover anchor={anchor} label={`${label} colours`} onClose={onClose}>
+      <PageColours row={PAINT_ROWS[kind]} field={field} value={value} onPick={set} />
+      <Palette
+        label={palette}
+        prefix={prefix}
+        entries={entries}
+        value={value}
+        choose={(index) => {
+          set(index);
+        }}
+      />
+      <CustomColours field={field} value={value} onPick={set} />
+      {more && (
+        <button
+          type="button"
+          className="insp-text-button"
+          onClick={() => {
+            onClose();
+            more.press();
+          }}
+        >
+          {more.label}
+        </button>
+      )}
+    </Popover>
+  );
+}
+
+/**
+ * ColourRow
+ *
+ * Args:    see ColourProps, and
+ *   - opacity: the opacity's value and setter, where the selection has one
+ *   - remove:  what − does, where taking the colour away has a meaning
+ *   - hex:     what the row reads, when it is not the paint's whole hex (a shadow's colour, whose
+ *              opacity stands beside it)
+ *   - more:    an entry under the colours, for a fill that is not one ("Picture…")
+ *
+ * Returns: the row: a swatch opening the picker (the theme's colours, the board's own and +), the
+ *          hex, the opacity; then − where it applies
+ */
+export function ColourRow({
   opacity,
   remove,
   hex,
   more,
-}: {
-  label: string;
-  field: 'fill' | 'color';
-  kind?: PaintKind;
-  value: Common<number>;
-  entries: readonly PaletteEntry[];
-  palette: string;
-  prefix: string;
-  set: (paint: number) => void;
+  ...colour
+}: ColourProps & {
   opacity?: { value: Common<number>; set: (percent: number) => void } | undefined;
   remove?: { label: string; press: () => void } | undefined;
   hex?: string | undefined;
   more?: { label: string; press: () => void } | undefined;
 }): ReactElement {
+  const { label, field, kind = field, value } = colour;
   const [button, setButton] = useState<HTMLButtonElement | null>(null);
   const [open, setOpen] = useState(false);
   const mixed = value === 'mixed';
@@ -983,37 +1043,14 @@ export function ColourRow({
         <Spacer />
       )}
       {open && (
-        <Popover
+        <ColourPopover
           anchor={button}
-          label={`${label} colours`}
+          {...colour}
+          more={more}
           onClose={() => {
             setOpen(false);
           }}
-        >
-          <PageColours row={ROWS[kind]} field={field} value={value} onPick={set} />
-          <Palette
-            label={palette}
-            prefix={prefix}
-            entries={entries}
-            value={value}
-            choose={(index) => {
-              set(index);
-            }}
-          />
-          <CustomColours field={field} value={value} onPick={set} />
-          {more && (
-            <button
-              type="button"
-              className="insp-text-button"
-              onClick={() => {
-                setOpen(false);
-                more.press();
-              }}
-            >
-              {more.label}
-            </button>
-          )}
-        </Popover>
+        />
       )}
     </div>
   );
@@ -1100,6 +1137,18 @@ function Glyph({ children, width = 1.4 }: { children: ReactNode; width?: number 
     </svg>
   );
 }
+
+/**
+ * LineWeight
+ *
+ * Args:    width: the line's, in the icon's pixels
+ * Returns: a line of that width: a stroke's width chosen by eye, in Simplified
+ */
+export const LineWeight = ({ width }: { width: number }): ReactElement => (
+  <Glyph width={width}>
+    <path d="M3 8h10" />
+  </Glyph>
+);
 
 /** + and −, a section's actions. */
 export const PlusIcon = (): ReactElement => (
