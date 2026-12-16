@@ -3,6 +3,7 @@
 // agents' reading (agents/board.rs). A brick is seen within the outline, rounded corners included,
 // of every frame above it that clips, the innermost MAX_CLIPS alone, as the board's shader
 // (clips.ts) has it. A frame's own body and title are cut by the frames above it, never by it.
+// A hidden frame hides all it holds, at any depth: what is in it is seen through NOTHING.
 //
 // Few frames clip: a board where none does is told by one look at an index and costs nothing more;
 // elsewhere a frame is read once, when a brick it holds asks for it.
@@ -86,6 +87,24 @@ impl ClipBox {
     }
 }
 
+/// What a hidden brick is seen through, with all a hidden frame holds
+/// (docs/specs/layers-and-modes.md, item 27): an outline that holds no point.
+pub const NOTHING: ClipBox = ClipBox {
+    left: 1.0,
+    top: 1.0,
+    right: 0.0,
+    bottom: 0.0,
+    radius: 0.0,
+};
+
+/// hides
+///
+/// Args:    clips: a brick's clips
+/// Returns: whether a hidden frame holds it: nothing of it is seen
+pub fn hides(clips: &[ClipBox]) -> bool {
+    clips.iter().any(|clip| clip.left > clip.right)
+}
+
 /// shown
 ///
 /// Args:    clips: a brick's clips; x, y: a point
@@ -145,27 +164,38 @@ pub fn seen_box(clips: &[ClipBox], bounds: [f64; 4]) -> Option<[f64; 4]> {
     (clips.is_empty() || (held[0] < held[2] && held[1] < held[3])).then_some(held)
 }
 
-// A frame as the clips need it: the frame it is in (0 for none), and its outline when it clips
+// A frame as the clips need it: the frame it is in (0 for none), its outline when it clips, and
+// whether it is hidden
 #[derive(Clone, Copy)]
 struct Holder {
     parent: u32,
     clip: Option<ClipBox>,
+    hidden: bool,
 }
 
-// The clips above a brick of the parent given, the innermost first
+// The clips above a brick of the parent given, the innermost first; NOTHING alone under a hidden
+// frame, however far above
 fn chain(parent: u32, mut holder_of: impl FnMut(u32) -> Option<Holder>) -> Vec<ClipBox> {
     let mut clips = Vec::new();
     let mut at = parent;
 
     for _ in 0..MAX_FRAME_DEPTH {
-        if at == 0 || clips.len() == MAX_CLIPS {
+        if at == 0 {
             break;
         }
 
         let Some(holder) = holder_of(at) else {
             break;
         };
-        clips.extend(holder.clip);
+
+        if holder.hidden {
+            return vec![NOTHING];
+        }
+
+        if clips.len() < MAX_CLIPS {
+            clips.extend(holder.clip);
+        }
+
         at = holder.parent;
     }
 
@@ -188,10 +218,11 @@ impl<'a> Frames<'a> {
     /// Returns: its frames, none read yet
     pub fn new(connection: &'a Connection) -> Result<Self, DbError> {
         let any = connection
-            .prepare_cached("SELECT 1 FROM brick WHERE clip = 1 LIMIT 1")?
-            .query_row([], |_| Ok(()))
-            .optional()?
-            .is_some();
+            .prepare_cached(
+                "SELECT EXISTS (SELECT 1 FROM brick WHERE clip = 1)
+                     OR EXISTS (SELECT 1 FROM brick WHERE hidden = 1 AND shape = 5)",
+            )?
+            .query_row([], |row| row.get(0))?;
 
         Ok(Self {
             connection,
@@ -202,7 +233,7 @@ impl<'a> Frames<'a> {
 
     /// any
     ///
-    /// Returns: whether a frame of the board clips
+    /// Returns: whether a frame of the board clips or is hidden
     pub fn any(&self) -> bool {
         self.any
     }
@@ -215,7 +246,7 @@ impl<'a> Frames<'a> {
         let holder = self
             .connection
             .prepare_cached(
-                "SELECT parent, clip, x, y, width, height, look FROM brick WHERE id = ?1 AND shape = 5",
+                "SELECT parent, clip, x, y, width, height, look, hidden FROM brick WHERE id = ?1 AND shape = 5",
             )?
             .query_row([id], |row| {
                 let clips = row.get::<_, i64>(1)? != 0;
@@ -225,6 +256,7 @@ impl<'a> Frames<'a> {
                 Ok(Holder {
                     parent: row.get::<_, Option<u32>>(0)?.unwrap_or(0),
                     clip: clips.then(|| ClipBox::of(place, look)),
+                    hidden: row.get(7)?,
                 })
             })
             .optional()?;
@@ -315,9 +347,14 @@ impl Clips {
     /// of_board
     ///
     /// Args:    bricks: a whole board in id order, the ids 1, 2, 3… (the seed's)
-    /// Returns: their clips
+    /// Returns: their clips, a hidden brick's own NOTHING
     pub fn of_board(bricks: &Bricks) -> Self {
-        if bricks.clip.iter().all(|&clip| clip == 0) {
+        if bricks
+            .clip
+            .iter()
+            .chain(&bricks.hidden)
+            .all(|&set| set == 0)
+        {
             return Self::default();
         }
 
@@ -337,13 +374,27 @@ impl Clips {
                         bricks.look[i],
                     )
                 }),
+                hidden: bricks.hidden[i] != 0,
             })
         };
 
-        Self::gather(&bricks.parent, |parent| {
+        let mut clips = Self::gather(&bricks.parent, |parent| {
             Ok::<_, DbError>(chain(parent, holder))
         })
-        .unwrap_or_default()
+        .unwrap_or_default();
+        let nothing = clips.chains.len() as u32;
+        clips.chains.push(vec![NOTHING]);
+
+        for (of, _) in clips
+            .of
+            .iter_mut()
+            .zip(&bricks.hidden)
+            .filter(|(_, hidden)| **hidden != 0)
+        {
+            *of = nothing;
+        }
+
+        clips
     }
 
     fn gather<E>(
@@ -468,5 +519,43 @@ mod tests {
         assert!(clips.at(0).is_empty());
         assert_eq!(clips.at(1).len(), 1);
         assert!(clips.at(7).is_empty());
+    }
+
+    #[test]
+    fn hides_a_hidden_brick_and_all_a_hidden_frame_holds_at_any_depth() {
+        let mut bricks = Bricks::default();
+
+        // Seven nested frames that clip, the outermost hidden, a brick in the innermost; then one
+        // hidden on its own and one shown
+        for k in 0..7u32 {
+            bricks.push(&Brick {
+                width: 500.0,
+                height: 500.0,
+                shape: SHAPE_FRAME,
+                parent: k,
+                clip: 1,
+                hidden: u8::from(k == 0),
+                ..Brick::default()
+            });
+        }
+
+        bricks.push(&Brick {
+            parent: 7,
+            ..Brick::default()
+        });
+        bricks.push(&Brick {
+            hidden: 1,
+            ..Brick::default()
+        });
+        bricks.push(&Brick::default());
+        let clips = Clips::of_board(&bricks);
+
+        for i in 0..9 {
+            assert!(hides(clips.at(i)), "{i}");
+            assert!(!shown(clips.at(i), 0.5, 0.5));
+            assert_eq!(seen_box(clips.at(i), [-9.0, -9.0, 9.0, 9.0]), None);
+        }
+
+        assert!(!hides(clips.at(9)));
     }
 }

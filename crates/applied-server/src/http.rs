@@ -5,6 +5,7 @@
 // tokio's blocking threads, each kind on its own connection: one writer (batches, title), one
 // reader for the requests (a read never waits for a write, WAL), and the baker's own.
 
+use crate::agents::journal::change_counter;
 use crate::agents::pictures::MAX_MCP_BODY;
 use crate::agents::routes::{MCP_PATH, agents_get, agents_put, agents_undo, mcp_other, mcp_post};
 use crate::agents::{AgentMode, Agents};
@@ -12,6 +13,7 @@ use crate::project::{
     Desktop, action_named, check_project_file, project_json, project_name, search, search_from,
 };
 use crate::site::new_token;
+use std::collections::HashMap;
 use std::io::Read;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -24,13 +26,14 @@ use axum::extract::{DefaultBodyLimit, Path as UrlPath, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post, put};
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Map, Value, json};
 
 use crate::baker::Baker;
 use crate::changes::{BatchError, save_changes};
 use crate::colours::{names_colours, register_colour, resolve_colours};
 use crate::db::{DbError, migrate, open};
+use crate::layers::{ArrowHolders, Within, hidden_json, layer_path, layers, page_bricks};
 use crate::notebook::{
     Outcome, create_page, create_section, delete_page, delete_section, update_page, update_section,
     write_order,
@@ -56,6 +59,10 @@ pub struct App {
     pub writer: Arc<Mutex<Connection>>,
     pub(crate) reader: Mutex<Connection>,
     described: Mutex<Option<KnownBoard>>,
+    // Where the arrows are listed in the layers, as of the last change asked about
+    holders: Mutex<Option<Arc<ArrowHolders>>>,
+    // How many bricks in no frame the pages asked about have, as of the version and change given
+    page_bricks: Mutex<PageBricks>,
     assets: Mutex<AssetCache>,
     // The sharp thumbnails painted last (docs/specs/portal-zoom.md), by inside and revision, the
     // most recent last: SHARP_KEPT at most
@@ -66,6 +73,9 @@ pub struct App {
     /// The agents' state: their mode and token (docs/specs/mcp.md).
     pub agents: Agents,
 }
+
+// A board's version and last change, and counts by region as they were then
+type PageBricks = ((i64, i64), HashMap<i64, usize>);
 
 // A sharp thumbnail painted: its inside and revision, its PNG
 type SharpThumb = ((i64, i64), Arc<Vec<u8>>);
@@ -117,6 +127,8 @@ impl App {
             writer,
             reader: Mutex::new(open(path)?),
             described: Mutex::new(None),
+            holders: Mutex::new(None),
+            page_bricks: Mutex::default(),
             assets: Mutex::new(AssetCache::default()),
             sharp: Mutex::new(Vec::new()),
             baker,
@@ -182,6 +194,8 @@ pub fn api_routes() -> Router<Arc<App>> {
         )
         .route("/v1/pages", post(page_create))
         .route("/v1/pages/{id}", patch(page_update).delete(page_delete))
+        .route("/v1/pages/{id}/layers", get(layer_rows))
+        .route("/v1/pages/{id}/layers/{what}", get(layer_facts))
         .route("/v1/notebook/order", put(order))
         .route("/v1/project", get(project))
         .route("/v1/project/{action}", post(project_action))
@@ -481,6 +495,136 @@ async fn find(
         StatusCode::OK,
         serde_json::to_vec(&found).unwrap_or_default(),
     ))
+}
+
+// A page's region, 404 for no page
+fn region_of(connection: &Connection, page: i64) -> Result<Option<i64>, DbError> {
+    Ok(connection
+        .prepare_cached("SELECT region FROM page WHERE id = ?1")?
+        .query_row([page], |row| row.get(0))
+        .optional()?)
+}
+
+// The board's version and last change: what is worked out from it holds until either moves
+fn board_at(connection: &Connection) -> Result<(i64, i64), DbError> {
+    let version = connection.query_row("SELECT version FROM board", [], |row| row.get(0))?;
+
+    Ok((version, change_counter(connection)?))
+}
+
+// How many bricks in no frame a page has, counted again after a change only
+fn counted_bricks(app: &App, connection: &Connection, region: i64) -> Result<usize, DbError> {
+    let at = board_at(connection)?;
+    let mut kept = lock(&app.page_bricks)?;
+
+    if kept.0 != at {
+        *kept = (at, HashMap::new());
+    }
+
+    if let Some(&count) = kept.1.get(&region) {
+        return Ok(count);
+    }
+
+    let count = page_bricks(connection, region)?;
+    kept.1.insert(region, count);
+
+    Ok(count)
+}
+
+// Where the arrows are listed, worked out again after a change only
+fn arrow_holders(app: &App, connection: &Connection) -> Result<Arc<ArrowHolders>, DbError> {
+    let at = board_at(connection)?;
+    let mut kept = lock(&app.holders)?;
+
+    if let Some(holders) = kept.as_ref().filter(|holders| holders.at == at) {
+        return Ok(holders.clone());
+    }
+
+    let holders = Arc::new(ArrowHolders::read(connection, at)?);
+    *kept = Some(holders.clone());
+
+    Ok(holders)
+}
+
+// What a page's layers ask (docs/specs/layers-and-modes.md), read in one snapshot: 404 for a page or
+// a question there is not
+async fn layers_answer(
+    app: Arc<App>,
+    page: String,
+    read: impl FnOnce(&App, &Connection, i64) -> Result<Option<Value>, DbError> + Send + 'static,
+) -> Answer {
+    let page = integer(&page)?;
+    let found = blocking(move || {
+        let mut connection = lock(&app.reader)?;
+        let snapshot = connection.transaction()?;
+
+        match region_of(&snapshot, page)? {
+            Some(region) => read(&app, &snapshot, region),
+            None => Ok(None),
+        }
+    })
+    .await?
+    .ok_or_else(|| HttpError::new(404, "No such layers."))?;
+
+    Ok(json_response(
+        StatusCode::OK,
+        serde_json::to_vec(&found).unwrap_or_default(),
+    ))
+}
+
+type Asked = axum::extract::Query<HashMap<String, String>>;
+
+// A block of a list of the layers: `?in=` a frame or a group, the page itself when not given,
+// `&from=` the rows before it; `&list=arrows` for the arrows listed there
+async fn layer_rows(
+    State(app): State<Arc<App>>,
+    UrlPath(page): UrlPath<String>,
+    axum::extract::Query(query): Asked,
+) -> Answer {
+    layers_answer(app, page, move |app, connection, region| {
+        let within = query.get("in").map_or("", String::as_str);
+        let from = query.get("from").and_then(|from| from.parse().ok());
+        let Some(within) = Within::parse(region, within) else {
+            return Ok(None);
+        };
+
+        if query.get("list").is_some_and(|list| list == "arrows") {
+            return arrow_holders(app, connection)?
+                .rows(connection, region, within.frame, from.unwrap_or(0))
+                .map(Some);
+        }
+
+        let bricks = counted_bricks(app, connection, region)?;
+
+        layers(connection, &within, from.unwrap_or(0), bricks).map(Some)
+    })
+    .await
+}
+
+// `arrows`: how many each list has, by its frame's id; `path?brick=` or `path?arrow=`: where a row
+// is; `hidden`: what is hidden on the page
+async fn layer_facts(
+    State(app): State<Arc<App>>,
+    UrlPath((page, what)): UrlPath<(String, String)>,
+    axum::extract::Query(query): Asked,
+) -> Answer {
+    layers_answer(app, page, move |app, connection, region| {
+        let id = |key: &str| query.get(key).and_then(|id| id.parse::<i64>().ok());
+
+        Ok(match what.as_str() {
+            "arrows" => Some(arrow_holders(app, connection)?.counts(region)),
+            "hidden" => Some(hidden_json(connection, region)?),
+            "path" => match (id("brick"), id("arrow")) {
+                (Some(brick), _) => Some(layer_path(connection, region, brick)?),
+                (None, Some(arrow)) => {
+                    Some(arrow_holders(app, connection)?.path(connection, region, arrow)?)
+                }
+                (None, None) => None,
+            },
+            _ => None,
+        })
+    })
+    .await
 }
 
 async fn title(State(app): State<Arc<App>>, body: Bytes) -> Answer {

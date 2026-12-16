@@ -5,6 +5,7 @@
 // press flying to one.
 import type { ReactElement, ReactNode } from 'react';
 import type { Notebook, NotebookPage } from '../../api/notebook.js';
+import { HideIcon } from '../icons.js';
 import { PageIcon } from '../page-icon.js';
 import { pageInfo, type PageFacts } from '../shell/page-info.js';
 import { FrameIcon } from '../shell/panel-icons.js';
@@ -37,6 +38,9 @@ const EVERYDAY = new Set(['Folder', 'Created', 'Edited']);
  *   - onFrame:    a frame pressed; onOpenPage: a page of Links to pressed
  *   - now:        the time now, for "Today, 10:42"
  *   - settings:   the page's settings' sections (docs/specs/page-settings.md), drawn after its facts
+ *   - hiddenCount, onShowHidden: how many objects of the page are hidden, and "Show all" pressed, in
+ *                 both modes: nothing is lost for who never opens the layers
+ *                 (docs/specs/layers-and-modes.md, item 27)
  *   - onHide:     the header's button that hides the panel pressed
  *
  * Returns: the page's head, facts, settings and frames, then the hint to select something
@@ -50,6 +54,8 @@ export function PagePanel({
   onOpenPage,
   now,
   settings,
+  hiddenCount = 0,
+  onShowHidden,
   onHide,
 }: {
   page: NotebookPage | undefined;
@@ -60,6 +66,8 @@ export function PagePanel({
   onOpenPage?: ((id: number) => void) | undefined;
   now: Date;
   settings?: ReactNode;
+  hiddenCount?: number | undefined;
+  onShowHidden?: (() => void) | undefined;
   onHide?: (() => void) | undefined;
 }): ReactElement {
   const simplified = useSimplified();
@@ -105,6 +113,19 @@ export function PagePanel({
               ))}
             </dl>
           </Section>
+          {hiddenCount > 0 && (
+            <Section label="Hidden objects">
+              <div className="shell-insp-hidden">
+                <HideIcon />
+                <span>
+                  {hiddenCount === 1 ? '1 hidden object' : `${String(hiddenCount)} hidden objects`}
+                </span>
+                <button type="button" className="shell-insp-link" onClick={onShowHidden}>
+                  {hiddenCount === 1 ? 'Show' : 'Show all'}
+                </button>
+              </div>
+            </Section>
+          )}
           {settings}
           {empty ? (
             <Section>

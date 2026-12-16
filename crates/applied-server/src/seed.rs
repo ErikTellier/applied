@@ -240,6 +240,7 @@ pub fn generate_bricks(count: usize, seed: i64) -> Bricks {
         bricks.text_px.push(0);
         bricks.push_extras(0, 0, 0, 0, 0, None);
         bricks.push_parent(0, 0, 0, "");
+        bricks.push_layer(0, "");
     }
 
     bricks
@@ -321,6 +322,7 @@ pub fn add_strokes(bricks: &mut Bricks, spread: usize, count: usize, seed: i64) 
         bricks.text_px.push(0);
         bricks.push_extras(0, 0, 0, 0, 0, None);
         bricks.push_parent(0, 0, 0, "");
+        bricks.push_layer(0, "");
     }
 }
 
@@ -848,6 +850,8 @@ fn arrow_between(bricks: &Bricks, a: usize, b: usize, random: &mut Mulberry32) -
         line_height: 0,
         dotted: false,
         order: None,
+        hidden: false,
+        name: String::new(),
     }
 }
 

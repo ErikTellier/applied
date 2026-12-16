@@ -185,6 +185,21 @@ describe('InspectorPanel, a selection', () => {
     });
   });
 
+  it('says how many objects are hidden, in both modes, and shows them all', () => {
+    for (const mode of ['advanced', 'simplified'] as const) {
+      setMode(mode);
+      const onShowHidden = vi.fn();
+      shown({ hiddenCount: 3, onShowHidden });
+      expect(within(aside()).getByText('3 hidden objects')).toBeTruthy();
+      fireEvent.click(within(aside()).getByRole('button', { name: 'Show all' }));
+      expect(onShowHidden).toHaveBeenCalledTimes(1);
+      cleanup();
+    }
+
+    shown({});
+    expect(within(aside()).queryByText(/hidden object/u)).toBeNull();
+  });
+
   it('draws the inspector of the kind under its head, Arrange last, and calls back', () => {
     const calls = shown({ selection: ONE });
     const panel = within(aside());

@@ -208,7 +208,8 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
              stroke_color, -- null, its colour's, for one before the borders' own colours
              parent, absolute, -- null and 0, in no frame, for one before the containers
              clip, -- 0, a frame that hides nothing, for one before the clips
-             layout_more -- '', none, for one before the layouts' further settings
+             layout_more, -- '', none, for one before the layouts' further settings
+             hidden, name -- 0 and '', shown with no name, for one before the layers
              FROM brick_change WHERE seq > ?1 GROUP BY brick_id ORDER BY brick_id",
         )?
         .query_map([baked], |row| {
@@ -328,6 +329,17 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
 
                 if !more.is_empty() {
                     fields.insert("layoutMore".into(), json!(more));
+                }
+
+                // One hidden, and the name it was given (docs/specs/layers-and-modes.md)
+                if row.get::<_, i64>(40)? != 0 {
+                    fields.insert("hidden".into(), json!(true));
+                }
+
+                let name: String = row.get(41)?;
+
+                if !name.is_empty() {
+                    fields.insert("name".into(), json!(name));
                 }
             }
 
@@ -569,6 +581,15 @@ pub fn arrow_json(arrow: &ArrowFields) -> Value {
         if let Some(order) = arrow.order {
             fields.insert("order".into(), json!(order));
         }
+
+        // Its row in the layers (docs/specs/layers-and-modes.md)
+        if arrow.hidden {
+            fields.insert("hidden".into(), json!(true));
+        }
+
+        if !arrow.name.is_empty() {
+            fields.insert("name".into(), json!(arrow.name));
+        }
     }
 
     value
@@ -727,8 +748,8 @@ pub fn replace_bricks(
 
     {
         let mut insert = transaction.prepare(
-            "INSERT INTO brick (id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image, inside, inside_scale, layout, look, rich, border_width, text_px, font, line_height, shadow, sizing, image_fit, stroke_color, parent, absolute, clip, layout_more, cell_x, cell_y)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39)",
+            "INSERT INTO brick (id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image, inside, inside_scale, layout, look, rich, border_width, text_px, font, line_height, shadow, sizing, image_fit, stroke_color, parent, absolute, clip, layout_more, hidden, name, cell_x, cell_y)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41)",
         )?;
 
         for i in 0..bricks.len() {
@@ -772,6 +793,8 @@ pub fn replace_bricks(
                 bricks.absolute[i],
                 bricks.clip[i],
                 bricks.layout_more[i],
+                bricks.hidden[i],
+                bricks.name[i],
                 cell_of(x),
                 cell_of(y),
             ])?;

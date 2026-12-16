@@ -16,7 +16,7 @@ use super::{
     AgentMode, ToolError, ToolResult, board, diagram, page_style, pictures, tools, visual,
 };
 use crate::http::{App, lock};
-use applied_contracts::brick::{FONT_FAMILIES, FONT_WEIGHTS};
+use applied_contracts::brick::{FONT_FAMILIES, FONT_WEIGHTS, MAX_NAME_LENGTH};
 
 /// The protocol's revisions applied answers, the latest first.
 pub const PROTOCOL_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -45,7 +45,8 @@ explanations in sticky notes or free texts beside the diagram. Prefer edit_white
 page's own, in units (a box is about 120 × 56); a brick is 1 to 32 000 units a side.\n\
 A visual proof of concept (a screen, a slide, a card) is drawn with edit_whiteboard as a designer would in Figma: set_page_style \
 first (background, colours, text styles), then a frame for the screen and frames with a column or row layout nested in it, each \
-brick added into its frame by the frame's key, sized fixed, hug or fill (one that only arranges takes stroke \"none\" and opacity 0). color is a brick's text and, \
+brick added into its frame by the frame's key, sized fixed, hug or fill (one that only arranges takes stroke \"none\" and opacity 0), and given a name for what it is (Header, \
+Search field, Save button), which the person reads in the layers. color is a brick's text and, \
 unless stroke.color says another, its border: a button or an input field with a grey line and a dark text is one box with both. Then \
 read_whiteboard to check the boxes it gave.";
 
@@ -89,7 +90,7 @@ pub const TOOLS: [Tool; 12] = [
     Tool {
         name: "read_whiteboard",
         title: "Read a whiteboard",
-        description: "A whiteboard's bricks (kind, shape, text, box, fill, the frame holding it, a frame's layout, and each visual setting that is not its default, named as edit_whiteboard takes it) and the arrows on them, in the page's coordinates, with the page's own style (background, grid, colours, text styles). An arrow's path is the line applied draws for a straight arrow or an elbow with bends (a Layers lane, a route shaped by hand), its points from start to end, with crosses: the ids of the bricks read it passes through (empty when it crosses none); \"auto\" for a computed elbow or a curve, which applied routes itself around the bricks in its way as it draws it. 500 bricks at most per call: page with offset, or read one frame, or a box of the page.",
+        description: "A whiteboard's bricks (kind, shape, name, text, box, fill, the frame holding it, a frame's layout, and each visual setting that is not its default, named as edit_whiteboard takes it) and the arrows on them, in the page's coordinates, with the page's own style (background, grid, colours, text styles). An arrow's path is the line applied draws for a straight arrow or an elbow with bends (a Layers lane, a route shaped by hand), its points from start to end, with crosses: the ids of the bricks read it passes through (empty when it crosses none); \"auto\" for a computed elbow or a curve, which applied routes itself around the bricks in its way as it draws it. 500 bricks at most per call: page with offset, or read one frame, or a box of the page.",
         writes: false,
         schema: || {
             json!({
@@ -191,6 +192,7 @@ pub const TOOLS: [Tool; 12] = [
                     "title": { "type": "string", "description": "The frame's title." },
                     "layout": layout_schema(),
                     "clip": clip_schema(),
+                    "hidden": hidden_schema(),
                     "nodes": {
                         "type": "array",
                         "maxItems": 500,
@@ -222,6 +224,8 @@ pub const TOOLS: [Tool; 12] = [
                                 "dashed": { "type": "boolean" },
                                 "width": { "type": "number", "minimum": 0.5, "maximum": 12, "description": "The line's, in units: 1.5 by default." },
                                 "style": line_style_schema(),
+                                "name": name_schema(),
+                                "hidden": hidden_schema(),
                                 "textSize": text_size_schema(),
                                 "startHead": head_schema(),
                                 "endHead": head_schema(),
@@ -448,6 +452,8 @@ fn color_schema() -> Value {
 // those of `without`
 fn with_visual(mut fields: Value, without: &[&str]) -> Value {
     let visual = json!({
+        "name": name_schema(),
+        "hidden": hidden_schema(),
         "textSize": text_size_schema(),
         "font": font_schema(),
         "lineHeight": line_height_schema(),
@@ -499,6 +505,14 @@ fn side_schema(description: &str) -> Value {
 
 fn clip_schema() -> Value {
     json!({ "type": "boolean", "description": "A frame's: true shows what it holds, at any depth, within its outline alone, rounded corners included (a screen, a card, a map). Off by default. read_whiteboard says clipped: true of a brick with a part hidden." })
+}
+
+fn name_schema() -> Value {
+    json!({ "type": "string", "maxLength": MAX_NAME_LENGTH, "description": "What the person reads in the layers: \"Header\", \"Sign-in button\". \"\" takes it away, the text then names it. A frame's is its title (text)." })
+}
+
+fn hidden_schema() -> Value {
+    json!({ "type": "boolean", "description": "true: drawn nowhere, with all a frame holds and the arrows on it, its place in a layout given up until it is shown again." })
 }
 
 fn text_size_schema() -> Value {

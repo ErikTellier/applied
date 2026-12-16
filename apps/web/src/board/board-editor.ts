@@ -108,7 +108,29 @@ type Base = { kind: 'baked' } | { kind: 'none' } | { kind: 'live'; fields: Brick
 
 // What an arrow's fields leave out when it has none of its own: said in an update, or the server
 // would keep the one it had (a dotted line made dashed, an arrow brought back over every brick)
-const PLAIN_ARROW = { lineWidth: 0, textPx: 0, lineHeight: 0, dotted: false, order: null };
+const PLAIN_ARROW = {
+  lineWidth: 0,
+  textPx: 0,
+  lineHeight: 0,
+  dotted: false,
+  order: null,
+  hidden: false,
+  name: '',
+};
+
+/**
+ * HiddenIds
+ *
+ * Usage:  what is hidden on a page (docs/specs/layers-and-modes.md, item 27), as the server lists it:
+ *         the bricks and the arrows hidden on their own, and the arrows hidden by what they are on.
+ */
+export interface HiddenIds {
+  bricks: readonly number[];
+  arrows: readonly number[];
+  ends: readonly number[];
+}
+
+const NONE_HIDDEN: HiddenIds = { bricks: [], arrows: [], ends: [] };
 
 /**
  * BoardEditor
@@ -152,6 +174,8 @@ export class BoardEditor {
   /** The font's widths, once loaded: the engine's, for the bricks that hug their text in a layout
    * (docs/specs/frame-sizing.md). */
   measure: () => Measure | undefined = () => undefined;
+  /** The last change of the board known here: saved by this page, or read from another. */
+  seq = 0;
   /**
    * The pictures' average colours known, 0xRRGGBB by hash (docs/specs/images.md): the chunks',
    * the live bricks', the uploads'; drawn while a picture loads.
@@ -160,6 +184,9 @@ export class BoardEditor {
   // What the arrows were last clipped by (clipArrows)
   private clippedAt = -1;
   private arrowsClipped = false;
+  // What the server last said is hidden (docs/specs/layers-and-modes.md): the bricks and arrows
+  // hidden on their own, and the arrows an end of theirs hides
+  private hiddenRead: HiddenIds = NONE_HIDDEN;
   // Called when the live layer changed, for a frame to be drawn
   onChange: () => void = () => undefined;
   /** Called when the saving's state may have changed (docs/specs/interface-shell.md). */
@@ -182,6 +209,7 @@ export class BoardEditor {
       // The bricks the elbow arrows go around (docs/specs/routing-around-bricks.md)
       new Obstacles(layer),
     );
+    this.arrows.reclip(new Map(), layer.clips);
     this.queue = new ChangeQueue(
       send,
       {
@@ -840,9 +868,11 @@ export class BoardEditor {
         );
       }
 
+      const was = this.fieldsOf(key);
       this.layer.put(key, id, fields, 0);
       this.noteOrder(fields?.order);
       this.touch(key);
+      this.passed(key, was, fields);
       this.queue.mark(key);
     }
 
@@ -959,6 +989,7 @@ export class BoardEditor {
   sync(board: BoardDescription): void {
     this.noteOrder(board.orders.top);
     this.noteOrder(board.orders.bottom);
+    this.seq = Math.max(this.seq, board.seq);
 
     for (const change of board.live) {
       const brick = this.layer.byIdOf(change.id);
@@ -971,9 +1002,12 @@ export class BoardEditor {
         continue;
       }
 
-      this.layer.put(brick?.key ?? keyOf(change.id), change.id, change.brick, change.seq);
+      const key = brick?.key ?? keyOf(change.id);
+      const was = this.fieldsOf(key);
+      this.layer.put(key, change.id, change.brick, change.seq);
       this.noteOrder(change.brick?.order);
       this.touch(keyOf(change.id));
+      this.passed(key, was, change.brick);
     }
 
     for (const change of board.liveArrows) {
@@ -1113,11 +1147,19 @@ export class BoardEditor {
 
     this.clippedAt = holding;
 
-    if (clips.clipping === 0 && !this.arrowsClipped) {
+    if (clips.clipping === 0 && !this.arrowsClipped && this.hiddenRead.ends.length === 0) {
       return;
     }
 
     const within = new Map<string, number>();
+
+    // A hidden brick hides the arrows at it, whatever holds it (docs/specs/layers-and-modes.md)
+    for (const hidden of this.layer.hiddenBricks()) {
+      for (const key of this.brickKeys(hidden)) {
+        within.set(key, clips.hiddenSlot);
+      }
+    }
+
     const frames = [...clips.clippingFrames()];
 
     for (let frame = frames.pop(); frame !== undefined; frame = frames.pop()) {
@@ -1126,7 +1168,7 @@ export class BoardEditor {
           continue;
         }
 
-        const slot = clips.slotFor(child, frame);
+        const slot = clips.slotFor(child, { parent: frame });
 
         for (const key of this.brickKeys(child)) {
           within.set(key, slot);
@@ -1137,8 +1179,111 @@ export class BoardEditor {
       }
     }
 
-    this.arrowsClipped = within.size > 0;
-    this.arrows.reclip(within, clips);
+    const away = this.hiddenRead.ends.filter((id) => !this.endsHeld(id));
+    this.arrowsClipped = within.size > 0 || away.length > 0;
+    this.arrows.reclip(within, clips, new Set(away));
+  }
+
+  // Whether the page holds the bricks at an arrow's ends, and so knows by itself whether it is hidden
+  private endsHeld(arrow: number): boolean {
+    const fields = this.arrows.byIdOf(arrow)?.fields;
+
+    return (
+      fields !== undefined &&
+      fields !== null &&
+      [fields.start, fields.end].every(
+        ({ brick, arrow: host }) =>
+          (host ?? null) === null && (brick === null || this.fieldsOf(brick) !== undefined),
+      )
+    );
+  }
+
+  /**
+   * hides
+   *
+   * Args:    key: a brick's or an arrow's
+   * Returns: whether it is hidden (docs/specs/layers-and-modes.md), on its own or by what holds it
+   */
+  hides(key: string): boolean {
+    if (isArrowKey(key)) {
+      return this.arrows.hidden(key);
+    }
+
+    const fields = this.fieldsOf(key);
+
+    for (
+      let at: string | undefined = key;
+      fields !== undefined && at !== undefined;
+      at = this.frameOf(at)
+    ) {
+      if (this.fieldsOf(at)?.hidden === true) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  /**
+   * noteHidden
+   *
+   * Args:    hidden: what the server says is hidden on the page
+   * Purpose: the arrows hidden by a brick whose chunk is not loaded no longer drawn, and the count
+   *          of what is hidden kept (hiddenKeys)
+   */
+  noteHidden(hidden: HiddenIds): void {
+    this.hiddenRead = hidden;
+    this.clippedAt = -1;
+    this.onChange();
+  }
+
+  /**
+   * hiddenKeys
+   *
+   * Returns: the keys of the bricks and arrows hidden on their own, on the whole page: as the server
+   *          last said, and as the page changed them since
+   */
+  hiddenKeys(): { bricks: string[]; arrows: string[] } {
+    const bricks = new Set(
+      this.hiddenRead.bricks
+        .map((id) => this.layer.byIdOf(id)?.key ?? keyOf(id))
+        .filter((key) => {
+          const live = this.layer.get(key);
+          return !live || live.fields?.hidden === true;
+        }),
+    );
+    const arrows = new Set(
+      this.hiddenRead.arrows
+        .map((id) => this.arrows.byIdOf(id))
+        .flatMap((entry) => (entry?.fields?.hidden === true ? [entry.key] : [])),
+    );
+
+    for (const key of this.layer.hiddenBricks()) {
+      bricks.add(key);
+    }
+
+    for (const key of this.arrows.hiddenKeys()) {
+      arrows.add(key);
+    }
+
+    return { bricks: [...bricks], arrows: [...arrows] };
+  }
+
+  // A brick hidden or shown: the elbow arrows near it go around it or no longer do, and near all
+  // that a frame holds
+  private passed(key: string, was: BrickFields | null | undefined, is: BrickFields | null): void {
+    if ((was?.hidden === true) === (is?.hidden === true) || !isFrame(is ?? undefined)) {
+      return;
+    }
+
+    const frames = [key];
+
+    for (let frame = frames.pop(); frame !== undefined; frame = frames.pop()) {
+      for (const child of this.childrenOf(frame)) {
+        this.arrows.passBrick(child);
+        frames.push(child);
+      }
+    }
   }
 
   private brickKeys(key: string): string[] {
@@ -1378,6 +1523,7 @@ export class BoardEditor {
   // Saved: each brick's change number, the created bricks' ids; their base forgotten once
   // nothing of theirs is left to save
   private saved(keys: string[], seq: number, ids: Record<string, number>): void {
+    this.seq = Math.max(this.seq, seq);
     for (const key of keys) {
       const created = ids[key];
       const arrow = this.arrows.get(key);

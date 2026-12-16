@@ -713,6 +713,22 @@
   text-decoration: underline;
 }
 
+/* What is hidden on the page, and "Show all" */
+.shell-insp-hidden {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.shell-insp-hidden span {
+  flex: 1;
+}
+
+.shell-insp-hidden .shell-insp-link {
+  color: var(--color-accent);
+  cursor: pointer;
+}
+
 .shell-insp-line {
   width: 100%;
   margin: 0;

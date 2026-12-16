@@ -11,8 +11,8 @@ use crate::arrow::{
 use crate::brick::{
     BORDER_THICK, INSIDE_END_X, INSIDE_END_Y, INSIDE_ORIGIN, MAX_ALIGN, MAX_BORDER_HALVES,
     MAX_BRICK_SIDE, MAX_FONT, MAX_GROUP_DEPTH, MAX_GROUP_ID, MAX_IMAGE_FIT, MAX_INSIDE_ID,
-    MAX_INSIDE_SCALE, MAX_LABEL_TEXT_SIZE, MAX_LINE_HEIGHT, MAX_ORDER, MAX_PAINT, MAX_SHAPE,
-    MAX_TEXT_LENGTH, MAX_TEXT_PX, MAX_USUAL_SIDE, MIN_INSIDE_SCALE, MIN_LINE_HEIGHT,
+    MAX_INSIDE_SCALE, MAX_LABEL_TEXT_SIZE, MAX_LINE_HEIGHT, MAX_NAME_LENGTH, MAX_ORDER, MAX_PAINT,
+    MAX_SHAPE, MAX_TEXT_LENGTH, MAX_TEXT_PX, MAX_USUAL_SIDE, MIN_INSIDE_SCALE, MIN_LINE_HEIGHT,
     MIN_STROKE_SIDE, MIN_TEXT_PX, MIN_TEXT_SIDE, SHAPE_CARD, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE,
     SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES, angle_of, angle_step, border_of_width,
     group_rule, has_image_fill, has_stroke_color, is_icon_name, is_image_hash, is_line_height,
@@ -102,6 +102,10 @@ pub struct BrickFields {
     /// What its layout says past its number, and what it asks of its frame's (layout_more.rs, step
     /// 4), empty for none.
     pub layout_more: String,
+    /// Whether it is hidden, and the name it was given in the layers, empty for none
+    /// (docs/specs/layers-and-modes.md). A frame's name is its text, its title.
+    pub hidden: bool,
+    pub name: String,
 }
 
 impl BrickFields {
@@ -135,11 +139,16 @@ impl BrickFields {
 /// (docs/specs/container-layout.md); corners, a slant and
 /// points are a rectangle's, a fill opacity a filled shape's (docs/specs/shape-settings.md); a stroke, an image and an icon have no rich text
 /// (docs/specs/rich-text.md); a rectangle (its figures too), an ellipse and a diamond may hold
-/// a picture, as their fill, and its fit (docs/specs/shadow-and-image-fill.md)
+/// a picture, as their fill, and its fit (docs/specs/shadow-and-image-fill.md); a frame and a card
+/// have no name but their title (docs/specs/layers-and-modes.md)
 pub fn brick_rule(brick: &BrickFields, was: Option<u8>) -> Option<&'static str> {
     // A picture fills a box's shapes too (docs/specs/shadow-and-image-fill.md)
     if brick.image_fit != 0 && !has_image_fill(brick.shape) {
         return Some("only a rectangle, an ellipse or a diamond has an image fit");
+    }
+
+    if !brick.name.is_empty() && matches!(brick.shape, SHAPE_FRAME | SHAPE_CARD) {
+        return Some("a frame and a page card have their title for a name");
     }
 
     if brick.stroke_color.is_some() && !has_stroke_color(brick.shape) {
@@ -326,6 +335,8 @@ pub struct BrickPatch {
     pub absolute: Option<bool>,
     pub clip: Option<bool>,
     pub layout_more: Option<String>,
+    pub hidden: Option<bool>,
+    pub name: Option<String>,
 }
 
 /// BrickRef
@@ -367,6 +378,8 @@ pub struct ArrowPatch {
     /// Its place among the bricks, some none to have it over them all
     /// (docs/specs/layouts-without-limits.md).
     pub order: Option<Option<u32>>,
+    pub hidden: Option<bool>,
+    pub name: Option<String>,
 }
 
 /// BoardChange
@@ -481,7 +494,7 @@ fn parse_change(change: &Value, path: &str) -> Checked<BoardChange> {
     }
 }
 
-const BRICK_FIELDS: [&str; 37] = [
+const BRICK_FIELDS: [&str; 39] = [
     "x",
     "y",
     "width",
@@ -519,6 +532,8 @@ const BRICK_FIELDS: [&str; 37] = [
     "absolute",
     "clip",
     "layoutMore",
+    "hidden",
+    "name",
 ];
 
 // The brick fields present, checked in their order, after the keys are checked; `all` when every
@@ -586,6 +601,9 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
                     "absolute",
                     "clip",
                     "layoutMore",
+                    // Nor hidden, nor a name of its own (docs/specs/layers-and-modes.md)
+                    "hidden",
+                    "name",
                 ]
                 .contains(&name)
             {
@@ -644,6 +662,8 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
             "absolute" => patch.absolute = Some(boolean(field, &at)?),
             "clip" => patch.clip = Some(boolean(field, &at)?),
             "layoutMore" => patch.layout_more = Some(layout_more_value(field, &at)?),
+            "hidden" => patch.hidden = Some(boolean(field, &at)?),
+            "name" => patch.name = Some(name_value(field, &at)?),
             _ => patch.groups = Some(groups_value(field, &at)?),
         }
     }
@@ -727,6 +747,8 @@ fn parse_brick(value: Option<&Value>, path: &str) -> Checked<BrickFields> {
         absolute: patch.absolute.unwrap_or_default(),
         clip: patch.clip.unwrap_or_default(),
         layout_more: patch.layout_more.unwrap_or_default(),
+        hidden: patch.hidden.unwrap_or_default(),
+        name: patch.name.unwrap_or_default(),
     };
 
     match brick_rule(&brick, None) {
@@ -772,6 +794,19 @@ fn layout_more_value(field: &Value, at: &str) -> Checked<String> {
     match field.as_str() {
         Some(text) if is_layout_more(text) => Ok(text.to_owned()),
         _ => refuse(at, "not a layout's settings"),
+    }
+}
+
+// A name, a brick's or an arrow's: one line of MAX_NAME_LENGTH characters at most, "" for none
+fn name_value(field: &Value, at: &str) -> Checked<String> {
+    match field.as_str() {
+        Some(name) if name.chars().count() <= MAX_NAME_LENGTH && !name.contains(char::from(10)) => {
+            Ok(name.to_owned())
+        }
+        _ => refuse(
+            at,
+            &format!("not a line of {MAX_NAME_LENGTH} characters at most"),
+        ),
     }
 }
 
@@ -834,6 +869,8 @@ fn parse_arrow_change(change: &Map<String, Value>, path: &str) -> Checked<BoardC
                     dotted: patch.dotted.unwrap_or_default(),
                     // Nor a place among the bricks: over them all
                     order: patch.order.flatten(),
+                    hidden: patch.hidden.unwrap_or_default(),
+                    name: patch.name.unwrap_or_default(),
                 },
             })
         }
@@ -855,7 +892,7 @@ fn parse_arrow_change(change: &Map<String, Value>, path: &str) -> Checked<BoardC
     }
 }
 
-const ARROW_FIELDS: [&str; 20] = [
+const ARROW_FIELDS: [&str; 22] = [
     "start",
     "end",
     "width",
@@ -876,11 +913,13 @@ const ARROW_FIELDS: [&str; 20] = [
     "lineHeight",
     "dotted",
     "order",
+    "hidden",
+    "name",
 ];
 
 // The fields an arrow's create may leave out; "heads", a head's bit at each end, is what a page
 // opened before the heads' kinds still sends
-const ARROW_OPTIONAL: [&str; 15] = [
+const ARROW_OPTIONAL: [&str; 17] = [
     "heads",
     "startHead",
     "endHead",
@@ -896,6 +935,8 @@ const ARROW_OPTIONAL: [&str; 15] = [
     "lineHeight",
     "dotted",
     "order",
+    "hidden",
+    "name",
 ];
 
 fn arrow_values(value: Option<&Value>, path: &str, all: bool) -> Checked<ArrowPatch> {
@@ -964,6 +1005,8 @@ fn arrow_values(value: Option<&Value>, path: &str, all: bool) -> Checked<ArrowPa
             "textPx" => patch.text_px = Some(text_px_value(received, &at)?),
             "lineHeight" => patch.line_height = Some(line_height_value(received, &at)?),
             "dotted" => patch.dotted = Some(boolean(received, &at)?),
+            "hidden" => patch.hidden = Some(boolean(received, &at)?),
+            "name" => patch.name = Some(name_value(received, &at)?),
             // Its place among the bricks, null for over them all
             "order" => {
                 patch.order = Some(if received.is_null() {

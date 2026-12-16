@@ -208,6 +208,49 @@ describe('Layouts.expand', () => {
   });
 });
 
+// Hidden (docs/specs/layers-and-modes.md, item 27)
+describe('a hidden child', () => {
+  // The page after a batch, its changes merged
+  const applied = (
+    page: Record<string, BrickFields>,
+    changes: EditChange[],
+  ): Record<string, BrickFields> =>
+    Object.fromEntries(
+      Object.entries(page).map(([key, fields]) => [
+        key,
+        { ...fields, ...after(changes, Number(key.slice(1))) },
+      ]),
+    );
+
+  it('leaves its slot, and takes it back when it is shown, wherever the others went', () => {
+    const layouts = new Layouts();
+    const hide = layouts.expand(
+      [{ op: 'update', id: 3, fields: { hidden: true } }],
+      world(table()),
+    );
+    expect(after(hide, 4)).toMatchObject({ y: 46 });
+    expect(after(hide, 1)).toMatchObject({ height: 92 });
+
+    const hidden = applied(table(), hide);
+    // Just before the row that follows it
+    expect(hidden['#3']?.y).toBeCloseTo(46 - 1 / 32);
+
+    // The first row taller meanwhile
+    const taller = applied(
+      hidden,
+      layouts.expand([{ op: 'update', id: 2, fields: { height: 60 } }], world(hidden)),
+    );
+    expect(taller['#4']?.y).toBe(76);
+
+    const shown = applied(
+      taller,
+      layouts.expand([{ op: 'update', id: 3, fields: { hidden: false } }], world(taller)),
+    );
+    expect([shown['#2']?.y, shown['#3']?.y, shown['#4']?.y]).toEqual([16, 76, 106]);
+    expect(shown['#1']?.height).toBe(152);
+  });
+});
+
 describe('Layouts while dragging', () => {
   it('floats the rows dragged, opens their slot under the pointer, and lands them there', () => {
     const layouts = new Layouts();

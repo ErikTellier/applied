@@ -57,6 +57,10 @@ export interface ShellState {
   page: number;
   canBack: boolean;
   canForward: boolean;
+  /** How many objects of the page are hidden on their own (docs/specs/layers-and-modes.md). */
+  hidden: number;
+  /** Grows with each change saved or read from another page: the layers are read again. */
+  saves: number;
   /** The context menu open (docs/specs/whiteboard-shell.md, item 6); undefined when closed. */
   contextMenu?: ContextMenuAt | undefined;
 }
@@ -72,6 +76,8 @@ export interface ContextMenuAt {
   x: number;
   y: number;
   on: 'selection' | 'board';
+  /** The menu of a row of the layers: its Rename (docs/specs/layers-and-modes.md, item 30). */
+  onRename?: () => void;
 }
 
 /**

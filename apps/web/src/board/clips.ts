@@ -5,9 +5,19 @@
 // and not one of the bricks it holds. The pointer, the marquee and the browser's texts ask the same
 // table here. A brick is seen within the outline of every frame above it that clips, the innermost
 // MAX_CLIPS alone; a frame's own body and title are cut by the frames above it, never by it.
+//
+// What is hidden goes the same way (docs/specs/layers-and-modes.md, item 27): a hidden brick is
+// drawn within a slot of the table that holds no point, and a hidden frame's slot holds none, nor
+// does that of any frame it holds, at any depth. Hiding a frame writes the slots of the frames, not
+// one of the bricks in them.
 import { SHAPE_FRAME } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
-import { CHUNK_SIZE, PLACING_CLIP, type ChunkParents } from '@applied/contracts/chunk';
+import {
+  CHUNK_SIZE,
+  PLACING_CLIP,
+  PLACING_HIDDEN,
+  type ChunkParents,
+} from '@applied/contracts/chunk';
 import { drawnLook, outline } from '@applied/contracts/look';
 import { INSTANCE_BYTES, lookAt, shapeAt } from './gpu-layout.js';
 import type { Rect } from './rect.js';
@@ -32,6 +42,9 @@ const PLACE = 5;
 // The deepest frames nest (the server's MAX_FRAME_DEPTH), past which a chain is not followed
 const MAX_DEPTH = 1_000;
 
+// The sides of a slot that holds no point, in board units: no pixel is near its outline at any zoom
+const NO_SIDE = -1e9;
+
 // How far a box's corners are drawn in before they are told from a clip's edge, in board units: a
 // brick that fills its frame is not cut by it
 const INSET = 0.01;
@@ -46,6 +59,20 @@ const CORNER_POINTS = 8;
  */
 export interface ClipBox extends Rect {
   radius: number;
+}
+
+/** The outline that holds no point. */
+const NOTHING: ClipBox = { minX: 1, minY: 1, maxX: 0, maxY: 0, radius: 0 };
+const NOTHING_CLIPS: readonly ClipBox[] = [NOTHING];
+
+/**
+ * hiddenBy
+ *
+ * Args:    clips: a brick's
+ * Returns: whether it is hidden, on its own or by a frame: no point of it is seen
+ */
+export function hiddenBy(clips: readonly ClipBox[]): boolean {
+  return clips[0] === NOTHING;
 }
 
 /**
@@ -98,7 +125,8 @@ export class ClipTable {
   /** Grows when a frame moves, is sized or rounded; when which frame holds or clips what does. */
   version = 0;
   structure = 0;
-  /** How many frames clip. */
+  /** How many frames clip or are hidden, the slot of the hidden bricks among them once it is asked
+   * for: 0 when every brick is seen whole. */
   clipping = 0;
 
   private count = 0;
@@ -106,6 +134,11 @@ export class ClipTable {
   // The frame above each, its slot and one, and whether it clips
   private parents = new Uint32Array(CLIP_ROW);
   private clips = new Uint8Array(CLIP_ROW);
+  // Whether a frame is hidden, and whether it or one above it is (told by refresh)
+  private hides = new Uint8Array(CLIP_ROW);
+  private gone = new Uint8Array(CLIP_ROW);
+  // The slot the hidden bricks are drawn within, and one; 0 until one is hidden
+  private nothing = 0;
   // The slots by the frames' ids, and by the references of those made here
   private readonly byId = new Map<number, number>();
   private readonly byRef = new Map<string, number>();
@@ -134,12 +167,7 @@ export class ClipTable {
       return known + 1;
     }
 
-    const slot = this.count;
-    this.count += 1;
-    this.grow();
-    // Nothing known of it: it clips nothing
-    this.data[slot * CLIP_FLOATS + 6] = -1;
-    this.written(slot);
+    const slot = this.added();
 
     if (id === undefined) {
       this.byRef.set(frame as string, slot);
@@ -150,14 +178,45 @@ export class ClipTable {
     return slot + 1;
   }
 
+  /** The slot the hidden bricks and arrows are drawn within, and one: it holds no point. */
+  get hiddenSlot(): number {
+    if (this.nothing === 0) {
+      this.nothing = this.added() + 1;
+      this.hang(this.nothing - 1, 0, false, true);
+    }
+
+    return this.nothing;
+  }
+
+  /**
+   * hidesAll
+   *
+   * Args:    slot: a slot and one, as slotFor gives it
+   * Returns: whether nothing drawn within it is seen: the hidden bricks' slot, a hidden frame's, or
+   *          that of a frame a hidden one holds
+   */
+  hidesAll(slot: number): boolean {
+    if (slot === 0 || this.clipping === 0) {
+      return false;
+    }
+
+    this.refresh();
+
+    return this.gone[slot - 1] === 1;
+  }
+
   /**
    * slotFor
    *
-   * Args:    key: a brick's; parent: the frame it is in
-   * Returns: the slot of the frame it is drawn within, and one; 0 for none, or while a drag holds
-   *          the brick and not its frame: it is then seen whole
+   * Args:    key: a brick's; brick: the frame it is in, and whether it is hidden
+   * Returns: the slot it is drawn within, and one: its frame's, or the hidden bricks'; 0 for none,
+   *          or while a drag holds the brick and not its frame: it is then seen whole
    */
-  slotFor(key: string, parent: BrickFields['parent']): number {
+  slotFor(key: string, brick: Pick<BrickFields, 'parent' | 'hidden'>): number {
+    return brick.hidden === true ? this.hiddenSlot : this.frameSlot(key, brick.parent);
+  }
+
+  private frameSlot(key: string, parent: BrickFields['parent']): number {
     const slot = this.slotOf(parent);
 
     return slot !== 0 && this.held?.has(key) === true && !this.heldSlots.has(slot - 1) ? 0 : slot;
@@ -175,7 +234,7 @@ export class ClipTable {
       const was = id === undefined ? this.byRef.get(key) : this.byId.get(id);
 
       if (was !== undefined) {
-        this.hang(was, 0, false);
+        this.hang(was, 0, false, false);
       }
 
       return;
@@ -183,7 +242,12 @@ export class ClipTable {
 
     const slot = this.slotOf(key) - 1;
     this.place(slot, fields.x, fields.y, fields.width, fields.height, fields.look ?? 0);
-    this.hang(slot, this.slotFor(key, fields.parent), fields.clip === true);
+    this.hang(
+      slot,
+      this.frameSlot(key, fields.parent),
+      fields.clip === true,
+      fields.hidden === true,
+    );
   }
 
   /**
@@ -238,6 +302,7 @@ export class ClipTable {
       const at = (i * INSTANCE_BYTES) / 4;
       const slot = this.slotOf(id) - 1;
       const own = parents?.index[entry] === i;
+      const placing = own ? (parents.placing[entry] ?? 0) : 0;
       this.place(
         slot,
         chunk.cx * CHUNK_SIZE + (floats[at] ?? 0),
@@ -249,7 +314,8 @@ export class ClipTable {
       this.hang(
         slot,
         own ? this.slotOf(parents.id[entry]) : 0,
-        own && ((parents.placing[entry] ?? 0) & PLACING_CLIP) !== 0,
+        (placing & PLACING_CLIP) !== 0,
+        (placing & PLACING_HIDDEN) !== 0,
       );
     }
   }
@@ -258,20 +324,24 @@ export class ClipTable {
    * chunkSlots
    *
    * Args:    parents: a chunk's; count: its bricks
-   * Returns: the slot of each brick's frame and one, 0 for none; undefined when no frame holds any
+   * Returns: the slot each brick is drawn within and one, 0 for none; undefined when no frame holds
+   *          any and none is hidden
    */
   chunkSlots(
     parents: ChunkParents | undefined,
     count: number,
   ): Float32Array<ArrayBuffer> | undefined {
-    if (!parents?.id.some((id) => id !== 0)) {
+    if (
+      !parents?.id.some((id, n) => id !== 0 || ((parents.placing[n] ?? 0) & PLACING_HIDDEN) !== 0)
+    ) {
       return undefined;
     }
 
     const slots = new Float32Array(count);
 
     for (let n = 0; n < parents.index.length; n += 1) {
-      slots[parents.index[n] ?? 0] = this.slotOf(parents.id[n]);
+      const hidden = ((parents.placing[n] ?? 0) & PLACING_HIDDEN) !== 0;
+      slots[parents.index[n] ?? 0] = hidden ? this.hiddenSlot : this.slotOf(parents.id[n]);
     }
 
     return slots;
@@ -303,8 +373,8 @@ export class ClipTable {
   /**
    * refresh
    *
-   * Purpose: each slot's next clip above worked out again, when a frame changed holder or clip:
-   *          before `data` is read
+   * Purpose: each slot's next clip above, and whether it holds nothing at all, worked out again when
+   *          a frame changed holder or clip, was hidden or shown: before `data` is read
    */
   refresh(): void {
     if (this.linked) {
@@ -324,13 +394,30 @@ export class ClipTable {
         above = this.parents[above - 1] ?? 0;
       }
 
-      const next = above !== 0 && this.clips[above - 1] === 1 ? above : 0;
+      const gone = this.underHidden(slot) ? 1 : 0;
+      const next = gone === 0 && above !== 0 && this.clips[above - 1] === 1 ? above : 0;
 
-      if (this.data[slot * CLIP_FLOATS + 7] !== next) {
+      if (this.data[slot * CLIP_FLOATS + 7] !== next || this.gone[slot] !== gone) {
+        this.gone[slot] = gone;
         this.data[slot * CLIP_FLOATS + 7] = next;
-        this.written(slot);
+        this.outlined(slot);
       }
     }
+  }
+
+  // Whether a slot or one above it is hidden, however far
+  private underHidden(slot: number): boolean {
+    let at = slot + 1;
+
+    for (let depth = 0; at !== 0 && depth < MAX_DEPTH; depth += 1) {
+      if (this.hides[at - 1] === 1) {
+        return true;
+      }
+
+      at = this.parents[at - 1] ?? 0;
+    }
+
+    return false;
   }
 
   /**
@@ -355,6 +442,11 @@ export class ClipTable {
     }
 
     this.refresh();
+
+    if (this.gone[slot - 1] === 1) {
+      return NOTHING_CLIPS;
+    }
+
     let at = this.clips[slot - 1] === 1 ? slot : (this.data[(slot - 1) * CLIP_FLOATS + 7] ?? 0);
 
     if (at === 0) {
@@ -406,20 +498,20 @@ export class ClipTable {
     return 0;
   }
 
-  /** The frames that clip, by their names: `#id`, or the reference they were made by. */
+  /** The frames that clip or are hidden, by their names: `#id`, or the reference they were made by. */
   *clippingFrames(): IterableIterator<string> {
     if (this.clipping === 0) {
       return;
     }
 
     for (const [id, slot] of this.byId) {
-      if (this.clips[slot] === 1) {
+      if (this.clips[slot] === 1 || this.hides[slot] === 1) {
         yield `#${String(id)}`;
       }
     }
 
     for (const [key, slot] of this.byRef) {
-      if (this.clips[slot] === 1) {
+      if (this.clips[slot] === 1 || this.hides[slot] === 1) {
         yield key;
       }
     }
@@ -459,10 +551,29 @@ export class ClipTable {
     this.data[at + 1] = cellY;
     this.data[at + 2] = x - cellX * CLIP_CELL;
     this.data[at + 3] = y - cellY * CLIP_CELL;
-    this.data[at + 4] = width;
-    this.data[at + 5] = height;
-    this.data[at + 6] = this.clips[slot] === 1 ? radius : -1;
+    this.outlined(slot);
+  }
+
+  // What the shaders cut by: a frame's size and radius, -1 when it does not clip; no point of what
+  // holds nothing
+  private outlined(slot: number): void {
+    const p = slot * PLACE;
+    const at = slot * CLIP_FLOATS;
+    const gone = this.gone[slot] === 1;
+    this.data[at + 4] = gone ? NO_SIDE : (this.places[p + 2] ?? 0);
+    this.data[at + 5] = gone ? NO_SIDE : (this.places[p + 3] ?? 0);
+    this.data[at + 6] = gone ? 0 : this.clips[slot] === 1 ? (this.places[p + 4] ?? 0) : -1;
     this.written(slot);
+  }
+
+  // A slot more, of which nothing is known yet: it clips nothing
+  private added(): number {
+    const slot = this.count;
+    this.count += 1;
+    this.grow();
+    this.outlined(slot);
+
+    return slot;
   }
 
   // A slot changed
@@ -472,20 +583,24 @@ export class ClipTable {
     this.version += 1;
   }
 
-  // The frame above a frame, and whether it clips
-  private hang(slot: number, parent: number, clip: boolean): void {
-    const was = this.clips[slot] === 1;
+  // The frame above a frame, whether it clips and whether it is hidden
+  private hang(slot: number, parent: number, clip: boolean, hidden: boolean): void {
+    const was = this.clips[slot] === 1 || this.hides[slot] === 1;
 
-    if ((this.parents[slot] ?? 0) === parent && was === clip) {
+    if (
+      (this.parents[slot] ?? 0) === parent &&
+      (this.clips[slot] === 1) === clip &&
+      (this.hides[slot] === 1) === hidden
+    ) {
       return;
     }
 
     this.parents[slot] = parent;
     this.clips[slot] = clip ? 1 : 0;
-    this.clipping += (clip ? 1 : 0) - (was ? 1 : 0);
-    this.data[slot * CLIP_FLOATS + 6] = clip ? (this.places[slot * PLACE + 4] ?? 0) : -1;
+    this.hides[slot] = hidden ? 1 : 0;
+    this.clipping += (clip || hidden ? 1 : 0) - (was ? 1 : 0);
     this.linked = false;
-    this.written(slot);
+    this.outlined(slot);
     this.structure += 1;
   }
 
@@ -500,14 +615,20 @@ export class ClipTable {
     const places = new Float64Array(size * PLACE);
     const parents = new Uint32Array(size);
     const clips = new Uint8Array(size);
+    const hides = new Uint8Array(size);
+    const gone = new Uint8Array(size);
     data.set(this.data);
     places.set(this.places);
     parents.set(this.parents);
     clips.set(this.clips);
+    hides.set(this.hides);
+    gone.set(this.gone);
     this.data = data;
     this.places = places;
     this.parents = parents;
     this.clips = clips;
+    this.hides = hides;
+    this.gone = gone;
   }
 }
 
@@ -591,6 +712,10 @@ export function clipPolygon(
   clips: readonly ClipBox[],
   from?: readonly { x: number; y: number }[],
 ): { x: number; y: number }[] {
+  if (hiddenBy(clips)) {
+    return [];
+  }
+
   const first = clips[0];
   let left = from ? [...from] : first ? polygonOf(first) : [];
 

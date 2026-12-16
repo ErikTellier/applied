@@ -3,7 +3,7 @@
 // GPU (their sparse list of parents) and as the live bricks change, so a layout or a frame dragged
 // reads its children without looking at any other brick. Pure bookkeeping, by the live layer.
 import type { BrickFields } from '@applied/contracts/change';
-import type { ChunkParents } from '@applied/contracts/chunk';
+import { PLACING_HIDDEN, type ChunkParents } from '@applied/contracts/chunk';
 
 /**
  * parentKeyOf
@@ -31,7 +31,10 @@ export class FrameChildren {
   // moved to another chunk is in both until its old one is replaced
   private readonly baked = new Map<number, Map<number, number>>();
   private readonly live = new Map<string, Set<string>>();
-  /** Grows when a frame gains or loses a brick. */
+  // The hidden bricks (docs/specs/layers-and-modes.md), counted and kept as the children are
+  private readonly bakedHidden = new Map<number, number>();
+  private readonly liveHidden = new Set<string>();
+  /** Grows when a frame gains or loses a brick, or one is hidden or shown. */
   version = 0;
 
   /**
@@ -54,7 +57,17 @@ export class FrameChildren {
       const frame = parents?.id[n] ?? 0;
       const child = ids[parents?.index[n] ?? 0] ?? 0;
 
-      // A frame that clips, in no frame itself
+      if (((parents?.placing[n] ?? 0) & PLACING_HIDDEN) !== 0) {
+        const left = (this.bakedHidden.get(child) ?? 0) + by;
+
+        if (left > 0) {
+          this.bakedHidden.set(child, left);
+        } else {
+          this.bakedHidden.delete(child);
+        }
+      }
+
+      // Listed for something else, in no frame itself
       if (frame === 0) {
         continue;
       }
@@ -112,6 +125,32 @@ export class FrameChildren {
         this.live.set(joined, new Set([key]));
       }
     }
+  }
+
+  /**
+   * hideLive
+   *
+   * Args:    key: a live brick's; hidden: whether it is hidden now
+   */
+  hideLive(key: string, hidden: boolean): void {
+    if (this.liveHidden.has(key) !== hidden) {
+      this.version += 1;
+
+      if (hidden) {
+        this.liveHidden.add(key);
+      } else {
+        this.liveHidden.delete(key);
+      }
+    }
+  }
+
+  /** The hidden bricks: their ids as baked, the live ones among them too, and the live ones' keys. */
+  get hiddenIds(): Iterable<number> {
+    return this.bakedHidden.keys();
+  }
+
+  get hiddenKeys(): Iterable<string> {
+    return this.liveHidden;
   }
 
   /** The ids of a saved frame's children as baked, the live ones among them too. */

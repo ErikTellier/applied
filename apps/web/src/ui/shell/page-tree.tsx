@@ -30,6 +30,7 @@ import {
   type DragEvent,
   type KeyboardEvent,
   type ReactElement,
+  type ReactNode,
 } from 'react';
 import { DEFAULT_PAGE_TITLE, MAX_TITLE_LENGTH } from '@applied/contracts/title';
 import type { Notebook, NotebookOrder } from '../../api/notebook.js';
@@ -157,6 +158,8 @@ export interface PageTreeProps {
   onSearch: () => void;
   onSearchClose: () => void;
   onPick: (pick: Pick) => void;
+  /** The page's layers, under the pages (docs/specs/layers-and-modes.md, item 20). */
+  layers?: ReactNode;
 }
 
 // What is being dragged, and where a drop would put it: a folder among a folder's folders (counted
@@ -210,6 +213,7 @@ export function PageTree({
   onSearch,
   onSearchClose,
   onPick,
+  layers,
 }: PageTreeProps): ReactElement {
   const [foldedFolders, setFoldedFolders] = useState<ReadonlySet<number>>(() => new Set());
   // Whether the search has words: its results then take the pages' place
@@ -1297,6 +1301,8 @@ export function PageTree({
           {blocks}
         </ul>
       </div>
+      {/* The page's layers, in Advanced (docs/specs/layers-and-modes.md, item 20) */}
+      {!(searching > 0 && typed) && layers}
       {newMenu && (
         <ListMenu
           x={newMenu.x}
@@ -1508,22 +1514,30 @@ function Row({
   );
 }
 
-// A name edited in place: Enter or leaving keeps it, Escape gives back the one before
-function RenameField({
+/**
+ * RenameField
+ *
+ * Args:    value: the name; label: the field's, for a screen reader; most: how long it may be;
+ *          onDone: the name kept, undefined when it stays as it was
+ * Returns: a name edited in place: Enter or leaving keeps it, Escape gives back the one before
+ */
+export function RenameField({
   value,
   label,
   onDone,
+  most = MAX_TITLE_LENGTH,
 }: {
   value: string;
   label: string;
+  most?: number;
   onDone: (value: string | undefined) => void;
 }): ReactElement {
   const [draft, setDraft] = useState(value);
-  // Escape or Enter ends it once: the blur that follows changes nothing
-  const [done, setDone] = useState(false);
+  // Escape or Enter ends it once: the blur that follows, even within onDone, changes nothing
+  const done = useRef(false);
   const finish = (kept: string | undefined): void => {
-    if (!done) {
-      setDone(true);
+    if (!done.current) {
+      done.current = true;
       onDone(kept);
     }
   };
@@ -1533,7 +1547,7 @@ function RenameField({
       className="page-tree-rename"
       aria-label={label}
       value={draft}
-      maxLength={MAX_TITLE_LENGTH}
+      maxLength={most}
       // The field replaces the name the person asked to rename: it takes the keyboard
       autoFocus
       onFocus={(event) => {

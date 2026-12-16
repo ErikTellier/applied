@@ -10,6 +10,7 @@
 // kept array: nothing is allocated per query.
 import { MAX_USUAL_SIDE, SHAPE_FRAME, SHAPE_STROKE } from '@applied/contracts/brick';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
+import type { ClipTable } from './clips.js';
 import { INSTANCE_BYTES, shapeAt } from './gpu-layout.js';
 import type { BakedChunk, LiveBrick } from './live-layer.js';
 
@@ -41,6 +42,8 @@ export interface ObstacleSource {
   chunkAt: (cx: number, cy: number) => BakedChunk | undefined;
   readonly all: Iterable<LiveBrick>;
   readonly edits: number;
+  /** What is hidden is in no arrow's way (docs/specs/layers-and-modes.md). */
+  readonly clips?: Pick<ClipTable, 'clipping' | 'hidesAll'>;
 }
 
 // A chunk's index: for each cell, where its bricks start in `items` (cells + 1 values), the
@@ -122,6 +125,7 @@ export class Obstacles {
     const idA = typeof skipA === 'number' ? skipA : NaN;
     const idB = typeof skipB === 'number' ? skipB : NaN;
     let full = false;
+    const clips = (this.source.clips?.clipping ?? 0) > 0 ? this.source.clips : undefined;
 
     for (
       let cy = Math.floor(top / CHUNK_SIZE) - 1;
@@ -157,6 +161,7 @@ export class Obstacles {
             width !== 0 &&
             id !== idA &&
             id !== idB &&
+            clips?.hidesAll(chunk.frames?.[i] ?? 0) !== true &&
             !this.gather(
               minX,
               minY,
@@ -191,8 +196,13 @@ export class Obstacles {
               const id = chunk.ids[i] ?? 0;
               const width = floats[i * FLOATS + 2] ?? 0;
 
-              // A hidden copy (the live layer draws the brick) or the arrow's own brick
-              if (width === 0 || id === idA || id === idB) {
+              // A hidden copy (the live layer draws the brick), the arrow's own brick or one hidden
+              if (
+                width === 0 ||
+                id === idA ||
+                id === idB ||
+                clips?.hidesAll(chunk.frames?.[i] ?? 0) === true
+              ) {
                 continue;
               }
 
@@ -423,11 +433,17 @@ export class Obstacles {
     let n = 0;
     let reach = 0;
     this.liveLarge.length = 0;
+    const clips = this.source.clips;
 
     for (const brick of this.source.all) {
       const fields = brick.fields;
 
-      if (!fields || fields.shape === SHAPE_FRAME || fields.shape === SHAPE_STROKE) {
+      if (
+        !fields ||
+        fields.shape === SHAPE_FRAME ||
+        fields.shape === SHAPE_STROKE ||
+        clips?.hidesAll(brick.clip) === true
+      ) {
         continue;
       }
 

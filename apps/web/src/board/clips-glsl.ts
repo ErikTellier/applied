@@ -4,7 +4,8 @@
 // the first frame from there that clips, the fragment stage takes from what is drawn the part of the
 // pixel outside its outline and those of the clips above it, MAX_CLIPS at most. So a chunk stays one
 // draw call whatever clips its bricks, with no stencil nor scissor; a brick nothing clips pays one
-// comparison a pixel, and toggling, moving or rounding a frame writes two texels.
+// comparison a pixel, and toggling, moving or rounding a frame writes two texels. What is hidden lies
+// in a slot whose sides are negative (clips.ts): its vertices are put out of the view.
 import { BufferImageSource, UniformGroup } from 'pixi.js';
 import type { View, Viewport } from './camera.js';
 import { CLIP_CELL, CLIP_FLOATS, CLIP_ROW, ClipTable, MAX_CLIPS } from './clips.js';
@@ -36,6 +37,11 @@ void main() {
   if (slot > 0) {
     vec4 frame = clipTexel(slot, 1);
     vClip = frame.z >= 0.0 ? float(slot) : frame.w;
+
+    // Hidden, or held by a hidden frame: out of the view, so that not a pixel of it is asked
+    if (frame.x < 0.0) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    }
   }
 }
 `;

@@ -1051,7 +1051,7 @@ export class BoardRenderer {
 
   // One frame at the next animation frame, whatever the number of changes before it; none before
   // PixiJS is ready (what arrives waits, start() asks for the first frame)
-  private requestFrame(): void {
+  requestFrame(): void {
     if (!this.ready) {
       return;
     }
@@ -1243,7 +1243,7 @@ export class BoardRenderer {
       this.selection.editing,
       this.live.clips.clipping === 0
         ? undefined
-        : (card) => this.live.clipsAt(card, this.editor.fieldsOf(card)?.parent),
+        : (card) => this.live.clipsAt(card, this.editor.fieldsOf(card) ?? {}),
     );
 
     if (!this.fontAsked && (this.texts.wanted(this.view.scale) || this.selection.editing)) {

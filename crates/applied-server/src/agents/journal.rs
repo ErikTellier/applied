@@ -218,6 +218,8 @@ impl Recorder {
 
                             record.entry("dotted").or_insert(json!(false));
                             record.entry("order").or_insert(Value::Null);
+                            record.entry("hidden").or_insert(json!(false));
+                            record.entry("name").or_insert(json!(""));
                         }
 
                         changes.push(json!({
@@ -388,6 +390,14 @@ pub fn brick_json(brick: &BrickFields) -> Value {
             record.insert("clip".into(), json!(true));
         }
 
+        if brick.hidden {
+            record.insert("hidden".into(), json!(true));
+        }
+
+        if !brick.name.is_empty() {
+            record.insert("name".into(), json!(brick.name));
+        }
+
         if !brick.layout_more.is_empty() {
             record.insert("layoutMore".into(), json!(brick.layout_more));
         }
@@ -421,8 +431,8 @@ pub fn brick_difference(now: &BrickFields, before: &BrickFields) -> Map<String, 
                     "inside" | "layout" | "look" | "borderWidth" | "textPx" | "font"
                     | "lineHeight" | "shadow" | "sizing" | "imageFit" => json!(0),
                     "insideScale" => json!(1),
-                    "layoutMore" => json!(""),
-                    "rich" | "dotted" | "absolute" | "clip" => json!(false),
+                    "layoutMore" | "name" => json!(""),
+                    "rich" | "dotted" | "absolute" | "clip" | "hidden" => json!(false),
                     "strokeColor" | "parent" => Value::Null,
                     _ => continue,
                 };

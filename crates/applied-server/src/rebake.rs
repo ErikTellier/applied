@@ -283,7 +283,7 @@ fn bricks_in_chunk(
     let mut statement = connection.prepare_cached(
         "SELECT id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image,
          (SELECT average FROM image WHERE image.hash = brick.image), inside, inside_scale, layout, look, rich, border_width, text_px,
-         font, line_height, shadow, sizing, image_fit, stroke_color, parent, absolute, clip, layout_more FROM brick
+         font, line_height, shadow, sizing, image_fit, stroke_color, parent, absolute, clip, layout_more, hidden, name FROM brick
          WHERE cell_y BETWEEN ?2 AND ?2 + ?3 - 1 AND cell_x BETWEEN ?1 AND ?1 + ?3 - 1 ORDER BY ord, id",
     )?;
     let mut rows = statement.query(params![cx * CHUNK_CELLS, cy * CHUNK_CELLS, CHUNK_CELLS])?;
@@ -349,6 +349,8 @@ fn bricks_in_chunk(
             row.get(36)?,
             row.get_ref(37)?.as_str()?,
         );
+        // Whether it is hidden, and its name (docs/specs/layers-and-modes.md)
+        bricks.push_layer(row.get(38)?, row.get_ref(39)?.as_str()?);
     }
 
     Ok((ids, bricks))
@@ -480,7 +482,8 @@ fn fits_finer_tiles(connection: &Connection, stored: &BakedPreview) -> Result<bo
 // and below them (a turned brick reaches at most MAX_REACH from its corner, into the second cell
 // on, and overhangs at most half a cell before it; docs/specs/rotation.md), and the large bricks,
 // found by their own index, that may reach them from further (docs/specs/layouts-without-limits.md),
-// in drawing order (by order, then id), their places, sizes, fills, shapes and angles
+// in drawing order (by order, then id), their places, sizes, fills, shapes and angles; a hidden one
+// left out
 fn preview_bricks_around(
     connection: &Connection,
     places: &[(i64, i64)],
@@ -489,12 +492,12 @@ fn preview_bricks_around(
          CASE WHEN shape = 5 OR (shape = 4 AND rich = 1) THEN text ELSE '' END, points, ord, angle,
          look, align, rich, parent FROM brick";
     let mut usual = connection.prepare_cached(&format!(
-        "{COLUMNS} WHERE cell_y BETWEEN ?2 * ?3 - 2 AND ?2 * ?3 + ?3 AND cell_x BETWEEN ?1 * ?3 - 2 AND ?1 * ?3 + ?3"
+        "{COLUMNS} WHERE hidden = 0 AND cell_y BETWEEN ?2 * ?3 - 2 AND ?2 * ?3 + ?3 AND cell_x BETWEEN ?1 * ?3 - 2 AND ?1 * ?3 + ?3"
     ))?;
     // A large brick turned reaches as far as its two sides together, right and down, and half the
     // longest left and up
     let mut large = connection.prepare_cached(&format!(
-        "{COLUMNS} WHERE (width > 2047 OR height > 2047)
+        "{COLUMNS} WHERE hidden = 0 AND (width > 2047 OR height > 2047)
          AND y BETWEEN ?2 * ?3 - 2 * ?4 AND (?2 + 1) * ?3 + ?4 AND x BETWEEN ?1 * ?3 - 2 * ?4 AND (?1 + 1) * ?3 + ?4"
     ))?;
     let mut found: HashMap<i64, PreviewRow> = HashMap::new();
@@ -572,13 +575,13 @@ fn preview_bricks_around(
 // Every brick's place, size, fill, shape and colour (a free text's bar is painted in it), and a
 // frame's title and its size (its bar is painted above it), a rich free text's text, alignment
 // and flag (its lines' bars are painted in it, docs/specs/rich-text.md), in drawing order; the board's alone,
-// an inside's region aside (docs/specs/insides.md)
+// an inside's region and the hidden ones aside (docs/specs/insides.md)
 fn all_preview_bricks(connection: &Connection) -> Result<Bricks, DbError> {
     let mut statement = connection.prepare(
         "SELECT x, y, width, height, fill, shape, color, text_size,
          CASE WHEN shape = 5 OR (shape = 4 AND rich = 1) THEN text ELSE '' END, points, ord, angle,
          look, align, rich, parent FROM brick
-         WHERE x < ?1 AND y < ?1 ORDER BY ord, id",
+         WHERE x < ?1 AND y < ?1 AND hidden = 0 ORDER BY ord, id",
     )?;
     let mut rows = statement.query([INSIDE_ORIGIN])?;
     let mut bricks = Bricks::default();
@@ -675,4 +678,6 @@ fn push_shape(
     bricks.push_extras(0, 0, 0, 0, 0, None);
     // The frame it is in, whose clips it is seen through (clips.rs)
     bricks.push_parent(parent, 0, 0, "");
+    // One hidden is not read for the preview
+    bricks.push_layer(0, "");
 }

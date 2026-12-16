@@ -43,7 +43,7 @@ import {
 } from '../ui/shell/commands.js';
 import type { Pick as Found } from '../ui/found-text.js';
 import { loadedOnce } from '../ui/loaded.js';
-import { toggleMode } from '../ui/shell/mode.js';
+import { toggleMode, useSimplified } from '../ui/shell/mode.js';
 import { ZoomMenu } from '../ui/zoom-menu.js';
 import { CARD_SIZE, startBoard, ZOOM_STEP, type BoardEngine } from './board-engine.js';
 import { settingsOf, type Notebook } from '../api/notebook.js';
@@ -68,6 +68,10 @@ const PageSettingsSections = lazy(() =>
 );
 const palette = loadedOnce(() =>
   import('../ui/shell/command-palette.js').then((module) => module.CommandPalette),
+);
+// The page's layers, shown in Advanced (docs/specs/layers-and-modes.md, item 20)
+const layers = loadedOnce(() =>
+  import('../ui/shell/layers.js').then((module) => module.LayersPanel),
 );
 // The context menu, fetched once the board is shown, outside the first script: the first
 // right-click comes later
@@ -353,6 +357,7 @@ function Shell({
   );
   // The notebook's lists hidden to give the page the window (docs/specs/notebook.md, item 6)
   const [listsHidden, setListsHidden] = useState(false);
+  const simplified = useSimplified();
   // The tree's search (docs/specs/layers-and-modes.md, item 16): how many times it was asked for
   // since it was closed, so asking again selects its words; 0 while it is closed
   const [searching, setSearching] = useState(0);
@@ -844,6 +849,11 @@ function Shell({
               engine.focus();
             }}
             onPick={pickFound}
+            layers={
+              simplified ? undefined : (
+                <layers.Slot engine={engine} page={shell.page} saves={shell.saves} />
+              )
+            }
           />
         )}
         <div className="shell-main">
@@ -1017,6 +1027,11 @@ function Shell({
                     : undefined
                 }
                 onHide={toggleInspector}
+                hiddenCount={shell.hidden}
+                onShowHidden={() => {
+                  engine.showHidden();
+                  engine.focus();
+                }}
                 selection={inspector}
                 page={page}
                 notebook={shell.notebook}

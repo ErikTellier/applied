@@ -723,6 +723,9 @@ pub fn in_inside(x: f64, y: f64) -> bool {
 /// The longest text of a brick, in characters (code points).
 pub const MAX_TEXT_LENGTH: usize = 5000;
 
+/// The longest name of a brick or of an arrow, in characters (docs/specs/layers-and-modes.md).
+pub const MAX_NAME_LENGTH: usize = 200;
+
 /// Bricks
 ///
 /// Usage:  the bricks of a board or a chunk, as columns of the same length, in drawing order:
@@ -794,6 +797,10 @@ pub struct Bricks {
     /// What its layout says past its number, and what it asks of its frame's (layout_more.rs, step
     /// 4), empty for none.
     pub layout_more: Vec<String>,
+    /// 1 for a brick hidden, 0 otherwise, and the name it was given in the layers, empty for none
+    /// (docs/specs/layers-and-modes.md).
+    pub hidden: Vec<u8>,
+    pub name: Vec<String>,
 }
 
 impl Bricks {
@@ -852,6 +859,8 @@ impl Bricks {
             absolute: Vec::with_capacity(count),
             clip: Vec::with_capacity(count),
             layout_more: Vec::with_capacity(count),
+            hidden: Vec::with_capacity(count),
+            name: Vec::with_capacity(count),
         }
     }
 
@@ -889,6 +898,16 @@ impl Bricks {
         self.absolute.push(absolute);
         self.clip.push(clip);
         self.layout_more.push(layout_more.to_owned());
+    }
+
+    /// push_layer
+    ///
+    /// Args:    hidden: 1 when the brick pushed last on the other columns is hidden; name: the one it
+    ///          was given, "" for none (docs/specs/layers-and-modes.md)
+    /// Returns: nothing
+    pub fn push_layer(&mut self, hidden: u8, name: &str) {
+        self.hidden.push(hidden);
+        self.name.push(name.to_owned());
     }
 
     /// len
@@ -946,6 +965,7 @@ impl Bricks {
             brick.stroke_color,
         );
         self.push_parent(brick.parent, brick.absolute, brick.clip, &brick.layout_more);
+        self.push_layer(brick.hidden, &brick.name);
     }
 
     /// subset_shapes
@@ -1010,6 +1030,7 @@ impl Bricks {
                 self.clip[i],
                 &self.layout_more[i],
             );
+            picked.push_layer(self.hidden[i], &self.name[i]);
         }
 
         picked
@@ -1065,6 +1086,7 @@ impl Bricks {
                 self.clip[i],
                 &self.layout_more[i],
             );
+            picked.push_layer(self.hidden[i], &self.name[i]);
         }
 
         picked
@@ -1115,6 +1137,8 @@ pub struct Brick {
     pub absolute: u8,
     pub clip: u8,
     pub layout_more: String,
+    pub hidden: u8,
+    pub name: String,
 }
 
 impl Default for Brick {
@@ -1157,6 +1181,8 @@ impl Default for Brick {
             absolute: 0,
             clip: 0,
             layout_more: String::new(),
+            hidden: 0,
+            name: String::new(),
         }
     }
 }

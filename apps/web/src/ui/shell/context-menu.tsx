@@ -2,7 +2,7 @@
 // right-click on the board (the engine selects the object under the pointer first and sets the
 // shell's `contextMenu`) or by the selection bar's "More". On a selection: Cut, Copy, Paste,
 // Duplicate · Bring to front, Send to back and the Order submenu · Group or Ungroup, Lock or
-// Unlock · Move to a new page · Delete, in red. On the empty board: Paste, Select all, Zoom to
+// Unlock, Hide or Show, and Rename from a row of the layers · Move to a new page · Delete, in red. On the empty board: Paste, Select all, Zoom to
 // fit. Each with its key on the right, as the engine's keys have it. Drawn by the lists' menu
 // (list-menu.tsx): its keyboard, its submenus, kept inside the window, the browser's own menu
 // never shown over it.
@@ -12,6 +12,7 @@ import type { ShownInspector } from '../../board/inspector-state.js';
 import type { ContextMenuAt } from '../../board/shell-store.js';
 import type { StackCommand } from '../../board/stacking.js';
 import { ORDER_ENTRIES } from '../inspector/index.js';
+import { HideIcon, RenameIcon, ShowIcon } from '../icons.js';
 import { ListMenu, type MenuEntry } from '../list-menu.js';
 import {
   CopyMenuIcon,
@@ -47,6 +48,7 @@ export type ContextMenuEngine = Pick<
   | 'group'
   | 'ungroup'
   | 'toggleLock'
+  | 'toggleHide'
   | 'portalAction'
   | 'removeSelected'
   | 'selectAll'
@@ -132,7 +134,7 @@ export function ContextMenu({
           item('Select all', <SelectAllIcon />, 'Ctrl+A', engine.selectAll),
           item('Zoom to fit', <ZoomFitIcon />, 'Shift+1', engine.fitAll),
         ]
-      : selectionEntries(engine, state, item, paste, toClipboard);
+      : selectionEntries(engine, state, item, paste, toClipboard, at.onRename);
 
   return (
     <ListMenu
@@ -161,9 +163,11 @@ function selectionEntries(
   item: Item,
   paste: MenuEntry,
   toClipboard: (text: string | undefined) => void,
+  onRename?: () => void,
 ): MenuEntry[] {
   const grouping = state !== undefined && 'grouping' in state ? state.grouping : undefined;
   const locked = state !== undefined && 'locked' in state && state.locked === true;
+  const hidden = state !== undefined && 'hidden' in state && state.hidden === true;
   const orderable = engine.stackable();
   const order = (command: StackCommand, icon: ReactElement): MenuEntry => {
     const entry = ORDER_ENTRIES.find((one) => one.command === command);
@@ -204,6 +208,10 @@ function selectionEntries(
     locked
       ? item('Unlock', <UnlockMenuIcon />, 'Ctrl+Shift+L', engine.toggleLock)
       : item('Lock', <LockMenuIcon />, 'Ctrl+Shift+L', engine.toggleLock),
+    hidden
+      ? item('Show', <ShowIcon />, 'Ctrl+Shift+H', engine.toggleHide)
+      : item('Hide', <HideIcon />, 'Ctrl+Shift+H', engine.toggleHide),
+    ...(onRename ? [item('Rename', <RenameIcon />, 'F2', onRename)] : []),
     { kind: 'separator' },
     item('Move to a new page', <NewPageMenuIcon />, 'Ctrl+Alt+F', () => {
       engine.portalAction('make');

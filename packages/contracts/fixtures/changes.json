@@ -4517,6 +4517,420 @@
     "body": {
       "changes": [
         {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "hidden": true,
+            "name": "Buy button"
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "update",
+        "id": 1,
+        "fields": {
+          "hidden": true,
+          "name": "Buy button"
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "hidden": false,
+            "name": ""
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "update",
+        "id": 1,
+        "fields": {
+          "hidden": false,
+          "name": ""
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "hidden": 1
+          }
+        }
+      ]
+    },
+    "error": "0.fields.hidden: not a boolean"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "name": 8
+          }
+        }
+      ]
+    },
+    "error": "0.fields.name: not a line of 200 characters at most"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "name": "Two\nlines"
+          }
+        }
+      ]
+    },
+    "error": "0.fields.name: not a line of 200 characters at most"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "name": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "update",
+        "id": 1,
+        "fields": {
+          "name": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "name": "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+          }
+        }
+      ]
+    },
+    "error": "0.fields.name: not a line of 200 characters at most"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "f",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 800,
+            "height": 600,
+            "fill": 2,
+            "border": 1,
+            "dashed": false,
+            "text": "Requête",
+            "textSize": 0,
+            "shape": 5,
+            "name": "Screen"
+          }
+        }
+      ]
+    },
+    "error": "0.brick: a frame and a page card have their title for a name"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "a",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 120,
+            "height": 60,
+            "fill": 2,
+            "border": 1,
+            "dashed": false,
+            "text": "Requête",
+            "textSize": 0,
+            "hidden": true,
+            "name": "Button"
+          }
+        },
+        {
+          "op": "create",
+          "ref": "b",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 120,
+            "height": 60,
+            "fill": 2,
+            "border": 1,
+            "dashed": false,
+            "text": "Requête",
+            "textSize": 0,
+            "hidden": false,
+            "name": ""
+          }
+        },
+        {
+          "op": "create",
+          "kind": "arrow",
+          "ref": "r",
+          "arrow": {
+            "start": {
+              "brick": "a",
+              "side": 1,
+              "at": 0.5,
+              "x": 220,
+              "y": -20
+            },
+            "end": {
+              "brick": 12,
+              "side": 3,
+              "at": 0.25,
+              "x": 400.004,
+              "y": 15
+            },
+            "width": 1,
+            "dashed": false,
+            "heads": 2,
+            "bends": [300, -20, 300, 15],
+            "hidden": true,
+            "name": "Reply"
+          }
+        },
+        {
+          "op": "create",
+          "kind": "arrow",
+          "ref": "s",
+          "arrow": {
+            "start": {
+              "brick": "a",
+              "side": 1,
+              "at": 0.5,
+              "x": 220,
+              "y": -20
+            },
+            "end": {
+              "brick": 12,
+              "side": 3,
+              "at": 0.25,
+              "x": 400.004,
+              "y": 15
+            },
+            "width": 1,
+            "dashed": false,
+            "heads": 2,
+            "bends": [300, -20, 300, 15],
+            "hidden": false,
+            "name": ""
+          }
+        },
+        {
+          "op": "update",
+          "kind": "arrow",
+          "id": 3,
+          "fields": {
+            "hidden": true,
+            "name": "Reply"
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "create",
+        "ref": "a",
+        "brick": {
+          "x": 100,
+          "y": -50,
+          "width": 120,
+          "height": 60,
+          "fill": 2,
+          "border": 1,
+          "dashed": false,
+          "text": "Requête",
+          "textSize": 0,
+          "align": 0,
+          "shape": 0,
+          "color": 0,
+          "handSized": false,
+          "points": "",
+          "order": -1,
+          "groups": [],
+          "angle": 0,
+          "locked": false,
+          "image": "",
+          "hidden": true,
+          "name": "Button"
+        }
+      },
+      {
+        "op": "create",
+        "ref": "b",
+        "brick": {
+          "x": 100,
+          "y": -50,
+          "width": 120,
+          "height": 60,
+          "fill": 2,
+          "border": 1,
+          "dashed": false,
+          "text": "Requête",
+          "textSize": 0,
+          "align": 0,
+          "shape": 0,
+          "color": 0,
+          "handSized": false,
+          "points": "",
+          "order": -1,
+          "groups": [],
+          "angle": 0,
+          "locked": false,
+          "image": ""
+        }
+      },
+      {
+        "op": "create",
+        "kind": "arrow",
+        "ref": "r",
+        "arrow": {
+          "start": {
+            "brick": "a",
+            "side": 1,
+            "at": 0.5,
+            "x": 220,
+            "y": -20
+          },
+          "end": {
+            "brick": 12,
+            "side": 3,
+            "at": 0.25,
+            "x": 400,
+            "y": 15
+          },
+          "width": 1,
+          "dashed": false,
+          "startHead": 0,
+          "endHead": 1,
+          "bends": [300, -20, 300, 15],
+          "text": "",
+          "textSize": 1,
+          "labelAt": 0.5,
+          "color": 0,
+          "groups": [],
+          "locked": false,
+          "hidden": true,
+          "name": "Reply",
+          "route": 0
+        }
+      },
+      {
+        "op": "create",
+        "kind": "arrow",
+        "ref": "s",
+        "arrow": {
+          "start": {
+            "brick": "a",
+            "side": 1,
+            "at": 0.5,
+            "x": 220,
+            "y": -20
+          },
+          "end": {
+            "brick": 12,
+            "side": 3,
+            "at": 0.25,
+            "x": 400,
+            "y": 15
+          },
+          "width": 1,
+          "dashed": false,
+          "startHead": 0,
+          "endHead": 1,
+          "bends": [300, -20, 300, 15],
+          "text": "",
+          "textSize": 1,
+          "labelAt": 0.5,
+          "color": 0,
+          "groups": [],
+          "locked": false,
+          "route": 0
+        }
+      },
+      {
+        "op": "update",
+        "kind": "arrow",
+        "id": 3,
+        "fields": {
+          "hidden": true,
+          "name": "Reply"
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "kind": "arrow",
+          "id": 3,
+          "fields": {
+            "name": null
+          }
+        }
+      ]
+    },
+    "error": "0.fields.name: not a line of 200 characters at most"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "kind": "arrow",
+          "id": 3,
+          "fields": {
+            "hidden": "no"
+          }
+        }
+      ]
+    },
+    "error": "0.fields.hidden: not a boolean"
+  },
+  {
+    "body": {
+      "changes": [
+        {
           "op": "create",
           "ref": "f",
           "brick": {

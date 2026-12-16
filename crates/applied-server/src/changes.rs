@@ -252,7 +252,7 @@ fn as_batch(error: DbError) -> DbError {
 type Span = (i64, i64, i64, i64, i64, i64);
 
 /// The brick table's columns, in the order `brick_of_row` reads them.
-pub const BRICK_COLUMNS: &str = "x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image, inside, inside_scale, layout, look, rich, border_width, text_px, font, line_height, shadow, sizing, image_fit, stroke_color, parent, absolute, clip, layout_more";
+pub const BRICK_COLUMNS: &str = "x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image, inside, inside_scale, layout, look, rich, border_width, text_px, font, line_height, shadow, sizing, image_fit, stroke_color, parent, absolute, clip, layout_more, hidden, name";
 
 // The order of a brick created without one: over the board's top, within the orders' range (at
 // its end, one order for every brick then created, the id deciding; docs/specs/stacking-order.md)
@@ -276,7 +276,7 @@ fn create_brick(connection: &Connection, brick: &BrickFields) -> Result<(i64, i6
     };
     known_image(connection, &brick.image)?;
     let id: i64 = connection.query_row(
-        &format!("INSERT INTO brick ({BRICK_COLUMNS}, cell_x, cell_y) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38) RETURNING id"),
+        &format!("INSERT INTO brick ({BRICK_COLUMNS}, cell_x, cell_y) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40) RETURNING id"),
         params![
             x,
             y,
@@ -314,6 +314,8 @@ fn create_brick(connection: &Connection, brick: &BrickFields) -> Result<(i64, i6
             brick.absolute,
             brick.clip,
             brick.layout_more,
+            brick.hidden,
+            brick.name,
             cell_of(x),
             cell_of(y),
         ],
@@ -446,6 +448,14 @@ fn update_brick(connection: &Connection, id: u64, fields: &BrickPatch) -> Result
         set("layout_more", more.clone().into());
     }
 
+    if let Some(hidden) = fields.hidden {
+        set("hidden", i64::from(hidden).into());
+    }
+
+    if let Some(name) = &fields.name {
+        set("name", name.clone().into());
+    }
+
     if let Some(align) = fields.align {
         set("align", i64::from(align).into());
     }
@@ -513,7 +523,8 @@ fn update_brick(connection: &Connection, id: u64, fields: &BrickPatch) -> Result
     )?;
     let stored = read_brick(connection, id)?.ok_or("A brick written came back as nothing.")?;
 
-    // A locked brick takes no change but to its lock and its order (docs/specs/lock.md): a page
+    // A locked brick takes no change but to its lock, its order (docs/specs/lock.md), its name and
+    // whether it is hidden (docs/specs/layers-and-modes.md): a page
     // sends a brick's fields whole, so what changed is read on the brick as it now is
     if let Some(prior) = prior.filter(|brick| brick.locked)
         && !same_but_lock(&prior, &stored)
@@ -546,9 +557,11 @@ fn delete_brick(connection: &Connection, id: u64) -> Result<i64, DbError> {
     log_change(connection, id, 1, Some(before), None)
 }
 
-// Whether a brick is as it was but for its lock, its order and its frame: the changes a locked
-// brick takes, as it may still be brought forward or back (docs/specs/lock.md), and a frame may be
-// drawn around it (docs/specs/layouts-without-limits.md)
+// Whether a brick is as it was but for its lock, its order, its frame, its name and whether it is
+// hidden: the changes a locked brick takes, as it may still be brought forward or back
+// (docs/specs/lock.md), a frame may be drawn around it (docs/specs/layouts-without-limits.md), and it
+// may be renamed and hidden from the layers (docs/specs/layers-and-modes.md); a frame's name is its
+// title
 fn same_but_lock(prior: &BrickFields, now: &BrickFields) -> bool {
     *prior
         == BrickFields {
@@ -556,6 +569,13 @@ fn same_but_lock(prior: &BrickFields, now: &BrickFields) -> bool {
             order: prior.order,
             parent: prior.parent.clone(),
             absolute: prior.absolute,
+            hidden: prior.hidden,
+            name: prior.name.clone(),
+            text: if prior.shape == SHAPE_FRAME {
+                prior.text.clone()
+            } else {
+                now.text.clone()
+            },
             ..now.clone()
         }
 }
@@ -700,6 +720,8 @@ pub fn brick_of_row(row: &rusqlite::Row, first: usize) -> rusqlite::Result<Brick
         absolute: row.get::<_, i64>(at(33))? != 0,
         clip: row.get::<_, i64>(at(34))? != 0,
         layout_more: row.get(at(35))?,
+        hidden: row.get::<_, i64>(at(36))? != 0,
+        name: row.get(at(37))?,
     })
 }
 
@@ -715,7 +737,7 @@ fn log_change(
     connection.execute(
         &format!(
             "INSERT INTO brick_change (seq, brick_id, op, from_cx, from_cy, from_cx2, from_cy2, from_bx, from_by, {BRICK_COLUMNS})
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43, ?44, ?45)"
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43, ?44, ?45, ?46, ?47)"
         ),
         params![
             seq,
@@ -771,6 +793,9 @@ fn log_change(
             brick.is_some_and(|b| b.clip),
             // NOT NULL: a deletion logs no layout setting
             brick.map_or("", |b| b.layout_more.as_str()),
+            // NOT NULL: a deletion logs one shown, with no name
+            brick.is_some_and(|b| b.hidden),
+            brick.map_or("", |b| b.name.as_str()),
         ],
     )?;
 

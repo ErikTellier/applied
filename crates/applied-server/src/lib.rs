@@ -15,6 +15,7 @@ pub mod diagrams;
 pub mod gallery;
 pub mod http;
 pub mod images;
+pub mod layers;
 pub mod lettering;
 pub mod notebook;
 pub mod palette;

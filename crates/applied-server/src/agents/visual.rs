@@ -28,8 +28,8 @@ use applied_contracts::look::{
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Map, Value, json};
 
-use super::board::{COLOR_NAMES, color_named};
-use super::{ToolError, number_arg, refuse, text_arg};
+use super::board::{COLOR_NAMES, color_named, name_arg};
+use super::{ToolError, flag_arg, number_arg, refuse, text_arg};
 
 /// The lines' styles, by name.
 pub const LINE_STYLES: [&str; 3] = ["solid", "dashed", "dotted"];
@@ -1070,12 +1070,22 @@ fn lettering_view(brick: &BrickFields, styles: &[TextStyle], value: &mut Map<Str
 ///
 /// Args:    connection: in the step's transaction; args: what an agent gave an arrow
 /// Returns: the arrow's fields those set, as a change carries them: its line's colour, width and
-///          style (given alone or in a `stroke`), its label's size and line height
+///          style (given alone or in a `stroke`), its label's size and line height, its name and
+///          whether it is hidden
 pub fn arrow_visual(
     connection: &Connection,
     args: &Value,
 ) -> Result<Map<String, Value>, ToolError> {
     let mut fields = Map::new();
+
+    if let Some(hidden) = flag_arg(args, "hidden")? {
+        fields.insert("hidden".into(), json!(hidden));
+    }
+
+    if let Some(name) = name_arg(args)? {
+        fields.insert("name".into(), json!(name));
+    }
+
     let mut line = stroke_given(connection, args, 0.5)?.unwrap_or_default();
     one_colour(connection, args, &line, "an arrow")?;
 

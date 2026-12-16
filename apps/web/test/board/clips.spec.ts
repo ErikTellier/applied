@@ -4,7 +4,13 @@
 // a marquee; an arrow cut when both its ends are in the frame; the outline a text is cut to.
 import { SHAPE_FRAME } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
-import { CHUNK_SIZE, PLACING_CLIP, type ChunkParents } from '@applied/contracts/chunk';
+import {
+  CHUNK_SIZE,
+  PLACING_CLIP,
+  PLACING_HIDDEN,
+  PLACING_NAMED,
+  type ChunkParents,
+} from '@applied/contracts/chunk';
 import { ARROW_INSTANCE_FLOATS, ArrowStore, type PageArrow } from '../../src/board/arrows.js';
 import {
   CLIP_CELL,
@@ -13,7 +19,9 @@ import {
   clipPolygon,
   ClipTable,
   cutBy,
+  hiddenBy,
   seenRect,
+  seenThrough,
   type ClipBox,
 } from '../../src/board/clips.js';
 import { CLIP_OFFSET } from '../../src/board/board-bricks.js';
@@ -81,6 +89,7 @@ function chunk(): BakedChunk & { parents: ChunkParents } {
       id: Uint32Array.of(0, 1, 1, 3),
       placing: Uint8Array.of(PLACING_CLIP, 0, 0, 0),
       more: ['', '', '', ''],
+      name: ['', '', '', ''],
     },
   };
 }
@@ -101,6 +110,23 @@ const box = (minX: number, minY: number, maxX: number, maxY: number, radius = 0)
   maxX,
   maxY,
   radius,
+});
+
+const arrow = (from: string, to: string | null): PageArrow => ({
+  start: { brick: from, side: 1, at: 0.5, x: 0, y: 0 },
+  end: { brick: to, side: 3, at: 0.5, x: 900, y: 0 },
+  width: 1,
+  dashed: false,
+  startHead: 0,
+  endHead: 0,
+  route: 0,
+  bends: [],
+  text: '',
+  textSize: 1,
+  labelAt: 0.5,
+  color: 0,
+  groups: [],
+  locked: false,
 });
 
 describe('ClipTable', () => {
@@ -270,23 +296,6 @@ describe('what is cut', () => {
 });
 
 describe('the arrows', () => {
-  const arrow = (from: string, to: string | null): PageArrow => ({
-    start: { brick: from, side: 1, at: 0.5, x: 0, y: 0 },
-    end: { brick: to, side: 3, at: 0.5, x: 900, y: 0 },
-    width: 1,
-    dashed: false,
-    startHead: 0,
-    endHead: 0,
-    route: 0,
-    bends: [],
-    text: '',
-    textSize: 1,
-    labelAt: 0.5,
-    color: 0,
-    groups: [],
-    locked: false,
-  });
-
   it('are cut when both their ends are in the frame, and only there', () => {
     const places = new Map<number | string, number>([
       [2, 0],
@@ -320,6 +329,114 @@ describe('the arrows', () => {
     store.reclip(new Map(), clips);
     store.update();
     expect(cuts()).toEqual([0, 0, 0]);
+  });
+});
+
+// Hidden (docs/specs/layers-and-modes.md, item 27): a slot that holds no point, or the frame's own
+describe('what is hidden', () => {
+  it('hides a live brick, then shows it, its baked neighbours left as they are', () => {
+    const { layer, baked } = loaded();
+    layer.put('#5', 5, fields(X + 600, 100, 100, 40, { hidden: true }), 2);
+
+    const clips = layer.clipsAt('#5', layer.get('#5')?.fields ?? {});
+    expect(hiddenBy(clips)).toBe(true);
+    expect(layer.clips.hidesAll(layer.get('#5')?.clip ?? 0)).toBe(true);
+    expect(seenThrough(clips, X + 620, 110)).toBe(false);
+    expect(seenRect(clips, fields(X + 600, 100, 100, 40))).toBeUndefined();
+    expect(clipPolygon(clips)).toEqual([]);
+    expect([...layer.hiddenBricks()]).toEqual(['#5']);
+    expect(hiddenBy(layer.clipsIn(baked, 1))).toBe(false);
+
+    layer.put('#5', 5, fields(X + 600, 100, 100, 40, { hidden: false }), 3);
+    expect(layer.clipsAt('#5', layer.get('#5')?.fields ?? {})).toEqual([]);
+    expect([...layer.hiddenBricks()]).toEqual([]);
+  });
+
+  it('hides all a hidden frame holds, at any depth, and gives its clip back', () => {
+    const { layer, baked } = loaded();
+    const own = frame(X + 100, 100, 200, 200, { clip: true });
+    layer.put('#1', 1, { ...own, hidden: true }, 2);
+
+    for (const index of [1, 2, 3]) {
+      expect(hiddenBy(layer.clipsIn(baked, index))).toBe(true);
+    }
+
+    expect(layer.clipsIn(baked, 4)).toEqual([]);
+    // What the shaders read: sides below zero
+    layer.clips.refresh();
+    expect(layer.clips.data[(layer.clips.slotOf(3) - 1) * CLIP_FLOATS + 4]).toBeLessThan(0);
+
+    layer.put('#1', 1, own, 3);
+    expect(layer.clipsIn(baked, 3)).toMatchObject([{ minX: X + 100, maxX: X + 300 }]);
+    layer.clips.refresh();
+    expect(layer.clips.data[(layer.clips.slotOf(3) - 1) * CLIP_FLOATS + 4]).toBe(100);
+  });
+
+  it('reads a hidden brick from its chunk, its name too', () => {
+    const layer = new LiveLayer();
+    const baked = chunk();
+    baked.parents = {
+      index: Uint32Array.of(0, 4),
+      id: Uint32Array.of(0, 0),
+      placing: Uint8Array.of(PLACING_HIDDEN, PLACING_HIDDEN | PLACING_NAMED),
+      more: ['', ''],
+      name: ['', 'Invoice'],
+    };
+    baked.frames = layer.clips.chunkSlots(baked.parents, baked.ids.length);
+    layer.addChunk(baked);
+
+    expect(hiddenBy(layer.clipsIn(baked, 4))).toBe(true);
+    expect(layer.clipsIn(baked, 1)).toEqual([]);
+    expect([...layer.hiddenBricks()]).toEqual(['#1', '#5']);
+  });
+
+  it('is not met, in a chunk or live', () => {
+    const { layer } = loaded();
+    const rect = { minX: X + 500, minY: 0, maxX: X + 800, maxY: 400 };
+    expect(brickAt(layer, X + 620, 110)?.key).toBe('#5');
+
+    layer.put('#5', 5, fields(X + 600, 100, 100, 40, { hidden: true }), 2);
+    expect(brickAt(layer, X + 620, 110)).toBeUndefined();
+    expect(bricksWithin(layer, rect)).toEqual([]);
+    expect(bricksMeeting(layer, rect)).toEqual([]);
+
+    layer.put('#1', 1, frame(X + 100, 100, 200, 200, { hidden: true }), 2);
+    expect(framesMeeting(layer, { minX: X, minY: 0, maxX: X + 500, maxY: 500 })).toEqual([]);
+  });
+
+  it('hides an arrow by its own, by an end, by the arrow it is on', () => {
+    const store = new ArrowStore(() => ({ x: 0, y: 0, width: 100, height: 40 }));
+    const { clips } = new LiveLayer();
+    const slots = (): (number | undefined)[] =>
+      ['a#1', 'a#2', 'a#3'].map((key) => {
+        const entry = store.get(key);
+        return store.instances[(entry?.first ?? 0) * ARROW_INSTANCE_FLOATS + 15];
+      });
+    store.reclip(new Map(), clips);
+    store.put('a#1', 1, arrow('#2', '#4'), 1);
+    store.put('a#2', 2, arrow('#5', '#4'), 1);
+    const on = arrow('#5', null);
+    store.put('a#3', 3, { ...on, end: { ...on.end, arrow: 'a#1' } }, 1);
+    store.update();
+    expect(slots()).toEqual([0, 0, 0]);
+
+    // By its end
+    const nothing = clips.hiddenSlot;
+    store.reclip(new Map([['#2', nothing]]), clips);
+    store.update();
+    expect(slots()).toEqual([nothing, 0, nothing]);
+
+    store.reclip(new Map(), clips);
+    store.put('a#2', 2, { ...arrow('#5', '#4'), hidden: true, name: 'Flow' }, 2);
+    store.update();
+    expect(slots()).toEqual([0, nothing, 0]);
+    expect(store.get('a#2')?.fields).toMatchObject({ hidden: true, name: 'Flow' });
+    expect(store.hiddenKeys()).toEqual(['a#2']);
+
+    // By a brick the page does not hold
+    store.reclip(new Map(), clips, new Set([1]));
+    store.update();
+    expect(slots()).toEqual([nothing, nothing, nothing]);
   });
 });
 
