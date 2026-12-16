@@ -37,6 +37,7 @@ import { pointsOf } from './stroke-shape.js';
 import { linesOf, stylesOf, type LineStyle } from './rich-edits.js';
 import { arrowDashOf, arrowTextPxOf, arrowWidthOf, type PageArrow } from './arrows.js';
 import { lineColorOf } from './gpu-layout.js';
+import { effectsStateOf, type EffectsState } from './effect-state.js';
 import { formOf } from './inspector-edits.js';
 import { frameMore, shownAlign } from './layout-edits.js';
 import { pinnable } from './pin-edits.js';
@@ -189,6 +190,9 @@ export interface InspectorState {
   lettering?: LetteringState | undefined;
   /** The shadows (docs/specs/shadow-and-image-fill.md): undefined when no brick takes one. */
   shadow?: ShadowState | undefined;
+  /** Their effects, that shadow the first (docs/specs/inspector-looks.md, item 9): undefined when
+   * no brick takes one. */
+  effects?: EffectsState | undefined;
   /** The picture filling the boxes (docs/specs/shadow-and-image-fill.md): undefined when none is
    * filled with one. */
   picture?: PictureState | undefined;
@@ -446,6 +450,7 @@ export function inspectorStateOf(
       : stylesOf(bricks.flatMap((brick) => linesOf(brick))),
     lettering: letteringOf(bricks),
     shadow: shadowStateOf(bricks),
+    effects: effectsStateOf(bricks),
     picture: pictureStateOf(bricks),
   };
 }

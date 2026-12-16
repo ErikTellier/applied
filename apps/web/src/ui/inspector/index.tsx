@@ -34,6 +34,7 @@ import { IconPanel } from './icon.js';
 import { MixedPanel } from './mixed.js';
 import { NotePanel } from './note.js';
 import { PicturePanel } from './picture.js';
+import { selectionTab } from './selection-tab.js';
 import {
   AlignSection,
   ArrangeSection,
@@ -42,7 +43,6 @@ import {
   type PanelProps,
 } from './sections.js';
 import { CropContext, RestyleContext } from './restyle.js';
-import { selectionTab } from './selection-tab.js';
 import { StrokePanel } from './stroke.js';
 import { TextPanel } from './text.js';
 

@@ -10,7 +10,9 @@ import type { StyleMore } from '@applied/contracts/style-more';
  *
  * Args:    shape: a brick's; look: its look; style: its settings
  * Returns: whether its box is drawn otherwise than its columns say (board-styled.ts): a fill over
- *          its first, corners or sides one by one, flipped. Its opacity is the table of the clips'
+ *          its first, corners or sides one by one, flipped, or what is behind it blurred: it is seen
+ *          through, over a picture most often, and this layer alone is drawn after the pictures, for
+ *          when it is too small to be blurred or one of too many. Its opacity is the table of the clips'
  *          (clips.ts), and a picture's or an icon's flip its own layer's
  */
 export function drawnStyled(shape: number, look: number, style: StyleMore): boolean {
@@ -21,6 +23,8 @@ export function drawnStyled(shape: number, look: number, style: StyleMore): bool
   return (
     style.fills?.some((fill) => fill.hidden !== true) === true ||
     (style.flip !== undefined && hasImageFill(shape)) ||
+    style.effects?.some((effect) => effect.kind === 'background' && effect.hidden !== true) ===
+      true ||
     ((style.corners !== undefined || style.sides !== undefined) && isPlainBox(shape, look))
   );
 }

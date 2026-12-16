@@ -114,6 +114,10 @@ describe('drawnStyled', () => {
     expect(drawn(SHAPE_ELLIPSE, 'flip:h')).toBe(true);
     expect(drawn(SHAPE_FRAME, 'flip:h')).toBe(false);
     expect(drawn(SHAPE_RECTANGLE, 'opacity:40')).toBe(false);
+    // Seen through, over a picture too
+    expect(drawn(SHAPE_RECTANGLE, 'effects:b,14')).toBe(true);
+    expect(drawn(SHAPE_RECTANGLE, 'effects:-b,14')).toBe(false);
+    expect(drawn(SHAPE_RECTANGLE, 'effects:l,14')).toBe(false);
     expect(drawn(SHAPE_TEXT, GRADIENT)).toBe(false);
     expect(drawn(SHAPE_ICON, 'flip:h')).toBe(false);
     const leaned = packFreeLook({ radius: 8, slant: 20, points: 0, opacity: 100 });

@@ -264,7 +264,59 @@ Items 1 to 8, with what items 19 to 21 ask of them.
   panel. First JavaScript, gzipped: 411.9 kB before, 404.2 kB after.
 - **Checked:** the diagrams' gallery and a board of 3 000 bricks drawn by the front of before and by this one
   are the same to the pixel, at three zooms each.
-- **Left to the merge:** the gallery's nine use cases and the bench's two scenarios.
+
+## As built, step 2
+
+Items 9 to 12, with what items 19 to 21 ask of them.
+
+**Drawing** (`apps/web/src/board/`)
+
+- `effect-kinds.ts` says which effects a shape takes and what its look shows of them; `effects.ts` gathers
+  them, in the live bricks' layout, a list a pass; `board-effects.ts` draws them, loaded at the first brick with a shadow or an
+  effect. The instance of the
+  bricks' mesh is still 32 bytes, and a chunk without effects has no mesh of them.
+- **Which takes what:** every effect for a box, a note, a frame and a card; the two shadows for a picture;
+  a drop shadow, without its spread, for an icon, as it is its silhouette's. A box filled with a picture is
+  not softened. A free text and a stroke take none.
+- **Drop shadows:** the first of the list stays in the `shadow` column while it can be held there (shown,
+  without a spread), its opacity in its colour; every other one is in `styleMore`, its colour opaque beside
+  its opacity. A shadow reaches 192 units at most.
+- **An inner shadow** is drawn over the body at half a depth step, under its border and its text.
+- **A layer blur** replaces the body by a softened one of its fill and its border, its brick taken out of
+  the chunk's mesh as a box filled with a picture is (`PICTURE_FLAG`). Its shadows are softened with it. A dashed
+  border is softened as a plain one.
+- **Background blur** (`board-backdrop.ts`, loaded at the first box that asks for it): the page is drawn in
+  parts, by windows of depth, each copied, blurred in two passes and read by its box before what is over
+  it is drawn. The copy is at a share of 1 to 1/32, from the blur's radius on the screen, rather than always
+  a quarter: a small blur stays smooth and a large one costs no more. 8 boxes at most, the largest;
+  nothing under 24 px; its textures are freed 2 s after the last one leaves the screen.
+
+**Where a blurred background differs from the rest**
+
+- While one is on the screen, every text is drawn by the GPU rather than by the browser, so that it can be
+  behind the box.
+- What a page card shows of its page, and the insides of frames, are drawn over a blurred box that covers
+  them, not behind it.
+
+**The inspector**
+
+- `effects-section.tsx` lists them, the highest first, in Advanced alone. A row: a grip (dragged, or ↑ and ↓), its
+  kind, its settings, its eye, its −. The kind's menu also holds the shadow's three presets. One row is
+  open at a time. + gives the Medium shadow over the others.
+- A press writes the whole list to every box selected, in one step to undo (`effect-edits.ts`); a colour new to
+  the board is numbered first, by the engine's `editPainted`, which takes any edit in such colours: step 1
+  may use it for its fills and its stops. It replaces `shadowEdits`.
+- **The first JavaScript goes from 411.9 to 397.9 kB compressed.** The page imported one function of the
+  inspector, which brought the whole of it in the first script; it is now a file of its own
+  (`selection-tab.ts`), and the inspector is loaded with its panel, as was meant.
+- Step 1's list of fills may take its markup and its classes (`insp-look…`).
+
+**The agents** (`agents/effects.rs`)
+
+- `effects` is the whole list, from the lowest to the highest: `dropShadow`, `innerShadow`, `layerBlur`,
+  `backgroundBlur`, with `x`, `y`, `blur`, `spread`, `color`, `opacity`, `hidden`. `shadow` sets and reads the first
+  drop shadow shown, wherever it is held, its spread kept.
+- `thumbs.rs` paints every drop shadow with its spread, and no other effect.
 
 ## As built, step 3
 
@@ -304,3 +356,19 @@ scale }`. `case` is `typed`, `upper`, `lower` or `title`; `maxLines: 0` takes th
   fetched once the board is shown. The name is in `selection-tab.ts` now.
 - **A board of before:** four pages of the gallery, drawn by the front of the base and by this one, have the same
   pixels at 25, 100 and 400 %. The bench was not run here.
+
+## As built, the three together
+
+- **An effect follows its brick's style.** An instance of an effect is a live brick's, then the place of
+  its style in the styles' table, so the shadows, the softened body and the blurred background read its
+  corners, its sides, its flip and its fills there, as the styled layer does (`FILLS_GLSL`, `SIDES_GLSL`). A
+  flipped box keeps its shadow on the side it was asked on. With some sides alone, an inner shadow starts at
+  the box's edge, under the sides drawn.
+- **One layer draws each body:** a softened one is the effects' alone, its style read from the same place.
+- **The object's opacity** fades its effects with it, by the clips' table, once. A box in a faded frame lets
+  its blurred background be seen too, even under an opaque fill.
+- **A box with a blurred background is a styled brick**, drawn after the pictures: where it is not blurred
+  (under 24 px, or past the eighth), its fill is still seen over the photo behind it. A box whose fill alone is
+  seen through, without a style, still hides a picture under it, as before this spec.
+- **The gallery's "Visual POC"** has a third screen, "Looks", with the nine use cases, drawn by the
+  agents' calls (`gallery-poc.json`), and three bricks with a style and an effect at once.

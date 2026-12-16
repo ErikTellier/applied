@@ -1,26 +1,19 @@
-// The inspector's Shadow section and the picture in its Fill (docs/specs/shadow-and-image-fill.md):
-// a preset for every brick that takes a shadow, each setting alone changed, the colour's opacity
-// kept or set, none any more; a box's picture, its fit and the colour given back; what the
-// inspector shows of each.
+// The picture in the inspector's Fill (docs/specs/shadow-and-image-fill.md): its fit and the colour
+// given back; what the inspector shows of it and of the shadows. The edits of a shadow, one effect
+// among others, are effect-edits.spec.ts's.
 import {
-  NO_SHADOW,
   packShadow,
   SHAPE_ELLIPSE,
   SHAPE_NOTE,
   SHAPE_RECTANGLE,
   SHAPE_TEXT,
-  unpackShadow,
 } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import {
-  FIRST_PRESET,
   fillPictureEdits,
   isPictureProperty,
-  isShadowProperty,
   pictureEdits,
   pictureStateOf,
-  shadowColours,
-  shadowEdits,
   shadowStateOf,
 } from '../../src/board/shadow-edits.js';
 
@@ -52,70 +45,7 @@ const fields = (over: Partial<BrickFields> = {}): BrickFields => ({
 const picked = (...bricks: Partial<BrickFields>[]) =>
   bricks.map((brick, i) => ({ key: `#${String(i + 1)}`, fields: fields(brick) }));
 
-// Paint 9 is the ink at 15 %, 6 an opaque red, 10 a blue at 50 %
-const colour = (paint: number): number =>
-  ({ 9: 0x1d212626, 6: 0xc0392bff, 10: 0x3366d680 })[paint] ?? 0xff;
-
 describe('the shadow', () => {
-  it('is a preset’s for every brick that takes one, its colour to number first', () => {
-    const bricks = picked({}, { shape: SHAPE_TEXT }, { shape: SHAPE_NOTE, shadow: SHADOW });
-    const colours = shadowColours(bricks, 'shadowPreset', FIRST_PRESET, colour);
-    expect([...colours]).toEqual([
-      ['#1', 0x1d212626],
-      ['#3', 0x1d212626],
-    ]);
-
-    const edits = shadowEdits(
-      bricks,
-      'shadowPreset',
-      FIRST_PRESET,
-      new Map([
-        ['#1', 9],
-        ['#3', 9],
-      ]),
-    );
-    const medium = packShadow({ x: 0, y: 4, blur: 12, color: 9 });
-    expect(edits).toEqual([
-      { op: 'update', id: 1, fields: { shadow: medium } },
-      { op: 'update', id: 3, fields: { shadow: medium } },
-    ]);
-  });
-
-  it('has its offsets and its blur set one at a time, where there is one', () => {
-    const bricks = picked({ shadow: SHADOW }, {});
-    const after = (property: 'shadowX' | 'shadowY' | 'shadowBlur', value: number) =>
-      shadowEdits(bricks, property, value).map((edit) =>
-        unpackShadow(('fields' in edit ? edit.fields.shadow : undefined) ?? 0),
-      );
-
-    expect(after('shadowX', -64)).toEqual([{ x: -64, y: 4, blur: 12, color: 9 }]);
-    expect(after('shadowY', 63)).toEqual([{ x: 2, y: 63, blur: 12, color: 9 }]);
-    expect(after('shadowBlur', 0)).toEqual([{ x: 2, y: 4, blur: 0, color: 9 }]);
-    // The value it has: nothing to do
-    expect(after('shadowBlur', 12)).toEqual([]);
-  });
-
-  it('keeps its opacity under an opaque colour, takes that of one seen through', () => {
-    const bricks = picked({ shadow: SHADOW });
-    expect(shadowColours(bricks, 'shadowColor', 6, colour).get('#1')).toBe(0xc0392b26);
-    expect(shadowColours(bricks, 'shadowColor', 10, colour).get('#1')).toBe(0x3366d680);
-    expect(shadowColours(bricks, 'shadowOpacity', 50, colour).get('#1')).toBe(0x1d212680);
-    expect(shadowColours(bricks, 'shadowX', 5, colour).size).toBe(0);
-    expect(shadowEdits(bricks, 'shadowOpacity', 50, new Map([['#1', 11]]))).toEqual([
-      {
-        op: 'update',
-        id: 1,
-        fields: { shadow: packShadow({ x: 2, y: 4, blur: 12, color: 11 }) },
-      },
-    ]);
-  });
-
-  it('is taken away', () => {
-    expect(shadowEdits(picked({ shadow: SHADOW }, {}), 'shadowNone', 1)).toEqual([
-      { op: 'update', id: 1, fields: { shadow: NO_SHADOW } },
-    ]);
-  });
-
   it('shows what the bricks that have one share, none where none has', () => {
     expect(shadowStateOf([fields({ shape: SHAPE_TEXT })])).toBeUndefined();
     expect(shadowStateOf([fields()])?.none).toBe(true);
@@ -160,8 +90,6 @@ describe('the picture of a box', () => {
 
 describe('the properties', () => {
   it('are told apart from the inspector’s others', () => {
-    expect(isShadowProperty('shadowBlur')).toBe(true);
-    expect(isShadowProperty('imageFit')).toBe(false);
     expect(isPictureProperty('imageFit')).toBe(true);
     expect(isPictureProperty('fill')).toBe(false);
   });

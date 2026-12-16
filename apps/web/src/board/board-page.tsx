@@ -748,6 +748,10 @@ function Shell({
         keyboardBack();
       }
     },
+    onPainted: (edit) => {
+      on.editPainted(edit);
+      keyboardBack();
+    },
     onMoveToPage: () => {
       on.portalAction('make');
       keyboardBack();

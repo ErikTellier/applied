@@ -106,17 +106,10 @@ import {
   clipEdits,
   sizingEdits,
   type InspectorProperty,
+  type PaintedEdit,
   type Picked,
 } from './inspector-edits.js';
-import {
-  fillPictureEdits,
-  isPictureProperty,
-  isShadowProperty,
-  pictureEdits,
-  shadowColours,
-  shadowEdits,
-  type ShadowProperty,
-} from './shadow-edits.js';
+import { fillPictureEdits, isPictureProperty, pictureEdits } from './shadow-edits.js';
 import { pickedArrowOf, type PickedArrow } from './arrow-copies.js';
 import { pastedText, pastedWith, readClipboard, toClipboard } from './clipboard.js';
 import {
@@ -370,6 +363,9 @@ export interface BoardEngine {
   /** The crop of the picture selected, or of the one filling the box selected, opened on the board
    * (docs/specs/inspector-looks.md, item 5). */
   cropPicture: () => void;
+  /** The bricks selected changed in colours that may be new to the board, as their effects are
+   * (docs/specs/inspector-looks.md, item 9). */
+  editPainted: (edit: PaintedEdit) => void;
   /** A text style of the page applied to the texts selected (docs/specs/page-settings.md). */
   applyTextStyle: (style: PageTextStyle) => void;
   duplicate: () => void;
@@ -1831,15 +1827,20 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     return `${prefix}${String(created)}`;
   };
 
-  // A colour's paint: the theme's, the board's own, or a new one numbered by the server first
-  const paintOf = async (rgba: number): Promise<number> => {
+  // A colour's paint when the page holds it: the theme's, or the board's own
+  const knownPaint = (rgba: number): number | undefined => {
     for (let paint = 0; paint < BRICK_COLORS.length; paint += 1) {
       if (boardPaints.rgba(COLOR_ROW, paint) === rgba) {
         return paint;
       }
     }
 
-    const known = boardPaints.idOf(rgba);
+    return boardPaints.idOf(rgba);
+  };
+
+  // A colour's paint, or a new one numbered by the server first
+  const paintOf = async (rgba: number): Promise<number> => {
+    const known = knownPaint(rgba);
 
     if (known !== undefined) {
       return known;
@@ -1861,36 +1862,29 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         return fields ? [{ key, fields }] : [];
       });
 
-  // A press of the Shadow section (docs/specs/shadow-and-image-fill.md), one step: at once when it
-  // needs no colour, else once the server numbered it
-  const editShadow = (property: ShadowProperty, value: number): void => {
+  // A press of the Effects section (docs/specs/inspector-looks.md, item 9), one step: at once when the
+  // board holds every colour it needs, else once the server numbered the others
+  const editPainted = ({ colours, edits }: PaintedEdit): void => {
     const bricks = picked();
-    const colours = shadowColours(bricks, property, value, (paint) =>
-      boardPaints.rgba(COLOR_ROW, paint),
-    );
-    const apply = (on: readonly Picked[], paints: ReadonlyMap<string, number>): void => {
-      const changes = shadowEdits(on, property, value, paints);
+    const apply = (on: readonly Picked[]): void => {
+      const changes = edits(on, (rgba) => knownPaint(rgba) ?? COLOR_INK);
 
       if (changes.length > 0) {
         history.apply(changes);
       }
-    };
 
-    if (colours.size === 0) {
-      apply(bricks, new Map());
+      refreshInspector();
+    };
+    const unknown = colours.filter((rgba) => knownPaint(rgba) === undefined);
+
+    if (unknown.length === 0) {
+      apply(bricks);
       return;
     }
 
-    const distinct = [...new Set(colours.values())];
-    void Promise.all(distinct.map(paintOf)).then(
-      (ids) => {
-        const numbered = new Map(distinct.map((rgba, i) => [rgba, ids[i] ?? 0]));
-        apply(
-          bricksOfKeys(bricks.map(({ key }) => key)),
-          new Map(
-            [...colours].map(([key, rgba]) => [history.resolve(key), numbered.get(rgba) ?? 0]),
-          ),
-        );
+    void Promise.all(unknown.map(paintOf)).then(
+      () => {
+        apply(bricksOfKeys(bricks.map(({ key }) => key)));
       },
       (error: unknown) => {
         renderer.uploads.notice(
@@ -2134,12 +2128,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return;
     }
 
-    // A shadow, or a box's picture (docs/specs/shadow-and-image-fill.md)
-    if (isShadowProperty(property)) {
-      editShadow(property, Number(value));
-      return;
-    }
-
+    // A box's picture (docs/specs/shadow-and-image-fill.md)
     if (isPictureProperty(property)) {
       const changes = pictureEdits(picked(), property, Number(value));
 
@@ -4022,6 +4011,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     edit,
     restyle,
     cropPicture,
+    editPainted,
     applyTextStyle,
     duplicate,
     showBlock: (key) => {

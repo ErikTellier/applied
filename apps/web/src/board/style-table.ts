@@ -16,6 +16,7 @@ import {
 } from '@applied/contracts/style-more';
 import type { ChunkImages } from './chunk-load.js';
 import { INSTANCE_BYTES, lookAt, shapeAt } from './gpu-layout.js';
+import { softened } from './effect-kinds.js';
 import { drawnStyled } from './styled-bricks.js';
 
 /** The texels of a style: its corners, its marks and its crop, then each fill with its stops. */
@@ -213,7 +214,8 @@ const WORDS = INSTANCE_BYTES / 4;
  *
  * Usage:  the bricks of a chunk drawn with their style: every place they took by their index, and
  *         the instances of those the styled layer draws, gathered in drawing order. Those filled
- *         with a picture are not among these: the pictures' layer draws them.
+ *         with a picture are not among these, the pictures' layer draws them, nor those a layer
+ *         blur softens, which the effects' layer draws.
  */
 export interface ChunkStyled {
   readonly places: ReadonlyMap<number, number>;
@@ -247,9 +249,15 @@ export function gatherStyled(
   const bytes = new Uint8Array(chunk.instances);
   const shorts = new Uint16Array(chunk.instances);
   const places = new Map<number, number>();
+  // Drawn softened by the effects' layer, with the same style (board-effects.ts)
+  const soft = new Set<number>();
 
   parents.style.forEach((text, n) => {
     const i = parents.index[n] ?? 0;
+
+    if (softened(shapeAt(bytes, i), pictured(chunk.images, i), text) > 0) {
+      soft.add(i);
+    }
 
     if (text !== '' && drawnStyled(shapeAt(bytes, i), lookAt(shorts, i), parseStyle(text))) {
       places.set(i, table.take(text));
@@ -264,7 +272,7 @@ export function gatherStyled(
   }
 
   const index = Uint32Array.from(
-    [...places.keys()].filter((i) => !pictured(chunk.images, i)),
+    [...places.keys()].filter((i) => !pictured(chunk.images, i) && !soft.has(i)),
   ).sort();
   const instances = new Float32Array(index.length * STYLED_WORDS);
   index.forEach((i, n) => {

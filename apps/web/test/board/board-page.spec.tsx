@@ -134,6 +134,7 @@ function fakeEngine(): BoardEngine {
     edit: vi.fn(),
     restyle: vi.fn(),
     cropPicture: vi.fn(),
+    editPainted: vi.fn(),
     duplicate: vi.fn(),
     showBlock: vi.fn(),
     stack: vi.fn(),

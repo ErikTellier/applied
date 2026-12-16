@@ -9,7 +9,7 @@ import { useSimplified } from '../shell/mode.js';
 import { IconButton, ICONS, Section } from './controls.js';
 import { CropIcon } from './look-icons.js';
 import { useCrop } from './restyle.js';
-import { LayoutSection, ShadowSection, StrokeSection, type PanelProps } from './sections.js';
+import { LayoutSection, EffectsSection, StrokeSection, type PanelProps } from './sections.js';
 
 // The pictures' names and sizes asked of the server, kept for the page's life
 const infos = new Map<string, Promise<ImageInfo | undefined>>();
@@ -105,7 +105,7 @@ export function PicturePanel({ state, edit, actions }: PanelProps): ReactElement
       )}
       <LayoutSection state={state} edit={edit} original={original} />
       <StrokeSection state={state} edit={edit} styles={false} />
-      <ShadowSection state={state} edit={edit} />
+      <EffectsSection state={state} actions={actions} />
     </>
   );
 }

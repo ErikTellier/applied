@@ -15,6 +15,7 @@
 // - board.rs:   the whiteboards' tools (read, edit, page cards), bricks and arrows as agents see them
 // - visual.rs:  the inspector's values (corners, stroke, font, shadow, sizing...) set and read
 // - text_looks.rs: a text's spacing, case, place and lines, and a brick's pins, set and read
+// - effects.rs: the shadows and the blurs, as the inspector's list, set and read
 // - page_style.rs: set_page_style, a page's background, grid, colours and text styles
 // - pictures.rs: upload_image, a picture of the computer kept in the project
 // - diagram.rs: draw_diagram, a diagram from nodes and edges laid out by applied's own modes
@@ -26,6 +27,7 @@
 
 pub mod board;
 pub mod diagram;
+pub mod effects;
 pub mod journal;
 pub mod layout;
 pub mod layout_args;

@@ -165,6 +165,7 @@ describe('inspectorStateOf', () => {
       lettering: { spacing: 0, case: 'typed', vertical: 'middle', lines: 0 },
       // No shadow yet, no picture (docs/specs/shadow-and-image-fill.md)
       shadow: { none: true, x: 0, y: 0, blur: 0, color: 0 },
+      effects: { list: [], kinds: ['drop', 'inner', 'layer', 'background'] },
       picture: undefined,
     });
     expect(inspectorStateOf([brick({ text: '' })])?.name).toBe('');
@@ -236,6 +237,7 @@ describe('inspectorStateOf', () => {
       lettering: { spacing: 0, case: 'typed', vertical: 'middle', lines: 0 },
       // No shadow yet, no picture (docs/specs/shadow-and-image-fill.md)
       shadow: { none: true, x: 0, y: 0, blur: 0, color: 0 },
+      effects: { list: [], kinds: ['drop', 'inner', 'layer', 'background'] },
       picture: undefined,
     });
     expect(inspectorStateOf([brick({ border: BORDER_NONE })])?.bordered).toBe(false);

@@ -15,6 +15,7 @@ import { parseStyle } from '@applied/contracts/style-more';
 import { Buffer, BufferUsage, Container, Geometry, Mesh, Shader, State } from 'pixi.js';
 import { CLIP_OFFSET, LIVE_INSTANCE_BYTES, styledProgram, type BricksKit } from './board-bricks.js';
 import { clipResources } from './clips-glsl.js';
+import { softened } from './effect-kinds.js';
 import { ANGLE_OFFSET, FILL_OFFSET, INSTANCE_BYTES, LOOK_OFFSET } from './gpu-layout.js';
 import type { LiveBrick } from './live-layer.js';
 import { boardPaints } from './palette-glsl.js';
@@ -170,8 +171,8 @@ export class StyledLayer {
       brick.style = table.take(fields.styleMore);
       this.placed.set(brick, brick.style);
 
-      // The pictures' layer draws those filled with one
-      if (pictured) {
+      // The pictures' layer draws those filled with one, the effects' those softened
+      if (pictured || softened(fields.shape, false, fields.styleMore) > 0) {
         continue;
       }
 

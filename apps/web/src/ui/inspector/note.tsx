@@ -5,7 +5,7 @@ import type { ReactElement } from 'react';
 import {
   FillSection,
   LayoutSection,
-  ShadowSection,
+  EffectsSection,
   StrokeSection,
   TextSection,
   type PanelProps,
@@ -23,7 +23,7 @@ export function NotePanel({ state, edit, actions }: PanelProps): ReactElement {
       <LayoutSection state={state} edit={edit} />
       <FillSection state={state} edit={edit} dots />
       <StrokeSection state={state} edit={edit} />
-      <ShadowSection state={state} edit={edit} />
+      <EffectsSection state={state} actions={actions} />
       <TextSection state={state} edit={edit} onStyle={actions.onStyle} />
     </>
   );

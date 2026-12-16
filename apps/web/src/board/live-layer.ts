@@ -78,6 +78,7 @@ import {
   lookHalves,
   SHADOW_OFFSET,
   shapeAt,
+  effectFlags,
 } from './gpu-layout.js';
 import type { LargeBricks } from './large-bricks.js';
 import type { Rect } from './rect.js';
@@ -944,6 +945,7 @@ export function writeLiveInstance(
         shadow,
         drawnStyled(fields.shape, fields.look ?? 0, parseStyle(fields.styleMore)),
       ) |
+      effectFlags(fields.shape, fields.image !== NO_IMAGE, fields.styleMore) |
       ((fields.textPx ?? 0) << 8),
   ]);
   // The look (docs/specs/shape-settings.md, more-shapes.md)
