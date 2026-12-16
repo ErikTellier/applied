@@ -4,22 +4,17 @@
 // a text needs it. Its widths measure the texts for their layout (text-layout.ts), its glyphs place
 // them (text-glyphs.ts). The faces are four families in four weights, upright or italic
 // (docs/specs/typography.md, text-faces.ts): their glyphs share the atlas's pages (glyph-pages.ts),
-// keyed by face and character, a face's drawn only once a text uses it; the glyphs of a page
+// keyed by face and character, a face's drawn only once a text uses it and its font is loaded
+// (face-loads.ts); the glyphs of a page
 // emptied for others are drawn again when a text next needs them. A solid patch on every page lets
 // a divider be drawn as a glyph stretched across its line.
+import { FaceLoads } from './face-loads.js';
 import { GlyphAtlas } from './glyph-atlas.js';
 import { GlyphPages, PAGE_PX } from './glyph-pages.js';
 import { signedDistanceField } from './sdf.js';
 import { PAGE_STEP, type Glyph, type GlyphFont } from './text-glyphs.js';
 import type { Measure } from './text-layout.js';
-import {
-  centredByMetrics,
-  DRAWN_FACES,
-  drawnFace,
-  FACE_COUNT,
-  faceFont,
-  thinningOf,
-} from './text-faces.js';
+import { centredByMetrics, drawnFace, FACE_COUNT, faceFont, thinningOf } from './text-faces.js';
 
 // The size a character is drawn at, in pixels, the margin around it, and the field's reach:
 // the field holds SDF_RADIUS × (1 - SDF_CUTOFF) pixels outside the outline, within the margin
@@ -45,24 +40,29 @@ interface PagedGlyph extends Glyph {
 /**
  * BrickFont
  *
- * Usage:  the font once ready: its widths at a font size of 1 board unit (kerning left out: a
- * fraction of a character a line at most, within the padding), its glyphs, their pages and the
- * atlas of those pages, a distance field in its red channel.
+ * Usage:  the font once Inter 400 is ready: its widths at a font size of 1 board unit (kerning left
+ * out: a fraction of a character a line at most, within the padding), its glyphs, their pages and
+ * the atlas of those pages, a distance field in its red channel. A text whose face is not loaded
+ * yet measures 0 and has no glyphs, its face noted in `faces.missing`: it is drawn once it is
+ * loaded, and no width is saved before `faces.complete`.
  */
 export interface BrickFont extends GlyphFont {
   measure: Measure;
   atlas: GlyphAtlas;
   pages: GlyphPages;
+  faces: FaceLoads;
 }
 
 /**
  * installBrickFont
  *
- * Returns: once its faces are loaded, the font, its atlas empty until texts ask for characters
+ * Returns: once Inter 400 is loaded, the font, its atlas empty until texts ask for characters; the other
+ *          faces load as texts ask for them, or all at faces.askAll()
  */
 export async function installBrickFont(): Promise<BrickFont> {
-  // Every face, at once: a face not loaded would be measured and drawn in a fallback font
-  await Promise.all(DRAWN_FACES.map((face) => document.fonts.load(faceFont(face, GLYPH_PX))));
+  // Inter 400 alone: nearly every text is in it, and it centres the lines of most faces
+  const faces = new FaceLoads((face) => document.fonts.load(faceFont(face, GLYPH_PX)));
+  await faces.ask(0);
 
   const glyphCanvas = document.createElement('canvas');
   const glyphContext = glyphCanvas.getContext('2d', { willReadFrequently: true });
@@ -113,6 +113,11 @@ export async function installBrickFont(): Promise<BrickFont> {
   };
 
   const advanceOf = (character: string, face: number): number => {
+    // Never measured in a fallback font
+    if (!faces.has(face)) {
+      return 0;
+    }
+
     const known = advances[drawnBy[face] ?? 0];
     let advance = known?.get(character);
 
@@ -186,7 +191,7 @@ export async function installBrickFont(): Promise<BrickFont> {
   // Where a face's lines lie about their middle: on Inter's capitals, or on its own ascent and
   // descent as the browser centres them (text-faces.ts, centredByMetrics)
   const centringOf = (face: number): number => {
-    if (!centredByMetrics(face)) {
+    if (!centredByMetrics(face) || !faces.has(face)) {
       return capHeight;
     }
 
@@ -207,6 +212,7 @@ export async function installBrickFont(): Promise<BrickFont> {
     centringOf,
     atlas,
     pages,
+    faces,
     solid,
     measure: (text, face = 0) => {
       let width = 0;
@@ -218,6 +224,10 @@ export async function installBrickFont(): Promise<BrickFont> {
       return width;
     },
     glyphOf: (character, face = 0) => {
+      if (!faces.has(face)) {
+        return undefined;
+      }
+
       const drawn = drawnBy[face] ?? 0;
       const known = glyphs[drawn];
       let glyph = known?.get(character);

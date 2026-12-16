@@ -186,7 +186,7 @@ describe('HtmlTexts', () => {
       viewport: { width: 800, height: 600 },
       source: layer,
       edited: undefined,
-      measure,
+      font: { measure, faces: { loaded: 1, missing: 0 } },
       version: '0',
     };
     const element = (key: string): HTMLDivElement | null =>
@@ -342,8 +342,37 @@ describe('HtmlTexts', () => {
   it('waits for the font, and is removed with the board', () => {
     const { host, texts, frame } = setUp([[1, 100, 100, 200, 100, 'Un']]);
 
-    expect(texts.update({ ...frame, measure: undefined })).toBe('gpu');
+    expect(texts.update({ ...frame, font: undefined })).toBe('gpu');
     texts.destroy();
     expect(host.contains(texts.layer)).toBe(false);
+  });
+
+  it('shows the texts whose face is loaded, the others once theirs is', () => {
+    const { layer, texts, frame, element } = setUp([[1, 100, 100, 200, 100, 'Inter']]);
+    layer.put('c1', undefined, { ...fields(400, 100, 'Serif'), font: fontOf(1, 0) }, 0);
+    const faces = { loaded: 1, missing: 0 };
+    // As the board's font measures: 0 and the face noted while it is not loaded
+    const font = {
+      faces,
+      measure: (text: string, face = 0): number => {
+        if ((faces.loaded & (1 << face)) === 0) {
+          faces.missing |= 1 << face;
+          return 0;
+        }
+
+        return measure(text, face);
+      },
+    };
+
+    texts.update({ ...frame, font });
+    expect(element(keyOf(1))?.textContent).toBe('Inter');
+    expect(element('c1')).toBeNull();
+    expect(texts.count).toBe(1);
+
+    faces.loaded |= 1 << fontOf(1, 0);
+    texts.update({ ...frame, font });
+    expect(element('c1')?.textContent).toBe('Serif');
+    expect(element('c1')?.style.fontFamily).toContain('Source Serif 4');
+    expect(texts.count).toBe(2);
   });
 });
