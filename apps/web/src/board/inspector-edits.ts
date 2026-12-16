@@ -174,6 +174,7 @@ export type InspectorProperty =
   | 'arrowTextPx'
   | 'follows'
   | 'form'
+  | 'absolute'
   | FontProperty
   | BoxProperty
   | SizeProperty
@@ -839,6 +840,43 @@ function typedSizes(
 export type SizeProperty = 'sizeWidth' | 'sizeHeight';
 
 /**
+ * absoluteEdits
+ *
+ * Args:    bricks: the bricks selected; value: whether their layout leaves them where they are;
+ *          parentOf: the layout frame a brick is a child of
+ * Returns: one `update` per brick it changes (docs/specs/layouts-without-limits.md, item 8): taken
+ *          out of its layout, a side that filled it is Fixed as it is, since there is no slot left
+ *          to fill; back in it, the layout places it where it now lies among the others
+ */
+export function absoluteEdits(
+  bricks: readonly Picked[],
+  value: boolean,
+  parentOf: (key: string) => LayoutParent | undefined,
+): BrickEdit[] {
+  return bricks
+    .filter(
+      ({ fields }) =>
+        fields.shape !== SHAPE_STROKE && !fields.locked && (fields.absolute === true) !== value,
+    )
+    .map(({ key, fields }) => {
+      const sizes = shownSizes(fields, parentOf(key));
+      const fills = sizes.width === SIZING_FILL || sizes.height === SIZING_FILL;
+      const fixed = (size: number): number => (size === SIZING_FILL ? SIZING_FIXED : size);
+
+      return {
+        op: 'update' as const,
+        id: target(key),
+        fields: {
+          absolute: value,
+          ...(value && fills
+            ? storedSizes({ width: fixed(sizes.width), height: fixed(sizes.height) })
+            : {}),
+        },
+      };
+    });
+}
+
+/**
  * isSizeProperty
  *
  * Args:    property: one the inspector sets
@@ -1438,14 +1476,16 @@ export function duplicates(
 /**
  * duplicatePairs
  *
- * Args:    bricks: the bricks selected; ref: gives each copy a reference of the page
+ * Args:    bricks: the bricks selected; ref: gives each copy a reference of the page; frameOf: the
+ *          key of the frame a brick is in
  * Returns: duplicates()' copies, each with the key of the brick it copies
  */
 export function duplicatePairs(
   bricks: readonly Picked[],
   ref: () => string,
+  frameOf: (key: string) => string | undefined = () => undefined,
 ): { key: string; copy: BrickEdit & { op: 'create' } }[] {
-  return [...bricks]
+  const pairs = [...bricks]
     .sort(drawingOrder)
     .filter(({ fields }) => {
       // A copy stays in its original's level: the board, or an inside (docs/specs/insides.md)
@@ -1468,4 +1508,18 @@ export function duplicatePairs(
         },
       },
     }));
+  const copied = new Map(pairs.map(({ key, copy }) => [key, copy.ref]));
+
+  // In the copy of its frame when that is copied too, else in its original's
+  // (docs/specs/layouts-without-limits.md, item 7)
+  for (const { key, copy } of pairs) {
+    const frame = frameOf(key);
+    const made = frame === undefined ? undefined : copied.get(frame);
+
+    if (made !== undefined) {
+      copy.brick.parent = made;
+    }
+  }
+
+  return pairs;
 }

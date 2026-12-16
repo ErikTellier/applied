@@ -90,6 +90,24 @@ pub struct BrickFields {
     pub dotted: bool,
     /// The border's own colour (docs/specs/stroke-colour.md), none for one that follows `color`.
     pub stroke_color: Option<u8>,
+    /// The frame holding it (docs/specs/layouts-without-limits.md, step 2): its id, or in a change
+    /// the reference of a frame the same batch creates. The brick is its child wherever it lies, and
+    /// drawn over it.
+    pub parent: BrickRef,
+    /// Whether its frame's layout leaves it where it is, its place kept from the frame's corner.
+    pub absolute: bool,
+}
+
+impl BrickFields {
+    /// parent_id
+    ///
+    /// Returns: its parent's id, none for a brick in no frame
+    pub fn parent_id(&self) -> Option<u64> {
+        match self.parent {
+            BrickRef::Id(id) => Some(id),
+            _ => None,
+        }
+    }
 }
 
 /// brick_rule
@@ -297,14 +315,18 @@ pub struct BrickPatch {
     pub dotted: Option<bool>,
     /// The border's own colour, some none to have it follow `color` (docs/specs/stroke-colour.md).
     pub stroke_color: Option<Option<u8>>,
+    /// The frame holding it, some none to take it out (docs/specs/layouts-without-limits.md).
+    pub parent: Option<BrickRef>,
+    pub absolute: Option<bool>,
 }
 
 /// BrickRef
 ///
-/// Usage:  an arrow's end's brick in a change: none, an id, or the reference of a brick created
-/// earlier in the batch.
-#[derive(Clone, Debug, PartialEq)]
+/// Usage:  an arrow's end's brick, or a brick's parent, in a change: none, an id, or the reference
+/// of a brick created earlier in the batch.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum BrickRef {
+    #[default]
     None,
     Id(u64),
     Ref(String),
@@ -334,6 +356,9 @@ pub struct ArrowPatch {
     pub line_height: Option<u8>,
     /// Set false with `dashed` whenever it is given alone: a dash clears the dots.
     pub dotted: Option<bool>,
+    /// Its place among the bricks, some none to have it over them all
+    /// (docs/specs/layouts-without-limits.md).
+    pub order: Option<Option<u32>>,
 }
 
 /// BoardChange
@@ -448,7 +473,7 @@ fn parse_change(change: &Value, path: &str) -> Checked<BoardChange> {
     }
 }
 
-const BRICK_FIELDS: [&str; 33] = [
+const BRICK_FIELDS: [&str; 35] = [
     "x",
     "y",
     "width",
@@ -482,6 +507,8 @@ const BRICK_FIELDS: [&str; 33] = [
     "imageFit",
     "dotted",
     "strokeColor",
+    "parent",
+    "absolute",
 ];
 
 // The brick fields present, checked in their order, after the keys are checked; `all` when every
@@ -544,6 +571,9 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
                     // Nor a border's colour of its own: it follows the brick's
                     // (docs/specs/stroke-colour.md)
                     "strokeColor",
+                    // Nor a frame: it lies on the board (docs/specs/layouts-without-limits.md)
+                    "parent",
+                    "absolute",
                 ]
                 .contains(&name)
             {
@@ -598,6 +628,8 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
                     Some(integer(field, &at, MAX_PAINT)?)
                 });
             }
+            "parent" => patch.parent = Some(brick_ref(field, &at)?),
+            "absolute" => patch.absolute = Some(boolean(field, &at)?),
             _ => patch.groups = Some(groups_value(field, &at)?),
         }
     }
@@ -677,6 +709,8 @@ fn parse_brick(value: Option<&Value>, path: &str) -> Checked<BrickFields> {
         image_fit: patch.image_fit.unwrap_or_default(),
         dotted: patch.dotted.unwrap_or_default(),
         stroke_color: patch.stroke_color.flatten(),
+        parent: patch.parent.unwrap_or_default(),
+        absolute: patch.absolute.unwrap_or_default(),
     };
 
     match brick_rule(&brick, None) {
@@ -774,6 +808,8 @@ fn parse_arrow_change(change: &Map<String, Value>, path: &str) -> Checked<BoardC
                     text_px: patch.text_px.unwrap_or_default(),
                     line_height: patch.line_height.unwrap_or_default(),
                     dotted: patch.dotted.unwrap_or_default(),
+                    // Nor a place among the bricks: over them all
+                    order: patch.order.flatten(),
                 },
             })
         }
@@ -795,7 +831,7 @@ fn parse_arrow_change(change: &Map<String, Value>, path: &str) -> Checked<BoardC
     }
 }
 
-const ARROW_FIELDS: [&str; 19] = [
+const ARROW_FIELDS: [&str; 20] = [
     "start",
     "end",
     "width",
@@ -815,11 +851,12 @@ const ARROW_FIELDS: [&str; 19] = [
     "textPx",
     "lineHeight",
     "dotted",
+    "order",
 ];
 
 // The fields an arrow's create may leave out; "heads", a head's bit at each end, is what a page
 // opened before the heads' kinds still sends
-const ARROW_OPTIONAL: [&str; 14] = [
+const ARROW_OPTIONAL: [&str; 15] = [
     "heads",
     "startHead",
     "endHead",
@@ -834,6 +871,7 @@ const ARROW_OPTIONAL: [&str; 14] = [
     "textPx",
     "lineHeight",
     "dotted",
+    "order",
 ];
 
 fn arrow_values(value: Option<&Value>, path: &str, all: bool) -> Checked<ArrowPatch> {
@@ -902,6 +940,14 @@ fn arrow_values(value: Option<&Value>, path: &str, all: bool) -> Checked<ArrowPa
             "textPx" => patch.text_px = Some(text_px_value(received, &at)?),
             "lineHeight" => patch.line_height = Some(line_height_value(received, &at)?),
             "dotted" => patch.dotted = Some(boolean(received, &at)?),
+            // Its place among the bricks, null for over them all
+            "order" => {
+                patch.order = Some(if received.is_null() {
+                    None
+                } else {
+                    Some(order_value(received, &at)?)
+                });
+            }
             "labelAt" => {
                 patch.label_at = match received.as_f64() {
                     Some(place) if (0.0..=1.0).contains(&place) => Some(place),
@@ -1002,13 +1048,10 @@ fn parse_end(value: &Value, path: &str) -> Checked<ArrowEnd<BrickRef>> {
         Some(at) if (0.0..=1.0).contains(&at) => at,
         _ => return refuse(&format!("{path}.at"), "not a number from 0 to 1"),
     };
-    let brick = match record.get("brick") {
-        Some(Value::Null) => BrickRef::None,
-        Some(Value::String(_)) => {
-            BrickRef::Ref(reference(record.get("brick"), &format!("{path}.brick"))?)
-        }
-        other => BrickRef::Id(brick_id(other, &format!("{path}.brick"))?),
-    };
+    let brick = brick_ref(
+        record.get("brick").unwrap_or(&Value::Bool(false)),
+        &format!("{path}.brick"),
+    )?;
 
     let mut end = ArrowEnd {
         brick,
@@ -1095,6 +1138,15 @@ fn brick_id(value: Option<&Value>, path: &str) -> Checked<u64> {
         }
         _ => refuse(path, "not a brick id"),
     }
+}
+
+// A brick named by a change: null for none, an id, or the reference of one the batch creates
+fn brick_ref(value: &Value, path: &str) -> Checked<BrickRef> {
+    Ok(match value {
+        Value::Null => BrickRef::None,
+        Value::String(_) => BrickRef::Ref(reference(Some(value), path)?),
+        _ => BrickRef::Id(brick_id(Some(value), path)?),
+    })
 }
 
 fn boolean(value: &Value, path: &str) -> Checked<bool> {

@@ -120,6 +120,9 @@ fn encodes_each_chunk_to_the_bytes_recorded() {
                 image_fit: row["imageFit"].as_f64().unwrap_or_default() as u8,
                 // Only in the case of borders' colours (docs/specs/stroke-colour.md)
                 stroke_color: row["strokeColor"].as_u64().map(|color| color as u8),
+                // Only in the case of children (docs/specs/layouts-without-limits.md)
+                parent: row["parent"].as_u64().unwrap_or_default() as u32,
+                absolute: row["absolute"].as_u64().unwrap_or_default() as u8,
             });
         }
 
@@ -163,6 +166,8 @@ fn encodes_each_chunk_to_the_bytes_recorded() {
         assert_eq!(decoded.bricks.sizing, bricks.sizing, "{name}");
         assert_eq!(decoded.bricks.image_fit, bricks.image_fit, "{name}");
         assert_eq!(decoded.bricks.stroke_color, bricks.stroke_color, "{name}");
+        assert_eq!(decoded.bricks.parent, bricks.parent, "{name}");
+        assert_eq!(decoded.bricks.absolute, bricks.absolute, "{name}");
         assert_eq!(decoded.bricks.color, bricks.color, "{name}");
         assert_eq!(decoded.bricks.image, bricks.image, "{name}");
     }
@@ -219,6 +224,8 @@ fn encodes_each_arrows_snapshot_to_the_bytes_recorded() {
                 text_px: arrow["textPx"].as_f64().unwrap_or_default() as u8,
                 line_height: arrow["lineHeight"].as_f64().unwrap_or_default() as u8,
                 dotted: arrow["dotted"].as_bool().unwrap_or(false),
+                // Left out for an arrow over every brick (docs/specs/layouts-without-limits.md)
+                order: arrow["order"].as_u64().map(|order| order as u32),
             })
             .collect();
 
@@ -324,6 +331,13 @@ fn change_json(change: &BoardChange) -> Value {
             if let Some(color) = brick.stroke_color {
                 fields.insert("strokeColor".into(), json!(color));
             }
+            // The parent and the absolute flag only for a child (docs/specs/layouts-without-limits.md)
+            if brick.parent != BrickRef::None {
+                fields.insert("parent".into(), brick_json(&brick.parent));
+            }
+            if brick.absolute {
+                fields.insert("absolute".into(), json!(true));
+            }
             Value::Object(change)
         })
         .unwrap(),
@@ -373,6 +387,8 @@ fn change_json(change: &BoardChange) -> Value {
             put("imageFit", fields.image_fit.map(|v| json!(v)));
             put("dotted", fields.dotted.map(|v| json!(v)));
             put("strokeColor", fields.stroke_color.map(|v| json!(v)));
+            put("parent", fields.parent.as_ref().map(brick_json));
+            put("absolute", fields.absolute.map(|v| json!(v)));
 
             json!({ "op": "update", "id": id, "fields": patch })
         }
@@ -408,6 +424,9 @@ fn change_json(change: &BoardChange) -> Value {
             if arrow.dotted {
                 fields.insert("dotted".into(), json!(true));
             }
+            if let Some(order) = arrow.order {
+                fields.insert("order".into(), json!(order));
+            }
             Value::Object(change)
         })
         .unwrap(),
@@ -436,6 +455,7 @@ fn change_json(change: &BoardChange) -> Value {
             put("textPx", fields.text_px.map(|v| json!(v)));
             put("lineHeight", fields.line_height.map(|v| json!(v)));
             put("dotted", fields.dotted.map(|v| json!(v)));
+            put("order", fields.order.map(|v| json!(v)));
 
             json!({ "op": "update", "kind": "arrow", "id": id, "fields": patch })
         }

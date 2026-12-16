@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 
 use applied_contracts::brick::{MAX_BRICK_SIDE, SHAPE_FRAME};
-use applied_contracts::change::BrickFields;
+use applied_contracts::change::{BrickFields, BrickRef};
 use applied_contracts::layout::{
     LAYOUT_COLUMN, LAYOUT_GRID, LAYOUT_ROW, layout_padding, unpack_layout,
 };
@@ -177,12 +177,6 @@ pub fn draw_diagram(connection: &rusqlite::Connection, args: &Value) -> ToolResu
         }
     };
 
-    if frame_box.2 > MAX_BRICK_SIDE || frame_box.3 > MAX_BRICK_SIDE {
-        return refuse(format!(
-            "The nodes spread past a frame's largest side ({MAX_BRICK_SIDE:.0} units): place them closer, or split the diagram"
-        ));
-    }
-
     let mut frame_spec = json!({ "kind": "frame", "text": title });
 
     if let Some(record) = frame_spec.as_object_mut() {
@@ -196,16 +190,17 @@ pub fn draw_diagram(connection: &rusqlite::Connection, args: &Value) -> ToolResu
     let mut frame = new_brick(connection, &frame_spec, &region, page.id, None)?.fields;
     frame.x = frame_box.0;
     frame.y = frame_box.1;
-    frame.width = frame_box.2;
-    frame.height = frame_box.3;
+    // Past the largest side it stops there, and its nodes go on past its edge
+    frame.width = frame_box.2.min(MAX_BRICK_SIDE);
+    frame.height = frame_box.3.min(MAX_BRICK_SIDE);
     frame.layout = (layout != 0).then_some(layout);
     frame.hand_sized = layout == 0;
-    let frame_ref = plan.add_brick(Some("frame"), frame, None)?;
+    let frame_ref = plan.add_brick(Some("frame"), frame)?;
     let mut node_refs: HashMap<String, String> = HashMap::new();
 
-    for (key, brick) in keys.iter().zip(boxes) {
-        let joins = (layout != 0).then(|| json!(frame_ref));
-        let reference = plan.add_brick(Some(&format!("node:{key}")), brick, joins)?;
+    for (key, mut brick) in keys.iter().zip(boxes) {
+        brick.parent = BrickRef::Ref(frame_ref.clone());
+        let reference = plan.add_brick(Some(&format!("node:{key}")), brick)?;
         node_refs.insert(key.clone(), reference);
     }
 

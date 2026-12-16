@@ -30,7 +30,9 @@ import {
 } from './arrows.js';
 import { Obstacles } from './arrow-obstacles.js';
 import { ChangeQueue, type Send, type Timers } from './change-queue.js';
-import { bricksMeeting } from './hit-test.js';
+import { dropFrame, isFrame, settled, type ContainerWorld, type StepEntry } from './containers.js';
+import { parentAtIndex } from './chunk-load.js';
+import { bricksMeeting, framesMeeting, topRankAt, type Met } from './hit-test.js';
 import type { LayoutBox } from '@applied/contracts/layout';
 import { type LayoutParent, Layouts, type LayoutWorld } from './layouts.js';
 import { keyOf, type LiveLayer } from './live-layer.js';
@@ -104,6 +106,10 @@ interface Glide {
 // nothing (a brick created), or its live state
 type Base = { kind: 'baked' } | { kind: 'none' } | { kind: 'live'; fields: BrickFields | null };
 
+// What an arrow's fields leave out when it has none of its own: said in an update, or the server
+// would keep the one it had (a dotted line made dashed, an arrow brought back over every brick)
+const PLAIN_ARROW = { lineWidth: 0, textPx: 0, lineHeight: 0, dotted: false, order: null };
+
 /**
  * BoardEditor
  *
@@ -119,6 +125,8 @@ export class BoardEditor {
   private readonly pinned = new Set<string>();
   // The ids the API gave the bricks created here, by their references
   private readonly identified = new Map<string, number>();
+  // And the references they were created by, by their ids
+  private readonly references = new Map<number, string>();
   // The arrows' states before their first change not saved yet (none: created here)
   private readonly arrowBases = new Map<string, PageArrow | null | 'none'>();
   /** The arrows the page holds, routed (docs/specs/arrows.md). */
@@ -127,14 +135,13 @@ export class BoardEditor {
   readonly layouts = new Layouts();
   // The bricks gliding to the places a graph layout gave them, while it lasts
   private glide: Glide | undefined;
-  // The frames with a layout the loaded chunks hold, and the chunks' version they were read at
-  private chunkFrames: string[] = [];
-  private chunkFramesAt = -1;
   // The page as the layouts read it
   private readonly layoutWorld: LayoutWorld = {
     fieldsOf: (key) => this.fieldsOf(key),
-    meeting: (rect) => bricksMeeting(this.layer, rect),
-    layoutFrames: () => this.layoutFrames(),
+    childrenOf: (frame) => this.childrenOf(frame),
+    frameKeyOf: (parent) => this.frameKeyOf(parent),
+    nameOf: (frame) => this.idOf(frame) ?? frame,
+    framesMeeting: (rect) => framesMeeting(this.layer, rect),
     anyLayoutFrame: () => this.layer.chunkLayouts > 0 || this.layer.layoutKeys.size > 0,
     // A graph's links (docs/specs/auto-layout.md)
     arrowsOf: (brick) => this.brickKeys(brick).flatMap((one) => this.arrows.anchoredTo(one)),
@@ -179,7 +186,9 @@ export class BoardEditor {
           const brick = this.layer.get(key);
           // A brick gliding is saved at its place, not where it is drawn
           const final = this.glide?.items.get(key);
-          return brick ? { id: brick.id, fields: final ?? brick.fields } : undefined;
+          return brick
+            ? { id: brick.id, fields: this.sentFields(final ?? brick.fields) }
+            : undefined;
         },
         arrowChangeOf: (key) => this.arrowChangeOf(key),
         saved: (keys, seq, ids) => {
@@ -342,7 +351,7 @@ export class BoardEditor {
    */
   arrowAt(x: number, y: number, reach: number): string | undefined {
     this.arrows.update();
-    return this.arrows.arrowAt(x, y, reach);
+    return this.arrows.arrowAt(x, y, reach, () => topRankAt(this.layer, x, y));
   }
 
   arrowsWithin(rect: Rect): string[] {
@@ -558,48 +567,109 @@ export class BoardEditor {
   }
 
   /**
-   * layoutParentOf / adoptInLayout
+   * layoutParentOf
    *
-   * Args:    key: a brick's; frame: a layout frame's
-   * Returns: (layoutParentOf) the layout frame the brick is a child of and its mode, if any
-   * Purpose: (adoptInLayout) the brick the next batch creates joins that frame wherever it is put,
-   *          a sibling added by Ctrl+Arrow (docs/specs/container-layout.md, item 7)
+   * Args:    key: a brick's
+   * Returns: the layout frame that places the brick and its mode, if any
    */
   layoutParentOf(key: string): LayoutParent | undefined {
     return this.layouts.parentOf(key, this.layoutWorld);
   }
 
-  adoptInLayout(key: string, frame: string): void {
-    this.layouts.adopt(key, frame);
+  /**
+   * frameOf
+   *
+   * Args:    key: a brick's
+   * Returns: the key of the frame it is in (docs/specs/layouts-without-limits.md, step 2); none
+   *          when it is in none, or in one the page does not hold
+   */
+  frameOf(key: string): string | undefined {
+    const frame = this.frameKeyOf(this.fieldsOf(key)?.parent);
+    return frame !== undefined && isFrame(this.fieldsOf(frame)) ? frame : undefined;
   }
 
-  // The keys of the frames with a layout the page holds: the chunks' short lists, and the live
-  // bricks (a frame changed here has its state there)
-  private layoutFrames(): string[] {
-    // The chunks' frames, read again only when the chunks changed: a drag asks at every move
-    if (this.chunkFramesAt !== this.layer.chunkVersion) {
-      this.chunkFramesAt = this.layer.chunkVersion;
-      this.chunkFrames = this.chunkLayoutFrames();
+  /**
+   * frameOfMet
+   *
+   * Args:    met: a brick a search met
+   * Returns: frameOf for it, read from where it was met rather than searched for again
+   */
+  frameOfMet(met: Met): string | undefined {
+    const parents = met.chunk?.parents;
+    const frame = this.frameKeyOf(
+      met.chunk ? parents?.id[parentAtIndex(parents, met.index)] : met.fields?.parent,
+    );
+    return frame !== undefined && isFrame(this.fieldsOf(frame)) ? frame : undefined;
+  }
+
+  /**
+   * childrenOf
+   *
+   * Args:    frame: a frame's key
+   * Returns: the keys of the bricks the page holds that are in it, not those of its own frames
+   */
+  childrenOf(frame: string): string[] {
+    const id = this.layer.get(frame)?.id ?? this.idOf(frame);
+    const reference = id === undefined ? undefined : this.references.get(id);
+    const keys = new Set([frame]);
+
+    if (id !== undefined) {
+      keys.add(keyOf(id));
     }
 
-    return [...this.chunkFrames, ...this.layer.layoutKeys];
+    if (reference !== undefined) {
+      keys.add(reference);
+    }
+
+    return this.layer.childrenOf([...keys], id);
   }
 
-  // The frames with a layout the loaded chunks hold
-  private chunkLayoutFrames(): string[] {
-    const keys: string[] = [];
+  // The key the page knows a frame by, from a brick's parent: its key in the live layer while it is
+  // there, `#id` once it is saved and baked
+  private frameKeyOf(parent: BrickFields['parent']): string | undefined {
+    if (parent === undefined || parent === null) {
+      return undefined;
+    }
 
-    this.layer.forEachChunk((chunk) => {
-      const layouts = chunk.layouts;
+    const id = typeof parent === 'number' ? parent : this.identified.get(parent);
+    return id === undefined ? String(parent) : (this.layer.byIdOf(id)?.key ?? keyOf(id));
+  }
 
-      if (layouts) {
-        for (const index of layouts.index) {
-          keys.push(keyOf(chunk.ids[index] ?? 0));
-        }
-      }
-    });
+  // A brick's fields as they are saved: its frame by its id, once it has one
+  private sentFields(fields: BrickFields | null): BrickFields | null {
+    const id = typeof fields?.parent === 'string' ? this.identified.get(fields.parent) : undefined;
+    return fields && id !== undefined ? { ...fields, parent: id } : fields;
+  }
 
-    return keys;
+  /**
+   * joins
+   *
+   * Args:    entries: the bricks a person changed in a step, which is applied
+   * Returns: the changes that give each the frame it now lies in (containers.ts)
+   */
+  joins(entries: readonly StepEntry[]): EditChange[] {
+    const released = this.layouts.released;
+    this.layouts.released = new Set();
+
+    return settled(entries, released, this.containerWorld());
+  }
+
+  /**
+   * dropFrame
+   *
+   * Args:    keys: the bricks a drag moves, where they now are
+   * Returns: the key of the frame it would put them in, if that is another than theirs
+   */
+  dropFrame(keys: ReadonlySet<string>): string | undefined {
+    return this.layouts.target?.frame ?? dropFrame(keys, this.containerWorld());
+  }
+
+  private containerWorld(): ContainerWorld {
+    return {
+      ...this.layoutWorld,
+      meeting: (rect) => bricksMeeting(this.layer, rect),
+      top: () => this.orders().top,
+    };
   }
 
   /**
@@ -688,9 +758,43 @@ export class BoardEditor {
    * Args:    changes: the page's, in order
    * Purpose: each drawn at the next frame and queued to be saved; throws, applying none, for a
    * field out of the brick's limits, a brick the page does not know (its chunk not loaded), or a
-   * reference used twice
+   * reference used twice. The frames of the bricks changed are worked out from their places then
+   * (joins), unless `settled`: the history does it itself at the end of its step, and an undo
+   * puts the frames back as they were
    */
-  apply(changes: EditChange[]): void {
+  apply(changes: EditChange[], settled = false): void {
+    if (settled) {
+      this.applyAll(changes);
+      return;
+    }
+
+    const before = new Map<string, BrickFields | null>();
+
+    for (const change of changes) {
+      if (!isArrowEdit(change) && change.op !== 'delete') {
+        const key =
+          change.op === 'create'
+            ? change.ref
+            : typeof change.id === 'number'
+              ? keyOf(change.id)
+              : change.id;
+
+        if (!before.has(key)) {
+          before.set(key, change.op === 'create' ? null : (this.fieldsOf(key) ?? null));
+        }
+      }
+    }
+
+    this.applyAll(changes);
+    const joins = this.joins([...before].map(([key, was]) => ({ key, before: was })));
+
+    if (joins.length > 0) {
+      this.applyAll(joins);
+    }
+  }
+
+  // The changes drawn at the next frame and queued to be saved, with what they call for
+  private applyAll(changes: EditChange[]): void {
     // Resolved in order, each seeing those before it, before any is applied
     const staged = new Map<string, Resolved>();
     const stagedArrows = new Map<string, ResolvedArrow>();
@@ -1142,7 +1246,7 @@ export class BoardEditor {
 
     return id === undefined
       ? { op: 'create', kind: 'arrow', ref: key, arrow }
-      : { op: 'update', kind: 'arrow', id, fields: arrow };
+      : { op: 'update', kind: 'arrow', id, fields: { ...PLAIN_ARROW, ...arrow } };
   }
 
   // A change as the live layer takes it: the brick's key, id and whole state after it, the
@@ -1246,6 +1350,7 @@ export class BoardEditor {
       if (created !== undefined) {
         this.layer.identify(key, created);
         this.identified.set(key, created);
+        this.references.set(created, key);
         // The arrows anchored to it name it by its id from now on
         this.arrows.renameBrick(key, keyOf(created));
       }

@@ -26,6 +26,7 @@ import { BoardEditor, type EditChange } from '../../src/board/board-editor.js';
 import { SEND_EVERY_MS } from '../../src/board/change-queue.js';
 import { Layouts, type LayoutWorld } from '../../src/board/layouts.js';
 import { LiveLayer } from '../../src/board/live-layer.js';
+import { inFrames, pageWorld } from './frames-page.js';
 
 const brick = (changes: Partial<BrickFields> = {}): BrickFields => ({
   locked: false,
@@ -76,22 +77,7 @@ function world(
   arrows: Record<string, PageArrow> = {},
 ): LayoutWorld {
   return {
-    fieldsOf: (key) => bricks[key],
-    meeting: (rect) =>
-      Object.entries(bricks)
-        .filter(
-          ([, b]) =>
-            b.x <= rect.maxX &&
-            b.x + b.width >= rect.minX &&
-            b.y <= rect.maxY &&
-            b.y + b.height >= rect.minY,
-        )
-        .map(([key]) => ({ key })),
-    anyLayoutFrame: () => Object.values(bricks).some((b) => (b.layout ?? 0) !== 0),
-    layoutFrames: () =>
-      Object.entries(bricks)
-        .filter(([, b]) => (b.layout ?? 0) !== 0)
-        .map(([key]) => key),
+    ...pageWorld(inFrames(bricks)),
     arrowsOf: (key) =>
       Object.entries(arrows)
         .filter(([, a]) => a.start.brick === key || a.end.brick === key)

@@ -4,6 +4,7 @@
 // handles on the axes it does not set. The sides sized Fixed, Hug or Fill (docs/specs/
 // frame-sizing.md): the spec's use cases built by the inspector's edits, one batch each.
 import {
+  MAX_BRICK_SIDE,
   SHAPE_FRAME,
   SHAPE_ICON,
   SHAPE_IMAGE,
@@ -33,13 +34,13 @@ import {
 } from '../../src/board/inspector-edits.js';
 import { sizingStateOf } from '../../src/board/inspector-state.js';
 import {
-  LayoutOverflow,
   type LayoutParent,
   Layouts,
   type LayoutWorld,
   shownSizes,
 } from '../../src/board/layouts.js';
 import { onFreeAxes } from '../../src/board/selection.js';
+import { inFrames, pageWorld } from './frames-page.js';
 
 const brick = (changes: Partial<BrickFields> = {}): BrickFields => ({
   locked: false,
@@ -70,27 +71,9 @@ const measure = (text: string): number => Array.from(text).length * 0.5;
 // A column, padding 16, gap 0, its children filling its width
 const COLUMN = packLayout(DEFAULT_LAYOUT);
 
-// A page of bricks by key, the frames among them read from their fields
+// A page of bricks by key, each in the frame it lies in
 function world(bricks: Record<string, BrickFields>): LayoutWorld {
-  return {
-    fieldsOf: (key) => bricks[key],
-    meeting: (rect) =>
-      Object.entries(bricks)
-        .filter(
-          ([, b]) =>
-            b.x <= rect.maxX &&
-            b.x + b.width >= rect.minX &&
-            b.y <= rect.maxY &&
-            b.y + b.height >= rect.minY,
-        )
-        .map(([key]) => ({ key })),
-    measure: () => measure,
-    anyLayoutFrame: () => Object.values(bricks).some((b) => (b.layout ?? 0) !== 0),
-    layoutFrames: () =>
-      Object.entries(bricks)
-        .filter(([, b]) => (b.layout ?? 0) !== 0)
-        .map(([key]) => key),
-  };
+  return { ...pageWorld(inFrames(bricks)), measure: () => measure };
 }
 
 // A table already laid out: a frame 200 wide, three rows 30 high
@@ -125,7 +108,7 @@ describe('Layouts.expand', () => {
   it('places a brick created in a column at its reading order, the frame grown', () => {
     const layouts = new Layouts();
     const changes = layouts.expand(
-      [{ op: 'create', ref: 'n', brick: brick({ x: 30, y: 50, width: 80 }) }],
+      [{ op: 'create', ref: 'n', brick: brick({ x: 30, y: 50, width: 80, parent: 1 }) }],
       world(table()),
     );
 
@@ -168,15 +151,64 @@ describe('Layouts.expand', () => {
     expect(after(changes, 1)).toEqual({ height: 124 });
   });
 
-  it('refuses a column grown past a brick’s longest side', () => {
+  it('stops a frame at a brick’s longest side, its children going on past its edge', () => {
     const layouts = new Layouts();
     const rows: EditChange[] = Array.from({ length: 1_200 }, (_, i) => ({
       op: 'create',
       ref: `r${String(i)}`,
-      brick: brick({ x: 20, y: 20 + i }),
+      brick: brick({ x: 20, y: 120 + i, parent: 1 }),
     }));
+    const changes = layouts.expand(rows, world(table()));
 
-    expect(() => layouts.expand(rows, world(table()))).toThrow(LayoutOverflow);
+    expect(after(changes, 1)).toEqual({ height: MAX_BRICK_SIDE });
+    expect(after(changes, 'r1199').y).toBe(16 + 30 * 1_202);
+  });
+
+  it('leaves an absolute child where it is, takes no slot for it, and does not grow', () => {
+    const layouts = new Layouts();
+    const page = table();
+    page['#5'] = brick({ x: 120, y: 60, height: 200, parent: 1, absolute: true });
+    const changes = layouts.expand([{ op: 'delete', id: 3 }], world(page));
+
+    expect(after(changes, 5)).toEqual({});
+    expect(after(changes, 4)).toEqual({ y: 46 });
+    expect(after(changes, 1)).toEqual({ height: 92 });
+  });
+
+  it('keeps an absolute child’s place from its frame’s corner, the frame moved or resized', () => {
+    const layouts = new Layouts();
+    const page = table();
+    page['#5'] = brick({ x: 120, y: 60, parent: 1, absolute: true });
+
+    const changes = layouts.expand(
+      [{ op: 'update', id: 1, fields: { x: -50, width: 250 } }],
+      world(page),
+    );
+    expect(after(changes, 5)).toEqual({ x: 70 });
+  });
+
+  it('lays a brick out again once it is absolute no more, and the others around it', () => {
+    const layouts = new Layouts();
+    const page = table();
+    page['#5'] = brick({ x: 120, y: 60, parent: 1, absolute: true });
+    const changes = layouts.expand(
+      [{ op: 'update', id: 5, fields: { absolute: false } }],
+      world(page),
+    );
+
+    expect(after(changes, 5)).toMatchObject({ x: 16 });
+    expect(after(changes, 1)).toEqual({ height: 152 });
+  });
+
+  it('places a child that lies outside its frame, and not a brick over it that is not its own', () => {
+    const layouts = new Layouts();
+    const page = table();
+    page['#4'] = brick({ x: 900, y: 900, parent: 1 });
+    page['#5'] = brick({ x: 20, y: 80, parent: null });
+    const changes = layouts.expand([{ op: 'update', id: 3, fields: { height: 40 } }], world(page));
+
+    expect(after(changes, 4)).toEqual({ x: 16, y: 86, width: 168 });
+    expect(after(changes, 5)).toEqual({});
   });
 });
 
@@ -196,7 +228,7 @@ describe('Layouts while dragging', () => {
     expect(after(changes, 2)).toEqual({ x: 60, y: 60 });
     expect(layouts.target).toMatchObject({ frame: '#1', slot: 2, box: { x: 16, y: 76 } });
 
-    page['#2'] = { ...brick(page['#2']), x: 60, y: 60 };
+    page['#2'] = { ...brick(page['#2']), x: 60, y: 60, parent: 1 };
     expect(layouts.land(world(page))).toEqual([{ op: 'update', id: 2, fields: { x: 16, y: 76 } }]);
     expect(layouts.floating).toBeUndefined();
   });
@@ -206,6 +238,25 @@ describe('Layouts while dragging', () => {
     layouts.floating = { keys: new Set(['#2']), x: 900, y: 900 };
     layouts.expand([{ op: 'update', id: 2, fields: { x: 880, y: 880 } }], world(table()));
 
+    expect(layouts.target).toBeUndefined();
+    // Dropped there, it is in the layout no more
+    layouts.land(world(table()));
+    expect([...layouts.released]).toEqual(['#2']);
+  });
+
+  it('puts a brick dropped on a slot in that frame, and opens none for its own absolute child', () => {
+    const layouts = new Layouts();
+    const page: Record<string, BrickFields> = {
+      ...table(),
+      '#5': brick({ x: 60, y: 60, parent: null }),
+    };
+    layouts.floating = { keys: new Set(['#5']), x: 100, y: 70 };
+    layouts.expand([{ op: 'update', id: 5, fields: { x: 61 } }], world(page));
+    expect(layouts.land(world(page))).toMatchObject([{ id: 5, fields: { parent: 1 } }]);
+
+    page['#5'] = brick({ x: 60, y: 60, parent: 1, absolute: true });
+    layouts.floating = { keys: new Set(['#5']), x: 100, y: 70 };
+    layouts.expand([{ op: 'update', id: 5, fields: { x: 61 } }], world(page));
     expect(layouts.target).toBeUndefined();
   });
 });
@@ -226,7 +277,11 @@ describe('onFreeAxes', () => {
 // A board edited as the engine does: each batch expanded, then its changes kept
 class Page {
   readonly layouts = new Layouts();
-  constructor(readonly bricks: Record<string, BrickFields>) {}
+  readonly bricks: Record<string, BrickFields>;
+
+  constructor(bricks: Record<string, BrickFields>) {
+    this.bricks = inFrames(bricks);
+  }
 
   get parentOf(): (key: string) => LayoutParent | undefined {
     return (key) => this.layouts.parentOf(key, world(this.bricks));

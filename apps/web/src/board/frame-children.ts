@@ -1,0 +1,115 @@
+// Who each frame holds (docs/specs/layouts-without-limits.md, step 2): a brick says which frame it
+// is in, so finding a frame's children asks an index. It is kept as the chunks reach and leave the
+// GPU (their sparse list of parents) and as the live bricks change, so a layout or a frame dragged
+// reads its children without looking at any other brick. Pure bookkeeping, by the live layer.
+import type { BrickFields } from '@applied/contracts/change';
+import type { ChunkParents } from '@applied/contracts/chunk';
+
+/**
+ * parentKeyOf
+ *
+ * Args:    parent: a brick's parent, as its fields hold it
+ * Returns: the key that names the frame: `#id` for a saved one, the page's reference otherwise;
+ *          undefined for none
+ */
+export function parentKeyOf(parent: BrickFields['parent']): string | undefined {
+  if (parent === undefined || parent === null) {
+    return undefined;
+  }
+
+  return typeof parent === 'number' ? `#${String(parent)}` : parent;
+}
+
+/**
+ * FrameChildren
+ *
+ * Usage:  addChunk() and removeChunk() with a chunk's parents as it reaches and leaves the GPU;
+ *         setLive() as a live brick changes; bakedIn() and liveIn() give a frame's children.
+ */
+export class FrameChildren {
+  // A frame's baked children, by id, each with the number of loaded chunks that list it: a brick
+  // moved to another chunk is in both until its old one is replaced
+  private readonly baked = new Map<number, Map<number, number>>();
+  private readonly live = new Map<string, Set<string>>();
+
+  /**
+   * addChunk / removeChunk
+   *
+   * Args:    ids: a chunk's bricks; parents: those a frame holds, undefined for none
+   */
+  addChunk(ids: Uint32Array, parents: ChunkParents | undefined): void {
+    this.count(ids, parents, 1);
+  }
+
+  removeChunk(ids: Uint32Array, parents: ChunkParents | undefined): void {
+    this.count(ids, parents, -1);
+  }
+
+  private count(ids: Uint32Array, parents: ChunkParents | undefined, by: number): void {
+    for (let n = 0; n < (parents?.index.length ?? 0); n += 1) {
+      const frame = parents?.id[n] ?? 0;
+      const child = ids[parents?.index[n] ?? 0] ?? 0;
+      let children = this.baked.get(frame);
+
+      if (!children) {
+        children = new Map();
+        this.baked.set(frame, children);
+      }
+
+      const left = (children.get(child) ?? 0) + by;
+
+      if (left > 0) {
+        children.set(child, left);
+      } else {
+        children.delete(child);
+
+        if (children.size === 0) {
+          this.baked.delete(frame);
+        }
+      }
+    }
+  }
+
+  /**
+   * setLive
+   *
+   * Args:    key: a live brick's; was, now: its parent before and after, undefined for none
+   */
+  setLive(key: string, was: BrickFields['parent'], now: BrickFields['parent']): void {
+    if (was === now) {
+      return;
+    }
+
+    const left = parentKeyOf(was);
+    const joined = parentKeyOf(now);
+
+    if (left !== undefined) {
+      const children = this.live.get(left);
+      children?.delete(key);
+
+      if (children?.size === 0) {
+        this.live.delete(left);
+      }
+    }
+
+    if (joined !== undefined) {
+      const children = this.live.get(joined);
+
+      if (children) {
+        children.add(key);
+      } else {
+        this.live.set(joined, new Set([key]));
+      }
+    }
+  }
+
+  /** The ids of a saved frame's children as baked, the live ones among them too. */
+  bakedIn(frame: number): Iterable<number> {
+    return this.baked.get(frame)?.keys() ?? [];
+  }
+
+  /** The keys of the live bricks that name their frame by this key. */
+  liveIn(frame: string): Iterable<string> {
+    return this.live.get(frame) ?? [];
+  }
+}

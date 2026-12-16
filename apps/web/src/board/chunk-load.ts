@@ -16,12 +16,14 @@
 // height, a sizing, an image fit, a shadow or a dotted border) are copied apart too, for the page
 // to keep them when it edits a baked brick; and so are the text colours of the bricks whose border
 // has its own (docs/specs/stroke-colour.md), as the instances hold the line's. Its large bricks
-// (docs/specs/layouts-without-limits.md) are listed with how far they reach, to look for them.
+// (docs/specs/layouts-without-limits.md) are listed with how far they reach, to look for them, and
+// the frames holding its bricks are copied apart, for the page to find what a frame holds.
 import { SHAPE_ICON } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import {
   type Chunk,
   type ChunkExtras,
+  type ChunkParents,
   chunkImageHash,
   decodeChunk,
   DOTTED_FIT_BIT,
@@ -91,6 +93,14 @@ export async function loadChunk(url: string, load: typeof fetch = fetch): Promis
           },
     textColors: chunkTextColors(chunk),
     large: largeBricks(chunk, instances),
+    parents:
+      chunk.parents.index.length === 0
+        ? undefined
+        : {
+            index: chunk.parents.index.slice(),
+            id: chunk.parents.id.slice(),
+            absolute: chunk.parents.absolute.slice(),
+          },
   };
 }
 
@@ -346,6 +356,7 @@ export interface LoadedChunk {
   extras: ChunkExtras | undefined;
   textColors: ChunkTextColors | undefined;
   large: LargeBricks | undefined;
+  parents: ChunkParents | undefined;
 }
 
 /**
@@ -448,6 +459,36 @@ export function layoutAtIndex(layouts: ChunkLayouts | undefined, i: number): num
   }
 
   return 0;
+}
+
+/**
+ * parentAtIndex
+ *
+ * Args:    parents: a chunk's, by increasing index; i: a brick's index in it
+ * Returns: the place of its parent in those lists, -1 for a brick in no frame
+ *          (docs/specs/layouts-without-limits.md, step 2): a binary search, as a chunk may hold
+ *          nothing but children
+ */
+export function parentAtIndex(parents: ChunkParents | undefined, i: number): number {
+  let low = 0;
+  let high = (parents?.index.length ?? 0) - 1;
+
+  while (low <= high) {
+    const middle = (low + high) >>> 1;
+    const index = parents?.index[middle] ?? 0;
+
+    if (index === i) {
+      return middle;
+    }
+
+    if (index < i) {
+      low = middle + 1;
+    } else {
+      high = middle - 1;
+    }
+  }
+
+  return -1;
 }
 
 /**
@@ -567,6 +608,9 @@ export function transfers(chunk: LoadedChunk): ArrayBuffer[] {
     ...icons,
     ...textColors,
     ...(chunk.large ? [chunk.large.index.buffer] : []),
+    ...(chunk.parents
+      ? [chunk.parents.index.buffer, chunk.parents.id.buffer, chunk.parents.absolute.buffer]
+      : []),
   ];
 }
 

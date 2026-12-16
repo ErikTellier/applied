@@ -1,6 +1,7 @@
 # Frames: a titled area that carries what is inside it
 
-- **Status:** Built
+- **Status:** Built. Since 2026-12-16 frames and bricks share one order and a brick knows its frame:
+  `layouts-without-limits.md`, step 2.
 - **Depends on:**
   - the brick, its text and its shapes (`docs/specs/brick.md`, `docs/specs/free-text.md`, done):
     a frame is a brick of a new shape, its title the brick's text;

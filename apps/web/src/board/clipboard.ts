@@ -42,12 +42,15 @@ export interface Clipped {
 /**
  * toClipboard
  *
- * Args:    bricks: the bricks copied
- * Returns: the clipboard's text: their fields, in their drawing order
+ * Args:    bricks: the bricks copied; arrows: the arrows with them; frameOf: the key of the frame a
+ *          brick is in
+ * Returns: the clipboard's text: their fields, in their drawing order, each naming its frame by its
+ *          index when that is copied too (docs/specs/layouts-without-limits.md, item 7)
  */
 export function toClipboard(
   bricks: readonly Picked[],
   arrows: readonly PickedArrow[] = [],
+  frameOf: (key: string) => string | undefined = () => undefined,
 ): string {
   const ordered = [...bricks].sort(drawingOrder);
   const index = new Map(ordered.map(({ key }, i) => [key, i]));
@@ -55,7 +58,18 @@ export function toClipboard(
   return JSON.stringify({
     type: CLIPBOARD_TYPE,
     version: CLIPBOARD_VERSION,
-    bricks: ordered.map(({ fields }) => fields),
+    bricks: ordered.map(({ key, fields }) => {
+      const { absolute } = fields;
+      const look = { ...fields };
+      delete look.parent;
+      delete look.absolute;
+      const frame = index.get(frameOf(key) ?? '');
+
+      // Alone, it goes in the frame it is pasted in, as any brick made there
+      return frame === undefined
+        ? look
+        : { ...look, parent: String(frame), ...(absolute === true ? { absolute } : {}) };
+    }),
     arrows: copiedArrows(arrows, index),
   });
 }
@@ -117,6 +131,20 @@ export function readClipboard(text: string): Clipped | undefined {
       return [];
     }
   });
+
+  for (const brick of bricks) {
+    const { parent } = brick;
+    const frame = typeof parent === 'string' ? kept.get(Number(parent)) : undefined;
+
+    // Its frame by its index among those kept; none, or one refused: in none
+    if (frame !== undefined) {
+      brick.parent = String(frame);
+    } else {
+      delete brick.parent;
+      delete brick.absolute;
+    }
+  }
+
   const received: unknown[] =
     'arrows' in document && Array.isArray(document.arrows) ? document.arrows : [];
   const arrows = received.flatMap((arrow, i) => {
@@ -220,6 +248,15 @@ export function pastedWith(
     // On top, in the order they were copied in, which the editor keeps (docs/specs/stacking-order.md)
     brick: { ...brick, x: brick.x + dx, y: brick.y + dy, order: ORDER_TOP },
   }));
+
+  // Each in the copy of its frame
+  for (const { brick } of made) {
+    const frame = typeof brick.parent === 'string' ? made[Number(brick.parent)] : undefined;
+
+    if (frame) {
+      brick.parent = frame.ref;
+    }
+  }
 
   return {
     bricks: made,

@@ -81,6 +81,7 @@ fn nested_board() -> (Bricks, Vec<ArrowFields>) {
         text_px: 0,
         line_height: 0,
         dotted: false,
+        order: None,
     };
 
     (bricks, vec![arrow])

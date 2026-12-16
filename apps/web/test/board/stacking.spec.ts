@@ -1,13 +1,15 @@
 // The stacking order's commands (docs/specs/stacking-order.md, Key functionality 1–4): to the
 // front and the back, past the next brick overlapped, several moved as one, the bricks in the way
-// shifted when no order is free, frames among frames, and nothing when nothing would be seen.
-import { stackOrders, type Stacked } from '../../src/board/stacking.js';
+// shifted when no order is free, a frame with what it holds and a child never under its frame
+// (docs/specs/layouts-without-limits.md, step 2), and nothing when nothing would be seen; the place
+// an arrow takes among the bricks.
+import { arrowPlace, crosses, stackOrders, type Stacked } from '../../src/board/stacking.js';
 
 // A brick of 100 × 100 at (x, 0)
-const brick = (key: string, order: number, x = 0, frame = false): Stacked => ({
+const brick = (key: string, order: number, x = 0, parent?: string): Stacked => ({
   key,
   order,
-  frame,
+  parent,
   x,
   y: 0,
   width: 100,
@@ -63,18 +65,80 @@ describe('stackOrders', () => {
     ]);
   });
 
-  it('orders the frames among the frames alone', () => {
-    // A frame under a box: nothing to bring forward among the frames
-    expect(stackOrders('forward', [brick('f', 10, 0, true)], [brick('b', 20)], ENDS)).toEqual([]);
-    // Over another frame it overlaps
+  it('brings a frame over a brick with what it holds', () => {
+    const selected = [brick('f', 10), brick('child', 12, 0, 'f')];
+
+    expect(stackOrders('forward', selected, [brick('b', 20, 50)], ENDS)).toEqual([
+      { key: 'f', order: 21 },
+      { key: 'child', order: 22 },
+    ]);
+    expect(stackOrders('front', selected, [brick('b', 20, 50)], ENDS)).toEqual([
+      { key: 'f', order: 102 },
+      { key: 'child', order: 104 },
+    ]);
+  });
+
+  it('goes past a frame with those of its children it overlaps', () => {
+    const around = [brick('f', 20), brick('child', 22, 50, 'f'), brick('far', 24, 900, 'f')];
+
+    expect(stackOrders('forward', [brick('a', 10)], around, ENDS)).toEqual([
+      { key: 'a', order: 23 },
+    ]);
+    expect(stackOrders('backward', [brick('a', 30)], around, ENDS)).toEqual([
+      { key: 'a', order: 19 },
+    ]);
+  });
+
+  it('never puts a child under its frame, sent to the back just over it', () => {
+    const frame = brick('f', 20);
+    const [a, b] = [brick('a', 22, 0, 'f'), brick('b', 24, 50, 'f')];
+
+    expect(stackOrders('backward', [a], [frame, b], ENDS)).toEqual([]);
+    expect(stackOrders('back', [b], [frame, a, brick('under', 5)], ENDS)).toEqual([
+      { key: 'b', order: 21 },
+    ]);
+    // No order free between the frame and its lowest child: the frame makes room
     expect(
-      stackOrders('front', [brick('f', 10, 0, true)], [brick('g', 20, 50, true)], ENDS),
-    ).toEqual([{ key: 'f', order: 102 }]);
+      stackOrders('back', [b], [{ ...frame, order: 21 }, a], ENDS).sort(
+        (x, y) => x.order - y.order,
+      ),
+    ).toEqual([
+      { key: 'f', order: 20 },
+      { key: 'b', order: 21 },
+    ]);
   });
 
   it('keeps the orders within their range', () => {
     expect(stackOrders('back', [brick('a', 5)], [brick('b', 2)], { top: 5, bottom: 0 })).toEqual([
       { key: 'a', order: 0 },
     ]);
+  });
+});
+
+describe('arrowPlace', () => {
+  it('sends an arrow under the bricks it crosses, one at a time, then back over them all', () => {
+    expect(arrowPlace('backward', null, [10, 20], -1)).toBe(19);
+    expect(arrowPlace('backward', 19, [10, 20], -1)).toBe(9);
+    expect(arrowPlace('backward', 9, [10, 20], -1)).toBeUndefined();
+    expect(arrowPlace('back', null, [10, 20], -1)).toBe(9);
+    expect(arrowPlace('forward', 9, [10, 20], -1)).toBe(10);
+    expect(arrowPlace('forward', 10, [10, 20], -1)).toBeNull();
+    expect(arrowPlace('front', 9, [10, 20], -1)).toBeNull();
+    expect(arrowPlace('front', null, [10, 20], -1)).toBeUndefined();
+  });
+
+  it('keeps it over the frame it lies in, and changes nothing where it crosses no brick', () => {
+    expect(arrowPlace('back', null, [10, 20], 15)).toBe(19);
+    expect(arrowPlace('back', null, [], -1)).toBeUndefined();
+  });
+
+  it('counts as crossed the bricks a route goes into, not those it ends at', () => {
+    const route = [100, 50, 300, 50];
+    const box = (x: number): Stacked => brick('b', 1, x);
+
+    expect(crosses(route, 2, box(150))).toBe(true);
+    expect(crosses(route, 2, box(0))).toBe(false);
+    expect(crosses(route, 2, box(300))).toBe(false);
+    expect(crosses(route, 2, { ...box(150), y: 60 })).toBe(false);
   });
 });

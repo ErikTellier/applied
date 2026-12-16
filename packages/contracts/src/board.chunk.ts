@@ -119,7 +119,13 @@ import { hasRichText } from './board.rich-text.js';
 export const CHUNK_MAGIC = 'BRK1';
 
 /** The version of the format this codec reads and writes. */
-export const CHUNK_VERSION = 23;
+export const CHUNK_VERSION = 24;
+
+/**
+ * The version before the stored parents (docs/specs/layouts-without-limits.md, step 2): none after
+ * the large bricks, read as bricks in no frame.
+ */
+export const CHUNK_VERSION_BEFORE_PARENTS = 23;
 
 /**
  * The version before the large bricks (docs/specs/layouts-without-limits.md): none after the
@@ -401,6 +407,24 @@ export interface Chunk {
    * index in the chunk, and its width and height in board units, empty for a chunk with none.
    */
   readonly large: ChunkLarge;
+  /**
+   * The bricks with a parent (docs/specs/layouts-without-limits.md, step 2): the brick's index in
+   * the chunk, its frame's id, and whether a layout leaves it where it is, empty for a chunk with
+   * none.
+   */
+  readonly parents: ChunkParents;
+}
+
+/**
+ * ChunkParents
+ *
+ * Usage:  the frames holding a chunk's bricks, as three columns of the same length, by increasing
+ * index.
+ */
+export interface ChunkParents {
+  readonly index: Uint32Array<ArrayBuffer>;
+  readonly id: Uint32Array<ArrayBuffer>;
+  readonly absolute: Uint8Array<ArrayBuffer>;
 }
 
 /**
@@ -867,6 +891,15 @@ export function encodeChunk(
     }
   }
 
+  // The bricks a frame holds, in the chunk's order (docs/specs/layouts-without-limits.md)
+  const parents: number[] = [];
+
+  for (let i = 0; i < count; i++) {
+    if (at(bricks.parent, i) !== 0) {
+      parents.push(i);
+    }
+  }
+
   const tableAt = imageTableAt(orderAt, count, groupLength);
   const insidesAt = insideTableAt(imagesEnd(tableAt, count, images.size));
   const layoutsAt = insidesEnd(insidesAt, insides.length);
@@ -876,7 +909,8 @@ export function encodeChunk(
   const extrasAt = paintsEnd(sizesAt, sizes.length);
   const strokeColorsAt = extrasEnd(extrasAt, extras.length);
   const largeAt = strokeColorsEnd(strokeColorsAt, strokeColors.length);
-  const buffer = new ArrayBuffer(largeEnd(largeAt, large.length));
+  const parentsAt = largeEnd(largeAt, large.length);
+  const buffer = new ArrayBuffer(parentsEnd(parentsAt, parents.length));
   const header = new DataView(buffer);
 
   for (let i = 0; i < CHUNK_MAGIC.length; i++) {
@@ -897,6 +931,7 @@ export function encodeChunk(
   header.setUint32(extrasAt, extras.length, true);
   header.setUint32(strokeColorsAt, strokeColors.length, true);
   header.setUint32(largeAt, large.length, true);
+  header.setUint32(parentsAt, parents.length, true);
 
   const chunk = columns(buffer, cx, cy, count, textLength, CHUNK_VERSION, pointLength, groupLength);
   const idColumn = new Uint32Array(buffer, CHUNK_HEADER_BYTES, count);
@@ -1065,6 +1100,11 @@ export function encodeChunk(
     chunk.large.width[n] = Math.round(at(bricks.width, i) / CHUNK_STEP) * CHUNK_STEP;
     chunk.large.height[n] = Math.round(at(bricks.height, i) / CHUNK_STEP) * CHUNK_STEP;
   });
+  parents.forEach((i, n) => {
+    chunk.parents.index[n] = i;
+    chunk.parents.id[n] = at(bricks.parent, i);
+    chunk.parents.absolute[n] = at(bricks.absolute, i);
+  });
 
   return buffer;
 }
@@ -1092,7 +1132,8 @@ export function decodeChunk(buffer: ArrayBuffer): Chunk {
 
   const version = header.getUint32(VERSION_OFFSET, true);
 
-  const enlarged = version === CHUNK_VERSION;
+  const parented = version === CHUNK_VERSION;
+  const enlarged = parented || version === CHUNK_VERSION_BEFORE_PARENTS;
   const outlined = enlarged || version === CHUNK_VERSION_BEFORE_LARGE;
   const extended = outlined || version === CHUNK_VERSION_BEFORE_STROKE_COLORS;
   const sized = extended || version === CHUNK_VERSION_BEFORE_EXTRAS;
@@ -1237,6 +1278,14 @@ export function decodeChunk(buffer: ArrayBuffer): Chunk {
 
       length = largeEnd(length, header.getUint32(length, true));
     }
+
+    if (parented) {
+      if (buffer.byteLength < length + 4) {
+        throw new RangeError(`A chunk of ${String(count)} bricks lacks its parents.`);
+      }
+
+      length = parentsEnd(length, header.getUint32(length, true));
+    }
   }
 
   if (buffer.byteLength !== length) {
@@ -1348,6 +1397,12 @@ export function chunkBricks(chunk: Chunk): Bricks {
     const i = at(chunk.large.index, n);
     bricks.width[i] = at(chunk.large.width, n);
     bricks.height[i] = at(chunk.large.height, n);
+  }
+
+  for (let n = 0; n < chunk.parents.index.length; n++) {
+    const i = at(chunk.parents.index, n);
+    bricks.parent[i] = at(chunk.parents.id, n);
+    bricks.absolute[i] = at(chunk.parents.absolute, n);
   }
 
   chunkTexts(chunk).forEach((text, i) => {
@@ -1512,6 +1567,12 @@ function largeEnd(largeAt: number, large: number): number {
   return largeAt + 4 + large * 12;
 }
 
+// Where a chunk of version 24 ends: its children's count, their indexes and their parents' ids
+// (uint32), whether each is absolute (uint8), then up to three bytes, so it ends on a multiple of 4
+function parentsEnd(parentsAt: number, parents: number): number {
+  return Math.ceil((parentsAt + 4 + parents * 9) / 4) * 4;
+}
+
 // Where the orders start (version 10): after the points, on the next multiple of 4
 function orderOffsetAt(pointsAt: number, count: number, pointLength: number): number {
   return Math.ceil((pointsAt + (count + 1) * 4 + pointLength) / 4) * 4;
@@ -1610,6 +1671,7 @@ function columns(
     extras: extraColumns(buffer, version, orderAt, count, groupLength),
     strokeColors: strokeColorColumns(buffer, version, orderAt, count, groupLength),
     large: largeColumns(buffer, version, orderAt, count, groupLength),
+    parents: parentColumns(buffer, version, orderAt, count, groupLength),
   };
 }
 
@@ -1806,7 +1868,7 @@ function largeColumns(
   count: number,
   groupLength: number,
 ): ChunkLarge {
-  if (version < CHUNK_VERSION) {
+  if (version < CHUNK_VERSION_BEFORE_PARENTS) {
     return { index: new Uint32Array(0), width: new Float32Array(0), height: new Float32Array(0) };
   }
 
@@ -1818,6 +1880,29 @@ function largeColumns(
     index: new Uint32Array(buffer, largeAt + 4, large),
     width: new Float32Array(buffer, largeAt + 4 + large * 4, large),
     height: new Float32Array(buffer, largeAt + 4 + large * 8, large),
+  };
+}
+
+// The parents of a chunk of version 24, views on its buffer; none before
+function parentColumns(
+  buffer: ArrayBuffer,
+  version: number,
+  orderAt: number,
+  count: number,
+  groupLength: number,
+): ChunkParents {
+  if (version < CHUNK_VERSION) {
+    return { index: new Uint32Array(0), id: new Uint32Array(0), absolute: new Uint8Array(0) };
+  }
+
+  const large = largeColumns(buffer, version, orderAt, count, groupLength);
+  const parentsAt = largeEnd(large.index.byteOffset - 4, large.index.length);
+  const parents = new DataView(buffer).getUint32(parentsAt, true);
+
+  return {
+    index: new Uint32Array(buffer, parentsAt + 4, parents),
+    id: new Uint32Array(buffer, parentsAt + 4 + parents * 4, parents),
+    absolute: new Uint8Array(buffer, parentsAt + 4 + parents * 8, parents),
   };
 }
 

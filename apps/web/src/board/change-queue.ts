@@ -155,7 +155,13 @@ export class ChangeQueue {
     const changes: BoardChange[] = [];
     const keys: string[] = [];
     // The bricks first: an arrow's end may name a brick created in the same batch
-    const ordered = [...this.waiting].sort((a, b) => Number(isArrowKey(a)) - Number(isArrowKey(b)));
+    // and of them those created: a brick may be put in a frame created after it
+    const rank = (key: string): number =>
+      isArrowKey(key) ? 2 : this.host.stateOf(key)?.id === undefined ? 0 : 1;
+    const ordered = [...this.waiting]
+      .map((key) => ({ key, rank: rank(key) }))
+      .sort((a, b) => a.rank - b.rank)
+      .map(({ key }) => key);
 
     for (const key of ordered) {
       if (changes.length >= MAX_BATCH) {

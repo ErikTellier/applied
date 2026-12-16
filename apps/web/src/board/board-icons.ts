@@ -27,7 +27,7 @@ import {
   Texture,
 } from 'pixi.js';
 import type { ChunkIcons } from './chunk-load.js';
-import { depthRank, DEPTH_GLSL } from './depth.js';
+import { DEPTH_GLSL } from './depth.js';
 import { angleAt, COLOR_OFFSET, INSTANCE_BYTES, shadowAt } from './gpu-layout.js';
 import {
   ATLAS_SIDE,
@@ -375,7 +375,7 @@ export class BoardIcons {
         fields.width,
         fields.height,
         fields.angle,
-        depthRank(fields.order, false),
+        fields.order,
         fields.color,
         fields.shadow ?? NO_SHADOW,
       );
@@ -442,7 +442,7 @@ export class BoardIcons {
         width,
         floats[at + 3] ?? 0,
         angleAt(shorts, at / (INSTANCE_BYTES / 4)),
-        depthRank(chunk.order[i] ?? 0, false),
+        chunk.order[i] ?? 0,
         bytes[at * 4 + COLOR_OFFSET] ?? 0,
         shadowAt(words, i),
       );

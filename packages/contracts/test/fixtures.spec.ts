@@ -2,7 +2,7 @@
 // contracts still give what they recorded, as the Rust ones must (crates/applied-contracts/tests).
 // A failure here is a format changed: on purpose, write the fixtures again; else, a regression.
 import { readFileSync } from 'node:fs';
-import { encodeArrows, type ArrowFields } from '../src/board.arrow.js';
+import { decodeArrows, encodeArrows, type ArrowFields } from '../src/board.arrow.js';
 import { allocateBricks, type Bricks, NO_STROKE_COLOR } from '../src/board.brick.js';
 import { parseChanges } from '../src/board.change.js';
 import { chunkBricks, decodeChunk, encodeChunk } from '../src/board.chunk.js';
@@ -69,6 +69,9 @@ type Row = Record<
   imageFit?: number;
   // Only in the case of borders' colours (docs/specs/stroke-colour.md)
   strokeColor?: number;
+  // Only in the case of children (docs/specs/layouts-without-limits.md)
+  parent?: number;
+  absolute?: number;
 };
 
 const read = <T>(name: string): T[] =>
@@ -134,6 +137,8 @@ describe('the shared fixtures', () => {
         bricks.sizing[i] = row.sizing ?? 0;
         bricks.imageFit[i] = row.imageFit ?? 0;
         bricks.strokeColor[i] = row.strokeColor ?? NO_STROKE_COLOR;
+        bricks.parent[i] = row.parent ?? 0;
+        bricks.absolute[i] = row.absolute ?? 0;
         bricks.text[i] = row.text;
         bricks.points[i] = bytesOf(row.points);
         bricks.groups[i] = row.groups;
@@ -159,6 +164,8 @@ describe('the shared fixtures', () => {
         'imageAverage',
         'color',
         'strokeColor',
+        'parent',
+        'absolute',
       ] as const) {
         expect(Array.from(back[key]), `${fixture.name}: ${key}`).toEqual(Array.from(bricks[key]));
       }
@@ -176,6 +183,10 @@ describe('the shared fixtures', () => {
     }>('arrows')) {
       expect(encodeArrows(fixture.ids, fixture.arrows), fixture.name).toEqual(
         bytesOf(fixture.bytes),
+      );
+      // The places among the bricks read back (docs/specs/layouts-without-limits.md)
+      expect(decodeArrows(bytesOf(fixture.bytes)).arrows.map((arrow) => arrow.order)).toEqual(
+        fixture.arrows.map((arrow) => arrow.order),
       );
     }
   });

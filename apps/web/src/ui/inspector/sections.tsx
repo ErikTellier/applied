@@ -392,7 +392,18 @@ export function LayoutSection({
             edit('y', value);
           }}
         />
-        <Spacer />
+        {state.absolute === undefined ? (
+          <Spacer />
+        ) : (
+          <IconButton
+            label="Absolute position"
+            icon={<ICONS.absolute />}
+            pressed={state.absolute === true}
+            press={() => {
+              edit('absolute', state.absolute !== true);
+            }}
+          />
+        )}
       </Row>
       {(turns || rounded || original) && (
         <Row>

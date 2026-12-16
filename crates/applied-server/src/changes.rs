@@ -12,7 +12,7 @@ use applied_contracts::brick::{
     DASH_DOTTED, MAX_ORDER, ORDER_START, ORDER_STEP, SHAPE_CARD, SHAPE_FRAME, groups_from_blob,
     groups_to_blob,
 };
-use applied_contracts::change::{BoardChange, BrickFields, BrickPatch, brick_rule};
+use applied_contracts::change::{BoardChange, BrickFields, BrickPatch, BrickRef, brick_rule};
 use applied_contracts::chunk::{cell_of, chunk_of};
 use applied_contracts::numbers::{f32_stored, f32_value};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -20,6 +20,10 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use crate::arrows::{ArrowRefError, save_arrow_create, save_arrow_delete, save_arrow_update};
 use crate::db::{DbError, board_version, next_value};
 use crate::notebook::title_from_card;
+
+/// The deepest a brick may lie in frames: far past any board's, it bounds the walk out of one
+/// (docs/specs/layouts-without-limits.md).
+pub const MAX_FRAME_DEPTH: usize = 1000;
 
 /// BatchError
 ///
@@ -91,16 +95,50 @@ pub fn apply_changes(
     let mut seq = 0;
     // The cards whose title the batch wrote: their pages take it (docs/specs/notebook.md, item 4)
     let mut retitled: Vec<i64> = Vec::new();
+    // The bricks whose frame the batch gives, and those it gives by the reference of a frame it
+    // creates, maybe after them (docs/specs/layouts-without-limits.md)
+    let mut held: Vec<i64> = Vec::new();
+    let mut awaiting: Vec<(i64, String)> = Vec::new();
 
     for change in changes {
         seq = match change {
             BoardChange::CreateBrick { reference, brick } => {
+                let known = known_parent(&brick.parent, &ids).map(|parent| BrickFields {
+                    parent,
+                    ..brick.clone()
+                });
+                let brick = known.as_ref().unwrap_or(brick);
                 let (id, seq) = create_brick(transaction, brick)?;
                 ids.insert(reference.clone(), id);
                 created.push((reference.clone(), id));
+
+                match &brick.parent {
+                    BrickRef::None => {}
+                    BrickRef::Id(_) => held.push(id),
+                    BrickRef::Ref(frame) => awaiting.push((id, frame.clone())),
+                }
+
                 seq
             }
             BoardChange::UpdateBrick { id, fields } => {
+                let known = fields
+                    .parent
+                    .as_ref()
+                    .and_then(|parent| known_parent(parent, &ids))
+                    .map(|parent| BrickPatch {
+                        parent: Some(parent),
+                        ..fields.clone()
+                    });
+                let fields = known.as_ref().unwrap_or(fields);
+
+                match &fields.parent {
+                    Some(BrickRef::Id(_)) => held.push(*id as i64),
+                    Some(BrickRef::Ref(frame)) => {
+                        awaiting.push((*id as i64, frame.clone()));
+                    }
+                    _ => {}
+                }
+
                 if fields.text.is_some() {
                     retitled.push(*id as i64);
                 }
@@ -123,6 +161,22 @@ pub fn apply_changes(
         };
     }
 
+    for (id, frame) in awaiting {
+        let Some(&frame) = ids.get(&frame) else {
+            return Err(refused(format!("No brick {frame} created in the batch.")));
+        };
+        let patch = BrickPatch {
+            parent: Some(BrickRef::Id(frame as u64)),
+            ..BrickPatch::default()
+        };
+        seq = update_brick(transaction, id as u64, &patch)?;
+        held.push(id);
+    }
+
+    for id in held {
+        check_parent(transaction, id)?;
+    }
+
     for id in retitled {
         if let Some(last) = title_from_card(transaction, id)? {
             seq = last;
@@ -130,6 +184,56 @@ pub fn apply_changes(
     }
 
     Ok(SavedBatch { seq, ids: created })
+}
+
+// A frame named by the reference of one the batch has created, by its id; None for any other
+fn known_parent(parent: &BrickRef, ids: &HashMap<String, i64>) -> Option<BrickRef> {
+    match parent {
+        BrickRef::Ref(frame) => ids.get(frame).map(|&id| BrickRef::Id(id as u64)),
+        _ => None,
+    }
+}
+
+// A batch refused for what it says, nothing written
+fn refused(message: String) -> DbError {
+    Box::new(BatchError {
+        status: 400,
+        message,
+    })
+}
+
+// The frames holding a brick, from its own out: each one a frame, none the brick itself nor met
+// twice, or the batch is refused. A frame deleted is none: its children are then in no frame, as
+// the page reads them (docs/specs/layouts-without-limits.md)
+fn check_parent(connection: &Connection, id: i64) -> Result<(), DbError> {
+    let mut read = connection.prepare_cached("SELECT parent, shape FROM brick WHERE id = ?1")?;
+    let mut at = id;
+    let mut steps = 0;
+
+    loop {
+        let row: Option<(Option<i64>, u8)> = read
+            .query_row([at], |row| Ok((row.get(0)?, row.get(1)?)))
+            .optional()?;
+        let Some((parent, shape)) = row else {
+            return Ok(());
+        };
+
+        if at != id && shape != SHAPE_FRAME {
+            return Err(refused(format!("Brick {at} is not a frame.")));
+        }
+
+        let Some(parent) = parent else {
+            return Ok(());
+        };
+
+        steps += 1;
+
+        if parent == id || steps > MAX_FRAME_DEPTH {
+            return Err(refused(format!("Brick {id} would be in itself.")));
+        }
+
+        at = parent;
+    }
 }
 
 // An arrow's reference error as the batch's
@@ -148,7 +252,7 @@ fn as_batch(error: DbError) -> DbError {
 type Span = (i64, i64, i64, i64, i64, i64);
 
 /// The brick table's columns, in the order `brick_of_row` reads them.
-pub const BRICK_COLUMNS: &str = "x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image, inside, inside_scale, layout, look, rich, border_width, text_px, font, line_height, shadow, sizing, image_fit, stroke_color";
+pub const BRICK_COLUMNS: &str = "x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image, inside, inside_scale, layout, look, rich, border_width, text_px, font, line_height, shadow, sizing, image_fit, stroke_color, parent, absolute";
 
 // The order of a brick created without one: over the board's top, within the orders' range (at
 // its end, one order for every brick then created, the id deciding; docs/specs/stacking-order.md)
@@ -172,7 +276,7 @@ fn create_brick(connection: &Connection, brick: &BrickFields) -> Result<(i64, i6
     };
     known_image(connection, &brick.image)?;
     let id: i64 = connection.query_row(
-        &format!("INSERT INTO brick ({BRICK_COLUMNS}, cell_x, cell_y) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34) RETURNING id"),
+        &format!("INSERT INTO brick ({BRICK_COLUMNS}, cell_x, cell_y) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36) RETURNING id"),
         params![
             x,
             y,
@@ -206,6 +310,8 @@ fn create_brick(connection: &Connection, brick: &BrickFields) -> Result<(i64, i6
             brick.sizing,
             brick.image_fit,
             brick.stroke_color,
+            brick.parent_id().map(|parent| parent as i64),
+            brick.absolute,
             cell_of(x),
             cell_of(y),
         ],
@@ -318,6 +424,18 @@ fn update_brick(connection: &Connection, id: u64, fields: &BrickPatch) -> Result
         set("stroke_color", color.map(i64::from).into());
     }
 
+    // Its frame, null for none (docs/specs/layouts-without-limits.md); one the batch has not
+    // created yet is set once it is (apply_changes)
+    match &fields.parent {
+        Some(BrickRef::None) => set("parent", rusqlite::types::Value::Null),
+        Some(BrickRef::Id(parent)) => set("parent", (*parent as i64).into()),
+        Some(BrickRef::Ref(_)) | None => {}
+    }
+
+    if let Some(absolute) = fields.absolute {
+        set("absolute", i64::from(absolute).into());
+    }
+
     if let Some(align) = fields.align {
         set("align", i64::from(align).into());
     }
@@ -370,6 +488,15 @@ fn update_brick(connection: &Connection, id: u64, fields: &BrickPatch) -> Result
         set("rich", i64::from(rich).into());
     }
 
+    // Nothing but a frame the batch has not created yet: it is written once it is
+    if sets.is_empty() {
+        return Ok(connection.query_row(
+            "SELECT value FROM meta WHERE key = 'change_seq'",
+            [],
+            |row| row.get(0),
+        )?);
+    }
+
     connection.execute(
         &format!("UPDATE brick SET {} WHERE id = ?1", sets.join(", ")),
         rusqlite::params_from_iter(values),
@@ -409,13 +536,16 @@ fn delete_brick(connection: &Connection, id: u64) -> Result<i64, DbError> {
     log_change(connection, id, 1, Some(before), None)
 }
 
-// Whether a brick is as it was but for its lock and its order: the changes a locked brick takes,
-// as it may still be brought forward or back (docs/specs/lock.md)
+// Whether a brick is as it was but for its lock, its order and its frame: the changes a locked
+// brick takes, as it may still be brought forward or back (docs/specs/lock.md), and a frame may be
+// drawn around it (docs/specs/layouts-without-limits.md)
 fn same_but_lock(prior: &BrickFields, now: &BrickFields) -> bool {
     *prior
         == BrickFields {
             locked: prior.locked,
             order: prior.order,
+            parent: prior.parent.clone(),
+            absolute: prior.absolute,
             ..now.clone()
         }
 }
@@ -554,6 +684,10 @@ pub fn brick_of_row(row: &rusqlite::Row, first: usize) -> rusqlite::Result<Brick
         sizing: row.get(at(29))?,
         image_fit: row.get(at(30))?,
         stroke_color: row.get(at(31))?,
+        parent: row
+            .get::<_, Option<i64>>(at(32))?
+            .map_or(BrickRef::None, |parent| BrickRef::Id(parent as u64)),
+        absolute: row.get::<_, i64>(at(33))? != 0,
     })
 }
 
@@ -569,7 +703,7 @@ fn log_change(
     connection.execute(
         &format!(
             "INSERT INTO brick_change (seq, brick_id, op, from_cx, from_cy, from_cx2, from_cy2, from_bx, from_by, {BRICK_COLUMNS})
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41)"
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43)"
         ),
         params![
             seq,
@@ -618,6 +752,9 @@ fn log_change(
             brick.map_or(0, |b| b.sizing),
             brick.map_or(0, |b| b.image_fit),
             brick.and_then(|b| b.stroke_color),
+            brick.and_then(|b| b.parent_id()).map(|parent| parent as i64),
+            // NOT NULL: a deletion logs a child its layout places
+            brick.is_some_and(|b| b.absolute),
         ],
     )?;
 
@@ -715,4 +852,15 @@ pub fn set_card(
     let stored = read_brick(connection, id)?.ok_or("A brick written came back as nothing.")?;
 
     log_change(connection, id, 0, Some(before), Some(&stored))
+}
+
+/// log_as_it_is
+///
+/// Args:    connection: in a transaction; id: a brick's, already changed but not moved
+/// Returns: the change's number: the brick logged as it now is, so that its chunk is baked again
+pub fn log_as_it_is(connection: &Connection, id: i64) -> Result<i64, DbError> {
+    let place = place_of(connection, id)?;
+    let stored = read_brick(connection, id)?.ok_or("A brick written came back as nothing.")?;
+
+    log_change(connection, id, 0, Some(place), Some(&stored))
 }

@@ -831,6 +831,8 @@ export const MAX_TEXT_LENGTH = 5000;
  *   - sizing:        its sizing along each axis (sizingOf), 0 for fixed both ways
  *   - imageFit:      how its picture fills it, IMAGE_FIT_COVER or IMAGE_FIT_CONTAIN
  *                    (the last five: docs/specs/figma-like-pocs.md, the Storage)
+ *   - parent:        the id of the frame holding it, 0 for none (docs/specs/layouts-without-limits.md)
+ *   - absolute:      1 for a child that takes no place in its frame's layout, 0 otherwise
  *
  * x and y are float64: a brick in an inside lies past INSIDE_ORIGIN, where a float32 no longer
  * holds a 1/32 unit.
@@ -870,6 +872,8 @@ export interface Bricks {
   readonly shadow: Uint32Array<ArrayBuffer>;
   readonly sizing: Uint8Array<ArrayBuffer>;
   readonly imageFit: Uint8Array<ArrayBuffer>;
+  readonly parent: Uint32Array<ArrayBuffer>;
+  readonly absolute: Uint8Array<ArrayBuffer>;
 }
 
 // The points of a brick that is not a stroke, shared
@@ -924,5 +928,7 @@ export function allocateBricks(count: number): Bricks {
     shadow: new Uint32Array(count),
     sizing: new Uint8Array(count),
     imageFit: new Uint8Array(count),
+    parent: new Uint32Array(count),
+    absolute: new Uint8Array(count),
   };
 }

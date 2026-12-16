@@ -1,29 +1,9 @@
-// What lies inside a frame (docs/specs/frames.md, Key functionality 4): taken at the moment the
-// frame is pressed, copied or deleted, never stored. A brick is inside when its box lies wholly
-// within the frame's box and it is drawn over the frame: every brick that is not a frame, and the
-// frames ranked after it (a frame drawn inside another), whose own contents are inside too. An
-// arrow is inside when both its ends are: anchored to a brick inside (or to the frame itself), or
-// free within the frame's box. Pure, so it is unit tested without a page; the selection gives it
-// the bricks that meet the frame's box (bricksMeeting, the chunks that box meets only) and the
-// arrows anchored to them or lying within it.
-import { SHAPE_FRAME } from '@applied/contracts/brick';
-import type { Rect } from './rect.js';
-
-/**
- * FrameBrick
- *
- * Usage:  a brick as the contents read it: its key, its rank in the drawing order, its box and its
- * shape (a Hit of the hit test).
- */
-export interface FrameBrick {
-  key: string;
-  rank: number;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  shape: number;
-}
+// The arrows a frame holds (docs/specs/frames.md, Key functionality 4): taken at the moment the
+// frame is pressed, copied or deleted, never stored. The bricks it holds say so themselves
+// (docs/specs/layouts-without-limits.md, step 2; containers.ts); an arrow is inside when both its
+// ends are: anchored to a brick inside (or to the frame itself), or free within the frame's box.
+// Pure, so it is unit tested without a page; the selection gives it the arrows anchored to those
+// bricks or lying within the frame.
 
 /**
  * FrameArrow
@@ -38,63 +18,29 @@ export interface FrameArrow {
 }
 
 /**
- * FrameContents
- *
- * Usage:  the keys of what lies inside a frame: its bricks, in the order given, and its arrows.
- */
-export interface FrameContents {
-  bricks: string[];
-  arrows: string[];
-}
-
-/**
- * frameContents
+ * frameArrows
  *
  * Args:
- *   - frame:  the frame
- *   - bricks: the bricks around it (those meeting its box at least), the frame among them or not
+ *   - frame:  the frame's box
+ *   - inside: the keys of the frame and of the bricks it holds, at any depth
  *   - arrows: the arrows that may lie inside it (anchored to those bricks, or within its box)
  *
- * Returns: the bricks inside it (item 4: wholly within its box, drawn over it) and the arrows
- * whose ends are both on a brick inside, on the frame, or free within its box
+ * Returns: the arrows whose ends are both on one of those bricks, or free within the box
  */
-export function frameContents(
-  frame: FrameBrick,
-  bricks: readonly FrameBrick[],
+export function frameArrows(
+  frame: { x: number; y: number; width: number; height: number },
+  inside: ReadonlySet<string>,
   arrows: readonly FrameArrow[],
-): FrameContents {
-  const box: Rect = {
-    minX: frame.x,
-    minY: frame.y,
-    maxX: frame.x + frame.width,
-    maxY: frame.y + frame.height,
-  };
-  const inside = new Set<string>();
-
-  for (const brick of bricks) {
-    if (
-      brick.key !== frame.key &&
-      (brick.shape !== SHAPE_FRAME || brick.rank > frame.rank) &&
-      brick.x >= box.minX &&
-      brick.y >= box.minY &&
-      brick.x + brick.width <= box.maxX &&
-      brick.y + brick.height <= box.maxY
-    ) {
-      inside.add(brick.key);
-    }
-  }
-
+): string[] {
   const carried = (end: FrameArrow['start']): boolean =>
     end.brick === null
-      ? end.x >= box.minX && end.x <= box.maxX && end.y >= box.minY && end.y <= box.maxY
-      : end.brick === frame.key || inside.has(end.brick);
-  const found = new Set<string>();
+      ? end.x >= frame.x &&
+        end.x <= frame.x + frame.width &&
+        end.y >= frame.y &&
+        end.y <= frame.y + frame.height
+      : inside.has(end.brick);
 
-  for (const arrow of arrows) {
-    if (carried(arrow.start) && carried(arrow.end)) {
-      found.add(arrow.key);
-    }
-  }
-
-  return { bricks: [...inside], arrows: [...found] };
+  return arrows
+    .filter((arrow) => carried(arrow.start) && carried(arrow.end))
+    .map((arrow) => arrow.key);
 }

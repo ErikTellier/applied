@@ -785,6 +785,10 @@ pub struct Bricks {
     pub image_fit: Vec<u8>,
     /// The border's own colour, none for one that follows `color` (docs/specs/stroke-colour.md).
     pub stroke_color: Vec<Option<u8>>,
+    /// The frame holding it, 0 for none (docs/specs/layouts-without-limits.md, step 2).
+    pub parent: Vec<u32>,
+    /// 1 for a child its frame's layout leaves where it is, 0 otherwise.
+    pub absolute: Vec<u8>,
 }
 
 impl Bricks {
@@ -839,6 +843,8 @@ impl Bricks {
             sizing: Vec::with_capacity(count),
             image_fit: Vec::with_capacity(count),
             stroke_color: Vec::with_capacity(count),
+            parent: Vec::with_capacity(count),
+            absolute: Vec::with_capacity(count),
         }
     }
 
@@ -862,6 +868,17 @@ impl Bricks {
         self.sizing.push(sizing);
         self.image_fit.push(image_fit);
         self.stroke_color.push(stroke_color);
+    }
+
+    /// push_parent
+    ///
+    /// Args:    parent: the frame holding the brick pushed last on the other columns, 0 for none;
+    ///          absolute: 1 when its layout leaves it where it is
+    ///          (docs/specs/layouts-without-limits.md, step 2)
+    /// Returns: nothing
+    pub fn push_parent(&mut self, parent: u32, absolute: u8) {
+        self.parent.push(parent);
+        self.absolute.push(absolute);
     }
 
     /// len
@@ -918,6 +935,7 @@ impl Bricks {
             brick.image_fit,
             brick.stroke_color,
         );
+        self.push_parent(brick.parent, brick.absolute);
     }
 
     /// subset_shapes
@@ -976,6 +994,7 @@ impl Bricks {
                 self.image_fit[i],
                 self.stroke_color[i],
             );
+            picked.push_parent(self.parent[i], self.absolute[i]);
         }
 
         picked
@@ -1025,6 +1044,7 @@ impl Bricks {
                 self.image_fit[i],
                 self.stroke_color[i],
             );
+            picked.push_parent(self.parent[i], self.absolute[i]);
         }
 
         picked
@@ -1071,6 +1091,8 @@ pub struct Brick {
     pub sizing: u8,
     pub image_fit: u8,
     pub stroke_color: Option<u8>,
+    pub parent: u32,
+    pub absolute: u8,
 }
 
 impl Default for Brick {
@@ -1109,6 +1131,8 @@ impl Default for Brick {
             sizing: 0,
             image_fit: 0,
             stroke_color: None,
+            parent: 0,
+            absolute: 0,
         }
     }
 }

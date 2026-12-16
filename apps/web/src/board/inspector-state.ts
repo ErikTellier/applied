@@ -150,6 +150,9 @@ export interface InspectorState {
    * and the frames with a layout: each side SIZING_FIXED to SIZING_FILL or 'mixed', and which of
    * them every brick may take, a bit each (1 << sizing). Undefined when some brick is neither. */
   sizing?: SizingState | undefined;
+  /** Whether the bricks are absolute in their layout frames (docs/specs/layouts-without-limits.md,
+   * item 8), X and Y then counted from their frame's corner; undefined unless each is in one. */
+  absolute?: Common<boolean> | undefined;
   /** Whether W and H keep their ratio by default: a picture's and an icon's do. */
   ratio: boolean;
   /** Whether the free texts' width follows their text (Auto) rather than being set by hand;
@@ -218,6 +221,46 @@ export function sizingStateOf(
     height: common(sizes.map((size) => size.height)),
     widthOffers: offers.width,
     heightOffers: offers.height,
+  };
+}
+
+/**
+ * placeStateOf
+ *
+ * Args:    bricks: the bricks selected; frameOf: the fields of the frame a brick is in; origin: the
+ *          page's, where its X and Y count from
+ * Returns: whether they are absolute in their layout frames (`absolute`, left out unless each is a
+ *          child a layout may place), and their common place: from the frame's corner for one that is
+ */
+export function placeStateOf(
+  bricks: readonly { key: string; fields: BrickFields }[],
+  frameOf: (key: string) => BrickFields | undefined,
+  origin: { x: number; y: number },
+): { absolute?: Common<boolean>; x?: Common<number>; y?: Common<number> } {
+  const placed = bricks.filter(({ fields }) => fields.shape !== SHAPE_STROKE);
+
+  if (placed.length === 0) {
+    return {};
+  }
+
+  const frames = placed.length > MOST_SIZED ? [] : placed.map(({ key }) => frameOf(key));
+  const laid =
+    frames.length === placed.length &&
+    placed.length === bricks.length &&
+    frames.every((frame) => (frame?.layout ?? 0) !== 0) &&
+    placed.every(({ fields }) => !fields.locked);
+  const from = (axis: 'x' | 'y'): Common<number> =>
+    common(
+      placed.map(
+        ({ fields }, i) =>
+          fields[axis] - ((fields.absolute === true ? frames[i] : undefined) ?? origin)[axis],
+      ),
+    );
+
+  return {
+    x: from('x'),
+    y: from('y'),
+    ...(laid ? { absolute: common(placed.map(({ fields }) => fields.absolute === true)) } : {}),
   };
 }
 

@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use applied_contracts::arrow::ArrowFields;
-use applied_contracts::change::BrickFields;
+use applied_contracts::change::{BrickFields, BrickRef};
 use applied_contracts::stroke::to_base64;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Map, Value, json};
@@ -149,6 +149,18 @@ impl Recorder {
             value
         };
 
+        // A frame the step deleted comes back under a reference: what it held names it so
+        let held = |mut fields: Value, brick: &BrickFields| -> Value {
+            if let Some(parent) = brick.parent_id()
+                && recreated.contains(&(parent as i64))
+                && let Some(record) = fields.as_object_mut()
+            {
+                record.insert("parent".into(), json!(format!("b{parent}")));
+            }
+
+            fields
+        };
+
         // The arrows the step made go first, so no brick goes with an arrow on it
         for (id, before) in &self.arrows {
             if before.is_none() && read_arrow(connection, *id)?.is_some() {
@@ -162,14 +174,14 @@ impl Recorder {
                     changes.push(json!({
                         "op": "create",
                         "ref": format!("b{id}"),
-                        "brick": brick_json(brick),
+                        "brick": held(brick_json(brick), brick),
                     }));
                 }
                 Some(brick) => {
                     if let Some(now) = read_brick(connection, *id)? {
-                        let fields = brick_difference(&now, brick);
+                        let fields = held(Value::Object(brick_difference(&now, brick)), brick);
 
-                        if !fields.is_empty() {
+                        if fields.as_object().is_some_and(|fields| !fields.is_empty()) {
                             changes.push(json!({ "op": "update", "id": id, "fields": fields }));
                         }
                     }
@@ -197,6 +209,7 @@ impl Recorder {
                             }
 
                             record.entry("dotted").or_insert(json!(false));
+                            record.entry("order").or_insert(Value::Null);
                         }
 
                         changes.push(json!({
@@ -347,6 +360,21 @@ pub fn brick_json(brick: &BrickFields) -> Value {
         if let Some(color) = brick.stroke_color {
             record.insert("strokeColor".into(), json!(color));
         }
+
+        // The frame it is in (docs/specs/layouts-without-limits.md)
+        match &brick.parent {
+            BrickRef::None => {}
+            BrickRef::Id(parent) => {
+                record.insert("parent".into(), json!(parent));
+            }
+            BrickRef::Ref(parent) => {
+                record.insert("parent".into(), json!(parent));
+            }
+        }
+
+        if brick.absolute {
+            record.insert("absolute".into(), json!(true));
+        }
     }
 
     value
@@ -377,8 +405,8 @@ pub fn brick_difference(now: &BrickFields, before: &BrickFields) -> Map<String, 
                     "inside" | "layout" | "look" | "borderWidth" | "textPx" | "font"
                     | "lineHeight" | "shadow" | "sizing" | "imageFit" => json!(0),
                     "insideScale" => json!(1),
-                    "rich" | "dotted" => json!(false),
-                    "strokeColor" => Value::Null,
+                    "rich" | "dotted" | "absolute" => json!(false),
+                    "strokeColor" | "parent" => Value::Null,
                     _ => continue,
                 };
                 fields.insert(name.clone(), none);

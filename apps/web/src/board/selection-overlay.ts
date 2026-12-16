@@ -31,6 +31,7 @@ import {
   SIDE_S,
   SIDE_W,
 } from '@applied/contracts/arrow';
+import { frameRadius, freeLookOf, NO_LOOK } from '@applied/contracts/look';
 import type { ToolTarget } from './arrow-creation.js';
 import {
   anchorEnd,
@@ -45,6 +46,7 @@ import {
 } from './arrow-route.js';
 import { isArrowKey, LABEL_GAP, labelBox, type Label, type PageArrow } from './arrows.js';
 import { boardToScreen, type View, type Viewport } from './camera.js';
+import { strays } from './containers.js';
 import { SQUARES_MIN_SCALE } from './levels.js';
 import {
   brickRadius,
@@ -105,6 +107,8 @@ const LABEL_FONT_PX = 11;
 const BADGE_GAP_PX = 6;
 const LAYOUT_NAMES = ['Free', 'Column', 'Row', 'Grid', 'Tree', 'Layers', 'Radial'];
 const SLOT_LINE_PX = 2;
+// How many bricks selected together show the frame they are in
+const MOST_STRAYS = 100;
 // The angle's label during a rotation: right of and under the pointer, in CSS pixels
 const TURN_LABEL_PX = 16;
 
@@ -126,6 +130,10 @@ export interface OverlayBricks {
   inGroup?: (group: number) => string[];
   /** The slot a drag would land in (docs/specs/container-layout.md, item 6), for its line. */
   layoutTarget?: () => { box: LayoutBox; mode: number } | undefined;
+  /** The frame a brick is in, and the one a drag would put the bricks moved in
+   * (docs/specs/layouts-without-limits.md, step 2), for their outlines. */
+  frameOf?: (key: string) => string | undefined;
+  dropFrame?: (keys: ReadonlySet<string>) => string | undefined;
 }
 
 // An anchor's disc, and an arrow's end's, in CSS pixels
@@ -267,6 +275,25 @@ export class SelectionOverlay {
       };
     };
 
+    // The frame a drag would drop its bricks in, lit under the rest
+    const lit = detailed && selection.moving ? bricks.dropFrame?.(selection.selected) : undefined;
+    const receiving = lit === undefined ? undefined : bricks.fieldsOf(lit);
+
+    if (receiving) {
+      const rect = screenRect(receiving);
+      shapes.rounded(
+        exactBox(rect, ratio),
+        Math.min(
+          frameRadius(freeLookOf(receiving.look ?? NO_LOOK).radius) * view.scale,
+          rect.width / 2,
+          rect.height / 2,
+        ) * ratio,
+        lineWidth(SLOT_LINE_PX, ratio),
+        SELECTED,
+        RECT_FILL,
+      );
+    }
+
     // The guides, under the frames
     this.drawGuides(selection.guides, view, viewport);
 
@@ -344,6 +371,15 @@ export class SelectionOverlay {
       if (!selection.busy && selection.hoverGroup.length > 0) {
         this.groupOutline(selection.hoverGroup, bricks, view, viewport, GROUP_LINE);
       }
+    }
+
+    // The frame of a selected brick that does not show it: absolute, or past its edge
+    // (docs/specs/layouts-without-limits.md, step 2)
+    const held =
+      detailed && !selection.busy ? this.strayFrame(selection.selected, bricks) : undefined;
+
+    if (held !== undefined) {
+      this.groupOutline([held], bricks, view, viewport, SELECTED, FRAME_LINE_PX);
     }
 
     // The halo: HALO_PX around the hovered brick, over its frame, under its handles
@@ -604,6 +640,32 @@ export class SelectionOverlay {
     g.end();
   }
 
+  // The frame of the bricks selected when one of them is absolute in it or overflows it, all of
+  // them being in that one
+  private strayFrame(keys: ReadonlySet<string>, bricks: OverlayBricks): string | undefined {
+    let found: string | undefined;
+    let stray = false;
+
+    if (!bricks.frameOf || keys.size > MOST_STRAYS) {
+      return undefined;
+    }
+
+    for (const key of keys) {
+      const fields = isArrowKey(key) ? undefined : bricks.fieldsOf(key);
+      const frame = fields && bricks.frameOf(key);
+      const own = frame === undefined ? undefined : bricks.fieldsOf(frame);
+
+      if (!fields || !own || (found !== undefined && found !== frame)) {
+        return undefined;
+      }
+
+      found = frame;
+      stray ||= strays(fields, own);
+    }
+
+    return stray ? found : undefined;
+  }
+
   // A group's outline: dashes along the frame around its bricks, GROUP_GAP_PX outside it
   private groupOutline(
     keys: readonly string[],
@@ -611,6 +673,7 @@ export class SelectionOverlay {
     view: View,
     viewport: Viewport,
     stroke: Rgba,
+    thickness = THIN_LINE_PX,
   ): void {
     let minX = Infinity;
     let minY = Infinity;
@@ -638,7 +701,7 @@ export class SelectionOverlay {
     const y0 = (topLeft.y - GROUP_GAP_PX) * ratio;
     const x1 = (topLeft.x + (maxX - minX) * view.scale + GROUP_GAP_PX) * ratio;
     const y1 = (topLeft.y + (maxY - minY) * view.scale + GROUP_GAP_PX) * ratio;
-    const line = lineWidth(THIN_LINE_PX, ratio);
+    const line = lineWidth(thickness, ratio);
     const dash = DASH_PX * ratio;
     const sides = [
       [x0, y0, x1, y0],

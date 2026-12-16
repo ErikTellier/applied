@@ -253,20 +253,20 @@ describe('bricksWithin', () => {
 });
 
 describe('brickAt, frames (docs/specs/frames.md)', () => {
-  // A frame of 800 by 600 at (100, 1000), titled "Services" at M, ranked after a box inside it
+  // A frame of 800 by 600 at (100, 1000), titled "Services" at M, under a box inside it
   function framed(): LiveLayer {
     const layer = new LiveLayer();
     const base = chunk(0, 0, 0, [
-      [1, 300, 1200, 100, 50],
       [2, 100, 1000, 800, 600],
+      [1, 300, 1200, 100, 50],
     ]);
     const bytes = new Uint8Array(base.instances);
-    bytes[INSTANCE_BYTES + FILL_OFFSET + 2] = letteringOf(1, 0, 0, 1);
-    bytes[INSTANCE_BYTES + FILL_OFFSET + 3] = styleOf(1, 0, 0);
+    bytes[FILL_OFFSET + 2] = letteringOf(1, 0, 0, 1);
+    bytes[FILL_OFFSET + 3] = styleOf(1, 0, 0);
     const title = new TextEncoder().encode('Services');
     layer.addChunk({
       ...base,
-      texts: { offsets: Uint32Array.of(0, 0, title.length), bytes: title },
+      texts: { offsets: Uint32Array.of(0, title.length, title.length), bytes: title },
     });
 
     return layer;
@@ -276,7 +276,7 @@ describe('brickAt, frames (docs/specs/frames.md)', () => {
   // Every character 7 units at M
   const measure = (text: string): number => Array.from(text).length * 0.5;
 
-  it('finds the box over the frame whatever their ranks, and nothing in its empty inside', () => {
+  it('finds the box over the frame, and nothing in its empty inside', () => {
     const layer = framed();
 
     expect(brickAt(layer, 320, 1220, reach)?.key).toBe(keyOf(1));
@@ -319,7 +319,12 @@ describe('brickAt, frames (docs/specs/frames.md)', () => {
 
   it('finds a live frame as a baked one, behind a live box', () => {
     const layer = new LiveLayer();
-    layer.put('f', undefined, { ...fields(0, 0, 800, 600), shape: SHAPE_FRAME, text: 'Lanes' }, 1);
+    layer.put(
+      'f',
+      undefined,
+      { ...fields(0, 0, 800, 600), shape: SHAPE_FRAME, text: 'Lanes', order: 9_000 },
+      1,
+    );
     layer.put('b', undefined, fields(100, 100), 2);
 
     expect(brickAt(layer, 120, 120, reach)?.key).toBe('b');

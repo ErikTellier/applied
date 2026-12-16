@@ -600,6 +600,7 @@ impl Sheet {
         bricks.border_width.push(0);
         bricks.text_px.push(0);
         bricks.push_extras(0, 0, 0, 0, 0, None);
+        bricks.push_parent(0, 0);
         self.containers.push(container);
 
         bricks.len() - 1
@@ -971,6 +972,7 @@ impl Sheet {
             text_px: 0,
             line_height: 0,
             dotted: false,
+            order: None,
         });
     }
 

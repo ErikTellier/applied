@@ -49,6 +49,10 @@
 // own size in board units (0 for its preset's), the label's line height in percent (0 for the
 // default) and the line's kind (bit 0: dotted, its flags then dashed). Version 10 and before are
 // read with every one 0.
+//
+// Version 12 (docs/specs/layouts-without-limits.md, step 2) follows them with the arrows that have
+// a place of their own among the bricks: their count (uint32), then their indexes and their orders
+// (uint32 each). Every other arrow is drawn over all the bricks, as those of version 11 and before.
 import { FIRST_BOARD_COLOR, MAX_GROUP_DEPTH, MAX_GROUP_ID, NO_GROUPS } from './board.brick.js';
 
 /** The sides of a brick an end may be anchored to, by value: top, right, bottom, left. */
@@ -104,7 +108,14 @@ export const MAX_BENDS = 16;
 export const ARROWS_MAGIC = 'ARW1';
 
 /** The version of the snapshot's format this codec writes (it reads versions 4 to 1 too). */
-export const ARROWS_VERSION = 11;
+export const ARROWS_VERSION = 12;
+
+/** The version before the arrows' orders (docs/specs/layouts-without-limits.md): read with every
+ * arrow over the bricks. */
+export const ARROWS_VERSION_BEFORE_ORDERS = 11;
+
+/** An arrow's order in the columns when it has none of its own: over every brick. */
+export const NO_ARROW_ORDER = 0xffff_ffff;
 
 /** The version before the POCs' values (docs/specs/figma-like-pocs.md): read with every one 0. */
 export const ARROWS_VERSION_BEFORE_POCS = 10;
@@ -203,6 +214,10 @@ export interface ArrowFields<B = number | null> {
   textPx?: number;
   lineHeight?: number;
   dotted?: boolean;
+  /** Its place among the bricks, in their order (docs/specs/layouts-without-limits.md, step 2):
+   * drawn over the bricks of that order and under those past it; absent or null for over them
+   * all. */
+  order?: number | null;
 }
 
 /**
@@ -244,7 +259,10 @@ export function encodeArrows(ids: readonly number[], arrows: readonly ArrowField
   const paintsAt = hostsAt + count * 8;
   // The POCs' four columns after the colours (version 11)
   const pocsAt = paintsAt + Math.ceil(count / 4) * 4;
-  const buffer = new ArrayBuffer(pocsAt + count * POC_ARROW_BYTES);
+  // The arrows with an order of their own, after the POCs' values (version 12)
+  const ordersAt = pocsAt + count * POC_ARROW_BYTES;
+  const ordered = arrows.flatMap((arrow, i) => ((arrow.order ?? null) === null ? [] : [i]));
+  const buffer = new ArrayBuffer(ordersAt + 4 + ordered.length * 8);
   const startArrow = new Uint32Array(buffer, hostsAt, count);
   const endArrow = new Uint32Array(buffer, hostsAt + count * 4, count);
   const colors = new Uint8Array(buffer, paintsAt, count);
@@ -258,6 +276,11 @@ export function encodeArrows(ids: readonly number[], arrows: readonly ArrowField
   header.setUint32(4, ARROWS_VERSION, true);
   header.setUint32(8, count, true);
   header.setUint32(12, bendCount, true);
+  header.setUint32(ordersAt, ordered.length, true);
+  ordered.forEach((i, n) => {
+    header.setUint32(ordersAt + 4 + n * 4, i, true);
+    header.setUint32(ordersAt + 4 + (ordered.length + n) * 4, uint32(arrows[i]?.order ?? 0), true);
+  });
 
   const columns = {
     ...wideColumnsOf(buffer, count, bendCount, textLength),
@@ -398,6 +421,9 @@ export interface ArrowColumns {
   textPxs: Uint8Array;
   lineHeights: Uint8Array;
   lines: Uint8Array;
+  /** Their places among the bricks (docs/specs/layouts-without-limits.md), NO_ARROW_ORDER for one
+   * drawn over them all */
+  orders: Uint32Array;
 }
 
 // The line's kind's bit marking a dotted line (version 11)
@@ -415,6 +441,32 @@ function pocColumns(
     lineHeights: new Uint8Array(buffer, at + count * 2, count),
     lines: new Uint8Array(buffer, at + count * 3, count),
   };
+}
+
+// The orders of a snapshot of version 12, a column of them all; NO_ARROW_ORDER for every arrow of
+// one before (ordersAt undefined)
+function orderColumn(
+  header: DataView,
+  ordersAt: number | undefined,
+  count: number,
+): Pick<ArrowColumns, 'orders'> {
+  const orders = new Uint32Array(count).fill(NO_ARROW_ORDER);
+
+  if (ordersAt !== undefined) {
+    const ordered = header.getUint32(ordersAt, true);
+
+    for (let n = 0; n < ordered; n += 1) {
+      const i = header.getUint32(ordersAt + 4 + n * 4, true);
+
+      if (i >= count) {
+        throw new RangeError('An arrows snapshot whose orders name no arrow');
+      }
+
+      orders[i] = header.getUint32(ordersAt + 4 + (ordered + n) * 4, true);
+    }
+  }
+
+  return { orders };
 }
 
 // The POCs' columns of a snapshot before version 11: every value 0
@@ -463,6 +515,7 @@ export function decodeArrowColumns(bytes: Uint8Array): ArrowColumns {
           ...noHosts(count),
           colors: new Uint8Array(count),
           ...noPocs(count),
+          ...orderColumn(header, undefined, count),
         }),
       ),
     );
@@ -487,6 +540,7 @@ export function decodeArrowColumns(bytes: Uint8Array): ArrowColumns {
             ...noHosts(count),
             colors: new Uint8Array(count),
             ...noPocs(count),
+            ...orderColumn(header, undefined, count),
           }),
           bendCount,
         ),
@@ -530,15 +584,24 @@ export function decodeArrowColumns(bytes: Uint8Array): ArrowColumns {
   const hostsAt = groupsAt + (count + 1 + groupLength) * 4;
   const paintsAt = hostsAt + count * 8;
   const pocsAt = paintsAt + Math.ceil(count / 4) * 4;
-  const length = pocked
-    ? pocsAt + count * POC_ARROW_BYTES
-    : painted
-      ? pocsAt
-      : hosted
-        ? paintsAt
-        : grouped
-          ? hostsAt
-          : fixed + textLength;
+  const ordersAt = pocsAt + count * POC_ARROW_BYTES;
+  const ranked = version > ARROWS_VERSION_BEFORE_ORDERS;
+
+  if (ranked && buffer.byteLength < ordersAt + 4) {
+    throw new RangeError('An arrows snapshot of the wrong length');
+  }
+
+  const length = ranked
+    ? ordersAt + 4 + header.getUint32(ordersAt, true) * 8
+    : pocked
+      ? ordersAt
+      : painted
+        ? pocsAt
+        : hosted
+          ? paintsAt
+          : grouped
+            ? hostsAt
+            : fixed + textLength;
 
   if (buffer.byteLength !== length) {
     throw new RangeError('An arrows snapshot of the wrong length');
@@ -552,7 +615,10 @@ export function decodeArrowColumns(bytes: Uint8Array): ArrowColumns {
       }
     : noHosts(count);
   const colors = painted ? new Uint8Array(buffer, paintsAt, count) : new Uint8Array(count);
-  const pocs = pocked ? pocColumns(buffer, pocsAt, count) : noPocs(count);
+  const pocs = {
+    ...(pocked ? pocColumns(buffer, pocsAt, count) : noPocs(count)),
+    ...orderColumn(header, ranked ? ordersAt : undefined, count),
+  };
 
   const columns = wide
     ? {
@@ -689,13 +755,13 @@ export function arrowAt(columns: ArrowColumns, i: number): ArrowFields {
   };
 }
 
-// An arrow's POCs' values, each set only when it is not 0, so an arrow of today's look reads as
+// An arrow's POCs' values and its order, each set only when it is not the default, so an arrow of today's look reads as
 // it did before them
 function pocsOf(
   columns: ArrowColumns,
   i: number,
-): Pick<ArrowFields, 'lineWidth' | 'textPx' | 'lineHeight' | 'dotted'> {
-  const values: Pick<ArrowFields, 'lineWidth' | 'textPx' | 'lineHeight' | 'dotted'> = {};
+): Pick<ArrowFields, 'lineWidth' | 'textPx' | 'lineHeight' | 'dotted' | 'order'> {
+  const values: ReturnType<typeof pocsOf> = {};
   const lineWidth = columns.lineWidths[i] ?? 0;
   const textPx = columns.textPxs[i] ?? 0;
   const lineHeight = columns.lineHeights[i] ?? 0;
@@ -714,6 +780,12 @@ function pocsOf(
 
   if (((columns.lines[i] ?? 0) & DOTTED_LINE) !== 0) {
     values.dotted = true;
+  }
+
+  const order = columns.orders[i] ?? NO_ARROW_ORDER;
+
+  if (order !== NO_ARROW_ORDER) {
+    values.order = order;
   }
 
   return values;
@@ -860,6 +932,7 @@ type NarrowColumns = Omit<
   | 'textPxs'
   | 'lineHeights'
   | 'lines'
+  | 'orders'
   | 'x0'
   | 'y0'
   | 'x1'
@@ -891,6 +964,7 @@ function wideColumnsOf(
   | 'textPxs'
   | 'lineHeights'
   | 'lines'
+  | 'orders'
 > {
   let offset = ARROWS_HEADER_BYTES;
   const take = <T>(make: (at: number) => T, bytes: number): T => {

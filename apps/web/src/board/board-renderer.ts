@@ -80,7 +80,6 @@ import { DEFAULT_LOOK, mix, pageLook, type PageLook } from './page-look.js';
 import { BoardTexts } from './board-texts.js';
 import { cutPreview, loadPreview, TILE_PX } from './board-tiles.js';
 import { installBrickFont, type BrickFont } from './brick-font.js';
-import { FRAME_BAND } from './depth.js';
 import { openingView, visibleRect, type View, type Viewport } from './camera.js';
 import {
   createChunkLoader,
@@ -1423,8 +1422,37 @@ export class BoardRenderer {
     return this.live.count > 0;
   }
 
-  // The brick being drawn with a shape's tool, over every brick (a frame behind them, as it will
-  // be): its instance written when the drag changed it, placed from its own corner so its floats
+  // The order a brick being drawn is shown at: over every brick; a frame, just under the lowest
+  // brick it would hold, as it will be (docs/specs/layouts-without-limits.md, item 9)
+  private drawingRank(drawing: BrickFields): number {
+    if (drawing.shape !== SHAPE_FRAME) {
+      return MAX_ORDER;
+    }
+
+    const rect = {
+      minX: drawing.x,
+      minY: drawing.y,
+      maxX: drawing.x + drawing.width,
+      maxY: drawing.y + drawing.height,
+    };
+    let lowest = MAX_ORDER;
+
+    for (const met of bricksMeeting(this.live, rect)) {
+      if (
+        met.rank < lowest &&
+        met.x >= rect.minX &&
+        met.y >= rect.minY &&
+        met.x + met.width <= rect.maxX &&
+        met.y + met.height <= rect.maxY
+      ) {
+        lowest = met.rank;
+      }
+    }
+
+    return lowest === MAX_ORDER ? lowest : lowest - 0.5;
+  }
+
+  // The brick being drawn with a shape's tool, in its place among the bricks: its instance written when the drag changed it, placed from its own corner so its floats
   // stay small; whether it is drawn
   private drawDrawing(viewport: Viewport): boolean {
     const mesh = this.drawingMesh;
@@ -1438,7 +1466,7 @@ export class BoardRenderer {
       this.drawingShown = drawing;
 
       if (drawing) {
-        writeLiveInstance(this.drawingInstance, 0, drawing, drawing, MAX_ORDER);
+        writeLiveInstance(this.drawingInstance, 0, drawing, drawing, this.drawingRank(drawing));
       }
 
       setLiveInstances(mesh, this.drawingInstance, drawing ? 1 : 0);
@@ -1513,8 +1541,8 @@ export class BoardRenderer {
 
       for (const kept of keepStroke(drawing, width, kind, this.view.scale)) {
         const box = { ...kept, x: kept.x - origin.x, y: kept.y - origin.y };
-        // In front of every brick but the frames' band's end
-        strip.add(box, kept.points, color, FRAME_BAND - 1);
+        // In front of every brick
+        strip.add(box, kept.points, color, MAX_ORDER);
       }
     }
 
@@ -1805,6 +1833,7 @@ export class BoardRenderer {
         icons: next.chunk.icons,
         insides: next.chunk.insides,
         layouts: next.chunk.layouts,
+        parents: next.chunk.parents,
         extras: next.chunk.extras,
         textColors: next.chunk.textColors,
         large: next.chunk.large,

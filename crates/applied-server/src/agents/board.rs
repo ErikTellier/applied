@@ -15,16 +15,16 @@ use applied_contracts::arrow::{
 use applied_contracts::brick::{
     ALIGN_CENTER, ALIGN_LEFT, BRICK_COLORS, BRICK_FILLS, MAX_BRICK_SIDE, MAX_TEXT_LENGTH,
     MAX_USUAL_SIDE, MIN_BRICK_SIDE, Paints, SHAPE_CARD, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME,
-    SHAPE_ICON, SHAPE_IMAGE, SHAPE_NOTE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, SIZING_FIXED,
-    SIZING_HUG, hex_of, parse_hex, text_size_code, text_units,
+    SHAPE_ICON, SHAPE_IMAGE, SHAPE_NOTE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, SIZING_FILL,
+    SIZING_FIXED, SIZING_HUG, hex_of, parse_hex, text_size_code, text_units,
 };
-use applied_contracts::change::{BrickFields, MAX_BATCH, parse_changes};
+use applied_contracts::change::{BrickFields, BrickRef, MAX_BATCH, parse_changes};
 use applied_contracts::chunk::cell_of;
 use applied_contracts::layout::{
     CHILDREN_FILL, DIRECTION_DOWN, DIRECTION_RIGHT, GRAPH_GAPS, LAYOUT_COLUMN, LAYOUT_GAPS,
     LAYOUT_GRID, LAYOUT_LAYERS, LAYOUT_NONE, LAYOUT_PADDINGS, LAYOUT_RADIAL, LAYOUT_ROW,
     LAYOUT_TREE, Layout, MAX_LAYOUT_COLUMNS, MIN_LAYOUT_COLUMNS, Sizes, is_graph_mode, layout_gap,
-    layout_padding, pack_layout, sizes_of, unpack_layout,
+    layout_padding, pack_layout, sizes_of, stored_sizes, unpack_layout,
 };
 use applied_contracts::look::{
     CORNERS_LARGE, CORNERS_PILL, DEFAULT_LOOK, FIGURE_NONE, FreeLook, Look, LookBox, NO_LOOK,
@@ -34,8 +34,9 @@ use rusqlite::{Connection, params};
 use serde_json::{Map, Value, json};
 
 use super::journal::{Recorder, brick_difference, read_arrow, record};
-use super::layout::{Touch, hugged_box, relayout};
+use super::layout::{hugged_box, relayout};
 use super::page_style::page_style;
+use super::tree::Touch;
 use super::visual::{
     TextStyle, apply_sizing, apply_visual, arrow_visual, arrow_visual_view, choice, hugs_text,
     icon_given, known_fields, picture_size, ranged, text_styles, visual_view,
@@ -57,7 +58,7 @@ pub const MAX_OBJECTS: usize = 2_000;
 pub const READ_LIMIT: i64 = 500;
 
 /// Two places closer than this are the same (as the front's layouts compare them).
-pub const SAME: f64 = 1.0 / 64.0;
+pub use crate::containers::SAME;
 
 /// The fills' names, by their index in BRICK_FILLS.
 pub const FILL_NAMES: [&str; 8] = [
@@ -240,40 +241,6 @@ pub fn bricks_in(
         .collect::<Result<Vec<_>, _>>()?;
 
     Ok(rows)
-}
-
-/// within
-///
-/// Args:    frame: a frame's values; brick: another brick's
-/// Returns: whether the brick is in the frame's contents (docs/specs/frames.md, item 4): its box
-///          wholly within the frame's, and drawn over it (any brick but a frame, or a frame later
-///          than it)
-pub fn within(frame: &BrickFields, brick: &BrickFields) -> bool {
-    (brick.shape != SHAPE_FRAME || brick.order > frame.order)
-        && brick.x >= frame.x - SAME
-        && brick.y >= frame.y - SAME
-        && brick.x + brick.width <= frame.x + frame.width + SAME
-        && brick.y + brick.height <= frame.y + frame.height + SAME
-}
-
-/// contents_of
-///
-/// Args:    connection; id, frame: a frame's
-/// Returns: its contents, as `within` says
-pub fn contents_of(
-    connection: &Connection,
-    id: i64,
-    frame: &BrickFields,
-) -> Result<Vec<(i64, BrickFields)>, ToolError> {
-    Ok(bricks_in(
-        connection,
-        (frame.x - SAME, frame.y - SAME),
-        (frame.x + frame.width, frame.y + frame.height),
-        "",
-    )?
-    .into_iter()
-    .filter(|(other, brick)| *other != id && within(frame, brick))
-    .collect())
 }
 
 /// content_bounds
@@ -808,7 +775,7 @@ pub fn brick_view(
     id: i64,
     brick: &BrickFields,
     region: &Region,
-    frame: Option<i64>,
+    frame: Option<(i64, &BrickFields)>,
     cards: &HashMap<u32, i64>,
     paints: &Paints,
     styles: &[TextStyle],
@@ -843,8 +810,19 @@ pub fn brick_view(
         value.insert("rich".into(), json!(true));
     }
 
-    value.insert("x".into(), number(brick.x - region.origin.0));
-    value.insert("y".into(), number(brick.y - region.origin.1));
+    // One out of its frame's layout has its place from the frame's corner, as it is given
+    // (docs/specs/layouts-without-limits.md, item 8)
+    let origin = frame
+        .filter(|(_, frame)| brick.absolute && frame.layout.unwrap_or(0) != 0)
+        .map(|(_, frame)| (frame.x, frame.y));
+    let (left, top) = origin.unwrap_or(region.origin);
+    value.insert("x".into(), number(brick.x - left));
+    value.insert("y".into(), number(brick.y - top));
+
+    if origin.is_some() {
+        value.insert("position".into(), json!("absolute"));
+    }
+
     value.insert("width".into(), number(brick.width));
     value.insert("height".into(), number(brick.height));
 
@@ -893,7 +871,7 @@ pub fn brick_view(
         value.insert("page".into(), json!(page));
     }
 
-    if let Some(frame) = frame {
+    if let Some((frame, _)) = frame {
         value.insert("frame".into(), json!(frame));
     }
 
@@ -1229,11 +1207,8 @@ pub fn read_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
             else {
                 return refuse(format!("frame: there is no frame {id} on page {}", page.id));
             };
-            (
-                (frame.x - SAME, frame.y - SAME),
-                (frame.x + frame.width, frame.y + frame.height),
-                Some((id, frame)),
-            )
+            drop(frame);
+            (region.min, region.max, Some(id))
         }
         None => {
             let x = number_arg(args, "x")?;
@@ -1253,8 +1228,16 @@ pub fn read_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
     };
     let min = (min.0.max(region.min.0), min.1.max(region.min.1));
     let max = (max.0.min(region.max.0), max.1.min(region.max.1));
-    // Within a frame or a box: wholly inside it; on the whole page: every brick of its region
-    let filter = if frame.is_some() || min != region.min || max != region.max {
+    // In a box: wholly inside it; on the whole page: every brick of its region
+    let filter = if let Some(frame) = frame {
+        // What the frame holds, at any depth, wherever it lies
+        format!(
+            " AND id IN (WITH RECURSIVE held(id) AS (
+                SELECT id FROM brick WHERE parent = {frame}
+                UNION SELECT brick.id FROM brick JOIN held ON brick.parent = held.id)
+              SELECT id FROM held)"
+        )
+    } else if min != region.min || max != region.max {
         format!(
             " AND x + width <= {} AND y + height <= {}",
             max.0 + SAME,
@@ -1305,32 +1288,23 @@ pub fn read_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
             |row| Ok((row.get::<_, i64>(0)?, brick_of_row(row, 1)?)),
         )?
         .collect::<Result<_, _>>()?;
-    let bricks: Vec<(i64, BrickFields)> = bricks
-        .into_iter()
-        .filter(|(id, brick)| {
-            frame
-                .as_ref()
-                .is_none_or(|(frame_id, frame)| *id != *frame_id && within(frame, brick))
-        })
-        .collect();
+    // The frames they are in
+    let mut frames: HashMap<i64, BrickFields> = HashMap::new();
 
-    // The frames that may hold them: a frame holding a brick has its corner at most a brick's
-    // largest side up and left of the brick's
-    let frames: Vec<(i64, BrickFields)> = match bricks_bounds(&bricks) {
-        Some((low, high)) => bricks_in(
-            connection,
-            (low.0 - MAX_BRICK_SIDE, low.1 - MAX_BRICK_SIDE),
-            high,
-            &format!(" AND shape = {SHAPE_FRAME}"),
-        )?,
-        None => Vec::new(),
-    };
-    let holder = |id: i64, brick: &BrickFields| -> Option<i64> {
-        frames
-            .iter()
-            .filter(|(frame_id, frame)| *frame_id != id && within(frame, brick))
-            .min_by(|a, b| (a.1.width * a.1.height).total_cmp(&(b.1.width * b.1.height)))
-            .map(|(frame_id, _)| *frame_id)
+    for (_, brick) in &bricks {
+        if let Some(parent) = brick.parent_id().map(|parent| parent as i64)
+            && !frames.contains_key(&parent)
+            && let Some(frame) =
+                read_brick(connection, parent)?.filter(|frame| frame.shape == SHAPE_FRAME)
+        {
+            frames.insert(parent, frame);
+        }
+    }
+
+    let holder = |brick: &BrickFields| {
+        let parent = brick.parent_id()? as i64;
+
+        frames.get(&parent).map(|frame| (parent, frame))
     };
     let cards = cards_by_region(connection)?;
     let styles = text_styles(connection, page.id)?;
@@ -1365,7 +1339,7 @@ pub fn read_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
         "offset": offset,
         "bricks": bricks
             .iter()
-            .map(|(id, brick)| brick_view(*id, brick, &region, holder(*id, brick), &cards, &paints, &styles))
+            .map(|(id, brick)| brick_view(*id, brick, &region, holder(brick), &cards, &paints, &styles))
             .collect::<Vec<_>>(),
         "arrows": arrows
             .iter()
@@ -1390,20 +1364,6 @@ pub fn read_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
     Ok(answer)
 }
 
-fn bricks_bounds(bricks: &[(i64, BrickFields)]) -> Option<((f64, f64), (f64, f64))> {
-    let mut found: Option<((f64, f64), (f64, f64))> = None;
-
-    for (_, brick) in bricks {
-        let (low, high) = found.unwrap_or(((brick.x, brick.y), (brick.x, brick.y)));
-        found = Some((
-            (low.0.min(brick.x), low.1.min(brick.y)),
-            (high.0.max(brick.x), high.1.max(brick.y)),
-        ));
-    }
-
-    found
-}
-
 /// NewBrick
 ///
 /// Usage:  a brick an agent adds, read from its arguments: its kind and values, where it goes
@@ -1418,7 +1378,7 @@ pub struct NewBrick {
 /// Args:    connection: in the step's transaction; args: `{ kind?, shape?, text?, x?, y?, width?,
 ///          height?, fill?, color?, textSize?, dashed?, layout?, icon?, image? }` and the
 ///          inspector's values (visual.rs); region: the page's; page: its id; parent: the layout of
-///          the frame it joins, if it joins one
+///          the frame it joins, if it joins one and takes a place in it
 /// Returns: the brick's values, its place in the board's units when one was given
 pub fn new_brick(
     connection: &Connection,
@@ -1531,6 +1491,8 @@ pub fn new_brick(
         image_fit: 0,
         dotted: false,
         stroke_color: None,
+        parent: BrickRef::None,
+        absolute: false,
     };
     apply_visual(connection, page, args, &mut brick)?;
     let fitted = if frame {
@@ -1791,8 +1753,8 @@ fn brick_update(
         after.height = wrapped_height(&after);
     }
 
-    let parent = if given("sizing") {
-        layout_around(connection, region, required_integer(args, "id")?, brick)?
+    let parent = if given("sizing") && !after.absolute {
+        layout_around(connection, &after)?
     } else {
         None
     };
@@ -1801,28 +1763,131 @@ fn brick_update(
     Ok(after)
 }
 
-// The layout of the frame a brick is in: the smallest that holds it, None when that one has none
+// Whether an agent asks that a child keep its place in its frame's layout
+// (docs/specs/layouts-without-limits.md, item 8): None when it says nothing
+fn position_arg(args: &Value) -> Result<Option<bool>, ToolError> {
+    match text_arg(args, "position")?.as_deref() {
+        None => Ok(None),
+        Some("absolute") => Ok(Some(true)),
+        Some("auto") => Ok(Some(false)),
+        Some(other) => refuse(format!("position: \"{other}\" is not auto or absolute")),
+    }
+}
+
+// What an update says of a brick's frame, on the brick: the frame it goes in, and whether it keeps
+// its place there. A child out of its layout has its x and y from its frame's corner; one that
+// fills it is then Fixed, as there is nothing left to fill
+fn frame_update(
+    connection: &Connection,
+    args: &Value,
+    plan: &Plan,
+    region: &Region,
+    after: &mut BrickFields,
+) -> Result<bool, ToolError> {
+    let named = args.get("frame").filter(|value| !value.is_null());
+    let position = position_arg(args)?;
+
+    if let Some(frame) = named {
+        let (reference, _) = frame_of(connection, plan, region, frame)?;
+
+        if args.get("id") == Some(&reference) {
+            return refuse("frame: a frame is not in itself");
+        }
+
+        after.parent = parent_ref(&reference);
+        after.absolute = false;
+    }
+
+    if let Some(absolute) = position {
+        after.absolute = absolute;
+    }
+
+    let moved = args.get("x").is_some() || args.get("y").is_some();
+
+    if !after.absolute && named.is_none() {
+        return Ok(position.is_some());
+    }
+
+    let frame = match &after.parent {
+        BrickRef::None => None,
+        BrickRef::Id(id) => match plan.bricks.get(&id.to_string()) {
+            Some(frame) => Some(frame.clone()),
+            None => read_brick(connection, *id as i64)?,
+        },
+        BrickRef::Ref(reference) => plan.bricks.get(reference).cloned(),
+    };
+    let laid = frame
+        .as_ref()
+        .is_some_and(|frame| frame.layout.unwrap_or(0) != 0);
+
+    if after.absolute {
+        let Some(frame) = frame.filter(|_| laid) else {
+            if position == Some(true) {
+                return refuse(NOT_LAID_OUT);
+            }
+
+            // Its frame has lost its layout: a place like any other
+            after.absolute = false;
+
+            return Ok(named.is_some());
+        };
+
+        // As its x and y were read: from the page's corner, taken from the frame's
+        if let Some(x) = number_arg(args, "x")? {
+            after.x = frame.x + x;
+        }
+
+        if let Some(y) = number_arg(args, "y")? {
+            after.y = frame.y + y;
+        }
+
+        let sizes = sizes_of(after.sizing, after.hand_sized);
+
+        if let Some(sizes) = sizes {
+            let fixed = |side: u8| {
+                if side == SIZING_FILL {
+                    SIZING_FIXED
+                } else {
+                    side
+                }
+            };
+            (after.sizing, after.hand_sized) = stored_sizes(Sizes {
+                width: fixed(sizes.width),
+                height: fixed(sizes.height),
+            });
+        }
+    } else if let Some(frame) = frame.filter(|_| laid && !moved) {
+        // At the frame's end: the layout takes it as its last child
+        after.x = frame.x;
+        after.y = frame.y + frame.height + 1.0;
+    }
+
+    Ok(true)
+}
+
+// Why a brick out of a layout was refused
+const NOT_LAID_OUT: &str = "position: only a brick in a frame with a layout is absolute (name that frame with frame); elsewhere x and y place it already";
+
+// A frame named in a plan, as a brick's parent
+fn parent_ref(frame: &Value) -> BrickRef {
+    match frame {
+        Value::String(reference) => BrickRef::Ref(reference.clone()),
+        other => other.as_u64().map_or(BrickRef::None, BrickRef::Id),
+    }
+}
+
+// The layout of the frame a brick is in, None when that one has none
 fn layout_around(
     connection: &Connection,
-    region: &Region,
-    id: i64,
     brick: &BrickFields,
 ) -> Result<Option<Layout>, ToolError> {
-    let frames = bricks_in(
-        connection,
-        (
-            (brick.x - MAX_BRICK_SIDE).max(region.min.0),
-            (brick.y - MAX_BRICK_SIDE).max(region.min.1),
-        ),
-        (brick.x + SAME, brick.y + SAME),
-        &format!(" AND shape = {SHAPE_FRAME} AND inside = 0"),
-    )?;
+    let Some(parent) = brick.parent_id() else {
+        return Ok(None);
+    };
 
-    Ok(frames
-        .iter()
-        .filter(|(other, frame)| *other != id && within(frame, brick))
-        .min_by(|a, b| (a.1.width * a.1.height).total_cmp(&(b.1.width * b.1.height)))
-        .map(|(_, frame)| unpack_layout(frame.layout.unwrap_or(0)))
+    Ok(read_brick(connection, parent as i64)?
+        .filter(|frame| frame.shape == SHAPE_FRAME)
+        .map(|frame| unpack_layout(frame.layout.unwrap_or(0)))
         .filter(|layout| layout.mode != LAYOUT_NONE))
 }
 
@@ -1869,7 +1934,7 @@ fn target_of(
 /// Plan
 ///
 /// Usage:  a call's changes being gathered: the page's changes in its format, the keys given to
-/// what it adds, the boxes it touches (for the layouts), and its counts for the answer.
+/// what it adds, what it touches (for the frames and their layouts), and its counts for the answer.
 #[derive(Default)]
 pub struct Plan {
     pub changes: Vec<Value>,
@@ -1907,28 +1972,31 @@ impl Plan {
 
     /// add_brick
     ///
-    /// Args:    key: the agent's, if any; brick: its values; joins: the layout frame it joins
+    /// Args:    key: the agent's, if any; brick: its values, the frame it joins in `parent`
     /// Returns: the reference it is created under
     pub fn add_brick(
         &mut self,
         key: Option<&str>,
         brick: BrickFields,
-        joins: Option<Value>,
     ) -> Result<String, ToolError> {
         let reference = self.reference(key, false)?;
-        self.touch.boxes.push(box_of(&brick));
         self.changes.push(json!({
             "op": "create",
             "ref": reference,
             "brick": super::journal::brick_json(&brick),
         }));
+        let named = json!(reference);
 
-        if let Some(frame) = joins {
-            self.touch.joining.push((frame, json!(reference)));
+        if brick.shape == SHAPE_FRAME {
+            self.touch.made.push(named.clone());
+            self.touch.grown.push(named.clone());
+            self.touch.frames.push(named.clone());
         }
 
-        if brick.shape == SHAPE_FRAME && brick.layout.unwrap_or(0) != 0 {
-            self.touch.frames.push(json!(reference));
+        if brick.parent == BrickRef::None {
+            self.touch.placed.push(named);
+        } else {
+            self.touch.joined.push(named);
         }
 
         self.bricks.insert(reference.clone(), brick);
@@ -2024,8 +2092,10 @@ impl Plan {
         let reference = self.reference(key, true)?;
 
         // An arrow drawn between two children of a graph lays it out again
-        for brick in [&start_brick, &end_brick].into_iter().flatten() {
-            self.touch.boxes.push(box_of(brick));
+        for end in [&from, &to] {
+            if let Target::Brick(brick) = end {
+                self.touch.changed.push(brick.clone());
+            }
         }
 
         self.changes.push(json!({
@@ -2104,23 +2174,41 @@ pub fn edit_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
 
         match op.as_str() {
             "add" => {
-                let joins = match change.get("frame").filter(|value| !value.is_null()) {
-                    Some(frame) => {
-                        Some(layout_frame_of(connection, &plan, &region, frame).map_err(at)?)
-                    }
+                let frame = match change.get("frame").filter(|value| !value.is_null()) {
+                    Some(frame) => Some(frame_of(connection, &plan, &region, frame).map_err(at)?),
                     None => None,
                 };
-                let parent = joins
+                let absolute = position_arg(change).map_err(at)? == Some(true);
+                let layout = frame
                     .as_ref()
-                    .map(|(_, frame)| unpack_layout(frame.layout.unwrap_or(0)));
+                    .map(|(_, frame)| unpack_layout(frame.layout.unwrap_or(0)))
+                    .filter(|layout| layout.mode != LAYOUT_NONE);
+
+                if absolute && layout.is_none() {
+                    return Err(at(ToolError(NOT_LAID_OUT.into())));
+                }
+
+                let parent = layout.filter(|_| !absolute);
                 let mut brick =
                     new_brick(connection, change, &region, page.id, parent).map_err(at)?;
 
-                if let Some((frame_ref, frame)) = &joins {
-                    // At the frame's end: the layout takes it as its last child
-                    brick.fields.x = frame.x;
-                    brick.fields.y = frame.y + frame.height + 1.0;
-                    plan.touch.frames.push(frame_ref.clone());
+                if let Some((reference, frame)) = &frame {
+                    brick.fields.parent = parent_ref(reference);
+                    brick.fields.absolute = absolute;
+
+                    if absolute {
+                        // Its place is from the frame's corner, and follows it
+                        brick.fields.x = frame.x + number_arg(change, "x")?.unwrap_or(0.0);
+                        brick.fields.y = frame.y + number_arg(change, "y")?.unwrap_or(0.0);
+                    } else if layout.is_some() {
+                        // At the frame's end: the layout takes it as its last child
+                        brick.fields.x = frame.x;
+                        brick.fields.y = frame.y + frame.height + 1.0;
+                    } else if !brick.placed {
+                        return Err(at(ToolError(
+                            "x and y: missing (the frame has no layout to place it)".into(),
+                        )));
+                    }
                 } else if !brick.placed {
                     if placer.is_none() {
                         placer = Some(Placer::new(connection, &region)?);
@@ -2134,12 +2222,7 @@ pub fn edit_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
                 }
 
                 let key = text_arg(change, "key").map_err(at)?;
-                plan.add_brick(
-                    key.as_deref(),
-                    brick.fields,
-                    joins.map(|(frame_ref, _)| frame_ref),
-                )
-                .map_err(at)?;
+                plan.add_brick(key.as_deref(), brick.fields).map_err(at)?;
             }
             "update" => {
                 let id = required_integer(change, "id").map_err(at)?;
@@ -2152,7 +2235,10 @@ pub fn edit_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
 
                 // Over what an update before it in the call left
                 let brick = plan.bricks.get(&id.to_string()).cloned().unwrap_or(brick);
-                let after = brick_update(connection, change, &brick, &region, &page).map_err(at)?;
+                let mut after =
+                    brick_update(connection, change, &brick, &region, &page).map_err(at)?;
+                let said =
+                    frame_update(connection, change, &plan, &region, &mut after).map_err(at)?;
                 let fields = brick_difference(&brick, &after);
 
                 // Its layout given again, though the same, places what it holds again
@@ -2164,13 +2250,38 @@ pub fn edit_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
                     plan.touch.frames.push(json!(id));
                 }
 
-                plan.touch.boxes.push(box_of(&brick));
+                plan.touch.changed.push(json!(id));
 
                 if fields.is_empty() {
                     continue;
                 }
 
-                plan.touch.boxes.push(box_of(&after));
+                plan.touch
+                    .frames
+                    .extend(brick.parent_id().map(|parent| json!(parent)));
+                let (dx, dy) = (after.x - brick.x, after.y - brick.y);
+                let moved = dx.abs() >= SAME || dy.abs() >= SAME;
+                let larger =
+                    after.width >= brick.width + SAME || after.height >= brick.height + SAME;
+
+                if moved {
+                    plan.touch.own.insert(id);
+
+                    if brick.shape == SHAPE_FRAME {
+                        plan.touch.carried.push((id, dx, dy));
+                    }
+                }
+
+                if said || after.absolute {
+                    plan.touch.joined.push(json!(id));
+                } else if moved {
+                    plan.touch.placed.push(json!(id));
+                }
+
+                if brick.shape == SHAPE_FRAME && (moved || larger) {
+                    plan.touch.grown.push(json!(id));
+                }
+
                 plan.bricks.insert(id.to_string(), after);
                 plan.changes
                     .push(json!({ "op": "update", "id": id, "fields": fields }));
@@ -2196,14 +2307,26 @@ pub fn edit_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
                             .push(json!({ "kind": "arrow", "op": "delete", "id": arrow }));
 
                         for end in [fields.start.brick, fields.end.brick].into_iter().flatten() {
-                            if let Some(other) = read_brick(connection, end as i64)? {
-                                plan.touch.boxes.push(box_of(&other));
-                            }
+                            plan.touch.changed.push(json!(end));
                         }
                     }
                 }
 
-                plan.touch.boxes.push(box_of(&brick));
+                // What a frame deleted held goes to the one holding it
+                if brick.shape == SHAPE_FRAME {
+                    for child in children_of(connection, id)? {
+                        plan.changes.push(json!({
+                            "op": "update",
+                            "id": child,
+                            "fields": { "parent": brick.parent_id(), "absolute": false },
+                        }));
+                        plan.touch.joined.push(json!(child));
+                    }
+                }
+
+                plan.touch
+                    .frames
+                    .extend(brick.parent_id().map(|parent| json!(parent)));
                 plan.changes.push(json!({ "op": "delete", "id": id }));
                 plan.deleted += 1;
             }
@@ -2247,9 +2370,7 @@ pub fn edit_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
 
                 if deleted_arrows.insert(id) {
                     for end in [arrow.start.brick, arrow.end.brick].into_iter().flatten() {
-                        if let Some(other) = read_brick(connection, end as i64)? {
-                            plan.touch.boxes.push(box_of(&other));
-                        }
+                        plan.touch.changed.push(json!(end));
                     }
 
                     plan.changes
@@ -2304,9 +2425,8 @@ pub fn run_plan(
             other => other.as_i64(),
         }
     };
-    let mut touch = plan.touch;
-    touch.resolve(&resolve);
-    relayout(connection, region, &touch, &mut recorder)?;
+    let touched = plan.touch.resolve(&resolve);
+    let stopped = relayout(connection, region, &touched, &mut recorder)?;
 
     if plan.face_arrows {
         let arrows: Vec<i64> = ids
@@ -2336,14 +2456,27 @@ pub fn run_plan(
         "ids": made,
     });
 
-    if !plan.locked.is_empty()
-        && let Some(record) = answer.as_object_mut()
-    {
-        record.insert("locked".into(), json!(plan.locked));
-        record.insert(
-            "note".into(),
-            json!("Locked bricks and arrows were left as they are: the person locked them."),
-        );
+    let mut notes: Vec<String> = Vec::new();
+
+    if let Some(record) = answer.as_object_mut() {
+        if !plan.locked.is_empty() {
+            record.insert("locked".into(), json!(plan.locked));
+            notes.push(
+                "Locked bricks and arrows were left as they are: the person locked them.".into(),
+            );
+        }
+
+        // Done all the same (docs/specs/layouts-without-limits.md, item 2)
+        if !stopped.is_empty() {
+            record.insert("stopped".into(), json!(stopped));
+            notes.push(format!(
+                "The frames in stopped are {MAX_BRICK_SIDE:.0} units long, the longest a frame goes: what they hold goes on past their edge."
+            ));
+        }
+
+        if !notes.is_empty() {
+            record.insert("note".into(), json!(notes.join(" ")));
+        }
     }
 
     Ok(answer)
@@ -2359,9 +2492,16 @@ fn own_brick(connection: &Connection, region: &Region, id: i64) -> Result<BrickF
     }
 }
 
-// The layout frame a brick joins: an id of the page, or a key added before; its reference and
-// values
-fn layout_frame_of(
+// The bricks a frame holds itself
+fn children_of(connection: &Connection, id: i64) -> Result<Vec<i64>, ToolError> {
+    Ok(connection
+        .prepare_cached("SELECT id FROM brick WHERE parent = ?1 ORDER BY id")?
+        .query_map([id], |row| row.get(0))?
+        .collect::<Result<_, _>>()?)
+}
+
+// The frame a brick goes in: an id of the page, or a key added before; its reference and values
+fn frame_of(
     connection: &Connection,
     plan: &Plan,
     region: &Region,
@@ -2384,17 +2524,18 @@ fn layout_frame_of(
         },
         other => {
             let id = other.as_i64().unwrap_or(0);
-            (json!(id), own_brick(connection, region, id)?)
+            let brick = own_brick(connection, region, id)?;
+
+            // As an update of this call leaves it
+            (
+                json!(id),
+                plan.bricks.get(&id.to_string()).cloned().unwrap_or(brick),
+            )
         }
     };
 
-    if brick.shape != SHAPE_FRAME
-        || brick.layout.unwrap_or(0) == 0
-        || brick.inside.unwrap_or(0) != 0
-    {
-        return refuse(
-            "frame: not a frame with a layout; set its layout first, or place the brick with x and y",
-        );
+    if brick.shape != SHAPE_FRAME {
+        return refuse("frame: not a frame");
     }
 
     Ok((reference, brick))
@@ -2440,6 +2581,8 @@ impl DefaultBrick for Option<BrickFields> {
             image_fit: 0,
             dotted: false,
             stroke_color: None,
+            parent: BrickRef::None,
+            absolute: false,
         })
     }
 }
@@ -2561,8 +2704,10 @@ pub fn place_page_card(connection: &Connection, args: &Value) -> ToolResult {
         image_fit: 0,
         dotted: false,
         stroke_color: None,
+        parent: BrickRef::None,
+        absolute: false,
     };
-    plan.add_brick(Some("card"), card, None)?;
+    plan.add_brick(Some("card"), card)?;
     let summary = format!("Placed a card of “{}” on “{}”", shown.title, page.title);
 
     run_plan(
