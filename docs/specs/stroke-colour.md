@@ -1,6 +1,6 @@
 # A border's own colour
 
-- **Status:** Proposed (2026-12-16). Nothing is built; the open questions wait for the user.
+- **Status:** Approved (2026-12-16) with the recommended answers to the open questions. Not built yet.
 - **Depends on:** free values (`docs/specs/free-values.md`), the Figma-like POCs' Storage
   (`docs/specs/figma-like-pocs.md`), the Figma-like inspector (`docs/specs/inspector-figma.md`) and
   the agents' visual settings (`docs/specs/mcp-visual-settings.md`, on its branch, not yet in `dev`).
@@ -163,7 +163,7 @@ These are worked out from the formats, not measured.
 
 ## Open questions
 
-Each has a recommended answer, taken as written above.
+All settled on 2026-12-16: the user took the recommended answer to each, as written above.
 
 1. **Does a border with no colour of its own follow the text's, or is every border given one?**
    Recommended: it follows. Boards of today need no rewriting, a chunk pays only for the borders that
