@@ -1130,6 +1130,12 @@ export const ICONS = {
       <rect x="5.5" y="5.5" width="5" height="5" rx="1" />
     </Glyph>
   ),
+  // The crop marks of a frame that cuts what it holds
+  clip: (): ReactElement => (
+    <Glyph>
+      <path d="M4.5 1.5v10h10M1.5 4.5h10v10" />
+    </Glyph>
+  ),
   ratio: (): ReactElement => (
     <Glyph>
       <path d="M6.5 9.5 9.5 6.5M5 7.5l-1.5 1.5a2 2 0 0 0 3 3L8 10.5M11 8.5l1.5-1.5a2 2 0 0 0-3-3L8 5.5" />

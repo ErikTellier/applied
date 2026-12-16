@@ -123,6 +123,7 @@ fn encodes_each_chunk_to_the_bytes_recorded() {
                 // Only in the case of children (docs/specs/layouts-without-limits.md)
                 parent: row["parent"].as_u64().unwrap_or_default() as u32,
                 absolute: row["absolute"].as_u64().unwrap_or_default() as u8,
+                clip: row["clip"].as_u64().unwrap_or_default() as u8,
             });
         }
 
@@ -168,6 +169,7 @@ fn encodes_each_chunk_to_the_bytes_recorded() {
         assert_eq!(decoded.bricks.stroke_color, bricks.stroke_color, "{name}");
         assert_eq!(decoded.bricks.parent, bricks.parent, "{name}");
         assert_eq!(decoded.bricks.absolute, bricks.absolute, "{name}");
+        assert_eq!(decoded.bricks.clip, bricks.clip, "{name}");
         assert_eq!(decoded.bricks.color, bricks.color, "{name}");
         assert_eq!(decoded.bricks.image, bricks.image, "{name}");
     }
@@ -338,6 +340,9 @@ fn change_json(change: &BoardChange) -> Value {
             if brick.absolute {
                 fields.insert("absolute".into(), json!(true));
             }
+            if brick.clip {
+                fields.insert("clip".into(), json!(true));
+            }
             Value::Object(change)
         })
         .unwrap(),
@@ -389,6 +394,7 @@ fn change_json(change: &BoardChange) -> Value {
             put("strokeColor", fields.stroke_color.map(|v| json!(v)));
             put("parent", fields.parent.as_ref().map(brick_json));
             put("absolute", fields.absolute.map(|v| json!(v)));
+            put("clip", fields.clip.map(|v| json!(v)));
 
             json!({ "op": "update", "id": id, "fields": patch })
         }

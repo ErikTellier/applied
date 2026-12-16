@@ -8,6 +8,7 @@ mod common;
 use applied_contracts::brick::{Paints, inside_origin};
 use applied_contracts::chunk::BOARD_BACKGROUND;
 use applied_server::bake::bake_preview;
+use applied_server::clips::Clips;
 use applied_server::db::{MIGRATIONS, migrate, migrate_with};
 use applied_server::palette::to_palette_image;
 use applied_server::png::{FAST, decode_png, encode_png};
@@ -326,7 +327,7 @@ fn bakes_the_opaque_preview_of_before_again_seen_through() {
         let (preview_rev, baked) = rev(&connection);
         assert_eq!(preview_rev, baked);
         let baked_again = stored_preview(&connection);
-        let whole = bake_preview(&bricks, &Paints::default())
+        let whole = bake_preview(&bricks, &Clips::default(), &Paints::default())
             .expect("baked")
             .expect("a preview");
         assert_eq!(baked_again, whole.png);

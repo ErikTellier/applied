@@ -22,13 +22,16 @@ import {
 } from '@applied/contracts/stroke';
 import { angleAt, COLOR_OFFSET, INSTANCE_BYTES } from './gpu-layout.js';
 
-/** The bytes of one vertex of the strip: centre (float32 × 2), normal (snorm16 × 2), info, rank. */
-export const STROKE_VERTEX_BYTES = 20;
+/** The bytes of one vertex of the strip: centre (float32 × 2), normal (snorm16 × 2), info, rank, the
+ * slot of its frame. */
+export const STROKE_VERTEX_BYTES = 24;
 
-/** Where a vertex's normal, info (unorm8 × 4) and rank (float32) lie. */
+/** Where a vertex's normal, info (unorm8 × 4), rank (float32) and the slot of the frame its stroke is
+ * drawn within (float32, clips.ts) lie. */
 export const NORMAL_OFFSET = 8;
 export const INFO_OFFSET = 12;
 export const RANK_OFFSET = 16;
+export const CLIP_OFFSET = 20;
 
 /** The info's kind byte of a vertex hidden (its stroke is drawn by the live layer). */
 export const KIND_HIDDEN = 255;
@@ -361,6 +364,7 @@ export function strokeVertexCount(bytes: Uint8Array): number {
  *   - box:    the stroke's box from the buffer's origin
  *   - bytes:  its points
  *   - color:  its colour's index; rank: its rank (in its chunk, or the board's for a live one)
+ *   - clip:   the slot of the frame it is drawn within (clips.ts), 0 for none
  *
  * Returns: the vertex after the last written
  * Purpose: the stroke's strip, its width along it from its pressure and, for a pen, tapered at its
@@ -374,6 +378,7 @@ export function writeStroke(
   bytes: Uint8Array,
   color: number,
   rank: number,
+  clip = 0,
 ): number {
   const { kind, x, y, pressure } = decodeStroke(bytes);
   const highlighter = kind === STROKE_HIGHLIGHTER;
@@ -441,6 +446,7 @@ export function writeStroke(
 
       for (let copy = 0; copy < copies; copy++) {
         putVertex(view, vertex, cx, cy, nx * miter, ny * miter, color, kind, width, side, rank);
+        view.setFloat32(vertex * STROKE_VERTEX_BYTES + CLIP_OFFSET, clip, true);
         vertex += 1;
       }
     }
@@ -760,6 +766,32 @@ export function chunkStrokes(
 }
 
 /**
+ * holdStrokes
+ *
+ * Args:    strokes: a chunk's strips, as its worker built them; points: its points, as the chunk
+ *          holds them; frames: the slots of its bricks' frames (ClipTable.chunkSlots)
+ * Purpose: each stroke's vertices given the frame it is drawn within, which only the page knows
+ */
+export function holdStrokes(
+  strokes: ChunkStrokes,
+  points: { readonly offsets: Uint32Array; readonly bytes: Uint8Array },
+  frames: Float32Array,
+): void {
+  const pen = new DataView(strokes.pen);
+  const highlighter = new DataView(strokes.highlighter);
+
+  frames.forEach((slot, i) => {
+    const to = strokes.ranges[i * 2 + 1] ?? 0;
+    const view =
+      points.bytes[(points.offsets[i] ?? 0) + 2] === STROKE_HIGHLIGHTER ? highlighter : pen;
+
+    for (let v = strokes.ranges[i * 2] ?? 0; v < to; v++) {
+      view.setFloat32(v * STROKE_VERTEX_BYTES + CLIP_OFFSET, slot, true);
+    }
+  });
+}
+
+/**
  * StrokeStrip
  *
  * Usage:  a strip written again whole when its strokes change (the live layer's, the line under
@@ -780,9 +812,10 @@ export class StrokeStrip {
    * add
    *
    * Args:    box: the stroke's box from the strip's origin; points: its points; color: its
-   *          colour's index; rank: its rank in the board's drawing order
+   *          colour's index; rank: its rank in the board's drawing order; clip: the slot of the
+   *          frame it is drawn within (clips.ts), 0 for none
    */
-  add(box: StrokeBox, points: Uint8Array, color: number, rank: number): void {
+  add(box: StrokeBox, points: Uint8Array, color: number, rank: number, clip = 0): void {
     const needed = (this.used + strokeVertexCount(points)) * STROKE_VERTEX_BYTES;
 
     if (needed > this.buffer.byteLength) {
@@ -792,7 +825,7 @@ export class StrokeStrip {
       this.view = new DataView(grown);
     }
 
-    this.used = writeStroke(this.view, this.used, box, points, color, rank);
+    this.used = writeStroke(this.view, this.used, box, points, color, rank, clip);
   }
 
   /** The vertices written, as the GPU reads them. */

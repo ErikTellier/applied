@@ -66,6 +66,7 @@ import type { EditChange } from './board-editor.js';
 import type { Point } from './camera.js';
 import { contentsIn, isFrame, type StepEntry } from './containers.js';
 import { frameArrows, type FrameArrow } from './frame-contents.js';
+import { seenRect } from './clips.js';
 import {
   brickAt,
   bricksMeeting,
@@ -534,6 +535,12 @@ export class Selection {
   /** Whether the selection is being moved by a drag. */
   get moving(): boolean {
     return this.gesture.kind === 'move' && this.gesture.moved;
+  }
+
+  /** The bricks a drag moves, those inside the frames among them: drawn whole until they are dropped
+   * (docs/specs/layouts-without-limits.md, step 3). The same set all along a drag. */
+  get carried(): ReadonlySet<string> | undefined {
+    return this.gesture.kind === 'move' ? this.gesture.floating : undefined;
   }
 
   /** Whether a press has moved past the threshold: a drag, a resize or a rectangle under way. */
@@ -2658,8 +2665,9 @@ export class Selection {
       return NO_LINES;
     }
 
+    // One a frame hides whole has no line to show
     const rects = met
-      .filter((brick) => !moved.has(brick.key))
+      .filter((brick) => !moved.has(brick.key) && seenRect(brick.clips, brick) !== undefined)
       .map((brick) => ({
         minX: brick.x,
         minY: brick.y,

@@ -464,8 +464,11 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
         .filter(|&i| f64::from(bricks.width[i].max(bricks.height[i])) > MAX_USUAL_SIDE)
         .collect();
 
-    // The bricks a frame holds, in the chunk's order (docs/specs/layouts-without-limits.md)
-    let held: Vec<usize> = (0..count).filter(|&i| bricks.parent[i] != 0).collect();
+    // The bricks a frame holds and the frames that clip, in the chunk's order
+    // (docs/specs/layouts-without-limits.md)
+    let held: Vec<usize> = (0..count)
+        .filter(|&i| bricks.parent[i] != 0 || bricks.clip[i] != 0)
+        .collect();
 
     let table_at = (angles_at + count * 2).div_ceil(4) * 4;
     let hashes_at = table_at + 4;
@@ -739,7 +742,13 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
             parents_at + 4 + (held.len() + k) * 4,
             bricks.parent[i],
         );
-        out[parents_at + 4 + held.len() * 8 + k] = bricks.absolute[i];
+        // Bit 0 a child its layout leaves where it is, bit 1 a frame that clips
+        let absolute = if bricks.parent[i] == 0 {
+            0
+        } else {
+            bricks.absolute[i]
+        };
+        out[parents_at + 4 + held.len() * 8 + k] = absolute | (bricks.clip[i] << 1);
     }
 
     Ok(out)
@@ -1132,7 +1141,7 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
         bricks.layout.push(0);
         bricks.look.push(0);
         bricks.push_extras(0, 0, 0, 0, 0, None);
-        bricks.push_parent(0, 0);
+        bricks.push_parent(0, 0, 0);
     }
 
     for k in 0..insides {
@@ -1263,7 +1272,9 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
         }
 
         bricks.parent[i] = get_u32(bytes, parents_at + 4 + (parents + k) * 4);
-        bricks.absolute[i] = bytes[parents_at + 4 + parents * 8 + k];
+        let placing = bytes[parents_at + 4 + parents * 8 + k];
+        bricks.absolute[i] = placing & 1;
+        bricks.clip[i] = (placing >> 1) & 1;
     }
 
     Ok(DecodedChunk {
@@ -1400,6 +1411,7 @@ mod tests {
             stroke_color: None,
             parent: 0,
             absolute: 0,
+            clip: 0,
         });
         bricks.push(&Brick {
             x: 32767.5,
@@ -1437,6 +1449,7 @@ mod tests {
             stroke_color: None,
             parent: 0,
             absolute: 0,
+            clip: 0,
         });
         bricks.push(&Brick {
             x: 5000.0,
@@ -1864,9 +1877,11 @@ mod tests {
         let plain = encode_chunk(0, 0, &two(), &[11, 3, 10]).unwrap();
         let mut held = two();
         (held.parent[1], held.absolute[1]) = (u32::MAX, 1);
+        // A frame that clips, in no frame itself (step 3)
+        held.clip[0] = 1;
         let bytes = encode_chunk(0, 0, &held, &[11, 3, 10]).unwrap();
-        // An index, an id and a flag, then three bytes to a multiple of 4
-        assert_eq!(bytes.len() - plain.len(), 12);
+        // Two indexes, two ids and two flags, then two bytes to a multiple of 4
+        assert_eq!(bytes.len() - plain.len(), 20);
         assert_eq!(decode_chunk(&bytes).unwrap().bricks, held);
 
         // Version 23 ends with its large bricks

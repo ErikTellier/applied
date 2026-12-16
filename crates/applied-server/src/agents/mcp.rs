@@ -189,6 +189,7 @@ pub const TOOLS: [Tool; 12] = [
                     "page": { "type": "integer", "description": "The whiteboard's page id." },
                     "title": { "type": "string", "description": "The frame's title." },
                     "layout": layout_schema(),
+                    "clip": clip_schema(),
                     "nodes": {
                         "type": "array",
                         "maxItems": 500,
@@ -269,6 +270,7 @@ pub const TOOLS: [Tool; 12] = [
                                 "color": color_schema(),
                                 "dashed": { "type": "boolean" },
                                 "layout": layout_schema(),
+                                "clip": clip_schema(),
                                 "frame": { "type": ["integer", "string"], "description": "add, update: the frame it goes in (an id, or the key of a frame added before). In a frame with a layout it takes the last place; in another, x and y say where. Left out, a brick is in the innermost frame holding it wholly." },
                                 "position": { "type": "string", "enum": ["auto", "absolute"], "description": "In a frame with a layout: absolute takes the brick out of the layout (a floating bar, a badge on a corner). It keeps its place, x and y counting from the frame's top-left corner, takes no room, and may go past the frame's edge. auto puts it back." },
                                 "from": { "description": "add_arrow: a brick's id, the key of a brick added before, or { x, y }." },
@@ -457,6 +459,10 @@ fn with_visual(mut fields: Value, without: &[&str]) -> Value {
     }
 
     fields
+}
+
+fn clip_schema() -> Value {
+    json!({ "type": "boolean", "description": "A frame's: true shows what it holds, at any depth, within its outline alone, rounded corners included (a screen, a card, a map). Off by default. read_whiteboard says clipped: true of a brick with a part hidden." })
 }
 
 fn text_size_schema() -> Value {

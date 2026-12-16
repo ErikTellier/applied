@@ -1,0 +1,657 @@
+// The frames that clip what they hold (docs/specs/layouts-without-limits.md, step 3), apart from
+// PixiJS so it is unit tested without a GPU. What a frame holds names it by its slot in a table, one
+// slot a frame, which says where the frame is and the next frame above it that clips: the shaders
+// read that table (clips-glsl.ts), so moving, rounding or unclipping a frame writes its slot alone
+// and not one of the bricks it holds. The pointer, the marquee and the browser's texts ask the same
+// table here. A brick is seen within the outline of every frame above it that clips, the innermost
+// MAX_CLIPS alone; a frame's own body and title are cut by the frames above it, never by it.
+import { SHAPE_FRAME } from '@applied/contracts/brick';
+import type { BrickFields } from '@applied/contracts/change';
+import { CHUNK_SIZE, PLACING_CLIP, type ChunkParents } from '@applied/contracts/chunk';
+import { drawnLook, outline } from '@applied/contracts/look';
+import { INSTANCE_BYTES, lookAt, shapeAt } from './gpu-layout.js';
+import type { Rect } from './rect.js';
+import { corners, turnedBox, type Box } from './rotation.js';
+
+/** The nested clips a brick is cut by at most, the innermost ones. */
+export const MAX_CLIPS = 4;
+
+/** The floats of a slot: two texels. */
+export const CLIP_FLOATS = 8;
+
+/** The cells the frames' corners are told from, in board units: exact in float32, as the place in
+ * the cell is, wherever the board is. */
+export const CLIP_CELL = 2_048;
+
+/** The slots in a row of the table's texture, and its rows at first; its rows double when full. */
+export const CLIP_ROW = 512;
+
+// A slot's columns on the CPU: the frame's x, y, width, height and radius
+const PLACE = 5;
+
+// The deepest frames nest (the server's MAX_FRAME_DEPTH), past which a chain is not followed
+const MAX_DEPTH = 1_000;
+
+// How far a box's corners are drawn in before they are told from a clip's edge, in board units: a
+// brick that fills its frame is not cut by it
+const INSET = 0.01;
+
+// The points a rounded corner is drawn with, as a polygon
+const CORNER_POINTS = 8;
+
+/**
+ * ClipBox
+ *
+ * Usage:  a clipping frame's outline on the board: its box and its corners' radius.
+ */
+export interface ClipBox extends Rect {
+  radius: number;
+}
+
+/**
+ * clipRadius
+ *
+ * Args:    box: a frame's; look: its packed look
+ * Returns: its corners' radius as it is drawn
+ */
+export function clipRadius(
+  box: { x: number; y: number; width: number; height: number },
+  look: number,
+): number {
+  const drawn = drawnLook(SHAPE_FRAME, look);
+
+  return drawn === undefined ? 0 : outline(box, drawn).radius;
+}
+
+/**
+ * clipHolds
+ *
+ * Args:    clip: an outline; x, y: a board point
+ * Returns: whether the point lies in it, its edge included
+ */
+export function clipHolds(clip: ClipBox, x: number, y: number): boolean {
+  if (x < clip.minX || x > clip.maxX || y < clip.minY || y > clip.maxY) {
+    return false;
+  }
+
+  // Past the corner's centre both ways, within its circle
+  const dx = Math.max(clip.minX + clip.radius - x, x - clip.maxX + clip.radius);
+  const dy = Math.max(clip.minY + clip.radius - y, y - clip.maxY + clip.radius);
+
+  return dx <= 0 || dy <= 0 || Math.hypot(dx, dy) <= clip.radius;
+}
+
+/**
+ * ClipTable
+ *
+ * Usage:  addChunk() as chunks arrive, setFrame() as a live frame changes, hold() while bricks are
+ *         dragged; slotFor() for what a brick's instance holds; read `data` once refresh() is done.
+ */
+export class ClipTable {
+  /** The slots, CLIP_FLOATS each, CLIP_ROW a row, as the shaders read them: the corner's cell and
+   * its place in it; then the size, the radius (-1 for a frame that does not clip) and the next
+   * frame above that clips, its slot and one (0 for none). */
+  data = new Float32Array(CLIP_ROW * CLIP_FLOATS);
+  /** The slots written since clean(): from `dirtyFrom` to `dirtyTo`, excluded. */
+  dirtyFrom = Infinity;
+  dirtyTo = 0;
+  /** Grows when a frame moves, is sized or rounded; when which frame holds or clips what does. */
+  version = 0;
+  structure = 0;
+  /** How many frames clip. */
+  clipping = 0;
+
+  private count = 0;
+  private places = new Float64Array(CLIP_ROW * PLACE);
+  // The frame above each, its slot and one, and whether it clips
+  private parents = new Uint32Array(CLIP_ROW);
+  private clips = new Uint8Array(CLIP_ROW);
+  // The slots by the frames' ids, and by the references of those made here
+  private readonly byId = new Map<number, number>();
+  private readonly byRef = new Map<string, number>();
+  // What a drag holds: the bricks' keys, and the slots of the frames among them
+  private held: ReadonlySet<string> | undefined;
+  private readonly heldSlots = new Set<number>();
+  // Whether the frames above were told again since a frame changed holder or clip
+  private linked = true;
+
+  /**
+   * slotOf
+   *
+   * Args:    frame: a frame as a brick's parent names it; undefined, null or 0 for none
+   * Returns: its slot and one, made when it has none yet (its place comes with its chunk); 0 for
+   *          none
+   */
+  slotOf(frame: BrickFields['parent']): number {
+    if (frame === undefined || frame === null || frame === 0) {
+      return 0;
+    }
+
+    const id = typeof frame === 'number' ? frame : savedId(frame);
+    const known = id === undefined ? this.byRef.get(frame as string) : this.byId.get(id);
+
+    if (known !== undefined) {
+      return known + 1;
+    }
+
+    const slot = this.count;
+    this.count += 1;
+    this.grow();
+    // Nothing known of it: it clips nothing
+    this.data[slot * CLIP_FLOATS + 6] = -1;
+    this.written(slot);
+
+    if (id === undefined) {
+      this.byRef.set(frame as string, slot);
+    } else {
+      this.byId.set(id, slot);
+    }
+
+    return slot + 1;
+  }
+
+  /**
+   * slotFor
+   *
+   * Args:    key: a brick's; parent: the frame it is in
+   * Returns: the slot of the frame it is drawn within, and one; 0 for none, or while a drag holds
+   *          the brick and not its frame: it is then seen whole
+   */
+  slotFor(key: string, parent: BrickFields['parent']): number {
+    const slot = this.slotOf(parent);
+
+    return slot !== 0 && this.held?.has(key) === true && !this.heldSlots.has(slot - 1) ? 0 : slot;
+  }
+
+  /**
+   * setFrame
+   *
+   * Args:    key: a live brick's; fields: its state, null once deleted
+   * Purpose: its slot written again, when it is a frame or was one
+   */
+  setFrame(key: string, fields: BrickFields | null): void {
+    if (fields?.shape !== SHAPE_FRAME) {
+      const id = savedId(key);
+      const was = id === undefined ? this.byRef.get(key) : this.byId.get(id);
+
+      if (was !== undefined) {
+        this.hang(was, 0, false);
+      }
+
+      return;
+    }
+
+    const slot = this.slotOf(key) - 1;
+    this.place(slot, fields.x, fields.y, fields.width, fields.height, fields.look ?? 0);
+    this.hang(slot, this.slotFor(key, fields.parent), fields.clip === true);
+  }
+
+  /**
+   * identify
+   *
+   * Args:    key: a frame made here, by its reference; id: the id the API gave it
+   * Purpose: one slot, whichever name a brick gives its frame
+   */
+  identify(key: string, id: number): void {
+    const slot = this.byRef.get(key);
+
+    if (slot !== undefined && !this.byId.has(id)) {
+      this.byId.set(id, slot);
+    }
+  }
+
+  /**
+   * addChunk
+   *
+   * Args:    chunk: a chunk just loaded; live: whether a brick is in the live layer, which then
+   *          says what it is
+   * Purpose: the slots of its frames written
+   */
+  addChunk(
+    chunk: {
+      readonly cx: number;
+      readonly cy: number;
+      readonly instances: ArrayBuffer;
+      readonly ids: Uint32Array;
+      readonly parents?: ChunkParents | undefined;
+    },
+    live: (id: number) => boolean,
+  ): void {
+    const bytes = new Uint8Array(chunk.instances);
+    const shorts = new Uint16Array(chunk.instances);
+    const floats = new Float32Array(chunk.instances);
+    const { parents } = chunk;
+    // The parents are listed by increasing index, as the bricks are read
+    let entry = 0;
+
+    for (let i = 0; i < chunk.ids.length; i += 1) {
+      while (parents && (parents.index[entry] ?? Infinity) < i) {
+        entry += 1;
+      }
+
+      const id = chunk.ids[i] ?? 0;
+
+      if (shapeAt(bytes, i) !== SHAPE_FRAME || live(id)) {
+        continue;
+      }
+
+      const at = (i * INSTANCE_BYTES) / 4;
+      const slot = this.slotOf(id) - 1;
+      const own = parents?.index[entry] === i;
+      this.place(
+        slot,
+        chunk.cx * CHUNK_SIZE + (floats[at] ?? 0),
+        chunk.cy * CHUNK_SIZE + (floats[at + 1] ?? 0),
+        floats[at + 2] ?? 0,
+        floats[at + 3] ?? 0,
+        lookAt(shorts, i),
+      );
+      this.hang(
+        slot,
+        own ? this.slotOf(parents.id[entry]) : 0,
+        own && ((parents.placing[entry] ?? 0) & PLACING_CLIP) !== 0,
+      );
+    }
+  }
+
+  /**
+   * chunkSlots
+   *
+   * Args:    parents: a chunk's; count: its bricks
+   * Returns: the slot of each brick's frame and one, 0 for none; undefined when no frame holds any
+   */
+  chunkSlots(
+    parents: ChunkParents | undefined,
+    count: number,
+  ): Float32Array<ArrayBuffer> | undefined {
+    if (!parents?.id.some((id) => id !== 0)) {
+      return undefined;
+    }
+
+    const slots = new Float32Array(count);
+
+    for (let n = 0; n < parents.index.length; n += 1) {
+      slots[parents.index[n] ?? 0] = this.slotOf(parents.id[n]);
+    }
+
+    return slots;
+  }
+
+  /**
+   * hold
+   *
+   * Args:    keys: the bricks a drag moves, undefined once it is over
+   * Purpose: they are seen whole while they are dragged, out of the frames that stay where they
+   *          are; the owner writes the bricks held again, and the frames among them (setFrame)
+   */
+  hold(keys: ReadonlySet<string> | undefined): void {
+    this.held = keys;
+    this.heldSlots.clear();
+
+    for (const key of keys ?? []) {
+      const id = savedId(key);
+      const slot = id === undefined ? this.byRef.get(key) : this.byId.get(id);
+
+      if (slot !== undefined) {
+        this.heldSlots.add(slot);
+      }
+    }
+
+    this.structure += 1;
+  }
+
+  /**
+   * refresh
+   *
+   * Purpose: each slot's next clip above worked out again, when a frame changed holder or clip:
+   *          before `data` is read
+   */
+  refresh(): void {
+    if (this.linked) {
+      return;
+    }
+
+    this.linked = true;
+
+    for (let slot = 0; slot < this.count; slot += 1) {
+      let above = this.parents[slot] ?? 0;
+
+      for (let depth = 0; above !== 0 && depth < MAX_DEPTH; depth += 1) {
+        if (this.clips[above - 1] === 1) {
+          break;
+        }
+
+        above = this.parents[above - 1] ?? 0;
+      }
+
+      const next = above !== 0 && this.clips[above - 1] === 1 ? above : 0;
+
+      if (this.data[slot * CLIP_FLOATS + 7] !== next) {
+        this.data[slot * CLIP_FLOATS + 7] = next;
+        this.written(slot);
+      }
+    }
+  }
+
+  /**
+   * clean
+   *
+   * Purpose: what was written is on the GPU
+   */
+  clean(): void {
+    this.dirtyFrom = Infinity;
+    this.dirtyTo = 0;
+  }
+
+  /**
+   * clipsOf
+   *
+   * Args:    slot: a frame's and one, as slotFor gives it
+   * Returns: the outlines what it holds is seen through, the innermost first; none for most
+   */
+  clipsOf(slot: number): readonly ClipBox[] {
+    if (slot === 0 || this.clipping === 0) {
+      return NO_CLIPS;
+    }
+
+    this.refresh();
+    let at = this.clips[slot - 1] === 1 ? slot : (this.data[(slot - 1) * CLIP_FLOATS + 7] ?? 0);
+
+    if (at === 0) {
+      return NO_CLIPS;
+    }
+
+    const found: ClipBox[] = [];
+
+    while (at !== 0 && found.length < MAX_CLIPS) {
+      const p = (at - 1) * PLACE;
+      const x = this.places[p] ?? 0;
+      const y = this.places[p + 1] ?? 0;
+      found.push({
+        minX: x,
+        minY: y,
+        maxX: x + (this.places[p + 2] ?? 0),
+        maxY: y + (this.places[p + 3] ?? 0),
+        radius: this.places[p + 4] ?? 0,
+      });
+      at = this.data[(at - 1) * CLIP_FLOATS + 7] ?? 0;
+    }
+
+    return found;
+  }
+
+  /**
+   * shared
+   *
+   * Args:    a, b: the slots of the frames holding an arrow's two ends, and one
+   * Returns: that of the innermost frame holding both, 0 for none
+   */
+  shared(a: number, b: number): number {
+    const above = new Set<number>();
+
+    for (let at = a; at !== 0 && above.size < MAX_DEPTH; at = this.parents[at - 1] ?? 0) {
+      above.add(at);
+    }
+
+    let at = b;
+
+    for (let depth = 0; at !== 0 && depth < MAX_DEPTH; depth += 1) {
+      if (above.has(at)) {
+        return at;
+      }
+
+      at = this.parents[at - 1] ?? 0;
+    }
+
+    return 0;
+  }
+
+  /** The frames that clip, by their names: `#id`, or the reference they were made by. */
+  *clippingFrames(): IterableIterator<string> {
+    if (this.clipping === 0) {
+      return;
+    }
+
+    for (const [id, slot] of this.byId) {
+      if (this.clips[slot] === 1) {
+        yield `#${String(id)}`;
+      }
+    }
+
+    for (const [key, slot] of this.byRef) {
+      if (this.clips[slot] === 1) {
+        yield key;
+      }
+    }
+  }
+
+  // Where a frame is, and its corners
+  private place(
+    slot: number,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    look: number,
+  ): void {
+    const p = slot * PLACE;
+    const at = slot * CLIP_FLOATS;
+    const radius = clipRadius({ x, y, width, height }, look);
+
+    if (
+      this.places[p] === x &&
+      this.places[p + 1] === y &&
+      this.places[p + 2] === width &&
+      this.places[p + 3] === height &&
+      this.places[p + 4] === radius
+    ) {
+      return;
+    }
+
+    this.places[p] = x;
+    this.places[p + 1] = y;
+    this.places[p + 2] = width;
+    this.places[p + 3] = height;
+    this.places[p + 4] = radius;
+    const cellX = Math.floor(x / CLIP_CELL);
+    const cellY = Math.floor(y / CLIP_CELL);
+    this.data[at] = cellX;
+    this.data[at + 1] = cellY;
+    this.data[at + 2] = x - cellX * CLIP_CELL;
+    this.data[at + 3] = y - cellY * CLIP_CELL;
+    this.data[at + 4] = width;
+    this.data[at + 5] = height;
+    this.data[at + 6] = this.clips[slot] === 1 ? radius : -1;
+    this.written(slot);
+  }
+
+  // A slot changed
+  private written(slot: number): void {
+    this.dirtyFrom = Math.min(this.dirtyFrom, slot);
+    this.dirtyTo = Math.max(this.dirtyTo, slot + 1);
+    this.version += 1;
+  }
+
+  // The frame above a frame, and whether it clips
+  private hang(slot: number, parent: number, clip: boolean): void {
+    const was = this.clips[slot] === 1;
+
+    if ((this.parents[slot] ?? 0) === parent && was === clip) {
+      return;
+    }
+
+    this.parents[slot] = parent;
+    this.clips[slot] = clip ? 1 : 0;
+    this.clipping += (clip ? 1 : 0) - (was ? 1 : 0);
+    this.data[slot * CLIP_FLOATS + 6] = clip ? (this.places[slot * PLACE + 4] ?? 0) : -1;
+    this.linked = false;
+    this.written(slot);
+    this.structure += 1;
+  }
+
+  // Room for the slots in use, whole rows
+  private grow(): void {
+    if (this.count * CLIP_FLOATS <= this.data.length) {
+      return;
+    }
+
+    const size = this.parents.length * 2;
+    const data = new Float32Array(size * CLIP_FLOATS);
+    const places = new Float64Array(size * PLACE);
+    const parents = new Uint32Array(size);
+    const clips = new Uint8Array(size);
+    data.set(this.data);
+    places.set(this.places);
+    parents.set(this.parents);
+    clips.set(this.clips);
+    this.data = data;
+    this.places = places;
+    this.parents = parents;
+    this.clips = clips;
+  }
+}
+
+const NO_CLIPS: readonly ClipBox[] = [];
+
+// A saved brick's id from its key (`#id`), undefined for a reference
+function savedId(key: string): number | undefined {
+  return key.startsWith('#') ? Number(key.slice(1)) : undefined;
+}
+
+/**
+ * seenThrough
+ *
+ * Args:    clips: a brick's clips; x, y: a board point
+ * Returns: whether the brick is seen there
+ */
+export function seenThrough(clips: readonly ClipBox[], x: number, y: number): boolean {
+  return clips.every((clip) => clipHolds(clip, x, y));
+}
+
+/**
+ * seenRect
+ *
+ * Args:    clips: a brick's clips; box: the brick
+ * Returns: the rectangle it is seen in: its own, turned, within every clip's box; undefined when
+ *          none of it is seen
+ */
+export function seenRect(clips: readonly ClipBox[], box: Box): Rect | undefined {
+  const turned = turnedBox(box);
+
+  if (clips.length === 0) {
+    return turned;
+  }
+
+  const seen = { ...turned };
+
+  for (const clip of clips) {
+    seen.minX = Math.max(seen.minX, clip.minX);
+    seen.minY = Math.max(seen.minY, clip.minY);
+    seen.maxX = Math.min(seen.maxX, clip.maxX);
+    seen.maxY = Math.min(seen.maxY, clip.maxY);
+  }
+
+  return seen.minX < seen.maxX && seen.minY < seen.maxY ? seen : undefined;
+}
+
+/**
+ * cutBy
+ *
+ * Args:    clips: a brick's clips; box: the brick
+ * Returns: whether a part of its box is hidden: one of its corners lies outside a clip, whose
+ *          outline is convex
+ */
+export function cutBy(clips: readonly ClipBox[], box: Box): boolean {
+  if (clips.length === 0) {
+    return false;
+  }
+
+  const inner = {
+    x: box.x + INSET,
+    y: box.y + INSET,
+    width: Math.max(0, box.width - 2 * INSET),
+    height: Math.max(0, box.height - 2 * INSET),
+    angle: box.angle,
+  };
+
+  return corners(inner).some(({ x, y }) => !seenThrough(clips, x, y));
+}
+
+/**
+ * clipPolygon
+ *
+ * Args:    clips: a brick's clips; from: a convex polygon, clockwise on the screen, to cut; the
+ *          first clip's outline when left out
+ * Returns: the polygon seen through them all, its corners' arcs in CORNER_POINTS steps; empty when
+ *          nothing is
+ * Purpose: what the browser clips a text to, and a page card's tile: the clips are convex, so each
+ *          cuts the polygon left by the one before by its own edges (Sutherland–Hodgman)
+ */
+export function clipPolygon(
+  clips: readonly ClipBox[],
+  from?: readonly { x: number; y: number }[],
+): { x: number; y: number }[] {
+  const first = clips[0];
+  let left = from ? [...from] : first ? polygonOf(first) : [];
+
+  for (const clip of from ? clips : clips.slice(1)) {
+    const edges = polygonOf(clip);
+
+    for (let e = 0; e < edges.length && left.length > 0; e += 1) {
+      const a = edges[e] ?? { x: 0, y: 0 };
+      const b = edges[(e + 1) % edges.length] ?? a;
+      // Clockwise on the screen: inside is on the right of each edge
+      const side = (p: { x: number; y: number }): number =>
+        (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+      const next: { x: number; y: number }[] = [];
+
+      for (let i = 0; i < left.length; i += 1) {
+        const p = left[i] ?? a;
+        const q = left[(i + 1) % left.length] ?? a;
+        const dp = side(p);
+        const dq = side(q);
+
+        if (dp >= 0) {
+          next.push(p);
+        }
+
+        if (dp >= 0 !== dq >= 0) {
+          const t = dp / (dp - dq);
+          next.push({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t });
+        }
+      }
+
+      left = next;
+    }
+  }
+
+  return left.length < 3 ? [] : left;
+}
+
+// A clip's outline as a polygon, clockwise on the screen from its top left
+function polygonOf(clip: ClipBox): { x: number; y: number }[] {
+  const { minX, minY, maxX, maxY, radius } = clip;
+
+  if (radius <= 0) {
+    return [
+      { x: minX, y: minY },
+      { x: maxX, y: minY },
+      { x: maxX, y: maxY },
+      { x: minX, y: maxY },
+    ];
+  }
+
+  const centres = [
+    { x: minX + radius, y: minY + radius },
+    { x: maxX - radius, y: minY + radius },
+    { x: maxX - radius, y: maxY - radius },
+    { x: minX + radius, y: maxY - radius },
+  ];
+
+  return centres.flatMap((centre, quarter) =>
+    Array.from({ length: CORNER_POINTS + 1 }, (_, i) => {
+      const angle = Math.PI + (quarter + i / CORNER_POINTS) * (Math.PI / 2);
+      return { x: centre.x + radius * Math.cos(angle), y: centre.y + radius * Math.sin(angle) };
+    }),
+  );
+}

@@ -17,6 +17,7 @@ use applied_contracts::chunk::{CHUNK_SIZE, PREVIEW_TILE_PX, decode_chunk};
 use applied_contracts::numbers::json_f32;
 use applied_contracts::stroke::to_base64;
 use applied_server::bake::{bake_board, bake_preview, sort_into_chunks};
+use applied_server::clips::Clips;
 use applied_server::http::App;
 use applied_server::png::decode_png;
 use applied_server::rebake::ChunksBaked;
@@ -759,9 +760,13 @@ fn paints_the_tiles_of_the_chunks_baked_into_the_preview_with_the_last_bakes_rev
 
         let after = describe(&app).await;
         let connection = board.connect();
-        let whole = bake_preview(&read_all_bricks(&connection), &Paints::default())
-            .expect("baked")
-            .expect("a preview");
+        let whole = bake_preview(
+            &read_all_bricks(&connection),
+            &Clips::default(),
+            &Paints::default(),
+        )
+        .expect("baked")
+        .expect("a preview");
 
         assert_eq!(after["preview"]["rev"], json!(1));
         assert!(same_pixels(&stored_preview(&connection), &whole.png));
@@ -1419,9 +1424,13 @@ fn paints_again_every_tile_a_brick_covered_and_covers_moved_across_a_chunks_edge
             assert!(dirty.contains(&place), "{place:?} not in {dirty:?}");
         }
         assert!(alone.bake_preview());
-        let whole = bake_preview(&read_all_bricks(&connection), &Paints::default())
-            .expect("baked")
-            .expect("a preview");
+        let whole = bake_preview(
+            &read_all_bricks(&connection),
+            &Clips::default(),
+            &Paints::default(),
+        )
+        .expect("baked")
+        .expect("a preview");
         // The seed's ellipses fill the palette with their edges' shades: a colour the patch lacks
         // is painted with the nearest one the palette holds, and a whole bake fits its colours anew (20
         // levels apart at most on 3 pixels of a million, measured; docs/specs/page-settings.md)
@@ -1479,9 +1488,13 @@ fn keeps_a_brick_turned_and_paints_again_every_tile_its_turned_box_covered() {
 
         // The patched preview is the whole one, the turned box painted where it overhangs
         assert!(alone.bake_preview());
-        let whole = bake_preview(&read_all_bricks(&connection), &Paints::default())
-            .expect("baked")
-            .expect("a preview");
+        let whole = bake_preview(
+            &read_all_bricks(&connection),
+            &Clips::default(),
+            &Paints::default(),
+        )
+        .expect("baked")
+        .expect("a preview");
         assert!(pixels_within(&stored_preview(&connection), &whole.png, 20));
 
         // Moved far away, the tiles its turned box covered are painted again
@@ -1493,9 +1506,13 @@ fn keeps_a_brick_turned_and_paints_again_every_tile_its_turned_box_covered() {
         let marked = dirty(&connection);
         assert!(marked.contains(&(0, 0)), "(0, 0) not in {marked:?}");
         assert!(alone.bake_preview());
-        let whole = bake_preview(&read_all_bricks(&connection), &Paints::default())
-            .expect("baked")
-            .expect("a preview");
+        let whole = bake_preview(
+            &read_all_bricks(&connection),
+            &Clips::default(),
+            &Paints::default(),
+        )
+        .expect("baked")
+        .expect("a preview");
         assert!(pixels_within(&stored_preview(&connection), &whole.png, 16));
 
         // A frame is not turned
@@ -1565,9 +1582,13 @@ fn bakes_a_brick_of_30_000_units_and_paints_again_every_tile_it_covers() {
             );
             alone.bake();
             assert!(alone.bake_preview());
-            let whole = bake_preview(&read_all_bricks(&connection), &Paints::default())
-                .expect("baked")
-                .expect("a preview");
+            let whole = bake_preview(
+                &read_all_bricks(&connection),
+                &Clips::default(),
+                &Paints::default(),
+            )
+            .expect("baked")
+            .expect("a preview");
             assert!(pixels_within(&stored_preview(&connection), &whole.png, 40));
         }
 
@@ -1599,9 +1620,13 @@ fn bakes_the_whole_preview_when_no_chunk_baked_is_recorded() {
 
         assert!(alone.bake_preview());
 
-        let whole = bake_preview(&read_all_bricks(&connection), &Paints::default())
-            .expect("baked")
-            .expect("a preview");
+        let whole = bake_preview(
+            &read_all_bricks(&connection),
+            &Clips::default(),
+            &Paints::default(),
+        )
+        .expect("baked")
+        .expect("a preview");
         assert_eq!(stored_preview(&connection), whole.png);
     });
 }

@@ -72,6 +72,7 @@ type Row = Record<
   // Only in the case of children (docs/specs/layouts-without-limits.md)
   parent?: number;
   absolute?: number;
+  clip?: number;
 };
 
 const read = <T>(name: string): T[] =>
@@ -139,6 +140,7 @@ describe('the shared fixtures', () => {
         bricks.strokeColor[i] = row.strokeColor ?? NO_STROKE_COLOR;
         bricks.parent[i] = row.parent ?? 0;
         bricks.absolute[i] = row.absolute ?? 0;
+        bricks.clip[i] = row.clip ?? 0;
         bricks.text[i] = row.text;
         bricks.points[i] = bytesOf(row.points);
         bricks.groups[i] = row.groups;
@@ -166,6 +168,7 @@ describe('the shared fixtures', () => {
         'strokeColor',
         'parent',
         'absolute',
+        'clip',
       ] as const) {
         expect(Array.from(back[key]), `${fixture.name}: ${key}`).toEqual(Array.from(bricks[key]));
       }

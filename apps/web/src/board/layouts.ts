@@ -474,8 +474,11 @@ export class Layouts {
     if (!target) {
       this.released = new Set(
         roots.filter((key) => {
+          // Out of a layout: one dragged in a frame without any stays in it while it touches it
           const fields = world.fieldsOf(key);
-          return fields !== undefined && flows(fields);
+          const frame = world.frameKeyOf(fields?.parent);
+          const own = frame === undefined ? undefined : world.fieldsOf(frame);
+          return fields !== undefined && (own?.layout ?? 0) !== 0 && flows(fields);
         }),
       );
       return [];

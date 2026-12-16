@@ -40,6 +40,7 @@ import {
 import {
   createBricksKit,
   createChunkMesh,
+  destroyChunkMesh,
   createLiveMesh,
   createShadowMesh,
   liveGeometry,
@@ -65,6 +66,7 @@ import {
 } from './board-strokes.js';
 import { Pencil } from './pencil.js';
 import {
+  holdStrokes,
   keepStroke,
   pointsOf,
   StrokeStrip,
@@ -90,6 +92,7 @@ import {
 import { nextChunks } from './chunk-queue.js';
 import { chunkKey, INSTANCE_BYTES } from './gpu-layout.js';
 import { frameWork, SQUARES_MIN_SCALE, type Place } from './levels.js';
+import { boardClips } from './clips-glsl.js';
 import { brickAt, bricksMeeting, bricksWithin, type Hit } from './hit-test.js';
 import { LiveLayer, writeLiveInstance } from './live-layer.js';
 import type { Rect } from './rect.js';
@@ -917,8 +920,7 @@ export class BoardRenderer {
     this.texts.remove(key);
     this.chunksVersion += 1;
     this.live.removeChunk(key);
-    chunk.mesh.geometry.getBuffer('aRect').destroy();
-    chunk.mesh.destroy();
+    destroyChunkMesh(this.kit, chunk.mesh);
 
     for (const strokes of chunk.strokes) {
       destroyStrokeMesh(strokes);
@@ -951,12 +953,11 @@ export class BoardRenderer {
     // One brick of size 0: covering nothing, drawn transparent
     const mesh = createChunkMesh(this.kit, new ArrayBuffer(INSTANCE_BYTES), new Uint32Array(1));
     // A strip of four vertices at one point, of no width: no area
-    const strokes = createStrokeMesh(this.strokesKit, new Float32Array(4 * 5), false);
+    const strokes = createStrokeMesh(this.strokesKit, new Float32Array(STROKE_VERTEX_BYTES), false);
     sprite.position.set(-10, -10);
     warm.addChild(sprite, mesh, strokes);
     this.gl.render(warm);
-    mesh.geometry.getBuffer('aRect').destroy();
-    mesh.geometry.getBuffer('aRank').destroy();
+    destroyChunkMesh(this.kit, mesh);
     strokes.geometry.getBuffer('aCentre').destroy();
     warm.destroy({ children: true });
   }
@@ -1079,6 +1080,8 @@ export class BoardRenderer {
     // The text being written is the field's, not drawn
     this.live.edited = this.selection.editing;
     this.refreshInsides();
+    // What a drag moves is seen whole, out of the frames it came from
+    this.live.hold(this.selection.carried);
     const main = this.view;
     this.overlay.update(
       this.selection,
@@ -1194,6 +1197,8 @@ export class BoardRenderer {
       }
     }
 
+    // What the frames cut (docs/specs/layouts-without-limits.md, step 3), read by every program below
+    boardClips.setView(this.view, viewport, this.gl.resolution);
     const gridShown =
       this.grid?.update(this.view, viewport, this.looks.get(level) ?? DEFAULT_LOOK) ?? false;
     const liveShown = this.drawLive(viewport);
@@ -1222,6 +1227,7 @@ export class BoardRenderer {
     this.stats.iconsDrawn = this.icons.drawn;
     this.stats.iconCells = this.icons.cells;
     const arrowsShown = this.drawArrows(viewport);
+    boardClips.setTable(this.live.clips);
     // The page cards' tiles, and inside a page the card it was entered through while its chunks
     // load, or fading out after a swap in by the zoom (docs/specs/page-cards-tile.md)
     const fade = Math.max(0, 1 - (performance.now() - this.fadeStart) / ENTER_FADE_MS);
@@ -1238,6 +1244,9 @@ export class BoardRenderer {
       work.squares.some((place) => !this.meshes.has(chunkKey(place.cx, place.cy))),
       fade,
       this.selection.editing,
+      this.live.clips.clipping === 0
+        ? undefined
+        : (card) => this.live.clipsAt(card, this.editor.fieldsOf(card)?.parent),
     );
 
     if (!this.fontAsked && (this.texts.wanted(this.view.scale) || this.selection.editing)) {
@@ -1530,7 +1539,7 @@ export class BoardRenderer {
         height: fields.height,
         angle: fields.angle,
       };
-      strip.add(box, points, fields.color, brick.rank);
+      strip.add(box, points, fields.color, brick.rank, brick.clip);
     }
 
     const drawing = this.pencil.drawing;
@@ -1574,6 +1583,7 @@ export class BoardRenderer {
     arrows.setArea(
       this.view.scale >= SQUARES_MIN_SCALE ? visibleRect(this.view, viewport) : undefined,
     );
+    this.editor.clipArrows();
     arrows.update();
 
     if (arrows.dirty) {
@@ -1791,19 +1801,28 @@ export class BoardRenderer {
           this.editor.imageAverages.set(hash, next.chunk.images?.averages[i] ?? 0);
         });
       }
-      const mesh = createChunkMesh(this.kit, instances, order);
+      // The frames its bricks are drawn within: which slots only the page knows
+      const frames = this.live.clips.chunkSlots(next.chunk.parents, ids.length);
+
+      if (frames && next.chunk.strokes) {
+        holdStrokes(next.chunk.strokes, next.chunk.points, frames);
+      }
+
+      const mesh = createChunkMesh(this.kit, instances, order, frames);
       // The bricks drawn first, in any order: the depth test ranks them by their orders
       // (docs/specs/stacking-order.md)
       mesh.zIndex = 0;
       this.gl.buffer.updateBuffer(mesh.geometry.getBuffer('aRect'));
       this.gl.buffer.updateBuffer(mesh.geometry.getBuffer('aRank'));
+      this.gl.buffer.updateBuffer(mesh.geometry.getBuffer('aClip'));
       mesh.visible = false;
       this.squareLayer.addChild(mesh);
       const strokes = this.addStrokes(next.chunk.strokes);
       const strokeBytes = next.chunk.strokes
         ? next.chunk.strokes.pen.byteLength + next.chunk.strokes.highlighter.byteLength
         : 0;
-      const shadows = this.addShadows(next.chunk);
+      const shadows = this.addShadows(next.chunk, frames);
+      const frameBytes = frames?.byteLength ?? 0;
       const shadowBytes = shadows?.gathered.instances.byteLength ?? 0;
       this.meshes.set(next.key, {
         place: next.place,
@@ -1811,10 +1830,10 @@ export class BoardRenderer {
         strokes,
         shadows,
         count: instances.byteLength / INSTANCE_BYTES,
-        // Its instances, its ranks (float32, one a brick), its strokes and its shadows
-        bytes: instances.byteLength + order.byteLength + strokeBytes + shadowBytes,
+        // Its instances, its ranks and its frames (float32, one a brick), its strokes and its shadows
+        bytes: instances.byteLength + order.byteLength + frameBytes + strokeBytes + shadowBytes,
       });
-      this.texts.add(next.place, next.chunk);
+      this.texts.add(next.place, next.chunk, frames);
       this.chunksVersion += 1;
       // The live bricks it holds hidden in it, before its first frame
       this.live.addChunk({
@@ -1834,6 +1853,7 @@ export class BoardRenderer {
         insides: next.chunk.insides,
         layouts: next.chunk.layouts,
         parents: next.chunk.parents,
+        frames,
         extras: next.chunk.extras,
         textColors: next.chunk.textColors,
         large: next.chunk.large,
@@ -1843,7 +1863,8 @@ export class BoardRenderer {
       this.loaded.add(next.key);
       this.loadedRevs.set(next.key, next.place.rev);
       this.stats.loadedChunks = this.loaded.size;
-      this.stats.gpuBytes += instances.byteLength + order.byteLength + strokeBytes + shadowBytes;
+      this.stats.gpuBytes +=
+        instances.byteLength + order.byteLength + frameBytes + strokeBytes + shadowBytes;
       this.settle();
     } while (performance.now() - start < UPLOAD_BUDGET_MS);
   }
@@ -1873,8 +1894,8 @@ export class BoardRenderer {
 
   // A chunk's shadows' mesh, when it has some (docs/specs/shadow-and-image-fill.md), its buffer
   // uploaded now
-  private addShadows(chunk: LoadedChunk): DrawnShadows | undefined {
-    const gathered = gatherShadows(chunk);
+  private addShadows(chunk: LoadedChunk, frames?: Float32Array): DrawnShadows | undefined {
+    const gathered = gatherShadows(chunk, frames);
 
     if (!gathered) {
       return undefined;

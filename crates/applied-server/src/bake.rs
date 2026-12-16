@@ -15,6 +15,7 @@ use applied_contracts::chunk::{
 use flate2::Compression;
 use flate2::write::GzEncoder;
 
+use crate::clips::Clips;
 use crate::db::DbError;
 use crate::palette::{to_given_palette, to_preview_image};
 use crate::png::{FAST, SMALLEST, decode_png, encode_png};
@@ -110,8 +111,9 @@ pub fn bake_board(bricks: &Bricks) -> Result<(Vec<BakedChunk>, BakedPreview), Db
         places.push((0, 0));
     }
 
+    let clips = Clips::of_board(bricks);
     // A board baked whole is a new one, painted in the theme's colours: it holds none of its own
-    let preview = preview_atlas(bricks, &Paints::default(), &cells, &places)?
+    let preview = preview_atlas(bricks, &clips, &Paints::default(), &cells, &places)?
         .ok_or("The bake gave no preview.")?;
 
     Ok((baked, preview))
@@ -143,13 +145,17 @@ pub fn gzip(bytes: &[u8], level: u32) -> Result<Vec<u8>, DbError> {
 
 /// bake_preview
 ///
-/// Args:    bricks: the board, in id order (their places, sizes and fills read); paints: its
-/// colours (docs/specs/free-values.md)
+/// Args:    bricks: the board, in id order (their places, sizes and fills read); clips: theirs
+/// (clips.rs); paints: its colours (docs/specs/free-values.md)
 /// Returns: its preview atlas, None for no brick
-pub fn bake_preview(bricks: &Bricks, paints: &Paints) -> Result<Option<BakedPreview>, DbError> {
+pub fn bake_preview(
+    bricks: &Bricks,
+    clips: &Clips,
+    paints: &Paints,
+) -> Result<Option<BakedPreview>, DbError> {
     let cells = cells_in_drawing_order(bricks, &sort_into_chunks(bricks));
 
-    preview_atlas(bricks, paints, &cells, &preview_chunks(bricks))
+    preview_atlas(bricks, clips, paints, &cells, &preview_chunks(bricks))
 }
 
 /// patch_preview
@@ -158,6 +164,7 @@ pub fn bake_preview(bricks: &Bricks, paints: &Paints) -> Result<Option<BakedPrev
 ///   - preview: the atlas as baked last
 ///   - bricks:  in id order, the bricks of the chunks given and of those left, above and
 ///     above-left of them
+///   - clips:   theirs (clips.rs)
 ///   - paints:  the board's colours (docs/specs/free-values.md)
 ///   - places:  the chunks whose tile to paint again
 ///
@@ -167,6 +174,7 @@ pub fn bake_preview(bricks: &Bricks, paints: &Paints) -> Result<Option<BakedPrev
 pub fn patch_preview(
     preview: &BakedPreview,
     bricks: &Bricks,
+    clips: &Clips,
     paints: &Paints,
     places: &[(i64, i64)],
 ) -> Result<Option<BakedPreview>, DbError> {
@@ -187,7 +195,7 @@ pub fn patch_preview(
             continue;
         }
 
-        let tile = preview_tile(bricks, paints, &cells, cx, cy);
+        let tile = preview_tile(bricks, clips, paints, &cells, cx, cy);
         let column = cx - preview.cx;
         let row = cy - preview.cy;
 
@@ -223,6 +231,7 @@ pub fn patch_preview(
 // seen through (the page's background shows under it); None when there is no place
 fn preview_atlas(
     bricks: &Bricks,
+    clips: &Clips,
     paints: &Paints,
     cells: &Cells,
     places: &[(i64, i64)],
@@ -248,7 +257,7 @@ fn preview_atlas(
     let mut atlas = vec![0u8; width * height * CHANNELS];
 
     for &(px, py) in places {
-        let Some(tile) = preview_tile(bricks, paints, cells, px, py) else {
+        let Some(tile) = preview_tile(bricks, clips, paints, cells, px, py) else {
             continue;
         };
 
@@ -310,6 +319,7 @@ fn preview_chunks(bricks: &Bricks) -> Vec<(i64, i64)> {
 // TILES_A_PREVIEW tiles a side are left, then joined; None when nothing lies on it
 fn preview_tile(
     bricks: &Bricks,
+    clips: &Clips,
     paints: &Paints,
     cells: &Cells,
     cx: i64,
@@ -339,6 +349,7 @@ fn preview_tile(
             reaching.sort_by_key(|&i| cells.rank[i as usize]);
             level.push(paint_tile(
                 &bricks.subset_shapes(&reaching),
+                &clips.picked(&reaching),
                 paints,
                 gx as f64 * CELL_SIZE,
                 gy as f64 * CELL_SIZE,
@@ -505,10 +516,12 @@ mod tests {
         let mut moved = bricks.clone();
         moved.x[0] = 5_000.0;
         let paints = Paints::default();
-        let patched = patch_preview(&preview, &moved, &paints, &[(0, 0)])
+        let patched = patch_preview(&preview, &moved, &Clips::default(), &paints, &[(0, 0)])
             .unwrap()
             .unwrap();
-        let whole = bake_preview(&moved, &paints).unwrap().unwrap();
+        let whole = bake_preview(&moved, &Clips::default(), &paints)
+            .unwrap()
+            .unwrap();
         let (a, _, _) = decode_png(&patched.png).unwrap();
         let (b, _, _) = decode_png(&whole.png).unwrap();
         let (a_looks, b_looks) = (a.over(BOARD_BACKGROUND), b.over(BOARD_BACKGROUND));
@@ -525,9 +538,15 @@ mod tests {
         let mut far = bricks.clone();
         far.x[0] = 200_000.0;
         assert!(
-            patch_preview(&preview, &far, &Paints::default(), &[(6, 0)])
-                .unwrap()
-                .is_none()
+            patch_preview(
+                &preview,
+                &far,
+                &Clips::default(),
+                &Paints::default(),
+                &[(6, 0)]
+            )
+            .unwrap()
+            .is_none()
         );
     }
 }

@@ -90,7 +90,7 @@ describe('LiveLayer', () => {
     const live = instance(layer.instances, 0, LIVE);
     expect(live.slice(0, 4)).toEqual([CHUNK_SIZE + 500, 700, 120, 60]);
     // Its rank: its order, its baked copy's
-    expect(live[LIVE - 1]).toBe(1_001);
+    expect(live[LIVE - 2]).toBe(1_001);
 
     // Undone: the live brick leaves, its baked copy is back
     layer.remove(keyOf(9));
@@ -127,7 +127,7 @@ describe('LiveLayer', () => {
     layer.put(keyOf(12), 12, null, 3);
 
     expect(layer.count).toBe(1);
-    expect(instance(layer.instances, 0, LIVE)[LIVE - 1]).toBe(5_000);
+    expect(instance(layer.instances, 0, LIVE)[LIVE - 2]).toBe(5_000);
     expect(instance(new Float32Array(baked.instances), 2, CHUNK).slice(2, 4)).toEqual([0, 0]);
     expect(layer.get(keyOf(12))?.seq).toBe(3);
   });
@@ -136,14 +136,14 @@ describe('LiveLayer', () => {
     const layer = new LiveLayer();
     layer.put(keyOf(4), 4, fields(10, 10), 0);
 
-    expect(instance(layer.instances, 0, LIVE)[LIVE - 1]).toBe(5_000);
+    expect(instance(layer.instances, 0, LIVE)[LIVE - 2]).toBe(5_000);
 
     const baked = chunk();
     layer.addChunk(baked);
 
     // Its rank is its own order, whatever its baked copy's (docs/specs/stacking-order.md)
     expect(instance(new Float32Array(baked.instances), 0, CHUNK).slice(2, 4)).toEqual([0, 0]);
-    expect(instance(layer.instances, 0, LIVE)[LIVE - 1]).toBe(5_000);
+    expect(instance(layer.instances, 0, LIVE)[LIVE - 2]).toBe(5_000);
   });
 
   it('gives back a baked brick’s two colours, its border’s only when it has its own (docs/specs/stroke-colour.md)', () => {

@@ -26,6 +26,7 @@ import {
 } from 'pixi.js';
 import { LIVE_INSTANCE_BYTES } from './board-bricks.js';
 import { PictureFills, type FilledBox } from './board-picture-fills.js';
+import { clippedFragment, clippedVertex, clipResources } from './clips-glsl.js';
 import { DEPTH_GLSL } from './depth.js';
 import {
   angleAt,
@@ -41,8 +42,9 @@ import { isImage, type BakedChunk, type LiveLayer } from './live-layer.js';
 import { boardPaints, PALETTES_GLSL } from './palette-glsl.js';
 import type { Rect } from './rect.js';
 
-/** The bytes of a picture's instance: its box, angle, rank, average colour and border. */
-export const IMAGE_INSTANCE_BYTES = 32;
+/** The bytes of a picture's instance: its box, angle, rank, average colour, border and the slot of
+ * the frame it is drawn within (clips.ts). */
+export const IMAGE_INSTANCE_BYTES = 36;
 const IMAGE_FLOATS = IMAGE_INSTANCE_BYTES / 4;
 
 /** The pictures drawn with their texture at most, one draw each; the others in their colour. */
@@ -62,7 +64,7 @@ const QUAD_CORNERS = Float32Array.of(0, 0, 1, 0, 1, 1, 0, 1);
 const QUAD_TRIANGLES = Uint16Array.of(0, 1, 2, 0, 2, 3);
 
 // The vertex shader: the brick's box widened by a pixel, turned about its centre, at its depth
-const VERTEX = /* glsl */ `#version 300 es
+const VERTEX = clippedVertex(/* glsl */ `#version 300 es
 in vec2 aPosition;
 in vec4 aRect;
 in float aAngle;
@@ -107,12 +109,13 @@ void main() {
   vBorder = float(border) * 0.5;
   vInk = paintAt(COLOR_ROW, int(aStyle.g * 255.0 + 0.5)).rgb;
 }
-`;
+`);
 
 // The fragment shader, its colours premultiplied: inside the border, the picture (its texture,
 // or its average colour); the border over it in the brick's colour. A pixel wholly seen through
 // is left out, so what lies under it shows
-const fragment = (textured: boolean): string => /* glsl */ `#version 300 es
+const fragment = (textured: boolean): string =>
+  clippedFragment(/* glsl */ `#version 300 es
 in vec2 vLocal;
 in vec2 vUv;
 flat in vec2 vHalf;
@@ -138,7 +141,7 @@ void main() {
 
   finalColor = color;
 }
-`;
+`);
 
 /**
  * ImageItem
@@ -158,6 +161,8 @@ interface ImageItem {
   color: number;
   hash: string;
   average: number;
+  /** The slot of the frame it is drawn within (clips.ts). */
+  clip: number;
 }
 
 // A chunk's instances as floats, bytes, shorts and words, and its boxes whose picture is contained
@@ -214,6 +219,7 @@ export class BoardImages {
     color: 0,
     hash: '',
     average: 0,
+    clip: 0,
   };
   private flatCount = 0;
   private texturedCount = 0;
@@ -226,6 +232,7 @@ export class BoardImages {
     x: 0,
     y: 0,
     order: 0,
+    clip: 0,
     average: 0,
     spanX: 1,
     spanY: 1,
@@ -326,6 +333,7 @@ export class BoardImages {
       item.color = lineColorOf(fields);
       item.hash = fields.image;
       item.average = this.averages.get(fields.image) ?? 0xdde1e6;
+      item.clip = brick.clip;
 
       if (isImage(fields)) {
         this.draw(item);
@@ -419,6 +427,7 @@ export class BoardImages {
       item.color = bytes[at * 4 + COLOR_OFFSET] ?? 0;
       item.hash = images.hashes[picture] ?? '';
       item.average = images.averages[picture] ?? 0;
+      item.clip = chunk.frames?.[i] ?? 0;
 
       if (shapeAt(bytes, i) === SHAPE_IMAGE) {
         this.draw(item);
@@ -454,6 +463,7 @@ export class BoardImages {
     box.x = item.x;
     box.y = item.y;
     box.average = item.average;
+    box.clip = item.clip;
     box.spanX = span.x;
     box.spanY = span.y;
     this.fills.add(box, texture);
@@ -600,6 +610,7 @@ export class BoardImages {
         aRank: instanced('float32', 20),
         aAverage: instanced('unorm8x4', 24),
         aStyle: instanced('unorm8x4', 28),
+        aClip: instanced('float32', 32),
       },
       indexBuffer: this.triangles,
       instanceCount: count,
@@ -611,9 +622,13 @@ export class BoardImages {
             uImage: texture.source,
             uSampler: texture.source.style,
             uPalette: boardPaints.source,
+            ...clipResources(),
           },
         })
-      : new Shader({ glProgram: this.flatProgram, resources: { uPalette: boardPaints.source } });
+      : new Shader({
+          glProgram: this.flatProgram,
+          resources: { uPalette: boardPaints.source, ...clipResources() },
+        });
     // Tested and written, as a brick is: a picture covers what lies under it
     const state = State.for2d();
     state.depthTest = true;
@@ -626,7 +641,7 @@ export class BoardImages {
 }
 
 // A picture's instance written at `at`: its box, angle, rank, then its average colour and its
-// border and colour as bytes
+// border and colour as bytes, and its frame's slot
 function writeItem(target: Float32Array, bytes: Uint8Array, at: number, item: ImageItem): void {
   target[at] = item.x;
   target[at + 1] = item.y;
@@ -643,6 +658,7 @@ function writeItem(target: Float32Array, bytes: Uint8Array, at: number, item: Im
   bytes[b + 5] = item.color;
   bytes[b + 6] = 0;
   bytes[b + 7] = 0;
+  target[at + 8] = item.clip;
 }
 
 // The instance a textured mesh held, to tell whether it changed

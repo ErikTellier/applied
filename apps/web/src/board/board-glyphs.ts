@@ -29,9 +29,10 @@ import {
   type TextureSource,
   UniformGroup,
 } from 'pixi.js';
+import { clippedFragment, clippedVertex, clipResources } from './clips-glsl.js';
 import { DEPTH_GLSL } from './depth.js';
 import { boardPaints, PALETTES_GLSL } from './palette-glsl.js';
-import { COLOR_STEP, GLYPH_FLOATS, GLYPH_RANK, PAGE_STEP } from './text-glyphs.js';
+import { COLOR_STEP, GLYPH_CLIP, GLYPH_FLOATS, GLYPH_RANK, PAGE_STEP } from './text-glyphs.js';
 import { TITLE_MAX_GROWTH, TITLE_MIN_PX } from './text-layout.js';
 
 // The quad's corners (a unit square) and its two triangles
@@ -43,7 +44,7 @@ const GLYPH_BYTES = GLYPH_FLOATS * 4;
 // The title sizes, for the vertex shader
 const TEXT_SIZES_GLSL = TEXT_SIZES.map((size) => size.toFixed(1)).join(', ');
 
-const VERTEX = /* glsl */ `#version 300 es
+const VERTEX = clippedVertex(/* glsl */ `#version 300 es
 in vec2 aPosition;
 in vec4 aGlyph;
 in vec4 aUv;
@@ -120,10 +121,10 @@ void main() {
   );
   vUv = mix(uv.xy, uv.zw, aPosition);
 }
-`;
+`);
 
 // The field's value on the outline: 1 - SDF_CUTOFF (brick-font.ts)
-const FRAGMENT = /* glsl */ `#version 300 es
+const FRAGMENT = clippedFragment(/* glsl */ `#version 300 es
 precision highp float;
 
 in vec2 vUv;
@@ -190,7 +191,7 @@ void main() {
   float inked = coverage * vInk.a;
   finalColor = vec4(vInk.rgb * inked, inked);
 }
-`;
+`);
 
 /**
  * GlyphsKit
@@ -295,6 +296,7 @@ export function createGlyphMesh(
       aUv: instance('float32x4', 16),
       aRank: instance('float32', GLYPH_RANK * 4),
       aTurn: instance('float32x3', (GLYPH_RANK + 1) * 4),
+      aClip: instance('float32', GLYPH_CLIP * 4),
     },
     indexBuffer: kit.triangles,
     instanceCount: glyphs.length / GLYPH_FLOATS,
@@ -307,6 +309,7 @@ export function createGlyphMesh(
       uPalette: boardPaints.source,
       text: kit.colour,
       zoom: kit.zoom,
+      ...clipResources(),
     },
   });
   const state = State.for2d();

@@ -244,6 +244,15 @@ describe('Layouts while dragging', () => {
     expect([...layouts.released]).toEqual(['#2']);
   });
 
+  it('lets a brick dragged in a frame without a layout stay in it', () => {
+    const layouts = new Layouts();
+    const page = table();
+    page['#1'] = { ...brick(page['#1']), layout: 0 };
+    layouts.floating = { keys: new Set(['#2']), x: 900, y: 900 };
+    layouts.land(world(page));
+    expect([...layouts.released]).toEqual([]);
+  });
+
   it('puts a brick dropped on a slot in that frame, and opens none for its own absolute child', () => {
     const layouts = new Layouts();
     const page: Record<string, BrickFields> = {

@@ -23,6 +23,7 @@ import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import type { BrickFields } from '@applied/contracts/change';
 import { opacityOf } from '@applied/contracts/look';
 import { extraIndexAt, textAt, type TextBlock } from './chunk-load.js';
+import { seenRect, seenThrough, type ClipBox } from './clips.js';
 import {
   angleAt,
   holds,
@@ -35,7 +36,7 @@ import {
 import { largeMeet } from './large-bricks.js';
 import { keyOf, type BakedChunk } from './live-layer.js';
 import type { Rect } from './rect.js';
-import { turnedBox, unturned, type Box } from './rotation.js';
+import { unturned, type Box } from './rotation.js';
 import { pointsOf, strokeDistance } from './stroke-shape.js';
 import { faceOf } from './text-faces.js';
 import { TITLE_REACH, titleBox, titleGrowth, type Measure } from './text-layout.js';
@@ -195,7 +196,10 @@ function hides(
  * Fields:
  *   - chunkAt(cx, cy): the loaded chunk there, if any
  *   - loadedChunks:    every loaded chunk
- *   - live:            the live bricks: their key, their state (null once deleted), their rank
+ *   - all:             the live bricks: their key, their state (null once deleted), their rank
+ *   - clips:           whether some frame clips what it holds
+ *                      (docs/specs/layouts-without-limits.md, step 3), then the outlines a live
+ *                      brick, or a chunk's by its index, is seen through: what they cut is not met
  */
 export interface HitSource {
   chunkAt: (cx: number, cy: number) => BakedChunk | undefined;
@@ -203,7 +207,21 @@ export interface HitSource {
   /** The loaded chunks with large bricks, looked at wherever they are. */
   largeChunks?: () => Iterable<BakedChunk>;
   readonly all: Iterable<{ key: string; fields: BrickFields | null; rank: number }>;
+  readonly clips?: { readonly clipping: number };
+  clipsAt?: (key: string, parent: BrickFields['parent']) => readonly ClipBox[];
+  clipsIn?: (chunk: BakedChunk, index: number) => readonly ClipBox[];
 }
+
+const NO_CLIPS: readonly ClipBox[] = [];
+
+// What reads the clips of a chunk's bricks; undefined when no frame clips, which then costs nothing
+const chunkClips = (source: HitSource, chunk: BakedChunk): HitSource['clipsIn'] =>
+  (source.clips?.clipping ?? 0) > 0 && chunk.frames ? source.clipsIn?.bind(source) : undefined;
+
+const liveClips = (
+  source: HitSource,
+  brick: { key: string; fields: BrickFields | null },
+): readonly ClipBox[] => source.clipsAt?.(brick.key, brick.fields?.parent) ?? NO_CLIPS;
 
 /**
  * Hit
@@ -278,7 +296,13 @@ function seenAt(source: HitSource, x: number, y: number, reach: FrameReach): Fou
         continue;
       }
 
-      const hit = topInChunk(chunk, x - ax * CHUNK_SIZE, y - ay * CHUNK_SIZE, reach);
+      const hit = topInChunk(
+        chunk,
+        x - ax * CHUNK_SIZE,
+        y - ay * CHUNK_SIZE,
+        reach,
+        chunkClips(source, chunk),
+      );
 
       if (hit && (!top || hit.rank > top.rank)) {
         top = hit;
@@ -300,7 +324,7 @@ function seenAt(source: HitSource, x: number, y: number, reach: FrameReach): Fou
       continue;
     }
 
-    const hit = topInChunk(chunk, x - ox, y - oy, reach);
+    const hit = topInChunk(chunk, x - ox, y - oy, reach, chunkClips(source, chunk));
 
     if (hit && (!top || hit.rank > top.rank)) {
       top = hit;
@@ -311,6 +335,11 @@ function seenAt(source: HitSource, x: number, y: number, reach: FrameReach): Fou
     const fields = brick.fields;
 
     if (!fields || (top && brick.rank <= top.rank)) {
+      continue;
+    }
+
+    // Cut there: what is under it is seen
+    if (!seenThrough(liveClips(source, brick), x, y)) {
       continue;
     }
 
@@ -362,15 +391,18 @@ function seenAt(source: HitSource, x: number, y: number, reach: FrameReach): Fou
  *
  * Args:    source: the bricks; rect: a board rectangle
  * Returns: the bricks whose rectangles lie wholly within it, in the order they are drawn, the
- * MAX_SELECTED drawn last when there are more; a locked brick is passed over (docs/specs/lock.md)
+ * MAX_SELECTED drawn last when there are more; a locked brick is passed over (docs/specs/lock.md);
+ * one a frame cuts is held by what is seen of it, and passed over when nothing is
  */
 export function bricksWithin(source: HitSource, rect: Rect): Hit[] {
   const found: Hit[] = [];
   // A brick wholly within has its corner within, or TURNED_OVERHANG right of or below it when it
-  // is turned (docs/specs/rotation.md), so its chunk is one the rectangle so widened meets
-  const minCx = Math.floor(rect.minX / CHUNK_SIZE);
+  // is turned (docs/specs/rotation.md), so its chunk is one the rectangle so widened meets; a brick
+  // a frame cuts may have its corner in the chunk before
+  const before = (source.clips?.clipping ?? 0) > 0 ? 1 : 0;
+  const minCx = Math.floor(rect.minX / CHUNK_SIZE) - before;
   const maxCx = Math.floor((rect.maxX + TURNED_OVERHANG) / CHUNK_SIZE);
-  const minCy = Math.floor(rect.minY / CHUNK_SIZE);
+  const minCy = Math.floor(rect.minY / CHUNK_SIZE) - before;
   const maxCy = Math.floor((rect.maxY + TURNED_OVERHANG) / CHUNK_SIZE);
 
   for (const chunk of source.loadedChunks) {
@@ -388,6 +420,7 @@ export function bricksWithin(source: HitSource, rect: Rect): Hit[] {
     const ox = chunk.cx * CHUNK_SIZE;
     const oy = chunk.cy * CHUNK_SIZE;
     const count = chunk.instances.byteLength / INSTANCE_BYTES;
+    const clipsIn = chunkClips(source, chunk);
 
     for (let i = 0; i < count; i += 1) {
       const at = i * FLOATS;
@@ -402,7 +435,7 @@ export function bricksWithin(source: HitSource, rect: Rect): Hit[] {
       const y = oy + (floats[at + 1] ?? 0);
       const angle = angleAt(shorts, at / (INSTANCE_BYTES / 4));
 
-      if (within({ x, y, width, height, angle }, rect)) {
+      if (within({ x, y, width, height, angle }, rect, clipsIn?.(chunk, i))) {
         found.push({
           key: keyOf(chunk.ids[i] ?? 0),
           rank: chunk.order[i] ?? 0,
@@ -421,7 +454,7 @@ export function bricksWithin(source: HitSource, rect: Rect): Hit[] {
   for (const brick of source.all) {
     const fields = brick.fields;
 
-    if (fields && !fields.locked && within(fields, rect)) {
+    if (fields && !fields.locked && within(fields, rect, liveClips(source, brick))) {
       found.push({ key: brick.key, rank: brick.rank, ...rectOf(fields) });
     }
   }
@@ -435,12 +468,14 @@ export function bricksWithin(source: HitSource, rect: Rect): Hit[] {
  * Met
  *
  * Usage:  a brick meeting a rectangle (bricksMeeting): its key, rank and rectangle, and where its
- * text is: its chunk and index for a baked brick, its fields for a live one.
+ * text is: its chunk and index for a baked brick, its fields for a live one; the outlines it is
+ * seen through, none for most (clips.ts).
  */
 export interface Met extends Hit {
   chunk: BakedChunk | undefined;
   index: number;
   fields: BrickFields | undefined;
+  clips: readonly ClipBox[];
 }
 
 /**
@@ -472,7 +507,7 @@ export function bricksMeeting(
       const chunk = source.chunkAt(cx, cy);
 
       if (chunk) {
-        meetingInChunk(chunk, rect, found, ranks);
+        meetingInChunk(chunk, rect, found, ranks, chunkClips(source, chunk));
 
         if (found.length > limit) {
           return found;
@@ -486,7 +521,7 @@ export function bricksMeeting(
     const read = chunk.cx >= minCx && chunk.cx <= maxCx && chunk.cy >= minCy && chunk.cy <= maxCy;
 
     if (!read && largeMeet(chunk.large, chunk.cx * CHUNK_SIZE, chunk.cy * CHUNK_SIZE, rect)) {
-      meetingInChunk(chunk, rect, found, ranks);
+      meetingInChunk(chunk, rect, found, ranks, chunkClips(source, chunk));
 
       if (found.length > limit) {
         return found;
@@ -505,6 +540,7 @@ export function bricksMeeting(
         chunk: undefined,
         index: -1,
         fields,
+        clips: liveClips(source, brick),
       });
     }
   }
@@ -543,7 +579,13 @@ function firstRank(order: Uint32Array, count: number, min: number): number {
 }
 
 // The bricks of a chunk meeting a rectangle, appended to `found`
-function meetingInChunk(chunk: BakedChunk, rect: Rect, found: Met[], ranks: RankRange): void {
+function meetingInChunk(
+  chunk: BakedChunk,
+  rect: Rect,
+  found: Met[],
+  ranks: RankRange,
+  clipsIn: HitSource['clipsIn'],
+): void {
   const floats = new Float32Array(chunk.instances);
   const shorts = new Uint16Array(chunk.instances);
   const bytes = new Uint8Array(chunk.instances);
@@ -587,6 +629,7 @@ function meetingInChunk(chunk: BakedChunk, rect: Rect, found: Met[], ranks: Rank
         chunk,
         index: i,
         fields: undefined,
+        clips: clipsIn?.(chunk, i) ?? NO_CLIPS,
       });
     }
   }
@@ -594,7 +637,13 @@ function meetingInChunk(chunk: BakedChunk, rect: Rect, found: Met[], ranks: Rank
 
 // The topmost brick of a chunk holding the point (x, y) from the chunk's origin: the last drawn, so
 // the chunk is scanned from its end
-function topInChunk(chunk: BakedChunk, x: number, y: number, reach: FrameReach): Found | undefined {
+function topInChunk(
+  chunk: BakedChunk,
+  x: number,
+  y: number,
+  reach: FrameReach,
+  clipsIn: HitSource['clipsIn'],
+): Found | undefined {
   const floats = new Float32Array(chunk.instances);
   const bytes = new Uint8Array(chunk.instances);
   const shorts = new Uint16Array(chunk.instances);
@@ -626,6 +675,14 @@ function topInChunk(chunk: BakedChunk, x: number, y: number, reach: FrameReach):
       px > bx + width + around ||
       py < by - TITLE_REACH ||
       py > by + height + around
+    ) {
+      continue;
+    }
+
+    // Cut there: what is under it is seen
+    if (
+      clipsIn &&
+      !seenThrough(clipsIn(chunk, i), chunk.cx * CHUNK_SIZE + x, chunk.cy * CHUNK_SIZE + y)
     ) {
       continue;
     }
@@ -690,8 +747,8 @@ function topInChunk(chunk: BakedChunk, x: number, y: number, reach: FrameReach):
  * framesMeeting
  *
  * Args:    source: the bricks; rect: a board rectangle
- * Returns: the frames the page holds that meet it, in no given order: what a brick dropped there
- *          may go in (docs/specs/layouts-without-limits.md, step 2)
+ * Returns: the frames the page holds that meet it, by what is seen of them, in no given order: what
+ *          a brick dropped there may go in (docs/specs/layouts-without-limits.md, steps 2 and 3)
  * Purpose: few bricks are frames: each chunk's are listed the first time they are asked for, so a
  *          drag over a crowded board reads those alone
  */
@@ -708,6 +765,7 @@ export function framesMeeting(source: HitSource, rect: Rect): Hit[] {
     const floats = new Float32Array(chunk.instances);
     const shorts = new Uint16Array(chunk.instances);
     const bytes = new Uint8Array(chunk.instances);
+    const clipsIn = chunkClips(source, chunk);
 
     for (const i of frames) {
       const at = i * FLOATS;
@@ -721,7 +779,7 @@ export function framesMeeting(source: HitSource, rect: Rect): Hit[] {
       };
 
       // A size of zero: its live copy is read below
-      if (width > 0 && meets(box, rect)) {
+      if (width > 0 && meets(box, rect, clipsIn?.(chunk, i))) {
         found.push({
           key: keyOf(chunk.ids[i] ?? 0),
           rank: chunk.order[i] ?? 0,
@@ -734,7 +792,10 @@ export function framesMeeting(source: HitSource, rect: Rect): Hit[] {
   }
 
   for (const brick of source.all) {
-    if (brick.fields?.shape === SHAPE_FRAME && meets(brick.fields, rect)) {
+    if (
+      brick.fields?.shape === SHAPE_FRAME &&
+      meets(brick.fields, rect, liveClips(source, brick))
+    ) {
       found.push({ key: brick.key, rank: brick.rank, ...rectOf(brick.fields) });
     }
   }
@@ -775,11 +836,13 @@ const rectOf = (fields: BrickFields): Omit<Hit, 'key' | 'rank'> => ({
   locked: fields.locked,
 });
 
-// Whether a brick lies wholly within a rectangle, turned (docs/specs/rotation.md)
-function within(box: Box, rect: Rect): boolean {
-  const turned = turnedBox(box);
+// Whether a brick lies wholly within a rectangle, turned (docs/specs/rotation.md), by what its clips
+// leave of it; not when they leave nothing
+function within(box: Box, rect: Rect, clips = NO_CLIPS): boolean {
+  const turned = seenRect(clips, box);
 
   return (
+    turned !== undefined &&
     turned.minX >= rect.minX &&
     turned.minY >= rect.minY &&
     turned.maxX <= rect.maxX &&
@@ -787,11 +850,13 @@ function within(box: Box, rect: Rect): boolean {
   );
 }
 
-// Whether a brick's turned box meets a rectangle, an edge shared included
-function meets(box: Box, rect: Rect): boolean {
-  const turned = turnedBox(box);
+// Whether a brick's turned box, or what its clips leave of it, meets a rectangle, an edge shared
+// included
+function meets(box: Box, rect: Rect, clips = NO_CLIPS): boolean {
+  const turned = seenRect(clips, box);
 
   return (
+    turned !== undefined &&
     turned.minX <= rect.maxX &&
     turned.minY <= rect.maxY &&
     turned.maxX >= rect.minX &&

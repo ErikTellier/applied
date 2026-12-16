@@ -20,6 +20,8 @@ import {
   tileLayout,
   type TileLayout,
 } from './card-tile.js';
+import { clipPolygon, cutBy, type ClipBox } from './clips.js';
+import { corners } from './rotation.js';
 import { cardInInside, THUMB_MIN_PX, type InsideEntry, type InsideTable } from './insides.js';
 
 // The texts' faces, at their size at 1 (a tile's texts are scaled with it)
@@ -55,6 +57,8 @@ interface Tile {
   resolution: number;
   // Whether its name is laid out (hidden while it is edited)
   named: boolean;
+  // The outline it is cut to, while a frame that clips what it holds cuts it
+  outline?: Graphics | undefined;
 }
 
 /**
@@ -90,6 +94,8 @@ export class BoardPortals {
    *   - fade:      the alpha of the card entered through over the page's contents after a swap in
    *                by the zoom, 0 for none (docs/specs/portal-zoom.md, item 5)
    *   - editing:   the brick whose text is open: a card's name is not drawn under its field
+   *   - clipsOf:   the outlines a card is seen through, by its key
+   *                (docs/specs/layouts-without-limits.md, step 3)
    * Returns: the cards drawn
    * Purpose: places a tile over each card of the level on the screen, and the card the page was
    *          entered through over its contents while they load or fade in
@@ -102,6 +108,7 @@ export class BoardPortals {
     waiting: boolean,
     fade = 0,
     editing?: string,
+    clipsOf: (card: string) => readonly ClipBox[] = () => [],
   ): number {
     let calls = 0;
     const seen = new Set<string>();
@@ -131,6 +138,7 @@ export class BoardPortals {
       }
 
       this.place(tile, entry, entry.width, entry.height, x, y, view.scale, 1);
+      this.cut(tile, clipsOf(entry.key === '' ? entry.card : entry.key), entry, view, viewport);
       tile.name.visible = tile.named && editing !== entry.card && editing !== entry.key;
       calls += 1;
     }
@@ -139,7 +147,9 @@ export class BoardPortals {
       if (!seen.has(card)) {
         // Gone from the page: its tile freed; off the screen: hidden
         if (!table.isCard(card)) {
+          tile.root.mask = null;
           tile.root.destroy({ children: true });
+          tile.outline?.destroy();
           this.tiles.delete(card);
         } else {
           tile.root.visible = false;
@@ -176,6 +186,39 @@ export class BoardPortals {
   destroy(): void {
     this.tiles.clear();
     this.layer.destroy({ children: true });
+  }
+
+  // A tile cut to the frames that clip its card, by a mask drawn on the screen. Once it has one it
+  // keeps it, drawn round the whole tile when nothing cuts it any more: PixiJS draws a tile whose mask
+  // is taken off and put on again without it
+  private cut(
+    tile: Tile,
+    clips: readonly ClipBox[],
+    box: { x: number; y: number; width: number; height: number },
+    view: View,
+    viewport: Viewport,
+  ): void {
+    const cut = cutBy(clips, { ...box, angle: 0 });
+
+    if (!cut && !tile.outline) {
+      return;
+    }
+
+    if (!tile.outline) {
+      tile.outline = new Graphics();
+      this.layer.addChild(tile.outline);
+      tile.root.mask = tile.outline;
+    }
+
+    const points = (cut ? clipPolygon(clips) : corners({ ...box, angle: 0 })).map(({ x, y }) => ({
+      x: (x - view.centerX) * view.scale + viewport.width / 2,
+      y: (y - view.centerY) * view.scale + viewport.height / 2,
+    }));
+    tile.outline.clear();
+
+    if (points.length > 0) {
+      tile.outline.poly(points).fill(0xffffff);
+    }
   }
 
   // A tile's parts, made empty and hidden, in the layer

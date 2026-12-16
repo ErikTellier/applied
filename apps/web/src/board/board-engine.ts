@@ -105,6 +105,7 @@ import {
   layoutEdits,
   lookEdits,
   absoluteEdits,
+  clipEdits,
   sizingEdits,
   type InspectorProperty,
   type Picked,
@@ -1814,6 +1815,18 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     // Out of its layout where it lies, or back in it (docs/specs/layouts-without-limits.md, item 8)
     if (property === 'absolute') {
       const changes = absoluteEdits(picked(), value === true, (key) => editor.layoutParentOf(key));
+
+      if (changes.length > 0) {
+        history.apply(changes);
+      }
+
+      refreshInspector();
+      return;
+    }
+
+    // What the frames hold cut to their outline, or shown whole (the same spec, item 12)
+    if (property === 'clip') {
+      const changes = clipEdits(picked(), value === true);
 
       if (changes.length > 0) {
         history.apply(changes);

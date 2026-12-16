@@ -792,6 +792,13 @@ describe("a frame's children (docs/specs/layouts-without-limits.md)", () => {
     expect(Array.from(back.parent)).toEqual([4_294_967_295, 0, 7]);
     expect(Array.from(back.absolute)).toEqual([0, 0, 1]);
 
+    // A frame that clips, in no frame itself (step 3): kept with the children, its parent 0
+    bricks.clip[1] = 1;
+    const clipped = chunkBricks(decodeChunk(encode(0, 0, bricks)));
+    expect(Array.from(clipped.clip)).toEqual([0, 1, 0]);
+    expect(Array.from(clipped.parent)).toEqual([4_294_967_295, 0, 7]);
+    expect(Array.from(clipped.absolute)).toEqual([0, 0, 1]);
+
     const v23 = plain.slice(0, plain.byteLength - 4);
     new DataView(v23).setUint32(4, CHUNK_VERSION_BEFORE_PARENTS, true);
     expect(Array.from(chunkBricks(decodeChunk(v23)).parent)).toEqual([0, 0, 0]);

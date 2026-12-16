@@ -56,9 +56,9 @@ describe('writeGlyphs', () => {
     // First baseline: 30 + (20 + 6) / 2 = 43; the quads 8 above it; each glyph carries the
     // brick's centre and angle, turned about it by the shader (docs/specs/rotation.md)
     expect(instances(out)).toEqual([
-      [96, 35, 4, 10, 0, 0.5, 0.25, 1, 7, 100, 50, 0.25],
-      [101, 35, 4, 10, 0, 0.5, 0.25, 1, 7, 100, 50, 0.25],
-      [98.5, 55, 4, 10, 0, 0.5, 0.25, 1, 7, 100, 50, 0.25],
+      [96, 35, 4, 10, 0, 0.5, 0.25, 1, 7, 100, 50, 0.25, 0],
+      [101, 35, 4, 10, 0, 0.5, 0.25, 1, 7, 100, 50, 0.25, 0],
+      [98.5, 55, 4, 10, 0, 0.5, 0.25, 1, 7, 100, 50, 0.25, 0],
     ]);
   });
 

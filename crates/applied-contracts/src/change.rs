@@ -96,6 +96,8 @@ pub struct BrickFields {
     pub parent: BrickRef,
     /// Whether its frame's layout leaves it where it is, its place kept from the frame's corner.
     pub absolute: bool,
+    /// Whether a frame draws what it holds within its outline alone (step 3).
+    pub clip: bool,
 }
 
 impl BrickFields {
@@ -318,6 +320,7 @@ pub struct BrickPatch {
     /// The frame holding it, some none to take it out (docs/specs/layouts-without-limits.md).
     pub parent: Option<BrickRef>,
     pub absolute: Option<bool>,
+    pub clip: Option<bool>,
 }
 
 /// BrickRef
@@ -473,7 +476,7 @@ fn parse_change(change: &Value, path: &str) -> Checked<BoardChange> {
     }
 }
 
-const BRICK_FIELDS: [&str; 35] = [
+const BRICK_FIELDS: [&str; 36] = [
     "x",
     "y",
     "width",
@@ -509,6 +512,7 @@ const BRICK_FIELDS: [&str; 35] = [
     "strokeColor",
     "parent",
     "absolute",
+    "clip",
 ];
 
 // The brick fields present, checked in their order, after the keys are checked; `all` when every
@@ -574,6 +578,7 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
                     // Nor a frame: it lies on the board (docs/specs/layouts-without-limits.md)
                     "parent",
                     "absolute",
+                    "clip",
                 ]
                 .contains(&name)
             {
@@ -630,6 +635,7 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
             }
             "parent" => patch.parent = Some(brick_ref(field, &at)?),
             "absolute" => patch.absolute = Some(boolean(field, &at)?),
+            "clip" => patch.clip = Some(boolean(field, &at)?),
             _ => patch.groups = Some(groups_value(field, &at)?),
         }
     }
@@ -711,6 +717,7 @@ fn parse_brick(value: Option<&Value>, path: &str) -> Checked<BrickFields> {
         stroke_color: patch.stroke_color.flatten(),
         parent: patch.parent.unwrap_or_default(),
         absolute: patch.absolute.unwrap_or_default(),
+        clip: patch.clip.unwrap_or_default(),
     };
 
     match brick_rule(&brick, None) {

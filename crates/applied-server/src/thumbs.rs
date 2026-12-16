@@ -49,6 +49,7 @@ use applied_contracts::stroke::{STROKE_HIGHLIGHTER, stroke_points};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use crate::arrows::{ARROW_COLUMNS, fields_of};
+use crate::clips::{ClipBox, Clips, Frames, seen_box, shown};
 use crate::colours::board_paints;
 use crate::db::DbError;
 use crate::lettering::{
@@ -289,6 +290,8 @@ pub fn paint_sharp(
 
     let arrows = read_region_arrows(connection)?;
     let (ids, bricks) = region_bricks(connection, inside)?;
+    let arrows = arrows.get(&inside).map_or(&[][..], Vec::as_slice);
+    let clips = region_clips(connection, &bricks, &ids, arrows)?;
     let paints = board_paints(connection)?;
     let background = page_backgrounds(connection)?
         .get(&inside)
@@ -298,7 +301,8 @@ pub fn paint_sharp(
         inside,
         &bricks,
         &ids,
-        arrows.get(&inside).map_or(&[][..], Vec::as_slice),
+        arrows,
+        &clips,
         &paints,
         &pictures,
         background,
@@ -505,6 +509,7 @@ fn plan_thumbs(connection: &Connection) -> Result<Option<ThumbBake>, DbError> {
             &bricks,
             &ids,
             region_arrows,
+            &region_clips(connection, &bricks, &ids, region_arrows)?,
             &paints,
             &pictures,
             background,
@@ -724,7 +729,7 @@ fn region_bricks(connection: &Connection, inside: u32) -> Result<(Vec<i64>, Bric
     );
     let mut statement = connection.prepare_cached(
         "SELECT id, x, y, width, height, fill, text, text_size, shape, color, points, angle,
-         (SELECT average FROM image WHERE image.hash = brick.image), inside, align, look, rich, text_px, image, shadow, ord FROM brick
+         (SELECT average FROM image WHERE image.hash = brick.image), inside, align, look, rich, text_px, image, shadow, ord, parent FROM brick
          WHERE cell_y BETWEEN ?1 AND ?2 AND cell_x BETWEEN ?3 AND ?4 ORDER BY ord, id",
     )?;
     let mut rows = statement.query(params![y0, y1, x0, x1])?;
@@ -754,11 +759,52 @@ fn region_bricks(connection: &Connection, inside: u32) -> Result<(Vec<i64>, Bric
             image: row.get::<_, Option<String>>(18)?.unwrap_or_default(),
             shadow: row.get(19)?,
             order: row.get(20)?,
+            parent: row.get::<_, Option<u32>>(21)?.unwrap_or(0),
             ..Brick::default()
         });
     }
 
     Ok((ids, bricks))
+}
+
+// The clips a region's bricks and arrows are seen through (clips.rs), each by its place in its
+// list. An arrow is cut as a brick of the innermost frame holding both the bricks its ends are on; one
+// with an end elsewhere is cut by none (docs/specs/layouts-without-limits.md, item 13)
+#[derive(Default)]
+struct RegionClips {
+    bricks: Clips,
+    arrows: Vec<Vec<ClipBox>>,
+}
+
+fn region_clips(
+    connection: &Connection,
+    bricks: &Bricks,
+    ids: &[i64],
+    arrows: &[(i64, ArrowFields)],
+) -> Result<RegionClips, DbError> {
+    let mut frames = Frames::new(connection)?;
+
+    if !frames.any() {
+        return Ok(RegionClips::default());
+    }
+
+    let places: HashMap<i64, usize> = ids.iter().enumerate().map(|(i, &id)| (id, i)).collect();
+    let parent_of = |brick: Option<u64>| {
+        brick
+            .and_then(|id| places.get(&(id as i64)))
+            .map_or(0, |&i| bricks.parent[i])
+    };
+    let mut lines = Vec::with_capacity(arrows.len());
+
+    for (_, arrow) in arrows {
+        let holder = frames.shared(parent_of(arrow.start.brick), parent_of(arrow.end.brick))?;
+        lines.push(frames.clips_of(holder)?);
+    }
+
+    Ok(RegionClips {
+        bricks: Clips::read(connection, &bricks.parent)?,
+        arrows: lines,
+    })
 }
 
 // A child's thumbnail, decoded, and the bounds it shows
@@ -812,6 +858,7 @@ fn paint_inside(
     bricks: &Bricks,
     ids: &[i64],
     arrows: &[(i64, ArrowFields)],
+    clips: &RegionClips,
     paints: &Paints,
     children: &HashMap<u32, Option<Child>>,
     background: u32,
@@ -820,7 +867,11 @@ fn paint_inside(
     let places: HashMap<i64, usize> = ids.iter().enumerate().map(|(i, &id)| (id, i)).collect();
     let mut lines: Vec<Line> = arrows
         .iter()
-        .map(|(_, arrow)| Line::of(arrow, arrow_points(arrow, bricks, &places)))
+        .enumerate()
+        .map(|(at, (_, arrow))| Line {
+            clips: clips.arrows.get(at).cloned().unwrap_or_default(),
+            ..Line::of(arrow, arrow_points(arrow, bricks, &places))
+        })
         .collect();
     let (width, height, bounds, weight) = match sharp {
         Some(bounds) => {
@@ -835,7 +886,8 @@ fn paint_inside(
             )
         }
         None => {
-            let (width, height, bounds) = picture_size(contents_bounds(bricks, &lines)?);
+            let (width, height, bounds) =
+                picture_size(contents_bounds(bricks, &clips.bricks, &lines)?);
             (width, height, bounds, 1.0)
         }
     };
@@ -853,9 +905,11 @@ fn paint_inside(
         while let Some(line) =
             left.next_if(|line| line.order.is_some_and(|order| order < bricks.order[i]))
         {
+            canvas.seen_through(&line.clips, (bounds[0], bounds[1]), scale);
             canvas.arrow(line, paints, &at, scale, weight);
         }
 
+        canvas.seen_through(clips.bricks.at(i), (bounds[0], bounds[1]), scale);
         let shape = bricks.shape[i];
 
         let (x, y) = at(bricks.x[i], bricks.y[i]);
@@ -984,6 +1038,7 @@ fn paint_inside(
     }
 
     for line in left {
+        canvas.seen_through(&line.clips, (bounds[0], bounds[1]), scale);
         canvas.arrow(line, paints, &at, scale, weight);
     }
 
@@ -997,7 +1052,7 @@ fn paint_inside(
 
 // An arrow as a thumbnail paints it, in board units: its points, its colour, and its own values
 // (docs/specs/arrow-free-values.md), none for an arrow that has none: its line's width, whether it
-// is dotted, its label
+// is dotted, its label; its place among the bricks, and the clips it is seen through
 struct Line {
     points: Vec<(f64, f64)>,
     color: u8,
@@ -1005,6 +1060,7 @@ struct Line {
     dotted: bool,
     label: Option<Label>,
     order: Option<u32>,
+    clips: Vec<ClipBox>,
 }
 
 // A label of its own size or line height, laid out, its box, and whether the line is cut around it
@@ -1023,6 +1079,7 @@ impl Line {
         Self {
             color: arrow.color,
             order: arrow.order,
+            clips: Vec::new(),
             width: (arrow.line_width != 0).then(|| f64::from(arrow.line_width) / 2.0),
             dotted: arrow.dotted,
             label: (arrow.text_px != 0 || arrow.line_height != 0)
@@ -1124,16 +1181,19 @@ fn point_along(points: &[(f64, f64)], along: f64) -> (f64, f64) {
     points.last().copied().unwrap_or_default()
 }
 
-// The union of the bricks' boxes (turned, a frame's title above it) and the arrows' points; None
-// when there are none
-fn contents_bounds(bricks: &Bricks, lines: &[Line]) -> Option<[f64; 4]> {
+// The union of the bricks' boxes (turned, a frame's title above it) and the arrows' points, the part
+// of them their clips show; None when there are none
+fn contents_bounds(bricks: &Bricks, clips: &Clips, lines: &[Line]) -> Option<[f64; 4]> {
     let mut bounds = [
         f64::INFINITY,
         f64::INFINITY,
         f64::NEG_INFINITY,
         f64::NEG_INFINITY,
     ];
-    let mut add = |left: f64, top: f64, right: f64, bottom: f64| {
+    let mut add = |clips: &[ClipBox], left: f64, top: f64, right: f64, bottom: f64| {
+        let Some([left, top, right, bottom]) = seen_box(clips, [left, top, right, bottom]) else {
+            return;
+        };
         bounds[0] = bounds[0].min(left);
         bounds[1] = bounds[1].min(top);
         bounds[2] = bounds[2].max(right);
@@ -1141,10 +1201,11 @@ fn contents_bounds(bricks: &Bricks, lines: &[Line]) -> Option<[f64; 4]> {
     };
 
     for i in 0..bricks.len() {
+        let seen = clips.at(i);
         let (x, y) = (bricks.x[i], bricks.y[i]);
         let (width, height) = (f64::from(bricks.width[i]), f64::from(bricks.height[i]));
         let (left, top, right, bottom) = turned_box(x, y, width, height, angle_of(bricks.angle[i]));
-        add(left, top, right, bottom);
+        add(seen, left, top, right, bottom);
 
         // Its shadow too, so the picture's edge does not cut it
         if let Some(shadow) = shadow_of(bricks, i) {
@@ -1156,13 +1217,19 @@ fn contents_bounds(bricks: &Bricks, lines: &[Line]) -> Option<[f64; 4]> {
                 height + reach * 2.0,
                 angle_of(bricks.angle[i]),
             );
-            add(left, top, right, bottom);
+            add(seen, left, top, right, bottom);
         }
 
         if bricks.shape[i] == SHAPE_FRAME
             && let Some((dx, dy, bar_width, bar_height)) = title_bar(bricks, i)
         {
-            add(x + dx, y + dy, x + dx + bar_width, y + dy + bar_height);
+            add(
+                seen,
+                x + dx,
+                y + dy,
+                x + dx + bar_width,
+                y + dy + bar_height,
+            );
         }
     }
 
@@ -1170,11 +1237,12 @@ fn contents_bounds(bricks: &Bricks, lines: &[Line]) -> Option<[f64; 4]> {
         let half = line.width.unwrap_or(0.0) / 2.0;
 
         for &(x, y) in &line.points {
-            add(x - half, y - half, x + half, y + half);
+            add(&line.clips, x - half, y - half, x + half, y + half);
         }
 
         if let Some(label) = &line.label {
             add(
+                &line.clips,
                 label.left,
                 label.top,
                 label.left + label.width,
@@ -1331,14 +1399,24 @@ impl Seen {
     }
 }
 
-// The pixels a thumbnail is painted in, at SUPERSAMPLE times its size, opaque
+// The pixels a thumbnail is painted in, at SUPERSAMPLE times its size, opaque, and the clips of what
+// is painted now, in those pixels (docs/specs/layouts-without-limits.md, step 3)
 struct Canvas {
     width: usize,
     height: usize,
     pixels: Vec<u8>,
+    clips: Vec<ClipBox>,
 }
 
 impl Canvas {
+    // What is painted from now on is seen through these clips alone, given in board units; origin:
+    // the board point at the canvas's corner; scale: canvas pixels a board unit
+    fn seen_through(&mut self, clips: &[ClipBox], origin: (f64, f64), scale: f64) {
+        self.clips.clear();
+        self.clips
+            .extend(clips.iter().map(|clip| clip.on(origin, scale)));
+    }
+
     // An arrow as the board draws it: its line, its width, its dots and its label; at: a board
     // point's place in the canvas's pixels
     fn arrow(
@@ -1394,10 +1472,15 @@ impl Canvas {
             width,
             height,
             pixels: rgba.repeat(width * height),
+            clips: Vec::new(),
         }
     }
 
     fn set(&mut self, column: usize, row: usize, rgba: [u8; 4]) {
+        if !shown(&self.clips, column as f64 + 0.5, row as f64 + 0.5) {
+            return;
+        }
+
         let at = (row * self.width + column) * CHANNELS;
         self.pixels[at..at + CHANNELS].copy_from_slice(&rgba);
     }
@@ -1543,6 +1626,10 @@ impl Canvas {
             return;
         }
 
+        if !shown(&self.clips, column as f64 + 0.5, row as f64 + 0.5) {
+            return;
+        }
+
         let at = (row * self.width + column) * CHANNELS;
 
         for c in 0..3 {
@@ -1575,7 +1662,12 @@ impl Canvas {
         let ink = rgba_of(paints.text(bricks.color[i]) >> 8);
         let (columns, rows) = (self.width as i64, self.height as i64);
         let plot = |column: i64, row: i64, coverage: f32| {
-            if column < 0 || row < 0 || column >= columns || row >= rows {
+            if column < 0
+                || row < 0
+                || column >= columns
+                || row >= rows
+                || !shown(&self.clips, column as f64 + 0.5, row as f64 + 0.5)
+            {
                 return;
             }
 
@@ -2013,6 +2105,7 @@ mod tests {
             &bricks,
             &[1],
             &[],
+            &RegionClips::default(),
             &Paints::default(),
             &HashMap::new(),
             0xffffff,
@@ -2042,6 +2135,7 @@ mod tests {
                 &Bricks::default(),
                 &[],
                 &[],
+                &RegionClips::default(),
                 &Paints::default(),
                 &HashMap::new(),
                 0,
@@ -2092,6 +2186,7 @@ mod tests {
             &Bricks::default(),
             &[],
             &arrows,
+            &RegionClips::default(),
             paints,
             &HashMap::new(),
             0xffffff,
@@ -2200,6 +2295,7 @@ mod tests {
                 &bricks,
                 &[1],
                 &[],
+                &RegionClips::default(),
                 &paints,
                 &HashMap::new(),
                 0xffffff,
@@ -2260,6 +2356,7 @@ mod tests {
             &bricks,
             &[1],
             &[],
+            &RegionClips::default(),
             &Paints::default(),
             &HashMap::new(),
             0xffffff,

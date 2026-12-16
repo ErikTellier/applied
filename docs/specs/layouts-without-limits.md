@@ -1,6 +1,6 @@
 # Layouts without limits: any size, real containers, clipping, every layout
 
-- **Status:** Approved (2026-12-16), with the recommended answers to the open questions. Steps 1 and 2 are built (see As built); steps 3 and 4 are not.
+- **Status:** Approved (2026-12-16), with the recommended answers to the open questions. Steps 1 to 3 are built (see As built); step 4 is not.
 - **Depends on:** frames (`frames.md`), container layout and frame sizing (`container-layout.md`,
   `frame-sizing.md`), auto layout (`auto-layout.md`), the stacking order (`stacking-order.md`), the
   agents' tools (`mcp.md`, `mcp-visual-settings.md`). All built.
@@ -8,7 +8,9 @@
   components sheet, about 1 300 bricks and 240 lines, drawn through the MCP) met these limits.
 - **Design:** step 2 to 4 add rows to the inspector. Their render proposal goes in a Design canvas,
   shown before each of those steps is built. Step 2's: https://claude.ai/artifact/AkJj1Wb9Hfm9FAgY4Ab5rr (the
-  Absolute button, the floating bar, the gestures and the order), approved on 2026-12-16.
+  Absolute button, the floating bar, the gestures and the order), approved on 2026-12-16. Step 3's:
+  https://claude.ai/artifact/QxitKKGfUYSzqiSo4qBDQH (the Clip content button, what a click meets, the
+  drag), approved on 2026-12-16.
 
 ## Objective
 
@@ -272,3 +274,40 @@ and **4**, which both need 2 and may be swapped. Step 1 alone removes the refusa
   the bricks from what met the selection, and only those on the side they go, back to 5.6 ms. Past
   their bounds before step 2 already: the bytes of 1 000 000 bricks (28.93 MB, +16 kB here), the first
   JavaScript (390 kB, +5 kB here) and a chunk's bake (699 ms).
+
+### Step 3
+
+- **Where it lives.** `apps/web/src/board/clips.ts` holds the table of the frames that hold something
+  in view and the geometry of what is seen; `clips-glsl.ts` adds the cut to every layer's shaders. On
+  the server, `clips.rs` gives a brick its clips, for `raster.rs` (the preview), `thumbs.rs` (the
+  thumbnails) and the agents' `clipped`.
+- **What is stored.** `brick.clip`. Chunks stay at version 24: their list of parents has a flag for a
+  frame that clips, and a frame that clips without being in another is in it with the parent 0.
+- **What it costs.** The table is a float texture, two texels a frame. A brick has one more number, its
+  frame's line in it, in a buffer of its own that only a chunk with children has: a chunk with none reads
+  one shared zero. So a board without containers takes no more memory, rather than the 4 MB planned.
+- **A page card** is cut by a mask of its own, as its tile is no instance of a layer.
+- **What is cut**, for a click, a marquee, a drop and the snapping guides, is worked out from the same
+  boxes: a brick is met by what is seen of it, and a guide is drawn to the edge that is seen.
+- **While it is dragged** a brick is seen whole over its frame, and cut at the drop. Dragged with its
+  frame, it stays cut by it.
+- **A child whose frame is in a chunk not loaded yet** is drawn whole until it is.
+- **The content covers the frame's border**, which is drawn under what the frame holds, as before.
+- **Fixed on the way, from step 2:**
+  - A brick running past a frame without a layout left it at the least drag. It stays in it while it
+    touches it, as item 7 says.
+  - A frame an agent adds in a layout waits under it, as large as a new frame, until the layout is
+    placed: what the same call put there by x and y fell in it. Such a frame now holds and takes nothing
+    by its place in that call. Northline drawn again had shown it.
+- **Criterion 3** was checked as for the steps before, on 27 pages: no pixel differs at three zooms.
+- **Criterion 4:** Northline was drawn again through the MCP with the streets running past the map, the
+  list of the first phone past its fold, the selection's bar a frame in `absolute`, and the shipment's
+  card and the phone's sheet one frame each.
+- **The figures** (`pnpm bench:quick`, against this machine's baseline): 10 000 clipped bricks in 100
+  frames on screen among 1 000 000, median and p95 5.6 ms, no frame dropped, panning and zooming (a
+  scenario of its own). Panning, dragging, editing and undo are within the baseline; 1 000 000 usual
+  bricks open in 329 ms cold and 273 ms warm, with 119.7 MB of GPU memory, as before. The three
+  figures past their bounds before are still: the first JavaScript (395 kB, +5 kB here), the bytes of
+  1 000 000 bricks (29.17 MB, of which 5 kB are this step's: the rest is the preview of a board baked
+  again since it was seeded, 222 kB larger, as it was before this step) and a chunk's bake (719 to
+  782 ms, 699 to 737 before).

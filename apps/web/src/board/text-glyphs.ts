@@ -55,12 +55,16 @@ export interface GlyphFont {
  * The floats of a glyph instance: x, y, width, height, u0, v0, u1, v1, the brick's rank, then the
  * brick's centre (x, y) and angle in turns, the glyph turned about that centre
  * (docs/specs/rotation.md). The u0 holds the text's colour too (docs/specs/diamond-and-colours.md):
- * COLOR_STEP times its index above the atlas's coordinate, which lies from 0 to 1.
+ * COLOR_STEP times its index above the atlas's coordinate, which lies from 0 to 1. Last, the slot of
+ * the frame the brick is drawn within (clips.ts).
  */
-export const GLYPH_FLOATS = 12;
+export const GLYPH_FLOATS = 13;
 
 /** Where a glyph's rank lies in its instance; its brick's centre and angle follow it. */
 export const GLYPH_RANK = 8;
+
+/** Where the slot of its brick's frame lies in a glyph's instance. */
+export const GLYPH_CLIP = 12;
 
 /** The step of the colour in a glyph's u0. */
 export const COLOR_STEP = 2;
@@ -111,6 +115,7 @@ export function titleTurn(title: TitleAnchor): number {
  *   - color:    the text's colour, an index in BRICK_COLORS, carried in each glyph's u0
  *   - angle:    how far the brick is turned about its centre, in turns (docs/specs/rotation.md)
  *   - title:    a frame's title: its glyphs carry its anchor, grown by the shader
+ *   - clip:     the slot of the frame the brick is drawn within (clips.ts), 0 for none
  *
  * Returns: the glyphs written
  */
@@ -124,9 +129,22 @@ export function writeGlyphs(
   color = 0,
   angle = 0,
   title?: TitleAnchor,
+  clip = 0,
 ): number {
   if (layout.rows) {
-    return writeRows(out, layout, layout.rows, centreX, centreY, rank, font, color, angle, title);
+    return writeRows(
+      out,
+      layout,
+      layout.rows,
+      centreX,
+      centreY,
+      rank,
+      font,
+      color,
+      angle,
+      title,
+      clip,
+    );
   }
 
   const { lines, fontSize, lineHeight } = layout;
@@ -168,6 +186,7 @@ export function writeGlyphs(
           title ? title.x : centreX,
           title ? title.y : centreY,
           title ? titleTurn(title) : angle,
+          clip,
         );
         written += 1;
       }
@@ -200,6 +219,7 @@ function writeRows(
   color: number,
   angle: number,
   title: TitleAnchor | undefined,
+  clip: number,
 ): number {
   const last = rows[rows.length - 1];
   // The block's height: the layout's, or its last row's bottom
@@ -218,7 +238,7 @@ function writeRows(
     u: { u0: number; v0: number; u1: number; v1: number },
   ): void => {
     out.push(x, y, width, height, u.u0 + color * COLOR_STEP, u.v0, u.u1, u.v1, rank);
-    out.push(anchorX, anchorY, turn);
+    out.push(anchorX, anchorY, turn, clip);
     written += 1;
   };
 

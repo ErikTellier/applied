@@ -375,6 +375,10 @@ pub fn brick_json(brick: &BrickFields) -> Value {
         if brick.absolute {
             record.insert("absolute".into(), json!(true));
         }
+
+        if brick.clip {
+            record.insert("clip".into(), json!(true));
+        }
     }
 
     value
@@ -405,7 +409,7 @@ pub fn brick_difference(now: &BrickFields, before: &BrickFields) -> Map<String, 
                     "inside" | "layout" | "look" | "borderWidth" | "textPx" | "font"
                     | "lineHeight" | "shadow" | "sizing" | "imageFit" => json!(0),
                     "insideScale" => json!(1),
-                    "rich" | "dotted" | "absolute" => json!(false),
+                    "rich" | "dotted" | "absolute" | "clip" => json!(false),
                     "strokeColor" | "parent" => Value::Null,
                     _ => continue,
                 };

@@ -250,6 +250,11 @@ function chunkCase(
       row.parent = [8, 4_000_000_000][(i >> 1) % 2];
       row.absolute = i % 3 === 0 ? 1 : 0;
     }
+
+    // Frames that clip, held by another or not (step 3)
+    if (held && i % 5 === 0) {
+      row.clip = 1;
+    }
   });
   // In drawing order: by order, then by id
   rows.sort((a, b) => a.order - b.order || a.id - b.id);
@@ -291,6 +296,7 @@ function chunkCase(
       'imageFit',
       'parent',
       'absolute',
+      'clip',
     ]) {
       bricks[key][i] = row[key] ?? 0;
     }
@@ -868,10 +874,16 @@ const bodies = [
   update({ parent: 0 }),
   update({ parent: '' }),
   update({ absolute: 1 }),
+  update({ clip: true }),
+  update({ clip: 1 }),
   {
     changes: [
-      { op: 'create', ref: 'f', brick: { ...brick, shape: 5, width: 800, height: 600 } },
-      { op: 'create', ref: 'a', brick: { ...brick, parent: 'f', absolute: true } },
+      {
+        op: 'create',
+        ref: 'f',
+        brick: { ...brick, shape: 5, width: 800, height: 600, clip: true },
+      },
+      { op: 'create', ref: 'a', brick: { ...brick, clip: false, parent: 'f', absolute: true } },
       { op: 'create', ref: 'b', brick: { ...brick, parent: null, absolute: false } },
       { op: 'create', kind: 'arrow', ref: 'r', arrow: { ...arrow, order: 7 } },
       { op: 'create', kind: 'arrow', ref: 's', arrow: { ...arrow, order: null } },

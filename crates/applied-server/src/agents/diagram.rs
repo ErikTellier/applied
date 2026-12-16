@@ -36,8 +36,8 @@ pub const MAX_EDGES: usize = 1_000;
 const FREE_PADDING: f64 = 24.0;
 const FREE_STEP: (f64, f64) = (200.0, 120.0);
 // What the diagram's frame takes of the call's own values
-const FRAME_FIELDS: [&str; 7] = [
-    "fill", "color", "stroke", "corners", "opacity", "shadow", "font",
+const FRAME_FIELDS: [&str; 8] = [
+    "fill", "color", "stroke", "corners", "opacity", "shadow", "font", "clip",
 ];
 const FREE_COLUMNS: usize = 4;
 

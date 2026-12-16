@@ -153,6 +153,9 @@ export interface InspectorState {
   /** Whether the bricks are absolute in their layout frames (docs/specs/layouts-without-limits.md,
    * item 8), X and Y then counted from their frame's corner; undefined unless each is in one. */
   absolute?: Common<boolean> | undefined;
+  /** Whether the frames cut what they hold to their outline (docs/specs/layouts-without-limits.md,
+   * item 12); undefined unless each is a frame. */
+  clip?: Common<boolean> | undefined;
   /** Whether W and H keep their ratio by default: a picture's and an icon's do. */
   ratio: boolean;
   /** Whether the free texts' width follows their text (Auto) rather than being set by hand;
@@ -395,6 +398,7 @@ function looksOf(bricks: readonly BrickFields[]): {
   rectangles: boolean;
   rounded: boolean;
   opacity: Common<number> | undefined;
+  clip?: Common<boolean>;
 } {
   const rectangles = bricks.every((brick) => brick.shape === SHAPE_RECTANGLE);
   const frames = bricks.every((brick) => brick.shape === SHAPE_FRAME);
@@ -403,6 +407,7 @@ function looksOf(bricks: readonly BrickFields[]): {
   return {
     rectangles,
     rounded: rectangles || frames,
+    ...(frames ? { clip: common(bricks.map((brick) => brick.clip === true)) } : {}),
     radius: rectangles
       ? common(looks.map((look) => look.radius))
       : frames

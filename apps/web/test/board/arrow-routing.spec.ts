@@ -82,6 +82,7 @@ const liveBrick = (key: string, id: number | undefined, f: BrickFields | null): 
   seq: 0,
   rank: 0,
   slot: 0,
+  clip: 0,
   hidden: undefined,
 });
 

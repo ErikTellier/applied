@@ -160,7 +160,7 @@ export class ArrowLabels {
 
     font.pages.met = 0;
 
-    for (const { key, label, selected: chosen } of this.shown) {
+    for (const { key, label, selected: chosen, clip } of this.shown) {
       this.builtUpTo = Math.min(this.builtUpTo, label.layout.fontSize);
 
       if (key === this.builtHidden) {
@@ -176,6 +176,9 @@ export class ArrowLabels {
         label.order === undefined ? OVER_ALL : label.order + 0.25,
         font,
         label.color,
+        0,
+        undefined,
+        clip,
       );
       this.drawn += 1;
     }

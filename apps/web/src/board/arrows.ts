@@ -60,6 +60,7 @@ import {
   routeWindow,
   type RouteEnd,
 } from './arrow-route.js';
+import { seenThrough, type ClipBox, type ClipTable } from './clips.js';
 import { OVER_ALL } from './depth.js';
 import { angleAt, INSTANCE_BYTES, lookAt, shapeAt } from './gpu-layout.js';
 import { keyOf } from './live-layer.js';
@@ -87,8 +88,9 @@ export const ARROW_RADIUS = 8;
  * (kind, flags, radius or head's half width, head's length), (chunk x, chunk y); the places from
  * that chunk's corner; the flags: dashed (1), selected (2, drawn in the selection's colour), the
  * colour's index in the board's paints (bits 2–9, docs/specs/free-values.md), dotted (1024), the
- * end's head (2048: the line's phase falls from its tip, it rises from the start's). */
-export const ARROW_INSTANCE_FLOATS = 15;
+ * end's head (2048: the line's phase falls from its tip, it rises from the start's); its depth; the
+ * slot of the frame it is drawn within (clips.ts). */
+export const ARROW_INSTANCE_FLOATS = 16;
 
 /** The kinds of instances: a straight piece, a corner (a quarter circle), a head, nothing, a
  * curve's quadratic piece. A head's instance holds its kind in the phase's float (aMore.z), its
@@ -235,7 +237,13 @@ export interface ShownLabel {
   key: string;
   label: Label;
   selected: boolean;
+  /** The slot of the frame its arrow is drawn within (clips.ts), and the outlines it is seen
+   * through: none for most. */
+  clip: number;
+  clips: readonly ClipBox[];
 }
+
+const NO_CLIPS: readonly ClipBox[] = [];
 
 // The instances the buffer holds at first; it doubles when full
 const FIRST_CAPACITY = 256;
@@ -625,6 +633,12 @@ export class ArrowStore {
   private readonly stale = new Set<number>();
   // The arrows written again without being routed again (their labels' cut changed)
   private readonly rewrite = new Set<number>();
+  // The bricks that lie in a frame that clips, by each of their keys: the slot of the frame they are
+  // in; the arrows drawn within one, by slot; the frames (docs/specs/layouts-without-limits.md,
+  // step 3: an arrow is clipped when both its ends are in the frame)
+  private within: ReadonlyMap<string, number> = new Map();
+  private readonly clips = new Map<number, number>();
+  private table: Pick<ClipTable, 'shared' | 'clipsOf'> | undefined;
   private selected = new Set<number>();
   // The instances no arrow uses
   private unused = 0;
@@ -1074,6 +1088,58 @@ export class ArrowStore {
   }
 
   /**
+   * reclip
+   *
+   * Args:    within: the bricks in a frame that clips, at any depth, by each of their keys: the
+   *          slot of the frame they are in; table: the frames
+   * Purpose: the arrows whose both ends are in such a frame cut to it, at the next update(); the
+   *          others given back whole
+   */
+  reclip(within: ReadonlyMap<string, number>, table: Pick<ClipTable, 'shared' | 'clipsOf'>): void {
+    const before = this.within;
+    this.within = within;
+    this.table = table;
+
+    for (const keys of [before.keys(), within.keys()]) {
+      for (const key of keys) {
+        const id = idOfKey(key);
+        const slots = id === undefined ? this.anchorsByRef.get(key) : this.anchoredSlots(id);
+
+        for (const slot of slots ?? []) {
+          if (this.clipOf(slot) !== (this.clips.get(slot) ?? 0)) {
+            this.rewrite.add(slot);
+          }
+        }
+      }
+    }
+  }
+
+  // The slot of the innermost frame holding both ends of an arrow, when one of those above clips
+  private clipOf(slot: number): number {
+    if (this.within.size === 0) {
+      return 0;
+    }
+
+    const a = this.within.get(this.ownKey(slot, 0)) ?? 0;
+    const b = this.within.get(this.ownKey(slot, 1)) ?? 0;
+
+    return a === 0 || b === 0 ? 0 : a === b ? a : (this.table?.shared(a, b) ?? 0);
+  }
+
+  private ownKey(slot: number, end: number): string {
+    const brick = this.ownBrick(slot, end);
+
+    return typeof brick === 'string' ? brick : Number.isNaN(brick) ? '' : keyOf(brick);
+  }
+
+  // The outlines an arrow is seen through
+  private clipsOf(slot: number): readonly ClipBox[] {
+    const clip = this.clips.get(slot);
+
+    return clip === undefined ? NO_CLIPS : (this.table?.clipsOf(clip) ?? NO_CLIPS);
+  }
+
+  /**
    * labelOf
    *
    * Args:    key: an arrow's
@@ -1112,7 +1178,13 @@ export class ArrowStore {
         label.y + halfHeight >= rect.minY &&
         label.y - halfHeight <= rect.maxY
       ) {
-        out.push({ key: this.keyOf(slot), label, selected: this.selected.has(slot) });
+        out.push({
+          key: this.keyOf(slot),
+          label,
+          selected: this.selected.has(slot),
+          clip: this.clips.get(slot) ?? 0,
+          clips: this.clipsOf(slot),
+        });
       }
     }
   }
@@ -1522,6 +1594,11 @@ export class ArrowStore {
           : Math.min(this.distanceTo(slot, x, y, nearest), this.headsDistance(slot, x, y, nearest));
 
       if (distance <= nearest) {
+        // Cut there by a frame
+        if (this.clips.has(slot) && !seenThrough(this.clipsOf(slot), x, y)) {
+          continue;
+        }
+
         const order = this.orders.get(slot);
 
         if (order !== undefined && under && (top ??= under()) > order) {
@@ -1576,7 +1653,11 @@ export class ArrowStore {
 
       const distance = this.distanceTo(slot, x, y, reach);
 
-      if (distance <= nearest && !except(this.keyOf(slot))) {
+      if (
+        distance <= nearest &&
+        !except(this.keyOf(slot)) &&
+        seenThrough(this.clipsOf(slot), x, y)
+      ) {
         nearest = distance;
         found = slot;
       }
@@ -1595,7 +1676,8 @@ export class ArrowStore {
    * arrowsWithin
    *
    * Args:    rect: a rectangle of the board
-   * Returns: the keys of the arrows whose whole route lies within it
+   * Returns: the keys of the arrows whose whole route lies within it, or, of one a frame cuts, the
+   *          points seen of it
    */
   arrowsWithin(rect: Rect): string[] {
     const draft = this.byRef.get(DRAFT_KEY);
@@ -1611,16 +1693,26 @@ export class ArrowStore {
       const points = this.pathOf(slot);
       const base = this.pathBase;
       const route = this.pathData;
+      const clips = this.clipsOf(slot);
       let inside = true;
+      let seen = 0;
 
       for (let i = 0; i < points && inside; i += 1) {
         const px = route[base + i * 2] ?? 0;
         const py = route[base + i * 2 + 1] ?? 0;
+
+        if (clips.length > 0 && !seenThrough(clips, px, py)) {
+          continue;
+        }
+
+        seen += 1;
         inside = px >= rect.minX && px <= rect.maxX && py >= rect.minY && py <= rect.maxY;
       }
 
       // Its label too, when it has one
       const label = this.labels.get(slot);
+
+      inside &&= seen > 0;
 
       if (label && inside) {
         inside =
@@ -2835,6 +2927,18 @@ export class ArrowStore {
 
   // The slot's instances written in its range, moved to the buffer's end when it grew
   private write(slot: number): void {
+    arrowClip = this.clipOf(slot);
+
+    if (arrowClip !== (this.clips.get(slot) ?? 0)) {
+      if (arrowClip === 0) {
+        this.clips.delete(slot);
+      } else {
+        this.clips.set(slot, arrowClip);
+      }
+
+      this.labelEdits += this.labels.has(slot) ? 1 : 0;
+    }
+
     // Read first: routeBase() sets the array the route lies in
     const base = this.routeBase(slot);
     const label = this.labels.get(slot);
@@ -3053,6 +3157,7 @@ let cellX = 0;
 let cellY = 0;
 // The arrow's order among the bricks (docs/specs/layouts-without-limits.md), OVER_ALL for none
 let arrowOrder = OVER_ALL;
+let arrowClip = 0;
 let originX = 0;
 let originY = 0;
 let lineWidth = 0;
@@ -3097,6 +3202,7 @@ function put(
   scratch[at + 12] = cellX;
   scratch[at + 13] = cellY;
   scratch[at + 14] = arrowOrder;
+  scratch[at + 15] = arrowClip;
   emitted += 1;
 }
 
