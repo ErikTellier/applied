@@ -4185,6 +4185,156 @@ test('free-anchors.md: a participant dragged across 10 lifelines and 200 message
   }
 });
 
+// The clipping scenario (docs/specs/layouts-without-limits.md, step 3): CLIP_FRAMES rounded frames
+// that clip, left of the board, CLIP_COLUMNS a row, each holding CLIP_BRICKS bricks a side, those
+// round its edge running past it: 10 000 clipped bricks, all on screen once fitted
+const CLIP_FRAMES = 100;
+const CLIP_COLUMNS = 10;
+const CLIP_BRICKS = 10;
+const CLIP_STEP = 27;
+const CLIP_SIDE = CLIP_BRICKS * CLIP_STEP - 14;
+const CLIP_TEXT = 'Bench clip';
+
+// Every brick of a run of the scenario deleted, what the frames hold first
+async function removeClipped(page: Page): Promise<void> {
+  const made = await query<{ id: number }>(
+    `SELECT id FROM brick WHERE parent IN (SELECT id FROM brick WHERE text = ?1)
+      UNION ALL SELECT id FROM brick WHERE text = ?1`,
+    [CLIP_TEXT],
+    BENCH_1M.database,
+  );
+
+  if (made.length > 0) {
+    await page.evaluate((ids) => {
+      (window as unknown as LayoutHooks).__board.apply(ids.map(({ id }) => ({ op: 'delete', id })));
+    }, made);
+    await putBack(page, BENCH_1M, []);
+  }
+}
+
+test('layouts-without-limits.md: panning and zooming over 10 000 clipped bricks on 1 000 000', async ({
+  page,
+}, testInfo) => {
+  await ensureBoard(BENCH_1M, 1_000_000);
+  await page.goto(`${BENCH_1M.baseUrl}/?stats`);
+  await markTime(page, SQUARES_MARK);
+  await removeClipped(page);
+  const [bounds] = await query<{ x: number; y: number }>(
+    'SELECT min(x) AS x, min(y) AS y FROM brick',
+    [],
+    BENCH_1M.database,
+  );
+  // As far left of the board as the other scenarios go
+  const corner = { x: Math.round((bounds?.x ?? 0) - 3_000), y: Math.round(bounds?.y ?? 0) };
+  const saved = async (): Promise<void> => {
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as LayoutHooks).__board.pending), {
+        timeout: 60_000,
+      })
+      .toBe(0);
+  };
+
+  try {
+    const look = {
+      color: 0,
+      border: 1,
+      dashed: false,
+      textSize: 1,
+      align: 1,
+      handSized: false,
+    };
+    await page.evaluate(
+      ({ corner, count, columns, side, text, look }) => {
+        (window as unknown as LayoutHooks).__board.apply(
+          Array.from({ length: count }, (_, i) => ({
+            op: 'create',
+            ref: `bench-clip${String(i)}`,
+            brick: {
+              ...look,
+              x: corner.x + (i % columns) * (side + 24),
+              y: corner.y + Math.floor(i / columns) * (side + 24),
+              width: side,
+              height: side,
+              fill: 0,
+              text,
+              shape: 5,
+              clip: true,
+            },
+          })),
+        );
+      },
+      { corner, count: CLIP_FRAMES, columns: CLIP_COLUMNS, side: CLIP_SIDE, text: CLIP_TEXT, look },
+    );
+    await saved();
+    const frames = await query<{ id: number; x: number; y: number }>(
+      'SELECT id, x, y FROM brick WHERE text = ?1',
+      [CLIP_TEXT],
+      BENCH_1M.database,
+    );
+    expect(frames).toHaveLength(CLIP_FRAMES);
+    await page.evaluate(
+      ({ frames, bricks, step, look }) => {
+        (window as unknown as LayoutHooks).__board.apply(
+          frames.flatMap(({ id, x, y }) =>
+            Array.from({ length: bricks * bricks }, (_, i) => ({
+              op: 'create',
+              ref: `bench-clip${String(id)}-${String(i)}`,
+              brick: {
+                ...look,
+                x: x - 7 + (i % bricks) * step,
+                y: y - 7 + Math.floor(i / bricks) * step,
+                width: step - 2,
+                height: step - 2,
+                fill: 1 + (i % 7),
+                text: '',
+                shape: 0,
+                parent: id,
+              },
+            })),
+          ),
+        );
+      },
+      { frames, bricks: CLIP_BRICKS, step: CLIP_STEP, look },
+    );
+    await saved();
+    await putBack(page, BENCH_1M, []);
+
+    // Opened again, as baked, the view on the frames
+    await page.goto(`${BENCH_1M.baseUrl}/?stats`);
+    await markTime(page, SQUARES_MARK);
+    await page.evaluate(
+      (keys) => {
+        (window as unknown as LayoutHooks).__selection.selectOnly(keys);
+      },
+      frames.map(({ id }) => `#${String(id)}`),
+    );
+    await page.keyboard.press('Shift+2');
+    await page.waitForTimeout(1_500);
+    await page.keyboard.press('Escape');
+    const moved = await play(page, 0, false, 0);
+    const drawn = Number(await page.locator('[data-stat="drawn"]').getAttribute('data-value'));
+    record(
+      testInfo,
+      'clipping: panning, 10 000 clipped bricks on screen among 1 000 000',
+      `${describeFrames(moved)}, ${String(drawn)} bricks drawn`,
+      framesOf('clip-pan', moved),
+    );
+    expectSmooth(moved);
+    expect.soft(drawn).toBeGreaterThanOrEqual(CLIP_FRAMES * CLIP_BRICKS * CLIP_BRICKS);
+    const zoomed = await play(page, 0);
+    record(
+      testInfo,
+      'clipping: zooming out and in over them',
+      describeFrames(zoomed),
+      framesOf('clip-zoom', zoomed),
+    );
+    expectSmooth(zoomed);
+  } finally {
+    await saved();
+    await removeClipped(page);
+  }
+});
+
 test('pencil.md: a stroke of 600 points drawn on 1 000 000 bricks and 100 000 strokes', async ({
   page,
 }, testInfo) => {

@@ -420,6 +420,47 @@ fn lets_a_layout_past_the_largest_side_go_on_past_its_frame() {
     });
 }
 
+#[test]
+fn judges_no_place_by_a_frame_its_layout_has_yet_to_place() {
+    let board = TempBoard::new();
+    serve(&board, async |app| {
+        writing(&app).await;
+        // A row added in a list waits under it, as large as a new frame, until the list places it:
+        // what is put there in the same call is not its own, nor is what was there
+        let before = edit(
+            &app,
+            json!([{ "op": "add", "key": "old", "x": 200, "y": 230, "width": 60, "height": 40 }]),
+        )
+        .await;
+        let ids = edit(
+            &app,
+            json!([
+                { "op": "add", "kind": "frame", "key": "screen", "x": 0, "y": 0, "width": 900,
+                  "height": 900 },
+                { "op": "add", "kind": "frame", "key": "list", "frame": "screen", "x": 20, "y": 20,
+                  "width": 300, "height": 120, "layout": { "mode": "column", "gap": 8, "padding": 8 },
+                  "sizing": { "width": "fixed", "height": "fixed" } },
+                { "op": "add", "kind": "frame", "key": "row", "frame": "list",
+                  "layout": { "mode": "row", "gap": 4, "padding": 4 } },
+                { "op": "add", "kind": "frame", "key": "cell", "frame": "row",
+                  "layout": { "mode": "row", "gap": 4, "padding": 4 } },
+                { "op": "add", "key": "word", "frame": "cell", "width": 40, "height": 20 },
+                { "op": "add", "key": "free", "x": 60, "y": 180, "width": 60, "height": 40 }
+            ]),
+        )
+        .await;
+        let connection = board.connect();
+        let screen = ids["screen"].as_i64();
+        assert_eq!(stored(&connection, &ids["free"]).0, screen);
+        assert_eq!(stored(&connection, &before["old"]).0, screen);
+        assert_eq!(
+            place(&seen(&app, &ids["free"]).await),
+            (60.0, 180.0, 60.0, 40.0)
+        );
+        assert_eq!(stored(&connection, &ids["word"]).0, ids["cell"].as_i64());
+    });
+}
+
 // Twenty screens of nested layouts, each with a floating bar: an edit of one thing in each, with
 // the bars, in time (the spec's performance; a debug build is given more)
 #[test]

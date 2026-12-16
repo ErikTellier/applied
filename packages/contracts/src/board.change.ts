@@ -168,6 +168,9 @@ export interface BrickFields {
   /** Whether a layout leaves it where it is, its place kept from the frame's corner: a child that
    * takes no slot and makes the frame no larger; absent or false for one placed by the layout. */
   absolute?: boolean;
+  /** Whether a frame draws what it holds, at any depth, within its outline alone (step 3); absent
+   * or false for one that hides nothing, and no meaning on another brick. */
+  clip?: boolean;
 }
 
 /**
@@ -602,6 +605,13 @@ const FIELDS: { [K in keyof BrickFields]-?: (value: unknown, path: string) => Br
 
     return value;
   },
+  clip: (value, path) => {
+    if (typeof value !== 'boolean') {
+      throw new ChangeError(path, 'not a boolean');
+    }
+
+    return value;
+  },
 };
 
 // A line height (docs/specs/figma-like-pocs.md): 0 for the default, else 100 to 200 percent
@@ -789,7 +799,9 @@ export function parseFields(value: unknown, path: string, all: boolean): Partial
         name === 'strokeColor' ||
         // Nor a frame: it lies on the board (layouts-without-limits.md)
         name === 'parent' ||
-        name === 'absolute'
+        name === 'absolute' ||
+        // Nor a clip: it hides nothing
+        name === 'clip'
       ) {
         continue;
       }
@@ -844,6 +856,10 @@ export function parseFields(value: unknown, path: string, all: boolean): Partial
 
   if (all && fields.absolute === false) {
     delete fields.absolute;
+  }
+
+  if (all && fields.clip === false) {
+    delete fields.clip;
   }
 
   const rule = all ? brickRule(fields as BrickFields) : undefined;

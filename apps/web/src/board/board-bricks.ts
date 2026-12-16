@@ -25,6 +25,7 @@
 // for every brick, and would write its depth over the texts and the pictures it falls on. A box
 // filled with a picture is left to the pictures' layer, which draws it whole with this shader.
 import { Buffer, BufferUsage, Geometry, GlProgram, Mesh, Shader, State } from 'pixi.js';
+import { clippedFragment, clippedVertex, clipResources } from './clips-glsl.js';
 import { DEPTH_GLSL } from './depth.js';
 import {
   ANGLE_OFFSET,
@@ -909,7 +910,9 @@ void main() {
 
 // A program's source: its version and its defines, then the shared text
 function source(text: string, ...defines: string[]): string {
-  return ['#version 300 es', ...defines.map((name) => `#define ${name}`), text].join('\n');
+  const whole = ['#version 300 es', ...defines.map((name) => `#define ${name}`), text].join('\n');
+  // Cut to the frames that clip the brick (docs/specs/layouts-without-limits.md, step 3)
+  return text === VERTEX ? clippedVertex(whole) : clippedFragment(whole);
 }
 
 /**
@@ -923,10 +926,20 @@ export interface BricksKit {
   shadowProgram: GlProgram;
   corners: Buffer;
   triangles: Buffer;
+  /** One zero, read by every brick of a chunk that no frame holds any of (createChunkMesh). */
+  unheld: Buffer;
 }
 
-/** The bytes of a live brick: a chunk's instance (its angle last), then its rank (float32), its order. */
-export const LIVE_INSTANCE_BYTES = INSTANCE_BYTES + 4;
+/** The bytes of a live brick: a chunk's instance (its angle last), its rank (float32), its order,
+ * then the slot of the frame it is drawn within (float32, clips.ts). */
+export const LIVE_INSTANCE_BYTES = INSTANCE_BYTES + 8;
+
+/** Where the slot of its frame lies in a live brick's instance. */
+export const CLIP_OFFSET = INSTANCE_BYTES + 4;
+
+// More instances than a draw ever has: an attribute that moves on every so many stays on its first
+// value
+const ONCE_A_DRAW = 0x3fffffff;
 
 /**
  * createBricksKit
@@ -942,6 +955,7 @@ export function createBricksKit(): BricksKit {
     }),
     corners: new Buffer({ data: QUAD_CORNERS, usage: BufferUsage.VERTEX }),
     triangles: new Buffer({ data: QUAD_TRIANGLES, usage: BufferUsage.INDEX }),
+    unheld: new Buffer({ data: new Float32Array(1), usage: BufferUsage.VERTEX }),
   };
 }
 
@@ -968,6 +982,8 @@ export function pictureFillProgram(flat: boolean): GlProgram {
  *   - kit:       the shared program and quad
  *   - instances: a chunk in the GPU layout
  *   - order:     its bricks' orders, their ranks (a buffer of its own beside the instances)
+ *   - frames:    the slot of each brick's frame (ClipTable.chunkSlots), in a buffer of its own too;
+ *                undefined when no frame holds any, which then costs nothing
  *
  * Returns: the chunk's mesh: one instanced draw of all its bricks, in their order, each writing
  * its rank to the depth buffer; its position and scale are the view's, set before each frame
@@ -976,6 +992,7 @@ export function createChunkMesh(
   kit: BricksKit,
   instances: ArrayBuffer,
   order: Uint32Array,
+  frames?: Float32Array<ArrayBuffer>,
 ): Mesh<Geometry, Shader> {
   // Written once: static buffers, the driver told so
   const buffer = new Buffer({
@@ -1018,6 +1035,16 @@ export function createChunkMesh(
         instance: true,
       },
       aRank: { buffer: ranks, format: 'float32', stride: 4, offset: 0, instance: true },
+      aClip: {
+        buffer: frames
+          ? new Buffer({ data: frames, usage: BufferUsage.VERTEX | BufferUsage.STATIC })
+          : kit.unheld,
+        format: 'float32',
+        stride: 4,
+        offset: 0,
+        instance: true,
+        divisor: frames ? 1 : ONCE_A_DRAW,
+      },
     },
     indexBuffer: kit.triangles,
     instanceCount: instances.byteLength / INSTANCE_BYTES,
@@ -1025,7 +1052,7 @@ export function createChunkMesh(
 
   const shader = new Shader({
     glProgram: kit.program,
-    resources: { uPalette: boardPaints.source },
+    resources: { uPalette: boardPaints.source, ...clipResources() },
   });
   // Tested and written: each brick passes over the ones before it (depth.ts)
   const state = State.for2d();
@@ -1033,6 +1060,24 @@ export function createChunkMesh(
   state.depthMask = true;
 
   return new Mesh({ geometry, shader, state });
+}
+
+/**
+ * destroyChunkMesh
+ *
+ * Args:    kit: the shared quad; mesh: a chunk's
+ * Purpose: its buffers given back to the GPU, those it shares left
+ */
+export function destroyChunkMesh(kit: BricksKit, mesh: Mesh<Geometry, Shader>): void {
+  const frames = mesh.geometry.getBuffer('aClip');
+  mesh.geometry.getBuffer('aRect').destroy();
+  mesh.geometry.getBuffer('aRank').destroy();
+
+  if (frames !== kit.unheld) {
+    frames.destroy();
+  }
+
+  mesh.destroy();
 }
 
 /**
@@ -1072,6 +1117,7 @@ export function liveGeometry(
       // Read by the shadows' program alone (createShadowMesh)
       aShadow: instanced('unorm8x4', SHADOW_OFFSET),
       aRank: instanced('float32', INSTANCE_BYTES),
+      aClip: instanced('float32', CLIP_OFFSET),
     },
     indexBuffer: kit.triangles,
     instanceCount: count,
@@ -1098,7 +1144,10 @@ export function createLiveMesh(
 
   return new Mesh({
     geometry,
-    shader: new Shader({ glProgram: kit.program, resources: { uPalette: boardPaints.source } }),
+    shader: new Shader({
+      glProgram: kit.program,
+      resources: { uPalette: boardPaints.source, ...clipResources() },
+    }),
     state,
   });
 }
@@ -1121,7 +1170,7 @@ export function createShadowMesh(kit: BricksKit, geometry: Geometry): Mesh<Geome
     geometry,
     shader: new Shader({
       glProgram: kit.shadowProgram,
-      resources: { uPalette: boardPaints.source },
+      resources: { uPalette: boardPaints.source, ...clipResources() },
     }),
     state,
   });

@@ -14,7 +14,9 @@
 // (docs/specs/rich-text.md) paints a bar a line instead of its box, a title's thicker, a divider's
 // thin and across it; a rich frame's title is the bar of its line, its markers not counted. A box
 // filled with a picture (docs/specs/shadow-and-image-fill.md) paints the picture's average colour in
-// its outline; a shadow is left out, less than a pixel wide at a tile's scale.
+// its outline; a shadow is left out, less than a pixel wide at a tile's scale. A brick in a frame that
+// clips (docs/specs/layouts-without-limits.md, step 3) paints the pixels whose centre lies within
+// its clips (clips.rs) alone.
 
 use applied_contracts::brick::{
     ALIGN_LEFT, ALIGN_RIGHT, BRICK_FILLS, Bricks, FRAME_TITLE_GAP, Paints, SHAPE_DIAMOND,
@@ -28,6 +30,7 @@ use applied_contracts::look::{
 use applied_contracts::numbers::js_round;
 use applied_contracts::rich_text::{LINE_BULLET, LINE_DIVIDER, LINE_TITLE, parse_lines};
 
+use crate::clips::{ClipBox, shown};
 use crate::lettering::{FREE_TEXT_PADDING, RULE_WIDTH, rich_line_size};
 use applied_contracts::stroke::{STROKE_HIGHLIGHTER, stroke_points};
 
@@ -52,13 +55,15 @@ pub type TilePixels = Vec<u8>;
 /// paint_tile
 ///
 /// Args:    bricks: in drawing order, those off the tile clipped (a frame's text kept, the others'
-///          left empty); origin_x, origin_y: the board point at the tile's top-left corner
+///          left empty); clips: each one's (clips.rs), or none when nothing is clipped; origin_x,
+///          origin_y: the board point at the tile's top-left corner
 /// Returns: the tile of level 0 there, or None when no brick touches it: each brick's fill over
 /// the whole pixels between its rounded edges, one at least, opaque, a later brick over an earlier;
 /// for an ellipse or a diamond, those of them whose centre lies in the shape inscribed in these
 /// edges; a frame has its title's bar above it (docs/specs/frames.md)
 pub fn paint_tile(
     bricks: &Bricks,
+    clips: &[&[ClipBox]],
     paints: &Paints,
     origin_x: f64,
     origin_y: f64,
@@ -73,6 +78,13 @@ pub fn paint_tile(
         let width = f64::from(bricks.width[i]) / UNITS_PER_PX;
         let height = f64::from(bricks.height[i]) / UNITS_PER_PX;
         let angle = angle_of(bricks.angle.get(i).copied().unwrap_or(0));
+        // Its clips in the tile's pixels
+        let clips: Vec<ClipBox> = clips.get(i).map_or_else(Vec::new, |clips| {
+            clips
+                .iter()
+                .map(|clip| clip.on((origin_x, origin_y), 1.0 / UNITS_PER_PX))
+                .collect()
+        });
 
         if shape == SHAPE_STROKE {
             let points = bricks.points.get(i).map_or(&[][..], Vec::as_slice);
@@ -80,7 +92,7 @@ pub fn paint_tile(
                 &mut pixels,
                 (x, y, width, height, angle),
                 points,
-                paints.color(bricks.color[i]) >> 8,
+                Fill::opaque(paints.color(bricks.color[i]) >> 8).within(&clips),
             );
             continue;
         }
@@ -123,6 +135,7 @@ pub fn paint_tile(
         let fill = Fill {
             color,
             opacity: opacity_of(look),
+            clips: &clips,
         };
 
         // A rich free text, upright, as its lines' bars
@@ -170,7 +183,7 @@ pub fn paint_tile(
             paint_shape(
                 &mut pixels,
                 place,
-                Fill::opaque(TEXT_BAR),
+                Fill::opaque(TEXT_BAR).within(&clips),
                 SHAPE_FRAME,
                 None,
             );
@@ -338,7 +351,7 @@ fn paint_stroke(
     pixels: &mut Option<TilePixels>,
     place: (f64, f64, f64, f64, f64),
     bytes: &[u8],
-    ink: u32,
+    ink: Fill,
 ) {
     let (x, y, width, height, angle) = place;
     let tile = TILE_PX as f64;
@@ -352,7 +365,10 @@ fn paint_stroke(
     }
 
     let ink = if bytes.get(2) == Some(&STROKE_HIGHLIGHTER) {
-        tint(ink, HIGHLIGHTER_TINT)
+        Fill {
+            color: tint(ink.color, HIGHLIGHTER_TINT),
+            ..ink
+        }
     } else {
         ink
     };
@@ -382,7 +398,7 @@ fn paint_stroke(
             paint_shape(
                 pixels,
                 (cx - half, cy - half, half * 2.0, half * 2.0),
-                Fill::opaque(ink),
+                ink,
                 SHAPE_STROKE,
                 None,
             );
@@ -402,20 +418,27 @@ pub(crate) fn tint(color: u32, share: f64) -> u32 {
     channel(16) | channel(8) | channel(0)
 }
 
-// A shape's fill as a tile paints it: its colour (0xRRGGBB) and its opacity, 1 for an opaque one
-// (docs/specs/shape-settings.md)
+// A shape's fill as a tile paints it: its colour (0xRRGGBB), its opacity, 1 for an opaque one
+// (docs/specs/shape-settings.md), and the clips it is seen through, in the tile's pixels (clips.rs)
 #[derive(Clone, Copy)]
-pub(crate) struct Fill {
+pub(crate) struct Fill<'a> {
     pub(crate) color: u32,
     pub(crate) opacity: f64,
+    pub(crate) clips: &'a [ClipBox],
 }
 
-impl Fill {
+impl<'a> Fill<'a> {
     pub(crate) fn opaque(color: u32) -> Self {
         Self {
             color,
             opacity: 1.0,
+            clips: &[],
         }
+    }
+
+    // The same, seen through these clips alone
+    fn within(self, clips: &'a [ClipBox]) -> Self {
+        Self { clips, ..self }
     }
 }
 
@@ -513,7 +536,9 @@ fn paint_shape(
                 }
             }
 
-            if !in_outline(drawn, column as f64 + 0.5, row as f64 + 0.5) {
+            let (px, py) = (column as f64 + 0.5, row as f64 + 0.5);
+
+            if !in_outline(drawn, px, py) || !shown(fill.clips, px, py) {
                 continue;
             }
 
@@ -569,7 +594,7 @@ fn paint_turned(
                 dx.abs() > 1.0 || dy.abs() > 1.0 || !in_outline(drawn, center_x + ux, center_y + uy)
             };
 
-            if outside {
+            if outside || !shown(fill.clips, column as f64 + 0.5, row as f64 + 0.5) {
                 continue;
             }
 
@@ -657,6 +682,31 @@ fn reduce_pixel(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paints_a_clipped_brick_within_its_clips_alone() {
+        let mut bricks = Bricks::default();
+        bricks.push(&Brick {
+            width: 800.0,
+            height: 400.0,
+            fill: 1,
+            ..Brick::default()
+        });
+        let clip = ClipBox {
+            left: 200.0,
+            top: 0.0,
+            right: 400.0,
+            bottom: 400.0,
+            radius: 80.0,
+        };
+        let tile = paint_tile(&bricks, &[&[clip]], &Paints::default(), 0.0, 0.0).unwrap();
+        // Every pixel is 8 units wide
+        let opaque = |x: usize, y: usize| tile[(y * TILE_PX + x) * CHANNELS + 3] == 255;
+
+        assert!(!opaque(24, 25) && opaque(25, 25) && opaque(49, 25) && !opaque(50, 25));
+        // Its corner is the clip's, rounded by 10 pixels
+        assert!(!opaque(25, 0) && opaque(37, 0) && opaque(28, 3) && !opaque(26, 1));
+    }
     use applied_contracts::brick::Brick;
 
     #[test]
@@ -673,7 +723,7 @@ mod tests {
                 text: text.to_owned(),
                 ..Brick::default()
             });
-            let tile = paint_tile(&bricks, &Paints::default(), 0.0, 0.0).unwrap();
+            let tile = paint_tile(&bricks, &[], &Paints::default(), 0.0, 0.0).unwrap();
             [tile[0], tile[1], tile[2]]
         };
         let grey = OWN_COLOURED_ICON.to_be_bytes();
@@ -694,11 +744,11 @@ mod tests {
             fill: 2,
             ..Brick::default()
         });
-        let tile = paint_tile(&bricks, &Paints::default(), 0.0, 0.0).unwrap();
+        let tile = paint_tile(&bricks, &[], &Paints::default(), 0.0, 0.0).unwrap();
         assert_eq!(&tile[0..4], &[0xdc, 0xe8, 0xff, 255]);
         assert_eq!(tile[(4 * TILE_PX + 9) * 4 + 3], 255);
         assert_eq!(tile[(5 * TILE_PX + 10) * 4 + 3], 0);
-        assert!(paint_tile(&bricks, &Paints::default(), 4096.0, 0.0).is_none());
+        assert!(paint_tile(&bricks, &[], &Paints::default(), 4096.0, 0.0).is_none());
         let parent = reduce_tiles([Some(&tile), None, None, None]).unwrap();
         assert_eq!(&parent[0..4], &[0xdc, 0xe8, 0xff, 255]);
         assert!(reduce_tiles([None, None, None, None]).is_none());
@@ -727,7 +777,7 @@ mod tests {
         });
         let alpha =
             |tile: &TilePixels, column: usize, row: usize| tile[(row * TILE_PX + column) * 4 + 3];
-        let tile = paint_tile(&bricks, &Paints::default(), 0.0, 0.0).unwrap();
+        let tile = paint_tile(&bricks, &[], &Paints::default(), 0.0, 0.0).unwrap();
         // Beside the slant, at the top left and the bottom right: bare; the middle painted
         assert_eq!(alpha(&tile, 0, 0), 0);
         assert_eq!(alpha(&tile, 19, 9), 0);
@@ -735,7 +785,7 @@ mod tests {
         assert_eq!(alpha(&tile, 19, 0), 255);
         // Turned a whole turn but a step, its outline still cut
         bricks.angle[0] = 1;
-        let turned = paint_tile(&bricks, &Paints::default(), 0.0, 0.0).unwrap();
+        let turned = paint_tile(&bricks, &[], &Paints::default(), 0.0, 0.0).unwrap();
         assert_eq!(alpha(&turned, 0, 0), 0);
         assert_eq!(alpha(&turned, 10, 5), 255);
 
@@ -764,11 +814,11 @@ mod tests {
             }),
             ..Brick::default()
         });
-        let tile = paint_tile(&bricks, &Paints::default(), 0.0, 0.0).unwrap();
+        let tile = paint_tile(&bricks, &[], &Paints::default(), 0.0, 0.0).unwrap();
         let at = (10 * TILE_PX + 10) * 4;
         assert_eq!(&tile[at..at + 4], &[0xee, 0xf4, 0xff, 255]);
         bricks.x[0] = 4000.0;
-        let tile = paint_tile(&bricks, &Paints::default(), 0.0, 0.0).unwrap();
+        let tile = paint_tile(&bricks, &[], &Paints::default(), 0.0, 0.0).unwrap();
         assert_eq!(&tile[at..at + 4], &[0xdc, 0xe8, 0xff, 128]);
     }
 
@@ -786,7 +836,7 @@ mod tests {
             image_average: 0x12_34_56,
             ..Brick::default()
         });
-        let tile = paint_tile(&bricks, &Paints::default(), 0.0, 0.0).unwrap();
+        let tile = paint_tile(&bricks, &[], &Paints::default(), 0.0, 0.0).unwrap();
         let side = (1024.0 / UNITS_PER_PX) as usize;
         let pixel = |column: usize, row: usize| {
             let at = (row * TILE_PX + column) * CHANNELS;
@@ -812,7 +862,7 @@ mod tests {
         });
         let alpha =
             |tile: &TilePixels, column: usize, row: usize| tile[(row * TILE_PX + column) * 4 + 3];
-        let tile = paint_tile(&bricks, &Paints::default(), 0.0, 0.0).unwrap();
+        let tile = paint_tile(&bricks, &[], &Paints::default(), 0.0, 0.0).unwrap();
         // Its corners now point along the axes, 14 pixels from the centre
         assert_eq!(alpha(&tile, 73, 60), 255);
         assert_eq!(alpha(&tile, 60, 47), 255);
@@ -820,7 +870,7 @@ mod tests {
         assert_eq!(alpha(&tile, 69, 51), 0);
         // Not turned, the same square paints that corner and not past its side
         bricks.angle[0] = 0;
-        let square = paint_tile(&bricks, &Paints::default(), 0.0, 0.0).unwrap();
+        let square = paint_tile(&bricks, &[], &Paints::default(), 0.0, 0.0).unwrap();
         assert_eq!(alpha(&square, 69, 51), 255);
         assert_eq!(alpha(&square, 73, 60), 0);
     }
@@ -837,7 +887,7 @@ mod tests {
             shape: SHAPE_ELLIPSE,
             ..Brick::default()
         });
-        let tile = paint_tile(&bricks, &Paints::default(), 0.0, 0.0).unwrap();
+        let tile = paint_tile(&bricks, &[], &Paints::default(), 0.0, 0.0).unwrap();
         // 20 × 10 pixels: the corner is empty, the centre and the middle of each side painted
         assert_eq!(tile[3], 0);
         assert_eq!(tile[(5 * TILE_PX + 10) * 4 + 3], 255);
@@ -855,7 +905,7 @@ mod tests {
             shape: SHAPE_DIAMOND,
             ..Brick::default()
         });
-        let tile = paint_tile(&bricks, &Paints::default(), 0.0, 0.0).unwrap();
+        let tile = paint_tile(&bricks, &[], &Paints::default(), 0.0, 0.0).unwrap();
         // 20 × 10 pixels: the centre painted, the corner empty, and the point a quarter in from
         // the top-left corner too (inside an ellipse, outside the diamond)
         assert_eq!(tile[(5 * TILE_PX + 10) * 4 + 3], 255);
@@ -894,7 +944,7 @@ mod tests {
             fill: 2,
             ..Brick::default()
         });
-        let tile = paint_tile(&bricks, &Paints::default(), 0.0, 0.0).unwrap();
+        let tile = paint_tile(&bricks, &[], &Paints::default(), 0.0, 0.0).unwrap();
         // The box over it (10..20 × 20..30 pixels) in Blue, the frame around it, and over the other
         // box, in Green
         assert_eq!(&tile[(25 * TILE_PX + 45) * 4..][..3], &[0xdd, 0xf3, 0xe4]);
@@ -917,14 +967,14 @@ mod tests {
             points: vec![1, 2, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 255, 255],
             ..Brick::default()
         });
-        let tile = paint_tile(&bricks, &Paints::default(), 0.0, 0.0).unwrap();
+        let tile = paint_tile(&bricks, &[], &Paints::default(), 0.0, 0.0).unwrap();
         // 20 × 20 pixels: the diagonal painted, the corner across it left empty
         assert_eq!(
             &tile[(10 * TILE_PX + 10) * 4..][..4],
             &[0xe0, 0x31, 0x31, 255]
         );
         assert_eq!(tile[(19 * TILE_PX) * 4 + 3], 0);
-        assert!(paint_tile(&bricks, &Paints::default(), 4096.0, 0.0).is_none());
+        assert!(paint_tile(&bricks, &[], &Paints::default(), 4096.0, 0.0).is_none());
     }
 
     #[test]
@@ -958,11 +1008,11 @@ mod tests {
         assert!(title.1 < rule.1 && rule.1 < bullet.1);
 
         // The bars painted, not the whole box: a pixel between two lines' bars is left empty
-        let tile = paint_tile(&bricks, &Paints::default(), 0.0, 0.0).expect("painted");
+        let tile = paint_tile(&bricks, &[], &Paints::default(), 0.0, 0.0).expect("painted");
         let gap = ((rule.1 + RULE_WIDTH + bullet.1) / 2.0 / UNITS_PER_PX) as usize;
         assert_eq!(tile[(gap * TILE_PX + 25) * CHANNELS + 3], 0);
         bricks.rich[0] = 0;
-        let plain = paint_tile(&bricks, &Paints::default(), 0.0, 0.0).expect("painted");
+        let plain = paint_tile(&bricks, &[], &Paints::default(), 0.0, 0.0).expect("painted");
         assert_ne!(plain[(gap * TILE_PX + 25) * CHANNELS + 3], 0);
     }
 }

@@ -408,9 +408,9 @@ export interface Chunk {
    */
   readonly large: ChunkLarge;
   /**
-   * The bricks with a parent (docs/specs/layouts-without-limits.md, step 2): the brick's index in
-   * the chunk, its frame's id, and whether a layout leaves it where it is, empty for a chunk with
-   * none.
+   * The bricks with a parent and the frames that clip (docs/specs/layouts-without-limits.md, steps
+   * 2 and 3): the brick's index in the chunk, its frame's id (0 for none), and PLACING_ABSOLUTE and
+   * PLACING_CLIP, empty for a chunk with none.
    */
   readonly parents: ChunkParents;
 }
@@ -424,8 +424,12 @@ export interface Chunk {
 export interface ChunkParents {
   readonly index: Uint32Array<ArrayBuffer>;
   readonly id: Uint32Array<ArrayBuffer>;
-  readonly absolute: Uint8Array<ArrayBuffer>;
+  readonly placing: Uint8Array<ArrayBuffer>;
 }
+
+/** ChunkParents' placing bits: a child its frame's layout leaves where it is; a frame that clips. */
+export const PLACING_ABSOLUTE = 1;
+export const PLACING_CLIP = 2;
 
 /**
  * ChunkLarge
@@ -891,11 +895,12 @@ export function encodeChunk(
     }
   }
 
-  // The bricks a frame holds, in the chunk's order (docs/specs/layouts-without-limits.md)
+  // The bricks a frame holds and the frames that clip, in the chunk's order
+  // (docs/specs/layouts-without-limits.md)
   const parents: number[] = [];
 
   for (let i = 0; i < count; i++) {
-    if (at(bricks.parent, i) !== 0) {
+    if (at(bricks.parent, i) !== 0 || at(bricks.clip, i) !== 0) {
       parents.push(i);
     }
   }
@@ -1103,7 +1108,9 @@ export function encodeChunk(
   parents.forEach((i, n) => {
     chunk.parents.index[n] = i;
     chunk.parents.id[n] = at(bricks.parent, i);
-    chunk.parents.absolute[n] = at(bricks.absolute, i);
+    chunk.parents.placing[n] =
+      (at(bricks.parent, i) !== 0 && at(bricks.absolute, i) !== 0 ? PLACING_ABSOLUTE : 0) |
+      (at(bricks.clip, i) !== 0 ? PLACING_CLIP : 0);
   });
 
   return buffer;
@@ -1402,7 +1409,9 @@ export function chunkBricks(chunk: Chunk): Bricks {
   for (let n = 0; n < chunk.parents.index.length; n++) {
     const i = at(chunk.parents.index, n);
     bricks.parent[i] = at(chunk.parents.id, n);
-    bricks.absolute[i] = at(chunk.parents.absolute, n);
+    const placing = at(chunk.parents.placing, n);
+    bricks.absolute[i] = (placing & PLACING_ABSOLUTE) !== 0 ? 1 : 0;
+    bricks.clip[i] = (placing & PLACING_CLIP) !== 0 ? 1 : 0;
   }
 
   chunkTexts(chunk).forEach((text, i) => {
@@ -1892,7 +1901,7 @@ function parentColumns(
   groupLength: number,
 ): ChunkParents {
   if (version < CHUNK_VERSION) {
-    return { index: new Uint32Array(0), id: new Uint32Array(0), absolute: new Uint8Array(0) };
+    return { index: new Uint32Array(0), id: new Uint32Array(0), placing: new Uint8Array(0) };
   }
 
   const large = largeColumns(buffer, version, orderAt, count, groupLength);
@@ -1902,7 +1911,7 @@ function parentColumns(
   return {
     index: new Uint32Array(buffer, parentsAt + 4, parents),
     id: new Uint32Array(buffer, parentsAt + 4 + parents * 4, parents),
-    absolute: new Uint8Array(buffer, parentsAt + 4 + parents * 8, parents),
+    placing: new Uint8Array(buffer, parentsAt + 4 + parents * 8, parents),
   };
 }
 

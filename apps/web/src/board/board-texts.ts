@@ -86,6 +86,8 @@ interface ChunkTexts {
   textColors: ChunkTextColors | undefined;
   // Its large bricks, whose texts are a cell of their own
   large: LargeBricks | undefined;
+  // The slots of their bricks' frames, when some are in one (clips.ts)
+  frames: Float32Array | undefined;
   // Its texts by cell, a map a size, made once that size is first readable in view
   cells: (Map<number, number[]> | undefined)[];
   built: Map<number, BuiltCell>;
@@ -212,7 +214,7 @@ export class BoardTexts {
    *          their orders, their ranks (docs/specs/stacking-order.md); the fonts and line heights of
    *          those that have one (docs/specs/typography.md); the text colours of those whose border
    *          has its own (docs/specs/stroke-colour.md); its large bricks
-   *          (docs/specs/layouts-without-limits.md)
+   *          (docs/specs/layouts-without-limits.md); frames: the slots of their frames (clips.ts)
    * Purpose: keeps the chunk's texts, to build when they come into view
    */
   add(
@@ -225,6 +227,7 @@ export class BoardTexts {
       textColors,
       large,
     }: Pick<LoadedChunk, 'instances' | 'texts' | 'order' | 'extras' | 'textColors' | 'large'>,
+    frames?: Float32Array,
   ): void {
     this.remove(chunkKey(place.cx, place.cy));
     const container = new Container();
@@ -238,6 +241,7 @@ export class BoardTexts {
       extras,
       textColors,
       large,
+      frames,
       cells: SIZES.map(() => undefined),
       built: new Map(),
       largest: largestSize(instances, texts),
@@ -560,6 +564,7 @@ export class BoardTexts {
         shape === SHAPE_FRAME
           ? { x, y: y - FRAME_TITLE_GAP, textSize: lettering.textSize, width }
           : undefined,
+        chunk.frames?.[i] ?? 0,
       );
 
       // Laid out without one of its faces: left out, and again once it is loaded
@@ -714,6 +719,7 @@ export class BoardTexts {
                 titleTurn({ x: 0, y: 0, textSize: code, width: fields.width }),
               ]
             : [centreX, centreY, fields.angle]),
+          brick.clip,
         );
       }
 

@@ -22,9 +22,10 @@ import { visibleRect, type View, type Viewport } from './camera.js';
 import { extraIndexAt, hasText, textAt, textColorAt } from './chunk-load.js';
 import type { FaceLoads } from './face-loads.js';
 import { letteringAt, lookAt, richAt } from './gpu-layout.js';
+import { clipPolygon, cutBy, seenRect, type ClipBox } from './clips.js';
 import { bricksMeeting, type HitSource, type Met } from './hit-test.js';
 import type { Rect } from './rect.js';
-import { corners, turnedBox, unturned } from './rotation.js';
+import { corners, turnedBox, unturned, type Box } from './rotation.js';
 import { faceFamily, faceFont, faceOf, faceWeight } from './text-faces.js';
 import { boardPaints, COLOR_ROW, TEXT_ROW } from './palette-glsl.js';
 import {
@@ -159,6 +160,7 @@ interface Shown {
   content: string;
   place: string;
   clip: string;
+  mask: string;
   seen: number;
 }
 
@@ -249,9 +251,26 @@ export class HtmlTexts {
     this.count = 0;
 
     for (const { brick, text } of texts) {
+      const textBox = { ...textBoxOf(brick), angle: brick.angle };
+
+      // Nothing of it seen through the frames that clip it (docs/specs/layouts-without-limits.md)
+      if (brick.clips.length > 0 && !seenRect(brick.clips, textBox)) {
+        continue;
+      }
+
+      const cut = cutBy(brick.clips, textBox);
       const covers = coversOf(brick, buckets);
-      // A turned text, or a turned brick over it: cut out by a mask (docs/specs/rotation.md)
-      const masked = brick.angle !== 0 || covers.some((cover) => cover.angle !== 0);
+      // A turned text, or a turned brick over it: cut out by a mask (docs/specs/rotation.md); so is
+      // a text its frames clip, whose clip-path is their outline, and one under a brick their
+      // corners round
+      const masked =
+        brick.angle !== 0 ||
+        (cut && covers.length > 0) ||
+        covers.some(
+          (cover) =>
+            cover.angle !== 0 ||
+            (cover.clips.some((clip) => clip.radius > 0) && cutBy(cover.clips, cover)),
+        );
       const parts = masked ? [] : visibleParts(textRectOf(brick), covers.map(rectOf));
 
       if (!masked && parts.length === 0) {
@@ -261,7 +280,8 @@ export class HtmlTexts {
       const written = this.write(
         brick,
         text,
-        masked ? maskOf(brick, covers) : clipOf(brick, parts),
+        cut ? outlineFrom(brick.clips, textBox) : masked ? '' : clipOf(brick, parts),
+        masked && (covers.length > 0 || !cut) ? maskOf(brick, covers) : '',
         originX,
         originY,
         font,
@@ -311,7 +331,11 @@ export class HtmlTexts {
   }
 
   // A label's element made or kept, its lines, place and colour written where they changed
-  private writeLabel({ key, label, selected }: ShownLabel, originX: number, originY: number): void {
+  private writeLabel(
+    { key, label, selected, clips }: ShownLabel,
+    originX: number,
+    originY: number,
+  ): void {
     const { layout } = label;
     const content = `${String(label.textSize)}|${String(label.lineHeight)}|${label.text}|${selected ? '1' : '0'}|${String(label.color)}`;
     const place = `translate(${String(label.x - layout.width / 2 - originX)}px, ${String(
@@ -326,7 +350,7 @@ export class HtmlTexts {
       // Its arrow, for the tests
       element.dataset['arrow'] = key;
       this.layer.appendChild(element);
-      shown = { element, content: '', place: '', clip: '', seen: 0 };
+      shown = { element, content: '', place: '', clip: '', mask: '', seen: 0 };
       this.shown.set(id, shown);
     }
 
@@ -355,15 +379,26 @@ export class HtmlTexts {
       shown.place = place;
       element.style.transform = place;
     }
+
+    const x = label.x - layout.width / 2;
+    const y = label.y - layout.height / 2;
+    const box = { x, y, width: layout.width, height: layout.height, angle: 0 };
+    const clip = cutBy(clips, box) ? outlineFrom(clips, box) : '';
+
+    if (shown.clip !== clip) {
+      shown.clip = clip;
+      element.style.clipPath = clip;
+    }
   }
 
-  // A text's element made or kept, its lines, place and cut-outs (a clip-path, or a mask after
-  // "mask:") written where they changed; whether it is shown: not while a face of its is not
+  // A text's element made or kept, its lines, place and cut-outs (a clip-path and a mask, '' for
+  // none) written where they changed; whether it is shown: not while a face of its is not
   // loaded, its element then removed with those out of view
   private write(
     brick: Met,
     text: string,
     clip: string,
+    mask: string,
     originX: number,
     originY: number,
     { measure, faces }: NonNullable<TextsFrame['font']>,
@@ -414,7 +449,7 @@ export class HtmlTexts {
       // Its brick, for the tests
       element.dataset['key'] = brick.key;
       this.layer.appendChild(element);
-      shown = { element, content: '', place: '', clip: '', seen: 0 };
+      shown = { element, content: '', place: '', clip: '', mask: '', seen: 0 };
       this.shown.set(brick.key, shown);
     }
 
@@ -459,9 +494,14 @@ export class HtmlTexts {
 
     if (shown.clip !== clip) {
       shown.clip = clip;
-      const mask = clip.startsWith('mask:') ? clip.slice(5) : '';
-      element.style.clipPath = mask === '' ? clip : '';
+      element.style.clipPath = clip;
+    }
+
+    if (shown.mask !== mask) {
+      shown.mask = mask;
       element.style.maskImage = mask;
+      // Its black hides: an image's mask is read by its opacity otherwise
+      element.style.maskMode = mask === '' ? '' : 'luminance';
       element.style.maskSize = mask === '' ? '' : '100% 100%';
       element.style.maskRepeat = mask === '' ? '' : 'no-repeat';
     }
@@ -588,8 +628,20 @@ function colorOfBrick(brick: Met): number {
   );
 }
 
-// The rectangle that holds a brick, turned (docs/specs/rotation.md)
-const rectOf = (brick: Met): Rect => turnedBox(brick);
+// The rectangle that holds what is seen of a brick, turned (docs/specs/rotation.md); an empty one,
+// far from all, when its frames hide it whole
+const rectOf = (brick: Met): Rect => seenRect(brick.clips, brick) ?? NOWHERE;
+const NOWHERE: Rect = { minX: 0, minY: 0, maxX: -1, maxY: -1 };
+
+// A text's clip-path when the frames holding it cut it: their outline, in the text's own frame
+function outlineFrom(clips: readonly ClipBox[], box: Box): string {
+  return `polygon(${clipPolygon(clips)
+    .map(({ x, y }) => {
+      const local = unturned(x, y, box);
+      return `${(local.x - box.x).toFixed(2)}px ${(local.y - box.y).toFixed(2)}px`;
+    })
+    .join(', ')})`;
+}
 
 // A text's clip-path: the parts of its box left visible, from the box's corner; none when the box
 // is wholly visible
@@ -616,7 +668,7 @@ function clipOf(brick: Met, parts: readonly Rect[]): string {
 
 // A turned text's mask, or one under a turned brick (docs/specs/rotation.md): an SVG of its box,
 // white, each cover's outline over it in black, in the text's own frame (turned back about the
-// text box's centre, from its corner); after "mask:", so write() tells it from a clip-path
+// text box's centre, from its corner)
 function maskOf(brick: Met, covers: readonly Met[]): string {
   const box = textRectOf(brick);
   const width = box.maxX - box.minX;
@@ -625,7 +677,7 @@ function maskOf(brick: Met, covers: readonly Met[]): string {
   const frame = { x: box.minX, y: box.minY, width, height, angle: brick.angle };
   const paths = covers.map(
     (cover) =>
-      `M${corners(cover)
+      `M${clipPolygon(cover.clips, corners(cover))
         .map((corner) => {
           const local = unturned(corner.x, corner.y, frame);
           return `${(local.x - box.minX).toFixed(2)} ${(local.y - box.minY).toFixed(2)}`;
@@ -636,7 +688,7 @@ function maskOf(brick: Met, covers: readonly Met[]): string {
     paths.length > 0 ? `<path fill='black' d='${paths.join(' ')}'/>` : ''
   }</svg>`;
 
-  return `mask:url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
 }
 
 // The bricks sorted into square buckets by the board's grid, a brick in each bucket it meets

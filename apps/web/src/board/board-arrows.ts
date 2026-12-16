@@ -26,6 +26,7 @@ import {
 } from 'pixi.js';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { HEAD_ACROSS } from './arrow-heads.js';
+import { clippedFragment, clippedVertex, clipResources } from './clips-glsl.js';
 import { DEPTH_GLSL } from './depth.js';
 import { ARROW_INSTANCE_FLOATS, type ArrowStore } from './arrows.js';
 import { boardPaints, PALETTES_GLSL } from './palette-glsl.js';
@@ -34,7 +35,7 @@ const QUAD_CORNERS = Float32Array.of(0, 0, 1, 0, 1, 1, 0, 1);
 const QUAD_TRIANGLES = Uint16Array.of(0, 1, 2, 0, 2, 3);
 const INSTANCE_BYTES = ARROW_INSTANCE_FLOATS * 4;
 
-const VERTEX = /* glsl */ `#version 300 es
+const VERTEX = clippedVertex(/* glsl */ `#version 300 es
 in vec2 aPosition;
 in vec4 aEnds;
 in vec4 aMore;
@@ -118,10 +119,10 @@ void main() {
   vHalf = halfWidth;
   vAlpha = min(pixels, 1.0);
 }
-`;
+`);
 
 // The colours premultiplied, as PixiJS blends
-const FRAGMENT = /* glsl */ `#version 300 es
+const FRAGMENT = clippedFragment(/* glsl */ `#version 300 es
 in vec2 vPoint;
 flat in vec4 vEnds;
 flat in vec4 vMore;
@@ -370,7 +371,7 @@ void main() {
   float alpha = drawn * paint.a;
   finalColor = vec4(paint.rgb * alpha, alpha);
 }
-`;
+`);
 
 /**
  * createArrowsMesh
@@ -404,6 +405,7 @@ export function createArrowsMesh(
       aMore: instanced(16),
       aKind: instanced(32),
       aCell: { ...instanced(48), format: 'float32x3' as const },
+      aClip: { ...instanced(60), format: 'float32' as const },
     },
     indexBuffer: new Buffer({ data: QUAD_TRIANGLES, usage: BufferUsage.INDEX }),
     instanceCount: count,
@@ -419,7 +421,10 @@ export function createArrowsMesh(
 
   return new Mesh({
     geometry,
-    shader: new Shader({ glProgram, resources: { place, uPalette: boardPaints.source } }),
+    shader: new Shader({
+      glProgram,
+      resources: { place, uPalette: boardPaints.source, ...clipResources() },
+    }),
     state,
   });
 }

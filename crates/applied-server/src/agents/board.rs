@@ -5,6 +5,7 @@
 // a person could have drawn. Every write records what it touched (journal.rs) and lays the layout
 // frames it touched out again (layout.rs).
 
+use crate::clips::{ClipBox, Clips, cuts};
 use crate::colours::colour_id;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -768,9 +769,10 @@ fn number(value: f64) -> Value {
 /// Args:    id, brick: a brick; region: its page's; frame: the frame holding it, if one; cards:
 ///          the pages shown by region (a frame showing one is a page card); paints: the board's
 ///          colours, a colour of its own given by its hex (docs/specs/free-values.md); styles: the
-///          page's text styles
+///          page's text styles; clips: what the frames above it let show of it (clips.rs)
 /// Returns: the brick as agents read it, in the page's coordinates, each setting that is not its
 ///          default named as edit_whiteboard takes it (visual.rs)
+#[allow(clippy::too_many_arguments)]
 pub fn brick_view(
     id: i64,
     brick: &BrickFields,
@@ -779,6 +781,7 @@ pub fn brick_view(
     cards: &HashMap<u32, i64>,
     paints: &Paints,
     styles: &[TextStyle],
+    clips: &[ClipBox],
 ) -> Value {
     let inside = brick.inside.unwrap_or(0);
     let kind = match brick.shape {
@@ -863,6 +866,10 @@ pub fn brick_view(
         value.insert("layout".into(), layout_view(layout));
     }
 
+    if brick.clip && kind == "frame" {
+        value.insert("clip".into(), json!(true));
+    }
+
     visual_view(brick, paints, styles, &mut value);
 
     if kind == "card"
@@ -873,6 +880,13 @@ pub fn brick_view(
 
     if let Some((frame, _)) = frame {
         value.insert("frame".into(), json!(frame));
+    }
+
+    // A part of it, or all of it, is hidden by a frame that clips (item 14)
+    let place = (brick.x, brick.y, brick.width, brick.height, brick.angle);
+
+    if cuts(clips, place) {
+        value.insert("clipped".into(), json!(true));
     }
 
     if brick.locked {
@@ -1308,6 +1322,11 @@ pub fn read_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
     };
     let cards = cards_by_region(connection)?;
     let styles = text_styles(connection, page.id)?;
+    let parents: Vec<u32> = bricks
+        .iter()
+        .map(|(_, brick)| brick.parent_id().unwrap_or(0) as u32)
+        .collect();
+    let clips = Clips::read(connection, &parents)?;
     let ids: Vec<i64> = bricks.iter().map(|(id, _)| *id).collect();
     let mut arrows = arrows_on(connection, &ids)?;
 
@@ -1339,7 +1358,8 @@ pub fn read_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
         "offset": offset,
         "bricks": bricks
             .iter()
-            .map(|(id, brick)| brick_view(*id, brick, &region, holder(brick), &cards, &paints, &styles))
+            .enumerate()
+            .map(|(i, (id, brick))| brick_view(*id, brick, &region, holder(brick), &cards, &paints, &styles, clips.at(i)))
             .collect::<Vec<_>>(),
         "arrows": arrows
             .iter()
@@ -1376,7 +1396,7 @@ pub struct NewBrick {
 /// new_brick
 ///
 /// Args:    connection: in the step's transaction; args: `{ kind?, shape?, text?, x?, y?, width?,
-///          height?, fill?, color?, textSize?, dashed?, layout?, icon?, image? }` and the
+///          height?, fill?, color?, textSize?, dashed?, layout?, clip?, icon?, image? }` and the
 ///          inspector's values (visual.rs); region: the page's; page: its id; parent: the layout of
 ///          the frame it joins, if it joins one and takes a place in it
 /// Returns: the brick's values, its place in the board's units when one was given
@@ -1493,7 +1513,13 @@ pub fn new_brick(
         stroke_color: None,
         parent: BrickRef::None,
         absolute: false,
+        clip: flag_arg(args, "clip")?.unwrap_or(false),
     };
+
+    if brick.clip && !frame {
+        return refuse(NOT_A_FRAME);
+    }
+
     apply_visual(connection, page, args, &mut brick)?;
     let fitted = if frame {
         FRAME_SIZE
@@ -1704,6 +1730,14 @@ fn brick_update(
         after.layout = (layout != 0).then_some(layout);
     }
 
+    if let Some(clip) = flag_arg(args, "clip")? {
+        if brick.shape != SHAPE_FRAME {
+            return refuse(NOT_A_FRAME);
+        }
+
+        after.clip = clip;
+    }
+
     apply_visual(connection, page.id, args, &mut after)?;
 
     let width = number_arg(args, "width")?;
@@ -1866,6 +1900,9 @@ fn frame_update(
 }
 
 // Why a brick out of a layout was refused
+// A brick that holds nothing cuts nothing (docs/specs/layouts-without-limits.md, item 12)
+const NOT_A_FRAME: &str = "clip: only a frame clips what it holds";
+
 const NOT_LAID_OUT: &str = "position: only a brick in a frame with a layout is absolute (name that frame with frame); elsewhere x and y place it already";
 
 // A frame named in a plan, as a brick's parent
@@ -2583,6 +2620,7 @@ impl DefaultBrick for Option<BrickFields> {
             stroke_color: None,
             parent: BrickRef::None,
             absolute: false,
+            clip: false,
         })
     }
 }
@@ -2706,6 +2744,7 @@ pub fn place_page_card(connection: &Connection, args: &Value) -> ToolResult {
         stroke_color: None,
         parent: BrickRef::None,
         absolute: false,
+        clip: false,
     };
     plan.add_brick(Some("card"), card)?;
     let summary = format!("Placed a card of “{}” on “{}”", shown.title, page.title);

@@ -296,7 +296,8 @@ function sizingOfField(
  * Returns: W and H (a free text's H reading Auto, its W Auto when it follows its text), the ratio
  *          lock, X and Y (a layout's child's and frame's W and H with how they are sized, and
  *          its menu: docs/specs/frame-sizing.md); the angle and a quarter turn; a rectangle's
- *          corners as a field and four icons, then its slant and points
+ *          corners as a field and four icons, then its slant and points; beside a frame's corners,
+ *          whether it clips what it holds (docs/specs/layouts-without-limits.md, item 12)
  */
 export function LayoutSection({
   state,
@@ -453,6 +454,15 @@ export function LayoutSection({
               icon={<ICONS.turn />}
               press={() => {
                 edit('turnBy', 0.25);
+              }}
+            />
+          ) : state.clip !== undefined ? (
+            <IconButton
+              label="Clip content"
+              icon={<ICONS.clip />}
+              pressed={state.clip === true}
+              press={() => {
+                edit('clip', state.clip !== true);
               }}
             />
           ) : (

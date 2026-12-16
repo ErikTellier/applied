@@ -157,6 +157,9 @@ export class BoardEditor {
    * the live bricks', the uploads'; drawn while a picture loads.
    */
   readonly imageAverages = new Map<string, number>();
+  // What the arrows were last clipped by (clipArrows)
+  private clippedAt = -1;
+  private arrowsClipped = false;
   // Called when the live layer changed, for a frame to be drawn
   onChange: () => void = () => undefined;
   /** Called when the saving's state may have changed (docs/specs/interface-shell.md). */
@@ -596,8 +599,10 @@ export class BoardEditor {
    */
   frameOfMet(met: Met): string | undefined {
     const parents = met.chunk?.parents;
+    const baked = parents?.id[parentAtIndex(parents, met.index)] ?? 0;
     const frame = this.frameKeyOf(
-      met.chunk ? parents?.id[parentAtIndex(parents, met.index)] : met.fields?.parent,
+      // 0: a frame listed because it clips, in none itself
+      met.chunk ? (baked === 0 ? undefined : baked) : met.fields?.parent,
     );
     return frame !== undefined && isFrame(this.fieldsOf(frame)) ? frame : undefined;
   }
@@ -1090,6 +1095,50 @@ export class BoardEditor {
    */
   keysOf(key: string): string[] {
     return this.brickKeys(key);
+  }
+
+  /**
+   * clipArrows
+   *
+   * Purpose: the arrows told which bricks lie in a frame that clips, when that changed since the
+   *          last call (docs/specs/layouts-without-limits.md, step 3): before the arrows are updated
+   *          for a frame
+   */
+  clipArrows(): void {
+    const { clips, holding } = this.layer;
+
+    if (holding === this.clippedAt) {
+      return;
+    }
+
+    this.clippedAt = holding;
+
+    if (clips.clipping === 0 && !this.arrowsClipped) {
+      return;
+    }
+
+    const within = new Map<string, number>();
+    const frames = [...clips.clippingFrames()];
+
+    for (let frame = frames.pop(); frame !== undefined; frame = frames.pop()) {
+      for (const child of this.childrenOf(frame)) {
+        if (within.has(child)) {
+          continue;
+        }
+
+        const slot = clips.slotFor(child, frame);
+
+        for (const key of this.brickKeys(child)) {
+          within.set(key, slot);
+        }
+
+        // A frame that holds nothing costs one look
+        frames.push(child);
+      }
+    }
+
+    this.arrowsClipped = within.size > 0;
+    this.arrows.reclip(within, clips);
   }
 
   private brickKeys(key: string): string[] {

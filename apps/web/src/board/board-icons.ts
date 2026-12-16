@@ -27,6 +27,7 @@ import {
   Texture,
 } from 'pixi.js';
 import type { ChunkIcons } from './chunk-load.js';
+import { clippedFragment, clippedVertex, clipResources } from './clips-glsl.js';
 import { DEPTH_GLSL } from './depth.js';
 import { angleAt, COLOR_OFFSET, INSTANCE_BYTES, shadowAt } from './gpu-layout.js';
 import {
@@ -60,11 +61,14 @@ import { SHADOW_REACH } from './shadows.js';
  * whether its cell is thresholded, whether it is tinted, a byte spare) and its shadow, packed as
  * board.brick.ts packs it.
  */
-export const ICON_INSTANCE_BYTES = 48;
+export const ICON_INSTANCE_BYTES = 52;
 const ICON_FLOATS = ICON_INSTANCE_BYTES / 4;
 
 // The word of an instance its shadow is, its last
-const SHADOW_WORD = ICON_FLOATS - 1;
+const SHADOW_WORD = ICON_FLOATS - 2;
+
+// Where the slot of its frame lies (clips.ts)
+const CLIP_WORD = ICON_FLOATS - 1;
 
 // A chunk's instance: its floats
 const CHUNK_FLOATS = INSTANCE_BYTES / 4;
@@ -75,7 +79,7 @@ const QUAD_TRIANGLES = Uint16Array.of(0, 1, 2, 0, 2, 3);
 
 // The vertex shader: the icon's cell (its box and the margin around it), turned about its centre,
 // at its depth
-const VERTEX = /* glsl */ `#version 300 es
+const VERTEX = clippedVertex(/* glsl */ `#version 300 es
 in vec2 aPosition;
 in vec4 aRect;
 in float aAngle;
@@ -111,14 +115,14 @@ void main() {
   vSdf = aStyle.g;
   vTint = aStyle.b;
 }
-`;
+`);
 
 // The fragment shader, its colour premultiplied: a tinted icon is the cell's coverage in the
 // icon's colour, an untinted one (a logo or a cloud icon in Ink) its cell's own colours, which the
 // atlas holds premultiplied; a cell of Lucide's strokes at 512 is blurred, so its coverage is
 // thresholded at a half, over about a pixel, and stays sharp however large it is drawn. A pixel
 // wholly seen through is left out
-const FRAGMENT = /* glsl */ `#version 300 es
+const FRAGMENT = clippedFragment(/* glsl */ `#version 300 es
 in vec2 vUv;
 flat in vec3 vInk;
 flat in float vSdf;
@@ -142,11 +146,11 @@ void main() {
 
   finalColor = vTint > 0.5 ? vec4(vInk * a, a) : texel;
 }
-`;
+`);
 
 // The shadows' vertex shader: the cell widened by the shadow's reach, half a rank in front of the
 // icon (as a box's shadow, board-bricks.ts); an icon without a shadow put out of the clip space
-const SHADOW_VERTEX = /* glsl */ `#version 300 es
+const SHADOW_VERTEX = clippedVertex(/* glsl */ `#version 300 es
 in vec2 aPosition;
 in vec4 aRect;
 in float aAngle;
@@ -192,12 +196,12 @@ void main() {
   vShadow = vec3(drop, shadow.z);
   vShade = paintAt(COLOR_ROW, int(shadow.w));
 }
-`;
+`);
 
 // The shadows' fragment shader: the cell's coverage, moved by the offset, its mean over a disk of
 // the blur's radius weighted towards its centre (a fixed spiral of taps, so it does not shimmer),
 // outside the icon's own strokes
-const SHADOW_FRAGMENT = /* glsl */ `#version 300 es
+const SHADOW_FRAGMENT = clippedFragment(/* glsl */ `#version 300 es
 in vec2 vLocal;
 flat in vec4 vCell;
 flat in vec2 vSide;
@@ -243,7 +247,7 @@ void main() {
 
   finalColor = vec4(vShade.rgb * shade, shade);
 }
-`;
+`);
 
 // The draws of the atlas's worker waiting for their answer
 interface Waiting {
@@ -378,6 +382,7 @@ export class BoardIcons {
         fields.order,
         fields.color,
         fields.shadow ?? NO_SHADOW,
+        brick.clip,
       );
     }
 
@@ -445,6 +450,7 @@ export class BoardIcons {
         chunk.order[i] ?? 0,
         bytes[at * 4 + COLOR_OFFSET] ?? 0,
         shadowAt(words, i),
+        chunk.frames?.[i] ?? 0,
       );
     }
   }
@@ -460,6 +466,7 @@ export class BoardIcons {
     rank: number,
     color: number,
     shadow: number,
+    clip: number,
   ): void {
     // The circle holding the icon's cell turned, against the view, widened by its shadow's reach
     const half = Math.max(width, height) / CELL_ICON_SHARE / 2;
@@ -510,6 +517,7 @@ export class BoardIcons {
       iconTinted(icon, color),
     );
     this.words[this.count * ICON_FLOATS + SHADOW_WORD] = shadow;
+    this.data[this.count * ICON_FLOATS + CLIP_WORD] = clip;
     this.shadowed += shadow === NO_SHADOW ? 0 : 1;
     this.count += 1;
   }
@@ -632,6 +640,7 @@ export class BoardIcons {
             uAtlas: this.source,
             uSampler: this.source.style,
             uPalette: boardPaints.source,
+            ...clipResources(),
           },
         }),
         state,
@@ -669,6 +678,7 @@ export class BoardIcons {
         aStyle: instanced('unorm8x4', 40),
         // Read by the shadows' program alone
         aShadow: instanced('unorm8x4', SHADOW_WORD * 4),
+        aClip: instanced('float32', CLIP_WORD * 4),
       },
       indexBuffer: new Buffer({ data: QUAD_TRIANGLES, usage: BufferUsage.INDEX }),
       instanceCount: 0,
@@ -679,6 +689,7 @@ export class BoardIcons {
         uAtlas: texture.source,
         uSampler: texture.source.style,
         uPalette: boardPaints.source,
+        ...clipResources(),
       },
     });
     // Tested and written, as a brick is: an icon covers what lies under its strokes

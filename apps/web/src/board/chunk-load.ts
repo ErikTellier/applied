@@ -99,7 +99,7 @@ export async function loadChunk(url: string, load: typeof fetch = fetch): Promis
         : {
             index: chunk.parents.index.slice(),
             id: chunk.parents.id.slice(),
-            absolute: chunk.parents.absolute.slice(),
+            placing: chunk.parents.placing.slice(),
           },
   };
 }
@@ -465,9 +465,10 @@ export function layoutAtIndex(layouts: ChunkLayouts | undefined, i: number): num
  * parentAtIndex
  *
  * Args:    parents: a chunk's, by increasing index; i: a brick's index in it
- * Returns: the place of its parent in those lists, -1 for a brick in no frame
- *          (docs/specs/layouts-without-limits.md, step 2): a binary search, as a chunk may hold
- *          nothing but children
+ * Returns: its place in those lists, -1 for a brick they leave out, which is in no frame and clips
+ *          nothing (docs/specs/layouts-without-limits.md, steps 2 and 3; a frame that clips and is
+ *          in none is listed with a parent of 0): a binary search, as a chunk may hold nothing but
+ *          children
  */
 export function parentAtIndex(parents: ChunkParents | undefined, i: number): number {
   let low = 0;
@@ -609,7 +610,7 @@ export function transfers(chunk: LoadedChunk): ArrayBuffer[] {
     ...textColors,
     ...(chunk.large ? [chunk.large.index.buffer] : []),
     ...(chunk.parents
-      ? [chunk.parents.index.buffer, chunk.parents.id.buffer, chunk.parents.absolute.buffer]
+      ? [chunk.parents.index.buffer, chunk.parents.id.buffer, chunk.parents.placing.buffer]
       : []),
   ];
 }

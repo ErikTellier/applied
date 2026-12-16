@@ -2,8 +2,8 @@
 // one that is drawn, and, a chunk at a time, those bricks alone gathered in a buffer of their own.
 // A chunk of a thousand bricks with ten shadows draws ten more quads, and one with none draws
 // nothing more: the bricks' own buffer and shader do not know of them. A gathered brick is laid
-// out as a live one (LIVE_INSTANCE_BYTES: its instance, then its rank), so one shader draws the
-// shadows of the chunks and those of the live layer.
+// out as a live one (LIVE_INSTANCE_BYTES: its instance, its rank, then the slot of its frame), so
+// one shader draws the shadows of the chunks and those of the live layer.
 import {
   MAX_SHADOW_BLUR,
   MIN_SHADOW_OFFSET,
@@ -18,9 +18,9 @@ import { INSTANCE_BYTES, SHADOW_OFFSET, shapeAt } from './gpu-layout.js';
 /** How far a shadow is drawn past its brick's box at most, in board units: offset and blur. */
 export const SHADOW_REACH = MAX_SHADOW_BLUR - MIN_SHADOW_OFFSET;
 
-// The words of a chunk's instance, and those of a gathered one, its rank last
+// The words of a chunk's instance, and those of a gathered one, its rank and its frame's slot last
 const WORDS = INSTANCE_BYTES / 4;
-const GATHERED_WORDS = WORDS + 1;
+const GATHERED_WORDS = WORDS + 2;
 
 /**
  * ChunkShadows
@@ -47,15 +47,19 @@ export function holdsShadow(shape: number): boolean {
 /**
  * gatherShadows
  *
- * Args:    chunk: a chunk just loaded: its instances, its orders and its bricks' extras
+ * Args:    chunk: a chunk just loaded: its instances, its orders and its bricks' extras; frames: the
+ *          slots of its bricks' frames (ClipTable.chunkSlots), undefined when none is in one
  * Returns: its bricks with a shadow, undefined when none has; an icon's is left to the icons'
  *          layer, which draws its silhouette (board-icons.ts)
  */
-export function gatherShadows(chunk: {
-  readonly instances: ArrayBuffer;
-  readonly order: Uint32Array;
-  readonly extras?: ChunkExtras | undefined;
-}): ChunkShadows | undefined {
+export function gatherShadows(
+  chunk: {
+    readonly instances: ArrayBuffer;
+    readonly order: Uint32Array;
+    readonly extras?: ChunkExtras | undefined;
+  },
+  frames?: Float32Array,
+): ChunkShadows | undefined {
   const { extras } = chunk;
 
   if (!extras) {
@@ -78,6 +82,7 @@ export function gatherShadows(chunk: {
   };
   shadows.index.forEach((i, n) => {
     shadows.instances[n * GATHERED_WORDS + WORDS] = chunk.order[i] ?? 0;
+    shadows.instances[n * GATHERED_WORDS + WORDS + 1] = frames?.[i] ?? 0;
   });
   refreshShadows(shadows, chunk.instances);
 
@@ -106,7 +111,7 @@ export function refreshShadows(shadows: ChunkShadows, instances: ArrayBuffer): v
 /**
  * anyShadow
  *
- * Args:    instances: live bricks, each its instance then its rank; count: how many are drawn
+ * Args:    instances: live bricks, each its instance, rank and frame; count: how many are drawn
  * Returns: whether one of them has a shadow, whatever its shape
  * Purpose: the live shadows' draw left out while none of the live bricks has one
  */

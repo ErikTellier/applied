@@ -4409,6 +4409,42 @@
     "body": {
       "changes": [
         {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "clip": true
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "update",
+        "id": 1,
+        "fields": {
+          "clip": true
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "clip": 1
+          }
+        }
+      ]
+    },
+    "error": "0.fields.clip: not a boolean"
+  },
+  {
+    "body": {
+      "changes": [
+        {
           "op": "create",
           "ref": "f",
           "brick": {
@@ -4421,7 +4457,8 @@
             "dashed": false,
             "text": "Requête",
             "textSize": 0,
-            "shape": 5
+            "shape": 5,
+            "clip": true
           }
         },
         {
@@ -4437,6 +4474,7 @@
             "dashed": false,
             "text": "Requête",
             "textSize": 0,
+            "clip": false,
             "parent": "f",
             "absolute": true
           }
@@ -4551,7 +4589,8 @@
           "groups": [],
           "angle": 0,
           "locked": false,
-          "image": ""
+          "image": "",
+          "clip": true
         }
       },
       {

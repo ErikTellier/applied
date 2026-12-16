@@ -31,6 +31,8 @@ export class FrameChildren {
   // moved to another chunk is in both until its old one is replaced
   private readonly baked = new Map<number, Map<number, number>>();
   private readonly live = new Map<string, Set<string>>();
+  /** Grows when a frame gains or loses a brick. */
+  version = 0;
 
   /**
    * addChunk / removeChunk
@@ -46,9 +48,17 @@ export class FrameChildren {
   }
 
   private count(ids: Uint32Array, parents: ChunkParents | undefined, by: number): void {
+    this.version += parents ? 1 : 0;
+
     for (let n = 0; n < (parents?.index.length ?? 0); n += 1) {
       const frame = parents?.id[n] ?? 0;
       const child = ids[parents?.index[n] ?? 0] ?? 0;
+
+      // A frame that clips, in no frame itself
+      if (frame === 0) {
+        continue;
+      }
+
       let children = this.baked.get(frame);
 
       if (!children) {
@@ -80,6 +90,7 @@ export class FrameChildren {
       return;
     }
 
+    this.version += 1;
     const left = parentKeyOf(was);
     const joined = parentKeyOf(now);
 

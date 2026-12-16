@@ -28,12 +28,15 @@ import {
   CHUNK_SIZE,
   letteringOf,
   NO_IMAGE_INDEX,
+  PLACING_ABSOLUTE,
+  PLACING_CLIP,
   shapeBytes,
   styleOf,
   styleParts,
 } from '@applied/contracts/chunk';
 import { STROKE_HIGHLIGHTER, toBase64 } from '@applied/contracts/stroke';
 import { LIVE_INSTANCE_BYTES } from './board-bricks.js';
+import { ClipTable, type ClipBox } from './clips.js';
 import {
   extraFieldsAt,
   extraIndexAt,
@@ -85,6 +88,8 @@ const CHUNK_FLOATS = INSTANCE_BYTES / 4;
 // The live bricks the buffer holds at first; it doubles when full
 const FIRST_CAPACITY = 64;
 
+const NO_CLIPS: readonly ClipBox[] = [];
+
 /**
  * BakedChunk
  *
@@ -113,6 +118,9 @@ export interface BakedChunk {
   textColors?: ChunkTextColors | undefined;
   large?: LargeBricks | undefined;
   parents?: ChunkParents | undefined;
+  /** The slot of each brick's frame in the clips' table (ClipTable.chunkSlots), none when no frame
+   * holds any of them. */
+  frames?: Float32Array | undefined;
 }
 
 /**
@@ -121,7 +129,7 @@ export interface BakedChunk {
  * Usage:  a brick of the live layer: its key (`#id` for a saved brick, the page's reference for
  * one created and not saved yet), its id once known, its state (null once deleted), the number
  * of its last change saved (0 while none is), its rank (its order, the last known while deleted),
- * and where its baked copy is hidden.
+ * the slot of the frame it is drawn within (clips.ts, 0 for none) and where its baked copy is hidden.
  */
 export interface LiveBrick {
   key: string;
@@ -130,6 +138,7 @@ export interface LiveBrick {
   seq: number;
   rank: number;
   slot: number;
+  clip: number;
   hidden: Hidden | undefined;
 }
 
@@ -210,6 +219,10 @@ export class LiveLayer {
   readonly layoutKeys = new Set<string>();
   /** What each frame holds (docs/specs/layouts-without-limits.md, step 2). */
   private readonly children = new FrameChildren();
+  /** The frames, and which clip what they hold (step 3). */
+  readonly clips = new ClipTable();
+  // The bricks a drag holds, drawn whole
+  private held: ReadonlySet<string> | undefined;
 
   /** The live bricks. */
   get all(): IterableIterator<LiveBrick> {
@@ -276,6 +289,57 @@ export class LiveLayer {
     }
 
     return keys;
+  }
+
+  /** Grows when a frame gains or loses a brick, or which frames clip changes: which arrows lie in a
+   * frame that clips is told again then. */
+  get holding(): number {
+    return this.children.version + this.clips.structure;
+  }
+
+  /**
+   * hold
+   *
+   * Args:    keys: the bricks a drag moves, undefined once it is over
+   * Purpose: they are drawn whole while they are dragged, whatever frame they came from
+   *          (docs/specs/layouts-without-limits.md, step 3)
+   */
+  hold(keys: ReadonlySet<string> | undefined): void {
+    if (keys === this.held) {
+      return;
+    }
+
+    const touched = [...(this.held ?? []), ...(keys ?? [])];
+    this.held = keys;
+    this.clips.hold(keys);
+
+    for (const key of new Set(touched)) {
+      const brick = this.bricks.get(key);
+
+      if (brick) {
+        this.clips.setFrame(key, brick.fields);
+        this.writeSlot(brick);
+        this.textsDirty = true;
+        this.strokesDirty ||= isStroke(brick.fields);
+      }
+    }
+  }
+
+  /**
+   * clipsAt
+   *
+   * Args:    key: a brick's; parent: the frame it is in
+   * Returns: the outlines it is seen through, the innermost first; none for most
+   */
+  clipsAt(key: string, parent: BrickFields['parent']): readonly ClipBox[] {
+    return this.clips.clipping === 0
+      ? NO_CLIPS
+      : this.clips.clipsOf(this.clips.slotFor(key, parent));
+  }
+
+  /** The outlines a brick of a loaded chunk is seen through, by its index in it. */
+  clipsIn(chunk: BakedChunk, index: number): readonly ClipBox[] {
+    return this.clips.clipping === 0 ? NO_CLIPS : this.clips.clipsOf(chunk.frames?.[index] ?? 0);
   }
 
   /** A live brick, by key. */
@@ -420,7 +484,16 @@ export class LiveLayer {
     }
 
     if (!brick) {
-      brick = { key, id, fields: null, seq, rank: fields?.order ?? 0, slot: -1, hidden: undefined };
+      brick = {
+        key,
+        id,
+        fields: null,
+        seq,
+        rank: fields?.order ?? 0,
+        slot: -1,
+        clip: 0,
+        hidden: undefined,
+      };
       this.bricks.set(key, brick);
 
       if (id !== undefined) {
@@ -434,6 +507,7 @@ export class LiveLayer {
     this.children.setLive(key, brick.fields?.parent, fields?.parent);
     this.strokesDirty ||= isStroke(brick.fields) || isStroke(fields);
     brick.fields = fields;
+    this.clips.setFrame(key, fields);
     this.textsDirty = true;
 
     if (fields === null) {
@@ -463,6 +537,7 @@ export class LiveLayer {
     if (brick) {
       brick.id = id;
       this.byId.set(id, brick);
+      this.clips.identify(key, id);
     }
   }
 
@@ -482,8 +557,15 @@ export class LiveLayer {
 
     this.children.setLive(key, brick.fields?.parent, undefined);
     this.freeSlot(brick);
+    const hidden = brick.hidden;
     this.show(brick);
     this.bricks.delete(key);
+
+    // A frame back in its chunk: as it was baked
+    if (hidden && brick.fields?.shape === SHAPE_FRAME && brick.id !== undefined) {
+      this.clips.setFrame(keyOf(brick.id), this.bakedFields(brick.id) ?? null);
+    }
+
     this.textsDirty = true;
     this.strokesDirty ||= isStroke(brick.fields);
 
@@ -558,6 +640,7 @@ export class LiveLayer {
     }
 
     this.children.addChunk(chunk.ids, chunk.parents);
+    this.clips.addChunk(chunk, (id) => this.byId.has(id));
     this.chunkLayouts -= old?.layouts?.index.length ?? 0;
     this.chunkLayouts += chunk.layouts?.index.length ?? 0;
     this.chunks.set(chunk.key, chunk);
@@ -729,7 +812,8 @@ export class LiveLayer {
       return;
     }
 
-    writeLiveInstance(this.instances, brick.slot, fields, this.origin, brick.rank);
+    brick.clip = this.clips.slotFor(brick.key, fields.parent);
+    writeLiveInstance(this.instances, brick.slot, fields, this.origin, brick.rank, brick.clip);
     this.dirty = true;
     this.edits += 1;
     this.frameTouched(brick);
@@ -754,6 +838,7 @@ export class LiveLayer {
  *   - fields:    the brick
  *   - origin:    the point the instances' places are taken from, on the board
  *   - rank:      its rank in the drawing order (its order)
+ *   - clip:      the slot of the frame it is drawn within (clips.ts), 0 for none
  * Purpose: one brick written as the bricks' shader reads it: its place from the origin, size,
  * fill, colour, lettering, style, angle, look and rank. The live layer writes its bricks so, and
  * the brick being drawn with a shape's tool is shown so (board-renderer.ts), the bricks' own
@@ -765,6 +850,7 @@ export function writeLiveInstance(
   fields: BrickFields,
   origin: { x: number; y: number },
   rank: number,
+  clip = 0,
 ): void {
   const at = slot * LIVE_FLOATS;
   instances[at] = fields.x - origin.x;
@@ -803,6 +889,7 @@ export function writeLiveInstance(
   // The shadow, read by the shadows' pass (docs/specs/shadow-and-image-fill.md)
   new Uint32Array(instances.buffer, at * 4 + SHADOW_OFFSET, 1)[0] = shadow;
   instances[at + CHUNK_FLOATS] = rank;
+  instances[at + CHUNK_FLOATS + 1] = clip;
 }
 
 /**
@@ -832,21 +919,26 @@ function layoutFieldsOf(layouts: ChunkLayouts | undefined, index: number): { lay
   return layout === 0 ? {} : { layout };
 }
 
-// The frame holding a baked brick, and whether its layout leaves it where it is, as its chunk lists
-// them; nothing for a brick in none (docs/specs/layouts-without-limits.md, step 2)
+// The frame holding a baked brick, whether its layout leaves it where it is, and whether it clips
+// what it holds, as its chunk lists them; nothing for a brick in none that clips nothing
+// (docs/specs/layouts-without-limits.md, steps 2 and 3)
 function parentFieldsOf(
   parents: ChunkParents | undefined,
   index: number,
-): { parent?: number; absolute?: boolean } {
+): { parent?: number; absolute?: boolean; clip?: boolean } {
   const at = parentAtIndex(parents, index);
 
   if (at < 0) {
     return {};
   }
 
+  const parent = parents?.id[at] ?? 0;
+  const placing = parents?.placing[at] ?? 0;
+
   return {
-    parent: parents?.id[at] ?? 0,
-    ...(parents?.absolute[at] === 1 ? { absolute: true } : {}),
+    ...(parent === 0 ? {} : { parent }),
+    ...((placing & PLACING_ABSOLUTE) === 0 ? {} : { absolute: true }),
+    ...((placing & PLACING_CLIP) === 0 ? {} : { clip: true }),
   };
 }
 

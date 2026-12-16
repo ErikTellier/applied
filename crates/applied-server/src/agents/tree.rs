@@ -402,7 +402,8 @@ impl<'c> Tree<'c> {
 /// Purpose: what a person's gestures do (docs/specs/layouts-without-limits.md, item 7). A brick
 ///          made or moved goes in the innermost frame holding it wholly, else stays in its own
 ///          while it touches it, else is in none. A frame made or made larger takes the bricks of
-///          its own frame that it covers.
+///          its own frame that it covers. A frame a layout has yet to place has no box to judge by:
+///          it neither holds nor takes a brick by its place in this call.
 pub fn settle(
     tree: &mut Tree,
     region: &Region,
@@ -414,6 +415,7 @@ pub fn settle(
         tree.carry(id, dx, dy, &touched.own)?;
     }
 
+    let waiting = awaiting_layout(tree, &touched.joined)?;
     let mut frames: Vec<i64> = Vec::new();
 
     if !touched.placed.is_empty() {
@@ -424,7 +426,10 @@ pub fn settle(
             &format!(" AND shape = {SHAPE_FRAME}"),
         )? {
             tree.bricks.entry(id).or_insert(Some(frame));
-            frames.push(id);
+
+            if !waiting.contains(&id) {
+                frames.push(id);
+            }
         }
     }
 
@@ -439,7 +444,7 @@ pub fn settle(
     let said: BTreeSet<i64> = touched.joined.iter().copied().collect();
     let mut taken: Vec<i64> = Vec::new();
 
-    for &id in grown.iter().rev() {
+    for &id in grown.iter().rev().filter(|id| !waiting.contains(id)) {
         taken.extend(take_covered(tree, id, &said, touched.made.contains(&id))?);
     }
 
@@ -466,6 +471,27 @@ pub fn settle(
     }
 
     Ok(holders)
+}
+
+// The frames put in a layout by this call, with what they hold: until that layout is placed, their
+// boxes are only where they wait for it, after its last child
+fn awaiting_layout(tree: &mut Tree, joined: &[i64]) -> Result<BTreeSet<i64>, ToolError> {
+    let mut waiting = BTreeSet::new();
+
+    for &id in joined {
+        let placed_by_layout = match (tree.brick(id)?, tree.parent(id)?) {
+            (Some(brick), Some(parent)) if brick.shape == SHAPE_FRAME && !brick.absolute => tree
+                .brick(parent)?
+                .is_some_and(|parent| parent.layout.is_some_and(|layout| layout != 0)),
+            _ => false,
+        };
+
+        if placed_by_layout && waiting.insert(id) {
+            waiting.extend(tree.contents(id, &BTreeSet::new())?);
+        }
+    }
+
+    Ok(waiting)
 }
 
 // Whether a frame's box holds a brick's wholly

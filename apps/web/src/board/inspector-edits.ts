@@ -175,6 +175,7 @@ export type InspectorProperty =
   | 'follows'
   | 'form'
   | 'absolute'
+  | 'clip'
   | FontProperty
   | BoxProperty
   | SizeProperty
@@ -874,6 +875,21 @@ export function absoluteEdits(
         },
       };
     });
+}
+
+/**
+ * clipEdits
+ *
+ * Args:    bricks: the bricks selected; value: whether the frames cut what they hold to their outline
+ * Returns: one `update` per frame it changes (docs/specs/layouts-without-limits.md, item 12)
+ */
+export function clipEdits(bricks: readonly Picked[], value: boolean): BrickEdit[] {
+  return bricks
+    .filter(
+      ({ fields }) =>
+        fields.shape === SHAPE_FRAME && !fields.locked && (fields.clip === true) !== value,
+    )
+    .map(({ key }) => ({ op: 'update' as const, id: target(key), fields: { clip: value } }));
 }
 
 /**
