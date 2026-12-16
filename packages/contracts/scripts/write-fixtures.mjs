@@ -88,6 +88,7 @@ function chunkCase(
   paints = false,
   extras = false,
   outlined = false,
+  large = false,
 ) {
   const next = random(seed);
   const size = 32768;
@@ -232,6 +233,15 @@ function chunkCase(
     if (outlined && i % 3 !== 1 && hasStrokeColor(row.shape)) {
       row.strokeColor = [0, 5, 8, 254][i % 4];
     }
+
+    // Sides past the uint16's 2 047 units, to the largest, some thin the other way, and texts of
+    // sizes past 128 (docs/specs/layouts-without-limits.md), in their case alone
+    if (large && i % 2 === 0) {
+      row.width = [32_000, 2047.5, 1, 9000.03125][(i / 2) % 4];
+      row.height = [1, 12_345.678, 32_000, 2048][(i / 2) % 4];
+      row.textSize = 7;
+      row.textPx = [129, 224, 160, 0][(i / 2) % 4];
+    }
   });
   // In drawing order: by order, then by id
   rows.sort((a, b) => a.order - b.order || a.id - b.id);
@@ -347,6 +357,23 @@ const chunks = [
     false,
     true,
   ),
+  // Large bricks among usual ones (docs/specs/layouts-without-limits.md)
+  chunkCase(
+    'large bricks',
+    -1,
+    -2,
+    20,
+    12,
+    0,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+  ),
 ];
 
 // The labels the arrows' cases draw from: none, short, accented, wrapped, beyond the BMP
@@ -457,7 +484,7 @@ const bodies = [
     changes: [
       { op: 'create', ref: 'a', brick },
       { op: 'create', ref: 'e', brick: { ...brick, shape: 1 } },
-      { op: 'update', id: 7, fields: { width: 2047, text: '' } },
+      { op: 'update', id: 7, fields: { width: 32_000, text: '' } },
       { op: 'update', id: 9, fields: { shape: 1 } },
       { op: 'create', ref: 'n', brick: { ...brick, shape: 2, handSized: true } },
       { op: 'update', id: 10, fields: { handSized: true, width: 300 } },
@@ -594,14 +621,16 @@ const bodies = [
     ],
   },
   update({ height: 2048 }),
+  update({ height: 32_001 }),
+  update({ height: 0.5 }),
   update({ fill: 8 }),
   update({ border: 1.5 }),
   update({ x: 2 ** 18 }),
   update({ x: -(2 ** 18) }),
   update({ x: '12' }),
-  update({ text: 'a'.repeat(501) }),
-  update({ text: 'é'.repeat(500) }),
-  update({ text: '🔑'.repeat(251) }),
+  update({ text: 'a'.repeat(5001) }),
+  update({ text: 'é'.repeat(5000) }),
+  update({ text: '🔑'.repeat(2501) }),
   update({ colour: 1 }),
   update({}),
   update({ dashed: 1 }),
@@ -734,6 +763,8 @@ const bodies = [
   update({ textSize: 2 }),
   update({ textPx: 7 }),
   update({ textPx: 129 }),
+  update({ textPx: 224 }),
+  update({ textPx: 225 }),
   { changes: [{ op: 'create', ref: 'a', brick: { ...stroke, borderWidth: 4 } }] },
   // The POCs' values (docs/specs/figma-like-pocs.md): stored as given, checked to their ranges
   update({ font: 0b1110, lineHeight: 140, sizing: 0b1001, imageFit: 1 }),

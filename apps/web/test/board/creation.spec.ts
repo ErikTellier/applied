@@ -9,7 +9,7 @@ import {
   BORDER_NONE,
   BORDER_THIN,
   MAX_BRICK_SIDE,
-  MIN_BRICK_SIDE,
+  MIN_HAND_SIDE,
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
   ORDER_TOP,
@@ -140,14 +140,14 @@ describe('newBrick', () => {
     });
   });
 
-  it('keeps the sides from 40 to 2 047, grown away from the press', () => {
-    expect(newBrick({ x: 0, y: 0 }, { x: -10, y: 5 }, true)).toMatchObject({
-      x: -MIN_BRICK_SIDE,
+  it('keeps the sides from 8 to 32 000, grown away from the press', () => {
+    expect(newBrick({ x: 0, y: 0 }, { x: -6, y: 5 }, true)).toMatchObject({
+      x: -MIN_HAND_SIDE,
       y: 0,
-      width: MIN_BRICK_SIDE,
-      height: MIN_BRICK_SIDE,
+      width: MIN_HAND_SIDE,
+      height: MIN_HAND_SIDE,
     });
-    expect(newBrick({ x: 0, y: 0 }, { x: 9_000, y: 9_000 }, true)).toMatchObject({
+    expect(newBrick({ x: 0, y: 0 }, { x: 40_000, y: 40_000 }, true)).toMatchObject({
       width: MAX_BRICK_SIDE,
       height: MAX_BRICK_SIDE,
     });
@@ -262,8 +262,7 @@ describe('a page that snaps to its grid (docs/specs/page-settings.md)', () => {
     const creation = onGrid();
     creation.press(at(101, 99));
     creation.move(at(205, 110));
-    // 40 is the least: three steps of 16
-    expect(creation.drawing).toMatchObject({ x: 96, y: 96, width: 112, height: 48 });
+    expect(creation.drawing).toMatchObject({ x: 96, y: 96, width: 112, height: 16 });
     expect(creation.release(at(3, 20))).toMatchObject({ x: 0, y: 16, width: 96, height: 80 });
   });
 

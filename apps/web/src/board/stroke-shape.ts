@@ -1,12 +1,12 @@
 // A stroke's shape (docs/specs/pencil.md, Front), apart from PixiJS so it is unit tested without a
 // GPU. Three parts: what the Pencil keeps of a line drawn (smoothed by Catmull-Rom, its points
 // thinned by Ramer–Douglas–Peucker, its pressure worked out from the speed for a mouse, cut into
-// strokes of MAX_STROKE_POINTS points and MAX_BRICK_SIDE a side at most, each normalised to its box
+// strokes of MAX_STROKE_POINTS points and MAX_USUAL_SIDE a side at most, each normalised to its box
 // on the chunks' 1/32 grid); the triangle strip the GPU draws a stroke as (two vertices a point,
 // either side of the line, the strokes of a buffer stitched by repeated vertices, so a chunk's are
 // one draw call); and how far a board point lies from a stroke, for the hit test. A turned stroke
 // (docs/specs/rotation.md) has its points turned about its box's centre as its strip is written.
-import { MAX_BRICK_SIDE, MIN_STROKE_SIDE } from '@applied/contracts/brick';
+import { MIN_STROKE_SIDE, MAX_USUAL_SIDE } from '@applied/contracts/brick';
 import { CHUNK_STEP } from '@applied/contracts/chunk';
 import {
   decodeStroke,
@@ -271,12 +271,13 @@ function simplify(points: Point[], tolerance: number): Point[] {
 }
 
 // Where the piece starting at `start` ends (exclusive): MAX_STROKE_POINTS points at most, its box
-// within MAX_BRICK_SIDE a side
+// within MAX_USUAL_SIDE a side (its points, normalised to its box, would lose their place in a
+// larger one)
 function pieceEnd(points: Point[], start: number): number {
   const first = points[start];
   let [minX, maxX, minY, maxY] = [first?.x ?? 0, first?.x ?? 0, first?.y ?? 0, first?.y ?? 0];
   // A unit spare for the box's rounding onto the grid
-  const reach = MAX_BRICK_SIDE - 1;
+  const reach = MAX_USUAL_SIDE - 1;
 
   for (let i = start + 1; i < points.length; i++) {
     const point = points[i];
@@ -309,7 +310,7 @@ function boxed(points: Point[], width: number, kind: number): KeptStroke {
     const size = Math.max(MIN_STROKE_SIDE, Math.ceil((high - low) / CHUNK_STEP) * CHUNK_STEP);
     const at = Math.floor(((low + high) / 2 - size / 2) / CHUNK_STEP) * CHUNK_STEP;
 
-    return { at, size: Math.min(MAX_BRICK_SIDE, size + CHUNK_STEP) };
+    return { at, size: Math.min(MAX_USUAL_SIDE, size + CHUNK_STEP) };
   };
   const across = side(xs);
   const down = side(ys);

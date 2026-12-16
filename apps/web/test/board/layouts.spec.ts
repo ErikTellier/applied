@@ -170,7 +170,7 @@ describe('Layouts.expand', () => {
 
   it('refuses a column grown past a brick’s longest side', () => {
     const layouts = new Layouts();
-    const rows: EditChange[] = Array.from({ length: 70 }, (_, i) => ({
+    const rows: EditChange[] = Array.from({ length: 1_200 }, (_, i) => ({
       op: 'create',
       ref: `r${String(i)}`,
       brick: brick({ x: 20, y: 20 + i }),

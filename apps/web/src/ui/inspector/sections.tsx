@@ -23,7 +23,7 @@ import {
   MAX_LINE_HEIGHT,
   MAX_SHADOW_BLUR,
   MAX_SHADOW_OFFSET,
-  MAX_TEXT_PX,
+  MAX_TEXT_UNITS,
   MIN_LINE_HEIGHT,
   MIN_SHADOW_OFFSET,
   MIN_TEXT_PX,
@@ -1005,7 +1005,7 @@ export function TextSection({
         lead={<ICONS.textSize />}
         value={state.textPx}
         min={MIN_TEXT_PX}
-        max={MAX_TEXT_PX}
+        max={MAX_TEXT_UNITS}
         presets={BODY_SIZES.map((label, index) => ({ label, value: TEXT_SIZES[index] ?? 0 }))}
         set={(px) => {
           edit('textPx', px);

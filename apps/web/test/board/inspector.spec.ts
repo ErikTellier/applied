@@ -31,6 +31,7 @@ import {
   BORDER_THICK,
   BORDER_THIN,
   MAX_BRICK_SIDE,
+  MAX_USUAL_SIDE,
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
   SHAPE_NOTE,
@@ -309,7 +310,7 @@ describe('inspectorEdits', () => {
   it('keeps the height within MAX_BRICK_SIDE, and leaves it without the font', () => {
     const long = {
       key: '#9',
-      fields: brick({ text: 'mot '.repeat(600), textSize: 0, width: FIT_MAX_WIDTH }),
+      fields: brick({ text: 'm\n'.repeat(2400), textSize: 0, width: FIT_MAX_WIDTH }),
     };
 
     expect(inspectorEdits([long], 'textSize', 3, measure)).toEqual([
@@ -650,7 +651,7 @@ describe('duplicates', () => {
   });
 
   it('makes no copy out of the board extent', () => {
-    const edge = BOARD_EXTENT - MAX_BRICK_SIDE;
+    const edge = BOARD_EXTENT - MAX_USUAL_SIDE;
 
     expect(duplicates([{ key: '#1', fields: brick({ x: edge - 10 }) }], () => 'c')).toEqual([]);
     expect(duplicates([{ key: '#1', fields: brick({ x: edge - 20 }) }], () => 'c')).toHaveLength(1);
@@ -986,7 +987,7 @@ describe('the Layout section (docs/specs/inspector-figma.md, item 2)', () => {
   it("raises a value under the brick's least side to it, and holds it to MAX_BRICK_SIDE", () => {
     const box = [{ key: '#1', fields: brick() }];
 
-    expect(fieldsOf(layoutBoxEdits(box, 'width', 2, measure))).toMatchObject({ width: 8 });
+    expect(fieldsOf(layoutBoxEdits(box, 'width', 0.2, measure))).toMatchObject({ width: 1 });
     expect(
       fieldsOf(
         layoutBoxEdits(
@@ -996,7 +997,7 @@ describe('the Layout section (docs/specs/inspector-figma.md, item 2)', () => {
           measure,
         ),
       ),
-    ).toMatchObject({ height: 40 });
+    ).toMatchObject({ height: 2 });
     expect(fieldsOf(layoutBoxEdits(box, 'height', 99_999, measure))).toMatchObject({
       height: MAX_BRICK_SIDE,
     });

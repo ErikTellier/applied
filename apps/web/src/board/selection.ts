@@ -14,10 +14,8 @@
 // dropped near the line between their neighbours; docs/specs/arrow-heads-and-curves.md, Key
 // functionality 3). The brick hovered or selected alone shows its quick-connect handles, a press
 // on one starting a quick connect that the engine carries out (docs/specs/quick-connect.md).
-import { minSideOf } from '@applied/contracts/look';
 import { LayoutOverflow, type LayoutParent, shownSizes } from './layouts.js';
 import {
-  MIN_ICON_SIDE,
   SHAPE_ICON,
   SHAPE_IMAGE,
   SHAPE_STROKE,
@@ -28,7 +26,8 @@ import {
 import {
   MAX_BRICK_SIDE,
   MAX_TEXT_LENGTH,
-  MIN_BRICK_SIDE,
+  MIN_HAND_SIDE,
+  MIN_SIDE,
   MIN_TEXT_SIDE,
   SHAPE_FRAME,
   SHAPE_TEXT,
@@ -881,7 +880,8 @@ export class Selection {
       const dx = (input.screen.x - gesture.press.x) / input.scale;
       const dy = (input.screen.y - gesture.press.y) / input.scale;
       this.cursor = `${gesture.handle}-resize`;
-      let next = resized(gesture.start, gesture.handle, dx, dy, input.shift);
+      const least = handLeast(SHAPE_FRAME, gesture.start);
+      let next = resized(gesture.start, gesture.handle, dx, dy, input.shift, least);
 
       // The group's frame onto the page's grid, as a brick's sides
       if (this.grid && !input.alt && !input.shift) {
@@ -2316,19 +2316,12 @@ export class Selection {
     const free = fields.shape === SHAPE_TEXT;
     // A picture keeps its proportions on a corner, and Shift frees them (docs/specs/images.md)
     const ratio = fields.shape === SHAPE_IMAGE ? !keepRatio : keepRatio && !free;
-    // A rectangle or an ellipse may be a dot (docs/specs/shape-settings.md, item 5)
-    let next = resized(
-      start,
-      handle,
-      dx,
-      dy,
-      ratio,
-      free ? MIN_TEXT_SIDE : minSideOf(fields.shape),
-    );
+    const least = handLeast(fields.shape, start);
+    let next = resized(start, handle, dx, dy, ratio, least);
 
     // An icon stays square (docs/specs/icon-library.md): the side moved the most leads
     if (fields.shape === SHAPE_ICON) {
-      next = squared(start, handle, next);
+      next = squared(start, handle, next, least);
     }
 
     const corner = handle.length === 2;
@@ -2346,7 +2339,7 @@ export class Selection {
         lines,
         reach,
         this.grid,
-        free ? MIN_TEXT_SIDE : minSideOf(fields.shape),
+        least,
       );
       const r = snapped.rect;
       next = { x: r.minX, y: r.minY, width: r.maxX - r.minX, height: r.maxY - r.minY };
@@ -2511,7 +2504,7 @@ export class Selection {
       // its centre scaled
       const icon = member?.shape === SHAPE_ICON;
       const side = icon
-        ? Math.min(MAX_BRICK_SIDE, Math.max(MIN_ICON_SIDE, (r.maxX - r.minX) * Math.sqrt(sx * sy)))
+        ? Math.min(MAX_BRICK_SIDE, Math.max(MIN_SIDE, (r.maxX - r.minX) * Math.sqrt(sx * sy)))
         : 0;
       const width = icon ? side : Math.max(1, (r.maxX - r.minX) * sx);
       const height = icon ? side : Math.max(1, (r.maxY - r.minY) * sy);
@@ -2769,15 +2762,17 @@ export function handleOn(frame: Rect, input: PointerInput): Handle | undefined {
  *   - start:  the icon's rectangle at the press
  *   - handle: the handle dragged
  *   - next:   its box as resized() gives it
+ *   - least:  its smallest side (handLeast)
  *
  * Returns: the box made square (docs/specs/icon-library.md): its side the one the handle moved,
- * the one moved the most on a corner, within MIN_ICON_SIDE and MAX_BRICK_SIDE; the side or corner
+ * the one moved the most on a corner, within `least` and MAX_BRICK_SIDE; the side or corner
  * opposite the handle in place, a side's middle on its axis
  */
 export function squared(
   start: Rect,
   handle: Handle,
   next: Pick<BrickFields, 'x' | 'y' | 'width' | 'height'>,
+  least = MIN_HAND_SIDE,
 ): Pick<BrickFields, 'x' | 'y' | 'width' | 'height'> {
   const west = handle.includes('w');
   const east = handle.includes('e');
@@ -2788,7 +2783,7 @@ export function squared(
   const width0 = start.maxX - start.minX;
   const height0 = start.maxY - start.minY;
   const side = Math.max(
-    MIN_ICON_SIDE,
+    least,
     Math.min(
       MAX_BRICK_SIDE,
       horizontal && vertical
@@ -2812,6 +2807,20 @@ export function squared(
 }
 
 /**
+ * handLeast
+ *
+ * Args:    shape: a brick's; start: its rectangle at the press
+ * Returns: the smallest side a handle gives it (docs/specs/layouts-without-limits.md): a free
+ *          text's own, or MIN_HAND_SIDE, so it can be caught again; one that is smaller already
+ *          keeps its side rather than jump
+ */
+export function handLeast(shape: number, start: Rect): number {
+  return shape === SHAPE_TEXT
+    ? MIN_TEXT_SIDE
+    : Math.max(MIN_SIDE, Math.min(MIN_HAND_SIDE, start.maxX - start.minX, start.maxY - start.minY));
+}
+
+/**
  * resized
  *
  * Args:
@@ -2819,10 +2828,10 @@ export function squared(
  *   - handle:    the handle dragged
  *   - dx, dy:    the pointer's move since the press, in board units
  *   - keepRatio: whether the width to height ratio is kept (a corner only)
- *   - least:     the smallest side (MIN_BRICK_SIDE when left out; a free text's is smaller)
+ *   - least:     the smallest side (handLeast; MIN_HAND_SIDE when left out)
  *
  * Returns: the brick's corner and size: the sides the handle moves follow the pointer, the
- * opposite ones stay, each side within MIN_BRICK_SIDE and MAX_BRICK_SIDE (and the corner within
+ * opposite ones stay, each side within `least` and MAX_BRICK_SIDE (and the corner within
  * the board's extent), never flipped
  */
 export function resized(
@@ -2831,7 +2840,7 @@ export function resized(
   dx: number,
   dy: number,
   keepRatio: boolean,
-  least = MIN_BRICK_SIDE,
+  least = MIN_HAND_SIDE,
 ): Pick<BrickFields, 'x' | 'y' | 'width' | 'height'> {
   const west = handle.includes('w');
   const east = handle.includes('e');

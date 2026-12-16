@@ -13,6 +13,7 @@
 use std::f64::consts::PI;
 
 use crate::arrow::{MAX_BENDS, ROUTE_ELBOW, ROUTE_STRAIGHT, SIDE_E, SIDE_N, SIDE_S, SIDE_W};
+use crate::brick::MIN_SIDE;
 use crate::layout::{
     DIRECTION_RIGHT, LAYOUT_LAYERS, LAYOUT_RADIAL, Layout, LayoutBox, layout_gap, layout_padding,
 };
@@ -40,7 +41,7 @@ pub struct GraphPlaced {
 }
 
 // The smallest side a layout gives its frame, in board units: a brick's
-const MIN_FRAME_SIDE: f64 = 40.0;
+const MIN_FRAME_SIDE: f64 = MIN_SIDE;
 
 // How far apart a Tree's levels and the Layers' layers are, in gaps
 const LEVEL_GAPS: f64 = 1.5;
@@ -74,7 +75,7 @@ struct Point {
 /// Args:    frame: the frame's box; layout: its layout, a graph mode; children: the children's
 ///          boxes, in their reading order; links: the arrows between them, a link to itself or out
 ///          of range ignored
-/// Returns: the frame's box, its corner kept and fitted to its children both ways (MIN_BRICK_SIDE
+/// Returns: the frame's box, its corner kept and fitted to its children both ways (MIN_SIDE
 /// at least), each child's box, each link's sides and its bends; every value rounded to 1/32 unit
 /// Purpose: the one rule of the graph layouts (docs/specs/auto-layout.md, items 2 to 8, and
 /// docs/specs/layers-long-edges.md)

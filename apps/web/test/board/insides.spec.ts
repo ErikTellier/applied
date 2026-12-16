@@ -2,7 +2,7 @@
 // plane; these tests hold the table of portals, where a thumbnail lies in its box, the camera on
 // each side of the swap into a portal and out of it, the view kept in its level, and where a
 // brick may lie in a level.
-import { INSIDE_PAD, INSIDE_SIDE, insideOrigin, MAX_BRICK_SIDE } from '@applied/contracts/brick';
+import { INSIDE_PAD, INSIDE_SIDE, insideOrigin, MAX_USUAL_SIDE } from '@applied/contracts/brick';
 import { BOARD_EXTENT } from '@applied/contracts/change';
 import type { PortalPlace } from '../../src/api/client.js';
 import { boardToScreen } from '../../src/board/camera.js';
@@ -196,13 +196,13 @@ describe('extentAt', () => {
     expect(extentAt(0, 0)).toEqual({
       minX: -BOARD_EXTENT,
       minY: -BOARD_EXTENT,
-      maxX: BOARD_EXTENT - MAX_BRICK_SIDE,
-      maxY: BOARD_EXTENT - MAX_BRICK_SIDE,
+      maxX: BOARD_EXTENT - MAX_USUAL_SIDE,
+      maxY: BOARD_EXTENT - MAX_USUAL_SIDE,
     });
     const origin = insideOrigin(3);
     const extent = extentAt(origin.x, origin.y);
     expect(extent.minX).toBe(origin.x - INSIDE_PAD);
-    expect(extent.maxX).toBe(origin.x - INSIDE_PAD + INSIDE_SIDE - MAX_BRICK_SIDE);
+    expect(extent.maxX).toBe(origin.x - INSIDE_PAD + INSIDE_SIDE - MAX_USUAL_SIDE);
   });
 });
 

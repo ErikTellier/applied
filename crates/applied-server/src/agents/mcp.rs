@@ -39,9 +39,9 @@ for diagrams, from the arrows between its bricks. Everything you write appears l
 them.\n\
 Good practice: call outline first to see the project. Search before writing, and update what exists rather than duplicate it. \
 Draw structure (architectures, flows, org charts, mind maps, data models) with draw_diagram, one diagram per idea, and let its \
-layout place the boxes rather than giving coordinates. Keep box texts short (a few words; 500 characters at most); put longer \
+layout place the boxes rather than giving coordinates. Keep box texts short (a few words; a brick holds 5 000 characters); put longer \
 explanations in sticky notes or free texts beside the diagram. Prefer edit_whiteboard to redrawing a page whole. Coordinates are a \
-page's own, in units (a box is about 120 × 56); a frame is at most 2 047 units a side, so split a large diagram into several.\n\
+page's own, in units (a box is about 120 × 56); a brick is 1 to 32 000 units a side.\n\
 A visual proof of concept (a screen, a slide, a card) is drawn with edit_whiteboard as a designer would in Figma: set_page_style \
 first (background, colours, text styles), then a frame for the screen and frames with a column or row layout nested in it, each \
 brick added into its frame by the frame's key, sized fixed, hug or fill (one that only arranges takes stroke \"none\" and opacity 0). color is a brick's text and, \
@@ -196,7 +196,7 @@ pub const TOOLS: [Tool; 12] = [
                             "type": "object",
                             "properties": with_visual(json!({
                                 "key": { "type": "string", "description": "Names the node for the edges." },
-                                "text": { "type": "string", "maxLength": 500 },
+                                "text": { "type": "string", "maxLength": 5000 },
                                 "kind": { "type": "string", "enum": ["box", "note", "text", "icon", "picture"], "default": "box" },
                                 "shape": shape_schema(),
                                 "fill": fill_schema(),
@@ -261,7 +261,7 @@ pub const TOOLS: [Tool; 12] = [
                                 "key": { "type": "string", "description": "add, add_arrow: names what is added for later changes of the call." },
                                 "kind": { "type": "string", "enum": ["box", "note", "text", "frame", "icon", "picture"], "description": "add: box by default." },
                                 "shape": shape_schema(),
-                                "text": { "type": "string", "maxLength": 500 },
+                                "text": { "type": "string", "maxLength": 5000 },
                                 "x": { "type": "number" }, "y": { "type": "number" },
                                 "width": { "type": "number", "description": "A brick's; add_arrow, update_arrow: the line's, 0.5 to 12 (1.5 by default)." },
                                 "height": { "type": "number" },
@@ -459,7 +459,7 @@ fn with_visual(mut fields: Value, without: &[&str]) -> Value {
 }
 
 fn text_size_schema() -> Value {
-    json!({ "type": "number", "minimum": 8, "maximum": 128, "description": "In units: 14 by default." })
+    json!({ "type": "number", "minimum": 8, "maximum": 512, "description": "In units: 14 by default; past 128, rounded to 4." })
 }
 
 fn line_height_schema() -> Value {

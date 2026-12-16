@@ -641,7 +641,7 @@ fn writes_nothing_of_a_batch_with_one_bad_change() {
         let too_narrow = post_changes(
             &app,
             &at,
-            json!([good, { "op": "update", "id": 1, "fields": { "width": 10 } }]),
+            json!([good, { "op": "update", "id": 1, "fields": { "width": 0.5 } }]),
         )
         .await;
         assert_eq!(too_narrow.status, StatusCode::BAD_REQUEST);
@@ -895,16 +895,6 @@ fn keeps_a_free_text_baked_and_refuses_what_breaks_its_rules() {
                 json!({ "shape": 4, "border": 0 }),
                 "a free text cannot become a shape, nor a shape a free text",
             ),
-            (
-                boxed,
-                json!({ "shape": 3, "height": 20 }),
-                "a side under 40 is for a free text alone",
-            ),
-            (
-                boxed,
-                json!({ "height": 7 }),
-                "a rectangle or an ellipse is 8 a side at least",
-            ),
         ] {
             assert_error(
                 &post_changes(
@@ -1117,11 +1107,6 @@ fn keeps_a_stroke_and_its_points_live_and_baked_and_refuses_what_breaks_its_rule
                 boxed,
                 json!({ "points": points }),
                 "only a stroke has points",
-            ),
-            (
-                boxed,
-                json!({ "shape": 3, "height": 10 }),
-                "a side under 16 is for a stroke alone",
             ),
         ] {
             assert_error(
@@ -1535,6 +1520,66 @@ fn keeps_a_brick_turned_and_paints_again_every_tile_its_turned_box_covered() {
             "0.brick: a frame is not turned",
             "Bad Request",
         );
+    });
+}
+
+#[test]
+fn bakes_a_brick_of_30_000_units_and_paints_again_every_tile_it_covers() {
+    with_board(async |app, version, board| {
+        // Its own chunk holds it, and the preview of the ones it covers finds it from there,
+        // unturned then turned (docs/specs/layouts-without-limits.md)
+        let large = id_in(0, 0);
+        let mut alone = Alone::new(&app, board);
+        let connection = board.connect();
+
+        for (fields, next) in [
+            (
+                json!({ "x": 1000, "y": 1000, "width": 30_000, "height": 12_000.5 }),
+                id_in(1, 0),
+            ),
+            (json!({ "angle": 0.125 }), id_in(0, 1)),
+        ] {
+            alone.save(
+                version,
+                json!([{ "op": "update", "id": large, "fields": fields }]),
+            );
+            alone.bake();
+            let chunk = decode_chunk(&gunzip(
+                &stored_chunk(&connection, 0, 0).expect("the chunk"),
+            ))
+            .expect("a chunk");
+            let i = chunk
+                .ids
+                .iter()
+                .position(|&brick| brick == large as u64)
+                .expect("baked");
+            assert_eq!(
+                (chunk.bricks.width[i], chunk.bricks.height[i]),
+                (30_000.0, 12_000.5)
+            );
+
+            // Another brick of a chunk it covers changed alone: that chunk's tile still shows it
+            alone.save(
+                version,
+                json!([{ "op": "update", "id": next, "fields": { "fill": 5 } }]),
+            );
+            alone.bake();
+            assert!(alone.bake_preview());
+            let whole = bake_preview(&read_all_bricks(&connection), &Paints::default())
+                .expect("baked")
+                .expect("a preview");
+            assert!(pixels_within(&stored_preview(&connection), &whole.png, 40));
+        }
+
+        let plan: String = connection
+            .prepare(
+                "EXPLAIN QUERY PLAN SELECT id FROM brick WHERE (width > 2047 OR height > 2047)
+                 AND y BETWEEN 0 AND 1 AND x BETWEEN 0 AND 1",
+            )
+            .expect("prepare")
+            .query_row([], |row| row.get(3))
+            .expect("a plan");
+        assert!(plan.contains("brick_large_idx"), "{plan}");
     });
 }
 

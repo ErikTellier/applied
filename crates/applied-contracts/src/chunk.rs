@@ -36,7 +36,7 @@
 // 4 with no padding; version 18 is read with its u16 looks. From version 20 the paints are
 // followed by the bricks of free sizes (docs/specs/free-values.md): their count (u32), the index in
 // the chunk of each brick whose border has a width of its own or whose text a size of its own
-// (u32), then that width in half units and that size in board units (u8 each, 0 for the preset's),
+// (u32), then that width in half units and that size's code (u8 each, 0 for the preset's),
 // then zero or two bytes so the chunk ends on a multiple of 4; such a brick's style holds the
 // preset nearest its width, its lettering the preset of its size's band. The style's bit 3, written
 // 0 from version 7 to the first chunks of version 17, marks a rich text (docs/specs/rich-text.md):
@@ -50,13 +50,16 @@
 // rectangle, an ellipse or a diamond filled with a picture has one too. From version 22
 // (docs/specs/stroke-colour.md) the extras are followed by the borders' own colours: their count
 // (u32), the index of each brick whose border has one (u32), then that colour (u8), then zero to
-// three bytes so the chunk ends on a multiple of 4; its paint keeps its text's colour.
+// three bytes so the chunk ends on a multiple of 4; its paint keeps its text's colour. From version
+// 23 (docs/specs/layouts-without-limits.md) those colours are followed by the bricks with a side past
+// MAX_USUAL_SIDE: their count (u32), the index of each (u32), their widths, then their heights (f32);
+// such a brick's u16 sides hold what they can, 65535 at most.
 
 use crate::brick::{
     BORDER_WIDTHS, Bricks, DASH_DOTTED, FIRST_BOARD_COLOR, MAX_ALIGN, MAX_BRICK_SIDE, MAX_FONT,
     MAX_IMAGE_FIT, MAX_INSIDE_ID, MAX_INSIDE_SCALE, MAX_ORDER, MAX_PAINT, MAX_SHAPE,
-    MAX_TEXT_LENGTH, MIN_INSIDE_SCALE, MIN_STROKE_SIDE, ORDER_STEP, SHAPE_CARD, SHAPE_FRAME,
-    SHAPE_IMAGE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES, group_rule, has_image_fill,
+    MAX_TEXT_LENGTH, MAX_USUAL_SIDE, MIN_INSIDE_SCALE, MIN_STROKE_SIDE, ORDER_STEP, SHAPE_CARD,
+    SHAPE_FRAME, SHAPE_IMAGE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES, group_rule, has_image_fill,
     has_stroke_color, is_border_width, is_image_hash, is_line_height, is_shadow, is_sizing,
     is_text_px,
 };
@@ -69,7 +72,11 @@ use crate::rich_text::has_rich_text;
 pub const CHUNK_MAGIC: &[u8; 4] = b"BRK1";
 
 /// The version of the format.
-pub const CHUNK_VERSION: u32 = 22;
+pub const CHUNK_VERSION: u32 = 23;
+
+/// The version before the large bricks (docs/specs/layouts-without-limits.md): none after the
+/// borders' colours, every side in its u16.
+pub const CHUNK_VERSION_BEFORE_LARGE: u32 = 22;
 
 /// The version before the borders' own colours (docs/specs/stroke-colour.md): none after the
 /// extras.
@@ -447,6 +454,12 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
         stroked.push((i, color));
     }
 
+    // The bricks too large for their u16 sides, in the chunk's order
+    // (docs/specs/layouts-without-limits.md)
+    let large: Vec<usize> = (0..count)
+        .filter(|&i| f64::from(bricks.width[i].max(bricks.height[i])) > MAX_USUAL_SIDE)
+        .collect();
+
     let table_at = (angles_at + count * 2).div_ceil(4) * 4;
     let hashes_at = table_at + 4;
     let averages_at = hashes_at + images.len() * 32;
@@ -458,7 +471,8 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
     let sizes_at = paints_end(paints_at, painted.len());
     let extras_at = paints_end(sizes_at, sized.len());
     let stroke_colors_at = extras_end(extras_at, extended.len());
-    let mut out = vec![0u8; stroke_colors_end(stroke_colors_at, stroked.len())];
+    let large_at = stroke_colors_end(stroke_colors_at, stroked.len());
+    let mut out = vec![0u8; large_end(large_at, large.len())];
     out[0..4].copy_from_slice(CHUNK_MAGIC);
     out[4..8].copy_from_slice(&CHUNK_VERSION.to_le_bytes());
     out[8..12].copy_from_slice(&(count as u32).to_le_bytes());
@@ -691,6 +705,23 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
         out[stroke_colors_at + 4 + stroked.len() * 4 + k] = color;
     }
 
+    put_u32(&mut out, large_at, large.len() as u32);
+
+    for (k, &i) in large.iter().enumerate() {
+        let stepped = |side: f32| (js_round(f64::from(side) / CHUNK_STEP) * CHUNK_STEP) as f32;
+        put_u32(&mut out, large_at + 4 + k * 4, i as u32);
+        put_u32(
+            &mut out,
+            large_at + 4 + (large.len() + k) * 4,
+            stepped(bricks.width[i]).to_bits(),
+        );
+        put_u32(
+            &mut out,
+            large_at + 4 + (large.len() * 2 + k) * 4,
+            stepped(bricks.height[i]).to_bits(),
+        );
+    }
+
     Ok(out)
 }
 
@@ -716,7 +747,8 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
 
     let version = get_u32(bytes, 4);
 
-    let outlined = version == CHUNK_VERSION;
+    let enlarged = version == CHUNK_VERSION;
+    let outlined = enlarged || version == CHUNK_VERSION_BEFORE_LARGE;
     let extended = outlined || version == CHUNK_VERSION_BEFORE_STROKE_COLORS;
     let sized = extended || version == CHUNK_VERSION_BEFORE_EXTRAS;
     let wide_looks = sized || version == CHUNK_VERSION_BEFORE_SIZES;
@@ -908,6 +940,21 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
     };
     let length = if outlined {
         stroke_colors_end(stroke_colors_at, stroke_colors)
+    } else {
+        length
+    };
+    let large_at = length;
+    let large = if enlarged {
+        if bytes.len() < large_at + 4 {
+            return Err(ChunkError("A chunk without its large bricks.".into()));
+        }
+
+        get_u32(bytes, large_at) as usize
+    } else {
+        0
+    };
+    let length = if enlarged {
+        large_end(large_at, large)
     } else {
         length
     };
@@ -1155,6 +1202,22 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
         bricks.stroke_color[i] = Some(color);
     }
 
+    for k in 0..large {
+        let i = get_u32(bytes, large_at + 4 + k * 4) as usize;
+        let width = f32::from_bits(get_u32(bytes, large_at + 4 + (large + k) * 4));
+        let height = f32::from_bits(get_u32(bytes, large_at + 4 + (large * 2 + k) * 4));
+        let sides = MIN_STROKE_SIDE..=MAX_BRICK_SIDE;
+
+        if i >= count || !sides.contains(&width.into()) || !sides.contains(&height.into()) {
+            return Err(ChunkError(
+                "A large brick beyond the chunk's bricks or the largest side.".into(),
+            ));
+        }
+
+        bricks.width[i] = width;
+        bricks.height[i] = height;
+    }
+
     Ok(DecodedChunk {
         cx,
         cy,
@@ -1191,6 +1254,12 @@ fn stroke_colors_end(stroke_colors_at: usize, stroke_colors: usize) -> usize {
     (stroke_colors_at + 4 + stroke_colors * 5).div_ceil(4) * 4
 }
 
+// Where a chunk of version 23 ends: its large bricks' count, then their indexes (u32), widths and
+// heights (f32); they start where the borders' colours end, already on a multiple of 4
+fn large_end(large_at: usize, large: usize) -> usize {
+    large_at + 4 + large * 12
+}
+
 // A coordinate in steps from the chunk's origin, rounded; an error when outside the chunk; one
 // that rounds onto the far edge kept on the last step
 fn steps(value: f64, origin: f64, index: usize) -> Result<u32, ChunkError> {
@@ -1205,8 +1274,9 @@ fn steps(value: f64, origin: f64, index: usize) -> Result<u32, ChunkError> {
     Ok(js_round(exact).min(CHUNK_STEPS - 1.0) as u32)
 }
 
-// A width or a height in steps, rounded; an error when out of a brick's limits (a stroke's
-// smallest: the changes hold a box and a free text to their own)
+// A width or a height in steps, rounded, held to a u16 for a large brick, whose own sizes are listed
+// apart; an error when out of a brick's limits (a stroke's smallest: the changes hold a free text to
+// its own)
 fn side(value: f64, index: usize) -> Result<u16, ChunkError> {
     if !(MIN_STROKE_SIDE..=MAX_BRICK_SIDE).contains(&value) {
         return Err(ChunkError(format!(
@@ -1214,7 +1284,7 @@ fn side(value: f64, index: usize) -> Result<u16, ChunkError> {
         )));
     }
 
-    Ok(js_round(value / CHUNK_STEP) as u16)
+    Ok(js_round(value / CHUNK_STEP).min(f64::from(u16::MAX)) as u16)
 }
 
 fn put_u32(out: &mut [u8], at: usize, value: u32) {
@@ -1394,10 +1464,11 @@ mod tests {
         let points_end = texts_end.div_ceil(4) * 4 + 4 * 4 + 14;
         // The orders, then the groups: four offsets and the first brick's two; the angles, two
         // bytes to the next multiple of 4, no image and the three indexes, two bytes to the next
-        // multiple of 4, no inside, no layout, no look and no paint
+        // multiple of 4, no inside, no layout, no look, no paint and no large brick
         assert_eq!(
             bytes.len(),
             points_end.div_ceil(4) * 4
+                + 4
                 + 3 * 4
                 + 4 * 4
                 + 2 * 4
@@ -1505,7 +1576,7 @@ mod tests {
         // Version 14 ends with its image indexes: three of them, two bytes of padding, no inside,
         // no layout, no look
         let mut v14 = encode_chunk(0, 0, &two(), &[11, 3, 10]).unwrap();
-        v14.truncate(v14.len() - 4 - 4 - 4 - 4 - 2 - 4 - 4 - 4);
+        v14.truncate(v14.len() - 4 - 4 - 4 - 4 - 4 - 2 - 4 - 4 - 4);
         v14[4..8].copy_from_slice(&CHUNK_VERSION_BEFORE_INSIDES.to_le_bytes());
         assert_eq!(decode_chunk(&v14).unwrap().bricks, two());
 
@@ -1563,7 +1634,7 @@ mod tests {
 
         // Version 15 ends with its insides: no layout, no look
         let mut v15 = encode_chunk(0, 0, &two(), &[11, 3, 10]).unwrap();
-        v15.truncate(v15.len() - 24);
+        v15.truncate(v15.len() - 28);
         v15[4..8].copy_from_slice(&CHUNK_VERSION_BEFORE_LAYOUTS.to_le_bytes());
         assert_eq!(decode_chunk(&v15).unwrap().bricks, two());
 
@@ -1620,7 +1691,7 @@ mod tests {
 
         // Version 16 ends with its layouts
         let mut v16 = plain;
-        v16.truncate(v16.len() - 20);
+        v16.truncate(v16.len() - 24);
         v16[4..8].copy_from_slice(&CHUNK_VERSION_BEFORE_LOOKS.to_le_bytes());
         assert_eq!(decode_chunk(&v16).unwrap().bricks, two());
 
@@ -1654,7 +1725,7 @@ mod tests {
 
         // Version 19 ends with its paints: no free size, no extras, no border's colour
         let mut v19 = plain.clone();
-        v19.truncate(v19.len() - 12);
+        v19.truncate(v19.len() - 16);
         v19[4..8].copy_from_slice(&CHUNK_VERSION_BEFORE_SIZES.to_le_bytes());
         assert_eq!(decode_chunk(&v19).unwrap().bricks, two());
 
@@ -1675,7 +1746,7 @@ mod tests {
 
         // Version 17 ends with its looks
         let mut v17 = plain;
-        v17.truncate(v17.len() - 16);
+        v17.truncate(v17.len() - 20);
         v17[4..8].copy_from_slice(&CHUNK_VERSION_BEFORE_PAINTS.to_le_bytes());
         assert_eq!(decode_chunk(&v17).unwrap().bricks, two());
 
@@ -1698,7 +1769,7 @@ mod tests {
 
         // Version 21 ends with its extras
         let mut v21 = plain;
-        v21.truncate(v21.len() - 4);
+        v21.truncate(v21.len() - 8);
         v21[4..8].copy_from_slice(&CHUNK_VERSION_BEFORE_STROKE_COLORS.to_le_bytes());
         assert_eq!(decode_chunk(&v21).unwrap().bricks, two());
 
@@ -1708,6 +1779,25 @@ mod tests {
             wrong.stroke_color[brick] = Some(color);
             assert!(encode_chunk(0, 0, &wrong, &[11, 3, 10]).is_err());
         }
+    }
+
+    #[test]
+    fn keeps_a_large_brick_and_reads_version_22_with_none() {
+        let plain = encode_chunk(0, 0, &two(), &[11, 3, 10]).unwrap();
+        let mut large = two();
+        (large.width[0], large.height[0]) = (32_000.0, 1.0);
+        let bytes = encode_chunk(0, 0, &large, &[11, 3, 10]).unwrap();
+        assert_eq!(bytes.len() - plain.len(), 12);
+        assert_eq!(decode_chunk(&bytes).unwrap().bricks, large);
+
+        // Version 22 ends with its borders' colours
+        let mut v22 = plain;
+        v22.truncate(v22.len() - 4);
+        v22[4..8].copy_from_slice(&CHUNK_VERSION_BEFORE_LARGE.to_le_bytes());
+        assert_eq!(decode_chunk(&v22).unwrap().bricks, two());
+
+        large.width[0] = 32_001.0;
+        assert!(encode_chunk(0, 0, &large, &[11, 3, 10]).is_err());
     }
 
     #[test]

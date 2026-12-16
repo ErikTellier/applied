@@ -4,7 +4,7 @@
 // extent; a text from elsewhere pasted as one brick holding it, grown to it, cut at 500. Version 2
 // carries the arrows (docs/specs/arrows.md, criterion 6): anchored to the copies of their bricks,
 // free elsewhere, moved with the group.
-import { MAX_BRICK_SIDE, MAX_TEXT_LENGTH, ORDER_TOP } from '@applied/contracts/brick';
+import { MAX_USUAL_SIDE, MAX_TEXT_LENGTH, ORDER_TOP } from '@applied/contracts/brick';
 import { BOARD_EXTENT, type BrickFields } from '@applied/contracts/change';
 import { HEAD_ARROW, SIDE_E, SIDE_W } from '@applied/contracts/arrow';
 import type { PageArrow } from '../../src/board/arrows.js';
@@ -113,7 +113,7 @@ describe('pasted', () => {
 
   it('shifts the group within the board’s extent near its edges', () => {
     const bricks = [brick({ x: 0, y: 0 }), brick({ x: 400, y: 0 })];
-    const last = BOARD_EXTENT - MAX_BRICK_SIDE;
+    const last = BOARD_EXTENT - MAX_USUAL_SIDE;
 
     const right = pasted(bricks, { x: BOARD_EXTENT, y: 0 }, refs());
     expect(right.map((made) => made.brick.x)).toEqual([last - 400, last]);
@@ -147,8 +147,8 @@ describe('pastedText', () => {
     expect(long?.brick.y).toBe(-height / 2);
   });
 
-  it('cuts a text at 500 code points, keeps its line breaks, and pastes no spaces alone', () => {
-    const made = pastedText('é'.repeat(600), { x: 0, y: 0 }, refs(), measure);
+  it('cuts a text at MAX_TEXT_LENGTH code points, keeps its line breaks, and pastes no spaces alone', () => {
+    const made = pastedText('é'.repeat(MAX_TEXT_LENGTH + 100), { x: 0, y: 0 }, refs(), measure);
     expect(Array.from(made?.brick.text ?? '')).toHaveLength(MAX_TEXT_LENGTH);
     expect(pastedText('a\r\nb', { x: 0, y: 0 }, refs(), measure)?.brick.text).toBe('a\nb');
     expect(pastedText('  \n ', { x: 0, y: 0 }, refs(), measure)).toBeUndefined();

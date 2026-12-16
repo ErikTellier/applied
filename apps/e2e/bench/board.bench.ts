@@ -42,6 +42,7 @@ import {
   BENCH_IMAGES,
   BENCH_LOOKS,
   BENCH_BORDERS,
+  BENCH_LARGE,
   BENCH_SHADOWS,
   BENCH_STROKES,
   seedBoard,
@@ -84,6 +85,9 @@ const BENCH_LOOK_COUNT = 250_000;
 // at the pan's zoom (docs/specs/shadow-and-image-fill.md, criterion 3)
 const BENCH_SHADOW_COUNT = 100_000;
 const BENCH_BORDER_COUNT = 100_000;
+
+// The bricks made long frames on their board (docs/specs/layouts-without-limits.md)
+const BENCH_LARGE_COUNT = 10_000;
 const BENCH_FILL_COUNT = 130_000;
 const ICON_QUERY = 'database';
 const TEXTURE_BUDGET_BYTES = 256 * 1024 * 1024;
@@ -207,6 +211,7 @@ async function ensureBoard(
   shadows = 0,
   fills = 0,
   borders = 0,
+  large = 0,
 ): Promise<void> {
   const response = await fetch(`${on.apiUrl}/v1/board`);
   // A board the API cannot describe (baked by an older seed) is seeded again too
@@ -229,9 +234,10 @@ async function ensureBoard(
     (looks > 0 && (await looksOf(on)) !== looks) ||
     (shadows > 0 && (await shadowsOf(on)) !== shadows) ||
     (fills > 0 && (await fillsOf(on)) !== fills) ||
-    (borders > 0 && (await bordersOf(on)) !== borders)
+    (borders > 0 && (await bordersOf(on)) !== borders) ||
+    (large > 0 && (await shapesOf(on, 5)) !== large)
   ) {
-    seedBoard(count, on, arrows, strokes, images, icons, looks, shadows, fills, borders);
+    seedBoard(count, on, arrows, strokes, images, icons, looks, shadows, fills, borders, large);
   }
 }
 
@@ -4414,6 +4420,33 @@ test('stroke-colour.md 7: panning and zooming over 100 000 borders of their own 
     'borders: zooming out and in over them',
     describeFrames(zoomed),
     framesOf('borders-zoom', zoomed),
+  );
+  expectSmooth(zoomed);
+});
+
+test('layouts-without-limits.md: panning and zooming over 10 000 frames of 5 000 to 32 000 units among 1 000 000', async ({
+  page,
+}, testInfo) => {
+  await ensureBoard(BENCH_LARGE, 1_000_000, 0, 0, 0, 0, 0, 0, 0, 0, BENCH_LARGE_COUNT);
+  await warmUp(page, BENCH_LARGE);
+
+  // About 3 000 bricks on screen over some ten long frames, most of them from chunks whose corner
+  // is off the screen: a pan, then the zoom out and in over them
+  const shrunk = Math.log(BOARD_SHRINK) / WHEEL_ZOOM_PER_PIXEL;
+  const panned = await play(page, -Math.round(ZOOM_TEN_TIMES_PX * 1.25 + shrunk), false, 0);
+  record(
+    testInfo,
+    'large: panning, about 3 000 on screen, 10 000 frames of 5 000 to 32 000 units',
+    describeFrames(panned),
+    framesOf('large-pan', panned),
+  );
+  expectSmooth(panned);
+  const zoomed = await play(page, 0);
+  record(
+    testInfo,
+    'large: zooming out and in over them',
+    describeFrames(zoomed),
+    framesOf('large-zoom', zoomed),
   );
   expectSmooth(zoomed);
 });

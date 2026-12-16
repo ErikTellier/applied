@@ -55,6 +55,7 @@ describe('layoutText', () => {
       room: 140,
       offsetY: 0,
       face: 0,
+      padding: TEXT_PADDING,
     });
   });
 
@@ -66,10 +67,38 @@ describe('layoutText', () => {
 
   it('cuts the lines that do not fit, the last shown ending in an ellipsis', () => {
     expect(
-      layoutText('Service de paiement en ligne', M, width(12), height(2), measure).lines,
+      layoutText('Service de paiement en ligne, sur reçu', M, width(12), height(2), measure).lines,
     ).toEqual(['Service de', 'paiement en…']);
     // Cut at the character, as a browser's ellipsis does
-    expect(layoutText('un deux trois', M, width(7), height(1), measure).lines).toEqual(['un deu…']);
+    expect(layoutText('un deux trois quatre', M, width(7), height(1), measure).lines).toEqual([
+      'un deu…',
+    ]);
+  });
+
+  it('takes less padding where the usual one would cut the text, and the most that shows it', () => {
+    // A circle of 24, its text's box 17 units wide: 13 between paddings of 2 for a text of 12…
+    const inCircle = (size: number) => layoutText('MR', 10, 24, 24, () => size / 10, SHAPE_ELLIPSE);
+    expect(inCircle(12).lines).toEqual(['MR']);
+    expect(inCircle(12).padding).toBe(2);
+    // …and, for one of 17, the 21 the circle is wide at its line's top and bottom
+    expect(inCircle(17).lines).toEqual(['MR']);
+    expect(inCircle(17).room).toBeCloseTo(24 * Math.sqrt(1 - (10 / 24) ** 2) - 4);
+    expect(inCircle(18).lines).toEqual(['M…']);
+    expect(inCircle(18).padding).toBe(12);
+    // A word one unit too wide for the usual padding takes the next one
+    expect(layoutText('mot', M, 21 + 23, 100, measure).padding).toBe(8);
+    expect(layoutText('mot', M, 21 + 24, 100, measure).padding).toBe(12);
+    // Cut whatever the padding: as it always was
+    const cut = layoutText('quatre', M, 40, 100, measure);
+    expect(cut.lines).toEqual(['q…']);
+    expect(cut.padding).toBe(12);
+    // A text's own "…" is not a cut
+    expect(layoutText('Loading…', M, width(8), height(1), measure).padding).toBe(12);
+    // A rich text's too
+    expect(layoutText('a\n# b', M, 100, 2 * 24 + 30, measure, 0, ALIGN_LEFT, true).lines).toEqual([
+      'a',
+      'b',
+    ]);
   });
 
   it('stops wrapping once the lines no longer fit', () => {
@@ -111,11 +140,14 @@ describe('layoutText with line breaks (text-editing.md, criterion 1)', () => {
   });
 
   it('cuts the lines past the brick’s height, the last shown ending in an ellipsis', () => {
-    expect(layoutText('un\ndeux\ntrois', M, width(12), height(2), measure).lines).toEqual([
+    expect(layoutText('un\ndeux\ntrois\nquatre', M, width(12), height(2), measure).lines).toEqual([
       'un',
       'deux…',
     ]);
-    expect(layoutText('un\n\ntrois', M, width(12), height(2), measure).lines).toEqual(['un', '…']);
+    expect(layoutText('un\n\ntrois\nquatre', M, width(12), height(2), measure).lines).toEqual([
+      'un',
+      '…',
+    ]);
   });
 
   it('gives no line for line breaks and spaces alone', () => {
@@ -132,7 +164,7 @@ describe('textHeight (text-editing.md, criterion 2)', () => {
   it('stays within the brick’s least and largest side', () => {
     expect(textHeight('', M, width(12), measure)).toBe(MIN_BRICK_SIDE);
     expect(textHeight('a', M, width(12), measure)).toBe(Math.max(height(1), MIN_BRICK_SIDE));
-    expect(textHeight('a\n'.repeat(200), M, width(12), measure)).toBe(MAX_BRICK_SIDE);
+    expect(textHeight('a\n'.repeat(2000), M, width(12), measure)).toBe(MAX_BRICK_SIDE);
   });
 });
 
@@ -147,7 +179,7 @@ describe('an ellipse’s text (docs/specs/ellipse.md)', () => {
     const [w, h] = ellipse(12, 2);
 
     expect(
-      layoutText('Service de paiement en ligne', M, w, h, measure, SHAPE_ELLIPSE).lines,
+      layoutText('Service de paiement en ligne, sur reçu', M, w, h, measure, SHAPE_ELLIPSE).lines,
     ).toEqual(['Service de', 'paiement en…']);
     // The same box as a rectangle holds more
     expect(layoutText('Service de paiement en ligne', M, w, h, measure).lines).toEqual([
@@ -408,7 +440,7 @@ describe('a font and a line height', () => {
     expect(lettered(150).lineHeight).toBe(21);
     // 100 %: 14 units a line, so more of them in the same box
     expect(
-      layoutText('a\nb\nc\nd', M, 100, height(2), faced, 0, 0, false, 0, 0, 100).lines,
+      layoutText('a\nb\nc\nd\ne', M, 100, height(2), faced, 0, 0, false, 0, 0, 100).lines,
     ).toHaveLength(2);
     expect(
       layoutText('a\nb\nc\nd', M, 100, height(3), faced, 0, 0, false, 0, 0, 100).lines,

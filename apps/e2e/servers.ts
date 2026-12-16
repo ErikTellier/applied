@@ -95,6 +95,8 @@ export const BENCH_LOOKS = stand('bench-looks', '4336');
 export const BENCH_SHADOWS = stand('bench-shadows', '4337');
 /** The million bricks again, 100 000 borders in their own colour (docs/specs/stroke-colour.md). */
 export const BENCH_BORDERS = stand('bench-borders', '4338');
+/** The million bricks again, 10 000 of them long frames (docs/specs/layouts-without-limits.md). */
+export const BENCH_LARGE = stand('bench-large', '4329');
 
 // The server's binary and the built front it serves (turbo builds both before: @applied/server and
 // @applied/web are dependencies)
@@ -120,7 +122,8 @@ const START_TIMEOUT_MS = 120_000;
  *          (docs/specs/icon-library.md), none by default; looks: the boxes given a look; shadows,
  *          fills: the boxes given a shadow, and filled with a picture
  *          (docs/specs/shadow-and-image-fill.md), none by default; borders: the boxes whose border
- *          is given a colour of its own (docs/specs/stroke-colour.md), none by default
+ *          is given a colour of its own (docs/specs/stroke-colour.md), none by default; large: the
+ *          boxes made frames of 5 000 units or more (docs/specs/layouts-without-limits.md)
  * Returns: once the file holds a board of `count` squares, `arrows` arrows and `strokes`
  * strokes (seed 1), its
  * server still running (it reads the new version at its next request)
@@ -137,10 +140,11 @@ export function seedBoard(
   shadows = 0,
   fills = 0,
   borders = 0,
+  large = 0,
 ): void {
   execFileSync(
     SERVER,
-    seedArgs(on, count, arrows, strokes, images, icons, looks, shadows, fills, borders),
+    seedArgs(on, count, arrows, strokes, images, icons, looks, shadows, fills, borders, large),
     { stdio: 'ignore' },
   );
 }
@@ -156,6 +160,7 @@ function seedArgs(
   shadows = 0,
   fills = 0,
   borders = 0,
+  large = 0,
 ): string[] {
   return [
     'seed',
@@ -179,6 +184,8 @@ function seedArgs(
     String(fills),
     '--border-colours',
     String(borders),
+    '--large',
+    String(large),
   ];
 }
 

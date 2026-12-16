@@ -92,7 +92,7 @@ export interface TitleAnchor {
  * Args:    title: a frame's title
  * Returns: the value a title's glyphs carry in place of an angle: negative (an angle is not), its
  *          size code and its frame's width packed, -(1 + code + 256 × width) (board-glyphs.ts,
- *          docs/specs/free-values.md): exact in a float32, a frame being 2047 wide at most
+ *          docs/specs/free-values.md): exact in a float32, a frame being 32 000 wide at most
  */
 export function titleTurn(title: TitleAnchor): number {
   return -(1 + title.textSize + 256 * Math.round(Math.max(title.width, 0)));

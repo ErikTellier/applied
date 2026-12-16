@@ -42,6 +42,7 @@ import {
   textAt,
   textColorAt,
   type ChunkTextColors,
+  type LoadedChunk,
   type TextBlock,
 } from './chunk-load.js';
 import {
@@ -57,6 +58,7 @@ import {
 import type { Place } from './levels.js';
 import type { Rect } from './rect.js';
 import { cellInView, textCells } from './text-cells.js';
+import type { LargeBricks } from './large-bricks.js';
 import type { LiveLayer } from './live-layer.js';
 import { GLYPH_FLOATS, GLYPH_RANK, GLYPH_U0, titleTurn, writeGlyphs } from './text-glyphs.js';
 import { layoutText, readable } from './text-layout.js';
@@ -83,6 +85,8 @@ interface ChunkTexts {
   extras: ChunkExtras | undefined;
   // Its texts' colours its instances do not hold (docs/specs/stroke-colour.md)
   textColors: ChunkTextColors | undefined;
+  // Its large bricks, whose texts are a cell of their own
+  large: LargeBricks | undefined;
   // Its texts by cell, a map a size, made once that size is first readable in view
   cells: (Map<number, number[]> | undefined)[];
   built: Map<number, BuiltCell>;
@@ -205,19 +209,23 @@ export class BoardTexts {
   /**
    * add
    *
-   * Args:    place: the chunk; instances: its bricks in the GPU layout; texts: their texts;
-   *          order: their orders, their ranks (docs/specs/stacking-order.md); extras: the fonts and
-   *          line heights of those that have one (docs/specs/typography.md); textColors: the text
-   *          colours of those whose border has its own (docs/specs/stroke-colour.md)
+   * Args:    place: the chunk; chunk: what it holds: its bricks in the GPU layout; their texts;
+   *          their orders, their ranks (docs/specs/stacking-order.md); the fonts and line heights of
+   *          those that have one (docs/specs/typography.md); the text colours of those whose border
+   *          has its own (docs/specs/stroke-colour.md); its large bricks
+   *          (docs/specs/layouts-without-limits.md)
    * Purpose: keeps the chunk's texts, to build when they come into view
    */
   add(
     place: Place,
-    instances: ArrayBuffer,
-    texts: TextBlock,
-    order: Uint32Array,
-    extras?: ChunkExtras,
-    textColors?: ChunkTextColors,
+    {
+      instances,
+      texts,
+      order,
+      extras,
+      textColors,
+      large,
+    }: Pick<LoadedChunk, 'instances' | 'texts' | 'order' | 'extras' | 'textColors' | 'large'>,
   ): void {
     this.remove(chunkKey(place.cx, place.cy));
     const container = new Container();
@@ -230,6 +238,7 @@ export class BoardTexts {
       order,
       extras,
       textColors,
+      large,
       cells: SIZES.map(() => undefined),
       built: new Map(),
       largest: largestSize(instances, texts),
@@ -394,13 +403,13 @@ export class BoardTexts {
             break;
           }
 
-          cells = textCells(chunk.instances, chunk.texts, size);
+          cells = textCells(chunk.instances, chunk.texts, size, chunk.large);
           chunk.cells[size] = cells;
           built += 1;
         }
 
         for (const [index, bricks] of cells) {
-          if (!cellInView(index, local)) {
+          if (!cellInView(index, local, chunk.large?.reach)) {
             continue;
           }
 

@@ -14,9 +14,9 @@ use applied_contracts::arrow::{
 };
 use applied_contracts::brick::{
     ALIGN_CENTER, ALIGN_LEFT, BRICK_COLORS, BRICK_FILLS, MAX_BRICK_SIDE, MAX_TEXT_LENGTH,
-    MIN_BRICK_SIDE, MIN_ICON_SIDE, MIN_TEXT_SIDE, Paints, SHAPE_CARD, SHAPE_DIAMOND, SHAPE_ELLIPSE,
-    SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_NOTE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT,
-    SIZING_FIXED, SIZING_HUG, hex_of, parse_hex, text_size_code, text_units,
+    MAX_USUAL_SIDE, MIN_BRICK_SIDE, Paints, SHAPE_CARD, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME,
+    SHAPE_ICON, SHAPE_IMAGE, SHAPE_NOTE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, SIZING_FIXED,
+    SIZING_HUG, hex_of, parse_hex, text_size_code, text_units,
 };
 use applied_contracts::change::{BrickFields, MAX_BATCH, parse_changes};
 use applied_contracts::chunk::cell_of;
@@ -1606,14 +1606,14 @@ fn brick_text(args: &Value, shape: u8) -> Result<Option<String>, ToolError> {
 // (images.ts, boardSize)
 fn picture_side((width, height): (u32, u32)) -> (f64, f64) {
     let (w, h) = (f64::from(width.max(1)), f64::from(height.max(1)));
-    let down = (PICTURE_WIDTH / w).min(MAX_BRICK_SIDE / h).min(1.0);
+    let down = (PICTURE_WIDTH / w).min(MAX_USUAL_SIDE / h).min(1.0);
     let up = (MIN_BRICK_SIDE / (w * down))
         .max(MIN_BRICK_SIDE / (h * down))
         .max(1.0);
     let fit = |side: f64| {
         (side * down * up)
             .round()
-            .clamp(MIN_BRICK_SIDE, MAX_BRICK_SIDE)
+            .clamp(MIN_BRICK_SIDE, MAX_USUAL_SIDE)
     };
 
     (fit(w), fit(h))
@@ -1627,11 +1627,7 @@ fn sides_of(
     height: Option<f64>,
     kept: (f64, f64),
 ) -> (f64, f64) {
-    let least = match brick.shape {
-        SHAPE_TEXT => MIN_TEXT_SIDE,
-        SHAPE_ICON => MIN_ICON_SIDE,
-        shape => min_side_of(shape).unwrap_or(MIN_BRICK_SIDE),
-    };
+    let least = min_side_of(brick.shape);
     let held = |side: f64| side.clamp(least, MAX_BRICK_SIDE);
 
     match (brick.shape, width, height) {

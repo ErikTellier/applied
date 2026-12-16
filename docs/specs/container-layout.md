@@ -291,7 +291,8 @@ Differences from the design above:
   not take the slots after the selected child.
 - **Question 5, the bound:** a change that would make a layout longer than 2 047 units is refused
   as a whole, and the page's notice shows "A layout holds 2047 units at most." A text that would
-  grow a row past it keeps its last character out. A drag opens no slot in a full frame.
+  grow a row past it keeps its last character out. A drag opens no slot in a full frame. Since
+  2026-12-16 the bound is 32 000 units (`docs/specs/layouts-without-limits.md`, step 1).
 - **Nested layouts:** a layout frame inside another keeps its own length along its own direction
   when its parent fills it across. A Column inside a Row keeps its height, and a Row inside a Column
   keeps its width. A layout pass is repeated, at most 8 times, until nothing moves: a nested frame

@@ -15,7 +15,8 @@
 // to place a frame's children. Its bricks' extras (docs/specs/figma-like-pocs.md: a font, a line
 // height, a sizing, an image fit, a shadow or a dotted border) are copied apart too, for the page
 // to keep them when it edits a baked brick; and so are the text colours of the bricks whose border
-// has its own (docs/specs/stroke-colour.md), as the instances hold the line's.
+// has its own (docs/specs/stroke-colour.md), as the instances hold the line's. Its large bricks
+// (docs/specs/layouts-without-limits.md) are listed with how far they reach, to look for them.
 import { SHAPE_ICON } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import {
@@ -29,6 +30,7 @@ import {
   paintParts,
 } from '@applied/contracts/chunk';
 import { lineColorAt, toGpuLayout } from './gpu-layout.js';
+import { largeBricks, type LargeBricks } from './large-bricks.js';
 import { chunkStrokes, type ChunkStrokes } from './stroke-shape.js';
 
 /**
@@ -88,6 +90,7 @@ export async function loadChunk(url: string, load: typeof fetch = fetch): Promis
             shadow: chunk.extras.shadow.slice(),
           },
     textColors: chunkTextColors(chunk),
+    large: largeBricks(chunk, instances),
   };
 }
 
@@ -342,6 +345,7 @@ export interface LoadedChunk {
   layouts: ChunkLayouts | undefined;
   extras: ChunkExtras | undefined;
   textColors: ChunkTextColors | undefined;
+  large: LargeBricks | undefined;
 }
 
 /**
@@ -562,6 +566,7 @@ export function transfers(chunk: LoadedChunk): ArrayBuffer[] {
     ...images,
     ...icons,
     ...textColors,
+    ...(chunk.large ? [chunk.large.index.buffer] : []),
   ];
 }
 

@@ -37,11 +37,6 @@ import {
   textOfSize,
   MAX_BORDER_HALVES,
   MAX_BRICK_SIDE,
-  MAX_TEXT_PX,
-  MIN_BRICK_SIDE,
-  MIN_ICON_SIDE,
-  MIN_TEXT_PX,
-  MIN_TEXT_SIDE,
   TEXT_SIZES,
   textSizeCode,
   textUnits,
@@ -127,7 +122,7 @@ export interface Picked {
 /** The bricks' properties the inspector sets ('color' sets the arrows selected with them too;
  * 'strokeWidth' and 'strokeKind' a stroke's width and kind, docs/specs/pencil.md; 'borderWidth'
  * the border's width in units, any half unit from 0 to 12, and 'textPx' the text's size in units,
- * 8 to 128, docs/specs/free-values.md; 'color' a brick whole, its border with its text,
+ * 8 to 512, docs/specs/layouts-without-limits.md; 'color' a brick whole, its border with its text,
  * 'strokeColor' its border alone and 'textColor' its text alone, docs/specs/stroke-colour.md). */
 export type BrickProperty =
   | 'fill'
@@ -655,15 +650,10 @@ export function isBoxProperty(property: InspectorProperty): property is BoxPrope
  * leastSideOf
  *
  * Args:    shape: a brick's
- * Returns: the smallest side a resize gives it, as a handle's does: a free text's and an icon's
- *          are smaller, a rectangle and an ellipse may be a dot
+ * Returns: the smallest side a typed size gives it (docs/specs/layouts-without-limits.md)
  */
 export function leastSideOf(shape: number): number {
-  return shape === SHAPE_TEXT
-    ? MIN_TEXT_SIDE
-    : shape === SHAPE_ICON
-      ? MIN_ICON_SIDE
-      : (minSideOf(shape) ?? MIN_BRICK_SIDE);
+  return minSideOf(shape);
 }
 
 /**
@@ -1061,15 +1051,20 @@ function lineWidthChange(units: number): Partial<PageArrow> {
 // How many sizes a label has as presets: S to XL, the first of TEXT_SIZES
 const LABEL_PRESETS = 4;
 
-// A label's size as a change: a preset's when it is one, else its units, with the largest preset
+// A label's size as a change: a preset's when it is one, else its code, with the largest preset
 // under it
 function labelSizeChange(units: number): Partial<PageArrow> {
-  const px = Math.min(MAX_TEXT_PX, Math.max(MIN_TEXT_PX, Math.round(units)));
+  const own = textOfSize(units);
+  // A preset's size past XL, which a label keeps as its own: its code is its units
+  const px = textUnits(textSizeCode(own.textSize, own.textPx));
   const presets: readonly number[] = TEXT_SIZES.slice(0, LABEL_PRESETS);
   const preset = presets.indexOf(px);
 
   return preset === -1
-    ? { textSize: Math.max(0, presets.filter((size) => size < px).length - 1), textPx: px }
+    ? {
+        textSize: Math.max(0, presets.filter((size) => size < px).length - 1),
+        textPx: own.textPx === 0 ? px : own.textPx,
+      }
     : { textSize: preset, textPx: 0 };
 }
 
@@ -1078,7 +1073,7 @@ function labelSizeChange(units: number): Partial<PageArrow> {
  *
  * Args:    arrows: the arrows selected; property: an arrow's property; value: to what
  *          ('arrowWidth' in board units, 0.5 to 12; 'arrowDashed' LINE_SOLID, LINE_DASHED or
- *          LINE_DOTTED; 'arrowTextPx' in board units, 8 to 128)
+ *          LINE_DOTTED; 'arrowTextPx' in board units, 8 to 512)
  * Returns: one `update` per arrow whose value differs (docs/specs/arrows.md, Key functionality 10;
  *          docs/specs/arrow-free-values.md)
  */

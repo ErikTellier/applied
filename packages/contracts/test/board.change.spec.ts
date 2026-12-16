@@ -34,7 +34,7 @@ describe('parseChanges', () => {
     const changes = parseChanges({
       changes: [
         { op: 'create', ref: 'a', brick },
-        { op: 'update', id: 7, fields: { width: 2047, text: '' } },
+        { op: 'update', id: 7, fields: { width: 32_000, text: '' } },
         { op: 'delete', id: 8 },
       ],
     });
@@ -59,24 +59,24 @@ describe('parseChanges', () => {
           image: '',
         },
       },
-      { op: 'update', id: 7, fields: { width: 2047, text: '' } },
+      { op: 'update', id: 7, fields: { width: 32_000, text: '' } },
       { op: 'delete', id: 8 },
     ]);
   });
 
   it('refuses a value out of the limits, naming it', () => {
     expect(refused([{ op: 'update', id: 1, fields: { width: 0 } }])).toBe('0.fields.width');
-    expect(refused([{ op: 'create', ref: 'a', brick: { ...brick, width: 7 } }])).toBe('0.brick');
-    expect(refused([{ op: 'update', id: 1, fields: { height: 2048 } }])).toBe('0.fields.height');
+    expect(refused([{ op: 'create', ref: 'a', brick: { ...brick, width: 1 } }])).toBeUndefined();
+    expect(refused([{ op: 'update', id: 1, fields: { height: 32_001 } }])).toBe('0.fields.height');
     expect(refused([{ op: 'update', id: 1, fields: { fill: 255 } }])).toBe('0.fields.fill');
     expect(refused([{ op: 'update', id: 1, fields: { order: -1 } }])).toBe('0.fields.order');
     expect(refused([{ op: 'update', id: 1, fields: { order: 2 ** 22 } }])).toBe('0.fields.order');
     expect(refused([{ op: 'update', id: 1, fields: { border: 1.5 } }])).toBe('0.fields.border');
     expect(refused([{ op: 'update', id: 1, fields: { x: 2 ** 18 } }])).toBe('0.fields.x');
-    expect(refused([{ op: 'update', id: 1, fields: { text: 'a'.repeat(501) } }])).toBe(
+    expect(refused([{ op: 'update', id: 1, fields: { text: 'a'.repeat(5001) } }])).toBe(
       '0.fields.text',
     );
-    expect(refused([{ op: 'update', id: 1, fields: { text: 'é'.repeat(500) } }])).toBeUndefined();
+    expect(refused([{ op: 'update', id: 1, fields: { text: 'é'.repeat(5000) } }])).toBeUndefined();
   });
 
   it('refuses an unknown field or operation, a missing field, a bad id', () => {

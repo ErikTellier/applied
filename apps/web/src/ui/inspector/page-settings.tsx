@@ -12,9 +12,10 @@ import {
   fontWeight,
   hexOf,
   MAX_LINE_HEIGHT,
-  MAX_TEXT_PX,
+  MAX_TEXT_UNITS,
   MIN_LINE_HEIGHT,
   MIN_TEXT_PX,
+  heldTextUnits,
 } from '@applied/contracts/brick';
 import type { AgentMode } from '../../api/agents.js';
 import {
@@ -552,9 +553,10 @@ function StyleFields({
           lead={<ICONS.textSize />}
           value={style.size}
           min={MIN_TEXT_PX}
-          max={MAX_TEXT_PX}
+          max={MAX_TEXT_UNITS}
           set={(size) => {
-            set({ ...style, size });
+            // As a text takes it: past 128, a multiple of 4
+            set({ ...style, size: heldTextUnits(size) });
           }}
         />
         <NumberField

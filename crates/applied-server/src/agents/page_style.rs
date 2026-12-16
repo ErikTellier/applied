@@ -230,7 +230,7 @@ fn style_of(given: &Value) -> ToolResult {
     Ok(json!({
         "name": name_of(given)?,
         "font": font_given(given, 0)?.unwrap_or(0),
-        "size": size,
+        "size": size as u16,
         "lineHeight": line_height_of(given)?.unwrap_or(0),
     }))
 }

@@ -12,15 +12,15 @@ use crate::brick::{
     BORDER_THICK, INSIDE_END_X, INSIDE_END_Y, INSIDE_ORIGIN, MAX_ALIGN, MAX_BORDER_HALVES,
     MAX_BRICK_SIDE, MAX_FONT, MAX_GROUP_DEPTH, MAX_GROUP_ID, MAX_IMAGE_FIT, MAX_INSIDE_ID,
     MAX_INSIDE_SCALE, MAX_LABEL_TEXT_SIZE, MAX_LINE_HEIGHT, MAX_ORDER, MAX_PAINT, MAX_SHAPE,
-    MAX_TEXT_LENGTH, MAX_TEXT_PX, MIN_BRICK_SIDE, MIN_ICON_SIDE, MIN_INSIDE_SCALE, MIN_LINE_HEIGHT,
+    MAX_TEXT_LENGTH, MAX_TEXT_PX, MAX_USUAL_SIDE, MIN_INSIDE_SCALE, MIN_LINE_HEIGHT,
     MIN_STROKE_SIDE, MIN_TEXT_PX, MIN_TEXT_SIDE, SHAPE_CARD, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE,
     SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES, angle_of, angle_step, border_of_width,
     group_rule, has_image_fill, has_stroke_color, is_icon_name, is_image_hash, is_line_height,
-    is_shadow, is_sizing, text_of_size,
+    is_shadow, is_sizing, text_of_size, text_units,
 };
 use crate::chunk::CHUNK_STEP;
 use crate::layout::{NO_LAYOUT, is_layout};
-use crate::look::{NO_LOOK, is_look, look_rule, min_side_of};
+use crate::look::{NO_LOOK, is_look, look_rule};
 use crate::numbers::js_round;
 use crate::rich_text::has_rich_text;
 use crate::stroke::{from_base64, stroke_rule};
@@ -57,7 +57,7 @@ pub struct BrickFields {
     pub color: u8,
     pub border: u8,
     pub border_width: u8,
-    /// The text's own size in board units, 0 for its preset's (a pair text_of_size gives).
+    /// The text's own size's code, 0 for its preset's (a pair text_of_size gives).
     pub text_px: u8,
     pub dashed: bool,
     pub text: String,
@@ -97,20 +97,19 @@ pub struct BrickFields {
 /// Args:    brick: a brick as created, or as stored once updated; was: its shape before the
 ///          update, none for a create
 /// Returns: why it breaks a rule no field alone can say (docs/specs/free-text.md), or none: a
-/// free text has no fill and no border; a box is MIN_BRICK_SIDE a side at least, only a free text
-/// goes down to MIN_TEXT_SIDE; a free text never becomes a shape, nor a shape a free text; a
+/// free text has no fill and no border; a brick is MIN_SIDE a side at least, a free text
+/// MIN_TEXT_SIDE; a free text never becomes a shape, nor a shape a free text; a
 /// frame's title is one line, and a frame never becomes another shape, nor another shape a frame
 /// (docs/specs/frames.md); a stroke has points, no text, no fill and no border, goes down to
 /// MIN_STROKE_SIDE, and never becomes another shape, nor another shape a stroke; any other shape
 /// has no points (docs/specs/pencil.md); a frame is not turned (docs/specs/rotation.md); an image
 /// has a hash, no text and no fill, never becomes another shape nor another shape an image, and
 /// no other shape has a hash (docs/specs/images.md); an icon has a name of its form, no fill and
-/// no border, is square and MIN_ICON_SIDE a side at least, and never becomes another shape nor
+/// no border, is square, and never becomes another shape nor
 /// another shape an icon (docs/specs/icon-library.md); only a card has an inside, its page's
 /// region, and a card always has one (docs/specs/page-cards-tile.md); only a frame has a layout
 /// (docs/specs/container-layout.md); corners, a slant and
-/// points are a rectangle's, a fill opacity a filled shape's, and a rectangle or an ellipse may be
-/// 8 a side (docs/specs/shape-settings.md); a stroke, an image and an icon have no rich text
+/// points are a rectangle's, a fill opacity a filled shape's (docs/specs/shape-settings.md); a stroke, an image and an icon have no rich text
 /// (docs/specs/rich-text.md); a rectangle (its figures too), an ellipse and a diamond may hold
 /// a picture, as their fill, and its fit (docs/specs/shadow-and-image-fill.md)
 pub fn brick_rule(brick: &BrickFields, was: Option<u8>) -> Option<&'static str> {
@@ -170,8 +169,7 @@ pub fn brick_rule(brick: &BrickFields, was: Option<u8>) -> Option<&'static str> 
             return Some("an image has no fill");
         }
 
-        return (brick.width < MIN_BRICK_SIDE || brick.height < MIN_TEXT_SIDE)
-            .then_some("a side under 40 is for a free text alone");
+        return None;
     }
 
     if !brick.image.is_empty() && !has_image_fill(brick.shape) {
@@ -201,7 +199,7 @@ pub fn brick_rule(brick: &BrickFields, was: Option<u8>) -> Option<&'static str> 
             return Some("an icon is square");
         }
 
-        return (brick.width < MIN_ICON_SIDE).then_some("an icon is 16 a side at least");
+        return None;
     }
 
     let free = brick.shape == SHAPE_TEXT;
@@ -253,21 +251,8 @@ pub fn brick_rule(brick: &BrickFields, was: Option<u8>) -> Option<&'static str> 
         return Some("a free text has no fill and no border");
     }
 
-    // A rectangle or an ellipse may be a dot (docs/specs/shape-settings.md, item 5)
-    if let Some(least) = min_side_of(brick.shape) {
-        return (brick.width < least || brick.height < least)
-            .then_some("a rectangle or an ellipse is 8 a side at least");
-    }
-
-    if brick.width < MIN_TEXT_SIDE || brick.height < MIN_TEXT_SIDE {
-        return Some("a side under 16 is for a stroke alone");
-    }
-
-    if !free && (brick.width < MIN_BRICK_SIDE || brick.height < MIN_BRICK_SIDE) {
-        return Some("a side under 40 is for a free text alone");
-    }
-
-    None
+    (free && (brick.width < MIN_TEXT_SIDE || brick.height < MIN_TEXT_SIDE))
+        .then_some("a free text is 16 a side at least")
 }
 
 /// BrickPatch
@@ -571,8 +556,8 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
         any = true;
 
         match name {
-            "x" => patch.x = Some(placed(field, &at, MAX_BRICK_SIDE, INSIDE_END_X)?),
-            "y" => patch.y = Some(placed(field, &at, MAX_BRICK_SIDE, INSIDE_END_Y)?),
+            "x" => patch.x = Some(placed(field, &at, MAX_USUAL_SIDE, INSIDE_END_X)?),
+            "y" => patch.y = Some(placed(field, &at, MAX_USUAL_SIDE, INSIDE_END_Y)?),
             "width" => patch.width = Some(rounded(field, &at, MIN_STROKE_SIDE, MAX_BRICK_SIDE)?),
             "height" => patch.height = Some(rounded(field, &at, MIN_STROKE_SIDE, MAX_BRICK_SIDE)?),
             "fill" => patch.fill = Some(integer(field, &at, MAX_PAINT)?),
@@ -637,7 +622,7 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
     // of 0 keeps the size given; a size alone clears its own (docs/specs/free-values.md)
     match patch.text_px {
         Some(px) if px != 0 => {
-            let (size, own) = text_of_size(px);
+            let (size, own) = text_of_size(text_units(px));
             patch.text_size = Some(size);
             patch.text_px = Some(own);
         }
@@ -1258,7 +1243,7 @@ fn order_value(value: &Value, path: &str) -> Checked<u32> {
     }
 }
 
-// A text's own size: 0, or a whole size from MIN_TEXT_PX to MAX_TEXT_PX
+// A text's own size's code: 0, or a whole one from MIN_TEXT_PX to MAX_TEXT_PX
 fn text_px_value(value: &Value, path: &str) -> Checked<u8> {
     match integer(value, path, MAX_TEXT_PX) {
         Ok(px) if px != 0 && px < MIN_TEXT_PX => refuse(
@@ -1384,8 +1369,10 @@ mod tests {
             "0.op: not create, update or delete"
         );
         assert_eq!(
-            error(json!({ "changes": [{ "op": "update", "id": 3, "fields": { "width": 3000 } }] })),
-            "0.fields.width: not within 1 and 2047"
+            error(
+                json!({ "changes": [{ "op": "update", "id": 3, "fields": { "width": 33000 } }] })
+            ),
+            "0.fields.width: not within 1 and 32000"
         );
         assert_eq!(
             error(json!({ "changes": [{ "op": "update", "id": 3, "fields": { "colour": 1 } }] })),

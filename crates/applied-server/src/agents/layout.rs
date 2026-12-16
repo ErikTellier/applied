@@ -19,8 +19,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use applied_contracts::arrow::ArrowFields;
 use applied_contracts::brick::{
-    MAX_BRICK_SIDE, MIN_BRICK_SIDE, MIN_TEXT_SIDE, SHAPE_FRAME, SHAPE_ICON, SHAPE_STROKE,
-    SHAPE_TEXT, SIZING_FILL, SIZING_FIXED, SIZING_HUG, border_halves, text_size_code,
+    MAX_BRICK_SIDE, SHAPE_FRAME, SHAPE_ICON, SHAPE_STROKE, SHAPE_TEXT, SIZING_FILL, SIZING_FIXED,
+    SIZING_HUG, border_halves, text_size_code,
 };
 use applied_contracts::change::BrickFields;
 use applied_contracts::graph::{GraphLink, arrange_graph, graph_route};
@@ -628,11 +628,7 @@ fn least_filled(
     brick: &BrickFields,
     sizes: Option<Sizes>,
 ) -> Result<(f64, f64), ToolError> {
-    let side = min_side_of(brick.shape).unwrap_or(if brick.shape == SHAPE_TEXT {
-        MIN_TEXT_SIDE
-    } else {
-        MIN_BRICK_SIDE
-    });
+    let side = min_side_of(brick.shape);
     let least = (side, side);
     let layout = unpack_layout(brick.layout.unwrap_or(0));
 

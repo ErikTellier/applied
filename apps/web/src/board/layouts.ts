@@ -23,8 +23,6 @@
 import {
   borderHalves,
   MAX_BRICK_SIDE,
-  MIN_BRICK_SIDE,
-  MIN_TEXT_SIDE,
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
   SHAPE_FRAME,
@@ -37,6 +35,7 @@ import {
   SIZING_FIXED,
   SIZING_HUG,
   textSizeCode,
+  MIN_SIDE,
 } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import { arrangeGraph, graphRoute, type GraphLink } from '@applied/contracts/graph';
@@ -1041,8 +1040,7 @@ export function offersSize(
 
 // The least sides a layout gives a brick that fills: those its shape may have
 function leastOf(fields: BrickFields): { width: number; height: number } {
-  const least =
-    minSideOf(fields.shape) ?? (fields.shape === SHAPE_TEXT ? MIN_TEXT_SIDE : MIN_BRICK_SIDE);
+  const least = minSideOf(fields.shape);
   return { width: least, height: least };
 }
 
@@ -1208,8 +1206,7 @@ function roomyFrame(frame: BrickFields, layout: Layout, sizes: Sizes | undefined
   }
 
   const cells = layout.mode === LAYOUT_GRID ? layout.columns : 1;
-  const least =
-    layoutPadding(layout) * 2 + (cells - 1) * layoutGap(layout) + cells * MIN_BRICK_SIDE;
+  const least = layoutPadding(layout) * 2 + (cells - 1) * layoutGap(layout) + cells * MIN_SIDE;
 
   return layout.mode === LAYOUT_ROW
     ? { x, y, width, height: Math.max(height, least) }

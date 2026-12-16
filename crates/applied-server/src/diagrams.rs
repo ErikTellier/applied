@@ -2706,9 +2706,7 @@ fn home_page_mockup() -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use applied_contracts::brick::{
-        MAX_BRICK_SIDE, MAX_TEXT_LENGTH, MIN_BRICK_SIDE, MIN_STROKE_SIDE, MIN_TEXT_SIDE,
-    };
+    use applied_contracts::brick::{MAX_BRICK_SIDE, MAX_TEXT_LENGTH, MIN_STROKE_SIDE};
     use applied_contracts::look::{is_look, look_rule, min_side_of, opacity_of};
 
     #[test]
@@ -2730,10 +2728,8 @@ mod tests {
             let least = if bricks.shape[i] == SHAPE_STROKE {
                 MIN_STROKE_SIDE
             } else {
-                MIN_TEXT_SIDE
+                min_side_of(bricks.shape[i])
             };
-
-            let least = min_side_of(bricks.shape[i]).map_or(least, |side| side.min(least));
 
             for side in [bricks.width[i], bricks.height[i]] {
                 assert!(
@@ -2742,17 +2738,15 @@ mod tests {
                 );
             }
             assert!(bricks.text[i].chars().count() <= MAX_TEXT_LENGTH);
-            // A free text has no fill and no border; a box is 40 units a side at least, but a
-            // rectangle or an ellipse, which may be a dot of 8 (docs/specs/shape-settings.md); a
-            // stroke is as small as its line; each brick's look is one its shape may have
+            // A free text has no fill and no border; a box of the gallery is 8 units a side at
+            // least; a stroke is as small as its line; each brick's look is one its shape may have
             if bricks.shape[i] == SHAPE_STROKE {
                 assert!(!bricks.points[i].is_empty(), "brick {i}");
             } else if bricks.shape[i] == SHAPE_TEXT {
                 assert_eq!((bricks.fill[i], bricks.border[i]), (0, 0), "brick {i}");
             } else {
-                let least = min_side_of(bricks.shape[i]).unwrap_or(MIN_BRICK_SIDE) as f32;
                 assert!(
-                    bricks.width[i] >= least && bricks.height[i] >= least,
+                    bricks.width[i] >= 8.0 && bricks.height[i] >= 8.0,
                     "brick {i}"
                 );
             }

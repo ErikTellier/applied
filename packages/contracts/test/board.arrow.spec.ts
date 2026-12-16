@@ -414,7 +414,7 @@ describe('arrow changes', () => {
     expect(refused(create({ ...anchored, bends: [1, null] }))).toBe('0.arrow.bends.1');
     expect(refused(create({ ...anchored, colour: 1 }))).toBe('0.arrow.colour');
     expect(refused(create({ ...anchored, text: 3 }))).toBe('0.arrow.text');
-    expect(refused(create({ ...anchored, text: 'a'.repeat(501) }))).toBe('0.arrow.text');
+    expect(refused(create({ ...anchored, text: 'a'.repeat(5001) }))).toBe('0.arrow.text');
     expect(refused(create({ ...anchored, textSize: 4 }))).toBe('0.arrow.textSize');
     expect(refused(create({ ...anchored, labelAt: -0.1 }))).toBe('0.arrow.labelAt');
     expect(refused(create({ ...anchored, dashed: undefined }))).toBe('0.arrow.dashed');
