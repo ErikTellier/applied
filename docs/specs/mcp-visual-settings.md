@@ -99,6 +99,9 @@ None.
   between 1 and 99 % can still hide what is drawn after it until the next bake.
 - **The gallery's page "Visual POC"** (a dashboard and a sign-in screen, 56 bricks) is drawn when
   the gallery is seeded, by the tools themselves, from the calls in `gallery-poc.json`.
+  Since 2026-12-17 the page is a whole product, "Northbound" (a website, five linked phone screens,
+  an operations desk, its components and the way through it, 739 bricks), with photos painted by the code
+  (`gallery_photos.rs`); the first screens are on the page "Looks" under it (`gallery-looks.json`).
 - **Measured** (`docs/bench/2026-12-16.md`, 1 000 000 bricks): the dragged frame and the shadows
   played in turn with and without the shader's change, three rounds: level, median 5.6 ms, p95
   5.7 ms, 0.5 to 0.6 % dropped with it and 0.5 to 1.2 % without. A chunk's bake is past its 500 ms

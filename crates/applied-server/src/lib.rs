@@ -13,6 +13,7 @@ pub mod containers;
 pub mod db;
 pub mod diagrams;
 pub mod gallery;
+pub mod gallery_photos;
 pub mod http;
 pub mod images;
 pub mod layers;

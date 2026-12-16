@@ -10,8 +10,8 @@ mod common;
 use applied_server::agents::board::read_whiteboard;
 use applied_server::diagrams::{DIAGRAMS_TITLE, diagram_board};
 use applied_server::gallery::{
-    GALLERY_KEY, Gallery, POC_TITLE, fingerprint, forget_gallery, keep_gallery_current,
-    seed_gallery,
+    GALLERY_KEY, Gallery, LOOKS_TITLE, POC_TITLE, fingerprint, forget_gallery,
+    keep_gallery_current, seed_gallery,
 };
 use applied_server::seed::generate_bricks;
 use applied_server::store::write_title;
@@ -71,44 +71,44 @@ fn leaves_the_latest_gallery_as_it_is_with_the_edits_made_on_it() {
     assert_eq!(counts(&connection), before);
 }
 
-// The visual proof of concept (docs/specs/mcp-visual-settings.md), drawn by the MCP's own tools: a
-// style on its page, its frames nested in one another, nothing left for the person to undo
-#[test]
-fn draws_a_visual_proof_of_concept_through_the_agents_tools() {
-    let board = TempBoard::new();
-    let mut connection = board.migrated();
-    seed_gallery(&mut connection, &mut |_, _| {}).expect("seeded");
+// How many bricks the visual proofs of concept draw: the product's, and the looks'
+const POC_BRICKS: usize = 739;
+const LOOKS_BRICKS: usize = 92;
+
+// The bricks of a seeded page, with its background; each brick but its screens, named in `screens`, lies
+// in the frame that holds it
+fn visual_page(
+    connection: &Connection,
+    title: &str,
+    screens: &[&str],
+) -> (serde_json::Value, Vec<serde_json::Value>) {
     let page: i64 = connection
-        .query_row("SELECT id FROM page WHERE title = ?1", [POC_TITLE], |row| {
+        .query_row("SELECT id FROM page WHERE title = ?1", [title], |row| {
             row.get(0)
         })
         .expect("its page");
-    let read = read_whiteboard(&connection, &json!({ "page": page }))
-        .unwrap_or_else(|error| panic!("{}", error.0));
-    assert_eq!(read["page"]["style"]["background"], json!("#EEF1F6"));
-    let bricks = read["bricks"].as_array().expect("bricks");
-    assert_eq!(bricks.len(), 92);
+    let mut bricks = Vec::new();
+    let mut offset = json!(0);
 
-    // Its button and its input field are single bricks, a grey line around a dark text
-    // (docs/specs/stroke-colour.md)
-    for text in ["Orbit Studio", "Continue with Google"] {
-        let brick = bricks
-            .iter()
-            .find(|brick| brick["text"] == text)
-            .expect("drawn");
-        assert_eq!(brick["color"], json!("#111827"), "{brick}");
-        assert_eq!(brick["stroke"]["color"], json!("#D1D5DB"), "{brick}");
-    }
+    // READ_LIMIT bricks at a time
+    let style = loop {
+        let read = read_whiteboard(connection, &json!({ "page": page, "offset": offset }))
+            .unwrap_or_else(|error| panic!("{}", error.0));
+        bricks.extend(read["bricks"].as_array().expect("bricks").iter().cloned());
 
-    // Every brick but the three screens lies in the frame that holds it
+        if read["nextOffset"].is_null() {
+            break read["page"]["style"].clone();
+        }
+
+        offset = read["nextOffset"].clone();
+    };
     let side = |brick: &serde_json::Value, name: &str| brick[name].as_f64().expect("a number");
 
-    for brick in bricks {
+    for brick in &bricks {
         let Some(frame) = bricks.iter().find(|one| one["id"] == brick["frame"]) else {
             assert!(
-                ["Dashboard", "Sign in", "Looks"]
-                    .map(Into::into)
-                    .contains(&brick["text"])
+                screens.contains(&brick["text"].as_str().unwrap_or("")),
+                "{brick}"
             );
             continue;
         };
@@ -122,6 +122,52 @@ fn draws_a_visual_proof_of_concept_through_the_agents_tools() {
         }
     }
 
+    (style["background"].clone(), bricks)
+}
+
+// The visual proofs of concept (docs/specs/mcp-visual-settings.md), drawn by the MCP's own tools: a
+// style on their page, their frames nested in one another, nothing left for the person to undo
+#[test]
+fn draws_the_visual_proofs_of_concept_through_the_agents_tools() {
+    let board = TempBoard::new();
+    let mut connection = board.migrated();
+    seed_gallery(&mut connection, &mut |_, _| {}).expect("seeded");
+
+    // A product whole: its website, its app, its team's desk, its components and the way through it
+    let (background, bricks) = visual_page(
+        &connection,
+        POC_TITLE,
+        &[
+            "Website",
+            "Discover",
+            "Journey",
+            "Dates",
+            "Boarding pass",
+            "On the way",
+            "Operations",
+            "Components",
+            "From the idea to the letter home",
+        ],
+    );
+    assert_eq!(background, json!("#E9E5DE"));
+    assert_eq!(bricks.len(), POC_BRICKS);
+
+    let (background, bricks) =
+        visual_page(&connection, LOOKS_TITLE, &["Dashboard", "Sign in", "Looks"]);
+    assert_eq!(background, json!("#EEF1F6"));
+    assert_eq!(bricks.len(), LOOKS_BRICKS);
+
+    // Its button and its input field are single bricks, a grey line around a dark text
+    // (docs/specs/stroke-colour.md)
+    for text in ["Orbit Studio", "Continue with Google"] {
+        let brick = bricks
+            .iter()
+            .find(|brick| brick["text"] == text)
+            .expect("drawn");
+        assert_eq!(brick["color"], json!("#111827"), "{brick}");
+        assert_eq!(brick["stroke"]["color"], json!("#D1D5DB"), "{brick}");
+    }
+
     let steps: i64 = connection
         .query_row("SELECT count(*) FROM agent_step", [], |row| row.get(0))
         .expect("steps");
@@ -131,8 +177,8 @@ fn draws_a_visual_proof_of_concept_through_the_agents_tools() {
 #[test]
 fn seeds_an_older_gallery_again() {
     let gallery = diagram_board();
-    // With the visual proof of concept's
-    let count = i64::try_from(gallery.bricks.x.len()).expect("count") + 92;
+    // With the visual proofs of concept's
+    let count = i64::try_from(gallery.bricks.x.len() + POC_BRICKS + LOOKS_BRICKS).expect("count");
 
     // Seeded by older code: another fingerprint
     let board = TempBoard::seeded(&generate_bricks(40, 1), &[]);
@@ -209,6 +255,7 @@ fn makes_each_diagram_a_subpage_and_lists_a_lifted_page_after_its_holder() {
     assert_eq!(after("Order service"), "orders table");
     assert_eq!(after("Shop platform"), "API");
     assert_eq!(after("API"), "Pricing");
+    assert_eq!(after(POC_TITLE), LOOKS_TITLE);
     assert_eq!(
         pages
             .iter()

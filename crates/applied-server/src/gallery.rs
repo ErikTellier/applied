@@ -16,6 +16,7 @@ use crate::db::{DbError, nested};
 use crate::diagrams::{
     DIAGRAMS_TITLE, Diagrams, MEETING_INSIDE, SKETCH_INSIDE, WELCOME_INSIDE, diagram_board,
 };
+use crate::gallery_photos::{PHOTOS, photo};
 use crate::images::{decode_picture, keep_picture};
 use crate::notebook::pages_for_cards;
 use crate::store::{BoardSummary, replace_bricks, write_title};
@@ -23,14 +24,17 @@ use crate::store::{BoardSummary, replace_bricks, write_title};
 /// The meta key holding the fingerprint of the gallery a board was seeded with.
 pub const GALLERY_KEY: &str = "gallery";
 
-/// The title of the page holding the visual proof of concept.
+/// The title of the page holding the visual proof of concept: a product whole, its website, its app,
+/// its team's desk, its components and the way through it.
 pub const POC_TITLE: &str = "Visual POC";
 
-// The calls that draw it: its page's style, then its changes
-const POC: &str = include_str!("gallery-poc.json");
+/// The title of the page under it, with the use cases of the looks one by one.
+pub const LOOKS_TITLE: &str = "Looks";
 
-// Where those calls name its photo
-const PICTURE: &str = "{picture}";
+// The calls that draw them: each its page's style, then its changes, their photos named by PHOTOS between
+// braces
+const POC: &str = include_str!("gallery-poc.json");
+const LOOKS: &str = include_str!("gallery-looks.json");
 
 // FNV-1a, 64 bits: a stable hash, the same in every build of the same gallery
 const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
@@ -39,11 +43,11 @@ const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 /// fingerprint
 ///
 /// Args:    diagrams: a gallery
-/// Returns: a hash of all its bricks and arrows, and of the visual proof of concept's calls, as
+/// Returns: a hash of all its bricks and arrows, and of the visual proofs of concept's calls, as
 ///          SQLite stores an integer
 /// Purpose: telling the gallery a board holds from the one the code draws now
 pub fn fingerprint(diagrams: &Diagrams) -> i64 {
-    let drawn = format!("{:?}{:?}{POC}", diagrams.bricks, diagrams.arrows);
+    let drawn = format!("{:?}{:?}{POC}{LOOKS}", diagrams.bricks, diagrams.arrows);
     let hash = drawn.bytes().fold(FNV_OFFSET, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME)
     });
@@ -75,7 +79,7 @@ pub fn seed_gallery(
     connection.execute("UPDATE section SET name = 'Diagrams'", [])?;
     pages_for_cards(connection)?;
     notes_section(connection)?;
-    poc_page(connection)?;
+    visual_pages(connection)?;
     connection.execute(
         "INSERT INTO meta (key, value) VALUES (?1, ?2)
            ON CONFLICT (key) DO UPDATE SET value = excluded.value",
@@ -85,55 +89,41 @@ pub fn seed_gallery(
     Ok(summary)
 }
 
-// The proof of concept's photo: a sun low over dunes, each ridge with its ripples so that a blur over
-// it is seen, the same every time
-fn landscape() -> Vec<u8> {
-    let mix = |from: [f64; 3], to: [f64; 3], share: f64| {
-        let share = share.clamp(0.0, 1.0);
-        image::Rgb([0, 1, 2].map(|c| (from[c] + (to[c] - from[c]) * share).round() as u8))
-    };
-    let picture = image::RgbImage::from_fn(1050, 540, |column, row| {
-        let (x, y) = (f64::from(column), f64::from(row));
+// The visual proofs of concept (docs/specs/mcp-visual-settings.md), pages under the gallery's: a whole
+// product, then under it two screens and the use cases of the looks (docs/specs/inspector-looks.md)
+fn visual_pages(connection: &Connection) -> Result<(), DbError> {
+    let poc = visual_page(connection, POC_TITLE, 1, POC)?;
+    visual_page(connection, LOOKS_TITLE, poc, LOOKS)?;
 
-        for (top, height, wave, dark) in [
-            (430.0, 46.0, 170.0, [96.0, 44.0, 58.0]),
-            (360.0, 40.0, 230.0, [168.0, 78.0, 66.0]),
-            (300.0, 26.0, 310.0, [214.0, 122.0, 86.0]),
-        ] {
-            let ridge = top + height * (x / wave + top).sin();
-
-            if y > ridge {
-                let ripple =
-                    (((y - ridge) / 9.0 + (x / 60.0).sin() * 2.0).sin() * 0.5 + 0.5) * 0.35;
-                return mix(dark, [255.0, 190.0, 130.0], ripple);
-            }
-        }
-
-        if (x - 760.0).hypot(y - 190.0) < 54.0 {
-            return image::Rgb([255, 244, 214]);
-        }
-
-        mix([72.0, 96.0, 168.0], [255.0, 186.0, 138.0], y / 320.0)
-    });
-    let mut file = std::io::Cursor::new(Vec::new());
-    picture
-        .write_to(&mut file, image::ImageFormat::Png)
-        .expect("a picture in memory encodes");
-    file.into_inner()
+    Ok(())
 }
 
-// A visual proof of concept (docs/specs/mcp-visual-settings.md), a page under the gallery's: two
-// screens, then the use cases of the looks (docs/specs/inspector-looks.md), drawn as an agent draws
-// them, by the MCP's own tools, from the calls kept in gallery-poc.json. They leave no step for the person to undo
-fn poc_page(connection: &Connection) -> Result<(), DbError> {
-    let refused = |error: ToolError| DbError::from(format!("the gallery's POC: {}", error.0));
-    // Its photo kept as an upload keeps one, then named by its hash in the calls
-    let file = landscape();
-    let photo = decode_picture(&file, "image/png")?;
-    keep_picture(connection, &photo, &file, "dunes.png")?;
-    let mut calls: Value = serde_json::from_str(&POC.replace(PICTURE, &photo.hash))?;
+// A page drawn as an agent draws one, by the MCP's own tools, from its calls. They leave no step for the
+// person to undo
+fn visual_page(
+    connection: &Connection,
+    title: &str,
+    parent: i64,
+    calls: &str,
+) -> Result<i64, DbError> {
+    let refused = |error: ToolError| DbError::from(format!("the gallery's {title}: {}", error.0));
+    let mut calls = calls.to_owned();
+
+    // Its photos kept as an upload keeps them, then named by their hashes in the calls
+    for name in PHOTOS {
+        let place = format!("{{{name}}}");
+
+        if calls.contains(&place) {
+            let file = photo(name);
+            let picture = decode_picture(file, "image/png")?;
+            keep_picture(connection, &picture, file, &format!("{name}.png"))?;
+            calls = calls.replace(&place, &picture.hash);
+        }
+    }
+
+    let mut calls: Value = serde_json::from_str(&calls)?;
     let transaction = nested(connection)?;
-    let made = create_page_tool(&transaction, &json!({ "title": POC_TITLE, "parent": 1 }))
+    let made = create_page_tool(&transaction, &json!({ "title": title, "parent": parent }))
         .map_err(refused)?;
     calls["style"]["page"] = made["page"].clone();
     set_page_style(&transaction, &calls["style"]).map_err(refused)?;
@@ -142,18 +132,24 @@ fn poc_page(connection: &Connection) -> Result<(), DbError> {
         &json!({ "page": made["page"], "changes": calls["changes"] }),
     )
     .map_err(refused)?;
-    // Then its search bar made wider, for its pins to place what it holds
-    let mut change = calls["later"]["change"].clone();
-    let bar = calls["later"]["key"].as_str().unwrap_or_default();
-    change["id"] = drawn["ids"][bar].clone();
-    edit_whiteboard(
-        &transaction,
-        &json!({ "page": made["page"], "changes": [change] }),
-    )
-    .map_err(refused)?;
-    transaction.execute("DELETE FROM agent_step", [])?;
 
-    transaction.commit()
+    // Then a change to a brick it drew: the search bar made wider, for its pins to place what it holds
+    if let Some(key) = calls["later"]["key"].as_str() {
+        let mut change = calls["later"]["change"].clone();
+        change["id"] = drawn["ids"][key].clone();
+        edit_whiteboard(
+            &transaction,
+            &json!({ "page": made["page"], "changes": [change] }),
+        )
+        .map_err(refused)?;
+    }
+
+    transaction.execute("DELETE FROM agent_step", [])?;
+    transaction.commit()?;
+
+    made["page"]
+        .as_i64()
+        .ok_or_else(|| DbError::from(format!("the gallery's {title}: no page made")))
 }
 
 // The notebook's own pages (diagrams.rs) in a section of their own, "Notes", after the diagrams:

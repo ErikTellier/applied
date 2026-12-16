@@ -371,7 +371,7 @@ scale }`. `case` is `typed`, `upper`, `lower` or `title`; `maxLines: 0` takes th
   (under 24 px, or past the eighth), its fill is still seen over the photo behind it. A box whose fill alone is
   seen through, without a style, still hides a picture under it, as before this spec.
 - **The gallery's "Visual POC"** has a third screen, "Looks", with the nine use cases, drawn by the
-  agents' calls (`gallery-poc.json`), and three bricks with a style and an effect at once.
+  agents' calls (since 2026-12-17 `gallery-looks.json`, the page "Looks" under it), and three bricks with a style and an effect at once.
 - **The programs are compiled apart from the frames** (`board-programs.ts`). PixiJS waits for a program at the
   first draw that uses it, up to 0.5 s each: the first opening of the "Visual POC", on a browser that had
   none in its cache, froze three times, for 3.5 s in all. The driver is now given them first, on its own threads
