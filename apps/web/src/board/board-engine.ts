@@ -474,9 +474,20 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   const prefix = `n${Math.random().toString(36).slice(2, 8)}-`;
   let created = 0;
 
+  // The view a page was opened on, while nobody has moved it nor pressed on the board: it follows
+  // the window's size (docs/specs/zoom-menu.md, A page opens whole)
+  let opened: View | undefined;
+
   const onResize = (viewport: Viewport): void => {
-    // The view keeps its centre and its zoom, within the limits of the new size
     limits = zoomLimits(levelBounds(), viewport);
+
+    // Still as opened: whole in the new size too (the panels take their room after the opening)
+    if (opened === view) {
+      openWhole();
+      return;
+    }
+
+    // The view keeps its centre and its zoom, within the limits of the new size
     setView({ ...view, scale: Math.min(Math.max(view.scale, limits.minScale), limits.maxScale) });
   };
 
@@ -814,6 +825,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     };
   };
 
+  // The page shown whole, and kept so as the window changes size until the view is moved
+  const openWhole = (): void => {
+    setView(openingPage());
+    opened = view;
+  };
+
   // What the level holds: the page's bounds
   const levelBounds = (): Rect | undefined => pageBounds();
 
@@ -894,7 +911,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
   // A page opened through one of its cards on the page shown (docs/specs/notebook.md, item 5):
   // a flight until the card fills the screen, then the swap to the page, its contents where the
-  // thumbnail was, and on to the view last had there. A card of no page known opens nothing
+  // thumbnail was, and on to the page whole. A card of no page known opens nothing
   const openThrough = (entry: InsideEntry): void => {
     const target = notebook.pages.find((candidate) => candidate.region === entry.id);
 
@@ -908,12 +925,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     const before = view;
     fly(fitBox(entry, renderer.viewport), () => {
       renderer.prefetch = [];
-      const last = lastViews.get(target.region) ?? keptView(target);
       openPage(target.id, { at: openView(view, entry), left: before, via: entry });
-
-      if (last && sameLevel(last, target.region) && showsContents(last)) {
-        fly(last);
-      }
+      fly(openingPage(), openWhole);
     });
   };
 
@@ -989,8 +1002,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   }
 
   limits = zoomLimits(levelBounds(), renderer.viewport);
-  // A load opens the page whole, as before pages: the view kept is for coming back to it
-  setView(openingPage());
+  openWhole();
+  // A press on the board: what is done there next must not be moved by a panel opened or closed
+  const onPress = (): void => {
+    opened = undefined;
+  };
+  host.addEventListener('pointerdown', onPress, { capture: true });
 
   // Back and Forward go through the pages and the levels (docs/specs/notebook.md)
   const onPop = (event: PopStateEvent): void => {
@@ -999,12 +1016,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     shell.set({ canBack: depth > 0, canForward: depth < top });
     const asked = notebook.pages.find((candidate) => candidate.id === Number(params.get('page')));
     leaving = false;
-    showPage(asked ?? notebook.pages[0] ?? page);
+    showPage(asked ?? notebook.pages[0] ?? page, { back: true });
   };
   window.addEventListener('popstate', onPop);
 
-  // The view kept on the page left, in the file: it opens there next time it is opened from
-  // another page
+  // The view kept on the page left, in the file: Back and Forward show the page there after a
+  // reload
   const keepPageView = (): void => {
     const kept = { x: view.centerX, y: view.centerY, zoom: view.scale };
     keepView(page.id, kept);
@@ -1016,9 +1033,13 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     };
   };
 
-  // A page shown: the view's level becomes its region, at the view last had there in this
-  // window, else the view kept in the file, else its opening view; its own history in use
-  const showPage = (next: NotebookPage, through?: Through): void => {
+  // A page shown: the view's level becomes its region, the page whole; through a card, at the view
+  // mapped from it; by Back or Forward (`back`), at the view last had there in this window, else
+  // the view kept in the file. Its own history in use
+  const showPage = (
+    next: NotebookPage,
+    { through, back = false }: { through?: Through | undefined; back?: boolean } = {},
+  ): void => {
     if (next.id === page.id) {
       page = next;
       return;
@@ -1038,13 +1059,13 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     pageLevel = next.region;
     history.usePage(String(next.id));
     shell.set({ page: next.id });
-    const last = through?.at ?? lastViews.get(next.region) ?? keptView(next);
+    const last = through?.at ?? (back ? (lastViews.get(next.region) ?? keptView(next)) : undefined);
     enter(next.region, last ?? openingPage(), through?.left);
 
     // The page's view kept from another visit lies where its region is and shows some of what
     // it holds: one kept elsewhere, or left on contents since moved or replaced, is not used
-    if (last && (!sameLevel(last, next.region) || !showsContents(last))) {
-      setView(openingPage());
+    if (!last || !sameLevel(last, next.region) || !showsContents(last)) {
+      openWhole();
     }
   };
 
@@ -1058,7 +1079,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     }
 
     const from = page.id;
-    showPage(next, through);
+    showPage(next, { through });
     pushAddress(through?.via ? placeOfCard(through.via, from) : undefined);
     focusBoard();
   };
@@ -3771,6 +3792,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     stop: () => {
       keepPageView();
       window.removeEventListener('popstate', onPop);
+      host.removeEventListener('pointerdown', onPress, { capture: true });
       detach();
       tools.detach();
       renderer.destroy();
