@@ -53,9 +53,16 @@ export function effectsStateOf(bricks: readonly BrickFields[]): EffectsState | u
 
   const list = listOf(first);
   const text = JSON.stringify(list);
+  // The same settings are the same list, without writing it
+  const alike = ({ shadow, styleMore }: BrickFields): boolean =>
+    (shadow ?? NO_SHADOW) === (first.shadow ?? NO_SHADOW) && styleMore === first.styleMore;
+  // One list a kind of brick (effectKinds), not one a brick
+  const taken = new Set(holders.map(kindsOf));
 
   return {
-    list: holders.every((brick) => JSON.stringify(listOf(brick)) === text) ? list : 'mixed',
-    kinds: kindsOf(first).filter((kind) => holders.every((brick) => kindsOf(brick).includes(kind))),
+    list: holders.every((brick) => alike(brick) || JSON.stringify(listOf(brick)) === text)
+      ? list
+      : 'mixed',
+    kinds: kindsOf(first).filter((kind) => [...taken].every((kinds) => kinds.includes(kind))),
   };
 }

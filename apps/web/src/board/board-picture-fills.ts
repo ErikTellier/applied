@@ -19,6 +19,7 @@ import {
   type Texture,
 } from 'pixi.js';
 import { CLIP_OFFSET, LIVE_INSTANCE_BYTES, pictureFillProgram } from './board-bricks.js';
+import { boardPrograms } from './board-programs.js';
 import { clipResources } from './clips-glsl.js';
 import { ANGLE_OFFSET, FILL_OFFSET, INSTANCE_BYTES, LOOK_OFFSET } from './gpu-layout.js';
 import { boardPaints } from './palette-glsl.js';
@@ -270,5 +271,7 @@ function send(batch: Batch, count: number): void {
   }
 
   batch.mesh.geometry.instanceCount = count;
-  batch.mesh.renderable = count > 0;
+  // Not before its program is compiled (board-programs.ts)
+  const program = batch.mesh.shader?.glProgram;
+  batch.mesh.renderable = count > 0 && (!program || boardPrograms.ready(program));
 }

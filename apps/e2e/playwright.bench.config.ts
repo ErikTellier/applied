@@ -7,6 +7,7 @@ import {
   BENCH_10K,
   BENCH_1M,
   BENCH_ARROWS,
+  BENCH_BLURS,
   BENCH_ICONS,
   BENCH_IMAGES,
   BENCH_LOOKS,
@@ -14,6 +15,7 @@ import {
   BENCH_LARGE,
   BENCH_SHADOWS,
   BENCH_STROKES,
+  BENCH_STYLES,
   serversOf,
 } from './servers.js';
 import { VIEWPORT } from './bench/window.js';
@@ -56,5 +58,7 @@ export default defineConfig({
     ...serversOf(BENCH_SHADOWS),
     ...serversOf(BENCH_BORDERS),
     ...serversOf(BENCH_LARGE),
+    ...serversOf(BENCH_STYLES),
+    ...serversOf(BENCH_BLURS),
   ],
 });

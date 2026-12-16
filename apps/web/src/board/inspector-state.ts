@@ -508,7 +508,8 @@ function letteringOf(bricks: readonly BrickFields[]): LetteringState | undefined
     return undefined;
   }
 
-  const styles = bricks.map((brick) => parseStyle(brick.styleMore));
+  // Each distinct style once: most selections have one, or none
+  const styles = [...new Set(bricks.map((brick) => brick.styleMore))].map(parseStyle);
 
   return {
     spacing: common(styles.map((style) => style.spacing ?? 0)),
@@ -725,21 +726,16 @@ export function sameInspectorState(
     return a === b;
   }
 
-  // Every state is flat but for the Lines row's record of booleans and the sides' sizings: the same keys with the same
-  // values show the same
+  // Plain values, records and lists, the fills' stops the deepest: the same keys with the same values
+  // show the same
   return sameRecord(
     a as unknown as Record<string, unknown>,
     b as unknown as Record<string, unknown>,
-    1,
   );
 }
 
-// Two records with the same keys and values; a record inside compared alike, `depth` levels down
-function sameRecord(
-  a: Record<string, unknown>,
-  b: Record<string, unknown>,
-  depth: number,
-): boolean {
+// Two records, or lists, with the same keys and values; those inside compared alike
+function sameRecord(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
   const keys = Object.keys(a);
 
   return (
@@ -749,17 +745,13 @@ function sameRecord(
       const right = b[key];
 
       if (
-        depth > 0 &&
+        left !== right &&
         typeof left === 'object' &&
         left !== null &&
         typeof right === 'object' &&
         right !== null
       ) {
-        return sameRecord(
-          left as Record<string, unknown>,
-          right as Record<string, unknown>,
-          depth - 1,
-        );
+        return sameRecord(left as Record<string, unknown>, right as Record<string, unknown>);
       }
 
       return left === right;

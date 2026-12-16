@@ -14,6 +14,7 @@ import { NO_IMAGE } from '@applied/contracts/brick';
 import { parseStyle } from '@applied/contracts/style-more';
 import { Buffer, BufferUsage, Container, Geometry, Mesh, Shader, State } from 'pixi.js';
 import { CLIP_OFFSET, LIVE_INSTANCE_BYTES, styledProgram, type BricksKit } from './board-bricks.js';
+import { boardPrograms } from './board-programs.js';
 import { clipResources } from './clips-glsl.js';
 import { softened } from './effect-kinds.js';
 import { ANGLE_OFFSET, FILL_OFFSET, INSTANCE_BYTES, LOOK_OFFSET } from './gpu-layout.js';
@@ -206,6 +207,19 @@ export class StyledLayer {
     }
 
     this.live.geometry.instanceCount = this.count;
+  }
+
+  /**
+   * holdBack
+   *
+   * Purpose: just before a frame is rendered: a layer whose program is still being compiled left
+   * out of it (board-programs.ts)
+   */
+  holdBack(): void {
+    if (this.shaders) {
+      this.solid.visible = boardPrograms.ready(this.shaders.solid.glProgram);
+      this.clear.visible = boardPrograms.ready(this.shaders.clear.glProgram);
+    }
   }
 
   /**

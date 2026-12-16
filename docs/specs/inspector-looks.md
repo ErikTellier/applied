@@ -1,7 +1,7 @@
 # The looks the inspector lacks: gradients, sides, effects, text and pins
 
-- **Status:** Approved on 2026-12-16, the recommended answer taken to each open question; being built,
-  its three steps in parallel over a shared base.
+- **Status:** Approved on 2026-12-16, the recommended answer taken to each open question; built the same
+  day, its three steps in parallel over a shared base.
 - **Depends on:** the two modes and the layers (`layers-and-modes.md`), the shape settings
   (`shape-settings.md`, `free-values.md`), the shadow and the picture as a fill
   (`shadow-and-image-fill.md`), the border's colour (`stroke-colour.md`), the typography
@@ -372,3 +372,16 @@ scale }`. `case` is `typed`, `upper`, `lower` or `title`; `maxLines: 0` takes th
   seen through, without a style, still hides a picture under it, as before this spec.
 - **The gallery's "Visual POC"** has a third screen, "Looks", with the nine use cases, drawn by the
   agents' calls (`gallery-poc.json`), and three bricks with a style and an effect at once.
+- **The programs are compiled apart from the frames** (`board-programs.ts`). PixiJS waits for a program at the
+  first draw that uses it, up to 0.5 s each: the first opening of the "Visual POC", on a browser that had
+  none in its cache, froze three times, for 3.5 s in all. The driver is now given them first, on its own threads
+  (`KHR_parallel_shader_compile`), and what they draw stays out of the frames until they are done; the rest
+  of the page shows and answers meanwhile. Those of the styled bricks are compiled 1.5 s after the opening,
+  so a first gradient does not take its brick off the screen. A first layer blur may, for a moment.
+- **The inspector reads 1 000 bricks at each press:** it looks for a brick first in the chunk of the one
+  before, reads each distinct style once, and stops at the first brick that differs. The panel is drawn again
+  only when the lists in its state changed too, down to a gradient's stops. An undo leaves out the fields its
+  step did not change before anything else.
+- **Figures** (2026-12-16, `docs/bench/2026-12-16.md`): 100 000 styled bricks among 1 000 000, and the 8 largest of
+  5 000 blurred panes, pan and zoom at 5.6 ms a frame, under 0.1 % dropped. Filling, undoing and stacking
+  1 000 bricks take the script no longer than on `dev` before this spec (profiles of the same evening).

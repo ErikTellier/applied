@@ -31,6 +31,7 @@ import {
   updateChunkInstances,
   type BricksKit,
 } from './board-bricks.js';
+import { boardPrograms } from './board-programs.js';
 import type { View, Viewport } from './camera.js';
 import type { ClipTable } from './clips.js';
 import { clipResources } from './clips-glsl.js';
@@ -338,6 +339,16 @@ export class BoardEffects {
         mesh.destroy();
       }
     }
+  }
+
+  /** Just before a frame is rendered: a layer whose program is still being compiled left out of it
+   * (board-programs.ts). */
+  holdBack(): void {
+    const { shadowProgram, innerProgram, corePrograms } = this;
+    this.layers.shadows.visible = !shadowProgram || boardPrograms.ready(shadowProgram);
+    this.inners.visible = !innerProgram || boardPrograms.ready(innerProgram);
+    this.cores.visible = !corePrograms || boardPrograms.ready(corePrograms.core);
+    this.rims.visible = !corePrograms || boardPrograms.ready(corePrograms.rim);
   }
 
   /** Every chunk's effects hidden, before those of the chunks drawn are placed. */

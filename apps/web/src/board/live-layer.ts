@@ -198,6 +198,8 @@ export class LiveLayer {
   // The brick in each slot, in slot order
   private slots: LiveBrick[] = [];
   private readonly chunks = new Map<string, BakedChunk>();
+  // The one bakedFields() found its last brick in
+  private lastRead: BakedChunk | undefined;
   private readonly changedChunks = new Set<string>();
 
   /**
@@ -413,66 +415,82 @@ export class LiveLayer {
    *          no loaded chunk holds it
    */
   bakedFields(id: number): BrickFields | undefined {
-    for (const chunk of this.chunks.values()) {
-      const index = indexOf(chunk, id);
+    // The chunk of the last one read first: those read in turn are neighbours most often, and a
+    // search in every chunk, for each of a thousand bricks at each frame, shows
+    const { lastRead } = this;
 
-      if (index < 0) {
-        continue;
+    if (lastRead && this.chunks.get(lastRead.key) === lastRead) {
+      const index = indexOf(lastRead, id);
+
+      if (index >= 0) {
+        return this.fieldsIn(lastRead, index, id);
       }
+    }
 
-      const floats = new Float32Array(chunk.instances);
-      const bytes = new Uint8Array(chunk.instances);
-      const shorts = new Uint16Array(chunk.instances);
-      const look = lookAt(shorts, index);
-      const halves = borderHalvesAt(bytes, index);
-      const at = index * CHUNK_FLOATS;
-      const hidden = this.byId.get(id)?.hidden;
-      const { border, dashed, handSized, rich } = styleParts(bytes[at * 4 + FILL_OFFSET + 3] ?? 0);
-      // Its size code: the band its lettering holds, and its own size (docs/specs/free-values.md)
-      const { textSize: code, align } = letteringAt(bytes, index);
-      const shape = shapeAt(bytes, index);
+    for (const chunk of this.chunks.values()) {
+      const index = chunk === lastRead ? -1 : indexOf(chunk, id);
 
-      return {
-        x: chunk.cx * CHUNK_SIZE + (floats[at] ?? 0),
-        y: chunk.cy * CHUNK_SIZE + (floats[at + 1] ?? 0),
-        width: hidden?.chunk === chunk ? hidden.width : (floats[at + 2] ?? 0),
-        height: hidden?.chunk === chunk ? hidden.height : (floats[at + 3] ?? 0),
-        fill: bytes[at * 4 + FILL_OFFSET] ?? 0,
-        color: textColorAt(bytes, index, chunk.textColors),
-        border,
-        dashed: dashed === 1,
-        // An icon's name is kept apart from the texts (chunk-load.ts)
-        text: shape === SHAPE_ICON ? iconNameAt(chunk.icons, index) : textAt(chunk.texts, index),
-        textSize: textBand(code),
-        align,
-        shape,
-        handSized: handSized === 1,
-        points: chunk.points ? toBase64(pointsAt(chunk.points, index)) : '',
-        order: chunk.order[index] ?? 0,
-        groups: chunk.groups ? groupsAt(chunk.groups, index) : [],
-        angle: angleAt(shorts, index),
-        locked: ((bytes[at * 4 + BORDER_OFFSET] ?? 0) & LOCKED_FLAG) !== 0,
-        image: imageOf(chunk.images, index),
-        ...insideFieldsOf(chunk.insides, index),
-        ...layoutFieldsOf(chunk.layouts, index),
-        // As the layout: absent for today's look (docs/specs/shape-settings.md)
-        ...(look === 0 ? {} : { look }),
-        // Absent for a plain text, as the server sends it (docs/specs/rich-text.md)
-        ...(rich === 1 ? { rich: true } : {}),
-        // Absent for a preset's width, as the server sends it (docs/specs/free-values.md)
-        ...((BORDER_HALVES as readonly number[]).includes(halves) ? {} : { borderWidth: halves }),
-        ...(code >= TEXT_SIZES.length ? { textPx: code } : {}),
-        // Absent for today's values, as the server sends them (docs/specs/figma-like-pocs.md)
-        ...extraFieldsAt(chunk.extras, index),
-        // Absent for a border that follows its colour (docs/specs/stroke-colour.md)
-        ...(extraIndexAt(chunk.textColors, index) < 0
-          ? {}
-          : { strokeColor: lineColorAt(bytes, index) }),
-        ...parentFieldsOf(chunk.parents, index),
-      };
+      if (index >= 0) {
+        this.lastRead = chunk;
+        return this.fieldsIn(chunk, index, id);
+      }
     }
 
     return undefined;
+  }
+
+  // A brick's state at its index in its chunk, as it was baked
+  private fieldsIn(chunk: BakedChunk, index: number, id: number): BrickFields {
+    const floats = new Float32Array(chunk.instances);
+    const bytes = new Uint8Array(chunk.instances);
+    const shorts = new Uint16Array(chunk.instances);
+    const look = lookAt(shorts, index);
+    const halves = borderHalvesAt(bytes, index);
+    const at = index * CHUNK_FLOATS;
+    const hidden = this.byId.get(id)?.hidden;
+    const { border, dashed, handSized, rich } = styleParts(bytes[at * 4 + FILL_OFFSET + 3] ?? 0);
+    // Its size code: the band its lettering holds, and its own size (docs/specs/free-values.md)
+    const { textSize: code, align } = letteringAt(bytes, index);
+    const shape = shapeAt(bytes, index);
+
+    return {
+      x: chunk.cx * CHUNK_SIZE + (floats[at] ?? 0),
+      y: chunk.cy * CHUNK_SIZE + (floats[at + 1] ?? 0),
+      width: hidden?.chunk === chunk ? hidden.width : (floats[at + 2] ?? 0),
+      height: hidden?.chunk === chunk ? hidden.height : (floats[at + 3] ?? 0),
+      fill: bytes[at * 4 + FILL_OFFSET] ?? 0,
+      color: textColorAt(bytes, index, chunk.textColors),
+      border,
+      dashed: dashed === 1,
+      // An icon's name is kept apart from the texts (chunk-load.ts)
+      text: shape === SHAPE_ICON ? iconNameAt(chunk.icons, index) : textAt(chunk.texts, index),
+      textSize: textBand(code),
+      align,
+      shape,
+      handSized: handSized === 1,
+      points: chunk.points ? toBase64(pointsAt(chunk.points, index)) : '',
+      order: chunk.order[index] ?? 0,
+      groups: chunk.groups ? groupsAt(chunk.groups, index) : [],
+      angle: angleAt(shorts, index),
+      locked: ((bytes[at * 4 + BORDER_OFFSET] ?? 0) & LOCKED_FLAG) !== 0,
+      image: imageOf(chunk.images, index),
+      ...insideFieldsOf(chunk.insides, index),
+      ...layoutFieldsOf(chunk.layouts, index),
+      // As the layout: absent for today's look (docs/specs/shape-settings.md)
+      ...(look === 0 ? {} : { look }),
+      // Absent for a plain text, as the server sends it (docs/specs/rich-text.md)
+      ...(rich === 1 ? { rich: true } : {}),
+      // Absent for a preset's width, as the server sends it (docs/specs/free-values.md)
+      ...((BORDER_HALVES as readonly number[]).includes(halves) ? {} : { borderWidth: halves }),
+      ...(code >= TEXT_SIZES.length ? { textPx: code } : {}),
+      // Absent for today's values, as the server sends them (docs/specs/figma-like-pocs.md)
+      ...extraFieldsAt(chunk.extras, index),
+      // Absent for a border that follows its colour (docs/specs/stroke-colour.md)
+      ...(extraIndexAt(chunk.textColors, index) < 0
+        ? {}
+        : { strokeColor: lineColorAt(bytes, index) }),
+      ...parentFieldsOf(chunk.parents, index),
+    };
   }
 
   /**

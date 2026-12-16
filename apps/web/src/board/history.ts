@@ -608,6 +608,11 @@ export class History implements SelectionEditor {
         const fields: Partial<BrickFields> = {};
 
         for (const field of FIELDS) {
+          // Most fields are not the step's: left out before anything is worked out
+          if (goal[field] === left[field]) {
+            continue;
+          }
+
           const known = (state: BrickFields): unknown =>
             (field === 'parent' ? this.parentNow(state.parent) : state[field]) ?? ABSENT[field];
           const wanted = known(goal);

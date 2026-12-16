@@ -7,12 +7,14 @@
 // text (docs/specs/free-text.md): a free text's size fitting its box, its box's properties left.
 import {
   fontOf,
+  packShadow,
   SHAPE_FRAME,
   SHAPE_ICON,
   SHAPE_IMAGE,
   SHAPE_STROKE,
 } from '@applied/contracts/brick';
 import { encodeStroke, toBase64, withLook } from '@applied/contracts/stroke';
+import { formatStyle, parseStyle } from '@applied/contracts/style-more';
 import {
   ARROW_THICK,
   ARROW_THIN,
@@ -271,6 +273,30 @@ describe('inspectorStateOf', () => {
     ).toBe(false);
     expect(sameInspectorState(undefined, inspectorStateOf([brick()]))).toBe(false);
     expect(sameInspectorState(undefined, undefined)).toBe(true);
+    // The same looks read twice are the same, down to a gradient's stops: the panel is not drawn again
+    const gradient = (color: number): BrickFields =>
+      brick({
+        shadow: packShadow({ x: 0, y: 4, blur: 12, color: 1 }),
+        styleMore: formatStyle({
+          fills: [
+            {
+              kind: 'linear',
+              angle: 90,
+              stops: [
+                { place: 0, color, opacity: 100 },
+                { place: 100, color: 3, opacity: 100 },
+              ],
+            },
+          ],
+        }),
+      });
+    expect(parseStyle(gradient(1).styleMore).fills).toHaveLength(1);
+    expect(
+      sameInspectorState(inspectorStateOf([gradient(1)]), inspectorStateOf([gradient(1)])),
+    ).toBe(true);
+    expect(
+      sameInspectorState(inspectorStateOf([gradient(1)]), inspectorStateOf([gradient(2)])),
+    ).toBe(false);
   });
 });
 

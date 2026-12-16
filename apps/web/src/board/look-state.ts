@@ -49,11 +49,24 @@ function shared<T>(values: readonly T[]): Shared<T> {
   return values.every((value) => value === first) ? (first as T) : 'mixed';
 }
 
-// The one of every brick when all write it the same
-function sharedAs<T>(values: readonly T[], write: (value: T) => string): Shared<T> {
-  const [first] = values;
-  return first !== undefined && values.every((value) => write(value) === write(first))
-    ? first
+// What is read of the first brick, when it is written the same for every one; those `alike` are known
+// to be without reading them, and the first that differs ends the search: a press may have a thousand
+function sharedAs<T>(
+  bricks: readonly BrickFields[],
+  read: (brick: BrickFields) => T,
+  write: (value: T) => string,
+  alike: (one: BrickFields, other: BrickFields) => boolean,
+): Shared<T> {
+  const [first] = bricks;
+
+  if (!first) {
+    return 'mixed';
+  }
+
+  const value = read(first);
+  const written = write(value);
+  return bricks.every((brick) => alike(first, brick) || write(read(brick)) === written)
+    ? value
     : 'mixed';
 }
 
@@ -97,28 +110,48 @@ export const isFlippable = (shape: number): boolean =>
  * Returns: what the inspector shows of their looks past the columns
  */
 export function lookStateOf(bricks: readonly BrickFields[]): LookState {
-  const read = bricks.map((fields) => ({ fields, style: parseStyle(fields.styleMore) }));
-  const lists = read.map(({ fields, style }) => readFills(fields, style));
+  // Each distinct style once: most selections have one, or none
+  const styles = [...new Set(bricks.map((brick) => brick.styleMore))].map(parseStyle);
   const boxes = bricks.every((brick) => isPlainBox(brick.shape, brick.look ?? NO_LOOK));
 
   return {
-    fills: sharedAs(lists, (fills) => formatStyle({ fills })),
-    plain: read.every(({ style }) => style.fills === undefined),
+    fills: sharedAs(
+      bricks,
+      (brick) => readFills(brick, parseStyle(brick.styleMore)),
+      (fills) => formatStyle({ fills }),
+      filledAlike,
+    ),
+    plain: styles.every((style) => style.fills === undefined),
     corners: boxes
       ? sharedAs(
-          read.map(({ fields, style }) => cornersOf(fields, style)),
+          bricks,
+          (brick) => cornersOf(brick, parseStyle(brick.styleMore)),
           (corners) => corners.join(),
+          corneredAlike,
         )
       : undefined,
-    apart: read.some(({ style }) => style.corners !== undefined),
-    sides: boxes ? shared(read.map(({ style }) => style.sides ?? ALL_SIDES)) : undefined,
+    apart: styles.some((style) => style.corners !== undefined),
+    sides: boxes ? shared(styles.map((style) => style.sides ?? ALL_SIDES)) : undefined,
     flip: bricks.every((brick) => isFlippable(brick.shape))
-      ? shared(read.map(({ style }) => style.flip ?? 0))
+      ? shared(styles.map((style) => style.flip ?? 0))
       : undefined,
-    opacity: shared(read.map(({ style }) => style.opacity ?? 100)),
+    opacity: shared(styles.map((style) => style.opacity ?? 100)),
     crop: cropOf(bricks),
   };
 }
+
+// Whether two bricks have the same fills, or corners, as all they are read from is the same
+const filledAlike = (one: BrickFields, other: BrickFields): boolean =>
+  one.fill === other.fill &&
+  one.look === other.look &&
+  one.image === other.image &&
+  one.shape === other.shape &&
+  one.styleMore === other.styleMore;
+const corneredAlike = (one: BrickFields, other: BrickFields): boolean =>
+  one.look === other.look &&
+  one.width === other.width &&
+  one.height === other.height &&
+  one.styleMore === other.styleMore;
 
 function cropOf([brick, ...others]: readonly BrickFields[]): LookState['crop'] {
   if (!brick || others.length > 0 || brick.image === NO_IMAGE) {

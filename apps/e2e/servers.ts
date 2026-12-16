@@ -97,6 +97,10 @@ export const BENCH_SHADOWS = stand('bench-shadows', '4337');
 export const BENCH_BORDERS = stand('bench-borders', '4338');
 /** The million bricks again, 10 000 of them long frames (docs/specs/layouts-without-limits.md). */
 export const BENCH_LARGE = stand('bench-large', '4329');
+/** The million bricks again, 100 000 with a style (docs/specs/inspector-looks.md). */
+export const BENCH_STYLES = stand('bench-styles', '4328');
+/** The million bricks again, 5 000 of them panes that blur what is behind them (same spec). */
+export const BENCH_BLURS = stand('bench-blurs', '4327');
 
 // The server's binary and the built front it serves (turbo builds both before: @applied/server and
 // @applied/web are dependencies)
@@ -123,7 +127,9 @@ const START_TIMEOUT_MS = 120_000;
  *          fills: the boxes given a shadow, and filled with a picture
  *          (docs/specs/shadow-and-image-fill.md), none by default; borders: the boxes whose border
  *          is given a colour of its own (docs/specs/stroke-colour.md), none by default; large: the
- *          boxes made frames of 5 000 units or more (docs/specs/layouts-without-limits.md)
+ *          boxes made frames of 5 000 units or more (docs/specs/layouts-without-limits.md); styles,
+ *          blurs: the boxes given a style, and made panes that blur what is behind them
+ *          (docs/specs/inspector-looks.md)
  * Returns: once the file holds a board of `count` squares, `arrows` arrows and `strokes`
  * strokes (seed 1), its
  * server still running (it reads the new version at its next request)
@@ -141,10 +147,26 @@ export function seedBoard(
   fills = 0,
   borders = 0,
   large = 0,
+  styles = 0,
+  blurs = 0,
 ): void {
   execFileSync(
     SERVER,
-    seedArgs(on, count, arrows, strokes, images, icons, looks, shadows, fills, borders, large),
+    seedArgs(
+      on,
+      count,
+      arrows,
+      strokes,
+      images,
+      icons,
+      looks,
+      shadows,
+      fills,
+      borders,
+      large,
+      styles,
+      blurs,
+    ),
     { stdio: 'ignore' },
   );
 }
@@ -161,6 +183,8 @@ function seedArgs(
   fills = 0,
   borders = 0,
   large = 0,
+  styles = 0,
+  blurs = 0,
 ): string[] {
   return [
     'seed',
@@ -186,6 +210,10 @@ function seedArgs(
     String(borders),
     '--large',
     String(large),
+    '--styles',
+    String(styles),
+    '--blurs',
+    String(blurs),
   ];
 }
 

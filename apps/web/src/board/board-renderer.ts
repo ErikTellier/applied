@@ -45,6 +45,8 @@ import {
   LIVE_INSTANCE_BYTES,
   setLiveInstances,
   updateChunkInstances,
+  pictureFillProgram,
+  styledProgram,
   type BricksKit,
 } from './board-bricks.js';
 import { boardPaints, FILL_ROW } from './palette-glsl.js';
@@ -96,6 +98,7 @@ import { chunkKey, INSTANCE_BYTES } from './gpu-layout.js';
 import { frameWork, SQUARES_MIN_SCALE, type Place } from './levels.js';
 import { boardClips } from './clips-glsl.js';
 import { StyledLayer } from './board-styled.js';
+import { boardPrograms } from './board-programs.js';
 import { boardStyles } from './styles-glsl.js';
 import { brickAt, bricksMeeting, bricksWithin, type Hit } from './hit-test.js';
 import { LiveLayer, writeLiveInstance } from './live-layer.js';
@@ -119,6 +122,9 @@ import { BoardPortals } from './board-portals.js';
 
 /** How often an open page asks for the board's description again, in ms. */
 export const SYNC_EVERY_MS = 2_000;
+
+// How long after the board's start the programs of the bricks with a style are compiled, in ms
+const WARM_STYLES_MS = 1_500;
 
 /**
  * The User Timing marks the renderer leaves, once each, for the benchmark: at the frame where every
@@ -266,6 +272,9 @@ export class BoardRenderer {
   // the chunks read meanwhile waiting for it
   private effects: BoardEffects | undefined;
   private effectsAsked = false;
+  // Whether the frame blurs what lies behind some boxes
+  private blurred = false;
+  private stylesTimer: number | undefined;
   private readonly effectLayers = { bodies: new Container(), shadows: new Container() };
   private readonly effectsWaiting = new Map<
     string,
@@ -582,12 +591,29 @@ export class BoardRenderer {
     this.uploads.destroy();
     this.stage.destroy({ children: true, texture: true, textureSource: true });
     this.portals.destroy();
+    window.clearTimeout(this.stylesTimer);
+    boardPrograms.detach();
     this.gl.destroy({ removeView: true });
   }
 
   // PixiJS initialised: the canvas in the host, its size followed, the first frame asked for
   private start(): void {
     this.warmShaders();
+    boardPrograms.attach(this.gl.gl, () => {
+      this.requestFrame();
+    });
+    // Compiled once the board is open, so that a brick given its first style does not leave the screen
+    // while they are
+    this.stylesTimer = window.setTimeout(() => {
+      for (const program of [
+        styledProgram(true),
+        styledProgram(false),
+        pictureFillProgram(true),
+        pictureFillProgram(false),
+      ]) {
+        boardPrograms.ready(program);
+      }
+    }, WARM_STYLES_MS);
     this.host.appendChild(this.gl.canvas);
     this.squareLayer.sortableChildren = true;
     // What hides what is under it of the styled bricks, before every brick (board-styled.ts)
@@ -1123,6 +1149,8 @@ export class BoardRenderer {
 
     const more = drawn.more;
     const drawCalls = drawn.calls;
+    this.styled.holdBack();
+    this.effects?.holdBack();
     this.renderStage(viewport);
     this.stats.drawCalls = drawCalls;
     this.stats.liveBricks = this.editor.live;
@@ -1148,7 +1176,7 @@ export class BoardRenderer {
     const { backdrop, grid } = this;
     const glass = this.effects?.glass;
 
-    if (backdrop && grid && glass && glass.count > 0) {
+    if (this.blurred && backdrop && grid && glass) {
       this.pageParts ??= {
         stage: this.stage,
         ground: [grid.mesh, this.tileLayer],
@@ -1388,7 +1416,8 @@ export class BoardRenderer {
       this.askBackdrop();
     }
 
-    const blurred = glass && this.backdrop !== undefined;
+    const blurred = glass && this.backdrop?.ready === true;
+    this.blurred = blurred;
 
     if (!this.fontAsked && (this.texts.wanted(this.view.scale) || this.selection.editing)) {
       void this.askFont();

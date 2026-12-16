@@ -29,6 +29,7 @@ import {
 } from 'pixi.js';
 import { effectProgram, liveGeometry, OUTLINE_GLSL, type BricksKit } from './board-bricks.js';
 import { EFFECTS_GLSL } from './board-effects.js';
+import { boardPrograms } from './board-programs.js';
 import type { View, Viewport } from './camera.js';
 import { boardClips, clipResources } from './clips-glsl.js';
 import { depthBehind } from './depth.js';
@@ -215,7 +216,7 @@ export class BoardBackdrop {
   private readonly columns = this.step(BLUR_FRAGMENT);
   private readonly copy = this.step(COPY_FRAGMENT);
   private readonly panes: Pane[] = [];
-  private paneProgram: GlProgram | undefined;
+  private readonly paneProgram = effectProgram(PANE_FRAGMENT, 'GLASS_PASS');
   // What was visible among the layers hidden for a part
   private readonly seen: boolean[] = [];
   private resting: number | undefined;
@@ -224,6 +225,18 @@ export class BoardBackdrop {
     private readonly gl: WebGLRenderer,
     private readonly kit: BricksKit,
   ) {}
+
+  /** Whether its programs are compiled, and started when not: until then the boxes are drawn with
+   * their fills alone. */
+  get ready(): boolean {
+    let ready = boardPrograms.ready(this.paneProgram);
+
+    for (const { shader } of [this.shrink, this.rows, this.copy]) {
+      ready = boardPrograms.ready(shader.glProgram) && ready;
+    }
+
+    return ready;
+  }
 
   /**
    * draw
@@ -442,7 +455,6 @@ export class BoardBackdrop {
     const state = State.for2d();
     state.depthTest = true;
     state.depthMask = false;
-    this.paneProgram ??= effectProgram(PANE_FRAGMENT, 'GLASS_PASS');
     const shader = new Shader({
       glProgram: this.paneProgram,
       resources: {
