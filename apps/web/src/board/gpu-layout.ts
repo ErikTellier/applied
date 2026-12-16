@@ -1,7 +1,8 @@
 // The bricks as the GPU reads them (docs/specs/brick.md, Front): one instance a brick, 32 bytes
 // interleaved: x, y (float32, board units from the chunk's origin), width, height (float32, board
-// units), then the fill's index in BRICK_FILLS, the colour's index in BRICK_COLORS
-// (docs/specs/diamond-and-colours.md), the lettering and the style (uint8, normalised by the
+// units), then the fill's index in BRICK_FILLS, the line's colour's index in BRICK_COLORS
+// (docs/specs/diamond-and-colours.md; a border's own where it has one, the text's being read apart,
+// docs/specs/stroke-colour.md), the lettering and the style (uint8, normalised by the
 // shader, which holds both palettes; their bits as the chunk's: the text's size, alignment and
 // free text, docs/specs/free-text.md, and frame, docs/specs/frames.md; border, dashed, shape,
 // hand-sized), then the angle (float32, in turns, docs/specs/rotation.md: x, y, width and height
@@ -29,6 +30,7 @@ import {
   SHAPE_NOTE,
   SHAPE_RECTANGLE,
 } from '@applied/contracts/brick';
+import type { BrickFields } from '@applied/contracts/change';
 import { hasOutline, holdsLook } from '@applied/contracts/look';
 import {
   CELL_SIZE,
@@ -48,7 +50,8 @@ export const INSTANCE_BYTES = 32;
 /** Where an instance's fill, colour and style start, after its four float32. */
 export const FILL_OFFSET = 16;
 
-/** Where an instance's colour lies, after its fill. */
+/** Where an instance's line's colour lies, after its fill: a border's own, or its brick's
+ * (docs/specs/stroke-colour.md). */
 export const COLOR_OFFSET = FILL_OFFSET + 1;
 
 /** Where an instance's lettering lies: its text's size, alignment and free-text flag. */
@@ -232,12 +235,24 @@ export function lockedAt(bytes: Uint8Array, i: number): boolean {
 }
 
 /**
- * colorAt
+ * lineColorOf
+ *
+ * Args:    fields: a brick
+ * Returns: the colour its line is drawn in: its border's own, or its one colour
+ *          (docs/specs/stroke-colour.md)
+ */
+export function lineColorOf(fields: Pick<BrickFields, 'color' | 'strokeColor'>): number {
+  return fields.strokeColor ?? fields.color;
+}
+
+/**
+ * lineColorAt
  *
  * Args:    bytes: a chunk's instances, as bytes; i: a brick of it
- * Returns: its colour: an index in BRICK_COLORS, or one of the board's own colours
+ * Returns: the colour its line is drawn in: an index in BRICK_COLORS, or one of the board's own
+ *          colours; its text's too, but for the bricks whose border has its own (textColorAt)
  */
-export function colorAt(bytes: Uint8Array, i: number): number {
+export function lineColorAt(bytes: Uint8Array, i: number): number {
   return bytes[i * INSTANCE_BYTES + COLOR_OFFSET] ?? 0;
 }
 
@@ -386,6 +401,14 @@ export function toGpuLayout(chunk: Chunk): ArrayBuffer {
     const at = value(painted, n) * INSTANCE_BYTES + FILL_OFFSET;
     bytes[at] = value(pair, n * 2);
     bytes[at + 1] = value(pair, n * 2 + 1);
+  }
+
+  // The borders of a colour of their own (docs/specs/stroke-colour.md): the shader reads that
+  // byte for the line alone, so it holds the line's; the text's is kept apart (chunk-load.ts)
+  const { index: outlined, color: strokeColors } = chunk.strokeColors;
+
+  for (let n = 0; n < outlined.length; n += 1) {
+    bytes[value(outlined, n) * INSTANCE_BYTES + COLOR_OFFSET] = value(strokeColors, n);
   }
 
   // The boxes filled with a picture (docs/specs/shadow-and-image-fill.md): none to look for in a

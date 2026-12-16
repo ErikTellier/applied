@@ -18,9 +18,9 @@ import { SHAPE_CARD, SHAPE_FRAME, SHAPE_ICON, TEXT_SIZES } from '@applied/contra
 import type { ArrowStore, ShownLabel } from './arrows.js';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { visibleRect, type View, type Viewport } from './camera.js';
-import { extraIndexAt, hasText, textAt } from './chunk-load.js';
+import { extraIndexAt, hasText, textAt, textColorAt } from './chunk-load.js';
 import { depthRank } from './depth.js';
-import { colorAt, letteringAt, lookAt, richAt } from './gpu-layout.js';
+import { letteringAt, lookAt, richAt } from './gpu-layout.js';
 import { bricksMeeting, type HitSource, type Met } from './hit-test.js';
 import type { Rect } from './rect.js';
 import { corners, turnedBox, unturned } from './rotation.js';
@@ -559,13 +559,17 @@ function richRow(row: TextRow): HTMLElement {
   return element;
 }
 
-// A brick's colour: from its chunk's instance, or its live fields
+// A brick's text's colour: from its chunk, or its live fields
 function colorOfBrick(brick: Met): number {
   if (brick.fields) {
     return brick.fields.color;
   }
 
-  return colorAt(new Uint8Array(brick.chunk?.instances ?? new ArrayBuffer(0)), brick.index);
+  return textColorAt(
+    new Uint8Array(brick.chunk?.instances ?? new ArrayBuffer(0)),
+    brick.index,
+    brick.chunk?.textColors,
+  );
 }
 
 // The rectangle that holds a brick, turned (docs/specs/rotation.md)

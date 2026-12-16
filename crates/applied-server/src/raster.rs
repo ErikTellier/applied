@@ -18,12 +18,12 @@
 
 use applied_contracts::brick::{
     ALIGN_LEFT, ALIGN_RIGHT, BRICK_FILLS, Bricks, FRAME_TITLE_GAP, Paints, SHAPE_DIAMOND,
-    SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT,
-    angle_of, has_image_fill, text_units, turned_box,
+    SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_STROKE, SHAPE_TEXT, angle_of,
+    has_image_fill, text_units, turned_box,
 };
 use applied_contracts::chunk::CELL_SIZE;
 use applied_contracts::look::{
-    LookBox, LookPoint, Outline, has_outline, opacity_of, outline, outline_distance,
+    LookBox, LookPoint, Outline, drawn_look, opacity_of, outline, outline_distance,
 };
 use applied_contracts::numbers::js_round;
 use applied_contracts::rich_text::{LINE_BULLET, LINE_DIVIDER, LINE_TITLE, parse_lines};
@@ -115,7 +115,7 @@ pub fn paint_tile(
             // A rectangle's outline, in board units from the tile's origin, and the fill's opacity
             // (docs/specs/shape-settings.md)
             let look = bricks.look.get(i).copied().unwrap_or(0);
-            let drawn = (shape == SHAPE_RECTANGLE && has_outline(look)).then(|| {
+            let drawn = drawn_look(shape, look).map(|look| {
                 outline(
                     LookBox {
                         x: bricks.x[i] - origin_x,

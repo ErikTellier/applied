@@ -1,6 +1,12 @@
 // A brick's look (docs/specs/shape-settings.md): its packing and checks, and the outline of a
 // rectangle with corners, a slant and points: what it holds, and where an arrow's end meets it.
-import { SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_RECTANGLE, SHAPE_TEXT } from '../src/board.brick.js';
+import {
+  SHAPE_DIAMOND,
+  SHAPE_ELLIPSE,
+  SHAPE_FRAME,
+  SHAPE_RECTANGLE,
+  SHAPE_TEXT,
+} from '../src/board.brick.js';
 import {
   anchorOn,
   CORNERS_PILL,
@@ -45,6 +51,28 @@ describe('the packed look', () => {
     expect(isLook(MAX_LOOK + 1)).toBe(false);
     expect(isLook(1.5)).toBe(false);
     expect(isLook(-1)).toBe(false);
+  });
+
+  it("rounds a frame's corners, square unless its look says otherwise", () => {
+    const frame = (radius: number): number =>
+      looks.packFreeLook({ radius: looks.frameRadius(radius), slant: 0, points: 0, opacity: 100 });
+
+    // Today's frames, without a look, stay square
+    expect(frame(0)).toBe(0);
+    expect(looks.drawnLook(SHAPE_FRAME, 0)).toBe(undefined);
+
+    for (const radius of [8, 12, 63, 64]) {
+      const look = frame(radius);
+      expect(isLook(look) && lookRule(SHAPE_FRAME, look) === undefined).toBe(true);
+      const drawn = looks.drawnLook(SHAPE_FRAME, look);
+      expect(drawn === undefined ? undefined : looks.freeLookOf(drawn).radius).toBe(radius);
+    }
+
+    expect(lookRule(SHAPE_FRAME, look({ slant: 1 }))).toBeDefined();
+    expect(lookRule(SHAPE_FRAME, look({ opacity: 2 }))).toBe(undefined);
+    // A rectangle's is its own, and the others have none
+    expect(looks.drawnLook(SHAPE_RECTANGLE, look({ slant: 1 }))).toBe(look({ slant: 1 }));
+    expect(looks.drawnLook(SHAPE_ELLIPSE, look({ slant: 1 }))).toBe(undefined);
   });
 
   it('keeps corners, a slant and points to rectangles, and an opacity to filled shapes', () => {

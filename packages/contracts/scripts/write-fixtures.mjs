@@ -12,6 +12,8 @@ import {
   allocateBricks,
   borderOfWidth,
   fontOf,
+  hasStrokeColor,
+  NO_STROKE_COLOR,
   packShadow,
   sizingOf,
   textOfSize,
@@ -85,6 +87,7 @@ function chunkCase(
   rich = false,
   paints = false,
   extras = false,
+  outlined = false,
 ) {
   const next = random(seed);
   const size = 32768;
@@ -223,6 +226,12 @@ function chunkCase(
         row.imageFit = (i >> 2) % 2;
       }
     }
+
+    // A border's colour of its own (docs/specs/stroke-colour.md), in its case alone: Ink, a
+    // theme's or a board's colour, on two in three of the bricks that may have one
+    if (outlined && i % 3 !== 1 && hasStrokeColor(row.shape)) {
+      row.strokeColor = [0, 5, 8, 254][i % 4];
+    }
   });
   // In drawing order: by order, then by id
   rows.sort((a, b) => a.order - b.order || a.id - b.id);
@@ -260,6 +269,7 @@ function chunkCase(
       bricks[key][i] = row[key] ?? 0;
     }
 
+    bricks.strokeColor[i] = row.strokeColor ?? NO_STROKE_COLOR;
     bricks.image[i] = row.image;
     bricks.rich[i] = row.rich ?? 0;
 
@@ -321,6 +331,22 @@ const chunks = [
   // Fonts, line heights, shadows, sizings, dotted borders and pictures filling boxes
   // (docs/specs/figma-like-pocs.md)
   chunkCase('bricks with extras', -1, 2, 60, 10, 0, false, false, false, false, false, true),
+  // Borders of a colour of their own (docs/specs/stroke-colour.md)
+  chunkCase(
+    'borders of their own colour',
+    2,
+    1,
+    40,
+    11,
+    0,
+    false,
+    false,
+    false,
+    false,
+    true,
+    false,
+    true,
+  ),
 ];
 
 // The labels the arrows' cases draw from: none, short, accented, wrapped, beyond the BMP
@@ -724,6 +750,45 @@ const bodies = [
   update({ sizing: 2 << 2 }),
   update({ sizing: 16 }),
   update({ imageFit: 2 }),
+  // A border's own colour (docs/specs/stroke-colour.md): Ink is one, null gives the border back to
+  // the brick's colour, the page's preview is none; a brick with one colour has none
+  update({ strokeColor: 0 }),
+  update({ strokeColor: 254 }),
+  update({ strokeColor: null }),
+  update({ strokeColor: 255 }),
+  update({ strokeColor: 1.5 }),
+  update({ strokeColor: '3' }),
+  update({ color: 3, strokeColor: null }),
+  {
+    changes: [
+      { op: 'create', ref: 'a', brick: { ...brick, color: 2, strokeColor: 0 } },
+      { op: 'create', ref: 'b', brick: { ...brick, strokeColor: null } },
+      { op: 'create', ref: 'n', brick: { ...brick, shape: 2, strokeColor: 9 } },
+      {
+        op: 'create',
+        ref: 'f',
+        brick: { ...brick, shape: 5, width: 800, height: 600, strokeColor: 7 },
+      },
+    ],
+  },
+  {
+    changes: [
+      {
+        op: 'create',
+        ref: 't',
+        brick: {
+          ...brick,
+          shape: 4,
+          fill: 0,
+          border: 0,
+          width: 160,
+          height: 25,
+          strokeColor: 1,
+        },
+      },
+    ],
+  },
+  { changes: [{ op: 'create', ref: 's', brick: { ...stroke, strokeColor: 1 } }] },
   update({ dotted: true }),
   update({ dashed: false }),
   update({ dotted: 1 }),

@@ -52,7 +52,8 @@ that is not touched.
      places a frame of 800 by 600 units whose top-left corner is the point. Either way its title
      editor opens at once and the tool goes back to Select.
    - **Its look:** a fill (White by default, any of the eight fills), a thin solid border in Grey
-     by default (the border and its colour as for a box), square corners. No text inside: its text
+     by default (the border and its colour as for a box), square corners (free since
+     `mcp-visual-settings.md`). No text inside: its text
      is its title (item 2).
    - **Its size:** sides from 40 to 2 047 units, as a box (see the open questions); resized by its
      eight handles. A resize does not move or resize what is inside.

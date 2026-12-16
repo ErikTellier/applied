@@ -60,7 +60,11 @@
 // shadow or a dotted border (uint32), then four uint8 columns, its font, its line height, its
 // sizing and its fit (bit 0 the image's fit, bit 1 a dotted border, whose style then says dashed),
 // then its shadow (uint32); a brick with none is not listed. From version 21 an image index applies
-// to any shape: a rectangle, an ellipse or a diamond filled with a picture has one too. The style's bit 3, written 0 from version 7 to the first
+// to any shape: a rectangle, an ellipse or a diamond filled with a picture has one too. From version
+// 22 (docs/specs/stroke-colour.md) the extras are followed by the borders' own colours: their count
+// (uint32), the index of each brick whose border has one (uint32), then that colour (uint8), then
+// zero to three bytes so the chunk ends on a multiple of 4; its paint keeps its text's colour. The
+// style's bit 3, written 0 from version 7 to the first
 // chunks of version 17, marks a rich text (docs/specs/rich-text.md): a chunk written before reads
 // as plain texts, so the version did not change. Before version 7 that bit was the text size's,
 // and the style is read with bits 3–4 cleared.
@@ -72,6 +76,8 @@ import {
   isTextPx,
   DASH_DOTTED,
   hasImageFill,
+  hasStrokeColor,
+  NO_STROKE_COLOR,
   isLineHeight,
   isShadow,
   isSizing,
@@ -109,7 +115,13 @@ import { hasRichText } from './board.rich-text.js';
 export const CHUNK_MAGIC = 'BRK1';
 
 /** The version of the format this codec reads and writes. */
-export const CHUNK_VERSION = 21;
+export const CHUNK_VERSION = 22;
+
+/**
+ * The version before the borders' own colours (docs/specs/stroke-colour.md): none after the extras,
+ * read as borders that follow their bricks' colour.
+ */
+export const CHUNK_VERSION_BEFORE_STROKE_COLORS = 21;
 
 /**
  * The version before the extras (docs/specs/figma-like-pocs.md): no extras after the sizes, read
@@ -369,6 +381,21 @@ export interface Chunk {
    * for a chunk with none.
    */
   readonly extras: ChunkExtras;
+  /**
+   * The bricks whose border has a colour of its own (docs/specs/stroke-colour.md): the brick's
+   * index in the chunk and that colour, empty for a chunk with none.
+   */
+  readonly strokeColors: ChunkStrokeColors;
+}
+
+/**
+ * ChunkStrokeColors
+ *
+ * Usage:  the borders' own colours of a chunk's bricks, as two columns of the same length.
+ */
+export interface ChunkStrokeColors {
+  readonly index: Uint32Array<ArrayBuffer>;
+  readonly color: Uint8Array<ArrayBuffer>;
 }
 
 /**
@@ -786,6 +813,24 @@ export function encodeChunk(
     }
   }
 
+  // The bricks whose border has a colour of its own, in the chunk's order
+  // (docs/specs/stroke-colour.md)
+  const strokeColors: number[] = [];
+
+  for (let i = 0; i < count; i++) {
+    const color = at(bricks.strokeColor, i);
+
+    if (color === NO_STROKE_COLOR) {
+      continue;
+    }
+
+    if (!hasStrokeColor(at(bricks.shape, i))) {
+      throw new RangeError(`Brick ${String(i)}: no colour of its own for its border.`);
+    }
+
+    strokeColors.push(i);
+  }
+
   const tableAt = imageTableAt(orderAt, count, groupLength);
   const insidesAt = insideTableAt(imagesEnd(tableAt, count, images.size));
   const layoutsAt = insidesEnd(insidesAt, insides.length);
@@ -793,7 +838,8 @@ export function encodeChunk(
   const paintsAt = looksEnd(looksAt, looks.length, true);
   const sizesAt = paintsEnd(paintsAt, paints.length);
   const extrasAt = paintsEnd(sizesAt, sizes.length);
-  const buffer = new ArrayBuffer(extrasEnd(extrasAt, extras.length));
+  const strokeColorsAt = extrasEnd(extrasAt, extras.length);
+  const buffer = new ArrayBuffer(strokeColorsEnd(strokeColorsAt, strokeColors.length));
   const header = new DataView(buffer);
 
   for (let i = 0; i < CHUNK_MAGIC.length; i++) {
@@ -812,6 +858,7 @@ export function encodeChunk(
   header.setUint32(paintsAt, paints.length, true);
   header.setUint32(sizesAt, sizes.length, true);
   header.setUint32(extrasAt, extras.length, true);
+  header.setUint32(strokeColorsAt, strokeColors.length, true);
 
   const chunk = columns(buffer, cx, cy, count, textLength, CHUNK_VERSION, pointLength, groupLength);
   const idColumn = new Uint32Array(buffer, CHUNK_HEADER_BYTES, count);
@@ -971,6 +1018,10 @@ export function encodeChunk(
       at(bricks.imageFit, i) | (at(bricks.dashed, i) === DASH_DOTTED ? 1 << DOTTED_FIT_BIT : 0);
     chunk.extras.shadow[n] = at(bricks.shadow, i);
   });
+  strokeColors.forEach((i, n) => {
+    chunk.strokeColors.index[n] = i;
+    chunk.strokeColors.color[n] = at(bricks.strokeColor, i);
+  });
 
   return buffer;
 }
@@ -998,7 +1049,8 @@ export function decodeChunk(buffer: ArrayBuffer): Chunk {
 
   const version = header.getUint32(VERSION_OFFSET, true);
 
-  const extended = version === CHUNK_VERSION;
+  const outlined = version === CHUNK_VERSION;
+  const extended = outlined || version === CHUNK_VERSION_BEFORE_STROKE_COLORS;
   const sized = extended || version === CHUNK_VERSION_BEFORE_EXTRAS;
   const wideLooks = sized || version === CHUNK_VERSION_BEFORE_SIZES;
   const painted = wideLooks || version === CHUNK_VERSION_BEFORE_WIDE_LOOKS;
@@ -1125,6 +1177,14 @@ export function decodeChunk(buffer: ArrayBuffer): Chunk {
 
       length = extrasEnd(length, header.getUint32(length, true));
     }
+
+    if (outlined) {
+      if (buffer.byteLength < length + 4) {
+        throw new RangeError(`A chunk of ${String(count)} bricks lacks its borders' colours.`);
+      }
+
+      length = strokeColorsEnd(length, header.getUint32(length, true));
+    }
   }
 
   if (buffer.byteLength !== length) {
@@ -1226,6 +1286,10 @@ export function chunkBricks(chunk: Chunk): Bricks {
     if ((fit >>> DOTTED_FIT_BIT) & 1) {
       bricks.dashed[i] = DASH_DOTTED;
     }
+  }
+
+  for (let n = 0; n < chunk.strokeColors.index.length; n++) {
+    bricks.strokeColor[at(chunk.strokeColors.index, n)] = at(chunk.strokeColors.color, n);
   }
 
   chunkTexts(chunk).forEach((text, i) => {
@@ -1376,6 +1440,13 @@ function extrasEnd(extrasAt: number, extras: number): number {
   return extrasAt + 4 + extras * 12;
 }
 
+// Where a chunk of version 22 ends: its borders' own colours' count, their indexes (uint32), their
+// colours (uint8), then up to three bytes, so it ends on a multiple of 4; they start where the
+// extras end, already on one
+function strokeColorsEnd(strokeColorsAt: number, strokeColors: number): number {
+  return Math.ceil((strokeColorsAt + 4 + strokeColors * 5) / 4) * 4;
+}
+
 // Where the orders start (version 10): after the points, on the next multiple of 4
 function orderOffsetAt(pointsAt: number, count: number, pointLength: number): number {
   return Math.ceil((pointsAt + (count + 1) * 4 + pointLength) / 4) * 4;
@@ -1472,6 +1543,7 @@ function columns(
     paints: paintColumns(buffer, version, orderAt, count, groupLength),
     sizes: sizeColumns(buffer, version, orderAt, count, groupLength),
     extras: extraColumns(buffer, version, orderAt, count, groupLength),
+    strokeColors: strokeColorColumns(buffer, version, orderAt, count, groupLength),
   };
 }
 
@@ -1612,7 +1684,7 @@ function extraColumns(
   count: number,
   groupLength: number,
 ): ChunkExtras {
-  if (version < CHUNK_VERSION) {
+  if (version < CHUNK_VERSION_BEFORE_STROKE_COLORS) {
     return {
       index: new Uint32Array(0),
       font: new Uint8Array(0),
@@ -1635,6 +1707,28 @@ function extraColumns(
     sizing: new Uint8Array(buffer, columnAt + extras * 2, extras),
     fit: new Uint8Array(buffer, columnAt + extras * 3, extras),
     shadow: new Uint32Array(buffer, columnAt + extras * 4, extras),
+  };
+}
+
+// The borders' own colours of a chunk of version 22, views on its buffer; none before
+function strokeColorColumns(
+  buffer: ArrayBuffer,
+  version: number,
+  orderAt: number,
+  count: number,
+  groupLength: number,
+): ChunkStrokeColors {
+  if (version < CHUNK_VERSION) {
+    return { index: new Uint32Array(0), color: new Uint8Array(0) };
+  }
+
+  const extras = extraColumns(buffer, version, orderAt, count, groupLength);
+  const colorsAt = extrasEnd(extras.index.byteOffset - 4, extras.index.length);
+  const colors = new DataView(buffer).getUint32(colorsAt, true);
+
+  return {
+    index: new Uint32Array(buffer, colorsAt + 4, colors),
+    color: new Uint8Array(buffer, colorsAt + 4 + colors * 4, colors),
   };
 }
 

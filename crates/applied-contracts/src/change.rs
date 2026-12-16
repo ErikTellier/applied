@@ -15,8 +15,8 @@ use crate::brick::{
     MAX_TEXT_LENGTH, MAX_TEXT_PX, MIN_BRICK_SIDE, MIN_ICON_SIDE, MIN_INSIDE_SCALE, MIN_LINE_HEIGHT,
     MIN_STROKE_SIDE, MIN_TEXT_PX, MIN_TEXT_SIDE, SHAPE_CARD, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE,
     SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES, angle_of, angle_step, border_of_width,
-    group_rule, has_image_fill, is_icon_name, is_image_hash, is_line_height, is_shadow, is_sizing,
-    text_of_size,
+    group_rule, has_image_fill, has_stroke_color, is_icon_name, is_image_hash, is_line_height,
+    is_shadow, is_sizing, text_of_size,
 };
 use crate::chunk::CHUNK_STEP;
 use crate::layout::{NO_LAYOUT, is_layout};
@@ -88,6 +88,8 @@ pub struct BrickFields {
     pub sizing: u8,
     pub image_fit: u8,
     pub dotted: bool,
+    /// The border's own colour (docs/specs/stroke-colour.md), none for one that follows `color`.
+    pub stroke_color: Option<u8>,
 }
 
 /// brick_rule
@@ -115,6 +117,10 @@ pub fn brick_rule(brick: &BrickFields, was: Option<u8>) -> Option<&'static str> 
     // A picture fills a box's shapes too (docs/specs/shadow-and-image-fill.md)
     if brick.image_fit != 0 && !has_image_fill(brick.shape) {
         return Some("only a rectangle, an ellipse or a diamond has an image fit");
+    }
+
+    if brick.stroke_color.is_some() && !has_stroke_color(brick.shape) {
+        return Some("this brick has no colour of its own for its border");
     }
 
     if brick.inside.is_some_and(|inside| inside != 0) && brick.shape != SHAPE_CARD {
@@ -304,6 +310,8 @@ pub struct BrickPatch {
     pub image_fit: Option<u8>,
     /// Set false with `dashed` whenever it is given alone: a dash clears the dots.
     pub dotted: Option<bool>,
+    /// The border's own colour, some none to have it follow `color` (docs/specs/stroke-colour.md).
+    pub stroke_color: Option<Option<u8>>,
 }
 
 /// BrickRef
@@ -455,7 +463,7 @@ fn parse_change(change: &Value, path: &str) -> Checked<BoardChange> {
     }
 }
 
-const BRICK_FIELDS: [&str; 32] = [
+const BRICK_FIELDS: [&str; 33] = [
     "x",
     "y",
     "width",
@@ -488,6 +496,7 @@ const BRICK_FIELDS: [&str; 32] = [
     "sizing",
     "imageFit",
     "dotted",
+    "strokeColor",
 ];
 
 // The brick fields present, checked in their order, after the keys are checked; `all` when every
@@ -547,6 +556,9 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
                     "sizing",
                     "imageFit",
                     "dotted",
+                    // Nor a border's colour of its own: it follows the brick's
+                    // (docs/specs/stroke-colour.md)
+                    "strokeColor",
                 ]
                 .contains(&name)
             {
@@ -594,6 +606,13 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
             "sizing" => patch.sizing = Some(sizing_value(field, &at)?),
             "imageFit" => patch.image_fit = Some(integer(field, &at, MAX_IMAGE_FIT)?),
             "dotted" => patch.dotted = Some(boolean(field, &at)?),
+            "strokeColor" => {
+                patch.stroke_color = Some(if field.is_null() {
+                    None
+                } else {
+                    Some(integer(field, &at, MAX_PAINT)?)
+                });
+            }
             _ => patch.groups = Some(groups_value(field, &at)?),
         }
     }
@@ -672,6 +691,7 @@ fn parse_brick(value: Option<&Value>, path: &str) -> Checked<BrickFields> {
         sizing: patch.sizing.unwrap_or_default(),
         image_fit: patch.image_fit.unwrap_or_default(),
         dotted: patch.dotted.unwrap_or_default(),
+        stroke_color: patch.stroke_color.flatten(),
     };
 
     match brick_rule(&brick, None) {

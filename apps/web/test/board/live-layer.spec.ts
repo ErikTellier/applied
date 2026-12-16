@@ -6,7 +6,13 @@ import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { LIVE_INSTANCE_BYTES } from '../../src/board/board-bricks.js';
 import { SHAPE_DIAMOND, SHAPE_ELLIPSE } from '@applied/contracts/brick';
 import { DEFAULT_LOOK, packLook } from '@applied/contracts/look';
-import { FILL_OFFSET, INSTANCE_BYTES, lookAt, shapeAt } from '../../src/board/gpu-layout.js';
+import {
+  COLOR_OFFSET,
+  FILL_OFFSET,
+  INSTANCE_BYTES,
+  lookAt,
+  shapeAt,
+} from '../../src/board/gpu-layout.js';
 import {
   keyOf,
   LiveLayer,
@@ -140,6 +146,20 @@ describe('LiveLayer', () => {
     expect(instance(layer.instances, 0, LIVE)[LIVE - 1]).toBe(5_000);
   });
 
+  it('gives back a baked brick’s two colours, its border’s only when it has its own (docs/specs/stroke-colour.md)', () => {
+    const baked = chunk();
+    const bytes = new Uint8Array(baked.instances);
+    [0, 1, 2].forEach((i) => {
+      bytes[i * INSTANCE_BYTES + COLOR_OFFSET] = 6;
+    });
+    const layer = new LiveLayer();
+    layer.addChunk({ ...baked, textColors: { index: Uint32Array.of(1), color: Uint8Array.of(0) } });
+
+    expect(layer.bakedFields(9)).toMatchObject({ color: 0, strokeColor: 6 });
+    expect(layer.bakedFields(4)?.color).toBe(6);
+    expect(layer.bakedFields(4)).not.toHaveProperty('strokeColor');
+  });
+
   it('names the brick whose text is edited, its texts to build again', () => {
     const layer = new LiveLayer();
     layer.textsDirty = false;
@@ -172,6 +192,19 @@ describe('LiveLayer', () => {
 // The brick being dragged out with a shape's tool is drawn from one instance written so
 // (board-renderer.ts): the shader must read its own shape and look, not a rectangle's
 describe('writeLiveInstance', () => {
+  it('writes the colour its border is drawn in (docs/specs/stroke-colour.md)', () => {
+    const instances = new Float32Array(LIVE);
+    const colorOf = (changes: Partial<BrickFields>): number | undefined => {
+      writeLiveInstance(instances, 0, { ...fields(0, 0), ...changes }, { x: 0, y: 0 }, 0);
+
+      return new Uint8Array(instances.buffer)[COLOR_OFFSET];
+    };
+
+    expect(colorOf({ color: 6 })).toBe(6);
+    expect(colorOf({ color: 6, strokeColor: 0 })).toBe(0);
+    expect(colorOf({ color: 6, strokeColor: null })).toBe(6);
+  });
+
   it('writes a brick as the shader reads it: its place from the origin, shape, look and rank', () => {
     const instances = new Float32Array(LIVE);
     const look = packLook({ ...DEFAULT_LOOK, points: 2 });

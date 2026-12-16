@@ -113,6 +113,35 @@ const CLOUD_BUMPS: f64 = 8.0;
 const CLOUD_STEPS: u32 = 48;
 const CLOUD_VALLEY: f64 = 0.82;
 
+/// figure_text_shares
+///
+/// Args:    figure: a figure, FIGURE_NONE for none
+/// Returns: the shares of its box's width and height its text lies in (docs/specs/more-shapes.md)
+/// Purpose: a box an agent fits to its text, as board.look.ts's figureTextBox gives them to the page
+pub fn figure_text_shares(figure: u32) -> (f64, f64) {
+    match figure {
+        FIGURE_TRIANGLE => (0.5, 0.5),
+        FIGURE_STAR => {
+            // From the line of its upper valleys down to its lower one, as wide as its side ones
+            let turn = std::f64::consts::PI / 10.0;
+            (
+                star_valley() * turn.cos() / star_half_width(),
+                (star_valley() + turn.sin()) / (1.0 + star_below()),
+            )
+        }
+        FIGURE_CROSS => (1.0, 1.0 / 3.0),
+        FIGURE_ARROW => (1.0 - arrow_head(1.0, 1.0), 0.5),
+        FIGURE_CALLOUT => (1.0, 0.8),
+        FIGURE_DOCUMENT => (1.0, 1.0 - 2.0 * WAVE_DEPTH),
+        FIGURE_CYLINDER => (1.0, 1.0 - 3.0 * cylinder_cap(1.0, 1.0)),
+        FIGURE_CLOUD => {
+            let share = CLOUD_VALLEY / std::f64::consts::SQRT_2;
+            (share, share)
+        }
+        _ => (1.0, 1.0),
+    }
+}
+
 /// cylinder_cap
 ///
 /// Args:    width, height: a cylinder's box
@@ -484,10 +513,16 @@ const FILLED: [u8; 5] = [
 ///
 /// Args:    shape: a brick's shape; look: its packed look, as is_look accepts it
 /// Returns: why the shape cannot have that look, or None when it can: corners, slant and points
-///          only on a rectangle; an opacity only on a rectangle, an ellipse, a diamond, a note or a
-///          frame
+///          only on a rectangle, corners alone on a frame (frame_radius); an opacity only on a
+///          rectangle, an ellipse, a diamond, a note or a frame
 /// Purpose: the brick's rule (change.rs) and the chunk's check, with the TypeScript's messages
 pub fn look_rule(shape: u8, look: u32) -> Option<&'static str> {
+    if shape == SHAPE_FRAME {
+        let free = free_look_of(look);
+        return (free.slant != 0 || free.points != 0 || free.figure != FIGURE_NONE)
+            .then_some("a frame has corners, but no slant nor points");
+    }
+
     if has_outline(look) && shape != SHAPE_RECTANGLE {
         return Some("only a rectangle has corners, a slant or points");
     }
@@ -526,6 +561,45 @@ pub fn has_outline(look: u32) -> bool {
 
     let free = free_look_of(look);
     free.radius != 8 || free.slant != 0 || free.points != 0 || free.figure != FIGURE_NONE
+}
+
+/// frame_radius
+///
+/// Args:    radius: a frame's look's radius, or the one its corners are drawn with
+/// Returns: the other one: 0 and 8 exchanged, the rest as they are
+/// Purpose: a look without corners means 8 units, a rectangle's, but a frame without any is square
+///          (docs/specs/mcp-visual-settings.md), as board.look.ts's frameRadius
+pub fn frame_radius(radius: u32) -> u32 {
+    match radius {
+        8 => 0,
+        0 => 8,
+        other => other,
+    }
+}
+
+/// drawn_look
+///
+/// Args:    shape: a brick's; look: its packed look
+/// Returns: the look outline() and anchor_on() draw it by, or None when it is drawn as a brick
+///          without one: a rectangle's is its own, a frame's has the radius its corners are drawn
+///          with
+/// Purpose: the pictures and the arrows' ends read it, as board.look.ts's drawnLook
+pub fn drawn_look(shape: u8, look: u32) -> Option<u32> {
+    if !has_outline(look) {
+        return None;
+    }
+
+    match shape {
+        SHAPE_RECTANGLE => Some(look),
+        SHAPE_FRAME => {
+            let free = free_look_of(look);
+            Some(pack_free_look(FreeLook {
+                radius: frame_radius(free.radius),
+                ..free
+            }))
+        }
+        _ => None,
+    }
 }
 
 /// opacity_of
@@ -1033,6 +1107,34 @@ mod tests {
     // The packing and checks of a look, and the outline of a rectangle with corners, a slant and
     // points: what it holds, and where an arrow's end meets it (as test/board.look.spec.ts).
     use super::*;
+
+    #[test]
+    fn rounds_a_frames_corners_square_unless_its_look_says_otherwise() {
+        let frame = |radius: u32| {
+            pack_free_look(FreeLook {
+                radius: frame_radius(radius),
+                ..free_look_of(NO_LOOK)
+            })
+        };
+        // Today's frames, without a look, stay square
+        assert_eq!(frame(0), NO_LOOK);
+        assert_eq!(drawn_look(SHAPE_FRAME, NO_LOOK), None);
+
+        for radius in [8, 12, 63, 64] {
+            let look = frame(radius);
+            assert!(is_look(i64::from(look)) && look_rule(SHAPE_FRAME, look).is_none());
+            let drawn = drawn_look(SHAPE_FRAME, look).map(|look| free_look_of(look).radius);
+            assert_eq!(drawn, Some(radius));
+        }
+
+        let slanted = pack_free_look(FreeLook {
+            slant: 10,
+            ..free_look_of(NO_LOOK)
+        });
+        assert!(look_rule(SHAPE_FRAME, slanted).is_some());
+        assert_eq!(drawn_look(SHAPE_RECTANGLE, slanted), Some(slanted));
+        assert_eq!(drawn_look(SHAPE_ELLIPSE, slanted), None);
+    }
 
     #[test]
     fn packs_preset_values_as_before_and_any_other_in_32_bits() {

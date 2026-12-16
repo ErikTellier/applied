@@ -35,11 +35,17 @@ import {
 import type { BrickFont } from './brick-font.js';
 import { depthRank } from './depth.js';
 import type { ChunkExtras } from '@applied/contracts/chunk';
-import { extraIndexAt, hasText, textAt, type TextBlock } from './chunk-load.js';
+import {
+  extraIndexAt,
+  hasText,
+  textAt,
+  textColorAt,
+  type ChunkTextColors,
+  type TextBlock,
+} from './chunk-load.js';
 import {
   angleAt,
   chunkKey,
-  colorAt,
   INSTANCE_BYTES,
   letteringAt,
   lookAt,
@@ -74,6 +80,8 @@ interface ChunkTexts {
   order: Uint32Array;
   // Its bricks' fonts and line heights, for those that have one
   extras: ChunkExtras | undefined;
+  // Its texts' colours its instances do not hold (docs/specs/stroke-colour.md)
+  textColors: ChunkTextColors | undefined;
   // Its texts by cell, a map a size, made once that size is first readable in view
   cells: (Map<number, number[]> | undefined)[];
   built: Map<number, BuiltCell>;
@@ -186,7 +194,8 @@ export class BoardTexts {
    *
    * Args:    place: the chunk; instances: its bricks in the GPU layout; texts: their texts;
    *          order: their orders, their ranks (docs/specs/stacking-order.md); extras: the fonts and
-   *          line heights of those that have one (docs/specs/typography.md)
+   *          line heights of those that have one (docs/specs/typography.md); textColors: the text
+   *          colours of those whose border has its own (docs/specs/stroke-colour.md)
    * Purpose: keeps the chunk's texts, to build when they come into view
    */
   add(
@@ -195,6 +204,7 @@ export class BoardTexts {
     texts: TextBlock,
     order: Uint32Array,
     extras?: ChunkExtras,
+    textColors?: ChunkTextColors,
   ): void {
     this.remove(chunkKey(place.cx, place.cy));
     const container = new Container();
@@ -206,6 +216,7 @@ export class BoardTexts {
       texts,
       order,
       extras,
+      textColors,
       cells: SIZES.map(() => undefined),
       built: new Map(),
       largest: largestSize(instances, texts),
@@ -468,7 +479,7 @@ export class BoardTexts {
     const shorts = new Uint16Array(chunk.instances);
     const bytes = new Uint8Array(chunk.instances);
     const out: number[] = [];
-    const { extras } = chunk;
+    const { extras, textColors } = chunk;
     const { missed } = font.pages;
     let count = 0;
     font.pages.met = 0;
@@ -506,7 +517,7 @@ export class BoardTexts {
       // A frame's title in the frames' band, just in front of its frame (depth.ts)
       const shape = shapeAt(bytes, i);
       const rank = depthRank(chunk.order[i] ?? 0, shape === SHAPE_FRAME);
-      const color = colorAt(bytes, i);
+      const color = textColorAt(bytes, i, textColors);
       const angle = angleAt(shorts, at / (INSTANCE_BYTES / 4));
       const written = writeGlyphs(
         out,

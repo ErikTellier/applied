@@ -9,6 +9,7 @@ import {
   borderHalves,
   fontFamily,
   fontWeight,
+  hasStrokeColor,
   textSizeCode,
   textUnits,
   SHAPE_DIAMOND,
@@ -26,12 +27,13 @@ import {
   SIZING_HUG,
 } from '@applied/contracts/brick';
 import type { Sizes } from '@applied/contracts/layout';
-import { freeLookOf, NO_LOOK } from '@applied/contracts/look';
+import { frameRadius, freeLookOf, NO_LOOK } from '@applied/contracts/look';
 import type { BrickFields } from '@applied/contracts/change';
 import { STROKE_MEDIUM, STROKE_PEN, strokeLook } from '@applied/contracts/stroke';
 import { pointsOf } from './stroke-shape.js';
 import { linesOf, stylesOf, type LineStyle } from './rich-edits.js';
 import { arrowDashOf, arrowTextPxOf, arrowWidthOf, type PageArrow } from './arrows.js';
+import { lineColorOf } from './gpu-layout.js';
 import { formOf } from './inspector-edits.js';
 import { inLayout, type LayoutParent, offersSize, shownSizes } from './layouts.js';
 import {
@@ -57,6 +59,9 @@ export type Common<T> = T | 'mixed';
  *   - fill, border, dashed, textSize, align: each property's common value, or 'mixed'
  *   - color:     the colour every brick and arrow selected has, or 'mixed'
  *                (docs/specs/diamond-and-colours.md)
+ *   - strokeColor: the colour the borders are drawn in, their own or their bricks', or 'mixed'
+ *                (docs/specs/stroke-colour.md)
+ *   - textColor: the texts' (and the arrows'), the pictures, which have none, left out
  *   - shape:     their common shape (SHAPE_RECTANGLE to SHAPE_DIAMOND), or 'mixed' (docs/specs/ellipse.md)
  *   - notes:     whether some brick is a note, which keeps its shape (the Shape row then hidden)
  *   - texts:     whether every brick is a free text, which has no fill, border nor shape
@@ -84,6 +89,8 @@ export interface InspectorState {
   name: string | undefined;
   fill: Common<number>;
   color: Common<number>;
+  strokeColor: Common<number>;
+  textColor: Common<number>;
   border: Common<number>;
   /** The borders' common width, in units (docs/specs/free-values.md). */
   borderWidth: Common<number>;
@@ -117,12 +124,14 @@ export interface InspectorState {
   layout: Common<number>;
   /** The rectangles' corners' radius in units (PILL_RADIUS for a pill), slant and points in
    * percents of the height (docs/specs/shape-settings.md, item 8; free-values.md): shown when
-   * every brick is a rectangle, today's values otherwise. */
+   * every brick is a rectangle (the radius, for frames too), today's values otherwise. */
   radius: Common<number>;
   slant: Common<number>;
   points: Common<number>;
   /** Whether every brick is a rectangle, which takes corners, a slant and points. */
   rectangles: boolean;
+  /** Whether every brick has corners to round: all rectangles, or all frames. */
+  rounded: boolean;
   /** The Shape place's choice they all have (docs/specs/inspector-per-element.md, item 2): an
    * index in SHAPE_FORMS, -1 for an outline of its own, or 'mixed'; `boxes` whether every brick
    * is a rectangle, an ellipse or a diamond, the only ones it turns into one another. */
@@ -238,6 +247,7 @@ export function inspectorStateOf(
     name: bricks.length === 1 ? (bricks[0]?.text.split('\n', 1)[0] ?? '').trim() : undefined,
     fill: common(bricks.map((brick) => brick.fill)),
     color: common([...bricks.map((brick) => brick.color), ...arrows.map((arrow) => arrow.color)]),
+    ...coloursOf(bricks, arrows),
     border: common(bricks.map((brick) => brick.border)),
     // In units, a half unit apart (docs/specs/free-values.md)
     borderWidth: common(bricks.map((brick) => borderHalves(brick.border, brick.borderWidth) / 2)),
@@ -280,6 +290,23 @@ export function inspectorStateOf(
   };
 }
 
+// The Stroke's and the Text's colours (docs/specs/stroke-colour.md): the borders drawn, or those
+// that would be when none is, and the texts'; a selection without any of them has its bricks' colour
+function coloursOf(
+  bricks: readonly BrickFields[],
+  arrows: readonly PageArrow[],
+): { strokeColor: Common<number>; textColor: Common<number> } {
+  const able = bricks.filter((brick) => hasStrokeColor(brick.shape) || brick.shape === SHAPE_IMAGE);
+  const drawn = able.filter((brick) => brick.border > 0);
+  const lined = [drawn, able, bricks].find((some) => some.length > 0) ?? bricks;
+  const written = [...bricks.filter((brick) => brick.shape !== SHAPE_IMAGE), ...arrows];
+
+  return {
+    strokeColor: common(lined.map(lineColorOf)),
+    textColor: common((written.length > 0 ? written : bricks).map(({ color }) => color)),
+  };
+}
+
 // The Layout section's values: the bricks' boxes, the strokes' left out
 function boxesOf(bricks: readonly BrickFields[]): {
   x: Common<number>;
@@ -317,20 +344,27 @@ const FILLED: ReadonlySet<number> = new Set([
   SHAPE_FRAME,
 ]);
 
-// The bricks' common outline and opacity (docs/specs/shape-settings.md, item 8)
+// The bricks' common outline (a frame's corners) and opacity (docs/specs/shape-settings.md, item 8)
 function looksOf(bricks: readonly BrickFields[]): {
   radius: Common<number>;
   slant: Common<number>;
   points: Common<number>;
   rectangles: boolean;
+  rounded: boolean;
   opacity: Common<number> | undefined;
 } {
   const rectangles = bricks.every((brick) => brick.shape === SHAPE_RECTANGLE);
+  const frames = bricks.every((brick) => brick.shape === SHAPE_FRAME);
   const looks = bricks.map((brick) => freeLookOf(brick.look ?? NO_LOOK));
 
   return {
     rectangles,
-    radius: rectangles ? common(looks.map((look) => look.radius)) : 8,
+    rounded: rectangles || frames,
+    radius: rectangles
+      ? common(looks.map((look) => look.radius))
+      : frames
+        ? common(looks.map((look) => frameRadius(look.radius)))
+        : 8,
     slant: rectangles ? common(looks.map((look) => look.slant)) : 0,
     points: rectangles ? common(looks.map((look) => look.points)) : 0,
     opacity: bricks.every((brick) => FILLED.has(brick.shape))

@@ -6,7 +6,7 @@
 import { fontOf } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import { CHUNK_SIZE, letteringOf, styleOf } from '@applied/contracts/chunk';
-import { INSTANCE_BYTES, FILL_OFFSET } from '../../src/board/gpu-layout.js';
+import { COLOR_OFFSET, INSTANCE_BYTES, FILL_OFFSET } from '../../src/board/gpu-layout.js';
 import { bricksMeeting } from '../../src/board/hit-test.js';
 import {
   HTML_TEXTS_OFF,
@@ -314,6 +314,29 @@ describe('HtmlTexts', () => {
     texts.update({ ...frame, version: '1' });
     expect(styleOfKey(1)?.fontFamily).toContain('Caveat');
     expect(styleOfKey(1)?.fontWeight).toBe('400');
+  });
+
+  // docs/specs/stroke-colour.md
+  it('writes a text in its own colour, not its border’s, baked or live', () => {
+    const { layer, texts, frame, element } = setUp([]);
+    const baked = chunk(0, 0, 0, [
+      [1, 100, 100, 200, 100, 'Suit'],
+      [2, 400, 100, 200, 100, 'Bordure'],
+    ]);
+    const bytes = new Uint8Array(baked.instances);
+    bytes[COLOR_OFFSET] = 6;
+    bytes[INSTANCE_BYTES + COLOR_OFFSET] = 6;
+    layer.addChunk({ ...baked, textColors: { index: Uint32Array.of(1), color: Uint8Array.of(2) } });
+    const colour = (id: number) => element(keyOf(id))?.style.color;
+
+    texts.update(frame);
+    const red = colour(1);
+    const blue = colour(2);
+    expect(red).not.toBe(blue);
+
+    layer.put(keyOf(1), 1, { ...fields(100, 100, 'Suit'), color: 2, strokeColor: 6 }, 0);
+    texts.update({ ...frame, version: '1' });
+    expect(colour(1)).toBe(blue);
   });
 
   it('waits for the font, and is removed with the board', () => {

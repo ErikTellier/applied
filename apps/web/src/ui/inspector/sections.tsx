@@ -290,7 +290,8 @@ function sizingOfField(
  *   - lock:        whether the ratio lock is offered (not for a free text)
  *   - turns:       whether the bricks turn (a frame does not): the angle's row
  *   - original:    a picture's Original proportions, pressed
- *   - corners:     whether a rectangle's corners, slant and points are offered here
+ *   - corners:     whether a rectangle's corners, slant and points, or a frame's corners, are
+ *                  offered here
  *
  * Returns: W and H (a free text's H reading Auto, its W Auto when it follows its text), the ratio
  *          lock, X and Y (a layout's child's and frame's W and H with how they are sized, and
@@ -320,7 +321,8 @@ export function LayoutSection({
   const form = typeof state.form === 'number' ? SHAPE_FORMS[state.form] : undefined;
   const figure = form?.figure ?? FIGURE_NONE;
   const outlined = corners && state.rectangles && state.form !== DOT_FORM;
-  const rounded = outlined && figureRounds(figure);
+  const rounded =
+    (outlined && figureRounds(figure)) || (corners && state.rounded && !state.rectangles);
   const slanted = outlined && figure === FIGURE_NONE;
 
   return (
@@ -803,22 +805,19 @@ export function ShadowSection({
  *
  * Args:
  *   - state, edit: the panel's
- *   - colour:  whether the border has a colour of its own to set (a picture's; a box's follows its
- *              fill)
  *   - styles:  whether its style is offered (solid, dashed; dotted to come)
  *
- * Returns: the border's width (any half unit, its presets behind the chevron) and style, − taking
- *          it away; with none, + alone in its title
+ * Returns: the border's colour, − beside it taking the border away, its width (any half unit, its
+ *          presets behind the chevron) and its style; with none, + alone in its title. Its colour is
+ *          its own (docs/specs/stroke-colour.md)
  */
 export function StrokeSection({
   state,
   edit,
-  colour = false,
   styles = true,
 }: {
   state: InspectorState;
   edit: Edit;
-  colour?: boolean;
   styles?: boolean;
 }): ReactElement {
   const none = state.borderWidth === 0;
@@ -835,27 +834,19 @@ export function StrokeSection({
               edit('borderWidth', BORDER_HALVES[BORDER_THIN] / 2);
             }}
           />
-        ) : colour ? undefined : (
-          <IconButton
-            label="Remove the stroke"
-            icon={<MinusIcon />}
-            press={() => {
-              edit('borderWidth', 0);
-            }}
-          />
-        )
+        ) : undefined
       }
     >
-      {!none && colour && (
+      {!none && (
         <ColourRow
           label="Stroke colour"
           field="color"
-          value={state.color}
+          value={state.strokeColor}
           entries={COLORS}
           palette="Colours"
           prefix="Colour"
           set={(paint) => {
-            edit('color', paint);
+            edit('strokeColor', paint);
           }}
           remove={{
             label: 'Remove the stroke',
@@ -998,12 +989,12 @@ export function TextSection({
       label="Text colour"
       field="color"
       kind="text"
-      value={state.color}
+      value={state.textColor}
       entries={TEXT_COLORS}
       palette="Colours"
       prefix="Colour"
       set={(paint) => {
-        edit('color', paint);
+        edit('textColor', paint);
       }}
     />
   );

@@ -5,6 +5,7 @@
 // fixtures/cloud/demo (categories from its folders, an icon met twice kept once, its SVG cleaned).
 // Run by `node --test`, with no dependency.
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -144,5 +145,23 @@ describe('cloudPackOf', () => {
     assert.match(svg, /^<svg [^>]*viewBox="0 0 48 48"/);
     assert.match(svg, /id="fade"/);
     assert.match(svg, /M12\.123 24L36\.988 24/);
+  });
+});
+
+describe('icon-names.txt', () => {
+  it('holds the name of every icon of the sets, for the server', () => {
+    const root = join(here, '..');
+    const names = readdirSync(root)
+      .filter((file) => /^(icons|logos|cloud-[a-z0-9]+)\.json$/.test(file))
+      .flatMap((file) => JSON.parse(readFileSync(join(root, file), 'utf8')).icons)
+      .map(({ n }) => n);
+    const listed = readFileSync(
+      join(root, '..', '..', 'crates', 'applied-server', 'src', 'agents', 'icon-names.txt'),
+      'utf8',
+    )
+      .trim()
+      .split('\n');
+
+    assert.deepEqual(listed, [...new Set(names)].sort());
   });
 });

@@ -46,6 +46,7 @@ import {
   isImageHash,
   TEXT_SIZES,
   hasImageFill,
+  hasStrokeColor,
   isLineHeight,
   isShadow,
   isSizing,
@@ -157,6 +158,9 @@ export interface BrickFields {
   sizing?: number;
   imageFit?: number;
   dotted?: boolean;
+  /** The border's own colour, a paint (docs/specs/stroke-colour.md), absent or null for one that
+   * follows `color`. */
+  strokeColor?: number | null;
 }
 
 /**
@@ -181,16 +185,26 @@ export interface BrickFields {
  * fill opacity a filled shape's, and a rectangle or an ellipse may be 8 a side
  * (docs/specs/shape-settings.md); a stroke, an image and an icon have no rich text
  * (docs/specs/rich-text.md); a rectangle (its figures too), an ellipse and a diamond may hold a
- * picture, as their fill, and its fit (docs/specs/shadow-and-image-fill.md).
- * The text, the points, the angle, the image, the inside, the layout, the look, the rich flag and
- * the image fit are checked only when given (an update may leave them).
+ * picture, as their fill, and its fit (docs/specs/shadow-and-image-fill.md); only a brick with a
+ * border and a text has a border's colour of its own (docs/specs/stroke-colour.md).
+ * The text, the points, the angle, the image, the inside, the layout, the look, the rich flag, the
+ * image fit and the border's colour are checked only when given (an update may leave them).
  */
 export function brickRule(
   brick: Pick<BrickFields, 'width' | 'height' | 'fill' | 'border' | 'shape'> &
     Partial<
       Pick<
         BrickFields,
-        'text' | 'points' | 'angle' | 'image' | 'inside' | 'layout' | 'look' | 'rich' | 'imageFit'
+        | 'text'
+        | 'points'
+        | 'angle'
+        | 'image'
+        | 'inside'
+        | 'layout'
+        | 'look'
+        | 'rich'
+        | 'imageFit'
+        | 'strokeColor'
       >
     >,
   was?: number,
@@ -199,6 +213,10 @@ export function brickRule(
   // those shapes may hold a hash, and an image fit
   if (brick.imageFit !== undefined && brick.imageFit !== 0 && !hasImageFill(brick.shape)) {
     return 'only a rectangle, an ellipse or a diamond has an image fit';
+  }
+
+  if ((brick.strokeColor ?? null) !== null && !hasStrokeColor(brick.shape)) {
+    return 'this brick has no colour of its own for its border';
   }
 
   if (brick.inside !== undefined && brick.inside !== 0 && brick.shape !== SHAPE_CARD) {
@@ -581,6 +599,7 @@ const FIELDS: { [K in keyof BrickFields]-?: (value: unknown, path: string) => Br
 
     return value;
   },
+  strokeColor: (value, path) => (value === null ? null : integer(value, path, MAX_PAINT)),
 };
 
 // A line height (docs/specs/figma-like-pocs.md): 0 for the default, else 100 to 200 percent
@@ -763,7 +782,9 @@ export function parseFields(value: unknown, path: string, all: boolean): Partial
         name === 'shadow' ||
         name === 'sizing' ||
         name === 'imageFit' ||
-        name === 'dotted'
+        name === 'dotted' ||
+        // Nor a border's colour of its own: it follows the brick's (stroke-colour.md)
+        name === 'strokeColor'
       ) {
         continue;
       }
@@ -804,6 +825,11 @@ export function parseFields(value: unknown, path: string, all: boolean): Partial
     fields.dashed = true;
   } else if (fields.dotted === undefined && fields.dashed !== undefined && !all) {
     fields.dotted = false;
+  }
+
+  // A create with no border's colour leaves the field out, as every other value of today's look
+  if (all && fields.strokeColor === null) {
+    delete fields.strokeColor;
   }
 
   const rule = all ? brickRule(fields as BrickFields) : undefined;
