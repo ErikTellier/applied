@@ -283,6 +283,7 @@ come later without changing the shell.
   history drives Back (the page's button, shown while it leads somewhere, and Alt+Left) and
   Forward (Alt+Right). A page opens at the view it had in this window, else at the view kept in
   the file, else at its opening view (an empty page: its region's origin at the top left, 100 %).
+  Since 2026-12-16 only Back and Forward do so: a page opened is shown whole (`zoom-menu.md`).
 - **History:** one history a page; the notebook's changes are steps of the page shown, undone and
   redone by their own requests. Adding a page is a step of the new page; deleting the page shown
   opens the page before it, which keeps the step.

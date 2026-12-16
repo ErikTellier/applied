@@ -80,7 +80,7 @@ import { BoardGrid } from './board-grid.js';
 import type { NotebookPage } from '../api/notebook.js';
 import { DEFAULT_LOOK, mix, pageLook, type PageLook } from './page-look.js';
 import { BoardTexts } from './board-texts.js';
-import { cutPreview, loadPreview, TILE_PX } from './board-tiles.js';
+import { cutPreview, loadPreview } from './board-tiles.js';
 import { installBrickFont, type BrickFont } from './brick-font.js';
 import { openingView, visibleRect, type View, type Viewport } from './camera.js';
 import {
@@ -128,9 +128,6 @@ export const ARROWS_MARK = 'board:arrows';
 
 // The time a frame may spend uploading chunks: well within its 16.7 ms
 const UPLOAD_BUDGET_MS = 4;
-
-// The GPU memory of a preview tile with its mipmaps (a third more)
-const TILE_GPU_BYTES = (TILE_PX * TILE_PX * 4 * 4) / 3;
 
 /**
  * RenderStats
@@ -1169,7 +1166,7 @@ export class BoardRenderer {
       const sprite = this.tiles.get(chunkKey(cx, cy));
 
       if (sprite) {
-        this.place(sprite, cx, cy, viewport, CHUNK_SIZE / TILE_PX);
+        this.place(sprite, cx, cy, viewport, CHUNK_SIZE / sprite.texture.width);
         drawnTiles += 1;
       }
     }
@@ -1692,8 +1689,7 @@ export class BoardRenderer {
 
     // The previous atlas's tiles, if any, and the texture they share
     const old = [...this.tiles.values()];
-    this.stats.gpuBytes -= old.length * TILE_GPU_BYTES;
-    this.stats.tileBytes = 0;
+    this.stats.gpuBytes -= this.stats.tileBytes;
     this.tiles.clear();
     old[0]?.texture.source.destroy();
 
@@ -1708,8 +1704,10 @@ export class BoardRenderer {
       this.tiles.set(chunkKey(cx, cy), sprite);
     }
 
-    this.stats.gpuBytes += this.tiles.size * TILE_GPU_BYTES;
-    this.stats.tileBytes = this.tiles.size * TILE_GPU_BYTES;
+    // The atlas's GPU memory, with its mipmaps (a third more)
+    const { pixelWidth, pixelHeight } = atlas.source;
+    this.stats.tileBytes = (pixelWidth * pixelHeight * 4 * 4) / 3;
+    this.stats.gpuBytes += this.stats.tileBytes;
     this.previewSettled = true;
     this.requestFrame();
   }
