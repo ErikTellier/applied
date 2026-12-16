@@ -1,7 +1,7 @@
 # The page tree, Figma-like: the inspector's sections
 
-- **Status:** Proposed (2026-12-16). Direction B chosen by the user the same day ("B, les
-  sections"); this spec waits for approval.
+- **Status:** Built (2026-12-16), on `feature/tree-figma`; direction B chosen ("B, les sections")
+  and the spec approved ("Oui, code-le") by the user the same day. See As built.
 - **Depends on:** `page-tree.md`, `page-tree-nesting.md` and `page-tree-sections.md` (the tree's
   behaviour, kept whole), `inspector-figma.md` (the style followed), `interface-shell.md`.
 - **Design:** https://claude.ai/artifact/1csWopyQ6NYVwU9qRKVb7H, row "B. The inspector's sections":
@@ -110,3 +110,26 @@ Sizes are in pixels. "Grey" is the inspector's `#6b7280`, "line" its `#eceef1`.
   project, board), scrolling with the pinned rows, a deep branch with long names, the tree hidden
   and shown again.
 - No rendering path is touched, so no bench run.
+
+## As built
+
+- **Names at 12,** as proposed: read in the running app at 1440 x 900 beside the inspector. One
+  value to change (`font-size` of `.page-tree`, and `.page-tree-subfolder`'s) if 13 is wanted.
+- **The pages above the open one** are in the regular weight (500 before), as on the canvas: the
+  open page is the only row set apart.
+- **The counts on a tinted row** (under the pointer, open, or taking a drop) are in the inspector's
+  darker grey (`#4b5563`), since `#6b7280` falls under 4.5:1 there.
+- **The keyboard's ring** is an outline rather than an inner shadow, so that the guides pass under
+  it.
+- **Dropping between two folders:** the space there is now the two blocks' padding. A drop
+  released in it goes where the line is; before, that gap counted as the space below the last row
+  and sent the dragged page or folder to the end of the tree. The only change of behaviour.
+- **A drag's depth** follows the new indent: a level starts every 16 px. The e2e test that drops a
+  page under another aimed at 40 px, now the very start of the next level: it aims at 32, and
+  expects the same result.
+- **The shared menu's submenu mark** is a chevron icon in place of the "›" letter.
+- **Checked in the running app,** with the gallery: the states of item 8, the menus (page with its
+  submenu, folder, project, New page, board, a deletion's question), the pinned rows, a deep branch,
+  a long name, the tree hidden and shown. The drag was played by events sent to the page, not by a
+  real mouse.
+- No rendering path touched, so no bench run.

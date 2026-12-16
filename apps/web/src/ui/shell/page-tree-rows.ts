@@ -16,13 +16,13 @@ import {
   type PageTarget,
 } from '../../board/notebook.js';
 
-/** How far a level of pages is indented, in pixels (docs/specs/page-tree-sections.md: 18). */
-export const TREE_INDENT_PX = 18;
+/** How far a level of pages is indented, in pixels (docs/specs/page-tree-figma.md). */
+export const TREE_INDENT_PX = 16;
 
 /** The left padding of a section's title and of its first level of pages, in pixels. */
 export const TREE_PAD_PX = 8;
 
-// Half a page's icon (16 px) less half a guide line (2 px): the line runs under the icon's middle
+// Half a page's icon (16 px) less the guide line (1 px): the line runs under the icon's middle
 const BRANCH_LINE_OFFSET_PX = 7;
 
 /** The colour names of the palette, in its order, for the folders' swatches. */
@@ -207,8 +207,8 @@ export function levelIndent(level: number): number {
  *          one under the icon of each page above it, the outermost first; none for a folder, nor
  *          for a page right under its folder, which has no parent page
  * Purpose: an open page's subpages hang from a light grey line under its icon, at every depth
- *          (docs/specs/page-tree-sections.md, revision 2); the row's own guide, the last, is the
- *          one drawn blue beside the open page
+ *          (docs/specs/page-tree-sections.md, revision 2); all of them alike, the open page's
+ *          too (docs/specs/page-tree-figma.md, item 7)
  */
 export function guideLines(rows: readonly TreeRow[]): number[][] {
   return rows.map((row) => {

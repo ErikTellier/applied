@@ -54,9 +54,9 @@ export const FolderIcon = ({
   </TreeIcon>
 );
 
-/** The header's search (Ctrl+K), 15 px. */
+/** The header's search (Ctrl+K), 16 px. */
 export const TreeSearchIcon = (): ReactElement => (
-  <TreeIcon size={15} width={2}>
+  <TreeIcon size={16} width={1.8}>
     <path d="M11 4a7 7 0 100 14 7 7 0 000-14zM20 20l-3.5-3.5" />
   </TreeIcon>
 );
@@ -64,18 +64,18 @@ export const TreeSearchIcon = (): ReactElement => (
 /**
  * TreePlusIcon
  *
- * Args:    size: in pixels (15 in the header, 13 on a row)
+ * Args:    size: in pixels (16 in the header, 14 on a row)
  * Returns: a +
  */
-export const TreePlusIcon = ({ size = 15 }: { size?: number }): ReactElement => (
-  <TreeIcon size={size} width={2}>
+export const TreePlusIcon = ({ size = 16 }: { size?: number }): ReactElement => (
+  <TreeIcon size={size} width={1.8}>
     <path d="M12 5v14M5 12h14" />
   </TreeIcon>
 );
 
-/** A row's "⋯", 13 px. */
+/** A row's "⋯", 14 px. */
 export const TreeMoreIcon = (): ReactElement => (
-  <svg aria-hidden="true" width={13} height={13} viewBox="0 0 24 24" fill="currentColor">
+  <svg aria-hidden="true" width={14} height={14} viewBox="0 0 24 24" fill="currentColor">
     <circle cx="5" cy="12" r="1.8" />
     <circle cx="12" cy="12" r="1.8" />
     <circle cx="19" cy="12" r="1.8" />
@@ -84,8 +84,15 @@ export const TreeMoreIcon = (): ReactElement => (
 
 /** The chevron of a folder or a page with subpages: points right, turned down when open. */
 export const TreeFoldIcon = (): ReactElement => (
-  <TreeIcon size={11} width={2.4}>
+  <TreeIcon size={12} width={2}>
     <path d="M9 6l6 6-6 6" />
+  </TreeIcon>
+);
+
+/** The header's chevron after the project's name: it opens a menu. */
+export const TreeMenuIcon = (): ReactElement => (
+  <TreeIcon size={12} width={2}>
+    <path d="M6 9l6 6 6-6" />
   </TreeIcon>
 );
 

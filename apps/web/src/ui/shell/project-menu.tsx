@@ -18,6 +18,7 @@ import {
   UpdateIcon,
 } from '../icons.js';
 import { ListMenu, type MenuEntry } from '../list-menu.js';
+import { TreeMenuIcon } from './tree-icons.js';
 
 /** What About says of the update, after the version (as File's About said it). */
 export const UPDATE_WORDS: Record<AppUpdate['state'], string> = {
@@ -131,6 +132,7 @@ export function ProjectMenu({
           A
         </span>
         <span className="page-tree-project-name">{name}</span>
+        <TreeMenuIcon />
       </button>
       {menu && <ListMenu x={menu.x} y={menu.y} label="Project" entries={entries} onClose={close} />}
     </div>
