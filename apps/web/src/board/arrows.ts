@@ -33,6 +33,7 @@ import {
   SIDE_S,
   SIDE_W,
   LABEL_MIDDLE,
+  NO_ARROW_ORDER,
   bendsOf,
   groupsOf,
   textOf,
@@ -59,6 +60,7 @@ import {
   routeWindow,
   type RouteEnd,
 } from './arrow-route.js';
+import { OVER_ALL } from './depth.js';
 import { angleAt, INSTANCE_BYTES, lookAt, shapeAt } from './gpu-layout.js';
 import { keyOf } from './live-layer.js';
 import type { Rect } from './rect.js';
@@ -86,7 +88,7 @@ export const ARROW_RADIUS = 8;
  * that chunk's corner; the flags: dashed (1), selected (2, drawn in the selection's colour), the
  * colour's index in the board's paints (bits 2–9, docs/specs/free-values.md), dotted (1024), the
  * end's head (2048: the line's phase falls from its tip, it rises from the start's). */
-export const ARROW_INSTANCE_FLOATS = 14;
+export const ARROW_INSTANCE_FLOATS = 15;
 
 /** The kinds of instances: a straight piece, a corner (a quarter circle), a head, nothing, a
  * curve's quadratic piece. A head's instance holds its kind in the phase's float (aMore.z), its
@@ -146,6 +148,8 @@ export interface Label {
   low: number;
   high: number;
   length: number;
+  /** Its arrow's place among the bricks, undefined for over them all. */
+  order: number | undefined;
 }
 
 /**
@@ -559,6 +563,8 @@ export class ArrowStore {
   // column); the routes longer than the column holds, by slot; the array the last routeBase()
   // read a slot's route from
   private readonly bends = new Map<number, Float64Array>();
+  // The arrows with a place among the bricks (docs/specs/layouts-without-limits.md): few
+  private readonly orders = new Map<number, number>();
   private readonly longRoutes = new Map<number, Float64Array>();
   private routeData: Float64Array = this.routes;
   // The polyline the last pathOf() read a slot's line from: its route, or its curve flattened
@@ -1488,10 +1494,13 @@ export class ArrowStore {
    * arrowAt
    *
    * Args:    x, y: a board point; reach: how far from a line it may be, in board units
+   *          under: the order of the brick seen on top there, asked for once an arrow with a place
+   *          among the bricks is met: it is under it, and not met there
    * Returns: the key of the arrow whose line, as wide as it is drawn, or a wide line's head, is
    * nearest the point within `reach`, the one drawn last on a tie (two lines under the point); undefined when none is
    */
-  arrowAt(x: number, y: number, reach: number): string | undefined {
+  arrowAt(x: number, y: number, reach: number, under?: () => number): string | undefined {
+    let top: number | undefined;
     const draft = this.byRef.get(DRAFT_KEY);
     let found: number | undefined;
     let nearest = reach;
@@ -1513,6 +1522,12 @@ export class ArrowStore {
           : Math.min(this.distanceTo(slot, x, y, nearest), this.headsDistance(slot, x, y, nearest));
 
       if (distance <= nearest) {
+        const order = this.orders.get(slot);
+
+        if (order !== undefined && under && (top ??= under()) > order) {
+          continue;
+        }
+
         nearest = distance;
         found = slot;
       }
@@ -1882,6 +1897,12 @@ export class ArrowStore {
       fields.dotted = true;
     }
 
+    const order = this.orders.get(slot);
+
+    if (order !== undefined) {
+      fields.order = order;
+    }
+
     return fields;
   }
 
@@ -1916,6 +1937,7 @@ export class ArrowStore {
     this.setGroups(slot, fields.groups);
 
     this.setBends(slot, fields.bends);
+    this.setOrder(slot, fields.order ?? undefined);
   }
 
   // A slot's groups: kept apart only when there are some
@@ -1951,6 +1973,15 @@ export class ArrowStore {
       this.texts.delete(slot);
     } else {
       this.texts.set(slot, text);
+    }
+  }
+
+  // A slot's place among the bricks: kept apart only for the few that have one
+  private setOrder(slot: number, order: number | undefined): void {
+    if (order === undefined) {
+      this.orders.delete(slot);
+    } else {
+      this.orders.set(slot, order);
     }
   }
 
@@ -2028,6 +2059,8 @@ export class ArrowStore {
     );
 
     this.setBends(slot, bendsOf(snapshot, i));
+    const order = snapshot.orders[i] ?? NO_ARROW_ORDER;
+    this.setOrder(slot, order === NO_ARROW_ORDER ? undefined : order);
   }
 
   // An end's brick: by id, by reference, or none (a free end)
@@ -2130,6 +2163,7 @@ export class ArrowStore {
     this.setHost(slot, 0, undefined, false);
     this.setHost(slot, 1, undefined, false);
     this.bends.delete(slot);
+    this.orders.delete(slot);
     this.texts.delete(slot);
     this.groups.delete(slot);
     this.dropLabel(slot);
@@ -2272,12 +2306,14 @@ export class ArrowStore {
         low: 0,
         high: 0,
         length: 0,
+        order: undefined,
       };
       this.labels.set(slot, label);
       this.largestLabel = Math.max(this.largestLabel, layout.fontSize);
     }
 
     label.color = this.colors[slot] ?? 0;
+    label.order = this.orders.get(slot);
 
     const points = this.pathOf(slot);
     const base = this.pathBase;
@@ -2825,6 +2861,7 @@ export class ArrowStore {
             this.selected.has(slot),
             cut,
             this.colors[slot] ?? 0,
+            this.orders.get(slot),
           )
         : 0;
 
@@ -3014,6 +3051,8 @@ export function sameArrow(a: PageArrow | null, b: PageArrow | null): boolean {
 let emitted = 0;
 let cellX = 0;
 let cellY = 0;
+// The arrow's order among the bricks (docs/specs/layouts-without-limits.md), OVER_ALL for none
+let arrowOrder = OVER_ALL;
 let originX = 0;
 let originY = 0;
 let lineWidth = 0;
@@ -3057,6 +3096,7 @@ function put(
   scratch[at + 11] = extra2;
   scratch[at + 12] = cellX;
   scratch[at + 13] = cellY;
+  scratch[at + 14] = arrowOrder;
   emitted += 1;
 }
 
@@ -3075,6 +3115,7 @@ function emit(
   selected: boolean,
   cut: boolean,
   color: number,
+  order: number | undefined,
 ): number {
   if (n < 2) {
     return 0;
@@ -3090,6 +3131,7 @@ function emit(
     ((color & 255) << 2) |
     (dotted ? DOTTED_FLAG : 0);
   dotPeriod = 0;
+  arrowOrder = order ?? OVER_ALL;
   cellX = Math.floor((route[base] ?? 0) / CHUNK_SIZE);
   cellY = Math.floor((route[base + 1] ?? 0) / CHUNK_SIZE);
   originX = cellX * CHUNK_SIZE;

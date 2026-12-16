@@ -161,6 +161,13 @@ export interface BrickFields {
   /** The border's own colour, a paint (docs/specs/stroke-colour.md), absent or null for one that
    * follows `color`. */
   strokeColor?: number | null;
+  /** The frame holding it (docs/specs/layouts-without-limits.md, step 2): its id, or in a change
+   * the reference of a frame the same batch creates; absent or null for none. The brick is its
+   * child wherever it lies, and drawn over it. */
+  parent?: number | string | null;
+  /** Whether a layout leaves it where it is, its place kept from the frame's corner: a child that
+   * takes no slot and makes the frame no larger; absent or false for one placed by the layout. */
+  absolute?: boolean;
 }
 
 /**
@@ -582,6 +589,19 @@ const FIELDS: { [K in keyof BrickFields]-?: (value: unknown, path: string) => Br
     return value;
   },
   strokeColor: (value, path) => (value === null ? null : integer(value, path, MAX_PAINT)),
+  parent: (value, path) =>
+    value === null
+      ? null
+      : typeof value === 'string'
+        ? reference(value, path)
+        : brickId(value, path),
+  absolute: (value, path) => {
+    if (typeof value !== 'boolean') {
+      throw new ChangeError(path, 'not a boolean');
+    }
+
+    return value;
+  },
 };
 
 // A line height (docs/specs/figma-like-pocs.md): 0 for the default, else 100 to 200 percent
@@ -766,7 +786,10 @@ export function parseFields(value: unknown, path: string, all: boolean): Partial
         name === 'imageFit' ||
         name === 'dotted' ||
         // Nor a border's colour of its own: it follows the brick's (stroke-colour.md)
-        name === 'strokeColor'
+        name === 'strokeColor' ||
+        // Nor a frame: it lies on the board (layouts-without-limits.md)
+        name === 'parent' ||
+        name === 'absolute'
       ) {
         continue;
       }
@@ -812,6 +835,15 @@ export function parseFields(value: unknown, path: string, all: boolean): Partial
   // A create with no border's colour leaves the field out, as every other value of today's look
   if (all && fields.strokeColor === null) {
     delete fields.strokeColor;
+  }
+
+  // Nor one in no frame, or placed by its layout as every other child
+  if (all && fields.parent === null) {
+    delete fields.parent;
+  }
+
+  if (all && fields.absolute === false) {
+    delete fields.absolute;
   }
 
   const rule = all ? brickRule(fields as BrickFields) : undefined;
@@ -914,6 +946,7 @@ const ARROW_FIELDS = [
   'textPx',
   'lineHeight',
   'dotted',
+  'order',
 ] as const;
 
 /**
@@ -988,7 +1021,14 @@ export function parseArrowFields(
       }
 
       // Nor the POCs' values: today's look, the fields absent (figma-like-pocs.md)
-      if (name === 'lineWidth' || name === 'textPx' || name === 'lineHeight' || name === 'dotted') {
+      // nor a place of its own in the bricks' order: over them all (layouts-without-limits.md)
+      if (
+        name === 'lineWidth' ||
+        name === 'textPx' ||
+        name === 'lineHeight' ||
+        name === 'dotted' ||
+        name === 'order'
+      ) {
         continue;
       }
 
@@ -1061,6 +1101,10 @@ export function parseArrowFields(
       case 'dotted':
         fields.dotted = FIELDS.dotted(received, at) ?? false;
         break;
+      // Its place among the bricks, null for over them all (docs/specs/layouts-without-limits.md)
+      case 'order':
+        fields.order = received === null ? null : integer(received, at, MAX_ORDER);
+        break;
       case 'heads': {
         // Bit 0 a head at the start, bit 1 at the end: Arrow heads, unless named apart
         const bits = integer(received, at, 3);
@@ -1089,6 +1133,11 @@ export function parseArrowFields(
         );
         break;
     }
+  }
+
+  // A create over every brick leaves the order out, as every arrow before
+  if (all && fields.order === null) {
+    delete fields.order;
   }
 
   if (all) {

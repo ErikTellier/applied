@@ -115,7 +115,7 @@ void main() {
   }
   gl_Position = vec4(
     (uProjectionMatrix * model * vec3(corner, 1.0)).xy,
-    textDepth(aRank),
+    aRank < 0.0 ? -1.0 : textDepth(aRank),
     1.0
   );
   vUv = mix(uv.xy, uv.zw, aPosition);
@@ -271,15 +271,14 @@ function colourGroup(palette: number, color: number): UniformGroup {
  * createGlyphMesh
  *
  * Args:    kit: the shared program and quad; atlas: the font's distance fields; glyphs: the instances,
- *          GLYPH_FLOATS floats each (text-glyphs.ts); depthTest: whether the glyphs are hidden
- *          where a later brick covers them (a brick's text), or drawn over everything (a label)
+ *          GLYPH_FLOATS floats each (text-glyphs.ts);  their rank that of their
+ *          brick (OVER_ALL for a label drawn over everything), hidden where a later brick covers them
  * Returns: one instanced draw of the glyphs, in the chunk's coordinates, not writing depth
  */
 export function createGlyphMesh(
   kit: GlyphsKit,
   atlas: TextureSource,
   glyphs: Float32Array<ArrayBuffer>,
-  depthTest = true,
 ): Mesh<Geometry, Shader> {
   const buffer = new Buffer({ data: glyphs, usage: BufferUsage.VERTEX | BufferUsage.STATIC });
   const instance = (format: 'float32x4' | 'float32x3' | 'float32', offset: number) => ({
@@ -311,7 +310,7 @@ export function createGlyphMesh(
     },
   });
   const state = State.for2d();
-  state.depthTest = depthTest;
+  state.depthTest = true;
   state.depthMask = false;
 
   return new Mesh({ geometry, shader, state });

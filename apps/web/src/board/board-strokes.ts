@@ -52,7 +52,7 @@ void main() {
   vec2 corner = aCentre + aNormal * 2.0 * side * (halfWidth + pixel);
   gl_Position = vec4(
     (uProjectionMatrix * model * vec3(corner, 1.0)).xy,
-    brickDepth(depthRank(aRank, false)),
+    brickDepth(aRank),
     1.0
   );
 

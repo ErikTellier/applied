@@ -19,6 +19,7 @@ use serde_json::{Map, Value, json};
 
 use crate::arrows::{read_arrows, write_seed_arrows};
 use crate::bake::bake_board;
+use crate::containers::contained;
 use crate::db::{DbError, next_value};
 use crate::notebook::{notebook_json, reset_notebook};
 use crate::thumbs::{bake_thumbs_on, read_portals};
@@ -204,7 +205,8 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
              border_width, -- 0, its preset's, for one before the free widths
              text_px, -- 0, its preset's, for one before the free text sizes
              font, line_height, shadow, sizing, image_fit, -- 0, none, for one before the POCs
-             stroke_color -- null, its colour's, for one before the borders' own colours
+             stroke_color, -- null, its colour's, for one before the borders' own colours
+             parent, absolute -- null and 0, in no frame, for one before the containers
              FROM brick_change WHERE seq > ?1 GROUP BY brick_id ORDER BY brick_id",
         )?
         .query_map([baked], |row| {
@@ -302,6 +304,16 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
                 // A border's own colour, only when it has one (docs/specs/stroke-colour.md)
                 if let Some(color) = row.get::<_, Option<i64>>(35)? {
                     fields.insert("strokeColor".into(), json!(color));
+                }
+
+                // The frame it is in, and whether it keeps its place in its layout, only when so
+                // (docs/specs/layouts-without-limits.md)
+                if let Some(parent) = row.get::<_, Option<i64>>(36)? {
+                    fields.insert("parent".into(), json!(parent));
+                }
+
+                if row.get::<_, i64>(37)? != 0 {
+                    fields.insert("absolute".into(), json!(true));
                 }
             }
 
@@ -538,6 +550,11 @@ pub fn arrow_json(arrow: &ArrowFields) -> Value {
         if arrow.dotted {
             fields.insert("dotted".into(), json!(true));
         }
+
+        // Its place among the bricks, only when it has one (docs/specs/layouts-without-limits.md)
+        if let Some(order) = arrow.order {
+            fields.insert("order".into(), json!(order));
+        }
     }
 
     value
@@ -679,21 +696,25 @@ pub fn replace_bricks(
         step(name, started.elapsed().as_secs_f64() * 1000.0);
         started = std::time::Instant::now();
     };
+    // What lies in a frame is in it, as in a board made before the containers
+    // (docs/specs/layouts-without-limits.md)
+    let contained = contained(bricks);
+    let bricks = contained.as_ref().unwrap_or(bricks);
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     transaction.execute_batch(
         "DELETE FROM brick; DELETE FROM brick_change; DELETE FROM arrow; DELETE FROM arrow_change;
          DELETE FROM board_arrows; DELETE FROM board_chunk; DELETE FROM board_preview;
          DELETE FROM board_preview_dirty; DELETE FROM board; DELETE FROM inside_thumb;
          DELETE FROM sqlite_sequence WHERE name IN ('brick', 'arrow');
-         UPDATE meta SET value = 0 WHERE key = 'change_seq';
+         UPDATE meta SET value = 0 WHERE key IN ('change_seq', 'containers_due');
          DROP INDEX brick_cell_idx; DROP INDEX brick_ord_idx;",
     )?;
     done("emptied");
 
     {
         let mut insert = transaction.prepare(
-            "INSERT INTO brick (id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image, inside, inside_scale, layout, look, rich, border_width, text_px, font, line_height, shadow, sizing, image_fit, stroke_color, cell_x, cell_y)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35)",
+            "INSERT INTO brick (id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image, inside, inside_scale, layout, look, rich, border_width, text_px, font, line_height, shadow, sizing, image_fit, stroke_color, parent, absolute, cell_x, cell_y)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37)",
         )?;
 
         for i in 0..bricks.len() {
@@ -733,6 +754,8 @@ pub fn replace_bricks(
                 bricks.sizing[i],
                 bricks.image_fit[i],
                 bricks.stroke_color[i],
+                (bricks.parent[i] != 0).then_some(bricks.parent[i]),
+                bricks.absolute[i],
                 cell_of(x),
                 cell_of(y),
             ])?;

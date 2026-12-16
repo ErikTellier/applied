@@ -304,8 +304,12 @@ export function droppedPlace(
  * Returns: the copy: the same shape, size and style, no text
  */
 export function copyOf(fields: BrickFields, x: number, y: number): BrickFields {
-  // On top of the board, as a brick drawn is (docs/specs/stacking-order.md)
-  return { ...fields, x, y, text: '', order: ORDER_TOP };
+  // On top of the board, as a brick drawn is (docs/specs/stacking-order.md), in the frame it lands
+  // in (docs/specs/layouts-without-limits.md, item 7)
+  const copy = { ...fields, x, y, text: '', order: ORDER_TOP };
+  delete copy.parent;
+  delete copy.absolute;
+  return copy;
 }
 
 /**

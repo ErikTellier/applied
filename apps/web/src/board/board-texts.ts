@@ -34,7 +34,6 @@ import {
   type GlyphsKit,
 } from './board-glyphs.js';
 import type { BrickFont } from './brick-font.js';
-import { depthRank } from './depth.js';
 import type { ChunkExtras } from '@applied/contracts/chunk';
 import {
   extraIndexAt,
@@ -544,9 +543,8 @@ export class BoardTexts {
         continue;
       }
 
-      // A frame's title in the frames' band, just in front of its frame (depth.ts)
       const shape = shapeAt(bytes, i);
-      const rank = depthRank(chunk.order[i] ?? 0, shape === SHAPE_FRAME);
+      const rank = chunk.order[i] ?? 0;
       const color = textColorAt(bytes, i, textColors);
       const angle = angleAt(shorts, at / (INSTANCE_BYTES / 4));
       const from = out.length;
@@ -706,7 +704,7 @@ export class BoardTexts {
           glyphs.glyphs[at + 3] ?? 0,
           glyphs.glyphs[at + GLYPH_U0] ?? 0,
           ...glyphs.glyphs.subarray(at + GLYPH_U0 + 1, at + GLYPH_RANK),
-          depthRank(brick.rank, fields.shape === SHAPE_FRAME),
+          brick.rank,
           // Turned about the brick's centre (docs/specs/rotation.md); a frame's title grown
           // about its corner (docs/specs/text-sharpness.md)
           ...(fields.shape === SHAPE_FRAME

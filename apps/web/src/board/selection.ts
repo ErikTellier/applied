@@ -14,7 +14,7 @@
 // dropped near the line between their neighbours; docs/specs/arrow-heads-and-curves.md, Key
 // functionality 3). The brick hovered or selected alone shows its quick-connect handles, a press
 // on one starting a quick connect that the engine carries out (docs/specs/quick-connect.md).
-import { LayoutOverflow, type LayoutParent, shownSizes } from './layouts.js';
+import { type LayoutParent, shownSizes } from './layouts.js';
 import {
   SHAPE_ICON,
   SHAPE_IMAGE,
@@ -64,7 +64,8 @@ import {
 } from './arrows.js';
 import type { EditChange } from './board-editor.js';
 import type { Point } from './camera.js';
-import { frameContents, type FrameArrow } from './frame-contents.js';
+import { contentsIn, isFrame, type StepEntry } from './containers.js';
+import { frameArrows, type FrameArrow } from './frame-contents.js';
 import {
   brickAt,
   bricksMeeting,
@@ -272,7 +273,8 @@ export interface PointerInput {
  * Usage:  the editing API as the selection uses it (BoardEditor implements it).
  */
 export interface SelectionEditor {
-  apply: (changes: EditChange[]) => void;
+  /** `settled`: the frames of the bricks changed are left as they are, the caller seeing to them. */
+  apply: (changes: EditChange[], settled?: boolean) => void;
   fieldsOf: (key: string) => BrickFields | undefined;
   hold: (key: string) => boolean;
   release: (key: string) => void;
@@ -310,6 +312,13 @@ export interface SelectionEditor {
   land?: () => EditChange[];
   /** The layout frame a brick is a child of, its mode and whether its children fill it. */
   layoutParentOf?: (key: string) => LayoutParent | undefined;
+  /** The frame a brick is in, and the bricks a frame holds (docs/specs/layouts-without-limits.md,
+   * step 2); the changes that put the bricks of a step in the frames they now lie in. */
+  frameOf?: (key: string) => string | undefined;
+  childrenOf?: (frame: string) => string[];
+  joins?: (entries: readonly StepEntry[]) => EditChange[];
+  /** Every key a brick is known by: an arrow may name it by its reference or by its id. */
+  keysOf?: (key: string) => string[];
 }
 
 // The gesture under way, from its press (on the screen) on
@@ -480,9 +489,6 @@ export class Selection {
   measure: () => Measure | undefined = () => undefined;
   /** The brick whose text is open, if any. */
   editing: string | undefined;
-  /** Shows why a change was refused (a layout grown past its bound); the engine sets it. */
-  refused: (message: string) => void = () => undefined;
-
   /** Where an end dragged is dropped, its anchors shown (the A tool's, set by the renderer). */
   arrowEnds: ArrowEnds | undefined;
 
@@ -1492,19 +1498,7 @@ export class Selection {
       change.height !== undefined ||
       change.rich !== undefined
     ) {
-      try {
-        this.editor.apply([{ op: 'update', id: target(key), fields: change }]);
-      } catch (error) {
-        // A row grown by its text past its layout's bound (docs/specs/container-layout.md,
-        // question 5): the text typed refused, the message shown by the engine
-        if (error instanceof LayoutOverflow) {
-          this.refused(error.message);
-          return fields.text;
-        }
-
-        throw error;
-      }
-
+      this.editor.apply([{ op: 'update', id: target(key), fields: change }]);
       this.changed();
     }
 
@@ -1567,6 +1561,10 @@ export class Selection {
    */
   contentsOf(keys: Iterable<string>): { bricks: string[]; arrows: string[] } {
     const given = new Set(keys);
+    const world = {
+      fieldsOf: (key: string) => this.editor.fieldsOf(key),
+      childrenOf: (frame: string) => this.editor.childrenOf?.(frame) ?? [],
+    };
     const bricks = new Set<string>();
     const arrows = new Set<string>();
 
@@ -1575,27 +1573,24 @@ export class Selection {
 
       // A portal carries nothing on its board: what it holds is in its inside
       // (docs/specs/portals.md)
-      if (fields?.shape !== SHAPE_FRAME || (fields.inside ?? 0) > 0) {
+      if (!isFrame(fields)) {
         continue;
       }
 
-      const rect = {
-        minX: fields.x,
-        minY: fields.y,
-        maxX: fields.x + fields.width,
-        maxY: fields.y + fields.height,
-      };
-      const met = bricksMeeting(this.source, rect);
-      const frame = met.find((brick) => brick.key === key) ?? {
-        key,
-        rank: Infinity,
-        ...fields,
-      };
-      const inside = frameContents(frame, met, []).bricks;
+      const contents = contentsIn([key], world);
+      // Each under every name an arrow may know it by
+      const inside = new Set([key, ...contents].flatMap((one) => this.editor.keysOf?.(one) ?? one));
       // The arrows that may lie inside: anchored to the frame or a brick inside, or within it
-      const candidates = new Set(this.editor.arrowsWithin?.(rect) ?? []);
+      const candidates = new Set(
+        this.editor.arrowsWithin?.({
+          minX: fields.x,
+          minY: fields.y,
+          maxX: fields.x + fields.width,
+          maxY: fields.y + fields.height,
+        }) ?? [],
+      );
 
-      for (const brick of [key, ...inside]) {
+      for (const brick of [key, ...contents]) {
         for (const arrow of this.editor.arrowsAnchoredTo?.(brick) ?? []) {
           candidates.add(arrow);
         }
@@ -1604,16 +1599,15 @@ export class Selection {
       const ends: FrameArrow[] = [];
 
       for (const arrow of candidates) {
-        const fields = this.editor.arrowOf?.(arrow);
+        const own = this.editor.arrowOf?.(arrow);
 
-        if (fields) {
-          ends.push({ key: arrow, start: fields.start, end: fields.end });
+        if (own) {
+          ends.push({ key: arrow, start: own.start, end: own.end });
         }
       }
 
-      const contents = frameContents(frame, met, ends);
-      contents.bricks.forEach((brick) => bricks.add(brick));
-      contents.arrows.forEach((arrow) => arrows.add(arrow));
+      contents.forEach((brick) => bricks.add(brick));
+      frameArrows(fields, inside, ends).forEach((arrow) => arrows.add(arrow));
     }
 
     return {

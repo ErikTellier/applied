@@ -16,6 +16,7 @@ import {
   withLineColours,
   type GlyphsKit,
 } from './board-glyphs.js';
+import { OVER_ALL } from './depth.js';
 import type { BrickFont } from './brick-font.js';
 import type { Rect } from './rect.js';
 import { writeGlyphs } from './text-glyphs.js';
@@ -171,7 +172,8 @@ export class ArrowLabels {
         label.layout,
         label.x - this.origin.x,
         label.y - this.origin.y,
-        0,
+        // Over the bricks its arrow is over, as its line (arrowDepth)
+        label.order === undefined ? OVER_ALL : label.order + 0.25,
         font,
         label.color,
       );
@@ -198,7 +200,7 @@ export class ArrowLabels {
     const data = new Float32Array(glyphs);
 
     if (!mesh) {
-      const made = createGlyphMesh(kit, font.atlas, data, false);
+      const made = createGlyphMesh(kit, font.atlas, data);
       this.layer.addChild(made);
       return made;
     }

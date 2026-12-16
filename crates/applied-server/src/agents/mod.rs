@@ -32,6 +32,7 @@ pub mod pictures;
 pub mod relay;
 pub mod routes;
 pub mod tools;
+mod tree;
 pub mod visual;
 
 use std::net::SocketAddr;

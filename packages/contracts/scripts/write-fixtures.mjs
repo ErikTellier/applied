@@ -89,6 +89,7 @@ function chunkCase(
   extras = false,
   outlined = false,
   large = false,
+  held = false,
 ) {
   const next = random(seed);
   const size = 32768;
@@ -242,6 +243,13 @@ function chunkCase(
       row.textSize = 7;
       row.textPx = [129, 224, 160, 0][(i / 2) % 4];
     }
+
+    // Children of a frame, in their case alone, one in three absolute
+    // (docs/specs/layouts-without-limits.md, step 2)
+    if (held && i % 2 === 1) {
+      row.parent = [8, 4_000_000_000][(i >> 1) % 2];
+      row.absolute = i % 3 === 0 ? 1 : 0;
+    }
   });
   // In drawing order: by order, then by id
   rows.sort((a, b) => a.order - b.order || a.id - b.id);
@@ -275,7 +283,15 @@ function chunkCase(
       bricks[key][i] = row[key];
     }
 
-    for (const key of ['font', 'lineHeight', 'shadow', 'sizing', 'imageFit']) {
+    for (const key of [
+      'font',
+      'lineHeight',
+      'shadow',
+      'sizing',
+      'imageFit',
+      'parent',
+      'absolute',
+    ]) {
       bricks[key][i] = row[key] ?? 0;
     }
 
@@ -374,6 +390,24 @@ const chunks = [
     false,
     true,
   ),
+  // Children of frames (docs/specs/layouts-without-limits.md, step 2)
+  chunkCase(
+    'children of frames',
+    2,
+    2,
+    25,
+    13,
+    0,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+  ),
 ];
 
 // The labels the arrows' cases draw from: none, short, accented, wrapped, beyond the BMP
@@ -424,6 +458,11 @@ function arrowsCase(name, count, seed, origin = 0) {
     if (i % 5 === 3) {
       arrow.dashed = true;
       arrow.dotted = true;
+    }
+
+    // A place among the bricks (docs/specs/layouts-without-limits.md, step 2)
+    if (i % 4 === 0) {
+      arrow.order = (i * 104_729) % 4_194_304;
     }
   });
 
@@ -820,6 +859,27 @@ const bodies = [
     ],
   },
   { changes: [{ op: 'create', ref: 's', brick: { ...stroke, strokeColor: 1 } }] },
+  // A frame's children (docs/specs/layouts-without-limits.md, step 2): the frame by its id or by its
+  // reference in the batch, null for none, a flag for one its layout leaves where it is; an arrow's
+  // place among the bricks, null for over them all
+  update({ parent: 12 }),
+  update({ parent: 'f', absolute: true }),
+  update({ parent: null, absolute: false }),
+  update({ parent: 0 }),
+  update({ parent: '' }),
+  update({ absolute: 1 }),
+  {
+    changes: [
+      { op: 'create', ref: 'f', brick: { ...brick, shape: 5, width: 800, height: 600 } },
+      { op: 'create', ref: 'a', brick: { ...brick, parent: 'f', absolute: true } },
+      { op: 'create', ref: 'b', brick: { ...brick, parent: null, absolute: false } },
+      { op: 'create', kind: 'arrow', ref: 'r', arrow: { ...arrow, order: 7 } },
+      { op: 'create', kind: 'arrow', ref: 's', arrow: { ...arrow, order: null } },
+      { op: 'update', kind: 'arrow', id: 3, fields: { order: null } },
+      { op: 'update', kind: 'arrow', id: 3, fields: { order: 4_194_303 } },
+    ],
+  },
+  { changes: [{ op: 'update', kind: 'arrow', id: 3, fields: { order: 4_194_304 } }] },
   update({ dotted: true }),
   update({ dashed: false }),
   update({ dotted: 1 }),

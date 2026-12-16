@@ -724,7 +724,7 @@ fn region_bricks(connection: &Connection, inside: u32) -> Result<(Vec<i64>, Bric
     );
     let mut statement = connection.prepare_cached(
         "SELECT id, x, y, width, height, fill, text, text_size, shape, color, points, angle,
-         (SELECT average FROM image WHERE image.hash = brick.image), inside, align, look, rich, text_px, image, shadow FROM brick
+         (SELECT average FROM image WHERE image.hash = brick.image), inside, align, look, rich, text_px, image, shadow, ord FROM brick
          WHERE cell_y BETWEEN ?1 AND ?2 AND cell_x BETWEEN ?3 AND ?4 ORDER BY ord, id",
     )?;
     let mut rows = statement.query(params![y0, y1, x0, x1])?;
@@ -753,6 +753,7 @@ fn region_bricks(connection: &Connection, inside: u32) -> Result<(Vec<i64>, Bric
             text_px: row.get(17)?,
             image: row.get::<_, Option<String>>(18)?.unwrap_or_default(),
             shadow: row.get(19)?,
+            order: row.get(20)?,
             ..Brick::default()
         });
     }
@@ -817,7 +818,7 @@ fn paint_inside(
     sharp: Option<[f64; 4]>,
 ) -> Option<Painted> {
     let places: HashMap<i64, usize> = ids.iter().enumerate().map(|(i, &id)| (id, i)).collect();
-    let lines: Vec<Line> = arrows
+    let mut lines: Vec<Line> = arrows
         .iter()
         .map(|(_, arrow)| Line::of(arrow, arrow_points(arrow, bricks, &places)))
         .collect();
@@ -843,177 +844,147 @@ fn paint_inside(
     let at = |x: f64, y: f64| ((x - bounds[0]) * scale, (y - bounds[1]) * scale);
     let outline = OUTLINE_PX * weight * SUPERSAMPLE as f64;
 
-    for frames in [true, false] {
-        for i in 0..bricks.len() {
-            let shape = bricks.shape[i];
+    // The arrows with a place among the bricks, each painted over those under it
+    // (docs/specs/layouts-without-limits.md, item 10); the others, over every brick
+    lines.sort_by_key(|line| line.order.unwrap_or(u32::MAX));
+    let mut left = lines.iter().peekable();
 
-            if (shape == SHAPE_FRAME) != frames {
-                continue;
-            }
+    for i in 0..bricks.len() {
+        while let Some(line) =
+            left.next_if(|line| line.order.is_some_and(|order| order < bricks.order[i]))
+        {
+            canvas.arrow(line, paints, &at, scale, weight);
+        }
 
-            let (x, y) = at(bricks.x[i], bricks.y[i]);
-            let (width, height) = (
-                f64::from(bricks.width[i]) * scale,
-                f64::from(bricks.height[i]) * scale,
+        let shape = bricks.shape[i];
+
+        let (x, y) = at(bricks.x[i], bricks.y[i]);
+        let (width, height) = (
+            f64::from(bricks.width[i]) * scale,
+            f64::from(bricks.height[i]) * scale,
+        );
+        let angle = angle_of(bricks.angle[i]);
+        let place = (x, y, width, height);
+
+        if let Some(shadow) = shadow_of(bricks, i) {
+            let seen = Seen::of(bricks, i, scale);
+            canvas.shadow(
+                place,
+                angle,
+                shape,
+                (shadow, paints.color(shadow.color)),
+                scale,
+                &seen,
             );
-            let angle = angle_of(bricks.angle[i]);
-            let place = (x, y, width, height);
+        }
 
-            if let Some(shadow) = shadow_of(bricks, i) {
+        match shape {
+            SHAPE_STROKE => {
+                let (points, line) = stroke_points(&bricks.points[i]);
+                let ink = paints.color_rgb(bricks.color[i]);
+                let ink = if bricks.points[i].get(2) == Some(&STROKE_HIGHLIGHTER) {
+                    tint(ink, HIGHLIGHTER_TINT)
+                } else {
+                    ink
+                };
+                let (sin, cos) = (angle * std::f64::consts::TAU).sin_cos();
+                let (center_x, center_y) = (x + width / 2.0, y + height / 2.0);
+                let turned: Vec<(f64, f64)> = points
+                    .iter()
+                    .map(|&(px, py)| {
+                        let (dx, dy) = ((px - 0.5) * width, (py - 0.5) * height);
+                        (
+                            center_x + dx * cos - dy * sin,
+                            center_y + dx * sin + dy * cos,
+                        )
+                    })
+                    .collect();
+                canvas.line(&turned, (line * scale).max(SUPERSAMPLE as f64), ink);
+            }
+            SHAPE_TEXT => {
+                if canvas.text(bricks, paints, i, place, scale, angle) {
+                    // Its text written
+                } else if angle == 0.0 && is_rich(bricks, i) {
+                    // A rich text's lines as their bars (docs/specs/rich-text.md)
+                    for (dx, dy, bar_width, bar_height) in rich_bars(bricks, i) {
+                        let bar = (
+                            x + dx * scale,
+                            y + dy * scale,
+                            bar_width * scale,
+                            bar_height * scale,
+                        );
+                        canvas.shape(bar, 0.0, SHAPE_FRAME, TEXT_BAR, None, None);
+                    }
+                } else {
+                    let size = text_units(bricks.text_code(i));
+                    let bar = (x, y, width, height.min(size * scale));
+                    canvas.shape(bar, 0.0, SHAPE_TEXT, TEXT_BAR, None, None);
+                }
+            }
+            SHAPE_IMAGE => {
+                canvas.shape(place, angle, shape, bricks.image_average[i], None, None);
+            }
+            SHAPE_ICON => {
+                let ink = tint(paints.color_rgb(bricks.color[i]), ICON_TINT);
+                canvas.shape(place, angle, shape, ink, None, None);
+            }
+            _ => {
                 let seen = Seen::of(bricks, i, scale);
-                canvas.shadow(
+                // A box filled with a picture as its average colour, as a picture is
+                let fill = if is_pictured(bricks, i) {
+                    bricks.image_average[i]
+                } else {
+                    paints.fill_rgb(bricks.fill[i])
+                };
+                canvas.shape(
                     place,
                     angle,
                     shape,
-                    (shadow, paints.color(shadow.color)),
-                    scale,
-                    &seen,
+                    fill,
+                    Some((OUTLINE, outline)),
+                    Some(&seen),
                 );
-            }
 
-            match shape {
-                SHAPE_STROKE => {
-                    let (points, line) = stroke_points(&bricks.points[i]);
-                    let ink = paints.color_rgb(bricks.color[i]);
-                    let ink = if bricks.points[i].get(2) == Some(&STROKE_HIGHLIGHTER) {
-                        tint(ink, HIGHLIGHTER_TINT)
-                    } else {
-                        ink
-                    };
-                    let (sin, cos) = (angle * std::f64::consts::TAU).sin_cos();
-                    let (center_x, center_y) = (x + width / 2.0, y + height / 2.0);
-                    let turned: Vec<(f64, f64)> = points
-                        .iter()
-                        .map(|&(px, py)| {
-                            let (dx, dy) = ((px - 0.5) * width, (py - 0.5) * height);
-                            (
-                                center_x + dx * cos - dy * sin,
-                                center_y + dx * sin + dy * cos,
-                            )
-                        })
-                        .collect();
-                    canvas.line(&turned, (line * scale).max(SUPERSAMPLE as f64), ink);
+                if shape != SHAPE_FRAME {
+                    canvas.text(bricks, paints, i, place, scale, angle);
                 }
-                SHAPE_TEXT => {
-                    if canvas.text(bricks, paints, i, place, scale, angle) {
-                        // Its text written
-                    } else if angle == 0.0 && is_rich(bricks, i) {
-                        // A rich text's lines as their bars (docs/specs/rich-text.md)
-                        for (dx, dy, bar_width, bar_height) in rich_bars(bricks, i) {
-                            let bar = (
-                                x + dx * scale,
-                                y + dy * scale,
-                                bar_width * scale,
-                                bar_height * scale,
-                            );
-                            canvas.shape(bar, 0.0, SHAPE_FRAME, TEXT_BAR, None, None);
-                        }
-                    } else {
-                        let size = text_units(bricks.text_code(i));
-                        let bar = (x, y, width, height.min(size * scale));
-                        canvas.shape(bar, 0.0, SHAPE_TEXT, TEXT_BAR, None, None);
-                    }
-                }
-                SHAPE_IMAGE => {
-                    canvas.shape(place, angle, shape, bricks.image_average[i], None, None);
-                }
-                SHAPE_ICON => {
-                    let ink = tint(paints.color_rgb(bricks.color[i]), ICON_TINT);
-                    canvas.shape(place, angle, shape, ink, None, None);
-                }
-                _ => {
-                    let seen = Seen::of(bricks, i, scale);
-                    // A box filled with a picture as its average colour, as a picture is
-                    let fill = if is_pictured(bricks, i) {
-                        bricks.image_average[i]
-                    } else {
-                        paints.fill_rgb(bricks.fill[i])
-                    };
-                    canvas.shape(
-                        place,
-                        angle,
-                        shape,
-                        fill,
-                        Some((OUTLINE, outline)),
-                        Some(&seen),
-                    );
-
-                    if shape != SHAPE_FRAME {
-                        canvas.text(bricks, paints, i, place, scale, angle);
-                    }
-                }
-            }
-
-            if shape != SHAPE_FRAME {
-                continue;
-            }
-
-            if canvas.text(bricks, paints, i, place, scale, angle) {
-                // Its title written
-            } else if let Some((dx, dy, bar_width, bar_height)) = title_bar(bricks, i) {
-                let bar = (
-                    x + dx * scale,
-                    y + dy * scale,
-                    bar_width * scale,
-                    bar_height * scale,
-                );
-                canvas.shape(bar, 0.0, SHAPE_FRAME, TEXT_BAR, None, None);
-            }
-
-            // A portal within: its own thumbnail fitted in its box, as the board shows it
-            let child = bricks.inside[i];
-
-            if child != 0
-                && child != inside
-                && let Some(Some(child)) = children.get(&child)
-            {
-                let shown = thumb_rect(
-                    place,
-                    child.bounds[2] - child.bounds[0],
-                    child.bounds[3] - child.bounds[1],
-                );
-                canvas.picture(shown, child);
             }
         }
-    }
 
-    for line in &lines {
-        let points: Vec<(f64, f64)> = line.points.iter().map(|&(x, y)| at(x, y)).collect();
-        let common = ARROW_PX * weight * SUPERSAMPLE as f64;
-        let paint = paints.color(line.color);
-        let label = line
-            .label
-            .as_ref()
-            .filter(|label| label.layout.font_size * scale >= TEXT_MIN_PX * SUPERSAMPLE as f64);
-
-        if line.width.is_none() && !line.dotted && paint & 0xff == 0xff && label.is_none() {
-            canvas.line(&points, common, paint >> 8);
+        if shape != SHAPE_FRAME {
             continue;
         }
 
-        // Its own width, never thinner than the others' but for a line finer than Thin
-        let width = line.width.map_or(common, |units| {
-            (units * scale)
-                .max(common * (units / BORDER_WIDTHS[usize::from(ARROW_THIN)]).min(1.0))
-                .max(1.0)
-        });
-        let hole = label.filter(|label| label.cut).map(|label| {
-            let (left, top) = at(label.left - LABEL_GAP, label.top - LABEL_GAP);
-            let (right, bottom) = at(
-                label.left + label.width + LABEL_GAP,
-                label.top + label.height + LABEL_GAP,
+        if canvas.text(bricks, paints, i, place, scale, angle) {
+            // Its title written
+        } else if let Some((dx, dy, bar_width, bar_height)) = title_bar(bricks, i) {
+            let bar = (
+                x + dx * scale,
+                y + dy * scale,
+                bar_width * scale,
+                bar_height * scale,
             );
-            [left, top, right, bottom]
-        });
-        canvas.own_line(&points, width, paint, line.dotted, hole);
-
-        if let Some(label) = label {
-            let centre = at(
-                label.left + label.width / 2.0,
-                label.top + label.height / 2.0,
-            );
-            canvas.label(&label.layout, centre, scale, paint);
+            canvas.shape(bar, 0.0, SHAPE_FRAME, TEXT_BAR, None, None);
         }
+
+        // A portal within: its own thumbnail fitted in its box, as the board shows it
+        let child = bricks.inside[i];
+
+        if child != 0
+            && child != inside
+            && let Some(Some(child)) = children.get(&child)
+        {
+            let shown = thumb_rect(
+                place,
+                child.bounds[2] - child.bounds[0],
+                child.bounds[3] - child.bounds[1],
+            );
+            canvas.picture(shown, child);
+        }
+    }
+
+    for line in left {
+        canvas.arrow(line, paints, &at, scale, weight);
     }
 
     Some(Painted {
@@ -1033,6 +1004,7 @@ struct Line {
     width: Option<f64>,
     dotted: bool,
     label: Option<Label>,
+    order: Option<u32>,
 }
 
 // A label of its own size or line height, laid out, its box, and whether the line is cut around it
@@ -1050,6 +1022,7 @@ impl Line {
     fn of(arrow: &ArrowFields, points: Vec<(f64, f64)>) -> Self {
         Self {
             color: arrow.color,
+            order: arrow.order,
             width: (arrow.line_width != 0).then(|| f64::from(arrow.line_width) / 2.0),
             dotted: arrow.dotted,
             label: (arrow.text_px != 0 || arrow.line_height != 0)
@@ -1366,6 +1339,54 @@ struct Canvas {
 }
 
 impl Canvas {
+    // An arrow as the board draws it: its line, its width, its dots and its label; at: a board
+    // point's place in the canvas's pixels
+    fn arrow(
+        &mut self,
+        line: &Line,
+        paints: &Paints,
+        at: &impl Fn(f64, f64) -> (f64, f64),
+        scale: f64,
+        weight: f64,
+    ) {
+        let points: Vec<(f64, f64)> = line.points.iter().map(|&(x, y)| at(x, y)).collect();
+        let common = ARROW_PX * weight * SUPERSAMPLE as f64;
+        let paint = paints.color(line.color);
+        let label = line
+            .label
+            .as_ref()
+            .filter(|label| label.layout.font_size * scale >= TEXT_MIN_PX * SUPERSAMPLE as f64);
+
+        if line.width.is_none() && !line.dotted && paint & 0xff == 0xff && label.is_none() {
+            self.line(&points, common, paint >> 8);
+            return;
+        }
+
+        // Its own width, never thinner than the others' but for a line finer than Thin
+        let width = line.width.map_or(common, |units| {
+            (units * scale)
+                .max(common * (units / BORDER_WIDTHS[usize::from(ARROW_THIN)]).min(1.0))
+                .max(1.0)
+        });
+        let hole = label.filter(|label| label.cut).map(|label| {
+            let (left, top) = at(label.left - LABEL_GAP, label.top - LABEL_GAP);
+            let (right, bottom) = at(
+                label.left + label.width + LABEL_GAP,
+                label.top + label.height + LABEL_GAP,
+            );
+            [left, top, right, bottom]
+        });
+        self.own_line(&points, width, paint, line.dotted, hole);
+
+        if let Some(label) = label {
+            let centre = at(
+                label.left + label.width / 2.0,
+                label.top + label.height / 2.0,
+            );
+            self.label(&label.layout, centre, scale, paint);
+        }
+    }
+
     fn new(width: usize, height: usize, background: u32) -> Self {
         let rgba = rgba_of(background);
 
@@ -2060,6 +2081,7 @@ mod tests {
             text_px: 0,
             line_height: 0,
             dotted: false,
+            order: None,
         };
         change(&mut arrow);
 

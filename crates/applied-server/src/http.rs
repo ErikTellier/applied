@@ -90,12 +90,17 @@ impl App {
     pub fn open_with(path: &Path, desktop: Option<Arc<dyn Desktop>>) -> Result<Arc<App>, DbError> {
         check_project_file(path)?;
         let mut writer = open(path)?;
+        // A board of before the containers is kept as it was, beside it
+        // (docs/specs/layouts-without-limits.md)
+        crate::containers::keep_before(path, &writer)?;
         migrate(&mut writer)?;
         ensure_board(&mut writer)?;
         // The cards of before made cards of their own (docs/specs/page-cards-tile.md)
         {
             let transaction = writer.transaction()?;
             crate::changes::cards_from_frames(&transaction)?;
+            // Then the frames that stayed frames given what they hold
+            crate::containers::settle_board(&transaction)?;
             transaction.commit()?;
         }
         let writer = Arc::new(Mutex::new(writer));

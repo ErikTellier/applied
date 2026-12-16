@@ -44,7 +44,6 @@ import {
 import { graphRoute } from '@applied/contracts/graph';
 import type { BrickFields } from '@applied/contracts/change';
 import { toBase64 } from '@applied/contracts/stroke';
-import { LayoutOverflow } from './layouts.js';
 import { boardPaints, COLOR_ROW } from './palette-glsl.js';
 import { attachControls, type Ink, type KeyInput } from './board-controls.js';
 import type { BoardEditor, EditChange } from './board-editor.js';
@@ -105,6 +104,7 @@ import {
   layoutBoxEdits,
   layoutEdits,
   lookEdits,
+  absoluteEdits,
   sizingEdits,
   type InspectorProperty,
   type Picked,
@@ -141,11 +141,10 @@ import {
   arrowInspectorStateOf,
   groupSummary,
   inspectorStateOf,
+  placeStateOf,
   sizingStateOf,
-  type Common,
   type GroupingState,
   type PortalAction,
-  type ShownInspector,
 } from './inspector-state.js';
 import { arrowKeyOf, arrowTarget, isArrowKey } from './arrows.js';
 import {
@@ -158,7 +157,8 @@ import {
 } from './quick-connect.js';
 import { movedArrow, target, type PointerInput, type Selection } from './selection.js';
 import { newBrick } from './creation.js';
-import { stackOrders, type StackCommand, type Stacked } from './stacking.js';
+import { contentsIn } from './containers.js';
+import { arrowPlace, crosses, stackOrders, type StackCommand, type Stacked } from './stacking.js';
 import { saveStateOf, ShellStore, zoomPercent, type Tool } from './shell-store.js';
 import type { Pencil } from './pencil.js';
 import {
@@ -597,7 +597,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     inspector.set(
       shown && {
         ...shown,
-        ...pagePlace(shown),
+        ...placeStateOf(bricks, frameFields, pageOrigin()),
         ...(sizing ? { sizing } : {}),
         ...(covered && 'lineStyles' in shown && shown.lineStyles ? { lineStyles: covered } : {}),
         ...grouping(bricks),
@@ -610,16 +610,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   // (docs/specs/inspector-figma.md, open question 1), its region far out on the board's plane
   const pageOrigin = (): { x: number; y: number } =>
     page.region > 0 ? insideOrigin(page.region) : { x: 0, y: 0 };
-  const pagePlace = (shown: ShownInspector): { x?: Common<number>; y?: Common<number> } => {
-    if (!('x' in shown)) {
-      return {};
-    }
-
-    const origin = pageOrigin();
-    return {
-      x: shown.x === 'mixed' ? 'mixed' : shown.x - origin.x,
-      y: shown.y === 'mixed' ? 'mixed' : shown.y - origin.y,
-    };
+  // Where a brick's X and Y count from: its frame's corner for an absolute child
+  const frameFields = (key: string): BrickFields | undefined => {
+    const frame = editor.frameOf(key);
+    return frame === undefined ? undefined : editor.fieldsOf(frame);
   };
 
   // What the inspector shows of groups: Ungroup and the count of what it holds for a group,
@@ -1799,16 +1793,30 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       const changes =
         property === 'x' || property === 'y'
           ? selection.shiftChanges(
-              boxShifts(picked(), property, Number(value) + pageOrigin()[property]),
+              picked().flatMap((brick) => {
+                const frame = brick.fields.absolute === true ? frameFields(brick.key) : undefined;
+                const origin = (frame ?? pageOrigin())[property];
+                return boxShifts([brick], property, Number(value) + origin);
+              }),
             )
           : layoutBoxEdits(picked(), property, Number(value), renderer.measure, (key) =>
               editor.layoutParentOf(key),
             );
 
       if (changes.length > 0) {
-        refusing(() => {
-          history.apply(changes);
-        });
+        history.apply(changes);
+      }
+
+      refreshInspector();
+      return;
+    }
+
+    // Out of its layout where it lies, or back in it (docs/specs/layouts-without-limits.md, item 8)
+    if (property === 'absolute') {
+      const changes = absoluteEdits(picked(), value === true, (key) => editor.layoutParentOf(key));
+
+      if (changes.length > 0) {
+        history.apply(changes);
       }
 
       refreshInspector();
@@ -1822,9 +1830,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       );
 
       if (changes.length > 0) {
-        refusing(() => {
-          history.apply(changes);
-        });
+        history.apply(changes);
       }
 
       refreshInspector();
@@ -1837,9 +1843,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       const changes = layoutEdits(picked(), property, Number(value));
 
       if (changes.length > 0) {
-        refusing(() => {
-          history.apply(changes);
-        });
+        history.apply(changes);
       }
 
       return;
@@ -1857,9 +1861,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       const changes = lineEdits(picked(), lineStyle, renderer.measure);
 
       if (changes.length > 0) {
-        refusing(() => {
-          history.apply(changes);
-        });
+        history.apply(changes);
       }
 
       return;
@@ -1870,9 +1872,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       const changes = fontEdits(picked(), property, Number(value), renderer.measure);
 
       if (changes.length > 0) {
-        refusing(() => {
-          history.apply(changes);
-        });
+        history.apply(changes);
       }
 
       return;
@@ -1883,9 +1883,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       const changes = formEdits(picked(), Number(value), renderer.measure);
 
       if (changes.length > 0) {
-        refusing(() => {
-          history.apply(changes);
-        });
+        history.apply(changes);
       }
 
       return;
@@ -1896,9 +1894,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       const changes = lookEdits(picked(), property, Number(value));
 
       if (changes.length > 0) {
-        refusing(() => {
-          history.apply(changes);
-        });
+        history.apply(changes);
       }
 
       return;
@@ -1955,9 +1951,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     const changes = textStyleEdits(picked(), style, renderer.measure);
 
     if (changes.length > 0) {
-      refusing(() => {
-        history.apply(changes);
-      });
+      history.apply(changes);
     }
   };
 
@@ -1970,7 +1964,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     // The open text closed first: its step ends, the copies make their own
     selection.close();
     const keys = carried();
-    const pairs = duplicatePairs(picked(keys), nextRef);
+    const pairs = duplicatePairs(picked(keys), nextRef, (key) => editor.frameOf(key));
     const copies = pairs.map((pair) => pair.copy);
     // The arrows with them: an end on a brick copied goes to its copy
     const copied = new Map(pairs.map((pair) => [pair.key, pair.copy.ref]));
@@ -1990,56 +1984,162 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     selection.selectOnly([...copies.map((copy) => copy.ref), ...arrows.map((copy) => copy.ref)]);
   };
 
-  // The orders a stacking command writes (docs/specs/stacking-order.md): on the bricks selected,
-  // and on the bricks around them it shifts when no order is free
-  const stackChanges = (command: StackCommand): EditChange[] => {
-    const bricks = picked();
+  // A brick as the stacking commands read it
+  const stacked = (key: string): Stacked | undefined => {
+    const fields = editor.fieldsOf(key);
+    return (
+      fields && {
+        key,
+        order: fields.order,
+        parent: editor.frameOf(key),
+        x: fields.x,
+        y: fields.y,
+        width: fields.width,
+        height: fields.height,
+      }
+    );
+  };
 
-    if (bricks.length === 0) {
+  // The orders a stacking command writes (docs/specs/stacking-order.md): on the bricks selected,
+  // with what the frames among them hold, and on the bricks around them it shifts when no order is
+  // free; and the places the arrows selected take among the bricks
+  const stackChanges = (command: StackCommand): EditChange[] => [
+    ...brickPlaces(command),
+    ...arrowPlaces(command),
+  ];
+
+  const brickPlaces = (command: StackCommand): EditChange[] => {
+    const keys = new Set([...selection.selected].filter((key) => !isArrowKey(key)));
+
+    for (const key of selection.contentsOf(keys).bricks) {
+      keys.add(key);
+    }
+
+    const selected = [...keys].flatMap((key) => stacked(key) ?? []);
+
+    if (selected.length === 0) {
       return [];
     }
 
-    const keys = new Set(bricks.map((brick) => brick.key));
-    const selected: Stacked[] = bricks.map(({ key, fields }) => ({
-      key,
-      order: fields.order,
-      frame: fields.shape === SHAPE_FRAME,
-      x: fields.x,
-      y: fields.y,
-      width: fields.width,
-      height: fields.height,
-    }));
-    const box = {
-      minX: Math.min(...selected.map((brick) => brick.x)),
-      minY: Math.min(...selected.map((brick) => brick.y)),
-      maxX: Math.max(...selected.map((brick) => brick.x + brick.width)),
-      maxY: Math.max(...selected.map((brick) => brick.y + brick.height)),
-    };
-    // A brick's rank is its order, live or baked. Upward, only those above the lowest selected
-    // can be passed or shifted; downward, only those below the highest
-    const orders = selected.map((brick) => brick.order);
+    const box = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+
+    for (const brick of selected) {
+      box.minX = Math.min(box.minX, brick.x);
+      box.minY = Math.min(box.minY, brick.y);
+      box.maxX = Math.max(box.maxX, brick.x + brick.width);
+      box.maxY = Math.max(box.maxY, brick.y + brick.height);
+    }
+
+    // Upward, only the bricks above the lowest selected can be passed or shifted; downward, only
+    // those below the highest. Read from what met them: tens of thousands on a full screen
     const upward = command === 'front' || command === 'forward';
-    const ranks = upward
-      ? { min: Math.min(...orders) + 1, max: Infinity }
-      : { min: -Infinity, max: Math.max(...orders) - 1 };
-    const around: Stacked[] = selection
-      .meeting(box, ranks)
-      .filter((met) => !keys.has(met.key))
-      .map((met) => ({
-        key: met.key,
-        order: met.rank,
-        frame: met.shape === SHAPE_FRAME,
-        x: met.x,
-        y: met.y,
-        width: met.width,
-        height: met.height,
-      }));
+    let lowest = Infinity;
+    let highest = -Infinity;
+
+    for (const { order } of selected) {
+      lowest = Math.min(lowest, order);
+      highest = Math.max(highest, order);
+    }
+
+    const near = new Map<string, Stacked>();
+    const frames: string[] = [];
+
+    for (const met of selection.meeting(
+      box,
+      upward ? { min: lowest + 1, max: Infinity } : { min: -Infinity, max: highest - 1 },
+    )) {
+      if (!keys.has(met.key)) {
+        near.set(met.key, {
+          key: met.key,
+          order: met.rank,
+          parent: editor.frameOfMet(met),
+          x: met.x,
+          y: met.y,
+          width: met.width,
+          height: met.height,
+        });
+
+        if (met.shape === SHAPE_FRAME) {
+          frames.push(met.key);
+        }
+      }
+    }
+
+    // With them, what the frames met hold and the frames holding them: one shifted would else go
+    // under its frame, or over its children
+    const add = (key: string): void => {
+      const brick = near.has(key) || keys.has(key) ? undefined : stacked(key);
+
+      if (brick) {
+        near.set(key, brick);
+      }
+    };
+    contentsIn(frames, editor).forEach(add);
+
+    for (const { parent } of [...near.values(), ...selected]) {
+      for (
+        let at = parent;
+        at !== undefined && !near.has(at) && !keys.has(at);
+        at = editor.frameOf(at)
+      ) {
+        add(at);
+      }
+    }
+
+    const around = [...near.values()];
 
     return stackOrders(command, selected, around, editor.orders()).map(({ key, order }) => ({
       op: 'update' as const,
       id: target(key),
       fields: { order },
     }));
+  };
+
+  const arrowPlaces = (command: StackCommand): EditChange[] => {
+    const changes: EditChange[] = [];
+
+    for (const key of selection.selected) {
+      const drawn = isArrowKey(key) ? editor.arrowRoute(key) : undefined;
+
+      if (!drawn) {
+        continue;
+      }
+
+      const box = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+
+      for (let i = 0; i < drawn.count; i += 1) {
+        box.minX = Math.min(box.minX, drawn.route[i * 2] ?? 0);
+        box.maxX = Math.max(box.maxX, drawn.route[i * 2] ?? 0);
+        box.minY = Math.min(box.minY, drawn.route[i * 2 + 1] ?? 0);
+        box.maxY = Math.max(box.maxY, drawn.route[i * 2 + 1] ?? 0);
+      }
+
+      let floor = -1;
+      const crossed: number[] = [];
+
+      for (const met of selection.meeting(box)) {
+        // A frame it lies in is its ground: it never goes under it
+        if (
+          met.shape === SHAPE_FRAME &&
+          met.x <= box.minX &&
+          met.y <= box.minY &&
+          met.x + met.width >= box.maxX &&
+          met.y + met.height >= box.maxY
+        ) {
+          floor = Math.max(floor, met.rank);
+        } else if (crosses(drawn.route, drawn.count, met)) {
+          crossed.push(met.rank);
+        }
+      }
+
+      const order = arrowPlace(command, drawn.fields.order ?? null, crossed, floor);
+
+      if (order !== undefined) {
+        changes.push({ op: 'update', kind: 'arrow', id: arrowTarget(key), fields: { order } });
+      }
+    }
+
+    return changes;
   };
 
   const stack = (command: StackCommand): void => {
@@ -2440,7 +2540,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   // Shift+A (docs/specs/container-layout.md, item 8): the bricks selected wrapped in a frame
   // with a layout, padding 16 and gap 8, a column when they spread more down than across and a row
   // otherwise, laid out as they read; a frame selected alone with no layout given a column. The
-  // frame goes under the frames selected, so they stay its contents. Shift+T, Shift+Y and Shift+R
+  // frame takes them, with what they hold, in the frame they were all in, and goes just under them
+  // (docs/specs/layouts-without-limits.md, item 9). Shift+T, Shift+Y and Shift+R
   // (docs/specs/auto-layout.md, item 13) do the same with a Tree, Layers or Radial, and set a
   // frame selected alone to it, whatever layout it had
   const wrapInLayout = (graph?: number): void => {
@@ -2457,15 +2558,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       if (graph !== undefined) {
         const now = unpackLayout(single.layout ?? 0);
         const fields = { layout: packLayout({ ...now, mode: graph }) };
-        refusing(() => {
-          history.apply([{ op: 'update', id: target(only), fields }]);
-        });
+        history.apply([{ op: 'update', id: target(only), fields }]);
       } else if ((single.layout ?? 0) === 0) {
-        refusing(() => {
-          history.apply([
-            { op: 'update', id: target(only), fields: { layout: packLayout(DEFAULT_LAYOUT) } },
-          ]);
-        });
+        history.apply([
+          { op: 'update', id: target(only), fields: { layout: packLayout(DEFAULT_LAYOUT) } },
+        ]);
       }
 
       return;
@@ -2484,7 +2581,18 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     const minY = Math.min(...rects.map((r) => r.y));
     const maxX = Math.max(...rects.map((r) => r.x + r.width));
     const maxY = Math.max(...rects.map((r) => r.y + r.height));
-    const frames = rects.filter((r) => r.shape === SHAPE_FRAME).map((r) => r.order);
+    // Those no other selected holds: what a frame selected holds stays in it
+    const roots = keys.filter((key) => {
+      for (let at = editor.frameOf(key); at !== undefined; at = editor.frameOf(at)) {
+        if (selection.selected.has(at)) {
+          return false;
+        }
+      }
+
+      return true;
+    });
+    const around = new Set(roots.map((key) => editor.frameOf(key)));
+    const holder = around.size === 1 ? [...around][0] : undefined;
     const layout = packLayout({
       ...DEFAULT_LAYOUT,
       // Several bricks keep the axis they are spread along; one alone starts a column, the
@@ -2503,32 +2611,19 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       width: Math.min(Math.max(maxX - minX + 2 * pad, MIN_BRICK_SIDE), MAX_BRICK_SIDE),
       height: Math.min(Math.max(maxY - minY + 2 * pad, MIN_BRICK_SIDE), MAX_BRICK_SIDE),
       layout,
-      ...(frames.length > 0 ? { order: Math.max(0, Math.min(...frames) - 1) } : {}),
+      ...(holder === undefined ? {} : { parent: editor.idOf(holder) ?? holder }),
     };
 
     // Its title's editor opened, as for a frame drawn
-    refusing(() => {
-      history.apply([{ op: 'create', ref, brick: frame }]);
-      selection.openNew(ref);
-    });
-  };
-
-  // A change refused for a layout grown past its bound shows why, and changes nothing
-  // (docs/specs/container-layout.md, question 5); any other error goes on
-  const refusing = (run: () => void): void => {
-    try {
-      run();
-    } catch (error) {
-      if (error instanceof LayoutOverflow) {
-        renderer.uploads.notice(error.message);
-        return;
-      }
-
-      throw error;
-    }
-  };
-  selection.refused = (message) => {
-    renderer.uploads.notice(message);
+    history.apply([
+      { op: 'create', ref, brick: frame },
+      ...roots.map((key) => ({
+        op: 'update' as const,
+        id: target(key),
+        fields: { parent: ref, absolute: false },
+      })),
+    ]);
+    selection.openNew(ref);
   };
 
   // Move to new page and Open, from the ribbon
@@ -2672,21 +2767,17 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
     const step = side === SIDE_S || side === SIDE_E ? 0.5 : -0.5;
     const ref = nextRef();
-    const copy = copyOf(fields, fields.x + (column ? 0 : step), fields.y + (column ? step : 0));
+    const copy = {
+      ...copyOf(fields, fields.x + (column ? 0 : step), fields.y + (column ? step : 0)),
+      parent: fields.parent ?? null,
+    };
     selection.close();
     history.begin();
-    editor.adoptInLayout(ref, parent.frame);
 
     try {
       history.apply([{ op: 'create', ref, brick: copy }]);
     } catch (error) {
       history.end();
-
-      if (error instanceof LayoutOverflow) {
-        renderer.uploads.notice(error.message);
-        return true;
-      }
-
       throw error;
     }
 
@@ -2733,12 +2824,14 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     const arrowRef = `a:${nextRef()}`;
     // Down the graph's direction for a child; across it, beside the brick, for a sibling
     const alongX = from === undefined ? right : !right;
-    const copy = copyOf(fields, fields.x + (alongX ? step : 0), fields.y + (alongX ? 0 : step));
+    const copy = {
+      ...copyOf(fields, fields.x + (alongX ? step : 0), fields.y + (alongX ? 0 : step)),
+      parent: fields.parent ?? null,
+    };
     const startSide = right ? SIDE_E : SIDE_S;
     const endSide = right ? SIDE_W : SIDE_N;
     selection.close();
     history.begin();
-    editor.adoptInLayout(ref, frame);
 
     try {
       history.apply([
@@ -2752,12 +2845,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       ]);
     } catch (error) {
       history.end();
-
-      if (error instanceof LayoutOverflow) {
-        renderer.uploads.notice(error.message);
-        return true;
-      }
-
       throw error;
     }
 
@@ -2887,7 +2974,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return undefined;
     }
 
-    return toClipboard(bricks, arrows);
+    return toClipboard(bricks, arrows, (key) => editor.frameOf(key));
   };
 
   // A copy, then the bricks deleted, one step
@@ -3369,14 +3456,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     return selectionKey(pressed);
   };
 
-  // A key the selection takes, a change refused past a layout's bound shown as such
-  const selectionKey = (pressed: KeyInput): boolean => {
-    let taken = true;
-    refusing(() => {
-      taken = selection.key(pressed.key, pressed.shift);
-    });
-    return taken;
-  };
+  // A key the selection takes
+  const selectionKey = (pressed: KeyInput): boolean => selection.key(pressed.key, pressed.shift);
 
   const zoomTo = (scale: number): void => {
     zoomCentred(scale / view.scale);
@@ -3503,9 +3584,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         arrowCreation.move(input(point, shift));
       } else {
         const at = input(point, shift, alt);
-        refusing(() => {
-          selection.move(at);
-        });
+        selection.move(at);
       }
     },
     release: (point, shift, alt) => {
@@ -3516,9 +3595,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       } else if (drawsArrows(shell.get().tool)) {
         createArrow(input(point, shift));
       } else {
-        refusing(() => {
-          selection.release(input(point, shift));
-        });
+        selection.release(input(point, shift));
       }
     },
     doubleClick: (point) => {

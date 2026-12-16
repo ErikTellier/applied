@@ -1,6 +1,7 @@
 # Stacking order: forward, backward, to the front, to the back
 
-- **Status:** Built
+- **Status:** Built. Since 2026-12-16 frames and bricks share one order and a brick knows its frame:
+  `layouts-without-limits.md`, step 2.
 - **Depends on:**
   - the depth buffer's ranks (`docs/specs/brick.md`, `apps/web/src/board/depth.ts`, done): the order
     becomes a stored value in place of the chunk and the id;

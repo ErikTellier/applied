@@ -95,7 +95,7 @@ pub const TOOLS: [Tool; 12] = [
                 "type": "object",
                 "properties": {
                     "page": { "type": "integer", "description": "The whiteboard's page id." },
-                    "frame": { "type": "integer", "description": "Read only what this frame holds." },
+                    "frame": { "type": "integer", "description": "Read only what this frame holds, at any depth." },
                     "x": { "type": "number" }, "y": { "type": "number" },
                     "width": { "type": "number" }, "height": { "type": "number" },
                     "offset": { "type": "integer", "minimum": 0, "description": "Where to start, from nextOffset." },
@@ -269,7 +269,8 @@ pub const TOOLS: [Tool; 12] = [
                                 "color": color_schema(),
                                 "dashed": { "type": "boolean" },
                                 "layout": layout_schema(),
-                                "frame": { "type": ["integer", "string"], "description": "add: the frame with a layout it joins (an id, or the key of a frame added before)." },
+                                "frame": { "type": ["integer", "string"], "description": "add, update: the frame it goes in (an id, or the key of a frame added before). In a frame with a layout it takes the last place; in another, x and y say where. Left out, a brick is in the innermost frame holding it wholly." },
+                                "position": { "type": "string", "enum": ["auto", "absolute"], "description": "In a frame with a layout: absolute takes the brick out of the layout (a floating bar, a badge on a corner). It keeps its place, x and y counting from the frame's top-left corner, takes no room, and may go past the frame's edge. auto puts it back." },
                                 "from": { "description": "add_arrow: a brick's id, the key of a brick added before, or { x, y }." },
                                 "to": { "description": "add_arrow: as from." },
                                 "fromSide": { "type": "string", "enum": ["top", "right", "bottom", "left"] },

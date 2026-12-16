@@ -1123,6 +1123,13 @@ export const ICONS = {
       <path d="M12.5 7.5a4.5 4.5 0 1 1-1.3-3.2M12.5 2.5v3h-3" />
     </Glyph>
   ),
+  // A block free of its frame, at whose corners alone the frame shows, as Figma's
+  absolute: (): ReactElement => (
+    <Glyph>
+      <path d="M2.5 5V2.5H5M11 2.5h2.5V5M13.5 11v2.5H11M5 13.5H2.5V11" />
+      <rect x="5.5" y="5.5" width="5" height="5" rx="1" />
+    </Glyph>
+  ),
   ratio: (): ReactElement => (
     <Glyph>
       <path d="M6.5 9.5 9.5 6.5M5 7.5l-1.5 1.5a2 2 0 0 0 3 3L8 10.5M11 8.5l1.5-1.5a2 2 0 0 0-3-3L8 5.5" />

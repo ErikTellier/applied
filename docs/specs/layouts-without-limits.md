@@ -1,13 +1,14 @@
 # Layouts without limits: any size, real containers, clipping, every layout
 
-- **Status:** Approved (2026-12-16), with the recommended answers to the open questions. Step 1 is built (see As built); steps 2 to 4 are not.
+- **Status:** Approved (2026-12-16), with the recommended answers to the open questions. Steps 1 and 2 are built (see As built); steps 3 and 4 are not.
 - **Depends on:** frames (`frames.md`), container layout and frame sizing (`container-layout.md`,
   `frame-sizing.md`), auto layout (`auto-layout.md`), the stacking order (`stacking-order.md`), the
   agents' tools (`mcp.md`, `mcp-visual-settings.md`). All built.
 - **Place in the plan:** asked on 2026-12-16, after the "Northline" mock-up (six screens and a
   components sheet, about 1 300 bricks and 240 lines, drawn through the MCP) met these limits.
 - **Design:** step 2 to 4 add rows to the inspector. Their render proposal goes in a Design canvas,
-  shown before each of those steps is built.
+  shown before each of those steps is built. Step 2's: https://claude.ai/artifact/AkJj1Wb9Hfm9FAgY4Ab5rr (the
+  Absolute button, the floating bar, the gestures and the order), approved on 2026-12-16.
 
 ## Objective
 
@@ -235,3 +236,39 @@ and **4**, which both need 2 and may be swapped. Step 1 alone removes the refusa
   memory both times. Three figures fail the guard, as they did before this step: the bytes transferred,
   the first JavaScript (375 then 376 KB) and one chunk's bake (737 then 729 ms). The drag of a frame of
   1 000 bricks had a p95 of 11.2 ms in the whole run, and 5.6 to 5.7 ms in three runs of its own.
+
+### Step 2
+
+- **Where it lives.** The rules of item 7 are in `apps/web/src/board/containers.ts` for a person and in
+  `agents/tree.rs` for an agent; `layouts.ts` and `agents/layout.rs` place the frames on the stored
+  parents; `frame-children.ts` and `live-layer.ts` know a frame's children on the page. On the server,
+  `containers.rs` gives a board of before its parents.
+- **What is stored.** `brick.parent` and `brick.absolute`, a column of its own rather than a bit of
+  `placing`. `arrow.ord`. No `arrow.parent`: an arrow is a frame's when both its ends are, as today, so
+  it has nothing to say. Chunks are version 24 (a sparse list of parents), the arrows' snapshot version
+  12 (a sparse list of orders). The versions before are still read.
+- **When the frame is worked out.** Once, as the gesture's step closes, so it is undone with it. Moving
+  what a layout places by the arrow keys puts it back in its slot; dragging it out with the pointer
+  takes it out, even when it still touches its frame.
+- **An absolute child stays in its frame as long as it lies in it**, over the frames that one holds:
+  a floating bar dragged over a table's rows does not fall in a row. Past the edge it stays while it
+  touches its frame.
+- **A frame made larger leaves alone what a layout places** under it; only a frame drawn around rows
+  takes them. An absolute one never takes what it floats over.
+- **Forward and backward** pass a frame with those of its children the selection overlaps. Sent to the
+  back, a child goes just over its own frame. An arrow never goes under the frame it lies in, and
+  brought past the last brick it crosses it has no place any more: over everything.
+- **The sizes in Absolute.** A side that filled becomes Fixed, as it was; Hug stays.
+- **The frame that lights up** is worked out for 50 bricks dragged at most; past them none does.
+- **The bound of item 2** is in the page too: `LayoutOverflow` and its messages are gone.
+- **Fixed on the way:** an arrow's own width, text size, line height and round dots, once taken away,
+  were not saved as gone; its place in the order would have had the same fault.
+- **Criterion 3** was checked as for step 1, on copies of the gallery (26 pages) and of Northline: no
+  pixel differs at three zooms, once migrated. The copy of the file is `<name>.before-containers.db`.
+- **An agent's edit** of 260 objects with floating bars answers in 64 ms (the 3 s case).
+- **The figures** (`pnpm bench:quick`, against this machine's baseline): a frame of 1 000 children, all
+  its own, is dragged with no frame dropped; panning, zooming, dragging and undo are within it. The
+  commands of the order first fell to 50 ms a press on 1 000 selected of a full screen: they now read
+  the bricks from what met the selection, and only those on the side they go, back to 5.6 ms. Past
+  their bounds before step 2 already: the bytes of 1 000 000 bricks (28.93 MB, +16 kB here), the first
+  JavaScript (390 kB, +5 kB here) and a chunk's bake (699 ms).

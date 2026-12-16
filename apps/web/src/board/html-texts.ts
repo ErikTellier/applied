@@ -15,11 +15,11 @@
 // in black over its box in white, so overlapping covers cut as their union. A rich text
 // (docs/specs/rich-text.md) is its rows, each an element in its face and size, a divider a rule.
 import { SHAPE_CARD, SHAPE_FRAME, SHAPE_ICON, TEXT_SIZES } from '@applied/contracts/brick';
+import { opacityOf } from '@applied/contracts/look';
 import type { ArrowStore, ShownLabel } from './arrows.js';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { visibleRect, type View, type Viewport } from './camera.js';
 import { extraIndexAt, hasText, textAt, textColorAt } from './chunk-load.js';
-import { depthRank } from './depth.js';
 import type { FaceLoads } from './face-loads.js';
 import { letteringAt, lookAt, richAt } from './gpu-layout.js';
 import { bricksMeeting, type HitSource, type Met } from './hit-test.js';
@@ -691,18 +691,17 @@ function textRectOf(brick: Met): Rect {
   };
 }
 
-// The order a brick is seen in: a frame behind every other brick (depth.ts)
-const seenRank = (brick: Met): number => depthRank(brick.rank, brick.shape === SHAPE_FRAME);
-
 // The bricks seen over a brick's text and overlapping it (by their turned boxes)
 function coversOf(brick: Met, buckets: Map<string, Met[]>): Met[] {
   const box = turnedBox({ ...textBoxOf(brick), angle: brick.angle });
-  const seen = seenRank(brick);
   const covers = new Map<string, Met>();
 
   forBuckets(box, (key) => {
     for (const other of buckets.get(key) ?? []) {
-      if (seenRank(other) > seen && !covers.has(other.key)) {
+      // A frame with no fill hides nothing, as it writes no depth
+      const clear = other.shape === SHAPE_FRAME && opacityOf(lookOfBrick(other)) === 0;
+
+      if (other.rank > brick.rank && !clear && !covers.has(other.key)) {
         const rect = rectOf(other);
 
         if (

@@ -10,8 +10,8 @@
 // the line under it already drew, so the two are never darker where they meet. The
 // line keeps one pixel at least, fainter as it gets thinner; it is drawn in its arrow's colour
 // (docs/specs/diamond-and-colours.md), or in the selection's when its arrow is selected, the same
-// shape. Drawn over every brick and text,
-// under the overlay, without the depth test. The arrow being drawn is one of these (Key
+// shape. Drawn over every brick and text, under the overlay; an arrow with a place among the bricks
+// (docs/specs/layouts-without-limits.md, item 10) is drawn there, hidden by those over it (depth.ts). The arrow being drawn is one of these (Key
 // functionality 5): what is drawn is the final arrow.
 import {
   Buffer,
@@ -26,6 +26,7 @@ import {
 } from 'pixi.js';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { HEAD_ACROSS } from './arrow-heads.js';
+import { DEPTH_GLSL } from './depth.js';
 import { ARROW_INSTANCE_FLOATS, type ArrowStore } from './arrows.js';
 import { boardPaints, PALETTES_GLSL } from './palette-glsl.js';
 
@@ -38,7 +39,8 @@ in vec2 aPosition;
 in vec4 aEnds;
 in vec4 aMore;
 in vec4 aKind;
-in vec2 aCell;
+// Its chunk, then its order among the bricks, negative for over them all
+in vec3 aCell;
 
 uniform mat3 uProjectionMatrix;
 // The chunk whose corner the mesh is placed at: an instance's places are from its own chunk's
@@ -54,13 +56,15 @@ flat out float vScale;
 flat out float vHalf;
 flat out float vAlpha;
 
+${DEPTH_GLSL}
 const float CHUNK = ${CHUNK_SIZE.toFixed(1)};
 const float ACROSS = ${HEAD_ACROSS.toFixed(1)};
 
 void main() {
   mat3 model = uWorldTransformMatrix * uTransformMatrix;
   // From the instance's chunk to the mesh's: whole chunks, exact in float32
-  vec2 shift = (aCell - uOriginCell) * CHUNK;
+  vec2 shift = (aCell.xy - uOriginCell) * CHUNK;
+  float depth = arrowDepth(aCell.z);
   vec4 ends = vec4(aEnds.xy + shift, int(aKind.x + 0.5) == 2 ? aEnds.zw : aEnds.zw + shift);
   vec4 more = vec4(int(aKind.x + 0.5) == 2 ? aMore.xy : aMore.xy + shift, aMore.zw);
   float scale = length(model[0].xy);
@@ -83,7 +87,7 @@ void main() {
     float side = mix(-1.0, 1.0, aPosition.y) * (ACROSS * aKind.z + pad);
     vec2 corner = tip - dir * back + across * side;
 
-    gl_Position = vec4((uProjectionMatrix * model * vec3(corner, 1.0)).xy, 0.0, 1.0);
+    gl_Position = vec4((uProjectionMatrix * model * vec3(corner, 1.0)).xy, depth, 1.0);
     vPoint = corner;
     vEnds = ends;
     vMore = more;
@@ -105,7 +109,7 @@ void main() {
   }
 
   vec2 corner = mix(low, high, aPosition);
-  gl_Position = vec4((uProjectionMatrix * model * vec3(corner, 1.0)).xy, 0.0, 1.0);
+  gl_Position = vec4((uProjectionMatrix * model * vec3(corner, 1.0)).xy, depth, 1.0);
   vPoint = corner;
   vEnds = ends;
   vMore = more;
@@ -399,13 +403,13 @@ export function createArrowsMesh(
       aEnds: instanced(0),
       aMore: instanced(16),
       aKind: instanced(32),
-      aCell: { ...instanced(48), format: 'float32x2' as const },
+      aCell: { ...instanced(48), format: 'float32x3' as const },
     },
     indexBuffer: new Buffer({ data: QUAD_TRIANGLES, usage: BufferUsage.INDEX }),
     instanceCount: count,
   });
   const state = State.for2d();
-  state.depthTest = false;
+  state.depthTest = true;
   state.depthMask = false;
   const glProgram = GlProgram.from({ vertex: VERTEX, fragment: FRAGMENT });
 

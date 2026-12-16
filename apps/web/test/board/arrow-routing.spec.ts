@@ -181,6 +181,16 @@ describe('Obstacles', () => {
 
 describe('ArrowStore around the bricks', () => {
   // Two bricks facing each other, a third between them or away, live
+  // The clock still, so that a busy machine never spends the routing's budget; the tests of the
+  // budget make it run
+  beforeEach(() => {
+    vi.spyOn(performance, 'now').mockReturnValue(0);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   function setup() {
     const boxes = new Map<string, BrickBox>([
       ['#1', { x: 0, y: 0, width: 100, height: 60 }],
@@ -297,7 +307,7 @@ describe('ArrowStore around the bricks', () => {
       expect(pointsOf(store)).toBe(around);
       expect(store.working).toBe(true);
     } finally {
-      spy.mockRestore();
+      spy.mockReturnValue(0);
     }
 
     store.update();
@@ -321,7 +331,7 @@ describe('ArrowStore around the bricks', () => {
       expect(pointsOf(store)).toBe(2);
       expect(store.working).toBe(true);
     } finally {
-      spy.mockRestore();
+      spy.mockReturnValue(0);
     }
 
     // Its ends still: around the brick in its way

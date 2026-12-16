@@ -249,7 +249,7 @@ fn bricks_in_chunk(
     let mut statement = connection.prepare_cached(
         "SELECT id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image,
          (SELECT average FROM image WHERE image.hash = brick.image), inside, inside_scale, layout, look, rich, border_width, text_px,
-         font, line_height, shadow, sizing, image_fit, stroke_color FROM brick
+         font, line_height, shadow, sizing, image_fit, stroke_color, parent, absolute FROM brick
          WHERE cell_y BETWEEN ?2 AND ?2 + ?3 - 1 AND cell_x BETWEEN ?1 AND ?1 + ?3 - 1 ORDER BY ord, id",
     )?;
     let mut rows = statement.query(params![cx * CHUNK_CELLS, cy * CHUNK_CELLS, CHUNK_CELLS])?;
@@ -307,6 +307,11 @@ fn bricks_in_chunk(
             row.get(31)?,
             row.get(32)?,
             row.get(33)?,
+        );
+        // Its frame, 0 for none (docs/specs/layouts-without-limits.md)
+        bricks.push_parent(
+            row.get::<_, Option<i64>>(34)?.unwrap_or(0) as u32,
+            row.get(35)?,
         );
     }
 
@@ -592,4 +597,5 @@ fn push_shape(
     bricks.border_width.push(0);
     bricks.text_px.push(0);
     bricks.push_extras(0, 0, 0, 0, 0, None);
+    bricks.push_parent(0, 0);
 }

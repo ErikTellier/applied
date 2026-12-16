@@ -325,7 +325,7 @@ void main() {
   int style = int(aFill.a * 255.0 + 0.5);
   int lettering = int(aFill.b * 255.0 + 0.5);
   // A frame (docs/specs/frames.md, its lettering's bit 6) is a box of square corners unless its look
-  // gives it some, drawn in the frames' band behind every other brick
+  // gives it some
   bool frame = (lettering & 64) != 0;
   // A page card (docs/specs/page-cards-tile.md) is drawn apart's last shape (bits 3): its box is a
   // rectangle's, its icon and texts drawn over it (board-portals.ts)
@@ -362,9 +362,9 @@ void main() {
 #ifdef SHADOW_PASS
     // Half a rank in front of its brick, as its text: over what lies under the brick, under what
     // lies over it
-    textDepth(depthRank(RANK, frame)),
+    textDepth(RANK),
 #else
-    brickDepth(depthRank(RANK, frame)),
+    brickDepth(RANK),
 #endif
     1.0
   );

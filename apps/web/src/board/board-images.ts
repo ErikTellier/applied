@@ -26,7 +26,7 @@ import {
 } from 'pixi.js';
 import { LIVE_INSTANCE_BYTES } from './board-bricks.js';
 import { PictureFills, type FilledBox } from './board-picture-fills.js';
-import { depthRank, DEPTH_GLSL } from './depth.js';
+import { DEPTH_GLSL } from './depth.js';
 import {
   angleAt,
   borderHalvesAt,
@@ -321,7 +321,7 @@ export class BoardImages {
       item.width = fields.width;
       item.height = fields.height;
       item.angle = fields.angle;
-      item.rank = depthRank(fields.order, false);
+      item.rank = fields.order;
       item.border = borderHalves(fields.border, fields.borderWidth);
       item.color = lineColorOf(fields);
       item.hash = fields.image;
@@ -413,7 +413,7 @@ export class BoardImages {
       item.width = width;
       item.height = floats[at + 3] ?? 0;
       item.angle = angleAt(shorts, at / (INSTANCE_BYTES / 4));
-      item.rank = depthRank(chunk.order[i] ?? 0, false);
+      item.rank = chunk.order[i] ?? 0;
       // Its border's width in half units (docs/specs/free-values.md)
       item.border = borderHalvesAt(bytes, i);
       item.color = bytes[at * 4 + COLOR_OFFSET] ?? 0;

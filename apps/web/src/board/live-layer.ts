@@ -24,6 +24,7 @@ import {
 import type { BrickFields } from '@applied/contracts/change';
 import {
   type ChunkExtras,
+  type ChunkParents,
   CHUNK_SIZE,
   letteringOf,
   NO_IMAGE_INDEX,
@@ -40,6 +41,7 @@ import {
   iconNameAt,
   insideAtIndex,
   layoutAtIndex,
+  parentAtIndex,
   textAt,
   textColorAt,
   type ChunkIcons,
@@ -50,6 +52,7 @@ import {
   type GroupBlock,
   type TextBlock,
 } from './chunk-load.js';
+import { FrameChildren } from './frame-children.js';
 import type { InsideFrame } from './insides.js';
 import {
   ANGLE_OFFSET,
@@ -109,6 +112,7 @@ export interface BakedChunk {
   extras?: ChunkExtras | undefined;
   textColors?: ChunkTextColors | undefined;
   large?: LargeBricks | undefined;
+  parents?: ChunkParents | undefined;
 }
 
 /**
@@ -204,6 +208,8 @@ export class LiveLayer {
    * whether any layout may be touched. */
   chunkLayouts = 0;
   readonly layoutKeys = new Set<string>();
+  /** What each frame holds (docs/specs/layouts-without-limits.md, step 2). */
+  private readonly children = new FrameChildren();
 
   /** The live bricks. */
   get all(): IterableIterator<LiveBrick> {
@@ -243,6 +249,33 @@ export class LiveLayer {
   /** The loaded chunk at (cx, cy), if any. */
   chunkAt(cx: number, cy: number): BakedChunk | undefined {
     return this.chunks.get(chunkKey(cx, cy));
+  }
+
+  /**
+   * childrenOf
+   *
+   * Args:    frame: the keys a frame is known by; id: its id, once it is saved
+   * Returns: the keys of the bricks the page holds that say they are in it: the live ones as they
+   *          are now, the baked ones that are not live
+   */
+  childrenOf(frame: readonly string[], id: number | undefined): string[] {
+    const keys: string[] = [];
+
+    for (const key of frame) {
+      for (const child of this.children.liveIn(key)) {
+        keys.push(child);
+      }
+    }
+
+    if (id !== undefined) {
+      for (const child of this.children.bakedIn(id)) {
+        if (!this.byId.has(child)) {
+          keys.push(keyOf(child));
+        }
+      }
+    }
+
+    return keys;
   }
 
   /** A live brick, by key. */
@@ -318,6 +351,7 @@ export class LiveLayer {
         ...(extraIndexAt(chunk.textColors, index) < 0
           ? {}
           : { strokeColor: lineColorAt(bytes, index) }),
+        ...parentFieldsOf(chunk.parents, index),
       };
     }
 
@@ -397,6 +431,7 @@ export class LiveLayer {
 
     brick.rank = fields?.order ?? brick.rank;
     brick.seq = Math.max(brick.seq, seq);
+    this.children.setLive(key, brick.fields?.parent, fields?.parent);
     this.strokesDirty ||= isStroke(brick.fields) || isStroke(fields);
     brick.fields = fields;
     this.textsDirty = true;
@@ -445,6 +480,7 @@ export class LiveLayer {
       return;
     }
 
+    this.children.setLive(key, brick.fields?.parent, undefined);
     this.freeSlot(brick);
     this.show(brick);
     this.bricks.delete(key);
@@ -515,7 +551,14 @@ export class LiveLayer {
    * Purpose: the live bricks it holds hidden in it, and ranked as their baked copies
    */
   addChunk(chunk: BakedChunk): void {
-    this.chunkLayouts -= this.chunks.get(chunk.key)?.layouts?.index.length ?? 0;
+    const old = this.chunks.get(chunk.key);
+
+    if (old) {
+      this.children.removeChunk(old.ids, old.parents);
+    }
+
+    this.children.addChunk(chunk.ids, chunk.parents);
+    this.chunkLayouts -= old?.layouts?.index.length ?? 0;
     this.chunkLayouts += chunk.layouts?.index.length ?? 0;
     this.chunks.set(chunk.key, chunk);
     this.chunkVersion += 1;
@@ -540,7 +583,13 @@ export class LiveLayer {
    * Purpose: the live bricks hidden in it no longer are (its instances go with it)
    */
   removeChunk(key: string): void {
-    this.chunkLayouts -= this.chunks.get(key)?.layouts?.index.length ?? 0;
+    const gone = this.chunks.get(key);
+
+    if (gone) {
+      this.children.removeChunk(gone.ids, gone.parents);
+    }
+
+    this.chunkLayouts -= gone?.layouts?.index.length ?? 0;
     this.chunks.delete(key);
     this.largeReaches.delete(key);
     this.chunkVersion += 1;
@@ -781,6 +830,24 @@ function insideFieldsOf(
 function layoutFieldsOf(layouts: ChunkLayouts | undefined, index: number): { layout?: number } {
   const layout = layoutAtIndex(layouts, index);
   return layout === 0 ? {} : { layout };
+}
+
+// The frame holding a baked brick, and whether its layout leaves it where it is, as its chunk lists
+// them; nothing for a brick in none (docs/specs/layouts-without-limits.md, step 2)
+function parentFieldsOf(
+  parents: ChunkParents | undefined,
+  index: number,
+): { parent?: number; absolute?: boolean } {
+  const at = parentAtIndex(parents, index);
+
+  if (at < 0) {
+    return {};
+  }
+
+  return {
+    parent: parents?.id[at] ?? 0,
+    ...(parents?.absolute[at] === 1 ? { absolute: true } : {}),
+  };
 }
 
 // A portal's frame, as the table of portals reads it (docs/specs/portals.md)

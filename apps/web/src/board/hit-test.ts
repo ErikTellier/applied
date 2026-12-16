@@ -5,9 +5,9 @@
 // chunk: the brick under a point lies in the point's chunk or in those left of, above or
 // above-left of it, four chunks scanned at most, as they are, without an index. A point meets an
 // ellipse (docs/specs/ellipse.md) inside its outline; a rectangle of the marquee holds one by its box.
-// A frame (docs/specs/frames.md) lies behind every brick that is not one, whatever their ranks
-// (depthRank), and is met only on its title, above it, or within a band along its border: its
-// inside stays the board's. Its title may reach into the chunk above its own, so the chunks below
+// A frame (docs/specs/frames.md) is met only on its title, above it, or within a band along its
+// border: its inside stays the board's, and hides what it is drawn over, unless it is see-through
+// (docs/specs/layouts-without-limits.md, step 2: one order for the frames and the bricks). Its title may reach into the chunk above its own, so the chunks below
 // the point are scanned too when it lies near their top. A turned brick (docs/specs/rotation.md)
 // is met where the point, turned back about its centre, meets it unturned; it may overhang its
 // chunk left and up by TURNED_OVERHANG, so the chunks right of and below the point are scanned
@@ -21,8 +21,8 @@ import {
 } from '@applied/contracts/brick';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import type { BrickFields } from '@applied/contracts/change';
+import { opacityOf } from '@applied/contracts/look';
 import { extraIndexAt, textAt, type TextBlock } from './chunk-load.js';
-import { depthRank } from './depth.js';
 import {
   angleAt,
   holds,
@@ -169,8 +169,24 @@ export function frameHolds(
   return x >= box.x && x <= box.x + wide && y >= box.y && y <= box.y + box.height;
 }
 
-// The order a brick is seen in: a frame behind every other brick
-const seen = (hit: Hit): number => depthRank(hit.rank, hit.shape === SHAPE_FRAME);
+// A brick found under a point: `hollow` for a frame whose inside alone is there, which hides what
+// lies under it and is not met itself
+interface Found extends Hit {
+  hollow?: boolean;
+}
+
+// Whether a frame's inside hides what is under it there: it is drawn, however faint
+function hides(
+  x: number,
+  y: number,
+  left: number,
+  top: number,
+  width: number,
+  height: number,
+  look: number,
+): boolean {
+  return x >= left && x <= left + width && y >= top && y <= top + height && opacityOf(look) > 0;
+}
 
 /**
  * HitSource
@@ -214,7 +230,8 @@ export interface Hit {
  * Args:    source: the bricks; x, y: a board point; reach: how a frame is met (on its title or
  *          its very border when left out)
  * Returns: the brick seen on top there (its rectangle holds the point, edges included, or its
- * ellipse; a frame by its border's band or its title, behind every other brick), or undefined
+ * ellipse; a frame by its border's band or its title), or undefined: on the empty board, and on the
+ * inside of a frame, whatever lies hidden under it
  */
 export function brickAt(
   source: HitSource,
@@ -222,6 +239,24 @@ export function brickAt(
   y: number,
   reach: FrameReach = NO_REACH,
 ): Hit | undefined {
+  const top = seenAt(source, x, y, reach);
+
+  return top?.hollow ? undefined : top;
+}
+
+/**
+ * topRankAt
+ *
+ * Args:    source: the bricks; x, y: a board point
+ * Returns: the order of what is seen on top there, a frame's inside included, -1 for nothing:
+ *          whether an arrow with a place among the bricks is hidden there
+ */
+export function topRankAt(source: HitSource, x: number, y: number): number {
+  return seenAt(source, x, y, NO_REACH)?.rank ?? -1;
+}
+
+// What is seen on top at a point: a brick met, or the inside of a frame
+function seenAt(source: HitSource, x: number, y: number, reach: FrameReach): Found | undefined {
   const cx = Math.floor(x / CHUNK_SIZE);
   const cy = Math.floor(y / CHUNK_SIZE);
   // A frame's title reaches up into this chunk from the one below when the point is near its end
@@ -229,7 +264,7 @@ export function brickAt(
   // (docs/specs/rotation.md), from the chunk below or right of it when the point is near its end
   const below = y - cy * CHUNK_SIZE > CHUNK_SIZE - Math.max(TITLE_REACH, TURNED_OVERHANG);
   const right = x - cx * CHUNK_SIZE > CHUNK_SIZE - TURNED_OVERHANG;
-  let top: Hit | undefined;
+  let top: Found | undefined;
 
   for (let ay = cy - 1; ay <= cy + 1; ay += 1) {
     for (let ax = cx - 1; ax <= cx + 1; ax += 1) {
@@ -239,16 +274,13 @@ export function brickAt(
 
       const chunk = source.chunkAt(ax, ay);
 
-      if (
-        !chunk ||
-        (top && seen(top) >= depthRank(chunk.order[chunk.order.length - 1] ?? 0, false))
-      ) {
+      if (!chunk || (top && top.rank >= (chunk.order[chunk.order.length - 1] ?? 0))) {
         continue;
       }
 
       const hit = topInChunk(chunk, x - ax * CHUNK_SIZE, y - ay * CHUNK_SIZE, reach);
 
-      if (hit && (!top || seen(hit) > seen(top))) {
+      if (hit && (!top || hit.rank > top.rank)) {
         top = hit;
       }
     }
@@ -270,7 +302,7 @@ export function brickAt(
 
     const hit = topInChunk(chunk, x - ox, y - oy, reach);
 
-    if (hit && (!top || seen(hit) > seen(top))) {
+    if (hit && (!top || hit.rank > top.rank)) {
       top = hit;
     }
   }
@@ -278,7 +310,7 @@ export function brickAt(
   for (const brick of source.all) {
     const fields = brick.fields;
 
-    if (!fields || (top && depthRank(brick.rank, fields.shape === SHAPE_FRAME) <= seen(top))) {
+    if (!fields || (top && brick.rank <= top.rank)) {
       continue;
     }
 
@@ -314,6 +346,11 @@ export function brickAt(
 
     if (met) {
       top = { key: brick.key, rank: brick.rank, ...rectOf(fields) };
+    } else if (
+      fields.shape === SHAPE_FRAME &&
+      hides(local.x, local.y, fields.x, fields.y, fields.width, fields.height, fields.look ?? 0)
+    ) {
+      top = { key: brick.key, rank: brick.rank, ...rectOf(fields), hollow: true };
     }
   }
 
@@ -555,9 +592,9 @@ function meetingInChunk(chunk: BakedChunk, rect: Rect, found: Met[], ranks: Rank
   }
 }
 
-// The topmost brick of a chunk holding the point (x, y) from the chunk's origin: the last drawn
-// that is not a frame, so the chunk is scanned from its end; else the last frame met
-function topInChunk(chunk: BakedChunk, x: number, y: number, reach: FrameReach): Hit | undefined {
+// The topmost brick of a chunk holding the point (x, y) from the chunk's origin: the last drawn, so
+// the chunk is scanned from its end
+function topInChunk(chunk: BakedChunk, x: number, y: number, reach: FrameReach): Found | undefined {
   const floats = new Float32Array(chunk.instances);
   const bytes = new Uint8Array(chunk.instances);
   const shorts = new Uint16Array(chunk.instances);
@@ -569,8 +606,6 @@ function topInChunk(chunk: BakedChunk, x: number, y: number, reach: FrameReach):
     STROKE_REACH + 12,
     reach.scale === undefined ? 0 : SMALL_REACH_PX / reach.scale,
   );
-  let frame: Hit | undefined;
-
   for (let i = chunk.instances.byteLength / INSTANCE_BYTES - 1; i >= 0; i -= 1) {
     const at = i * FLOATS;
     const bx = floats[at] ?? 0;
@@ -610,7 +645,6 @@ function topInChunk(chunk: BakedChunk, x: number, y: number, reach: FrameReach):
 
     if (shape === SHAPE_FRAME) {
       if (
-        !frame &&
         frameHolds(
           px,
           py,
@@ -624,7 +658,11 @@ function topInChunk(chunk: BakedChunk, x: number, y: number, reach: FrameReach):
           chunk.extras?.font[extraIndexAt(chunk.extras, i)] ?? 0,
         )
       ) {
-        frame = hit();
+        return hit();
+      }
+
+      if (hides(px, py, bx, by, width, height, lookAt(shorts, i))) {
+        return { ...hit(), hollow: true };
       }
 
       continue;
@@ -645,7 +683,86 @@ function topInChunk(chunk: BakedChunk, x: number, y: number, reach: FrameReach):
     }
   }
 
-  return frame;
+  return undefined;
+}
+
+/**
+ * framesMeeting
+ *
+ * Args:    source: the bricks; rect: a board rectangle
+ * Returns: the frames the page holds that meet it, in no given order: what a brick dropped there
+ *          may go in (docs/specs/layouts-without-limits.md, step 2)
+ * Purpose: few bricks are frames: each chunk's are listed the first time they are asked for, so a
+ *          drag over a crowded board reads those alone
+ */
+export function framesMeeting(source: HitSource, rect: Rect): Hit[] {
+  const found: Hit[] = [];
+
+  for (const chunk of source.loadedChunks) {
+    const frames = framesOf(chunk);
+
+    if (frames.length === 0) {
+      continue;
+    }
+
+    const floats = new Float32Array(chunk.instances);
+    const shorts = new Uint16Array(chunk.instances);
+    const bytes = new Uint8Array(chunk.instances);
+
+    for (const i of frames) {
+      const at = i * FLOATS;
+      const width = floats[at + 2] ?? 0;
+      const box = {
+        x: chunk.cx * CHUNK_SIZE + (floats[at] ?? 0),
+        y: chunk.cy * CHUNK_SIZE + (floats[at + 1] ?? 0),
+        width,
+        height: floats[at + 3] ?? 0,
+        angle: angleAt(shorts, i),
+      };
+
+      // A size of zero: its live copy is read below
+      if (width > 0 && meets(box, rect)) {
+        found.push({
+          key: keyOf(chunk.ids[i] ?? 0),
+          rank: chunk.order[i] ?? 0,
+          ...box,
+          shape: SHAPE_FRAME,
+          locked: lockedAt(bytes, i),
+        });
+      }
+    }
+  }
+
+  for (const brick of source.all) {
+    if (brick.fields?.shape === SHAPE_FRAME && meets(brick.fields, rect)) {
+      found.push({ key: brick.key, rank: brick.rank, ...rectOf(brick.fields) });
+    }
+  }
+
+  return found;
+}
+
+const chunkFrames = new WeakMap<BakedChunk, readonly number[]>();
+
+// The indices of a chunk's frames, read once
+function framesOf(chunk: BakedChunk): readonly number[] {
+  let frames = chunkFrames.get(chunk);
+
+  if (!frames) {
+    const bytes = new Uint8Array(chunk.instances);
+    const found: number[] = [];
+
+    for (let i = 0; i < chunk.ids.length; i += 1) {
+      if (shapeAt(bytes, i) === SHAPE_FRAME) {
+        found.push(i);
+      }
+    }
+
+    frames = found;
+    chunkFrames.set(chunk, frames);
+  }
+
+  return frames;
 }
 
 const rectOf = (fields: BrickFields): Omit<Hit, 'key' | 'rank'> => ({

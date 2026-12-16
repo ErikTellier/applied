@@ -70,7 +70,10 @@ export function copiedArrows(
 ): CopiedArrow[] {
   const arrowIndex = new Map(arrows.map(({ key }, i) => [key, i]));
 
-  return arrows.map(({ fields, ends }) => {
+  return arrows.map(({ fields: own, ends }) => {
+    // Over every brick, as a copy of a brick is: not in its original's place among them
+    const fields = { ...own };
+    delete fields.order;
     // Every end free at its place, neither on an arrow nor carried: where one anchored to a
     // copied brick or arrow goes free when that copy is not made
     const place = (end: PageArrow['start'], i: 0 | 1): PageArrow['start'] => ({
