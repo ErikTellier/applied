@@ -273,12 +273,6 @@ export const CHUNK_CELLS = 16;
 /** The side of a chunk, in board units. */
 export const CHUNK_SIZE = CELL_SIZE * CHUNK_CELLS;
 
-/**
- * The side of a chunk's preview tile, in pixels: 64 board units a pixel, so the preview and the
- * bricks meet at 1/64 px per unit.
- */
-export const PREVIEW_TILE_PX = 512;
-
 /** The step of the positions and sizes, in board units. */
 export const CHUNK_STEP = 1 / 32;
 

@@ -180,7 +180,9 @@ pub const CELL_SIZE: f64 = 2048.0;
 pub const CHUNK_CELLS: i64 = 16;
 pub const CHUNK_SIZE: f64 = CELL_SIZE * 16.0;
 
-/// The side of a chunk's preview tile, in pixels.
+/// The side of a chunk's preview tile, in pixels: 64 board units a pixel, so the preview and the
+/// bricks meet at 1/64 px per unit. Halved on a board too wide for it (applied-server, bake.rs,
+/// preview_tile_px).
 pub const PREVIEW_TILE_PX: usize = 512;
 
 /// The step of the positions and sizes, in board units.

@@ -2,7 +2,7 @@
 // the chunks the changes after the last bake touched, read back and encoded as the seed encodes
 // them, written with the number of the last change they hold; then, less often, the preview's
 // tiles those changes covered painted again into the atlas (the whole atlas when none is
-// recorded, or the board outgrew it).
+// recorded, the board outgrew it, or fits again in one of finer tiles).
 //
 // SQLite has one writer, and a batch must never wait for a bake: so a bake reads in a snapshot (a
 // read transaction, which a batch does not block), computes off any lock, then writes what it
@@ -15,12 +15,15 @@ use std::collections::{BTreeSet, HashMap};
 use applied_contracts::brick::{
     Bricks, INSIDE_ORIGIN, MAX_BRICK_SIDE, angle_step, groups_from_blob, in_inside, turned_box,
 };
+use applied_contracts::change::BOARD_EXTENT;
 use applied_contracts::chunk::{CHUNK_CELLS, CHUNK_SIZE, chunk_of};
 use applied_contracts::numbers::f32_stored;
 use rusqlite::{Connection, TransactionBehavior, params};
 
 use crate::arrows::bake_arrows;
-use crate::bake::{BakedChunk, BakedPreview, bake_chunk, bake_preview, patch_preview};
+use crate::bake::{
+    BakedChunk, BakedPreview, bake_chunk, bake_preview, patch_preview, preview_tile_px,
+};
 use crate::clips::Clips;
 use crate::db::DbError;
 
@@ -387,7 +390,7 @@ pub fn bake_preview_again(
         },
     )?;
     let paints = crate::colours::board_paints(&snapshot)?;
-    let patched = if dirty.is_empty() {
+    let patched = if dirty.is_empty() || fits_finer_tiles(&snapshot, &stored)? {
         None
     } else {
         let bricks = preview_bricks_around(&snapshot, &dirty)?;
@@ -440,6 +443,37 @@ pub fn bake_preview_again(
     transaction.commit()?;
 
     Ok(true)
+}
+
+// Whether the preview stored has the smaller tiles of a wide board while the bricks left span few
+// enough chunks for the usual ones (docs/specs/wide-preview.md). The bricks are only read for such
+// a preview. False for a board with no brick left, which a whole bake has nothing to show of: its
+// tiles are patched empty
+fn fits_finer_tiles(connection: &Connection, stored: &BakedPreview) -> Result<bool, DbError> {
+    let finest = preview_tile_px(1, 1);
+
+    if preview_tile_px(stored.columns, stored.rows) == finest {
+        return Ok(false);
+    }
+
+    let bounds: Option<[f64; 4]> = connection.query_row(
+        "SELECT min(x), min(y), max(x + width), max(y + height) FROM brick WHERE x < ?1 AND y < ?1",
+        [INSIDE_ORIGIN],
+        |row| {
+            row.get::<_, Option<f64>>(0)?
+                .map(|left| Ok([left, row.get(1)?, row.get(2)?, row.get(3)?]))
+                .transpose()
+        },
+    )?;
+    let Some([left, top, right, bottom]) = bounds else {
+        return Ok(false);
+    };
+    // As the atlas spans them: a large brick's part past the board's edge has no tile
+    let last = (BOARD_EXTENT / CHUNK_SIZE) as i64 - 1;
+    let (cx, cy) = chunk_of(left, top);
+    let (cx2, cy2) = chunk_of(right, bottom);
+
+    Ok(preview_tile_px(cx2.min(last) - cx + 1, cy2.min(last) - cy + 1) == finest)
 }
 
 // The bricks of the chunks given, of the two cells left of and above them and of the cell right of
