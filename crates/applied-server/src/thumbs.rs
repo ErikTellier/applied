@@ -101,8 +101,9 @@ const TEXT_MIN_PX: f64 = 3.0;
 // The way thumbnails are painted: a change of it paints every inside again, as their sources
 // have not changed (2: the bricks' texts written; 3: the looks' outlines and opacities,
 // docs/specs/shape-settings.md; 4: the texts' fonts and line heights, docs/specs/typography.md,
-// the shadows and the boxes filled with a picture, docs/specs/shadow-and-image-fill.md)
-const PAINT_VERSION: u32 = 4;
+// the shadows and the boxes filled with a picture, docs/specs/shadow-and-image-fill.md; 5: the
+// texts' spacing, case, place and lines, their underlines, docs/specs/inspector-looks.md)
+const PAINT_VERSION: u32 = 5;
 
 /// Portal
 ///
@@ -736,7 +737,7 @@ fn region_bricks(connection: &Connection, inside: u32) -> Result<(Vec<i64>, Bric
     );
     let mut statement = connection.prepare_cached(
         "SELECT id, x, y, width, height, fill, text, text_size, shape, color, points, angle,
-         (SELECT average FROM image WHERE image.hash = brick.image), inside, align, look, rich, text_px, image, shadow, ord, parent FROM brick
+         (SELECT average FROM image WHERE image.hash = brick.image), inside, align, look, rich, text_px, image, shadow, ord, parent, style_more FROM brick
          WHERE cell_y BETWEEN ?1 AND ?2 AND cell_x BETWEEN ?3 AND ?4 AND hidden = 0 ORDER BY ord, id",
     )?;
     let mut rows = statement.query(params![y0, y1, x0, x1])?;
@@ -767,6 +768,7 @@ fn region_bricks(connection: &Connection, inside: u32) -> Result<(Vec<i64>, Bric
             shadow: row.get(19)?,
             order: row.get(20)?,
             parent: row.get::<_, Option<u32>>(21)?.unwrap_or(0),
+            style_more: row.get(22)?,
             ..Brick::default()
         });
     }
@@ -1111,10 +1113,7 @@ impl Label {
             f64::from(u32::MAX),
             SHAPE_TEXT,
             ALIGN_CENTER,
-            TextFont {
-                font: 0,
-                line_height: 0,
-            },
+            TextFont::default(),
         )?;
 
         if layout.lines.is_empty() {
@@ -1687,11 +1686,9 @@ impl Canvas {
             }
         };
 
-        // Its family, weight and line height (docs/specs/typography.md)
-        let font = TextFont {
-            font: bricks.font[i],
-            line_height: bricks.line_height[i],
-        };
+        // Its family, weight and line height (docs/specs/typography.md), and what its look says of it
+        // (docs/specs/inspector-looks.md, items 13 to 17)
+        let font = TextFont::of(bricks.font[i], bricks.line_height[i], &bricks.style_more[i]);
 
         // A rich text a line at a time, each in its face and size (docs/specs/rich-text.md)
         if is_rich(bricks, i) {

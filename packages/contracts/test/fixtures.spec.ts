@@ -7,7 +7,13 @@ import { allocateBricks, type Bricks, NO_STROKE_COLOR } from '../src/board.brick
 import { parseChanges } from '../src/board.change.js';
 import { chunkBricks, decodeChunk, encodeChunk } from '../src/board.chunk.js';
 import { arrangeGraph, type GraphLink, type GraphPlaced } from '../src/board.graph.js';
-import { formatMore, isLayoutMore, parseMore } from '../src/board.layout-more.js';
+import {
+  formatMore,
+  isLayoutMore,
+  parseMore,
+  type Pin,
+  pinSide,
+} from '../src/board.layout-more.js';
 import {
   type Flow,
   type LayoutBox,
@@ -261,6 +267,17 @@ describe('the shared fixtures', () => {
         places?: number[];
       }[];
       mores: { text: string; valid: boolean }[];
+      pins: {
+        pin: Pin;
+        at: number;
+        side: number;
+        was: number;
+        now: number;
+        own?: number;
+        least: number;
+        most: number;
+        gives: [number, number];
+      }[];
       spacings: {
         layout: number;
         more: string;
@@ -303,6 +320,11 @@ describe('the shared fixtures', () => {
       });
       expect({ layout: packLayout(set.layout), more: formatMore(set.more) }).toEqual(spaced);
       expect(isLayoutMore(spaced.more)).toBe(true);
+    }
+
+    for (const { pin, at, side, was, now, own, least, most, gives } of layouts.pins) {
+      const placed = pinSide(pin, at, side, was, now, { own, least, most });
+      expect([placed.at, placed.side]).toEqual(gives);
     }
 
     for (const { text, valid } of layouts.mores) {

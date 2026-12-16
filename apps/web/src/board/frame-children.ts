@@ -20,6 +20,9 @@ export function parentKeyOf(parent: BrickFields['parent']): string | undefined {
   return typeof parent === 'number' ? `#${String(parent)}` : parent;
 }
 
+// Whether a brick's layout settings hold pins, read without their parsing: every child listed asks
+const hasPins = (more: string): boolean => more.includes('pins:');
+
 /**
  * FrameChildren
  *
@@ -34,6 +37,9 @@ export class FrameChildren {
   // The hidden bricks (docs/specs/layers-and-modes.md), counted and kept as the children are
   private readonly bakedHidden = new Map<number, number>();
   private readonly liveHidden = new Set<string>();
+  // The bricks with pins (docs/specs/inspector-looks.md, item 18), only counted
+  private bakedPinned = 0;
+  private readonly livePinned = new Set<string>();
   /** Grows when a frame gains or loses a brick, or one is hidden or shown. */
   version = 0;
 
@@ -66,6 +72,9 @@ export class FrameChildren {
           this.bakedHidden.delete(child);
         }
       }
+
+      const more = parents?.more[n] ?? '';
+      this.bakedPinned += more !== '' && hasPins(more) ? by : 0;
 
       // Listed for something else, in no frame itself
       if (frame === 0) {
@@ -142,6 +151,24 @@ export class FrameChildren {
         this.liveHidden.delete(key);
       }
     }
+  }
+
+  /**
+   * pinLive
+   *
+   * Args:    key: a live brick's; more: its layout's settings now, undefined for none
+   */
+  pinLive(key: string, more: string | undefined): void {
+    if (more !== undefined && hasPins(more)) {
+      this.livePinned.add(key);
+    } else {
+      this.livePinned.delete(key);
+    }
+  }
+
+  /** Whether any brick the page holds has pins: the layouts ask it of every batch. */
+  get anyPinned(): boolean {
+    return this.bakedPinned > 0 || this.livePinned.size > 0;
   }
 
   /** The hidden bricks: their ids as baked, the live ones among them too, and the live ones' keys. */

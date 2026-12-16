@@ -2,7 +2,8 @@
 // step 4), as packages/contracts/src/board.layout-more.ts defines it: paddings by side, a gap
 // between the lines, wrapping, where the children are packed, a grid's columns one by one, and what
 // a child asks of the layout it is in (its own alignment, its least and largest sides, the columns
-// and rows it takes).
+// and rows it takes); and what a child no layout places follows when its frame is given another
+// size, its pins (docs/specs/inspector-looks.md, item 18).
 //
 // A brick holds it as a short text, empty for every brick of before: words in a fixed order, each a
 // key and its value ("pad:24,24,12,24 wrap:1 tracks:240,s,h"). The shared fixtures
@@ -44,13 +45,54 @@ pub enum Track {
     Fixed(u32),
 }
 
+/// Pin
+///
+/// Usage:  what a child follows along an axis when its frame's side changes: its start (the left, the
+/// top), its end, both (it stretches), its middle, or the frame's whole side (it is scaled with it).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Pin {
+    #[default]
+    Start,
+    End,
+    Both,
+    Centre,
+    Scaled,
+}
+
+impl Pin {
+    /// name, named
+    ///
+    /// Returns: the word the text holds for it; the pin a word names, none for another word
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Start => "start",
+            Self::End => "end",
+            Self::Both => "both",
+            Self::Centre => "centre",
+            Self::Scaled => "scaled",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<Self> {
+        [
+            Self::Start,
+            Self::End,
+            Self::Both,
+            Self::Centre,
+            Self::Scaled,
+        ]
+        .into_iter()
+        .find(|pin| pin.name() == name)
+    }
+}
+
 /// LayoutMore
 ///
 /// Usage:  the settings read from the text, each none when it is not set: a frame's gap and columns
 /// past what its packed layout holds, the gap between its lines, its paddings (top, right, bottom,
 /// left), whether it wraps, where its children are packed, its columns' widths (those not listed are
 /// shared); a child's alignment, the columns and rows it takes (from 2); the least and largest sides
-/// of either.
+/// of either; what a child no layout places follows of its frame, across then down.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LayoutMore {
     pub gap: Option<u32>,
@@ -67,6 +109,7 @@ pub struct LayoutMore {
     pub max_height: Option<u32>,
     pub span_columns: Option<u32>,
     pub span_rows: Option<u32>,
+    pub pins: Option<[Pin; 2]>,
 }
 
 // The numbers' keys in the order they are written, each with the range of its value
@@ -141,8 +184,8 @@ fn bounded(value: f64, least: Option<u32>, most: Option<u32>) -> f64 {
 ///
 /// Args:    more: settings, each within its range
 /// Returns: the text a brick holds for them, "" for none: the paddings, the wrapping and the
-/// columns' widths first, then the numbers in their fixed order; trailing shared columns, and a
-/// value that says nothing (a start, a span of 1), are left out
+/// columns' widths first, then the numbers in their fixed order, then the pins; trailing shared
+/// columns, and a value that says nothing (a start, a span of 1), are left out
 pub fn format_more(more: &LayoutMore) -> String {
     let mut words: Vec<String> = Vec::new();
 
@@ -175,6 +218,13 @@ pub fn format_more(more: &LayoutMore) -> String {
         if let Some(value) = value.filter(|value| value >= least) {
             words.push(format!("{key}:{value}"));
         }
+    }
+
+    if let Some([across, down]) = more
+        .pins
+        .filter(|pins| pins.iter().any(|pin| *pin != Pin::Start))
+    {
+        words.push(format!("pins:{},{}", across.name(), down.name()));
     }
 
     words.join(" ")
@@ -221,6 +271,10 @@ fn read(text: &str) -> Option<LayoutMore> {
                     .collect();
                 more.tracks = tracks.filter(|tracks| tracks.len() <= MAX_GRID_COLUMNS as usize)?;
             }
+            "pins" => {
+                let (across, down) = value.split_once(',')?;
+                more.pins = Some([Pin::named(across)?, Pin::named(down)?]);
+            }
             _ => {
                 let at = NUMBERS.iter().position(|(name, _, _)| *name == key)?;
                 let (_, least, most) = NUMBERS[at];
@@ -247,4 +301,40 @@ pub fn parse_more(text: &str) -> LayoutMore {
 /// range, once and in order
 pub fn is_layout_more(text: &str) -> bool {
     read(text).is_some_and(|more| format_more(&more) == text)
+}
+
+/// PinnedSide
+///
+/// Usage:  what holds a pinned child's side: the one it has whatever its frame's, when it has one (a
+/// text's lines, an icon), its least and its largest.
+#[derive(Clone, Copy, Debug)]
+pub struct PinnedSide {
+    pub own: Option<f64>,
+    pub least: f64,
+    pub most: f64,
+}
+
+/// pin_side
+///
+/// Args:    pin: what a child follows along an axis; at, side: its place from its frame's start and
+///          its side along that axis; was, now: the frame's side before and after; hold: what holds
+///          the child's own
+/// Returns: its place from the frame's start and its side, in the frame's new one
+/// Purpose: one rule for the page (board.layout-more.ts, pinSide) and the server
+pub fn pin_side(pin: Pin, at: f64, side: f64, was: f64, now: f64, hold: PinnedSide) -> (f64, f64) {
+    let ratio = if was > 0.0 { now / was } else { 1.0 };
+    let held = |wanted: f64| hold.least.max(hold.most.min(wanted));
+    let next = hold.own.unwrap_or_else(|| match pin {
+        Pin::Both => held(side + now - was),
+        Pin::Scaled => held(side * ratio),
+        _ => side,
+    });
+    let placed = match pin {
+        Pin::Start | Pin::Both => at,
+        Pin::End => now - (was - at - side) - next,
+        Pin::Centre => at + side / 2.0 + (now - was) / 2.0 - next / 2.0,
+        Pin::Scaled => (at + side / 2.0) * ratio - next / 2.0,
+    };
+
+    (placed, next)
 }

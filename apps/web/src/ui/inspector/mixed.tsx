@@ -18,7 +18,7 @@ import {
  * Args:    see PanelProps
  * Returns: the sections the kinds selected share, in the canvas's order
  */
-export function MixedPanel({ state, edit }: PanelProps): ReactElement {
+export function MixedPanel({ state, edit, actions }: PanelProps): ReactElement {
   const boxed = !state.texts;
 
   return (
@@ -27,7 +27,7 @@ export function MixedPanel({ state, edit }: PanelProps): ReactElement {
       {boxed && <FillSection state={state} edit={edit} />}
       {boxed && <StrokeSection state={state} edit={edit} />}
       <ShadowSection state={state} edit={edit} />
-      <TextSection state={state} edit={edit} />
+      <TextSection state={state} edit={edit} onStyle={actions.onStyle} />
     </>
   );
 }

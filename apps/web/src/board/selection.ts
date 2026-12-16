@@ -101,6 +101,7 @@ import {
   type SnapLines,
 } from './snap.js';
 import type { SnapGrid } from './page-look.js';
+import { parseStyle } from '@applied/contracts/style-more';
 import { fitBox, fitFreeText, textHeight, type Measure } from './text-layout.js';
 import { handleAt as connectHandleAt, keepsHandles, showsHandles } from './quick-connect.js';
 
@@ -1549,6 +1550,7 @@ export class Selection {
         isRich,
         fields.font ?? 0,
         fields.lineHeight ?? 0,
+        parseStyle(fields.styleMore),
       );
 
       if (box.width !== fields.width) {
@@ -1570,6 +1572,7 @@ export class Selection {
         fields.look ?? 0,
         fields.font ?? 0,
         fields.lineHeight ?? 0,
+        parseStyle(fields.styleMore),
       );
 
       if (box.width > fields.width) {
@@ -2455,6 +2458,7 @@ export class Selection {
           0,
           fields.font ?? 0,
           fields.lineHeight ?? 0,
+          parseStyle(fields.styleMore),
         ),
       };
     }

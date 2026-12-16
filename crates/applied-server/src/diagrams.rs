@@ -751,10 +751,7 @@ impl Sheet {
             height,
             self.bricks.shape[brick],
             self.bricks.align[brick],
-            TextFont {
-                font: self.bricks.font[brick],
-                line_height: self.bricks.line_height[brick],
-            },
+            TextFont::of(self.bricks.font[brick], self.bricks.line_height[brick], ""),
         )
         .expect("the fonts are built in");
         let total: f64 = layout.rows.iter().map(|row| row.height).sum();

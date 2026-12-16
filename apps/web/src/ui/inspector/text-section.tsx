@@ -18,7 +18,7 @@ import type { InspectorProperty } from '../../board/inspector-edits.js';
 import type { InspectorState } from '../../board/inspector-state.js';
 import type { LineStyle } from '../../board/rich-edits.js';
 import { drawnFace, faceFamily } from '../../board/text-faces.js';
-import { BoldIcon, ItalicIcon } from '../icons.js';
+import { BoldIcon, ItalicIcon, StrikeIcon, UnderlineIcon } from '../icons.js';
 import {
   ColourRow,
   type ColourProps,
@@ -32,7 +32,8 @@ import {
 } from './controls.js';
 import { useSimplified } from '../shell/mode.js';
 import { Swatches } from './swatches.js';
-import { type Edit, TEXT_COLORS, BODY_SIZES, ALIGNS } from './shared.js';
+import { TextLooks } from './text-looks.js';
+import { type Edit, type InspectorActions, TEXT_COLORS, BODY_SIZES, ALIGNS } from './shared.js';
 
 /** The text styles of the Text section's menu: the body, then the headings' sizes. */
 export const TEXT_STYLES = [
@@ -61,6 +62,20 @@ const LINE_HEIGHTS = [
 const LINE_STYLES: readonly (IconChoice<InspectorProperty> & { style: LineStyle })[] = [
   { label: 'Bold', style: 'bold', value: 'lineBold', icon: <BoldIcon />, keys: 'Ctrl+B' },
   { label: 'Italic', style: 'italic', value: 'lineItalic', icon: <ItalicIcon />, keys: 'Ctrl+I' },
+  {
+    label: 'Underline',
+    style: 'underline',
+    value: 'lineUnderline',
+    icon: <UnderlineIcon />,
+    keys: 'Ctrl+U',
+  },
+  {
+    label: 'Strike through',
+    style: 'strike',
+    value: 'lineStrike',
+    icon: <StrikeIcon />,
+    keys: 'Ctrl+Shift+X',
+  },
   { label: 'Mono', style: 'mono', value: 'lineMono', icon: <ICONS.mono />, keys: 'Ctrl+E' },
   {
     label: 'Bullets',
@@ -70,6 +85,9 @@ const LINE_STYLES: readonly (IconChoice<InspectorProperty> & { style: LineStyle 
     keys: 'Ctrl+Shift+8',
   },
 ];
+
+// Simplified's: the underline and the strike are Advanced's (docs/specs/inspector-looks.md)
+const SIMPLE_LINES = LINE_STYLES.filter(({ style }) => style !== 'underline' && style !== 'strike');
 
 // A text's family, each name written in it, and its weight, those its family has alone
 // (docs/specs/typography.md)
@@ -131,19 +149,22 @@ function FontRow({ state, edit }: { state: InspectorState; edit: Edit }): ReactE
 /**
  * TextSection
  *
- * Args:    state, edit: the panel's; title: a frame's (its font, its size and colour alone)
+ * Args:    state, edit: the panel's; onStyle: its looks', past the columns; title: a frame's (its
+ *          font, its size and colour alone)
  * Returns: the style menu (Body and the headings) and the size, the family and the weight
  *          (docs/specs/typography.md), the alignment and the lines' styles, then the line height and
- *          the text's colour. In Simplified, the style, the size, the alignment, the lines' styles and
+ *          the text's colour, then what a look says of a text (TextLooks). In Simplified, the style, the size, the alignment, the lines' styles and
  *          the colour, and nothing for a frame's title
  */
 export function TextSection({
   state,
   edit,
+  onStyle,
   title = false,
 }: {
   state: InspectorState;
   edit: Edit;
+  onStyle?: InspectorActions['onStyle'];
   title?: boolean;
 }): ReactElement | null {
   const simplified = useSimplified();
@@ -237,7 +258,7 @@ export function TextSection({
           <IconChoices
             label="Lines"
             value={undefined}
-            choices={LINE_STYLES}
+            choices={simplified ? SIMPLE_LINES : LINE_STYLES}
             pressed={(choice) =>
               state.lineStyles?.[(choice as (typeof LINE_STYLES)[number]).style] ?? false
             }
@@ -269,6 +290,9 @@ export function TextSection({
           </span>
           {colour}
         </div>
+      )}
+      {!simplified && state.lettering && onStyle && (
+        <TextLooks lettering={state.lettering} onStyle={onStyle} />
       )}
     </Section>
   );

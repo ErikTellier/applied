@@ -48,8 +48,8 @@ const styleInUse = (state: InspectorState): number =>
  * Args:    state: what is selected
  * Returns: how many advanced settings it uses: an angle, an opacity, a shadow, a font or a weight, a
  *          line height, a size that fills or hugs, a least or a largest size, a padding by side, a
- *          wrap, a distribution, a clip, an absolute position, a picture as a fill, each setting of
- *          a look past the columns; 0 for arrows and for the Pencil
+ *          wrap, a distribution, a clip, an absolute position, a picture as a fill, its pins, each
+ *          setting of a look past the columns; 0 for arrows and for the Pencil
  */
 export function advancedInUse(state: ShownInspector): number {
   if ('kind' in state) {
@@ -76,6 +76,7 @@ export function advancedInUse(state: ShownInspector): number {
       state.clip !== undefined && state.clip !== false,
       state.absolute !== undefined && state.absolute !== false,
       state.picture !== undefined,
+      (state.pinAcross ?? 'start') !== 'start' || (state.pinDown ?? 'start') !== 'start',
     ].filter(Boolean).length +
     layoutInUse(state) +
     styleInUse(state)

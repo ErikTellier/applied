@@ -29,6 +29,10 @@
 // are read in order once a batch, from where the last placement had left them: in lines, a child made
 // taller would else be read in the next one.
 //
+// A child no layout places follows its frame's sides by its pins (pins.ts, docs/specs/
+// inspector-looks.md, item 18) whenever the frame's size changes, by hand or by a layout, at any
+// depth. A frame stretched so lays its own children out again.
+//
 // Pure but for what `LayoutWorld` reads, so it is unit tested without a page.
 import {
   borderHalves,
@@ -74,9 +78,11 @@ import {
   unpackLayout,
 } from '@applied/contracts/layout';
 import { bounded, parseMore } from '@applied/contracts/layout-more';
+import { parseStyle } from '@applied/contracts/style-more';
 import { arrowKeyOf, type PageArrow } from './arrows.js';
 import type { ArrowEdit, EditChange } from './board-editor.js';
 import { keyOf } from './live-layer.js';
+import { pinnedBox, type PinOrigin, type PinOrigins } from './pins.js';
 import type { Rect } from './rect.js';
 import { fitBox, type Measure, textHeight } from './text-layout.js';
 
@@ -98,6 +104,8 @@ export interface LayoutWorld {
   framesMeeting: (rect: Rect) => readonly { key: string }[];
   /** Whether the page holds any frame with a layout, asked of every batch: in constant time. */
   anyLayoutFrame: () => boolean;
+  /** Whether the page holds any brick with pins, asked of every batch: in constant time. */
+  anyPinned?: () => boolean;
   /** The arrows anchored to a brick now, by key (docs/specs/auto-layout.md: a graph's links). */
   arrowsOf?: (brick: string) => readonly string[];
   /** An arrow's fields now, undefined for none. */
@@ -156,6 +164,9 @@ const MAX_PLACEMENTS = 2_000;
 // How far a value may differ and still be the same, in board units: under the chunks' 1/32 step
 const SAME = 1 / 64;
 
+// What a brick's box is made of
+const BOX_FIELDS = ['x', 'y', 'width', 'height'] as const;
+
 // The arrows as the batch leaves them, null once deleted, and the arrows' updates the graph
 // layouts add, by key
 interface Links {
@@ -183,9 +194,25 @@ export class Layouts {
   released: ReadonlySet<string> = new Set();
   // The batch the last expand gave
   private last: EditChange[] | undefined;
+  // Where the pinned children were before the gesture under way, while one is (pins.ts)
+  private origins: PinOrigins | undefined;
   // Where the children a graph layout moved were before the batch, for their glide
   // (docs/specs/auto-layout.md, item 10): kept until takeGlides()
   private glides = new Map<string, { x: number; y: number }>();
+
+  /**
+   * begin / end
+   *
+   * Purpose: a gesture's batches between them place the pinned children from where they were at its
+   *          start, so a frame made small then large again gives them back as they were
+   */
+  begin(): void {
+    this.origins ??= new Map();
+  }
+
+  end(): void {
+    this.origins = undefined;
+  }
 
   /**
    * takeGlides
@@ -258,7 +285,12 @@ export class Layouts {
 
     // A page with no layout frame and a batch that sets none: nothing to lay out. A drag of
     // thousands of bricks on a board without layouts pays this test alone
-    if (this.opened === undefined && !world.anyLayoutFrame() && !changes.some(setsLayout)) {
+    if (
+      this.opened === undefined &&
+      !world.anyLayoutFrame() &&
+      world.anyPinned?.() !== true &&
+      !changes.some(setsLayout)
+    ) {
       this.target = undefined;
       return changes;
     }
@@ -294,7 +326,11 @@ export class Layouts {
       this.glides = new Map();
     }
 
-    const batch = new Batch(world, this.floating?.keys);
+    const batch = new Batch(
+      world,
+      this.floating?.keys,
+      this.origins ?? new Map<string, PinOrigin>(),
+    );
     const touched: string[] = [];
     const links: Links = { states: new Map(), updates: new Map() };
     // The bricks at the ends of the arrows the batch changes: their graph frames are laid out
@@ -338,9 +374,14 @@ export class Layouts {
         batch.set(key, null);
       } else if (change.op === 'create') {
         batch.set(key, change.brick);
+        batch.placedByHand(key);
       } else {
         const now = batch.stateOf(key);
         batch.set(key, now ? { ...now, ...change.fields } : null);
+
+        if (BOX_FIELDS.some((field) => change.fields[field] !== undefined)) {
+          batch.placedByHand(key);
+        }
       }
 
       touched.push(key);
@@ -362,6 +403,8 @@ export class Layouts {
         affected.add(key);
         batch.keepAbsolutes(key);
       }
+
+      batch.pinFrom(key);
     }
 
     // An arrow changed between children of a graph frame lays that frame out (item 9)
@@ -388,6 +431,7 @@ export class Layouts {
     }
 
     this.opened = under;
+    batch.takeStretched(affected);
     const depths = new Map<string, number>();
 
     for (let placed = 0; placed < MAX_PLACEMENTS && affected.size > 0; placed += 1) {
@@ -427,6 +471,8 @@ export class Layouts {
       for (const key of resized) {
         affected.add(key);
       }
+
+      batch.takeStretched(affected);
     }
 
     const { before } = batch;
@@ -441,7 +487,7 @@ export class Layouts {
 
       const fields: Partial<BrickFields> = {};
 
-      for (const field of ['x', 'y', 'width', 'height'] as const) {
+      for (const field of BOX_FIELDS) {
         if (Math.abs(now[field] - was[field]) >= SAME) {
           fields[field] = now[field];
         }
@@ -791,11 +837,102 @@ class Batch {
   private readonly orders = new Map<string, string[]>();
   // The bricks the batch puts in each frame, which the page does not say are in it
   private readonly joined = new Map<string, string[]>();
+  // The bricks whose place or size the batch gives: their pins leave them there
+  private readonly byHand = new Set<string>();
+  // The layout frames their pins gave another size: their children to place again
+  private readonly stretched = new Set<string>();
 
   constructor(
     readonly world: LayoutWorld,
     private readonly floating: ReadonlySet<string> | undefined,
+    private readonly origins: PinOrigins,
   ) {}
+
+  // A brick whose box the batch gives: placed there, and followed from there by its pins next
+  placedByHand(key: string): void {
+    this.byHand.add(key);
+    this.origins.delete(key);
+  }
+
+  // The layout frames stretched by their pins since the last call, added to those to place
+  takeStretched(affected: Set<string>): void {
+    for (const key of this.stretched) {
+      affected.add(key);
+    }
+
+    this.stretched.clear();
+  }
+
+  // The pinned children of a frame the batch itself gives another size. Those of a frame with a
+  // layout were moved with its corner already (keepAbsolutes); the others were not
+  pinFrom(frame: string): void {
+    const was = this.world.fieldsOf(frame);
+    const now = this.stateOf(frame);
+
+    if (was?.shape === SHAPE_FRAME && now) {
+      this.pin(frame, was, modeOf(now) === LAYOUT_NONE ? was : now);
+    }
+  }
+
+  // The pinned children of a frame given another size placed by what they follow of it, and theirs
+  // in turn: `was` is its size before, `corner` the one they now lie from
+  private pin(
+    frame: string,
+    was: { width: number; height: number },
+    corner: { x: number; y: number },
+  ): void {
+    const room = this.stateOf(frame);
+
+    if (!room || !sized(was, room)) {
+      return;
+    }
+
+    const laid = modeOf(room) !== LAYOUT_NONE;
+
+    for (const key of this.childrenOf(frame)) {
+      const fields = this.stateOf(key);
+      const more = parseMore(fields?.layoutMore);
+
+      if (
+        !fields ||
+        !more.pins ||
+        fields.locked ||
+        (laid && fields.absolute !== true) ||
+        this.byHand.has(key) ||
+        this.floating?.has(key) === true
+      ) {
+        continue;
+      }
+
+      let origin = this.origins.get(key);
+
+      if (origin?.frame !== frame) {
+        const { x, y, width, height } = fields;
+        origin = {
+          frame,
+          room: { width: was.width, height: was.height },
+          box: { x: x - corner.x, y: y - corner.y, width, height },
+        };
+        this.origins.set(key, origin);
+      }
+
+      const sizes = shownSizes(fields, undefined);
+      const measure = this.world.measure?.();
+      const box = pinnedBox(fields, more, origin, room, sizes, (width) =>
+        sizes.height === SIZING_HUG && measure && HUGS_TEXT.has(fields.shape)
+          ? bounded(
+              huggedBox(fields, { width: SIZING_FIXED, height: SIZING_HUG }, measure, width).height,
+              more,
+              'height',
+            )
+          : undefined,
+      );
+
+      if (this.write(key, fields, box) && this.lays(key)) {
+        this.stretched.add(key);
+      }
+    }
+  }
 
   set(key: string, fields: BrickFields | null): void {
     this.states.set(key, fields);
@@ -1083,22 +1220,31 @@ class Batch {
       this.carry(key, dx, dy);
     }
 
-    const changed = this.put(key, fields, box);
+    if (!this.put(key, fields, box) || !sized(fields, box)) {
+      return false;
+    }
 
-    return (
-      changed &&
-      (Math.abs(box.width - fields.width) >= SAME || Math.abs(box.height - fields.height) >= SAME)
-    );
+    if (fields.shape === SHAPE_FRAME) {
+      this.pin(key, fields, box);
+    }
+
+    return true;
   }
 
   // A frame fitted to its children, which are placed already; it stops at the largest side a brick
   // may have, they go on past its edge. Whether its box changed
   fit(key: string, fields: BrickFields, box: LayoutBox): boolean {
-    return this.put(key, fields, {
+    const fitted = this.put(key, fields, {
       ...box,
       width: Math.min(box.width, MAX_BRICK_SIDE),
       height: Math.min(box.height, MAX_BRICK_SIDE),
     });
+
+    if (fitted) {
+      this.pin(key, fields, fields);
+    }
+
+    return fitted;
   }
 
   private put(key: string, fields: BrickFields, box: LayoutBox): boolean {
@@ -1122,6 +1268,14 @@ class Batch {
 
     return true;
   }
+}
+
+// Whether a brick is of another size than it was
+function sized(
+  was: { width: number; height: number },
+  now: { width: number; height: number },
+): boolean {
+  return Math.abs(now.width - was.width) >= SAME || Math.abs(now.height - was.height) >= SAME;
 }
 
 // The key of the arrow an arrow's change names
@@ -1354,6 +1508,7 @@ function huggedBox(
   }
 
   const { text, shape, look = 0, font = 0, lineHeight = 0 } = fields;
+  const style = parseStyle(fields.styleMore);
   const size = textSizeCode(fields.textSize, fields.textPx);
   const rich = fields.rich === true;
 
@@ -1361,7 +1516,7 @@ function huggedBox(
     // Within its bounds, its text then wrapped in them
     own.width = bounded(
       Math.max(
-        fitBox(text, size, 0, 0, measure, shape, rich, look, font, lineHeight).width,
+        fitBox(text, size, 0, 0, measure, shape, rich, look, font, lineHeight, style).width,
         leastOf(fields).width,
       ),
       more,
@@ -1370,7 +1525,18 @@ function huggedBox(
   }
 
   if (sizes.height === SIZING_HUG) {
-    own.height = textHeight(text, size, own.width, measure, shape, rich, look, font, lineHeight);
+    own.height = textHeight(
+      text,
+      size,
+      own.width,
+      measure,
+      shape,
+      rich,
+      look,
+      font,
+      lineHeight,
+      style,
+    );
   }
 
   return own;

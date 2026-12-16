@@ -86,7 +86,15 @@ const BOX: InspectorState = {
   height: 72,
   ratio: false,
   autoWidth: false,
-  lineStyles: { title: false, bold: true, italic: false, mono: false, bullet: false },
+  lineStyles: {
+    title: false,
+    bold: true,
+    italic: false,
+    underline: false,
+    strike: false,
+    mono: false,
+    bullet: false,
+  },
 };
 
 const ARROW: ArrowInspectorState = {

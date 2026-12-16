@@ -12,7 +12,9 @@ use applied_contracts::layout::{
     Flow, LayoutBox, LayoutChild, SizedChild, Spacing, hidden_places, hidden_slots, pack_layout,
     place_children, place_sized, read_order, sizes_of, slot_at, unpack_layout, with_spacing,
 };
-use applied_contracts::layout_more::{LayoutMore, format_more, is_layout_more, parse_more};
+use applied_contracts::layout_more::{
+    LayoutMore, Pin, PinnedSide, format_more, is_layout_more, parse_more, pin_side,
+};
 use applied_contracts::look::{LookBox, LookPoint, anchor_on, look_distance, outline};
 use applied_contracts::numbers::json_number;
 use applied_contracts::rich_text::{RichLine, parse_lines, rich_plain, write_lines};
@@ -721,6 +723,23 @@ fn places_each_layout_reads_each_order_and_finds_each_slot_as_recorded() {
         }
     }
 
+    for case in layouts["pins"].as_array().unwrap() {
+        let placed = pin_side(
+            Pin::named(case["pin"].as_str().unwrap()).unwrap(),
+            number(&case["at"]),
+            number(&case["side"]),
+            number(&case["was"]),
+            number(&case["now"]),
+            PinnedSide {
+                own: case["own"].as_f64(),
+                least: number(&case["least"]),
+                most: number(&case["most"]),
+            },
+        );
+        let gives = (number(&case["gives"][0]), number(&case["gives"][1]));
+        assert_eq!(placed, gives, "{case}");
+    }
+
     for case in layouts["slots"].as_array().unwrap() {
         assert_eq!(
             slot_at(
@@ -865,6 +884,8 @@ fn rich_lines(value: &Value) -> Vec<RichLine> {
         .map(|line| RichLine {
             kind: small(&line["kind"]),
             bold: line["bold"].as_bool().unwrap(),
+            underline: line["underline"].as_bool().unwrap(),
+            strike: line["strike"].as_bool().unwrap(),
             italic: line["italic"].as_bool().unwrap(),
             mono: line["mono"].as_bool().unwrap(),
             text: line["text"].as_str().unwrap().to_owned(),

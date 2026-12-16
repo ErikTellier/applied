@@ -27,9 +27,10 @@ import {
   SIZING_HUG,
 } from '@applied/contracts/brick';
 import { isGraphMode, LAYOUT_GRID, type Sizes } from '@applied/contracts/layout';
-import { formatMore, parseMore } from '@applied/contracts/layout-more';
+import { formatMore, parseMore, type Pin } from '@applied/contracts/layout-more';
 import { frameRadius, freeLookOf, NO_LOOK } from '@applied/contracts/look';
 import type { BrickFields } from '@applied/contracts/change';
+import { parseStyle, type TextCase, type VerticalAlign } from '@applied/contracts/style-more';
 import { STROKE_MEDIUM, STROKE_PEN, strokeLook } from '@applied/contracts/stroke';
 import { pointsOf } from './stroke-shape.js';
 import { linesOf, stylesOf, type LineStyle } from './rich-edits.js';
@@ -37,6 +38,7 @@ import { arrowDashOf, arrowTextPxOf, arrowWidthOf, type PageArrow } from './arro
 import { lineColorOf } from './gpu-layout.js';
 import { formOf } from './inspector-edits.js';
 import { frameMore, shownAlign } from './layout-edits.js';
+import { pinnable } from './pin-edits.js';
 import { inLayout, type LayoutParent, offersSize, shownSizes } from './layouts.js';
 import {
   pictureStateOf,
@@ -163,6 +165,10 @@ export interface InspectorState {
   /** Whether the bricks are absolute in their layout frames (docs/specs/layouts-without-limits.md,
    * item 8), X and Y then counted from their frame's corner; undefined unless each is in one. */
   absolute?: Common<boolean> | undefined;
+  /** What the bricks follow of their frames, across and down (docs/specs/inspector-looks.md, item
+   * 18); undefined unless each is a child no layout places. */
+  pinAcross?: Common<Pin> | undefined;
+  pinDown?: Common<Pin> | undefined;
   /** Whether the frames cut what they hold to their outline (docs/specs/layouts-without-limits.md,
    * item 12); undefined unless each is a frame. */
   clip?: Common<boolean> | undefined;
@@ -175,11 +181,23 @@ export interface InspectorState {
    * has it; undefined when some brick has no text to style. While a text is written, its lines
    * under the caret. */
   lineStyles?: Record<LineStyle, boolean> | undefined;
+  /** What the texts have past their font (docs/specs/inspector-looks.md, items 13 to 17); undefined
+   * when some brick takes none of it: a frame's title, a card's name, a brick without a text. */
+  lettering?: LetteringState | undefined;
   /** The shadows (docs/specs/shadow-and-image-fill.md): undefined when no brick takes one. */
   shadow?: ShadowState | undefined;
   /** The picture filling the boxes (docs/specs/shadow-and-image-fill.md): undefined when none is
    * filled with one. */
   picture?: PictureState | undefined;
+}
+
+/** A text's letter spacing in percent (0 for none), its case, its place (the middle unless it is
+ * given another) and its lines at most (0 for all). */
+export interface LetteringState {
+  spacing: Common<number>;
+  case: Common<TextCase | 'typed'>;
+  vertical: Common<VerticalAlign>;
+  lines: Common<number>;
 }
 
 /** The W and H fields' menus, see InspectorState.sizing. */
@@ -306,13 +324,15 @@ export function childStateOf(
  * Args:    bricks: the bricks selected; frameOf: the fields of the frame a brick is in; origin: the
  *          page's, where its X and Y count from
  * Returns: whether they are absolute in their layout frames (`absolute`, left out unless each is a
- *          child a layout may place), and their common place: from the frame's corner for one that is
+ *          child a layout may place), their common place, from the frame's corner for one that is, and
+ *          their pins, left out unless each is a child no layout places
  */
 export function placeStateOf(
   bricks: readonly { key: string; fields: BrickFields }[],
   frameOf: (key: string) => BrickFields | undefined,
   origin: { x: number; y: number },
-): { absolute?: Common<boolean>; x?: Common<number>; y?: Common<number> } {
+): Pick<InspectorState, 'absolute' | 'pinAcross' | 'pinDown'> &
+  Partial<Record<'x' | 'y', Common<number>>> {
   const placed = bricks.filter(({ fields }) => fields.shape !== SHAPE_STROKE);
 
   if (placed.length === 0) {
@@ -325,6 +345,11 @@ export function placeStateOf(
     placed.length === bricks.length &&
     frames.every((frame) => (frame?.layout ?? 0) !== 0) &&
     placed.every(({ fields }) => !fields.locked);
+  const pinned =
+    frames.length === bricks.length &&
+    placed.every(({ fields }, i) => !fields.locked && pinnable(fields, frames[i]))
+      ? placed.map(({ fields }) => parseMore(fields.layoutMore).pins)
+      : undefined;
   const from = (axis: 'x' | 'y'): Common<number> =>
     common(
       placed.map(
@@ -337,6 +362,12 @@ export function placeStateOf(
     x: from('x'),
     y: from('y'),
     ...(laid ? { absolute: common(placed.map(({ fields }) => fields.absolute === true)) } : {}),
+    ...(pinned
+      ? {
+          pinAcross: common(pinned.map((pins) => pins?.[0] ?? 'start')),
+          pinDown: common(pinned.map((pins) => pins?.[1] ?? 'start')),
+        }
+      : {}),
   };
 }
 
@@ -409,6 +440,7 @@ export function inspectorStateOf(
     lineStyles: bricks.some((brick) => TEXTLESS.has(brick.shape))
       ? undefined
       : stylesOf(bricks.flatMap((brick) => linesOf(brick))),
+    lettering: letteringOf(bricks),
     shadow: shadowStateOf(bricks),
     picture: pictureStateOf(bricks),
   };
@@ -458,6 +490,24 @@ function boxesOf(bricks: readonly BrickFields[]): {
 
 // The shapes with no text to style
 const TEXTLESS: ReadonlySet<number> = new Set([SHAPE_STROKE, SHAPE_IMAGE, SHAPE_ICON]);
+
+// What the texts have past their font, none when some brick has none of it
+function letteringOf(bricks: readonly BrickFields[]): LetteringState | undefined {
+  if (
+    bricks.some(({ shape }) => TEXTLESS.has(shape) || shape === SHAPE_FRAME || shape === SHAPE_CARD)
+  ) {
+    return undefined;
+  }
+
+  const styles = bricks.map((brick) => parseStyle(brick.styleMore));
+
+  return {
+    spacing: common(styles.map((style) => style.spacing ?? 0)),
+    case: common(styles.map((style) => style.case ?? 'typed')),
+    vertical: common(styles.map((style) => style.vertical ?? 'middle')),
+    lines: common(styles.map((style) => style.lines ?? 0)),
+  };
+}
 
 // The shapes whose fill may be seen through (lookRule)
 const FILLED: ReadonlySet<number> = new Set([

@@ -29,6 +29,7 @@ use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Map, Value, json};
 
 use super::board::{COLOR_NAMES, color_named, name_arg};
+use super::text_looks::apply_text_looks;
 use super::{ToolError, flag_arg, number_arg, refuse, text_arg};
 
 /// The lines' styles, by name.
@@ -282,6 +283,7 @@ pub fn apply_visual(
     apply_stroke(connection, args, brick)?;
     apply_text(connection, page, args, brick)?;
     apply_shadow(connection, args, brick)?;
+    apply_text_looks(args, brick)?;
 
     // The angle, in degrees clockwise
     if let Some(degrees) = ranged(args, "angle", "angle", -360.0, 360.0)? {
