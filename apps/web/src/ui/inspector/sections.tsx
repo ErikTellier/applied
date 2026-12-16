@@ -1,7 +1,9 @@
 // The sections several panels share (docs/specs/inspector-figma.md, Key functionality 2 and 3):
 // Layout (W, H, X, Y, the angle and a quarter turn, a rectangle's corners, slant and points),
 // Fill, Stroke, Text, Align and Distribute, Arrange, and a locked selection's; with the palettes,
-// sizes and choices they offer. Each panel (box.tsx, note.tsx…) lists its own in its order; the
+// sizes and choices they offer. In Simplified (docs/specs/layers-and-modes.md, item 4) each says here
+// what it keeps: Layout gives way to the corners (CornerChoices), Shadow to nothing, a colour is
+// swatches, and Text is its style, size, alignment and colour. Each panel (box.tsx, note.tsx…) lists its own in its order; the
 // sessions of wave 2 add their rows here or in their panel's file.
 import { useRef, useState, type ReactElement } from 'react';
 import {
@@ -88,6 +90,7 @@ import {
 } from '../shell/selection-icons.js';
 import {
   ColourRow,
+  type ColourProps,
   IconButton,
   IconChoices,
   ICONS,
@@ -106,6 +109,8 @@ import {
 } from './controls.js';
 import { FILL_ROW } from '../../board/palette-glsl.js';
 import { PageColours } from '../colour-picker.js';
+import { useSimplified } from '../shell/mode.js';
+import { Swatches } from './swatches.js';
 
 /**
  * InspectorActions
@@ -172,6 +177,24 @@ export const TEXT_COLORS: readonly PaletteEntry[] = COLORS.map((entry, index) =>
   name: entry.name,
   color: `#${(BRICK_TEXT_COLORS[index] ?? 0).toString(16).padStart(6, '0').toUpperCase()}`,
 }));
+
+/**
+ * colourOf
+ *
+ * Args:    value: the selection's colour; edit: the panel's
+ * Returns: the colour of what has one alone: an icon, an arrow, a pencil's stroke
+ */
+export const colourOf = (value: Common<number>, edit: Edit): ColourProps => ({
+  label: 'Colour',
+  field: 'color',
+  value,
+  entries: COLORS,
+  palette: 'Colours',
+  prefix: 'Colour',
+  set: (paint) => {
+    edit('color', paint);
+  },
+});
 
 /** The body's text sizes, in TEXT_SIZES' order (docs/specs/free-text.md). */
 export const BODY_SIZES = ['S', 'M', 'L', 'XL'];
@@ -428,6 +451,40 @@ function ChildRows({ child, edit }: { child: ChildState; edit: Edit }): ReactEle
   );
 }
 
+// Whether the bricks have corners to round: a rectangle's outline that has some, or a frame
+function rounds(state: InspectorState): boolean {
+  const form = typeof state.form === 'number' ? SHAPE_FORMS[state.form] : undefined;
+
+  return state.rectangles
+    ? state.form !== DOT_FORM && figureRounds(form?.figure ?? FIGURE_NONE)
+    : state.rounded;
+}
+
+/**
+ * CornerChoices
+ *
+ * Args:    state, edit: the panel's
+ * Returns: the four corners as icons, for the bricks that have some (none otherwise)
+ */
+export function CornerChoices({
+  state,
+  edit,
+}: {
+  state: InspectorState;
+  edit: Edit;
+}): ReactElement | null {
+  return rounds(state) ? (
+    <IconChoices
+      label="Corners"
+      value={state.radius}
+      choices={CORNERS}
+      choose={(value) => {
+        edit('lookCorners', value);
+      }}
+    />
+  ) : null;
+}
+
 /**
  * LayoutSection
  *
@@ -444,7 +501,8 @@ function ChildRows({ child, edit }: { child: ChildState; edit: Edit }): ReactEle
  *          its menu: docs/specs/frame-sizing.md; the bounds set there under them, then the cells it
  *          takes and its own alignment: docs/specs/layouts-without-limits.md, step 4); the angle and a quarter turn; a rectangle's
  *          corners as a field and four icons, then its slant and points; beside a frame's corners,
- *          whether it clips what it holds (docs/specs/layouts-without-limits.md, item 12)
+ *          whether it clips what it holds (docs/specs/layouts-without-limits.md, item 12); nothing
+ *          in Simplified
  */
 export function LayoutSection({
   state,
@@ -460,18 +518,23 @@ export function LayoutSection({
   turns?: boolean;
   original?: (() => void) | undefined;
   corners?: boolean;
-}): ReactElement {
+}): ReactElement | null {
   // The lock's own state, its default by kind (a picture and an icon keep their ratio)
   const [ratio, setRatio] = useState(state.ratio);
+  const simplified = useSimplified();
   const free = state.texts;
   const auto = free && state.autoWidth === true && !state.sizing;
   const degrees = state.angle === 'mixed' ? 'mixed' : Math.round(state.angle * 360) % 360;
   const form = typeof state.form === 'number' ? SHAPE_FORMS[state.form] : undefined;
   const figure = form?.figure ?? FIGURE_NONE;
   const outlined = corners && state.rectangles && state.form !== DOT_FORM;
-  const rounded =
-    (outlined && figureRounds(figure)) || (corners && state.rounded && !state.rectangles);
+  const rounded = corners && rounds(state);
   const slanted = outlined && figure === FIGURE_NONE;
+
+  // Its settings are numbers: Simplified has none of them
+  if (simplified) {
+    return null;
+  }
 
   return (
     <Section title="Layout">
@@ -621,14 +684,7 @@ export function LayoutSection({
       )}
       {rounded && (
         <Row>
-          <IconChoices
-            label="Corners"
-            value={state.radius}
-            choices={CORNERS}
-            choose={(value) => {
-              edit('lookCorners', value);
-            }}
-          />
+          <CornerChoices state={state} edit={edit} />
           <Spacer />
         </Row>
       )}
@@ -673,7 +729,8 @@ export function LayoutSection({
  * Returns: the fill's row (swatch, hex, opacity) and its −, which makes it see-through (opacity
  *          0), + giving it back; a body with no opacity keeps its row alone. Under the colours of
  *          its swatch, "Picture…" (docs/specs/shadow-and-image-fill.md); once there is one, its
- *          row over the colour's, which shows around it when it is contained
+ *          row over the colour's, which shows around it when it is contained. In Simplified, its
+ *          colours as swatches, − in the title
  */
 export function FillSection({
   state,
@@ -686,6 +743,7 @@ export function FillSection({
   dots?: boolean;
   onPicture?: ((file: File) => void) | undefined;
 }): ReactElement {
+  const simplified = useSimplified();
   const opacity = state.opacity;
   const gone = opacity === 0;
   const file = useRef<HTMLInputElement>(null);
@@ -705,10 +763,31 @@ export function FillSection({
               edit('lookOpacity', 100);
             }}
           />
+        ) : simplified && opacity !== undefined ? (
+          <IconButton
+            label="Remove the fill"
+            icon={<MinusIcon />}
+            press={() => {
+              edit('lookOpacity', 0);
+            }}
+          />
         ) : undefined
       }
     >
-      {dots && !gone && (
+      {simplified && !gone && (
+        <Swatches
+          label="Fill"
+          field="fill"
+          value={state.fill}
+          entries={FILLS}
+          palette="Fill colors"
+          prefix="Fill"
+          set={(paint) => {
+            edit('fill', paint);
+          }}
+        />
+      )}
+      {!simplified && dots && !gone && (
         <PageColours
           row={FILL_ROW}
           field="fill"
@@ -718,7 +797,7 @@ export function FillSection({
           }}
         />
       )}
-      {dots && !gone && (
+      {!simplified && dots && !gone && (
         <div role="group" aria-label="Note colours" className="insp-dots">
           {FILLS.map((entry, index) => (
             <button
@@ -735,7 +814,7 @@ export function FillSection({
           ))}
         </div>
       )}
-      {onPicture && (
+      {!simplified && onPicture && (
         <input
           ref={file}
           type="file"
@@ -752,10 +831,10 @@ export function FillSection({
           }}
         />
       )}
-      {!gone && state.picture && (
+      {!simplified && !gone && state.picture && (
         <PictureRow picture={state.picture} edit={edit} choose={choosePicture} />
       )}
-      {!gone && (
+      {!simplified && !gone && (
         <ColourRow
           label="Fill"
           field="fill"
@@ -849,7 +928,8 @@ function PictureRow({
  * Args:    state, edit: the panel's
  * Returns: the shadow (docs/specs/shadow-and-image-fill.md, item 1): + alone in its title with
  *          none, which gives the Medium one; else its presets, its colour and opacity with − to
- *          take it away, then its offsets and its blur. Nothing for bricks that take none
+ *          take it away, then its offsets and its blur. Nothing for bricks that take none, nor in
+ *          Simplified
  */
 export function ShadowSection({
   state,
@@ -859,8 +939,9 @@ export function ShadowSection({
   edit: Edit;
 }): ReactElement | null {
   const shadow = state.shadow;
+  const simplified = useSimplified();
 
-  if (!shadow) {
+  if (!shadow || simplified) {
     return null;
   }
 
@@ -979,7 +1060,7 @@ export function ShadowSection({
  *
  * Returns: the border's colour, − beside it taking the border away, its width (any half unit, its
  *          presets behind the chevron) and its style; with none, + alone in its title. Its colour is
- *          its own (docs/specs/stroke-colour.md)
+ *          its own (docs/specs/stroke-colour.md). In Simplified, its colours as swatches and its style
  */
 export function StrokeSection({
   state,
@@ -991,6 +1072,24 @@ export function StrokeSection({
   styles?: boolean;
 }): ReactElement {
   const none = state.borderWidth === 0;
+  const simplified = useSimplified();
+  const colour: ColourProps = {
+    label: 'Stroke colour',
+    field: 'color',
+    value: state.strokeColor,
+    entries: COLORS,
+    palette: 'Colours',
+    prefix: 'Colour',
+    set: (paint) => {
+      edit('strokeColor', paint);
+    },
+  };
+  const remove = {
+    label: 'Remove the stroke',
+    press: () => {
+      edit('borderWidth', 0);
+    },
+  };
 
   return (
     <Section
@@ -1004,31 +1103,15 @@ export function StrokeSection({
               edit('borderWidth', BORDER_HALVES[BORDER_THIN] / 2);
             }}
           />
+        ) : simplified ? (
+          <IconButton {...remove} icon={<MinusIcon />} />
         ) : undefined
       }
     >
-      {!none && (
-        <ColourRow
-          label="Stroke colour"
-          field="color"
-          value={state.strokeColor}
-          entries={COLORS}
-          palette="Colours"
-          prefix="Colour"
-          set={(paint) => {
-            edit('strokeColor', paint);
-          }}
-          remove={{
-            label: 'Remove the stroke',
-            press: () => {
-              edit('borderWidth', 0);
-            },
-          }}
-        />
-      )}
-      {!none && (
+      {!none && (simplified ? <Swatches {...colour} /> : <ColourRow {...colour} remove={remove} />)}
+      {!none && (styles || !simplified) && (
         <Row>
-          <BorderWidth value={state.borderWidth} edit={edit} />
+          {!simplified && <BorderWidth value={state.borderWidth} edit={edit} />}
           {styles ? (
             <IconChoices
               label="Stroke style"
@@ -1137,7 +1220,8 @@ function FontRow({ state, edit }: { state: InspectorState; edit: Edit }): ReactE
  * Args:    state, edit: the panel's; title: a frame's (its font, its size and colour alone)
  * Returns: the style menu (Body and the headings) and the size, the family and the weight
  *          (docs/specs/typography.md), the alignment and the lines' styles, then the line height and
- *          the text's colour
+ *          the text's colour. In Simplified, the style, the size, the alignment, the lines' styles and
+ *          the colour, and nothing for a frame's title
  */
 export function TextSection({
   state,
@@ -1147,27 +1231,27 @@ export function TextSection({
   state: InspectorState;
   edit: Edit;
   title?: boolean;
-}): ReactElement {
+}): ReactElement | null {
+  const simplified = useSimplified();
   const code = state.textSize;
   const style =
     code === 'mixed'
       ? undefined
       : (TEXT_STYLES.find((entry) => entry.code === code && code >= BODY_SIZES.length) ??
         TEXT_STYLES[0]);
-  const colour = (
-    <ColourRow
-      label="Text colour"
-      field="color"
-      kind="text"
-      value={state.textColor}
-      entries={TEXT_COLORS}
-      palette="Colours"
-      prefix="Colour"
-      set={(paint) => {
-        edit('textColor', paint);
-      }}
-    />
-  );
+  const paint: ColourProps = {
+    label: 'Text colour',
+    field: 'color',
+    kind: 'text',
+    value: state.textColor,
+    entries: TEXT_COLORS,
+    palette: 'Colours',
+    prefix: 'Colour',
+    set: (value) => {
+      edit('textColor', value);
+    },
+  };
+  const colour = <ColourRow {...paint} />;
   const size = (
     <span className="insp-fixed insp-fixed-small">
       <NumberField
@@ -1183,6 +1267,10 @@ export function TextSection({
       />
     </span>
   );
+
+  if (title && simplified) {
+    return null;
+  }
 
   if (title) {
     return (
@@ -1219,9 +1307,9 @@ export function TextSection({
         </TextStyleMenu>
         {size}
       </Row>
-      <FontRow state={state} edit={edit} />
+      {!simplified && <FontRow state={state} edit={edit} />}
       <Row>
-        <span className="insp-fixed">
+        <span className={simplified && !state.lineStyles ? 'insp-whole' : 'insp-fixed'}>
           <IconChoices
             label="Text alignment"
             value={state.align}
@@ -1246,24 +1334,28 @@ export function TextSection({
           />
         )}
       </Row>
-      <div className="insp-row insp-row-colour">
-        <span className="insp-fixed insp-fixed-small">
-          <NumberField
-            label="Line height"
-            lead={<ICONS.lineHeight />}
-            value={state.lineHeight}
-            unit=" %"
-            min={MIN_LINE_HEIGHT}
-            max={MAX_LINE_HEIGHT}
-            auto={{ label: 'Auto', from: AUTO_LINE_HEIGHT }}
-            presets={LINE_HEIGHTS}
-            set={(height) => {
-              edit('lineHeight', height);
-            }}
-          />
-        </span>
-        {colour}
-      </div>
+      {simplified ? (
+        <Swatches {...paint} />
+      ) : (
+        <div className="insp-row insp-row-colour">
+          <span className="insp-fixed insp-fixed-small">
+            <NumberField
+              label="Line height"
+              lead={<ICONS.lineHeight />}
+              value={state.lineHeight}
+              unit=" %"
+              min={MIN_LINE_HEIGHT}
+              max={MAX_LINE_HEIGHT}
+              auto={{ label: 'Auto', from: AUTO_LINE_HEIGHT }}
+              presets={LINE_HEIGHTS}
+              set={(height) => {
+                edit('lineHeight', height);
+              }}
+            />
+          </span>
+          {colour}
+        </div>
+      )}
     </Section>
   );
 }
@@ -1350,7 +1442,7 @@ export function ArrangeSection({
   const [orderButton, setOrderButton] = useState<HTMLButtonElement | null>(null);
 
   return (
-    <Section title="Arrange">
+    <Section label="Arrange">
       <div role="group" aria-label="Arrange" className="insp-row insp-arrange">
         {grouping && (
           <IconButton

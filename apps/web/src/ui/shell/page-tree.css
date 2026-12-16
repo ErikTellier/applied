@@ -1,8 +1,8 @@
 /* The page tree, the shell's left column (docs/specs/whiteboard-shell.md, §1 and §2), in the
-   inspector's look (docs/specs/page-tree-figma.md): 280 px wide, white, a header as high as the
-   top bar; each top-level folder a section, its colour's swatch, its name and its count, a line
-   between two; pages in rows of 28 px and 12 px indented 16 px a level under thin grey guides, the
-   open page on blue; the top level pinned while it scrolls, a row's "⋯" and + shown on hover. The
+   inspector's look (docs/specs/page-tree-figma.md; layers-and-modes.md, items 8 to 15): 280 px wide,
+   white, a header as high as the top bar and the inspector's, the "Pages" title; folders (their
+   colour's swatch) and pages in rows of 28 px and 12 px indented 16 px a level, thin grey guides
+   under the open pages, the open page on blue; the top level pinned while it scrolls, a row's "⋯" and + shown on hover. The
    greys and blues are the inspector's (inspector-panel.css). Its menus are the lists'
    (list-menu.tsx, styled in styles.css). */
 
@@ -30,7 +30,8 @@
   font-size: 12px;
 }
 
-/* The header: the project's name (its menu), the search and +, level with the top bar */
+/* The header: the project's name (its menu) over the saving's state, and the button that hides the
+   tree, level with the top bar */
 
 .page-tree-header {
   display: flex;
@@ -38,37 +39,56 @@
   align-items: center;
   gap: 2px;
   box-sizing: border-box;
-  height: 44px;
+  height: 52px;
   padding: 0 8px;
   border-bottom: 1px solid var(--tree-line);
 }
 
-.page-tree-project {
+.page-tree-heading {
   display: flex;
   flex: 1;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  align-items: flex-start;
   min-width: 0;
 }
 
-/* While the name is typed, the mark stays where the button had it */
-.page-tree-project > .page-tree-mark {
-  margin-left: 8px;
+/* The pages' title, its search and its + */
+.page-tree-title {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  box-sizing: border-box;
+  height: 40px;
+  padding: 0 8px 0 16px;
+}
+
+.page-tree-title-name {
+  flex: 1;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.page-tree-project {
+  display: flex;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .page-tree-project-button {
   display: flex;
-  flex: 1;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
-  height: 28px;
+  height: 22px;
   padding: 0 8px;
   border: 0;
   border-radius: 6px;
   background: none;
   color: inherit;
   font: inherit;
+  font-size: 13px;
   text-align: left;
   cursor: pointer;
 }
@@ -81,20 +101,6 @@
 .page-tree-project-button:hover,
 .page-tree-project-button[aria-expanded='true'] {
   background: var(--tree-hover);
-}
-
-.page-tree-mark {
-  display: flex;
-  flex: 0 0 18px;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 5px;
-  background: var(--color-accent);
-  color: #fff;
-  font-size: 10px;
-  font-weight: 700;
 }
 
 .page-tree-project-name,
@@ -144,6 +150,10 @@
   scrollbar-width: none;
 }
 
+.page-tree-scroll[hidden] {
+  display: none;
+}
+
 .page-tree-list {
   display: flex;
   flex-direction: column;
@@ -153,8 +163,8 @@
   list-style: none;
 }
 
-/* A top-level folder's block (page-tree.tsx), a section: its rows, so that its pinned title and
-   pages leave the top with it when the next folder comes; a line between two */
+/* A top-level folder's block (page-tree.tsx): its rows, so that its pinned row and pages leave the
+   top with it when the next folder comes */
 .page-tree-block,
 .page-tree-block-rows {
   display: flex;
@@ -166,11 +176,11 @@
 }
 
 .page-tree-block {
-  padding: 8px;
+  padding: 0 8px;
 }
 
-.page-tree-block:not(:first-child) {
-  border-top: 1px solid var(--tree-line);
+.page-tree-block:last-child {
+  padding-bottom: 8px;
 }
 
 .page-tree-row {
@@ -185,10 +195,9 @@
   border-radius: 6px;
 }
 
-/* A section's title: a folder of the first level, its colour's swatch before it, its count after */
+/* A folder: a row as a page's, its colour's swatch before its name, its count while it is folded */
 .page-tree-folder {
-  font-size: 11px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .page-tree-swatch {
@@ -213,13 +222,6 @@
 .page-tree-folder:hover .page-tree-count,
 .page-tree-folder:has(:focus-visible) .page-tree-count {
   display: none;
-}
-
-/* A folder inside another (docs/specs/page-tree-nesting.md): a row as a page's, its folder icon in
-   its colour (filled when folded), its chevron at the end, its count only while folded */
-.page-tree-folder.page-tree-subfolder {
-  font-size: 12px;
-  font-weight: 400;
 }
 
 /* The guide lines (docs/specs/page-tree-sections.md, revision 2): under each open page's icon, light
@@ -371,7 +373,9 @@
 }
 
 .page-tree-rename.page-tree-project-field {
-  margin-right: 8px;
+  width: 100%;
+  margin-left: 4px;
+  font-size: 13px;
   font-weight: 600;
 }
 
@@ -441,25 +445,22 @@
   margin-right: 22px;
 }
 
-/* The saving's state, at the foot */
+/* The saving's state, under the project's name */
 
 .page-tree-save {
   display: flex;
-  flex: none;
   align-items: center;
-  gap: 8px;
-  box-sizing: border-box;
-  height: 32px;
+  gap: 6px;
   margin: 0;
-  padding: 0 16px;
-  border-top: 1px solid var(--tree-line);
+  padding: 0 8px;
   color: var(--tree-muted);
   font-size: 11px;
+  line-height: 16px;
 }
 
 .page-tree-dot {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: #16a34a;
 }

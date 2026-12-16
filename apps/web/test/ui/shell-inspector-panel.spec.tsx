@@ -12,6 +12,11 @@ import {
   selectionHead,
   type InspectorPanelProps,
 } from '../../src/ui/shell/inspector-panel.js';
+import { setMode } from '../../src/ui/shell/mode.js';
+
+beforeEach(() => {
+  setMode('advanced');
+});
 
 afterEach(() => {
   cleanup();
@@ -168,7 +173,7 @@ describe('InspectorPanel, nothing selected', () => {
 
 describe('InspectorPanel, a selection', () => {
   it("heads with the brick's name and kind, several by their count", () => {
-    expect(selectionHead(ONE)).toEqual({ name: 'Pay', kind: 'Shape' });
+    expect(selectionHead(ONE)).toEqual({ name: 'Pay', kind: 'Rectangle' });
     expect(selectionHead({ ...ONE, count: 3 })).toEqual({ name: '3 objects', kind: 'Selection' });
     expect(selectionHead({ ...ONE, name: undefined, notes: true })).toEqual({
       name: 'Note',

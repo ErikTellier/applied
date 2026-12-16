@@ -461,14 +461,14 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
     fireEvent.keyDown(window, { key: 'n', code: 'KeyN', ctrlKey: true, altKey: true });
     expect(engine.notebook.addPage).toHaveBeenCalledWith(1, 1);
 
-    const treeButton = topBar().getByRole('button', { name: 'Hide the tree (Ctrl+Shift+\\)' });
-    expect(treeButton.getAttribute('aria-pressed')).toBe('true');
+    // The tree's button is in its own header, and in the top bar only while the tree is hidden
+    const show = { name: 'Show the tree (Ctrl+Shift+\\)' };
+    expect(topBar().queryByRole('button', show)).toBeNull();
     fireEvent.keyDown(window, { key: '|', code: 'Backslash', ctrlKey: true, shiftKey: true });
     expect(screen.queryByRole('navigation', { name: 'Notebook' })).toBeNull();
-    expect(treeButton.getAttribute('aria-pressed')).toBe('false');
-    fireEvent.click(treeButton);
+    fireEvent.click(topBar().getByRole('button', show));
     expect(screen.getByRole('navigation', { name: 'Notebook' })).toBeDefined();
-    fireEvent.click(treeButton);
+    fireEvent.click(tree().getByRole('button', { name: 'Hide the tree (Ctrl+Shift+\\)' }));
     expect(screen.queryByRole('navigation', { name: 'Notebook' })).toBeNull();
   });
 
@@ -497,7 +497,7 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
     ).toBe('true');
   });
 
-  it('opens the palette on Ctrl+K, Ctrl+F and the search, and runs a command through the engine', async () => {
+  it('opens the palette on Ctrl+K, and runs a command through the engine', async () => {
     const engine = await shown();
 
     expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull();
@@ -509,14 +509,26 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
     expect(engine.fitAll).toHaveBeenCalledOnce();
     expect(engine.focus).toHaveBeenCalled();
     expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull();
+  });
 
+  it("opens the tree's search on Ctrl+F and its button, the tree shown first", async () => {
+    const engine = await shown();
+    const field = { name: 'Search the pages and their objects' };
+
+    fireEvent.keyDown(window, { key: '|', code: 'Backslash', ctrlKey: true, shiftKey: true });
+    expect(screen.queryByRole('navigation', { name: 'Notebook' })).toBeNull();
     fireEvent.keyDown(window, { key: 'f', code: 'KeyF', ctrlKey: true });
-    expect(await screen.findByRole('dialog', { name: 'Command palette' })).toBeDefined();
-    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' });
+    const input = await tree().findByRole('combobox', field);
+    expect(document.activeElement).toBe(input);
     expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull();
 
+    // Escape gives the pages and the keyboard back
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(tree().queryByRole('combobox', field)).toBeNull();
+    expect(engine.focus).toHaveBeenCalled();
+
     fireEvent.click(tree().getByRole('button', { name: 'Search' }));
-    expect(await screen.findByRole('dialog', { name: 'Command palette' })).toBeDefined();
+    expect(await tree().findByRole('combobox', field)).toBeDefined();
   });
 
   it("shows the Pencil's pens in the tool's bar while it is on, a pen kept through the engine", async () => {
@@ -717,11 +729,6 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
     const panel = await aside();
     fireEvent.click(
       within(panel.getByRole('region', { name: 'Fill' })).getByRole('button', {
-        name: /^Fill: .*choose a colour$/,
-      }),
-    );
-    fireEvent.click(
-      within(screen.getByRole('group', { name: 'Fill colors' })).getByRole('button', {
         name: 'Fill yellow',
       }),
     );
@@ -739,7 +746,7 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
     fireEvent.keyDown(window, { key: 'i', code: 'KeyI', ctrlKey: true });
     expect(screen.queryByRole('complementary', { name: 'Inspector' })).toBeNull();
     expect(window.localStorage.getItem('applied.inspector')).toBe('hidden');
-    fireEvent.click(screen.getByRole('button', { name: 'Inspector (Ctrl+I)' }));
+    fireEvent.click(topBar().getByRole('button', { name: 'Show the inspector (Ctrl+I)' }));
     expect(await screen.findByRole('complementary', { name: 'Inspector' })).toBeDefined();
 
     act(() => {

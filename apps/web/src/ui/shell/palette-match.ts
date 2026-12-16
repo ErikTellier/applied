@@ -6,10 +6,10 @@
 // in any order, then its letters in order. Pure and kept apart from the palette's component, so it
 // is unit tested without a page and may be imported without loading the palette.
 import type { ReactElement } from 'react';
-import { foldText, foundIn } from '@applied/contracts/fold';
+import { foldText } from '@applied/contracts/fold';
 import type { Notebook } from '../../api/notebook.js';
 import type { Found } from '../../api/project.js';
-import type { Pick } from '../search-box.js';
+import { lineWith, type Pick } from '../found-text.js';
 
 /**
  * PaletteCommand
@@ -139,7 +139,7 @@ export function palettePagesMatch(query: string, notebook: Notebook): PalettePag
  * PaletteText
  *
  * Usage:  a text found on a board: its key, the line that holds the words, what it says beside it
- * (the page's title), and what picking it does (SearchBox's Pick).
+ * (the page's title), and what picking it does.
  */
 export interface PaletteText {
   key: string;
@@ -148,19 +148,13 @@ export interface PaletteText {
   pick: Pick;
 }
 
-// The line of a text that holds the words, else its first
-function lineWith(text: string, words: string): string {
-  const lines = text.split('\n');
-  return lines.find((line) => foundIn(line, words) !== undefined) ?? lines[0] ?? '';
-}
-
 /**
  * paletteTexts
  *
  * Args:    found: the API's answer; words: the words searched; page: the page shown, if any;
  *          pageTitle: a page's title by id
- * Returns: the texts found, as SearchBox lists them, parted
- *          into those of the page shown and those of other pages, at most PALETTE_LIMIT each
+ * Returns: the texts found, parted into those of the page shown and those of other pages, at most
+ *          PALETTE_LIMIT each
  */
 export function paletteTexts(
   found: Found,
@@ -176,7 +170,7 @@ export function paletteTexts(
       page: brick.page,
       pick: {
         page: brick.page,
-        brick: brick.id,
+        object: `#${String(brick.id)}`,
         box: { x: brick.x, y: brick.y, width: brick.width, height: brick.height },
       },
     })),

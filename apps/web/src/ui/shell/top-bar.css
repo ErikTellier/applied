@@ -1,12 +1,13 @@
-/* The shell's top bar (docs/specs/whiteboard-shell.md, Key functionality 1): 44 px, white, a thin
-   line under it, grey icon buttons, the page's path in the middle. When the path is too long, the
-   pages between its ends fold into "…" (docs/specs/top-bar-path.md). */
+/* The shell's top bar (docs/specs/whiteboard-shell.md, Key functionality 1): 52 px, as high
+   as the two panels' headers beside it (docs/specs/layers-and-modes.md, item 8), white, a thin line
+   under it, grey icon buttons, the page's path in the middle. When the path is too long, the pages
+   between its ends fold into "…" (docs/specs/top-bar-path.md). */
 .top-bar {
   display: flex;
-  flex: 0 0 44px;
+  flex: 0 0 52px;
   align-items: center;
   gap: 2px;
-  height: 44px;
+  height: 52px;
   padding: 0 10px;
   box-sizing: border-box;
   border-bottom: 1px solid #eceef1;

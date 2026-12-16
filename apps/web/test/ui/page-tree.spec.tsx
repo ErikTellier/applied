@@ -26,6 +26,9 @@ afterEach(() => {
   cleanup();
 });
 
+// The tree's search and its hiding, not looked at here
+const SEARCH = { onHide: vi.fn(), onSearch: vi.fn(), onSearchClose: vi.fn(), onPick: vi.fn() };
+
 function page(
   id: number,
   parent: number,
@@ -137,10 +140,10 @@ describe('the tree’s rows', () => {
 });
 
 describe('the tree in sections (docs/specs/page-tree-sections.md)', () => {
-  it('starts a folder’s pages at its own padding, each subpage level further in', () => {
+  it('starts a folder’s pages one level in, each subpage level further', () => {
     expect(levelIndent(0)).toBe(TREE_PAD_PX);
-    expect(levelIndent(1)).toBe(TREE_PAD_PX);
-    expect(levelIndent(3)).toBe(TREE_PAD_PX + 2 * TREE_INDENT_PX);
+    expect(levelIndent(1)).toBe(TREE_PAD_PX + TREE_INDENT_PX);
+    expect(levelIndent(3)).toBe(TREE_PAD_PX + 3 * TREE_INDENT_PX);
   });
 
   it('draws a guide under each parent page’s icon, at every depth, and none under a folder', () => {
@@ -194,14 +197,7 @@ describe('folders in folders (docs/specs/page-tree-nesting.md)', () => {
   it('opens a folder’s menu with New folder, which makes one inside it', () => {
     const on = handlers();
     render(
-      <PageTree
-        notebook={nested()}
-        page={1}
-        on={on}
-        save="saved"
-        project="Shop"
-        onSearch={vi.fn()}
-      />,
+      <PageTree notebook={nested()} page={1} on={on} save="saved" project="Shop" {...SEARCH} />,
     );
 
     fireEvent.contextMenu(screen.getByRole('button', { name: 'Cloud' }));
@@ -275,7 +271,7 @@ describe('the page tree', () => {
         on={handlers()}
         save="saved"
         project="Shop"
-        onSearch={vi.fn()}
+        {...SEARCH}
       />,
     );
 
@@ -301,14 +297,7 @@ describe('the page tree', () => {
   it('keeps a drop where its line is between two folders, in a block’s padding', () => {
     const on = handlers();
     render(
-      <PageTree
-        notebook={notebook()}
-        page={3}
-        on={on}
-        save="saved"
-        project="Shop"
-        onSearch={vi.fn()}
-      />,
+      <PageTree notebook={notebook()} page={3} on={on} save="saved" project="Shop" {...SEARCH} />,
     );
     const rowOf = (name: string): Element => {
       const row = screen.getByRole('button', { name }).closest('li');
@@ -341,14 +330,7 @@ describe('the page tree', () => {
     const on = handlers();
     const before = notebook();
     const { rerender } = render(
-      <PageTree
-        notebook={before}
-        page={2}
-        on={on}
-        save="saved"
-        project="Shop"
-        onSearch={vi.fn()}
-      />,
+      <PageTree notebook={before} page={2} on={on} save="saved" project="Shop" {...SEARCH} />,
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'New page' }));
@@ -361,7 +343,7 @@ describe('the page tree', () => {
     // The API's page comes, at the folder's end: moved after Service, its title being typed
     const after = withPage(before, page(7, 0, 'Untitled', { ord: 99 }));
     rerender(
-      <PageTree notebook={after} page={7} on={on} save="saved" project="Shop" onSearch={vi.fn()} />,
+      <PageTree notebook={after} page={7} on={on} save="saved" project="Shop" {...SEARCH} />,
     );
     expect(on.arrange).toHaveBeenCalledTimes(1);
     const field = screen.getByRole('textbox', { name: 'Page title' });
@@ -373,14 +355,7 @@ describe('the page tree', () => {
   it('opens a folder’s menu: a new page, rename, colours, delete asked first', () => {
     const on = handlers();
     render(
-      <PageTree
-        notebook={notebook()}
-        page={1}
-        on={on}
-        save="saving"
-        project="Shop"
-        onSearch={vi.fn()}
-      />,
+      <PageTree notebook={notebook()} page={1} on={on} save="saving" project="Shop" {...SEARCH} />,
     );
 
     fireEvent.contextMenu(screen.getByRole('button', { name: 'Notes' }));

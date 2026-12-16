@@ -117,14 +117,14 @@ describe('paletteTexts', () => {
         key: 'b1',
         label: 'Card valid?',
         detail: '',
-        pick: { page: 10, brick: 1, box: { x: 0, y: 0, width: 10, height: 10 } },
+        pick: { page: 10, object: '#1', box: { x: 0, y: 0, width: 10, height: 10 } },
       },
     ]);
     expect(texts.elsewhere.map((text) => [text.label, text.detail, text.pick])).toEqual([
       [
         'Card number',
         'Page 11',
-        { page: 11, brick: 2, box: { x: 5, y: 5, width: 10, height: 10 } },
+        { page: 11, object: '#2', box: { x: 5, y: 5, width: 10, height: 10 } },
       ],
     ]);
   });

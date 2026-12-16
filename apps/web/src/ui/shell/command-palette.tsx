@@ -1,16 +1,14 @@
 // Ctrl+K (docs/specs/whiteboard-shell.md, item 8): one field at the window's top, over a dimmed
-// page, that finds a page by its title, a text on a board (the API's search, as the search box
-// did) and a command of the dock, the bars and the menus. Its results show in groups as the user
+// page, that finds a page by its title, a text on a board (the API's search) and a command of the dock, the bars and the menus. Its results show in groups as the user
 // types (the texts a moment after a key, the search before aborted); the arrows move through them,
 // Enter or a click runs a command or opens what was found, Escape or a press on the veil closes
 // it. Its caller gives the keyboard back to the board on close. Loaded on first use (React.lazy),
 // so the first script does not grow; its matching lives in palette-match.ts.
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import { foundIn } from '@applied/contracts/fold';
 import type { Notebook } from '../../api/notebook.js';
 import { searchProject, type Found } from '../../api/project.js';
+import { Marked, SEARCH_WAIT_MS, type Pick } from '../found-text.js';
 import { PageIcon } from '../page-icon.js';
-import { SEARCH_WAIT_MS, type Pick } from '../search-box.js';
 import {
   nextRunnable,
   paletteCommandsMatch,
@@ -34,7 +32,7 @@ export { paletteCommandsMatch, type PaletteCommand } from './palette-match.js';
  *               texts are "On this page"
  *   - commands: every command, as data, in the order to list them while nothing is typed
  *   - pageTitle: a page's title by id (a text found names its page)
- *   - onOpenPage: a page picked; onPick: a text picked (SearchBox's Pick, for
+ *   - onOpenPage: a page picked; onPick: a text picked (a Pick, for
  *               engine.notebook.find); a command picked runs itself
  *   - onClose: Escape, the veil pressed, or after any pick (before it runs): the caller hides the
  *               palette and gives the keyboard back to the board
@@ -48,25 +46,8 @@ export interface CommandPaletteProps {
   onOpenPage: (id: number) => void;
   onPick: (pick: Pick) => void;
   onClose: () => void;
-  search?: (words: string, signal?: AbortSignal, page?: number) => Promise<Found>;
+  search?: (words: string, signal?: AbortSignal) => Promise<Found>;
   initial?: string;
-}
-
-// A label, the words it matched marked
-function Marked({ text, words }: { text: string; words: string }): ReactElement {
-  const at = foundIn(text, words);
-
-  if (!at) {
-    return <>{text}</>;
-  }
-
-  return (
-    <>
-      {text.slice(0, at[0])}
-      <mark className="palette-mark">{text.slice(at[0], at[1])}</mark>
-      {text.slice(at[1])}
-    </>
-  );
 }
 
 /**
@@ -107,7 +88,7 @@ export function CommandPalette({
 
     const aborted = new AbortController();
     const timer = window.setTimeout(() => {
-      search(typed, aborted.signal, page).then(
+      search(typed, aborted.signal).then(
         (answer) => {
           setFound({ words: typed, found: answer });
         },
@@ -119,7 +100,7 @@ export function CommandPalette({
       window.clearTimeout(timer);
       aborted.abort();
     };
-  }, [typed, search, page]);
+  }, [typed, search]);
 
   const groups = useMemo(() => {
     const texts =

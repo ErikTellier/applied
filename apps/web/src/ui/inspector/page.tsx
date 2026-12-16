@@ -8,7 +8,10 @@ import type { Notebook, NotebookPage } from '../../api/notebook.js';
 import { PageIcon } from '../page-icon.js';
 import { pageInfo, type PageFacts } from '../shell/page-info.js';
 import { FrameIcon } from '../shell/panel-icons.js';
+import { useSimplified } from '../shell/mode.js';
+import { AdvancedLine } from './advanced.js';
 import { Section } from './controls.js';
+import { PanelHead } from './head.js';
 
 /**
  * PanelFrame
@@ -21,6 +24,9 @@ export interface PanelFrame {
   title: string;
 }
 
+// The facts Simplified keeps (docs/specs/layers-and-modes.md, item 4)
+const EVERYDAY = new Set(['Folder', 'Created', 'Edited']);
+
 /**
  * PagePanel
  *
@@ -31,6 +37,7 @@ export interface PanelFrame {
  *   - onFrame:    a frame pressed; onOpenPage: a page of Links to pressed
  *   - now:        the time now, for "Today, 10:42"
  *   - settings:   the page's settings' sections (docs/specs/page-settings.md), drawn after its facts
+ *   - onHide:     the header's button that hides the panel pressed
  *
  * Returns: the page's head, facts, settings and frames, then the hint to select something
  */
@@ -43,6 +50,7 @@ export function PagePanel({
   onOpenPage,
   now,
   settings,
+  onHide,
 }: {
   page: NotebookPage | undefined;
   notebook: Notebook;
@@ -52,22 +60,27 @@ export function PagePanel({
   onOpenPage?: ((id: number) => void) | undefined;
   now: Date;
   settings?: ReactNode;
+  onHide?: (() => void) | undefined;
 }): ReactElement {
+  const simplified = useSimplified();
   const info = page ? pageInfo(page, notebook, facts, now) : undefined;
   const empty = facts.objects === 0;
+  // Where the page is and when it was made and changed, in Simplified
+  const rows = (info?.rows ?? []).filter((row) => !simplified || EVERYDAY.has(row.label));
 
   return (
     <>
       {info && (
         <>
-          <div className="shell-insp-head">
-            <PageIcon size={16} />
-            <h2 className="shell-insp-name">{info.title === '' ? 'Untitled' : info.title}</h2>
-            <span className="shell-insp-kind">{info.kind}</span>
-          </div>
+          <PanelHead
+            icon={<PageIcon size={16} />}
+            name={info.title === '' ? 'Untitled' : info.title}
+            kind={info.kind}
+            onHide={onHide}
+          />
           <Section label="Page">
             <dl className="shell-insp-facts">
-              {info.rows.map((row) => (
+              {rows.map((row) => (
                 <div key={row.label} className="shell-insp-fact">
                   <dt>{row.label}</dt>
                   <dd>
@@ -98,6 +111,7 @@ export function PagePanel({
               <p className="shell-insp-muted">Nothing on this page yet.</p>
             </Section>
           ) : (
+            !simplified &&
             frames &&
             frames.length > 0 && (
               <Section title="On this page">
@@ -129,6 +143,7 @@ export function PagePanel({
       <p className="shell-insp-muted shell-insp-hint">
         Select something to see its properties here.
       </p>
+      {simplified && info && <AdvancedLine count={0} />}
     </>
   );
 }

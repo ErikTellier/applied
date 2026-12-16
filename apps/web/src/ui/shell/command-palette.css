@@ -121,7 +121,7 @@
   text-overflow: ellipsis;
 }
 
-.palette-mark {
+.palette .found-mark {
   background: none;
   color: inherit;
   font-weight: 600;

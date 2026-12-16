@@ -74,8 +74,13 @@ function useBoardColours(): [number, number][] {
   return useMemo(() => boardPaints.colours(), [revision]);
 }
 
-// What applies any colour as a paint of a palette's row, and why the last one was not kept
-function usePaint(
+/**
+ * usePaint
+ *
+ * Args:    row: the palette's row; onPick: called with a paint once it is the board's
+ * Returns: what applies any colour as a paint of that row, and why the last one was not kept
+ */
+export function usePaint(
   row: number,
   onPick: (paint: number) => void,
 ): { apply: (rgba: number) => void; error: string | undefined } {

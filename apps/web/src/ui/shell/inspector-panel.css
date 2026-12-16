@@ -43,22 +43,28 @@
   cursor: not-allowed;
 }
 
-/* The head: an icon, the name, and the kind in grey on the right */
+/* The head (docs/specs/layers-and-modes.md, items 8 and 9): the name, the kind with its icon under it,
+   then the switch and the button that hides the panel; level with the tree's and the top bar, kept
+   at the top while the panel scrolls */
 .shell-insp-head {
+  position: sticky;
+  z-index: 6;
+  top: 0;
   display: flex;
   flex: none;
-  gap: 8px;
+  gap: 2px;
   align-items: center;
-  min-height: 28px;
-  padding: 10px 12px 10px 16px;
-  border-bottom: 1px solid #eef0f2;
+  box-sizing: border-box;
+  height: 52px;
+  padding: 0 8px 0 16px;
+  border-bottom: 1px solid #eceef1;
+  background: var(--color-surface);
   color: #4b5563;
 }
 
-.shell-insp-head > svg {
-  flex: none;
-  width: 16px;
-  height: 16px;
+.shell-insp-heading {
+  flex: 1;
+  min-width: 0;
 }
 
 .shell-insp-name {
@@ -67,16 +73,67 @@
   margin: 0;
   overflow: hidden;
   color: var(--color-text);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
+  line-height: 20px;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
 .shell-insp-kind {
-  flex: none;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin: 0;
   color: #6b7280;
   font-size: 11px;
+  line-height: 16px;
+}
+
+.shell-insp-kind svg {
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+
+/* Simplified's last line: it opens Advanced */
+.insp-advanced {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  height: 44px;
+  padding: 0 16px;
+  border: 0;
+  border-top: 1px solid #eef0f2;
+  background: none;
+  font: inherit;
+  text-align: left;
+}
+
+.shell-inspector .insp-advanced {
+  color: #4b5563;
+}
+
+.insp-advanced:hover {
+  background: #f9fafb;
+}
+
+.insp-advanced svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.insp-advanced svg:last-child {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: #9ca3af;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .shell-insp-body {
@@ -256,6 +313,13 @@
   flex-basis: 88px;
 }
 
+/* Icons over the panel's whole width */
+.insp-whole {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+
 /* A narrow field keeps room for "Mixed" beside its icon and chevron */
 .insp-fixed .insp-field {
   gap: 4px;
@@ -392,6 +456,16 @@
 
 .insp-dots button {
   border-radius: 50%;
+}
+
+/* Simplified's "+", after its swatches: the picker */
+.insp-swatches .insp-swatch-more {
+  display: grid;
+  place-items: center;
+  border: 1px dashed #c5cad2;
+  background: none;
+  font-size: 13px;
+  line-height: 1;
 }
 
 .insp-swatches [aria-pressed='true'],

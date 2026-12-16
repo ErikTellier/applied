@@ -11,8 +11,7 @@
 // - Back (the top bar's button, Alt+Left, the browser's) returns to the page left, where the view
 //   was, and Forward goes again;
 // - Ctrl+K (whiteboard-shell.md, item 8) finds a brick's text on another page, its accents aside,
-//   opens that page, flies to it and selects it; Ctrl+F opens it too;
-//   the project menu's commands are disabled outside the desktop app;
+//   opens that page, flies to it and selects it; the project menu's commands are disabled outside the desktop app;
 // - the page tree (docs/specs/page-tree.md): a page folded by its chevron is folded after a
 //   reload, a page hidden in it opened by Ctrl+K unfolds it, and the right-click's New subpage
 //   makes a whiteboard under a page; the top bar's path names the page above a subpage, and
@@ -159,7 +158,7 @@ test('adds folders and pages, each its own bricks, renamed, arranged, the same a
   // The first page dragged under "Welds", after its subpage: on the subpage's icon, the middle of
   // its level (a level is 16 px from 8, page-tree-rows.ts)
   const rows = pageRows(page);
-  await rows.nth(0).dragTo(rows.nth(2), { targetPosition: { x: 32, y: 20 } });
+  await rows.nth(0).dragTo(rows.nth(2), { targetPosition: { x: 48, y: 20 } });
   await expect(rows).toHaveText([
     'Welds',
     DEFAULT_PAGE_TITLE,
@@ -299,9 +298,9 @@ test('folds a page, kept after a reload, unfolded by opening a page in it; its p
   await page.reload();
   await expect(pageRows(page)).toHaveText([DEFAULT_PAGE_TITLE, /Welds/]);
 
-  // Seams opened by Ctrl+K's Pages (the tree's search button): Welds unfolds, Seams shown and
-  // highlighted
-  await tree(page).getByRole('button', { name: 'Search', exact: true }).click();
+  // Seams opened by Ctrl+K's Pages: Welds unfolds, Seams shown and highlighted
+  await page.locator('canvas').focus();
+  await page.keyboard.press('Control+k');
   await paletteField(page).fill('Seams');
   await palette(page)
     .getByRole('group', { name: 'Pages' })
@@ -383,27 +382,43 @@ test('finds a text on another page, opens it and flies to it', async ({ page }) 
     .getByRole('option', { name: /TIG weld, 2 mm, soudé/ });
   await expect(result).toContainText('Welds');
   await result.click();
+  const there = async (): Promise<void> => {
+    await expect(page).toHaveURL(new RegExp(`[?&]page=${String(made.id)}`));
+    await expect(currentRow(page)).toHaveText('Welds');
+    await expect
+      .poll(() =>
+        page.evaluate(() => [...((window as unknown as Hooks).__selection?.selected ?? [])]),
+      )
+      .toEqual([`#${String(ids['note'])}`]);
+  };
+  await there();
+
+  // The same from the tree's search (docs/specs/layers-and-modes.md, items 16 to 18): Ctrl+F on the
+  // first page, the note under "On the other pages", then, its page shown, "On this page"
+  await treeName(page, DEFAULT_PAGE_TITLE).click();
+  await expect(currentRow(page)).toHaveText(DEFAULT_PAGE_TITLE);
+  await page.keyboard.press('Control+f');
+  const field = tree(page).getByRole('combobox');
+  await expect(field).toBeFocused();
+  await field.fill('tig weld, 2 mm, soude');
+  const found = (group: string) =>
+    tree(page)
+      .getByRole('group', { name: group })
+      .getByRole('option', { name: /TIG weld, 2 mm, soudé/ });
+  await expect(found('On the other pages')).toContainText('Welds');
+  await page.keyboard.press('Enter');
   await expect(page).toHaveURL(new RegExp(`[?&]page=${String(made.id)}`));
-  await expect(currentRow(page)).toHaveText('Welds');
-  await expect
-    .poll(() =>
-      page.evaluate(() => [...((window as unknown as Hooks).__selection?.selected ?? [])]),
-    )
-    .toEqual([`#${String(ids['note'])}`]);
+  await expect(found('On this page')).toBeVisible();
+  await expect(field).toBeFocused();
+
+  // Escape gives the pages back, the note still selected
+  await page.keyboard.press('Escape');
+  await expect(field).toHaveCount(0);
+  await there();
 });
 
-test("disables the project menu's commands in a browser; Ctrl+F opens Ctrl+K's field", async ({
-  page,
-}) => {
+test("disables the project menu's commands in a browser", async ({ page }) => {
   await page.goto('/');
-  // The search is Ctrl+K's field, Ctrl+F opening it too, closed by Escape (whiteboard-shell.md,
-  // item 8)
-  await expect(palette(page)).toHaveCount(0);
-  await page.locator('canvas').focus();
-  await page.keyboard.press('Control+f');
-  await expect(paletteField(page)).toBeFocused();
-  await page.keyboard.press('Escape');
-  await expect(palette(page)).toHaveCount(0);
 
   // Outside the desktop app, the project menu's commands (the File tab's, item 2) are there but
   // disabled
@@ -433,7 +448,9 @@ test('nests a folder in a folder and pages five levels deep, kept after a reload
   await field.fill('Cloud');
   await page.keyboard.press('Enter');
   await expect(folderRows(page)).toHaveCount(2);
-  await expect(tree(page).locator('li.page-tree-subfolder .page-tree-name')).toHaveText(['Cloud']);
+  await expect(
+    tree(page).locator('li.page-tree-folder[aria-level="2"] .page-tree-name'),
+  ).toHaveText(['Cloud']);
   await expect(pageRows(page)).toHaveCount(2);
 
   // Four subpages, each under the one before: five levels in Cloud (item 3)

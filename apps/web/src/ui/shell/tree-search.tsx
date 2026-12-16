@@ -1,0 +1,287 @@
+// The tree's search, as Figma's (docs/specs/layers-and-modes.md, items 16 to 18): a field in place
+// of the "Pages" title and, once something is typed, its results in place of the pages: the pages by
+// title, what the page shown holds, then what the others do, twenty a group. Up and Down move
+// through them, Enter or a press opens the page and shows the object selected; the results stay, so
+// the next one is a press away. After Enter the keyboard stays in the field, for the same reason;
+// after a press it goes to the board, as for any press of the tree. Escape or the cross gives the
+// pages back. Loaded on first use (React.lazy), so the first script does not grow.
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { DEFAULT_PAGE_TITLE } from '@applied/contracts/title';
+import type { Notebook } from '../../api/notebook.js';
+import { searchTree, type FoundInTree, type TreeFound } from '../../api/project.js';
+import { lineWith, Marked, SEARCH_WAIT_MS, type Pick } from '../found-text.js';
+import './tree-search.css';
+
+/**
+ * TreeSearchProps
+ *
+ * Usage:  the search's props:
+ *   - notebook, page: the project's sections and pages, and the page shown
+ *   - asked:    how many times the search was asked for: asked again, its words are selected
+ *   - onTyped:  called with whether something is typed (the pages then make room for the results)
+ *   - onPick:   a result picked; onClose: Escape or the cross
+ *   - search:   the API's (a fake in the tests)
+ */
+export interface TreeSearchProps {
+  notebook: Notebook;
+  page: number;
+  asked: number;
+  onTyped: (typed: boolean) => void;
+  onPick: (pick: Pick) => void;
+  onClose: () => void;
+  search?: (words: string, page: number, signal?: AbortSignal) => Promise<TreeFound>;
+}
+
+// A result as listed: what it says, what lies under it, what picking it does
+interface Row {
+  key: string;
+  label: string;
+  under: string;
+  pick: Pick;
+}
+
+// A group as listed: its name, its rows, whether the project holds more of them
+interface Group {
+  name: string;
+  rows: Row[];
+  more: boolean;
+}
+
+const titled = (title: string | undefined): string =>
+  title === undefined || title === '' ? DEFAULT_PAGE_TITLE : title;
+
+// An object's row: under it its frame on the page shown, its page elsewhere
+function rowOf(found: FoundInTree, words: string, under: string): Row {
+  const { kind, id, x, y, width, height } = found;
+  const object = `${kind === 'arrow' ? 'a#' : '#'}${String(id)}`;
+
+  return {
+    key: object,
+    label: lineWith(found.text, words),
+    under,
+    pick: { page: found.page, object, box: { x, y, width, height } },
+  };
+}
+
+/**
+ * searchGroups
+ *
+ * Args:    found: the API's answer; words: the words it was asked; notebook: the project's pages
+ * Returns: the groups to list, in their order, the empty ones left out
+ */
+export function searchGroups(found: TreeFound, words: string, notebook: Notebook): Group[] {
+  const pages = new Map(notebook.pages.map((page) => [page.id, page]));
+  const folders = new Map(notebook.sections.map((section) => [section.id, section.name]));
+
+  return [
+    {
+      name: 'Pages',
+      more: found.pages.more,
+      rows: found.pages.found.map(({ id, title }) => ({
+        key: `p${String(id)}`,
+        label: titled(title),
+        under: folders.get(pages.get(id)?.section ?? 0) ?? '',
+        pick: { page: id },
+      })),
+    },
+    {
+      name: 'On this page',
+      more: found.here.more,
+      rows: found.here.found.map((one) =>
+        rowOf(one, words, one.frame === undefined ? '' : one.frame === '' ? 'Frame' : one.frame),
+      ),
+    },
+    {
+      name: 'On the other pages',
+      more: found.elsewhere.more,
+      rows: found.elsewhere.found.map((one) =>
+        rowOf(one, words, titled(pages.get(one.page)?.title)),
+      ),
+    },
+  ].filter((group) => group.rows.length > 0);
+}
+
+/**
+ * TreeSearch
+ *
+ * Args:    see TreeSearchProps
+ * Returns: the field with its cross, then the results while something is typed
+ */
+export function TreeSearch({
+  notebook,
+  page,
+  asked,
+  onTyped,
+  onPick,
+  onClose,
+  search = searchTree,
+}: TreeSearchProps): ReactElement {
+  const [words, setWords] = useState('');
+  const [answer, setAnswer] = useState<{ words: string; found: TreeFound } | undefined>(undefined);
+  const [current, setCurrent] = useState(0);
+  const input = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const typed = words.trim();
+
+  // Asked for, the first time or again: the keyboard in the field, its words selected
+  useEffect(() => {
+    input.current?.focus();
+    input.current?.select();
+  }, [asked]);
+
+  // Searched a moment after the last key, the search before aborted; again on another page, whose
+  // objects are then those of "On this page"
+  useEffect(() => {
+    if (typed === '') {
+      return undefined;
+    }
+
+    const aborted = new AbortController();
+    const timer = window.setTimeout(() => {
+      search(typed, page, aborted.signal).then(
+        (found) => {
+          setAnswer({ words: typed, found });
+        },
+        () => undefined,
+      );
+    }, SEARCH_WAIT_MS);
+
+    return () => {
+      window.clearTimeout(timer);
+      aborted.abort();
+    };
+  }, [typed, page, search]);
+
+  // The answer before stays listed until the next one comes
+  const groups = useMemo(
+    () => (answer && typed !== '' ? searchGroups(answer.found, answer.words, notebook) : []),
+    [answer, typed, notebook],
+  );
+  const rows = useMemo(() => groups.flatMap((group) => group.rows), [groups]);
+  const at = Math.min(current, rows.length - 1);
+
+  // The current result kept in sight
+  useEffect(() => {
+    list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+  }, [at, rows]);
+
+  const starts = groups.map((_, n) =>
+    groups.slice(0, n).reduce((sum, group) => sum + group.rows.length, 0),
+  );
+
+  return (
+    <>
+      <div
+        className="tree-search"
+        // The tree's own keys (N) and the board's are not for the field
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            onClose();
+          }
+
+          if (!event.ctrlKey && !event.metaKey && !event.altKey) {
+            event.stopPropagation();
+          }
+        }}
+      >
+        <div className="tree-search-field">
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24">
+            <path d="M11 4a7 7 0 100 14 7 7 0 000-14zM20 20l-3.5-3.5" />
+          </svg>
+          <input
+            ref={input}
+            type="text"
+            role="combobox"
+            aria-label="Search the pages and their objects"
+            aria-expanded={rows.length > 0}
+            aria-controls="tree-search-results"
+            aria-activedescendant={rows[at] ? `found-${rows[at].key}` : undefined}
+            placeholder="Search"
+            autoComplete="off"
+            spellCheck={false}
+            value={words}
+            onChange={(event) => {
+              setWords(event.target.value);
+              setCurrent(0);
+              onTyped(event.target.value.trim() !== '');
+            }}
+            onKeyDown={(event) => {
+              const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
+
+              if (step !== 0 && rows.length > 0) {
+                event.preventDefault();
+                setCurrent((at + step + rows.length) % rows.length);
+              } else if (event.key === 'Enter') {
+                event.preventDefault();
+                const row = rows[at];
+
+                // The words just typed are not answered yet: not what the person asked
+                if (row && answer?.words === typed) {
+                  onPick(row.pick);
+                  input.current?.focus();
+                }
+              }
+            }}
+          />
+        </div>
+        <button
+          type="button"
+          className="page-tree-action"
+          aria-label="Close the search"
+          title="Close the search (Esc)"
+          onClick={onClose}
+        >
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24">
+            <path d="M6 6l12 12M18 6L6 18" />
+          </svg>
+        </button>
+      </div>
+      {typed !== '' && (
+        <div
+          ref={list}
+          id="tree-search-results"
+          role="listbox"
+          aria-label="Results"
+          className="tree-search-results"
+        >
+          {answer && rows.length === 0 && <p className="tree-search-none">Nothing found</p>}
+          {groups.map((group, n) => (
+            <div key={group.name} role="group" aria-label={group.name}>
+              <div className="tree-search-head" aria-hidden="true">
+                <span>{group.name}</span>
+                <span className="tree-search-count">
+                  {group.rows.length}
+                  {group.more ? '+' : ''}
+                </span>
+              </div>
+              {group.rows.map((row, i) => {
+                const mine = (starts[n] ?? 0) + i;
+
+                return (
+                  <div
+                    key={row.key}
+                    id={`found-${row.key}`}
+                    role="option"
+                    aria-selected={mine === at}
+                    className="tree-search-row"
+                    onClick={() => {
+                      setCurrent(mine);
+                      onPick(row.pick);
+                    }}
+                  >
+                    <span className="tree-search-label">
+                      <Marked text={row.label} words={answer?.words ?? ''} />
+                    </span>
+                    {row.under !== '' && <span className="tree-search-under">{row.under}</span>}
+                  </div>
+                );
+              })}
+              {group.more && <p className="tree-search-more">There are more: type more letters</p>}
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}

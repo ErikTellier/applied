@@ -1,41 +1,19 @@
-// The shell's top bar (docs/specs/whiteboard-shell.md, Key functionality 1): over the board and the
-// inspector, a thin quiet row that replaces the title bar and the ribbon's fixed bar. Its left
-// holds what moves between pages and through the history (hide the tree, Back, Forward, Undo,
+// The shell's top bar (docs/specs/whiteboard-shell.md, Key functionality 1): over the board alone,
+// between the tree and the inspector, a thin quiet row that replaces the title bar and the ribbon's
+// fixed bar. Its left holds what moves between pages and through the history (Back, Forward, Undo,
 // Redo), its middle the path of the page shown (its folders, the pages above it, then its title,
-// the pages above clickable to open them), its right the
-// inspector's switch. Everything else lives next to what it acts on, or in Ctrl+K. A path too long
+// the pages above clickable to open them). A panel hidden leaves its button at the end it was on,
+// the inspector the mode's switch too (docs/specs/layers-and-modes.md, item 11). Everything else lives next to what it acts on, or in Ctrl+K. A path too long
 // for the bar folds the names between its ends into "…", which lists them (docs/specs/top-bar-path.md,
 // page-tree-nesting.md).
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactElement,
-  type ReactNode,
-} from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react';
 import { DEFAULT_PAGE_TITLE } from '@applied/contracts/title';
 import { BackIcon, ForwardIcon, ListsIcon, RedoIcon, UndoIcon } from '../icons.js';
 import { ListMenu } from '../list-menu.js';
 import { PageIcon } from '../page-icon.js';
+import { InspectorButton, ModeSwitch } from './panel-buttons.js';
 import { FolderIcon } from './tree-icons.js';
 import './top-bar.css';
-
-// The inspector's icon: a window with its right column marked
-const InspectorIcon = (): ReactElement => (
-  <svg
-    aria-hidden="true"
-    width={18}
-    height={18}
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth={1.8}
-    strokeLinejoin="round"
-  >
-    <path d="M4 4h16v16H4zM15 4v16" />
-  </svg>
-);
 
 /**
  * TopBarProps
@@ -45,10 +23,10 @@ const InspectorIcon = (): ReactElement => (
  *   - folders, ancestors, title: the path of the page shown (the folders it lies in, its section
  *     first, the pages above it with the top one first, its title)
  *   - onOpenPage: opens a page above the one shown, from its crumb
- *   - treeShown, inspectorShown: whether the tree and the inspector are shown (their buttons pressed)
+ *   - treeShown, inspectorShown: whether the tree and the inspector are shown (their buttons
+ *     then are in their own headers, not here)
  *   - canBack, canForward: whether Back and Forward lead somewhere
  *   - onTree, onBack, onForward, onUndo, onRedo, onInspector: what each button runs
- *   - children: extra items placed before the inspector's switch (none today)
  */
 export interface TopBarProps {
   folders: readonly string[];
@@ -65,7 +43,6 @@ export interface TopBarProps {
   onUndo: () => void;
   onRedo: () => void;
   onInspector: () => void;
-  children?: ReactNode;
 }
 
 /**
@@ -81,7 +58,7 @@ export function TopBar(props: TopBarProps): ReactElement {
     label: string,
     icon: ReactElement,
     run: () => void,
-    options: { disabled?: boolean; pressed?: boolean } = {},
+    options: { disabled?: boolean } = {},
   ): ReactElement => (
     <button
       type="button"
@@ -89,7 +66,6 @@ export function TopBar(props: TopBarProps): ReactElement {
       aria-label={label}
       title={label}
       disabled={options.disabled}
-      aria-pressed={options.pressed}
       // The board keeps the keyboard: a click here must not take its focus
       onMouseDown={(event) => {
         event.preventDefault();
@@ -102,9 +78,7 @@ export function TopBar(props: TopBarProps): ReactElement {
 
   return (
     <header className="top-bar">
-      {button('Hide the tree (Ctrl+Shift+\\)', <ListsIcon />, props.onTree, {
-        pressed: props.treeShown,
-      })}
+      {!props.treeShown && button('Show the tree (Ctrl+Shift+\\)', <ListsIcon />, props.onTree)}
       {button('Back (Alt+Left)', <BackIcon />, props.onBack, { disabled: !props.canBack })}
       {button('Forward (Alt+Right)', <ForwardIcon />, props.onForward, {
         disabled: !props.canForward,
@@ -119,10 +93,12 @@ export function TopBar(props: TopBarProps): ReactElement {
         onOpenPage={props.onOpenPage}
       />
       <span className="top-bar-space" />
-      {props.children}
-      {button('Inspector (Ctrl+I)', <InspectorIcon />, props.onInspector, {
-        pressed: props.inspectorShown,
-      })}
+      {!props.inspectorShown && (
+        <>
+          <ModeSwitch className="top-bar-button" />
+          <InspectorButton className="top-bar-button" shown={false} press={props.onInspector} />
+        </>
+      )}
     </header>
   );
 }

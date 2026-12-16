@@ -138,7 +138,8 @@ Hide the interface (Ctrl+\).
 One field, at the top of the window, over a dimmed page. Results in groups: Pages (titles),
 On this page and On other pages (the texts on boards, today's search), Commands (every command
 of the dock, the bars, the menus and the project's menu, with its key). Enter runs or opens;
-Esc closes. Ctrl+F opens it too. In the note editor Ctrl+K stays Link.
+Esc closes. Ctrl+F opened it too, until it got the tree's search
+(`layers-and-modes.md`, item 16). In the note editor Ctrl+K stays Link.
 
 ### 9. An empty page
 

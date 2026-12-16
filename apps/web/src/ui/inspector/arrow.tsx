@@ -22,17 +22,20 @@ import {
 import { LINE_DASHED, LINE_DOTTED, LINE_SOLID } from '../../board/arrows.js';
 import type { ArrowInspectorState } from '../../board/inspector-state.js';
 import { CurvedIcon, ElbowIcon, HeadPicker, StraightIcon } from '../head-picker.js';
+import { useSimplified } from '../shell/mode.js';
 import {
   ColourRow,
   IconButton,
   IconChoices,
   ICONS,
+  LineWeight,
   NumberField,
   Row,
   Section,
   Switch,
 } from './controls.js';
-import { BODY_SIZES, COLORS, type Edit } from './sections.js';
+import { BODY_SIZES, colourOf, type Edit } from './sections.js';
+import { Swatches } from './swatches.js';
 
 /** The routes, by value: their names and icons (docs/specs/arrow-heads-and-curves.md). */
 export const ROUTES = [
@@ -47,13 +50,19 @@ const WIDTHS = [
   { label: 'Thick', value: BORDER_WIDTHS[ARROW_THICK] },
 ];
 const MIN_WIDTH = 0.5;
+// The same two, as Simplified offers them
+const THICKNESSES = [
+  { label: 'Thin', value: BORDER_WIDTHS[ARROW_THIN], icon: <LineWeight width={1.4} /> },
+  { label: 'Thick', value: BORDER_WIDTHS[ARROW_THICK], icon: <LineWeight width={3} /> },
+];
 const LABEL_SIZES = BODY_SIZES.map((label, index) => ({ label, value: TEXT_SIZES[index] ?? 0 }));
 
 /**
  * ArrowPanel
  *
  * Args:    state: the arrows'; edit: the panel's
- * Returns: an arrow's sections in the canvas's order
+ * Returns: an arrow's sections in the canvas's order; in Simplified its path, its ends and its
+ *          stroke, thin or thick
  */
 export function ArrowPanel({
   state,
@@ -62,6 +71,9 @@ export function ArrowPanel({
   state: ArrowInspectorState;
   edit: Edit;
 }): ReactElement {
+  const simplified = useSimplified();
+  const colour = colourOf(state.color, edit);
+
   return (
     <>
       <Section title="Path">
@@ -74,15 +86,17 @@ export function ArrowPanel({
               edit('route', route);
             }}
           />
-          <IconButton
-            label="Auto route"
-            icon={<ICONS.autoRoute />}
-            tip="Auto route: give the path back to the router"
-            press={() => {
-              edit('autoRoute', true);
-            }}
-            disabled={state.shaped ? undefined : 'The router draws this path already'}
-          />
+          {!simplified && (
+            <IconButton
+              label="Auto route"
+              icon={<ICONS.autoRoute />}
+              tip="Auto route: give the path back to the router"
+              press={() => {
+                edit('autoRoute', true);
+              }}
+              disabled={state.shaped ? undefined : 'The router draws this path already'}
+            />
+          )}
         </Row>
       </Section>
       <Section title="Ends">
@@ -111,32 +125,35 @@ export function ArrowPanel({
         </div>
       </Section>
       <Section title="Stroke">
-        <ColourRow
-          label="Colour"
-          field="color"
-          value={state.color}
-          entries={COLORS}
-          palette="Colours"
-          prefix="Colour"
-          set={(paint) => {
-            edit('color', paint);
-          }}
-        />
+        {simplified ? <Swatches {...colour} /> : <ColourRow {...colour} />}
         <Row>
-          <span className="insp-fixed">
-            <NumberField
-              label="Stroke width"
-              lead={<ICONS.strokeWidth />}
-              value={state.width}
-              min={MIN_WIDTH}
-              max={MAX_BORDER_HALVES / 2}
-              step={0.5}
-              presets={WIDTHS}
-              set={(value) => {
-                edit('arrowWidth', value);
-              }}
-            />
-          </span>
+          {simplified ? (
+            <span className="insp-fixed">
+              <IconChoices
+                label="Stroke width"
+                value={state.width}
+                choices={THICKNESSES}
+                choose={(value) => {
+                  edit('arrowWidth', value);
+                }}
+              />
+            </span>
+          ) : (
+            <span className="insp-fixed">
+              <NumberField
+                label="Stroke width"
+                lead={<ICONS.strokeWidth />}
+                value={state.width}
+                min={MIN_WIDTH}
+                max={MAX_BORDER_HALVES / 2}
+                step={0.5}
+                presets={WIDTHS}
+                set={(value) => {
+                  edit('arrowWidth', value);
+                }}
+              />
+            </span>
+          )}
           <IconChoices
             label="Stroke style"
             value={state.dashed}
@@ -151,24 +168,26 @@ export function ArrowPanel({
           />
         </Row>
       </Section>
-      <Section title="Label">
-        <Row>
-          <span className="insp-fixed">
-            <NumberField
-              label="Label size"
-              lead={<ICONS.textSize />}
-              value={state.textPx}
-              min={MIN_TEXT_PX}
-              max={MAX_TEXT_UNITS}
-              presets={LABEL_SIZES}
-              set={(value) => {
-                edit('arrowTextPx', value);
-              }}
-            />
-          </span>
-        </Row>
-      </Section>
-      {state.follows !== undefined && (
+      {!simplified && (
+        <Section title="Label">
+          <Row>
+            <span className="insp-fixed">
+              <NumberField
+                label="Label size"
+                lead={<ICONS.textSize />}
+                value={state.textPx}
+                min={MIN_TEXT_PX}
+                max={MAX_TEXT_UNITS}
+                presets={LABEL_SIZES}
+                set={(value) => {
+                  edit('arrowTextPx', value);
+                }}
+              />
+            </span>
+          </Row>
+        </Section>
+      )}
+      {!simplified && state.follows !== undefined && (
         <Section title="Free end">
           <Switch
             label="Follows its brick"

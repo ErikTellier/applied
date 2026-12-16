@@ -19,7 +19,7 @@ import {
 /** How far a level of pages is indented, in pixels (docs/specs/page-tree-figma.md). */
 export const TREE_INDENT_PX = 16;
 
-/** The left padding of a section's title and of its first level of pages, in pixels. */
+/** The left padding of a folder of the first level, in pixels; its pages are a level in. */
 export const TREE_PAD_PX = 8;
 
 // Half a page's icon (16 px) less the guide line (1 px): the line runs under the icon's middle
@@ -190,13 +190,12 @@ export function treeLevel(row: TreeRow): number {
 /**
  * levelIndent
  *
- * Args:    level: a row's level, as treeLevel gives it (0 for a section's title, 1 and more below)
- * Returns: its left padding, in pixels
- * Purpose: a folder is a section's title, so its pages start at its own padding, not one level in:
- *          a page under the folder at the padding, each subpage level TREE_INDENT_PX further
+ * Args:    level: a row's level, as treeLevel gives it (0 for a folder of the first level)
+ * Returns: its left padding, in pixels: folders and pages alike, TREE_INDENT_PX a level
+ *          (docs/specs/layers-and-modes.md, item 14)
  */
 export function levelIndent(level: number): number {
-  return TREE_PAD_PX + TREE_INDENT_PX * Math.max(0, level - 1);
+  return TREE_PAD_PX + TREE_INDENT_PX * level;
 }
 
 /**

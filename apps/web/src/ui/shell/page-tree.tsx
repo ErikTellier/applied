@@ -1,9 +1,11 @@
 // The page tree, the shell's left column (docs/specs/whiteboard-shell.md, §1 and §2; its look,
 // docs/specs/page-tree-figma.md): one tree,
-// the notebook's sections as its folders (their colour the tint of their icon), each with its
+// the notebook's sections as its folders (their colour's swatch before their name), each with its
 // pages and subpages under it. At its top the project's name (its menu, project-menu.tsx), the
-// search (Ctrl+K) and + (New page: Whiteboard and Folder); at its
-// foot the saving's state. A new whiteboard goes in the current page's folder, right after the
+// saving's state under it and the button that hides the tree; then the title "Pages" with the
+// search and + (New page: Whiteboard and Folder). The search (Ctrl+F) puts its field in the title's
+// place and its results in the pages' (tree-search.tsx; docs/specs/layers-and-modes.md, items 10
+// to 18). A new whiteboard goes in the current page's folder, right after the
 // current page, its title ready to type in its row.
 //
 // The rows keep what the lists did (docs/specs/page-tree.md, notebook-lists.tsx): a click opens a
@@ -55,12 +57,15 @@ import {
   DeleteIcon,
   FoldIcon,
   IndentIcon,
+  ListsIcon,
   MoveToIcon,
   OpenPageIcon,
   OutdentIcon,
   RenameIcon,
   UnfoldIcon,
 } from '../icons.js';
+import type { Pick } from '../found-text.js';
+import { loadedOnce } from '../loaded.js';
 import { ListMenu, type MenuEntry } from '../list-menu.js';
 import { PageIcon } from '../page-icon.js';
 import {
@@ -88,10 +93,17 @@ import {
 } from './tree-icons.js';
 import './page-tree.css';
 
+/** The search, outside the first script: fetched once the board is shown (board-page.tsx). */
+export const treeSearch = loadedOnce(
+  () => import('./tree-search.js').then((module) => module.TreeSearch),
+  // The title's room, kept until then
+  <div className="page-tree-title" />,
+);
+
 // How long a dragged page is held over a folded row before it unfolds, in ms
 const UNFOLD_HOLD_MS = 600;
 
-/** What the saving's state says at the tree's foot (as the title bar said it). */
+/** What the saving's state says under the project's name. */
 export const SAVE_WORDS: Record<SaveState, string> = {
   saved: 'Saved',
   saving: 'Saving…',
@@ -124,7 +136,9 @@ export interface PageTreeHandlers {
  * Usage:  what the tree takes: the notebook and the page shown, what it asks of the notebook
  * (`on`), the saving's state, the project (its name, whether the board is shown, the desktop
  * app's project, a new name saved, a project command handed to the desktop app, the agents'
- * panel opened or closed and whether it is open), and the search opened (Ctrl+K's field).
+ * panel opened or closed and whether it is open), the tree hidden (`onHide`), and the search: how
+ * many times it was asked for since it was closed (`searching`, 0 while it is), `onSearch` to open
+ * it, `onSearchClose`, and `onPick` for a result picked.
  */
 export interface PageTreeProps {
   notebook: Notebook;
@@ -138,7 +152,11 @@ export interface PageTreeProps {
   onCommand?: ((command: ProjectCommand, path?: string) => void) | undefined;
   agentsOpen?: boolean;
   onAgents?: (() => void) | undefined;
+  onHide: () => void;
+  searching?: number;
   onSearch: () => void;
+  onSearchClose: () => void;
+  onPick: (pick: Pick) => void;
 }
 
 // What is being dragged, and where a drop would put it: a folder among a folder's folders (counted
@@ -173,7 +191,7 @@ type Awaited =
  * PageTree
  *
  * Args:    see PageTreeProps
- * Returns: the left column: the header, the tree, the saving's state
+ * Returns: the left column: the header, then the pages or the search
  */
 export function PageTree({
   notebook,
@@ -187,9 +205,15 @@ export function PageTree({
   onCommand,
   agentsOpen = false,
   onAgents,
+  onHide,
+  searching = 0,
   onSearch,
+  onSearchClose,
+  onPick,
 }: PageTreeProps): ReactElement {
   const [foldedFolders, setFoldedFolders] = useState<ReadonlySet<number>>(() => new Set());
+  // Whether the search has words: its results then take the pages' place
+  const [typed, setTyped] = useState(false);
   const [renaming, setRenaming] = useState<{ kind: 'folder' | 'page'; id: number }>();
   const [menu, setMenu] = useState<OpenMenu>();
   const [newMenu, setNewMenu] = useState<{ x: number; y: number }>();
@@ -625,7 +649,7 @@ export function PageTree({
     }
 
     // The pointer's level, less the folder's: the depth asked under the folder
-    const pointerLevel = Math.floor((event.clientX - box.left - TREE_PAD_PX) / TREE_INDENT_PX) + 1;
+    const pointerLevel = Math.floor((event.clientX - box.left - TREE_PAD_PX) / TREE_INDENT_PX);
     const depth = Math.max(0, pointerLevel - (row.level - row.depth));
     setDropAt({
       kind: 'page',
@@ -1147,42 +1171,76 @@ export function PageTree({
       }}
     >
       <div className="page-tree-header">
-        <ProjectMenu
-          project={project}
-          ready={ready}
-          desktop={desktop}
-          onRename={onRenameProject}
-          onCommand={onCommand}
-          agentsOpen={agentsOpen}
-          onAgents={onAgents}
-        />
+        <div className="page-tree-heading">
+          <ProjectMenu
+            project={project}
+            ready={ready}
+            desktop={desktop}
+            onRename={onRenameProject}
+            onCommand={onCommand}
+            agentsOpen={agentsOpen}
+            onAgents={onAgents}
+          />
+          <p className="page-tree-save" aria-live="polite" data-state={save}>
+            <span className="page-tree-dot" aria-hidden="true" />
+            {SAVE_WORDS[save]}
+          </p>
+        </div>
         <button
           type="button"
           className="page-tree-action"
-          aria-label="Search"
-          title="Search or run a command (Ctrl+K)"
-          aria-keyshortcuts="Control+K"
-          onClick={onSearch}
+          aria-label="Hide the tree (Ctrl+Shift+\)"
+          title="Hide the tree (Ctrl+Shift+\)"
+          onClick={onHide}
         >
-          <TreeSearchIcon />
-        </button>
-        <button
-          type="button"
-          className="page-tree-action"
-          aria-label="New page"
-          title="New page (N)"
-          aria-haspopup="menu"
-          aria-expanded={newMenu !== undefined}
-          onClick={(event) => {
-            const box = event.currentTarget.getBoundingClientRect();
-            setNewMenu(newMenu ? undefined : { x: box.left, y: box.bottom + 4 });
-          }}
-        >
-          <TreePlusIcon />
+          <ListsIcon />
         </button>
       </div>
+      {searching > 0 ? (
+        <treeSearch.Slot
+          notebook={notebook}
+          page={page}
+          asked={searching}
+          onTyped={setTyped}
+          onPick={onPick}
+          onClose={() => {
+            setTyped(false);
+            onSearchClose();
+          }}
+        />
+      ) : (
+        <div className="page-tree-title">
+          <h2 className="page-tree-title-name">Pages</h2>
+          <button
+            type="button"
+            className="page-tree-action"
+            aria-label="Search"
+            title="Search (Ctrl+F)"
+            aria-keyshortcuts="Control+F"
+            onClick={onSearch}
+          >
+            <TreeSearchIcon />
+          </button>
+          <button
+            type="button"
+            className="page-tree-action"
+            aria-label="New page"
+            title="New page (N)"
+            aria-haspopup="menu"
+            aria-expanded={newMenu !== undefined}
+            onClick={(event) => {
+              const box = event.currentTarget.getBoundingClientRect();
+              setNewMenu(newMenu ? undefined : { x: box.left, y: box.bottom + 4 });
+            }}
+          >
+            <TreePlusIcon />
+          </button>
+        </div>
+      )}
       <div
         className="page-tree-scroll"
+        // The pages as they were, scroll and all, once the search is closed
+        hidden={searching > 0 && typed}
         onContextMenu={(event) => {
           event.preventDefault();
           setMenu({ kind: 'space', id: 0, x: event.clientX, y: event.clientY, confirming: false });
@@ -1239,10 +1297,6 @@ export function PageTree({
           {blocks}
         </ul>
       </div>
-      <p className="page-tree-save" aria-live="polite" data-state={save}>
-        <span className="page-tree-dot" aria-hidden="true" />
-        {SAVE_WORDS[save]}
-      </p>
       {newMenu && (
         <ListMenu
           x={newMenu.x}
@@ -1313,13 +1367,6 @@ function Row({
       : row.page.title;
   const fold = folder ? (row.empty ? 'none' : row.folded ? 'folded' : 'open') : row.fold;
   const classes = ['page-tree-row', folder ? 'page-tree-folder' : 'page-tree-page'];
-  // A folder inside another (docs/specs/page-tree-nesting.md, item 1)
-  const inner = row.kind === 'folder' && row.level > 0;
-
-  if (inner) {
-    classes.push('page-tree-subfolder');
-  }
-
   if (dragging) {
     classes.push('page-tree-dragging');
   }
@@ -1377,12 +1424,8 @@ function Row({
       {guides.map((left) => (
         <span key={left} aria-hidden="true" className="page-tree-guide" style={{ left }} />
       ))}
-      {/* A section is a title: its colour, then its name; a folder inside another, its folder icon in its colour, filled when folded */}
-      {row.kind === 'folder' && inner ? (
-        <span className="page-tree-kind" aria-hidden="true">
-          <FolderIcon color={folderColour(row.section.colour)} size={16} filled={row.folded} />
-        </span>
-      ) : row.kind === 'folder' ? (
+      {/* A folder, at any level, by its colour; a page by its icon */}
+      {row.kind === 'folder' ? (
         <span
           className="page-tree-swatch"
           aria-hidden="true"
@@ -1428,7 +1471,7 @@ function Row({
           {row.hides}
         </span>
       )}
-      {row.kind === 'folder' && (!inner || row.folded) && (
+      {row.kind === 'folder' && row.folded && (
         <span className="page-tree-count" title={`${String(row.pages)} pages`}>
           {row.pages}
         </span>
@@ -1460,7 +1503,7 @@ function Row({
           </button>
         )}
       </span>
-      {(row.kind === 'page' || inner) && chevron}
+      {chevron}
     </li>
   );
 }

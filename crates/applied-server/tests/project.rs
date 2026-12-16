@@ -1,7 +1,8 @@
 // The project's commands and the search (docs/specs/notebook.md, step 4): without the desktop app
 // the commands answer 404 and the project says so; with it, each is handed to the app at once,
 // a recent one with its file; a file of another program is refused untouched; the search finds
-// pages by title and bricks by text, each brick with its page. A new project opens on its welcome
+// pages by title and bricks by text, each brick with its page; the tree's search, the arrows too,
+// parted by the page shown (docs/specs/layers-and-modes.md). A new project opens on its welcome
 // page. The app's version and its update's state come with the project, and a check and the
 // update's install are handed to it as the other commands (docs/specs/releases.md).
 
@@ -10,7 +11,7 @@ mod common;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use applied_contracts::brick::inside_origin;
+use applied_contracts::brick::{SHAPE_FRAME, inside_origin};
 use applied_server::http::App;
 use applied_server::project::{
     Desktop, ProjectAction, RecentProject, UpdateState, write_new_project,
@@ -202,6 +203,108 @@ fn finds_pages_by_title_and_bricks_by_text_with_their_page() {
 
         let none = get(&app, "/v1/search?q=%25", &[]).await.json();
         assert_eq!(none, json!({ "pages": [], "bricks": [] }));
+    });
+}
+
+#[test]
+fn parts_the_tree_s_search_into_the_pages_the_page_shown_and_the_others() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let page = send_json(
+            &app,
+            "POST",
+            "/v1/pages",
+            &json!({ "section": 1, "title": "Arrows everywhere" }),
+        )
+        .await
+        .json();
+        let region = page["region"].as_i64().unwrap_or(0) as u32;
+        let (x, y) = inside_origin(region);
+        let version = describe(&app).await["version"].to_string();
+        let texted = |x: f64, y: f64, text: &str| {
+            let mut brick = common::plain(0, 0);
+            brick["x"] = json!(x);
+            brick["y"] = json!(y);
+            brick["width"] = json!(100);
+            brick["height"] = json!(50);
+            brick["text"] = json!(text);
+            brick
+        };
+        let mut frame = texted(0.0, 0.0, "To do");
+        frame["shape"] = json!(SHAPE_FRAME);
+        frame["width"] = json!(400);
+        frame["height"] = json!(400);
+        let mut child = texted(20.0, 20.0, "Flèches to the grid: arrow");
+        child["parent"] = json!("frame");
+        // A rich text, found as it reads
+        let mut alone = texted(600.0, 300.0, "# **ARROW heads**");
+        alone["rich"] = json!(true);
+        let end = |brick: &str| json!({ "brick": brick, "side": 0, "at": 0.5, "x": 9, "y": 9 });
+        let mut changes = vec![
+            json!({ "op": "create", "ref": "frame", "brick": frame }),
+            json!({ "op": "create", "ref": "child", "brick": child }),
+            json!({ "op": "create", "ref": "alone", "brick": alone }),
+            json!({ "op": "create", "kind": "arrow", "ref": "link", "arrow": {
+                "start": end("child"), "end": end("alone"),
+                "width": 1, "dashed": false, "bends": [], "text": "an arrow's label" } }),
+        ];
+        changes.extend((0..25).map(|k| {
+            let there = texted(x + 10.0, y + 100.0 * f64::from(k), "Arrow there");
+            json!({ "op": "create", "ref": format!("far{k}"), "brick": there })
+        }));
+        let saved = post_changes(&app, &version, json!(changes)).await;
+        assert_eq!(saved.status, StatusCode::OK, "{}", saved.json());
+
+        let found = get(&app, "/v1/search?q=arrow&page=1", &[]).await.json();
+        assert_eq!(
+            found["pages"],
+            json!({ "found": [{ "id": page["id"], "title": "Arrows everywhere" }], "more": false })
+        );
+        // The page shown: the bricks, one with its frame's title, then the arrow, its box from one
+        // brick's middle to the other's
+        let here = found["here"]["found"].as_array().expect("here");
+        let texts: Vec<_> = here
+            .iter()
+            .map(|one| {
+                (
+                    one["kind"].clone(),
+                    one["text"].clone(),
+                    one["frame"].clone(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                (
+                    json!("brick"),
+                    json!("Flèches to the grid: arrow"),
+                    json!("To do")
+                ),
+                (json!("brick"), json!("ARROW heads"), json!(null)),
+                (json!("arrow"), json!("an arrow's label"), json!(null)),
+            ]
+        );
+        assert_eq!(
+            [
+                &here[2]["x"],
+                &here[2]["y"],
+                &here[2]["width"],
+                &here[2]["height"]
+            ],
+            [&json!(70.0), &json!(45.0), &json!(580.0), &json!(280.0)]
+        );
+        assert_eq!(found["here"]["more"], json!(false));
+        // The others: twenty, and that there are more
+        let elsewhere = &found["elsewhere"];
+        assert_eq!(elsewhere["found"].as_array().map(Vec::len), Some(20));
+        assert_eq!(elsewhere["found"][0]["page"], page["id"]);
+        assert_eq!(elsewhere["more"], json!(true));
+
+        // Nothing typed finds nothing
+        let none = get(&app, "/v1/search?q=%20&page=1", &[]).await.json();
+        assert_eq!(none["here"], json!({ "found": [], "more": false }));
     });
 }
 
