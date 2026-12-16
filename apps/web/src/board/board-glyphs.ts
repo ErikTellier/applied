@@ -54,9 +54,10 @@ in vec3 aTurn;
 uniform mat3 uProjectionMatrix;
 uniform mat3 uWorldTransformMatrix;
 uniform mat3 uTransformMatrix;
-// Where a glyph's colour comes from: 0 the texts' shades, 1 the lines' colours, 2 uColor
+// Where a glyph's colour comes from: 0 the texts' shades, 1 the lines' colours, 2 uInk
 uniform float uInkRow;
-uniform vec3 uColor;
+// Not named uColor, which PixiJS sets itself on a mesh, as a vec4
+uniform vec3 uInk;
 // The view's zoom, CSS pixels a board unit: a frame's title grows as it shrinks
 uniform float uZoom;
 
@@ -85,7 +86,7 @@ void main() {
   int index = int(color + 0.5);
   vInk = uInkRow < 0.5
     ? paintAt(TEXT_ROW, index)
-    : (uInkRow < 1.5 ? paintAt(COLOR_ROW, index) : vec4(uColor, 1.0));
+    : (uInkRow < 1.5 ? paintAt(COLOR_ROW, index) : vec4(uInk, 1.0));
   mat3 model = uWorldTransformMatrix * uTransformMatrix;
   vec2 corner = aGlyph.xy + aPosition * aGlyph.zw;
 
@@ -262,7 +263,7 @@ function colourGroup(palette: number, color: number): UniformGroup {
 
   return new UniformGroup({
     uInkRow: { value: palette, type: 'f32' },
-    uColor: { value: new Float32Array(colour), type: 'vec3<f32>' },
+    uInk: { value: new Float32Array(colour), type: 'vec3<f32>' },
   });
 }
 

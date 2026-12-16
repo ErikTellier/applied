@@ -335,6 +335,8 @@ export class BoardRenderer {
   // The dots under the board (docs/specs/interface-shell.md), made once PixiJS is initialised
   private grid: BoardGrid | undefined;
   private brickFont: BrickFont | undefined;
+  // Whether every face of the font was asked for, once the texts in view had asked for theirs
+  private facesAsked = false;
   // The description's poll: its timer, and whether a request is out
   private syncTimer: number | undefined;
   private syncing = false;
@@ -392,8 +394,8 @@ export class BoardRenderer {
     });
     this.history = new History(this.editor);
     this.selection = new Selection(this.live, this.history);
-    this.selection.measure = () => this.brickFont?.measure;
-    this.editor.measure = () => this.brickFont?.measure;
+    this.selection.measure = () => this.measure;
+    this.editor.measure = () => this.measure;
     this.selection.onChange = () => {
       // A text opened takes the keyboard at once, not at the next frame: the keys typed between
       // would go to the board
@@ -514,9 +516,10 @@ export class BoardRenderer {
     return this.textEditor;
   }
 
-  /** The font's widths, once loaded: a larger text size grows its brick (the inspector). */
+  /** The font's widths, once every face is loaded: they size bricks, which are saved (a larger text
+   * size grows its brick), so none is given while one could be a missing face's. */
   get measure(): Measure | undefined {
-    return this.brickFont?.measure;
+    return this.brickFont?.faces.complete === true ? this.brickFont.measure : undefined;
   }
 
   /** The canvas, for the controls to listen to. */
@@ -620,7 +623,7 @@ export class BoardRenderer {
       this.selection,
       this.editor,
       this.editor.arrows,
-      () => this.brickFont?.measure,
+      () => this.measure,
     );
     // The Lines row follows the caret in the text written (docs/specs/rich-text.md, item 5)
     this.textEditor.onCaret = () => {
@@ -959,15 +962,21 @@ export class BoardRenderer {
     warm.destroy({ children: true });
   }
 
-  // Loads Inter and turns it into the distance-field font, at the first frame a text may be read (none
-  // can at the opening's view, which keeps it off the opening's path); the texts show once it is
-  // ready, the board drawn meanwhile. A font that fails leaves the bricks without their texts
+  // Loads Inter 400 and turns it into the distance-field font, at the first frame a text may be
+  // read (none can at the opening's view, which keeps it off the opening's path); the texts show
+  // once it is ready, the board drawn meanwhile, and those in another face once theirs is. A font
+  // that fails leaves the bricks without their texts
   private askFont(): Promise<BrickFont | undefined> {
     this.fontAsked = true;
     this.fontLoad ??= installBrickFont().then(
       (font) => {
         if (!this.abort.signal.aborted) {
           this.brickFont = font;
+          font.faces.onLoaded = () => {
+            if (!this.abort.signal.aborted) {
+              this.requestFrame();
+            }
+          };
           this.texts.setFont(font);
           this.arrowLabels?.setFont(font);
           this.editor.arrows.setMeasure(font.measure);
@@ -984,12 +993,15 @@ export class BoardRenderer {
   /**
    * whenMeasure
    *
-   * Returns: the font's widths once it is loaded, asked now if no text asked for it yet (a table
-   *          fitted to its columns at 100 %, where the browser draws the texts); undefined if the
-   *          font fails
+   * Returns: the font's widths once every face is loaded, asked now if no text asked for it yet (a
+   *          table fitted to its columns at 100 %, where the browser draws the texts); undefined if a
+   *          face fails
    */
   async whenMeasure(): Promise<Measure | undefined> {
-    return this.brickFont?.measure ?? (await this.askFont())?.measure;
+    const font = await this.askFont();
+    await font?.faces.askAll().catch(() => undefined);
+
+    return this.measure;
   }
 
   private stopLoads(): void {
@@ -1085,6 +1097,13 @@ export class BoardRenderer {
     const drawn = this.placePass(viewport);
     // The glyphs the pass asked for, sent at once (docs/specs/typography.md)
     this.brickFont?.atlas.flush();
+
+    // The texts in view have asked for their faces: the others after them
+    if (this.brickFont && !this.facesAsked) {
+      this.facesAsked = true;
+      this.brickFont.faces.askAll().catch(() => undefined);
+    }
+
     const more = drawn.more;
     const drawCalls = drawn.calls;
     this.gl.render({ container: this.stage, clear: true });
@@ -1227,7 +1246,7 @@ export class BoardRenderer {
         viewport,
         source: this.live,
         edited: this.selection.editing,
-        measure: this.brickFont?.measure,
+        font: this.brickFont,
         version: `${String(this.live.edits)}|${String(this.chunksVersion)}|${String(
           this.editor.arrows.labelEdits,
         )}`,

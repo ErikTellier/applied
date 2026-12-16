@@ -97,6 +97,11 @@ desktop app works offline) and measured the same on the front and on the server.
   coordinate, so a glyph's size on the GPU is unchanged. The rows that changed are sent once a frame,
   and nothing when none did. A page is emptied only when the last two frames drew nothing from it;
   the texts written from it are then written again when they are next drawn.
+- **The faces' loading** (`face-loads.ts`, 2026-12-16): Inter 400 first, then the faces the texts in
+  view are in, then the others. A text is drawn once its own faces are there, where it waited for all
+  20; one whose face is on its way is left out, then added to its cell without the others being
+  written again. The widths bricks are sized by, which are saved, are given only once every face is
+  loaded, as before, so no fallback font is ever measured.
 - **The atlas's limit:** the four pages hold some 2 400 glyphs (accented ones, the tallest,
   measured). A screen that asks the GPU for more at once (a character in two faces counts twice)
   leaves the last ones blank until a page is free, as the one page there was did. Every letter, figure and French accent in the 20 faces is 1 800.

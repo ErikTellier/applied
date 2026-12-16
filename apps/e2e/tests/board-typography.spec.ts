@@ -6,6 +6,8 @@
 // - the browser measures each face as the shared fixture says, which the server is held to as well;
 // - every face with a whole alphabet on the screen, so the glyphs fill several pages of the atlas:
 //   still the same in both;
+// - a text shows as soon as its own face is loaded, whatever the others do, in HTML and on the GPU,
+//   no width being given to save until they all are; and the console stays clean;
 // - the inspector's Text section sets them, the box following, and a reload keeps them.
 import { readFileSync } from 'node:fs';
 import { FONT_FAMILIES, fontOf } from '@applied/contracts/brick';
@@ -170,6 +172,67 @@ test('draws every face from the several pages of the atlas', async ({ page }) =>
     await zoomTo(page, 40);
     expectSame(made, html, await inksAt(page, made, 'gpu'));
   } finally {
+    await remove(page, [...ids.values()]);
+  }
+});
+
+test('shows a text once its own face is loaded, and saves no width before all are', async ({
+  page,
+}) => {
+  const corner = await emptyCorner();
+  const made = [
+    card(corner.x, corner.y, 'Already here Hxg', { font: fontOf(0, 0) }),
+    card(corner.x, corner.y + HEIGHT + 10, 'On its way Hxg', { font: fontOf(1, 0) }),
+  ];
+  const ids = await create(page, made);
+  const warnings: string[] = [];
+  page.on('console', (message) => {
+    if (message.type() === 'warning' || message.type() === 'error') {
+      warnings.push(message.text());
+    }
+  });
+  // The serif held on its way, and only it
+  let arrive: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => {
+    arrive = resolve;
+  });
+  await page.route(/source-serif-4-latin-400-normal.*\.woff2/u, async (route) => {
+    await held;
+    await route.continue();
+  });
+  // Whether the page gives the widths bricks are sized by, then saved
+  const measures = (): Promise<boolean> =>
+    page.evaluate(
+      () =>
+        (window as unknown as { __board?: { measure: () => unknown } }).__board?.measure() !==
+        undefined,
+    );
+
+  try {
+    await viewAt(page, corner.x + WIDTH / 2, corner.y + HEIGHT);
+    // Counted, not looked at: a screenshot waits for every font. No other text is in view
+    const shown = async (): Promise<[string, number]> => {
+      const { textsMode, texts, htmlTexts } = await readStats(page);
+      return [textsMode, textsMode === 'html' ? htmlTexts : texts];
+    };
+    const element = (text: string) =>
+      page.locator(`.brick-text[data-key="#${String(ids.get(text))}"]`);
+    await expect(element('Already here Hxg')).toBeVisible();
+    await expect(element('On its way Hxg')).toHaveCount(0);
+    await zoomTo(page, 40);
+    await expect.poll(shown).toEqual(['gpu', 1]);
+    expect(await measures()).toBe(false);
+
+    // Added to the texts the GPU draws, and drawn as the browser draws it
+    arrive();
+    await expect.poll(shown).toEqual(['gpu', 2]);
+    await expect.poll(measures).toBe(true);
+    const gpu = await inksAt(page, made, 'gpu');
+    await zoomTo(page, 100);
+    expectSame(made, await inksAt(page, made, 'html'), gpu);
+    expect(warnings).toEqual([]);
+  } finally {
+    arrive();
     await remove(page, [...ids.values()]);
   }
 });

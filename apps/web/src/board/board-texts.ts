@@ -14,7 +14,8 @@
 // above its frame (docs/specs/frames.md). Each text is in its brick's font and line height
 // (docs/specs/typography.md); the glyphs of several families lie on several atlas pages
 // (glyph-pages.ts): a cell keeps the pages its glyphs lie on, says each frame that it draws them,
-// and is built again when one was emptied for other glyphs while it was out of view.
+// and is built again when one was emptied for other glyphs while it was out of view. A text whose
+// face is not loaded yet (face-loads.ts) is left out, and added to its cell once it is.
 import {
   FRAME_TITLE_GAP,
   SHAPE_CARD,
@@ -103,12 +104,22 @@ function readableUpTo(largest: number, scale: number): boolean {
   return largest !== NO_TEXT && readable(largest, scale);
 }
 
-// A cell met: a layer a size, whether it is built and how many texts it holds, its meshes, the
-// frame it was last in view; the atlas pages its glyphs lie on, a bit a page, how many pages had
-// been emptied when the first was written, and whether some glyph found no room on them
+// A cell's texts of one size: their layer, whether it is built, how many texts it holds; those
+// left out for a face not loaded yet, and the faces they wait for, a bit a face
+interface SizeLayer {
+  layer: Container;
+  built: boolean;
+  count: number;
+  waiting: number[];
+  faces: number;
+}
+
+// A cell met: a layer a size, its meshes, the frame it was last in view; the atlas pages its glyphs
+// lie on, a bit a page, how many pages had been emptied when the first was written, and whether
+// some glyph found no room on them
 interface BuiltCell {
   container: Container;
-  sizes: { layer: Container; built: boolean; count: number }[];
+  sizes: SizeLayer[];
   meshes: Mesh<Geometry, Shader>[];
   seen: number;
   pages: number;
@@ -165,6 +176,8 @@ export class BoardTexts {
   private liveEmptied = 0;
   // Whether some glyph of theirs found no room on the pages
   private liveMissed = false;
+  // The faces not loaded yet that some of them wait for, a bit a face
+  private liveFaces = 0;
 
   constructor() {
     this.live.addChild(...this.liveSizes.map(({ layer }) => layer));
@@ -175,7 +188,7 @@ export class BoardTexts {
     return readableUpTo(this.largest, scale);
   }
 
-  /** The font, once it is ready: no text is drawn before. */
+  /** The font, once its first face is ready: no text is drawn before. */
   setFont(font: BrickFont): void {
     this.font = font;
     this.kit = createGlyphsKit();
@@ -291,7 +304,8 @@ export class BoardTexts {
       layer.textsDirty ||
       !this.liveBuilt ||
       font.pages.stale(this.livePages, this.liveEmptied) ||
-      (this.liveMissed && font.pages.roomy)
+      (this.liveMissed && font.pages.roomy) ||
+      (this.liveFaces & font.faces.loaded) !== 0
     ) {
       layer.textsDirty = false;
       this.liveBuilt = true;
@@ -402,7 +416,11 @@ export class BoardTexts {
           font.pages.touch(cell.pages);
           const layer = cell.sizes[size];
 
-          if (!layer || layer.built) {
+          // Built, but for those whose face has just been loaded: these alone are added, the
+          // others staying on the screen
+          const late = layer?.built === true && (layer.faces & font.faces.loaded) !== 0;
+
+          if (!layer || (layer.built && !late)) {
             continue;
           }
 
@@ -411,7 +429,7 @@ export class BoardTexts {
             continue;
           }
 
-          this.buildSize(chunk, cell, size, bricks, font, kit);
+          this.buildSize(chunk, cell, size, late ? layer.waiting : bricks, font, kit);
           built += 1;
         }
       }
@@ -437,7 +455,7 @@ export class BoardTexts {
     const container = new Container();
     const sizes = SIZES.map(() => {
       const layer = new Container();
-      return { layer, built: false, count: 0 };
+      return { layer, built: false, count: 0, waiting: [], faces: 0 };
     });
     container.addChild(...sizes.map(({ layer }) => layer));
     chunk.container.addChild(container);
@@ -455,7 +473,7 @@ export class BoardTexts {
   }
 
   // A cell's texts of one size, each laid out in its brick, its glyphs in that size's layer: one
-  // mesh a size
+  // mesh a size, and one more for those added once their face is loaded
   private buildSize(
     chunk: ChunkTexts,
     cell: BuiltCell,
@@ -470,6 +488,8 @@ export class BoardTexts {
     const out: number[] = [];
     const { extras } = chunk;
     const { missed } = font.pages;
+    const waiting: number[] = [];
+    let waited = 0;
     let count = 0;
     font.pages.met = 0;
 
@@ -485,6 +505,7 @@ export class BoardTexts {
       // Its own size, or its preset's; its layer is its band's (docs/specs/free-values.md)
       const lettering = letteringAt(bytes, i);
       const extra = extraIndexAt(extras, i);
+      font.faces.missing = 0;
       const layout = layoutText(
         textAt(chunk.texts, i),
         lettering.textSize,
@@ -508,6 +529,7 @@ export class BoardTexts {
       const rank = depthRank(chunk.order[i] ?? 0, shape === SHAPE_FRAME);
       const color = colorAt(bytes, i);
       const angle = angleAt(shorts, at / (INSTANCE_BYTES / 4));
+      const from = out.length;
       const written = writeGlyphs(
         out,
         layout,
@@ -522,7 +544,12 @@ export class BoardTexts {
           : undefined,
       );
 
-      if (written > 0) {
+      // Laid out without one of its faces: left out, and again once it is loaded
+      if (font.faces.missing !== 0) {
+        out.length = from;
+        waiting.push(i);
+        waited |= font.faces.missing;
+      } else if (written > 0) {
         count += 1;
       }
     }
@@ -536,7 +563,9 @@ export class BoardTexts {
     }
 
     layer.built = true;
-    layer.count = count;
+    layer.count += count;
+    layer.waiting = waiting;
+    layer.faces = waited;
 
     // What it held before is as it was: it is all as fresh as this size
     if (!font.pages.stale(cell.pages, cell.emptied)) {
@@ -573,6 +602,7 @@ export class BoardTexts {
     const kept = new Map<string, LiveGlyphs>();
     const { missed } = font.pages;
     this.livePages = 0;
+    this.liveFaces = 0;
 
     if (this.liveMissed) {
       this.liveGlyphs.clear();
@@ -605,6 +635,7 @@ export class BoardTexts {
 
       if (!glyphs) {
         const out: number[] = [];
+        font.faces.missing = 0;
         const layout = layoutText(
           fields.text,
           code,
@@ -620,6 +651,13 @@ export class BoardTexts {
         );
         font.pages.met = 0;
         writeGlyphs(out, layout, 0, 0, 0, font, fields.color);
+
+        // Laid out without one of its faces: left out, not kept, and again once it is loaded
+        if (font.faces.missing !== 0) {
+          this.liveFaces |= font.faces.missing;
+          continue;
+        }
+
         glyphs = {
           size: textBand(code),
           glyphs: Float32Array.from(out),

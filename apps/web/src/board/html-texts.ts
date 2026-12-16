@@ -20,6 +20,7 @@ import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { visibleRect, type View, type Viewport } from './camera.js';
 import { extraIndexAt, hasText, textAt } from './chunk-load.js';
 import { depthRank } from './depth.js';
+import type { FaceLoads } from './face-loads.js';
 import { colorAt, letteringAt, lookAt, richAt } from './gpu-layout.js';
 import { bricksMeeting, type HitSource, type Met } from './hit-test.js';
 import type { Rect } from './rect.js';
@@ -30,6 +31,7 @@ import {
   BULLET,
   DIVIDER_THICKNESS,
   layoutText,
+  type TextLayout,
   TITLE_REACH,
   titleBox,
   titleGrowth,
@@ -136,7 +138,8 @@ export function visibleParts(box: Rect, covers: readonly Rect[]): Rect[] {
  *   - view, viewport: the view now
  *   - source:         the bricks the page holds (the live layer)
  *   - edited:         the brick whose text is open, the field showing it
- *   - measure:        the font's widths, once it is loaded
+ *   - font:           the font's widths, once its first face is loaded, and its faces' loading
+ *                     (face-loads.ts): a text whose face is not loaded yet is not shown
  *   - version:        changes whenever a brick, a chunk or a label of the page changes
  *   - labels:         the arrows' labels, when the arrows are drawn
  */
@@ -145,7 +148,7 @@ export interface TextsFrame {
   viewport: Viewport;
   source: HitSource;
   edited: string | undefined;
-  measure: Measure | undefined;
+  font: { measure: Measure; faces: Pick<FaceLoads, 'loaded' | 'missing'> } | undefined;
   version: string;
   labels?: Pick<ArrowStore, 'labelsIn'> | undefined;
 }
@@ -194,7 +197,7 @@ export class HtmlTexts {
    * written again only where it changed. Nothing done when nothing changed since the last frame.
    */
   update(frame: TextsFrame): TextsMode {
-    const { view, viewport, source, edited, measure, version, labels } = frame;
+    const { view, viewport, source, edited, font, version, labels } = frame;
     const signature = [
       view.centerX,
       view.centerY,
@@ -202,7 +205,8 @@ export class HtmlTexts {
       viewport.width,
       viewport.height,
       edited ?? '',
-      measure ? 1 : 0,
+      // A face loaded: the texts that waited for it are shown
+      font?.faces.loaded ?? 0,
       version,
       labels ? 1 : 0,
     ].join('|');
@@ -213,7 +217,7 @@ export class HtmlTexts {
 
     this.signature = signature;
 
-    if (!measure || TEXT_SIZES[0] * view.scale < HTML_TEXT_OFF_PX) {
+    if (!font || TEXT_SIZES[0] * view.scale < HTML_TEXT_OFF_PX) {
       return this.leave();
     }
 
@@ -254,15 +258,15 @@ export class HtmlTexts {
         continue;
       }
 
-      this.write(
+      const written = this.write(
         brick,
         text,
         masked ? maskOf(brick, covers) : clipOf(brick, parts),
         originX,
         originY,
-        measure,
+        font,
       );
-      this.count += 1;
+      this.count += written ? 1 : 0;
     }
 
     this.labels.length = 0;
@@ -354,15 +358,16 @@ export class HtmlTexts {
   }
 
   // A text's element made or kept, its lines, place and cut-outs (a clip-path, or a mask after
-  // "mask:") written where they changed
+  // "mask:") written where they changed; whether it is shown: not while a face of its is not
+  // loaded, its element then removed with those out of view
   private write(
     brick: Met,
     text: string,
     clip: string,
     originX: number,
     originY: number,
-    measure: Measure,
-  ): void {
+    { measure, faces }: NonNullable<TextsFrame['font']>,
+  ): boolean {
     const { textSize, align } = letteringOfBrick(brick);
     const rich = richOfBrick(brick);
     const color = colorOfBrick(brick);
@@ -380,6 +385,28 @@ export class HtmlTexts {
       brick.angle === 0 ? '' : ` rotate(${String(brick.angle)}turn)`
     }${growth === 1 ? '' : ` scale(${String(growth)})`}`;
     let shown = this.shown.get(brick.key);
+    let layout: TextLayout | undefined;
+
+    if (shown?.content !== content) {
+      faces.missing = 0;
+      layout = layoutText(
+        text,
+        textSize,
+        brick.width,
+        brick.height,
+        measure,
+        brick.shape,
+        align,
+        rich,
+        look,
+        font,
+        lineHeight,
+      );
+
+      if (faces.missing !== 0) {
+        return false;
+      }
+    }
 
     if (!shown) {
       const element = document.createElement('div');
@@ -394,21 +421,8 @@ export class HtmlTexts {
     shown.seen = this.frame;
     const { element } = shown;
 
-    if (shown.content !== content) {
+    if (layout) {
       shown.content = content;
-      const layout = layoutText(
-        text,
-        textSize,
-        brick.width,
-        brick.height,
-        measure,
-        brick.shape,
-        align,
-        rich,
-        look,
-        font,
-        lineHeight,
-      );
       // Its font, the layer's own for Inter 400; a rich text's rows each set theirs
       const face = layout.face ?? faceOf(false, false, false, font);
       element.style.fontFamily = face === 0 ? '' : faceFamily(face);
@@ -451,6 +465,8 @@ export class HtmlTexts {
       element.style.maskSize = mask === '' ? '' : '100% 100%';
       element.style.maskRepeat = mask === '' ? '' : 'no-repeat';
     }
+
+    return true;
   }
 }
 
