@@ -22,8 +22,8 @@ use applied_server::db::{DbError, migrate, open};
 use applied_server::gallery::{Gallery, forget_gallery, keep_gallery_current, seed_gallery};
 use applied_server::images::{decode_picture, keep_picture};
 use applied_server::seed::{
-    SEED_SHADOW_COLOR, add_fills, add_icons, add_images, add_looks, add_shadows, add_strokes,
-    generate_arrows, generate_bricks, seed_pictures, turn_bricks,
+    SEED_SHADOW_COLOR, add_border_colours, add_fills, add_icons, add_images, add_looks,
+    add_shadows, add_strokes, generate_arrows, generate_bricks, seed_pictures, turn_bricks,
 };
 use applied_server::site::{ServerOptions, start};
 use applied_server::store::{BoardSummary, replace_bricks};
@@ -198,6 +198,12 @@ fn seed(options: HashMap<String, String>) -> Result<(), DbError> {
             let color = colour_id(&connection, SEED_SHADOW_COLOR, &[])?;
             add_shadows(&mut bricks, shadows, color);
         }
+
+        // Borders of a colour of their own when asked for (docs/specs/stroke-colour.md)
+        add_border_colours(
+            &mut bricks,
+            usize::try_from(number(&options, "border-colours", Some(0))?)?,
+        );
 
         let summary = replace_bricks(&mut connection, &bricks, &arrows, &mut print_step)?;
         forget_gallery(&connection)?;

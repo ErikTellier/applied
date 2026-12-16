@@ -105,6 +105,25 @@ function setUp(bricks: Record<string, BrickFields>) {
 }
 
 describe('History', () => {
+  // docs/specs/stroke-colour.md
+  it('gives both colours back in one undo, a border that followed following again', () => {
+    const { editor, history, ref } = setUp({
+      '#1': brick({ color: 2 }),
+      '#2': brick({ color: 2, strokeColor: 0 }),
+    });
+
+    history.apply([
+      { op: 'update', id: 1, fields: { color: 6, strokeColor: 2 } },
+      { op: 'update', id: 2, fields: { color: 6, strokeColor: null } },
+    ]);
+    editor.apply(history.undo(ref)?.changes ?? []);
+    expect(editor.bricks.get('#1')).toMatchObject({ color: 2, strokeColor: null });
+    expect(editor.bricks.get('#2')).toMatchObject({ color: 2, strokeColor: 0 });
+    editor.apply(history.redo(ref)?.changes ?? []);
+    expect(editor.bricks.get('#1')).toMatchObject({ color: 6, strokeColor: 2 });
+    expect(editor.bricks.get('#2')).toMatchObject({ color: 6, strokeColor: null });
+  });
+
   it('keeps a step from its first change to its last, and drops one that changed nothing', () => {
     const { editor, history, ref } = setUp({ '#1': brick(), '#2': brick({ x: 200 }) });
 

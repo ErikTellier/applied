@@ -3833,6 +3833,365 @@
           "op": "update",
           "id": 1,
           "fields": {
+            "strokeColor": 0
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "update",
+        "id": 1,
+        "fields": {
+          "strokeColor": 0
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "strokeColor": 254
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "update",
+        "id": 1,
+        "fields": {
+          "strokeColor": 254
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "strokeColor": null
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "update",
+        "id": 1,
+        "fields": {
+          "strokeColor": null
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "strokeColor": 255
+          }
+        }
+      ]
+    },
+    "error": "0.fields.strokeColor: not an integer from 0 to 254"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "strokeColor": 1.5
+          }
+        }
+      ]
+    },
+    "error": "0.fields.strokeColor: not an integer from 0 to 254"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "strokeColor": "3"
+          }
+        }
+      ]
+    },
+    "error": "0.fields.strokeColor: not an integer from 0 to 254"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "color": 3,
+            "strokeColor": null
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "update",
+        "id": 1,
+        "fields": {
+          "color": 3,
+          "strokeColor": null
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "a",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 120,
+            "height": 60,
+            "fill": 2,
+            "border": 1,
+            "dashed": false,
+            "text": "Requête",
+            "textSize": 0,
+            "color": 2,
+            "strokeColor": 0
+          }
+        },
+        {
+          "op": "create",
+          "ref": "b",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 120,
+            "height": 60,
+            "fill": 2,
+            "border": 1,
+            "dashed": false,
+            "text": "Requête",
+            "textSize": 0,
+            "strokeColor": null
+          }
+        },
+        {
+          "op": "create",
+          "ref": "n",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 120,
+            "height": 60,
+            "fill": 2,
+            "border": 1,
+            "dashed": false,
+            "text": "Requête",
+            "textSize": 0,
+            "shape": 2,
+            "strokeColor": 9
+          }
+        },
+        {
+          "op": "create",
+          "ref": "f",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 800,
+            "height": 600,
+            "fill": 2,
+            "border": 1,
+            "dashed": false,
+            "text": "Requête",
+            "textSize": 0,
+            "shape": 5,
+            "strokeColor": 7
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "create",
+        "ref": "a",
+        "brick": {
+          "x": 100,
+          "y": -50,
+          "width": 120,
+          "height": 60,
+          "fill": 2,
+          "border": 1,
+          "dashed": false,
+          "text": "Requête",
+          "textSize": 0,
+          "align": 0,
+          "shape": 0,
+          "color": 2,
+          "handSized": false,
+          "points": "",
+          "order": -1,
+          "groups": [],
+          "angle": 0,
+          "locked": false,
+          "image": "",
+          "strokeColor": 0
+        }
+      },
+      {
+        "op": "create",
+        "ref": "b",
+        "brick": {
+          "x": 100,
+          "y": -50,
+          "width": 120,
+          "height": 60,
+          "fill": 2,
+          "border": 1,
+          "dashed": false,
+          "text": "Requête",
+          "textSize": 0,
+          "align": 0,
+          "shape": 0,
+          "color": 0,
+          "handSized": false,
+          "points": "",
+          "order": -1,
+          "groups": [],
+          "angle": 0,
+          "locked": false,
+          "image": ""
+        }
+      },
+      {
+        "op": "create",
+        "ref": "n",
+        "brick": {
+          "x": 100,
+          "y": -50,
+          "width": 120,
+          "height": 60,
+          "fill": 2,
+          "border": 1,
+          "dashed": false,
+          "text": "Requête",
+          "textSize": 0,
+          "align": 0,
+          "shape": 2,
+          "color": 0,
+          "handSized": false,
+          "points": "",
+          "order": -1,
+          "groups": [],
+          "angle": 0,
+          "locked": false,
+          "image": "",
+          "strokeColor": 9
+        }
+      },
+      {
+        "op": "create",
+        "ref": "f",
+        "brick": {
+          "x": 100,
+          "y": -50,
+          "width": 800,
+          "height": 600,
+          "fill": 2,
+          "border": 1,
+          "dashed": false,
+          "text": "Requête",
+          "textSize": 0,
+          "align": 0,
+          "shape": 5,
+          "color": 0,
+          "handSized": false,
+          "points": "",
+          "order": -1,
+          "groups": [],
+          "angle": 0,
+          "locked": false,
+          "image": "",
+          "strokeColor": 7
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "t",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 160,
+            "height": 25,
+            "fill": 0,
+            "border": 0,
+            "dashed": false,
+            "text": "Requête",
+            "textSize": 0,
+            "shape": 4,
+            "strokeColor": 1
+          }
+        }
+      ]
+    },
+    "error": "0.brick: this brick has no colour of its own for its border"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "s",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 1,
+            "height": 60,
+            "fill": 0,
+            "border": 0,
+            "dashed": false,
+            "text": "",
+            "textSize": 0,
+            "shape": 6,
+            "points": "AQIAAAAA//8zAIAAAP///wBAmQ==",
+            "strokeColor": 1
+          }
+        }
+      ]
+    },
+    "error": "0.brick: this brick has no colour of its own for its border"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
             "dotted": true
           }
         }

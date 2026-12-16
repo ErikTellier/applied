@@ -32,6 +32,8 @@ const ONE: InspectorState = {
   align: 0,
   shape: 0,
   color: 0,
+  strokeColor: 0,
+  textColor: 0,
   notes: false,
   texts: false,
   frames: false,

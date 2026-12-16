@@ -119,6 +119,8 @@ describe('inspectorStateOf', () => {
       align: 0,
       shape: 0,
       color: 0,
+      strokeColor: 0,
+      textColor: 0,
       notes: false,
       texts: false,
       frames: false,
@@ -176,6 +178,8 @@ describe('inspectorStateOf', () => {
       align: 0,
       shape: 0,
       color: 0,
+      strokeColor: 0,
+      textColor: 0,
       notes: false,
       texts: false,
       frames: false,
@@ -549,6 +553,78 @@ describe('the strokes (docs/specs/pencil.md)', () => {
       expect.objectContaining({ id: 3 }),
     ]);
     expect(inspectorEdits(picked, 'color', 3, undefined)).toHaveLength(3);
+  });
+});
+
+describe("a border's colour and its text's (docs/specs/stroke-colour.md)", () => {
+  const PARTED = [SHAPE_RECTANGLE, SHAPE_ELLIPSE, SHAPE_DIAMOND, SHAPE_NOTE, SHAPE_FRAME];
+  const edit = (
+    changes: Partial<BrickFields>,
+    property: 'color' | 'strokeColor' | 'textColor',
+    value: number,
+  ): unknown => {
+    const [change] = inspectorEdits(
+      [{ key: '#1', fields: brick(changes) }],
+      property,
+      value,
+      undefined,
+    );
+
+    return change && 'fields' in change ? change.fields : undefined;
+  };
+
+  it('sets each alone on every brick that has both, whether the border followed or not', () => {
+    for (const shape of PARTED) {
+      const follows = { shape, color: 2 };
+      const own = { shape, color: 2, strokeColor: 5 };
+
+      // The border keeps the colour it was drawn in
+      expect(edit(follows, 'textColor', 6)).toEqual({ color: 6, strokeColor: 2 });
+      expect(edit(own, 'textColor', 6)).toEqual({ color: 6 });
+      expect(edit(follows, 'strokeColor', 0)).toEqual({ strokeColor: 0 });
+      expect(edit(own, 'strokeColor', 0)).toEqual({ strokeColor: 0 });
+      // The Colour commands take the brick whole, its border given back
+      expect(edit(follows, 'color', 6)).toEqual({ color: 6 });
+      expect(edit(own, 'color', 6)).toEqual({ color: 6, strokeColor: null });
+      expect(edit(own, 'color', 2)).toEqual({ color: 2, strokeColor: null });
+    }
+  });
+
+  it('changes nothing that is so already, and gives no colour to a border not drawn', () => {
+    expect(edit({ color: 2 }, 'strokeColor', 2)).toBeUndefined();
+    expect(edit({ color: 2, strokeColor: 5 }, 'strokeColor', 5)).toBeUndefined();
+    expect(edit({ color: 2, strokeColor: 5 }, 'textColor', 2)).toBeUndefined();
+    expect(edit({ color: 2 }, 'color', 2)).toBeUndefined();
+    expect(edit({ color: 2, border: BORDER_NONE }, 'textColor', 6)).toEqual({ color: 6 });
+  });
+
+  it('leaves what has one colour with one: a picture its border’s, the others their text’s', () => {
+    expect(edit({ shape: SHAPE_IMAGE }, 'strokeColor', 6)).toEqual({ color: 6 });
+    expect(edit({ shape: SHAPE_IMAGE }, 'textColor', 6)).toBeUndefined();
+
+    for (const shape of [SHAPE_TEXT, SHAPE_ICON, SHAPE_STROKE]) {
+      expect(edit({ shape }, 'textColor', 6)).toEqual({ color: 6 });
+      expect(edit({ shape }, 'strokeColor', 6)).toBeUndefined();
+    }
+  });
+
+  it('shows the colour each is drawn in, and Mixed for those that differ', () => {
+    expect(inspectorStateOf([brick({ color: 2 })])).toMatchObject({ strokeColor: 2, textColor: 2 });
+    expect(inspectorStateOf([brick({ color: 2, strokeColor: 0 })])).toMatchObject({
+      strokeColor: 0,
+      textColor: 2,
+    });
+    expect(
+      inspectorStateOf([brick({ color: 2, strokeColor: 5 }), brick({ color: 5 })]),
+    ).toMatchObject({ strokeColor: 5, textColor: 'mixed' });
+    // A border not drawn does not count among those that are, nor a picture among the texts
+    expect(
+      inspectorStateOf([
+        brick({ color: 2 }),
+        brick({ color: 2, strokeColor: 5, border: BORDER_NONE }),
+        brick({ color: 7, border: BORDER_NONE, shape: SHAPE_IMAGE }),
+      ]),
+    ).toMatchObject({ strokeColor: 2, textColor: 2 });
   });
 });
 

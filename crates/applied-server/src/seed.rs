@@ -237,7 +237,7 @@ pub fn generate_bricks(count: usize, seed: i64) -> Bricks {
         bricks.rich.push(0);
         bricks.border_width.push(0);
         bricks.text_px.push(0);
-        bricks.push_extras(0, 0, 0, 0, 0);
+        bricks.push_extras(0, 0, 0, 0, 0, None);
     }
 
     bricks
@@ -317,7 +317,7 @@ pub fn add_strokes(bricks: &mut Bricks, spread: usize, count: usize, seed: i64) 
         bricks.rich.push(0);
         bricks.border_width.push(0);
         bricks.text_px.push(0);
-        bricks.push_extras(0, 0, 0, 0, 0);
+        bricks.push_extras(0, 0, 0, 0, 0, None);
     }
 }
 
@@ -547,6 +547,18 @@ pub fn add_shadows(bricks: &mut Bricks, count: usize, color: u8) {
 
     for i in spread_boxes(bricks, count) {
         bricks.shadow[i] = shadow;
+    }
+}
+
+/// add_border_colours
+///
+/// Args:    bricks: the board's; count: the bricks to give one
+/// Purpose: `count` of the boxes, spread evenly over them, given a thin border of a colour of its
+/// own, the theme's next after their text's (docs/specs/stroke-colour.md, the bench's board)
+pub fn add_border_colours(bricks: &mut Bricks, count: usize) {
+    for i in spread_boxes(bricks, count) {
+        bricks.border[i] = 1;
+        bricks.stroke_color[i] = Some((bricks.color[i] + 1) % BRICK_COLORS.len() as u8);
     }
 }
 

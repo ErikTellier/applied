@@ -203,7 +203,8 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
              rich, -- 0, a text drawn as typed, for one before the rich texts
              border_width, -- 0, its preset's, for one before the free widths
              text_px, -- 0, its preset's, for one before the free text sizes
-             font, line_height, shadow, sizing, image_fit -- 0, none, for one before the POCs
+             font, line_height, shadow, sizing, image_fit, -- 0, none, for one before the POCs
+             stroke_color -- null, its colour's, for one before the borders' own colours
              FROM brick_change WHERE seq > ?1 GROUP BY brick_id ORDER BY brick_id",
         )?
         .query_map([baked], |row| {
@@ -296,6 +297,11 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
 
                 if row.get::<_, i64>(9)? == i64::from(DASH_DOTTED) {
                     fields.insert("dotted".into(), json!(true));
+                }
+
+                // A border's own colour, only when it has one (docs/specs/stroke-colour.md)
+                if let Some(color) = row.get::<_, Option<i64>>(35)? {
+                    fields.insert("strokeColor".into(), json!(color));
                 }
             }
 
@@ -686,8 +692,8 @@ pub fn replace_bricks(
 
     {
         let mut insert = transaction.prepare(
-            "INSERT INTO brick (id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image, inside, inside_scale, layout, look, rich, border_width, text_px, font, line_height, shadow, sizing, image_fit, cell_x, cell_y)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34)",
+            "INSERT INTO brick (id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image, inside, inside_scale, layout, look, rich, border_width, text_px, font, line_height, shadow, sizing, image_fit, stroke_color, cell_x, cell_y)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35)",
         )?;
 
         for i in 0..bricks.len() {
@@ -726,6 +732,7 @@ pub fn replace_bricks(
                 bricks.shadow[i],
                 bricks.sizing[i],
                 bricks.image_fit[i],
+                bricks.stroke_color[i],
                 cell_of(x),
                 cell_of(y),
             ])?;

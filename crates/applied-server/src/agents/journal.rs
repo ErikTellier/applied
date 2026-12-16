@@ -342,6 +342,11 @@ pub fn brick_json(brick: &BrickFields) -> Value {
         if brick.dotted {
             record.insert("dotted".into(), json!(true));
         }
+
+        // Its border's own colour (docs/specs/stroke-colour.md)
+        if let Some(color) = brick.stroke_color {
+            record.insert("strokeColor".into(), json!(color));
+        }
     }
 
     value
@@ -373,6 +378,7 @@ pub fn brick_difference(now: &BrickFields, before: &BrickFields) -> Map<String, 
                     | "lineHeight" | "shadow" | "sizing" | "imageFit" => json!(0),
                     "insideScale" => json!(1),
                     "rich" | "dotted" => json!(false),
+                    "strokeColor" => Value::Null,
                     _ => continue,
                 };
                 fields.insert(name.clone(), none);

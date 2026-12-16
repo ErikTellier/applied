@@ -9,6 +9,7 @@ import {
   borderHalves,
   fontFamily,
   fontWeight,
+  hasStrokeColor,
   textSizeCode,
   textUnits,
   SHAPE_DIAMOND,
@@ -32,6 +33,7 @@ import { STROKE_MEDIUM, STROKE_PEN, strokeLook } from '@applied/contracts/stroke
 import { pointsOf } from './stroke-shape.js';
 import { linesOf, stylesOf, type LineStyle } from './rich-edits.js';
 import { arrowDashOf, arrowTextPxOf, arrowWidthOf, type PageArrow } from './arrows.js';
+import { lineColorOf } from './gpu-layout.js';
 import { formOf } from './inspector-edits.js';
 import { inLayout, type LayoutParent, offersSize, shownSizes } from './layouts.js';
 import {
@@ -57,6 +59,9 @@ export type Common<T> = T | 'mixed';
  *   - fill, border, dashed, textSize, align: each property's common value, or 'mixed'
  *   - color:     the colour every brick and arrow selected has, or 'mixed'
  *                (docs/specs/diamond-and-colours.md)
+ *   - strokeColor: the colour the borders are drawn in, their own or their bricks', or 'mixed'
+ *                (docs/specs/stroke-colour.md)
+ *   - textColor: the texts' (and the arrows'), the pictures, which have none, left out
  *   - shape:     their common shape (SHAPE_RECTANGLE to SHAPE_DIAMOND), or 'mixed' (docs/specs/ellipse.md)
  *   - notes:     whether some brick is a note, which keeps its shape (the Shape row then hidden)
  *   - texts:     whether every brick is a free text, which has no fill, border nor shape
@@ -84,6 +89,8 @@ export interface InspectorState {
   name: string | undefined;
   fill: Common<number>;
   color: Common<number>;
+  strokeColor: Common<number>;
+  textColor: Common<number>;
   border: Common<number>;
   /** The borders' common width, in units (docs/specs/free-values.md). */
   borderWidth: Common<number>;
@@ -240,6 +247,7 @@ export function inspectorStateOf(
     name: bricks.length === 1 ? (bricks[0]?.text.split('\n', 1)[0] ?? '').trim() : undefined,
     fill: common(bricks.map((brick) => brick.fill)),
     color: common([...bricks.map((brick) => brick.color), ...arrows.map((arrow) => arrow.color)]),
+    ...coloursOf(bricks, arrows),
     border: common(bricks.map((brick) => brick.border)),
     // In units, a half unit apart (docs/specs/free-values.md)
     borderWidth: common(bricks.map((brick) => borderHalves(brick.border, brick.borderWidth) / 2)),
@@ -279,6 +287,23 @@ export function inspectorStateOf(
       : stylesOf(bricks.flatMap((brick) => linesOf(brick))),
     shadow: shadowStateOf(bricks),
     picture: pictureStateOf(bricks),
+  };
+}
+
+// The Stroke's and the Text's colours (docs/specs/stroke-colour.md): the borders drawn, or those
+// that would be when none is, and the texts'; a selection without any of them has its bricks' colour
+function coloursOf(
+  bricks: readonly BrickFields[],
+  arrows: readonly PageArrow[],
+): { strokeColor: Common<number>; textColor: Common<number> } {
+  const able = bricks.filter((brick) => hasStrokeColor(brick.shape) || brick.shape === SHAPE_IMAGE);
+  const drawn = able.filter((brick) => brick.border > 0);
+  const lined = [drawn, able, bricks].find((some) => some.length > 0) ?? bricks;
+  const written = [...bricks.filter((brick) => brick.shape !== SHAPE_IMAGE), ...arrows];
+
+  return {
+    strokeColor: common(lined.map(lineColorOf)),
+    textColor: common((written.length > 0 ? written : bricks).map(({ color }) => color)),
   };
 }
 

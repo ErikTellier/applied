@@ -249,7 +249,7 @@ fn bricks_in_chunk(
     let mut statement = connection.prepare_cached(
         "SELECT id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image,
          (SELECT average FROM image WHERE image.hash = brick.image), inside, inside_scale, layout, look, rich, border_width, text_px,
-         font, line_height, shadow, sizing, image_fit FROM brick
+         font, line_height, shadow, sizing, image_fit, stroke_color FROM brick
          WHERE cell_y BETWEEN ?2 AND ?2 + ?3 - 1 AND cell_x BETWEEN ?1 AND ?1 + ?3 - 1 ORDER BY ord, id",
     )?;
     let mut rows = statement.query(params![cx * CHUNK_CELLS, cy * CHUNK_CELLS, CHUNK_CELLS])?;
@@ -298,13 +298,15 @@ fn bricks_in_chunk(
         bricks.border_width.push(row.get(26)?);
         // Its text's own size (docs/specs/free-values.md)
         bricks.text_px.push(row.get(27)?);
-        // Its POCs' values, a dotted border in `dashed` (docs/specs/figma-like-pocs.md)
+        // Its POCs' values, a dotted border in `dashed` (docs/specs/figma-like-pocs.md), and its
+        // border's own colour (docs/specs/stroke-colour.md)
         bricks.push_extras(
             row.get(28)?,
             row.get(29)?,
             row.get(30)?,
             row.get(31)?,
             row.get(32)?,
+            row.get(33)?,
         );
     }
 
@@ -578,5 +580,5 @@ fn push_shape(
     bricks.rich.push(rich);
     bricks.border_width.push(0);
     bricks.text_px.push(0);
-    bricks.push_extras(0, 0, 0, 0, 0);
+    bricks.push_extras(0, 0, 0, 0, 0, None);
 }

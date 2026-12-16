@@ -1530,6 +1530,7 @@ pub fn new_brick(
         sizing: 0,
         image_fit: 0,
         dotted: false,
+        stroke_color: None,
     };
     apply_visual(connection, page, args, &mut brick)?;
     let fitted = if frame {
@@ -2442,6 +2443,7 @@ impl DefaultBrick for Option<BrickFields> {
             sizing: 0,
             image_fit: 0,
             dotted: false,
+            stroke_color: None,
         })
     }
 }
@@ -2562,6 +2564,7 @@ pub fn place_page_card(connection: &Connection, args: &Value) -> ToolResult {
         sizing: 0,
         image_fit: 0,
         dotted: false,
+        stroke_color: None,
     };
     plan.add_brick(Some("card"), card, None)?;
     let summary = format!("Placed a card of “{}” on “{}”", shown.title, page.title);

@@ -42,6 +42,8 @@ const BOX: InspectorState = {
   align: 0,
   shape: SHAPE_RECTANGLE,
   color: 0,
+  strokeColor: 0,
+  textColor: 0,
   notes: false,
   texts: false,
   frames: false,
@@ -579,7 +581,24 @@ describe('Inspector, icons for choices (criterion 3) and the other controls', ()
         name: 'Colour Red',
       }),
     );
-    expect(calls.onEdit).toHaveBeenCalledWith('color', 6);
+    expect(calls.onEdit).toHaveBeenCalledWith('textColor', 6);
+  });
+
+  // docs/specs/stroke-colour.md
+  it("sets the stroke's colour apart from the text's, − beside it taking the stroke away", () => {
+    const calls = shown({ ...BOX, strokeColor: 1 });
+    const stroke = section('Stroke');
+
+    fireEvent.click(within(stroke).getByRole('button', { name: /^Stroke colour: (?!1D2128)/ }));
+    fireEvent.click(
+      within(screen.getByRole('group', { name: 'Colours' })).getByRole('button', {
+        name: 'Colour Red',
+      }),
+    );
+    expect(calls.onEdit).toHaveBeenCalledWith('strokeColor', 6);
+    within(section('Text')).getByRole('button', { name: /^Text colour: 1D2128/ });
+    fireEvent.click(within(stroke).getByRole('button', { name: 'Remove the stroke' }));
+    expect(calls.onEdit).toHaveBeenCalledWith('borderWidth', 0);
   });
 
   it('opens the Order menu, its entries greyed when they would change nothing', () => {

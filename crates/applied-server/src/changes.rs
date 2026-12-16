@@ -148,7 +148,7 @@ fn as_batch(error: DbError) -> DbError {
 type Span = (i64, i64, i64, i64, i64, i64);
 
 /// The brick table's columns, in the order `brick_of_row` reads them.
-pub const BRICK_COLUMNS: &str = "x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image, inside, inside_scale, layout, look, rich, border_width, text_px, font, line_height, shadow, sizing, image_fit";
+pub const BRICK_COLUMNS: &str = "x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image, inside, inside_scale, layout, look, rich, border_width, text_px, font, line_height, shadow, sizing, image_fit, stroke_color";
 
 // The order of a brick created without one: over the board's top, within the orders' range (at
 // its end, one order for every brick then created, the id deciding; docs/specs/stacking-order.md)
@@ -172,7 +172,7 @@ fn create_brick(connection: &Connection, brick: &BrickFields) -> Result<(i64, i6
     };
     known_image(connection, &brick.image)?;
     let id: i64 = connection.query_row(
-        &format!("INSERT INTO brick ({BRICK_COLUMNS}, cell_x, cell_y) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33) RETURNING id"),
+        &format!("INSERT INTO brick ({BRICK_COLUMNS}, cell_x, cell_y) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34) RETURNING id"),
         params![
             x,
             y,
@@ -205,6 +205,7 @@ fn create_brick(connection: &Connection, brick: &BrickFields) -> Result<(i64, i6
             brick.shadow,
             brick.sizing,
             brick.image_fit,
+            brick.stroke_color,
             cell_of(x),
             cell_of(y),
         ],
@@ -310,6 +311,11 @@ fn update_brick(connection: &Connection, id: u64, fields: &BrickPatch) -> Result
 
     if let Some(color) = fields.color {
         set("color", i64::from(color).into());
+    }
+
+    // Its border's own colour, null to have it follow `color` (docs/specs/stroke-colour.md)
+    if let Some(color) = fields.stroke_color {
+        set("stroke_color", color.map(i64::from).into());
     }
 
     if let Some(align) = fields.align {
@@ -547,6 +553,7 @@ pub fn brick_of_row(row: &rusqlite::Row, first: usize) -> rusqlite::Result<Brick
         shadow: row.get(at(28))?,
         sizing: row.get(at(29))?,
         image_fit: row.get(at(30))?,
+        stroke_color: row.get(at(31))?,
     })
 }
 
@@ -562,7 +569,7 @@ fn log_change(
     connection.execute(
         &format!(
             "INSERT INTO brick_change (seq, brick_id, op, from_cx, from_cy, from_cx2, from_cy2, from_bx, from_by, {BRICK_COLUMNS})
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40)"
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41)"
         ),
         params![
             seq,
@@ -610,6 +617,7 @@ fn log_change(
             brick.map_or(0, |b| b.shadow),
             brick.map_or(0, |b| b.sizing),
             brick.map_or(0, |b| b.image_fit),
+            brick.and_then(|b| b.stroke_color),
         ],
     )?;
 

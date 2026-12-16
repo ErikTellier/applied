@@ -404,6 +404,19 @@ pub fn has_image_fill(shape: u8) -> bool {
     shape == SHAPE_RECTANGLE || shape == SHAPE_ELLIPSE || shape == SHAPE_DIAMOND
 }
 
+/// has_stroke_color
+///
+/// Args:    shape: a brick's
+/// Returns: whether its border may have a colour apart from its text's
+///          (docs/specs/stroke-colour.md): a brick with both, a box's shape, a note or a frame; the
+///          others have one colour, `color`
+pub fn has_stroke_color(shape: u8) -> bool {
+    matches!(
+        shape,
+        SHAPE_RECTANGLE | SHAPE_ELLIPSE | SHAPE_DIAMOND | SHAPE_NOTE | SHAPE_FRAME
+    )
+}
+
 /// The largest size of an arrow's label: XL, as its two bits hold (docs/specs/free-text.md).
 pub const MAX_LABEL_TEXT_SIZE: u8 = 3;
 
@@ -745,6 +758,8 @@ pub struct Bricks {
     pub shadow: Vec<u32>,
     pub sizing: Vec<u8>,
     pub image_fit: Vec<u8>,
+    /// The border's own colour, none for one that follows `color` (docs/specs/stroke-colour.md).
+    pub stroke_color: Vec<Option<u8>>,
 }
 
 impl Bricks {
@@ -798,12 +813,14 @@ impl Bricks {
             shadow: Vec::with_capacity(count),
             sizing: Vec::with_capacity(count),
             image_fit: Vec::with_capacity(count),
+            stroke_color: Vec::with_capacity(count),
         }
     }
 
     /// push_extras
     ///
-    /// Args:    font, line_height, shadow, sizing, image_fit: one brick's POCs' values
+    /// Args:    font, line_height, shadow, sizing, image_fit: one brick's POCs' values;
+    ///          stroke_color: its border's own colour, if one (docs/specs/stroke-colour.md)
     /// Returns: nothing; the values of the brick pushed last on the other columns
     pub fn push_extras(
         &mut self,
@@ -812,12 +829,14 @@ impl Bricks {
         shadow: u32,
         sizing: u8,
         image_fit: u8,
+        stroke_color: Option<u8>,
     ) {
         self.font.push(font);
         self.line_height.push(line_height);
         self.shadow.push(shadow);
         self.sizing.push(sizing);
         self.image_fit.push(image_fit);
+        self.stroke_color.push(stroke_color);
     }
 
     /// len
@@ -872,6 +891,7 @@ impl Bricks {
             brick.shadow,
             brick.sizing,
             brick.image_fit,
+            brick.stroke_color,
         );
     }
 
@@ -929,6 +949,7 @@ impl Bricks {
                 self.shadow[i],
                 self.sizing[i],
                 self.image_fit[i],
+                self.stroke_color[i],
             );
         }
 
@@ -977,6 +998,7 @@ impl Bricks {
                 self.shadow[i],
                 self.sizing[i],
                 self.image_fit[i],
+                self.stroke_color[i],
             );
         }
 
@@ -1023,6 +1045,7 @@ pub struct Brick {
     pub shadow: u32,
     pub sizing: u8,
     pub image_fit: u8,
+    pub stroke_color: Option<u8>,
 }
 
 impl Default for Brick {
@@ -1060,6 +1083,7 @@ impl Default for Brick {
             shadow: 0,
             sizing: 0,
             image_fit: 0,
+            stroke_color: None,
         }
     }
 }

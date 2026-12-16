@@ -28,9 +28,11 @@ import { ARROW_THICK, ARROW_THIN } from '@applied/contracts/arrow';
 import {
   borderHalves,
   borderOfWidth,
+  BORDER_NONE,
   fontFamily,
   fontOf,
   fontWeight,
+  hasStrokeColor,
   isLineHeight,
   textOfSize,
   MAX_BORDER_HALVES,
@@ -82,6 +84,7 @@ import {
   type FreeLook,
   type Look,
 } from '@applied/contracts/look';
+import { lineColorOf } from './gpu-layout.js';
 import { extentAt } from './insides.js';
 import { toBase64, withLook } from '@applied/contracts/stroke';
 import { arrowCopies, copiedArrows, type PickedArrow } from './arrow-copies.js';
@@ -124,10 +127,13 @@ export interface Picked {
 /** The bricks' properties the inspector sets ('color' sets the arrows selected with them too;
  * 'strokeWidth' and 'strokeKind' a stroke's width and kind, docs/specs/pencil.md; 'borderWidth'
  * the border's width in units, any half unit from 0 to 12, and 'textPx' the text's size in units,
- * 8 to 128, docs/specs/free-values.md). */
+ * 8 to 128, docs/specs/free-values.md; 'color' a brick whole, its border with its text,
+ * 'strokeColor' its border alone and 'textColor' its text alone, docs/specs/stroke-colour.md). */
 export type BrickProperty =
   | 'fill'
   | 'color'
+  | 'strokeColor'
+  | 'textColor'
   | 'border'
   | 'borderWidth'
   | 'dashed'
@@ -149,8 +155,8 @@ const NOT_FOR_FREE_TEXT: readonly BrickProperty[] = [
   'shape',
 ];
 
-// The properties a stroke has, its colour aside (docs/specs/pencil.md)
-const FOR_STROKES: readonly BrickProperty[] = ['color', 'strokeWidth', 'strokeKind'];
+// The properties a stroke alone has, its colour aside (docs/specs/pencil.md)
+const FOR_STROKES: readonly BrickProperty[] = ['strokeWidth', 'strokeKind'];
 
 // A brick's text size code: its own size, or its preset's index (docs/specs/free-values.md)
 const codeOf = (fields: BrickFields): number => textSizeCode(fields.textSize, fields.textPx);
@@ -1101,7 +1107,7 @@ export function arrowInspectorEdits(
       change = { bends: [] };
     } else if (property === 'arrowTextPx' && arrowTextPxOf(fields) !== value) {
       change = labelSizeChange(Number(value));
-    } else if (property === 'color' && fields.color !== value) {
+    } else if ((property === 'color' || property === 'textColor') && fields.color !== value) {
       change = { color: Number(value) };
     } else if (property === 'follows' && ends) {
       change = followsChange(fields, ends, Boolean(value));
@@ -1166,6 +1172,14 @@ export function inspectorEdits(
     return turnEdits(bricks, property, Number(value));
   }
 
+  if (property === 'color' || property === 'strokeColor' || property === 'textColor') {
+    return bricks.flatMap(({ key, fields }) => {
+      const change = colourChange(fields, property, Number(value));
+
+      return change ? [{ op: 'update' as const, id: target(key), fields: change }] : [];
+    });
+  }
+
   const changes: BrickEdit[] = [];
 
   for (const { key, fields } of bricks) {
@@ -1173,8 +1187,8 @@ export function inspectorEdits(
     const frame = fields.shape === SHAPE_FRAME;
     const stroke = fields.shape === SHAPE_STROKE;
 
-    // A stroke takes its colour, width and kind; another brick none of a stroke's own
-    if (stroke !== FOR_STROKES.includes(property) && property !== 'color') {
+    // A stroke takes its width and kind; another brick none of a stroke's own
+    if (stroke !== FOR_STROKES.includes(property)) {
       continue;
     }
 
@@ -1205,13 +1219,10 @@ export function inspectorEdits(
       (property === 'align' && frame) ||
       (free && NOT_FOR_FREE_TEXT.includes(property)) ||
       // A picture takes its border, its colour and its angle alone (docs/specs/images.md)
-      (fields.shape === SHAPE_IMAGE &&
-        property !== 'border' &&
-        property !== 'borderWidth' &&
-        property !== 'color') ||
+      (fields.shape === SHAPE_IMAGE && property !== 'border' && property !== 'borderWidth') ||
       (property === 'shape' && value === SHAPE_IMAGE) ||
       // An icon takes its colour alone; no shape becomes one (docs/specs/icon-library.md)
-      (fields.shape === SHAPE_ICON && property !== 'color') ||
+      fields.shape === SHAPE_ICON ||
       (property === 'shape' && value === SHAPE_ICON)
     ) {
       continue;
@@ -1295,6 +1306,42 @@ export function inspectorEdits(
   }
 
   return changes;
+}
+
+// A brick's colours changed (docs/specs/stroke-colour.md), undefined when they are so already:
+// 'color' the whole brick, its border given back to it; 'strokeColor' a border alone, a picture's
+// being its one colour; 'textColor' a text alone, a border that shows and follows it given the
+// colour it had, so it does not move
+function colourChange(
+  fields: BrickFields,
+  property: 'color' | 'strokeColor' | 'textColor',
+  value: number,
+): Partial<BrickFields> | undefined {
+  const own = fields.strokeColor ?? null;
+  const parts = hasStrokeColor(fields.shape);
+
+  if (property === 'strokeColor' && parts) {
+    return lineColorOf(fields) === value ? undefined : { strokeColor: value };
+  }
+
+  // A picture's one colour is its border's; every other brick's is its text's or its line's
+  const picture = fields.shape === SHAPE_IMAGE;
+
+  if ((property === 'textColor' && picture) || (property === 'strokeColor' && !picture)) {
+    return undefined;
+  }
+
+  if (property === 'color' && own !== null) {
+    return { color: value, strokeColor: null };
+  }
+
+  if (fields.color === value) {
+    return undefined;
+  }
+
+  return property === 'textColor' && parts && own === null && fields.border !== BORDER_NONE
+    ? { color: value, strokeColor: fields.color }
+    : { color: value };
 }
 
 // The Angle row's changes (docs/specs/rotation.md, Key functionality 5): 'angle' gives each brick

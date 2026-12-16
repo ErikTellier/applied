@@ -35,15 +35,18 @@ import { STROKE_HIGHLIGHTER, toBase64 } from '@applied/contracts/stroke';
 import { LIVE_INSTANCE_BYTES } from './board-bricks.js';
 import {
   extraFieldsAt,
+  extraIndexAt,
   groupsAt,
   iconNameAt,
   insideAtIndex,
   layoutAtIndex,
   textAt,
+  textColorAt,
   type ChunkIcons,
   type ChunkImages,
   type ChunkInsides,
   type ChunkLayouts,
+  type ChunkTextColors,
   type GroupBlock,
   type TextBlock,
 } from './chunk-load.js';
@@ -60,6 +63,8 @@ import {
   LOCKED_FLAG,
   INSTANCE_BYTES,
   letteringAt,
+  lineColorAt,
+  lineColorOf,
   LOOK_OFFSET,
   lookAt,
   lookHalves,
@@ -100,6 +105,7 @@ export interface BakedChunk {
   insides?: ChunkInsides | undefined;
   layouts?: ChunkLayouts | undefined;
   extras?: ChunkExtras | undefined;
+  textColors?: ChunkTextColors | undefined;
 }
 
 /**
@@ -264,7 +270,7 @@ export class LiveLayer {
         width: hidden?.chunk === chunk ? hidden.width : (floats[at + 2] ?? 0),
         height: hidden?.chunk === chunk ? hidden.height : (floats[at + 3] ?? 0),
         fill: bytes[at * 4 + FILL_OFFSET] ?? 0,
-        color: bytes[at * 4 + FILL_OFFSET + 1] ?? 0,
+        color: textColorAt(bytes, index, chunk.textColors),
         border,
         dashed: dashed === 1,
         // An icon's name is kept apart from the texts (chunk-load.ts)
@@ -290,6 +296,10 @@ export class LiveLayer {
         ...(code >= TEXT_SIZES.length ? { textPx: code } : {}),
         // Absent for today's values, as the server sends them (docs/specs/figma-like-pocs.md)
         ...extraFieldsAt(chunk.extras, index),
+        // Absent for a border that follows its colour (docs/specs/stroke-colour.md)
+        ...(extraIndexAt(chunk.textColors, index) < 0
+          ? {}
+          : { strokeColor: lineColorAt(bytes, index) }),
       };
     }
 
@@ -689,7 +699,8 @@ export function writeLiveInstance(
   instances[at + 3] = fields.height;
   const bytes = new Uint8Array(instances.buffer, at * 4 + FILL_OFFSET, 4);
   bytes[0] = fields.fill;
-  bytes[1] = fields.color;
+  // The line's, as in a chunk's instance; the text's is read from the fields
+  bytes[1] = lineColorOf(fields);
   // A free text's or a frame's style holds a rectangle, its lettering says what it is, as in a
   // chunk; a stroke's says it is drawn apart
   const { free, frame, apart, bits } = shapeBytes(fields.shape);

@@ -1760,7 +1760,7 @@ export class BoardRenderer {
         // Its instances, its ranks (float32, one a brick), its strokes and its shadows
         bytes: instances.byteLength + order.byteLength + strokeBytes + shadowBytes,
       });
-      this.texts.add(next.place, instances, texts, order, next.chunk.extras);
+      this.texts.add(next.place, instances, texts, order, next.chunk.extras, next.chunk.textColors);
       this.chunksVersion += 1;
       // The live bricks it holds hidden in it, before its first frame
       this.live.addChunk({
@@ -1780,6 +1780,7 @@ export class BoardRenderer {
         insides: next.chunk.insides,
         layouts: next.chunk.layouts,
         extras: next.chunk.extras,
+        textColors: next.chunk.textColors,
       });
       // The arrows anchored to its bricks routed from them
       this.editor.arrows.bricksArrived(next.place.cx, next.place.cy, ids, instances);

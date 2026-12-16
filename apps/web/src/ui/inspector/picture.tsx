@@ -72,7 +72,7 @@ export function PicturePanel({ state, edit, actions }: PanelProps): ReactElement
         edit={edit}
         original={actions.onOriginalProportions ?? (() => undefined)}
       />
-      <StrokeSection state={state} edit={edit} colour={state.bordered} styles={false} />
+      <StrokeSection state={state} edit={edit} styles={false} />
       <ShadowSection state={state} edit={edit} />
     </>
   );

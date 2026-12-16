@@ -158,6 +158,7 @@ fn keeps_within_a_bricks_limits() {
             ("shadow", "4294967295"),
             ("sizing", "10"),
             ("image_fit", "1"),
+            ("stroke_color", "254"),
         ];
         for pair in &mut values {
             if pair.0 == column {
@@ -201,6 +202,7 @@ fn keeps_within_a_bricks_limits() {
         ("sizing", "3", "(sizing & 3) < 3"),
         ("sizing", "11", "sizing BETWEEN 0 AND 10"),
         ("image_fit", "2", "image_fit IN (0, 1)"),
+        ("stroke_color", "255", "stroke_color BETWEEN 0 AND 254"),
     ] {
         let message = refused(&connection, &insert(column, value));
         assert!(message.contains(check), "{column}: {message}");

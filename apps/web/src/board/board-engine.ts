@@ -1920,14 +1920,16 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return;
     }
 
-    // The bricks' properties set the bricks, the arrows' the arrows, the colour both
+    // The bricks' properties set the bricks, the arrows' the arrows, the colour (the texts' too)
+    // both
     const changes: EditChange[] =
-      property === 'color'
+      property === 'color' || property === 'textColor'
         ? [
             ...inspectorEdits(picked(), property, value, renderer.measure),
             ...arrowInspectorEdits(pickedArrows(), property, value),
           ]
         : property === 'fill' ||
+            property === 'strokeColor' ||
             property === 'border' ||
             property === 'borderWidth' ||
             property === 'textPx' ||

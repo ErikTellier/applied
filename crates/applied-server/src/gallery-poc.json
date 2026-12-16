@@ -522,6 +522,19 @@
     {
       "op": "add",
       "frame": "phone",
+      "text": "Orbit Studio",
+      "height": 46,
+      "corners": 10,
+      "fill": "#FFFFFF",
+      "color": "#111827",
+      "stroke": { "color": "#D1D5DB", "width": 1 },
+      "textSize": 15,
+      "align": "left",
+      "sizing": { "width": "fill", "height": "fixed" }
+    },
+    {
+      "op": "add",
+      "frame": "phone",
       "text": "Send the link",
       "height": 48,
       "corners": 10,
@@ -539,9 +552,9 @@
       "text": "Continue with Google",
       "height": 48,
       "corners": 10,
-      "fill": "#F3F4F6",
+      "fill": "#FFFFFF",
       "color": "#111827",
-      "stroke": "none",
+      "stroke": { "color": "#D1D5DB", "width": 1 },
       "textSize": 15,
       "font": { "weight": 600 },
       "sizing": { "width": "fill", "height": "fixed" }

@@ -22,7 +22,8 @@ import {
 } from '@applied/contracts/chunk';
 import {
   BORDER_OFFSET,
-  colorAt,
+  lineColorAt,
+  lineColorOf,
   FILL_OFFSET,
   holds,
   INSTANCE_BYTES,
@@ -124,7 +125,7 @@ describe('toGpuLayout', () => {
       ],
       [0, 0, 40.03125, 2047, 7, 6, letteringOf(3, 0, 0), styleOf(2, 1, 0), 0, 6],
     ]);
-    expect(colorAt(new Uint8Array(layout), 1)).toBe(6);
+    expect(lineColorAt(new Uint8Array(layout), 1)).toBe(6);
   });
 
   it('gives the values the chunk decodes to, for a whole chunk', () => {
@@ -206,6 +207,20 @@ describe('toGpuLayout', () => {
 
     expect([0, 1].map((i) => shadowAt(words, i))).toEqual([0, shadow]);
     expect(INSTANCE_BYTES).toBe(32);
+  });
+
+  it('holds the line’s colour, a border’s own where it has one (docs/specs/stroke-colour.md)', () => {
+    const bricks = bricksOf([
+      [0, 0, 100, 60, 0, 1, 0, 0, 5],
+      [200, 0, 100, 60, 0, 1, 0, 0, 5],
+    ]);
+    bricks.strokeColor[1] = 0;
+    const bytes = new Uint8Array(toGpuLayout(decodeChunk(encode(0, 0, bricks))));
+
+    expect([0, 1].map((i) => lineColorAt(bytes, i))).toEqual([5, 0]);
+    expect(lineColorOf({ color: 5 })).toBe(5);
+    expect(lineColorOf({ color: 5, strokeColor: null })).toBe(5);
+    expect(lineColorOf({ color: 5, strokeColor: 0 })).toBe(0);
   });
 
   it('marks a box filled with a picture and a note with its own shadow in the border’s byte (docs/specs/shadow-and-image-fill.md)', () => {

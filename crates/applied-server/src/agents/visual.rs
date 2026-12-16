@@ -11,8 +11,9 @@ use applied_contracts::brick::{
     MAX_SHADOW_OFFSET, MAX_TEXT_PX, MIN_LINE_HEIGHT, MIN_SHADOW_OFFSET, MIN_TEXT_PX, NO_SHADOW,
     Paints, SHAPE_CARD, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE,
     SHAPE_NOTE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, SIZING_FILL, SIZING_FIXED, SIZING_HUG,
-    Shadow, angle_of, angle_step, border_halves, border_of_width, font_of, has_image_fill, hex_of,
-    is_image_hash, pack_shadow, text_of_size, text_size_code, text_units, unpack_shadow,
+    Shadow, angle_of, angle_step, border_halves, border_of_width, font_of, has_image_fill,
+    has_stroke_color, hex_of, is_image_hash, pack_shadow, text_of_size, text_size_code, text_units,
+    unpack_shadow,
 };
 use applied_contracts::change::BrickFields;
 use applied_contracts::layout::{
@@ -412,6 +413,7 @@ pub struct Line {
 /// Args:    connection: in the step's transaction; args: holding a `stroke`, "none" or
 ///          `{ color?, width?, style? }`; min: the least width, in units (0: it may have none)
 /// Returns: it read, None when it is left out; a refusal naming the field and its range
+/// Purpose: a line as any of them takes it; one_colour refuses a second colour where there is one
 pub fn stroke_given(
     connection: &Connection,
     args: &Value,
@@ -433,16 +435,6 @@ pub fn stroke_given(
         .map(|name| color_named(connection, &name))
         .transpose()?;
 
-    // Two colours for the one it has: refused rather than one of them lost
-    if let Some(color) = color
-        && let Some(other) = text_arg(args, "color")?
-        && color_named(connection, &other)? != color
-    {
-        return refuse(
-            "stroke.color: the line and the text have one colour, so it must be the same as color; put the text in a brick of its own for another",
-        );
-    }
-
     Ok(Some(Line {
         color,
         halves: halves_of(stroke, "stroke.width", min)?,
@@ -450,6 +442,26 @@ pub fn stroke_given(
             .map(|style| choice(&style, &LINE_STYLES, "stroke.style"))
             .transpose()?,
     }))
+}
+
+// Two colours given to what has one, an arrow, a picture or a page card (`what`): refused rather
+// than one of them lost. A brick with a border and a text has two (docs/specs/stroke-colour.md)
+fn one_colour(
+    connection: &Connection,
+    args: &Value,
+    line: &Line,
+    what: &str,
+) -> Result<(), ToolError> {
+    if let Some(color) = line.color
+        && let Some(other) = text_arg(args, "color")?
+        && color_named(connection, &other)? != color
+    {
+        return refuse(format!(
+            "stroke.color: {what} has one colour, so it must be the same as color"
+        ));
+    }
+
+    Ok(())
 }
 
 /// halves_of
@@ -476,8 +488,22 @@ fn apply_stroke(
         return refuse("stroke: this brick has no border; color is its colour");
     }
 
-    if let Some(color) = line.color {
-        brick.color = color;
+    // Its border's alone where the text has its own (docs/specs/stroke-colour.md), else the
+    // brick's one colour
+    if has_stroke_color(brick.shape) {
+        brick.stroke_color = line.color.or(brick.stroke_color);
+    } else {
+        one_colour(
+            connection,
+            args,
+            &line,
+            if brick.shape == SHAPE_IMAGE {
+                "a picture"
+            } else {
+                "a page card"
+            },
+        )?;
+        brick.color = line.color.unwrap_or(brick.color);
     }
 
     // A stroke given to a brick without one shows: thin, unless its width is said
@@ -879,7 +905,7 @@ pub fn visual_view(
     value: &mut Map<String, Value>,
 ) {
     look_view(brick, value);
-    stroke_view(brick, value);
+    stroke_view(brick, paints, value);
 
     if !matches!(brick.shape, SHAPE_IMAGE | SHAPE_ICON | SHAPE_STROKE) {
         lettering_view(brick, styles, value);
@@ -960,7 +986,7 @@ fn look_view(brick: &BrickFields, value: &mut Map<String, Value>) {
     }
 }
 
-fn stroke_view(brick: &BrickFields, value: &mut Map<String, Value>) {
+fn stroke_view(brick: &BrickFields, paints: &Paints, value: &mut Map<String, Value>) {
     if matches!(brick.shape, SHAPE_TEXT | SHAPE_ICON | SHAPE_STROKE) {
         return;
     }
@@ -977,12 +1003,17 @@ fn stroke_view(brick: &BrickFields, value: &mut Map<String, Value>) {
         if usual != 0 {
             value.insert("stroke".into(), json!("none"));
         }
-    } else if halves != usual || brick.dotted {
+    } else if halves != usual || brick.dotted || brick.stroke_color.is_some() {
         let style = usize::from(brick.dashed) + usize::from(brick.dotted);
-        value.insert(
-            "stroke".into(),
-            json!({ "width": plain(f64::from(halves) / 2.0), "style": LINE_STYLES[style] }),
-        );
+        let mut stroke =
+            json!({ "width": plain(f64::from(halves) / 2.0), "style": LINE_STYLES[style] });
+
+        // Left out while it follows `color`
+        if let Some(color) = brick.stroke_color {
+            stroke["color"] = color_view(color, paints);
+        }
+
+        value.insert("stroke".into(), stroke);
     }
 }
 
@@ -1031,6 +1062,7 @@ pub fn arrow_visual(
 ) -> Result<Map<String, Value>, ToolError> {
     let mut fields = Map::new();
     let mut line = stroke_given(connection, args, 0.5)?.unwrap_or_default();
+    one_colour(connection, args, &line, "an arrow")?;
 
     if let Some(halves) = halves_of(args, "width", 0.5)? {
         line.halves = Some(halves);

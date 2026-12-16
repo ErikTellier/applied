@@ -118,6 +118,8 @@ fn encodes_each_chunk_to_the_bytes_recorded() {
                 shadow: row["shadow"].as_f64().unwrap_or_default() as u32,
                 sizing: row["sizing"].as_f64().unwrap_or_default() as u8,
                 image_fit: row["imageFit"].as_f64().unwrap_or_default() as u8,
+                // Only in the case of borders' colours (docs/specs/stroke-colour.md)
+                stroke_color: row["strokeColor"].as_u64().map(|color| color as u8),
             });
         }
 
@@ -160,6 +162,8 @@ fn encodes_each_chunk_to_the_bytes_recorded() {
         assert_eq!(decoded.bricks.shadow, bricks.shadow, "{name}");
         assert_eq!(decoded.bricks.sizing, bricks.sizing, "{name}");
         assert_eq!(decoded.bricks.image_fit, bricks.image_fit, "{name}");
+        assert_eq!(decoded.bricks.stroke_color, bricks.stroke_color, "{name}");
+        assert_eq!(decoded.bricks.color, bricks.color, "{name}");
         assert_eq!(decoded.bricks.image, bricks.image, "{name}");
     }
 }
@@ -317,6 +321,9 @@ fn change_json(change: &BoardChange) -> Value {
             if brick.dotted {
                 fields.insert("dotted".into(), json!(true));
             }
+            if let Some(color) = brick.stroke_color {
+                fields.insert("strokeColor".into(), json!(color));
+            }
             Value::Object(change)
         })
         .unwrap(),
@@ -365,6 +372,7 @@ fn change_json(change: &BoardChange) -> Value {
             put("sizing", fields.sizing.map(|v| json!(v)));
             put("imageFit", fields.image_fit.map(|v| json!(v)));
             put("dotted", fields.dotted.map(|v| json!(v)));
+            put("strokeColor", fields.stroke_color.map(|v| json!(v)));
 
             json!({ "op": "update", "id": id, "fields": patch })
         }

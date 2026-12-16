@@ -158,7 +158,18 @@ fn sets_and_reads_back_every_value_of_a_brick() {
             (
                 "box",
                 json!({ "stroke": { "color": "#E5E7EB", "width": 1 } }),
-                json!({ "color": "#E5E7EB", "stroke": { "width": 1, "style": "solid" } }),
+                json!({ "stroke": { "width": 1, "style": "solid", "color": "#E5E7EB" } }),
+            ),
+            // Its border and its text each in its colour (docs/specs/stroke-colour.md)
+            (
+                "box",
+                json!({ "color": "#111827", "stroke": { "color": "#E5E7EB" } }),
+                json!({ "color": "#111827", "stroke": { "width": 1.5, "style": "solid", "color": "#E5E7EB" } }),
+            ),
+            (
+                "note",
+                json!({ "color": "red", "stroke": { "color": "ink", "width": 2 } }),
+                json!({ "color": "red", "stroke": { "width": 2, "style": "solid", "color": "ink" } }),
             ),
             ("box", json!({ "stroke": "none" }), json!(null)),
             ("box", json!({ "angle": 45 }), json!(null)),
@@ -342,10 +353,6 @@ fn refuses_a_value_by_its_field_and_range() {
                 json!({ "stroke": { "style": "wavy" } }),
                 "solid, dashed, dotted",
             ),
-            (
-                json!({ "color": "red", "stroke": { "color": "blue" } }),
-                "stroke.color",
-            ),
             (json!({ "shadow": { "blur": 80 } }), "shadow.blur: 0 to 64"),
             (json!({ "shadow": "huge" }), "small, medium, large"),
             (json!({ "font": { "weight": 450 } }), "400, 500, 600 or 700"),
@@ -386,6 +393,104 @@ fn refuses_a_value_by_its_field_and_range() {
 
         // Nothing of them is left
         assert_eq!(read(&app).await["total"], json!(0));
+    });
+}
+
+// A brick's two colours (docs/specs/stroke-colour.md): `color` alone sets the text and a border
+// that follows it, `stroke.color` the border alone, and what has one colour refuses two
+#[test]
+fn parts_a_borders_colour_from_its_text() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        writing(&app).await;
+        let ids = edit(
+            &app,
+            json!([
+                { "op": "add", "key": "field", "text": "Email", "color": "#6B7280",
+                  "stroke": { "color": "#D1D5DB", "width": 1 } },
+                { "op": "add", "key": "plain", "text": "Plain", "color": "blue" },
+                { "op": "add", "key": "card", "kind": "frame", "text": "Card",
+                  "stroke": { "color": "#E5E7EB" } },
+            ]),
+        )
+        .await;
+        let seen = read(&app).await;
+        holds(
+            of(&seen, "bricks", &ids["field"]),
+            &json!({ "color": "#6B7280", "stroke": { "width": 1, "style": "solid", "color": "#D1D5DB" } }),
+        );
+        // Nothing said of a border that follows
+        assert!(of(&seen, "bricks", &ids["plain"]).get("stroke").is_none());
+        // A frame's title keeps its colour, the line alone is pale
+        holds(
+            of(&seen, "bricks", &ids["card"]),
+            &json!({ "color": "grey", "stroke": { "width": 1.5, "style": "solid", "color": "#E5E7EB" } }),
+        );
+
+        // The text's colour alone leaves a border of its own where it is
+        edit(
+            &app,
+            json!([
+                { "op": "update", "id": ids["field"], "color": "red" },
+                { "op": "update", "id": ids["plain"], "color": "red" },
+            ]),
+        )
+        .await;
+        let after = read(&app).await;
+        holds(
+            of(&after, "bricks", &ids["field"]),
+            &json!({ "color": "red", "stroke": { "width": 1, "style": "solid", "color": "#D1D5DB" } }),
+        );
+        assert!(of(&after, "bricks", &ids["plain"]).get("stroke").is_none());
+
+        // A border given then undone follows again: none and Ink are not the same
+        edit(
+            &app,
+            json!([{ "op": "update", "id": ids["plain"], "stroke": { "color": "ink" } }]),
+        )
+        .await;
+        assert_eq!(
+            of(&read(&app).await, "bricks", &ids["plain"])["stroke"]["color"],
+            json!("ink")
+        );
+        assert_eq!(undo(&app).await, StatusCode::OK);
+        assert_eq!(read(&app).await["bricks"], after["bricks"]);
+
+        // One colour for all: an arrow, a picture
+        let uploaded = {
+            use base64::Engine;
+            let data = base64::engine::general_purpose::STANDARD.encode(picture());
+            ok(&app, "upload_image", json!({ "data": data })).await
+        };
+
+        for (change, words) in [
+            (
+                json!({ "op": "add_arrow", "from": { "x": 0, "y": 0 }, "to": { "x": 90, "y": 0 },
+                        "color": "red", "stroke": { "color": "blue" } }),
+                "an arrow has one colour",
+            ),
+            (
+                json!({ "op": "add", "kind": "picture", "image": uploaded["image"],
+                        "color": "red", "stroke": { "color": "blue" } }),
+                "a picture has one colour",
+            ),
+        ] {
+            let message = refused(&app, change).await;
+            assert!(message.contains(words), "{message}");
+        }
+
+        // A picture's border is its one colour
+        let ids = edit(
+            &app,
+            json!([{ "op": "add", "key": "p", "kind": "picture", "image": uploaded["image"],
+                     "stroke": { "color": "blue" } }]),
+        )
+        .await;
+        holds(
+            of(&read(&app).await, "bricks", &ids["p"]),
+            &json!({ "color": "blue", "stroke": { "width": 1.5, "style": "solid" } }),
+        );
     });
 }
 
@@ -476,8 +581,8 @@ fn draws_a_login_screen_of_nested_frames_in_one_call() {
         holds(
             of(&seen, "bricks", &ids["card"]),
             &json!({
-                "corners": 12, "fill": "white", "color": "#E5E7EB",
-                "stroke": { "width": 1, "style": "solid" },
+                "corners": 12, "fill": "white", "color": "grey",
+                "stroke": { "width": 1, "style": "solid", "color": "#E5E7EB" },
                 "sizing": { "width": "fill", "height": "hug" },
                 "layout": { "mode": "column", "gap": 12, "padding": 20 },
                 "shadow": { "x": 0, "y": 4, "blur": 12, "color": "#1D212626" },

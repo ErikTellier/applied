@@ -80,7 +80,8 @@ None.
   They are now in the look a frame already stored, in the page, the inspector, the thumbnails and
   the agents' tools. A frame without a look stays square, as drawn until now: a stored radius of 0
   and one of 8 are swapped for frames alone (`frameRadius`, `frame_radius`). No slant nor points.
-- **One colour for the border and the text**, as in the app: `stroke.color` is the brick's `color`,
+- **One colour for the border and the text** (no longer: `docs/specs/stroke-colour.md` gives a
+  border its own), as in the app: `stroke.color` is the brick's `color`,
   and giving both with two values is refused. A card with a grey line and dark texts is a frame
   holding free texts; the server's guidance says so. A frame's title takes its line's colour too, so
   it is pale over a pale line.

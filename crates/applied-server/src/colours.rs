@@ -115,7 +115,7 @@ pub fn register_colour(connection: &mut Connection, hex: &str) -> Result<(u8, u3
 /// names_colours
 ///
 /// Args:    body: a batch of changes, as received
-/// Returns: whether one of its `fill` or `color` is a hex or one of the board's own ids: only
+/// Returns: whether one of its `fill`, `color` or `strokeColor` is a hex or one of the board's own ids: only
 /// then is the writer taken to resolve them, so a batch in the theme's colours costs nothing more
 pub fn names_colours(body: &Value) -> bool {
     let Some(changes) = body.get("changes").and_then(Value::as_array) else {
@@ -125,7 +125,7 @@ pub fn names_colours(body: &Value) -> bool {
     changes.iter().any(|change| {
         ["brick", "fields"].iter().any(|record| {
             change.get(record).is_some_and(|fields| {
-                ["fill", "color"].iter().any(|name| {
+                ["fill", "color", "strokeColor"].iter().any(|name| {
                     fields.get(name).is_some_and(|value| {
                         value.is_string()
                             || value
@@ -141,7 +141,7 @@ pub fn names_colours(body: &Value) -> bool {
 /// resolve_colours
 ///
 /// Args:    connection; body: a batch of changes, as received
-/// Returns: nothing; every `fill` or `color` given as a hex replaced by its id (added to the board
+/// Returns: nothing; every `fill`, `color` or `strokeColor` given as a hex replaced by its id (added to the board
 /// when new), every id checked to be the theme's or the board's; a BatchError (400) naming the
 /// field when one is not
 /// Purpose: agents and the page may name a colour by its hex (docs/specs/free-values.md); the
@@ -173,6 +173,8 @@ pub fn resolve_colours_in(connection: &Connection, body: &mut Value) -> Result<(
             for (name, theme) in [
                 ("fill", &applied_contracts::brick::BRICK_FILLS[..]),
                 ("color", &applied_contracts::brick::BRICK_COLORS[..]),
+                // A border's own colour, null for none, which passes (docs/specs/stroke-colour.md)
+                ("strokeColor", &applied_contracts::brick::BRICK_COLORS[..]),
             ] {
                 let Some(value) = fields.get_mut(name) else {
                     continue;
@@ -261,6 +263,18 @@ mod tests {
             error.to_string(),
             "0.fields.fill: not one of the board's colours"
         );
+
+        // A border's own colour is resolved as a line's; null gives it back to the brick's
+        let mut border = json!({ "changes": [
+            { "op": "update", "id": 1, "fields": { "strokeColor": "#3366D6" } },
+            { "op": "update", "id": 2, "fields": { "strokeColor": "#0B5FFF" } },
+            { "op": "update", "id": 3, "fields": { "strokeColor": null } },
+        ] });
+        assert!(names_colours(&border));
+        resolve_colours(&mut connection, &mut border).unwrap();
+        assert_eq!(border["changes"][0]["fields"]["strokeColor"], json!(2));
+        assert_eq!(border["changes"][1]["fields"]["strokeColor"], json!(8));
+        assert_eq!(border["changes"][2]["fields"]["strokeColor"], Value::Null);
 
         // An arrow takes the board's colours as a brick does
         let mut arrow = json!({ "changes": [

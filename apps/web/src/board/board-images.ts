@@ -27,7 +27,14 @@ import {
 import { LIVE_INSTANCE_BYTES } from './board-bricks.js';
 import { PictureFills, type FilledBox } from './board-picture-fills.js';
 import { depthRank, DEPTH_GLSL } from './depth.js';
-import { angleAt, borderHalvesAt, COLOR_OFFSET, INSTANCE_BYTES, shapeAt } from './gpu-layout.js';
+import {
+  angleAt,
+  borderHalvesAt,
+  COLOR_OFFSET,
+  INSTANCE_BYTES,
+  lineColorOf,
+  shapeAt,
+} from './gpu-layout.js';
 import { ImageCache, imageUrl, levelFor, type Loaded } from './image-cache.js';
 import { pictureSpan } from './images.js';
 import { isImage, type BakedChunk, type LiveLayer } from './live-layer.js';
@@ -316,7 +323,7 @@ export class BoardImages {
       item.angle = fields.angle;
       item.rank = depthRank(fields.order, false);
       item.border = borderHalves(fields.border, fields.borderWidth);
-      item.color = fields.color;
+      item.color = lineColorOf(fields);
       item.hash = fields.image;
       item.average = this.averages.get(fields.image) ?? 0xdde1e6;
 

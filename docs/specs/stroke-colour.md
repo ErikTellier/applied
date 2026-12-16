@@ -1,6 +1,6 @@
 # A border's own colour
 
-- **Status:** Approved (2026-12-16) with the recommended answers to the open questions. Not built yet.
+- **Status:** Built (2026-12-16) with the recommended answers to the open questions (see As built).
 - **Depends on:** free values (`docs/specs/free-values.md`), the Figma-like POCs' Storage
   (`docs/specs/figma-like-pocs.md`), the Figma-like inspector (`docs/specs/inspector-figma.md`) and
   the agents' visual settings (`docs/specs/mcp-visual-settings.md`, on its branch, not yet in `dev`).
@@ -191,3 +191,32 @@ All settled on 2026-12-16: the user took the recommended answer to each, as writ
   `seed` option to add), its figures in the commit.
 - The gallery's "Visual POC" page looked at in the running app, with a button and an input field
   drawn as single bricks by the tools.
+
+## As built
+
+- **Where it lives.** The rule per shape is `hasStrokeColor` / `has_stroke_color`. The page's two
+  readings are `lineColorAt` (`gpu-layout.ts`) and `textColorAt` (`chunk-load.ts`, beside the lists
+  it searches); the inspector's two changes are `colourChange` (`inspector-edits.ts`).
+- **In the page's columns** none is 255 (`NO_STROKE_COLOR`), as a typed array holds no null; a
+  brick's fields, the changes, SQLite and Rust keep null.
+- **The inspector's state has a `textColor` too**, which the design did not list: the texts' and the
+  arrows' colour, pictures left out. Without it, a picture selected with boxes would show Mixed in
+  the Text row, whatever was chosen there.
+- **A border not drawn gets no colour** when the text's changes: it follows still, and is given back
+  in the text's new colour. One it already had is kept (Key functionality 5).
+- **The seed** takes `--border-colours <n>`, and the bench a board and a scenario of its own
+  (`BENCH_BORDERS`, port 4338).
+- **The gallery's Visual POC** has an input field and an outlined button, each a single brick.
+- **Criterion 1** was checked by hand, not by an e2e test: the gallery seeded by the version before,
+  opened by it and by this one, at three zooms, asks for the same 26 chunks and gives the same
+  pixels (twice; a first run had one pixel apart, not seen again). `tests/stroke_colour.rs` migrates
+  an older board, and the contracts' tests read a version 21 chunk.
+- **Criterion 2** is tested at 100 % and 400 %, on a brick just changed, reloaded, then baked. 25 %
+  was not tested: at 58 %, in the gallery, it was looked at.
+- **Figures** (2026-12-16, `pnpm bench:quick`): 100 000 borders of their own colour among 1 000 000
+  bricks, median 5.6 ms and no frame dropped, panning and zooming. GPU memory is unchanged
+  (119.7 MB), as are the bytes transferred (27.6 MB) and the first JavaScript (375 KB, 374 before).
+  Undo, stacking and a frame dragged were slower in one run; played three times in turn with the
+  version before, both give the same.
+- **Over the baseline, before this change as after it:** the bytes transferred, the first JavaScript
+  and one chunk's bake (770 ms for 500). The baseline dates from 2026-12-13, before wave 2.

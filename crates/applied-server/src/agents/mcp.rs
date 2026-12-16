@@ -44,8 +44,8 @@ explanations in sticky notes or free texts beside the diagram. Prefer edit_white
 page's own, in units (a box is about 120 × 56); a frame is at most 2 047 units a side, so split a large diagram into several.\n\
 A visual proof of concept (a screen, a slide, a card) is drawn with edit_whiteboard as a designer would in Figma: set_page_style \
 first (background, colours, text styles), then a frame for the screen and frames with a column or row layout nested in it, each \
-brick added into its frame by the frame's key, sized fixed, hug or fill (one that only arranges takes stroke \"none\" and opacity 0). A brick has one colour for its line and its text \
-(color): for a card with a grey line and dark texts, use a frame with corners and a stroke holding free texts. Then \
+brick added into its frame by the frame's key, sized fixed, hug or fill (one that only arranges takes stroke \"none\" and opacity 0). color is a brick's text and, \
+unless stroke.color says another, its border: a button or an input field with a grey line and a dark text is one box with both. Then \
 read_whiteboard to check the boxes it gave.";
 
 /// Tool
@@ -413,7 +413,7 @@ fn color_schema() -> Value {
             { "type": "string", "enum": board::COLOR_NAMES },
             { "type": "string", "pattern": HEX_PATTERN },
         ],
-        "description": "The line's and text's colour: a name, or any colour as #RRGGBB or #RRGGBBAA.",
+        "description": "A colour: a name, or any as #RRGGBB or #RRGGBBAA. A brick's color is its text's, and its border's until stroke.color gives that one its own.",
     })
 }
 
@@ -500,7 +500,7 @@ fn stroke_schema() -> Value {
             "style": line_style_schema(),
         },
         "additionalProperties": false,
-        "description": "The border, or an arrow's line; \"none\" removes a border. Its colour is the brick's color, the text's too.",
+        "description": "The border, or an arrow's line; \"none\" removes a border. Its color is a border's alone, the text keeping the brick's; an arrow, a picture and a page card have one colour for all.",
     })
 }
 

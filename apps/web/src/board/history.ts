@@ -113,6 +113,8 @@ const FIELDS: readonly (keyof BrickFields)[] = [
   'sizing',
   'imageFit',
   'dotted',
+  // A border's own colour (docs/specs/stroke-colour.md): undone as any other change
+  'strokeColor',
 ];
 
 // The value a field has when a brick's fields leave it out: a brick made before the portals has
@@ -131,6 +133,7 @@ const ABSENT: Partial<Record<keyof BrickFields, unknown>> = {
   sizing: 0,
   imageFit: 0,
   dotted: false,
+  strokeColor: null,
 };
 
 const ARROW_FIELDS: readonly (keyof PageArrow)[] = [

@@ -551,6 +551,28 @@ export function hasImageFill(shape: number): boolean {
   return shape === SHAPE_RECTANGLE || shape === SHAPE_ELLIPSE || shape === SHAPE_DIAMOND;
 }
 
+/** A border with no colour of its own (docs/specs/stroke-colour.md), in the columns: it follows the
+ * brick's colour. 255, never a colour stored; a change and the API say null. */
+export const NO_STROKE_COLOR = 255;
+
+/**
+ * hasStrokeColor
+ *
+ * Args:    shape: a brick's
+ * Returns: whether its border may have a colour apart from its text's
+ *          (docs/specs/stroke-colour.md): a brick with both, a box's shape, a note or a frame; the
+ *          others have one colour, `color`
+ */
+export function hasStrokeColor(shape: number): boolean {
+  return (
+    shape === SHAPE_RECTANGLE ||
+    shape === SHAPE_ELLIPSE ||
+    shape === SHAPE_DIAMOND ||
+    shape === SHAPE_NOTE ||
+    shape === SHAPE_FRAME
+  );
+}
+
 /** The largest size of an arrow's label: XL, as its two bits hold (docs/specs/free-text.md). */
 export const MAX_LABEL_TEXT_SIZE = 3;
 
@@ -722,7 +744,10 @@ export const MAX_TEXT_LENGTH = 500;
  *   - x, y:          the top-left corner, in board units
  *   - width, height: the size, in board units (MIN_BRICK_SIDE to MAX_BRICK_SIDE)
  *   - fill:          the index of the fill in BRICK_FILLS
- *   - color:         the index of the colour in BRICK_COLORS (its border and its text)
+ *   - color:         the index of the colour in BRICK_COLORS (its text, and its border unless it
+ *                    has a colour of its own)
+ *   - strokeColor:   its border's own colour, NO_STROKE_COLOR for one that follows `color`
+ *                    (docs/specs/stroke-colour.md)
  *   - border:        BORDER_NONE, BORDER_THIN or BORDER_THICK
  *   - dashed:        DASH_SOLID, DASH_DASHED or DASH_DOTTED: its border's line
  *   - textSize:      the index of the text's size in TEXT_SIZES
@@ -771,6 +796,7 @@ export interface Bricks {
   readonly height: Float32Array<ArrayBuffer>;
   readonly fill: Uint8Array<ArrayBuffer>;
   readonly color: Uint8Array<ArrayBuffer>;
+  readonly strokeColor: Uint8Array<ArrayBuffer>;
   readonly border: Uint8Array<ArrayBuffer>;
   readonly dashed: Uint8Array<ArrayBuffer>;
   readonly textSize: Uint8Array<ArrayBuffer>;
@@ -825,6 +851,7 @@ export function allocateBricks(count: number): Bricks {
     height: new Float32Array(count),
     fill: new Uint8Array(count),
     color: new Uint8Array(count),
+    strokeColor: new Uint8Array(count).fill(NO_STROKE_COLOR),
     border: new Uint8Array(count),
     dashed: new Uint8Array(count),
     textSize: new Uint8Array(count),

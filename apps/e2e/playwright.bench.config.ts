@@ -10,6 +10,7 @@ import {
   BENCH_ICONS,
   BENCH_IMAGES,
   BENCH_LOOKS,
+  BENCH_BORDERS,
   BENCH_SHADOWS,
   BENCH_STROKES,
   serversOf,
@@ -52,5 +53,6 @@ export default defineConfig({
     ...serversOf(BENCH_ICONS),
     ...serversOf(BENCH_LOOKS),
     ...serversOf(BENCH_SHADOWS),
+    ...serversOf(BENCH_BORDERS),
   ],
 });
