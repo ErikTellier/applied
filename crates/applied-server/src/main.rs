@@ -17,12 +17,13 @@ use std::process::ExitCode;
 
 use applied_contracts::arrow::ArrowFields;
 use applied_contracts::brick::Bricks;
+use applied_server::colours::colour_id;
 use applied_server::db::{DbError, migrate, open};
 use applied_server::gallery::{Gallery, forget_gallery, keep_gallery_current, seed_gallery};
 use applied_server::images::{decode_picture, keep_picture};
 use applied_server::seed::{
-    add_icons, add_images, add_looks, add_strokes, generate_arrows, generate_bricks, seed_pictures,
-    turn_bricks,
+    SEED_SHADOW_COLOR, add_fills, add_icons, add_images, add_looks, add_shadows, add_strokes,
+    generate_arrows, generate_bricks, seed_pictures, turn_bricks,
 };
 use applied_server::site::{ServerOptions, start};
 use applied_server::store::{BoardSummary, replace_bricks};
@@ -165,9 +166,11 @@ fn seed(options: HashMap<String, String>) -> Result<(), DbError> {
         // Pictures when asked for (docs/specs/images.md): a few generated, kept as an upload
         // keeps them, then shown by that many bricks
         let images = usize::try_from(number(&options, "images", Some(0))?)?;
+        // Boxes filled with them (docs/specs/shadow-and-image-fill.md), when asked for
+        let fills = usize::try_from(number(&options, "fills", Some(0))?)?;
         let mut pictures = Vec::new();
 
-        if images > 0 {
+        if images > 0 || fills > 0 {
             for (file, name) in seed_pictures() {
                 let picture = decode_picture(&file, "image/png")?;
                 keep_picture(&connection, &picture, &file, &name)?;
@@ -187,6 +190,15 @@ fn seed(options: HashMap<String, String>) -> Result<(), DbError> {
             &mut bricks,
             usize::try_from(number(&options, "looks", Some(0))?)?,
         );
+        add_fills(&mut bricks, fills, &pictures);
+        // Shadows when asked for (docs/specs/shadow-and-image-fill.md), their colour the board's
+        let shadows = usize::try_from(number(&options, "shadows", Some(0))?)?;
+
+        if shadows > 0 {
+            let color = colour_id(&connection, SEED_SHADOW_COLOR, &[])?;
+            add_shadows(&mut bricks, shadows, color);
+        }
+
         let summary = replace_bricks(&mut connection, &bricks, &arrows, &mut print_step)?;
         forget_gallery(&connection)?;
         print_summary(&summary);

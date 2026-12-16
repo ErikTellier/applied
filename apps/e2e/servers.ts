@@ -91,6 +91,8 @@ export const BENCH_IMAGES = stand('bench-images', '4334');
 export const BENCH_ICONS = stand('bench-icons', '4335');
 /** The million bricks again, one in four given a look (docs/specs/shape-settings.md). */
 export const BENCH_LOOKS = stand('bench-looks', '4336');
+/** The million bricks again, with shadows and picture fills (docs/specs/shadow-and-image-fill.md). */
+export const BENCH_SHADOWS = stand('bench-shadows', '4337');
 
 // The server's binary and the built front it serves (turbo builds both before: @applied/server and
 // @applied/web are dependencies)
@@ -113,7 +115,9 @@ const START_TIMEOUT_MS = 120_000;
  *          tests'); arrows: the arrows between neighbours, none by default; strokes: the
  *          strokes among them (docs/specs/pencil.md), none by default; images: the
  *          squares made pictures (docs/specs/images.md); icons: the squares made icons
- *          (docs/specs/icon-library.md), none by default
+ *          (docs/specs/icon-library.md), none by default; looks: the boxes given a look; shadows,
+ *          fills: the boxes given a shadow, and filled with a picture
+ *          (docs/specs/shadow-and-image-fill.md), none by default
  * Returns: once the file holds a board of `count` squares, `arrows` arrows and `strokes`
  * strokes (seed 1), its
  * server still running (it reads the new version at its next request)
@@ -127,8 +131,10 @@ export function seedBoard(
   images = 0,
   icons = 0,
   looks = 0,
+  shadows = 0,
+  fills = 0,
 ): void {
-  execFileSync(SERVER, seedArgs(on, count, arrows, strokes, images, icons, looks), {
+  execFileSync(SERVER, seedArgs(on, count, arrows, strokes, images, icons, looks, shadows, fills), {
     stdio: 'ignore',
   });
 }
@@ -141,6 +147,8 @@ function seedArgs(
   images = 0,
   icons = 0,
   looks = 0,
+  shadows = 0,
+  fills = 0,
 ): string[] {
   return [
     'seed',
@@ -158,6 +166,10 @@ function seedArgs(
     String(icons),
     '--looks',
     String(looks),
+    '--shadows',
+    String(shadows),
+    '--fills',
+    String(fills),
   ];
 }
 

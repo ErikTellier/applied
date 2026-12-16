@@ -75,7 +75,11 @@ None.
 ## As built
 
 The bench is level with `dev` on the same PC, see the plan's As built (`figma-like-pocs.md`, Wave 2).
-Criterion 3 stays open: no scenario has 100 000 shadows nor 400 picture fills yet.
+Criterion 3, on the bench's own board (`BENCH_SHADOWS`: 100 000 shadows and 130 000 picture fills
+among 1 000 000 bricks, 2026-12-16): panning over about 3 000 bricks on screen, median 16.7 ms and
+0.8 % of frames dropped; zooming out and in, 16.7 ms and none. 119 pictures were drawn with their
+texture at the pan's end, the others in their average colour, so 400 textures at once are not
+measured.
 
 - **A pass of its own for the shadows**, rather than the brick shader's note shadow with a wider
   quad: a wider quad and its distances would have been paid by every brick. `shadows.ts` gathers a

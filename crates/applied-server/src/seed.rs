@@ -24,7 +24,7 @@ use applied_contracts::arrow::{
 use applied_contracts::brick::{
     ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT, BORDER_WIDTHS, BRICK_COLORS, BRICK_FILLS, Bricks,
     MIN_BRICK_SIDE, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_NOTE,
-    SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, angle_step, numbered_order,
+    SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, Shadow, angle_step, numbered_order, pack_shadow,
 };
 use applied_contracts::look::{CORNERS_PILL, DEFAULT_LOOK, Look, pack_look};
 use applied_contracts::stroke::{STROKE_FORMAT, STROKE_HIGHLIGHTER, STROKE_PEN, STROKE_WIDTHS};
@@ -524,6 +524,62 @@ pub fn add_looks(bricks: &mut Bricks, count: usize) {
             SEED_SEE_THROUGH
         });
     }
+}
+
+/// The shadow the seed gives: the inspector's Medium one, its colour 0xRRGGBBAA
+pub const SEED_SHADOW_COLOR: u32 = 0x1d21_2626;
+const SEED_SHADOW_Y: i8 = 4;
+const SEED_SHADOW_BLUR: u8 = 12;
+
+/// add_shadows
+///
+/// Args:    bricks: the board's; count: the bricks to give a shadow; color: the board's id of
+///          SEED_SHADOW_COLOR
+/// Purpose: `count` of the boxes (rectangles, ellipses, diamonds), spread evenly over them, given
+/// a drop shadow (docs/specs/shadow-and-image-fill.md, the bench's board)
+pub fn add_shadows(bricks: &mut Bricks, count: usize, color: u8) {
+    let shadow = pack_shadow(Shadow {
+        x: 0,
+        y: SEED_SHADOW_Y,
+        blur: SEED_SHADOW_BLUR,
+        color,
+    });
+
+    for i in spread_boxes(bricks, count) {
+        bricks.shadow[i] = shadow;
+    }
+}
+
+/// add_fills
+///
+/// Args:    bricks: the board's; count: the boxes to fill; pictures: (hash, average colour)
+/// Purpose: `count` of the boxes, spread evenly over them, filled with the pictures in turn, their
+/// shape, size and text kept (docs/specs/shadow-and-image-fill.md, the bench's board)
+pub fn add_fills(bricks: &mut Bricks, count: usize, pictures: &[(String, u32)]) {
+    if pictures.is_empty() {
+        return;
+    }
+
+    for (n, i) in spread_boxes(bricks, count).into_iter().enumerate() {
+        let (hash, average) = &pictures[n % pictures.len()];
+        bricks.image[i] = hash.clone();
+        bricks.image_average[i] = *average;
+    }
+}
+
+// `count` of the bricks that are boxes (rectangles, ellipses, diamonds), spread evenly over them
+fn spread_boxes(bricks: &Bricks, count: usize) -> Vec<usize> {
+    let boxes: Vec<usize> = (0..bricks.len())
+        .filter(|&i| {
+            matches!(
+                bricks.shape[i],
+                SHAPE_RECTANGLE | SHAPE_ELLIPSE | SHAPE_DIAMOND
+            )
+        })
+        .collect();
+    let count = count.min(boxes.len());
+
+    (0..count).map(|n| boxes[n * boxes.len() / count]).collect()
 }
 
 /// turn_bricks

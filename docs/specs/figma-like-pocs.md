@@ -189,8 +189,17 @@ same files.
   - 100 000 arrows around 100 %: the PC goes from a fast mode (about 1 % of frames dropped) to a slow
     one (43 to 50 %) for a reason not found, `dev` as the branches. Level in the fast mode.
   - A layout's child drawn in 17 to 21 ms (`dev` 19 to 20), a paste in 20 to 25 ms (`dev` 18 to 21).
-  - The merged result has not been benched. `baseline.json` is not updated.
-- **Not measured:** 100 000 shadows, 400 picture fills, a page of the four families zoomed out: no
-  scenario has them yet.
+  - The merged result, benched on 2026-12-16 (`docs/bench/2026-12-16.md`), then its openings played
+    in turn with `dev` before the wave, three rounds: 60 frames a second at 1 000 000 bricks in every
+    scenario but the 100 000 arrows one; opening 1 000 000 in 562 to 938 ms (`dev` before: 756 to
+    793 ms), 10 000 in 158 to 171 ms (145 to 154 ms). A chunk's bake goes from a fast mode (679 to
+    802 ms) to a slow one (1.7 to 1.9 s) on both, as the arrows do.
+  - **1.8 MB more transferred at 1 000 000:** the preview, seen through since the pages have a
+    background (`page-settings.md`), compresses less (5 987 KB, 4 286 KB before). It is past the
+    baseline's tolerance for bytes (5 %). `baseline.json` is not updated.
+- **Shadows and picture fills** have their scenario (`pnpm bench -- -g shadow-and-image`): 100 000
+  shadows and 130 000 picture fills among 1 000 000 bricks, 0.8 % of frames dropped panning, none
+  zooming.
+- **Not measured:** a page of the four families zoomed out: no scenario has it yet.
 - **Left for later:** a text in the default ink stays dark on a dark page; `pnpm fixtures` drops the
   figures of `looks.json`; a brick pressed before its first bake may not follow the pointer.

@@ -41,6 +41,7 @@ import {
   BENCH_ICONS,
   BENCH_IMAGES,
   BENCH_LOOKS,
+  BENCH_SHADOWS,
   BENCH_STROKES,
   seedBoard,
   type Stand,
@@ -78,6 +79,10 @@ const BENCH_IMAGE_COUNT = 10_000;
 const BENCH_ICON_COUNT = 10_000;
 // The bricks given a look on the looks' board, one in four (docs/specs/shape-settings.md)
 const BENCH_LOOK_COUNT = 250_000;
+// The boxes with a shadow, and those filled with a picture: about 400 of the 3 000 bricks on screen
+// at the pan's zoom (docs/specs/shadow-and-image-fill.md, criterion 3)
+const BENCH_SHADOW_COUNT = 100_000;
+const BENCH_FILL_COUNT = 130_000;
 const ICON_QUERY = 'database';
 const TEXTURE_BUDGET_BYTES = 256 * 1024 * 1024;
 const DRAWN_POINTS = 600;
@@ -197,6 +202,8 @@ async function ensureBoard(
   images = 0,
   icons = 0,
   looks = 0,
+  shadows = 0,
+  fills = 0,
 ): Promise<void> {
   const response = await fetch(`${on.apiUrl}/v1/board`);
   // A board the API cannot describe (baked by an older seed) is seeded again too
@@ -216,9 +223,11 @@ async function ensureBoard(
     (arrows > 0 && !(await currentArrows(on, board))) ||
     (images > 0 && (await imagesOf(on)) !== images) ||
     (icons > 0 && (await shapesOf(on, 8)) !== icons) ||
-    (looks > 0 && (await looksOf(on)) !== looks)
+    (looks > 0 && (await looksOf(on)) !== looks) ||
+    (shadows > 0 && (await shadowsOf(on)) !== shadows) ||
+    (fills > 0 && (await fillsOf(on)) !== fills)
   ) {
-    seedBoard(count, on, arrows, strokes, images, icons, looks);
+    seedBoard(count, on, arrows, strokes, images, icons, looks, shadows, fills);
   }
 }
 
@@ -236,6 +245,26 @@ async function shapesOf(on: Stand, shape: number): Promise<number> {
 async function looksOf(on: Stand): Promise<number> {
   const [row] = await query<{ count: number }>(
     'SELECT count(*) AS count FROM brick WHERE look != 0',
+    [],
+    on.database,
+  );
+  return row?.count ?? 0;
+}
+
+// The bricks with a shadow, and the boxes filled with a picture, on the stand's board
+// (docs/specs/shadow-and-image-fill.md)
+async function shadowsOf(on: Stand): Promise<number> {
+  const [row] = await query<{ count: number }>(
+    'SELECT count(*) AS count FROM brick WHERE shadow != 0',
+    [],
+    on.database,
+  );
+  return row?.count ?? 0;
+}
+
+async function fillsOf(on: Stand): Promise<number> {
+  const [row] = await query<{ count: number }>(
+    "SELECT count(*) AS count FROM brick WHERE shape != 7 AND coalesce(image, '') != ''",
     [],
     on.database,
   );
@@ -4315,6 +4344,35 @@ test('shape-settings.md: panning and zooming over 1 000 000 bricks, one in four 
     'looks: zooming out and in over them',
     describeFrames(zoomed),
     framesOf('looks-zoom', zoomed),
+  );
+  expectSmooth(zoomed);
+});
+
+test('shadow-and-image-fill.md 3: panning and zooming over 100 000 shadows and 130 000 picture fills among 1 000 000', async ({
+  page,
+}, testInfo) => {
+  await ensureBoard(BENCH_SHADOWS, 1_000_000, 0, 0, 0, 0, 0, BENCH_SHADOW_COUNT, BENCH_FILL_COUNT);
+  await warmUp(page, BENCH_SHADOWS);
+
+  // About 3 000 bricks on screen, some 300 of them with a shadow and 400 filled with a picture
+  // drawn with its texture: a pan, then the zoom out and in over them
+  const shrunk = Math.log(BOARD_SHRINK) / WHEEL_ZOOM_PER_PIXEL;
+  const panned = await play(page, -Math.round(ZOOM_TEN_TIMES_PX * 1.25 + shrunk), false, 0);
+  const textured = Number(await page.locator('[data-stat="images"]').getAttribute('data-textured'));
+  record(
+    testInfo,
+    'shadows: panning, about 3 000 on screen, 10 % with a shadow and 13 % filled with a picture',
+    `${describeFrames(panned)}, ${String(textured)} textured`,
+    framesOf('shadows-pan', panned),
+  );
+  expectSmooth(panned);
+  expect.soft(textured).toBeGreaterThan(0);
+  const zoomed = await play(page, 0);
+  record(
+    testInfo,
+    'shadows: zooming out and in over them',
+    describeFrames(zoomed),
+    framesOf('shadows-zoom', zoomed),
   );
   expectSmooth(zoomed);
 });
