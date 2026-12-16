@@ -86,7 +86,12 @@ test('zooms toward the pointer with Ctrl, the point under it staying under it', 
 });
 
 test('keeps the centre of the view when the window is resized', async ({ page }) => {
-  const before = await readStats(page);
+  // Moved first: a page still as it opened is shown whole again instead (board-opening.spec.ts)
+  const opened = await readStats(page);
+  const frame = await boardFrame(page);
+  const y = frame.y + 150;
+  await dragView(page, { x: frame.x + 100, y }, { x: frame.x + 300, y });
+  const before = await statsChangedFrom(page, opened);
   const canvas = page.locator('canvas');
   const style = await canvas.getAttribute('style');
 
