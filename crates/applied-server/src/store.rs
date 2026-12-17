@@ -411,16 +411,16 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
     );
     // The project's sections and pages (docs/specs/notebook.md)
     body.insert("notebook".into(), notebook_json(&transaction)?);
+    // The board's own colours (docs/specs/free-values.md)
+    body.insert(
+        "colours".into(),
+        crate::colours::colours_json(&transaction)?,
+    );
     // The remarks' revision (docs/specs/variables-and-prefabs.md, step 7): a page reads its
     // remarks again when it grows
     body.insert(
         "remarksRev".into(),
         json!(crate::remarks::remark_rev(&transaction)?),
-    );
-    // The board's own colours (docs/specs/free-values.md)
-    body.insert(
-        "colours".into(),
-        crate::colours::colours_json(&transaction)?,
     );
     let colours: i64 =
         transaction.query_row(&format!("SELECT {COLOURS_SQL}"), [], |row| row.get(0))?;
