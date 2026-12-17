@@ -3,6 +3,7 @@
 // the page's copies, what the inspector shows of a brick, and a copy's actions with what undoes
 // them. A route that cannot answer throws: the caller keeps what it shows.
 import type { BrickFields } from '@applied/contracts/change';
+import type { Link, PlayEvent } from '../board/play.js';
 
 /**
  * Prefab
@@ -51,7 +52,8 @@ export interface TemplateBrick {
  * PartInfo
  *
  * Usage:  what the inspector shows of a brick: a copy's (its frame, prefab, variant, original, its
- * changes, each brick changed with its fields and what gives each back), an original's, or none.
+ * changes, each brick changed with its fields and what gives each back, its links in Play apart: as
+ * they are, and the original's), an original's, or none.
  */
 export type PartInfo =
   | {
@@ -63,16 +65,23 @@ export type PartInfo =
       original: number;
       originalPage: number;
       changes: number;
-      changed: { brick: number; fields: string[]; back: Record<string, Partial<BrickFields>> }[];
+      changed: {
+        brick: number;
+        fields: string[];
+        back: Record<string, Partial<BrickFields>>;
+        links?: Partial<Record<PlayEvent, { now: Link | null; back: Link | null }>>;
+      }[];
     }
   | { role: 'original'; brick: number; prefab: Prefab | null; variant: string[] }
   | { role: 'none' };
 
-/** What undoes a copy's action: its links, its marks, the original's bricks as they were. */
+/** What undoes a copy's action: its links, its marks, the original's bricks and their links in Play as
+ * they were. */
 export interface PrefabUndo {
   parts?: number[][];
   marks?: number[][];
   changes?: unknown[];
+  links?: unknown[];
 }
 
 // A request's JSON, thrown on an answer that is no success, with the API's message

@@ -120,6 +120,9 @@ const PLAIN_ARROW = {
   name: '',
 };
 
+// A brick's state under what Play lays over it: its live state, or its baked copy alone, or nothing
+type Under = { kind: 'live'; fields: BrickFields | null } | { kind: 'baked' } | { kind: 'none' };
+
 /**
  * HiddenIds
  *
@@ -147,6 +150,8 @@ export class BoardEditor {
   private readonly held = new Set<string>();
   // The bricks held, whose text is open: they stay in the live layer, even once baked
   private readonly pinned = new Set<string>();
+  // The bricks Play draws otherwise than the board has them (lay), with what is under
+  private readonly laid = new Map<string, Under>();
   // The ids the API gave the bricks created here, by their references
   private readonly identified = new Map<string, number>();
   // And the references they were created by, by their ids
@@ -221,6 +226,13 @@ export class BoardEditor {
       {
         stateOf: (key) => {
           const brick = this.layer.get(key);
+          const under = this.laid.get(key);
+
+          // What Play lays over a brick is never sent
+          if (brick && under?.kind === 'live') {
+            return { id: brick.id, fields: this.sentFields(under.fields) };
+          }
+
           // A brick gliding is saved at its place, not where it is drawn
           const final = this.glide?.items.get(key);
           return brick
@@ -229,6 +241,7 @@ export class BoardEditor {
         },
         arrowChangeOf: (key) => this.arrowChangeOf(key),
         partOf: (key) => this.prefabs.pendingOf(key),
+        linksOf: (key) => this.prefabs.linksOf(key),
         saved: (keys, seq, ids) => {
           this.lost = false;
           this.saved(keys, seq, ids);
@@ -933,7 +946,8 @@ export class BoardEditor {
    * carryPart
    *
    * Args:    from: the key of a brick deleted; to: the reference it is made again under
-   * Purpose: a brick of a copy made again by an undo is a brick of that copy again
+   * Purpose: a brick of a copy made again by an undo is a brick of that copy again, and any brick has
+   *          its links again
    */
   carryPart(from: string, to: string): void {
     const id = this.idOf(from);
@@ -944,6 +958,67 @@ export class BoardEditor {
     if (source !== undefined) {
       this.prefabs.expect(to, source);
     }
+
+    if (id !== undefined) {
+      this.prefabs.expectLinks(to, id);
+    }
+  }
+
+  /**
+   * lay
+   *
+   * Args:    bricks: what Play shows otherwise than the board has it (docs/specs/variables-and-prefabs.md,
+   *          item 35), by key: `#id`, or a key of Play's own for a brick the board has not; null for one
+   *          not shown
+   * Purpose: drawn at the next frame, and nothing queued, recorded nor sent; what an earlier call laid
+   *          and this one does not is as the board has it again, so an empty map takes all of it away
+   */
+  lay(bricks: ReadonlyMap<string, BrickFields | null>): void {
+    const next = new Map<string, BrickFields | null>();
+
+    for (const [key, fields] of bricks) {
+      const live = key.startsWith('#') ? this.layer.byIdOf(Number(key.slice(1))) : undefined;
+      next.set(live?.key ?? key, fields);
+    }
+
+    for (const [key, under] of this.laid) {
+      if (next.has(key)) {
+        continue;
+      }
+
+      const was = this.fieldsOf(key);
+      this.laid.delete(key);
+
+      if (under.kind === 'live') {
+        this.layer.put(key, this.layer.get(key)?.id, under.fields, 0);
+      } else {
+        this.layer.remove(key);
+      }
+
+      this.touch(key);
+      this.passed(key, was, this.fieldsOf(key) ?? null);
+    }
+
+    for (const [key, fields] of next) {
+      const brick = this.layer.get(key);
+      const id = brick ? brick.id : key.startsWith('#') ? Number(key.slice(1)) : undefined;
+
+      if (!this.laid.has(key)) {
+        this.laid.set(
+          key,
+          brick
+            ? { kind: 'live', fields: brick.fields }
+            : { kind: id === undefined ? 'none' : 'baked' },
+        );
+      }
+
+      const was = this.fieldsOf(key);
+      this.layer.put(key, id, fields, 0);
+      this.touch(key);
+      this.passed(key, was, fields);
+    }
+
+    this.onChange();
   }
 
   /**
@@ -1140,6 +1215,14 @@ export class BoardEditor {
       }
 
       const key = brick?.key ?? keyOf(change.id);
+
+      // Under what Play lays over it: seen once Play closes
+      if (brick && this.laid.has(key)) {
+        this.laid.set(key, { kind: 'live', fields: change.brick });
+        this.layer.put(key, change.id, brick.fields, change.seq);
+        continue;
+      }
+
       const was = this.fieldsOf(key);
       this.layer.put(key, change.id, change.brick, change.seq);
       this.noteOrder(change.brick?.order);
@@ -1185,7 +1268,8 @@ export class BoardEditor {
         brick.seq > 0 &&
         brick.seq <= baked &&
         !this.queue.has(brick.key) &&
-        !this.pinned.has(brick.key)
+        !this.pinned.has(brick.key) &&
+        !this.laid.has(brick.key)
       ) {
         this.layer.remove(brick.key);
         this.bases.delete(brick.key);
@@ -1811,6 +1895,11 @@ export class BoardEditor {
       this.touch(key);
 
       if (!base || !brick) {
+        continue;
+      }
+
+      if (this.laid.has(key)) {
+        this.laid.set(key, base);
         continue;
       }
 

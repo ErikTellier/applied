@@ -98,6 +98,52 @@ describe('BoardEditor', () => {
     expect(editor.live).toBe(0);
   });
 
+  it('lays Play’s bricks over the page’s, sends none of them, and takes them all away', async () => {
+    const layer = new LiveLayer();
+    layer.addChunk(chunk());
+    const send = vi.fn(() => Promise.resolve({ seq: 8, ids: { made: 5 } }));
+    const editor = new BoardEditor(layer, send, timers);
+    const made = { ...BAKED, x: 700, order: 9 };
+
+    // A change not saved yet, drawn otherwise by Play before it is sent
+    editor.apply([{ op: 'create', ref: 'made', brick: made }]);
+    editor.lay(
+      new Map([
+        [keyOf(3), { ...BAKED, fill: 7 }],
+        ['made', null],
+        ['play:3.40', { ...BAKED, parent: 3 }],
+      ]),
+    );
+
+    expect(editor.fieldsOf(keyOf(3))?.fill).toBe(7);
+    expect(editor.fieldsOf('made')).toBeUndefined();
+    expect(editor.childrenOf(keyOf(3))).toEqual(['play:3.40']);
+    expect(editor.pending).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(SEND_EVERY_MS);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith([{ op: 'create', ref: 'made', brick: made }]);
+
+    // Another page's change and a bake meanwhile: what Play shows stays, the change is under it
+    editor.sync(described([{ id: 3, seq: 9, brick: { ...BAKED, text: 'cd' } }]));
+    editor.settle(8, true);
+    expect(editor.fieldsOf(keyOf(3))).toEqual({ ...BAKED, fill: 7 });
+
+    // Laid again with less, then nothing: the board as it is
+    editor.lay(new Map([[keyOf(5), { ...made, fill: 6 }]]));
+    expect(editor.fieldsOf('made')?.fill).toBe(6);
+    expect(editor.fieldsOf('play:3.40')).toBeUndefined();
+    editor.lay(new Map());
+    expect(editor.fieldsOf(keyOf(3))).toEqual({ ...BAKED, text: 'cd' });
+    expect(editor.fieldsOf('made')).toEqual(made);
+    expect(editor.childrenOf(keyOf(3))).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(SEND_EVERY_MS * 4);
+    expect(send).toHaveBeenCalledTimes(1);
+    editor.settle(9, true);
+    expect(editor.live).toBe(0);
+  });
+
   it('gives a brick’s state now: live, baked, or none once deleted', () => {
     const layer = new LiveLayer();
     layer.addChunk(chunk());

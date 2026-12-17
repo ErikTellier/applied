@@ -13,7 +13,8 @@ import type { PageParts } from '../api/prefabs.js';
  * PART_FIELDS
  *
  * The fields a copy may change, one bit each, as the server numbers them (prefabs.rs, FIELDS):
- * "place" is a brick's place from its copy's corner, "size" its width and height.
+ * "place" is a brick's place from its copy's corner, "size" its width and height. The last two are its
+ * links in Play, which are no fields of the brick: the server alone carries and compares them.
  */
 export const PART_FIELDS = [
   'place',
@@ -43,6 +44,8 @@ export const PART_FIELDS = [
   'styleMore',
   'hidden',
   'name',
+  'pressLink',
+  'hoverLink',
 ] as const;
 
 export type PartField = (typeof PART_FIELDS)[number];
@@ -75,6 +78,8 @@ const FIELD_KEYS: Record<Exclude<PartField, 'place'>, readonly (keyof BrickField
   styleMore: ['styleMore'],
   hidden: ['hidden'],
   name: ['name'],
+  pressLink: [],
+  hoverLink: [],
 };
 
 // The value a field has when a brick leaves it out
@@ -265,6 +270,12 @@ export class PrefabParts {
   private pending = new Map<string, number>();
   // The parts created here and saved, by their ids, until the server's next list has them
   private readonly fresh = new Map<number, number>();
+  private linked = new Map<string, number>();
+
+  /** Whether the page holds a copy or an original. */
+  get any(): boolean {
+    return this.parts.size + this.originals.size > 0;
+  }
 
   /** How many copies' bricks the page holds. */
   get size(): number {
@@ -363,9 +374,29 @@ export class PrefabParts {
     }
   }
 
-  /** A brick created as a part of a copy: the original's brick it follows, until it is sent. */
-  expect(reference: string, source: number): void {
+  /**
+   * expect
+   *
+   * Args:    reference: a brick created as a part of a copy; source: the original's brick it follows;
+   *          from: the brick it was copied from, whose links it takes, none for its original's
+   * Purpose: kept until it is sent
+   */
+  expect(reference: string, source: number, from?: number): void {
     this.pending.set(reference, source);
+
+    if (from !== undefined && from !== source) {
+      this.linked.set(reference, from);
+    }
+  }
+
+  /** Any brick created that takes another's links: one an undo makes again, until it is sent. */
+  expectLinks(reference: string, from: number): void {
+    this.linked.set(reference, from);
+  }
+
+  /** The brick whose links a brick created takes, undefined for none. */
+  linksOf(reference: string): number | undefined {
+    return this.linked.get(reference);
   }
 
   /** The original's brick a brick created follows, undefined for any other. */
@@ -381,6 +412,8 @@ export class PrefabParts {
       this.pending.delete(reference);
       this.fresh.set(id, source);
     }
+
+    this.linked.delete(reference);
   }
 
   /**

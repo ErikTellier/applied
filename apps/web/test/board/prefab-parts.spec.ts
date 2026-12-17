@@ -178,6 +178,28 @@ describe('lockedContent', () => {
   });
 });
 
+describe('the links of the bricks created', () => {
+  it('are those of the brick each was copied from, until it is sent', () => {
+    const parts = page();
+
+    // A copy placed has its original's links, a copy duplicated its own
+    parts.expect('placed', 11);
+    parts.expect('again', 11, 21);
+    parts.expectLinks('undone', 5);
+
+    expect(parts.linksOf('placed')).toBeUndefined();
+    expect(parts.linksOf('again')).toBe(21);
+    expect(parts.pendingOf('again')).toBe(11);
+    expect(parts.linksOf('undone')).toBe(5);
+    expect(parts.pendingOf('undone')).toBeUndefined();
+  });
+
+  it('are counted as a change of the copy, and are no fields of the brick', () => {
+    expect(fieldsOfMask(bit('pressLink'))).toEqual(['pressLink']);
+    expect(PART_FIELDS.indexOf('hoverLink')).toBe(28);
+  });
+});
+
 describe('the clipboard', () => {
   it('carries which bricks are a copy’s, and what each follows', () => {
     const text = toClipboard(

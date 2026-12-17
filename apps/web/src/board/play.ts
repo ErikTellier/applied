@@ -1,12 +1,14 @@
 // Playing the screens (docs/specs/variables-and-prefabs.md, step 5), apart from PixiJS and the DOM so
 // it is unit tested without a GPU: the links as the server gives them, the session of a Play (the
 // screen shown, the screens before it for Back, the frames opened over it), how far a frame may
-// scroll, where a frame opened over another lies, what a transition shows at each moment, and which
-// link a press meets. Nothing here is sent anywhere: a Play changes nothing of the board.
+// scroll, where a frame opened over another lies, what a transition shows at each moment, which link a
+// press meets, and the variants switched with what they lay over the page. Nothing here is sent
+// anywhere: a Play changes nothing of the board.
+import type { BrickFields } from '@applied/contracts/change';
 import type { ScrollAxes } from '@applied/contracts/layout-more';
 import type { Rect } from './rect.js';
 
-/** What a link does (the server's `brick_action`): "variant" is the prefabs'. */
+/** What a link does (the server's `brick_action`): "variant" changes the prefab's copy holding it. */
 export type PlayAction = 'screen' | 'overlay' | 'close' | 'back' | 'variant' | 'page';
 
 /** The actions, in the order the inspector lists them. */
@@ -42,22 +44,24 @@ export type PlayEvent = 'press' | 'hover';
  * Link
  *
  * Usage:  a link as it is written: what it does, its target (a frame's id for a screen or a frame
- *         opened over, a page's id for a page), how its screen comes and in how long, the variant
- *         chosen by "change a variant".
+ *         opened over, a page's id for a page), how its screen comes and in how long; for "change a
+ *         variant", the values the prefab's properties take, those left out kept as they are.
  */
 export interface Link {
   action: PlayAction;
   target?: number | undefined;
   transition?: Transition | undefined;
   duration?: number | undefined;
-  value?: string | undefined;
+  variant?: Record<string, string> | undefined;
 }
 
 /**
  * PlayLink
  *
  * Usage:  a link as GET /v1/play reads it: its object, its event, the page the object is on, and
- *         for a frame's target its box and page; `broken` once its target is deleted.
+ *         for a frame's target its box and page; for a variant, the copy or the original it changes
+ *         (`instance`) and the original that is then shown; `broken` once its target is deleted, or
+ *         no prefab holding the object has the variant.
  */
 export interface PlayLink extends Link {
   brick: number;
@@ -65,6 +69,8 @@ export interface PlayLink extends Link {
   page?: number | undefined;
   box?: { x: number; y: number; width: number; height: number } | undefined;
   targetPage?: number | undefined;
+  instance?: number | undefined;
+  original?: number | undefined;
   broken?: boolean | undefined;
 }
 
@@ -81,23 +87,35 @@ export interface PlayData {
 /** No link, no start: a board that uses none of it. */
 export const NO_PLAY: PlayData = { links: [], starts: {} };
 
+const NO_NAMES: ReadonlyMap<number, string> = new Map();
+
 /**
  * LinkIndex
  *
- * Usage:  the links by their object: new LinkIndex(data), then of(id).
+ * Usage:  the links by their object: new LinkIndex(data), then of(id) or at(key). `names` are the
+ *         keys of the objects that only Play shows, by the ids the links give them.
  */
 export class LinkIndex {
   readonly data: PlayData;
-  private readonly byBrick = new Map<number, { press?: PlayLink; hover?: PlayLink }>();
+  private readonly byKey = new Map<string, { press?: PlayLink; hover?: PlayLink }>();
 
-  constructor(data: PlayData) {
+  constructor(
+    data: PlayData,
+    private readonly names: ReadonlyMap<number, string> = NO_NAMES,
+  ) {
     this.data = data;
 
     for (const link of data.links) {
-      const entry = this.byBrick.get(link.brick) ?? {};
+      const key = this.keyOf(link.brick);
+      const entry = this.byKey.get(key) ?? {};
       entry[link.event] = link;
-      this.byBrick.set(link.brick, entry);
+      this.byKey.set(key, entry);
     }
+  }
+
+  /** An object's key on the page, by the id its links give it. */
+  keyOf(brick: number): string {
+    return this.names.get(brick) ?? `#${String(brick)}`;
   }
 
   /**
@@ -107,12 +125,17 @@ export class LinkIndex {
    * Returns: its links by event, none for most
    */
   of(brick: number): { press?: PlayLink; hover?: PlayLink } | undefined {
-    return this.byBrick.get(brick);
+    return this.at(this.keyOf(brick));
   }
 
-  /** The objects that have a link. */
-  get bricks(): IterableIterator<number> {
-    return this.byBrick.keys();
+  /** The links of the object of a key, as of() gives them. */
+  at(key: string): { press?: PlayLink; hover?: PlayLink } | undefined {
+    return this.byKey.get(key);
+  }
+
+  /** The keys of the objects that have a link. */
+  get keys(): IterableIterator<string> {
+    return this.byKey.keys();
   }
 
   /**
@@ -130,19 +153,77 @@ export class LinkIndex {
  * isPlayable
  *
  * Args:    link: one
- * Returns: whether Play takes it: it is not broken, and its action is one this lane plays ("change
- *          a variant" is joined with the prefabs)
+ * Returns: whether Play takes it: it leads somewhere
  */
 export function isPlayable(link: PlayLink | undefined): link is PlayLink {
-  return link !== undefined && link.broken !== true && link.action !== 'variant';
+  return (
+    link !== undefined &&
+    link.broken !== true &&
+    (link.action !== 'variant' || (link.instance !== undefined && link.original !== undefined))
+  );
+}
+
+// What the key of a brick that only Play shows starts with
+const SHOWN = 'play:';
+
+/**
+ * VariantsShown
+ *
+ * Usage:  what GET /v1/play/variants gives for the variants switched: the bricks that differ from the
+ *         board's (null for one no longer there; `path` for one the board has not, which stays the
+ *         same however often it is asked, as its id may not), and every link as it then is.
+ */
+export interface VariantsShown {
+  bricks: { id: number; brick: Partial<BrickFields> | null; path?: number[] | undefined }[];
+  links: PlayLink[];
+}
+
+/**
+ * laidOver
+ *
+ * Args:    shown: the variants switched, as the server gives them
+ * Returns: the bricks to lay over the page, by key (`#id`, or a key of Play's own for one the board
+ *          has not), null for one hidden; and those keys by the ids the links name them by
+ */
+export function laidOver(shown: VariantsShown): {
+  bricks: Map<string, BrickFields | null>;
+  names: Map<number, string>;
+} {
+  const names = new Map<number, string>();
+
+  for (const { id, path } of shown.bricks) {
+    if (path) {
+      names.set(id, `${SHOWN}${path.join('.')}`);
+    }
+  }
+
+  const bricks = new Map<string, BrickFields | null>();
+
+  for (const { id, brick } of shown.bricks) {
+    const parent = typeof brick?.parent === 'number' ? names.get(brick.parent) : undefined;
+    bricks.set(
+      names.get(id) ?? `#${String(id)}`,
+      brick &&
+        // What the server leaves out when it is empty (agents/journal.rs, brick_json)
+        ({
+          points: '',
+          image: '',
+          ...brick,
+          ...(parent === undefined ? {} : { parent }),
+        } as BrickFields),
+    );
+  }
+
+  return { bricks, names };
 }
 
 /**
  * PlaySession
  *
- * Usage:  the screens of one Play: new PlaySession(start), then go(), open(), close(), back() and
- *         restart() as links are taken; `screen` and `overlays` say what is shown. Back closes the
- *         frame opened last, else goes to the screen before.
+ * Usage:  the screens of one Play: new PlaySession(start), then go(), open(), close(), back(),
+ *         show() and restart() as links are taken; `screen`, `overlays` and `switches` say what is
+ *         shown. Back closes the frame opened last, else goes to the screen before; the variants
+ *         switched stay so until restart().
  */
 export class PlaySession {
   readonly start: string;
@@ -150,6 +231,8 @@ export class PlaySession {
   /** The frames opened over the screen, the last on top. */
   readonly overlays: string[] = [];
   private readonly before: string[] = [];
+  // The copies and originals switched, as the server names them, each with the original it shows
+  private readonly variants = new Map<string, number>();
 
   constructor(start: string) {
     this.start = start;
@@ -223,15 +306,35 @@ export class PlaySession {
     return 'went';
   }
 
+  /** The variants switched, as GET /v1/play/variants takes them; empty for none. */
+  get switches(): string {
+    return [...this.variants]
+      .map(([instance, original]) => `${instance}:${String(original)}`)
+      .join(',');
+  }
+
+  /**
+   * show
+   *
+   * Args:    instance: a copy's or an original's frame, by its key; original: the variant it shows
+   * Purpose: it shows that variant from now on
+   */
+  show(instance: string, original: number): void {
+    const name = instance.startsWith(SHOWN) ? instance.slice(SHOWN.length) : instance.slice(1);
+    this.variants.set(name, original);
+  }
+
   /**
    * restart
    *
-   * Purpose: back to the first screen, nothing opened over it, nothing to go back to
+   * Purpose: back to the first screen, nothing opened over it, nothing to go back to, no variant
+   *          switched
    */
   restart(): void {
     this.screen = this.start;
     this.overlays.length = 0;
     this.before.length = 0;
+    this.variants.clear();
   }
 }
 

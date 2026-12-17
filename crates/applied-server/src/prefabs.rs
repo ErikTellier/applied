@@ -10,7 +10,8 @@
 // the same transaction, their layout frames placed again as an agent's change places them
 // (agents/layout.rs). A copy within an original carries on to that original's copies, five levels
 // at most. Undo needs nothing of its own: the page's undo changes the original back, and the change
-// is carried as the first one was.
+// is carried as the first one was. The links of Play are carried beside, as they are written
+// (prefab_links.rs).
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -29,6 +30,10 @@ use crate::changes::{
     delete_brick_as, read_brick, refused, update_brick_as,
 };
 use crate::db::{DbError, next_value};
+use crate::play::{EVENTS, Link, Links, link_json, put_link, read_links};
+use crate::prefab_links::{
+    carry_link, link_bit, link_changed, link_mask, links_to_variants, rename_in_links, take_links,
+};
 
 /// The most objects an original holds, itself included (docs/specs/variables-and-prefabs.md).
 pub const MAX_OBJECTS: usize = 500;
@@ -43,8 +48,9 @@ pub const MAX_PROPERTIES: usize = 3;
 /// the agents read. "place" is a brick's place from its copy's corner, "size" its width and height;
 /// a pair the inspector changes together is one field (a border and its width, a text and its rich
 /// flag). A brick's lock, order, groups and frame are always its copy's own; so are the place and
-/// the name of the copy itself.
-pub const FIELDS: [&str; 27] = [
+/// the name of the copy itself. The last two are its links (play.rs), which are no values of the brick:
+/// what compares and takes fields passes over them, prefab_links.rs carries them.
+pub const FIELDS: [&str; 29] = [
     "place",
     "size",
     "fill",
@@ -72,10 +78,25 @@ pub const FIELDS: [&str; 27] = [
     "styleMore",
     "hidden",
     "name",
+    "pressLink",
+    "hoverLink",
 ];
 
 const PLACE: usize = 0;
 const NAME: usize = 26;
+pub(crate) const PRESS_LINK: usize = 27;
+pub(crate) const HOVER_LINK: usize = 28;
+
+/// Parts
+///
+/// Usage:  what a batch says of the bricks it creates, by their reference: `sources`, the original's
+/// brick each brick of a copy follows; `links`, the brick whose links each takes (the one it was
+/// copied from, or the one deleted that an undo makes again), else its original's.
+#[derive(Clone, Debug, Default)]
+pub struct Parts {
+    pub sources: HashMap<String, i64>,
+    pub links: HashMap<String, i64>,
+}
 
 // What a place or a size may differ by and still be the same, in board units
 const SAME_PLACE: f64 = 0.01;
@@ -367,7 +388,7 @@ pub fn any_prefab(connection: &Connection) -> Result<bool, DbError> {
 }
 
 // A brick's frame, None for none or no brick
-fn parent_of(connection: &Connection, id: i64) -> Result<Option<i64>, DbError> {
+pub(crate) fn parent_of(connection: &Connection, id: i64) -> Result<Option<i64>, DbError> {
     Ok(connection
         .prepare_cached("SELECT parent FROM brick WHERE id = ?1")?
         .query_row([id], |row| row.get::<_, Option<i64>>(0))
@@ -376,7 +397,7 @@ fn parent_of(connection: &Connection, id: i64) -> Result<Option<i64>, DbError> {
 }
 
 // The prefab of an original's frame, None for any other brick
-fn prefab_of_original(connection: &Connection, id: i64) -> Result<Option<i64>, DbError> {
+pub(crate) fn prefab_of_original(connection: &Connection, id: i64) -> Result<Option<i64>, DbError> {
     Ok(connection
         .prepare_cached("SELECT prefab FROM prefab_original WHERE brick = ?1")?
         .query_row([id], |row| row.get(0))
@@ -384,7 +405,10 @@ fn prefab_of_original(connection: &Connection, id: i64) -> Result<Option<i64>, D
 }
 
 // A copy's brick: its copy's frame, the original's brick it follows and its changed fields
-fn part_of(connection: &Connection, id: i64) -> Result<Option<(i64, i64, u64)>, DbError> {
+pub(crate) fn part_of(
+    connection: &Connection,
+    id: i64,
+) -> Result<Option<(i64, i64, u64)>, DbError> {
     Ok(connection
         .prepare_cached("SELECT root, source, changed FROM prefab_part WHERE brick = ?1")?
         .query_row([id], |row| {
@@ -480,7 +504,7 @@ fn copy_parts(
 }
 
 // The prefab's revision moved on: the pages read the prefabs again
-fn moved_on(connection: &Connection) -> Result<(), DbError> {
+pub(crate) fn moved_on(connection: &Connection) -> Result<(), DbError> {
     next_value(connection, "prefab_rev")?;
     Ok(())
 }
@@ -525,7 +549,7 @@ impl Watch {
     pub fn before(
         connection: &Connection,
         changes: &[BoardChange],
-        parts: &HashMap<String, i64>,
+        parts: &Parts,
     ) -> Result<Self, DbError> {
         if CARRYING.with(|carrying| carrying.borrow().is_some()) {
             return Ok(Self {
@@ -534,7 +558,7 @@ impl Watch {
             });
         }
 
-        if parts.is_empty() && !any_prefab(connection)? {
+        if parts.sources.is_empty() && !any_prefab(connection)? {
             return Ok(Self::default());
         }
 
@@ -585,7 +609,7 @@ impl Watch {
         connection: &Connection,
         changes: &[BoardChange],
         created: &[(String, i64)],
-        parts: &HashMap<String, i64>,
+        parts: &Parts,
     ) -> Result<Option<i64>, DbError> {
         if self.carrying {
             CARRYING.with(|carrying| {
@@ -623,7 +647,7 @@ impl Watch {
         let mut made: Vec<i64> = Vec::new();
 
         for (reference, id) in created {
-            if let Some(&source) = parts.get(reference)
+            if let Some(&source) = parts.sources.get(reference)
                 && source != *id
                 && read_brick(connection, source)?.is_some()
             {
@@ -631,6 +655,11 @@ impl Watch {
                     "INSERT OR REPLACE INTO prefab_part (brick, root, source, changed) VALUES (?1, 0, ?2, 0)",
                     params![id, source],
                 )?;
+
+                if !parts.links.contains_key(reference) {
+                    take_links(connection, source, *id)?;
+                }
+
                 made.push(*id);
             }
         }
@@ -749,7 +778,11 @@ fn mark_whole(connection: &Connection, id: i64) -> Result<(), DbError> {
     ) else {
         return Ok(());
     };
-    let mask = mask_of(&copy, &copy_root, &original, &original_root, id == root);
+    let mask = mask_of(&copy, &copy_root, &original, &original_root, id == root)
+        | link_mask(
+            &read_links(connection, id)?,
+            &read_links(connection, source)?,
+        );
     connection.execute(
         "UPDATE prefab_part SET changed = ?2 WHERE brick = ?1",
         params![id, mask as i64],
@@ -995,7 +1028,11 @@ pub fn carry(connection: &Connection, originals: Vec<i64>) -> Result<Option<i64>
 }
 
 // The layout frames of the copies written placed again, page by page; the bricks that wrote
-fn lay_out(connection: &Connection, roots: &[i64], written: &[i64]) -> Result<Vec<i64>, DbError> {
+pub(crate) fn lay_out(
+    connection: &Connection,
+    roots: &[i64],
+    written: &[i64],
+) -> Result<Vec<i64>, DbError> {
     let mut by_region: BTreeMap<u32, (Vec<i64>, Vec<i64>)> = BTreeMap::new();
 
     for &id in written.iter().chain(roots) {
@@ -1106,6 +1143,7 @@ pub fn sync_copy(
             "INSERT OR REPLACE INTO prefab_part (brick, root, source, changed) VALUES (?1, ?2, ?3, 0)",
             params![id, root, source],
         )?;
+        take_links(connection, *source, id)?;
         by_source.insert(*source, (id, 0));
 
         if let Some(made) = read_brick(connection, id)? {
@@ -1516,6 +1554,10 @@ pub fn place_copy(
         parts.insert(refs[id].clone(), *id);
     }
 
+    let parts = Parts {
+        sources: parts,
+        ..Parts::default()
+    };
     let saved = apply_changes_with(connection, &changes, &parts)?;
 
     saved
@@ -1594,39 +1636,18 @@ pub fn switch_variant(connection: &Connection, root: i64, original: i64) -> Resu
         return Err(refused("That original is of another prefab.".into()));
     }
 
-    let old = variant_keys(&tree_of(connection, from_root)?);
-    let new_tree = tree_of(connection, original)?;
-    let new: HashMap<String, i64> = variant_keys(&new_tree)
-        .into_iter()
-        .map(|(id, key)| (key, id))
-        .collect();
+    let from = template_of(connection, from_root)?;
+    let to = template_of(connection, original)?;
+    let written = retarget(connection, root, &from, &to)?;
+    lay_out(connection, &[root], &written)?;
 
-    for (brick, source, _, _) in copy_parts(connection, root)? {
-        let target = if brick == root {
-            Some(original)
-        } else {
-            old.get(&source).and_then(|key| new.get(key)).copied()
-        };
-
-        match target {
-            Some(target) => {
-                connection.execute(
-                    "UPDATE prefab_part SET source = ?2 WHERE brick = ?1",
-                    params![brick, target],
-                )?;
-            }
-            // Left to sync_copy, which deletes it: its source is in no tree of the new original
-            None => {
-                connection.execute(
-                    "UPDATE prefab_part SET source = -1 WHERE brick = ?1",
-                    [brick],
-                )?;
-            }
+    // The links it changed in a copy within an original are that original's copies' too
+    for (brick, _, _, _) in copy_parts(connection, root)? {
+        for event in 0..EVENTS.len() {
+            carry_link(connection, brick, event)?;
         }
     }
 
-    let (_, written) = sync_copy(connection, root, &new_tree)?;
-    lay_out(connection, &[root], &written)?;
     let mut originals: BTreeSet<i64> = BTreeSet::new();
 
     for id in written {
@@ -1635,6 +1656,90 @@ pub fn switch_variant(connection: &Connection, root: i64, original: i64) -> Resu
 
     carry(connection, originals.into_iter().collect())?;
     moved_on(connection)
+}
+
+/// Template
+///
+/// Usage:  an original as a copy is switched from it or to it: its prefab, its bricks (tree_of), what
+/// finds each again in another variant, and their links.
+pub(crate) struct Template {
+    pub original: i64,
+    pub prefab: i64,
+    pub tree: Vec<(i64, BrickFields)>,
+    pub keys: HashMap<i64, String>,
+    pub links: HashMap<i64, Links>,
+}
+
+/// template_of
+///
+/// Args:    connection; original: an original's frame
+/// Returns: it, as it now is
+pub(crate) fn template_of(connection: &Connection, original: i64) -> Result<Template, DbError> {
+    let Some(prefab) = prefab_of_original(connection, original)? else {
+        return Err(refused(format!(
+            "Brick {original} is no prefab's original."
+        )));
+    };
+    let tree = tree_of(connection, original)?;
+    let mut links = HashMap::new();
+
+    for (id, _) in &tree {
+        links.insert(*id, read_links(connection, *id)?);
+    }
+
+    Ok(Template {
+        original,
+        prefab,
+        keys: variant_keys(&tree),
+        tree,
+        links,
+    })
+}
+
+/// retarget
+///
+/// Args:    connection: in a transaction; root: a copy's frame; from: the original it follows; to: the
+///          one it follows from now on, of the same prefab
+/// Returns: the bricks written, its layouts not placed again yet (lay_out) and nothing carried: each of
+///          its bricks follows the one found in the same place, or of the same name, keeping its
+///          changes, its links among them; the others made or deleted
+pub(crate) fn retarget(
+    connection: &Connection,
+    root: i64,
+    from: &Template,
+    to: &Template,
+) -> Result<Vec<i64>, DbError> {
+    let new: HashMap<&String, i64> = to.keys.iter().map(|(id, key)| (key, *id)).collect();
+
+    for (brick, source, _, _) in copy_parts(connection, root)? {
+        let target = if brick == root {
+            Some(to.original)
+        } else {
+            from.keys.get(&source).and_then(|key| new.get(key)).copied()
+        };
+        // One with no such brick is left to sync_copy, which deletes it: its source is in no tree of
+        // the new original
+        connection.execute(
+            "UPDATE prefab_part SET source = ?2 WHERE brick = ?1",
+            params![brick, target.unwrap_or(-1)],
+        )?;
+    }
+
+    let (_, written) = sync_copy(connection, root, &to.tree)?;
+    let none: Links = [None, None];
+
+    for (brick, source, changed, _) in copy_parts(connection, root)? {
+        let wanted = to.links.get(&source).unwrap_or(&none);
+        let now = read_links(connection, brick)?;
+
+        for (event, link) in wanted.iter().enumerate() {
+            if changed & link_bit(event) == 0 && now[event] != *link {
+                put_link(connection, brick, event as i64, link.as_ref())?;
+            }
+        }
+    }
+
+    Ok(written)
 }
 
 /// add_variant
@@ -1729,6 +1834,11 @@ pub fn add_variant(connection: &Connection, original: i64) -> Result<i64, DbErro
         }
     }
 
+    let parts = Parts {
+        sources: parts,
+        // Its links are the original's, each brick's
+        links: refs.iter().map(|(id, name)| (name.clone(), *id)).collect(),
+    };
     let saved = apply_changes_with(connection, &changes, &parts)?;
     let made = saved
         .ids
@@ -1839,6 +1949,14 @@ pub fn set_properties(
         return Err(refused("A property has a name.".into()));
     }
 
+    // The links that change its variants name them: renamed with them
+    let before: Vec<String> = serde_json::from_str(&connection.query_row(
+        "SELECT properties FROM prefab WHERE id = ?1",
+        [prefab],
+        |row| row.get::<_, String>(0),
+    )?)
+    .unwrap_or_default();
+    let links = links_to_variants(connection, prefab)?;
     let mut seen: HashSet<Vec<String>> = HashSet::new();
 
     for (brick, old) in variants_of(connection, prefab)? {
@@ -1859,6 +1977,7 @@ pub fn set_properties(
         "UPDATE prefab SET properties = ?2 WHERE id = ?1",
         params![prefab, json!(properties).to_string()],
     )?;
+    rename_in_links(connection, prefab, &before, links)?;
     moved_on(connection)
 }
 
@@ -1941,9 +2060,11 @@ pub fn relink(connection: &Connection, rows: &[[i64; 4]]) -> Result<(), DbError>
 /// Pushed
 ///
 /// Usage:  what giving a copy's changes to its original did: the original's bricks as they were
-/// (an update each, the page's format) and the copy's marks as they were.
+/// (an update each, the page's format), their links as they were (`{ brick, event, link }`) and the
+/// copy's marks as they were.
 pub struct Pushed {
     pub undo: Vec<Value>,
+    pub links: Vec<Value>,
     pub marks: Vec<[i64; 2]>,
 }
 
@@ -1965,6 +2086,8 @@ pub fn push_to_original(connection: &Connection, root: i64) -> Result<Pushed, Db
     let mut changes = Vec::new();
     let mut undo = Vec::new();
     let mut marks = Vec::new();
+    let mut given_links: Vec<(i64, usize, Option<Link>)> = Vec::new();
+    let mut links = Vec::new();
 
     for (brick, source, mask, copy) in copy_parts(connection, root)? {
         if mask == 0 {
@@ -1990,6 +2113,19 @@ pub fn push_to_original(connection: &Connection, root: i64) -> Result<Pushed, Db
         }
 
         marks.push([brick, mask as i64]);
+
+        for (event, name) in EVENTS.iter().enumerate() {
+            if mask & link_bit(event) != 0 {
+                let was = read_links(connection, source)?[event].take();
+                links.push(json!({
+                    "brick": source,
+                    "event": name,
+                    "link": was.as_ref().map(link_json),
+                }));
+                given_links.push((source, event, read_links(connection, brick)?[event].take()));
+            }
+        }
+
         let back = brick_difference(&given, &original);
 
         if back.is_empty() {
@@ -2009,9 +2145,14 @@ pub fn push_to_original(connection: &Connection, root: i64) -> Result<Pushed, Db
         apply_changes(connection, chunk)?;
     }
 
+    for (source, event, link) in given_links {
+        put_link(connection, source, event as i64, link.as_ref())?;
+        link_changed(connection, source, event as i64)?;
+    }
+
     moved_on(connection)?;
 
-    Ok(Pushed { undo, marks })
+    Ok(Pushed { undo, links, marks })
 }
 
 /// set_marks
@@ -2213,6 +2354,7 @@ pub fn template_json(connection: &Connection, original: i64) -> Result<Option<Va
 /// Returns: what the inspector shows of it: `{ role: "copy" | "original" | "none", ... }`; for a
 ///          brick of a copy its copy's frame, its prefab, the variant it shows, its original, the
 ///          count of its changes, and each brick changed with its fields and what gives them back
+///          (`links` for its links: by event, `{ now, back }`)
 pub fn part_json(connection: &Connection, id: i64) -> Result<Value, DbError> {
     if let Some((root, root_source)) = match part_of(connection, id)? {
         Some((root, _, _)) => part_of(connection, root)?.map(|(_, source, _)| (root, source)),
@@ -2271,7 +2413,26 @@ pub fn part_json(connection: &Connection, id: i64) -> Result<Value, DbError> {
                 given = copy.clone();
             }
 
-            changed.push(json!({ "brick": brick, "fields": names, "back": back }));
+            let mut entry = json!({ "brick": brick, "fields": names, "back": back });
+
+            // Its links are written apart from its values: what it has, and what gives it back
+            if mask & (link_bit(0) | link_bit(1)) != 0 {
+                let own = read_links(connection, brick)?;
+                let theirs = read_links(connection, source)?;
+                let links: Map<String, Value> = EVENTS
+                    .iter()
+                    .enumerate()
+                    .filter(|(event, _)| mask & link_bit(*event) != 0)
+                    .map(|(event, name)| {
+                        let now = own[event].as_ref().map(link_json);
+                        let back = theirs[event].as_ref().map(link_json);
+                        ((*name).into(), json!({ "now": now, "back": back }))
+                    })
+                    .collect();
+                entry["links"] = Value::Object(links);
+            }
+
+            changed.push(entry);
         }
 
         let page = page_at(connection, source_root.x, source_root.y)?;
@@ -2315,7 +2476,8 @@ pub fn part_json(connection: &Connection, id: i64) -> Result<Value, DbError> {
 ///
 /// Args:    connection; root: a copy's frame
 /// Returns: the copy as one object for the agents: its prefab's name, its variant, and its changes,
-///          each brick's by its name in the original (`texts`, `hidden`, then the other fields)
+///          each brick's by its name in the original (`texts`, `hidden`, `links`, then the other
+///          fields); the frame's own link is said by its view
 pub fn read_copy_json(connection: &Connection, root: i64) -> Result<Option<Value>, DbError> {
     let Some((_, root_source, _)) = part_of(connection, root)? else {
         return Ok(None);
@@ -2342,8 +2504,9 @@ pub fn read_copy_json(connection: &Connection, root: i64) -> Result<Option<Value
     let mut texts = Map::new();
     let mut hidden = Map::new();
     let mut other = Map::new();
+    let mut links = Map::new();
 
-    for (_, source, mask, copy) in copy_parts(connection, root)? {
+    for (brick, source, mask, copy) in copy_parts(connection, root)? {
         if mask == 0 {
             continue;
         }
@@ -2367,6 +2530,22 @@ pub fn read_copy_json(connection: &Connection, root: i64) -> Result<Option<Value
                     hidden.insert(key.clone(), json!(copy.hidden));
                 }
                 "place" | "size" => {}
+                "pressLink" | "hoverLink" => {
+                    let event = usize::from(field == "hoverLink");
+                    let link = read_links(connection, brick)?[event].take();
+
+                    if brick != root
+                        && let Some(events) = links
+                            .entry(key.clone())
+                            .or_insert_with(|| json!({}))
+                            .as_object_mut()
+                    {
+                        events.insert(
+                            EVENTS[event].into(),
+                            link.as_ref().map_or(Value::Null, link_json),
+                        );
+                    }
+                }
                 field => {
                     if let Some(list) = other
                         .entry(key.clone())
@@ -2398,6 +2577,10 @@ pub fn read_copy_json(connection: &Connection, root: i64) -> Result<Option<Value
 
         if !hidden.is_empty() {
             record.insert("hidden".into(), Value::Object(hidden));
+        }
+
+        if !links.is_empty() {
+            record.insert("links".into(), Value::Object(links));
         }
 
         if !other.is_empty() {

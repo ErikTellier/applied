@@ -55,6 +55,7 @@ use crate::changes::{BRICK_COLUMNS, SavedBatch, apply_changes_with, brick_of_row
 use crate::lettering::{
     FREE_TEXT_PADDING, TEXT_PADDING, TextFont, layout_text, line_ratio, written_width,
 };
+use crate::prefabs::Parts;
 
 /// The most objects one call changes: a larger job takes several calls.
 pub const MAX_OBJECTS: usize = 2_000;
@@ -156,7 +157,7 @@ pub fn save_changes_json(
     recorder: Option<&mut Recorder>,
     changes: Vec<Value>,
 ) -> Result<SavedBatch, ToolError> {
-    save_changes_json_with(connection, recorder, changes, &HashMap::new())
+    save_changes_json_with(connection, recorder, changes, &Parts::default())
 }
 
 /// save_changes_json_with
@@ -168,7 +169,7 @@ pub fn save_changes_json_with(
     connection: &Connection,
     mut recorder: Option<&mut Recorder>,
     changes: Vec<Value>,
-    parts: &HashMap<String, i64>,
+    parts: &Parts,
 ) -> Result<SavedBatch, ToolError> {
     if changes.is_empty() {
         return Ok(SavedBatch {
@@ -1291,11 +1292,13 @@ pub fn read_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
     if crate::play::any_links(connection)?
         && let Some(views) = answer.get_mut("bricks").and_then(Value::as_array_mut)
     {
-        for ((id, _), view) in bricks.iter().zip(views.iter_mut()) {
-            if let (Some(links), Some(view)) = (
-                crate::play::links_of(connection, *id)?,
-                view.as_object_mut(),
-            ) {
+        // By the id each view says: the bricks within a copy left closed have none
+        for view in views.iter_mut() {
+            let id = view.get("id").and_then(Value::as_i64).unwrap_or(0);
+
+            if let (Some(links), Some(view)) =
+                (crate::play::links_of(connection, id)?, view.as_object_mut())
+            {
                 view.insert("link".into(), links);
             }
         }
@@ -1987,7 +1990,7 @@ pub struct Plan {
     pub face_arrows: bool,
     /// The prefabs' copies it places: each brick's reference and the original's brick it follows
     /// (prefab_tools.rs).
-    pub parts: HashMap<String, i64>,
+    pub parts: Parts,
     /// The links its bricks are given, by the brick (an id, or a reference to be made), written
     /// once the ids are known (play_args.rs).
     pub links: Vec<(Value, Value)>,

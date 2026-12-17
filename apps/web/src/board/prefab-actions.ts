@@ -23,10 +23,12 @@ import {
   type PrefabList,
   type TemplateBrick,
 } from '../api/prefabs.js';
+import { putLinks } from '../api/play.js';
 import type { BoardEditor, EditChange } from './board-editor.js';
 import type { Point } from './camera.js';
 import type { History } from './history.js';
 import { keyOf } from './live-layer.js';
+import type { Link, PlayEvent } from './play.js';
 import { lockedContent } from './prefab-parts.js';
 
 /**
@@ -63,6 +65,12 @@ export interface PrefabState {
 
 // How long a selection's bricks are waited for to be saved before a prefab is made of them, in ms
 const SAVE_WAIT_MS = 5_000;
+
+// The fields that are a copy's links, by their event
+const LINK_FIELDS: readonly (readonly [PlayEvent, string])[] = [
+  ['press', 'pressLink'],
+  ['hover', 'hoverLink'],
+];
 
 const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => {
@@ -348,8 +356,17 @@ export class PrefabActions {
     }
 
     const changes: EditChange[] = [];
+    const links: { brick: number; event: PlayEvent; now: Link | null; back: Link | null }[] = [];
 
     for (const changed of info.changed) {
+      for (const [event, name] of LINK_FIELDS) {
+        const link = changed.links?.[event];
+
+        if (link && (field === undefined || field === name)) {
+          links.push({ brick: changed.brick, event, ...link });
+        }
+      }
+
       const fields: Partial<BrickFields> = {};
 
       for (const [name, back] of Object.entries(changed.back)) {
@@ -370,6 +387,34 @@ export class PrefabActions {
 
     if (changes.length > 0) {
       this.host.history.apply(changes);
+    }
+
+    if (links.length === 0) {
+      return;
+    }
+
+    // The links are no values of the bricks: written apart, in the same step
+    const write = (which: 'now' | 'back'): void => {
+      void Promise.all(
+        links.map((link) => putLinks(link.brick, { [link.event]: link[which] })),
+      ).catch((error: unknown) => {
+        this.refuse(error);
+      });
+    };
+    const step = {
+      undo: () => {
+        write('now');
+      },
+      redo: () => {
+        write('back');
+      },
+    };
+    write('back');
+
+    if (changes.length > 0) {
+      this.host.history.attach(step);
+    } else {
+      this.host.history.record(step);
     }
   }
 

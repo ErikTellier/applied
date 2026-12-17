@@ -226,10 +226,11 @@ pub fn play_schema() -> Value {
     let link = json!({
         "type": ["object", "null"],
         "properties": {
-            "action": { "type": "string", "enum": crate::play::ACTIONS, "description": "screen goes to a frame, overlay opens a frame over the screen, close closes it, back goes back, page opens a page." },
+            "action": { "type": "string", "enum": crate::play::ACTIONS, "description": "screen goes to a frame, overlay opens a frame over the screen, close closes it, back goes back, page opens a page, variant changes the variant of the prefab's copy (or original) that holds the object, as a switch goes to On." },
             "target": { "type": ["integer", "string"], "description": "For screen and overlay: a frame's id, or the key of a frame added before in this call; for page: a page's id." },
             "transition": { "type": "string", "enum": crate::play::TRANSITIONS, "description": "How the screen comes: fade, or a slide from a side (left, right, up: from the top, down: from the bottom). instant by default." },
             "duration": { "type": "integer", "minimum": 0, "maximum": crate::play::MAX_DURATION, "description": "In ms; 200 by default." },
+            "variant": { "type": "object", "additionalProperties": { "type": "string" }, "description": "For variant: the values the prefab's properties take, { property: value } as list_prefabs names them; those left out stay as they are. A link of a prefab's original is its copies' too: give it to the originals (Off leads to On, On to Off)." },
         },
         "required": ["action"],
         "additionalProperties": false,
