@@ -10,6 +10,7 @@ import type { Notebook, NotebookPage } from '../../api/notebook.js';
 import type { ShownInspector } from '../../board/inspector-state.js';
 import { Inspector, selectionHead, type InspectorActions } from '../inspector/index.js';
 import { PagePanel, type PanelFrame } from '../inspector/page.js';
+import { PrefabSection, type PrefabSectionProps } from '../inspector/prefab-section.js';
 import { InsertPanel, type InsertPanelProps } from './insert-panel.js';
 import type { PageFacts } from './page-info.js';
 import './inspector-panel.css';
@@ -29,8 +30,13 @@ export type { PanelFrame };
  *   - now: the time now, for "Today, 10:42" (a fixed one in the tests)
  *   - insert: the Insert mode's props while icons are inserted, which it then shows instead
  *   - pageSettings: the page's settings' sections (docs/specs/page-settings.md)
+ *   - selectionColours: the Colours section of the selection (docs/specs/variables-and-prefabs.md,
+ *     item 16)
+ *   - remarks: the page's remarks (docs/specs/variables-and-prefabs.md, step 7)
  *   - hiddenCount, onShowHidden: how many objects of the page are hidden, and "Show all" pressed
  *   - onHide: the header's button that hides the panel pressed
+ *   - prefab: the Prefab section's props (docs/specs/variables-and-prefabs.md), shown above the
+ *     selection's inspector when the brick selected is a copy or an original
  */
 export interface InspectorPanelProps extends InspectorActions {
   selection: ShownInspector | null | undefined;
@@ -43,9 +49,12 @@ export interface InspectorPanelProps extends InspectorActions {
   now?: () => Date;
   insert?: InsertPanelProps | undefined;
   pageSettings?: ReactNode;
+  selectionColours?: ReactNode;
+  remarks?: ReactNode;
   hiddenCount?: number;
   onShowHidden?: () => void;
   onHide?: (() => void) | undefined;
+  prefab?: PrefabSectionProps | undefined;
 }
 
 /**
@@ -66,9 +75,12 @@ export function InspectorPanel({
   now = () => new Date(),
   insert,
   pageSettings,
+  selectionColours,
+  remarks,
   hiddenCount,
   onShowHidden,
   onHide,
+  prefab,
   ...actions
 }: InspectorPanelProps): ReactElement {
   if (insert) {
@@ -82,7 +94,13 @@ export function InspectorPanel({
   return (
     <aside aria-label="Inspector" className="shell-inspector">
       {selection ? (
-        <Inspector state={selection} onHide={onHide} {...actions} />
+        <Inspector
+          state={selection}
+          onHide={onHide}
+          colours={selectionColours}
+          prefab={prefab && <PrefabSection {...prefab} />}
+          {...actions}
+        />
       ) : (
         <PagePanel
           page={page}
@@ -93,6 +111,7 @@ export function InspectorPanel({
           onOpenPage={onOpenPage}
           now={now()}
           settings={pageSettings}
+          remarks={remarks}
           hiddenCount={hiddenCount}
           onShowHidden={onShowHidden}
           onHide={onHide}

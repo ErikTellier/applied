@@ -40,6 +40,8 @@ pub struct BoardState {
     pub thumb_rev: i64,
     pub notebook_rev: i64,
     pub colours: i64,
+    /// The prefabs' revision (docs/specs/variables-and-prefabs.md, step 3).
+    pub prefab_rev: i64,
     pub tag: String,
 }
 
@@ -55,6 +57,7 @@ impl BoardState {
         thumb_rev: i64,
         notebook_rev: i64,
         colours: i64,
+        prefab_rev: i64,
     ) -> Self {
         Self {
             version,
@@ -65,8 +68,9 @@ impl BoardState {
             thumb_rev,
             notebook_rev,
             colours,
+            prefab_rev,
             tag: format!(
-                "{version}.{seq}.{baked}.{preview_rev}.{title_rev}.{thumb_rev}.{notebook_rev}.{colours}"
+                "{version}.{seq}.{baked}.{preview_rev}.{title_rev}.{thumb_rev}.{notebook_rev}.{colours}.{prefab_rev}"
             ),
         }
     }
@@ -75,9 +79,15 @@ impl BoardState {
 // The last thumbnail's revision: a thumbnail baked again changes the description (its portals)
 const THUMB_REV_SQL: &str = "coalesce((SELECT max(rev) FROM inside_thumb), 0)";
 
-// The count of the board's own colours: a colour added changes the description
-// (docs/specs/free-values.md)
-const COLOURS_SQL: &str = "(SELECT count(*) FROM colour)";
+// The count of the board's own colours, and the revision of its variables: a colour added, or a
+// variable's value changed, changes the description (docs/specs/free-values.md,
+// docs/specs/variables-and-prefabs.md). A board holds fewer than 256 colours, so the two never
+// meet in one number.
+const COLOURS_SQL: &str =
+    "((SELECT count(*) FROM colour) + 256 * (SELECT variables_rev FROM board))";
+
+// The prefabs' revision: a prefab made, renamed, or a copy's link changed, changes the description
+const PREFAB_REV_SQL: &str = "coalesce((SELECT value FROM meta WHERE key = 'prefab_rev'), 0)";
 
 // The last change saved, counted from the logs: the last baked once they are emptied
 const SEQ_SQL: &str = "max(board.baked, coalesce((SELECT max(seq) FROM brick_change), 0),
@@ -91,10 +101,10 @@ pub fn read_state(connection: &Connection) -> Result<Option<BoardState>, DbError
     Ok(connection
         .query_row(
             &format!(
-                "SELECT version, {SEQ_SQL}, baked, coalesce((SELECT rev FROM board_preview), 0), title_rev, {THUMB_REV_SQL}, notebook_rev, {COLOURS_SQL} FROM board"
+                "SELECT version, {SEQ_SQL}, baked, coalesce((SELECT rev FROM board_preview), 0), title_rev, {THUMB_REV_SQL}, notebook_rev, {COLOURS_SQL}, {PREFAB_REV_SQL} FROM board"
             ),
             [],
-            |row| Ok(BoardState::new(row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?, row.get(7)?)),
+            |row| Ok(BoardState::new(row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?, row.get(7)?, row.get(8)?)),
         )
         .optional()?)
 }
@@ -416,8 +426,23 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
         "colours".into(),
         crate::colours::colours_json(&transaction)?,
     );
+    // The project's variables (docs/specs/variables-and-prefabs.md)
+    body.insert(
+        "variables".into(),
+        crate::variables::variables_json(&transaction)?,
+    );
+    // The remarks' revision (docs/specs/variables-and-prefabs.md, step 7): a page reads its
+    // remarks again when it grows
+    body.insert(
+        "remarksRev".into(),
+        json!(crate::remarks::remark_rev(&transaction)?),
+    );
     let colours: i64 =
         transaction.query_row(&format!("SELECT {COLOURS_SQL}"), [], |row| row.get(0))?;
+    let prefab_rev: i64 =
+        transaction.query_row(&format!("SELECT {PREFAB_REV_SQL}"), [], |row| row.get(0))?;
+    // The prefabs' revision: the page reads its copies' links again when it moves
+    body.insert("prefabRev".into(), json!(prefab_rev));
     transaction.commit()?;
 
     Ok(Some(KnownBoard {
@@ -430,6 +455,7 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
             thumb_rev,
             notebook_rev,
             colours,
+            prefab_rev,
         ),
         body: serde_json::to_vec(&Value::Object(body))?,
     }))
@@ -748,6 +774,7 @@ pub fn replace_bricks(
         "DELETE FROM brick; DELETE FROM brick_change; DELETE FROM arrow; DELETE FROM arrow_change;
          DELETE FROM board_arrows; DELETE FROM board_chunk; DELETE FROM board_preview;
          DELETE FROM board_preview_dirty; DELETE FROM board; DELETE FROM inside_thumb;
+         DELETE FROM prefab_part; DELETE FROM prefab_original; DELETE FROM prefab;
          DELETE FROM sqlite_sequence WHERE name IN ('brick', 'arrow');
          UPDATE meta SET value = 0 WHERE key IN ('change_seq', 'containers_due');
          DROP INDEX brick_cell_idx; DROP INDEX brick_ord_idx;",

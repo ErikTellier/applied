@@ -68,6 +68,19 @@ const KINDS: Record<number, { name: string; icon: ComponentType }> = {
   [SHAPE_CARD]: { name: 'Card', icon: PageIcon },
 };
 
+/**
+ * kindOfObject
+ *
+ * Args:    kind: a brick's shape, or 'arrow'
+ * Returns: what an object of that kind is called when it has neither a name nor a text, and its
+ *          icon, as its row in the layers shows them (the context menu's "Select layer" too)
+ */
+export function kindOfObject(kind: number | 'arrow'): { name: string; icon: ComponentType } {
+  return kind === 'arrow'
+    ? { name: 'Arrow', icon: ElbowArrowIcon }
+    : (KINDS[kind] ?? { name: 'Object', icon: RectangleIcon });
+}
+
 // What a row's object is called by its kind, and its icon; a frame that lays its children out shows how
 function kindOf(row: LayerRow): { name: string; icon: ComponentType } {
   if ('group' in row) {
@@ -227,6 +240,7 @@ export const LayerRowView = memo(function LayerRowView({
   hidden,
   locked,
   held,
+  prefab,
   fold,
   selected,
   current,
@@ -322,6 +336,16 @@ export const LayerRowView = memo(function LayerRowView({
           onDoubleClick={onStartRename}
         >
           {label}
+        </span>
+      )}
+      {!renaming && prefab !== '' && (
+        <span
+          className={`layers-prefab layers-prefab-${prefab}`}
+          role="img"
+          aria-label={prefab === 'original' ? 'Prefab original' : 'Prefab copy'}
+          title={prefab === 'original' ? 'Prefab original' : 'Prefab copy'}
+        >
+          {prefab === 'original' ? '◆' : '◇'}
         </span>
       )}
       {!renaming && 'group' in row && (

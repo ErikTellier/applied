@@ -793,22 +793,34 @@ pub struct TextStyle {
 /// text_styles
 ///
 /// Args:    connection; page: a page's id
-/// Returns: its text styles, in their order
+/// Returns: the text styles a brick of it may take by name: the page's own, by their name in its
+///          group, then every text style variable of the project by its whole name
+///          (docs/specs/variables-and-prefabs.md: the pages' styles are variables)
 pub fn text_styles(connection: &Connection, page: i64) -> Result<Vec<TextStyle>, ToolError> {
-    Ok(connection
-        .prepare_cached(
-            "SELECT name, font, size_px, line_height FROM page_text_style
-             WHERE page = ?1 ORDER BY ord",
-        )?
-        .query_map([page], |row| {
-            Ok(TextStyle {
-                name: row.get(0)?,
-                font: row.get(1)?,
-                size: row.get(2)?,
-                line_height: row.get(3)?,
-            })
-        })?
-        .collect::<Result<_, _>>()?)
+    let variables = crate::variables::read_variables(connection)?;
+    let style_of = |variable: &crate::variables::Variable, name: String| {
+        variable.style.map(|style| TextStyle {
+            name,
+            font: style.font,
+            size: style.size as u16,
+            line_height: style.line_height,
+        })
+    };
+    let own = variables
+        .iter()
+        .filter(|variable| variable.page == Some(page))
+        .filter_map(|variable| {
+            let name = variable
+                .name
+                .rsplit_once('/')
+                .map_or(variable.name.as_str(), |(_, name)| name);
+            style_of(variable, name.to_owned())
+        });
+    let all = variables
+        .iter()
+        .filter_map(|variable| style_of(variable, variable.name.clone()));
+
+    Ok(own.chain(all).collect())
 }
 
 // A number to a hundredth, whole when it is

@@ -9,6 +9,7 @@ import {
 } from '@applied/contracts/change';
 import type { Rect } from '../board/rect.js';
 import { parseNotebook, type Notebook } from './notebook.js';
+import { parseVariables, type Variable } from './variables.js';
 
 declare global {
   interface Window {
@@ -106,6 +107,14 @@ export interface BoardDescription {
   notebook?: Notebook;
   // The board's own colours, (id, 0xRRGGBBAA) (docs/specs/free-values.md); none from an older API
   colours?: [number, number][];
+  // The project's variables (docs/specs/variables-and-prefabs.md); none from an older API
+  variables?: Variable[];
+  // The prefabs' revision (docs/specs/variables-and-prefabs.md, step 3): the page reads its
+  // copies' links again when it moves; none from an older API
+  prefabRev?: number;
+  // The remarks' revision (docs/specs/variables-and-prefabs.md, step 7): a page reads its remarks
+  // again when it grows; none from an older API
+  remarksRev?: number;
 }
 
 /**
@@ -265,18 +274,22 @@ export class ChangesRefused extends Error {
 /**
  * postChanges
  *
- * Args:    version: the board's the page changed; changes: the batch
+ * Args:    version: the board's the page changed; changes: the batch; parts: the parts of a prefab's
+ *          copies it creates, by reference, each with the original's brick it follows
  * Returns: the batch's last change number and the created bricks' ids by reference; throws a
  * ChangesRefused when the API refuses it, another error when it cannot be reached
  */
 export async function postChanges(
   version: number,
   changes: BoardChange[],
+  parts?: Record<string, number>,
 ): Promise<{ seq: number; ids: Record<string, number> }> {
   const response = await fetch(`/v1/board/${String(version)}/changes`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ changes }),
+    // The bricks created as parts of a prefab's copies beside the changes, when there are some
+    // (docs/specs/variables-and-prefabs.md, step 3)
+    body: JSON.stringify(parts ? { changes, parts } : { changes }),
   });
 
   if (response.status >= 400 && response.status < 500) {
@@ -502,6 +515,7 @@ export function parseDescription(body: unknown): BoardDescription | null {
   const notebook = parseNotebook(body['notebook']);
   // An API older than the free colours sends none; a colour it cannot read is left out
   const colours = parseColours(body['colours']);
+  const variables = parseVariables(body['variables']);
 
   return {
     ...body,
@@ -512,6 +526,7 @@ export function parseDescription(body: unknown): BoardDescription | null {
     pageThumbs,
     notebook,
     colours,
+    variables,
   } as unknown as BoardDescription;
 }
 

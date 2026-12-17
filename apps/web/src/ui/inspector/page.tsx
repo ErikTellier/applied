@@ -38,6 +38,7 @@ const EVERYDAY = new Set(['Folder', 'Created', 'Edited']);
  *   - onFrame:    a frame pressed; onOpenPage: a page of Links to pressed
  *   - now:        the time now, for "Today, 10:42"
  *   - settings:   the page's settings' sections (docs/specs/page-settings.md), drawn after its facts
+ *   - remarks:    the page's remarks (docs/specs/variables-and-prefabs.md, step 7), drawn after them
  *   - hiddenCount, onShowHidden: how many objects of the page are hidden, and "Show all" pressed, in
  *                 both modes: nothing is lost for who never opens the layers
  *                 (docs/specs/layers-and-modes.md, item 27)
@@ -54,6 +55,7 @@ export function PagePanel({
   onOpenPage,
   now,
   settings,
+  remarks,
   hiddenCount = 0,
   onShowHidden,
   onHide,
@@ -66,6 +68,7 @@ export function PagePanel({
   onOpenPage?: ((id: number) => void) | undefined;
   now: Date;
   settings?: ReactNode;
+  remarks?: ReactNode;
   hiddenCount?: number | undefined;
   onShowHidden?: (() => void) | undefined;
   onHide?: (() => void) | undefined;
@@ -127,6 +130,7 @@ export function PagePanel({
             </Section>
           )}
           {settings}
+          {remarks}
           {empty ? (
             <Section>
               <p className="shell-insp-muted">Nothing on this page yet.</p>

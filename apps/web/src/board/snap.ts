@@ -88,6 +88,52 @@ export const NO_LINES: SnapLines = {
 };
 
 /**
+ * withGuides
+ *
+ * Args:    lines: the neighbours'; guides: the page's guides on the board's plane, down (x) and
+ *          across (y), none when the rulers are off (docs/specs/variables-and-prefabs.md, item 8)
+ * Returns: the lines with each guide among them, as a line of no brick: a box snaps to it as to a
+ *          neighbour's edge, its alignment shown along the box alone
+ */
+export function withGuides(
+  lines: SnapLines,
+  guides: { readonly x: readonly number[]; readonly y: readonly number[] } | undefined,
+): SnapLines {
+  if (!guides || (guides.x.length === 0 && guides.y.length === 0)) {
+    return lines;
+  }
+
+  return { x: axisWith(lines.x, guides.x), y: axisWith(lines.y, guides.y) };
+}
+
+// An axis with places added, kept sorted, a place already there kept once
+function axisWith(axis: SnapAxis, places: readonly number[]): SnapAxis {
+  if (places.length === 0) {
+    return axis;
+  }
+
+  const all = [
+    ...Array.from(axis.at, (at, i) => ({ at, ends: axis.ends[i] ?? [] })),
+    ...places.map((at) => ({ at, ends: [] as number[] })),
+  ].sort((a, b) => a.at - b.at);
+  const at: number[] = [];
+  const ends: number[][] = [];
+
+  for (const line of all) {
+    const last = at.length - 1;
+
+    if (last >= 0 && Math.abs(line.at - (at[last] ?? 0)) < SAME) {
+      ends[last]?.push(...line.ends);
+    } else {
+      at.push(line.at);
+      ends.push([...line.ends]);
+    }
+  }
+
+  return { at: Float64Array.from(at), ends };
+}
+
+/**
  * snapMove
  *
  * Args:    box: the moved box (a brick, or the common frame of several) where the pointer puts

@@ -2,7 +2,9 @@
 // step 4): paddings by side, a gap between the lines, wrapping, where the children are packed, a
 // grid's columns one by one, and what a child asks of the layout it is in (its own alignment, its
 // least and largest sides, the columns and rows it takes); and what a child no layout places follows
-// when its frame is given another size, its pins (docs/specs/inspector-looks.md, item 18).
+// when its frame is given another size, its pins (docs/specs/inspector-looks.md, item 18); and how a
+// frame scrolls in Play, from where, and what of it stays while it does
+// (docs/specs/variables-and-prefabs.md, items 37 and 38).
 //
 // A brick holds it as a short text, `layoutMore`, empty for every brick of before: words in a fixed
 // order, each a key and its value ("pad:24,24,12,24 wrap:1 tracks:240,s,h"). One way to write each
@@ -45,6 +47,21 @@ export type Pin = 'start' | 'end' | 'both' | 'centre' | 'scaled';
 /** The pins, the default first. */
 export const PINS: readonly Pin[] = ['start', 'end', 'both', 'centre', 'scaled'];
 
+/** The ways a frame that clips scrolls in Play: up and down, across, or both. */
+export type ScrollAxes = 'y' | 'x' | 'xy';
+
+/** The scrolls, up and down first. */
+export const SCROLLS: readonly ScrollAxes[] = ['y', 'x', 'xy'];
+
+/**
+ * What a child of a frame that scrolls does while the rest scrolls: it stays in place (a header, a
+ * tab bar), or it scrolls until it meets the frame's edge and stays there.
+ */
+export type Stay = 'fixed' | 'sticky';
+
+/** The stays. */
+export const STAYS: readonly Stay[] = ['fixed', 'sticky'];
+
 /**
  * LayoutMore
  *
@@ -63,6 +80,9 @@ export const PINS: readonly Pin[] = ['start', 'end', 'both', 'centre', 'scaled']
  *   - spanColumns, spanRows: the columns and rows of a grid a child takes, from 2
  *   - pins:        what a child no layout places follows of its frame, across then down; none: its
  *                  start both ways, as every brick of before
+ *   - scroll:      the axes a frame that clips scrolls along in Play; none: it does not scroll
+ *   - scrollX, scrollY: where its scroll starts, in board units from its top left; none: 0
+ *   - stay:        what a child of a frame that scrolls does while it scrolls; none: it scrolls
  */
 export interface LayoutMore {
   readonly gap?: number | undefined;
@@ -80,6 +100,10 @@ export interface LayoutMore {
   readonly spanColumns?: number | undefined;
   readonly spanRows?: number | undefined;
   readonly pins?: readonly [Pin, Pin] | undefined;
+  readonly scroll?: ScrollAxes | undefined;
+  readonly scrollX?: number | undefined;
+  readonly scrollY?: number | undefined;
+  readonly stay?: Stay | undefined;
 }
 
 /** Nothing said past the packed layout: every brick of before. */
@@ -100,13 +124,20 @@ const NUMBERS = [
   ['spanr', 'spanRows', 2, MAX_GRID_COLUMNS],
 ] as const;
 
+// Where a scroll starts, written after its axes: from 1, a start of 0 being left out
+const STARTS = [
+  ['sx', 'scrollX'],
+  ['sy', 'scrollY'],
+] as const;
+
 /**
  * formatMore
  *
  * Args:    more: settings, each within its range
  * Returns: the text a brick holds for them, '' for none: the paddings, the wrapping and the columns'
- *          widths first, then the numbers in their fixed order, then the pins; trailing shared columns,
- *          and a value that says nothing (a start, a span of 1), are left out
+ *          widths first, then the numbers in their fixed order, then the pins, then the scroll,
+ *          where it starts and the stay; trailing shared columns, and a value that says nothing (a
+ *          start, a span of 1, a scroll starting at 0), are left out
  */
 export function formatMore(more: LayoutMore): string {
   const words: string[] = [];
@@ -144,6 +175,22 @@ export function formatMore(more: LayoutMore): string {
 
   if (more.pins?.some((pin) => pin !== 'start') === true) {
     words.push(`pins:${more.pins.join(',')}`);
+  }
+
+  if (more.scroll !== undefined) {
+    words.push(`scroll:${more.scroll}`);
+  }
+
+  for (const [key, field] of STARTS) {
+    const value = more[field];
+
+    if (value !== undefined && value > 0) {
+      words.push(`${key}:${value.toString()}`);
+    }
+  }
+
+  if (more.stay !== undefined) {
+    words.push(`stay:${more.stay}`);
   }
 
   return words.join(' ');
@@ -201,6 +248,26 @@ function read(text: string): LayoutMore | undefined {
       }
 
       more.pins = pins as [Pin, Pin];
+    } else if (key === 'scroll' || key === 'stay') {
+      const named = (key === 'scroll' ? SCROLLS : STAYS).find((name) => name === value);
+
+      if (named === undefined) {
+        return undefined;
+      }
+
+      if (key === 'scroll') {
+        more.scroll = named as ScrollAxes;
+      } else {
+        more.stay = named as Stay;
+      }
+    } else if (key === 'sx' || key === 'sy') {
+      const start = whole(value, 1, MAX_BRICK_SIDE);
+
+      if (start === undefined) {
+        return undefined;
+      }
+
+      more[key === 'sx' ? 'scrollX' : 'scrollY'] = start;
     } else {
       const found = NUMBERS.find(([name]) => name === key);
       const number = found && whole(value, found[2], found[3]);

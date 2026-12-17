@@ -31,6 +31,8 @@ import { selectionTab } from '../ui/inspector/selection-tab.js';
 import { PageTree, treeSearch } from '../ui/shell/page-tree.js';
 import { pagePath } from '../ui/shell/page-tree-rows.js';
 import { TopBar } from '../ui/shell/top-bar.js';
+import { PlayBar } from '../ui/shell/play-bar.js';
+import { PlayContext } from '../ui/inspector/play-sections.js';
 import { Dock } from '../ui/shell/dock.js';
 import { ToolBar } from '../ui/shell/tool-bar.js';
 import type { PaletteCommand } from '../ui/shell/palette-match.js';
@@ -54,13 +56,23 @@ import { isDark } from './page-look.js';
 import { draggedPage, PAGE_DRAG_TYPE } from './notebook.js';
 import { PageIcon } from '../ui/page-icon.js';
 import type { ShownInspector } from './inspector-state.js';
+import type { PrefabState } from './prefab-actions.js';
 import type { ShellState, Tool } from './shell-store.js';
 import { StatsOverlay } from './stats-overlay.js';
+import { RemarkLayer, RemarkList } from '../ui/remarks.js';
 
 // The shell's inspector and Ctrl+K's palette, loaded on first use, so the first script does not
 // grow (docs/specs/whiteboard-shell.md, Technical requirements)
 const InspectorPanel = lazy(() =>
   import('../ui/shell/inspector-panel.js').then((module) => ({ default: module.InspectorPanel })),
+);
+const VariablesPanel = lazy(() =>
+  import('../ui/variables-panel.js').then((module) => ({ default: module.VariablesPanel })),
+);
+const ColoursSection = lazy(() =>
+  import('../ui/inspector/colours-section.js').then((module) => ({
+    default: module.ColoursSection,
+  })),
 );
 const PageSettingsSections = lazy(() =>
   import('../ui/inspector/page-settings.js').then((module) => ({
@@ -242,6 +254,12 @@ function useInspector(engine: BoardEngine | undefined): ShownInspector | null {
   );
 }
 
+// The prefabs' list, the selection's part and the notice, from the engine's store
+// (docs/specs/variables-and-prefabs.md)
+function usePrefabs(engine: BoardEngine | undefined): PrefabState | undefined {
+  return useSyncExternalStore(engine?.prefabs.subscribe ?? nothing, () => engine?.prefabs.state);
+}
+
 // A page's card as it would land, in pixels of the board's area: its box, the zoom it is drawn
 // at, and the page it shows (none for a drag that names no page: a box alone)
 interface CardDrop {
@@ -343,6 +361,7 @@ function Shell({
 }): ReactElement {
   const shell = useShell(engine);
   const inspector = useInspector(engine);
+  const prefabs = usePrefabs(engine);
   // The inspector shown beside the board, remembered (docs/specs/whiteboard-shell.md, item 1)
   const [inspectorShown, setInspectorShown] = useState(
     () => window.localStorage.getItem(INSPECTOR_KEY) !== 'hidden',
@@ -371,6 +390,8 @@ function Shell({
   // What agents may do, and File › Agents' panel open (docs/specs/mcp.md)
   const [agents, setAgents] = useState<AgentsState | undefined>(undefined);
   const [agentsOpen, setAgentsOpen] = useState(false);
+  // The Variables panel (docs/specs/variables-and-prefabs.md, item 10)
+  const [variablesOpen, setVariablesOpen] = useState(false);
   const closeAgents = useCallback(() => {
     setAgentsOpen(false);
   }, []);
@@ -444,6 +465,12 @@ function Shell({
       textStyles: page?.textStyles ?? [],
       applyTextStyle: (style) => {
         engine?.applyTextStyle(style);
+      },
+      page: page?.id,
+      variables: engine?.variables,
+      watch: engine?.onObjects,
+      openVariables: () => {
+        setVariablesOpen(true);
       },
     }),
     [page, engine],
@@ -740,6 +767,10 @@ function Shell({
       on.edit(property, value);
       keyboardBack();
     },
+    onEditEach: (property, of) => {
+      on.editEach(property, of);
+      keyboardBack();
+    },
     onStyle: (change) => {
       on.restyle(change);
 
@@ -857,6 +888,9 @@ function Shell({
             onAgents={() => {
               setAgentsOpen(!agentsOpen);
             }}
+            onVariables={() => {
+              setVariablesOpen(!variablesOpen);
+            }}
             onHide={toggleTree}
             searching={searching}
             onSearch={openSearch}
@@ -897,11 +931,26 @@ function Shell({
                 run('redo');
               }}
               onInspector={toggleInspector}
+              onPlay={() => {
+                engine.play.start();
+              }}
             />
           )}
           <div className="board-area" data-dark={dark || undefined}>
             {!hidden && agentsOpen && (
               <AgentsPanel state={agents} onState={setAgents} onClose={closeAgents} />
+            )}
+            {!hidden && variablesOpen && engine && (
+              <Suspense fallback={null}>
+                <VariablesPanel
+                  actions={engine.variables}
+                  watch={engine.onObjects}
+                  onClose={() => {
+                    setVariablesOpen(false);
+                    engine.focus();
+                  }}
+                />
+              </Suspense>
             )}
             <div
               ref={host}
@@ -921,6 +970,10 @@ function Shell({
             />
             {/* A page of the lists over the board: its card's tile where it would land */}
             {cardDrop && <CardDropTile drop={cardDrop} />}
+            {/* Play's bar (docs/specs/variables-and-prefabs.md, item 34) */}
+            {engine && <PlayBar play={engine.play} />}
+            {/* The remarks' marks and cards (docs/specs/variables-and-prefabs.md, step 7) */}
+            {engine && !hidden && <RemarkLayer engine={engine} />}
             {engine && shell && (
               <ZoomMenu
                 zoom={shell.zoom}
@@ -995,8 +1048,14 @@ function Shell({
                   engine={engine}
                   at={shell.contextMenu}
                   state={inspector ?? undefined}
+                  rulers={shell.rulers}
                 />
               </Suspense>
+            )}
+            {prefabs?.notice !== undefined && (
+              <p className="board-notice" role="status">
+                {prefabs.notice}
+              </p>
             )}
             {children}
           </div>
@@ -1007,58 +1066,99 @@ function Shell({
         {engine && shell && !hidden && panelShown && (
           <Suspense fallback={null}>
             <PageDesignContext value={design}>
-              <InspectorPanel
-                key={inserting ? 'insert' : contextual}
-                pageSettings={
-                  page && (
-                    <PageSettingsSections
-                      key={page.id}
-                      settings={settingsOf(page)}
-                      set={(settings) => {
-                        engine.notebook.setSettings(page.id, settings);
-                      }}
-                      agents={agents?.mode}
-                      onAgents={() => {
-                        setAgentsOpen(!agentsOpen);
-                      }}
-                    />
-                  )
-                }
-                insert={
-                  inserting
-                    ? {
-                        mode: shell.library === 'replace' ? 'replace' : 'add',
-                        onPick: (name) => {
-                          if (shell.library === 'replace') {
-                            engine.replaceIcon(name);
-                          } else {
-                            engine.placeIcon(name);
-                          }
-                        },
-                        onBack: () => {
-                          engine.closeLibrary();
-                          engine.focus();
-                        },
-                      }
-                    : undefined
-                }
-                onHide={toggleInspector}
-                hiddenCount={shell.hidden}
-                onShowHidden={() => {
-                  engine.showHidden();
-                  engine.focus();
-                }}
-                selection={inspector}
-                page={page}
-                notebook={shell.notebook}
-                onFrame={(frame) => {
-                  engine.showBlock(frame.key);
-                }}
-                onOpenPage={(id) => {
-                  engine.notebook.openPage(id);
-                }}
-                {...inspectorActions(engine)}
-              />
+              <PlayContext value={engine.play}>
+                <InspectorPanel
+                  key={inserting ? 'insert' : contextual}
+                  pageSettings={
+                    page && (
+                      <PageSettingsSections
+                        key={page.id}
+                        settings={settingsOf(page)}
+                        set={(settings) => {
+                          engine.notebook.setSettings(page.id, settings);
+                        }}
+                        agents={agents?.mode}
+                        onAgents={() => {
+                          setAgentsOpen(!agentsOpen);
+                        }}
+                        colours={<ColoursSection />}
+                      />
+                    )
+                  }
+                  insert={
+                    inserting
+                      ? {
+                          mode: shell.library === 'replace' ? 'replace' : 'add',
+                          onPick: (name) => {
+                            if (shell.library === 'replace') {
+                              engine.replaceIcon(name);
+                            } else {
+                              engine.placeIcon(name);
+                            }
+                          },
+                          onBack: () => {
+                            engine.prefabs.startPlacing(undefined);
+                            engine.closeLibrary();
+                            engine.focus();
+                          },
+                          prefabs: {
+                            list: prefabs?.list,
+                            placing: prefabs?.placing,
+                            onPick: (prefab) => {
+                              engine.prefabs.startPlacing(prefab);
+                            },
+                          },
+                        }
+                      : undefined
+                  }
+                  prefab={
+                    prefabs?.info && prefabs.info.role !== 'none'
+                      ? {
+                          info: prefabs.info,
+                          onGoToOriginal: () => {
+                            engine.prefabs.goToOriginal();
+                          },
+                          onGiveBack: (field) => {
+                            engine.prefabs.giveBack(field);
+                          },
+                          onPush: () => {
+                            void engine.prefabs.push();
+                          },
+                          onDetach: () => {
+                            void engine.prefabs.detach();
+                          },
+                          onVariant: (property, value) => {
+                            void engine.prefabs.chooseVariant(property, value);
+                          },
+                          onChange: (prefab, change) => {
+                            void engine.prefabs.change(prefab, change);
+                          },
+                          onAddVariant: () => {
+                            void engine.prefabs.addVariant();
+                          },
+                        }
+                      : undefined
+                  }
+                  onHide={toggleInspector}
+                  remarks={<RemarkList engine={engine} />}
+                  hiddenCount={shell.hidden}
+                  onShowHidden={() => {
+                    engine.showHidden();
+                    engine.focus();
+                  }}
+                  selection={inspector}
+                  selectionColours={<ColoursSection selection />}
+                  page={page}
+                  notebook={shell.notebook}
+                  onFrame={(frame) => {
+                    engine.showBlock(frame.key);
+                  }}
+                  onOpenPage={(id) => {
+                    engine.notebook.openPage(id);
+                  }}
+                  {...inspectorActions(engine)}
+                />
+              </PlayContext>
             </PageDesignContext>
           </Suspense>
         )}

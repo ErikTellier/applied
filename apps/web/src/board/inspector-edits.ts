@@ -1063,14 +1063,16 @@ export function arrowInspectorEdits(
  *   - arrows: the arrows selected
  *   - copied: the reference of each brick's copy, by the brick's key (the bricks copied with them)
  *   - ref:    gives each copy a reference of the page
+ *   - offset: how far right and down the copies go (DUPLICATE_OFFSET unless given)
  *
- * Returns: one `create` per arrow, DUPLICATE_OFFSET right and down: an end on a brick copied goes
+ * Returns: one `create` per arrow, `offset` right and down: an end on a brick copied goes
  * to its copy, every other end is free (docs/specs/arrows.md, Key functionality 9)
  */
 export function duplicateArrows(
   arrows: readonly PickedArrow[],
   copied: ReadonlyMap<string, string>,
   ref: () => string,
+  offset = DUPLICATE_OFFSET,
 ): (ArrowEdit & { op: 'create' })[] {
   const keys = [...copied.keys()];
   const index = new Map(keys.map((key, i) => [key, i]));
@@ -1078,8 +1080,8 @@ export function duplicateArrows(
   return arrowCopies(
     copiedArrows(arrows, index),
     keys.map((key) => copied.get(key)),
-    DUPLICATE_OFFSET,
-    DUPLICATE_OFFSET,
+    offset,
+    offset,
     ref,
   );
 }
@@ -1381,22 +1383,22 @@ export function duplicates(
  * duplicatePairs
  *
  * Args:    bricks: the bricks selected; ref: gives each copy a reference of the page; frameOf: the
- *          key of the frame a brick is in
+ *          key of the frame a brick is in; offset: how far right and down the copies go (0 for
+ *          copies where they stand, Alt and a drag)
  * Returns: duplicates()' copies, each with the key of the brick it copies
  */
 export function duplicatePairs(
   bricks: readonly Picked[],
   ref: () => string,
   frameOf: (key: string) => string | undefined = () => undefined,
+  offset = DUPLICATE_OFFSET,
 ): { key: string; copy: BrickEdit & { op: 'create' } }[] {
   const pairs = [...bricks]
     .sort(drawingOrder)
     .filter(({ fields }) => {
       // A copy stays in its original's level: the board, or an inside (docs/specs/insides.md)
       const extent = extentAt(fields.x, fields.y);
-      return (
-        fields.x + DUPLICATE_OFFSET <= extent.maxX && fields.y + DUPLICATE_OFFSET <= extent.maxY
-      );
+      return fields.x + offset <= extent.maxX && fields.y + offset <= extent.maxY;
     })
     .map(({ key, fields }) => ({
       key,
@@ -1406,8 +1408,8 @@ export function duplicatePairs(
         // On top, in the originals' drawing order (docs/specs/stacking-order.md)
         brick: {
           ...fields,
-          x: fields.x + DUPLICATE_OFFSET,
-          y: fields.y + DUPLICATE_OFFSET,
+          x: fields.x + offset,
+          y: fields.y + offset,
           order: ORDER_TOP,
         },
       },

@@ -1,8 +1,10 @@
 // The Text section's style menu on a page with text styles of its own (docs/specs/page-settings.md,
 // item 5): they stand in place of the default ones, and one picked sets the text's family, weight,
 // size and line height at once. In a file of its own, so that the Text section only wraps its menu
-// in it.
-import type { ReactElement } from 'react';
+// in it. The styles are the project's text style variables (docs/specs/variables-and-prefabs.md,
+// item 20), the page's first: one picked is applied and the texts linked to it, so that they follow
+// its changes.
+import { useSyncExternalStore, type ReactElement } from 'react';
 import {
   FONT_FAMILIES,
   FONT_WEIGHTS,
@@ -12,6 +14,7 @@ import {
 } from '@applied/contracts/brick';
 import type { PageTextStyle } from '../../api/notebook.js';
 import type { InspectorState } from '../../board/inspector-state.js';
+import { boardVariables, groupOf } from '../../board/variables.js';
 import { usePageDesign } from '../page-design.js';
 import { MenuField } from './controls.js';
 
@@ -68,7 +71,28 @@ export function TextStyleMenu({
   state: InspectorState;
   children: ReactElement;
 }): ReactElement {
-  const { textStyles, applyTextStyle } = usePageDesign();
+  const design = usePageDesign();
+  const { applyTextStyle } = design;
+  const variables = useSyncExternalStore(
+    (listener) => boardVariables.subscribe(listener),
+    () => boardVariables.all(),
+  );
+  // The style variables, the page's own first under their own names; else the page's list as it
+  // was given (a panel drawn without a board)
+  const styleVariables = variables.filter((variable) => variable.style !== undefined);
+  const own = styleVariables.filter((variable) => variable.page === design.page);
+  const textStyles: (PageTextStyle & { variable?: number })[] =
+    design.variables && styleVariables.length > 0
+      ? [...own, ...styleVariables.filter((variable) => variable.page !== design.page)].map(
+          (variable) => ({
+            name: variable.page === design.page ? groupOf(variable.name).own : variable.name,
+            font: variable.style?.font ?? 0,
+            size: variable.style?.size ?? 16,
+            lineHeight: variable.style?.lineHeight ?? 0,
+            variable: variable.id,
+          }),
+        )
+      : [...design.textStyles];
 
   if (textStyles.length === 0) {
     return children;
@@ -95,8 +119,15 @@ export function TextStyleMenu({
         chosen: style === chosen,
         note: String(style.size),
         choose: () => {
-          if (style !== chosen) {
+          const applied = style !== chosen;
+
+          if (applied) {
             applyTextStyle(style);
+          }
+
+          if (style.variable !== undefined) {
+            // The values written are the step; a style already shown is linked as a step of its own
+            design.variables?.link('textStyle', style.variable, !applied);
           }
         },
       }))}

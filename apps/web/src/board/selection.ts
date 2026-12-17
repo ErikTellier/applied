@@ -80,6 +80,7 @@ import {
   RankRange,
 } from './hit-test.js';
 import { SQUARES_MIN_SCALE } from './levels.js';
+import { distancesBetween, type Distance } from './measure.js';
 import { soleGroup, unitOf, within } from './groups.js';
 import type { Rect } from './rect.js';
 import {
@@ -96,6 +97,7 @@ import {
   NO_LINES,
   SNAP_PX,
   snapLines,
+  withGuides,
   snapMove,
   snapResize,
   type Guide,
@@ -105,6 +107,12 @@ import type { SnapGrid } from './page-look.js';
 import { parseStyle } from '@applied/contracts/style-more';
 import { fitBox, fitFreeText, textHeight, type Measure } from './text-layout.js';
 import { handleAt as connectHandleAt, keepsHandles, showsHandles } from './quick-connect.js';
+
+/** The most objects the menu's "Select layer" lists (docs/specs/variables-and-prefabs.md, item 4). */
+export const MAX_LAYERS_AT = 12;
+
+// The longest label an object has in that list, in characters
+const LAYER_LABEL_MAX = 40;
 
 /** How far the pointer moves, in screen pixels, before a press becomes a drag. */
 export const DRAG_THRESHOLD_PX = 3;
@@ -257,7 +265,11 @@ export const HANDLES: readonly Handle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw'
  *   - board:  where, on the board
  *   - scale:  the view's zoom, screen pixels per board unit
  *   - shift:  whether Shift is held
- *   - alt:    whether Alt is held: a move or a resize then snaps to nothing
+ *   - alt:    whether Alt is held: a drag then copies what it moves, and the hover shows the
+ *             distances to what is under the pointer (docs/specs/variables-and-prefabs.md, items
+ *             5 and 6)
+ *   - ctrl:   whether Ctrl is held: a click takes the deepest object at once, and a move or a
+ *             resize snaps to nothing (items 1 and 5)
  *   - view:   the board's rectangle the screen shows: the neighbours a gesture snaps to are
  *             there (none without it)
  */
@@ -267,6 +279,7 @@ export interface PointerInput {
   scale: number;
   shift: boolean;
   alt?: boolean;
+  ctrl?: boolean;
   view?: Rect;
 }
 
@@ -282,6 +295,8 @@ export interface SelectionEditor {
   hold: (key: string) => boolean;
   release: (key: string) => void;
   renamed?: (key: string) => string | undefined;
+  /** A brick deleted made again under a reference: a brick of a prefab's copy stays one. */
+  carryPart?: (from: string, to: string) => void;
   /** The arrows (docs/specs/arrows.md): one by key, the one whose line is within `reach` of a
    * point, those a rectangle holds whole, and a batch with the arrows its deletes free. */
   arrowOf?: (key: string) => PageArrow | undefined;
@@ -481,12 +496,18 @@ export interface TurnHandle {
 export class Selection {
   /** The keys of the bricks selected, in the order they were added. */
   readonly selected = new Set<string>();
+  /** Whether a delete may take these bricks: a prefab's copy keeps its contents
+   * (docs/specs/variables-and-prefabs.md, item 26); the engine tells and shows why not. */
+  guard: (keys: readonly string[]) => boolean = () => true;
   /** The brick hovered, unless selected, a gesture under way or below the bricks' level. */
   hovered: string | undefined;
   /** What the overlay draws changed this many times. */
   version = 0;
   /** The grid the gestures land on, when the page snaps to it (docs/specs/page-settings.md). */
   grid: SnapGrid | undefined;
+  /** The page's guides on the board's plane while the rulers show them, which moves and resizes
+   * snap to as to a neighbour's edge (docs/specs/variables-and-prefabs.md, item 8). */
+  rulerGuides: { x: number[]; y: number[] } | undefined;
   /** The version the last frame drew (the renderer sets it): drawn once it reaches `version`. */
   drawnVersion = 0;
   /** The cursor the pointer shows over the board. */
@@ -508,6 +529,11 @@ export class Selection {
   connector: QuickConnector | undefined;
   /** Whether the handles may show: the Select tool is on (the engine sets it). */
   connectable = true;
+  /** Copies of the objects given, where they stand, on top, in the step open (the engine): the
+   * keys of the copies of those given, arrows included (Alt and a drag,
+   * docs/specs/variables-and-prefabs.md, item 5); none when nothing could be copied. Without it,
+   * Alt and a drag only move. */
+  copier: ((keys: readonly string[]) => string[] | undefined) | undefined;
   /** The free text and the arrow a quick connect just made: the text closed empty, both go. */
   connected: { brick: string; arrow: string } | undefined;
 
@@ -517,6 +543,14 @@ export class Selection {
   /** The members of the group under the pointer, whose dashed outline is drawn; none when the
    * brick hovered is in no group at the scope. */
   hoverGroup: readonly string[] = [];
+
+  /** The frame the clicks are inside (docs/specs/variables-and-prefabs.md, item 1): a click takes
+   * the object at the level just below it, the outermost below a frame lying on the page when it
+   * is none. Entered by a double click or Enter, left by Shift+Enter, a click elsewhere or on the
+   * empty board. */
+  inside: string | undefined;
+  /** The distances Alt shows from the selection to the object under the pointer (item 6). */
+  distances: readonly Distance[] = [];
 
   private gesture: Gesture = { kind: 'none' };
   // The sides the brick selected alone may be resized by, and what they were read for
@@ -792,6 +826,8 @@ export class Selection {
       return;
     }
 
+    this.distances = [];
+
     if (this.editing !== undefined) {
       if (this.onEdited(input)) {
         return;
@@ -858,10 +894,8 @@ export class Selection {
       return;
     }
 
-    // An arrow's line first, then the brick under it
-    const hit =
-      this.editor.arrowAt?.(input.board.x, input.board.y, ARROW_REACH_PX / input.scale) ??
-      brickAt(this.source, input.board.x, input.board.y, this.reachOf(input))?.key;
+    // An arrow's line first, then the brick under it, taken at the level of the clicks
+    const hit = this.takenAt(input);
 
     // The label of an arrow selected: slid along its route
     if (hit !== undefined && this.selected.has(hit) && this.onLabel(hit, input)) {
@@ -882,9 +916,10 @@ export class Selection {
     }
 
     if (hit === undefined) {
-      // A press outside goes back out of the groups entered
+      // A press outside goes back out of the groups and the frames entered
       if (!input.shift) {
         this.scope = [];
+        this.inside = undefined;
       }
 
       this.gesture = {
@@ -932,6 +967,68 @@ export class Selection {
     this.startMove(input, click);
   }
 
+  // The object under a pointer, as a press takes it: an arrow's line first, else the brick seen
+  // there at the level of the clicks (or the deepest, with Ctrl)
+  private takenAt(input: PointerInput): string | undefined {
+    const arrow = this.editor.arrowAt?.(input.board.x, input.board.y, ARROW_REACH_PX / input.scale);
+
+    if (arrow !== undefined) {
+      return arrow;
+    }
+
+    const deepest = brickAt(this.source, input.board.x, input.board.y, this.reachOf(input))?.key;
+    return deepest === undefined || input.ctrl === true ? deepest : this.levelOf(deepest);
+  }
+
+  /**
+   * levelOf
+   *
+   * Args:    deepest: the brick seen under the pointer
+   * Returns: the object a click there takes (docs/specs/variables-and-prefabs.md, item 1): the one
+   *          just below the frame the clicks are inside, when it holds the brick; else the outermost
+   *          frame holding it below a frame that lies on the page (whose children are taken, so that
+   *          a screen does not get in the way); else the brick itself. A frame entered that no longer
+   *          holds the brick is left, unless `leave` is false (a hover changes nothing).
+   */
+  levelOf(deepest: string, leave = true): string {
+    const editor = this.editor;
+
+    if (!editor.frameOf) {
+      return deepest;
+    }
+
+    // The frames holding it, from the innermost out
+    const chain: string[] = [];
+
+    for (let at = editor.frameOf(deepest); at !== undefined; at = editor.frameOf(at)) {
+      chain.push(at);
+    }
+
+    if (this.inside !== undefined) {
+      // The frame entered itself (its border, its title) is taken as it is
+      if (this.inside === deepest) {
+        return deepest;
+      }
+
+      const entered = chain.indexOf(this.inside);
+
+      if (entered === 0) {
+        return deepest;
+      }
+
+      if (entered > 0) {
+        return chain[entered - 1] ?? deepest;
+      }
+
+      if (leave) {
+        this.inside = undefined;
+      }
+    }
+
+    // Below the frame lying on the page: the outermost of the others
+    return chain.length >= 2 ? (chain[chain.length - 2] ?? deepest) : deepest;
+  }
+
   // Whether a press lands inside a frame selected: on what it holds, or where its own inside is seen
   private carriedAt(hit: string | undefined, input: PointerInput): boolean {
     if (this.selected.size === 0 || (hit !== undefined && this.selected.has(hit)) || this.fixed) {
@@ -956,6 +1053,26 @@ export class Selection {
     }
 
     return false;
+  }
+
+  // The drag under way carried on copies of what it moves: the originals put back where they
+  // were, their copies made there and selected, the move's starts read again from them. Nothing
+  // happens when the editor cannot copy or nothing could be copied.
+  private copyForDrag(gesture: Extract<Gesture, { kind: 'move' }>): void {
+    const keys = [...this.selected].filter((key) => !this.isLocked(key));
+    const copies = keys.length > 0 ? this.copier?.(keys) : undefined;
+
+    if (!copies || copies.length === 0) {
+      return;
+    }
+
+    gesture.click = undefined;
+    this.selected.clear();
+    this.add(copies);
+    const { starts, arrows } = this.moveStarts();
+    gesture.starts = starts;
+    gesture.arrows = arrows;
+    this.changed();
   }
 
   // The selection moved from this press on; a click without a move does what `click` says
@@ -1004,6 +1121,12 @@ export class Selection {
 
       gesture.moved = true;
 
+      // Alt and a drag: copies left where the originals stand, the copies moved
+      // (docs/specs/variables-and-prefabs.md, item 5), in the drag's step
+      if (gesture.kind === 'move' && input.alt === true) {
+        this.copyForDrag(gesture);
+      }
+
       if (gesture.kind === 'move') {
         gesture.box = this.boxOf([...gesture.starts.keys()]);
         gesture.lines = this.neighbours(input.view, gesture.starts);
@@ -1030,7 +1153,7 @@ export class Selection {
       let next = resized(gesture.start, gesture.handle, dx, dy, input.shift, least);
 
       // The group's frame onto the page's grid, as a brick's sides
-      if (this.grid && !input.alt && !input.shift) {
+      if (this.grid && input.ctrl !== true && !input.shift) {
         const { rect } = snapResize(
           {
             minX: next.x,
@@ -1057,8 +1180,8 @@ export class Selection {
 
     const dx = (input.screen.x - gesture.press.x) / input.scale;
     const dy = (input.screen.y - gesture.press.y) / input.scale;
-    // The reach in board units; none with Alt held
-    const reach = input.alt ? -1 : SNAP_PX / input.scale;
+    // The reach in board units; none with Ctrl held (docs/specs/variables-and-prefabs.md, item 5)
+    const reach = input.ctrl === true ? -1 : SNAP_PX / input.scale;
 
     if (gesture.kind === 'connect') {
       this.connector?.drag(gesture.key, gesture.side, input);
@@ -1276,6 +1399,16 @@ export class Selection {
       return;
     }
 
+    // A frame taken at the level of the clicks that holds the brick deeper: one level in, the next
+    // object there selected (docs/specs/variables-and-prefabs.md, item 1)
+    const level = isArrowKey(key) ? key : this.levelOf(key);
+
+    if (level !== key) {
+      this.inside = level;
+      this.enter(level, [this.levelOf(key)]);
+      return;
+    }
+
     // A member of a group at the scope: inside that group, its member there selected
     // (docs/specs/groups.md, functionality 3); the text opens once the member is alone
     const groups = this.editor.groupsOf?.(key) ?? [];
@@ -1387,9 +1520,7 @@ export class Selection {
       return this.selected.size > 0;
     }
 
-    const hit =
-      this.editor.arrowAt?.(input.board.x, input.board.y, ARROW_REACH_PX / input.scale) ??
-      brickAt(this.source, input.board.x, input.board.y, this.reachOf(input))?.key;
+    const hit = this.takenAt(input);
 
     if (hit === undefined) {
       return false;
@@ -1486,6 +1617,10 @@ export class Selection {
     }
 
     const contents = this.contentsOf(free);
+
+    if (!this.guard([...free, ...contents.bricks])) {
+      return false;
+    }
 
     this.editor.apply(
       [...free, ...contents.bricks, ...contents.arrows]
@@ -1814,13 +1949,35 @@ export class Selection {
     }
 
     if (key === 'Enter') {
-      const alone = this.alone;
-
-      if (alone === undefined || this.gesture.kind !== 'none') {
+      if (this.gesture.kind !== 'none') {
         return false;
       }
 
+      // Shift+Enter: out to the frame that holds the selection
+      if (shift) {
+        return this.goOut();
+      }
+
+      const alone = this.alone;
+
+      if (alone === undefined) {
+        return false;
+      }
+
+      // A frame holding objects: in, all of them selected; else its text opened
+      const children = this.childrenInOrder(alone);
+
+      if (children.length > 0) {
+        this.enter(alone, children);
+        return true;
+      }
+
       return this.open(alone);
+    }
+
+    // Tab and Shift+Tab: the next and the previous object at the same level
+    if (key === 'Tab') {
+      return this.gesture.kind === 'none' && this.toSibling(shift ? -1 : 1);
     }
 
     if (key === 'Escape') {
@@ -1839,6 +1996,7 @@ export class Selection {
         return false;
       }
 
+      this.inside = undefined;
       this.selected.clear();
       this.changed();
       return true;
@@ -1873,6 +2031,7 @@ export class Selection {
   /** The pointer left the board: nothing hovered. */
   leave(): void {
     this.setHovered(undefined);
+    this.measureTo(undefined);
     this.setConnecting(this.connector ? this.alone : undefined, -1);
     this.cursor = 'default';
   }
@@ -2063,11 +2222,15 @@ export class Selection {
     }
 
     const hit = brickAt(this.source, input.board.x, input.board.y, this.reachOf(input));
-    let hovered = hit && !this.selected.has(hit.key) ? hit.key : undefined;
+    // What a click would take there, outlined (docs/specs/variables-and-prefabs.md, item 3)
+    const taken =
+      hit === undefined ? undefined : input.ctrl === true ? hit.key : this.levelOf(hit.key, false);
+    let hovered = taken !== undefined && !this.selected.has(taken) ? taken : undefined;
+    this.measureTo(input.alt === true ? taken : undefined);
 
     // No brick under the pointer: the brick hovered keeps its halo and its handles while the
     // pointer travels from it to one of them
-    if (!hit && this.hovered !== undefined && this.connector) {
+    if (!hit && this.hovered !== undefined && this.connector && input.alt !== true) {
       const kept = this.editor.fieldsOf(this.hovered);
 
       if (
@@ -2082,6 +2245,22 @@ export class Selection {
     this.setHovered(hovered);
     this.setConnecting(this.connector ? (hovered ?? this.alone) : undefined, -1);
     this.setCursor('default');
+  }
+
+  // The distances Alt shows from the selection to an object (docs/specs/variables-and-prefabs.md,
+  // item 6): none when nothing is selected, or the object is part of the selection
+  private measureTo(key: string | undefined): void {
+    const target =
+      key === undefined || this.selected.size === 0 || this.selected.has(key)
+        ? undefined
+        : this.boxOf([key]);
+    const from = target ? this.boxOf([...this.selected]) : undefined;
+    const next = from && target ? distancesBetween(from, target) : [];
+
+    if (next.length !== 0 || this.distances.length !== 0) {
+      this.distances = next;
+      this.changed();
+    }
   }
 
   /**
@@ -2595,6 +2774,126 @@ export class Selection {
     return frame && handle ? { handle, start: frame } : undefined;
   }
 
+  // Into a frame: the clicks at the level below it, `keys` selected there
+  private enter(frame: string, keys: string[]): void {
+    this.close();
+    this.scope = [];
+    this.inside = frame;
+    this.selected.clear();
+    this.add(keys);
+    this.changed();
+  }
+
+  // Out of the level of the selection: the frame holding its first object selected, the clicks
+  // at that frame's level; false when it lies on the page
+  private goOut(): boolean {
+    const first = [...this.selected].find((key) => !isArrowKey(key));
+    const frame = first === undefined ? undefined : this.editor.frameOf?.(first);
+
+    if (frame === undefined) {
+      return false;
+    }
+
+    this.close();
+    this.scope = [];
+    this.inside = this.editor.frameOf?.(frame);
+    this.selected.clear();
+    this.add([frame]);
+    this.changed();
+    return true;
+  }
+
+  // A frame's children as the layers list them: the front first
+  private childrenInOrder(frame: string): string[] {
+    const children = this.editor.childrenOf?.(frame) ?? [];
+    const order = (key: string): number => this.editor.fieldsOf(key)?.order ?? 0;
+    return [...children].sort((a, b) => order(b) - order(a));
+  }
+
+  // The object selected alone replaced by the next (step 1) or the previous (-1) one of its frame,
+  // round; false for none, or for an object on the page
+  private toSibling(step: 1 | -1): boolean {
+    const alone = this.alone;
+    const frame =
+      alone === undefined || isArrowKey(alone) ? undefined : this.editor.frameOf?.(alone);
+
+    if (alone === undefined || frame === undefined) {
+      return false;
+    }
+
+    const siblings = this.childrenInOrder(frame);
+    const at = siblings.indexOf(alone);
+
+    if (at < 0 || siblings.length < 2) {
+      return at >= 0;
+    }
+
+    const next = siblings[(at + step + siblings.length) % siblings.length];
+
+    if (next === undefined) {
+      return false;
+    }
+
+    this.close();
+    this.inside = frame;
+    this.selected.clear();
+    this.selected.add(next);
+    this.changed();
+    return true;
+  }
+
+  /**
+   * layersAt
+   *
+   * Args:    input: where the board's menu was opened
+   * Returns: what lies under the pointer, the front first (docs/specs/variables-and-prefabs.md,
+   *          item 4): the arrow there, then every brick whose box holds the point, at most
+   *          MAX_LAYERS_AT; nothing below the bricks' level
+   */
+  layersAt(input: PointerInput): string[] {
+    if (input.scale < SQUARES_MIN_SCALE) {
+      return [];
+    }
+
+    const { x, y } = input.board;
+    const arrow = this.editor.arrowAt?.(x, y, ARROW_REACH_PX / input.scale);
+    const met = bricksMeeting(this.source, { minX: x, minY: y, maxX: x, maxY: y })
+      .filter((hit) => !this.isHidden(hit.key))
+      .sort((a, b) => b.rank - a.rank)
+      .map((hit) => hit.key);
+    const keys = [...new Set([...(arrow === undefined ? [] : [arrow]), ...met])];
+    return keys.slice(0, MAX_LAYERS_AT);
+  }
+
+  /**
+   * layerOf
+   *
+   * Args:    key: an object `layersAt` gave
+   * Returns: how the menu names it: its kind (a brick's shape, or 'arrow') and its label (its
+   *          name in the layers, else its text's first line, else '' for the kind's name)
+   */
+  layerOf(key: string): { kind: number | 'arrow'; label: string } {
+    if (isArrowKey(key)) {
+      return { kind: 'arrow', label: this.editor.arrowOf?.(key)?.text.split('\n')[0] ?? '' };
+    }
+
+    const fields = this.editor.fieldsOf(key);
+    const name = fields?.name ?? '';
+    const label = name !== '' ? name : (fields?.text.split('\n')[0] ?? '');
+    return { kind: fields?.shape ?? 0, label: label.slice(0, LAYER_LABEL_MAX) };
+  }
+
+  /**
+   * selectLayer
+   *
+   * Args:    key: an object `layersAt` gave
+   * Purpose: it becomes the selection, alone, the clicks at its level
+   */
+  selectLayer(key: string): void {
+    this.selectOnly([key]);
+    this.inside = isArrowKey(key) ? undefined : this.editor.frameOf?.(key);
+  }
+
   // The keys a press on a member takes: its group's members at the scope (the scope left when
   // the member lies outside it), or the member alone
   private unitKeys(key: string): string[] {
@@ -2807,9 +3106,14 @@ export class Selection {
     this.changed();
   }
 
+  // The lines of the bricks on the screen, those of the gesture left out, and the page's guides
+  private neighbours(view: Rect | undefined, moved: { has: (key: string) => boolean }): SnapLines {
+    return withGuides(this.brickLines(view, moved), this.rulerGuides);
+  }
+
   // The lines of the bricks on the screen, those of the gesture left out; none without the
   // screen's rectangle, or with more than MAX_SNAP_NEIGHBOURS there
-  private neighbours(view: Rect | undefined, moved: { has: (key: string) => boolean }): SnapLines {
+  private brickLines(view: Rect | undefined, moved: { has: (key: string) => boolean }): SnapLines {
     if (!view) {
       return NO_LINES;
     }

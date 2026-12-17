@@ -71,6 +71,7 @@ import { HANDLE_SIZE_PX, handleCentre, SIDES, showsHandles } from './quick-conne
 import { turnedBox, turnPoint } from './rotation.js';
 import { TURN_HANDLE_PX, type Selection } from './selection.js';
 import { GUIDE_COLOR, type Guide } from './snap.js';
+import type { Distance } from './measure.js';
 
 // The design's colours
 const SELECTED: Rgba = { color: 0x2563eb, alpha: 1 };
@@ -113,6 +114,10 @@ const SLOT_LINE_PX = 2;
 const MOST_STRAYS = 100;
 // The angle's label during a rotation: right of and under the pointer, in CSS pixels
 const TURN_LABEL_PX = 16;
+// A distance's length beside its line, in CSS pixels (docs/specs/variables-and-prefabs.md, item 6)
+const DISTANCE_LABEL_GAP_PX = 6;
+// The bar across each end of a distance, in CSS pixels
+const GUIDE_BAR_PX = 8;
 
 /**
  * OverlayBricks
@@ -170,6 +175,8 @@ export class SelectionOverlay {
     text: '',
     style: { fontFamily: 'Inter', fontSize: LABEL_FONT_PX, fill: SELECTED.color },
   });
+  // The lengths of the distances Alt shows, one per line, made when first needed
+  private readonly distanceTexts: Text[] = [];
   private drawn = '';
 
   /**
@@ -214,6 +221,10 @@ export class SelectionOverlay {
     this.shapes.setRatio(ratio);
     this.labelText.resolution = ratio;
     this.badgeText.resolution = ratio;
+
+    for (const text of this.distanceTexts) {
+      text.resolution = ratio;
+    }
     this.drawn = '';
   }
 
@@ -296,8 +307,8 @@ export class SelectionOverlay {
       );
     }
 
-    // The guides, under the frames
-    this.drawGuides(selection.guides, view, viewport);
+    // The guides and the distances Alt shows, under the frames
+    this.drawGuides(selection.guides, view, viewport, detailed ? selection.distances : []);
 
     // The brick whose text is open (text-editing.md): its border in the selection's colour, at
     // least 1.5 px, over its own and where it is; no frame, handles nor size
@@ -605,11 +616,17 @@ export class SelectionOverlay {
 
   // Each guide: a thin line on the pixel grid along the line shared, a cross at each end of
   // every brick on it
-  private drawGuides(guides: readonly Guide[], view: View, viewport: Viewport): void {
+  private drawGuides(
+    guides: readonly Guide[],
+    view: View,
+    viewport: Viewport,
+    distances: readonly Distance[],
+  ): void {
     const ratio = this.ratio;
     const g = this.guides;
     const line = lineWidth(THIN_LINE_PX, ratio);
     g.begin();
+    this.drawDistances(distances, view, viewport);
 
     for (const guide of guides) {
       const vertical = guide.axis === 'x';
@@ -643,6 +660,94 @@ export class SelectionOverlay {
     }
 
     g.end();
+  }
+
+  // Each distance (docs/specs/variables-and-prefabs.md, item 6): a thin line in the guides' colour
+  // between its ends, a short bar across each end, its length in board units on a label beside its
+  // middle. Called between the guides' begin() and end().
+  private drawDistances(distances: readonly Distance[], view: View, viewport: Viewport): void {
+    const ratio = this.ratio;
+    const g = this.guides;
+    const line = lineWidth(THIN_LINE_PX, ratio);
+    const onGrid = (css: number): number => Math.round(css * ratio) / ratio;
+
+    distances.forEach((distance, i) => {
+      const across = distance.axis === 'x';
+      const screen = (along: number) =>
+        boardToScreen(
+          view,
+          viewport,
+          across ? { x: along, y: distance.at } : { x: distance.at, y: along },
+        );
+      const from = screen(distance.from);
+      const to = screen(distance.to);
+      // A line across x is a guide along y in the guides' terms, and the other way round
+      const box = guideBox(
+        across ? 'y' : 'x',
+        across ? from.y : from.x,
+        across ? from.x : from.y,
+        across ? to.x : to.y,
+        ratio,
+      );
+      g.rounded(box, 0, 0, NONE, GUIDE);
+      const half = (GUIDE_BAR_PX * ratio) / 2;
+
+      for (const end of [from, to]) {
+        const [x, y] = [end.x * ratio, end.y * ratio];
+        g.segment(across ? [x, y - half, x, y + half] : [x - half, y, x + half, y], line, GUIDE);
+      }
+
+      const text = this.distanceText(i);
+      const value = String(Math.round(distance.to - distance.from));
+
+      if (text.text !== value) {
+        text.text = value;
+      }
+
+      const width = Math.ceil(text.width) + 2 * LABEL_PADDING_PX;
+      const middle = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
+      const left = onGrid(across ? middle.x - width / 2 : middle.x + DISTANCE_LABEL_GAP_PX);
+      const top = onGrid(
+        across ? middle.y + DISTANCE_LABEL_GAP_PX : middle.y - LABEL_HEIGHT_PX / 2,
+      );
+      g.rounded(
+        snappedBox({ x: left, y: top, width, height: LABEL_HEIGHT_PX }, ratio),
+        LABEL_RADIUS_PX * ratio,
+        0,
+        NONE,
+        GUIDE,
+      );
+      text.position.set(
+        onGrid(left + (width - text.width) / 2),
+        onGrid(top + (LABEL_HEIGHT_PX - text.height) / 2),
+      );
+      text.visible = true;
+    });
+
+    for (let i = distances.length; i < this.distanceTexts.length; i += 1) {
+      const text = this.distanceTexts[i];
+
+      if (text) {
+        text.visible = false;
+      }
+    }
+  }
+
+  // The label of the i-th distance, made and added over the overlay's shapes when first needed
+  private distanceText(i: number): Text {
+    let text = this.distanceTexts[i];
+
+    if (!text) {
+      text = new Text({
+        text: '',
+        style: { fontFamily: 'Inter', fontSize: LABEL_FONT_PX, fill: WHITE },
+      });
+      text.resolution = this.ratio;
+      this.distanceTexts.push(text);
+      this.layer.addChild(text);
+    }
+
+    return text;
   }
 
   // The frame of the bricks selected when one of them is absolute in it or overflows it, all of

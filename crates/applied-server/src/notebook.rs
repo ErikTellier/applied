@@ -9,7 +9,8 @@
 // a section's `parent` is the folder it lies in, 0 for the first level; every walk up a chain
 // stops at a row already met, so a broken chain cannot loop. A page also carries its settings
 // (docs/specs/page-settings.md): its background, its grid, the snap to it, its colours and its
-// text styles, set by its PATCH, kept by a deletion and given back by its undo.
+// text styles, and its guides (docs/specs/variables-and-prefabs.md, item 8), set by its PATCH,
+// kept by a deletion and given back by its undo.
 
 use applied_contracts::brick::{INSIDE_COLUMNS, INSIDE_ORIGIN, INSIDE_SIDE, MAX_FONT, inside_at};
 use applied_contracts::chunk::cell_of;
@@ -36,6 +37,10 @@ pub const MAX_PAGE_STYLES: usize = 12;
 
 /// The longest name of a page's colour or text style, in characters.
 pub const MAX_SETTING_NAME: usize = 40;
+
+/// The most guides a page holds, and the farthest one lies from its origin, in units.
+pub const MAX_PAGE_GUIDES: usize = 200;
+pub const MAX_GUIDE_AT: f64 = 1_048_576.0;
 
 /// A page's grids: dots, none or lines, and the range of its step, in units (0 for the default, 20).
 pub const MAX_GRID: i64 = 2;
@@ -79,11 +84,15 @@ struct PageRow {
     grid: i64,
     grid_step: i64,
     snap: bool,
+    // Drawn in its colour variables' dark values (docs/specs/variables-and-prefabs.md, item 14)
+    dark: bool,
     colours: Vec<Value>,
     styles: Vec<Value>,
+    // Its guides, `{ axis: "x" | "y", at }`, in their order
+    guides: Vec<Value>,
 }
 
-const PAGE_COLUMNS: &str = "id, section, parent, ord, title, created, region, view_x, view_y, view_zoom, folded, background, grid, grid_step, snap";
+const PAGE_COLUMNS: &str = "id, section, parent, ord, title, created, region, view_x, view_y, view_zoom, folded, background, grid, grid_step, snap, dark";
 
 fn page_row(row: &Row) -> rusqlite::Result<PageRow> {
     let view = match (
@@ -109,8 +118,10 @@ fn page_row(row: &Row) -> rusqlite::Result<PageRow> {
         grid: row.get(12)?,
         grid_step: row.get(13)?,
         snap: row.get::<_, i64>(14)? != 0,
+        dark: row.get::<_, i64>(15)? != 0,
         colours: Vec::new(),
         styles: Vec::new(),
+        guides: Vec::new(),
     })
 }
 
@@ -129,8 +140,10 @@ fn page_json(page: &PageRow) -> Value {
         "grid": page.grid,
         "gridStep": page.grid_step,
         "snap": page.snap,
+        "dark": page.dark,
         "colours": page.colours,
         "textStyles": page.styles,
+        "guides": page.guides,
     })
 }
 
@@ -147,39 +160,35 @@ fn read_pages(connection: &Connection, filter: &str, id: i64) -> Result<Vec<Page
     Ok(rows)
 }
 
-// The pages' colours and text styles, in their order, read in one query each whatever the number of
-// pages: few pages hold any
+// The pages' colours and text styles, in their order: the variables made from their lists or by
+// their settings (docs/specs/variables-and-prefabs.md, item 13), read once whatever the number of
+// pages
 fn read_colours_and_styles(connection: &Connection, pages: &mut [PageRow]) -> Result<(), DbError> {
+    let mut lists = crate::variables::page_lists(connection)?;
+
+    for page in pages.iter_mut() {
+        if let Some((colours, styles)) = lists.remove(&page.id) {
+            page.colours = colours;
+            page.styles = styles;
+        }
+    }
+
+    // Their guides (docs/specs/variables-and-prefabs.md, item 8)
     let places: std::collections::HashMap<i64, usize> = pages
         .iter()
         .enumerate()
         .map(|(at, page)| (page.id, at))
         .collect();
-    let mut colours =
-        connection.prepare_cached("SELECT page, name, rgba FROM page_colour ORDER BY page, ord")?;
-    let mut rows = colours.query([])?;
+    let mut guides =
+        connection.prepare_cached("SELECT page, axis, at FROM page_guide ORDER BY page, ord")?;
+    let mut rows = guides.query([])?;
 
     while let Some(row) = rows.next()? {
         if let Some(&at) = places.get(&row.get(0)?) {
+            let axis = if row.get::<_, i64>(1)? == 0 { "x" } else { "y" };
             pages[at]
-                .colours
-                .push(json!({ "name": row.get::<_, String>(1)?, "rgba": row.get::<_, i64>(2)? }));
-        }
-    }
-
-    let mut styles = connection.prepare_cached(
-        "SELECT page, name, font, size_px, line_height FROM page_text_style ORDER BY page, ord",
-    )?;
-    let mut rows = styles.query([])?;
-
-    while let Some(row) = rows.next()? {
-        if let Some(&at) = places.get(&row.get(0)?) {
-            pages[at].styles.push(json!({
-                "name": row.get::<_, String>(1)?,
-                "font": row.get::<_, i64>(2)?,
-                "size": row.get::<_, i64>(3)?,
-                "lineHeight": row.get::<_, i64>(4)?,
-            }));
+                .guides
+                .push(json!({ "axis": axis, "at": json_number(row.get::<_, f64>(2)?) }));
         }
     }
 
@@ -358,8 +367,10 @@ struct PageSettings {
     grid: Option<i64>,
     grid_step: Option<i64>,
     snap: Option<bool>,
+    dark: Option<bool>,
     colours: Option<Vec<(String, i64)>>,
     styles: Option<Vec<(String, i64, i64, i64)>>,
+    guides: Option<Vec<(i64, f64)>>,
 }
 
 impl PageSettings {
@@ -368,8 +379,10 @@ impl PageSettings {
             && self.grid.is_none()
             && self.grid_step.is_none()
             && self.snap.is_none()
+            && self.dark.is_none()
             && self.colours.is_none()
             && self.styles.is_none()
+            && self.guides.is_none()
     }
 }
 
@@ -448,6 +461,47 @@ fn zero_or_within(
     }
 }
 
+// A page's guides as a body gives them, `[{ axis: "x" | "y", at }]`: None when it does not
+fn guides_field(body: &Value) -> Result<Option<Vec<(i64, f64)>>, Refused> {
+    let refusal = |message: String| Refused {
+        status: 400,
+        message,
+    };
+    let Some(given) = body.get("guides") else {
+        return Ok(None);
+    };
+    let Some(list) = given.as_array() else {
+        return Err(refusal("guides: not a list".into()));
+    };
+
+    if list.len() > MAX_PAGE_GUIDES {
+        return Err(refusal(format!("guides: more than {MAX_PAGE_GUIDES}")));
+    }
+
+    list.iter()
+        .enumerate()
+        .map(|(place, guide)| {
+            let axis = match guide.get("axis").and_then(Value::as_str) {
+                Some("x") => 0,
+                Some("y") => 1,
+                _ => return Err(refusal(format!("guides.{place}.axis: neither x nor y"))),
+            };
+            let at = guide
+                .get("at")
+                .and_then(Value::as_f64)
+                .filter(|at| at.is_finite() && at.abs() <= MAX_GUIDE_AT)
+                .ok_or_else(|| {
+                    refusal(format!(
+                        "guides.{place}.at: not a number within {MAX_GUIDE_AT} of the origin"
+                    ))
+                })?;
+
+            Ok((axis, at))
+        })
+        .collect::<Result<_, _>>()
+        .map(Some)
+}
+
 fn page_settings(body: &Value) -> Result<PageSettings, Refused> {
     let rgba = i64::from(u32::MAX);
 
@@ -460,6 +514,7 @@ fn page_settings(body: &Value) -> Result<PageSettings, Refused> {
             .map(|step| zero_or_within(step, "gridStep", MIN_GRID_STEP..=MAX_GRID_STEP))
             .transpose()?,
         snap: switch_field(body, "snap")?,
+        dark: switch_field(body, "dark")?,
         colours: named_list(body, "colours", MAX_PAGE_COLOURS, |entry, name| {
             Ok((name, needed(entry, "rgba", 0, rgba)?))
         })?,
@@ -475,6 +530,7 @@ fn page_settings(body: &Value) -> Result<PageSettings, Refused> {
                 )?,
             ))
         })?,
+        guides: guides_field(body)?,
     })
 }
 
@@ -486,37 +542,37 @@ fn write_settings(
 ) -> Result<(), DbError> {
     connection.execute(
         "UPDATE page SET background = coalesce(?2, background), grid = coalesce(?3, grid),
-         grid_step = coalesce(?4, grid_step), snap = coalesce(?5, snap) WHERE id = ?1",
+         grid_step = coalesce(?4, grid_step), snap = coalesce(?5, snap),
+         dark = coalesce(?6, dark) WHERE id = ?1",
         params![
             id,
             settings.background,
             settings.grid,
             settings.grid_step,
-            settings.snap.map(i64::from)
+            settings.snap.map(i64::from),
+            settings.dark.map(i64::from)
         ],
     )?;
 
+    // Its colours and styles are variables of the project, in a group of its title
+    // (docs/specs/variables-and-prefabs.md, item 13)
     if let Some(colours) = &settings.colours {
-        connection.execute("DELETE FROM page_colour WHERE page = ?1", [id])?;
+        crate::variables::write_page_colours(connection, id, colours)?;
+    }
 
-        for (ord, (name, rgba)) in colours.iter().enumerate() {
+    if let Some(guides) = &settings.guides {
+        connection.execute("DELETE FROM page_guide WHERE page = ?1", [id])?;
+
+        for (ord, (axis, at)) in guides.iter().enumerate() {
             connection.execute(
-                "INSERT INTO page_colour (page, ord, name, rgba) VALUES (?1, ?2, ?3, ?4)",
-                params![id, ord as i64, name, rgba],
+                "INSERT INTO page_guide (page, ord, axis, at) VALUES (?1, ?2, ?3, ?4)",
+                params![id, ord as i64, axis, at],
             )?;
         }
     }
 
     if let Some(styles) = &settings.styles {
-        connection.execute("DELETE FROM page_text_style WHERE page = ?1", [id])?;
-
-        for (ord, (name, font, size, line_height)) in styles.iter().enumerate() {
-            connection.execute(
-                "INSERT INTO page_text_style (page, ord, name, font, size_px, line_height)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![id, ord as i64, name, font, size, line_height],
-            )?;
-        }
+        crate::variables::write_page_styles(connection, id, styles)?;
     }
 
     Ok(())
@@ -1022,8 +1078,10 @@ pub fn read_page_settings(connection: &Connection, id: i64) -> Result<Value, DbE
                 "grid": page.grid,
                 "gridStep": page.grid_step,
                 "snap": page.snap,
+                "dark": page.dark,
                 "colours": page.colours,
                 "textStyles": page.styles,
+                "guides": page.guides,
             })
         }))
 }
@@ -1032,7 +1090,8 @@ pub fn read_page_settings(connection: &Connection, id: i64) -> Result<Value, DbE
 ///
 /// Args:    connection; id: the page's; body: `{ title?, view?: { x, y, zoom }, folded? }`
 ///          and its settings (docs/specs/page-settings.md), `{ background?, grid?, gridStep?, snap?,
-///          colours?: [{ name, rgba }], textStyles?: [{ name, font, size, lineHeight }] }`
+///          colours?: [{ name, rgba }], textStyles?: [{ name, font, size, lineHeight }] }`, and its
+///          guides (docs/specs/variables-and-prefabs.md, item 8), `guides?: [{ axis, at }]`
 /// Returns: the page as it is now; 404 when there is none. A view kept changes nothing others
 ///          see, so it does not change the description; a fold (docs/specs/page-tree.md) does, as
 ///          the description carries the notebook and a reload must find the tree as it was left

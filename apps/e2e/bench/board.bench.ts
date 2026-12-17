@@ -5008,3 +5008,713 @@ test('layers-and-modes.md: a frame of 1 000 hidden and shown at every frame on 1
     await removeLayoutGrid(page, bricks);
   }
 });
+
+// The theme's fills the bench's bricks are drawn in (BRICK_FILLS), each recoloured to one colour
+// of the board's own, so that a colour variable made of it is followed by every filled brick
+const THEME_FILLS = [0, 1, 2, 3, 4, 5, 6, 7];
+const VARIABLE_HEX = '#7C3AED';
+// The page's colours listed within 100 ms (docs/specs/variables-and-prefabs.md, Performance)
+const COLOURS_LISTED_MAX_MS = 100;
+
+// The API's answer to a request of the bench's, refused when it is not OK
+async function benchApi<T>(on: Stand, method: string, path: string, body?: unknown): Promise<T> {
+  const response = await fetch(`${on.apiUrl}${path}`, {
+    method,
+    ...(body === undefined
+      ? {}
+      : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+  });
+  expect(response.ok, `${method} ${path}`).toBe(true);
+  return (await response.json()) as T;
+}
+
+// The page holding the bench's bricks: the board's own, region 0
+async function benchPage(on: Stand): Promise<number> {
+  const { notebook } = await benchApi<{ notebook: { pages: { id: number; region: number }[] } }>(
+    on,
+    'GET',
+    '/v1/board',
+  );
+  return notebook.pages.find((page) => page.region === 0)?.id ?? 1;
+}
+
+/**
+ * colourDragFrames
+ *
+ * Args:    page: a page opened with ?stats, the view still; target: the Colours section's colour
+ *          changed (a variable, or a theme's fill of the page); duration: how long
+ * Returns: the frames while that colour is given another value at every frame, as its picker
+ *          dragged gives it (docs/specs/variables-and-prefabs.md, item 17), then let go on its last
+ */
+async function colourDragFrames(
+  page: Page,
+  target: unknown,
+  duration: number,
+): Promise<{ frames: number[]; moves: number }> {
+  return page.evaluate(
+    async ({ target, duration }) => {
+      const actions = (
+        window as unknown as {
+          __variables: {
+            live: (target: unknown, rgba: number) => void;
+            apply: (target: unknown, rgba: number) => void;
+          };
+        }
+      ).__variables;
+      let moves = 0;
+      let rgba = 0x7c3aedff;
+      const frames = await new Promise<number[]>((resolve) => {
+        const recorded: number[] = [];
+        requestAnimationFrame((first) => {
+          let last = first;
+          const tick = (now: number): void => {
+            recorded.push(now - last);
+            last = now;
+
+            if (now - first >= duration) {
+              resolve(recorded);
+              return;
+            }
+
+            // A hue a frame further, as a drag along the picker's square gives
+            rgba = (((rgba >>> 8) + 0x010305) & 0xffffff) * 256 + 0xff;
+            actions.live(target, rgba >>> 0);
+            moves += 1;
+            requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        });
+      });
+      actions.apply(target, rgba >>> 0);
+
+      return { frames, moves };
+    },
+    { target, duration },
+  );
+}
+
+test('variables-and-prefabs.md: a colour variable changed at 1 000 000 linked bricks', async ({
+  page,
+}, testInfo) => {
+  await ensureBoard(BENCH_1M, 1_000_000);
+  const pageId = await benchPage(BENCH_1M);
+  // Every filled brick drawn in one colour of the board's own, then that colour made a variable:
+  // all of them follow it, linked without a brick written again
+  let paint: number | undefined;
+
+  try {
+    for (const fill of THEME_FILLS) {
+      const done = await benchApi<{ paint: number }>(
+        BENCH_1M,
+        'POST',
+        `/v1/pages/${String(pageId)}/recolour`,
+        { paint: fill, row: 'fill', to: VARIABLE_HEX },
+      );
+      paint = done.paint;
+    }
+
+    const made = await benchApi<{ variables: { id: number; name: string; colour?: number }[] }>(
+      BENCH_1M,
+      'POST',
+      '/v1/variables',
+      { variables: [{ name: 'Bench/Brand', kind: 'colour', value: VARIABLE_HEX, colour: paint }] },
+    );
+    const variable = made.variables.find((one) => one.name === 'Bench/Brand');
+    expect(variable?.colour).toBe(paint);
+    const [linked] = await query<{ count: number }>(
+      'SELECT count(*) AS count FROM brick WHERE fill = ?1',
+      [paint],
+      BENCH_1M.database,
+    );
+
+    await page.goto(`${BENCH_1M.baseUrl}/?stats`);
+    await markTime(page, SQUARES_MARK);
+    const measured = await colourDragFrames(page, { kind: 'variable', variable }, PLAY_MS);
+
+    // Let go: one row of the board's colours written, timed apart
+    const started = performance.now();
+    await benchApi(BENCH_1M, 'POST', '/v1/variables', {
+      variables: [{ id: variable?.id, value: '#16A34A' }],
+    });
+    const kept = performance.now() - started;
+
+    const frames = summarize(measured.frames);
+    record(
+      testInfo,
+      `variables. 1 000 000: a colour variable followed by ${String(linked?.count ?? 0)} bricks changed at every frame`,
+      `${describeFrames(frames)}, ${String(measured.moves)} values shown, kept in ${kept.toFixed(0)} ms`,
+      framesOf('variable-colour', frames),
+    );
+    expectSmooth(frames);
+    expect.soft(linked?.count ?? 0).toBeGreaterThan(900_000);
+    expect.soft(kept).toBeLessThanOrEqual(ARROWS_ADDED_MAX_MS);
+  } finally {
+    // The variable deleted, its bricks given back their theme's fills by the seed's own values
+    const { variables = [] } = await benchApi<{ variables?: { id: number; name: string }[] }>(
+      BENCH_1M,
+      'GET',
+      '/v1/variables',
+    );
+    const ours = variables.filter((one) => one.name.startsWith('Bench/'));
+
+    if (ours.length > 0) {
+      await benchApi(BENCH_1M, 'POST', '/v1/variables', { delete: ours.map((one) => one.id) });
+    }
+
+    // Seeded again: the bench's board is the seed's, whatever the scenario left
+    seedBoard(1_000_000, BENCH_1M);
+  }
+});
+
+test('variables-and-prefabs.md: the colours of a page of 1 000 000 bricks listed and dragged', async ({
+  page,
+}, testInfo) => {
+  await ensureBoard(BENCH_1M, 1_000_000);
+  const pageId = await benchPage(BENCH_1M);
+  await page.goto(`${BENCH_1M.baseUrl}/?stats`);
+  await markTime(page, SQUARES_MARK);
+
+  // Listed: the first reading counts them, the next ones as the inspector reads them again
+  const listings: number[] = [];
+  let listed: { paint: number; row: string; count: number }[] = [];
+
+  for (let at = 0; at < FULL_SAMPLES; at += 1) {
+    const started = performance.now();
+    listed = (
+      await benchApi<{ colours: { paint: number; row: string; count: number }[] }>(
+        BENCH_1M,
+        'GET',
+        `/v1/pages/${String(pageId)}/colours`,
+      )
+    ).colours;
+    listings.push(performance.now() - started);
+  }
+
+  const first = listed[0];
+  expect(first).toBeDefined();
+  // The most used colour dragged on the whole page: its texel at every frame, then written
+  const colour = { paint: first?.paint ?? 3, row: first?.row ?? 'fill' };
+
+  try {
+    const measured = await colourDragFrames(
+      page,
+      { kind: 'page', colour, rgba: 0x7c3aedff },
+      PLAY_MS,
+    );
+    const frames = summarize(measured.frames);
+    record(
+      testInfo,
+      `variables. 1 000 000: the page's ${String(listed.length)} colours listed, its most used (${String(first?.count ?? 0)} bricks) dragged`,
+      `listed in ${listings.map((ms) => ms.toFixed(0)).join(', ')} ms; ${describeFrames(frames)}, ${String(measured.moves)} values shown`,
+      framesOf('page-colours-drag', frames),
+    );
+    recordLatest(
+      'page-colours-listed',
+      timesOf('page-colours-listed', listings).metrics,
+      REFRESH_HZ,
+    );
+    expectSmooth(frames);
+    expect.soft(listings[0] ?? Infinity).toBeLessThanOrEqual(COLOURS_LISTED_MAX_MS);
+  } finally {
+    // The colour written on the page let settle, then the board seeded again as the seed made it
+    await page.waitForTimeout(2_000);
+    seedBoard(1_000_000, BENCH_1M);
+  }
+});
+
+// An original's change carried to its copies (docs/specs/variables-and-prefabs.md, Performance):
+// 1 000 copies of a prefab of 20 objects, made far left of the million bricks
+const PREFAB_COPIES = 1_000;
+const PREFAB_OBJECTS = 20;
+// The copies' grid, in units: a copy is 280 × 180, set 320 × 220 apart, 40 to a row
+const PREFAB_STEP = { x: 320, y: 220 };
+const PREFAB_COLUMNS = 40;
+// The copies whole in one batch: 25 of 20 objects
+const PREFAB_BATCH = 500;
+// Saved within 2 s, every copy's brick with the original's new value
+const PREFAB_SAVED_MAX_MS = 2_000;
+
+interface Template {
+  original: number;
+  bricks: { source: number; fields: Record<string, unknown> & { parent?: number } }[];
+}
+
+// The stand's API, as the page calls it, answered in JSON
+async function standCall<T>(on: Stand, path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${on.apiUrl}${path}`, {
+    ...init,
+    headers: { 'Content-Type': 'application/json' },
+  });
+
+  if (!response.ok) {
+    throw new Error(`${path} answered ${String(response.status)}: ${await response.text()}`);
+  }
+
+  return (await response.json()) as T;
+}
+
+// A batch of changes saved on the stand, with the copies' parts; the ids made, by reference
+async function standChanges(
+  on: Stand,
+  changes: unknown[],
+  parts?: Record<string, number>,
+): Promise<Record<string, number>> {
+  const { version } = await standCall<{ version: number }>(on, '/v1/board');
+  const saved = await standCall<{ ids: Record<string, number> }>(
+    on,
+    `/v1/board/${String(version)}/changes`,
+    { method: 'POST', body: JSON.stringify(parts ? { changes, parts } : { changes }) },
+  );
+  return saved.ids;
+}
+
+/**
+ * makePrefabCopies
+ *
+ * Args:    on: the stand; corner: where the original goes, the copies to its right
+ * Returns: the prefab, its original's frame and label, and every copy's brick, made through the
+ * stand's API as the page makes them: the original drawn, made a prefab, then placed
+ * PREFAB_COPIES times
+ */
+async function makePrefabCopies(
+  on: Stand,
+  corner: { x: number; y: number },
+): Promise<{ prefab: number; frame: number; label: number; made: number[] }> {
+  const box = (i: number, x: number, y: number, w: number, h: number, text = '') => ({
+    op: 'create',
+    ref: `o${String(i)}`,
+    brick: {
+      x,
+      y,
+      width: w,
+      height: h,
+      fill: i === 0 ? 0 : 2,
+      border: 1,
+      dashed: false,
+      text,
+      textSize: 1,
+      align: 0,
+      shape: i === 0 ? 5 : 0,
+      handSized: false,
+      color: 0,
+      points: '',
+      order: -1,
+      groups: [],
+      angle: 0,
+      locked: false,
+      image: '',
+      ...(i === 0 ? {} : { parent: 'o0' }),
+      ...(i === 1 ? { name: 'Label' } : {}),
+    },
+  });
+  const original = [
+    box(0, corner.x, corner.y, 280, 180, 'Bench prefab'),
+    box(1, corner.x + 10, corner.y + 10, 260, 30, 'Label'),
+    ...Array.from({ length: PREFAB_OBJECTS - 2 }, (_, k) =>
+      box(k + 2, corner.x + 10 + (k % 6) * 44, corner.y + 50 + Math.floor(k / 6) * 40, 36, 30),
+    ),
+  ];
+  const ids = await standChanges(on, original);
+  const frame = ids['o0'] ?? 0;
+  const label = ids['o1'] ?? 0;
+  const { prefab } = await standCall<{ prefab: number }>(on, '/v1/prefabs', {
+    method: 'POST',
+    body: JSON.stringify({ bricks: [frame], name: 'Bench prefab' }),
+  });
+  const template = await standCall<Template>(on, `/v1/prefabs/${String(prefab)}/template`);
+  const made: number[] = [];
+  let changes: unknown[] = [];
+  let parts: Record<string, number> = {};
+
+  for (let copy = 0; copy < PREFAB_COPIES; copy += 1) {
+    const dx = (1 + (copy % PREFAB_COLUMNS)) * PREFAB_STEP.x;
+    const dy = Math.floor(copy / PREFAB_COLUMNS) * PREFAB_STEP.y;
+    const refOf = (source: number): string => `c${String(copy)}-${String(source)}`;
+
+    for (const { source, fields } of template.bricks) {
+      const { parent, ...rest } = fields;
+      changes.push({
+        op: 'create',
+        ref: refOf(source),
+        brick: {
+          ...rest,
+          x: Number(rest['x']) + dx,
+          y: Number(rest['y']) + dy,
+          order: -1,
+          groups: [],
+          ...(parent === undefined || source === template.original
+            ? {}
+            : { parent: refOf(parent) }),
+        },
+      });
+      parts[refOf(source)] = source;
+    }
+
+    if (changes.length >= PREFAB_BATCH || copy === PREFAB_COPIES - 1) {
+      made.push(...Object.values(await standChanges(on, changes, parts)));
+      changes = [];
+      parts = {};
+    }
+  }
+
+  return { prefab, frame, label, made };
+}
+
+test('variables-and-prefabs.md: an original changed with 1 000 copies of 20 objects on 1 000 000', async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(300_000);
+  await ensureBoard(BENCH_1M, 1_000_000);
+  const [bounds] = await query<{ x: number; y: number }>(
+    'SELECT min(x) AS x, min(y) AS y FROM brick',
+    [],
+    BENCH_1M.database,
+  );
+  const corner = {
+    x: Math.round((bounds?.x ?? 0) - (PREFAB_COLUMNS + 2) * PREFAB_STEP.x),
+    y: Math.round(bounds?.y ?? 0),
+  };
+  const kit = await makePrefabCopies(BENCH_1M, corner);
+
+  try {
+    await page.goto(`${BENCH_1M.baseUrl}/?stats`);
+    await markTime(page, SQUARES_MARK);
+    // The original in view, the copies beside it on screen
+    await page.evaluate((frame) => {
+      (
+        window as unknown as { __selection: { selectOnly: (keys: string[]) => void } }
+      ).__selection.selectOnly([`#${String(frame)}`]);
+    }, kit.frame);
+    await page.locator('canvas').focus();
+    await page.keyboard.press('Shift+Digit2');
+    await page.mouse.move(BOARD_CENTRE.x, BOARD_CENTRE.y);
+    await page.keyboard.down('Control');
+    await page.mouse.wheel(0, 600);
+    await page.keyboard.up('Control');
+    await page.waitForTimeout(1_000);
+
+    // The original's label recoloured: the frames measured meanwhile, the copies the page holds
+    // read at the next frame, then every copy's brick on the server
+    const colour = 6;
+    const measured = await page.evaluate(
+      async ({ label, colour, duration }) => {
+        const editor = (
+          window as unknown as {
+            __board: {
+              apply: (changes: unknown[]) => void;
+              fieldsOf: (key: string) => { color: number } | undefined;
+              prefabs: { copiesOf: (source: number) => readonly number[] };
+            };
+          }
+        ).__board;
+        const copies = editor.prefabs.copiesOf(label);
+        const frames = await new Promise<number[]>((resolve) => {
+          const recorded: number[] = [];
+          requestAnimationFrame((first) => {
+            let last = first;
+            const tick = (now: number): void => {
+              recorded.push(now - last);
+              last = now;
+
+              if (now - first >= duration) {
+                resolve(recorded);
+                return;
+              }
+
+              requestAnimationFrame(tick);
+            };
+            requestAnimationFrame(tick);
+          });
+          editor.apply([{ op: 'update', id: label, fields: { color: colour } }]);
+        });
+        const shown = copies.filter((id) => editor.fieldsOf(`#${String(id)}`)?.color === colour);
+
+        return { frames, copies: copies.length, shown: shown.length };
+      },
+      { label: kit.label, colour, duration: Math.max(PLAY_MS, PREFAB_SAVED_MAX_MS + 1_000) },
+    );
+    const startedAt = Date.now();
+    let savedMs = 0;
+    await expect
+      .poll(
+        async () => {
+          const [row] = await query<{ left: number }>(
+            `SELECT count(*) AS left FROM prefab_part part JOIN brick ON brick.id = part.brick
+              WHERE part.source = ?1 AND brick.color <> ?2`,
+            [kit.label, colour],
+            BENCH_1M.database,
+          );
+          savedMs = Date.now() - startedAt;
+          return row?.left ?? -1;
+        },
+        { timeout: 30_000, intervals: [50] },
+      )
+      .toBe(0);
+    const frames = summarize(measured.frames);
+    record(
+      testInfo,
+      `prefabs. 1 000 000: an original changed with ${String(PREFAB_COPIES)} copies of ${String(PREFAB_OBJECTS)}`,
+      `${describeFrames(frames)}, ${String(measured.shown)} of ${String(measured.copies)} copies on the page at the next frame, all saved ${String(savedMs)} ms after`,
+      {
+        key: 'prefab-carried',
+        metrics: {
+          ...framesOf('prefab-carried', frames).metrics,
+          saved: { value: savedMs, kind: 'time' },
+        },
+      },
+    );
+    expect.soft(frames.dropped).toBe(0);
+    expect.soft(measured.shown).toBe(measured.copies);
+    expect.soft(savedMs).toBeLessThanOrEqual(PREFAB_SAVED_MAX_MS);
+  } finally {
+    // The prefab undone and its bricks deleted, the stand as it was for the other scenarios
+    await standCall(BENCH_1M, `/v1/prefabs/${String(kit.prefab)}`, { method: 'DELETE' }).catch(
+      () => undefined,
+    );
+
+    for (let start = 0; start < kit.made.length; start += PREFAB_BATCH) {
+      await standChanges(
+        BENCH_1M,
+        kit.made.slice(start, start + PREFAB_BATCH).map((id) => ({ op: 'delete', id })),
+      ).catch(() => undefined);
+    }
+
+    await standChanges(
+      BENCH_1M,
+      [kit.frame].map((id) => ({ op: 'delete', id })),
+    ).catch(() => undefined);
+  }
+});
+
+// The scrolling scenario (docs/specs/variables-and-prefabs.md, Performance): a phone-sized frame
+// that clips and scrolls up and down, left of the board, holding SCROLL_COLUMNS × SCROLL_ROWS
+// bricks, played and scrolled by the wheel at every frame. A scroll writes one shift in the clip
+// table: nothing is uploaded but that texel, whatever the frame holds.
+const SCROLL_COLUMNS = 20;
+const SCROLL_ROWS = 500;
+const SCROLL_STEP = 19;
+const SCROLL_TEXT = 'Bench scroll';
+const SCROLL_WHEEL_PX = 40;
+
+// Every brick of a run of the scenario deleted, what the frame holds first
+async function removeScrolled(page: Page): Promise<void> {
+  const made = await query<{ id: number }>(
+    `SELECT id FROM brick WHERE parent IN (SELECT id FROM brick WHERE text = ?1)
+      UNION ALL SELECT id FROM brick WHERE text = ?1`,
+    [SCROLL_TEXT],
+    BENCH_1M.database,
+  );
+
+  if (made.length > 0) {
+    await page.evaluate((ids) => {
+      (window as unknown as LayoutHooks).__board.apply(ids.map(({ id }) => ({ op: 'delete', id })));
+    }, made);
+    await putBack(page, BENCH_1M, []);
+  }
+}
+
+test('variables-and-prefabs.md: a frame holding 10 000 bricks scrolls in Play on 1 000 000', async ({
+  page,
+}, testInfo) => {
+  await ensureBoard(BENCH_1M, 1_000_000);
+  await page.goto(`${BENCH_1M.baseUrl}/?stats`);
+  await markTime(page, SQUARES_MARK);
+  await removeScrolled(page);
+  const [bounds] = await query<{ x: number; y: number }>(
+    'SELECT min(x) AS x, min(y) AS y FROM brick',
+    [],
+    BENCH_1M.database,
+  );
+  const corner = { x: Math.round((bounds?.x ?? 0) - 6_000), y: Math.round(bounds?.y ?? 0) };
+  const saved = async (): Promise<void> => {
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as LayoutHooks).__board.pending), {
+        timeout: 60_000,
+      })
+      .toBe(0);
+  };
+  const look = { color: 0, border: 1, dashed: false, textSize: 1, align: 1, handSized: true };
+
+  try {
+    await page.evaluate(
+      ({ corner, text, look, width }) => {
+        (window as unknown as LayoutHooks).__board.apply([
+          {
+            op: 'create',
+            ref: 'bench-scroll',
+            brick: {
+              ...look,
+              ...corner,
+              width,
+              height: 800,
+              fill: 0,
+              text,
+              shape: 5,
+              clip: true,
+              layoutMore: 'scroll:y',
+            },
+          },
+        ]);
+      },
+      { corner, text: SCROLL_TEXT, look, width: SCROLL_COLUMNS * SCROLL_STEP + 10 },
+    );
+    await saved();
+    const [frame] = await query<{ id: number; x: number; y: number }>(
+      'SELECT id, x, y FROM brick WHERE text = ?1',
+      [SCROLL_TEXT],
+      BENCH_1M.database,
+    );
+
+    if (!frame) {
+      throw new Error('The scrolling frame was not saved');
+    }
+
+    const id = frame.id;
+    await page.evaluate(
+      ({ frame, columns, rows, step, look }) => {
+        (window as unknown as LayoutHooks).__board.apply(
+          Array.from({ length: columns * rows }, (_, i) => ({
+            op: 'create',
+            ref: `bench-scroll-${String(i)}`,
+            brick: {
+              ...look,
+              x: frame.x + 5 + (i % columns) * step,
+              y: frame.y + 40 + Math.floor(i / columns) * step,
+              width: step - 3,
+              height: step - 3,
+              fill: 1 + (i % 7),
+              text: '',
+              shape: 0,
+              parent: frame.id,
+            },
+          })),
+        );
+      },
+      { frame, columns: SCROLL_COLUMNS, rows: SCROLL_ROWS, step: SCROLL_STEP, look },
+    );
+    await saved();
+    await putBack(page, BENCH_1M, []);
+
+    // Opened again, as baked, and played from the frame
+    await page.goto(`${BENCH_1M.baseUrl}/?stats`);
+    await markTime(page, SQUARES_MARK);
+    await page.evaluate(
+      (key) => {
+        (window as unknown as LayoutHooks).__selection.selectOnly([key]);
+      },
+      `#${String(id)}`,
+    );
+    await page.keyboard.press('Control+Alt+P');
+    await expect(page.locator('canvas.play-layer')).toBeVisible();
+    await page.waitForTimeout(1_000);
+
+    const measured = await page.evaluate(
+      async ({ duration, wheel }) => {
+        const layer = document.querySelector<HTMLCanvasElement>('canvas.play-layer');
+
+        if (!layer) {
+          return { frames: [], turns: 0 };
+        }
+
+        const box = layer.getBoundingClientRect();
+        const at = { clientX: box.left + box.width / 2, clientY: box.top + box.height / 2 };
+        let turns = 0;
+        let down = true;
+        const frames = await new Promise<number[]>((resolve) => {
+          const recorded: number[] = [];
+          requestAnimationFrame((first) => {
+            let last = first;
+            const tick = (now: number): void => {
+              recorded.push(now - last);
+              last = now;
+
+              if (now - first >= duration) {
+                resolve(recorded);
+                return;
+              }
+
+              // Down to the end and back up, a wheel turn at every frame
+              turns += 1;
+
+              if (turns % 200 === 0) {
+                down = !down;
+              }
+
+              layer.dispatchEvent(
+                new WheelEvent('wheel', {
+                  ...at,
+                  deltaY: down ? wheel : -wheel,
+                  bubbles: true,
+                  cancelable: true,
+                }),
+              );
+              requestAnimationFrame(tick);
+            };
+            requestAnimationFrame(tick);
+          });
+        });
+
+        return { frames, turns };
+      },
+      { duration: PLAY_MS, wheel: SCROLL_WHEEL_PX },
+    );
+
+    const frames = summarize(measured.frames);
+    record(
+      testInfo,
+      `play. 1 000 000: a frame holding ${String(SCROLL_COLUMNS * SCROLL_ROWS)} bricks scrolled every frame`,
+      `${describeFrames(frames)}, ${String(measured.turns)} wheel turns`,
+      framesOf('play-scroll', frames),
+    );
+    expectSmooth(frames);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('canvas.play-layer')).toHaveCount(0);
+  } finally {
+    await saved();
+    await removeScrolled(page);
+  }
+});
+
+// A version of the project of 1 000 000 bricks saved while the view pans
+// (docs/specs/variables-and-prefabs.md, Performance): the copy is made by SQLite in the
+// background, on a connection of the server's own, so the page keeps its frames; the version is
+// deleted after, its file with it
+test('variables-and-prefabs.md: a version of 1 000 000 saved while panning', async ({
+  page,
+}, testInfo) => {
+  await ensureBoard(BENCH_1M, 1_000_000);
+  await warmUp(page, BENCH_1M);
+  const started = performance.now();
+  let savedMs = 0;
+  const saving = fetch(`${BENCH_1M.apiUrl}/v1/versions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'Bench: saved while panning' }),
+  }).then(async (response) => {
+    savedMs = performance.now() - started;
+    expect(response.ok).toBe(true);
+    return ((await response.json()) as { id: number; size: number }).id;
+  });
+
+  try {
+    const panned = await play(page, 0, false, 0);
+    const id = await saving;
+    record(
+      testInfo,
+      'versions. 1 000 000: panning while a version is saved',
+      `${describeFrames(panned)}, saved in ${savedMs.toFixed(0)} ms`,
+      {
+        key: 'version-save-pan',
+        metrics: {
+          ...framesOf('version-save-pan', panned).metrics,
+          saved: { value: savedMs, kind: 'time' },
+        },
+      },
+    );
+    expectSmooth(panned);
+    expect.soft(panned.dropped).toBe(0);
+    await fetch(`${BENCH_1M.apiUrl}/v1/versions/${String(id)}`, { method: 'DELETE' });
+  } finally {
+    await saving.catch(() => undefined);
+  }
+});

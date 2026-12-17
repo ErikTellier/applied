@@ -174,12 +174,14 @@ describe('a frame selected', () => {
     expect([place('outer'), place('inner'), place('deep')]).toEqual(moved);
   });
 
-  it('leaves the selection to what a click inside meets', () => {
+  it('leaves the selection to what a click inside takes: the outermost below it', () => {
     const { selection, at } = setup();
     selection.selectOnly(['outer']);
     selection.press(at(250, 225));
     selection.release(at(250, 225));
-    expect([...selection.selected]).toEqual(['deep']);
+    // "outer" lies on the page: a click on "deep" takes "inner", the frame holding it
+    // (docs/specs/variables-and-prefabs.md, item 1)
+    expect([...selection.selected]).toEqual(['inner']);
 
     selection.selectOnly(['outer']);
     selection.press(at(700, 500));

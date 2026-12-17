@@ -1696,6 +1696,17 @@ const layoutMores = [
   ' gap:8',
   'gap:8 ',
   'gap:8  lines:8',
+  // How a frame scrolls in Play, from where, and what stays (docs/specs/variables-and-prefabs.md)
+  'scroll:y',
+  'scroll:xy sx:40 sy:1200',
+  'pins:end,start scroll:x stay:fixed',
+  'stay:sticky',
+  'stay:sticky scroll:y',
+  'sy:0',
+  'sy:32001',
+  'scroll:z',
+  'stay:pinned',
+  'sy:20 sx:10',
 ].map((text) => ({ text, valid: isLayoutMore(text) }));
 
 const boxes = [

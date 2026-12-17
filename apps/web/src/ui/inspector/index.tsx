@@ -6,7 +6,7 @@
 // The shell's panel (shell/inspector-panel.tsx) draws it, or the page's panel (page.tsx) when
 // nothing is selected. A press keeps the keyboard where it is (an open text stays open), but a
 // field's; Escape gives it back to the board.
-import type { ReactElement } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import { SHAPE_NOTE } from '@applied/contracts/brick';
 import { SHAPE_FORMS } from '../../board/inspector-edits.js';
 import type { ShownInspector } from '../../board/inspector-state.js';
@@ -42,8 +42,9 @@ import {
   type InspectorActions,
   type PanelProps,
 } from './sections.js';
-import { CropContext, RestyleContext } from './restyle.js';
+import { CropContext, EditEachContext, RestyleContext } from './restyle.js';
 import { StrokePanel } from './stroke.js';
+import { PlaySections } from './play-sections.js';
 import { TextPanel } from './text.js';
 
 export type { InspectorActions } from './sections.js';
@@ -55,11 +56,15 @@ const ignore = (): void => undefined;
 /**
  * InspectorProps
  *
- * Usage:  the inspector's props: what is selected, and its actions.
+ * Usage:  the inspector's props: what is selected, and its actions; prefab: the Prefab section
+ * (docs/specs/variables-and-prefabs.md), shown under the head when the selection is a prefab's.
  */
 export interface InspectorProps extends InspectorActions {
   state: ShownInspector;
   onHide?: (() => void) | undefined;
+  /** The selection's Colours section (docs/specs/variables-and-prefabs.md, item 16). */
+  colours?: ReactNode;
+  prefab?: ReactNode;
 }
 
 /**
@@ -150,11 +155,18 @@ function HeadIcon({ state }: { state: ShownInspector }): ReactElement {
  *   - onAlign, onDistribute: an alignment pressed, for two bricks or more
  *   - onDone: Escape pressed, the keyboard to give back to the board
  *   - onHide: the header's button that hides the panel pressed
+ *   - colours: the selection's Colours section, drawn after the kind's panel
  *
- * Returns: the head, then the kind's panel and Arrange; in Simplified, the line that opens Advanced
+ * Returns: the head, then the kind's panel, the Colours and Arrange; in Simplified, the line that opens Advanced
  *          last (docs/specs/layers-and-modes.md, item 7)
  */
-export function Inspector({ state, onHide, ...actions }: InspectorProps): ReactElement {
+export function Inspector({
+  state,
+  onHide,
+  colours,
+  prefab,
+  ...actions
+}: InspectorProps): ReactElement {
   const simplified = useSimplified();
   const locked = 'locked' in state && state.locked === true;
   const pencil = 'kind' in state && state.kind === 'pencil';
@@ -213,10 +225,16 @@ export function Inspector({ state, onHide, ...actions }: InspectorProps): ReactE
       onMouseDown={keepKeyboard}
     >
       <PanelHead icon={<HeadIcon state={state} />} {...head} onHide={onHide} />
+      {prefab}
       {several && <AlignSection actions={actions} />}
       <RestyleContext.Provider value={actions.onStyle ?? ignore}>
-        <CropContext.Provider value={actions.onCrop}>{panel}</CropContext.Provider>
+        <EditEachContext.Provider value={actions.onEditEach}>
+          <CropContext.Provider value={actions.onCrop}>{panel}</CropContext.Provider>
+        </EditEachContext.Provider>
       </RestyleContext.Provider>
+      {!locked && !pencil && colours}
+      {/* A link, a scroll, a stay (docs/specs/variables-and-prefabs.md, step 5): one object alone */}
+      {!locked && !('kind' in state) && state.count === 1 && <PlaySections />}
       {!pencil && <ArrangeSection state={state} locked={locked} actions={actions} />}
       {simplified && !locked && !pencil && <AdvancedLine count={advancedInUse(state)} />}
     </div>

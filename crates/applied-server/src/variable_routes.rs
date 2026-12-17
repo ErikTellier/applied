@@ -1,0 +1,356 @@
+// The variables' routes (docs/specs/variables-and-prefabs.md, step 2), apart from http.rs: the
+// project's variables read and set, the links of bricks to numbers and styles, the colours a page
+// paints with and a colour changed on a whole page. Each write runs in one transaction of the
+// writer, so a variable changed and the bricks that follow it are one step for every page.
+//
+// A page's colours are counted once a change: the count, which reads every brick of the page, is
+// kept by the board's version and last change, so that the inspector asking again while nothing
+// changed costs nothing.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
+
+use axum::Router;
+use axum::body::Bytes;
+use axum::extract::{Path as UrlPath, State};
+use axum::http::StatusCode;
+use axum::routing::{get, post};
+use rusqlite::{Connection, TransactionBehavior};
+use serde_json::{Value, json};
+
+use crate::changes::BatchError;
+use crate::db::DbError;
+use crate::http::{
+    Answer, App, HttpError, blocking, integer, json_body, json_response, lock, region_of,
+};
+use crate::variables::{
+    PaintKey, RecolourTo, STYLE_FIELD, link_counts, linked_bricks, links_of, page_colours,
+    painted_on_page, read_variables, recolour_page, set_links, set_variables,
+};
+use applied_contracts::brick::parse_hex;
+
+type Asked = axum::extract::Query<HashMap<String, String>>;
+
+// The colours of the pages counted last: by region, the board's version and last change
+type Counted = HashMap<i64, ((i64, i64), Arc<Value>)>;
+
+fn counted() -> &'static Mutex<Counted> {
+    static COUNTED: OnceLock<Mutex<Counted>> = OnceLock::new();
+    COUNTED.get_or_init(Mutex::default)
+}
+
+/// routes
+///
+/// Returns: the variables' routes, under /v1, for api_routes
+pub fn routes() -> Router<Arc<App>> {
+    Router::new()
+        .route("/v1/variables", get(variables_get).post(variables_post))
+        .route("/v1/variables/{id}/bricks", get(variable_bricks))
+        .route("/v1/links", get(links_get).post(links_post))
+        .route("/v1/pages/{id}/colours", get(colours_get))
+        .route("/v1/pages/{id}/recolour", post(recolour_post))
+}
+
+fn ok(value: &Value) -> Answer {
+    Ok(json_response(
+        StatusCode::OK,
+        serde_json::to_vec(value).unwrap_or_default(),
+    ))
+}
+
+// A refusal of the variables' writes with its status, or the store's error
+fn refusal(error: DbError) -> HttpError {
+    match error.downcast::<BatchError>() {
+        Ok(error) => HttpError::new(error.status, error.message),
+        Err(error) => HttpError::from(error),
+    }
+}
+
+// A write in one transaction of the writer; the baker woken when a brick was logged or the
+// preview is to be painted again
+async fn write<T: Send + 'static>(
+    app: &Arc<App>,
+    work: impl FnOnce(&Connection) -> Result<T, DbError> + Send + 'static,
+) -> Result<T, HttpError> {
+    let writer = app.writer.clone();
+    let done = tokio::task::spawn_blocking(move || -> Result<T, DbError> {
+        let mut connection = lock(&writer)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let done = work(&transaction)?;
+        transaction.commit()?;
+        Ok(done)
+    })
+    .await
+    .map_err(|error| HttpError::from(DbError::from(error.to_string())))?
+    .map_err(refusal)?;
+    app.baker.changed();
+    app.baker.page_painted();
+
+    Ok(done)
+}
+
+// The variables, and how many bricks follow each number or style: `{ variables, links }`
+async fn variables_get(State(app): State<Arc<App>>) -> Answer {
+    let found = blocking(move || {
+        let connection = lock(&app.reader)?;
+        let variables: Vec<Value> = read_variables(&connection)?
+            .iter()
+            .map(crate::variables::Variable::json)
+            .collect();
+        let links: serde_json::Map<String, Value> = link_counts(&connection)?
+            .into_iter()
+            .map(|(id, count)| (id.to_string(), json!(count)))
+            .collect();
+
+        Ok(json!({ "variables": variables, "links": links }))
+    })
+    .await?;
+
+    ok(&found)
+}
+
+// Variables set, made and deleted (crate::variables::set_variables): answered with all of them,
+// those made by the order given, the last change logged and the links a deletion cut
+async fn variables_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
+    let body = json_body(&body)?;
+    let done = write(&app, move |connection| {
+        let done = set_variables(connection, &body)?;
+        let variables: Vec<Value> = read_variables(connection)?
+            .iter()
+            .map(crate::variables::Variable::json)
+            .collect();
+
+        Ok(json!({
+            "variables": variables,
+            "created": done.created,
+            "seq": done.seq,
+            "links": done.links.iter().map(|(brick, field, variable)| json!({ "brick": brick, "field": field, "variable": variable })).collect::<Vec<_>>(),
+        }))
+    })
+    .await?;
+
+    ok(&done)
+}
+
+// The bricks that use a variable, on a page when `?page=` is given: `{ bricks: [ids] }`
+async fn variable_bricks(
+    State(app): State<Arc<App>>,
+    UrlPath(id): UrlPath<String>,
+    axum::extract::Query(query): Asked,
+) -> Answer {
+    let id = integer(&id)?;
+    let page = query.get("page").map(|page| integer(page)).transpose()?;
+    let found = blocking(move || {
+        let connection = lock(&app.reader)?;
+        let region = match page {
+            Some(page) => Some(region_of(&connection, page)?.ok_or("No such page.")?),
+            None => None,
+        };
+
+        Ok(json!({ "bricks": linked_bricks(&connection, id, region)? }))
+    })
+    .await?;
+
+    ok(&found)
+}
+
+// The links of some bricks: `?bricks=1,2,3`, answered `{ links: [{ brick, field, variable }] }`
+async fn links_get(State(app): State<Arc<App>>, axum::extract::Query(query): Asked) -> Answer {
+    let bricks: Vec<i64> = query
+        .get("bricks")
+        .map(|list| {
+            list.split(',')
+                .filter(|id| !id.is_empty())
+                .map(integer)
+                .collect::<Result<_, _>>()
+        })
+        .transpose()?
+        .unwrap_or_default();
+    let found = blocking(move || {
+        let connection = lock(&app.reader)?;
+        let links: Vec<Value> = links_of(&connection, &bricks)?
+            .into_iter()
+            .map(|(brick, field, variable)| json!({ "brick": brick, "field": field, "variable": variable }))
+            .collect();
+
+        Ok(json!({ "links": links }))
+    })
+    .await?;
+
+    ok(&found)
+}
+
+// Links set or cut: `{ set: [{ brick, field, variable | null }] }`, answered with the links as
+// they were (`before`) and the last change logged (the variable's value written on the brick)
+async fn links_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
+    let body = json_body(&body)?;
+    let Some(list) = body.get("set").and_then(Value::as_array) else {
+        return Err(HttpError::new(400, "set: not a list"));
+    };
+    let mut links = Vec::with_capacity(list.len());
+
+    for (index, link) in list.iter().enumerate() {
+        let brick = link.get("brick").and_then(Value::as_i64);
+        let field = link.get("field").and_then(Value::as_str);
+        let variable = link.get("variable");
+
+        match (brick, field, variable) {
+            (Some(brick), Some(field), Some(variable))
+                if crate::variables::NUMBER_FIELDS.contains(&field) || field == STYLE_FIELD =>
+            {
+                links.push((brick, field.to_owned(), variable.as_i64()));
+            }
+            _ => {
+                return Err(HttpError::new(
+                    400,
+                    format!("set[{index}]: not {{ brick, field, variable }}"),
+                ));
+            }
+        }
+    }
+
+    let done = write(&app, move |connection| {
+        let (before, seq) = set_links(connection, &links)?;
+
+        Ok(json!({
+            "before": before.iter().map(|(brick, field, variable)| json!({ "brick": brick, "field": field, "variable": variable })).collect::<Vec<_>>(),
+            "seq": seq,
+        }))
+    })
+    .await?;
+
+    ok(&done)
+}
+
+// The key of a colour as a query or a body names it: its paint and row
+fn paint_key(paint: Option<u64>, row: Option<&str>) -> Result<PaintKey, HttpError> {
+    let paint = paint
+        .and_then(|paint| u8::try_from(paint).ok())
+        .ok_or_else(|| HttpError::new(400, "paint: not a colour's index"))?;
+
+    match row {
+        Some("fill") if paint < 8 => Ok(PaintKey::Fill(paint)),
+        Some("color") if paint < 8 => Ok(PaintKey::Line(paint)),
+        _ if paint >= 8 => Ok(PaintKey::Own(paint)),
+        _ => Err(HttpError::new(
+            400,
+            "row: fill or color for a theme's colour",
+        )),
+    }
+}
+
+// The colours a page paints with, the most used first (crate::variables::page_colours); with
+// `?paint=&row=`, the bricks and arrows that paint with that one
+async fn colours_get(
+    State(app): State<Arc<App>>,
+    UrlPath(page): UrlPath<String>,
+    axum::extract::Query(query): Asked,
+) -> Answer {
+    let page = integer(&page)?;
+    let asked = match query.get("paint") {
+        Some(paint) => Some(paint_key(
+            paint.parse().ok(),
+            query.get("row").map(String::as_str),
+        )?),
+        None => None,
+    };
+    let found = blocking(move || {
+        let mut connection = lock(&app.reader)?;
+        let snapshot = connection.transaction()?;
+        let Some(region) = region_of(&snapshot, page)? else {
+            return Ok(None);
+        };
+
+        if let Some(key) = asked {
+            let (bricks, arrows) = painted_on_page(&snapshot, region, key)?;
+            return Ok(Some(Arc::new(
+                json!({ "bricks": bricks, "arrows": arrows }),
+            )));
+        }
+
+        let at: (i64, i64) = snapshot.query_row(
+            "SELECT version, max(baked, coalesce((SELECT max(seq) FROM brick_change), 0),
+               coalesce((SELECT max(seq) FROM arrow_change), 0))
+               + 1000000000 * variables_rev FROM board",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+
+        if let Some((known, value)) = lock(counted())?.get(&region)
+            && *known == at
+        {
+            return Ok(Some(value.clone()));
+        }
+
+        let value = Arc::new(json!({ "colours": page_colours(&snapshot, region)? }));
+        lock(counted())?.insert(region, (at, value.clone()));
+
+        Ok(Some(value))
+    })
+    .await?
+    .ok_or_else(|| HttpError::new(404, "No such page."))?;
+
+    ok(&found)
+}
+
+// A colour that is no variable changed on a whole page: `{ paint, row: "own" | "fill" | "color",
+// to: "#RRGGBB[AA]", only?: { bricks, arrows } }`, answered with what was rewritten
+async fn recolour_post(
+    State(app): State<Arc<App>>,
+    UrlPath(page): UrlPath<String>,
+    body: Bytes,
+) -> Answer {
+    let page = integer(&page)?;
+    let body = json_body(&body)?;
+    let from = paint_key(
+        body.get("paint").and_then(Value::as_u64),
+        body.get("row").and_then(Value::as_str),
+    )?;
+    let to = match body.get("to") {
+        Some(Value::String(hex)) => parse_hex(hex).map(RecolourTo::Value),
+        Some(Value::Number(paint)) => paint
+            .as_u64()
+            .and_then(|paint| u8::try_from(paint).ok())
+            .map(RecolourTo::Paint),
+        _ => None,
+    }
+    .ok_or_else(|| HttpError::new(400, "to: not a colour nor a paint"))?;
+    let ids = |key: &str| -> Vec<i64> {
+        body.get("only")
+            .and_then(|only| only.get(key))
+            .and_then(Value::as_array)
+            .map(|ids| ids.iter().filter_map(Value::as_i64).collect())
+            .unwrap_or_default()
+    };
+    let only = body
+        .get("only")
+        .is_some_and(|only| !only.is_null())
+        .then(|| (ids("bricks"), ids("arrows")));
+    let done = write(&app, move |connection| {
+        let region = region_of(connection, page)?.ok_or_else(|| {
+            Box::new(BatchError {
+                status: 404,
+                message: "No such page.".into(),
+            }) as DbError
+        })?;
+        let done = recolour_page(
+            connection,
+            region,
+            from,
+            to,
+            only.as_ref()
+                .map(|(bricks, arrows)| (bricks.as_slice(), arrows.as_slice())),
+        )?;
+
+        Ok(json!({
+            "paint": done.paint,
+            "bricks": done.bricks,
+            "arrows": done.arrows,
+            "seq": done.seq,
+            "colours": crate::colours::colours_json(connection)?,
+        }))
+    })
+    .await?;
+
+    ok(&done)
+}

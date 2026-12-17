@@ -31,7 +31,7 @@ import {
 } from './controls.js';
 import { useSimplified } from '../shell/mode.js';
 import { SIDE_ICONS } from './look-icons.js';
-import { useRestyle } from './restyle.js';
+import { eachOf, useEditEach, useRestyle } from './restyle.js';
 import { Swatches } from './swatches.js';
 import { type Edit, COLORS } from './shared.js';
 
@@ -165,11 +165,14 @@ export function StrokeSection({
 
 // A border's width in units, any half unit up to 12 (docs/specs/free-values.md)
 function BorderWidth({ value, edit }: { value: Common<number>; edit: Edit }): ReactElement {
+  const editEach = useEditEach();
+
   return (
     <span className="insp-fixed">
       <NumberField
         label="Stroke width"
         lead={<ICONS.strokeWidth />}
+        link="borderWidth"
         value={value}
         min={0}
         max={MAX_BORDER_HALVES / 2}
@@ -181,6 +184,7 @@ function BorderWidth({ value, edit }: { value: Common<number>; edit: Edit }): Re
         set={(width) => {
           edit('borderWidth', width);
         }}
+        each={eachOf(editEach, 'borderWidth')}
       />
     </span>
   );

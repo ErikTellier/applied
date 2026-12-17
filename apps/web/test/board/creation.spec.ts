@@ -272,9 +272,9 @@ describe('a page that snaps to its grid (docs/specs/page-settings.md)', () => {
     expect(creation.release(at(101, 99))).toMatchObject({ x: 16, y: 64, width: 176, height: 72 });
   });
 
-  it('is freed by Alt, while dragging and at the release', () => {
+  it('is freed by Ctrl, while dragging and at the release (docs/specs/variables-and-prefabs.md, item 5)', () => {
     const creation = onGrid();
-    const alt = { alt: true };
+    const alt = { ctrl: true };
     creation.press(at(101, 99));
     creation.move({ ...at(205, 199), ...alt });
     expect(creation.drawing).toMatchObject({ x: 101, y: 99, width: 104, height: 100 });

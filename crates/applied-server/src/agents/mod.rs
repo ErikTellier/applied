@@ -22,6 +22,7 @@
 // - layout.rs:  the layout frames placed again after an agent's change
 // - pins.rs:    the pinned bricks placed again when their frame's size changes
 // - journal.rs: the agent journal and its undo
+// - remarks.rs: add_remark, answer_remark, finish_remark, and the remarks read_whiteboard gives
 // - routes.rs:  the HTTP routes (/mcp, /v1/agents)
 // - relay.rs:   the stdio relay `applied.exe mcp` runs
 
@@ -36,11 +37,15 @@ pub mod mcp;
 pub mod page_style;
 pub mod pictures;
 mod pins;
+pub mod play_args;
+pub mod prefab_tools;
 pub mod relay;
+pub mod remarks;
 pub mod routes;
 pub mod text_looks;
 pub mod tools;
-mod tree;
+pub mod tree;
+pub mod variables;
 pub mod visual;
 
 use std::net::SocketAddr;

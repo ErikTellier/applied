@@ -1,7 +1,8 @@
-// Any colour for a fill or a colour (docs/specs/free-values.md, item 1): the page's own colours
-// first, under its name (docs/specs/page-settings.md, item 4); under the theme's
+// Any colour for a fill or a colour (docs/specs/free-values.md, item 1): the colour variables
+// first, the page's own under its name (docs/specs/variables-and-prefabs.md, item 11); under the theme's
 // swatches, the board's own colours ("On this board"), then + opens a picker: a saturation and
-// value square, a hue slider, an opacity slider and the colour's hex. A colour is applied when the
+// value square, a hue slider, an opacity slider, the colour's hex and a pipette that takes any colour
+// seen in the window (docs/specs/variables-and-prefabs.md, item 8). A colour is applied when the
 // pointer is released or the hex is entered, numbered by the server first, so the page and the
 // board hold the same id; the board then offers it first for the next brick.
 import { hexOf, parseHex } from '@applied/contracts/brick';
@@ -16,8 +17,11 @@ import {
   type ReactElement,
 } from 'react';
 import { registerColour } from '../api/client.js';
+import type { Variable } from '../api/variables.js';
 import { boardPaints, COLOR_ROW, FILL_ROW } from '../board/palette-glsl.js';
+import { boardVariables, groupOf } from '../board/variables.js';
 import { usePageDesign } from './page-design.js';
+import { pickColour, takePicked } from './pipette.js';
 
 // A colour as the picker edits it: hue (0 to 360), saturation and value (0 to 1), alpha (0 to 1)
 interface Hsva {
@@ -128,10 +132,10 @@ export function usePaint(
  * Args:    row: the palette's row the paint is drawn from; field: 'fill' or 'color'; value: the
  *          selection's paint, or 'mixed'; onPick: called with a paint once it is the board's;
  *          nameOf: a button's name from its colour's, the field's before it by default
- * Returns: the page's own colours (docs/specs/page-settings.md, item 4) under the page's name;
- *          nothing on a page without any
- * Purpose: a colour picked is stored on the brick as any other, so that the page's list may change
- *          without changing a brick
+ * Returns: the colour variables first (docs/specs/variables-and-prefabs.md, item 11): the page's
+ *          own under the page's name, then the project's others; nothing when there are none
+ * Purpose: a variable picked is its colour's paint: the brick follows it when it changes. Without a
+ *          board (a panel drawn alone), the page's list is offered as plain colours.
  */
 export function PageColours({
   row,
@@ -146,36 +150,79 @@ export function PageColours({
   onPick: (paint: number) => void;
   nameOf?: (name: string) => string;
 }): ReactElement | null {
-  const { title, colours } = usePageDesign();
+  const design = usePageDesign();
+  const { title } = design;
   const { apply, error } = usePaint(row, onPick);
+  const variables = useSyncExternalStore(
+    (listener) => boardVariables.subscribe(listener),
+    () => boardVariables.all(),
+  );
   const shown = title === '' ? 'This page' : title;
   const held = value === 'mixed' ? undefined : boardPaints.rgba(row, value);
+  const colourVariables = design.variables
+    ? variables.filter((variable) => variable.colour !== undefined)
+    : [];
+  const own = colourVariables.filter((variable) => variable.page === design.page);
+  const others = colourVariables.filter((variable) => variable.page !== design.page);
+  // Without a board: the page's list, as plain colours
+  const plain = design.variables ? [] : design.colours;
 
-  if (colours.length === 0) {
+  if (own.length + others.length + plain.length === 0) {
     return null;
   }
 
+  const swatch = (variable: Variable, name: string): ReactElement => (
+    <button
+      key={variable.id}
+      type="button"
+      aria-label={nameOf(name)}
+      aria-pressed={value === variable.colour}
+      title={`${variable.name} · ${hexOf(variable.rgba ?? 0).slice(1)}`}
+      style={{ background: boardPaints.css(row, variable.colour ?? 0) }}
+      onClick={() => {
+        if (variable.colour !== undefined) {
+          onPick(variable.colour);
+        }
+      }}
+    />
+  );
+
   return (
     <div className="colour-page">
-      <span className="colour-page-title" aria-hidden="true">
-        {shown}
-      </span>
-      <div role="group" aria-label={`Colours of ${shown}`} className="insp-swatches">
-        {colours.map(({ name, rgba }, index) => (
-          <button
-            // Two of them may have the same name and value: their place tells them apart
-            key={index}
-            type="button"
-            aria-label={nameOf(name)}
-            aria-pressed={held === rgba}
-            title={`${name} · ${hexOf(rgba).slice(1)}`}
-            style={{ background: cssOf(rgba) }}
-            onClick={() => {
-              apply(rgba);
-            }}
-          />
-        ))}
-      </div>
+      {(own.length > 0 || plain.length > 0) && (
+        <>
+          <span className="colour-page-title" aria-hidden="true">
+            {shown}
+          </span>
+          <div role="group" aria-label={`Colours of ${shown}`} className="insp-swatches">
+            {own.map((variable) => swatch(variable, groupOf(variable.name).own))}
+            {plain.map(({ name, rgba }, index) => (
+              <button
+                // Two of them may have the same name and value: their place tells them apart
+                key={index}
+                type="button"
+                aria-label={nameOf(name)}
+                aria-pressed={held === rgba}
+                title={`${name} · ${hexOf(rgba).slice(1)}`}
+                style={{ background: cssOf(rgba) }}
+                onClick={() => {
+                  apply(rgba);
+                }}
+              />
+            ))}
+          </div>
+        </>
+      )}
+      {others.length > 0 && (
+        <>
+          <span className="colour-page-title" aria-hidden="true">
+            Variables
+          </span>
+          <div role="group" aria-label="Colour variables" className="insp-swatches">
+            {others.map((variable) => swatch(variable, variable.name))}
+          </div>
+        </>
+      )}
       {error !== undefined && (
         <p role="alert" className="colour-error">
           {error}
@@ -256,22 +303,30 @@ export function CustomColours({
  * ColourPicker
  *
  * Args:    name: what it colours; start: the colour it opens on; onApply: called with a colour once
- *          its choice is let go; opaque: whether a colour has no opacity (a page's background)
- * Returns: the picker: the square, the hue, the opacity and the hex
+ *          its choice is let go; onLive: called with each colour while it is dragged, to show it
+ *          before it is kept (docs/specs/variables-and-prefabs.md, item 17); opaque: whether a
+ *          colour has no opacity (a page's background)
+ * Returns: the picker: the square, the hue, the opacity, the hex and the pipette
  */
 export function ColourPicker({
   name,
   start,
   onApply: applied,
+  onLive,
   opaque = false,
 }: {
   name: string;
   start: number;
   onApply: (rgba: number) => void;
+  onLive?: ((rgba: number) => void) | undefined;
   opaque?: boolean;
 }): ReactElement {
   const onApply = (rgba: number): void => {
     applied(opaque ? (rgba | 0xff) >>> 0 : rgba);
+  };
+  const live = (next: Hsva): void => {
+    const rgba = rgbaOf(next);
+    onLive?.(opaque ? (rgba | 0xff) >>> 0 : rgba);
   };
   const [colour, setColour] = useState<Hsva>(() => hsvaOf(start));
   const [typed, setTyped] = useState<string | undefined>(undefined);
@@ -290,6 +345,7 @@ export function ColourPicker({
     const v = 1 - Math.min(1, Math.max(0, (event.clientY - box.top) / box.height));
     const next = { ...colour, s, v };
     setColour(next);
+    live(next);
 
     return next;
   };
@@ -345,7 +401,9 @@ export function ColourPicker({
         max={359}
         value={Math.round(colour.h)}
         onChange={(event) => {
-          setColour({ ...colour, h: Number(event.target.value) });
+          const next = { ...colour, h: Number(event.target.value) };
+          setColour(next);
+          live(next);
         }}
         onPointerUp={() => {
           onApply(rgba);
@@ -366,7 +424,9 @@ export function ColourPicker({
             backgroundImage: `linear-gradient(to right, transparent, ${hexOf((rgba | 0xff) >>> 0)})`,
           }}
           onChange={(event) => {
-            setColour({ ...colour, a: Number(event.target.value) / 100 });
+            const next = { ...colour, a: Number(event.target.value) / 100 };
+            setColour(next);
+            live(next);
           }}
           onPointerUp={() => {
             onApply(rgba);
@@ -392,10 +452,45 @@ export function ColourPicker({
           }}
         />
         {!opaque && <span className="colour-alpha-value">{Math.round(colour.a * 100)} %</span>}
+        <button
+          type="button"
+          className="colour-pipette"
+          aria-label="Pick a colour from the screen"
+          title="Pick a colour from the screen"
+          onClick={() => {
+            void pickColour().then((pick) => {
+              if (pick) {
+                // Its opacity kept, as the hex keeps it
+                const taken = opaque ? pick.rgba : ((pick.rgba & ~0xff) | (rgba & 0xff)) >>> 0;
+                setColour(hsvaOf(taken));
+                takePicked({ ...pick, rgba: taken }, onApply);
+              }
+            });
+          }}
+        >
+          <PipetteIcon />
+        </button>
       </div>
     </div>
   );
 }
+
+// The pipette: a dropper, its bulb up and right
+const PipetteIcon = (): ReactElement => (
+  <svg
+    aria-hidden="true"
+    width="14"
+    height="14"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={1.8}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <path d="M14 6l4 4M12.5 7.5l-8 8V20h4.5l8-8M15 4.5a2.1 2.1 0 013 0l1.5 1.5a2.1 2.1 0 010 3L17 11l-4-4z" />
+  </svg>
+);
 
 /**
  * cssOf

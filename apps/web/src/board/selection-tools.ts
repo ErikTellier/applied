@@ -141,8 +141,18 @@ export function selectionTools(host: SelectionToolsHost): SelectionTools {
 
     const rect = host.canvas.getBoundingClientRect();
     const point = { x: event.clientX - rect.left, y: event.clientY - rect.top };
-    const on = selection.pickAt(host.input(point)) ? 'selection' : 'board';
-    openMenu(event.clientX, event.clientY, on);
+    const at = host.input(point);
+    const on = selection.pickAt(at) ? 'selection' : 'board';
+    // What lies there, for "Select layer" (docs/specs/variables-and-prefabs.md, item 4)
+    const layers = selection.layersAt(at).map((key) => ({ key, ...selection.layerOf(key) }));
+    shell.set({
+      contextMenu: {
+        x: event.clientX,
+        y: event.clientY,
+        on,
+        ...(layers.length > 1 ? { layers } : {}),
+      },
+    });
   };
 
   host.canvas.addEventListener('contextmenu', onContextMenu);

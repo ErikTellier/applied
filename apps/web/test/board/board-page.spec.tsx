@@ -13,8 +13,12 @@ import type { BoardDescription } from '../../src/api/client.js';
 import type { Notebook } from '../../src/api/notebook.js';
 import { BoardEditor } from '../../src/board/board-editor.js';
 import type { BoardEngine } from '../../src/board/board-engine.js';
+import type { BoardPlay } from '../../src/board/board-play.js';
+
+const PLAY_STATE = { playing: false, size: 'fit', canBack: false };
 import { History } from '../../src/board/history.js';
 import { InspectorStore } from '../../src/board/inspector-state.js';
+import { RemarkStore } from '../../src/board/remarks.js';
 import { LiveLayer } from '../../src/board/live-layer.js';
 import { Pencil } from '../../src/board/pencil.js';
 import { Selection } from '../../src/board/selection.js';
@@ -132,17 +136,29 @@ function fakeEngine(): BoardEngine {
     setUiHidden: vi.fn(),
     rename: vi.fn(() => Promise.resolve()),
     edit: vi.fn(),
+    editEach: vi.fn(),
+    copyLook: vi.fn(() => false),
+    pasteLook: vi.fn(),
+    lookHeld: vi.fn(() => false),
+    toggleRulers: vi.fn(),
     restyle: vi.fn(),
     cropPicture: vi.fn(),
     editPainted: vi.fn(),
     duplicate: vi.fn(),
     showBlock: vi.fn(),
+    prefabs: {
+      state: { list: undefined, info: undefined, placing: undefined, notice: undefined },
+      subscribe: vi.fn(() => () => undefined),
+      startPlacing: vi.fn(),
+      make: vi.fn(() => Promise.resolve()),
+    } as unknown as BoardEngine['prefabs'],
     stack: vi.fn(),
     stackable: vi.fn(() => ({ front: false, forward: false, backward: false, back: false })),
     group: vi.fn(),
     ungroup: vi.fn(),
     toggleLock: vi.fn(),
     toggleHide: vi.fn(),
+    selectLayer: vi.fn(),
     showHidden: vi.fn(),
     lockedOut: vi.fn(() => false),
     reach: vi.fn(() => Promise.resolve(false)),
@@ -185,6 +201,40 @@ function fakeEngine(): BoardEngine {
       deletePage: vi.fn(),
       arrange: vi.fn(),
     },
+    variables: {
+      selectionColours: vi.fn(() => []),
+      pageColours: vi.fn(() => Promise.resolve([])),
+      live: vi.fn(),
+      apply: vi.fn(),
+      replaceWith: vi.fn(),
+      makeVariable: vi.fn(),
+      selectUsing: vi.fn(),
+      save: vi.fn(() => Promise.resolve()),
+      link: vi.fn(),
+      links: vi.fn(() => Promise.resolve(new Map())),
+      linkCounts: vi.fn(() => Promise.resolve(new Map())),
+    },
+    play: {
+      // The same state at every read, as the store's snapshot must be
+      get: () => PLAY_STATE,
+      subscribe: () => () => undefined,
+      start: vi.fn(),
+      stop: vi.fn(),
+      restart: vi.fn(),
+      back: vi.fn(),
+      setSize: vi.fn(),
+      setLink: vi.fn(),
+      setFirst: vi.fn(),
+    } as unknown as BoardPlay,
+    remarks: new RemarkStore({
+      page: () => 1,
+      boxOf: () => undefined,
+      arrowMiddle: () => undefined,
+      idOf: () => undefined,
+      resolve: (key) => key,
+    }),
+    addRemark: vi.fn(),
+    showRemark: vi.fn(),
     focus: vi.fn(),
     level: 0,
     stop: vi.fn(),

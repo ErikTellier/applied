@@ -103,34 +103,52 @@ describe('attachControls', () => {
       { x: 10, y: 20 },
       true,
       expect.objectContaining({ x: 10, y: 20, pressure: undefined }),
+      false,
     );
     // The points seen since the last move, with their ink, while the button is held
-    expect(handlers.move).toHaveBeenCalledWith({ x: 30, y: 40 }, false, false, [
-      expect.objectContaining({ x: 30, y: 40 }),
-    ]);
-    expect(handlers.release).toHaveBeenCalledWith({ x: 30, y: 40 }, false, false);
+    expect(handlers.move).toHaveBeenCalledWith(
+      { x: 30, y: 40 },
+      false,
+      false,
+      [expect.objectContaining({ x: 30, y: 40 })],
+      false,
+    );
+    expect(handlers.release).toHaveBeenCalledWith({ x: 30, y: 40 }, false, false, false);
     expect(handlers.pan).not.toHaveBeenCalled();
   });
 
-  it('moves a drag again at its last place when Alt is pressed or released, not otherwise', () => {
+  it('moves the pointer again at its last place when Alt or Ctrl is pressed or released', () => {
     const { handlers, pointer, key } = setup();
 
-    // No drag: Alt is the browser's
+    // The pointer never seen over the board: Alt is the browser's
     expect(key('keydown', 'Alt', { altKey: true }).defaultPrevented).toBe(false);
     expect(handlers.move).not.toHaveBeenCalled();
 
     pointer('pointerdown', 10, 20, { button: 0 });
     pointer('pointermove', 30, 40, { buttons: 1, altKey: true });
-    expect(handlers.move).toHaveBeenLastCalledWith({ x: 30, y: 40 }, false, true, [
-      expect.objectContaining({ x: 30, y: 40 }),
-    ]);
+    expect(handlers.move).toHaveBeenLastCalledWith(
+      { x: 30, y: 40 },
+      false,
+      true,
+      [expect.objectContaining({ x: 30, y: 40 })],
+      false,
+    );
 
     expect(key('keyup', 'Alt').defaultPrevented).toBe(true);
-    expect(handlers.move).toHaveBeenLastCalledWith({ x: 30, y: 40 }, false, false);
+    expect(handlers.move).toHaveBeenLastCalledWith(
+      { x: 30, y: 40 },
+      false,
+      false,
+      undefined,
+      false,
+    );
     expect(key('keydown', 'Alt', { altKey: true }).defaultPrevented).toBe(true);
-    expect(handlers.move).toHaveBeenLastCalledWith({ x: 30, y: 40 }, false, true);
-    // Only the first Alt, outside the drag, went to the keys
-    expect(handlers.key).toHaveBeenCalledTimes(1);
+    expect(handlers.move).toHaveBeenLastCalledWith({ x: 30, y: 40 }, false, true, undefined, false);
+    // Ctrl suspends the snap (docs/specs/variables-and-prefabs.md, item 5): the move read again
+    // with it, the key going on to the keys
+    key('keydown', 'Control', { ctrlKey: true, altKey: true });
+    expect(handlers.move).toHaveBeenLastCalledWith({ x: 30, y: 40 }, false, true, undefined, true);
+    expect(handlers.key).toHaveBeenCalledTimes(2);
     pointer('pointerup', 30, 40, { button: 0 });
   });
 

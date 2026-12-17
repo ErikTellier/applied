@@ -46,12 +46,15 @@ export interface KeyInput {
  *   - pan:     drag the board by (dx, dy) screen pixels
  *   - zoom:    zoom by `factor` (above 1 zooms in) toward `point`
  *   - leftPans: whether the left button drags the view (the Hand tool)
- *   - press:   the left button pressed (no Space held, no Hand tool), with Shift or not, and the
- *              pen's ink there (its pressure and time, docs/specs/pencil.md)
+ *   - press:   the left button pressed (no Space held, no Hand tool), with Shift or not, the
+ *              pen's ink there (its pressure and time, docs/specs/pencil.md), and Ctrl or not
+ *              (the deepest object taken, docs/specs/variables-and-prefabs.md, item 1)
  *   - move:    the pointer moved over the board, or while the left button is held, with Shift
- *              and Alt or not; again at the last place when Alt is pressed or released while
- *              the left button is held (docs/specs/snap-guides.md); while it is held, every
- *              point the browser saw since the last move (its coalesced events), with their ink
+ *              and Alt or not; again at the last place when Alt or Ctrl is pressed or released
+ *              (docs/specs/snap-guides.md; Ctrl suspends the snap, Alt copies a drag and shows
+ *              distances, docs/specs/variables-and-prefabs.md, items 5 and 6); while it is
+ *              held, every point the browser saw since the last move (its coalesced events), with
+ *              their ink; Ctrl or not last
  *   - release: the left button released
  *   - doubleClick: the left button clicked twice (the browser's double click)
  *   - leave:   the pointer left the board, no button held
@@ -83,9 +86,15 @@ export interface ControlHandlers {
   pan: (dx: number, dy: number) => void;
   zoom: (point: Point, factor: number) => void;
   leftPans: () => boolean;
-  press: (point: Point, shift: boolean, ink?: Ink) => void;
-  move: (point: Point, shift: boolean, alt: boolean, trail?: readonly Ink[]) => void;
-  release: (point: Point, shift: boolean, alt: boolean) => void;
+  press: (point: Point, shift: boolean, ink?: Ink, ctrl?: boolean) => void;
+  move: (
+    point: Point,
+    shift: boolean,
+    alt: boolean,
+    trail?: readonly Ink[],
+    ctrl?: boolean,
+  ) => void;
+  release: (point: Point, shift: boolean, alt: boolean, ctrl?: boolean) => void;
   doubleClick: (point: Point) => void;
   leave: () => void;
   key: (input: KeyInput) => boolean;
@@ -161,7 +170,7 @@ export function attachControls(canvas: HTMLCanvasElement, handlers: ControlHandl
       selecting = event.pointerId;
       last = pointOf(event);
       capture(event.pointerId);
-      handlers.press(pointOf(event), event.shiftKey, inkOf(event));
+      handlers.press(pointOf(event), event.shiftKey, inkOf(event), event.ctrlKey || event.metaKey);
     }
 
     showCursor();
@@ -189,7 +198,7 @@ export function attachControls(canvas: HTMLCanvasElement, handlers: ControlHandl
             : [];
       const trail =
         selecting === undefined ? undefined : (seen.length > 0 ? seen : [event]).map(inkOf);
-      handlers.move(last, event.shiftKey, event.altKey, trail);
+      handlers.move(last, event.shiftKey, event.altKey, trail, event.ctrlKey || event.metaKey);
       showCursor();
     }
   };
@@ -199,7 +208,12 @@ export function attachControls(canvas: HTMLCanvasElement, handlers: ControlHandl
       dragging = undefined;
     } else if (selecting === event.pointerId) {
       selecting = undefined;
-      handlers.release(pointOf(event), event.shiftKey, event.altKey);
+      handlers.release(
+        pointOf(event),
+        event.shiftKey,
+        event.altKey,
+        event.ctrlKey || event.metaKey,
+      );
     }
 
     showCursor();
@@ -214,6 +228,8 @@ export function attachControls(canvas: HTMLCanvasElement, handlers: ControlHandl
 
   const onPointerLeave = (): void => {
     if (!dragging && selecting === undefined) {
+      // Alt or Ctrl pressed off the board read no hover
+      last = undefined;
       handlers.leave();
     }
   };
@@ -231,17 +247,31 @@ export function attachControls(canvas: HTMLCanvasElement, handlers: ControlHandl
     handlers.pan(-dx, -dy);
   };
 
-  // Alt pressed or released during a press: the gesture moved again, snapping or not; the
-  // browser's own use of Alt (its menu) prevented
+  // Alt or Ctrl pressed or released over the board: the gesture moved again, snapping or not, or
+  // the hover read again (the distances Alt shows); the browser's own use of Alt (its menu)
+  // prevented. Ctrl goes on to the keys it begins.
   const onAlt = (event: KeyboardEvent): boolean => {
-    if (event.key !== 'Alt' || selecting === undefined || !last) {
+    const alt = event.key === 'Alt';
+
+    if ((!alt && event.key !== 'Control') || !last) {
       return false;
     }
 
-    event.preventDefault();
-    handlers.move(last, event.shiftKey, event.type === 'keydown');
+    const down = event.type === 'keydown';
+    handlers.move(
+      last,
+      event.shiftKey,
+      alt ? down : event.altKey,
+      undefined,
+      alt ? event.ctrlKey || event.metaKey : down,
+    );
     showCursor();
-    return true;
+
+    if (alt) {
+      event.preventDefault();
+    }
+
+    return alt;
   };
 
   const onKeyDown = (event: KeyboardEvent): void => {

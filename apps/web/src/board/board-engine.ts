@@ -49,6 +49,7 @@ import { attachControls, type Ink, type KeyInput } from './board-controls.js';
 import type { BoardEditor, EditChange } from './board-editor.js';
 import { iconBrick } from './icon-set.js';
 import { keyOf } from './live-layer.js';
+import { boardVariables, variableActions, type VariableActions } from './variables.js';
 import { BoardRenderer, boundsOf, type RenderStats } from './board-renderer.js';
 import {
   fitRect,
@@ -108,6 +109,7 @@ import {
   type InspectorProperty,
   type PaintedEdit,
   type Picked,
+  drawingOrder,
 } from './inspector-edits.js';
 import { fillPictureEdits, isPictureProperty, pictureEdits } from './shadow-edits.js';
 import { pickedArrowOf, type PickedArrow } from './arrow-copies.js';
@@ -140,11 +142,17 @@ import {
   type GroupingState,
   type PortalAction,
 } from './inspector-state.js';
+import { ownNumber } from './count.js';
+import { copyLook, pasteLookEdits, type CopiedLook } from './look-copy.js';
+import { RulerLayer } from './ruler-layer.js';
+import { guideLines } from './rulers.js';
 import { childEdits, isChildProperty, isLayoutProperty, layoutEdits } from './layout-edits.js';
 import { type Restyle, styleEdits } from './style-edits.js';
 import { isPinProperty, pinEdits } from './pin-edits.js';
+import { BoardPlay } from './board-play.js';
 import { lookStateOf } from './look-state.js';
 import { mode } from '../ui/shell/mode.js';
+import { setBoardPixels } from '../ui/pipette.js';
 import { arrowKeyOf, arrowTarget, isArrowKey } from './arrows.js';
 import {
   connectArrow,
@@ -213,6 +221,9 @@ import { GroupIds } from './group-ids.js';
 import { grouped, remapped, ungrouped, unitsOf } from './groups.js';
 import type { AlignEdge, DistributeAxis } from './align.js';
 import { selectionTools } from './selection-tools.js';
+import { PrefabActions } from './prefab-actions.js';
+import { copySources } from './prefab-parts.js';
+import { RemarkStore, routeMiddle } from './remarks.js';
 
 /** How much − and + zoom, a press. */
 export const ZOOM_STEP = 1.25;
@@ -357,6 +368,17 @@ export interface BoardEngine {
   setUiHidden: (hidden: boolean) => void;
   rename: (title: string) => Promise<void>;
   edit: (property: InspectorProperty, value: number | boolean) => void;
+  /** Ctrl+Alt+C: the look of the object selected alone copied, false when there is none;
+   * Ctrl+Alt+V: that look put on every brick selected, one step; whether a look is held
+   * (docs/specs/variables-and-prefabs.md, item 7). */
+  copyLook: () => boolean;
+  pasteLook: () => void;
+  lookHeld: () => boolean;
+  /** Ctrl+Alt+R: the rulers and the page's guides shown or hidden (the same spec, item 8). */
+  toggleRulers: () => void;
+  /** A number field's change set on each brick selected from its own value, one step of the
+   * history (docs/specs/variables-and-prefabs.md, item 8). */
+  editEach: (property: InspectorProperty, of: (own: number) => number) => void;
   /** The looks past the columns of the bricks selected changed, one step of the history
    * (docs/specs/inspector-looks.md). */
   restyle: (change: Restyle) => void;
@@ -380,6 +402,9 @@ export interface BoardEngine {
   toggleLock: () => void;
   /** Ctrl+Shift+H and the inspector's "Show all" (docs/specs/layers-and-modes.md, item 27). */
   toggleHide: () => void;
+  /** The context menu's "Select layer": an object under the right-click selected alone
+   * (docs/specs/variables-and-prefabs.md, item 4). */
+  selectLayer: (key: string) => void;
   showHidden: () => void;
   /** Whether a change to a locked object is one the server refuses. */
   lockedOut: (change: EditChange) => boolean;
@@ -434,6 +459,21 @@ export interface BoardEngine {
   portalAction: (action: PortalAction) => void;
   /** The notebook's sections and pages, and the page shown (docs/specs/notebook.md). */
   readonly notebook: NotebookActions;
+  /** The project's variables and the colours of the page or the selection
+   * (docs/specs/variables-and-prefabs.md, step 2). */
+  readonly variables: VariableActions;
+  /** The prefabs: made, placed, and the inspector's Prefab section
+   * (docs/specs/variables-and-prefabs.md, steps 3 and 4). */
+  readonly prefabs: PrefabActions;
+  /** Play and the links (docs/specs/variables-and-prefabs.md, step 5). */
+  readonly play: BoardPlay;
+  /** The remarks of the page shown (docs/specs/variables-and-prefabs.md, step 7). */
+  readonly remarks: RemarkStore;
+  /** Ctrl+Alt+M and the menu's "Add remark": one started on the object selected, else at the
+   * pointer (or the view's centre). */
+  addRemark: () => void;
+  /** A remark of the list pressed: the view flown to its mark, at the same zoom, its card open. */
+  showRemark: (id: number) => void;
   focus: () => void;
   stop: () => void;
 }
@@ -498,6 +538,7 @@ export interface NotebookActions {
  */
 export async function startBoard(host: HTMLElement, board: BoardDescription): Promise<BoardEngine> {
   boardPaints.setOwn(board.colours ?? []);
+  boardVariables.set(board.variables ?? []);
   let limits = zoomLimits(boundsOf(board), { width: 1, height: 1 });
   let view: View = { centerX: 0, centerY: 0, scale: 1 };
   // The page's own references for the bricks it creates: unique within the page
@@ -522,6 +563,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   };
 
   const renderer = await BoardRenderer.create(host, board, onResize);
+  // The pipette's fallback reads the board's canvas (docs/specs/variables-and-prefabs.md, item 8)
+  setBoardPixels((clientX, clientY) => {
+    const box = host.getBoundingClientRect();
+    return renderer.pixelAt({ x: clientX - box.left, y: clientY - box.top });
+  });
   const selection = renderer.selection;
   const creation = renderer.creation;
   const arrowCreation = renderer.arrowCreation;
@@ -572,6 +618,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
   // The bricks selected, with their fields
   const picked = (keys: Iterable<string> = selection.selected): Picked[] => {
+    // One object at a time while a counted field sets each from its own value (editEach)
+    if (pickedAlone && keys === selection.selected) {
+      return pickedAlone;
+    }
+
     const bricks: Picked[] = [];
 
     for (const key of keys) {
@@ -651,6 +702,39 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         ...(selection.hidden ? { hidden: true } : {}),
       },
     );
+  };
+
+  // A counted field's change set on each brick selected from its own value
+  // (docs/specs/variables-and-prefabs.md, item 8): the inspector's state of each alone read, then
+  // the same edit made to it alone, every brick in one step of the history
+  let pickedAlone: Picked[] | undefined;
+  const editEach = (property: InspectorProperty, of: (own: number) => number): void => {
+    const bricks = picked();
+    history.begin();
+
+    try {
+      for (const brick of bricks) {
+        const alone = [brick];
+        const own = ownNumber(
+          {
+            ...inspectorStateOf([brick.fields]),
+            ...placeStateOf(alone, frameFields, pageOrigin()),
+            child: childStateOf(alone, (key) => editor.layoutParentOf(key)),
+          },
+          property,
+        );
+        const value = own === undefined ? Number.NaN : of(own);
+
+        if (Number.isFinite(value)) {
+          pickedAlone = alone;
+          edit(property, value);
+        }
+      }
+    } finally {
+      pickedAlone = undefined;
+      history.end();
+      refreshInspector();
+    }
   };
 
   // The page's origin: X and Y in the inspector are the page's, as the agents read them
@@ -809,6 +893,42 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   let notebook = shell.get().notebook;
   let page = pageAsked(notebook);
   let pageLevel = page.region;
+  // The remarks of the page shown (docs/specs/variables-and-prefabs.md, step 7): their marks
+  // follow their objects as the page holds them now
+  const remarks = new RemarkStore({
+    page: () => page.id,
+    boxOf: (key) => {
+      for (const one of editor.keysOf(key)) {
+        const fields = editor.fieldsOf(one);
+
+        if (fields) {
+          return {
+            minX: fields.x,
+            minY: fields.y,
+            maxX: fields.x + fields.width,
+            maxY: fields.y + fields.height,
+          };
+        }
+      }
+
+      return undefined;
+    },
+    arrowMiddle: (key) => {
+      const entry = editor.arrows.get(key);
+      return entry?.fields ? routeMiddle(entry.route, entry.count) : undefined;
+    },
+    idOf: (key) =>
+      key.startsWith('a#')
+        ? Number(key.slice(2))
+        : isArrowKey(key)
+          ? editor.arrows.get(key)?.id
+          : editor.idOf(key),
+    resolve: (key) => history.resolve(key),
+  });
+  remarks.load(page.id);
+  // The bricks copied last, in the clipboard's order, and those of them with remarks: a paste of
+  // that text copies their remarks too
+  let copiedLast: { text: string; keys: string[]; withRemarks: Set<string> } | undefined;
   let notebookPending = 0;
   // When the API last took a change of it: a description asked for before may lack that change, and
   // would put a setting just chosen back for the time of a poll
@@ -829,12 +949,42 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   // The last view of each level left in this session, where coming back to it lands
   const lastViews = new Map<number, View>();
 
+  // The rulers and the page's guides (docs/specs/variables-and-prefabs.md, item 8), off at first:
+  // their layer made when they are shown and taken away when hidden, so that nothing of them is
+  // drawn nor computed while they are off. The guides snap the gestures only while they are shown
+  let rulerLayer: RulerLayer | undefined;
+  const showRulers = (): void => {
+    if (!rulerLayer) {
+      return;
+    }
+
+    const origin = pageOrigin();
+    const guides = page.guides ?? [];
+    rulerLayer.show({ view, viewport: renderer.viewport, origin, guides });
+    selection.rulerGuides = guideLines(guides, origin);
+  };
+  const toggleRulers = (): void => {
+    if (rulerLayer) {
+      rulerLayer.destroy();
+      rulerLayer = undefined;
+      selection.rulerGuides = undefined;
+    } else {
+      rulerLayer = new RulerLayer(host, (guides) => {
+        notebookActions.setSettings(page.id, { guides });
+      });
+      showRulers();
+    }
+
+    shell.set({ rulers: rulerLayer !== undefined });
+  };
+
   // The view set, kept within its level, the zoom and the path shown
   const setView = (next: View): void => {
     view = keepInLevel(next, level);
 
     renderer.setView(view);
     shell.set({ zoom: zoomPercent(view.scale) });
+    showRulers();
   };
 
   // What the page shown holds: the board's bounds for the board's page, else its region's
@@ -1092,6 +1242,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     pageLevel = next.region;
     history.usePage(String(next.id));
     shell.set({ page: next.id });
+    remarks.load(next.id);
     const last = through?.at ?? (back ? (lastViews.get(next.region) ?? keptView(next)) : undefined);
     enter(next.region, last ?? openingPage(), through?.left);
 
@@ -1160,6 +1311,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     const grid = look.snap ? look.grid : undefined;
     selection.grid = grid;
     creation.grid = grid;
+    // A Dark page's colour variables take their dark values (docs/specs/variables-and-prefabs.md,
+    // item 15): the palette is the page's
+    boardPaints.setDark(page.dark ?? false);
+    showRulers();
   };
 
   // The notebook shown: the page shown followed (renamed, moved), or another shown when it is
@@ -1694,8 +1849,13 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   // What the shell shows, read again from the description, the editor and the poll
   renderer.onShell = () => {
     const description = renderer.description;
+    // The page's copies' links, read again when the prefabs moved (docs/specs/variables-and-prefabs.md)
+    prefabs.sync(description.prefabRev ?? 0);
     // The board's own colours, numbered by this page or another (docs/specs/free-values.md)
     boardPaints.setOwn(description.colours ?? []);
+    boardVariables.set(description.variables ?? []);
+    // The remarks changed by another page or an agent
+    remarks.changed(description.remarksRev);
 
     if (!renaming && description.titleRev !== titleRev) {
       titleRev = description.titleRev;
@@ -1735,6 +1895,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   };
   renderer.onSelection = () => {
     shell.set({ hasSelection: selection.selected.size > 0 });
+    prefabs.selectionChanged();
     refreshInspector();
     tellObjects();
   };
@@ -1742,7 +1903,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
   // A pointer's place, as the tools read it
   // (the board's rectangle on the screen given: a move or a resize snaps to the bricks there)
-  const input = (point: Point, shift: boolean, alt = false): PointerInput => {
+  const input = (point: Point, shift: boolean, alt = false, ctrl = false): PointerInput => {
     const topLeft = screenToBoard(view, renderer.viewport, { x: 0, y: 0 });
     const bottomRight = screenToBoard(view, renderer.viewport, {
       x: renderer.viewport.width,
@@ -1755,6 +1916,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       scale: view.scale,
       shift,
       alt,
+      ctrl,
       view: { minX: topLeft.x, minY: topLeft.y, maxX: bottomRight.x, maxY: bottomRight.y },
     };
   };
@@ -1825,6 +1987,45 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   const nextRef = (): string => {
     created += 1;
     return `${prefix}${String(created)}`;
+  };
+
+  // The prefabs (docs/specs/variables-and-prefabs.md, steps 3 and 4)
+  const prefabs = new PrefabActions({
+    editor,
+    history,
+    selected: () => [...selection.selected],
+    selectOnly: (keys) => {
+      setTool('select');
+      selection.selectOnly(keys);
+    },
+    pageId: () => page.id,
+    nextRef,
+    toBoard: (point) =>
+      point ? screenToBoard(view, renderer.viewport, point) : { x: view.centerX, y: view.centerY },
+    showBlock: (key) => {
+      showBrick(key);
+      // On a page just opened, once its chunks are read
+      setTimeout(() => {
+        showBrick(key);
+      }, 800);
+    },
+    openPage: (id) => {
+      openPage(id);
+    },
+  });
+  // A copy's contents are its original's: a delete that takes them alone is refused
+  selection.guard = (keys) => prefabs.guarded(keys);
+  prefabs.subscribe(() => {
+    renderer.requestFrame();
+  });
+
+  // A brick selected alone and the view flown to it, when the page holds it
+  const showBrick = (key: string): void => {
+    if (editor.fieldsOf(key)) {
+      setTool('select');
+      selection.selectOnly([key]);
+      zoomToSelection();
+    }
   };
 
   // A colour's paint when the page holds it: the theme's, or the board's own
@@ -2187,8 +2388,29 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     // The open text closed first: its step ends, the copies make their own
     selection.close();
     const keys = carried();
+
+    // A copy's contents are its original's: duplicated alone, refused (its frame whole is fine)
+    if (!prefabs.guarded(keys)) {
+      return;
+    }
+
     const pairs = duplicatePairs(picked(keys), nextRef, (key) => editor.frameOf(key));
     const copies = pairs.map((pair) => pair.copy);
+    // Duplicating an original or a copy gives a copy (docs/specs/variables-and-prefabs.md, item 23)
+    const sources = copySources(
+      pairs.map((pair) => pair.key),
+      (key) => editor.idOf(key),
+      (key) => editor.frameOf(key),
+      editor.prefabs,
+    );
+
+    for (const pair of pairs) {
+      const source = sources.get(pair.key);
+
+      if (source !== undefined) {
+        editor.prefabs.expect(pair.copy.ref, source);
+      }
+    }
     // The arrows with them: an end on a brick copied goes to its copy
     const copied = new Map(pairs.map((pair) => [pair.key, pair.copy.ref]));
     const arrows = duplicateArrows(pickedArrows(keys), copied, nextRef);
@@ -2205,6 +2427,42 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     }
 
     selection.selectOnly([...copies.map((copy) => copy.ref), ...arrows.map((copy) => copy.ref)]);
+    // Their remarks with them (docs/specs/variables-and-prefabs.md, item 44)
+    remarks.copied(pairs.map((pair) => [pair.key, pair.copy.ref] as const));
+  };
+
+  // Alt and a drag (docs/specs/variables-and-prefabs.md, item 5): copies of the objects dragged
+  // where they stand, with what their frames hold and the arrows among them, in the drag's step;
+  // the copies of those given returned for the drag to carry
+  selection.copier = (keys) => {
+    const all = [...keys, ...selection.contentsOf(new Set(keys)).bricks];
+    const pairs = duplicatePairs(picked(all), nextRef, (key) => editor.frameOf(key), 0);
+    const copied = new Map(pairs.map((pair) => [pair.key, pair.copy.ref]));
+    const originals = pickedArrows(keys);
+    const arrows = duplicateArrows(originals, copied, nextRef, 0);
+
+    if (pairs.length + arrows.length === 0) {
+      return undefined;
+    }
+
+    try {
+      history.apply(
+        freshGroups<EditChange & { op: 'create' }>([...pairs.map((pair) => pair.copy), ...arrows]),
+      );
+    } catch {
+      // Out of the board's extent: nothing copied, the originals dragged
+      return undefined;
+    }
+
+    // An arrow's copy stands for it when every arrow was copied, in their order
+    const arrowCopies = new Map(
+      arrows.length === originals.length
+        ? originals.map((arrow, i) => [arrow.key, arrows[i]?.ref ?? ''])
+        : [],
+    );
+    return keys
+      .map((key) => copied.get(key) ?? arrowCopies.get(key))
+      .filter((key): key is string => key !== undefined && key !== '');
   };
 
   // A brick as the stacking commands read it
@@ -3139,6 +3397,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     selection.selectOnly(
       reverted.keys.filter((key) => editor.fieldsOf(key) ?? editor.arrowOf(key)),
     );
+    // An object re-created gets back the remarks it had (docs/specs/variables-and-prefabs.md)
+    remarks.recreated(allowed.flatMap((change) => (change.op === 'create' ? [change.ref] : [])));
   };
 
   // Whether a change would touch a locked object, or one a locked frame holds: anything but its
@@ -3256,7 +3516,23 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return undefined;
     }
 
-    return toClipboard(bricks, arrows, (key) => editor.frameOf(key));
+    // The prefabs' copies and originals copied are pasted as copies
+    const sources = copySources(
+      bricks.map((brick) => brick.key),
+      (key) => editor.idOf(key),
+      (key) => editor.frameOf(key),
+      editor.prefabs,
+    );
+    const text = toClipboard(
+      bricks,
+      arrows,
+      (key) => editor.frameOf(key),
+      (key) => sources.get(key),
+    );
+    // The keys in the clipboard's order, for a paste to copy their remarks
+    const ordered = [...bricks].sort(drawingOrder).map((brick) => brick.key);
+    copiedLast = { text, keys: ordered, withRemarks: remarks.withRemarks(ordered) };
+    return text;
   };
 
   // A copy, then the bricks deleted, one step
@@ -3291,6 +3567,17 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
           nextRef,
         )
       : undefined;
+    // The bricks pasted from a prefab's original or copy are a copy's
+    if (made && clipped?.parts) {
+      made.bricks.forEach((brick, i) => {
+        const source = clipped.parts?.get(i);
+
+        if (source !== undefined) {
+          editor.prefabs.expect(brick.ref, source);
+        }
+      });
+    }
+
     const changes: (EditChange & { op: 'create' })[] = made
       ? freshGroups<EditChange & { op: 'create' }>([...made.bricks, ...made.arrows])
       : [pastedText(text, at, nextRef, renderer.measure)].flatMap((one) => (one ? [one] : []));
@@ -3315,6 +3602,21 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
 
       selection.selectOnly(landed.map((change) => change.ref));
+
+      // The remarks of the bricks copied, onto their copies (docs/specs/variables-and-prefabs.md,
+      // item 44): the bricks come first, in the clipboard's order
+      if (made && copiedLast?.text === text && copiedLast.withRemarks.size > 0) {
+        const { keys, withRemarks } = copiedLast;
+        remarks.pasted(
+          made.bricks.flatMap((created, i) => {
+            const from = keys[i];
+            return from !== undefined && withRemarks.has(from)
+              ? [[from, created.ref] as const]
+              : [];
+          }),
+        );
+      }
+
       return true;
     };
 
@@ -3552,6 +3854,33 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     shell.set({ library: 'closed' });
   };
 
+  // The look copied by Ctrl+Alt+C, kept for Ctrl+Alt+V (docs/specs/variables-and-prefabs.md, item
+  // 7): of the object selected alone; pasted on every brick selected, one step of the history
+  let copiedLook: CopiedLook | undefined;
+  const copyLookOf = (): boolean => {
+    const [one, ...others] = picked();
+
+    if (!one || others.length > 0 || shell.get().tool !== 'select') {
+      return false;
+    }
+
+    copiedLook = copyLook(one.fields);
+    return true;
+  };
+  const pasteLook = (): void => {
+    if (!copiedLook || shell.get().tool !== 'select' || selection.busy) {
+      return;
+    }
+
+    const changes = pasteLookEdits(picked(), copiedLook, renderer.measure);
+
+    if (changes.length > 0) {
+      history.apply(changes);
+    }
+
+    refreshInspector();
+  };
+
   // An icon placed about a point of the screen, or the view's centre: one step, selected
   const placeIcon = (name: string, point?: Point): void => {
     if (!isIconName(name)) {
@@ -3582,11 +3911,39 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     }
   };
 
+  // A remark started (docs/specs/variables-and-prefabs.md, item 43): on the object selected (the
+  // one selected alone, else the first), else at the pointer, else at the view's centre
+  const addRemark = (): void => {
+    const [first] = selection.alone !== undefined ? [selection.alone] : [...selection.selected];
+    const at = pointer
+      ? screenToBoard(view, renderer.viewport, pointer.point)
+      : { x: view.centerX, y: view.centerY };
+    selection.close();
+    remarks.startDraft(first !== undefined ? { key: first } : at);
+  };
+
+  const showRemark = (id: number): void => {
+    const remark = remarks.get().remarks.find((one) => one.id === id);
+    const at = remark && remarks.pointOf(remark);
+
+    if (at) {
+      fly({ centerX: at.x, centerY: at.y, scale: view.scale });
+    }
+
+    remarks.openCard(remark?.answers ?? id);
+  };
+
   const key = (pressed: KeyInput): boolean => {
     const tool = shell.get().tool;
     const letter = pressed.key.toLowerCase();
 
     if (pressed.ctrl) {
+      // Ctrl+Alt+K: the selection made a prefab (docs/specs/variables-and-prefabs.md, item 22)
+      if (pressed.alt && !pressed.shift && (letter === 'k' || pressed.code === 'KeyK')) {
+        void prefabs.make();
+        return true;
+      }
+
       if (letter === 'd' && !pressed.shift) {
         duplicate();
         return true;
@@ -3618,6 +3975,36 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       // Ctrl+Shift+H: the selection hidden or shown (docs/specs/layers-and-modes.md, item 27)
       if (pressed.shift && (letter === 'h' || pressed.code === 'KeyH')) {
         toggleHide();
+        return true;
+      }
+
+      // Ctrl+Alt+P: Play (docs/specs/variables-and-prefabs.md, item 34)
+      if (pressed.alt && (letter === 'p' || pressed.code === 'KeyP')) {
+        play.start();
+        return true;
+      }
+
+      // Ctrl+Alt+M: a remark (docs/specs/variables-and-prefabs.md, item 43)
+      if (pressed.alt && (letter === 'm' || pressed.code === 'KeyM')) {
+        addRemark();
+        return true;
+      }
+
+      // Ctrl+Alt+C and Ctrl+Alt+V: a look copied and pasted; Ctrl+Alt+R: the rulers shown or hidden
+      // (docs/specs/variables-and-prefabs.md, items 7 and 8). By the key's code too: Ctrl+Alt is
+      // AltGr, which gives another character on some keyboards
+      if (pressed.alt && !pressed.shift && (letter === 'c' || pressed.code === 'KeyC')) {
+        copyLookOf();
+        return true;
+      }
+
+      if (pressed.alt && !pressed.shift && (letter === 'v' || pressed.code === 'KeyV')) {
+        pasteLook();
+        return true;
+      }
+
+      if (pressed.alt && !pressed.shift && (letter === 'r' || pressed.code === 'KeyR')) {
+        toggleRulers();
         return true;
       }
 
@@ -3692,6 +4079,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return true;
     }
 
+    // Shift+M: every remark's mark shown or hidden (docs/specs/variables-and-prefabs.md, item 44)
+    if (pressed.shift && (letter === 'm' || pressed.code === 'KeyM')) {
+      remarks.toggleShown();
+      return true;
+    }
+
     // I opens and closes the icon library (docs/specs/icon-library.md); Escape closes it
     if (letter === 'i' && !pressed.shift && !creation.busy && !selection.busy) {
       if (shell.get().library === 'closed') {
@@ -3700,6 +4093,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         closeLibrary();
       }
 
+      return true;
+    }
+
+    // Escape ends the placing of a prefab (docs/specs/variables-and-prefabs.md, item 23)
+    if (pressed.key === 'Escape' && prefabs.placing) {
+      prefabs.startPlacing(undefined);
       return true;
     }
 
@@ -3853,6 +4252,43 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
   showLooks();
 
+  // Play and the links (docs/specs/variables-and-prefabs.md, step 5)
+  const play = new BoardPlay({
+    host,
+    clips: renderer.clips,
+    hitSource: renderer.hitSource,
+    viewport: () => renderer.viewport,
+    view: () => view,
+    setView,
+    requestFrame: () => {
+      renderer.requestFrame();
+    },
+    snapshot: (rect) => renderer.snapshot(rect),
+    fieldsOf: (key) => editor.fieldsOf(key),
+    childrenOf: (frame) => editor.childrenOf(frame),
+    frameOf: (key) => editor.frameOf(key),
+    idOf: (key) => editor.idOf(key),
+    selected: () => [...selection.selected],
+    select: (keys) => {
+      selection.selectOnly(keys);
+    },
+    uiHidden: () => shell.get().uiHidden,
+    setUiHidden,
+    page: () => ({ id: page.id, region: page.region }),
+    pages: () => notebook.pages.map(({ id, title }) => ({ id, title })),
+    openPage: (id) => {
+      notebookActions.openPage(id);
+    },
+    record: (done) => {
+      history.record(done);
+    },
+    apply: (changes) => {
+      history.apply(changes);
+    },
+    focusBoard,
+    onObjects,
+  });
+
   const detach = attachControls(renderer.canvas, {
     pan: (dx, dy) => {
       setView(pan(view, dx, dy));
@@ -3860,7 +4296,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     },
     zoom: zoomed,
     leftPans: () => shell.get().tool === 'hand',
-    press: (point, shift, ink) => {
+    press: (point, shift, ink, ctrl = false) => {
       if (shell.get().tool === 'pencil') {
         pencil.press(inkOf(ink ?? { ...point, pressure: undefined, time: performance.now() }));
       } else if (drawsBricks(shell.get().tool)) {
@@ -3872,11 +4308,14 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         );
       } else if (drawsArrows(shell.get().tool)) {
         arrowCreation.press(input(point, shift));
+      } else if (prefabs.placing) {
+        // A prefab picked in Insert: a copy at each click, until Escape
+        prefabs.placeAt(point);
       } else {
-        selection.press(input(point, shift));
+        selection.press(input(point, shift, false, ctrl));
       }
     },
-    move: (point, shift, alt, trail) => {
+    move: (point, shift, alt, trail, ctrl = false) => {
       pointer = { point, shift };
 
       if (shell.get().tool === 'pencil') {
@@ -3886,23 +4325,23 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
           );
         }
       } else if (drawsBricks(shell.get().tool)) {
-        creation.move(input(point, shift, alt));
+        creation.move(input(point, shift, alt, ctrl));
       } else if (drawsArrows(shell.get().tool)) {
         arrowCreation.move(input(point, shift));
       } else {
-        const at = input(point, shift, alt);
+        const at = input(point, shift, alt, ctrl);
         selection.move(at);
       }
     },
-    release: (point, shift, alt) => {
+    release: (point, shift, alt, ctrl = false) => {
       if (shell.get().tool === 'pencil') {
         draw();
       } else if (drawsBricks(shell.get().tool)) {
-        create(input(point, shift, alt));
+        create(input(point, shift, alt, ctrl));
       } else if (drawsArrows(shell.get().tool)) {
         createArrow(input(point, shift));
       } else {
-        selection.release(input(point, shift));
+        selection.release(input(point, shift, alt, ctrl));
       }
     },
     doubleClick: (point) => {
@@ -3954,7 +4393,13 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       renderer.uploads.dropping(count);
     },
     icon: (name, point) => {
-      placeIcon(name, point);
+      // A prefab dragged from Insert's "Prefabs" (docs/specs/variables-and-prefabs.md, item 23)
+      if (name.startsWith('prefab:')) {
+        void prefabs.place(Number(name.slice('prefab:'.length)), point);
+      } else {
+        placeIcon(name, point);
+      }
+
       renderer.canvas.focus({ preventScroll: true });
     },
     page: (id, point) => {
@@ -3962,10 +4407,42 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     },
   });
 
+  const variableActionsOf = variableActions({
+    page: () => page.id,
+    selected: () => [...selection.selected],
+    carried,
+    fieldsOf: (key) => editor.fieldsOf(key),
+    arrowColor: (key) => (isArrowKey(key) ? editor.arrowOf(key)?.color : undefined),
+    idOf: (key) => editor.idOf(key),
+    apply: (changes) => {
+      history.apply(changes);
+    },
+    begin: () => {
+      history.begin();
+    },
+    end: () => {
+      history.end();
+    },
+    record: (step) => {
+      history.record(step);
+    },
+    select: (keys) => {
+      setTool('select');
+      selection.selectOnly(keys);
+    },
+    refresh: refreshInspector,
+    notice: (message) => {
+      renderer.uploads.notice(message);
+    },
+  });
+
   return {
     get view() {
       return view;
     },
+    remarks,
+    addRemark,
+    showRemark,
     get level() {
       return level;
     },
@@ -4015,24 +4492,29 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
     },
     edit,
+    editEach,
+    copyLook: copyLookOf,
+    pasteLook,
+    lookHeld: () => copiedLook !== undefined,
+    toggleRulers,
     restyle,
     cropPicture,
     editPainted,
     applyTextStyle,
     duplicate,
-    showBlock: (key) => {
-      if (editor.fieldsOf(key)) {
-        setTool('select');
-        selection.selectOnly([key]);
-        zoomToSelection();
-      }
-    },
+    showBlock: showBrick,
+    prefabs,
     stack,
     stackable,
     group,
     ungroup,
     toggleLock,
     toggleHide,
+    selectLayer: (key: string) => {
+      if (shell.get().tool === 'select' && !selection.busy) {
+        selection.selectLayer(key);
+      }
+    },
     showHidden,
     lockedOut,
     reach,
@@ -4066,13 +4548,18 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     replaceIcon,
     portalAction,
     notebook: notebookActions,
+    variables: variableActionsOf,
+    play,
     focus: focusBoard,
     stop: () => {
+      play.dispose();
       keepPageView();
       window.removeEventListener('popstate', onPop);
       host.removeEventListener('pointerdown', onPress, { capture: true });
       detach();
       tools.detach();
+      rulerLayer?.destroy();
+      setBoardPixels(undefined);
       renderer.destroy();
     },
   };

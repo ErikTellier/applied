@@ -1,9 +1,12 @@
 // The board's context menu (docs/specs/whiteboard-shell.md, Key functionality 6): opened by a
 // right-click on the board (the engine selects the object under the pointer first and sets the
 // shell's `contextMenu`) or by the selection bar's "More". On a selection: Cut, Copy, Paste,
-// Duplicate · Bring to front, Send to back and the Order submenu · Group or Ungroup, Lock or
-// Unlock, Hide or Show, and Rename from a row of the layers · Move to a new page · Delete, in red. On the empty board: Paste, Select all, Zoom to
-// fit. Each with its key on the right, as the engine's keys have it. Drawn by the lists' menu
+// Duplicate · Select layer (what lay under the right-click, docs/specs/variables-and-prefabs.md,
+// item 4) · Bring to front, Send to back and the Order submenu · Group or Ungroup, Lock or
+// Unlock, Hide or Show, and Rename from a row of the layers, Add remark · Copy look, Paste look ·
+// Move to a new page · Delete, in red. On the empty board: Paste, Select all, Zoom to fit, Show
+// or Hide rulers · Add remark (item 43). Each with its key on the right, as the engine's keys
+// have it. Drawn by the lists' menu
 // (list-menu.tsx): its keyboard, its submenus, kept inside the window, the browser's own menu
 // never shown over it.
 import type { ReactElement } from 'react';
@@ -14,7 +17,10 @@ import type { StackCommand } from '../../board/stacking.js';
 import { ORDER_ENTRIES } from '../inspector/index.js';
 import { HideIcon, RenameIcon, ShowIcon } from '../icons.js';
 import { ListMenu, type MenuEntry } from '../list-menu.js';
+import { kindOfObject } from './layers-row.js';
+import { RemarkIcon } from '../remark-icons.js';
 import {
+  CopyLookIcon,
   CopyMenuIcon,
   CutMenuIcon,
   DeleteMenuIcon,
@@ -24,7 +30,10 @@ import {
   LockMenuIcon,
   NewPageMenuIcon,
   OrderMenuIcon,
+  PrefabMenuIcon,
   PasteIcon,
+  PasteLookIcon,
+  RulersIcon,
   SelectAllIcon,
   SendBackIcon,
   UngroupIcon,
@@ -50,11 +59,18 @@ export type ContextMenuEngine = Pick<
   | 'toggleLock'
   | 'toggleHide'
   | 'portalAction'
+  | 'prefabs'
   | 'removeSelected'
   | 'selectAll'
+  | 'selectLayer'
   | 'fitAll'
+  | 'copyLook'
+  | 'pasteLook'
+  | 'lookHeld'
+  | 'toggleRulers'
   | 'closeContextMenu'
   | 'focus'
+  | 'addRemark'
 >;
 
 /**
@@ -65,12 +81,15 @@ export type ContextMenuEngine = Pick<
  *   - at:     where it opens and on what (the shell's `contextMenu`)
  *   - state:  what the inspector shows (`engine.inspector`): Group or Ungroup, Lock or Unlock
  *   - clipboard: the system clipboard, the browser's by default (a test gives its own)
+ *   - rulers: whether the rulers are shown
  */
 export interface ContextMenuProps {
   engine: ContextMenuEngine;
   at: ContextMenuAt;
   state: ShownInspector | undefined;
   clipboard?: Pick<Clipboard, 'readText' | 'writeText'>;
+  /** Whether the rulers are shown (the shell's `rulers`): the board's entry hides or shows them. */
+  rulers?: boolean | undefined;
 }
 
 /**
@@ -85,6 +104,7 @@ export function ContextMenu({
   at,
   state,
   clipboard = navigator.clipboard,
+  rulers = false,
 }: ContextMenuProps): ReactElement {
   const close = (): void => {
     engine.closeContextMenu();
@@ -133,8 +153,43 @@ export function ContextMenu({
           paste,
           item('Select all', <SelectAllIcon />, 'Ctrl+A', engine.selectAll),
           item('Zoom to fit', <ZoomFitIcon />, 'Shift+1', engine.fitAll),
+          { kind: 'separator' },
+          item('Add remark', <RemarkIcon />, 'Ctrl+Alt+M', engine.addRemark),
+          item(
+            rulers ? 'Hide rulers' : 'Show rulers',
+            <RulersIcon />,
+            'Ctrl+Alt+R',
+            engine.toggleRulers,
+          ),
         ]
       : selectionEntries(engine, state, item, paste, toClipboard, at.onRename);
+
+  // What lay under the right-click, the front first: one picked becomes the selection
+  if (at.layers && at.layers.length > 1) {
+    const submenu = at.layers.map((layer): MenuEntry => {
+      const kind = kindOfObject(layer.kind);
+      const Icon = kind.icon;
+      return {
+        kind: 'item',
+        label: layer.label === '' ? kind.name : layer.label,
+        icon: <Icon />,
+        onPick: pick(() => {
+          engine.selectLayer(layer.key);
+        }),
+      };
+    });
+    entries.splice(
+      at.on === 'board' ? 1 : 4,
+      0,
+      { kind: 'separator' },
+      {
+        kind: 'item',
+        label: 'Select layer',
+        icon: <SelectAllIcon />,
+        submenu,
+      },
+    );
+  }
 
   return (
     <ListMenu
@@ -212,9 +267,27 @@ function selectionEntries(
       ? item('Show', <ShowIcon />, 'Ctrl+Shift+H', engine.toggleHide)
       : item('Hide', <HideIcon />, 'Ctrl+Shift+H', engine.toggleHide),
     ...(onRename ? [item('Rename', <RenameIcon />, 'F2', onRename)] : []),
+    item('Add remark', <RemarkIcon />, 'Ctrl+Alt+M', engine.addRemark),
+    { kind: 'separator' },
+    // A look copied from one object alone, pasted on all (docs/specs/variables-and-prefabs.md, item 7)
+    item(
+      'Copy look',
+      <CopyLookIcon />,
+      'Ctrl+Alt+C',
+      () => {
+        engine.copyLook();
+      },
+      { disabled: state === undefined || !('count' in state) || state.count !== 1 },
+    ),
+    item('Paste look', <PasteLookIcon />, 'Ctrl+Alt+V', engine.pasteLook, {
+      disabled: !engine.lookHeld(),
+    }),
     { kind: 'separator' },
     item('Move to a new page', <NewPageMenuIcon />, 'Ctrl+Alt+F', () => {
       engine.portalAction('make');
+    }),
+    item('Make a prefab', <PrefabMenuIcon />, 'Ctrl+Alt+K', () => {
+      void engine.prefabs.make();
     }),
     { kind: 'separator' },
     item('Delete', <DeleteMenuIcon />, 'Delete', engine.removeSelected, { danger: true }),

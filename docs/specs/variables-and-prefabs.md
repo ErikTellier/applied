@@ -1,8 +1,9 @@
 # Variables, prefabs and playable screens: change it once, try it for true
 
-- **Status:** Proposed on 2026-12-17, the synchronised colours (items 15 to 21) added the same day at the
-  user's request, then steps 5 to 7 (Play, versions, remarks) and item 8; to be approved before it is
-  built.
+- **Status:** Approved on 2026-12-17, with every recommended answer to the open questions. Built in
+  parallel lanes, each on its own branch merged into `feature/variables-and-prefabs`: the gestures (step
+  1), the variables (step 2), the prefabs and variants (steps 3 and 4), Play (step 5), the versions (step 6) and the remarks (step 7). The links of prefabs and the "change a variant" action are joined once
+  both lanes are merged.
 - **Depends on:** the layers (`layers-and-modes.md`), the looks (`inspector-looks.md`), the board's colours
   (`free-values.md`), the page's colours and text styles (`page-settings.md`), the containers
   (`layouts-without-limits.md`), Insert (`icon-sets.md`), the agents' tools (`mcp-visual-settings.md`). All
@@ -331,4 +332,5 @@ Today the page's "Colours" are a list to pick from: changing one changes nothing
 
 ## Validation
 
-To be approved by the user, with the answers to the open questions and what they want to add.
+Approved by the user on 2026-12-17: every open question takes its recommended answer. The steps are
+built at once, in parallel where they do not depend on one another, rather than one after the other.

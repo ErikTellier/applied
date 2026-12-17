@@ -7,7 +7,10 @@
 // comparison a pixel, and toggling, moving or rounding a frame writes three texels. The slot's opacity,
 // its frame's times those above it (docs/specs/inspector-looks.md, item 8), multiplies what is drawn
 // within it. What is hidden lies
-// in a slot whose sides are negative (clips.ts): its vertices are put out of the view.
+// in a slot whose sides are negative (clips.ts): its vertices are put out of the view. A slot's shift,
+// its frames' scrolls in Play (docs/specs/variables-and-prefabs.md, item 37), moves the vertices of
+// what is drawn within it once they are placed, in board units turned to clip space: no brick is
+// written again to scroll a list.
 import { BufferImageSource, UniformGroup } from 'pixi.js';
 import type { View, Viewport } from './camera.js';
 import { CLIP_CELL, CLIP_FLOATS, CLIP_ROW, ClipTable, MAX_CLIPS } from './clips.js';
@@ -30,7 +33,7 @@ highp vec4 clipTexel(int slot, int part) {
  * Returns: the same, telling the fragment stage the first clip above the brick
  */
 export function clippedVertex(source: string): string {
-  return `${withHeader(source, `in highp float aClip;\nflat out highp float vClip;\nflat out float vFade;\nuniform highp vec2 uClipDepths;\n${TABLE_GLSL}`)}
+  return `${withHeader(source, `in highp float aClip;\nflat out highp float vClip;\nflat out float vFade;\nuniform highp vec2 uClipDepths;\nuniform highp vec3 uClipPixels;\n${TABLE_GLSL}`)}
 void main() {
   unclipped();
   vClip = 0.0;
@@ -45,6 +48,13 @@ void main() {
     // Hidden, or held by a hidden frame: out of the view, so that not a pixel of it is asked
     if (frame.x < 0.0) {
       gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    } else {
+      // Scrolled: board units to clip space, the canvas's half sides in device pixels
+      highp vec2 shift = clipTexel(slot, 3).xy;
+
+      if (shift.x != 0.0 || shift.y != 0.0) {
+        gl_Position.xy += vec2(shift.x, -shift.y) * uClipPixels.z / uClipPixels.xy * gl_Position.w;
+      }
     }
   }
 

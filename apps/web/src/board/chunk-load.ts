@@ -31,6 +31,7 @@ import {
   NO_IMAGE_INDEX,
   paintParts,
 } from '@applied/contracts/chunk';
+import { apiAddress } from '../api/versions.js';
 import { lineColorAt, toGpuLayout } from './gpu-layout.js';
 import { largeBricks, type LargeBricks } from './large-bricks.js';
 import { chunkStrokes, type ChunkStrokes } from './stroke-shape.js';
@@ -694,7 +695,8 @@ export class ChunkLoader {
 
     return new Promise((resolve, reject) => {
       this.pending.set(id, { worker: index, resolve, reject });
-      this.workers[index]?.postMessage({ id, url });
+      // A version's page reads the version's chunks: the workers' fetch is not the page's
+      this.workers[index]?.postMessage({ id, url: apiAddress(url) });
     });
   }
 

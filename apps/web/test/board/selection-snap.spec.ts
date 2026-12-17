@@ -48,13 +48,14 @@ function setup(more: [number, number, number, number][] = []) {
   const at = (
     x: number,
     y: number,
-    keys: { shift?: boolean; alt?: boolean } = {},
+    keys: { shift?: boolean; alt?: boolean; ctrl?: boolean } = {},
   ): PointerInput => ({
     screen: { x, y },
     board: { x, y },
     scale: 1,
     shift: keys.shift ?? false,
     alt: keys.alt ?? false,
+    ctrl: keys.ctrl ?? false,
     view: { minX: 0, minY: 0, maxX: 1_000, maxY: 1_000 },
   });
 
@@ -87,11 +88,11 @@ describe('Selection: snapping', () => {
     expect(selection.guides).toEqual([]);
   });
 
-  it('snaps nothing with Alt held, and again once released', () => {
+  it('snaps nothing with Ctrl held, and again once released', () => {
     const { editor, selection, at } = setup();
 
     selection.press(at(150, 450));
-    selection.move(at(650, 154, { alt: true }));
+    selection.move(at(650, 154, { ctrl: true }));
     expect(editor.fieldsOf(keyOf(3))).toMatchObject({ x: 600, y: 104 });
     expect(selection.guides).toEqual([]);
 

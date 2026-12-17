@@ -7,6 +7,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { SHAPE_FRAME } from '@applied/contracts/brick';
 import type { LayerRow } from '../../src/api/layers.js';
 import type { BoardEngine } from '../../src/board/board-engine.js';
+import { PrefabParts } from '../../src/board/prefab-parts.js';
 import { LayersPanel } from '../../src/ui/shell/layers.js';
 
 type Fields = Record<string, unknown> & { order: number; text: string };
@@ -84,6 +85,7 @@ async function opened(lists: Record<string, LayerRow[]>, total?: number) {
       frameOf,
       childrenOf: (key: string) => children.get(key) ?? [],
       orders: () => ({ top: 100 }),
+      prefabs: new PrefabParts(),
     },
     selection: {
       selected,

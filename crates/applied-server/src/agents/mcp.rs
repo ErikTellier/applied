@@ -15,7 +15,8 @@ use super::layout_args;
 use super::looks;
 use super::text_looks::text_looks_schema;
 use super::{
-    AgentMode, ToolError, ToolResult, board, diagram, effects, page_style, pictures, tools, visual,
+    AgentMode, ToolError, ToolResult, board, diagram, effects, page_style, pictures, prefab_tools,
+    remarks, tools, variables, visual,
 };
 use crate::http::{App, lock};
 use applied_contracts::brick::{FONT_FAMILIES, FONT_WEIGHTS, MAX_NAME_LENGTH};
@@ -25,14 +26,14 @@ pub const PROTOCOL_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-2
 
 /// What agents are told when applied is not open.
 pub const NOT_OPEN: &str =
-    "applied is not open: ask the person to open it and turn agents on (File › Agents).";
+    "applied is not open: ask the person to open it and turn agents on (File â€º Agents).";
 
 /// What agents are told when the person has not let them in.
 pub const AGENTS_OFF: &str =
-    "Agents are off in applied: ask the person to turn them on (File › Agents).";
+    "Agents are off in applied: ask the person to turn them on (File â€º Agents).";
 
 /// What agents are told when they may only read.
-pub const READ_ONLY: &str = "applied lets agents read only: ask the person to choose Read and write in File › Agents to let you write.";
+pub const READ_ONLY: &str = "applied lets agents read only: ask the person to choose Read and write in File â€º Agents to let you write.";
 
 /// The guidance sent at the start (the initialize answer's instructions).
 pub const INSTRUCTIONS: &str = "applied is the person's whiteboard notebook, open on their computer: a project of sections, each \
@@ -44,13 +45,24 @@ Good practice: call outline first to see the project. Search before writing, and
 Draw structure (architectures, flows, org charts, mind maps, data models) with draw_diagram, one diagram per idea, and let its \
 layout place the boxes rather than giving coordinates. Keep box texts short (a few words; a brick holds 5 000 characters); put longer \
 explanations in sticky notes or free texts beside the diagram. Prefer edit_whiteboard to redrawing a page whole. Coordinates are a \
-page's own, in units (a box is about 120 × 56); a brick is 1 to 32 000 units a side.\n\
+page's own, in units (a box is about 120 Ã— 56); a brick is 1 to 32 000 units a side.\n\
 A visual proof of concept (a screen, a slide, a card) is drawn with edit_whiteboard as a designer would in Figma: set_page_style \
 first (background, colours, text styles), then a frame for the screen and frames with a column or row layout nested in it, each \
 brick added into its frame by the frame's key, sized fixed, hug or fill (one that only arranges takes stroke \"none\" and opacity 0), and given a name for what it is (Header, \
 Search field, Save button), which the person reads in the layers. color is a brick's text and, \
 unless stroke.color says another, its border: a button or an input field with a grey line and a dark text is one box with both. Then \
-read_whiteboard to check the boxes it gave.";
+read_whiteboard to check the boxes it gave.\n\
+Variables: call read_variables before drawing, and use what the project has. Before several screens, make a kit first: \
+set_variables for the colours (with their dark values), the sizes, gaps, radii and text styles, then draw with them as \
+\"$Name\" (\"fill\": \"$Brand/Main\", \"corners\": \"$Radius/Card\"), so that one change of a variable changes every screen.\n\
+Prefabs: read list_prefabs first. Before drawing several screens or diagrams that repeat a piece (a button, a card, a \
+machine), make a kit: draw each piece once, make_prefab of it, then place copies with \"prefab\": its name in edit_whiteboard \
+or draw_diagram, giving each copy its texts, hidden bricks and variant by the names of the original's bricks. Change the \
+original to change every copy; read_whiteboard shows a copy as one object with what it changed, and opens it when asked.\n\
+Before a large change (several screens or pages redrawn, a page replaced whole, many objects deleted), call save_version with a \
+name saying what comes next, so the person can go back to the project as it was.\n\
+read_whiteboard gives the remarks left on what it reads (by the person or an agent, with the object they are on): when asked to \
+go through them, deal with each, answer it with answer_remark and mark it done with finish_remark.";
 
 /// Tool
 ///
@@ -67,7 +79,7 @@ pub struct Tool {
 /// TOOLS
 ///
 /// Usage:  every tool, in the order the list gives them: those that read, then those that write.
-pub const TOOLS: [Tool; 12] = [
+pub const TOOLS: [Tool; 20] = [
     Tool {
         name: "outline",
         title: "Project outline",
@@ -104,11 +116,26 @@ pub const TOOLS: [Tool; 12] = [
                     "width": { "type": "number" }, "height": { "type": "number" },
                     "offset": { "type": "integer", "minimum": 0, "description": "Where to start, from nextOffset." },
                     "limit": { "type": "integer", "minimum": 1, "maximum": 500 },
+                    "open": { "type": ["boolean", "array"], "items": { "type": "integer" }, "description": "A prefab's copy is read as one object (copy: its prefab, variant, texts, hidden and other changes), its bricks left out: true opens every copy, or a list opens those copies' frames by id." },
                 },
                 "required": ["page"],
                 "additionalProperties": false,
             })
         },
+    },
+    Tool {
+        name: "read_variables",
+        title: "Read the variables",
+        description: "The project's variables: named colours (each with its dark value, if it has one), numbers and text styles, grouped by \"/\" in their names (\"Brand/Main\"), and how many bricks follow each number or style. Read them before drawing, and use them rather than raw values.",
+        writes: false,
+        schema: || json!({ "type": "object", "properties": {}, "additionalProperties": false }),
+    },
+    Tool {
+        name: "list_prefabs",
+        title: "List the prefabs",
+        description: "The project's prefabs: each one's id, name, group, original frame and page, size, copies' count, and its variants' properties with each variant's values. Read it before placing copies.",
+        writes: false,
+        schema: || json!({ "type": "object", "properties": {}, "additionalProperties": false }),
     },
     Tool {
         name: "create_section",
@@ -195,6 +222,7 @@ pub const TOOLS: [Tool; 12] = [
                     "layout": layout_schema(),
                     "clip": clip_schema(),
                     "hidden": hidden_schema(),
+                    "scroll": super::play_args::play_schema()["scroll"],
                     "nodes": {
                         "type": "array",
                         "maxItems": 500,
@@ -210,7 +238,10 @@ pub const TOOLS: [Tool; 12] = [
                                 "width": { "type": "number" }, "height": { "type": "number" },
                                 "x": { "type": "number", "description": "Only with layout none: within the diagram." },
                                 "y": { "type": "number" },
-                            }), &["sizing", "alignSelf"]),
+                                "prefab": prefab_schema(),
+                                "texts": texts_schema(),
+                                "variant": variant_schema(),
+                            }), &["sizing", "alignSelf", "scroll"]),
                             "required": ["key"],
                         },
                     },
@@ -274,8 +305,8 @@ pub const TOOLS: [Tool; 12] = [
                                 "shape": shape_schema(),
                                 "text": { "type": "string", "maxLength": 5000 },
                                 "x": { "type": "number" }, "y": { "type": "number" },
-                                "width": { "type": "number", "description": "A brick's; add_arrow, update_arrow: the line's, 0.5 to 12 (1.5 by default)." },
-                                "height": { "type": "number" },
+                                "width": { "type": ["number", "string"], "description": "A brick's; add_arrow, update_arrow: the line's, 0.5 to 12 (1.5 by default). A number variable as \"$Name\" too." },
+                                "height": { "type": ["number", "string"] },
                                 "fill": fill_schema(),
                                 "color": color_schema(),
                                 "dashed": { "type": "boolean" },
@@ -291,6 +322,9 @@ pub const TOOLS: [Tool; 12] = [
                                 "startHead": head_schema(),
                                 "endHead": head_schema(),
                                 "reverse": { "type": "boolean", "description": "update_arrow: swap its ends." },
+                                "prefab": prefab_schema(),
+                                "texts": texts_schema(),
+                                "variant": variant_schema(),
                             }), &[]),
                             "required": ["op"],
                         },
@@ -302,9 +336,28 @@ pub const TOOLS: [Tool; 12] = [
         },
     },
     Tool {
+        name: "make_prefab",
+        title: "Make a prefab",
+        description: "Makes bricks a prefab: a piece drawn once (a button, a card, a machine) whose copies follow it. One frame becomes the original itself; several bricks are put in a frame first. Its copies are then placed with edit_whiteboard or draw_diagram (\"prefab\": its name), and change when the original changes, keeping what was changed in each.",
+        writes: true,
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "page": { "type": "integer" },
+                    "ids": { "type": "array", "items": { "type": "integer" }, "minItems": 1, "description": "The bricks, by id: one frame, or several bricks of one frame." },
+                    "name": { "type": "string", "maxLength": 80, "description": "Its name, unique in the project: the frame's title by default." },
+                    "group": { "type": "string", "maxLength": 80, "description": "Its group in the Insert panel's Prefabs tab." },
+                },
+                "required": ["page", "ids"],
+                "additionalProperties": false,
+            })
+        },
+    },
+    Tool {
         name: "set_page_style",
         title: "Set a page's style",
-        description: "A page's own look: its background, its grid, whether bricks snap to it, the colours its pickers offer and its text styles, which a brick then takes by name (style). Only what is given changes; a list replaces the page's.",
+        description: "A page's own look: its background, its grid, whether bricks snap to it, the colours its pickers offer and its text styles, which a brick then takes by name (style). Its colours and styles are the project's variables, in a group of the page's title (set_variables changes any of them). Only what is given changes; a list replaces the page's.",
         writes: true,
         schema: || {
             json!({
@@ -347,6 +400,37 @@ pub const TOOLS: [Tool; 12] = [
         },
     },
     Tool {
+        name: "set_variables",
+        title: "Set variables",
+        description: "Makes or changes the project's variables, or deletes them by name. A colour (#RRGGBB, with an optional dark value for pages set to Dark), a number (a size, a gap, a padding, a radius, a border's width, a text's size) or a text style ({ font, textSize, lineHeight }). Give one as \"$Name\" in edit_whiteboard and draw_diagram wherever a colour, a number or a style is taken: what uses it follows each change of it, on every page. Deleting one leaves its last value on what used it.",
+        writes: true,
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "variables": {
+                        "type": "array",
+                        "maxItems": 200,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": { "type": "string", "maxLength": 80, "description": "\"/\" makes groups: \"Brand/Main\". A name the project holds changes that variable." },
+                                "kind": { "type": "string", "enum": ["colour", "number", "textStyle"], "description": "Read from the value when left out." },
+                                "value": { "description": "#RRGGBB[AA], a number, or { font, textSize, lineHeight }." },
+                                "dark": { "type": ["string", "null"], "description": "A colour's value on a Dark page, #RRGGBB[AA]; null for the same." },
+                                "rename": { "type": "string", "maxLength": 80 },
+                            },
+                            "required": ["name"],
+                            "additionalProperties": false,
+                        },
+                    },
+                    "delete": { "type": "array", "items": { "type": "string" } },
+                },
+                "additionalProperties": false,
+            })
+        },
+    },
+    Tool {
         name: "upload_image",
         title: "Keep a picture",
         description: "A picture (PNG, JPEG, WebP, GIF or SVG, 20 MB at most) kept in the project, from a file of this computer or its bytes. Returns its hash, for image in edit_whiteboard: a picture brick, or a box's fill. Nothing shows until a brick names it.",
@@ -378,6 +462,79 @@ pub const TOOLS: [Tool; 12] = [
                     "x": { "type": "number" }, "y": { "type": "number" },
                 },
                 "required": ["page", "card"],
+                "additionalProperties": false,
+            })
+        },
+    },
+    Tool {
+        name: "save_version",
+        title: "Save a version",
+        description: "A version of the whole project as it is now (its pages, pictures and styles), saved under a name the person reads in the project's versions (\"Before the redesign of the screens\"). Save one before a large change. The person alone may go back to a version or delete one.",
+        writes: true,
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string", "maxLength": 100, "description": "What the version is before, in a few words." },
+                },
+                "required": ["name"],
+                "additionalProperties": false,
+            })
+        },
+    },
+    Tool {
+        name: "add_remark",
+        title: "Leave a remark",
+        description: "A remark left on a brick, an arrow or a place of a whiteboard: what it should do, or what is wrong with it. The person sees a small mark on it and reads it there. It says it is an agent's.",
+        writes: true,
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "page": { "type": "integer", "description": "The whiteboard's page id." },
+                    "brick": { "type": "integer", "description": "The brick it is on." },
+                    "arrow": { "type": "integer", "description": "Or the arrow it is on." },
+                    "x": { "type": "number", "description": "Or the place it is on, in the page's coordinates, with y." },
+                    "y": { "type": "number" },
+                    "text": { "type": "string", "maxLength": 2000 },
+                    "author": { "type": "string", "maxLength": 60, "description": "The name it is signed with; Agent by default." },
+                },
+                "required": ["page", "text"],
+                "additionalProperties": false,
+            })
+        },
+    },
+    Tool {
+        name: "answer_remark",
+        title: "Answer a remark",
+        description: "An answer written under a remark (read_whiteboard gives the remarks with the objects they are on): what was done, or a question back.",
+        writes: true,
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "remark": { "type": "integer", "description": "The remark's id." },
+                    "text": { "type": "string", "maxLength": 2000 },
+                    "author": { "type": "string", "maxLength": 60 },
+                },
+                "required": ["remark", "text"],
+                "additionalProperties": false,
+            })
+        },
+    },
+    Tool {
+        name: "finish_remark",
+        title: "Mark a remark done",
+        description: "A remark marked done once it is dealt with: put away, not deleted. done: false opens it again.",
+        writes: true,
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "remark": { "type": "integer", "description": "The remark's id." },
+                    "done": { "type": "boolean", "description": "true by default." },
+                },
+                "required": ["remark"],
                 "additionalProperties": false,
             })
         },
@@ -448,8 +605,9 @@ fn color_schema() -> Value {
         "anyOf": [
             { "type": "string", "enum": board::COLOR_NAMES },
             { "type": "string", "pattern": HEX_PATTERN },
+            { "type": "string", "pattern": "^\\$.+" },
         ],
-        "description": "A colour: a name, or any as #RRGGBB or #RRGGBBAA. A brick's color is its text's, and its border's until stroke.color gives that one its own.",
+        "description": "A colour: a name, any as #RRGGBB or #RRGGBBAA, or a colour variable as \"$Name\", which it then follows. A brick's color is its text's, and its border's until stroke.color gives that one its own.",
     })
 }
 
@@ -504,6 +662,13 @@ fn with_visual(mut fields: Value, without: &[&str]) -> Value {
         if let Value::Object(looks) = text_looks_schema() {
             fields.extend(looks);
         }
+
+        if let Value::Object(play) = super::play_args::play_schema() {
+            fields.extend(
+                play.into_iter()
+                    .filter(|(name, _)| !without.contains(&name.as_str())),
+            );
+        }
     }
 
     fields
@@ -523,11 +688,23 @@ fn name_schema() -> Value {
 }
 
 fn hidden_schema() -> Value {
-    json!({ "type": "boolean", "description": "true: drawn nowhere, with all a frame holds and the arrows on it, its place in a layout given up until it is shown again." })
+    json!({ "type": ["boolean", "object", "array"], "description": "true: drawn nowhere, with all a frame holds and the arrows on it, its place in a layout given up until it is shown again. For a prefab's copy: its bricks to hide, by name, as a list or { name: true }." })
+}
+
+fn prefab_schema() -> Value {
+    json!({ "type": ["string", "integer"], "description": "add, a node: a copy of this prefab (list_prefabs), by name or id, placed as a brick is; only x, y, frame, position, key, name, texts, hidden and variant apply to it." })
+}
+
+fn texts_schema() -> Value {
+    json!({ "type": "object", "additionalProperties": { "type": "string" }, "description": "With prefab: the copy's texts, by the name of the original's brick (its name, or its text)." })
+}
+
+fn variant_schema() -> Value {
+    json!({ "type": "object", "additionalProperties": { "type": "string" }, "description": "With prefab: its variant, { property: value }, as list_prefabs names them." })
 }
 
 fn text_size_schema() -> Value {
-    json!({ "type": "number", "minimum": 8, "maximum": 512, "description": "In units: 14 by default; past 128, rounded to 4." })
+    json!({ "type": ["number", "string"], "description": "In units, 8 to 512: 14 by default; past 128, rounded to 4. Or a number variable, \"$Name\"." })
 }
 
 fn line_height_schema() -> Value {
@@ -783,17 +960,34 @@ pub fn call(app: &App, name: &str, args: &Value) -> ToolResult {
     let mut value = if name == "upload_image" {
         // Decoded before the writer is taken, and kept in a transaction of its own
         pictures::upload_image(app, args)?
+    } else if name == "save_version" {
+        // A copy of the project's file, made without the writer (docs/specs/variables-and-prefabs.md,
+        // item 42); no tool goes back to a version nor deletes one
+        let name = super::required_text(args, "name")?;
+        crate::versions::save(app, &name, crate::versions::SavedBy::Agent)
+            .map(|version| json!({ "version": version }))
+            .map_err(|error| match error.downcast::<crate::versions::Refused>() {
+                Ok(refused) => ToolError(refused.message),
+                Err(error) => ToolError::from(error),
+            })?
     } else if tool.writes {
         let writer = lock(&app.writer)?;
         let transaction = writer.unchecked_transaction()?;
         let value = run(&transaction, name, args, &project)?;
         transaction.commit()?;
 
-        if matches!(name, "draw_diagram" | "edit_whiteboard" | "place_page_card") {
+        if matches!(
+            name,
+            "draw_diagram"
+                | "edit_whiteboard"
+                | "place_page_card"
+                | "set_variables"
+                | "make_prefab"
+        ) {
             app.baker.changed();
         }
 
-        if name == "set_page_style" {
+        if matches!(name, "set_page_style" | "set_variables") {
             // No chunk shows a page's background, but its thumbnail does
             app.baker.page_painted();
         }
@@ -821,10 +1015,20 @@ fn run(connection: &Connection, name: &str, args: &Value, project: &str) -> Tool
         "create_page" => tools::create_page_tool(connection, args),
         "rename_page" => tools::rename_page(connection, args),
         "move_page" => tools::move_page(connection, args),
-        "draw_diagram" => diagram::draw_diagram(connection, args),
-        "edit_whiteboard" => board::edit_whiteboard(connection, args),
+        "read_variables" => variables::read_variables_tool(connection),
+        "set_variables" => variables::set_variables_tool(connection, args),
+        // A "$Name" of a number or a style written and linked (docs/specs/variables-and-prefabs.md)
+        "draw_diagram" => variables::with_variables(connection, name, args, diagram::draw_diagram),
+        "edit_whiteboard" => {
+            variables::with_variables(connection, name, args, board::edit_whiteboard)
+        }
         "place_page_card" => board::place_page_card(connection, args),
         "set_page_style" => page_style::set_page_style(connection, args),
+        "make_prefab" => prefab_tools::make_prefab_tool(connection, args),
+        "list_prefabs" => prefab_tools::list_prefabs_tool(connection),
+        "add_remark" => remarks::add_remark(connection, args),
+        "answer_remark" => remarks::answer_remark(connection, args),
+        "finish_remark" => remarks::finish_remark(connection, args),
         _ => Err(ToolError(format!("Unknown tool: {name}"))),
     }
 }

@@ -86,7 +86,7 @@ import { DEFAULT_LOOK, mix, pageLook, type PageLook } from './page-look.js';
 import { BoardTexts } from './board-texts.js';
 import { cutPreview, loadPreview } from './board-tiles.js';
 import { installBrickFont, type BrickFont } from './brick-font.js';
-import { openingView, visibleRect, type View, type Viewport } from './camera.js';
+import { openingView, visibleRect, type Point, type View, type Viewport } from './camera.js';
 import {
   createChunkLoader,
   UnreadableChunk,
@@ -100,7 +100,8 @@ import { boardClips } from './clips-glsl.js';
 import { StyledLayer } from './board-styled.js';
 import { boardPrograms } from './board-programs.js';
 import { boardStyles } from './styles-glsl.js';
-import { brickAt, bricksMeeting, bricksWithin, type Hit } from './hit-test.js';
+import { brickAt, bricksMeeting, bricksWithin, type Hit, type HitSource } from './hit-test.js';
+import type { ClipTable } from './clips.js';
 import { LiveLayer, writeLiveInstance } from './live-layer.js';
 import type { Rect } from './rect.js';
 import { Creation } from './creation.js';
@@ -351,6 +352,8 @@ export class BoardRenderer {
 
   // The texts the browser draws while they can be read, and a count of the chunks' changes
   private htmlTexts: HtmlTexts | undefined;
+  // While a snapshot is drawn the GPU draws the texts, which the browser's are not part of
+  private gpuTexts = false;
   private chunksVersion = 0;
   // The dots under the board (docs/specs/interface-shell.md), made once PixiJS is initialised
   private grid: BoardGrid | undefined;
@@ -390,8 +393,8 @@ export class BoardRenderer {
     this.pending = [...board.chunks];
     this.previewRev = board.preview.rev;
     this.live = new LiveLayer();
-    this.editor = new BoardEditor(this.live, (changes) =>
-      postChanges(this.board.version, changes).catch((error: unknown) => {
+    this.editor = new BoardEditor(this.live, (changes, parts) =>
+      postChanges(this.board.version, changes, parts).catch((error: unknown) => {
         // The board was seeded again: the page starts over with the new one
         if (error instanceof ChangesRefused && error.status === 409) {
           window.location.reload();
@@ -546,6 +549,105 @@ export class BoardRenderer {
   /** The canvas, for the controls to listen to. */
   get canvas(): HTMLCanvasElement {
     return this.gl.canvas;
+  }
+
+  /** The table of the frames that clip, fade and scroll (clips.ts): Play scrolls through it
+   * (docs/specs/variables-and-prefabs.md, item 37). */
+  get clips(): ClipTable {
+    return this.live.clips;
+  }
+
+  /** The bricks as the hit tests read them: Play meets its links through them. */
+  get hitSource(): HitSource {
+    return this.live;
+  }
+
+  /**
+   * snapshot
+   *
+   * Args:    rect: a part of the canvas, in CSS pixels
+   * Returns: that part as it is drawn now, the frame drawn first, in a canvas of its own at the
+   *          device's pixels; undefined before the board is shown
+   * Purpose: what Play keeps of a screen while the next comes (docs/specs/variables-and-prefabs.md,
+   *          item 33): the drawing buffer is read in the task it is drawn in, before it is shown
+   */
+  snapshot(rect: Rect): HTMLCanvasElement | undefined {
+    if (!this.ready) {
+      return undefined;
+    }
+
+    this.gpuTexts = true;
+
+    try {
+      this.draw();
+    } finally {
+      this.gpuTexts = false;
+      // The next frame is the browser's texts again
+      this.requestFrame();
+    }
+
+    const ratio = this.gl.resolution;
+    const copy = document.createElement('canvas');
+    const width = Math.max(1, Math.round((rect.maxX - rect.minX) * ratio));
+    const height = Math.max(1, Math.round((rect.maxY - rect.minY) * ratio));
+    copy.width = width;
+    copy.height = height;
+    copy
+      .getContext('2d')
+      ?.drawImage(
+        this.gl.canvas,
+        Math.round(rect.minX * ratio),
+        Math.round(rect.minY * ratio),
+        width,
+        height,
+        0,
+        0,
+        width,
+        height,
+      );
+
+    return copy;
+  }
+
+  /**
+   * pixelAt
+   *
+   * Args:    point: a point of the board, in CSS pixels from its top-left corner
+   * Returns: the colour drawn there, 0xRRGGBBFF, the board's own background where nothing is;
+   *          undefined before the first frame or outside the canvas
+   * Purpose: the pipette where the browser has no EyeDropper (docs/specs/variables-and-prefabs.md,
+   *          item 8): the stage drawn and read in the same task, as the drawing buffer is not kept
+   */
+  pixelAt(point: Point): number | undefined {
+    const viewport = this.viewport;
+
+    if (
+      !this.ready ||
+      point.x < 0 ||
+      point.y < 0 ||
+      point.x >= viewport.width ||
+      point.y >= viewport.height
+    ) {
+      return undefined;
+    }
+
+    this.renderStage(viewport);
+    const context = this.gl.gl;
+    const ratio = this.gl.resolution;
+    const x = Math.floor(point.x * ratio);
+    const y = context.drawingBufferHeight - 1 - Math.floor(point.y * ratio);
+    const read = new Uint8Array(4);
+    context.readPixels(x, y, 1, 1, context.RGBA, context.UNSIGNED_BYTE, read);
+    const [r = 0, g = 0, b = 0, a = 0] = read;
+
+    if (a === 0) {
+      return ((this.background << 8) | 0xff) >>> 0;
+    }
+
+    // Undo the premultiplied alpha, the colour seen over the board's background
+    const over = (channel: number, shift: number): number =>
+      Math.round(channel + ((this.background >>> shift) & 0xff) * (1 - a / 255));
+    return ((over(r, 16) << 24) | (over(g, 8) << 16) | (over(b, 0) << 8) | 0xff) >>> 0;
   }
 
   /** The size of the drawing surface, in CSS pixels. */
@@ -1425,18 +1527,19 @@ export class BoardRenderer {
 
     // The browser draws the view's texts while they can be read (docs/specs/html-texts.md); the
     // GPU's are then neither built nor shown, a drag of 1 000 bricks laying none out
-    const textsMode: TextsMode =
-      this.htmlTexts?.update({
-        view: this.view,
-        viewport,
-        source: this.live,
-        edited: this.selection.editing,
-        font: blurred ? undefined : this.brickFont,
-        version: `${blurred ? 'blurred|' : ''}${String(this.live.edits)}|${String(this.chunksVersion)}|${String(
-          this.editor.arrows.labelEdits,
-        )}`,
-        labels: this.view.scale >= SQUARES_MIN_SCALE ? this.editor.arrows : undefined,
-      }) ?? 'gpu';
+    const textsMode: TextsMode = this.gpuTexts
+      ? 'gpu'
+      : (this.htmlTexts?.update({
+          view: this.view,
+          viewport,
+          source: this.live,
+          edited: this.selection.editing,
+          font: blurred ? undefined : this.brickFont,
+          version: `${blurred ? 'blurred|' : ''}${String(this.live.edits)}|${String(this.chunksVersion)}|${String(
+            this.editor.arrows.labelEdits,
+          )}`,
+          labels: this.view.scale >= SQUARES_MIN_SCALE ? this.editor.arrows : undefined,
+        }) ?? 'gpu');
     const gpuTexts = textsMode === 'gpu';
 
     if (this.uploads.count > 0) {
@@ -1974,7 +2077,11 @@ export class BoardRenderer {
         });
       }
       // The frames its bricks are drawn within: which slots only the page knows
-      const frames = this.live.clips.chunkSlots(next.chunk.parents, ids.length);
+      const frames = this.live.clips.chunkSlots(next.chunk.parents, ids.length, {
+        ...next.place,
+        instances,
+        ids,
+      });
 
       if (frames && next.chunk.strokes) {
         holdStrokes(next.chunk.strokes, next.chunk.points, frames);

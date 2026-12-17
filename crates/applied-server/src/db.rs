@@ -172,6 +172,30 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "20270130100000_styled_frames.sql",
         include_str!("../migrations/20270130100000_styled_frames.sql"),
     ),
+    (
+        "20270202000000_variables.sql",
+        include_str!("../migrations/20270202000000_variables.sql"),
+    ),
+    (
+        "20270203000000_prefabs.sql",
+        include_str!("../migrations/20270203000000_prefabs.sql"),
+    ),
+    (
+        "20270204000000_brick_action.sql",
+        include_str!("../migrations/20270204000000_brick_action.sql"),
+    ),
+    (
+        "20270205000000_versions.sql",
+        include_str!("../migrations/20270205000000_versions.sql"),
+    ),
+    (
+        "20270206000000_remarks.sql",
+        include_str!("../migrations/20270206000000_remarks.sql"),
+    ),
+    (
+        "20270207000000_page_guides.sql",
+        include_str!("../migrations/20270207000000_page_guides.sql"),
+    ),
 ];
 
 // How long a statement waits for another connection's lock, in ms: a seed of a million bricks

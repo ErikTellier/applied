@@ -292,6 +292,23 @@ export const SaveCopyIcon = (): ReactElement => (
   </Icon>
 );
 
+// A flag on a pole: a version of the project saved (docs/specs/variables-and-prefabs.md, step 6)
+export const SaveVersionIcon = (): ReactElement => (
+  <Icon>
+    <path d="M5.5 17.5v-14" />
+    <path d="M5.5 4h9l-2 3 2 3h-9" />
+  </Icon>
+);
+
+// A clock turned back: the project's versions, gone back to
+export const VersionsIcon = (): ReactElement => (
+  <Icon>
+    <path d="M3.8 10a6.2 6.2 0 1 0 1.9-4.5" />
+    <path d="M3.5 3.5v3h3" />
+    <path d="M10 6.8V10l2.2 1.6" />
+  </Icon>
+);
+
 // Two sparks: the agents that reach the notebook (docs/specs/mcp.md)
 export const AgentsIcon = (): ReactElement => (
   <Icon>
