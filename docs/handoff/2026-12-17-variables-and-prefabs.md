@@ -41,7 +41,8 @@ the sessions learned is written here.
 ## Left to do, in this order
 
 1. **Run the full e2e suite on a quiet PC** (`E2E_WORKERS=2` if it is slow), and fix what fails.
-   - `board-prefabs.spec.ts` has never passed: its lane had no WebGL 2 in any browser.
+   - `board-prefabs.spec.ts` has never passed: the prefabs threw at the board's start (fixed in
+     3a8e013), and the page then says "It needs WebGL 2", which its lane took for the browser.
    - Each other lane's own spec passed alone.
    - Watch the specs that click into nested frames: since step 1, a click takes the outer object
      first, and Ctrl+click takes the deepest.
