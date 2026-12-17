@@ -198,7 +198,7 @@ mod tests {
         assert!(
             answer["result"]["tools"]
                 .as_array()
-                .is_some_and(|tools| tools.len() == 14)
+                .is_some_and(|tools| tools.len() == super::super::mcp::TOOLS.len())
         );
     }
 }

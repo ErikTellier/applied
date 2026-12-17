@@ -160,3 +160,11 @@
   background: var(--color-accent);
   pointer-events: none;
 }
+
+/* A prefab's original, a full diamond, and a copy's frame, a hollow one, after their names */
+.layers-prefab {
+  flex: none;
+  margin: 0 4px;
+  color: #7c5cff;
+  font-size: 10px;
+}

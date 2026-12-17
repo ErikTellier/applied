@@ -54,6 +54,7 @@ import { isDark } from './page-look.js';
 import { draggedPage, PAGE_DRAG_TYPE } from './notebook.js';
 import { PageIcon } from '../ui/page-icon.js';
 import type { ShownInspector } from './inspector-state.js';
+import type { PrefabState } from './prefab-actions.js';
 import type { ShellState, Tool } from './shell-store.js';
 import { StatsOverlay } from './stats-overlay.js';
 
@@ -250,6 +251,12 @@ function useInspector(engine: BoardEngine | undefined): ShownInspector | null {
   );
 }
 
+// The prefabs' list, the selection's part and the notice, from the engine's store
+// (docs/specs/variables-and-prefabs.md)
+function usePrefabs(engine: BoardEngine | undefined): PrefabState | undefined {
+  return useSyncExternalStore(engine?.prefabs.subscribe ?? nothing, () => engine?.prefabs.state);
+}
+
 // A page's card as it would land, in pixels of the board's area: its box, the zoom it is drawn
 // at, and the page it shows (none for a drag that names no page: a box alone)
 interface CardDrop {
@@ -351,6 +358,7 @@ function Shell({
 }): ReactElement {
   const shell = useShell(engine);
   const inspector = useInspector(engine);
+  const prefabs = usePrefabs(engine);
   // The inspector shown beside the board, remembered (docs/specs/whiteboard-shell.md, item 1)
   const [inspectorShown, setInspectorShown] = useState(
     () => window.localStorage.getItem(INSPECTOR_KEY) !== 'hidden',
@@ -1029,6 +1037,11 @@ function Shell({
                 />
               </Suspense>
             )}
+            {prefabs?.notice !== undefined && (
+              <p className="board-notice" role="status">
+                {prefabs.notice}
+              </p>
+            )}
             {children}
           </div>
         </div>
@@ -1068,8 +1081,44 @@ function Shell({
                           }
                         },
                         onBack: () => {
+                          engine.prefabs.startPlacing(undefined);
                           engine.closeLibrary();
                           engine.focus();
+                        },
+                        prefabs: {
+                          list: prefabs?.list,
+                          placing: prefabs?.placing,
+                          onPick: (prefab) => {
+                            engine.prefabs.startPlacing(prefab);
+                          },
+                        },
+                      }
+                    : undefined
+                }
+                prefab={
+                  prefabs?.info && prefabs.info.role !== 'none'
+                    ? {
+                        info: prefabs.info,
+                        onGoToOriginal: () => {
+                          engine.prefabs.goToOriginal();
+                        },
+                        onGiveBack: (field) => {
+                          engine.prefabs.giveBack(field);
+                        },
+                        onPush: () => {
+                          void engine.prefabs.push();
+                        },
+                        onDetach: () => {
+                          void engine.prefabs.detach();
+                        },
+                        onVariant: (property, value) => {
+                          void engine.prefabs.chooseVariant(property, value);
+                        },
+                        onChange: (prefab, change) => {
+                          void engine.prefabs.change(prefab, change);
+                        },
+                        onAddVariant: () => {
+                          void engine.prefabs.addVariant();
                         },
                       }
                     : undefined

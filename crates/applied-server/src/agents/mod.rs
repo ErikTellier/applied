@@ -36,11 +36,12 @@ pub mod mcp;
 pub mod page_style;
 pub mod pictures;
 mod pins;
+pub mod prefab_tools;
 pub mod relay;
 pub mod routes;
 pub mod text_looks;
 pub mod tools;
-mod tree;
+pub mod tree;
 pub mod variables;
 pub mod visual;
 

@@ -38,6 +38,7 @@ use super::journal::{Recorder, brick_difference, read_arrow, record};
 use super::layout::{hugged_box, relayout};
 use super::layout_args::{apply_child, child_view, layout_named, layout_view, suit_sizes};
 use super::page_style::page_style;
+use super::prefab_tools::{CopyTree, copy_tree, placed_root, read_copies};
 use super::text_looks::{LETTERING, apply_pins, text_looks_view};
 use super::tree::Touch;
 use super::visual::{
@@ -49,7 +50,7 @@ use super::{
     required_integer, text_arg, whiteboard_of,
 };
 use crate::arrows::{ARROW_COLUMNS, fields_of};
-use crate::changes::{BRICK_COLUMNS, SavedBatch, apply_changes, brick_of_row, read_brick};
+use crate::changes::{BRICK_COLUMNS, SavedBatch, apply_changes_with, brick_of_row, read_brick};
 use crate::lettering::{
     FREE_TEXT_PADDING, TEXT_PADDING, TextFont, layout_text, line_ratio, written_width,
 };
@@ -151,8 +152,22 @@ const BORDER_THIN: u8 = 1;
 ///          change or delete a brick or an arrow recorded first
 pub fn save_changes_json(
     connection: &Connection,
+    recorder: Option<&mut Recorder>,
+    changes: Vec<Value>,
+) -> Result<SavedBatch, ToolError> {
+    save_changes_json_with(connection, recorder, changes, &HashMap::new())
+}
+
+/// save_changes_json_with
+///
+/// Args:    as save_changes_json; parts: the bricks created that are a prefab's copy's, by
+///          reference, with the original's brick each follows
+/// Returns: as save_changes_json
+pub fn save_changes_json_with(
+    connection: &Connection,
     mut recorder: Option<&mut Recorder>,
     changes: Vec<Value>,
+    parts: &HashMap<String, i64>,
 ) -> Result<SavedBatch, ToolError> {
     if changes.is_empty() {
         return Ok(SavedBatch {
@@ -195,7 +210,7 @@ pub fn save_changes_json(
         }
     }
 
-    let saved = apply_changes(connection, &parsed)?;
+    let saved = apply_changes_with(connection, &parsed, parts)?;
 
     if let Some(recorder) = recorder {
         for (reference, id) in &saved.ids {
@@ -1211,6 +1226,8 @@ pub fn read_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
         .collect();
     let clips = Clips::read(connection, &parents)?;
     let ids: Vec<i64> = bricks.iter().map(|(id, _)| *id).collect();
+    // A copy of a prefab is one object, its bricks left out, unless it is opened
+    let copies = read_copies(connection, &ids, args.get("open"))?;
     let mut arrows = arrows_on(connection, &ids)?;
 
     if offset == 0 {
@@ -1242,7 +1259,14 @@ pub fn read_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
         "bricks": bricks
             .iter()
             .enumerate()
-            .map(|(i, (id, brick))| brick_view(*id, brick, &region, holder(brick), &cards, &paints, &styles, clips.at(i)))
+            .filter(|(_, (id, _))| !copies.inside.contains(id))
+            .map(|(i, (id, brick))| {
+                let mut view = brick_view(*id, brick, &region, holder(brick), &cards, &paints, &styles, clips.at(i));
+                if let (Some(account), Some(record)) = (copies.roots.get(id), view.as_object_mut()) {
+                    record.insert("copy".into(), account.clone());
+                }
+                view
+            })
             .collect::<Vec<_>>(),
         "arrows": arrows
             .iter()
@@ -1265,6 +1289,24 @@ pub fn read_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
     }
 
     Ok(answer)
+}
+
+// A copy's frame as an agent's add places it: the original's frame, at x and y when both are
+// given, else where the call places what it adds
+fn copy_brick(change: &Value, copy: &CopyTree, region: &Region) -> Result<NewBrick, ToolError> {
+    let mut fields = placed_root(copy);
+    let x = number_arg(change, "x")?;
+    let y = number_arg(change, "y")?;
+
+    if let (Some(x), Some(y)) = (x, y) {
+        fields.x = region.origin.0 + x;
+        fields.y = region.origin.1 + y;
+    }
+
+    Ok(NewBrick {
+        fields,
+        placed: x.is_some() && y.is_some(),
+    })
 }
 
 /// NewBrick
@@ -1910,6 +1952,9 @@ pub struct Plan {
     pub deleted: usize,
     /// Whether the arrows it adds turn to face their bricks once the layouts have placed them.
     pub face_arrows: bool,
+    /// The prefabs' copies it places: each brick's reference and the original's brick it follows
+    /// (prefab_tools.rs).
+    pub parts: HashMap<String, i64>,
     next: usize,
 }
 
@@ -2152,8 +2197,13 @@ pub fn edit_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
                 }
 
                 let parent = layout.filter(|_| !absolute);
-                let mut brick =
-                    new_brick(connection, change, &region, page.id, parent).map_err(at)?;
+                // A prefab's copy (prefab_tools.rs): its original's bricks, its frame placed as a
+                // brick is
+                let copy = copy_tree(connection, change).map_err(at)?;
+                let mut brick = match &copy {
+                    Some(copy) => copy_brick(change, copy, &region).map_err(at)?,
+                    None => new_brick(connection, change, &region, page.id, parent).map_err(at)?,
+                };
 
                 if let Some((reference, frame)) = &frame {
                     brick.fields.parent = parent_ref(reference);
@@ -2185,7 +2235,12 @@ pub fn edit_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
                 }
 
                 let key = text_arg(change, "key").map_err(at)?;
-                plan.add_brick(key.as_deref(), brick.fields).map_err(at)?;
+
+                match copy {
+                    Some(copy) => plan.add_copy(key.as_deref(), brick.fields, copy),
+                    None => plan.add_brick(key.as_deref(), brick.fields),
+                }
+                .map_err(at)?;
             }
             "update" => {
                 let id = required_integer(change, "id").map_err(at)?;
@@ -2392,7 +2447,7 @@ pub fn run_plan(
     summary: &str,
 ) -> ToolResult {
     let mut recorder = Recorder::start(connection)?;
-    let saved = save_changes_json(connection, Some(&mut recorder), plan.changes)?;
+    let saved = save_changes_json_with(connection, Some(&mut recorder), plan.changes, &plan.parts)?;
     let ids: HashMap<String, i64> = saved.ids.into_iter().collect();
     let resolve = |value: &Value| -> Option<i64> {
         match value {

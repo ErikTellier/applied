@@ -69,6 +69,8 @@ export const LockMenuIcon = pathIcon('M6 11h12v9H6zM9 11V7a3 3 0 016 0v4');
 export const UnlockMenuIcon = pathIcon('M6 11h12v9H6zM9 11V7a3 3 0 016 0');
 /** Move to a new page: a page and an arrow into it. */
 export const NewPageMenuIcon = pathIcon('M6 3h8l4 4v14H6zM14 3v4h4M9 14h6M12 11l3 3-3 3');
+/** Make a prefab: a diamond over a box, the original its copies follow. */
+export const PrefabMenuIcon = pathIcon('M12 3l4 4-4 4-4-4zM5 14h14v7H5z');
 /** Delete: a bin. */
 export const DeleteMenuIcon = pathIcon('M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13');
 /** Select all: a dashed box. */

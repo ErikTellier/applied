@@ -240,6 +240,7 @@ export const LayerRowView = memo(function LayerRowView({
   hidden,
   locked,
   held,
+  prefab,
   fold,
   selected,
   current,
@@ -335,6 +336,16 @@ export const LayerRowView = memo(function LayerRowView({
           onDoubleClick={onStartRename}
         >
           {label}
+        </span>
+      )}
+      {!renaming && prefab !== '' && (
+        <span
+          className={`layers-prefab layers-prefab-${prefab}`}
+          role="img"
+          aria-label={prefab === 'original' ? 'Prefab original' : 'Prefab copy'}
+          title={prefab === 'original' ? 'Prefab original' : 'Prefab copy'}
+        >
+          {prefab === 'original' ? '◆' : '◇'}
         </span>
       )}
       {!renaming && 'group' in row && (

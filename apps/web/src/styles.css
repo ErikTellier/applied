@@ -2549,3 +2549,19 @@ button.notebook-fold:hover {
   background: none;
   cursor: pointer;
 }
+
+/* A refusal said for a moment at the board's foot (a prefab's contents changed in a copy) */
+.board-notice {
+  position: absolute;
+  bottom: 72px;
+  left: 50%;
+  z-index: 5;
+  margin: 0;
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: #1f2329;
+  color: #fff;
+  font-size: 13px;
+  transform: translateX(-50%);
+  pointer-events: none;
+}

@@ -321,6 +321,46 @@ pub fn paint_sharp(
     )?))
 }
 
+/// paint_bricks
+///
+/// Args:    connection: a reader; inside: the region they lie in; keep: the bricks painted;
+///          bounds: the box painted, in board units; fill: the background's fill
+/// Returns: them as a PNG of SHARP_SIDE pixels at most, None when it shows nothing: the picture of a
+///          prefab in Insert (docs/specs/variables-and-prefabs.md, item 23)
+pub fn paint_bricks(
+    connection: &Connection,
+    inside: u32,
+    keep: &std::collections::HashSet<i64>,
+    bounds: [f64; 4],
+    fill: u8,
+) -> Result<Option<Vec<u8>>, DbError> {
+    let (ids, bricks) = region_bricks_kept(connection, inside, Some(keep))?;
+    let clips = region_clips(connection, &bricks, &ids, &[])?;
+    let paints = board_paints(connection)?;
+    let background = paints.fill_rgb(fill);
+    let Some(painted) = paint_inside(
+        inside,
+        &bricks,
+        &ids,
+        &[],
+        &clips,
+        &paints,
+        &HashMap::new(),
+        background,
+        Some(bounds),
+    ) else {
+        return Ok(None);
+    };
+    let image = to_palette_image(&painted.pixels, background);
+
+    Ok(Some(encode_png(
+        &image,
+        painted.width,
+        painted.height,
+        FAST,
+    )?))
+}
+
 // What a bake read and painted: the board's version and the thumbnails' counter it read, the rows
 // to write, the counter after them, and the insides whose rows go
 struct ThumbBake {
@@ -728,6 +768,15 @@ fn read_region_arrows(
 // The bricks of an inside's region, in drawing order (by order, then id), with their ids: those
 // whose corner lies in it, read through the cells' index, the hidden ones left out
 fn region_bricks(connection: &Connection, inside: u32) -> Result<(Vec<i64>, Bricks), DbError> {
+    region_bricks_kept(connection, inside, None)
+}
+
+// A region's bricks, those of `keep` alone when it is given
+fn region_bricks_kept(
+    connection: &Connection,
+    inside: u32,
+    keep: Option<&std::collections::HashSet<i64>>,
+) -> Result<(Vec<i64>, Bricks), DbError> {
     let (left, top) = region_corner(inside);
     let (x0, y0) = (cell_of(left), cell_of(top));
     let (x1, y1) = (
@@ -744,7 +793,13 @@ fn region_bricks(connection: &Connection, inside: u32) -> Result<(Vec<i64>, Bric
     let mut bricks = Bricks::default();
 
     while let Some(row) = rows.next()? {
-        ids.push(row.get(0)?);
+        let id: i64 = row.get(0)?;
+
+        if keep.is_some_and(|keep| !keep.contains(&id)) {
+            continue;
+        }
+
+        ids.push(id);
         bricks.push(&Brick {
             x: row.get(1)?,
             y: row.get(2)?,

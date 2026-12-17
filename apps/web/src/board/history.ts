@@ -579,6 +579,9 @@ export class History implements SelectionEditor {
           const made = ref();
           this.aliases.set(key, made);
           remade.set(entry, made);
+          // A brick of a prefab's copy made again is a brick of that copy again
+          // (docs/specs/variables-and-prefabs.md, step 3)
+          this.editor.carryPart?.(key, made);
         }
       }
     }

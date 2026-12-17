@@ -294,6 +294,8 @@ export interface SelectionEditor {
   hold: (key: string) => boolean;
   release: (key: string) => void;
   renamed?: (key: string) => string | undefined;
+  /** A brick deleted made again under a reference: a brick of a prefab's copy stays one. */
+  carryPart?: (from: string, to: string) => void;
   /** The arrows (docs/specs/arrows.md): one by key, the one whose line is within `reach` of a
    * point, those a rectangle holds whole, and a batch with the arrows its deletes free. */
   arrowOf?: (key: string) => PageArrow | undefined;
@@ -493,6 +495,9 @@ export interface TurnHandle {
 export class Selection {
   /** The keys of the bricks selected, in the order they were added. */
   readonly selected = new Set<string>();
+  /** Whether a delete may take these bricks: a prefab's copy keeps its contents
+   * (docs/specs/variables-and-prefabs.md, item 26); the engine tells and shows why not. */
+  guard: (keys: readonly string[]) => boolean = () => true;
   /** The brick hovered, unless selected, a gesture under way or below the bricks' level. */
   hovered: string | undefined;
   /** What the overlay draws changed this many times. */
@@ -1608,6 +1613,10 @@ export class Selection {
     }
 
     const contents = this.contentsOf(free);
+
+    if (!this.guard([...free, ...contents.bricks])) {
+      return false;
+    }
 
     this.editor.apply(
       [...free, ...contents.bricks, ...contents.arrows]

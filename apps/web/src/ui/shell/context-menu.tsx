@@ -26,6 +26,7 @@ import {
   LockMenuIcon,
   NewPageMenuIcon,
   OrderMenuIcon,
+  PrefabMenuIcon,
   PasteIcon,
   SelectAllIcon,
   SendBackIcon,
@@ -52,6 +53,7 @@ export type ContextMenuEngine = Pick<
   | 'toggleLock'
   | 'toggleHide'
   | 'portalAction'
+  | 'prefabs'
   | 'removeSelected'
   | 'selectAll'
   | 'selectLayer'
@@ -245,6 +247,9 @@ function selectionEntries(
     { kind: 'separator' },
     item('Move to a new page', <NewPageMenuIcon />, 'Ctrl+Alt+F', () => {
       engine.portalAction('make');
+    }),
+    item('Make a prefab', <PrefabMenuIcon />, 'Ctrl+Alt+K', () => {
+      void engine.prefabs.make();
     }),
     { kind: 'separator' },
     item('Delete', <DeleteMenuIcon />, 'Delete', engine.removeSelected, { danger: true }),

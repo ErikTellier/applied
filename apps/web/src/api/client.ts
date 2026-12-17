@@ -109,6 +109,9 @@ export interface BoardDescription {
   colours?: [number, number][];
   // The project's variables (docs/specs/variables-and-prefabs.md); none from an older API
   variables?: Variable[];
+  // The prefabs' revision (docs/specs/variables-and-prefabs.md, step 3): the page reads its
+  // copies' links again when it moves; none from an older API
+  prefabRev?: number;
 }
 
 /**
@@ -268,18 +271,22 @@ export class ChangesRefused extends Error {
 /**
  * postChanges
  *
- * Args:    version: the board's the page changed; changes: the batch
+ * Args:    version: the board's the page changed; changes: the batch; parts: the parts of a prefab's
+ *          copies it creates, by reference, each with the original's brick it follows
  * Returns: the batch's last change number and the created bricks' ids by reference; throws a
  * ChangesRefused when the API refuses it, another error when it cannot be reached
  */
 export async function postChanges(
   version: number,
   changes: BoardChange[],
+  parts?: Record<string, number>,
 ): Promise<{ seq: number; ids: Record<string, number> }> {
   const response = await fetch(`/v1/board/${String(version)}/changes`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ changes }),
+    // The bricks created as parts of a prefab's copies beside the changes, when there are some
+    // (docs/specs/variables-and-prefabs.md, step 3)
+    body: JSON.stringify(parts ? { changes, parts } : { changes }),
   });
 
   if (response.status >= 400 && response.status < 500) {

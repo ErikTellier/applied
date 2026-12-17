@@ -5221,3 +5221,267 @@ test('variables-and-prefabs.md: the colours of a page of 1 000 000 bricks listed
     seedBoard(1_000_000, BENCH_1M);
   }
 });
+
+// An original's change carried to its copies (docs/specs/variables-and-prefabs.md, Performance):
+// 1 000 copies of a prefab of 20 objects, made far left of the million bricks
+const PREFAB_COPIES = 1_000;
+const PREFAB_OBJECTS = 20;
+// The copies' grid, in units: a copy is 280 × 180, set 320 × 220 apart, 40 to a row
+const PREFAB_STEP = { x: 320, y: 220 };
+const PREFAB_COLUMNS = 40;
+// The copies whole in one batch: 25 of 20 objects
+const PREFAB_BATCH = 500;
+// Saved within 2 s, every copy's brick with the original's new value
+const PREFAB_SAVED_MAX_MS = 2_000;
+
+interface Template {
+  original: number;
+  bricks: { source: number; fields: Record<string, unknown> & { parent?: number } }[];
+}
+
+// The stand's API, as the page calls it, answered in JSON
+async function standCall<T>(on: Stand, path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${on.apiUrl}${path}`, {
+    ...init,
+    headers: { 'Content-Type': 'application/json' },
+  });
+
+  if (!response.ok) {
+    throw new Error(`${path} answered ${String(response.status)}: ${await response.text()}`);
+  }
+
+  return (await response.json()) as T;
+}
+
+// A batch of changes saved on the stand, with the copies' parts; the ids made, by reference
+async function standChanges(
+  on: Stand,
+  changes: unknown[],
+  parts?: Record<string, number>,
+): Promise<Record<string, number>> {
+  const { version } = await standCall<{ version: number }>(on, '/v1/board');
+  const saved = await standCall<{ ids: Record<string, number> }>(
+    on,
+    `/v1/board/${String(version)}/changes`,
+    { method: 'POST', body: JSON.stringify(parts ? { changes, parts } : { changes }) },
+  );
+  return saved.ids;
+}
+
+/**
+ * makePrefabCopies
+ *
+ * Args:    on: the stand; corner: where the original goes, the copies to its right
+ * Returns: the prefab, its original's frame and label, and every copy's brick, made through the
+ * stand's API as the page makes them: the original drawn, made a prefab, then placed
+ * PREFAB_COPIES times
+ */
+async function makePrefabCopies(
+  on: Stand,
+  corner: { x: number; y: number },
+): Promise<{ prefab: number; frame: number; label: number; made: number[] }> {
+  const box = (i: number, x: number, y: number, w: number, h: number, text = '') => ({
+    op: 'create',
+    ref: `o${String(i)}`,
+    brick: {
+      x,
+      y,
+      width: w,
+      height: h,
+      fill: i === 0 ? 0 : 2,
+      border: 1,
+      dashed: false,
+      text,
+      textSize: 1,
+      align: 0,
+      shape: i === 0 ? 5 : 0,
+      handSized: false,
+      color: 0,
+      points: '',
+      order: -1,
+      groups: [],
+      angle: 0,
+      locked: false,
+      image: '',
+      ...(i === 0 ? {} : { parent: 'o0' }),
+      ...(i === 1 ? { name: 'Label' } : {}),
+    },
+  });
+  const original = [
+    box(0, corner.x, corner.y, 280, 180, 'Bench prefab'),
+    box(1, corner.x + 10, corner.y + 10, 260, 30, 'Label'),
+    ...Array.from({ length: PREFAB_OBJECTS - 2 }, (_, k) =>
+      box(k + 2, corner.x + 10 + (k % 6) * 44, corner.y + 50 + Math.floor(k / 6) * 40, 36, 30),
+    ),
+  ];
+  const ids = await standChanges(on, original);
+  const frame = ids['o0'] ?? 0;
+  const label = ids['o1'] ?? 0;
+  const { prefab } = await standCall<{ prefab: number }>(on, '/v1/prefabs', {
+    method: 'POST',
+    body: JSON.stringify({ bricks: [frame], name: 'Bench prefab' }),
+  });
+  const template = await standCall<Template>(on, `/v1/prefabs/${String(prefab)}/template`);
+  const made: number[] = [];
+  let changes: unknown[] = [];
+  let parts: Record<string, number> = {};
+
+  for (let copy = 0; copy < PREFAB_COPIES; copy += 1) {
+    const dx = (1 + (copy % PREFAB_COLUMNS)) * PREFAB_STEP.x;
+    const dy = Math.floor(copy / PREFAB_COLUMNS) * PREFAB_STEP.y;
+    const refOf = (source: number): string => `c${String(copy)}-${String(source)}`;
+
+    for (const { source, fields } of template.bricks) {
+      const { parent, ...rest } = fields;
+      changes.push({
+        op: 'create',
+        ref: refOf(source),
+        brick: {
+          ...rest,
+          x: Number(rest['x']) + dx,
+          y: Number(rest['y']) + dy,
+          order: -1,
+          groups: [],
+          ...(parent === undefined || source === template.original
+            ? {}
+            : { parent: refOf(parent) }),
+        },
+      });
+      parts[refOf(source)] = source;
+    }
+
+    if (changes.length >= PREFAB_BATCH || copy === PREFAB_COPIES - 1) {
+      made.push(...Object.values(await standChanges(on, changes, parts)));
+      changes = [];
+      parts = {};
+    }
+  }
+
+  return { prefab, frame, label, made };
+}
+
+test('variables-and-prefabs.md: an original changed with 1 000 copies of 20 objects on 1 000 000', async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(300_000);
+  await ensureBoard(BENCH_1M, 1_000_000);
+  const [bounds] = await query<{ x: number; y: number }>(
+    'SELECT min(x) AS x, min(y) AS y FROM brick',
+    [],
+    BENCH_1M.database,
+  );
+  const corner = {
+    x: Math.round((bounds?.x ?? 0) - (PREFAB_COLUMNS + 2) * PREFAB_STEP.x),
+    y: Math.round(bounds?.y ?? 0),
+  };
+  const kit = await makePrefabCopies(BENCH_1M, corner);
+
+  try {
+    await page.goto(`${BENCH_1M.baseUrl}/?stats`);
+    await markTime(page, SQUARES_MARK);
+    // The original in view, the copies beside it on screen
+    await page.evaluate((frame) => {
+      (
+        window as unknown as { __selection: { selectOnly: (keys: string[]) => void } }
+      ).__selection.selectOnly([`#${String(frame)}`]);
+    }, kit.frame);
+    await page.locator('canvas').focus();
+    await page.keyboard.press('Shift+Digit2');
+    await page.mouse.move(BOARD_CENTRE.x, BOARD_CENTRE.y);
+    await page.keyboard.down('Control');
+    await page.mouse.wheel(0, 600);
+    await page.keyboard.up('Control');
+    await page.waitForTimeout(1_000);
+
+    // The original's label recoloured: the frames measured meanwhile, the copies the page holds
+    // read at the next frame, then every copy's brick on the server
+    const colour = 6;
+    const measured = await page.evaluate(
+      async ({ label, colour, duration }) => {
+        const editor = (
+          window as unknown as {
+            __board: {
+              apply: (changes: unknown[]) => void;
+              fieldsOf: (key: string) => { color: number } | undefined;
+              prefabs: { copiesOf: (source: number) => readonly number[] };
+            };
+          }
+        ).__board;
+        const copies = editor.prefabs.copiesOf(label);
+        const frames = await new Promise<number[]>((resolve) => {
+          const recorded: number[] = [];
+          requestAnimationFrame((first) => {
+            let last = first;
+            const tick = (now: number): void => {
+              recorded.push(now - last);
+              last = now;
+
+              if (now - first >= duration) {
+                resolve(recorded);
+                return;
+              }
+
+              requestAnimationFrame(tick);
+            };
+            requestAnimationFrame(tick);
+          });
+          editor.apply([{ op: 'update', id: label, fields: { color: colour } }]);
+        });
+        const shown = copies.filter((id) => editor.fieldsOf(`#${String(id)}`)?.color === colour);
+
+        return { frames, copies: copies.length, shown: shown.length };
+      },
+      { label: kit.label, colour, duration: Math.max(PLAY_MS, PREFAB_SAVED_MAX_MS + 1_000) },
+    );
+    const startedAt = Date.now();
+    let savedMs = 0;
+    await expect
+      .poll(
+        async () => {
+          const [row] = await query<{ left: number }>(
+            `SELECT count(*) AS left FROM prefab_part part JOIN brick ON brick.id = part.brick
+              WHERE part.source = ?1 AND brick.color <> ?2`,
+            [kit.label, colour],
+            BENCH_1M.database,
+          );
+          savedMs = Date.now() - startedAt;
+          return row?.left ?? -1;
+        },
+        { timeout: 30_000, intervals: [50] },
+      )
+      .toBe(0);
+    const frames = summarize(measured.frames);
+    record(
+      testInfo,
+      `prefabs. 1 000 000: an original changed with ${String(PREFAB_COPIES)} copies of ${String(PREFAB_OBJECTS)}`,
+      `${describeFrames(frames)}, ${String(measured.shown)} of ${String(measured.copies)} copies on the page at the next frame, all saved ${String(savedMs)} ms after`,
+      {
+        key: 'prefab-carried',
+        metrics: {
+          ...framesOf('prefab-carried', frames).metrics,
+          saved: { value: savedMs, kind: 'time' },
+        },
+      },
+    );
+    expect.soft(frames.dropped).toBe(0);
+    expect.soft(measured.shown).toBe(measured.copies);
+    expect.soft(savedMs).toBeLessThanOrEqual(PREFAB_SAVED_MAX_MS);
+  } finally {
+    // The prefab undone and its bricks deleted, the stand as it was for the other scenarios
+    await standCall(BENCH_1M, `/v1/prefabs/${String(kit.prefab)}`, { method: 'DELETE' }).catch(
+      () => undefined,
+    );
+
+    for (let start = 0; start < kit.made.length; start += PREFAB_BATCH) {
+      await standChanges(
+        BENCH_1M,
+        kit.made.slice(start, start + PREFAB_BATCH).map((id) => ({ op: 'delete', id })),
+      ).catch(() => undefined);
+    }
+
+    await standChanges(
+      BENCH_1M,
+      [kit.frame].map((id) => ({ op: 'delete', id })),
+    ).catch(() => undefined);
+  }
+});

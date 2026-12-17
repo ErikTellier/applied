@@ -30,7 +30,7 @@ use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Map, Value, json};
 
 use crate::baker::Baker;
-use crate::changes::{BatchError, save_changes};
+use crate::changes::{BatchError, save_changes_with};
 use crate::colours::{names_colours, register_colour, resolve_colours};
 use crate::db::{DbError, migrate, open};
 use crate::layers::{ArrowHolders, Within, hidden_json, layer_path, layers, page_bricks};
@@ -229,6 +229,34 @@ pub fn api_routes() -> Router<Arc<App>> {
                 .delete(mcp_other),
         )
         .route("/v1/agents", get(agents_get).put(agents_put))
+        // The prefabs (docs/specs/variables-and-prefabs.md, steps 3 and 4: prefab_routes.rs)
+        .route(
+            "/v1/prefabs",
+            get(crate::prefab_routes::list).post(crate::prefab_routes::make),
+        )
+        .route("/v1/prefabs/restore", post(crate::prefab_routes::restore))
+        .route(
+            "/v1/prefabs/{id}",
+            patch(crate::prefab_routes::change).delete(crate::prefab_routes::unmake),
+        )
+        .route(
+            "/v1/prefabs/{id}/template",
+            get(crate::prefab_routes::template),
+        )
+        .route(
+            "/v1/prefabs/{id}/picture/{rev}",
+            get(crate::prefab_routes::picture),
+        )
+        .route(
+            "/v1/prefabs/{id}/variants",
+            post(crate::prefab_routes::variant_add),
+        )
+        .route("/v1/pages/{id}/prefabs", get(crate::prefab_routes::page))
+        .route("/v1/bricks/{id}/prefab", get(crate::prefab_routes::part))
+        .route(
+            "/v1/bricks/{id}/prefab/{action}",
+            post(crate::prefab_routes::act),
+        )
         .route("/v1/agents/undo", post(agents_undo))
         // The variables (docs/specs/variables-and-prefabs.md, step 2)
         .merge(crate::variable_routes::routes())
@@ -396,6 +424,9 @@ async fn change(
     }
 
     let changes = parse_changes(&body).map_err(|error| HttpError::new(400, error.0))?;
+    // The bricks created as parts of a prefab's copies, beside the changes: `parts: { ref: the
+    // original's brick }` (docs/specs/variables-and-prefabs.md, step 3)
+    let parts = crate::prefab_routes::parts_of(&body);
     let writer = app.writer.clone();
     // The bricks the batch changed: a link to a number or a style holds while its brick holds the
     // variable's value (docs/specs/variables-and-prefabs.md, item 12)
@@ -413,7 +444,7 @@ async fn change(
         .unwrap_or_default();
     let saved = tokio::task::spawn_blocking(move || -> Result<_, DbError> {
         let mut connection = lock(&writer)?;
-        let saved = save_changes(&mut connection, version, &changes)?;
+        let saved = save_changes_with(&mut connection, version, &changes, &parts)?;
 
         if !updated.is_empty() {
             crate::variables::cut_differing(&connection, &updated)?;
@@ -438,7 +469,7 @@ async fn change(
 }
 
 // A batch's refusal with its status, or the store's error
-fn batch_error(error: DbError) -> HttpError {
+pub(crate) fn batch_error(error: DbError) -> HttpError {
     match error.downcast::<BatchError>() {
         Ok(error) => HttpError::new(error.status, error.message),
         Err(error) => HttpError::from(error),

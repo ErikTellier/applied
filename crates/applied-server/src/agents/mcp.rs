@@ -15,8 +15,8 @@ use super::layout_args;
 use super::looks;
 use super::text_looks::text_looks_schema;
 use super::{
-    AgentMode, ToolError, ToolResult, board, diagram, effects, page_style, pictures, tools,
-    variables, visual,
+    AgentMode, ToolError, ToolResult, board, diagram, effects, page_style, pictures, prefab_tools,
+    tools, variables, visual,
 };
 use crate::http::{App, lock};
 use applied_contracts::brick::{FONT_FAMILIES, FONT_WEIGHTS, MAX_NAME_LENGTH};
@@ -26,14 +26,14 @@ pub const PROTOCOL_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-2
 
 /// What agents are told when applied is not open.
 pub const NOT_OPEN: &str =
-    "applied is not open: ask the person to open it and turn agents on (File › Agents).";
+    "applied is not open: ask the person to open it and turn agents on (File â€º Agents).";
 
 /// What agents are told when the person has not let them in.
 pub const AGENTS_OFF: &str =
-    "Agents are off in applied: ask the person to turn them on (File › Agents).";
+    "Agents are off in applied: ask the person to turn them on (File â€º Agents).";
 
 /// What agents are told when they may only read.
-pub const READ_ONLY: &str = "applied lets agents read only: ask the person to choose Read and write in File › Agents to let you write.";
+pub const READ_ONLY: &str = "applied lets agents read only: ask the person to choose Read and write in File â€º Agents to let you write.";
 
 /// The guidance sent at the start (the initialize answer's instructions).
 pub const INSTRUCTIONS: &str = "applied is the person's whiteboard notebook, open on their computer: a project of sections, each \
@@ -45,7 +45,7 @@ Good practice: call outline first to see the project. Search before writing, and
 Draw structure (architectures, flows, org charts, mind maps, data models) with draw_diagram, one diagram per idea, and let its \
 layout place the boxes rather than giving coordinates. Keep box texts short (a few words; a brick holds 5 000 characters); put longer \
 explanations in sticky notes or free texts beside the diagram. Prefer edit_whiteboard to redrawing a page whole. Coordinates are a \
-page's own, in units (a box is about 120 × 56); a brick is 1 to 32 000 units a side.\n\
+page's own, in units (a box is about 120 Ã— 56); a brick is 1 to 32 000 units a side.\n\
 A visual proof of concept (a screen, a slide, a card) is drawn with edit_whiteboard as a designer would in Figma: set_page_style \
 first (background, colours, text styles), then a frame for the screen and frames with a column or row layout nested in it, each \
 brick added into its frame by the frame's key, sized fixed, hug or fill (one that only arranges takes stroke \"none\" and opacity 0), and given a name for what it is (Header, \
@@ -54,7 +54,11 @@ unless stroke.color says another, its border: a button or an input field with a 
 read_whiteboard to check the boxes it gave.\n\
 Variables: call read_variables before drawing, and use what the project has. Before several screens, make a kit first: \
 set_variables for the colours (with their dark values), the sizes, gaps, radii and text styles, then draw with them as \
-\"$Name\" (\"fill\": \"$Brand/Main\", \"corners\": \"$Radius/Card\"), so that one change of a variable changes every screen.";
+\"$Name\" (\"fill\": \"$Brand/Main\", \"corners\": \"$Radius/Card\"), so that one change of a variable changes every screen.\n\
+Prefabs: read list_prefabs first. Before drawing several screens or diagrams that repeat a piece (a button, a card, a \
+machine), make a kit: draw each piece once, make_prefab of it, then place copies with \"prefab\": its name in edit_whiteboard \
+or draw_diagram, giving each copy its texts, hidden bricks and variant by the names of the original's bricks. Change the \
+original to change every copy; read_whiteboard shows a copy as one object with what it changed, and opens it when asked.";
 
 /// Tool
 ///
@@ -71,7 +75,7 @@ pub struct Tool {
 /// TOOLS
 ///
 /// Usage:  every tool, in the order the list gives them: those that read, then those that write.
-pub const TOOLS: [Tool; 14] = [
+pub const TOOLS: [Tool; 16] = [
     Tool {
         name: "outline",
         title: "Project outline",
@@ -108,6 +112,7 @@ pub const TOOLS: [Tool; 14] = [
                     "width": { "type": "number" }, "height": { "type": "number" },
                     "offset": { "type": "integer", "minimum": 0, "description": "Where to start, from nextOffset." },
                     "limit": { "type": "integer", "minimum": 1, "maximum": 500 },
+                    "open": { "type": ["boolean", "array"], "items": { "type": "integer" }, "description": "A prefab's copy is read as one object (copy: its prefab, variant, texts, hidden and other changes), its bricks left out: true opens every copy, or a list opens those copies' frames by id." },
                 },
                 "required": ["page"],
                 "additionalProperties": false,
@@ -118,6 +123,13 @@ pub const TOOLS: [Tool; 14] = [
         name: "read_variables",
         title: "Read the variables",
         description: "The project's variables: named colours (each with its dark value, if it has one), numbers and text styles, grouped by \"/\" in their names (\"Brand/Main\"), and how many bricks follow each number or style. Read them before drawing, and use them rather than raw values.",
+        writes: false,
+        schema: || json!({ "type": "object", "properties": {}, "additionalProperties": false }),
+    },
+    Tool {
+        name: "list_prefabs",
+        title: "List the prefabs",
+        description: "The project's prefabs: each one's id, name, group, original frame and page, size, copies' count, and its variants' properties with each variant's values. Read it before placing copies.",
         writes: false,
         schema: || json!({ "type": "object", "properties": {}, "additionalProperties": false }),
     },
@@ -221,6 +233,9 @@ pub const TOOLS: [Tool; 14] = [
                                 "width": { "type": "number" }, "height": { "type": "number" },
                                 "x": { "type": "number", "description": "Only with layout none: within the diagram." },
                                 "y": { "type": "number" },
+                                "prefab": prefab_schema(),
+                                "texts": texts_schema(),
+                                "variant": variant_schema(),
                             }), &["sizing", "alignSelf"]),
                             "required": ["key"],
                         },
@@ -302,12 +317,34 @@ pub const TOOLS: [Tool; 14] = [
                                 "startHead": head_schema(),
                                 "endHead": head_schema(),
                                 "reverse": { "type": "boolean", "description": "update_arrow: swap its ends." },
+                                "prefab": prefab_schema(),
+                                "texts": texts_schema(),
+                                "variant": variant_schema(),
                             }), &[]),
                             "required": ["op"],
                         },
                     },
                 },
                 "required": ["page", "changes"],
+                "additionalProperties": false,
+            })
+        },
+    },
+    Tool {
+        name: "make_prefab",
+        title: "Make a prefab",
+        description: "Makes bricks a prefab: a piece drawn once (a button, a card, a machine) whose copies follow it. One frame becomes the original itself; several bricks are put in a frame first. Its copies are then placed with edit_whiteboard or draw_diagram (\"prefab\": its name), and change when the original changes, keeping what was changed in each.",
+        writes: true,
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "page": { "type": "integer" },
+                    "ids": { "type": "array", "items": { "type": "integer" }, "minItems": 1, "description": "The bricks, by id: one frame, or several bricks of one frame." },
+                    "name": { "type": "string", "maxLength": 80, "description": "Its name, unique in the project: the frame's title by default." },
+                    "group": { "type": "string", "maxLength": 80, "description": "Its group in the Insert panel's Prefabs tab." },
+                },
+                "required": ["page", "ids"],
                 "additionalProperties": false,
             })
         },
@@ -566,7 +603,19 @@ fn name_schema() -> Value {
 }
 
 fn hidden_schema() -> Value {
-    json!({ "type": "boolean", "description": "true: drawn nowhere, with all a frame holds and the arrows on it, its place in a layout given up until it is shown again." })
+    json!({ "type": ["boolean", "object", "array"], "description": "true: drawn nowhere, with all a frame holds and the arrows on it, its place in a layout given up until it is shown again. For a prefab's copy: its bricks to hide, by name, as a list or { name: true }." })
+}
+
+fn prefab_schema() -> Value {
+    json!({ "type": ["string", "integer"], "description": "add, a node: a copy of this prefab (list_prefabs), by name or id, placed as a brick is; only x, y, frame, position, key, name, texts, hidden and variant apply to it." })
+}
+
+fn texts_schema() -> Value {
+    json!({ "type": "object", "additionalProperties": { "type": "string" }, "description": "With prefab: the copy's texts, by the name of the original's brick (its name, or its text)." })
+}
+
+fn variant_schema() -> Value {
+    json!({ "type": "object", "additionalProperties": { "type": "string" }, "description": "With prefab: its variant, { property: value }, as list_prefabs names them." })
 }
 
 fn text_size_schema() -> Value {
@@ -834,7 +883,11 @@ pub fn call(app: &App, name: &str, args: &Value) -> ToolResult {
 
         if matches!(
             name,
-            "draw_diagram" | "edit_whiteboard" | "place_page_card" | "set_variables"
+            "draw_diagram"
+                | "edit_whiteboard"
+                | "place_page_card"
+                | "set_variables"
+                | "make_prefab"
         ) {
             app.baker.changed();
         }
@@ -876,6 +929,8 @@ fn run(connection: &Connection, name: &str, args: &Value, project: &str) -> Tool
         }
         "place_page_card" => board::place_page_card(connection, args),
         "set_page_style" => page_style::set_page_style(connection, args),
+        "make_prefab" => prefab_tools::make_prefab_tool(connection, args),
+        "list_prefabs" => prefab_tools::list_prefabs_tool(connection),
         _ => Err(ToolError(format!("Unknown tool: {name}"))),
     }
 }

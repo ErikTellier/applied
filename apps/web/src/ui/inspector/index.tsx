@@ -55,13 +55,15 @@ const ignore = (): void => undefined;
 /**
  * InspectorProps
  *
- * Usage:  the inspector's props: what is selected, and its actions.
+ * Usage:  the inspector's props: what is selected, and its actions; prefab: the Prefab section
+ * (docs/specs/variables-and-prefabs.md), shown under the head when the selection is a prefab's.
  */
 export interface InspectorProps extends InspectorActions {
   state: ShownInspector;
   onHide?: (() => void) | undefined;
   /** The selection's Colours section (docs/specs/variables-and-prefabs.md, item 16). */
   colours?: ReactNode;
+  prefab?: ReactNode;
 }
 
 /**
@@ -157,7 +159,13 @@ function HeadIcon({ state }: { state: ShownInspector }): ReactElement {
  * Returns: the head, then the kind's panel, the Colours and Arrange; in Simplified, the line that opens Advanced
  *          last (docs/specs/layers-and-modes.md, item 7)
  */
-export function Inspector({ state, onHide, colours, ...actions }: InspectorProps): ReactElement {
+export function Inspector({
+  state,
+  onHide,
+  colours,
+  prefab,
+  ...actions
+}: InspectorProps): ReactElement {
   const simplified = useSimplified();
   const locked = 'locked' in state && state.locked === true;
   const pencil = 'kind' in state && state.kind === 'pencil';
@@ -216,6 +224,7 @@ export function Inspector({ state, onHide, colours, ...actions }: InspectorProps
       onMouseDown={keepKeyboard}
     >
       <PanelHead icon={<HeadIcon state={state} />} {...head} onHide={onHide} />
+      {prefab}
       {several && <AlignSection actions={actions} />}
       <RestyleContext.Provider value={actions.onStyle ?? ignore}>
         <CropContext.Provider value={actions.onCrop}>{panel}</CropContext.Provider>
