@@ -1,6 +1,6 @@
 # Formulas: blocks that calculate, with names and units
 
-- **Status:** Proposed on 2026-12-17, to be approved before anything is built.
+- **Status:** Approved on 2026-12-17. Being built, step by step.
 - **Depends on:** the variables and prefabs (`variables-and-prefabs.md`), the arrows' labels
   (`arrow-text.md`), the rich text (`rich-text.md`), the agents' tools (`mcp.md`). All built.
 - **Goes with:** `variables-pages.md`, the page where values and formulas are kept in lists. This spec says
@@ -115,6 +115,12 @@ isprime`. `if(test, a, b)` calculates only the side it takes.
     `takes` is the arrow's: 3 on the cables' one, 1 on the iron's. It is set with the arrow selected.
 33. **An arrow given a value by both its ends** is an error that says so. One given by none carries nothing.
 34. **Arrows are never required:** the names do the same work without them.
+
+### The two modes
+
+Simplified is a plain whiteboard (`variables-and-prefabs.md`, item 34). Typing `=` in a block makes a formula
+there too, as it shows nothing to who does not use it. Finding a value, the tolerances and the values given
+to the arrows (items 31, 32, 35 and 36) are set in Advanced alone; what was set there calculates in both.
 
 ### Finding and doubting
 
@@ -239,7 +245,9 @@ The agents' tools (43 to 45) come with the step that brings what they reach.
 - **A project's own units** ("plate", "circuit").
 - **Conditions in Play:** they can read the tests, in a spec of their own.
 
-## Open questions
+## Open questions, answered
+
+Each takes its recommended answer.
 
 1. **Does a block belong to its whiteboard?** The rule was that every variable is made in a variables page.
    Asking for one at each `=` would break the gesture. Recommended: a block's line is its whiteboard's, so
@@ -253,4 +261,4 @@ The agents' tools (43 to 45) come with the step that brings what they reach.
 
 ## Validation
 
-To be approved by the user.
+Approved by the user on 2026-12-17, with the recommended answers and the two modes as said above.

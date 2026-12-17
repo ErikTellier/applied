@@ -1,7 +1,7 @@
 # Variables pages: values and formulas in a list, for any subject
 
-- **Status:** Proposed on 2026-12-17, to be approved before anything is built.
-- **Depends on:** the formulas (`formulas.md`, step 1), proposed with this one; the variables and prefabs
+- **Status:** Approved on 2026-12-17. To be built after the engine (`formulas.md`, step 1).
+- **Depends on:** the formulas (`formulas.md`, step 1), approved with this one; the variables and prefabs
   (`variables-and-prefabs.md`) and the pages' tree (`page-tree.md`), built.
 - **Place in the plan:** step 2 of the order given in `formulas.md`. The first of the specialised pages.
 - **Design:** https://claude.ai/artifact/9gzXCEzVkAspNUKAGmNRzM, "B, deuxième tour" (electronics, mechanics,
@@ -149,7 +149,9 @@ that each subject has its own.
 - **Curves placed on a whiteboard,** and those with several values at once.
 - **A picture of the page** on its card in a whiteboard: its icon and title for now.
 
-## Open questions
+## Open questions, answered
+
+Each takes its recommended answer.
 
 1. **Does the Variables panel go?** Two places for the same list would differ. Recommended: yes, the page
    replaces it.
@@ -160,4 +162,4 @@ that each subject has its own.
 
 ## Validation
 
-To be approved by the user.
+Approved by the user on 2026-12-17, with the recommended answers.
