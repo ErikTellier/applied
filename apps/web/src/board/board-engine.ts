@@ -1736,26 +1736,29 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         .map((candidate) => candidate.id);
       let deleted: DeletedPage = { ...doomed, children };
       let place = placeOf(notebook, id);
+      // The deletion's answer, awaited by its undo: a Ctrl+Z quicker than the answer still gives
+      // the page back whole, with a variables page's lines and links (docs/specs/variables-pages.md)
+      let deleting: Promise<void> = Promise.resolve();
       const remove = (): void => {
         place = placeOf(notebook, id);
         leaveFor(undefined, (candidate) => candidate.id !== id);
         setNotebook(withoutPage(notebook, deleted));
-        sending(async () => {
-          deleted = await deletePage(id);
+        deleting = deletePage(id).then((answer) => {
+          deleted = answer;
         });
+        sending(() => deleting);
       };
       remove();
       recordStep(() => {
         const restored = restoredPage(notebook, deleted, place);
         setNotebook(restored);
-        const back = deleted;
         sending(
           inTurn(
-            () => createPage(back),
+            () => deleting.catch(() => undefined).then(() => createPage(deleted)),
             () => writeOrder(orderOf(restored)),
           ),
         );
-        openPage(back.id);
+        openPage(id);
       }, remove);
     },
     moveLines: async (from, to) => {

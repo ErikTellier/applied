@@ -460,3 +460,47 @@ fn a_thousand_lines_are_set_and_changed_quickly() {
         assert!(changed.as_millis() < 3000, "{changed:?}");
     });
 }
+
+#[test]
+fn a_colour_line_moved_then_its_page_deleted_comes_back() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let brand = variables_page(&app, "Brand").await;
+        let tokens = variables_page(&app, "Tokens").await;
+        let answer = set(
+            &app,
+            json!({ "variables": [{ "name": "Main", "kind": "colour", "value": "#7C3AED", "home": brand }] }),
+        )
+        .await;
+        let main = line(&answer, "Main")["id"].clone();
+        set(
+            &app,
+            json!({ "variables": [{ "id": main, "home": tokens }] }),
+        )
+        .await;
+        let colour = line(&answer, "Main")["colour"]
+            .as_i64()
+            .expect("its colour");
+        let mut brick = plain(0, 0);
+        brick["fill"] = json!(colour);
+        let version = describe(&app).await["version"].to_string();
+        let saved = post_changes(
+            &app,
+            &version,
+            json!([{ "op": "create", "ref": "a", "brick": brick }]),
+        )
+        .await;
+        assert_eq!(saved.status, StatusCode::OK, "{:?}", saved.json());
+        let deleted = send_json(&app, "DELETE", &format!("/v1/pages/{tokens}"), &json!({})).await;
+        assert_eq!(deleted.status, StatusCode::OK, "{:?}", deleted.json());
+        let body = deleted.json();
+        eprintln!("deleted: {}", body["lines"]);
+        let given = send_json(&app, "POST", "/v1/pages", &body).await;
+        assert_eq!(given.status, StatusCode::OK, "{:?}", given.json());
+        let after = request(&app, "GET", "/v1/variables", &[], Vec::new())
+            .await
+            .json();
+        assert_eq!(line(&after, "Main")["home"], json!(tokens));
+    });
+}
