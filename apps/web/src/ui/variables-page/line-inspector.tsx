@@ -5,6 +5,7 @@
 // of the server, whose engine calculates the page, so that the two cannot disagree.
 //
 // This file is the contract between the page and its inspector; the inspector itself fills it.
+import type { ReactElement } from 'react';
 import type { NotebookPage } from '../../api/notebook.js';
 import type { VariableSection } from '../../api/lines.js';
 import type { Variable } from '../../api/variables.js';
@@ -34,7 +35,7 @@ export interface LineInspectorProps {
  * Args:    props: LineInspectorProps
  * Returns: the inspector of the line selected
  */
-export function LineInspector({ line }: LineInspectorProps) {
+export function LineInspector({ line }: LineInspectorProps): ReactElement {
   return (
     <aside className="line-inspector" aria-label="Line">
       <h2>{line.line ?? line.name}</h2>
