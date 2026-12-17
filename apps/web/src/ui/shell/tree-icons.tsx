@@ -103,6 +103,13 @@ export const BoardKindIcon = (): ReactElement => (
   </TreeIcon>
 );
 
+/** The New page menu's variables page, 15 px: a table (docs/specs/variables-pages.md, item 1). */
+export const VariablesKindIcon = (): ReactElement => (
+  <TreeIcon size={15} width={1.8}>
+    <path d="M4 4h16v16H4zM4 9.5h16M4 14.8h16M9.5 9.5V20" />
+  </TreeIcon>
+);
+
 /** The New page menu's folder, 15 px, in the current colour. */
 export const NewFolderIcon = (): ReactElement => (
   <TreeIcon size={15} width={1.8}>

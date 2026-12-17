@@ -253,6 +253,7 @@ export function createPage(
         title?: string;
         parent?: number;
         kind?: PageKind;
+        first?: boolean;
       }
     | NotebookPage,
 ): Promise<NotebookPage> {

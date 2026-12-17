@@ -33,7 +33,10 @@ import {
   type ReactNode,
 } from 'react';
 import { DEFAULT_PAGE_TITLE, MAX_TITLE_LENGTH } from '@applied/contracts/title';
-import type { Notebook, NotebookOrder } from '../../api/notebook.js';
+import type { Notebook, NotebookOrder, PageKind } from '../../api/notebook.js';
+import type { NewPageOptions } from '../../board/board-engine.js';
+import { fetchPageUses } from '../../api/lines.js';
+import { isVariablesPage, usesWords, variablesPages } from '../../board/variables-home.js';
 import type { ProjectCommand, ProjectInfo } from '../../api/project.js';
 import {
   ancestorsOf,
@@ -86,6 +89,7 @@ import { ProjectMenu } from './project-menu.js';
 import {
   BoardKindIcon,
   FolderIcon,
+  VariablesKindIcon,
   NewFolderIcon,
   TreeFoldIcon,
   TreeMoreIcon,
@@ -121,7 +125,9 @@ export const SAVE_WORDS: Record<SaveState, string> = {
 export interface PageTreeHandlers {
   openPage: (id: number) => void;
   addSection: (parent?: number) => void;
-  addPage: (section: number, parent?: number) => void;
+  addPage: (section: number, parent?: number, options?: NewPageOptions) => void;
+  /** A variables page's lines moved to another; whether they all went. */
+  moveLines?: (from: number, to: number) => Promise<boolean>;
   renameSection: (id: number, name: string) => void;
   recolourSection: (id: number, colour: number) => void;
   deleteSection: (id: number) => void;
@@ -184,6 +190,8 @@ interface OpenMenu {
   x: number;
   y: number;
   confirming: boolean;
+  // A variables page's lines in use: what the question says (docs/specs/variables-pages.md, 18)
+  uses?: string;
 }
 
 // What was asked for and is awaited from the API: a page (moved after `after` once made) or a
@@ -344,8 +352,13 @@ export function PageTree({
     }
   }, [placing, notebook, on]);
 
-  // A whiteboard made in a folder, under a page or after one; its title then ready to type
-  const addWhiteboard = (section: number, place: { parent?: number; after?: number }): void => {
+  // A whiteboard (or a variables page) made in a folder, under a page or after one; its title then
+  // ready to type
+  const addWhiteboard = (
+    section: number,
+    place: { parent?: number; after?: number },
+    kind: PageKind = 'whiteboard',
+  ): void => {
     setAwaited({
       kind: 'page',
       known: new Set(notebook.pages.map((entry) => entry.id)),
@@ -357,16 +370,27 @@ export function PageTree({
       on.foldPage(place.parent, false);
     }
 
-    on.addPage(section, place.parent);
+    if (kind === 'variables') {
+      on.addPage(section, place.parent, { kind });
+    } else {
+      on.addPage(section, place.parent);
+    }
   };
 
-  // The header's + and N: a whiteboard in the current page's folder, right after it
-  const newWhiteboard = (): void => {
+  // The header's + and N: a whiteboard in the current page's folder, right after it; the same for a
+  // variables page (docs/specs/variables-pages.md, item 1)
+  const newPage = (kind: PageKind): void => {
     const section = newPageFolder(notebook, page);
 
     if (section !== undefined) {
-      addWhiteboard(section, currentFolder === section ? { after: page } : {});
+      addWhiteboard(section, currentFolder === section ? { after: page } : {}, kind);
     }
+  };
+  const newWhiteboard = (): void => {
+    newPage('whiteboard');
+  };
+  const newVariables = (): void => {
+    newPage('variables');
   };
 
   const newFolder = (parent?: number): void => {
@@ -433,13 +457,42 @@ export function PageTree({
     }
   };
 
-  // Deleting a page: at once, or asked first when it holds subpages
+  // Deleting a page: at once, or asked first when it holds subpages, or when it is a variables page
+  // whose lines objects or formulas use (docs/specs/variables-pages.md, item 18)
   const askDelete = (id: number, x: number, y: number): void => {
     if (notebook.pages.length <= 1) {
       return;
     }
 
-    if (notebook.pages.some((other) => other.parent === id)) {
+    const parent = notebook.pages.some((other) => other.parent === id);
+    const doomed = notebook.pages.find((candidate) => candidate.id === id);
+
+    if (isVariablesPage(doomed)) {
+      void fetchPageUses(id).then(
+        (uses) => {
+          const words = usesWords(uses);
+
+          if (words !== undefined || parent) {
+            setMenu({
+              kind: 'page',
+              id,
+              x,
+              y,
+              confirming: true,
+              ...(words ? { uses: words } : {}),
+            });
+          } else {
+            on.deletePage(id);
+          }
+        },
+        () => {
+          setMenu({ kind: 'page', id, x, y, confirming: true });
+        },
+      );
+      return;
+    }
+
+    if (parent) {
       setMenu({ kind: 'page', id, x, y, confirming: true });
     } else {
       on.deletePage(id);
@@ -817,14 +870,35 @@ export function PageTree({
             key: 'question',
             element: (
               <p className="notebook-confirm">
-                Delete “{name}”? Its {String(subpages)}{' '}
-                {subpages === 1 ? 'subpage moves' : 'subpages move'} up a level. Ctrl+Z brings it
-                back.
+                Delete “{name}”?
+                {open.uses !== undefined &&
+                  ` ${open.uses} They keep their last values; the formulas say what is gone.`}
+                {subpages > 0 &&
+                  ` Its ${String(subpages)} ${subpages === 1 ? 'subpage moves' : 'subpages move'} up a level.`}{' '}
+                Ctrl+Z brings it back.
               </p>
             ),
           },
+          // Its lines kept elsewhere first, when they are in use
+          ...(open.uses !== undefined && on.moveLines
+            ? variablesPages(notebook)
+                .filter((other) => other.id !== target.id)
+                .map((other) =>
+                  item(
+                    `Move its lines to “${other.title === '' ? DEFAULT_PAGE_TITLE : other.title}”, then delete`,
+                    <VariablesKindIcon />,
+                    () => {
+                      void on.moveLines?.(target.id, other.id).then((moved) => {
+                        if (moved) {
+                          on.deletePage(target.id);
+                        }
+                      });
+                    },
+                  ),
+                )
+            : []),
           item(
-            'Delete',
+            open.uses === undefined ? 'Delete' : 'Delete all the same',
             <DeleteIcon />,
             () => {
               on.deletePage(target.id);
@@ -931,6 +1005,7 @@ export function PageTree({
     label: 'Pages',
     entries: [
       item('New whiteboard', <BoardKindIcon />, newWhiteboard, { shortcut: 'N' }),
+      item('New variables page', <VariablesKindIcon />, newVariables),
       item('New folder', <NewFolderIcon />, () => {
         newFolder();
       }),
@@ -969,6 +1044,15 @@ export function PageTree({
       onPick: () => {
         setNewMenu(undefined);
         newWhiteboard();
+      },
+    },
+    {
+      kind: 'item',
+      label: 'Variables',
+      icon: <VariablesKindIcon />,
+      onPick: () => {
+        setNewMenu(undefined);
+        newVariables();
       },
     },
     separator,
@@ -1443,7 +1527,7 @@ function Row({
         />
       ) : (
         <span className="page-tree-kind" aria-hidden="true">
-          <PageIcon size={16} />
+          <PageIcon size={16} kind={row.page.kind} />
         </span>
       )}
       {renaming ? (
