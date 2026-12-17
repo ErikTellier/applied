@@ -17,8 +17,9 @@ use crate::diagrams::{
     DIAGRAMS_TITLE, Diagrams, MEETING_INSIDE, SKETCH_INSIDE, WELCOME_INSIDE, diagram_board,
 };
 use crate::gallery_photos::{PHOTOS, photo};
+use crate::gallery_steps::Drawing;
 use crate::images::{decode_picture, keep_picture};
-use crate::notebook::pages_for_cards;
+use crate::notebook::{pages_for_cards, update_page};
 use crate::store::{BoardSummary, replace_bricks, write_title};
 
 /// The meta key holding the fingerprint of the gallery a board was seeded with.
@@ -28,13 +29,23 @@ pub const GALLERY_KEY: &str = "gallery";
 /// its team's desk, its components and the way through it.
 pub const POC_TITLE: &str = "Visual POC";
 
-/// The title of the page under it, with the use cases of the looks one by one.
+/// The title of the page under it, with the product's phones in the variables' dark values.
+pub const DARK_TITLE: &str = "Northbound, dark";
+
+/// The title of the next page, with the use cases of the looks one by one.
 pub const LOOKS_TITLE: &str = "Looks";
 
-// The calls that draw them: each its page's style, then its changes, their photos named by PHOTOS between
-// braces
+// The calls that draw them, their photos named by PHOTOS between braces: the product's page style, then
+// its steps (gallery_steps.rs) and which of them draw its dark page; the looks' page style, then its
+// changes
 const POC: &str = include_str!("gallery-poc.json");
 const LOOKS: &str = include_str!("gallery-looks.json");
+
+// What draws the photos and runs the steps: a change of either draws another gallery
+const DRAWN_BY: [&str; 2] = [
+    include_str!("gallery_photos.rs"),
+    include_str!("gallery_steps.rs"),
+];
 
 // FNV-1a, 64 bits: a stable hash, the same in every build of the same gallery
 const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
@@ -43,14 +54,27 @@ const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 /// fingerprint
 ///
 /// Args:    diagrams: a gallery
-/// Returns: a hash of all its bricks and arrows, and of the visual proofs of concept's calls, as
-///          SQLite stores an integer
+/// Returns: a hash of all that is seeded, as SQLite stores an integer: its bricks, its arrows and
+///          its pictures, the visual proofs of concept's calls and titles, and the code that paints
+///          their photos and runs their steps
 /// Purpose: telling the gallery a board holds from the one the code draws now
 pub fn fingerprint(diagrams: &Diagrams) -> i64 {
-    let drawn = format!("{:?}{:?}{POC}{LOOKS}", diagrams.bricks, diagrams.arrows);
-    let hash = drawn.bytes().fold(FNV_OFFSET, |hash, byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME)
-    });
+    let drawn = format!(
+        "{:?}{:?}{POC}{LOOKS}{POC_TITLE}{DARK_TITLE}{LOOKS_TITLE}{}",
+        diagrams.bricks,
+        diagrams.arrows,
+        DRAWN_BY.concat()
+    );
+    let pictures = diagrams
+        .pictures
+        .iter()
+        .flat_map(|(file, name)| file.iter().copied().chain(name.bytes()));
+    let hash = drawn
+        .bytes()
+        .chain(pictures)
+        .fold(FNV_OFFSET, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME)
+        });
 
     i64::from_ne_bytes(hash.to_ne_bytes())
 }
@@ -90,26 +114,49 @@ pub fn seed_gallery(
 }
 
 // The visual proofs of concept (docs/specs/mcp-visual-settings.md), pages under the gallery's: a whole
-// product, then under it two screens and the use cases of the looks (docs/specs/inspector-looks.md)
+// product made of variables and prefabs (docs/specs/variables-and-prefabs.md), then under it its phones on
+// a Dark page, and two screens and the use cases of the looks (docs/specs/inspector-looks.md). Drawn as an
+// agent draws them, by the MCP's own tools; they leave no step for the person to undo
 fn visual_pages(connection: &Connection) -> Result<(), DbError> {
-    let poc = visual_page(connection, POC_TITLE, 1, POC)?;
-    visual_page(connection, LOOKS_TITLE, poc, LOOKS)?;
+    let product = with_photos(connection, POC)?;
+    let looks = with_photos(connection, LOOKS)?;
+    let transaction = nested(connection)?;
+    let steps: Vec<&Value> = product["steps"].as_array().into_iter().flatten().collect();
+
+    let poc = styled_page(&transaction, POC_TITLE, 1, &product["style"])?;
+    draw_steps(&transaction, POC_TITLE, poc, &steps, &product["start"])?;
+
+    // The same phones, by the same steps: their variables give the dark values. No tool sets a page to
+    // Dark, so the page's own settings do
+    let dark = &product["dark"];
+    let page = styled_page(&transaction, DARK_TITLE, poc, &dark["style"])?;
+    update_page(&transaction, page, &json!({ "dark": true }))?
+        .map_err(|refused| format!("the gallery's {DARK_TITLE}: {}", refused.message))?;
+    let again: Vec<&Value> = steps
+        .iter()
+        .copied()
+        .filter(|step| {
+            dark["steps"]
+                .as_array()
+                .is_some_and(|names| names.contains(&step["name"]))
+        })
+        .collect();
+    draw_steps(&transaction, DARK_TITLE, page, &again, &dark["start"])?;
+
+    let page = styled_page(&transaction, LOOKS_TITLE, poc, &looks["style"])?;
+    looks_page(&transaction, page, &looks)
+        .map_err(|error| format!("the gallery's {LOOKS_TITLE}: {}", error.0))?;
+
+    transaction.execute("DELETE FROM agent_step", [])?;
+    transaction.commit()?;
 
     Ok(())
 }
 
-// A page drawn as an agent draws one, by the MCP's own tools, from its calls. They leave no step for the
-// person to undo
-fn visual_page(
-    connection: &Connection,
-    title: &str,
-    parent: i64,
-    calls: &str,
-) -> Result<i64, DbError> {
-    let refused = |error: ToolError| DbError::from(format!("the gallery's {title}: {}", error.0));
+// The calls drawing pages, their photos kept as an upload keeps them, then named by their hashes
+fn with_photos(connection: &Connection, calls: &str) -> Result<Value, DbError> {
     let mut calls = calls.to_owned();
 
-    // Its photos kept as an upload keeps them, then named by their hashes in the calls
     for name in PHOTOS {
         let place = format!("{{{name}}}");
 
@@ -121,35 +168,63 @@ fn visual_page(
         }
     }
 
-    let mut calls: Value = serde_json::from_str(&calls)?;
-    let transaction = nested(connection)?;
-    let made = create_page_tool(&transaction, &json!({ "title": title, "parent": parent }))
-        .map_err(refused)?;
-    calls["style"]["page"] = made["page"].clone();
-    set_page_style(&transaction, &calls["style"]).map_err(refused)?;
-    let drawn = edit_whiteboard(
-        &transaction,
-        &json!({ "page": made["page"], "changes": calls["changes"] }),
-    )
-    .map_err(refused)?;
+    Ok(serde_json::from_str(&calls)?)
+}
 
-    // Then a change to a brick it drew: the search bar made wider, for its pins to place what it holds
-    if let Some(key) = calls["later"]["key"].as_str() {
-        let mut change = calls["later"]["change"].clone();
-        change["id"] = drawn["ids"][key].clone();
-        edit_whiteboard(
-            &transaction,
-            &json!({ "page": made["page"], "changes": [change] }),
-        )
+// A page made under another, with its style
+fn styled_page(
+    connection: &Connection,
+    title: &str,
+    parent: i64,
+    style: &Value,
+) -> Result<i64, DbError> {
+    let refused = |error: ToolError| DbError::from(format!("the gallery's {title}: {}", error.0));
+    let made = create_page_tool(connection, &json!({ "title": title, "parent": parent }))
         .map_err(refused)?;
-    }
-
-    transaction.execute("DELETE FROM agent_step", [])?;
-    transaction.commit()?;
+    let mut style = style.clone();
+    style["page"] = made["page"].clone();
+    set_page_style(connection, &style).map_err(refused)?;
 
     made["page"]
         .as_i64()
         .ok_or_else(|| DbError::from(format!("the gallery's {title}: no page made")))
+}
+
+// Steps drawn on a page, then the screen its Play starts from
+fn draw_steps(
+    connection: &Connection,
+    title: &str,
+    page: i64,
+    steps: &[&Value],
+    start: &Value,
+) -> Result<(), DbError> {
+    let mut drawing = Drawing::new(connection, page);
+
+    for step in steps {
+        drawing.draw(step).map_err(|error| {
+            let name = step["name"].as_str().or(step["tool"].as_str());
+            format!("the gallery's {title}, {}: {}", name.unwrap_or(""), error.0)
+        })?;
+    }
+
+    drawing.start(start.as_str().unwrap_or(""))
+}
+
+// The looks drawn in one call, then a change to a brick it drew: the search bar made wider, for its
+// pins to place what it holds
+fn looks_page(connection: &Connection, page: i64, calls: &Value) -> Result<(), ToolError> {
+    let drawn = edit_whiteboard(
+        connection,
+        &json!({ "page": page, "changes": calls["changes"] }),
+    )?;
+
+    if let Some(key) = calls["later"]["key"].as_str() {
+        let mut change = calls["later"]["change"].clone();
+        change["id"] = drawn["ids"][key].clone();
+        edit_whiteboard(connection, &json!({ "page": page, "changes": [change] }))?;
+    }
+
+    Ok(())
 }
 
 // The notebook's own pages (diagrams.rs) in a section of their own, "Notes", after the diagrams:

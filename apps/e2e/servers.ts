@@ -171,6 +171,18 @@ export function seedBoard(
   );
 }
 
+/**
+ * seedGallery
+ *
+ * Args:    on: the stand whose board to fill with the diagrams' gallery (`--kind diagrams`)
+ * Returns: once the file holds it, its server still running
+ * Purpose: the board a spec of the gallery plays on; the spec gives its worker's board back with
+ * seedBoard(E2E_SQUARES)
+ */
+export function seedGallery(on: Stand = E2E): void {
+  execFileSync(SERVER, ['seed', '--db', on.database, '--kind', 'diagrams'], { stdio: 'ignore' });
+}
+
 function seedArgs(
   on: Stand,
   count: number,

@@ -3,18 +3,22 @@
 // holding an older gallery (another fingerprint, or none but the gallery's title) is seeded
 // again; any other board is never touched. Its notebook: each diagram a subpage of the gallery's
 // page, the pages lifted past the depth listed after the page holding their card, and a Notes
-// section of its own.
+// section of its own. Its product, "Northbound" (docs/specs/variables-and-prefabs.md, acceptance
+// criterion 5): made of variables and prefabs, a Dark page, and phones linked from the first
+// screen to the last.
 
 mod common;
 
 use applied_server::agents::board::read_whiteboard;
 use applied_server::diagrams::{DIAGRAMS_TITLE, diagram_board};
 use applied_server::gallery::{
-    GALLERY_KEY, Gallery, LOOKS_TITLE, POC_TITLE, fingerprint, forget_gallery,
+    DARK_TITLE, GALLERY_KEY, Gallery, LOOKS_TITLE, POC_TITLE, fingerprint, forget_gallery,
     keep_gallery_current, seed_gallery,
 };
+use applied_server::play::read_play;
 use applied_server::seed::generate_bricks;
 use applied_server::store::write_title;
+use applied_server::variables::read_variables;
 use common::{TempBoard, counts};
 use rusqlite::Connection;
 use serde_json::json;
@@ -71,12 +75,22 @@ fn leaves_the_latest_gallery_as_it_is_with_the_edits_made_on_it() {
     assert_eq!(counts(&connection), before);
 }
 
-// How many bricks the visual proofs of concept draw: the product's, and the looks'
-const POC_BRICKS: usize = 739;
-const LOOKS_BRICKS: usize = 92;
+// How many objects the visual proofs of concept draw, a copy being one: the product's, its Dark
+// page's, and the looks'
+const POC_OBJECTS: usize = 656;
+const DARK_OBJECTS: usize = 212;
+const LOOKS_OBJECTS: usize = 92;
+
+const PHONES: [&str; 5] = [
+    "Discover",
+    "Journey",
+    "Dates",
+    "Boarding pass",
+    "On the way",
+];
 
 // The bricks of a seeded page, with its background; each brick but its screens, named in `screens`, lies
-// in the frame that holds it
+// in the frame that holds it, or past the bottom of one that scrolls
 fn visual_page(
     connection: &Connection,
     title: &str,
@@ -116,7 +130,9 @@ fn visual_page(
         for (at, size) in [("x", "width"), ("y", "height")] {
             assert!(side(brick, at) >= side(frame, at), "{brick}");
             assert!(
-                side(brick, at) + side(brick, size) <= side(frame, at) + side(frame, size) + 0.1,
+                (at == "y" && frame["scroll"] == json!("vertical"))
+                    || side(brick, at) + side(brick, size)
+                        <= side(frame, at) + side(frame, size) + 0.1,
                 "{brick} past {frame}"
             );
         }
@@ -134,28 +150,26 @@ fn draws_the_visual_proofs_of_concept_through_the_agents_tools() {
     seed_gallery(&mut connection, &mut |_, _| {}).expect("seeded");
 
     // A product whole: its website, its app, its team's desk, its components and the way through it
-    let (background, bricks) = visual_page(
-        &connection,
-        POC_TITLE,
-        &[
-            "Website",
-            "Discover",
-            "Journey",
-            "Dates",
-            "Boarding pass",
-            "On the way",
-            "Operations",
-            "Components",
-            "From the idea to the letter home",
-        ],
-    );
+    let others = [
+        "Website",
+        "Operations",
+        "Components",
+        "From the idea to the letter home",
+        "Prefabs",
+    ];
+    let (background, bricks) =
+        visual_page(&connection, POC_TITLE, &[&others[..], &PHONES].concat());
     assert_eq!(background, json!("#E9E5DE"));
-    assert_eq!(bricks.len(), POC_BRICKS);
+    assert_eq!(bricks.len(), POC_OBJECTS);
+
+    let (background, bricks) = visual_page(&connection, DARK_TITLE, &PHONES);
+    assert_eq!(background, json!("#060B12"));
+    assert_eq!(bricks.len(), DARK_OBJECTS);
 
     let (background, bricks) =
         visual_page(&connection, LOOKS_TITLE, &["Dashboard", "Sign in", "Looks"]);
     assert_eq!(background, json!("#EEF1F6"));
-    assert_eq!(bricks.len(), LOOKS_BRICKS);
+    assert_eq!(bricks.len(), LOOKS_OBJECTS);
 
     // Its button and its input field are single bricks, a grey line around a dark text
     // (docs/specs/stroke-colour.md)
@@ -177,8 +191,34 @@ fn draws_the_visual_proofs_of_concept_through_the_agents_tools() {
 #[test]
 fn seeds_an_older_gallery_again() {
     let gallery = diagram_board();
-    // With the visual proofs of concept's
-    let count = i64::try_from(gallery.bricks.x.len() + POC_BRICKS + LOOKS_BRICKS).expect("count");
+    // What a new board seeded with the gallery holds, and nothing left of the older one: its
+    // variables, its links and the screen its Play started from were other bricks' and colours'
+    let held = |connection: &Connection| -> Vec<i64> {
+        [
+            "brick",
+            "variable",
+            "colour",
+            "brick_link",
+            "brick_action",
+            "play_start",
+            "prefab",
+            "prefab_original",
+            "prefab_part",
+        ]
+        .iter()
+        .map(|table| {
+            connection
+                .query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+                    row.get(0)
+                })
+                .expect("counted")
+        })
+        .collect()
+    };
+    let fresh = TempBoard::new();
+    let mut fresh = fresh.migrated();
+    seed_gallery(&mut fresh, &mut |_, _| {}).expect("seeded");
+    let fresh = held(&fresh);
 
     // Seeded by older code: another fingerprint
     let board = TempBoard::seeded(&generate_bricks(40, 1), &[]);
@@ -193,8 +233,18 @@ fn seeds_an_older_gallery_again() {
         keep_gallery_current(&mut connection, &mut |_, _| {}).expect("keep"),
         Gallery::Refreshed(_)
     ));
-    assert_eq!(counts(&connection).0, count);
+    assert_eq!(held(&connection), fresh);
     assert_eq!(kept(&connection), Some(fingerprint(&gallery)));
+
+    // The gallery over an older one that had its variables, prefabs and links too
+    connection
+        .execute("UPDATE meta SET value = 42 WHERE key = ?1", [GALLERY_KEY])
+        .expect("meta");
+    assert!(matches!(
+        keep_gallery_current(&mut connection, &mut |_, _| {}).expect("keep"),
+        Gallery::Refreshed(_)
+    ));
+    assert_eq!(held(&connection), fresh);
 
     // Seeded before the fingerprint was kept: the gallery's title alone
     let board = TempBoard::seeded(&generate_bricks(40, 1), &[]);
@@ -204,7 +254,7 @@ fn seeds_an_older_gallery_again() {
         keep_gallery_current(&mut connection, &mut |_, _| {}).expect("keep"),
         Gallery::Refreshed(_)
     ));
-    assert_eq!(counts(&connection).0, count);
+    assert_eq!(held(&connection), fresh);
 }
 
 #[test]
@@ -255,7 +305,8 @@ fn makes_each_diagram_a_subpage_and_lists_a_lifted_page_after_its_holder() {
     assert_eq!(after("Order service"), "orders table");
     assert_eq!(after("Shop platform"), "API");
     assert_eq!(after("API"), "Pricing");
-    assert_eq!(after(POC_TITLE), LOOKS_TITLE);
+    assert_eq!(after(POC_TITLE), DARK_TITLE);
+    assert_eq!(after(DARK_TITLE), LOOKS_TITLE);
     assert_eq!(
         pages
             .iter()
@@ -272,4 +323,161 @@ fn makes_each_diagram_a_subpage_and_lists_a_lifted_page_after_its_holder() {
             .collect::<Vec<_>>(),
         ["Welcome", "Meeting notes", "Sketchbook"]
     );
+}
+
+// The links of Play on a page, as GET /v1/play gives them: the link, the screen its object is on,
+// and the screen it goes to, both by title
+fn links_on(connection: &Connection, title: &str) -> Vec<(serde_json::Value, String, String)> {
+    let play = read_play(connection).expect("play");
+    let page = page_of(connection, title);
+    let text = |id: i64| -> String {
+        connection
+            .query_row("SELECT text FROM brick WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })
+            .expect("a brick")
+    };
+    let screen = |brick: i64| -> i64 {
+        connection
+            .query_row(
+                "WITH RECURSIVE up(id, parent) AS (
+                   SELECT id, parent FROM brick WHERE id = ?1
+                   UNION ALL SELECT b.id, b.parent FROM brick b JOIN up ON b.id = up.parent)
+                 SELECT id FROM up WHERE parent IS NULL",
+                [brick],
+                |row| row.get(0),
+            )
+            .expect("its screen")
+    };
+
+    play["links"]
+        .as_array()
+        .expect("links")
+        .iter()
+        .filter(|link| link["page"] == json!(page))
+        .map(|link| {
+            let from = text(screen(link["brick"].as_i64().expect("a brick")));
+            let to = link["target"].as_i64().map_or(String::new(), text);
+            (link.clone(), from, to)
+        })
+        .collect()
+}
+
+fn page_of(connection: &Connection, title: &str) -> i64 {
+    connection
+        .query_row("SELECT id FROM page WHERE title = ?1", [title], |row| {
+            row.get(0)
+        })
+        .expect("its page")
+}
+
+// Acceptance criterion 5 of docs/specs/variables-and-prefabs.md
+#[test]
+fn makes_the_product_of_variables_and_prefabs_with_a_dark_page() {
+    let board = TempBoard::new();
+    let mut connection = board.migrated();
+    seed_gallery(&mut connection, &mut |_, _| {}).expect("seeded");
+    let count = |sql: &str| -> i64 {
+        connection
+            .query_row(sql, [], |row| row.get(0))
+            .expect("counted")
+    };
+
+    // The brand's colours with their dark values, and numbers and text styles the objects follow
+    let variables = read_variables(&connection).expect("variables");
+    for name in ["Brand/Main", "Text/Main", "Surface/Page", "Surface/Card"] {
+        assert!(
+            variables
+                .iter()
+                .any(|one| one.name == name && one.page.is_none() && one.dark.is_some()),
+            "{name}"
+        );
+    }
+    let button = variables
+        .iter()
+        .find(|one| one.name == "Type/Button")
+        .expect("a text style");
+    assert_eq!(
+        button.json()["value"],
+        json!({ "font": 8, "size": 16.0, "lineHeight": 0 }),
+        "semibold"
+    );
+    assert!(count("SELECT count(*) FROM brick_link") > 100);
+
+    // A button with its kinds and states, and copies of each prefab placed
+    let originals = count(
+        "SELECT count(*) FROM prefab_original o JOIN prefab p ON p.id = o.prefab
+         WHERE p.name = 'Button'",
+    );
+    assert_eq!(originals, 5);
+    for prefab in ["Button", "Icon button", "Tab bar", "Chip", "Place row"] {
+        let (_, bricks) = visual_page(&connection, DARK_TITLE, &PHONES);
+        assert!(
+            bricks
+                .iter()
+                .any(|brick| brick["copy"]["prefab"] == json!(prefab)),
+            "{prefab} placed on the dark page"
+        );
+    }
+
+    let dark: Vec<String> = connection
+        .prepare("SELECT title FROM page WHERE dark = 1")
+        .expect("prepared")
+        .query_map([], |row| row.get(0))
+        .expect("read")
+        .collect::<Result<_, _>>()
+        .expect("rows");
+    assert_eq!(dark, [DARK_TITLE]);
+}
+
+#[test]
+fn links_the_phones_from_the_first_screen_to_the_last_and_back() {
+    let board = TempBoard::new();
+    let mut connection = board.migrated();
+    seed_gallery(&mut connection, &mut |_, _| {}).expect("seeded");
+
+    for title in [POC_TITLE, DARK_TITLE] {
+        let links = links_on(&connection, title);
+        let goes = |from: &str, to: &str| {
+            links
+                .iter()
+                .any(|(link, a, b)| link["event"] == json!("press") && a == from && b == to)
+        };
+
+        for pair in PHONES.windows(2) {
+            assert!(
+                goes(pair[0], pair[1]),
+                "{title}: {} to {}",
+                pair[0],
+                pair[1]
+            );
+        }
+        assert!(goes("On the way", "Discover"), "{title}: around again");
+
+        for screen in ["Journey", "Dates"] {
+            assert!(
+                links
+                    .iter()
+                    .any(|(link, from, _)| link["action"] == json!("back") && from == screen),
+                "{title}: a way back from {screen}"
+            );
+        }
+        assert!(
+            links
+                .iter()
+                .all(|(link, _, _)| link["broken"] != json!(true))
+        );
+
+        // Play starts from the first phone
+        let start = read_play(&connection).expect("play")["starts"]
+            [page_of(&connection, title).to_string()]
+        .as_i64()
+        .expect("a start");
+        let text: String = connection
+            .query_row("SELECT text FROM brick WHERE id = ?1", [start], |row| {
+                row.get(0)
+            })
+            .expect("a screen");
+        assert_eq!(text, PHONES[0]);
+    }
 }

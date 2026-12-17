@@ -466,3 +466,36 @@ fn agents_set_and_read_variables_and_draw_with_them_by_name() {
         assert!(refused);
     });
 }
+
+#[test]
+fn agents_give_a_text_style_its_font_and_size_as_they_give_a_texts() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let mode = send_json(&app, "PUT", "/v1/agents", &json!({ "mode": "write" })).await;
+        assert_eq!(mode.status, StatusCode::OK);
+
+        let style = json!({ "font": { "family": "Source Serif 4", "weight": 700 }, "textSize": 28,
+                            "lineHeight": 120 });
+        let given =
+            json!({ "variables": [{ "name": "Type/Title", "kind": "textStyle", "value": style }] });
+        ok(&app, "set_variables", given).await;
+        let read = ok(&app, "read_variables", json!({})).await;
+        assert_eq!(
+            named(&read["variables"], "Type/Title")["value"],
+            json!({ "font": { "family": "Source Serif 4", "weight": 700 }, "textSize": 28.0,
+                    "lineHeight": 120 })
+        );
+
+        // A weight there is none of is refused, not left out
+        let (refused, message) = tool(
+            &app,
+            "set_variables",
+            json!({ "variables": [{ "name": "Type/Title", "kind": "textStyle",
+                                    "value": { "font": { "weight": 650 }, "textSize": 28 } }] }),
+        )
+        .await;
+        assert!(refused);
+        assert!(message.to_string().contains("font.weight"), "{message}");
+    });
+}

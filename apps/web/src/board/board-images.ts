@@ -33,6 +33,7 @@ import {
 } from 'pixi.js';
 import { LIVE_INSTANCE_BYTES } from './board-bricks.js';
 import { PictureFills, type FilledBox } from './board-picture-fills.js';
+import type { ClipTable } from './clips.js';
 import { clippedFragment, clippedVertex, clipResources } from './clips-glsl.js';
 import { DEPTH_GLSL } from './depth.js';
 import {
@@ -257,6 +258,8 @@ export class BoardImages {
   private readonly ratios = new Map<string, number>();
   // The part shown of the picture being drawn, reused
   private readonly part: PicturePart = { centreX: 0.5, centreY: 0.5, x: 1, y: 1, flip: 0 };
+  // Where each slot of the frames is drawn: moved from where it lies by a scroll of Play
+  private clips: ClipTable | undefined;
   // The frame's view, for the walk: the visible rect from the origin, the scale in device pixels
   // and the view's centre from the origin
   private left = 0;
@@ -321,6 +324,7 @@ export class BoardImages {
     this.texturedCount = 0;
     this.fills.begin();
     this.cache.begin();
+    this.clips = live.clips;
 
     for (const { cx, cy } of squares) {
       const chunk = live.chunkAt(cx, cy);
@@ -505,21 +509,24 @@ export class BoardImages {
       return undefined;
     }
 
+    const shift = this.clips?.shiftOf(item.clip);
     const distance = Math.hypot(
-      item.x + item.width / 2 - this.centreX,
-      item.y + item.height / 2 - this.centreY,
+      item.x + (shift?.x ?? 0) + item.width / 2 - this.centreX,
+      item.y + (shift?.y ?? 0) + item.height / 2 - this.centreY,
     );
     return this.cache.want(item.hash, levelFor(side), distance);
   }
 
-  // Whether a picture's box, turned, may be in the view
+  // Whether a picture's box, turned, may be in the view, where Play's scroll draws it
+  // (docs/specs/variables-and-prefabs.md, item 37)
   private inView(item: ImageItem): boolean {
     // The circle holding the brick turned, against the view
     const halfX = item.width / 2;
     const halfY = item.height / 2;
     const reach = Math.hypot(halfX, halfY);
-    const cx = item.x + halfX;
-    const cy = item.y + halfY;
+    const shift = this.clips?.shiftOf(item.clip);
+    const cx = item.x + halfX + (shift?.x ?? 0);
+    const cy = item.y + halfY + (shift?.y ?? 0);
 
     return (
       cx + reach >= this.left &&
