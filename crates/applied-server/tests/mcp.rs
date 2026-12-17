@@ -152,7 +152,7 @@ fn refuses_agents_until_let_in_and_keeps_read_only_to_reading() {
             .iter()
             .filter_map(|tool| tool["name"].as_str())
             .collect();
-        assert_eq!(names.len(), 12);
+        assert_eq!(names.len(), 15);
         assert!(names.contains(&"edit_whiteboard"));
         assert!(names.contains(&"draw_diagram"));
 

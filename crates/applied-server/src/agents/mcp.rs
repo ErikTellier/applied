@@ -15,7 +15,8 @@ use super::layout_args;
 use super::looks;
 use super::text_looks::text_looks_schema;
 use super::{
-    AgentMode, ToolError, ToolResult, board, diagram, effects, page_style, pictures, tools, visual,
+    AgentMode, ToolError, ToolResult, board, diagram, effects, page_style, pictures, remarks,
+    tools, visual,
 };
 use crate::http::{App, lock};
 use applied_contracts::brick::{FONT_FAMILIES, FONT_WEIGHTS, MAX_NAME_LENGTH};
@@ -50,7 +51,9 @@ first (background, colours, text styles), then a frame for the screen and frames
 brick added into its frame by the frame's key, sized fixed, hug or fill (one that only arranges takes stroke \"none\" and opacity 0), and given a name for what it is (Header, \
 Search field, Save button), which the person reads in the layers. color is a brick's text and, \
 unless stroke.color says another, its border: a button or an input field with a grey line and a dark text is one box with both. Then \
-read_whiteboard to check the boxes it gave.";
+read_whiteboard to check the boxes it gave.\n\
+read_whiteboard gives the remarks left on what it reads (by the person or an agent, with the object they are on): when asked to \
+go through them, deal with each, answer it with answer_remark and mark it done with finish_remark.";
 
 /// Tool
 ///
@@ -67,7 +70,7 @@ pub struct Tool {
 /// TOOLS
 ///
 /// Usage:  every tool, in the order the list gives them: those that read, then those that write.
-pub const TOOLS: [Tool; 12] = [
+pub const TOOLS: [Tool; 15] = [
     Tool {
         name: "outline",
         title: "Project outline",
@@ -378,6 +381,63 @@ pub const TOOLS: [Tool; 12] = [
                     "x": { "type": "number" }, "y": { "type": "number" },
                 },
                 "required": ["page", "card"],
+                "additionalProperties": false,
+            })
+        },
+    },
+    Tool {
+        name: "add_remark",
+        title: "Leave a remark",
+        description: "A remark left on a brick, an arrow or a place of a whiteboard: what it should do, or what is wrong with it. The person sees a small mark on it and reads it there. It says it is an agent's.",
+        writes: true,
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "page": { "type": "integer", "description": "The whiteboard's page id." },
+                    "brick": { "type": "integer", "description": "The brick it is on." },
+                    "arrow": { "type": "integer", "description": "Or the arrow it is on." },
+                    "x": { "type": "number", "description": "Or the place it is on, in the page's coordinates, with y." },
+                    "y": { "type": "number" },
+                    "text": { "type": "string", "maxLength": 2000 },
+                    "author": { "type": "string", "maxLength": 60, "description": "The name it is signed with; Agent by default." },
+                },
+                "required": ["page", "text"],
+                "additionalProperties": false,
+            })
+        },
+    },
+    Tool {
+        name: "answer_remark",
+        title: "Answer a remark",
+        description: "An answer written under a remark (read_whiteboard gives the remarks with the objects they are on): what was done, or a question back.",
+        writes: true,
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "remark": { "type": "integer", "description": "The remark's id." },
+                    "text": { "type": "string", "maxLength": 2000 },
+                    "author": { "type": "string", "maxLength": 60 },
+                },
+                "required": ["remark", "text"],
+                "additionalProperties": false,
+            })
+        },
+    },
+    Tool {
+        name: "finish_remark",
+        title: "Mark a remark done",
+        description: "A remark marked done once it is dealt with: put away, not deleted. done: false opens it again.",
+        writes: true,
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "remark": { "type": "integer", "description": "The remark's id." },
+                    "done": { "type": "boolean", "description": "true by default." },
+                },
+                "required": ["remark"],
                 "additionalProperties": false,
             })
         },
@@ -825,6 +885,9 @@ fn run(connection: &Connection, name: &str, args: &Value, project: &str) -> Tool
         "edit_whiteboard" => board::edit_whiteboard(connection, args),
         "place_page_card" => board::place_page_card(connection, args),
         "set_page_style" => page_style::set_page_style(connection, args),
+        "add_remark" => remarks::add_remark(connection, args),
+        "answer_remark" => remarks::answer_remark(connection, args),
+        "finish_remark" => remarks::finish_remark(connection, args),
         _ => Err(ToolError(format!("Unknown tool: {name}"))),
     }
 }

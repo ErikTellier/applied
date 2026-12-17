@@ -1221,6 +1221,16 @@ pub fn read_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
         })
         .collect();
     let shown = bricks.len() as i64;
+    // The remarks on what is read (docs/specs/variables-and-prefabs.md, item 50); those on a
+    // place with the first part alone, and a frame read gives none
+    let remarks = super::remarks::remarks_read(
+        connection,
+        page.id,
+        &region,
+        &ids,
+        &arrows,
+        (offset == 0 && frame.is_none()).then_some((min, max)),
+    )?;
     let mut answer = json!({
         "page": { "id": page.id, "title": page.title, "style": page_style(connection, page.id)? },
         "total": total,
@@ -1236,6 +1246,12 @@ pub fn read_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
             .map(|((id, arrow), drawn)| arrow_view(*id, arrow, &region, drawn.as_ref(), &paints))
             .collect::<Vec<_>>(),
     });
+
+    if !remarks.is_empty()
+        && let Some(record) = answer.as_object_mut()
+    {
+        record.insert("remarks".into(), json!(remarks));
+    }
 
     if offset + limit < total
         && let Some(record) = answer.as_object_mut()
