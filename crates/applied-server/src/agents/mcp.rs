@@ -16,7 +16,7 @@ use super::looks;
 use super::text_looks::text_looks_schema;
 use super::{
     AgentMode, ToolError, ToolResult, board, diagram, effects, page_style, pictures, prefab_tools,
-    tools, variables, visual,
+    remarks, tools, variables, visual,
 };
 use crate::http::{App, lock};
 use applied_contracts::brick::{FONT_FAMILIES, FONT_WEIGHTS, MAX_NAME_LENGTH};
@@ -60,7 +60,9 @@ machine), make a kit: draw each piece once, make_prefab of it, then place copies
 or draw_diagram, giving each copy its texts, hidden bricks and variant by the names of the original's bricks. Change the \
 original to change every copy; read_whiteboard shows a copy as one object with what it changed, and opens it when asked.\n\
 Before a large change (several screens or pages redrawn, a page replaced whole, many objects deleted), call save_version with a \
-name saying what comes next, so the person can go back to the project as it was.";
+name saying what comes next, so the person can go back to the project as it was.\n\
+read_whiteboard gives the remarks left on what it reads (by the person or an agent, with the object they are on): when asked to \
+go through them, deal with each, answer it with answer_remark and mark it done with finish_remark.";
 
 /// Tool
 ///
@@ -77,7 +79,7 @@ pub struct Tool {
 /// TOOLS
 ///
 /// Usage:  every tool, in the order the list gives them: those that read, then those that write.
-pub const TOOLS: [Tool; 17] = [
+pub const TOOLS: [Tool; 20] = [
     Tool {
         name: "outline",
         title: "Project outline",
@@ -476,6 +478,63 @@ pub const TOOLS: [Tool; 17] = [
                     "name": { "type": "string", "maxLength": 100, "description": "What the version is before, in a few words." },
                 },
                 "required": ["name"],
+                "additionalProperties": false,
+            })
+        },
+    },
+    Tool {
+        name: "add_remark",
+        title: "Leave a remark",
+        description: "A remark left on a brick, an arrow or a place of a whiteboard: what it should do, or what is wrong with it. The person sees a small mark on it and reads it there. It says it is an agent's.",
+        writes: true,
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "page": { "type": "integer", "description": "The whiteboard's page id." },
+                    "brick": { "type": "integer", "description": "The brick it is on." },
+                    "arrow": { "type": "integer", "description": "Or the arrow it is on." },
+                    "x": { "type": "number", "description": "Or the place it is on, in the page's coordinates, with y." },
+                    "y": { "type": "number" },
+                    "text": { "type": "string", "maxLength": 2000 },
+                    "author": { "type": "string", "maxLength": 60, "description": "The name it is signed with; Agent by default." },
+                },
+                "required": ["page", "text"],
+                "additionalProperties": false,
+            })
+        },
+    },
+    Tool {
+        name: "answer_remark",
+        title: "Answer a remark",
+        description: "An answer written under a remark (read_whiteboard gives the remarks with the objects they are on): what was done, or a question back.",
+        writes: true,
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "remark": { "type": "integer", "description": "The remark's id." },
+                    "text": { "type": "string", "maxLength": 2000 },
+                    "author": { "type": "string", "maxLength": 60 },
+                },
+                "required": ["remark", "text"],
+                "additionalProperties": false,
+            })
+        },
+    },
+    Tool {
+        name: "finish_remark",
+        title: "Mark a remark done",
+        description: "A remark marked done once it is dealt with: put away, not deleted. done: false opens it again.",
+        writes: true,
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "remark": { "type": "integer", "description": "The remark's id." },
+                    "done": { "type": "boolean", "description": "true by default." },
+                },
+                "required": ["remark"],
                 "additionalProperties": false,
             })
         },
@@ -967,6 +1026,9 @@ fn run(connection: &Connection, name: &str, args: &Value, project: &str) -> Tool
         "set_page_style" => page_style::set_page_style(connection, args),
         "make_prefab" => prefab_tools::make_prefab_tool(connection, args),
         "list_prefabs" => prefab_tools::list_prefabs_tool(connection),
+        "add_remark" => remarks::add_remark(connection, args),
+        "answer_remark" => remarks::answer_remark(connection, args),
+        "finish_remark" => remarks::finish_remark(connection, args),
         _ => Err(ToolError(format!("Unknown tool: {name}"))),
     }
 }

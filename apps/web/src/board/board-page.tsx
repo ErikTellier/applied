@@ -59,6 +59,7 @@ import type { ShownInspector } from './inspector-state.js';
 import type { PrefabState } from './prefab-actions.js';
 import type { ShellState, Tool } from './shell-store.js';
 import { StatsOverlay } from './stats-overlay.js';
+import { RemarkLayer, RemarkList } from '../ui/remarks.js';
 
 // The shell's inspector and Ctrl+K's palette, loaded on first use, so the first script does not
 // grow (docs/specs/whiteboard-shell.md, Technical requirements)
@@ -967,6 +968,8 @@ function Shell({
             {cardDrop && <CardDropTile drop={cardDrop} />}
             {/* Play's bar (docs/specs/variables-and-prefabs.md, item 34) */}
             {engine && <PlayBar play={engine.play} />}
+            {/* The remarks' marks and cards (docs/specs/variables-and-prefabs.md, step 7) */}
+            {engine && !hidden && <RemarkLayer engine={engine} />}
             {engine && shell && (
               <ZoomMenu
                 zoom={shell.zoom}
@@ -1132,6 +1135,7 @@ function Shell({
                       : undefined
                   }
                   onHide={toggleInspector}
+                  remarks={<RemarkList engine={engine} />}
                   hiddenCount={shell.hidden}
                   onShowHidden={() => {
                     engine.showHidden();

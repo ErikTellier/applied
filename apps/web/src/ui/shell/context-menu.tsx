@@ -3,8 +3,9 @@
 // shell's `contextMenu`) or by the selection bar's "More". On a selection: Cut, Copy, Paste,
 // Duplicate · Select layer (what lay under the right-click, docs/specs/variables-and-prefabs.md,
 // item 4) · Bring to front, Send to back and the Order submenu · Group or Ungroup, Lock or
-// Unlock, Hide or Show, and Rename from a row of the layers · Move to a new page · Delete, in red. On the empty board: Paste, Select all, Zoom to
-// fit. Each with its key on the right, as the engine's keys have it. Drawn by the lists' menu
+// Unlock, Hide or Show, and Rename from a row of the layers, Add remark · Move to a new page ·
+// Delete, in red. On the empty board: Paste, Select all, Zoom to fit · Add remark (item 43).
+// Each with its key on the right, as the engine's keys have it. Drawn by the lists' menu
 // (list-menu.tsx): its keyboard, its submenus, kept inside the window, the browser's own menu
 // never shown over it.
 import type { ReactElement } from 'react';
@@ -16,6 +17,7 @@ import { ORDER_ENTRIES } from '../inspector/index.js';
 import { HideIcon, RenameIcon, ShowIcon } from '../icons.js';
 import { ListMenu, type MenuEntry } from '../list-menu.js';
 import { kindOfObject } from './layers-row.js';
+import { RemarkIcon } from '../remark-icons.js';
 import {
   CopyMenuIcon,
   CutMenuIcon,
@@ -60,6 +62,7 @@ export type ContextMenuEngine = Pick<
   | 'fitAll'
   | 'closeContextMenu'
   | 'focus'
+  | 'addRemark'
 >;
 
 /**
@@ -138,6 +141,8 @@ export function ContextMenu({
           paste,
           item('Select all', <SelectAllIcon />, 'Ctrl+A', engine.selectAll),
           item('Zoom to fit', <ZoomFitIcon />, 'Shift+1', engine.fitAll),
+          { kind: 'separator' },
+          item('Add remark', <RemarkIcon />, 'Ctrl+Alt+M', engine.addRemark),
         ]
       : selectionEntries(engine, state, item, paste, toClipboard, at.onRename);
 
@@ -244,6 +249,7 @@ function selectionEntries(
       ? item('Show', <ShowIcon />, 'Ctrl+Shift+H', engine.toggleHide)
       : item('Hide', <HideIcon />, 'Ctrl+Shift+H', engine.toggleHide),
     ...(onRename ? [item('Rename', <RenameIcon />, 'F2', onRename)] : []),
+    item('Add remark', <RemarkIcon />, 'Ctrl+Alt+M', engine.addRemark),
     { kind: 'separator' },
     item('Move to a new page', <NewPageMenuIcon />, 'Ctrl+Alt+F', () => {
       engine.portalAction('make');

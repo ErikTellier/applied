@@ -222,6 +222,16 @@ pub fn api_routes() -> Router<Arc<App>> {
         .route("/v1/pages/{id}", patch(page_update).delete(page_delete))
         .route("/v1/pages/{id}/layers", get(layer_rows))
         .route("/v1/pages/{id}/layers/{what}", get(layer_facts))
+        // The remarks (docs/specs/variables-and-prefabs.md, step 7)
+        .route(
+            "/v1/pages/{id}/remarks",
+            get(crate::remarks::remarks_get).post(crate::remarks::remarks_post),
+        )
+        .route(
+            "/v1/remarks/{id}",
+            patch(crate::remarks::remark_patch).delete(crate::remarks::remark_delete),
+        )
+        .route("/v1/remarks/carry", post(crate::remarks::remarks_carry))
         .route("/v1/notebook/order", put(order))
         .route("/v1/project", get(project))
         .route("/v1/project/{action}", post(project_action))

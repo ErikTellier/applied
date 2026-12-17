@@ -18,6 +18,7 @@ import type { BoardPlay } from '../../src/board/board-play.js';
 const PLAY_STATE = { playing: false, size: 'fit', canBack: false };
 import { History } from '../../src/board/history.js';
 import { InspectorStore } from '../../src/board/inspector-state.js';
+import { RemarkStore } from '../../src/board/remarks.js';
 import { LiveLayer } from '../../src/board/live-layer.js';
 import { Pencil } from '../../src/board/pencil.js';
 import { Selection } from '../../src/board/selection.js';
@@ -220,6 +221,15 @@ function fakeEngine(): BoardEngine {
       setLink: vi.fn(),
       setFirst: vi.fn(),
     } as unknown as BoardPlay,
+    remarks: new RemarkStore({
+      page: () => 1,
+      boxOf: () => undefined,
+      arrowMiddle: () => undefined,
+      idOf: () => undefined,
+      resolve: (key) => key,
+    }),
+    addRemark: vi.fn(),
+    showRemark: vi.fn(),
     focus: vi.fn(),
     level: 0,
     stop: vi.fn(),
