@@ -200,7 +200,18 @@ async fn variable_bricks(
             None => None,
         };
 
-        Ok(json!({ "bricks": linked_bricks(&connection, id, region)? }))
+        let bricks = linked_bricks(&connection, id, region)?;
+
+        // Of the whole project: by page too, for the inspector's "Used by"
+        if region.is_none() {
+            let pages: Vec<Value> = crate::variables::uses_by_page(&connection, &bricks)?
+                .into_iter()
+                .map(|(page, count)| json!({ "page": page, "count": count }))
+                .collect();
+            return Ok(json!({ "bricks": bricks, "pages": pages }));
+        }
+
+        Ok(json!({ "bricks": bricks }))
     })
     .await?;
 

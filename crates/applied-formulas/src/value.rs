@@ -25,13 +25,20 @@ pub struct Quantity {
 
 /// Over
 ///
-/// Usage:  a test made over a range: its letter, how many cases it has, and the first that fails.
+/// Usage:  a test made over a range: its letter, how many cases it has, the first that fails, the
+/// range's first value, and the cases that fail (MAX_FAILED at most, the first ones), for the grid
+/// that shows them (docs/specs/variables-pages.md, item 9).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Over {
     pub name: String,
     pub cases: i64,
     pub fails: Option<i64>,
+    pub from: i64,
+    pub failed: Vec<i64>,
 }
+
+/// The most failing cases a test over a range keeps.
+pub const MAX_FAILED: usize = 1_000;
 
 /// Test
 ///

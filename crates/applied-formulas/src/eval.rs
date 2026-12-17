@@ -532,7 +532,9 @@ impl<'f> Run<'_, 'f> {
     fn over(&mut self, root: &'f Node, range: &'f Range) -> Result<Value, Fault> {
         let (from, to, cases) = self.bounds(range)?;
         let mut fails = None;
+        let mut failed = Vec::new();
 
+        // Every case is checked, not only up to the first that fails: the grid marks each false one
         for k in from..=to {
             self.letters.push((&range.name, k as f64));
             let value = self.node(root);
@@ -541,8 +543,11 @@ impl<'f> Run<'_, 'f> {
             match value? {
                 Value::Test(test) if test.holds => {}
                 Value::Test(_) => {
-                    fails = Some(k);
-                    break;
+                    fails.get_or_insert(k);
+
+                    if failed.len() < crate::value::MAX_FAILED {
+                        failed.push(k);
+                    }
                 }
                 Value::Number(_) => {
                     return Err(Fault::Refused(
@@ -558,6 +563,8 @@ impl<'f> Run<'_, 'f> {
                 name: range.name.clone(),
                 cases,
                 fails,
+                from,
+                failed,
             }),
         }))
     }

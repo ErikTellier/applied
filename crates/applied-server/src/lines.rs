@@ -503,7 +503,10 @@ impl Engine {
 
                         if let Some(over) = &test.over {
                             value["cases"] = json!(over.cases);
-                            value["fails"] = json!(over.fails);
+                            value["from"] = json!(over.from);
+                            value["letter"] = json!(over.name);
+                            value["first"] = json!(over.fails);
+                            value["fails"] = json!(over.failed);
                         }
                     }
                     Worth::Number(quantity) => {
