@@ -14,7 +14,7 @@
 // text) of size M, empty until written. A tool's settings (docs/specs/whiteboard-shell.md, §4,
 // tool-settings.ts) may change that look and the click's size: a NewBrickStyle laid over it. On a
 // page that snaps to its grid (docs/specs/page-settings.md), a drag's corners land on it, and a
-// click's brick has its top-left corner on it; Alt frees both.
+// click's brick has its top-left corner on it; Ctrl frees both (docs/specs/variables-and-prefabs.md, item 5).
 import {
   ALIGN_CENTER,
   ALIGN_LEFT,
@@ -312,7 +312,7 @@ export class Creation {
     }
 
     const brick = newBrick(gesture.from, input.board, false, gesture.shape, gesture.style);
-    const grid = input.alt ? undefined : this.grid;
+    const grid = input.ctrl === true ? undefined : this.grid;
 
     return grid
       ? {
@@ -326,7 +326,7 @@ export class Creation {
   // The brick a drag draws from the press to the pointer, both on the page's grid when it snaps
   // to it, its sides whole steps that are at least its least side
   private drawn(gesture: Gesture, input: PointerInput): BrickFields {
-    const grid = input.alt ? undefined : this.grid;
+    const grid = input.ctrl === true ? undefined : this.grid;
 
     if (!grid) {
       return newBrick(gesture.from, input.board, true, gesture.shape, gesture.style);

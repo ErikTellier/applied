@@ -78,6 +78,21 @@ export interface ContextMenuAt {
   on: 'selection' | 'board';
   /** The menu of a row of the layers: its Rename (docs/specs/layers-and-modes.md, item 30). */
   onRename?: () => void;
+  /** What lay under the right-click, the front first, for "Select layer"
+   * (docs/specs/variables-and-prefabs.md, item 4): each object's key, kind and label. */
+  layers?: readonly MenuLayer[];
+}
+
+/**
+ * MenuLayer
+ *
+ * Usage:  an object of the context menu's "Select layer": its key, its kind (a brick's shape, or
+ *         'arrow') and its label ('' for its kind's name).
+ */
+export interface MenuLayer {
+  key: string;
+  kind: number | 'arrow';
+  label: string;
 }
 
 /**

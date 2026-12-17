@@ -143,6 +143,7 @@ function fakeEngine(): BoardEngine {
     ungroup: vi.fn(),
     toggleLock: vi.fn(),
     toggleHide: vi.fn(),
+    selectLayer: vi.fn(),
     showHidden: vi.fn(),
     lockedOut: vi.fn(() => false),
     reach: vi.fn(() => Promise.resolve(false)),
