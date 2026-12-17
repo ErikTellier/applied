@@ -87,7 +87,7 @@
     "test": "vitest run",
     "test:cov": "vitest run --coverage",
     "typecheck": "tsc --noEmit",
-    "fixtures": "node scripts/write-fixtures.mjs"
+    "fixtures": "pnpm build && node scripts/write-fixtures.mjs"
   },
   "devDependencies": {
     "@applied/eslint-config": "workspace:*",

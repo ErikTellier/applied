@@ -2,11 +2,15 @@
 // case, the input and what the TypeScript contracts give for it (a chunk's or an arrows
 // snapshot's bytes, a batch of changes or a title checked, or the error's message). The
 // TypeScript tests (test/fixtures.spec.ts) and the Rust ones (crates/applied-contracts/tests)
-// check both sides against them, so neither drifts. Run after `pnpm build` of this package, when a
-// format changes on purpose: `pnpm --filter @applied/contracts fixtures`.
+// check both sides against them, so neither drifts. Run when a format changes on purpose:
+// `pnpm --filter @applied/contracts fixtures`, which builds the package first, as this reads its
+// dist. A case is added here, never in the files: test/write-fixtures.spec.ts fails when they hold
+// one this script would drop.
 import { Buffer } from 'node:buffer';
 import { writeFileSync } from 'node:fs';
-import { URL } from 'node:url';
+import process from 'node:process';
+import { fileURLToPath, pathToFileURL, URL } from 'node:url';
+import * as prettier from 'prettier';
 import { encodeArrows } from '../dist/board.arrow.js';
 import {
   allocateBricks,
@@ -36,7 +40,21 @@ import {
   unpackLayout,
   withSpacing,
 } from '../dist/board.layout.js';
-import { anchorOn, lookDistance, outline, packFreeLook, packLook } from '../dist/board.look.js';
+import {
+  anchorOn,
+  FIGURE_ARROW,
+  FIGURE_CALLOUT,
+  FIGURE_CLOUD,
+  FIGURE_CROSS,
+  FIGURE_CYLINDER,
+  FIGURE_DOCUMENT,
+  FIGURE_STAR,
+  FIGURE_TRIANGLE,
+  lookDistance,
+  outline,
+  packFreeLook,
+  packLook,
+} from '../dist/board.look.js';
 import { parseLines, richPlain, writeLines } from '../dist/board.rich-text.js';
 import { encodeStroke } from '../dist/board.stroke.js';
 import { formatStyle, isStyleMore, parseStyle } from '../dist/board.style-more.js';
@@ -1963,6 +1981,47 @@ const graphCases = [
 // signed distance to it from a handful of points, and each side's anchor moved onto it
 const look = (fields) => packLook({ corners: 0, slant: 0, points: 0, opacity: 0, ...fields });
 const unit = { x: 100, y: 200, width: 200, height: 100 };
+
+// A figure's look (docs/specs/more-shapes.md), and the points its distance is taken from: the
+// centre, then places each kind of outline turns at, from the box's corner
+const figure = (kind, radius) =>
+  packFreeLook({ radius, slant: 0, points: 0, opacity: 100, figure: kind });
+const triangleProbes = (w, h) => [
+  [w / 2, h / 2],
+  [w / 2, -5],
+  [2, 2],
+  [w / 2, h - 1],
+  [w * 0.9, h * 0.3],
+  [w + 3, h + 3],
+];
+const starProbes = (w, h) => [
+  [w / 2, h / 2],
+  [w / 2, 3],
+  [3, 3],
+  [w * 0.2, h * 0.3],
+  [w / 2, h - 2],
+  [w * 0.9, h * 0.35],
+  [w + 3, h + 3],
+];
+const crossProbes = (w, h) => [
+  [w / 2, h / 2],
+  [w / 2, 2],
+  [3, 3],
+  [w / 4, h / 4],
+  [2, h / 2],
+  [w / 3 + 1, h / 3 + 1],
+  [w + 3, h + 3],
+];
+const figureProbes = (w, h) => [
+  [w / 2, h / 2],
+  [w / 2, 2],
+  [2, 2],
+  [w - 2, h - 2],
+  [w * 0.15, h - 1],
+  [w / 2, h - 1],
+  [w + 3, h / 2],
+];
+
 const lookCases = [
   ['a plain rectangle', unit, look({})],
   ['square corners', unit, look({ corners: 1 })],
@@ -2027,9 +2086,119 @@ const lookCases = [
     { x: 100000.1, y: 7.7, width: 4, height: 56 },
     look({ slant: 1 }),
   ],
-].map(([name, box, packed]) => {
+  // The figures (docs/specs/more-shapes.md)
+  [
+    'a triangle, corners of 8',
+    { x: 100, y: 200, width: 200, height: 100 },
+    figure(FIGURE_TRIANGLE, 8),
+    triangleProbes,
+  ],
+  [
+    'a triangle, square corners',
+    { x: 0, y: 0, width: 120, height: 120 },
+    figure(FIGURE_TRIANGLE, 0),
+    triangleProbes,
+  ],
+  [
+    'a triangle, corners of 40, held to its inradius',
+    { x: -50, y: 10, width: 80, height: 160 },
+    figure(FIGURE_TRIANGLE, 40),
+    triangleProbes,
+  ],
+  [
+    'a star, corners of 8',
+    { x: 100, y: 200, width: 200, height: 190 },
+    figure(FIGURE_STAR, 8),
+    starProbes,
+  ],
+  [
+    'a star, square corners',
+    { x: 0, y: 0, width: 120, height: 120 },
+    figure(FIGURE_STAR, 0),
+    starProbes,
+  ],
+  [
+    'a wide star, a pill held to a quarter of its height',
+    { x: -50, y: 10, width: 300, height: 100 },
+    figure(FIGURE_STAR, 64),
+    starProbes,
+  ],
+  [
+    'a cross, corners of 8',
+    { x: 100, y: 200, width: 180, height: 180 },
+    figure(FIGURE_CROSS, 8),
+    crossProbes,
+  ],
+  [
+    'a cross, square corners',
+    { x: 0, y: 0, width: 240, height: 120 },
+    figure(FIGURE_CROSS, 0),
+    crossProbes,
+  ],
+  [
+    'a tall cross, a pill held to a sixth of its width',
+    { x: -50, y: 10, width: 90, height: 300 },
+    figure(FIGURE_CROSS, 64),
+    crossProbes,
+  ],
+  [
+    'an arrow, corners of 8',
+    { x: 100, y: 200, width: 240, height: 120 },
+    figure(FIGURE_ARROW, 8),
+    figureProbes,
+  ],
+  [
+    'a short arrow, its head held to 45 % of its width',
+    { x: 0, y: 0, width: 80, height: 160 },
+    figure(FIGURE_ARROW, 0),
+    figureProbes,
+  ],
+  [
+    'a callout, corners of 8',
+    { x: 100, y: 200, width: 200, height: 120 },
+    figure(FIGURE_CALLOUT, 8),
+    figureProbes,
+  ],
+  [
+    'a callout, a pill held to a sixth of its height',
+    { x: -40, y: 20, width: 300, height: 90 },
+    figure(FIGURE_CALLOUT, 64),
+    figureProbes,
+  ],
+  [
+    'a document, its corners never rounded',
+    { x: 100, y: 200, width: 200, height: 120 },
+    figure(FIGURE_DOCUMENT, 8),
+    figureProbes,
+  ],
+  [
+    'a tall document',
+    { x: 0, y: 0, width: 120, height: 240 },
+    figure(FIGURE_DOCUMENT, 0),
+    figureProbes,
+  ],
+  [
+    'a cylinder',
+    { x: 100, y: 200, width: 160, height: 200 },
+    figure(FIGURE_CYLINDER, 8),
+    figureProbes,
+  ],
+  [
+    'a wide cylinder, its ends a quarter of its width',
+    { x: 0, y: 0, width: 80, height: 400 },
+    figure(FIGURE_CYLINDER, 0),
+    figureProbes,
+  ],
+  ['a cloud', { x: 100, y: 200, width: 240, height: 160 }, figure(FIGURE_CLOUD, 8), figureProbes],
+  [
+    'a narrow cloud',
+    { x: -60, y: 30, width: 100, height: 200 },
+    figure(FIGURE_CLOUD, 0),
+    figureProbes,
+  ],
+].map(([name, box, packed, probesOf]) => {
   const { x, y, width: w, height: h } = box;
-  const probes = [
+  const probes = probesOf?.(w, h).map(([px, py]) => ({ x: x + px, y: y + py })) ?? [
     { x: x + w / 2, y: y + h / 2 },
     { x: x - 10, y: y + h / 2 },
     { x: x + w + 3, y: y - 3 },
@@ -2198,7 +2367,12 @@ const styleCases = [
   'opacity',
 ].map((text) => ({ text, valid: isStyleMore(text), written: formatStyle(parseStyle(text)) }));
 
-for (const [name, cases] of Object.entries({
+/**
+ * FIXTURE_CASES
+ *
+ * Usage:  the cases of each fixture, by its file's name, as the contracts give them now.
+ */
+export const FIXTURE_CASES = {
   chunks,
   arrows,
   changes,
@@ -2210,6 +2384,17 @@ for (const [name, cases] of Object.entries({
   'rich-text': [...richTexts, ...unstable],
   faces: FACES,
   styles: styleCases,
-})) {
-  writeFileSync(new URL(`${name}.json`, FIXTURES), `${JSON.stringify(cases, null, 2)}\n`);
+};
+
+// Written when run as a script, not when the test reads the cases; formatted as the repository is,
+// so a run that changes no case changes no file
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  for (const [name, cases] of Object.entries(FIXTURE_CASES)) {
+    const file = fileURLToPath(new URL(`${name}.json`, FIXTURES));
+    const options = (await prettier.resolveConfig(file)) ?? {};
+    writeFileSync(
+      file,
+      await prettier.format(JSON.stringify(cases, null, 2), { ...options, filepath: file }),
+    );
+  }
 }
