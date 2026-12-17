@@ -5,6 +5,7 @@
 // opacity), IconChoices (a segmented row of icons, their names in tooltips), a Switch, an
 // IconButton, a Popover and a Menu. Words only where an icon cannot say it: a section's title, a
 // unit, a menu's entries.
+import { useFieldLink } from './field-link.js';
 import {
   useEffect,
   useLayoutEffect,
@@ -464,6 +465,9 @@ const typedNumber = (text: string): number =>
  *   - auto:     what the value 0 reads, out of its range ("Auto"), and the value typing, stepping or
  *               dragging starts from then
  *   - disabled: why it cannot be set
+ *   - link:     the variable field it may be linked to ("width", "corners"…;
+ *               docs/specs/variables-and-prefabs.md, item 11): a small icon then opens the number
+ *               variables, and a linked field reads the variable's name in place of its value
  *
  * Returns: the field: typed, stepped with ↑ and ↓, dragged on its lead; Escape gives the value back
  */
@@ -483,6 +487,7 @@ export function NumberField({
   auto,
   disabled,
   wide = false,
+  link,
 }: {
   label: string;
   lead: ReactNode;
@@ -500,7 +505,13 @@ export function NumberField({
   disabled?: string | undefined;
   /** Whether it takes the row's width left (a lone field) rather than a share of it. */
   wide?: boolean;
+  link?: string | undefined;
 }): ReactElement {
+  const linking = useFieldLink(link);
+  const [linkMenu, setLinkMenu] = useState(false);
+  const [linkButton, setLinkButton] = useState<HTMLButtonElement | null>(null);
+  const linkedName =
+    linking?.linked === undefined || linking.linked === 'mixed' ? undefined : linking.linked.name;
   const isAuto = auto !== undefined && value === 0;
   const text = value === 'mixed' ? '' : isAuto ? auto.label : `${shownNumber(value)}${unit ?? ''}`;
   const [typed, setTyped] = useState<string | undefined>(undefined);
@@ -582,8 +593,11 @@ export function NumberField({
         aria-disabled={off ? true : undefined}
         readOnly={off}
         value={
-          shown ?? typed ?? (draft === undefined ? text : `${shownNumber(draft)}${unit ?? ''}`)
+          shown ??
+          typed ??
+          (draft === undefined ? (linkedName ?? text) : `${shownNumber(draft)}${unit ?? ''}`)
         }
+        data-linked={linkedName === undefined ? undefined : ''}
         placeholder={value === 'mixed' ? 'Mixed' : undefined}
         onFocus={(event) => {
           if (!off) {
@@ -624,6 +638,52 @@ export function NumberField({
         <span className="insp-field-tag" aria-hidden="true">
           {tag}
         </span>
+      )}
+      {linking && !off && (linking.choices.length > 0 || linking.linked !== undefined) && (
+        <button
+          ref={setLinkButton}
+          type="button"
+          className="insp-link-button"
+          aria-label={`${label} variable`}
+          aria-haspopup="menu"
+          aria-expanded={linkMenu}
+          aria-pressed={linkedName !== undefined}
+          title={linkedName ?? `Link ${label.toLowerCase()} to a variable`}
+          onClick={() => {
+            setLinkMenu(!linkMenu);
+          }}
+        >
+          <LinkIcon />
+        </button>
+      )}
+      {linkMenu && linking && (
+        <Menu
+          anchor={linkButton}
+          label={`${label} variables`}
+          entries={[
+            ...linking.choices.map((variable) => ({
+              label: variable.name,
+              chosen: linking.linked !== 'mixed' && linking.linked?.id === variable.id,
+              note: shownNumber(variable.number ?? variable.style?.size ?? 0),
+              choose: () => {
+                linking.link(variable.id);
+              },
+            })),
+            ...(linking.linked === undefined
+              ? []
+              : [
+                  {
+                    label: 'Unlink',
+                    choose: () => {
+                      linking.link(null);
+                    },
+                  },
+                ]),
+          ]}
+          onClose={() => {
+            setLinkMenu(false);
+          }}
+        />
       )}
       {(choices !== undefined || (presets !== undefined && presets.length > 0)) && (
         <button
@@ -1535,3 +1595,19 @@ export const ICONS = {
     </Glyph>
   ),
 } as const;
+
+// A link's icon, 12 px: two rings
+const LinkIcon = (): ReactElement => (
+  <svg
+    aria-hidden="true"
+    width="12"
+    height="12"
+    viewBox="0 0 12 12"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.3"
+    strokeLinecap="round"
+  >
+    <path d="M5 7 7 5M4.2 5.6 3 6.8a1.7 1.7 0 0 0 2.4 2.4l1.2-1.2M7.8 6.4 9 5.2A1.7 1.7 0 0 0 6.6 2.8L5.4 4" />
+  </svg>
+);

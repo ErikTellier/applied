@@ -15,7 +15,8 @@ use super::layout_args;
 use super::looks;
 use super::text_looks::text_looks_schema;
 use super::{
-    AgentMode, ToolError, ToolResult, board, diagram, effects, page_style, pictures, tools, visual,
+    AgentMode, ToolError, ToolResult, board, diagram, effects, page_style, pictures, tools,
+    variables, visual,
 };
 use crate::http::{App, lock};
 use applied_contracts::brick::{FONT_FAMILIES, FONT_WEIGHTS, MAX_NAME_LENGTH};
@@ -50,7 +51,10 @@ first (background, colours, text styles), then a frame for the screen and frames
 brick added into its frame by the frame's key, sized fixed, hug or fill (one that only arranges takes stroke \"none\" and opacity 0), and given a name for what it is (Header, \
 Search field, Save button), which the person reads in the layers. color is a brick's text and, \
 unless stroke.color says another, its border: a button or an input field with a grey line and a dark text is one box with both. Then \
-read_whiteboard to check the boxes it gave.";
+read_whiteboard to check the boxes it gave.\n\
+Variables: call read_variables before drawing, and use what the project has. Before several screens, make a kit first: \
+set_variables for the colours (with their dark values), the sizes, gaps, radii and text styles, then draw with them as \
+\"$Name\" (\"fill\": \"$Brand/Main\", \"corners\": \"$Radius/Card\"), so that one change of a variable changes every screen.";
 
 /// Tool
 ///
@@ -67,7 +71,7 @@ pub struct Tool {
 /// TOOLS
 ///
 /// Usage:  every tool, in the order the list gives them: those that read, then those that write.
-pub const TOOLS: [Tool; 12] = [
+pub const TOOLS: [Tool; 14] = [
     Tool {
         name: "outline",
         title: "Project outline",
@@ -109,6 +113,13 @@ pub const TOOLS: [Tool; 12] = [
                 "additionalProperties": false,
             })
         },
+    },
+    Tool {
+        name: "read_variables",
+        title: "Read the variables",
+        description: "The project's variables: named colours (each with its dark value, if it has one), numbers and text styles, grouped by \"/\" in their names (\"Brand/Main\"), and how many bricks follow each number or style. Read them before drawing, and use them rather than raw values.",
+        writes: false,
+        schema: || json!({ "type": "object", "properties": {}, "additionalProperties": false }),
     },
     Tool {
         name: "create_section",
@@ -274,8 +285,8 @@ pub const TOOLS: [Tool; 12] = [
                                 "shape": shape_schema(),
                                 "text": { "type": "string", "maxLength": 5000 },
                                 "x": { "type": "number" }, "y": { "type": "number" },
-                                "width": { "type": "number", "description": "A brick's; add_arrow, update_arrow: the line's, 0.5 to 12 (1.5 by default)." },
-                                "height": { "type": "number" },
+                                "width": { "type": ["number", "string"], "description": "A brick's; add_arrow, update_arrow: the line's, 0.5 to 12 (1.5 by default). A number variable as \"$Name\" too." },
+                                "height": { "type": ["number", "string"] },
                                 "fill": fill_schema(),
                                 "color": color_schema(),
                                 "dashed": { "type": "boolean" },
@@ -304,7 +315,7 @@ pub const TOOLS: [Tool; 12] = [
     Tool {
         name: "set_page_style",
         title: "Set a page's style",
-        description: "A page's own look: its background, its grid, whether bricks snap to it, the colours its pickers offer and its text styles, which a brick then takes by name (style). Only what is given changes; a list replaces the page's.",
+        description: "A page's own look: its background, its grid, whether bricks snap to it, the colours its pickers offer and its text styles, which a brick then takes by name (style). Its colours and styles are the project's variables, in a group of the page's title (set_variables changes any of them). Only what is given changes; a list replaces the page's.",
         writes: true,
         schema: || {
             json!({
@@ -342,6 +353,37 @@ pub const TOOLS: [Tool; 12] = [
                     },
                 },
                 "required": ["page"],
+                "additionalProperties": false,
+            })
+        },
+    },
+    Tool {
+        name: "set_variables",
+        title: "Set variables",
+        description: "Makes or changes the project's variables, or deletes them by name. A colour (#RRGGBB, with an optional dark value for pages set to Dark), a number (a size, a gap, a padding, a radius, a border's width, a text's size) or a text style ({ font, textSize, lineHeight }). Give one as \"$Name\" in edit_whiteboard and draw_diagram wherever a colour, a number or a style is taken: what uses it follows each change of it, on every page. Deleting one leaves its last value on what used it.",
+        writes: true,
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "variables": {
+                        "type": "array",
+                        "maxItems": 200,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": { "type": "string", "maxLength": 80, "description": "\"/\" makes groups: \"Brand/Main\". A name the project holds changes that variable." },
+                                "kind": { "type": "string", "enum": ["colour", "number", "textStyle"], "description": "Read from the value when left out." },
+                                "value": { "description": "#RRGGBB[AA], a number, or { font, textSize, lineHeight }." },
+                                "dark": { "type": ["string", "null"], "description": "A colour's value on a Dark page, #RRGGBB[AA]; null for the same." },
+                                "rename": { "type": "string", "maxLength": 80 },
+                            },
+                            "required": ["name"],
+                            "additionalProperties": false,
+                        },
+                    },
+                    "delete": { "type": "array", "items": { "type": "string" } },
+                },
                 "additionalProperties": false,
             })
         },
@@ -448,8 +490,9 @@ fn color_schema() -> Value {
         "anyOf": [
             { "type": "string", "enum": board::COLOR_NAMES },
             { "type": "string", "pattern": HEX_PATTERN },
+            { "type": "string", "pattern": "^\\$.+" },
         ],
-        "description": "A colour: a name, or any as #RRGGBB or #RRGGBBAA. A brick's color is its text's, and its border's until stroke.color gives that one its own.",
+        "description": "A colour: a name, any as #RRGGBB or #RRGGBBAA, or a colour variable as \"$Name\", which it then follows. A brick's color is its text's, and its border's until stroke.color gives that one its own.",
     })
 }
 
@@ -527,7 +570,7 @@ fn hidden_schema() -> Value {
 }
 
 fn text_size_schema() -> Value {
-    json!({ "type": "number", "minimum": 8, "maximum": 512, "description": "In units: 14 by default; past 128, rounded to 4." })
+    json!({ "type": ["number", "string"], "description": "In units, 8 to 512: 14 by default; past 128, rounded to 4. Or a number variable, \"$Name\"." })
 }
 
 fn line_height_schema() -> Value {
@@ -789,11 +832,14 @@ pub fn call(app: &App, name: &str, args: &Value) -> ToolResult {
         let value = run(&transaction, name, args, &project)?;
         transaction.commit()?;
 
-        if matches!(name, "draw_diagram" | "edit_whiteboard" | "place_page_card") {
+        if matches!(
+            name,
+            "draw_diagram" | "edit_whiteboard" | "place_page_card" | "set_variables"
+        ) {
             app.baker.changed();
         }
 
-        if name == "set_page_style" {
+        if matches!(name, "set_page_style" | "set_variables") {
             // No chunk shows a page's background, but its thumbnail does
             app.baker.page_painted();
         }
@@ -821,8 +867,13 @@ fn run(connection: &Connection, name: &str, args: &Value, project: &str) -> Tool
         "create_page" => tools::create_page_tool(connection, args),
         "rename_page" => tools::rename_page(connection, args),
         "move_page" => tools::move_page(connection, args),
-        "draw_diagram" => diagram::draw_diagram(connection, args),
-        "edit_whiteboard" => board::edit_whiteboard(connection, args),
+        "read_variables" => variables::read_variables_tool(connection),
+        "set_variables" => variables::set_variables_tool(connection, args),
+        // A "$Name" of a number or a style written and linked (docs/specs/variables-and-prefabs.md)
+        "draw_diagram" => variables::with_variables(connection, name, args, diagram::draw_diagram),
+        "edit_whiteboard" => {
+            variables::with_variables(connection, name, args, board::edit_whiteboard)
+        }
         "place_page_card" => board::place_page_card(connection, args),
         "set_page_style" => page_style::set_page_style(connection, args),
         _ => Err(ToolError(format!("Unknown tool: {name}"))),

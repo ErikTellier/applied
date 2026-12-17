@@ -9,6 +9,7 @@ import {
 } from '@applied/contracts/change';
 import type { Rect } from '../board/rect.js';
 import { parseNotebook, type Notebook } from './notebook.js';
+import { parseVariables, type Variable } from './variables.js';
 
 declare global {
   interface Window {
@@ -106,6 +107,8 @@ export interface BoardDescription {
   notebook?: Notebook;
   // The board's own colours, (id, 0xRRGGBBAA) (docs/specs/free-values.md); none from an older API
   colours?: [number, number][];
+  // The project's variables (docs/specs/variables-and-prefabs.md); none from an older API
+  variables?: Variable[];
 }
 
 /**
@@ -502,6 +505,7 @@ export function parseDescription(body: unknown): BoardDescription | null {
   const notebook = parseNotebook(body['notebook']);
   // An API older than the free colours sends none; a colour it cannot read is left out
   const colours = parseColours(body['colours']);
+  const variables = parseVariables(body['variables']);
 
   return {
     ...body,
@@ -512,6 +516,7 @@ export function parseDescription(body: unknown): BoardDescription | null {
     pageThumbs,
     notebook,
     colours,
+    variables,
   } as unknown as BoardDescription;
 }
 

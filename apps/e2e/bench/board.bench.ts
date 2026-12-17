@@ -5008,3 +5008,216 @@ test('layers-and-modes.md: a frame of 1 000 hidden and shown at every frame on 1
     await removeLayoutGrid(page, bricks);
   }
 });
+
+// The theme's fills the bench's bricks are drawn in (BRICK_FILLS), each recoloured to one colour
+// of the board's own, so that a colour variable made of it is followed by every filled brick
+const THEME_FILLS = [0, 1, 2, 3, 4, 5, 6, 7];
+const VARIABLE_HEX = '#7C3AED';
+// The page's colours listed within 100 ms (docs/specs/variables-and-prefabs.md, Performance)
+const COLOURS_LISTED_MAX_MS = 100;
+
+// The API's answer to a request of the bench's, refused when it is not OK
+async function benchApi<T>(on: Stand, method: string, path: string, body?: unknown): Promise<T> {
+  const response = await fetch(`${on.apiUrl}${path}`, {
+    method,
+    ...(body === undefined
+      ? {}
+      : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+  });
+  expect(response.ok, `${method} ${path}`).toBe(true);
+  return (await response.json()) as T;
+}
+
+// The page holding the bench's bricks: the board's own, region 0
+async function benchPage(on: Stand): Promise<number> {
+  const { notebook } = await benchApi<{ notebook: { pages: { id: number; region: number }[] } }>(
+    on,
+    'GET',
+    '/v1/board',
+  );
+  return notebook.pages.find((page) => page.region === 0)?.id ?? 1;
+}
+
+/**
+ * colourDragFrames
+ *
+ * Args:    page: a page opened with ?stats, the view still; target: the Colours section's colour
+ *          changed (a variable, or a theme's fill of the page); duration: how long
+ * Returns: the frames while that colour is given another value at every frame, as its picker
+ *          dragged gives it (docs/specs/variables-and-prefabs.md, item 17), then let go on its last
+ */
+async function colourDragFrames(
+  page: Page,
+  target: unknown,
+  duration: number,
+): Promise<{ frames: number[]; moves: number }> {
+  return page.evaluate(
+    async ({ target, duration }) => {
+      const actions = (
+        window as unknown as {
+          __variables: {
+            live: (target: unknown, rgba: number) => void;
+            apply: (target: unknown, rgba: number) => void;
+          };
+        }
+      ).__variables;
+      let moves = 0;
+      let rgba = 0x7c3aedff;
+      const frames = await new Promise<number[]>((resolve) => {
+        const recorded: number[] = [];
+        requestAnimationFrame((first) => {
+          let last = first;
+          const tick = (now: number): void => {
+            recorded.push(now - last);
+            last = now;
+
+            if (now - first >= duration) {
+              resolve(recorded);
+              return;
+            }
+
+            // A hue a frame further, as a drag along the picker's square gives
+            rgba = (((rgba >>> 8) + 0x010305) & 0xffffff) * 256 + 0xff;
+            actions.live(target, rgba >>> 0);
+            moves += 1;
+            requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        });
+      });
+      actions.apply(target, rgba >>> 0);
+
+      return { frames, moves };
+    },
+    { target, duration },
+  );
+}
+
+test('variables-and-prefabs.md: a colour variable changed at 1 000 000 linked bricks', async ({
+  page,
+}, testInfo) => {
+  await ensureBoard(BENCH_1M, 1_000_000);
+  const pageId = await benchPage(BENCH_1M);
+  // Every filled brick drawn in one colour of the board's own, then that colour made a variable:
+  // all of them follow it, linked without a brick written again
+  let paint: number | undefined;
+
+  try {
+    for (const fill of THEME_FILLS) {
+      const done = await benchApi<{ paint: number }>(
+        BENCH_1M,
+        'POST',
+        `/v1/pages/${String(pageId)}/recolour`,
+        { paint: fill, row: 'fill', to: VARIABLE_HEX },
+      );
+      paint = done.paint;
+    }
+
+    const made = await benchApi<{ variables: { id: number; name: string; colour?: number }[] }>(
+      BENCH_1M,
+      'POST',
+      '/v1/variables',
+      { variables: [{ name: 'Bench/Brand', kind: 'colour', value: VARIABLE_HEX, colour: paint }] },
+    );
+    const variable = made.variables.find((one) => one.name === 'Bench/Brand');
+    expect(variable?.colour).toBe(paint);
+    const [linked] = await query<{ count: number }>(
+      'SELECT count(*) AS count FROM brick WHERE fill = ?1',
+      [paint],
+      BENCH_1M.database,
+    );
+
+    await page.goto(`${BENCH_1M.baseUrl}/?stats`);
+    await markTime(page, SQUARES_MARK);
+    const measured = await colourDragFrames(page, { kind: 'variable', variable }, PLAY_MS);
+
+    // Let go: one row of the board's colours written, timed apart
+    const started = performance.now();
+    await benchApi(BENCH_1M, 'POST', '/v1/variables', {
+      variables: [{ id: variable?.id, value: '#16A34A' }],
+    });
+    const kept = performance.now() - started;
+
+    const frames = summarize(measured.frames);
+    record(
+      testInfo,
+      `variables. 1 000 000: a colour variable followed by ${String(linked?.count ?? 0)} bricks changed at every frame`,
+      `${describeFrames(frames)}, ${String(measured.moves)} values shown, kept in ${kept.toFixed(0)} ms`,
+      framesOf('variable-colour', frames),
+    );
+    expectSmooth(frames);
+    expect.soft(linked?.count ?? 0).toBeGreaterThan(900_000);
+    expect.soft(kept).toBeLessThanOrEqual(ARROWS_ADDED_MAX_MS);
+  } finally {
+    // The variable deleted, its bricks given back their theme's fills by the seed's own values
+    const { variables = [] } = await benchApi<{ variables?: { id: number; name: string }[] }>(
+      BENCH_1M,
+      'GET',
+      '/v1/variables',
+    );
+    const ours = variables.filter((one) => one.name.startsWith('Bench/'));
+
+    if (ours.length > 0) {
+      await benchApi(BENCH_1M, 'POST', '/v1/variables', { delete: ours.map((one) => one.id) });
+    }
+
+    // Seeded again: the bench's board is the seed's, whatever the scenario left
+    seedBoard(1_000_000, BENCH_1M);
+  }
+});
+
+test('variables-and-prefabs.md: the colours of a page of 1 000 000 bricks listed and dragged', async ({
+  page,
+}, testInfo) => {
+  await ensureBoard(BENCH_1M, 1_000_000);
+  const pageId = await benchPage(BENCH_1M);
+  await page.goto(`${BENCH_1M.baseUrl}/?stats`);
+  await markTime(page, SQUARES_MARK);
+
+  // Listed: the first reading counts them, the next ones as the inspector reads them again
+  const listings: number[] = [];
+  let listed: { paint: number; row: string; count: number }[] = [];
+
+  for (let at = 0; at < FULL_SAMPLES; at += 1) {
+    const started = performance.now();
+    listed = (
+      await benchApi<{ colours: { paint: number; row: string; count: number }[] }>(
+        BENCH_1M,
+        'GET',
+        `/v1/pages/${String(pageId)}/colours`,
+      )
+    ).colours;
+    listings.push(performance.now() - started);
+  }
+
+  const first = listed[0];
+  expect(first).toBeDefined();
+  // The most used colour dragged on the whole page: its texel at every frame, then written
+  const colour = { paint: first?.paint ?? 3, row: first?.row ?? 'fill' };
+
+  try {
+    const measured = await colourDragFrames(
+      page,
+      { kind: 'page', colour, rgba: 0x7c3aedff },
+      PLAY_MS,
+    );
+    const frames = summarize(measured.frames);
+    record(
+      testInfo,
+      `variables. 1 000 000: the page's ${String(listed.length)} colours listed, its most used (${String(first?.count ?? 0)} bricks) dragged`,
+      `listed in ${listings.map((ms) => ms.toFixed(0)).join(', ')} ms; ${describeFrames(frames)}, ${String(measured.moves)} values shown`,
+      framesOf('page-colours-drag', frames),
+    );
+    recordLatest(
+      'page-colours-listed',
+      timesOf('page-colours-listed', listings).metrics,
+      REFRESH_HZ,
+    );
+    expectSmooth(frames);
+    expect.soft(listings[0] ?? Infinity).toBeLessThanOrEqual(COLOURS_LISTED_MAX_MS);
+  } finally {
+    // The colour written on the page let settle, then the board seeded again as the seed made it
+    await page.waitForTimeout(2_000);
+    seedBoard(1_000_000, BENCH_1M);
+  }
+});

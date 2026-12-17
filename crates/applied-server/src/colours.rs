@@ -1,5 +1,6 @@
 // The board's own colours (docs/specs/free-values.md): the custom colours its bricks use, ids 8 to
-// 254 in the `colour` table, a colour held once. A change may name a colour by its hex, as agents
+// 254 in the `colour` table, a plain colour held once; a colour variable's is a row of its own,
+// `named`, never given for a hex (docs/specs/variables-and-prefabs.md). A change may name a colour by its hex, as agents
 // do; it is found or added here before the batch is checked, so the contracts see only ids. The
 // page registers a colour the same way before it paints with it, so its own copy of the bricks
 // holds the id the server keeps.
@@ -63,20 +64,25 @@ pub fn colour_id(connection: &Connection, rgba: u32, theme: &[u32]) -> Result<u8
     }
 
     if let Some(id) = connection
-        .query_row("SELECT id FROM colour WHERE rgba = ?1", [rgba], |row| {
-            row.get::<_, u8>(0)
-        })
+        .query_row(
+            "SELECT id FROM colour WHERE rgba = ?1 AND named = 0",
+            [rgba],
+            |row| row.get::<_, u8>(0),
+        )
         .optional()?
     {
         return Ok(id);
     }
 
-    // The first id free, so ids freed by a compaction are used again
-    let taken: std::collections::HashSet<u8> = board_colours(connection)?
-        .into_iter()
-        .map(|(id, _)| id)
-        .collect();
-    let free = (FIRST_BOARD_COLOR..=MAX_PAINT).find(|id| !taken.contains(id));
+    // The first id free, so ids freed by a compaction are used again; a board that holds them all
+    // frees those nothing uses first (docs/specs/variables-and-prefabs.md: the variables share the
+    // board's colours)
+    let mut free = first_free(connection)?;
+
+    if free.is_none() && free_unused(connection)? > 0 {
+        free = first_free(connection)?;
+    }
+
     let Some(id) = free else {
         return Err(Box::new(BatchError {
             status: 400,
@@ -89,6 +95,60 @@ pub fn colour_id(connection: &Connection, rgba: u32, theme: &[u32]) -> Result<u8
     )?;
 
     Ok(id)
+}
+
+// The first id no colour holds
+fn first_free(connection: &Connection) -> Result<Option<u8>, DbError> {
+    let taken: std::collections::HashSet<u8> = board_colours(connection)?
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+
+    Ok((FIRST_BOARD_COLOR..=MAX_PAINT).find(|id| !taken.contains(id)))
+}
+
+/// used_paints
+///
+/// Args:    connection
+/// Returns: every board colour's id a brick or an arrow paints with: fills, colours, borders, and
+///          the fills and effects of the looks past the columns
+pub fn used_paints(connection: &Connection) -> Result<std::collections::HashSet<u8>, DbError> {
+    let mut used = std::collections::HashSet::new();
+    let mut ids = connection.prepare(
+        "SELECT fill FROM brick WHERE fill >= 8 UNION SELECT color FROM brick WHERE color >= 8
+         UNION SELECT stroke_color FROM brick WHERE stroke_color >= 8
+         UNION SELECT color FROM arrow WHERE color >= 8",
+    )?;
+
+    for id in ids.query_map([], |row| row.get::<_, i64>(0))? {
+        used.insert(u8::try_from(id?).unwrap_or(0));
+    }
+
+    let mut styles = connection.prepare("SELECT style_more FROM brick WHERE style_more <> ''")?;
+
+    for style in styles.query_map([], |row| row.get::<_, String>(0))? {
+        used.extend(parse_style(&style?).paints());
+    }
+
+    Ok(used)
+}
+
+/// free_unused
+///
+/// Args:    connection: in a write transaction
+/// Returns: how many of the board's plain colours were freed: those no brick nor arrow paints
+///          with; a variable's colour is kept, used or not
+pub fn free_unused(connection: &Connection) -> Result<usize, DbError> {
+    let used = used_paints(connection)?;
+    let mut freed = 0;
+
+    for (id, _) in board_colours(connection)? {
+        if !used.contains(&id) {
+            freed += connection.execute("DELETE FROM colour WHERE id = ?1 AND named = 0", [id])?;
+        }
+    }
+
+    Ok(freed)
 }
 
 /// register_colour
@@ -250,7 +310,11 @@ mod tests {
         connection
             .execute_batch(
                 "CREATE TABLE colour (id INTEGER PRIMARY KEY CHECK (id BETWEEN 8 AND 254),
-                 rgba INTEGER NOT NULL UNIQUE)",
+                 rgba INTEGER NOT NULL, named INTEGER NOT NULL DEFAULT 0);
+                 CREATE UNIQUE INDEX colour_plain_idx ON colour (rgba) WHERE named = 0;
+                 CREATE TABLE brick (fill INTEGER, color INTEGER, stroke_color INTEGER,
+                   style_more TEXT NOT NULL DEFAULT '');
+                 CREATE TABLE arrow (color INTEGER)",
             )
             .unwrap();
         connection
@@ -317,7 +381,11 @@ mod tests {
         let mut connection = board();
 
         for k in 0..MAX_BOARD_COLORS as u32 {
-            register_colour(&mut connection, &format!("#{:06X}", 0x10_0000 + k)).unwrap();
+            let (id, _) =
+                register_colour(&mut connection, &format!("#{:06X}", 0x10_0000 + k)).unwrap();
+            connection
+                .execute("INSERT INTO brick (fill, color) VALUES (?1, 0)", [id])
+                .unwrap();
         }
 
         let error = register_colour(&mut connection, "#ABCDEF").unwrap_err();
@@ -326,5 +394,11 @@ mod tests {
             "This board holds 247 colours: use one of them."
         );
         assert_eq!(register_colour(&mut connection, "#100000").unwrap().0, 8);
+
+        // A colour nothing paints with any more is freed for the next
+        connection
+            .execute("DELETE FROM brick WHERE fill = 9", [])
+            .unwrap();
+        assert_eq!(register_colour(&mut connection, "#ABCDEF").unwrap().0, 9);
     }
 }

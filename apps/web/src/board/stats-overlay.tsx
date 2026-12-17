@@ -6,6 +6,7 @@
 // shows, the editing API is `window.__board`, the selection `window.__selection` and the Pencil
 // `window.__pencil` (docs/specs/pencil.md)
 // (docs/specs/selection.md), for the tests, the bench and the console.
+import type { VariableActions } from './variables.js';
 import { useEffect, useState, type ReactElement } from 'react';
 import type { BoardEditor } from './board-editor.js';
 import type { BoardEngine } from './board-engine.js';
@@ -22,6 +23,8 @@ declare global {
     __selection?: Selection | undefined;
     /** The Pencil, while the stats overlay shows. */
     __pencil?: Pencil | undefined;
+    /** The variables' and colours' actions, while the stats overlay shows (the bench drives them). */
+    __variables?: VariableActions | undefined;
   }
 }
 
@@ -112,11 +115,13 @@ export function StatsOverlay({ engine }: { engine: BoardEngine }): ReactElement 
     window.__board = engine.editor;
     window.__selection = engine.selection;
     window.__pencil = engine.pencil;
+    window.__variables = engine.variables;
 
     return () => {
       window.__board = undefined;
       window.__selection = undefined;
       window.__pencil = undefined;
+      window.__variables = undefined;
     };
   }, [engine]);
 

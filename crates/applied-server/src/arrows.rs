@@ -498,6 +498,21 @@ pub fn fields_of(row: &Row, first: usize) -> rusqlite::Result<ArrowFields> {
     })
 }
 
+/// log_arrow_as_it_is
+///
+/// Args:    connection: in a transaction; id: an arrow's, already changed
+/// Returns: the change's number: the arrow logged as it now is, so that open pages and the arrows'
+///          bake take it (a page recoloured, docs/specs/variables-and-prefabs.md)
+pub fn log_arrow_as_it_is(connection: &Connection, id: i64) -> Result<i64, DbError> {
+    let arrow = connection.query_row(
+        &format!("SELECT {ARROW_COLUMNS} FROM arrow WHERE id = ?1"),
+        [id],
+        |row| fields_of(row, 0),
+    )?;
+
+    log_arrow(connection, id, 0, Some(&arrow))
+}
+
 // The arrow's change logged with its fields after; its number
 fn log_arrow(
     connection: &Connection,

@@ -197,6 +197,7 @@ export function AutoLayoutSection({
             <NumberField
               label="Gap"
               lead={<ICONS.gap />}
+              link="gap"
               value={gapOf(shown, more)}
               min={0}
               max={MAX_SPACING}
@@ -208,6 +209,7 @@ export function AutoLayoutSection({
             <NumberField
               label="Padding"
               lead={<ICONS.padding />}
+              link="padding"
               value={even ? pads.left : 'mixed'}
               min={0}
               max={MAX_SPACING}

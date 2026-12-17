@@ -49,6 +49,7 @@ import { attachControls, type Ink, type KeyInput } from './board-controls.js';
 import type { BoardEditor, EditChange } from './board-editor.js';
 import { iconBrick } from './icon-set.js';
 import { keyOf } from './live-layer.js';
+import { boardVariables, variableActions, type VariableActions } from './variables.js';
 import { BoardRenderer, boundsOf, type RenderStats } from './board-renderer.js';
 import {
   fitRect,
@@ -434,6 +435,9 @@ export interface BoardEngine {
   portalAction: (action: PortalAction) => void;
   /** The notebook's sections and pages, and the page shown (docs/specs/notebook.md). */
   readonly notebook: NotebookActions;
+  /** The project's variables and the colours of the page or the selection
+   * (docs/specs/variables-and-prefabs.md, step 2). */
+  readonly variables: VariableActions;
   focus: () => void;
   stop: () => void;
 }
@@ -498,6 +502,7 @@ export interface NotebookActions {
  */
 export async function startBoard(host: HTMLElement, board: BoardDescription): Promise<BoardEngine> {
   boardPaints.setOwn(board.colours ?? []);
+  boardVariables.set(board.variables ?? []);
   let limits = zoomLimits(boundsOf(board), { width: 1, height: 1 });
   let view: View = { centerX: 0, centerY: 0, scale: 1 };
   // The page's own references for the bricks it creates: unique within the page
@@ -1160,6 +1165,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     const grid = look.snap ? look.grid : undefined;
     selection.grid = grid;
     creation.grid = grid;
+    // A Dark page's colour variables take their dark values (docs/specs/variables-and-prefabs.md,
+    // item 15): the palette is the page's
+    boardPaints.setDark(page.dark ?? false);
   };
 
   // The notebook shown: the page shown followed (renamed, moved), or another shown when it is
@@ -1696,6 +1704,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     const description = renderer.description;
     // The board's own colours, numbered by this page or another (docs/specs/free-values.md)
     boardPaints.setOwn(description.colours ?? []);
+    boardVariables.set(description.variables ?? []);
 
     if (!renaming && description.titleRev !== titleRev) {
       titleRev = description.titleRev;
@@ -3962,6 +3971,35 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     },
   });
 
+  const variableActionsOf = variableActions({
+    page: () => page.id,
+    selected: () => [...selection.selected],
+    carried,
+    fieldsOf: (key) => editor.fieldsOf(key),
+    arrowColor: (key) => (isArrowKey(key) ? editor.arrowOf(key)?.color : undefined),
+    idOf: (key) => editor.idOf(key),
+    apply: (changes) => {
+      history.apply(changes);
+    },
+    begin: () => {
+      history.begin();
+    },
+    end: () => {
+      history.end();
+    },
+    record: (step) => {
+      history.record(step);
+    },
+    select: (keys) => {
+      setTool('select');
+      selection.selectOnly(keys);
+    },
+    refresh: refreshInspector,
+    notice: (message) => {
+      renderer.uploads.notice(message);
+    },
+  });
+
   return {
     get view() {
       return view;
@@ -4066,6 +4104,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     replaceIcon,
     portalAction,
     notebook: notebookActions,
+    variables: variableActionsOf,
     focus: focusBoard,
     stop: () => {
       keepPageView();

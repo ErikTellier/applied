@@ -192,6 +192,7 @@ export function TextSection({
       <NumberField
         label={title ? 'Title size' : 'Text size'}
         lead={<ICONS.textSize />}
+        link="textSize"
         value={state.textPx}
         min={MIN_TEXT_PX}
         max={MAX_TEXT_UNITS}

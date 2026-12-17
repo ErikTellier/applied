@@ -1,0 +1,410 @@
+// The project's variables as the API gives and takes them (docs/specs/variables-and-prefabs.md,
+// step 2): the list the board's description carries, the sets that make, change and delete them,
+// the links of bricks to numbers and styles, the colours a page paints with and a colour changed
+// on a whole page. The server keeps them; the page reads them back with the description.
+import { hexOf, parseHex } from '@applied/contracts/brick';
+
+/** A variable's kind. */
+export type VariableKind = 'colour' | 'number' | 'textStyle';
+
+/**
+ * VariableStyle
+ *
+ * Usage:  a text style variable's values: the brick's font (family and weight), its size in units
+ * and its line height (0 for the text's own, else percent).
+ */
+export interface VariableStyle {
+  font: number;
+  size: number;
+  lineHeight: number;
+}
+
+/**
+ * Variable
+ *
+ * Usage:  a variable: its id, whole name ("Brand/Main": "/" makes groups), kind and place; a
+ * colour's board id (the paint its bricks hold), value and dark value (0xRRGGBBAA, undefined for
+ * the same in both); a number's value; a style's values; the page whose colours or styles it was.
+ */
+export interface Variable {
+  id: number;
+  name: string;
+  kind: VariableKind;
+  ord: number;
+  colour?: number;
+  rgba?: number;
+  dark?: number;
+  number?: number;
+  style?: VariableStyle;
+  page?: number;
+}
+
+/** The fields a number variable is linked to, as the inspector names them. */
+export const NUMBER_FIELDS = [
+  'width',
+  'height',
+  'corners',
+  'gap',
+  'padding',
+  'borderWidth',
+  'textSize',
+] as const;
+
+/** A field a number variable is linked to. */
+export type NumberField = (typeof NUMBER_FIELDS)[number];
+
+/** The field a text style is linked to. */
+export const STYLE_FIELD = 'textStyle';
+
+/**
+ * Link
+ *
+ * Usage:  a brick's field following a variable, undefined (null as sent) for none.
+ */
+export interface Link {
+  brick: number;
+  field: string;
+  variable: number | null;
+}
+
+/**
+ * PageColour
+ *
+ * Usage:  a colour a page paints with: its paint (a board colour's id, or a theme's index in the
+ * row of its field), its row ('own' for the board's colours, 'fill' or 'color' for the theme's),
+ * its value (0xRRGGBBAA) and how many objects paint with it.
+ */
+export interface UsedColour {
+  paint: number;
+  row: 'own' | 'fill' | 'color';
+  rgba: number;
+  count: number;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const isInteger = (value: unknown): value is number => Number.isInteger(value);
+
+/**
+ * parseVariables
+ *
+ * Args:    value: the description's `variables`, or an answer's
+ * Returns: the variables it lists, one it cannot read left out; undefined from an API without them
+ */
+export function parseVariables(value: unknown): Variable[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+
+  const variables: Variable[] = [];
+
+  for (const entry of value) {
+    if (
+      !isRecord(entry) ||
+      !isInteger(entry['id']) ||
+      typeof entry['name'] !== 'string' ||
+      !['colour', 'number', 'textStyle'].includes(String(entry['kind']))
+    ) {
+      continue;
+    }
+
+    const kind = entry['kind'] as VariableKind;
+    const variable: Variable = {
+      id: entry['id'],
+      name: entry['name'],
+      kind,
+      ord: isInteger(entry['ord']) ? entry['ord'] : 0,
+    };
+
+    if (isInteger(entry['page'])) {
+      variable.page = entry['page'];
+    }
+
+    if (kind === 'colour') {
+      const rgba = typeof entry['value'] === 'string' ? parseHex(entry['value']) : undefined;
+      const dark = typeof entry['dark'] === 'string' ? parseHex(entry['dark']) : undefined;
+
+      if (!isInteger(entry['colour']) || rgba === undefined) {
+        continue;
+      }
+
+      variable.colour = entry['colour'];
+      variable.rgba = rgba;
+
+      if (dark !== undefined) {
+        variable.dark = dark;
+      }
+    } else if (kind === 'number') {
+      if (typeof entry['value'] !== 'number') {
+        continue;
+      }
+
+      variable.number = entry['value'];
+    } else {
+      const style = entry['value'];
+
+      if (!isRecord(style) || typeof style['size'] !== 'number') {
+        continue;
+      }
+
+      variable.style = {
+        font: isInteger(style['font']) ? style['font'] : 0,
+        size: style['size'],
+        lineHeight: isInteger(style['lineHeight']) ? style['lineHeight'] : 0,
+      };
+    }
+
+    variables.push(variable);
+  }
+
+  return variables;
+}
+
+// A request answered with JSON, its refusal's message thrown
+async function call(method: string, url: string, body?: unknown): Promise<unknown> {
+  const response = await fetch(url, {
+    method,
+    headers: body === undefined ? {} : { 'content-type': 'application/json' },
+    body: body === undefined ? null : JSON.stringify(body),
+  });
+  const answer: unknown = await response.json().catch(() => null);
+
+  if (!response.ok) {
+    const message =
+      isRecord(answer) && typeof answer['message'] === 'string' ? answer['message'] : '';
+    throw new Error(message || `${method} ${url} answered ${String(response.status)}.`);
+  }
+
+  return answer;
+}
+
+/**
+ * VariableChange
+ *
+ * Usage:  a variable made or changed: its id to change one (or to give back one deleted, with its
+ * colour's board id), else its name, kind and value to make one; each other field changes alone.
+ */
+export interface VariableChange {
+  id?: number;
+  name?: string;
+  kind?: VariableKind;
+  value?: string | number | VariableStyle;
+  dark?: string | null;
+  ord?: number;
+  colour?: number;
+  page?: number;
+}
+
+/**
+ * VariablesSaved
+ *
+ * Usage:  the answer to a set: every variable, those made in the order given, the last change
+ * written on a brick that follows one, and the links a deletion cut.
+ */
+export interface VariablesSaved {
+  variables: Variable[];
+  created: number[];
+  seq: number;
+  links: Link[];
+}
+
+/**
+ * saveVariables
+ *
+ * Args:    variables: those made or changed; deleted: the ids deleted
+ * Returns: the answer (POST /v1/variables); throws the refusal's message
+ */
+export async function saveVariables(
+  variables: readonly VariableChange[],
+  deleted: readonly number[] = [],
+): Promise<VariablesSaved> {
+  const answer = await call('POST', '/v1/variables', { variables, delete: deleted });
+
+  if (!isRecord(answer)) {
+    throw new Error('POST /v1/variables answered a body of another shape.');
+  }
+
+  return {
+    variables: parseVariables(answer['variables']) ?? [],
+    created: Array.isArray(answer['created']) ? answer['created'].filter(isInteger) : [],
+    seq: isInteger(answer['seq']) ? answer['seq'] : 0,
+    links: parseLinks(answer['links']),
+  };
+}
+
+/**
+ * fetchLinkCounts
+ *
+ * Returns: how many bricks follow each number or style variable, by id (GET /v1/variables)
+ */
+export async function fetchLinkCounts(): Promise<Map<number, number>> {
+  const answer = await call('GET', '/v1/variables');
+  const counts = new Map<number, number>();
+  const links = isRecord(answer) ? answer['links'] : undefined;
+
+  if (isRecord(links)) {
+    for (const [id, count] of Object.entries(links)) {
+      if (isInteger(count)) {
+        counts.set(Number(id), count);
+      }
+    }
+  }
+
+  return counts;
+}
+
+function parseLinks(value: unknown): Link[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  return value.flatMap((link) =>
+    isRecord(link) && isInteger(link['brick']) && typeof link['field'] === 'string'
+      ? [
+          {
+            brick: link['brick'],
+            field: link['field'],
+            variable: isInteger(link['variable']) ? link['variable'] : null,
+          },
+        ]
+      : [],
+  );
+}
+
+/**
+ * fetchLinks
+ *
+ * Args:    bricks: ids
+ * Returns: their links to numbers and styles (GET /v1/links)
+ */
+export async function fetchLinks(bricks: readonly number[]): Promise<Link[]> {
+  if (bricks.length === 0) {
+    return [];
+  }
+
+  const answer = await call('GET', `/v1/links?bricks=${bricks.join(',')}`);
+  return parseLinks(isRecord(answer) ? answer['links'] : undefined);
+}
+
+/**
+ * saveLinks
+ *
+ * Args:    links: set (a variable) or cut (null)
+ * Returns: the links as they were, for an undo (POST /v1/links); the variable's value is written on
+ *          each brick linked by the server
+ */
+export async function saveLinks(links: readonly Link[]): Promise<Link[]> {
+  const answer = await call('POST', '/v1/links', { set: links });
+  return parseLinks(isRecord(answer) ? answer['before'] : undefined);
+}
+
+/**
+ * fetchVariableBricks
+ *
+ * Args:    id: a variable's; page: the page whose bricks are asked
+ * Returns: the ids of the bricks of the page that use it
+ */
+export async function fetchVariableBricks(id: number, page: number): Promise<number[]> {
+  const answer = await call('GET', `/v1/variables/${String(id)}/bricks?page=${String(page)}`);
+  const bricks = isRecord(answer) ? answer['bricks'] : undefined;
+  return Array.isArray(bricks) ? bricks.filter(isInteger) : [];
+}
+
+/**
+ * fetchPageColours
+ *
+ * Args:    page: a page's id
+ * Returns: the colours it paints with, the most used first (GET /v1/pages/:id/colours)
+ */
+export async function fetchPageColours(page: number): Promise<UsedColour[]> {
+  const answer = await call('GET', `/v1/pages/${String(page)}/colours`);
+  const colours = isRecord(answer) ? answer['colours'] : undefined;
+
+  if (!Array.isArray(colours)) {
+    return [];
+  }
+
+  return colours.flatMap((entry) => {
+    const rgba =
+      isRecord(entry) && typeof entry['rgba'] === 'string' ? parseHex(entry['rgba']) : undefined;
+    const row = isRecord(entry) ? entry['row'] : undefined;
+
+    return isRecord(entry) &&
+      isInteger(entry['paint']) &&
+      isInteger(entry['count']) &&
+      rgba !== undefined &&
+      (row === 'own' || row === 'fill' || row === 'color')
+      ? [{ paint: entry['paint'], row, rgba, count: entry['count'] }]
+      : [];
+  });
+}
+
+/**
+ * fetchPainted
+ *
+ * Args:    page: a page's id; colour: one it paints with
+ * Returns: the ids of its bricks and arrows that paint with it
+ */
+export async function fetchPainted(
+  page: number,
+  colour: Pick<UsedColour, 'paint' | 'row'>,
+): Promise<{ bricks: number[]; arrows: number[] }> {
+  const answer = await call(
+    'GET',
+    `/v1/pages/${String(page)}/colours?paint=${String(colour.paint)}&row=${colour.row}`,
+  );
+  const ids = (value: unknown): number[] => (Array.isArray(value) ? value.filter(isInteger) : []);
+
+  return isRecord(answer)
+    ? { bricks: ids(answer['bricks']), arrows: ids(answer['arrows']) }
+    : { bricks: [], arrows: [] };
+}
+
+/**
+ * Recoloured
+ *
+ * Usage:  a page recoloured: the paint its objects now hold, the bricks and arrows rewritten (none
+ * when the colour's own row changed) and the last change written.
+ */
+export interface Recoloured {
+  paint: number;
+  bricks: number[];
+  arrows: number[];
+  seq: number;
+}
+
+/**
+ * recolourPage
+ *
+ * Args:    page: its id; from: the colour changed; to: its new value, 0xRRGGBBAA, or a paint the
+ *          board holds (a colour variable's, put in its place); only: the bricks and arrows to
+ *          rewrite (an undo's), all of the page's that paint with it when left out
+ * Returns: what the server did (POST /v1/pages/:id/recolour)
+ */
+export async function recolourPage(
+  page: number,
+  from: Pick<UsedColour, 'paint' | 'row'>,
+  to: number | { paint: number },
+  only?: { bricks: readonly number[]; arrows: readonly number[] },
+): Promise<Recoloured> {
+  const answer = await call('POST', `/v1/pages/${String(page)}/recolour`, {
+    paint: from.paint,
+    row: from.row,
+    to: typeof to === 'number' ? hexOf(to) : to.paint,
+    only: only ?? null,
+  });
+
+  if (!isRecord(answer) || !isInteger(answer['paint'])) {
+    throw new Error('POST /v1/pages/:id/recolour answered a body of another shape.');
+  }
+
+  const ids = (value: unknown): number[] => (Array.isArray(value) ? value.filter(isInteger) : []);
+
+  return {
+    paint: answer['paint'],
+    bricks: ids(answer['bricks']),
+    arrows: ids(answer['arrows']),
+    seq: isInteger(answer['seq']) ? answer['seq'] : 0,
+  };
+}

@@ -62,6 +62,14 @@ import { StatsOverlay } from './stats-overlay.js';
 const InspectorPanel = lazy(() =>
   import('../ui/shell/inspector-panel.js').then((module) => ({ default: module.InspectorPanel })),
 );
+const VariablesPanel = lazy(() =>
+  import('../ui/variables-panel.js').then((module) => ({ default: module.VariablesPanel })),
+);
+const ColoursSection = lazy(() =>
+  import('../ui/inspector/colours-section.js').then((module) => ({
+    default: module.ColoursSection,
+  })),
+);
 const PageSettingsSections = lazy(() =>
   import('../ui/inspector/page-settings.js').then((module) => ({
     default: module.PageSettingsSections,
@@ -371,6 +379,8 @@ function Shell({
   // What agents may do, and File › Agents' panel open (docs/specs/mcp.md)
   const [agents, setAgents] = useState<AgentsState | undefined>(undefined);
   const [agentsOpen, setAgentsOpen] = useState(false);
+  // The Variables panel (docs/specs/variables-and-prefabs.md, item 10)
+  const [variablesOpen, setVariablesOpen] = useState(false);
   const closeAgents = useCallback(() => {
     setAgentsOpen(false);
   }, []);
@@ -444,6 +454,12 @@ function Shell({
       textStyles: page?.textStyles ?? [],
       applyTextStyle: (style) => {
         engine?.applyTextStyle(style);
+      },
+      page: page?.id,
+      variables: engine?.variables,
+      watch: engine?.onObjects,
+      openVariables: () => {
+        setVariablesOpen(true);
       },
     }),
     [page, engine],
@@ -857,6 +873,9 @@ function Shell({
             onAgents={() => {
               setAgentsOpen(!agentsOpen);
             }}
+            onVariables={() => {
+              setVariablesOpen(!variablesOpen);
+            }}
             onHide={toggleTree}
             searching={searching}
             onSearch={openSearch}
@@ -902,6 +921,18 @@ function Shell({
           <div className="board-area" data-dark={dark || undefined}>
             {!hidden && agentsOpen && (
               <AgentsPanel state={agents} onState={setAgents} onClose={closeAgents} />
+            )}
+            {!hidden && variablesOpen && engine && (
+              <Suspense fallback={null}>
+                <VariablesPanel
+                  actions={engine.variables}
+                  watch={engine.onObjects}
+                  onClose={() => {
+                    setVariablesOpen(false);
+                    engine.focus();
+                  }}
+                />
+              </Suspense>
             )}
             <div
               ref={host}
@@ -1021,6 +1052,7 @@ function Shell({
                       onAgents={() => {
                         setAgentsOpen(!agentsOpen);
                       }}
+                      colours={<ColoursSection />}
                     />
                   )
                 }
@@ -1049,6 +1081,7 @@ function Shell({
                   engine.focus();
                 }}
                 selection={inspector}
+                selectionColours={<ColoursSection selection />}
                 page={page}
                 notebook={shell.notebook}
                 onFrame={(frame) => {

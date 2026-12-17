@@ -41,6 +41,7 @@ pub mod routes;
 pub mod text_looks;
 pub mod tools;
 mod tree;
+pub mod variables;
 pub mod visual;
 
 use std::net::SocketAddr;
