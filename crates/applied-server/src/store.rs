@@ -20,7 +20,7 @@ use serde_json::{Map, Value, json};
 use crate::arrows::{read_arrows, write_seed_arrows};
 use crate::bake::bake_board;
 use crate::containers::contained;
-use crate::db::{DbError, next_value};
+use crate::db::{DbError, next_board_version};
 use crate::notebook::{notebook_json, reset_notebook};
 use crate::thumbs::{bake_thumbs_on, read_portals};
 
@@ -752,8 +752,8 @@ pub struct BoardSummary {
 /// Purpose: `seed`, in one transaction, so a failure leaves the previous board as it was: a new
 /// project (docs/specs/notebook.md), its name the default one and its notebook one section and
 /// one page; the bricks, the logs, the arrows and the baked assets emptied; the bricks written
-/// (ids from 1), the cell index rebuilt, the board baked, then the board's row written last with
-/// a new version
+/// (ids from 1, so what the old ones were linked to goes with them), the cell index rebuilt, the
+/// board baked, then the board's row written last with a new version
 pub fn replace_bricks(
     connection: &mut Connection,
     bricks: &Bricks,
@@ -775,6 +775,7 @@ pub fn replace_bricks(
          DELETE FROM board_arrows; DELETE FROM board_chunk; DELETE FROM board_preview;
          DELETE FROM board_preview_dirty; DELETE FROM board; DELETE FROM inside_thumb;
          DELETE FROM prefab_part; DELETE FROM prefab_original; DELETE FROM prefab;
+         DELETE FROM brick_link; DELETE FROM brick_action; DELETE FROM play_start;
          DELETE FROM sqlite_sequence WHERE name IN ('brick', 'arrow');
          UPDATE meta SET value = 0 WHERE key IN ('change_seq', 'containers_due');
          DROP INDEX brick_cell_idx; DROP INDEX brick_ord_idx;",
@@ -882,7 +883,7 @@ pub fn replace_bricks(
     done("arrows stored");
 
     let bounds = bounds_of(bricks);
-    let version = next_value(&transaction, "board_version")?;
+    let version = next_board_version(&transaction)?;
     transaction.execute(
         "INSERT INTO board (id, version, count, min_x, min_y, max_x, max_y, title) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
