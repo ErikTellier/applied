@@ -4023,9 +4023,13 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         return true;
       }
 
-      // Ctrl+Alt+P: Play (docs/specs/variables-and-prefabs.md, item 34)
+      // Ctrl+Alt+P: Play, in Advanced alone as its button is (docs/specs/variables-and-prefabs.md,
+      // item 34)
       if (pressed.alt && (letter === 'p' || pressed.code === 'KeyP')) {
-        play.start();
+        if (mode() === 'advanced') {
+          play.start();
+        }
+
         return true;
       }
 

@@ -23,6 +23,7 @@ import {
   putPlayStart,
   type VariantChoice,
 } from '../api/play.js';
+import { mode, onMode } from '../ui/shell/mode.js';
 import './play.css';
 import { boardToScreen, screenToBoard, type View, type Viewport } from './camera.js';
 import { seenThrough, type ClipTable } from './clips.js';
@@ -219,6 +220,7 @@ export class BoardPlay {
   private linesLoop: number | undefined;
   private dragging: { from: string; x: number; y: number } | undefined;
   private readonly stopObjects: () => void;
+  private readonly stopMode: () => void;
 
   constructor(private readonly board: PlayHost) {
     this.lines = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -227,6 +229,9 @@ export class BoardPlay {
     board.host.append(this.lines);
     this.stopObjects = board.onObjects(() => {
       this.selectionChanged();
+    });
+    this.stopMode = onMode(() => {
+      this.showLines();
     });
   }
 
@@ -1520,9 +1525,11 @@ export class BoardPlay {
     ]);
   }
 
-  // The line from the object selected to where its press leads, and the handle to drag onto a frame
+  // The line from the object selected to where its press leads, and the handle to drag onto a frame:
+  // in Advanced alone, as Simplified is a plain whiteboard (docs/specs/variables-and-prefabs.md, item 34)
   private showLines(): void {
-    const selected = this.state.playing ? undefined : this.state.selected;
+    const selected =
+      this.state.playing || mode() === 'simplified' ? undefined : this.state.selected;
     const key = selected && `#${String(selected.id)}`;
     const fields = key === undefined ? undefined : this.board.fieldsOf(key);
 
@@ -1662,6 +1669,7 @@ export class BoardPlay {
   dispose(): void {
     this.stop();
     this.stopObjects();
+    this.stopMode();
     this.lines.remove();
 
     if (this.linesLoop !== undefined) {

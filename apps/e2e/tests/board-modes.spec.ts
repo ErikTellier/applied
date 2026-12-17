@@ -52,3 +52,48 @@ test('starts in Simplified, goes to Advanced and back, remembered', async ({ pag
     await remove(page, ids);
   }
 });
+
+test('keeps Play, its key and its links for Advanced', async ({ page }) => {
+  const corner = await emptyCorner();
+  const made = brick(corner.x, corner.y, 176, 72, 'No prototype here');
+  const ids = [...(await create(page, [made])).values()];
+
+  try {
+    const screen = await viewAt(page, made.x + 88, made.y + 36);
+    const centre = onScreen(screen, made.x + 88, made.y + 36);
+    const panel = inspector(page);
+    const play = page.getByRole('button', { name: 'Play (Ctrl+Alt+P)' });
+    const handle = page.locator('.play-handle');
+    const link = panel.getByRole('region', { name: 'Link' });
+
+    // A plain whiteboard: the brick selected, nothing of Play
+    await page.mouse.click(centre.x, centre.y);
+    await expect(panel.getByRole('region', { name: 'Fill' })).toBeVisible();
+    await expect(play).toHaveCount(0);
+    await expect(handle).toHaveCount(0);
+    await expect(link).toHaveCount(0);
+    await page.keyboard.press('Control+Alt+P');
+    await page.waitForTimeout(500);
+    await expect(page.locator('canvas.play-layer')).toHaveCount(0);
+
+    // Advanced: the button beside the switch, the handle and the Link section
+    await page.keyboard.press('Control+Shift+a');
+    await expect(panel.getByRole('button', { name: 'Play (Ctrl+Alt+P)' })).toBeVisible();
+    await expect(play).toHaveCount(1);
+    await expect(handle).toHaveCount(1);
+    await expect(link).toBeVisible();
+
+    // The inspector hidden: the button is at the end of the top bar meanwhile
+    await page.keyboard.press('Control+i');
+    await expect(panel).toHaveCount(0);
+    await expect(play).toHaveCount(1);
+    await page.keyboard.press('Control+i');
+
+    // Back in Simplified, the handle goes at once
+    await page.keyboard.press('Control+Shift+a');
+    await expect(handle).toHaveCount(0);
+    await expect(play).toHaveCount(0);
+  } finally {
+    await remove(page, ids);
+  }
+});

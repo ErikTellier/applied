@@ -160,7 +160,9 @@ Today the page's "Colours" are a list to pick from: changing one changes nothing
 33. **The actions:** go to a screen (a frame, of this page or another), open a frame over this one, close
     it, go back, change a variant (a switch goes to On), open a page of the project. A screen may come at
     once, by a fade, or by a slide from a side, in 200 ms by default.
-34. **Play:** the button at the end of the top bar, or Ctrl+Alt+P. It starts from the screen selected, else
+34. **Play, in Advanced alone** (Simplified is a plain whiteboard: no button, no key, no handle that links
+    an object to a screen, no Link nor Scroll in the inspector): the button beside the switch of the
+    modes, or Ctrl+Alt+P. It starts from the screen selected, else
     from the page's first one, marked by a flag. The frame alone fills the window, at its size or fitted; a
     thin bar, hidden when the mouse rests, has Start again, Back, the size and Close. Escape closes it.
 35. **Nothing is changed by playing:** the variants switched, the frames opened and the scrolls are

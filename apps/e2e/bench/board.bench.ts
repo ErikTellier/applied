@@ -5606,6 +5606,7 @@ test('variables-and-prefabs.md: a frame holding 10 000 bricks scrolls in Play on
     await putBack(page, BENCH_1M, []);
 
     // Opened again, as baked, and played from the frame
+    await inAdvanced(page);
     await page.goto(`${BENCH_1M.baseUrl}/?stats`);
     await markTime(page, SQUARES_MARK);
     await page.evaluate(

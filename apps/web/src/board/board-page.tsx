@@ -998,9 +998,13 @@ function Shell({
                 run('redo');
               }}
               onInspector={toggleInspector}
-              onPlay={() => {
-                engine.play.start();
-              }}
+              onPlay={
+                simplified || panelShown
+                  ? undefined
+                  : () => {
+                      engine.play.start();
+                    }
+              }
             />
           )}
           <div className="board-area" data-dark={dark || undefined}>

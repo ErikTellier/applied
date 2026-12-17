@@ -83,6 +83,27 @@ const written = (link: PlayLink | undefined): Link | null =>
     : null;
 
 /**
+ * usePlayInUse
+ *
+ * Returns: how many of Play's settings the object selected has (a link on press, one on hover, the
+ *          first screen, a scroll, a stay), for Simplified's last line, which does not show them
+ */
+export function usePlayInUse(): number {
+  const play = useContext(PlayContext);
+  const selected = useSyncExternalStore(play?.subscribe ?? nothing, play?.get ?? none)?.selected;
+
+  return selected
+    ? [
+        selected.press !== undefined,
+        selected.hover !== undefined,
+        selected.first,
+        (selected.scroll ?? 'none') !== 'none',
+        (selected.stay ?? 'none') !== 'none',
+      ].filter(Boolean).length
+    : 0;
+}
+
+/**
  * PlaySections
  *
  * Returns: the Link section, then a frame's first screen and scroll, a child's stay; nothing

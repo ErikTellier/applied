@@ -44,7 +44,7 @@ import {
 } from './sections.js';
 import { CropContext, EditEachContext, RestyleContext } from './restyle.js';
 import { StrokePanel } from './stroke.js';
-import { PlaySections } from './play-sections.js';
+import { PlaySections, usePlayInUse } from './play-sections.js';
 import { TextPanel } from './text.js';
 
 export type { InspectorActions } from './sections.js';
@@ -168,6 +168,7 @@ export function Inspector({
   ...actions
 }: InspectorProps): ReactElement {
   const simplified = useSimplified();
+  const playInUse = usePlayInUse();
   const locked = 'locked' in state && state.locked === true;
   const pencil = 'kind' in state && state.kind === 'pencil';
   const head = selectionHead(state);
@@ -233,10 +234,13 @@ export function Inspector({
         </EditEachContext.Provider>
       </RestyleContext.Provider>
       {!locked && !pencil && colours}
-      {/* A link, a scroll, a stay (docs/specs/variables-and-prefabs.md, step 5): one object alone */}
-      {!locked && !('kind' in state) && state.count === 1 && <PlaySections />}
+      {/* A link, a scroll, a stay (docs/specs/variables-and-prefabs.md, step 5): one object alone, in
+          Advanced */}
+      {!simplified && !locked && !('kind' in state) && state.count === 1 && <PlaySections />}
       {!pencil && <ArrangeSection state={state} locked={locked} actions={actions} />}
-      {simplified && !locked && !pencil && <AdvancedLine count={advancedInUse(state)} />}
+      {simplified && !locked && !pencil && (
+        <AdvancedLine count={advancedInUse(state) + playInUse} />
+      )}
     </div>
   );
 }
