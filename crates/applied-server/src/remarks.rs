@@ -376,7 +376,8 @@ pub fn delete_remark(connection: &Connection, id: i64) -> Outcome {
 ///   - page:  the page the objects `to` are on
 ///   - pairs: each an object and the object its remarks go to (bricks to bricks, arrows to arrows)
 ///   - copy:  true: the remarks of each object copied on the other, with their answers, their
-///     authors, days and done kept (a copy, a paste); false: the remarks put aside when the
+///     authors, days and done kept (a copy, a paste; those of an object cut since included); false:
+///     the remarks put aside when the
 ///     first was deleted brought back on the second (an undo re-creating it)
 ///
 /// Returns: `{ carried }`, how many remarks were written or brought back; an object `to` that is
@@ -409,7 +410,7 @@ pub fn carry_remarks(
         }
 
         let mut statement = connection.prepare_cached(&format!(
-            "SELECT {COLUMNS} FROM remark WHERE {column} = ?1 AND gone = 0 ORDER BY id"
+            "SELECT {COLUMNS} FROM remark WHERE {column} = ?1 ORDER BY id"
         ))?;
         let remarks: Vec<Remark> = statement
             .query_map([from_id], remark_of)?

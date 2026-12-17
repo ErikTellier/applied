@@ -29,6 +29,7 @@ export type { PanelFrame };
  *   - now: the time now, for "Today, 10:42" (a fixed one in the tests)
  *   - insert: the Insert mode's props while icons are inserted, which it then shows instead
  *   - pageSettings: the page's settings' sections (docs/specs/page-settings.md)
+ *   - remarks: the page's remarks (docs/specs/variables-and-prefabs.md, step 7)
  *   - hiddenCount, onShowHidden: how many objects of the page are hidden, and "Show all" pressed
  *   - onHide: the header's button that hides the panel pressed
  */
@@ -43,6 +44,7 @@ export interface InspectorPanelProps extends InspectorActions {
   now?: () => Date;
   insert?: InsertPanelProps | undefined;
   pageSettings?: ReactNode;
+  remarks?: ReactNode;
   hiddenCount?: number;
   onShowHidden?: () => void;
   onHide?: (() => void) | undefined;
@@ -66,6 +68,7 @@ export function InspectorPanel({
   now = () => new Date(),
   insert,
   pageSettings,
+  remarks,
   hiddenCount,
   onShowHidden,
   onHide,
@@ -93,6 +96,7 @@ export function InspectorPanel({
           onOpenPage={onOpenPage}
           now={now()}
           settings={pageSettings}
+          remarks={remarks}
           hiddenCount={hiddenCount}
           onShowHidden={onShowHidden}
           onHide={onHide}

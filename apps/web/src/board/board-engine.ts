@@ -108,6 +108,7 @@ import {
   type InspectorProperty,
   type PaintedEdit,
   type Picked,
+  drawingOrder,
 } from './inspector-edits.js';
 import { fillPictureEdits, isPictureProperty, pictureEdits } from './shadow-edits.js';
 import { pickedArrowOf, type PickedArrow } from './arrow-copies.js';
@@ -213,6 +214,7 @@ import { GroupIds } from './group-ids.js';
 import { grouped, remapped, ungrouped, unitsOf } from './groups.js';
 import type { AlignEdge, DistributeAxis } from './align.js';
 import { selectionTools } from './selection-tools.js';
+import { RemarkStore, routeMiddle } from './remarks.js';
 
 /** How much − and + zoom, a press. */
 export const ZOOM_STEP = 1.25;
@@ -434,6 +436,13 @@ export interface BoardEngine {
   portalAction: (action: PortalAction) => void;
   /** The notebook's sections and pages, and the page shown (docs/specs/notebook.md). */
   readonly notebook: NotebookActions;
+  /** The remarks of the page shown (docs/specs/variables-and-prefabs.md, step 7). */
+  readonly remarks: RemarkStore;
+  /** Ctrl+Alt+M and the menu's "Add remark": one started on the object selected, else at the
+   * pointer (or the view's centre). */
+  addRemark: () => void;
+  /** A remark of the list pressed: the view flown to its mark, at the same zoom, its card open. */
+  showRemark: (id: number) => void;
   focus: () => void;
   stop: () => void;
 }
@@ -809,6 +818,42 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   let notebook = shell.get().notebook;
   let page = pageAsked(notebook);
   let pageLevel = page.region;
+  // The remarks of the page shown (docs/specs/variables-and-prefabs.md, step 7): their marks
+  // follow their objects as the page holds them now
+  const remarks = new RemarkStore({
+    page: () => page.id,
+    boxOf: (key) => {
+      for (const one of editor.keysOf(key)) {
+        const fields = editor.fieldsOf(one);
+
+        if (fields) {
+          return {
+            minX: fields.x,
+            minY: fields.y,
+            maxX: fields.x + fields.width,
+            maxY: fields.y + fields.height,
+          };
+        }
+      }
+
+      return undefined;
+    },
+    arrowMiddle: (key) => {
+      const entry = editor.arrows.get(key);
+      return entry?.fields ? routeMiddle(entry.route, entry.count) : undefined;
+    },
+    idOf: (key) =>
+      key.startsWith('a#')
+        ? Number(key.slice(2))
+        : isArrowKey(key)
+          ? editor.arrows.get(key)?.id
+          : editor.idOf(key),
+    resolve: (key) => history.resolve(key),
+  });
+  remarks.load(page.id);
+  // The bricks copied last, in the clipboard's order, and those of them with remarks: a paste of
+  // that text copies their remarks too
+  let copiedLast: { text: string; keys: string[]; withRemarks: Set<string> } | undefined;
   let notebookPending = 0;
   // When the API last took a change of it: a description asked for before may lack that change, and
   // would put a setting just chosen back for the time of a poll
@@ -1092,6 +1137,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     pageLevel = next.region;
     history.usePage(String(next.id));
     shell.set({ page: next.id });
+    remarks.load(next.id);
     const last = through?.at ?? (back ? (lastViews.get(next.region) ?? keptView(next)) : undefined);
     enter(next.region, last ?? openingPage(), through?.left);
 
@@ -1696,6 +1742,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     const description = renderer.description;
     // The board's own colours, numbered by this page or another (docs/specs/free-values.md)
     boardPaints.setOwn(description.colours ?? []);
+    // The remarks changed by another page or an agent
+    remarks.changed(description.remarksRev);
 
     if (!renaming && description.titleRev !== titleRev) {
       titleRev = description.titleRev;
@@ -2205,6 +2253,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     }
 
     selection.selectOnly([...copies.map((copy) => copy.ref), ...arrows.map((copy) => copy.ref)]);
+    // Their remarks with them (docs/specs/variables-and-prefabs.md, item 44)
+    remarks.copied(pairs.map((pair) => [pair.key, pair.copy.ref] as const));
   };
 
   // A brick as the stacking commands read it
@@ -3139,6 +3189,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     selection.selectOnly(
       reverted.keys.filter((key) => editor.fieldsOf(key) ?? editor.arrowOf(key)),
     );
+    // An object re-created gets back the remarks it had (docs/specs/variables-and-prefabs.md)
+    remarks.recreated(allowed.flatMap((change) => (change.op === 'create' ? [change.ref] : [])));
   };
 
   // Whether a change would touch a locked object, or one a locked frame holds: anything but its
@@ -3256,7 +3308,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return undefined;
     }
 
-    return toClipboard(bricks, arrows, (key) => editor.frameOf(key));
+    const text = toClipboard(bricks, arrows, (key) => editor.frameOf(key));
+    // The keys in the clipboard's order, for a paste to copy their remarks
+    const ordered = [...bricks].sort(drawingOrder).map((brick) => brick.key);
+    copiedLast = { text, keys: ordered, withRemarks: remarks.withRemarks(ordered) };
+    return text;
   };
 
   // A copy, then the bricks deleted, one step
@@ -3315,6 +3371,21 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
 
       selection.selectOnly(landed.map((change) => change.ref));
+
+      // The remarks of the bricks copied, onto their copies (docs/specs/variables-and-prefabs.md,
+      // item 44): the bricks come first, in the clipboard's order
+      if (made && copiedLast?.text === text && copiedLast.withRemarks.size > 0) {
+        const { keys, withRemarks } = copiedLast;
+        remarks.pasted(
+          made.bricks.flatMap((created, i) => {
+            const from = keys[i];
+            return from !== undefined && withRemarks.has(from)
+              ? [[from, created.ref] as const]
+              : [];
+          }),
+        );
+      }
+
       return true;
     };
 
@@ -3582,6 +3653,28 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     }
   };
 
+  // A remark started (docs/specs/variables-and-prefabs.md, item 43): on the object selected (the
+  // one selected alone, else the first), else at the pointer, else at the view's centre
+  const addRemark = (): void => {
+    const [first] = selection.alone !== undefined ? [selection.alone] : [...selection.selected];
+    const at = pointer
+      ? screenToBoard(view, renderer.viewport, pointer.point)
+      : { x: view.centerX, y: view.centerY };
+    selection.close();
+    remarks.startDraft(first !== undefined ? { key: first } : at);
+  };
+
+  const showRemark = (id: number): void => {
+    const remark = remarks.get().remarks.find((one) => one.id === id);
+    const at = remark && remarks.pointOf(remark);
+
+    if (at) {
+      fly({ centerX: at.x, centerY: at.y, scale: view.scale });
+    }
+
+    remarks.openCard(remark?.answers ?? id);
+  };
+
   const key = (pressed: KeyInput): boolean => {
     const tool = shell.get().tool;
     const letter = pressed.key.toLowerCase();
@@ -3618,6 +3711,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       // Ctrl+Shift+H: the selection hidden or shown (docs/specs/layers-and-modes.md, item 27)
       if (pressed.shift && (letter === 'h' || pressed.code === 'KeyH')) {
         toggleHide();
+        return true;
+      }
+
+      // Ctrl+Alt+M: a remark (docs/specs/variables-and-prefabs.md, item 43)
+      if (pressed.alt && (letter === 'm' || pressed.code === 'KeyM')) {
+        addRemark();
         return true;
       }
 
@@ -3689,6 +3788,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
     if (pressed.shift && pressed.code === 'Digit2') {
       zoomToSelection();
+      return true;
+    }
+
+    // Shift+M: every remark's mark shown or hidden (docs/specs/variables-and-prefabs.md, item 44)
+    if (pressed.shift && (letter === 'm' || pressed.code === 'KeyM')) {
+      remarks.toggleShown();
       return true;
     }
 
@@ -3966,6 +4071,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     get view() {
       return view;
     },
+    remarks,
+    addRemark,
+    showRemark,
     get level() {
       return level;
     },

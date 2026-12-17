@@ -1,0 +1,309 @@
+/* The remarks (docs/specs/variables-and-prefabs.md, step 7): their marks and cards over the board,
+   and their list in the page's inspector. A mark is one size at every zoom, its tail at its point. */
+
+.remark-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.remark-mark {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  width: 22px;
+  height: 22px;
+  margin-left: -1px;
+  padding: 0;
+  place-items: center;
+  border: 1.5px solid #fff;
+  border-radius: 11px 11px 11px 2px;
+  background: #f59e0b;
+  box-shadow: var(--shadow-card);
+  color: #fff;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.remark-mark svg {
+  width: 13px;
+  height: 13px;
+}
+
+.remark-mark[data-agent] {
+  background: var(--color-context);
+}
+
+.remark-mark:hover,
+.remark-mark[data-open] {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+.remark-card {
+  position: absolute;
+  box-sizing: border-box;
+  width: 280px;
+  max-width: calc(100% - 16px);
+  padding: 10px 12px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-bar);
+  color: var(--color-text);
+  font: var(--text-sm) / 1.4 var(--font-ui);
+  pointer-events: auto;
+}
+
+.remark-card-head {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.remark-card-who {
+  font-weight: 600;
+}
+
+.remark-card-day,
+.remark-row-who {
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+}
+
+.remark-card-done {
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--color-segment);
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+}
+
+.remark-card-tools {
+  display: flex;
+  margin-left: auto;
+}
+
+.remark-card-text {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.remark-answers {
+  margin: 8px 0 0;
+  padding: 8px 0 0 10px;
+  border-top: 1px solid var(--color-line);
+  list-style: none;
+}
+
+.remark-answers li + li {
+  margin-top: 6px;
+}
+
+.remark-answers .remark-card-day {
+  margin-left: 6px;
+}
+
+.remark-card-field {
+  display: flex;
+  gap: 4px;
+  align-items: flex-end;
+  margin-top: 8px;
+}
+
+.remark-card-field textarea {
+  flex: 1;
+  box-sizing: border-box;
+  min-height: 30px;
+  padding: 5px 8px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  resize: vertical;
+}
+
+.remark-card-field textarea:focus {
+  border-color: var(--color-accent);
+  outline: none;
+}
+
+.remark-card-foot {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+
+.remark-tool {
+  display: grid;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-muted);
+  cursor: pointer;
+}
+
+.remark-tool:hover:not(:disabled) {
+  background: var(--color-segment);
+  color: var(--color-text);
+}
+
+.remark-tool:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.remark-text-button {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.remark-primary {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: #fff;
+}
+
+.remark-text-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* The page's inspector */
+.remark-list {
+  padding: 12px 16px;
+  border-top: 1px solid var(--color-line);
+}
+
+.remark-list-head {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+  margin-bottom: 4px;
+}
+
+.remark-list-title {
+  display: flex;
+  flex: 1;
+  gap: 6px;
+  align-items: center;
+  font-weight: 600;
+}
+
+.remark-count {
+  min-width: 16px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: #f59e0b;
+  color: #fff;
+  font-size: var(--text-xs);
+  text-align: center;
+}
+
+.remark-add {
+  font-size: 16px;
+  line-height: 1;
+}
+
+.remark-empty {
+  margin: 4px 0;
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+}
+
+.remark-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.remark-rows li {
+  display: flex;
+  align-items: flex-start;
+}
+
+.remark-row {
+  display: flex;
+  flex: 1;
+  gap: 8px;
+  min-width: 0;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.remark-row:hover {
+  background: #f3f4f6;
+}
+
+.remark-row[data-done] .remark-row-text {
+  color: var(--color-muted);
+  text-decoration: line-through;
+}
+
+.remark-row-mark {
+  display: grid;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  place-items: center;
+  border-radius: 9px 9px 9px 2px;
+  background: #f59e0b;
+  color: #fff;
+}
+
+.remark-row-mark svg {
+  width: 11px;
+  height: 11px;
+}
+
+.remark-row-mark[data-agent] {
+  background: var(--color-context);
+}
+
+.remark-row-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.remark-row-text {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+
+.remark-done-toggle {
+  margin-top: 4px;
+  padding: 2px 6px;
+  border: 0;
+  background: none;
+  color: var(--color-muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}

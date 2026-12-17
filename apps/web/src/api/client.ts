@@ -106,6 +106,9 @@ export interface BoardDescription {
   notebook?: Notebook;
   // The board's own colours, (id, 0xRRGGBBAA) (docs/specs/free-values.md); none from an older API
   colours?: [number, number][];
+  // The remarks' revision (docs/specs/variables-and-prefabs.md, step 7): a page reads its remarks
+  // again when it grows; none from an older API
+  remarksRev?: number;
 }
 
 /**

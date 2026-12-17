@@ -15,6 +15,7 @@ import { BoardEditor } from '../../src/board/board-editor.js';
 import type { BoardEngine } from '../../src/board/board-engine.js';
 import { History } from '../../src/board/history.js';
 import { InspectorStore } from '../../src/board/inspector-state.js';
+import { RemarkStore } from '../../src/board/remarks.js';
 import { LiveLayer } from '../../src/board/live-layer.js';
 import { Pencil } from '../../src/board/pencil.js';
 import { Selection } from '../../src/board/selection.js';
@@ -185,6 +186,15 @@ function fakeEngine(): BoardEngine {
       deletePage: vi.fn(),
       arrange: vi.fn(),
     },
+    remarks: new RemarkStore({
+      page: () => 1,
+      boxOf: () => undefined,
+      arrowMiddle: () => undefined,
+      idOf: () => undefined,
+      resolve: (key) => key,
+    }),
+    addRemark: vi.fn(),
+    showRemark: vi.fn(),
     focus: vi.fn(),
     level: 0,
     stop: vi.fn(),
