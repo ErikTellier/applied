@@ -263,6 +263,8 @@ export class PrefabParts {
   private originals = new Map<number, number>();
   private bySource = new Map<number, number[]>();
   private pending = new Map<string, number>();
+  // The parts created here and saved, by their ids, until the server's next list has them
+  private readonly fresh = new Map<number, number>();
 
   /** How many copies' bricks the page holds. */
   get size(): number {
@@ -288,6 +290,14 @@ export class PrefabParts {
       }
     }
 
+    // A part saved that the list does not have: deleted since, or in the next list
+    for (const [brick, source] of this.fresh) {
+      if (!next.has(brick)) {
+        this.gone.set(brick, { source, root: 0, changed: 0 });
+      }
+    }
+
+    this.fresh.clear();
     this.parts = next;
     this.originals = new Map(page.originals);
     this.rev = page.rev;
@@ -363,9 +373,26 @@ export class PrefabParts {
     return this.pending.get(reference);
   }
 
-  /** A brick created and saved: its link no longer waits. */
-  sent(reference: string): void {
-    this.pending.delete(reference);
+  /** A brick created and saved under an id: known by it until the server's list has its link. */
+  sent(reference: string, id: number): void {
+    const source = this.pending.get(reference);
+
+    if (source !== undefined) {
+      this.pending.delete(reference);
+      this.fresh.set(id, source);
+    }
+  }
+
+  /**
+   * sourceOf
+   *
+   * Args:    key: a brick's key on the page; id: its saved id, if it has one
+   * Returns: the original's brick it follows, whether the server listed it yet or not; undefined
+   *          for a brick that is no part of a copy
+   */
+  sourceOf(key: string, id: number | undefined): number | undefined {
+    const saved = id === undefined ? undefined : (this.parts.get(id)?.source ?? this.fresh.get(id));
+    return saved ?? this.pending.get(key);
   }
 }
 
@@ -390,10 +417,6 @@ export function copySources(
   for (const key of keys) {
     const id = idOf(key);
 
-    if (id === undefined) {
-      continue;
-    }
-
     // Within an original taken whole: the original's brick itself
     let at: string | undefined = key;
     let original = false;
@@ -409,15 +432,11 @@ export function copySources(
       at = frameOf(at);
     }
 
-    if (original) {
-      sources.set(key, id);
-      continue;
-    }
+    // A brick of an original not saved yet has no id to follow: copied as an ordinary one
+    const source = original ? id : parts.sourceOf(key, id);
 
-    const link = parts.linkOf(id);
-
-    if (link) {
-      sources.set(key, link.source);
+    if (source !== undefined) {
+      sources.set(key, source);
     }
   }
 

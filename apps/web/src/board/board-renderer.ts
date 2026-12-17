@@ -205,6 +205,8 @@ export class BoardRenderer {
   readonly stats: RenderStats;
   private view: View;
   private frame: number | undefined;
+  // Whether bricks baked during a gesture wait for its end to leave the live layer
+  private settleLater = false;
   // Once PixiJS is initialised: frames are drawn, the host's size followed
   private ready = false;
   private observer: ResizeObserver | undefined;
@@ -1081,6 +1083,14 @@ export class BoardRenderer {
   // The live bricks whose change is baked leave the live layer, once every chunk is on the GPU
   // at the revision the description gives it
   private settle(): void {
+    // A gesture holds the bricks it moves by their keys, and a brick made here changes key as it
+    // leaves the layer: they all stay in it until the gesture ends (the next frame drawn then)
+    this.settleLater = this.selection.busy;
+
+    if (this.settleLater) {
+      return;
+    }
+
     const swapped = this.board.chunks.every(
       (chunk) => this.loadedRevs.get(chunkKey(chunk.cx, chunk.cy)) === chunk.rev,
     );
@@ -1217,6 +1227,11 @@ export class BoardRenderer {
     // The bricks a graph layout moved, a step further on their glide (docs/specs/auto-layout.md)
     if (this.editor.glideTo(start)) {
       this.requestFrame();
+    }
+
+    // A gesture over: the bricks it kept in the live layer may leave it
+    if (this.settleLater && !this.selection.busy) {
+      this.settle();
     }
 
     this.uploadArrived();

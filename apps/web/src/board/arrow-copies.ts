@@ -124,6 +124,23 @@ export function arrowCopies(
   dy: number,
   ref: () => string,
 ): (ArrowEdit & { op: 'create' })[] {
+  return arrowCopyPairs(arrows, refs, dx, dy, ref).map(({ copy }) => copy);
+}
+
+/**
+ * arrowCopyPairs
+ *
+ * Args:    arrowCopies' own
+ * Returns: arrowCopies' creates, in their order (the arrows others hang on first), each with the
+ *          place of the arrow it copies among those given
+ */
+export function arrowCopyPairs(
+  arrows: readonly CopiedArrow[],
+  refs: readonly (string | undefined)[],
+  dx: number,
+  dy: number,
+  ref: () => string,
+): { of: number; copy: ArrowEdit & { op: 'create' } }[] {
   const arrowRefs = arrows.map(() => `a:${ref()}`);
   const creates = arrows.map(({ arrow, on, hosts, carried }, n) => {
     const copy = (
@@ -183,7 +200,7 @@ export function arrowCopies(
   const depths = arrows.map((_, n) => depth(n, 0));
 
   return creates
-    .map((create, n) => ({ create, depth: depths[n] ?? 0 }))
+    .map((copy, of) => ({ of, copy, depth: depths[of] ?? 0 }))
     .sort((a, b) => a.depth - b.depth)
-    .map(({ create }) => create);
+    .map(({ of, copy }) => ({ of, copy }));
 }
