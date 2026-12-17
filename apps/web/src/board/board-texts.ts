@@ -21,9 +21,11 @@ import {
   SHAPE_CARD,
   SHAPE_FRAME,
   SHAPE_ICON,
+  insideAt,
   textBand,
   textSizeCode,
 } from '@applied/contracts/brick';
+import type { BrickFields } from '@applied/contracts/change';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { Container, type Geometry, type Mesh, type Shader } from 'pixi.js';
 import {
@@ -117,6 +119,12 @@ function largestSize(instances: ArrayBuffer, texts: TextBlock): number {
   return largest;
 }
 
+// Whether a live brick has a text these layers draw: an icon's is its name, never drawn
+// (docs/specs/icon-library.md); a page card's is in its tile (docs/specs/page-cards-tile.md)
+function isLettered(fields: BrickFields): boolean {
+  return fields.text !== '' && fields.shape !== SHAPE_ICON && fields.shape !== SHAPE_CARD;
+}
+
 // Whether a text of the largest size given may be read at this scale; never with no text
 function readableUpTo(largest: number, scale: number): boolean {
   return largest !== NO_TEXT && readable(largest, scale);
@@ -179,6 +187,9 @@ export class BoardTexts {
   // The largest size of the board's texts: a board without titles wants no text, nor its font,
   // before its own sizes are readable
   private largest = NO_TEXT;
+  // The largest size of the live bricks' texts, and the layer's edits when it was read
+  private liveLargest = NO_TEXT;
+  private liveRead = -1;
   // The live layer's texts: a layer a size, its mesh once it has glyphs, and each brick's glyphs
   // around its centre, by what they depend on
   private readonly live = new Container();
@@ -201,9 +212,34 @@ export class BoardTexts {
     this.live.addChild(...this.liveSizes.map(({ layer }) => layer));
     this.layer.addChild(this.live);
   }
-  /** Whether a text may be read at this scale: the font is needed from then on. */
-  wanted(scale: number): boolean {
-    return readableUpTo(this.largest, scale);
+
+  /**
+   * wanted
+   *
+   * Args:    scale: screen pixels per board unit; live: the live layer
+   * Returns: whether a text may be read at this scale, of a chunk or of a live brick (a page just
+   *          written has no chunk yet): the font is needed from then on, and this asked no more
+   */
+  wanted(scale: number, live: LiveLayer): boolean {
+    if (readableUpTo(this.largest, scale)) {
+      return true;
+    }
+
+    if (live.edits !== this.liveRead) {
+      this.liveRead = live.edits;
+      this.liveLargest = NO_TEXT;
+
+      for (const { fields } of live.all) {
+        if (fields && isLettered(fields)) {
+          this.liveLargest = Math.max(
+            this.liveLargest,
+            textBand(textSizeCode(fields.textSize, fields.textPx)),
+          );
+        }
+      }
+    }
+
+    return readableUpTo(this.liveLargest, scale);
   }
 
   /** The font, once its first face is ready: no text is drawn before. */
@@ -635,6 +671,8 @@ export class BoardTexts {
     const counts = SIZES.map(() => 0);
     const kept = new Map<string, LiveGlyphs>();
     const { missed } = font.pages;
+    // The page shown: the origin follows the view's centre
+    const page = insideAt(layer.origin.x, layer.origin.y);
     this.livePages = 0;
     this.liveFaces = 0;
 
@@ -645,14 +683,13 @@ export class BoardTexts {
     for (const brick of layer.all) {
       const fields = brick.fields;
 
-      // An icon's text is its name, never drawn (docs/specs/icon-library.md); a page card's is in
-      // its tile (docs/specs/page-cards-tile.md)
+      // A brick of another page is live too until the server bakes it: never on the screen with this
+      // one, its glyphs would take the room of those that are
       if (
         !fields ||
-        fields.text === '' ||
-        fields.shape === SHAPE_ICON ||
-        fields.shape === SHAPE_CARD ||
-        brick.key === layer.edited
+        !isLettered(fields) ||
+        brick.key === layer.edited ||
+        insideAt(fields.x, fields.y) !== page
       ) {
         continue;
       }

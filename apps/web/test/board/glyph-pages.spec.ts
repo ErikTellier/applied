@@ -1,6 +1,6 @@
 // The glyphs' atlas pages (docs/specs/typography.md): filled one after the other; once all are full, the
 // least recently used emptied, never one the last two frames drew; the rows changed sent once.
-import { GlyphPages } from '../../src/board/glyph-pages.js';
+import { GlyphPages, REPACK_FRAMES } from '../../src/board/glyph-pages.js';
 
 // Pages 8 pixels a side with a solid patch of 2 in their corner: after it, a glyph of 4 × 4 fits beside,
 // then one on the next shelf
@@ -78,5 +78,51 @@ describe('GlyphPages', () => {
     expect(pages.stale(0b01, since)).toBe(true);
     expect(pages.stale(0b10, since)).toBe(false);
     expect(pages.stale(0b11, pages.emptied)).toBe(false);
+  });
+
+  it('empties every page when texts all in view leave no room, then rests a while', () => {
+    const { pages, gone, place } = made();
+
+    for (let i = 0; i < 6; i += 1) {
+      place(i + 1);
+    }
+
+    // Nothing missed: nothing done
+    pages.nextFrame();
+    pages.makeRoom();
+    expect(gone).toEqual([]);
+
+    // A text drawn at every frame has a letter on each page: none is ever free
+    pages.touch(0b11);
+    expect(place(7)).toBeUndefined();
+    expect(pages.short).toBe(true);
+    const since = pages.emptied;
+    pages.nextFrame();
+    pages.makeRoom();
+    expect(pages.short).toBe(false);
+    expect(gone).toEqual([0, 1]);
+    expect(pages.roomy).toBe(true);
+    expect(pages.stale(0b01, since) && pages.stale(0b10, since)).toBe(true);
+
+    for (let i = 0; i < 6; i += 1) {
+      expect(place(i + 1)).toBeDefined();
+    }
+
+    // The screen alone is more than the pages hold: not emptied again at each frame
+    expect(place(7)).toBeUndefined();
+    pages.nextFrame();
+    pages.makeRoom();
+    expect(gone).toEqual([0, 1]);
+    expect(pages.short).toBe(false);
+
+    for (let i = 0; i < REPACK_FRAMES; i += 1) {
+      pages.nextFrame();
+      pages.touch(0b11);
+    }
+
+    expect(place(7)).toBeUndefined();
+    pages.nextFrame();
+    pages.makeRoom();
+    expect(gone).toEqual([0, 1, 0, 1]);
   });
 });

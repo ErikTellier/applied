@@ -1273,6 +1273,7 @@ export class BoardRenderer {
     this.selection.drawnVersion = this.selection.version;
     this.textEditor?.update(main, viewport);
     this.brickFont?.pages.nextFrame();
+    this.brickFont?.pages.makeRoom();
     const drawn = this.placePass(viewport);
     // The glyphs the pass asked for, sent at once (docs/specs/typography.md)
     this.brickFont?.atlas.flush();
@@ -1494,7 +1495,8 @@ export class BoardRenderer {
       }) ?? 0;
     const drawingShown = this.drawDrawing(viewport);
     const liveStrokesShown = this.drawLiveStrokes(viewport);
-    const squares = scale >= SQUARES_MIN_SCALE ? work.squares : [];
+    const detailed = scale >= SQUARES_MIN_SCALE;
+    const squares = detailed ? work.squares : [];
     const imageDraws = this.images.update(
       squares,
       this.live,
@@ -1546,7 +1548,9 @@ export class BoardRenderer {
 
     // The boxes whose background is blurred: the texts under them are then the GPU's, which alone can
     // blur them
-    const glass = (this.effects?.pickGlass(squares, this.live, this.view, viewport) ?? 0) > 0;
+    const glass =
+      (this.effects?.pickGlass(detailed ? squares : undefined, this.live, this.view, viewport) ??
+        0) > 0;
 
     if (glass && !this.backdropAsked) {
       this.askBackdrop();
@@ -1555,7 +1559,10 @@ export class BoardRenderer {
     const blurred = glass && this.backdrop?.ready === true;
     this.blurred = blurred;
 
-    if (!this.fontAsked && (this.texts.wanted(this.view.scale) || this.selection.editing)) {
+    if (
+      !this.fontAsked &&
+      (this.texts.wanted(this.view.scale, this.live) || this.selection.editing)
+    ) {
       void this.askFont();
     }
 
@@ -1615,7 +1622,8 @@ export class BoardRenderer {
     this.stats.drawnTexts = texts.drawn + liveTexts;
 
     return {
-      more: texts.pending,
+      // A glyph that found no room has some made as the next frame begins
+      more: texts.pending || this.brickFont?.pages.short === true,
       calls:
         (gridShown ? 1 : 0) +
         (drawnTiles > 0 ? 1 : 0) +

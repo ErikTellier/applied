@@ -201,7 +201,11 @@ export class BoardPlay {
   private scrollers = new Map<string, readonly Scroller[]>();
   // The chunks loaded when `scrollers` was filled (chunksHeld)
   private scrollersHeld = 0;
-  private readonly visited = new Set<string>();
+  // The frames the person scrolled: the others stand where their scroll starts
+  private readonly scrolled = new Set<string>();
+  // The frame whose scrolls were set at their starts, and the chunks loaded then
+  private started: string | undefined;
+  private startedHeld = 0;
   // Where each frame shown was, and its page: what Back needs when its page is no longer loaded
   private readonly places = new Map<string, { box: Rect; page: number }>();
   private pressed:
@@ -329,7 +333,8 @@ export class BoardPlay {
     this.board.select([]);
     this.board.setUiHidden(true);
     this.session = new PlaySession(screen);
-    this.visited.clear();
+    this.scrolled.clear();
+    this.started = undefined;
     this.places.clear();
     this.scrollers.clear();
     this.coming = undefined;
@@ -394,7 +399,8 @@ export class BoardPlay {
 
     this.forgetVariants();
     this.board.clips.unscroll();
-    this.visited.clear();
+    this.scrolled.clear();
+    this.started = undefined;
     this.under = undefined;
     session.restart();
     this.enter(session.screen);
@@ -508,23 +514,41 @@ export class BoardPlay {
       .sort((a, b) => a.fields.y - b.fields.y || a.fields.x - b.fields.x);
   }
 
-  // A frame shown: its scrolls where they start the first time, the view held on it
+  // A frame shown: its scrolls where they start unless the person moved them, the view held on it
   private enter(frame: string): void {
-    if (!this.visited.has(frame)) {
-      this.visited.add(frame);
+    this.startScrolls(frame);
+    this.hold();
+  }
 
-      for (const scroller of this.scrollersOf(frame)) {
+  // The scrolls of a frame the person has not moved put where they start: when it is shown, and again
+  // as each chunk that holds it arrives, since a screen of another page is shown before its bricks
+  // are loaded, and how far it scrolls is known only with them
+  private startScrolls(frame: string): void {
+    const held = this.chunksHeld();
+
+    if (frame === this.started && held === this.startedHeld) {
+      return;
+    }
+
+    this.started = frame;
+    this.startedHeld = held;
+
+    for (const scroller of this.scrollersOf(frame)) {
+      if (!this.scrolled.has(scroller.key)) {
         this.startScroll(scroller);
       }
     }
-
-    this.hold();
   }
 
   private startScroll(scroller: Scroller): void {
     const more = parseMore(this.board.fieldsOf(scroller.key)?.layoutMore);
     const start = clampScroll({ x: more.scrollX ?? 0, y: more.scrollY ?? 0 }, scroller.range);
-    this.board.clips.scroll(scroller.key, start.x, start.y);
+    const was = this.board.clips.scrollOf(scroller.key);
+
+    if (start.x !== was.x || start.y !== was.y) {
+      this.board.clips.scroll(scroller.key, start.x, start.y);
+      this.board.requestFrame();
+    }
   }
 
   // The box of a frame: where the page holds it, else where its link said it was, else where it was
@@ -659,6 +683,10 @@ export class BoardPlay {
       this.loop = undefined;
 
       if (this.state.playing) {
+        if (this.session) {
+          this.startScrolls(this.session.top);
+        }
+
         this.draw();
         this.tick();
       }
@@ -1141,6 +1169,7 @@ export class BoardPlay {
     const next = clampScroll({ x: was.x + dx, y: was.y + dy }, scroller.range);
 
     if (next.x !== was.x || next.y !== was.y) {
+      this.scrolled.add(scroller.key);
       clips.scroll(scroller.key, next.x, next.y);
       this.board.requestFrame();
     }

@@ -251,6 +251,19 @@ describe('a frame that scrolls, in the clips table', () => {
     expect(table.data[(inner - 1) * CLIP_FLOATS + 3]).toBe(1_000 % CLIP_CELL);
   });
 
+  it('tells the shift of a first scroll at once, before the table is sent', () => {
+    const table = new ClipTable();
+    table.setFrame('#1', frame(0, 0, 400, 800, { clip: true, layoutMore: 'scroll:y' }));
+    const list = table.slotOf(1);
+    table.refresh();
+
+    // What the pictures and the icons out of view are left out by, read before the frame's refresh
+    table.scroll('#1', 0, 250);
+    expect(table.shiftOf(list)).toEqual({ x: 0, y: -250 });
+    table.unscroll();
+    expect(table.shiftOf(list)).toEqual({ x: 0, y: 0 });
+  });
+
   it('keeps a Fixed child in place and a Sticky one at the top edge once it meets it', () => {
     const table = new ClipTable();
     table.setFrame('#1', frame(0, 0, 400, 800, { clip: true, layoutMore: 'scroll:y' }));

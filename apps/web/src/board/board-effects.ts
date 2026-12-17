@@ -459,12 +459,13 @@ export class BoardEffects {
   /**
    * pickGlass
    *
-   * Args:    squares: the chunks drawn, none below the squares' zoom; live: the live layer; view,
-   *          viewport: what is shown
+   * Args:    squares: the chunks drawn, undefined below the squares' zoom, where nothing is blurred;
+   *          live: the live layer, whose boxes count where no chunk is drawn too (a page just
+   *          written, not baked yet); view, viewport: what is shown
    * Returns: how many boxes have their background blurred this frame
    */
   pickGlass(
-    squares: readonly { cx: number; cy: number }[],
+    squares: readonly { cx: number; cy: number }[] | undefined,
     live: LiveLayer,
     view: View,
     viewport: Viewport,
@@ -472,7 +473,7 @@ export class BoardEffects {
     const { glass } = this;
     glass.begin(view.centerX, view.centerY, view.scale, viewport.width, viewport.height);
 
-    if (squares.length > 0) {
+    if (squares) {
       this.clips = live.clips;
       const { fade } = this;
       for (const { glass: boxes, cx, cy } of this.chunks.values()) {

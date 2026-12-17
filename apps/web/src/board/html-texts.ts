@@ -14,21 +14,30 @@
 // what covers it is cut out by a mask drawn in the text's own frame, the covers' turned outlines
 // in black over its box in white, so overlapping covers cut as their union. A rich text
 // (docs/specs/rich-text.md) is its rows, each an element in its face and size, a divider a rule.
-import { SHAPE_CARD, SHAPE_FRAME, SHAPE_ICON, TEXT_SIZES } from '@applied/contracts/brick';
+import {
+  NO_IMAGE,
+  SHAPE_CARD,
+  SHAPE_FRAME,
+  SHAPE_ICON,
+  SHAPE_STROKE,
+  SHAPE_TEXT,
+  TEXT_SIZES,
+} from '@applied/contracts/brick';
 import { opacityOf } from '@applied/contracts/look';
 import type { ArrowStore, ShownLabel } from './arrows.js';
-import { CHUNK_SIZE } from '@applied/contracts/chunk';
+import { CHUNK_SIZE, NO_IMAGE_INDEX } from '@applied/contracts/chunk';
 import { visibleRect, type View, type Viewport } from './camera.js';
 import { extraIndexAt, hasText, parentAtIndex, textAt, textColorAt } from './chunk-load.js';
 import type { FaceLoads } from './face-loads.js';
-import { letteringAt, lookAt, richAt } from './gpu-layout.js';
+import { FILL_OFFSET, INSTANCE_BYTES, letteringAt, lookAt, richAt } from './gpu-layout.js';
 import { clipPolygon, cutBy, seenRect, type ClipBox } from './clips.js';
 import { bricksMeeting, type HitSource, type Met } from './hit-test.js';
 import type { Rect } from './rect.js';
 import { corners, turnedBox, unturned, type Box } from './rotation.js';
 import { parseStyle } from '@applied/contracts/style-more';
+import { opacityOf as fillOpacity } from './fill-list.js';
 import { faceFamily, faceFont, faceOf, faceWeight } from './text-faces.js';
-import { boardPaints, COLOR_ROW, TEXT_ROW } from './palette-glsl.js';
+import { boardPaints, COLOR_ROW, FILL_ROW, TEXT_ROW } from './palette-glsl.js';
 import {
   BULLET,
   DIVIDER_THICKNESS,
@@ -806,6 +815,46 @@ function textRectOf(brick: Met): Rect {
   };
 }
 
+// A brick's fill's paint: from its chunk's instance, or its live fields
+function fillOfBrick(brick: Met): number {
+  return (
+    brick.fields?.fill ??
+    new Uint8Array(brick.chunk?.instances ?? new ArrayBuffer(0))[
+      brick.index * INSTANCE_BYTES + FILL_OFFSET
+    ] ??
+    0
+  );
+}
+
+// Whether a brick is a picture, or filled with one
+function hasPicture(brick: Met): boolean {
+  if (brick.fields) {
+    return brick.fields.image !== NO_IMAGE;
+  }
+
+  return (brick.chunk?.images?.index[brick.index] ?? NO_IMAGE_INDEX) !== NO_IMAGE_INDEX;
+}
+
+// Whether a brick hides nothing of what its box lies over, as it writes no depth there for the GPU's
+// texts: a free text and a pencil's line have no body, and neither has a brick none of whose fills
+// shows (a frame that only arranges its bricks, the ring drawn over a phone's screen)
+function isClear(brick: Met): boolean {
+  if (brick.shape === SHAPE_TEXT || brick.shape === SHAPE_STROKE) {
+    return true;
+  }
+
+  const filled =
+    opacityOf(lookOfBrick(brick)) > 0 &&
+    (hasPicture(brick) || (boardPaints.rgba(FILL_ROW, fillOfBrick(brick)) & 0xff) > 0);
+
+  return (
+    !filled &&
+    parseStyle(styleOfBrick(brick)).fills?.some(
+      (fill) => fill.hidden !== true && fillOpacity(fill) > 0,
+    ) !== true
+  );
+}
+
 // The bricks seen over a brick's text and overlapping it (by their turned boxes)
 function coversOf(brick: Met, buckets: Map<string, Met[]>): Met[] {
   const box = turnedBox({ ...textBoxOf(brick), angle: brick.angle });
@@ -813,17 +862,15 @@ function coversOf(brick: Met, buckets: Map<string, Met[]>): Met[] {
 
   forBuckets(box, (key) => {
     for (const other of buckets.get(key) ?? []) {
-      // A frame with no fill hides nothing, as it writes no depth
-      const clear = other.shape === SHAPE_FRAME && opacityOf(lookOfBrick(other)) === 0;
-
-      if (other.rank > brick.rank && !clear && !covers.has(other.key)) {
+      if (other.rank > brick.rank && !covers.has(other.key)) {
         const rect = rectOf(other);
 
         if (
           rect.minX < box.maxX &&
           rect.maxX > box.minX &&
           rect.minY < box.maxY &&
-          rect.maxY > box.minY
+          rect.maxY > box.minY &&
+          !isClear(other)
         ) {
           covers.set(other.key, other);
         }
