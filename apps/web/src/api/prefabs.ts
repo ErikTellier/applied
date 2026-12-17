@@ -77,10 +77,14 @@ export interface PrefabUndo {
 
 // A request's JSON, thrown on an answer that is no success, with the API's message
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, {
-    ...init,
-    headers: { 'Content-Type': 'application/json', ...init?.headers },
-  });
+  // The JSON header first, any header the call gives over it, whatever form it gives them in
+  const headers = new Headers(init?.headers);
+
+  if (!headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+
+  const response = await fetch(url, { ...init, headers });
   const body: unknown = await response.json().catch(() => ({}));
 
   if (!response.ok) {

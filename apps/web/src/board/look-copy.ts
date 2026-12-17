@@ -194,7 +194,7 @@ function changedFields(fields: BrickFields, next: BrickFields): Partial<BrickFie
     }
   }
 
-  return changed as Partial<BrickFields>;
+  return changed;
 }
 
 // Two values alike, an absent one read as its default

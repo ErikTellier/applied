@@ -40,7 +40,12 @@ export interface RulerScene {
 }
 
 // A guide being dragged: its index among the page's (-1 for a new one), its axis and where it is
-type Dragged = { index: number; axis: 'x' | 'y'; at: number; pointer: number };
+interface Dragged {
+  index: number;
+  axis: 'x' | 'y';
+  at: number;
+  pointer: number;
+}
 
 /**
  * RulerLayer
@@ -160,7 +165,7 @@ export class RulerLayer {
     const move = (next: PointerEvent): void => {
       const now = this.scene;
 
-      if (!now || !this.dragged || next.pointerId !== this.dragged.pointer) {
+      if (!now || next.pointerId !== this.dragged?.pointer) {
         return;
       }
 
@@ -286,7 +291,7 @@ export class RulerLayer {
 
     const dragged = this.dragged;
 
-    if (dragged && dragged.axis === axis) {
+    if (dragged?.axis === axis) {
       const place = Math.round(placeOf(dragged.at)) + 0.5;
       context.fillStyle = GUIDE;
       this.mark(context, axis, place, RULER_SIZE);
