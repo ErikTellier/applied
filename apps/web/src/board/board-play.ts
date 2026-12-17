@@ -4,7 +4,9 @@
 // what the screen before looked like while the next comes, the screen under a frame opened over it,
 // and for a moment where the links are when a press meets none. That canvas takes every press, wheel
 // and key, so nothing reaches the editor: a Play changes nothing of the board, and what it changes
-// (the screen shown, the frames opened, the scrolls) is kept here in memory and forgotten at Close.
+// (the screen shown, the frames opened, the scrolls) is kept here in memory and forgotten at Close. A
+// variant switched too: the server answers what the board would be with it (GET /v1/play/variants),
+// and the page draws those bricks over its own (BoardEditor.lay) until it closes or starts again.
 //
 // Outside Play, the object selected with a link shows a line to where it leads, and a handle at its
 // right edge, dragged onto a frame, makes its press lead there. Links are written through the API
@@ -13,7 +15,14 @@ import { SHAPE_FRAME, insideAt } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import { formatMore, parseMore, type ScrollAxes, type Stay } from '@applied/contracts/layout-more';
 import type { EditChange } from './board-editor.js';
-import { fetchPlay, putLinks, putPlayStart } from '../api/play.js';
+import {
+  fetchChoices,
+  fetchPlay,
+  fetchVariants,
+  putLinks,
+  putPlayStart,
+  type VariantChoice,
+} from '../api/play.js';
 import './play.css';
 import { boardToScreen, screenToBoard, type View, type Viewport } from './camera.js';
 import { seenThrough, type ClipTable } from './clips.js';
@@ -23,6 +32,7 @@ import {
   clampScroll,
   fitScale,
   isPlayable,
+  laidOver,
   LinkIndex,
   linkAt,
   momentOf,
@@ -81,11 +91,15 @@ export interface PlayHost {
   setUiHidden: (hidden: boolean) => void;
   /** The page shown, its region, and the notebook's pages. */
   page: () => { id: number; region: number };
-  pages: () => readonly { id: number; title: string }[];
+  pages: () => readonly { id: number; title: string; region: number }[];
   openPage: (id: number) => void;
   record: (done: Undoable) => void;
   /** Changes of the bricks applied, as one step of the history. */
   apply: (changes: EditChange[]) => void;
+  /** Bricks drawn otherwise than the board has them, nothing sent; an empty map takes them away. */
+  lay: (bricks: ReadonlyMap<string, BrickFields | null>) => void;
+  /** Whether the page holds a prefab's copy or original. */
+  anyPrefab: () => boolean;
   focusBoard: () => void;
   /** Told of each change of the selection and the objects; gives what stops it. */
   onObjects: (listener: () => void) => () => void;
@@ -127,7 +141,12 @@ export interface SelectedLinks {
   scrollY?: number | undefined;
   /** What a child of a frame does while it scrolls (none: 'none'); left out for one in no frame. */
   stay?: Stay | 'none' | undefined;
+  /** The prefabs that hold it and have variants, the nearest first: those a link may change. */
+  variants: readonly VariantChoice[];
 }
+
+const NO_CHOICES: readonly VariantChoice[] = [];
+const NO_BRICKS: ReadonlyMap<string, BrickFields | null> = new Map();
 
 // A frame of a screen that scrolls: its key, how and how far, and how deep it lies
 interface Scroller {
@@ -162,6 +181,14 @@ export class BoardPlay {
   private state: PlayState = { playing: false, size: 'fit', canBack: false };
   private readonly listeners = new Set<() => void>();
   private links = new LinkIndex(NO_PLAY);
+  // The links while variants are switched: those of the bricks shown
+  private shownLinks: LinkIndex | undefined;
+  // How many times the variants were asked for: an answer that comes late is left
+  private asked = 0;
+  // The prefabs' revision the links were read at
+  private prefabRev: number | undefined;
+  // The variants the object selected may change, and whose they are
+  private choices: { id: number; list: readonly VariantChoice[] } | undefined;
   private loaded: Promise<void> | undefined;
   private session: PlaySession | undefined;
   private layer: HTMLCanvasElement | undefined;
@@ -173,6 +200,8 @@ export class BoardPlay {
   private loop: number | undefined;
   private scrollers = new Map<string, readonly Scroller[]>();
   private readonly visited = new Set<string>();
+  // Where each frame shown was, and its page: what Back needs when its page is no longer loaded
+  private readonly places = new Map<string, { box: Rect; page: number }>();
   private pressed:
     { x: number; y: number; scroller?: Scroller | undefined; dragging: boolean } | undefined;
   private hovered: string | undefined;
@@ -218,6 +247,11 @@ export class BoardPlay {
     this.loaded ??= fetchPlay().then((data) => {
       this.links = new LinkIndex(data);
       this.selectionChanged();
+
+      // Read again while variants are switched: what they show with it
+      if (this.shownLinks) {
+        this.showVariants();
+      }
     });
 
     return this.loaded;
@@ -226,6 +260,27 @@ export class BoardPlay {
   private reload(): Promise<void> {
     this.loaded = undefined;
     return this.load();
+  }
+
+  /**
+   * prefabsMoved
+   *
+   * Args:    rev: the prefabs' revision, undefined before it is known
+   * Purpose: the links read again once it moved: a copy made, a link carried to the copies
+   */
+  prefabsMoved(rev: number | undefined): void {
+    if (rev === undefined || rev === this.prefabRev) {
+      return;
+    }
+
+    this.prefabRev = rev;
+    this.choices = undefined;
+
+    if (this.loaded) {
+      void this.reload();
+    } else {
+      this.selectionChanged();
+    }
   }
 
   // ---- Play ------------------------------------------------------------------------------------
@@ -256,7 +311,7 @@ export class BoardPlay {
     }
 
     this.begin(first);
-    void this.load();
+    void this.reload();
   }
 
   private begin(screen: string): void {
@@ -270,6 +325,7 @@ export class BoardPlay {
     this.board.setUiHidden(true);
     this.session = new PlaySession(screen);
     this.visited.clear();
+    this.places.clear();
     this.scrollers.clear();
     this.coming = undefined;
     this.under = undefined;
@@ -307,6 +363,7 @@ export class BoardPlay {
     this.session = undefined;
     this.coming = undefined;
     this.under = undefined;
+    this.forgetVariants();
     this.board.clips.unscroll();
 
     if (this.board.page().id !== before.page) {
@@ -330,6 +387,7 @@ export class BoardPlay {
       return;
     }
 
+    this.forgetVariants();
     this.board.clips.unscroll();
     this.visited.clear();
     this.under = undefined;
@@ -446,16 +504,21 @@ export class BoardPlay {
       this.visited.add(frame);
 
       for (const scroller of this.scrollersOf(frame)) {
-        const more = parseMore(this.board.fieldsOf(scroller.key)?.layoutMore);
-        const start = clampScroll({ x: more.scrollX ?? 0, y: more.scrollY ?? 0 }, scroller.range);
-        this.board.clips.scroll(scroller.key, start.x, start.y);
+        this.startScroll(scroller);
       }
     }
 
     this.hold();
   }
 
-  // The box of a frame: where the page holds it, else where its link said it was
+  private startScroll(scroller: Scroller): void {
+    const more = parseMore(this.board.fieldsOf(scroller.key)?.layoutMore);
+    const start = clampScroll({ x: more.scrollX ?? 0, y: more.scrollY ?? 0 }, scroller.range);
+    this.board.clips.scroll(scroller.key, start.x, start.y);
+  }
+
+  // The box of a frame: where the page holds it, else where its link said it was, else where it was
+  // last shown
   private boxOf(key: string): Rect | undefined {
     const fields = this.board.fieldsOf(key);
 
@@ -478,7 +541,7 @@ export class BoardPlay {
           maxX: link.box.x + link.box.width,
           maxY: link.box.y + link.box.height,
         }
-      : undefined;
+      : this.places.get(key)?.box;
   }
 
   // Where the screen and the frame on top are on the window, and the view that shows them, the
@@ -544,14 +607,35 @@ export class BoardPlay {
       return;
     }
 
-    const fields = this.board.fieldsOf(session.top);
-    const link = fields ? undefined : this.linkTo(session.top);
+    const page = this.pageOf(session.top);
 
-    if (link?.targetPage !== undefined && link.targetPage !== this.board.page().id) {
-      this.board.openPage(link.targetPage);
+    if (page !== undefined && page !== this.board.page().id) {
+      this.board.openPage(page);
+      // A page opened gives the board the keyboard: Play takes it back, for its own keys to work and
+      // the board's to do nothing under it
+      this.layer?.focus({ preventScroll: true });
+    }
+
+    const box = this.boxOf(session.top);
+
+    if (box) {
+      this.places.set(session.top, { box, page: page ?? this.board.page().id });
     }
 
     this.draw();
+  }
+
+  // The page a frame is on: where it lies when its bricks are loaded, whichever page is shown, else
+  // what its link says, else where it was when it was last shown
+  private pageOf(key: string): number | undefined {
+    const fields = this.board.fieldsOf(key);
+
+    if (fields) {
+      const region = insideAt(fields.x, fields.y);
+      return this.board.pages().find((page) => page.region === region)?.id;
+    }
+
+    return this.linkTo(key)?.targetPage ?? this.places.get(key)?.page;
   }
 
   private linkTo(key: string): PlayLink | undefined {
@@ -793,11 +877,74 @@ export class BoardPlay {
         }
         break;
       case 'variant':
-        // Joined with the prefabs (docs/specs/variables-and-prefabs.md, item 36)
+        if (link.instance !== undefined && link.original !== undefined) {
+          const instance = this.index.keyOf(link.instance);
+          // Switched again when the answer failed: the press is not lost for good
+          session.show(instance, link.original);
+          this.showVariants();
+        }
         break;
     }
 
     this.set({ canBack: session.canBack });
+  }
+
+  // The links as they are shown: those of the variants switched, else the board's
+  private get index(): LinkIndex {
+    return this.shownLinks ?? this.links;
+  }
+
+  // The variants switched drawn over the page, once the server says what they show; what is shown
+  // stays as it is when it cannot
+  private showVariants(): void {
+    const session = this.session;
+
+    if (!session) {
+      return;
+    }
+
+    this.asked += 1;
+    const asked = this.asked;
+
+    void fetchVariants(session.switches).then((shown) => {
+      if (!shown || asked !== this.asked || session !== this.session) {
+        return;
+      }
+
+      const { bricks, names } = laidOver(shown);
+      this.shownLinks = new LinkIndex(
+        { links: shown.links, starts: this.links.data.starts },
+        names,
+      );
+      this.board.lay(bricks);
+      this.measureAgain(session.top);
+    });
+  }
+
+  // The variants as the board has them again
+  private forgetVariants(): void {
+    this.asked += 1;
+
+    if (this.shownLinks) {
+      this.shownLinks = undefined;
+      this.scrollers.clear();
+      this.board.lay(NO_BRICKS);
+    }
+  }
+
+  // What scrolls on a frame whose contents changed found again: each where it was, within its new
+  // range, and a frame that was not there where its scroll starts
+  private measureAgain(frame: string): void {
+    const known = new Set([...this.scrollers.values()].flat().map(({ key }) => key));
+    this.scrollers.clear();
+
+    for (const scroller of this.scrollersOf(frame)) {
+      if (known.has(scroller.key)) {
+        this.scrollBy(scroller, 0, 0);
+      } else {
+        this.startScroll(scroller);
+      }
+    }
   }
 
   // The objects with a link of an event on a frame, where they are drawn
@@ -809,14 +956,13 @@ export class BoardPlay {
     const linked: Linked[] = [];
     const clips = this.board.clips;
 
-    for (const id of this.links.bricks) {
-      const link = this.links.of(id)?.[event];
+    for (const key of this.index.keys) {
+      const link = this.index.at(key)?.[event];
 
       if (!isPlayable(link)) {
         continue;
       }
 
-      const key = `#${String(id)}`;
       const fields = this.board.fieldsOf(key);
 
       if (!fields || fields.hidden === true || !this.holds(frame, key)) {
@@ -987,6 +1133,9 @@ export class BoardPlay {
     };
 
     layer.addEventListener('keydown', (event) => {
+      // None for the window's shortcuts either: Alt+Left would go to the page before as well
+      event.stopPropagation();
+
       if (event.key === 'Escape') {
         event.preventDefault();
         this.stop();
@@ -1065,7 +1214,7 @@ export class BoardPlay {
     }
 
     const met = linkAt(this.linkedOn(session.top, 'press'), at.x, at.y);
-    const link = met && this.links.of(Number(met.key.slice(1)))?.press;
+    const link = met && this.index.at(met.key)?.press;
 
     if (link) {
       this.take(link);
@@ -1092,7 +1241,7 @@ export class BoardPlay {
     }
 
     this.hovered = met?.key;
-    const link = met && this.links.of(Number(met.key.slice(1)))?.hover;
+    const link = met && this.index.at(met.key)?.hover;
 
     if (link) {
       this.take(link);
@@ -1144,6 +1293,7 @@ export class BoardPlay {
         ? { scroll: more.scroll ?? 'none', scrollX: more.scrollX ?? 0, scrollY: more.scrollY ?? 0 }
         : {}),
       ...(inFrame ? { stay: more.stay ?? 'none' } : {}),
+      variants: this.choicesOf(id),
     };
     // Told only when what it shows differs: a drag changes the objects at every frame
     // (the frames are a function, which the signature leaves out)
@@ -1155,6 +1305,30 @@ export class BoardPlay {
     }
 
     this.showLines();
+  }
+
+  // The variants the object selected may change: asked once for each object selected, on a page that
+  // holds prefabs
+  private choicesOf(id: number): readonly VariantChoice[] {
+    if (this.choices?.id === id) {
+      return this.choices.list;
+    }
+
+    if (!this.board.anyPrefab()) {
+      return NO_CHOICES;
+    }
+
+    const asked = { id, list: NO_CHOICES };
+    this.choices = asked;
+
+    void fetchChoices(id).then((list) => {
+      if (this.choices === asked && list.length > 0) {
+        this.choices = { id, list };
+        this.selectionChanged();
+      }
+    });
+
+    return NO_CHOICES;
   }
 
   /**
@@ -1462,6 +1636,6 @@ function linkOf(link: PlayLink): Link {
     target: link.target,
     transition: link.transition,
     duration: link.duration,
-    value: link.value,
+    variant: link.variant,
   };
 }

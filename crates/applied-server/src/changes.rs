@@ -20,6 +20,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use crate::arrows::{ArrowRefError, save_arrow_create, save_arrow_delete, save_arrow_update};
 use crate::db::{DbError, board_version, next_value};
 use crate::notebook::title_from_card;
+use crate::prefabs::Parts;
 
 /// The deepest a brick may lie in frames: far past any board's, it bounds the walk out of one
 /// (docs/specs/layouts-without-limits.md).
@@ -63,19 +64,20 @@ pub fn save_changes(
     version: i64,
     changes: &[BoardChange],
 ) -> Result<SavedBatch, DbError> {
-    save_changes_with(connection, version, changes, &HashMap::new())
+    save_changes_with(connection, version, changes, &Parts::default())
 }
 
 /// save_changes_with
 ///
 /// Args:    as save_changes; parts: the bricks the batch creates as parts of a prefab's copies,
-///          by their reference, each with the original's brick it follows (prefabs.rs)
+///          by their reference, each with the original's brick it follows, and those whose links are
+///          another brick's (prefabs.rs)
 /// Returns: as save_changes
 pub fn save_changes_with(
     connection: &mut Connection,
     version: i64,
     changes: &[BoardChange],
-    parts: &HashMap<String, i64>,
+    parts: &Parts,
 ) -> Result<SavedBatch, DbError> {
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
@@ -101,7 +103,7 @@ pub fn apply_changes(
     transaction: &Connection,
     changes: &[BoardChange],
 ) -> Result<SavedBatch, DbError> {
-    apply_changes_with(transaction, changes, &HashMap::new())
+    apply_changes_with(transaction, changes, &Parts::default())
 }
 
 /// apply_changes_with
@@ -112,7 +114,7 @@ pub fn apply_changes(
 pub fn apply_changes_with(
     transaction: &Connection,
     changes: &[BoardChange],
-    parts: &HashMap<String, i64>,
+    parts: &Parts,
 ) -> Result<SavedBatch, DbError> {
     let watch = crate::prefabs::Watch::before(transaction, changes, parts)?;
     let mut ids: HashMap<String, i64> = HashMap::new();
@@ -208,6 +210,13 @@ pub fn apply_changes_with(
     for id in retitled {
         if let Some(last) = title_from_card(transaction, id)? {
             seq = last;
+        }
+    }
+
+    // Before the prefabs read them: a copy's link that is not its original's is its own change
+    for (reference, id) in &created {
+        if let Some(&from) = parts.links.get(reference) {
+            crate::prefab_links::made_from(transaction, from, *id)?;
         }
     }
 

@@ -99,6 +99,12 @@ function valuesOf(prefab: Prefab, property: number): string[] {
   return values;
 }
 
+// The fields whose name is no word of the inspector's
+const FIELD_NAMES: Partial<Record<string, string>> = {
+  pressLink: 'link on press',
+  hoverLink: 'link on hover',
+};
+
 // "1 change", "3 changes"
 const changesText = (count: number): string =>
   count === 0 ? 'No change' : count === 1 ? '1 change' : `${String(count)} changes`;
@@ -194,11 +200,11 @@ function CopySection({
             {unique.map((field) => (
               <li key={field} className="prefab-field">
                 <span className="prefab-dot" aria-hidden="true" />
-                <span className="prefab-field-name">{field}</span>
+                <span className="prefab-field-name">{FIELD_NAMES[field] ?? field}</span>
                 <button
                   type="button"
                   className="insp-text-button"
-                  aria-label={`Give back ${field}`}
+                  aria-label={`Give back ${FIELD_NAMES[field] ?? field}`}
                   onClick={() => {
                     onGiveBack(field);
                   }}

@@ -23,6 +23,7 @@ pub mod notebook;
 pub mod palette;
 pub mod play;
 pub mod png;
+pub mod prefab_links;
 pub mod prefab_routes;
 pub mod prefabs;
 pub mod project;

@@ -13,6 +13,7 @@ import {
   clampScroll,
   fitScale,
   isPlayable,
+  laidOver,
   LinkIndex,
   linkAt,
   momentOf,
@@ -133,6 +134,53 @@ describe('a transition', () => {
   });
 });
 
+describe('the variants switched', () => {
+  it('are the session’s alone: kept by Back, one a copy, forgotten by Start again', () => {
+    const session = new PlaySession('#1');
+
+    expect(session.switches).toBe('');
+    session.show('#12', 34);
+    session.show('play:12.40', 56);
+    session.go('#2');
+    session.back();
+    expect(session.switches).toBe('12:34,12.40:56');
+
+    session.show('#12', 33);
+    expect(session.switches).toBe('12:33,12.40:56');
+
+    session.restart();
+    expect(session.switches).toBe('');
+  });
+
+  it('are laid over the page: what differs by its id, what the board has not by its path', () => {
+    const { x, y } = { x: 10, y: 20 };
+    const { bricks, names } = laidOver({
+      bricks: [
+        { id: 12, brick: { x, y, fill: 7 } },
+        { id: 13, brick: null },
+        { id: 900, brick: { x, y, parent: 12 }, path: [12, 40] },
+        { id: 901, brick: { x, y, parent: 900 }, path: [12, 41] },
+      ],
+      links: [],
+    });
+
+    expect([...bricks.keys()]).toEqual(['#12', '#13', 'play:12.40', 'play:12.41']);
+    expect(bricks.get('#12')).toEqual({ x, y, fill: 7, points: '', image: '' });
+    expect(bricks.get('#13')).toBeNull();
+    expect(bricks.get('play:12.40')?.parent).toBe(12);
+    expect(bricks.get('play:12.41')?.parent).toBe('play:12.40');
+
+    // Their links are found by those keys
+    const index = new LinkIndex(
+      { links: [{ brick: 901, event: 'press', action: 'back' }], starts: {} },
+      names,
+    );
+    expect([...index.keys]).toEqual(['play:12.41']);
+    expect(index.at('play:12.41')?.press?.action).toBe('back');
+    expect(index.of(901)).toBe(index.at('play:12.41'));
+  });
+});
+
 describe('the links', () => {
   const link = (brick: number, more: Partial<PlayLink> = {}): PlayLink => ({
     brick,
@@ -142,7 +190,7 @@ describe('the links', () => {
     ...more,
   });
 
-  it('are found by their object, a broken one and a variant passed over by Play', () => {
+  it('are found by their object, those that lead nowhere passed over by Play', () => {
     const index = new LinkIndex({
       links: [link(1), link(1, { event: 'hover', action: 'back' }), link(2, { broken: true })],
       starts: { '3': 7 },
@@ -151,7 +199,8 @@ describe('the links', () => {
     expect(index.of(1)?.hover?.action).toBe('back');
     expect(isPlayable(index.of(1)?.press)).toBe(true);
     expect(isPlayable(index.of(2)?.press)).toBe(false);
-    expect(isPlayable(link(4, { action: 'variant' }))).toBe(false);
+    expect(isPlayable(link(4, { action: 'variant', broken: true }))).toBe(false);
+    expect(isPlayable(link(4, { action: 'variant', instance: 4, original: 6 }))).toBe(true);
     expect(index.startOf(3)).toBe(7);
     expect(index.startOf(4)).toBeUndefined();
   });

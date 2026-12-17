@@ -14,7 +14,7 @@ use applied_contracts::stroke::to_base64;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Map, Value, json};
 
-use super::board::save_changes_json;
+use super::board::save_changes_json_with;
 use super::{ToolError, refuse};
 use crate::arrows::{ARROW_COLUMNS, fields_of};
 use crate::changes::read_brick;
@@ -22,6 +22,7 @@ use crate::db::{DbError, board_version};
 use crate::notebook::{
     delete_page, delete_section, notebook_json, read_page_settings, update_page, write_order,
 };
+use crate::prefabs::Parts;
 use crate::store::arrow_json;
 
 /// How many steps the journal keeps: the older ones are forgotten.
@@ -626,8 +627,27 @@ fn undo_board(connection: &Connection, step: i64, state: &Value) -> Result<(), T
         .cloned()
         .unwrap_or_default();
 
+    // A brick the step deleted is made again under the reference that says its id (Recorder::undo):
+    // its links of Play are still there to take, and what led to it leads to it again
+    let links = changes
+        .iter()
+        .filter(|change| change.get("op").and_then(Value::as_str) == Some("create"))
+        .filter(|change| change.get("kind").and_then(Value::as_str) != Some("arrow"))
+        .filter_map(|change| {
+            let reference = change.get("ref")?.as_str()?;
+            Some((
+                reference.to_owned(),
+                reference.strip_prefix('b')?.parse().ok()?,
+            ))
+        })
+        .collect();
+
     if !changes.is_empty() {
-        save_changes_json(connection, None, changes)?;
+        let parts = Parts {
+            links,
+            ..Parts::default()
+        };
+        save_changes_json_with(connection, None, changes, &parts)?;
     }
 
     Ok(())

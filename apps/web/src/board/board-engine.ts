@@ -2409,7 +2409,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       const source = sources.get(pair.key);
 
       if (source !== undefined) {
-        editor.prefabs.expect(pair.copy.ref, source);
+        editor.prefabs.expect(pair.copy.ref, source, editor.idOf(pair.key));
       }
     }
     // The arrows with them: an end on a brick copied goes to its copy
@@ -3574,7 +3574,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         const source = clipped.parts?.get(i);
 
         if (source !== undefined) {
-          editor.prefabs.expect(brick.ref, source);
+          // With the links of the one it is a copy of, while the page still holds it
+          const from = copiedLast?.text === text ? copiedLast.keys[i] : undefined;
+          editor.prefabs.expect(brick.ref, source, from === undefined ? from : editor.idOf(from));
         }
       });
     }
@@ -4276,7 +4278,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     uiHidden: () => shell.get().uiHidden,
     setUiHidden,
     page: () => ({ id: page.id, region: page.region }),
-    pages: () => notebook.pages.map(({ id, title }) => ({ id, title })),
+    pages: () => notebook.pages.map(({ id, title, region }) => ({ id, title, region })),
     openPage: (id) => {
       notebookActions.openPage(id);
     },
@@ -4286,8 +4288,16 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     apply: (changes) => {
       history.apply(changes);
     },
+    lay: (bricks) => {
+      editor.lay(bricks);
+    },
+    anyPrefab: () => editor.prefabs.any,
     focusBoard,
     onObjects,
+  });
+  // A link set on an original is its copies' too: the links read again with the prefabs
+  prefabs.subscribe(() => {
+    play.prefabsMoved(prefabs.state.list?.rev);
   });
 
   const detach = attachControls(renderer.canvas, {
