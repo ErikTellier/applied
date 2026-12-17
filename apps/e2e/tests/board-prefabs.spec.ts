@@ -20,6 +20,11 @@ import {
   type Screen,
 } from '../support/test-bricks.js';
 
+// How far apart the copies placed are, in units: close enough that a third column still falls on
+// the board, left of the Insert panel open while placing (the copies may overlap: a click places
+// whatever lies under it)
+const COPY_STEP = 150;
+
 // The page's hooks the tests use beyond the others' (board-editor.ts, selection.ts)
 type PrefabHooks = Hooks & {
   __selection?: { selectOnly: (keys: string[]) => void };
@@ -109,6 +114,8 @@ async function placeCopies(
     await page.mouse.click(at.x, at.y);
   }
 
+  // The first Escape ends the placing, the second closes Insert: the inspector is back
+  await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
   await savedChanges(page);
 }
@@ -193,7 +200,7 @@ test('a card made a prefab is in Insert with its picture and placed six times', 
   await page.keyboard.press('Escape');
 
   const points = [0, 1, 2].flatMap((column) =>
-    [0, 1].map((row) => ({ x: corner.x + 420 + column * 280, y: corner.y + 80 + row * 180 })),
+    [0, 1].map((row) => ({ x: corner.x + 420 + column * COPY_STEP, y: corner.y + 80 + row * 180 })),
   );
   await placeCopies(page, screen, 'Kit card', points);
   await expect.poll(async () => (await copiesOf(card.frame)).length).toBe(6);
@@ -231,7 +238,7 @@ test('each copy keeps its own text when its original changes, and follows the re
   const screen = await viewAt(page, corner.x + 400, corner.y + 200);
   await makePrefab(page, card.frame);
   const points = [0, 1, 2].map((column) => ({
-    x: corner.x + 420 + column * 280,
+    x: corner.x + 420 + column * COPY_STEP,
     y: corner.y + 80,
   }));
   await placeCopies(page, screen, 'Own card', points);
@@ -296,9 +303,14 @@ test('a copy out of step gives its border back, then gives it to its original', 
   const card = await drawCard(page, corner, 'Step card');
   const screen = await viewAt(page, corner.x + 400, corner.y + 200);
   await makePrefab(page, card.frame);
-  const points = [0, 1].map((column) => ({ x: corner.x + 420 + column * 280, y: corner.y + 80 }));
+  const points = [0, 1].map((column) => ({
+    x: corner.x + 420 + column * COPY_STEP,
+    y: corner.y + 80,
+  }));
   await placeCopies(page, screen, 'Step card', points);
   await expect.poll(async () => (await partsOf([card.label])).length).toBe(2);
+  // Read again: the copies made here are known to the page by their ids, as the tests select them
+  await viewAt(page, corner.x + 400, corner.y + 200);
   const [mine, other] = await partsOf([card.label]);
   // Red, by its index in the board's colours
   const red = 6;
@@ -395,6 +407,8 @@ test('a copy of a button with two properties is switched by its lists', async ({
   await placeCopies(page, screen, 'State button', [{ x: corner.x + 300, y: corner.y + 500 }]);
   await expect.poll(async () => (await copiesOf(primary ?? 0)).length).toBe(1);
   const [copy] = await copiesOf(primary ?? 0);
+  // Read again: the copy made here is known to the page by its id, as the test selects it
+  await viewAt(page, corner.x + 400, corner.y + 200);
   await select(page, [copy ?? 0]);
   const section = page.locator('section[aria-label="Prefab"]');
   await expect(section.getByLabel('Kind')).toHaveValue('Primary');

@@ -40,14 +40,18 @@ the sessions learned is written here.
 
 ## Left to do, in this order
 
-1. **Run the full e2e suite on a quiet PC** (`E2E_WORKERS=2` if it is slow), and fix what fails.
-   - `board-prefabs.spec.ts` has never passed: the prefabs threw at the board's start (fixed in
-     3a8e013), and the page then says "It needs WebGL 2", which its lane took for the browser.
-   - Each other lane's own spec passed alone.
-   - Watch the specs that click into nested frames: since step 1, a click takes the outer object
-     first, and Ctrl+click takes the deepest.
-   - `board-snap-guides` "free with Ctrl" timed out in its cleanup under load.
-   - `board-copy-paste.spec.ts:248` timed out already before this spec.
+1. **Done: the full e2e suite** passes on `dev` (its pre-push `check:full`), after three fixes
+   made at integration:
+   - `startBoard` read the prefabs before they were made, so the board threw at its start. The page
+     then says "It needs WebGL 2", which the prefabs' lane took for the browser (3a8e013).
+   - Play's link handle sat on the east side's resize handle and took its presses: it is now 52 px
+     out, past the quick connection's handle (`LINK_HANDLE_GAP_PX` in `board-play.ts`).
+   - `board-prefabs.spec.ts` ran for the first time and needed three corrections: its copies are
+     placed left of the Insert panel, Escape is pressed twice (once to end the placing, once to
+     close Insert), and the page is reloaded before a copy made there is selected by its id.
+   - **Not fixed:** a brick created on a page is known to it by its reference until a reload, so
+     `selectOnly('#id')` finds nothing there. Tests reload first; an agent's tool or a feature that
+     selects by id on the page that made the brick would meet it.
 2. **The joins between lanes**, which no lane could do alone:
    - Links on prefabs (item 36), and the "change a variant" action of Play.
    - The pipette taking a variable: the hook is `takePicked(pick, apply)` in

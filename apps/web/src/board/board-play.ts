@@ -51,6 +51,10 @@ const SURROUND = '#16161a';
 const DIMMED = 'rgba(0, 0, 0, 0.45)';
 const FLASH = 'rgba(56, 132, 255, 0.28)';
 const FLASH_EDGE = 'rgba(56, 132, 255, 0.9)';
+// How far right of the object selected its link's handle sits, in screen pixels: past the east
+// side's resize handle, the rotation's reach and the quick connection's handle (24 px out, kept within
+// 40), which it would otherwise cover
+const LINK_HANDLE_GAP_PX = 52;
 
 /**
  * PlayHost
@@ -1308,10 +1312,12 @@ export class BoardPlay {
     const viewport = this.board.viewport();
     const target = selected.press?.box && !selected.press.broken ? selected.press.box : undefined;
     const drag = this.dragging;
-    const start = boardToScreen(view, viewport, {
+    const edge = boardToScreen(view, viewport, {
       x: fields.x + fields.width,
       y: fields.y + fields.height / 2,
     });
+    // Clear of the handles around the east side (LINK_HANDLE_GAP_PX)
+    const start = { x: edge.x + LINK_HANDLE_GAP_PX, y: edge.y };
     let end: { x: number; y: number } | undefined;
 
     if (drag) {
