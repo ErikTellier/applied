@@ -1847,9 +1847,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     pageId: () => page.id,
     nextRef,
     toBoard: (point) =>
-      point
-        ? screenToBoard(view, renderer.viewport, point)
-        : { x: view.centerX, y: view.centerY },
+      point ? screenToBoard(view, renderer.viewport, point) : { x: view.centerX, y: view.centerY },
     showBlock: (key) => {
       showBrick(key);
       // On a page just opened, once its chunks are read

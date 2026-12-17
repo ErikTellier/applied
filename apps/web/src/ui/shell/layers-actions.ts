@@ -170,11 +170,7 @@ export class LayerActions {
       return '';
     }
 
-    return prefabs.prefabOf(id) !== undefined
-      ? 'original'
-      : prefabs.isCopyRoot(id)
-        ? 'copy'
-        : '';
+    return prefabs.prefabOf(id) !== undefined ? 'original' : prefabs.isCopyRoot(id) ? 'copy' : '';
   }
 
   /** Whether every object of a row is selected. */

@@ -101,8 +101,7 @@ const ABSENT: Partial<Record<keyof BrickFields, unknown>> = {
   styleMore: '',
 };
 
-const valueOf = (brick: BrickFields, key: keyof BrickFields): unknown =>
-  brick[key] ?? ABSENT[key];
+const valueOf = (brick: BrickFields, key: keyof BrickFields): unknown => brick[key] ?? ABSENT[key];
 
 // What a place or a size may differ by and still be the same, in board units
 const SAME_PLACE = 0.01;

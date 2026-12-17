@@ -959,8 +959,7 @@ export class BoardEditor {
 
       const rootLink = this.prefabs.linkOf(link.root);
       const copyRoot = link.root === copy ? now : this.fieldsOf(keyOf(link.root));
-      const sourceRoot =
-        rootLink === undefined ? undefined : this.fieldsOf(keyOf(rootLink.source));
+      const sourceRoot = rootLink === undefined ? undefined : this.fieldsOf(keyOf(rootLink.source));
 
       if (!copyRoot || !sourceRoot) {
         continue;
