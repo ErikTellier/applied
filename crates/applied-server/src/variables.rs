@@ -52,10 +52,13 @@ pub type PageLists = (Vec<Value>, Vec<Value>);
 pub const KIND_COLOUR: i64 = 0;
 pub const KIND_NUMBER: i64 = 1;
 pub const KIND_STYLE: i64 = 2;
+pub use crate::lines::KIND_TEST;
 
 /// The most variables a project holds, and the longest name.
-pub const MAX_VARIABLES: usize = 1_000;
-pub const MAX_NAME: usize = 80;
+pub const MAX_VARIABLES: usize = 20_000;
+pub const MAX_NAME: usize = 161;
+/// The longest note.
+pub const MAX_NOTE: usize = 200;
 
 /// The fields a number variable may be linked to, as the inspector names them.
 pub const NUMBER_FIELDS: [&str; 7] = [
@@ -147,10 +150,19 @@ pub struct Variable {
     pub style: Option<TextStyle>,
     pub ord: i64,
     pub page: Option<i64>,
+    /// Its variables page and its section there (docs/specs/variables-pages.md)
+    pub home: Option<i64>,
+    pub section: Option<i64>,
+    /// A number's or a test's formula as stored, with ids; a number's unit (given, or chosen for a
+    /// formula's result); its note
+    pub formula: Option<String>,
+    pub unit: Option<String>,
+    pub note: Option<String>,
 }
 
 const VARIABLE_COLUMNS: &str = "variable.id, variable.name, variable.kind, variable.colour,
-    colour.rgba, variable.dark, variable.number, variable.style, variable.ord, variable.page";
+    colour.rgba, variable.dark, variable.number, variable.style, variable.ord, variable.page,
+    variable.home, variable.section, variable.formula, variable.unit, variable.note";
 
 fn variable_of(row: &rusqlite::Row) -> rusqlite::Result<Variable> {
     let style: Option<String> = row.get(7)?;
@@ -168,6 +180,11 @@ fn variable_of(row: &rusqlite::Row) -> rusqlite::Result<Variable> {
             .and_then(|value| TextStyle::parse(&value).ok()),
         ord: row.get(8)?,
         page: row.get(9)?,
+        home: row.get(10)?,
+        section: row.get(11)?,
+        formula: row.get(12)?,
+        unit: row.get(13)?,
+        note: row.get(14)?,
     })
 }
 
@@ -192,11 +209,75 @@ impl Variable {
                 value["dark"] = self.dark.map_or(Value::Null, |dark| json!(hex_of(dark)));
             }
             KIND_NUMBER => value["value"] = json!(self.number.unwrap_or(0.0)),
+            KIND_TEST => value["value"] = Value::Null,
             _ => value["value"] = self.style.map_or(Value::Null, TextStyle::json),
         }
 
         if let Some(page) = self.page {
             value["page"] = json!(page);
+        }
+
+        let (_, line) = crate::lines::split_name(&self.name);
+        value["line"] = json!(line);
+        value["home"] = json!(self.home);
+        value["section"] = json!(self.section);
+
+        if let Some(unit) = &self.unit {
+            value["unit"] = json!(unit);
+        }
+
+        if let Some(note) = &self.note {
+            value["note"] = json!(note);
+        }
+
+        value
+    }
+
+    /// json_with
+    ///
+    /// Args:    engine: the project's lines calculated
+    /// Returns: as `json`, with a number's or a test's `formula` written with names from its place,
+    ///          its `result` (crate::lines::Engine::outcome_json) and its `input`, what its cell of
+    ///          "Value or formula" shows to be changed: "10 nF", "= (Vs - Vf) / If", "#FF6B3D"
+    pub fn json_with(&self, engine: &crate::lines::Engine) -> Value {
+        let mut value = self.json();
+
+        if self.kind == KIND_NUMBER || self.kind == KIND_TEST {
+            value["result"] = engine.result(self.id);
+        }
+
+        let input = match (self.kind, &self.formula) {
+            (KIND_NUMBER | KIND_TEST, Some(_)) => {
+                let shown = engine.formula_text(self.id).unwrap_or_default();
+                value["formula"] = json!(shown);
+                format!("= {shown}")
+            }
+            (KIND_NUMBER, None) => {
+                let number = self.number.unwrap_or(0.0);
+                match &self.unit {
+                    Some(unit) => format!("{number} {unit}"),
+                    None => format!("{number}"),
+                }
+            }
+            (KIND_COLOUR, _) => hex_of(self.rgba.unwrap_or(0xff)),
+            _ => String::new(),
+        };
+        value["input"] = json!(input);
+
+        value
+    }
+
+    /// stored_json
+    ///
+    /// Returns: the variable as `set_variables` makes it again, its id kept: a page deleted and
+    ///          given back (crate::lines::give_back)
+    pub fn stored_json(&self) -> Value {
+        let mut value = self.json();
+        value["section"] = json!(self.section);
+
+        if let Some(formula) = &self.formula {
+            value["stored"] = json!(formula);
+            value.as_object_mut().map(|fields| fields.remove("value"));
         }
 
         value
@@ -207,6 +288,7 @@ fn kind_name(kind: i64) -> &'static str {
     match kind {
         KIND_COLOUR => "colour",
         KIND_NUMBER => "number",
+        KIND_TEST => "test",
         _ => "textStyle",
     }
 }
@@ -216,6 +298,7 @@ fn kind_of(name: &str) -> Option<i64> {
         "colour" | "color" => Some(KIND_COLOUR),
         "number" => Some(KIND_NUMBER),
         "textStyle" => Some(KIND_STYLE),
+        "test" => Some(KIND_TEST),
         _ => None,
     }
 }
@@ -242,17 +325,41 @@ pub fn read_variables(connection: &Connection) -> Result<Vec<Variable>, DbError>
 /// Returns: the variable, None when the project holds none so named
 pub fn variable_named(connection: &Connection, name: &str) -> Result<Option<Variable>, DbError> {
     let name = name.strip_prefix('$').unwrap_or(name);
+    let found: Vec<Variable> = connection
+        .prepare_cached(&format!(
+            "SELECT {VARIABLE_COLUMNS} FROM variable
+             LEFT JOIN colour ON colour.id = variable.colour WHERE variable.name = ?1
+             ORDER BY variable.id"
+        ))?
+        .query_map([name], variable_of)?
+        .collect::<Result<_, _>>()?;
 
-    Ok(connection
-        .query_row(
-            &format!(
-                "SELECT {VARIABLE_COLUMNS} FROM variable
-                 LEFT JOIN colour ON colour.id = variable.colour WHERE variable.name = ?1"
-            ),
-            [name],
-            variable_of,
-        )
-        .optional()?)
+    // Two pages with one of that name: the answer asks which (docs/specs/variables-pages.md, Names)
+    if found.len() > 1 {
+        let mut pages = Vec::new();
+
+        for variable in &found {
+            let title: Option<String> = connection
+                .query_row(
+                    "SELECT title FROM page WHERE id = ?1",
+                    [variable.home.unwrap_or(0)],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            pages.push(format!(
+                "{} (id {})",
+                title.unwrap_or_default(),
+                variable.id
+            ));
+        }
+
+        return Err(refused(format!(
+            "${name}: several pages have a variable of that name: {}. Give its id.",
+            pages.join(", ")
+        )));
+    }
+
+    Ok(found.into_iter().next())
 }
 
 fn variable_by_id(connection: &Connection, id: i64) -> Result<Option<Variable>, DbError> {
@@ -268,15 +375,41 @@ fn variable_by_id(connection: &Connection, id: i64) -> Result<Option<Variable>, 
         .optional()?)
 }
 
+/// variable_in
+///
+/// Args:    connection; home: a variables page; name: a variable's whole name, "$" first or not
+/// Returns: the variable of that name on that page
+pub fn variable_in(
+    connection: &Connection,
+    home: i64,
+    name: &str,
+) -> Result<Option<Variable>, DbError> {
+    let name = name.strip_prefix('$').unwrap_or(name);
+
+    Ok(connection
+        .query_row(
+            &format!(
+                "SELECT {VARIABLE_COLUMNS} FROM variable
+                 LEFT JOIN colour ON colour.id = variable.colour
+                 WHERE variable.name = ?1 AND variable.home = ?2"
+            ),
+            params![name, home],
+            variable_of,
+        )
+        .optional()?)
+}
+
 /// variables_json
 ///
 /// Args:    connection
 /// Returns: the variables as the board's description gives them
 pub fn variables_json(connection: &Connection) -> Result<Value, DbError> {
+    let engine = crate::lines::Engine::load(connection)?;
+
     Ok(Value::Array(
         read_variables(connection)?
             .iter()
-            .map(Variable::json)
+            .map(|variable| variable.json_with(&engine))
             .collect(),
     ))
 }
@@ -322,6 +455,8 @@ pub struct VariablesSet {
     pub seq: i64,
     pub links: Vec<(i64, String, i64)>,
     pub repainted: bool,
+    /// The sections made, by the order given
+    pub sections: Vec<i64>,
 }
 
 /// set_variables
@@ -355,6 +490,11 @@ pub fn set_variables(connection: &Connection, body: &Value) -> Result<VariablesS
         done.links.extend(delete_variable(connection, id)?);
     }
 
+    done.sections = crate::lines::set_sections(connection, body)?;
+    // The formulas typed, bound once every line of the set is there: lines pasted together read
+    // one another
+    let mut unbound: Vec<(i64, String)> = Vec::new();
+
     for (index, entry) in list.iter().enumerate() {
         let at = |message: String| refused(format!("variables[{index}]: {message}"));
         let given = entry.get("id").and_then(Value::as_i64);
@@ -365,16 +505,31 @@ pub fn set_variables(connection: &Connection, body: &Value) -> Result<VariablesS
 
         match known {
             Some(variable) => {
-                let seq = update_variable(connection, &variable, entry).map_err(at)?;
+                let seq =
+                    update_variable(connection, &variable, entry, &mut unbound).map_err(at)?;
                 done.repainted |= variable.kind == KIND_COLOUR
                     && (entry.get("value").is_some() || entry.get("dark").is_some());
                 done.seq = done.seq.max(seq?);
             }
             None => {
-                let id = create_variable(connection, given, entry).map_err(at)??;
+                let id = create_variable(connection, given, entry, &mut unbound).map_err(at)??;
                 done.created.push(id);
             }
         }
+    }
+
+    for (id, text) in unbound {
+        let (home, name): (i64, String) = connection.query_row(
+            "SELECT coalesce(home, 0), name FROM variable WHERE id = ?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        let (group, _) = crate::lines::split_name(&name);
+        let stored = crate::lines::bind_input(connection, &text, home, group)?;
+        connection.execute(
+            "UPDATE variable SET formula = ?2 WHERE id = ?1",
+            params![id, stored],
+        )?;
     }
 
     let count: i64 = connection.query_row("SELECT count(*) FROM variable", [], |row| row.get(0))?;
@@ -389,6 +544,9 @@ pub fn set_variables(connection: &Connection, body: &Value) -> Result<VariablesS
         repaint_preview(connection)?;
     }
 
+    // The formulas calculated again, the numbers whose result changed written on their followers
+    let (_, seq) = crate::lines::recalculate(connection)?;
+    done.seq = done.seq.max(seq);
     bump(connection)?;
 
     Ok(done)
@@ -423,51 +581,264 @@ fn colour_of(value: &Value, field: &str) -> Result<u32, String> {
         .ok_or_else(|| format!("{field}: not a colour (#RRGGBB or #RRGGBBAA)"))
 }
 
+// A number given: any finite one, as a line of a variables page may be 70 GPa or a prime past a
+// million; the bricks that follow it clamp it to what they hold
 fn number_of(value: &Value) -> Result<f64, String> {
     value
         .as_f64()
-        .filter(|number| number.is_finite() && number.abs() <= MAX_BRICK_SIDE)
+        .filter(|number| number.is_finite())
         .ok_or_else(|| "value: not a number".into())
 }
 
-// The name taken by another variable
-fn name_taken(connection: &Connection, name: &str, except: i64) -> Result<bool, DbError> {
+// The name taken by another variable of the same page (those without a page yet among them)
+fn name_taken(
+    connection: &Connection,
+    home: i64,
+    name: &str,
+    except: i64,
+) -> Result<bool, DbError> {
     Ok(connection
         .query_row(
-            "SELECT 1 FROM variable WHERE name = ?1 AND id <> ?2",
-            params![name, except],
+            "SELECT 1 FROM variable WHERE name = ?1 AND id <> ?2 AND (home = ?3 OR home IS NULL)",
+            params![name, except, home],
             |_| Ok(()),
         )
         .optional()?
         .is_some())
 }
 
+// A text field of an entry: absent, null (to take it away) or a text of a length at most
+fn text_of(entry: &Value, field: &str, most: usize) -> Result<Option<Option<String>>, String> {
+    match entry.get(field) {
+        None => Ok(None),
+        Some(Value::Null) => Ok(Some(None)),
+        Some(Value::String(text)) => {
+            let text = text.trim();
+
+            if text.chars().count() > most {
+                return Err(format!("{field}: {most} characters at most"));
+            }
+
+            Ok(Some((!text.is_empty()).then(|| text.to_owned())))
+        }
+        Some(_) => Err(format!("{field}: not a text")),
+    }
+}
+
+/// Where a line goes and what it is given, as an entry says it (docs/specs/variables-pages.md).
+struct Placed {
+    home: i64,
+    section: i64,
+    name: String,
+}
+
+// A line's page, section and whole name: its section given, or its page and the group of its name,
+// or the first variables page (made when there is none) and that group
+fn place_of(
+    connection: &Connection,
+    entry: &Value,
+    name: &str,
+) -> Result<Result<Placed, String>, DbError> {
+    let (group, line) = crate::lines::split_name(name);
+
+    if let Some(section) = entry.get("section").and_then(Value::as_i64) {
+        let Some((home, title)) = crate::lines::section_of(connection, section)? else {
+            return Ok(Err("section: no such section".into()));
+        };
+        return Ok(Ok(Placed {
+            home,
+            section,
+            name: crate::lines::whole_name(&title, line),
+        }));
+    }
+
+    let home = match entry.get("home").and_then(Value::as_i64) {
+        Some(home) if crate::lines::is_home(connection, home)? => home,
+        Some(_) => return Ok(Err("home: not a variables page".into())),
+        None => crate::lines::default_home(connection)?,
+    };
+    let section = crate::lines::section_for(connection, home, group)?;
+
+    Ok(Ok(Placed {
+        home,
+        section,
+        name: name.to_owned(),
+    }))
+}
+
+/// What a line is given, read from an entry's `input` (a cell's text), `text` (the field at the end
+/// of a section, "C = 10 nF"), `formula` (typed with names) or `stored` (with ids).
+#[derive(Debug, Default)]
+struct Given {
+    name: Option<String>,
+    kind: Option<i64>,
+    value: Option<Value>,
+    unit: Option<Option<String>>,
+    /// A formula as typed (bound later, once every line of the set is there), or as stored.
+    formula: Option<Option<String>>,
+    stored: bool,
+}
+
+fn given_of(entry: &Value) -> Result<Given, String> {
+    let mut given = Given::default();
+    let mut input = entry
+        .get("input")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+
+    if let Some(text) = entry.get("text").and_then(Value::as_str) {
+        let (name, rest) = crate::lines::read_line_text(text);
+        given.name = name;
+        input = Some(rest);
+    }
+
+    if let Some(input) = input {
+        match crate::lines::read_input(&input) {
+            crate::lines::Input::Number { value, unit } => {
+                given.kind = Some(KIND_NUMBER);
+                given.value = Some(json!(value));
+                given.unit = Some(unit);
+                given.formula = Some(None);
+            }
+            crate::lines::Input::Colour(rgba) => {
+                given.kind = Some(KIND_COLOUR);
+                given.value = Some(json!(hex_of(rgba)));
+            }
+            crate::lines::Input::Formula(text) => {
+                given.formula = Some(Some(text));
+            }
+        }
+    }
+
+    if let Some(formula) = entry.get("formula") {
+        given.formula = Some(formula.as_str().map(str::to_owned));
+    }
+
+    if let Some(stored) = entry.get("stored").and_then(Value::as_str) {
+        given.formula = Some(Some(stored.to_owned()));
+        given.stored = true;
+    }
+
+    if let Some(unit) = text_of(entry, "unit", 40)? {
+        given.unit = Some(unit);
+    }
+
+    // A formula is a test when it ends in true or false
+    if let Some(Some(text)) = &given.formula {
+        given.kind = Some(match applied_formulas::Formula::read(text) {
+            Ok(formula) if crate::lines::is_test(&formula) => KIND_TEST,
+            _ => KIND_NUMBER,
+        });
+    }
+
+    Ok(given)
+}
+
+// A free name for a test typed alone: "Check", then "Check 2"
+fn check_name(connection: &Connection, home: i64, group: &str) -> Result<String, DbError> {
+    let mut n = 1;
+
+    loop {
+        let line = if n == 1 {
+            "Check".to_owned()
+        } else {
+            format!("Check {n}")
+        };
+        let name = crate::lines::whole_name(group, &line);
+
+        if !name_taken(connection, home, &name, 0)? {
+            return Ok(name);
+        }
+
+        n += 1;
+    }
+}
+
 // A variable made: its colour a row of the board's colours of its own (the one given back when it
-// was its own before, an undone deletion), its place at the end of the list
+// was its own before, an undone deletion), its place at the end of its section. A line of a page
+// takes its name and its value or formula from what was typed (`text`, `input`); a formula is bound
+// once the whole set is written (`bind_formulas`)
 fn create_variable(
     connection: &Connection,
     id: Option<i64>,
     entry: &Value,
+    unbound: &mut Vec<(i64, String)>,
 ) -> Result<Result<i64, DbError>, String> {
-    let name = name_of(entry)?.ok_or("name: needed")?;
-    let kind = entry
-        .get("kind")
-        .and_then(Value::as_str)
-        .and_then(kind_of)
-        .ok_or("kind: colour, number or textStyle")?;
-    let value = entry.get("value").ok_or("value: needed")?;
+    let given = given_of(entry)?;
+    let named = match name_of(entry)? {
+        Some(name) => Some(name),
+        None => match (entry.get("line").and_then(Value::as_str), &given.name) {
+            (Some(line), _) => Some(line.trim().to_owned()),
+            (None, Some(name)) => Some(name.clone()),
+            (None, None) => None,
+        },
+    };
+    let kind = match given.kind {
+        Some(kind) => kind,
+        None => entry
+            .get("kind")
+            .and_then(Value::as_str)
+            .and_then(kind_of)
+            .ok_or("kind: colour, number, textStyle or test")?,
+    };
+    let formula = given.formula.clone().flatten();
+
+    if kind == KIND_TEST && formula.is_none() {
+        return Err("formula: a test needs one".into());
+    }
+
+    let value = match (given.value.as_ref(), entry.get("value"), &formula) {
+        (Some(value), _, _) | (None, Some(value), _) => Some(value.clone()),
+        (None, None, Some(_)) => None,
+        (None, None, None) => return Err("value: needed".into()),
+    };
     let dark = match entry.get("dark") {
         None | Some(Value::Null) => None,
         Some(dark) => Some(colour_of(dark, "dark")?),
     };
-    let (rgba, number, style) = match kind {
-        KIND_COLOUR => (Some(colour_of(value, "value")?), None, None),
-        KIND_NUMBER => (None, Some(number_of(value)?), None),
-        _ => (None, None, Some(TextStyle::parse(value)?)),
+    let (rgba, number, style) = match (kind, &value) {
+        (KIND_COLOUR, Some(value)) => (Some(colour_of(value, "value")?), None, None),
+        (KIND_NUMBER, Some(value)) if formula.is_none() => (None, Some(number_of(value)?), None),
+        (KIND_NUMBER | KIND_TEST, _) => (None, None, None),
+        (_, Some(value)) => (None, None, Some(TextStyle::parse(value)?)),
+        (_, None) => return Err("value: needed".into()),
     };
+    let unit = given.unit.clone().flatten();
+    let note = text_of(entry, "note", MAX_NOTE)?.flatten();
+
+    if let Some(unit) = &unit
+        && applied_formulas::Unit::read(unit).is_err()
+    {
+        return Err(format!("unit: {unit} is not a unit"));
+    }
 
     Ok((|| -> Result<i64, DbError> {
-        if name_taken(connection, &name, id.unwrap_or(0))? {
+        let name = match &named {
+            Some(name) => name.clone(),
+            None if kind == KIND_TEST => String::new(),
+            None => return Err(refused("name: needed")),
+        };
+        let placed = match place_of(
+            connection,
+            entry,
+            if name.is_empty() { "Check" } else { &name },
+        )? {
+            Ok(placed) => placed,
+            Err(message) => return Err(refused(message)),
+        };
+        let name = if name.is_empty() {
+            let (group, _) = crate::lines::split_name(&placed.name);
+            check_name(connection, placed.home, group)?
+        } else {
+            placed.name.clone()
+        };
+        let valid = name_of(&json!({ "name": name })).map_err(refused)?;
+
+        if valid.is_none() {
+            return Err(refused("name: needed"));
+        }
+
+        if name_taken(connection, placed.home, &name, id.unwrap_or(0))? {
             return Err(refused(format!("{name}: a variable has that name already")));
         }
 
@@ -487,9 +858,11 @@ fn create_variable(
                 |row| row.get(0),
             )?,
         };
+        let stored = if given.stored { formula.clone() } else { None };
         connection.execute(
-            "INSERT INTO variable (id, name, kind, colour, number, style, dark, ord, page)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            "INSERT INTO variable (id, name, kind, colour, number, style, dark, ord, page, home,
+                                   section, formula, unit, note)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             params![
                 id,
                 name,
@@ -500,10 +873,21 @@ fn create_variable(
                 dark,
                 ord,
                 entry.get("page").and_then(Value::as_i64),
+                placed.home,
+                placed.section,
+                stored.clone().or_else(|| formula.clone()),
+                unit,
+                note,
             ],
         )?;
+        let made = connection.last_insert_rowid();
+        connection.execute("DELETE FROM variable_deleted WHERE id = ?1", [made])?;
 
-        Ok(connection.last_insert_rowid())
+        if let (Some(text), false) = (&formula, given.stored) {
+            unbound.push((made, text.clone()));
+        }
+
+        Ok(made)
     })())
 }
 
@@ -581,9 +965,40 @@ fn update_variable(
     connection: &Connection,
     variable: &Variable,
     entry: &Value,
+    unbound: &mut Vec<(i64, String)>,
 ) -> Result<Result<i64, DbError>, String> {
-    let name = name_of(entry)?;
-    let value = entry.get("value");
+    let given = given_of(entry)?;
+    let line = entry
+        .get("line")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .map(str::to_owned)
+        .or(given.name.clone());
+    let name = match (name_of(entry)?, line) {
+        (Some(name), _) => Some(name),
+        (None, Some(line)) => {
+            let (group, _) = crate::lines::split_name(&variable.name);
+            Some(crate::lines::whole_name(group, &line))
+        }
+        (None, None) => None,
+    };
+    let note = text_of(entry, "note", MAX_NOTE)?;
+
+    if let Some(Some(unit)) = &given.unit
+        && applied_formulas::Unit::read(unit).is_err()
+    {
+        return Err(format!("unit: {unit} is not a unit"));
+    }
+
+    // A number made a formula, a test or a value again: its kind follows what it holds
+    let kind = match (variable.kind, given.kind) {
+        (KIND_NUMBER | KIND_TEST, Some(kind @ (KIND_NUMBER | KIND_TEST))) => kind,
+        (own, Some(other)) if own != other => {
+            return Err("input: a colour stays a colour, a number a number".into());
+        }
+        (own, _) => own,
+    };
+    let value = given.value.as_ref().or_else(|| entry.get("value"));
     let dark = match entry.get("dark") {
         None => None,
         Some(Value::Null) => Some(None),
@@ -593,7 +1008,7 @@ fn update_variable(
         (KIND_COLOUR, Some(value)) => Some(colour_of(value, "value")?),
         _ => None,
     };
-    let number = match (variable.kind, value) {
+    let number = match (kind, value) {
         (KIND_NUMBER, Some(value)) => Some(number_of(value)?),
         _ => None,
     };
@@ -603,8 +1018,45 @@ fn update_variable(
     };
 
     Ok((|| -> Result<i64, DbError> {
+        // Moved to another section, of this page or another
+        let mut home = variable.home.unwrap_or(0);
+        let mut name = name;
+
+        if entry.get("section").is_some() || entry.get("home").is_some() {
+            let whole = name.clone().unwrap_or_else(|| variable.name.clone());
+            let (_, line) = crate::lines::split_name(&whole);
+            let entry_place = if entry.get("section").is_some() {
+                json!({ "section": entry["section"] })
+            } else {
+                json!({ "home": entry["home"] })
+            };
+            let (group, _) = crate::lines::split_name(&whole);
+            let target = if entry.get("section").is_some() {
+                line.to_owned()
+            } else {
+                crate::lines::whole_name(group, line)
+            };
+            let placed = match place_of(connection, &entry_place, &target)? {
+                Ok(placed) => placed,
+                Err(message) => return Err(refused(message)),
+            };
+            home = placed.home;
+            name = Some(placed.name.clone());
+            connection.execute(
+                "UPDATE variable SET home = ?2, section = ?3 WHERE id = ?1",
+                params![variable.id, placed.home, placed.section],
+            )?;
+        }
+
         if let Some(name) = &name {
-            if name_taken(connection, name, variable.id)? {
+            if name_of(&json!({ "name": name }))
+                .map_err(refused)?
+                .is_none()
+            {
+                return Err(refused("name: needed"));
+            }
+
+            if name_taken(connection, home, name, variable.id)? {
                 return Err(refused(format!("{name}: a variable has that name already")));
             }
 
@@ -612,6 +1064,48 @@ fn update_variable(
                 "UPDATE variable SET name = ?2 WHERE id = ?1",
                 params![variable.id, name],
             )?;
+        }
+
+        if let Some(note) = &note {
+            connection.execute(
+                "UPDATE variable SET note = ?2 WHERE id = ?1",
+                params![variable.id, note],
+            )?;
+        }
+
+        if let Some(unit) = &given.unit {
+            connection.execute(
+                "UPDATE variable SET unit = ?2 WHERE id = ?1",
+                params![variable.id, unit],
+            )?;
+        }
+
+        // A formula given or taken away; a value given takes it away
+        match &given.formula {
+            Some(Some(text)) => {
+                connection.execute(
+                    "UPDATE variable SET kind = ?2, formula = ?3 WHERE id = ?1",
+                    params![variable.id, kind, text],
+                )?;
+
+                if kind == KIND_TEST {
+                    connection.execute(
+                        "UPDATE variable SET number = NULL, unit = NULL WHERE id = ?1",
+                        [variable.id],
+                    )?;
+                }
+
+                if !given.stored {
+                    unbound.push((variable.id, text.clone()));
+                }
+            }
+            Some(None) if number.is_some() => {
+                connection.execute(
+                    "UPDATE variable SET kind = 1, formula = NULL, number = ?2 WHERE id = ?1",
+                    params![variable.id, number],
+                )?;
+            }
+            _ => {}
         }
 
         // A page's colour or style adopted again by its page (a page deleted, then restored)
@@ -679,6 +1173,11 @@ fn delete_variable(connection: &Connection, id: i64) -> Result<Vec<(i64, String,
         .collect::<Result<_, _>>()?;
     connection.execute("DELETE FROM brick_link WHERE variable = ?1", [id])?;
     connection.execute("DELETE FROM variable WHERE id = ?1", [id])?;
+    // What still reads it says "Cables was deleted"
+    connection.execute(
+        "INSERT OR REPLACE INTO variable_deleted (id, name) VALUES (?1, ?2)",
+        params![id, variable.name],
+    )?;
 
     if let Some(colour) = variable.colour {
         connection.execute(
@@ -850,7 +1349,11 @@ pub fn linked_bricks(
 }
 
 // The bricks that follow a variable given its new value, each logged; the last change's number
-fn write_followers(connection: &Connection, variable: i64, value: &Value) -> Result<i64, DbError> {
+pub(crate) fn write_followers(
+    connection: &Connection,
+    variable: i64,
+    value: &Value,
+) -> Result<i64, DbError> {
     let links: Vec<(i64, String)> = connection
         .prepare_cached("SELECT brick, field FROM brick_link WHERE variable = ?1 ORDER BY brick")?
         .query_map([variable], |row| Ok((row.get(0)?, row.get(1)?)))?
@@ -1746,8 +2249,10 @@ fn page_name(
 ) -> Result<String, DbError> {
     let own = name.replace('/', " ").trim().to_owned();
 
+    let home = crate::lines::default_home(connection)?;
+
     for candidate in [format!("{group}/{own}"), format!("{group} {page}/{own}")] {
-        if candidate.chars().count() <= MAX_NAME && !name_taken(connection, &candidate, 0)? {
+        if candidate.chars().count() <= MAX_NAME && !name_taken(connection, home, &candidate, 0)? {
             return Ok(candidate);
         }
     }
@@ -1769,7 +2274,9 @@ fn free_name(
     let mut candidate = base.clone();
     let mut n = 2;
 
-    while name_taken(connection, &candidate, except)? {
+    let home = crate::lines::default_home(connection)?;
+
+    while name_taken(connection, home, &candidate, except)? {
         candidate = format!("{base} {n}");
         n += 1;
     }

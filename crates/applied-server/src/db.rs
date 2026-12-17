@@ -196,6 +196,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "20270207000000_page_guides.sql",
         include_str!("../migrations/20270207000000_page_guides.sql"),
     ),
+    (
+        "20270208000000_variables_pages.sql",
+        include_str!("../migrations/20270208000000_variables_pages.sql"),
+    ),
 ];
 
 // How long a statement waits for another connection's lock, in ms: a seed of a million bricks

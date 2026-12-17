@@ -305,7 +305,9 @@ fn makes_each_diagram_a_subpage_and_lists_a_lifted_page_after_its_holder() {
     assert_eq!(after("Order service"), "orders table");
     assert_eq!(after("Shop platform"), "API");
     assert_eq!(after("API"), "Pricing");
-    assert_eq!(after(POC_TITLE), DARK_TITLE);
+    // The product's variables are a page of their own, under it (docs/specs/variables-pages.md)
+    assert_eq!(after(POC_TITLE), "Design tokens");
+    assert_eq!(after("Design tokens"), DARK_TITLE);
     assert_eq!(after(DARK_TITLE), LOOKS_TITLE);
     assert_eq!(
         pages

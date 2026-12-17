@@ -17,7 +17,7 @@ pub mod unit;
 pub mod value;
 
 pub use fault::Fault;
-pub use names::{Entry, Names, Place, bind, show};
+pub use names::{Entry, Names, Place, bind, bind_some, show};
 pub use parse::Formula;
 pub use sheet::{Given, Line, Outcome, Sheet};
 pub use unit::Unit;

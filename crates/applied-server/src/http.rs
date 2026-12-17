@@ -122,6 +122,8 @@ impl App {
             // The pages' colours and text styles of before made variables
             // (docs/specs/variables-and-prefabs.md, item 13)
             crate::variables::from_page_lists(&transaction)?;
+            // The variables of before given a page and sections (docs/specs/variables-pages.md, item 19)
+            crate::lines::home_all(&transaction)?;
             transaction.commit()?;
         }
         let writer = Arc::new(Mutex::new(writer));

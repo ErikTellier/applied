@@ -236,6 +236,20 @@ fn distance(a: &[char], b: &[char]) -> usize {
 /// Args:    text: a formula as typed, with names; names: the project's lines; here: where it is typed
 /// Returns: the formula with its lines by their ids, ready to be stored (`stored()`) and calculated
 pub fn bind(text: &str, names: &Names, here: &Place) -> Result<Formula, Fault> {
+    bind_names(text, names, here, true)
+}
+
+/// bind_some
+///
+/// Args:    as for `bind`
+/// Returns: the formula with the names found made ids, and the others left as names, to be found
+///          once a line of that name is made; an error only when the formula cannot be read
+/// Purpose: a formula is kept as typed even while it reads a line not made yet
+pub fn bind_some(text: &str, names: &Names, here: &Place) -> Result<Formula, Fault> {
+    bind_names(text, names, here, false)
+}
+
+fn bind_names(text: &str, names: &Names, here: &Place, strict: bool) -> Result<Formula, Fault> {
     let mut formula = Formula::read(text)?;
     let mut fault = None;
 
@@ -249,7 +263,7 @@ pub fn bind(text: &str, names: &Names, here: &Place) -> Result<Formula, Fault> {
         match found {
             Found::Line(id) => *reference = Ref::Id(id),
             Found::Const(constant) => *reference = Ref::Const(constant),
-            _ if fault.is_some() => {}
+            _ if fault.is_some() || !strict => {}
             Found::Several(entries) => {
                 let ways = entries
                     .iter()

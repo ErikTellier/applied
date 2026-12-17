@@ -31,6 +31,8 @@ pub struct Drawing<'a> {
     page: i64,
     ids: HashMap<String, i64>,
     opened: HashMap<String, HashMap<String, i64>>,
+    // The variables page its variables are in, made beside it at the first step that sets some
+    tokens: Option<i64>,
 }
 
 impl<'a> Drawing<'a> {
@@ -40,6 +42,7 @@ impl<'a> Drawing<'a> {
             page,
             ids: HashMap::new(),
             opened: HashMap::new(),
+            tokens: None,
         }
     }
 
@@ -51,7 +54,11 @@ impl<'a> Drawing<'a> {
     pub fn draw(&mut self, step: &Value) -> Result<(), ToolError> {
         match step["tool"].as_str() {
             Some("set_variables") => {
-                set_variables_tool(self.connection, &json!({ "variables": step["variables"] }))?;
+                let page = self.tokens()?;
+                set_variables_tool(
+                    self.connection,
+                    &json!({ "page": page, "variables": step["variables"] }),
+                )?;
             }
             Some("edit_whiteboard") => {
                 self.edit(step["changes"].as_array().cloned().unwrap_or_default())?;
@@ -72,6 +79,31 @@ impl<'a> Drawing<'a> {
         }
 
         Ok(())
+    }
+
+    // The page's variables page, "Design tokens", made as its subpage the first time
+    fn tokens(&mut self) -> Result<i64, ToolError> {
+        if let Some(page) = self.tokens {
+            return Ok(page);
+        }
+
+        let section: i64 = self
+            .connection
+            .query_row(
+                "SELECT section FROM page WHERE id = ?1",
+                [self.page],
+                |row| row.get(0),
+            )
+            .map_err(ToolError::from)?;
+        let made = crate::notebook::create_page(
+            self.connection,
+            &json!({ "section": section, "title": "Design tokens", "parent": self.page, "kind": "variables" }),
+        )?
+        .map_err(|refused| ToolError(refused.message))?;
+        let page = made["id"].as_i64().unwrap_or(0);
+        self.tokens = Some(page);
+
+        Ok(page)
     }
 
     /// start

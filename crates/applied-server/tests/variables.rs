@@ -532,8 +532,18 @@ fn the_pages_colours_and_styles_of_before_become_variables_drawn_the_same() {
             )
             .expect("its colour");
         assert_eq!(rgba, 0x2563_EBFF);
+        // The variables of before are on one page, "Variables", at the top of the tree
+        // (docs/specs/variables-pages.md, item 19)
+        let pages = body["notebook"]["pages"].as_array().expect("pages");
+        assert_eq!(pages[0]["title"], json!("Variables"));
+        assert_eq!(pages[0]["kind"], json!("variables"));
+        assert_eq!(brand["home"], pages[0]["id"]);
+        let first = pages
+            .iter()
+            .find(|page| page["id"] == json!(1))
+            .expect("the first page");
         assert_eq!(
-            body["notebook"]["pages"][0]["colours"],
+            first["colours"],
             json!([{ "name": "Brand", "rgba": 0x2563_EBFF_u32 }])
         );
         let left: i64 = board
@@ -571,6 +581,31 @@ async fn tool(app: &Arc<App>, name: &str, arguments: Value) -> (bool, Value) {
     }
 }
 
+// A variables page made by an agent, as an agent must name one to set variables
+async fn tokens_page(app: &Arc<App>) -> Value {
+    // Refused without a page, the pages there are listed
+    let (refused, words) = tool(
+        app,
+        "set_variables",
+        json!({ "variables": [{ "name": "Gap", "value": 8 }] }),
+    )
+    .await;
+    assert!(refused);
+    assert!(
+        words
+            .as_str()
+            .is_some_and(|words| words.contains("create_page")),
+        "{words}"
+    );
+    let made = ok(
+        app,
+        "create_page",
+        json!({ "title": "Tokens", "kind": "variables" }),
+    )
+    .await;
+    made["page"].clone()
+}
+
 async fn ok(app: &Arc<App>, name: &str, arguments: Value) -> Value {
     let (error, value) = tool(app, name, arguments).await;
     assert!(!error, "{name} refused: {value}");
@@ -584,11 +619,12 @@ fn agents_set_and_read_variables_and_draw_with_them_by_name() {
     serve(&board, async |app| {
         let mode = send_json(&app, "PUT", "/v1/agents", &json!({ "mode": "write" })).await;
         assert_eq!(mode.status, StatusCode::OK);
+        let page = tokens_page(&app).await;
 
         ok(
             &app,
             "set_variables",
-            json!({ "variables": [
+            json!({ "page": page, "variables": [
             { "name": "Brand/Main", "value": "#7C3AED" },
             { "name": "Radius", "value": 12 },
         ] }),
@@ -618,7 +654,7 @@ fn agents_set_and_read_variables_and_draw_with_them_by_name() {
         ok(
             &app,
             "set_variables",
-            json!({ "variables": [{ "name": "Radius", "value": 20 }] }),
+            json!({ "page": page, "variables": [{ "name": "Radius", "value": 20 }] }),
         )
         .await;
         let links = request(
@@ -652,11 +688,11 @@ fn agents_give_a_text_style_its_font_and_size_as_they_give_a_texts() {
     serve(&board, async |app| {
         let mode = send_json(&app, "PUT", "/v1/agents", &json!({ "mode": "write" })).await;
         assert_eq!(mode.status, StatusCode::OK);
+        let page = tokens_page(&app).await;
 
         let style = json!({ "font": { "family": "Source Serif 4", "weight": 700 }, "textSize": 28,
                             "lineHeight": 120 });
-        let given =
-            json!({ "variables": [{ "name": "Type/Title", "kind": "textStyle", "value": style }] });
+        let given = json!({ "page": page, "variables": [{ "name": "Type/Title", "kind": "textStyle", "value": style }] });
         ok(&app, "set_variables", given).await;
         let read = ok(&app, "read_variables", json!({})).await;
         assert_eq!(
@@ -669,7 +705,7 @@ fn agents_give_a_text_style_its_font_and_size_as_they_give_a_texts() {
         let (refused, message) = tool(
             &app,
             "set_variables",
-            json!({ "variables": [{ "name": "Type/Title", "kind": "textStyle",
+            json!({ "page": page, "variables": [{ "name": "Type/Title", "kind": "textStyle",
                                     "value": { "font": { "weight": 650 }, "textSize": 28 } }] }),
         )
         .await;

@@ -15,7 +15,7 @@ use super::visual::{font_given, font_view, line_height_of};
 use super::{ToolError, ToolResult, refuse};
 use crate::variables::{
     KIND_COLOUR, KIND_NUMBER, KIND_STYLE, STYLE_FIELD, Variable, cut_differing, link_counts,
-    read_variables, set_links, set_variables, variable_named,
+    read_variables, set_links, set_variables, variable_in, variable_named,
 };
 
 // The link fields of an argument's path, in an add, an update or a node of a diagram
@@ -108,6 +108,24 @@ pub fn set_variables_tool(connection: &Connection, args: &Value) -> ToolResult {
         return refuse("Give variables to set, or names to delete.");
     }
 
+    // The page the lines are in, named: the pages there are listed otherwise
+    // (docs/specs/variables-pages.md, item 17)
+    let page = match args.get("page").and_then(Value::as_i64) {
+        Some(page) if crate::lines::is_home(connection, page)? => page,
+        given => {
+            let pages = variables_pages(connection)?;
+            let listed = if pages.is_empty() {
+                "The project has none: make one with create_page, kind variables.".to_owned()
+            } else {
+                format!("Its variables pages: {}.", pages.join(", "))
+            };
+            return refuse(match given {
+                Some(page) => format!("page: {page} is not a variables page. {listed}"),
+                None => format!("page: name the variables page, by its id. {listed}"),
+            });
+        }
+    };
+
     let mut changes = Vec::with_capacity(list.len());
     let (mut made, mut changed) = (Vec::new(), Vec::new());
 
@@ -124,7 +142,7 @@ pub fn set_variables_tool(connection: &Connection, args: &Value) -> ToolResult {
             .map_err(|error| at(&error.0))?;
         let mut change = Map::new();
 
-        match variable_named(connection, name)? {
+        match variable_in(connection, page, name)? {
             Some(known) => {
                 change.insert("id".into(), json!(known.id));
 
@@ -137,23 +155,40 @@ pub fn set_variables_tool(connection: &Connection, args: &Value) -> ToolResult {
             None => {
                 let kind = match (entry.get("kind").and_then(Value::as_str), &value) {
                     (Some(kind), _) => kind.to_owned(),
-                    (None, Some(Value::String(_))) => "colour".into(),
-                    (None, Some(Value::Number(_))) => "number".into(),
+                    (None, Some(Value::String(text))) if text.starts_with('#') => "colour".into(),
+                    (None, Some(Value::String(_) | Value::Number(_))) => "number".into(),
                     (None, Some(Value::Object(_))) => "textStyle".into(),
-                    _ => return Err(at("value: a hex colour, a number or a text style")),
+                    (None, None) if entry.get("formula").is_some_and(Value::is_string) => {
+                        "number".into()
+                    }
+                    _ => {
+                        return Err(at(
+                            "value: a hex colour, a number, a text style; or give a formula",
+                        ));
+                    }
                 };
                 change.insert("name".into(), json!(name));
                 change.insert("kind".into(), json!(kind));
+                change.insert("home".into(), json!(page));
                 made.push(name.to_owned());
             }
         }
 
-        if let Some(value) = value {
-            change.insert("value".into(), value);
+        // A number with its unit is read as a cell of the page reads it
+        match value {
+            Some(Value::String(text)) if !text.starts_with('#') => {
+                change.insert("input".into(), json!(text));
+            }
+            Some(value) => {
+                change.insert("value".into(), value);
+            }
+            None => {}
         }
 
-        if let Some(dark) = entry.get("dark") {
-            change.insert("dark".into(), dark.clone());
+        for field in ["dark", "formula", "unit", "note"] {
+            if let Some(given) = entry.get(field) {
+                change.insert(field.into(), given.clone());
+            }
         }
 
         changes.push(Value::Object(change));
@@ -162,7 +197,7 @@ pub fn set_variables_tool(connection: &Connection, args: &Value) -> ToolResult {
     let mut ids = Vec::with_capacity(deleted.len());
 
     for name in &deleted {
-        match variable_named(connection, name)? {
+        match variable_in(connection, page, name)? {
             Some(known) => ids.push(known.id),
             None => return refuse(format!("delete: no variable named {name}")),
         }
@@ -176,6 +211,26 @@ pub fn set_variables_tool(connection: &Connection, args: &Value) -> ToolResult {
         "deleted": deleted,
         "followed": done.seq > 0,
     }))
+}
+
+// The variables pages, as "Title (id)"
+fn variables_pages(connection: &Connection) -> Result<Vec<String>, ToolError> {
+    let mut read = connection
+        .prepare("SELECT id, title FROM page WHERE kind = 1 ORDER BY id")
+        .map_err(ToolError::from)?;
+    let pages = read
+        .query_map([], |row| {
+            Ok(format!(
+                "{} ({})",
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(0)?
+            ))
+        })
+        .map_err(ToolError::from)?
+        .collect::<Result<_, _>>()
+        .map_err(ToolError::from)?;
+
+    Ok(pages)
 }
 
 // A text style given as the agents give one (`textSize`, `{ family, weight }`, "auto"), as the
