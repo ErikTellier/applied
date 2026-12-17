@@ -34,6 +34,7 @@ import { useSimplified } from '../shell/mode.js';
 import { Swatches } from './swatches.js';
 import { TextLooks } from './text-looks.js';
 import { type Edit, type InspectorActions, TEXT_COLORS, BODY_SIZES, ALIGNS } from './shared.js';
+import { eachOf, useEditEach } from './restyle.js';
 
 /** The text styles of the Text section's menu: the body, then the headings' sizes. */
 export const TEXT_STYLES = [
@@ -168,6 +169,7 @@ export function TextSection({
   title?: boolean;
 }): ReactElement | null {
   const simplified = useSimplified();
+  const editEach = useEditEach();
   const code = state.textSize;
   const style =
     code === 'mixed'
@@ -199,6 +201,7 @@ export function TextSection({
         set={(px) => {
           edit('textPx', px);
         }}
+        each={eachOf(editEach, 'textPx')}
       />
     </span>
   );
@@ -286,6 +289,7 @@ export function TextSection({
               set={(height) => {
                 edit('lineHeight', height);
               }}
+              each={eachOf(editEach, 'lineHeight')}
             />
           </span>
           {colour}

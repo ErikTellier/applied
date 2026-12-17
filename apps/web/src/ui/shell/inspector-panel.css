@@ -1043,6 +1043,24 @@
   border-radius: 6px;
 }
 
+.colour-pipette {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  color: var(--color-text, #1d2128);
+  background: transparent;
+  border: 1px solid #e3e5e9;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.colour-pipette:hover {
+  background: var(--color-segment, #f1f3f5);
+}
+
 .colour-alpha-value {
   flex: none;
   font-size: 11px;

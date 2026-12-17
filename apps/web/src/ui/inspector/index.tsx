@@ -42,7 +42,7 @@ import {
   type InspectorActions,
   type PanelProps,
 } from './sections.js';
-import { CropContext, RestyleContext } from './restyle.js';
+import { CropContext, EditEachContext, RestyleContext } from './restyle.js';
 import { StrokePanel } from './stroke.js';
 import { TextPanel } from './text.js';
 
@@ -215,7 +215,9 @@ export function Inspector({ state, onHide, ...actions }: InspectorProps): ReactE
       <PanelHead icon={<HeadIcon state={state} />} {...head} onHide={onHide} />
       {several && <AlignSection actions={actions} />}
       <RestyleContext.Provider value={actions.onStyle ?? ignore}>
-        <CropContext.Provider value={actions.onCrop}>{panel}</CropContext.Provider>
+        <EditEachContext.Provider value={actions.onEditEach}>
+          <CropContext.Provider value={actions.onCrop}>{panel}</CropContext.Provider>
+        </EditEachContext.Provider>
       </RestyleContext.Provider>
       {!pencil && <ArrangeSection state={state} locked={locked} actions={actions} />}
       {simplified && !locked && !pencil && <AdvancedLine count={advancedInUse(state)} />}

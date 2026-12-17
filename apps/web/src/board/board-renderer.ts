@@ -86,7 +86,7 @@ import { DEFAULT_LOOK, mix, pageLook, type PageLook } from './page-look.js';
 import { BoardTexts } from './board-texts.js';
 import { cutPreview, loadPreview } from './board-tiles.js';
 import { installBrickFont, type BrickFont } from './brick-font.js';
-import { openingView, visibleRect, type View, type Viewport } from './camera.js';
+import { openingView, visibleRect, type Point, type View, type Viewport } from './camera.js';
 import {
   createChunkLoader,
   UnreadableChunk,
@@ -546,6 +546,47 @@ export class BoardRenderer {
   /** The canvas, for the controls to listen to. */
   get canvas(): HTMLCanvasElement {
     return this.gl.canvas;
+  }
+
+  /**
+   * pixelAt
+   *
+   * Args:    point: a point of the board, in CSS pixels from its top-left corner
+   * Returns: the colour drawn there, 0xRRGGBBFF, the board's own background where nothing is;
+   *          undefined before the first frame or outside the canvas
+   * Purpose: the pipette where the browser has no EyeDropper (docs/specs/variables-and-prefabs.md,
+   *          item 8): the stage drawn and read in the same task, as the drawing buffer is not kept
+   */
+  pixelAt(point: Point): number | undefined {
+    const viewport = this.viewport;
+
+    if (
+      !this.ready ||
+      point.x < 0 ||
+      point.y < 0 ||
+      point.x >= viewport.width ||
+      point.y >= viewport.height
+    ) {
+      return undefined;
+    }
+
+    this.renderStage(viewport);
+    const context = this.gl.gl;
+    const ratio = this.gl.resolution;
+    const x = Math.floor(point.x * ratio);
+    const y = context.drawingBufferHeight - 1 - Math.floor(point.y * ratio);
+    const read = new Uint8Array(4);
+    context.readPixels(x, y, 1, 1, context.RGBA, context.UNSIGNED_BYTE, read);
+    const [r = 0, g = 0, b = 0, a = 0] = read;
+
+    if (a === 0) {
+      return ((this.background << 8) | 0xff) >>> 0;
+    }
+
+    // Undo the premultiplied alpha, the colour seen over the board's background
+    const over = (channel: number, shift: number): number =>
+      Math.round(channel + ((this.background >>> shift) & 0xff) * (1 - a / 255));
+    return ((over(r, 16) << 24) | (over(g, 8) << 16) | (over(b, 0) << 8) | 0xff) >>> 0;
   }
 
   /** The size of the drawing surface, in CSS pixels. */

@@ -47,11 +47,25 @@ export interface PageTextStyle {
 }
 
 /**
+ * PageGuide
+ *
+ * Usage:  a guide of a page (docs/specs/variables-and-prefabs.md, item 8): down ('x') or across
+ *         ('y'), at a place in units from the page's origin, as the inspector's X and Y count.
+ */
+export interface PageGuide {
+  axis: 'x' | 'y';
+  at: number;
+}
+
+/** The most guides a page holds. */
+export const MAX_PAGE_GUIDES = 200;
+
+/**
  * PageSettings
  *
  * Usage:  a page's settings (docs/specs/page-settings.md): its background (0xRRGGBBFF, 0 for none),
  * grid (0 dots, 1 none, 2 lines), grid's step (0 for the default, 20), whether gestures snap to the
- * grid, its colours and its text styles in their order.
+ * grid, its colours and its text styles in their order, and its guides.
  */
 export interface PageSettings {
   background: number;
@@ -60,6 +74,7 @@ export interface PageSettings {
   snap: boolean;
   colours: PageColour[];
   textStyles: PageTextStyle[];
+  guides: PageGuide[];
 }
 
 /** The settings of a page that has none, as every page made before them. */
@@ -70,6 +85,7 @@ export const NO_SETTINGS: PageSettings = {
   snap: false,
   colours: [],
   textStyles: [],
+  guides: [],
 };
 
 /** The most colours and text styles a page holds, and the longest name of either. */
@@ -91,6 +107,7 @@ export function settingsOf(page: Partial<PageSettings>): PageSettings {
     snap: page.snap ?? NO_SETTINGS.snap,
     colours: page.colours ?? NO_SETTINGS.colours,
     textStyles: page.textStyles ?? NO_SETTINGS.textStyles,
+    guides: page.guides ?? NO_SETTINGS.guides,
   };
 }
 

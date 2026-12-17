@@ -18,6 +18,7 @@ import {
   type ReactNode,
 } from 'react';
 import { hexOf } from '@applied/contracts/brick';
+import { countedValue, parseCount } from '../../board/count.js';
 import type { Common } from '../../board/inspector-state.js';
 import { boardPaints, COLOR_ROW, FILL_ROW, TEXT_ROW } from '../../board/palette-glsl.js';
 import { CustomColours, PageColours } from '../colour-picker.js';
@@ -442,9 +443,14 @@ export const shownNumber = (value: number): string => {
   return `${rounded < 0 ? '−' : ''}${spaced}${part === undefined ? '' : `.${part}`}`;
 };
 
-// A number typed: spaces and the minus sign the panel shows read as well
-const typedNumber = (text: string): number =>
-  Number.parseFloat(text.replace(/\s/g, '').replace('−', '-').replace(',', '.'));
+/**
+ * Each
+ *
+ * Usage:  what a NumberField calls when a change of its own value ("+50", "*2", "50%":
+ *         docs/specs/variables-and-prefabs.md, item 8) is typed while the objects selected differ:
+ *         each takes the value `of` gives from its own, held within the field's range, in one step.
+ */
+export type Each = (of: (own: number) => number) => void;
 
 /**
  * NumberField
@@ -464,8 +470,12 @@ const typedNumber = (text: string): number =>
  *   - auto:     what the value 0 reads, out of its range ("Auto"), and the value typing, stepping or
  *               dragging starts from then
  *   - disabled: why it cannot be set
+ *   - each:     what sets each object from its own value, for a change of it typed while they
+ *               differ; without it, the change starts from the range's least
  *
- * Returns: the field: typed, stepped with ↑ and ↓, dragged on its lead; Escape gives the value back
+ * Returns: the field: typed (a value, an expression, or a change of what it holds: "+50", "-8",
+ *          "*2", "/3", "50%", docs/specs/variables-and-prefabs.md, item 8), stepped with ↑ and ↓,
+ *          dragged on its lead; Escape gives the value back
  */
 export function NumberField({
   label,
@@ -482,6 +492,7 @@ export function NumberField({
   shown,
   auto,
   disabled,
+  each,
   wide = false,
 }: {
   label: string;
@@ -498,6 +509,7 @@ export function NumberField({
   shown?: string | undefined;
   auto?: { label: string; from: number } | undefined;
   disabled?: string | undefined;
+  each?: Each | undefined;
   /** Whether it takes the row's width left (a lone field) rather than a share of it. */
   wide?: boolean;
 }): ReactElement {
@@ -526,6 +538,27 @@ export function NumberField({
   };
   const off = disabled !== undefined || shown !== undefined;
   const base = value === 'mixed' ? min : isAuto ? auto.from : value;
+  // What was typed counted: a change of the value held starts from each object's own when they
+  // differ, from the value shown otherwise
+  // A text typed is counted once: Enter applies it, and the blur that follows (the keyboard given
+  // back to the board) must not apply "+50" a second time
+  const spent = useRef(false);
+  const counted = (raw: string): void => {
+    if (spent.current) {
+      return;
+    }
+
+    spent.current = true;
+    const count = parseCount(raw, unit);
+
+    if (count?.relative && value === 'mixed' && each) {
+      setTyped(undefined);
+      each((own) => held(count.of(own)));
+      return;
+    }
+
+    apply(count ? count.of(base) : Number.NaN);
+  };
 
   // A drag on the lead: a step a pixel (Shift: ten), the value applied once let go, one step of
   // the history
@@ -591,6 +624,7 @@ export function NumberField({
           }
         }}
         onChange={(event) => {
+          spent.current = false;
           setTyped(event.target.value);
         }}
         onKeyDown={(event) => {
@@ -599,7 +633,7 @@ export function NumberField({
 
           if (event.key === 'Enter') {
             if (typed !== undefined) {
-              apply(typedNumber(typed));
+              counted(typed);
             }
           } else if (event.key === 'Escape') {
             escaped.current = true;
@@ -607,7 +641,7 @@ export function NumberField({
             event.currentTarget.blur();
           } else if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && !off) {
             event.preventDefault();
-            const from = typed === undefined ? base : typedNumber(typed);
+            const from = typed === undefined ? base : countedValue(typed, base, unit);
             const by = step * (event.shiftKey ? 10 : 1) * (event.key === 'ArrowUp' ? 1 : -1);
             apply(from + by);
           }
@@ -616,7 +650,7 @@ export function NumberField({
           if (escaped.current) {
             escaped.current = false;
           } else if (typed !== undefined) {
-            apply(typedNumber(typed));
+            counted(typed);
           }
         }}
       />
@@ -1099,7 +1133,8 @@ export function OpacityField({
   const text = value === 'mixed' ? '' : `${String(value)} %`;
   const apply = (raw: string): void => {
     setTyped(undefined);
-    const percent = Math.round(typedNumber(raw));
+    // It counts as the number fields do (docs/specs/variables-and-prefabs.md, item 8)
+    const percent = Math.round(countedValue(raw, value === 'mixed' ? 100 : value, '%'));
 
     if (Number.isFinite(percent)) {
       const held = Math.min(100, Math.max(0, percent));

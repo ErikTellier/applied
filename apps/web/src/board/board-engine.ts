@@ -140,11 +140,16 @@ import {
   type GroupingState,
   type PortalAction,
 } from './inspector-state.js';
+import { ownNumber } from './count.js';
+import { copyLook, pasteLookEdits, type CopiedLook } from './look-copy.js';
+import { RulerLayer } from './ruler-layer.js';
+import { guideLines } from './rulers.js';
 import { childEdits, isChildProperty, isLayoutProperty, layoutEdits } from './layout-edits.js';
 import { type Restyle, styleEdits } from './style-edits.js';
 import { isPinProperty, pinEdits } from './pin-edits.js';
 import { lookStateOf } from './look-state.js';
 import { mode } from '../ui/shell/mode.js';
+import { setBoardPixels } from '../ui/pipette.js';
 import { arrowKeyOf, arrowTarget, isArrowKey } from './arrows.js';
 import {
   connectArrow,
@@ -357,6 +362,17 @@ export interface BoardEngine {
   setUiHidden: (hidden: boolean) => void;
   rename: (title: string) => Promise<void>;
   edit: (property: InspectorProperty, value: number | boolean) => void;
+  /** Ctrl+Alt+C: the look of the object selected alone copied, false when there is none;
+   * Ctrl+Alt+V: that look put on every brick selected, one step; whether a look is held
+   * (docs/specs/variables-and-prefabs.md, item 7). */
+  copyLook: () => boolean;
+  pasteLook: () => void;
+  lookHeld: () => boolean;
+  /** Ctrl+Alt+R: the rulers and the page's guides shown or hidden (the same spec, item 8). */
+  toggleRulers: () => void;
+  /** A number field's change set on each brick selected from its own value, one step of the
+   * history (docs/specs/variables-and-prefabs.md, item 8). */
+  editEach: (property: InspectorProperty, of: (own: number) => number) => void;
   /** The looks past the columns of the bricks selected changed, one step of the history
    * (docs/specs/inspector-looks.md). */
   restyle: (change: Restyle) => void;
@@ -522,6 +538,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   };
 
   const renderer = await BoardRenderer.create(host, board, onResize);
+  // The pipette's fallback reads the board's canvas (docs/specs/variables-and-prefabs.md, item 8)
+  setBoardPixels((clientX, clientY) => {
+    const box = host.getBoundingClientRect();
+    return renderer.pixelAt({ x: clientX - box.left, y: clientY - box.top });
+  });
   const selection = renderer.selection;
   const creation = renderer.creation;
   const arrowCreation = renderer.arrowCreation;
@@ -572,6 +593,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
   // The bricks selected, with their fields
   const picked = (keys: Iterable<string> = selection.selected): Picked[] => {
+    // One object at a time while a counted field sets each from its own value (editEach)
+    if (pickedAlone && keys === selection.selected) {
+      return pickedAlone;
+    }
+
     const bricks: Picked[] = [];
 
     for (const key of keys) {
@@ -651,6 +677,39 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         ...(selection.hidden ? { hidden: true } : {}),
       },
     );
+  };
+
+  // A counted field's change set on each brick selected from its own value
+  // (docs/specs/variables-and-prefabs.md, item 8): the inspector's state of each alone read, then
+  // the same edit made to it alone, every brick in one step of the history
+  let pickedAlone: Picked[] | undefined;
+  const editEach = (property: InspectorProperty, of: (own: number) => number): void => {
+    const bricks = picked();
+    history.begin();
+
+    try {
+      for (const brick of bricks) {
+        const alone = [brick];
+        const own = ownNumber(
+          {
+            ...inspectorStateOf([brick.fields]),
+            ...placeStateOf(alone, frameFields, pageOrigin()),
+            child: childStateOf(alone, (key) => editor.layoutParentOf(key)),
+          },
+          property,
+        );
+        const value = own === undefined ? Number.NaN : of(own);
+
+        if (Number.isFinite(value)) {
+          pickedAlone = alone;
+          edit(property, value);
+        }
+      }
+    } finally {
+      pickedAlone = undefined;
+      history.end();
+      refreshInspector();
+    }
   };
 
   // The page's origin: X and Y in the inspector are the page's, as the agents read them
@@ -829,12 +888,42 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   // The last view of each level left in this session, where coming back to it lands
   const lastViews = new Map<number, View>();
 
+  // The rulers and the page's guides (docs/specs/variables-and-prefabs.md, item 8), off at first:
+  // their layer made when they are shown and taken away when hidden, so that nothing of them is
+  // drawn nor computed while they are off. The guides snap the gestures only while they are shown
+  let rulerLayer: RulerLayer | undefined;
+  const showRulers = (): void => {
+    if (!rulerLayer) {
+      return;
+    }
+
+    const origin = pageOrigin();
+    const guides = page.guides ?? [];
+    rulerLayer.show({ view, viewport: renderer.viewport, origin, guides });
+    selection.rulerGuides = guideLines(guides, origin);
+  };
+  const toggleRulers = (): void => {
+    if (rulerLayer) {
+      rulerLayer.destroy();
+      rulerLayer = undefined;
+      selection.rulerGuides = undefined;
+    } else {
+      rulerLayer = new RulerLayer(host, (guides) => {
+        notebookActions.setSettings(page.id, { guides });
+      });
+      showRulers();
+    }
+
+    shell.set({ rulers: rulerLayer !== undefined });
+  };
+
   // The view set, kept within its level, the zoom and the path shown
   const setView = (next: View): void => {
     view = keepInLevel(next, level);
 
     renderer.setView(view);
     shell.set({ zoom: zoomPercent(view.scale) });
+    showRulers();
   };
 
   // What the page shown holds: the board's bounds for the board's page, else its region's
@@ -1160,6 +1249,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     const grid = look.snap ? look.grid : undefined;
     selection.grid = grid;
     creation.grid = grid;
+    showRulers();
   };
 
   // The notebook shown: the page shown followed (renamed, moved), or another shown when it is
@@ -3552,6 +3642,33 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     shell.set({ library: 'closed' });
   };
 
+  // The look copied by Ctrl+Alt+C, kept for Ctrl+Alt+V (docs/specs/variables-and-prefabs.md, item
+  // 7): of the object selected alone; pasted on every brick selected, one step of the history
+  let copiedLook: CopiedLook | undefined;
+  const copyLookOf = (): boolean => {
+    const [one, ...others] = picked();
+
+    if (!one || others.length > 0 || shell.get().tool !== 'select') {
+      return false;
+    }
+
+    copiedLook = copyLook(one.fields);
+    return true;
+  };
+  const pasteLook = (): void => {
+    if (!copiedLook || shell.get().tool !== 'select' || selection.busy) {
+      return;
+    }
+
+    const changes = pasteLookEdits(picked(), copiedLook, renderer.measure);
+
+    if (changes.length > 0) {
+      history.apply(changes);
+    }
+
+    refreshInspector();
+  };
+
   // An icon placed about a point of the screen, or the view's centre: one step, selected
   const placeIcon = (name: string, point?: Point): void => {
     if (!isIconName(name)) {
@@ -3618,6 +3735,24 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       // Ctrl+Shift+H: the selection hidden or shown (docs/specs/layers-and-modes.md, item 27)
       if (pressed.shift && (letter === 'h' || pressed.code === 'KeyH')) {
         toggleHide();
+        return true;
+      }
+
+      // Ctrl+Alt+C and Ctrl+Alt+V: a look copied and pasted; Ctrl+Alt+R: the rulers shown or hidden
+      // (docs/specs/variables-and-prefabs.md, items 7 and 8). By the key's code too: Ctrl+Alt is
+      // AltGr, which gives another character on some keyboards
+      if (pressed.alt && !pressed.shift && (letter === 'c' || pressed.code === 'KeyC')) {
+        copyLookOf();
+        return true;
+      }
+
+      if (pressed.alt && !pressed.shift && (letter === 'v' || pressed.code === 'KeyV')) {
+        pasteLook();
+        return true;
+      }
+
+      if (pressed.alt && !pressed.shift && (letter === 'r' || pressed.code === 'KeyR')) {
+        toggleRulers();
         return true;
       }
 
@@ -4015,6 +4150,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
     },
     edit,
+    editEach,
+    copyLook: copyLookOf,
+    pasteLook,
+    lookHeld: () => copiedLook !== undefined,
+    toggleRulers,
     restyle,
     cropPicture,
     editPainted,
@@ -4073,6 +4213,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       host.removeEventListener('pointerdown', onPress, { capture: true });
       detach();
       tools.detach();
+      rulerLayer?.destroy();
+      setBoardPixels(undefined);
       renderer.destroy();
     },
   };

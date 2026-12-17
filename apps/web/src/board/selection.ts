@@ -96,6 +96,7 @@ import {
   NO_LINES,
   SNAP_PX,
   snapLines,
+  withGuides,
   snapMove,
   snapResize,
   type Guide,
@@ -487,6 +488,9 @@ export class Selection {
   version = 0;
   /** The grid the gestures land on, when the page snaps to it (docs/specs/page-settings.md). */
   grid: SnapGrid | undefined;
+  /** The page's guides on the board's plane while the rulers show them, which moves and resizes
+   * snap to as to a neighbour's edge (docs/specs/variables-and-prefabs.md, item 8). */
+  rulerGuides: { x: number[]; y: number[] } | undefined;
   /** The version the last frame drew (the renderer sets it): drawn once it reaches `version`. */
   drawnVersion = 0;
   /** The cursor the pointer shows over the board. */
@@ -2807,9 +2811,14 @@ export class Selection {
     this.changed();
   }
 
+  // The lines of the bricks on the screen, those of the gesture left out, and the page's guides
+  private neighbours(view: Rect | undefined, moved: { has: (key: string) => boolean }): SnapLines {
+    return withGuides(this.brickLines(view, moved), this.rulerGuides);
+  }
+
   // The lines of the bricks on the screen, those of the gesture left out; none without the
   // screen's rectangle, or with more than MAX_SNAP_NEIGHBOURS there
-  private neighbours(view: Rect | undefined, moved: { has: (key: string) => boolean }): SnapLines {
+  private brickLines(view: Rect | undefined, moved: { has: (key: string) => boolean }): SnapLines {
     if (!view) {
       return NO_LINES;
     }

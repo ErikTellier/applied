@@ -53,6 +53,12 @@ export const MoreDotsIcon = pathIcon('M5 12h.01M12 12h.01M19 12h.01');
 export const CutMenuIcon = pathIcon('M6 6l12 12M6 18L18 6');
 /** Copy. */
 export const CopyMenuIcon = pathIcon('M8 8h12v12H8zM4 16V4h12');
+/** Copy look: a brush over a square (docs/specs/variables-and-prefabs.md, item 7). */
+export const CopyLookIcon = pathIcon('M4 4h9v9H4zM14 20l6-6M17 11l3 3M13 17l1.5 1.5');
+/** Paste look: a brush with a drop under it. */
+export const PasteLookIcon = pathIcon('M5 4h14v6H5zM12 10v4M10 14h4v6h-4z');
+/** Rulers: a set square's edge, marked (the same spec, item 8). */
+export const RulersIcon = pathIcon('M4 20V4h4v12h12v4zM4 8h2M4 12h2M12 16v2M16 16v2');
 /** Paste: a clipboard. */
 export const PasteIcon = pathIcon('M9 4h6v3H9zM7 5H5v15h14V5h-2');
 /** Duplicate. */
