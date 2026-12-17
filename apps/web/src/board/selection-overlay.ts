@@ -236,6 +236,11 @@ export class SelectionOverlay {
     this.drawn = '';
   }
 
+  /** Drawn again at the next update: the bricks came anew from the server, where none was edited. */
+  again(): void {
+    this.drawn = '';
+  }
+
   /**
    * update
    *

@@ -1965,6 +1965,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       selection.move(input(pointer.point, pointer.shift));
     }
   };
+  // A brick moved by another page or an agent leaves the pointer that was over it
+  renderer.onBaked = () => {
+    if (selection.hovered !== undefined) {
+      moved();
+    }
+  };
 
   const setTool = (tool: Tool): void => {
     if (tool === shell.get().tool) {

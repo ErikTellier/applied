@@ -365,6 +365,9 @@ export class BoardRenderer {
   // The description's poll: its timer, and whether a request is out
   private syncTimer: number | undefined;
   private syncing = false;
+  /** Called once chunks held were baked again, by another page or an agent: their bricks may have
+   * moved under the pointer. */
+  onBaked: () => void = () => undefined;
   private previewRev: number;
   // The preview tiles, cut from the atlas once it arrives; whether it came, or failed
   private readonly tiles = new Map<string, Sprite>();
@@ -2085,13 +2088,23 @@ export class BoardRenderer {
   // The arrived chunks to the GPU, as a game streams its world: as many as fit in UPLOAD_BUDGET_MS
   // of this frame, one at least; each buffer uploaded here, timed, rather than at the render
   private uploadArrived(): void {
+    if (this.arrived.length > 0 && this.uploadSome()) {
+      // The frames and the halo of the bricks another page moved, drawn where they are now
+      this.overlay.again();
+      this.onBaked();
+    }
+  }
+
+  // Those uploaded within the frame's budget; gives whether one replaced a chunk held
+  private uploadSome(): boolean {
     const start = performance.now();
+    let replaced = false;
 
     do {
       const next = this.arrived.shift();
 
       if (!next) {
-        return;
+        return replaced;
       }
 
       this.loading.delete(next.key);
@@ -2109,6 +2122,7 @@ export class BoardRenderer {
       }
 
       // A chunk baked again replaces its older bytes
+      replaced ||= this.meshes.has(next.key);
       this.dropChunk(next.key);
       const { instances, ids, texts, order, byId } = next.chunk;
 
@@ -2192,6 +2206,8 @@ export class BoardRenderer {
         instances.byteLength + order.byteLength + frameBytes + strokeBytes + effectBytes;
       this.settle();
     } while (performance.now() - start < UPLOAD_BUDGET_MS);
+
+    return replaced;
   }
 
   // A chunk's strokes' meshes, their buffers uploaded now: the pens' after the bricks, the
