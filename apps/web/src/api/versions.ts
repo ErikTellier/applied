@@ -184,10 +184,10 @@ export function versionSize(bytes: number): string {
 /**
  * versionDay
  *
- * Args:    made: a version's day, ISO; locale: the reader's (the browser's when not given)
+ * Args:    made: a version's day, ISO; locale: how to write it (English, as the interface is)
  * Returns: its day and time as the reader writes them: "17 Dec 2026, 15:04"
  */
-export function versionDay(made: string, locale?: string): string {
+export function versionDay(made: string, locale = 'en-GB'): string {
   const day = new Date(made);
 
   if (Number.isNaN(day.getTime())) {

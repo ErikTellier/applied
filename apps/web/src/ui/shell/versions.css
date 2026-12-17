@@ -187,7 +187,8 @@
 
 .version-bar {
   position: fixed;
-  top: 8px;
+  /* Under the top bar, whose undo and path stay in reach */
+  top: 52px;
   left: 50%;
   z-index: 50;
   box-sizing: border-box;
