@@ -9,8 +9,8 @@
  * LineResult
  *
  * Usage:  a line's result as the engine gives it: its text ("150 Ω"), the number in the unit
- * shown and that unit; for a test, whether it holds and, over a range, its cases and those that
- * fail; else the words of what went wrong, the line it waits for, the loop it is in, or where in
+ * shown and that unit; for a test, whether it holds and, over a range, how many cases, the first
+ * value of the range, the first case that fails and those that fail (the first thousand); else the words of what went wrong, the line it waits for, the loop it is in, or where in
  * the formula it could not be read ([start, end], in characters).
  */
 export interface LineResult {
@@ -20,6 +20,9 @@ export interface LineResult {
   value?: number;
   test?: boolean;
   cases?: number;
+  letter?: string;
+  from?: number;
+  first?: number;
   fails?: number[];
   error?: string;
   waits?: number;
@@ -75,7 +78,7 @@ export function parseResult(value: unknown): LineResult | undefined {
 
   const result: LineResult = {};
 
-  for (const key of ['text', 'unit', 'error'] as const) {
+  for (const key of ['text', 'unit', 'error', 'letter'] as const) {
     const given = value[key];
 
     if (typeof given === 'string') {
@@ -83,7 +86,7 @@ export function parseResult(value: unknown): LineResult | undefined {
     }
   }
 
-  for (const key of ['number', 'value', 'cases', 'waits'] as const) {
+  for (const key of ['number', 'value', 'cases', 'from', 'first', 'waits'] as const) {
     const given = value[key];
 
     if (typeof given === 'number') {
@@ -261,4 +264,37 @@ export async function fetchPageUses(page: number): Promise<PageUses> {
     isRecord(answer) && isInteger(answer[key]) ? answer[key] : 0;
 
   return { lines: count('lines'), objects: count('objects'), formulas: count('formulas') };
+}
+
+/**
+ * LineUses
+ *
+ * Usage:  the objects that use a line, of every page: their ids, and how many each page holds.
+ */
+export interface LineUses {
+  bricks: number[];
+  pages: { page: number; count: number }[];
+}
+
+/**
+ * fetchLineUses
+ *
+ * Args:    id: a line's
+ * Returns: the objects of the whole project that use it (GET /v1/variables/:id/bricks), by page
+ */
+export async function fetchLineUses(id: number): Promise<LineUses> {
+  const answer = await call('GET', `/v1/variables/${String(id)}/bricks`);
+  const bricks = isRecord(answer) ? answer['bricks'] : undefined;
+  const pages = isRecord(answer) ? answer['pages'] : undefined;
+
+  return {
+    bricks: Array.isArray(bricks) ? bricks.filter(isInteger) : [],
+    pages: Array.isArray(pages)
+      ? pages.flatMap((entry) =>
+          isRecord(entry) && isInteger(entry['page']) && isInteger(entry['count'])
+            ? [{ page: entry['page'], count: entry['count'] }]
+            : [],
+        )
+      : [],
+  };
 }

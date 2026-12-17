@@ -57,6 +57,8 @@ export interface Variable {
   note?: string;
   /** A number's or a test's result, as the server's engine calculated it. */
   result?: LineResult;
+  /** The lines its formula reads, by id. */
+  reads?: number[];
 }
 
 /** The fields a number variable is linked to, as the inspector names them. */
@@ -155,6 +157,12 @@ export function parseVariables(value: unknown): Variable[] | undefined {
       if (typeof given === 'string') {
         variable[key] = given;
       }
+    }
+
+    const reads = entry['reads'];
+
+    if (Array.isArray(reads)) {
+      variable.reads = reads.filter(isInteger);
     }
 
     const result = parseResult(entry['result']);

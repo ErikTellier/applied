@@ -3,11 +3,15 @@
 // test over a range as a grid of its cases, "Depends on" and "Used by". The page (variables-page.tsx)
 // gives it the line selected and what it needs to go to a name or change a value; the curve is asked
 // of the server, whose engine calculates the page, so that the two cannot disagree.
-//
-// This file is the contract between the page and its inspector; the inspector itself fills it.
+import { useEffect, useMemo, useState, type ReactElement } from 'react';
+
+import { fetchLineUses, type LineUses, type VariableSection } from '../../api/lines.js';
 import type { NotebookPage } from '../../api/notebook.js';
-import type { VariableSection } from '../../api/lines.js';
 import type { Variable } from '../../api/variables.js';
+import { CaseGrid } from './case-grid.js';
+import { byId, dependsOn, formulaParts, readersOf } from './line-deps.js';
+import { TryRange } from './try-range.js';
+import './line-inspector.css';
 
 /**
  * LineInspectorProps
@@ -34,12 +38,284 @@ export interface LineInspectorProps {
  * Args:    props: LineInspectorProps
  * Returns: the inspector of the line selected
  */
-export function LineInspector({ line }: LineInspectorProps) {
+export function LineInspector({
+  line,
+  lines,
+  sections,
+  pages,
+  onGo,
+  onSet,
+  onSelectUses,
+}: LineInspectorProps): ReactElement {
+  const known = useMemo(() => byId(lines), [lines]);
+  const name = (id: number): string => known.get(id)?.line ?? known.get(id)?.name ?? '?';
+  const section = sections.find((candidate) => candidate.id === line.section);
+  const result = line.result;
+  const calculated = line.formula !== undefined;
+
   return (
     <aside className="line-inspector" aria-label="Line">
-      <h2>{line.line ?? line.name}</h2>
-      {line.formula && <p className="line-inspector-formula">{line.formula}</p>}
-      {line.result?.text && <p className="line-inspector-result">{line.result.text}</p>}
+      <header className="line-inspector-head">
+        <h2>{line.line ?? line.name}</h2>
+        <span>{kindWords(line)}</span>
+      </header>
+      {section?.title && <p className="line-inspector-place">{section.title}</p>}
+
+      {calculated && (
+        <section className="line-inspector-section" aria-label="Formula">
+          <h3>Formula</h3>
+          <p className="line-inspector-formula">
+            {formulaParts(line, known).map(({ text, id }, at) =>
+              id === undefined ? (
+                <span key={at}>{text}</span>
+              ) : (
+                <button
+                  key={at}
+                  type="button"
+                  className="line-inspector-name"
+                  title={`Go to ${name(id)}`}
+                  onClick={() => {
+                    onGo(id);
+                  }}
+                >
+                  {text}
+                </button>
+              ),
+            )}
+          </p>
+          <Result result={result} name={name} onGo={onGo} />
+        </section>
+      )}
+
+      {calculated && line.kind === 'number' && <TryRange line={line} lines={known} onSet={onSet} />}
+
+      {line.kind === 'test' && result?.cases !== undefined && <CaseGrid result={result} />}
+
+      {calculated && <DependsOn line={line} known={known} name={name} onGo={onGo} />}
+
+      <UsedBy
+        line={line}
+        lines={lines}
+        pages={pages}
+        name={name}
+        onGo={onGo}
+        onSelectUses={onSelectUses}
+      />
     </aside>
+  );
+}
+
+// What a line is, in a word under its name
+function kindWords(line: Variable): string {
+  switch (line.kind) {
+    case 'colour':
+      return 'Colour';
+    case 'textStyle':
+      return 'Text style';
+    case 'test':
+      return 'Test';
+    case 'number':
+      return line.formula === undefined ? 'Value' : 'Formula';
+  }
+}
+
+// A result, bold; a test's True or False said in words; an error's words, its line to go to
+function Result({
+  result,
+  name,
+  onGo,
+}: {
+  result: Variable['result'];
+  name: (id: number) => string;
+  onGo: (id: number) => void;
+}) {
+  if (!result) {
+    return null;
+  }
+
+  if (result.error !== undefined) {
+    const waits = result.waits;
+
+    return (
+      <p className="line-inspector-error" role="status">
+        {result.error}
+        {waits !== undefined && (
+          <>
+            {' '}
+            <button
+              type="button"
+              className="line-inspector-name"
+              onClick={() => {
+                onGo(waits);
+              }}
+            >
+              Go to {name(waits)}
+            </button>
+          </>
+        )}
+      </p>
+    );
+  }
+
+  return (
+    <p
+      className="line-inspector-result"
+      data-test={result.test === undefined ? undefined : String(result.test)}
+    >
+      {result.text}
+    </p>
+  );
+}
+
+// "Depends on": each line read, given or a formula, and the values reached through each formula
+function DependsOn({
+  line,
+  known,
+  name,
+  onGo,
+}: {
+  line: Variable;
+  known: ReadonlyMap<number, Variable>;
+  name: (id: number) => string;
+  onGo: (id: number) => void;
+}) {
+  const depends = dependsOn(line, known);
+
+  if (depends.direct.length === 0) {
+    return null;
+  }
+
+  return (
+    <section className="line-inspector-section" aria-label="Depends on">
+      <h3>Depends on</h3>
+      <ul className="line-inspector-rows">
+        {depends.direct.map(({ id, given }) => (
+          <li key={id}>
+            <NameButton id={id} name={name} onGo={onGo} />
+            <span>{given ? 'given' : 'formula'}</span>
+          </li>
+        ))}
+        {depends.through.map(({ via, given }) => (
+          <li key={`through-${String(via)}`}>
+            <span className="line-inspector-names">
+              {given.map((id, at) => (
+                <span key={id}>
+                  {at > 0 && ', '}
+                  <NameButton id={id} name={name} onGo={onGo} />
+                </span>
+              ))}
+            </span>
+            <span>through {name(via)}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+// "Used by": the formulas that read the line, by page, and the objects that follow it, by page
+function UsedBy({
+  line,
+  lines,
+  pages,
+  name,
+  onGo,
+  onSelectUses,
+}: {
+  line: Variable;
+  lines: readonly Variable[];
+  pages: readonly NotebookPage[];
+  name: (id: number) => string;
+  onGo: (id: number) => void;
+  onSelectUses: (variable: number) => void;
+}) {
+  const [uses, setUses] = useState<LineUses | undefined>(undefined);
+  const readers = readersOf(line.id, lines);
+  const title = (page: number | undefined): string =>
+    pages.find((candidate) => candidate.id === page)?.title ?? 'Another page';
+
+  // The objects are asked of the server: a colour's are those that paint with it
+  useEffect(() => {
+    let current = true;
+    fetchLineUses(line.id).then(
+      (answer) => {
+        if (current) {
+          setUses(answer);
+        }
+      },
+      () => {
+        if (current) {
+          setUses(undefined);
+        }
+      },
+    );
+
+    return () => {
+      current = false;
+    };
+  }, [line.id, line.number, line.rgba]);
+
+  const objects = uses?.pages ?? [];
+
+  return (
+    <section className="line-inspector-section" aria-label="Used by">
+      <h3>Used by</h3>
+      {readers.length === 0 && objects.length === 0 && (
+        <p className="line-inspector-none">Nothing uses it yet.</p>
+      )}
+      <ul className="line-inspector-rows">
+        {readers.map(({ home, lines: readersHere }) => (
+          <li key={`formulas-${String(home)}`}>
+            <span className="line-inspector-names">
+              {readersHere.map((reader, at) => (
+                <span key={reader.id}>
+                  {at > 0 && ', '}
+                  <NameButton id={reader.id} name={name} onGo={onGo} />
+                </span>
+              ))}
+            </span>
+            <span>{home === line.home ? 'this page' : title(home)}</span>
+          </li>
+        ))}
+        {objects.map(({ page, count }) => (
+          <li key={`objects-${String(page)}`}>
+            <span>{title(page)}</span>
+            <button
+              type="button"
+              className="line-inspector-link"
+              title="Select them on their page"
+              onClick={() => {
+                onSelectUses(line.id);
+              }}
+            >
+              {count === 1 ? '1 object' : `${String(count)} objects`}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+// A line's name, a press going to it
+function NameButton({
+  id,
+  name,
+  onGo,
+}: {
+  id: number;
+  name: (id: number) => string;
+  onGo: (id: number) => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="line-inspector-name"
+      onClick={() => {
+        onGo(id);
+      }}
+    >
+      {name(id)}
+    </button>
   );
 }

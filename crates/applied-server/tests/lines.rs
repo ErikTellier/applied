@@ -87,6 +87,17 @@ fn a_page_of_lines_calculates_its_formulas_and_tests() {
         assert_eq!(line(&answer, "R")["result"]["text"], json!("150 Ω"));
         assert_eq!(line(&answer, "R")["formula"], json!("(Vs - Vf) / If"));
         assert_eq!(line(&answer, "R")["kind"], json!("number"));
+        // The lines it reads, by id
+        let reads: Vec<&Value> = ["Vs", "Vf", "If"]
+            .iter()
+            .map(|name| &line(&answer, name)["id"])
+            .collect();
+        assert_eq!(
+            line(&answer, "R")["reads"]
+                .as_array()
+                .map(|ids| ids.iter().collect::<Vec<_>>()),
+            Some(reads)
+        );
         assert_eq!(line(&answer, "R")["value"], json!(150.0));
         // A test typed alone is named for it, and holds
         assert_eq!(line(&answer, "Check")["kind"], json!("test"));
@@ -182,6 +193,19 @@ fn a_formula_drives_the_bricks_that_follow_it() {
             })
             .expect("the brick");
         assert_eq!(width, 300.0);
+
+        // Used by: the objects that follow it, by page
+        let uses = request(
+            &app,
+            "GET",
+            &format!("/v1/variables/{gap}/bricks"),
+            &[],
+            Vec::new(),
+        )
+        .await
+        .json();
+        assert_eq!(uses["bricks"], json!([brick]));
+        assert_eq!(uses["pages"], json!([{ "page": 1, "count": 1 }]));
     });
 }
 
@@ -318,6 +342,32 @@ fn names_are_per_page_and_a_deleted_page_comes_back_with_its_links() {
             .await
             .json();
         assert_eq!(line(&after, "total")["result"]["text"], json!("2300 mm"));
+    });
+}
+
+#[test]
+fn a_test_over_a_range_lists_the_cases_that_fail() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let page = variables_page(&app, "Theorems").await;
+        let answer = set(
+            &app,
+            json!({ "variables": [
+                { "home": page, "name": "N", "input": "45" },
+                { "home": page, "name": "euler", "input": "isprime(n^2 + n + 41), n = 0..N" },
+            ] }),
+        )
+        .await;
+        let result = &line(&answer, "euler")["result"];
+        assert_eq!(result["test"], json!(false));
+        assert_eq!(result["text"], json!("False from n = 40"));
+        assert_eq!(result["cases"], json!(46));
+        assert_eq!(result["from"], json!(0));
+        assert_eq!(result["letter"], json!("n"));
+        assert_eq!(result["first"], json!(40));
+        // 40² + 40 + 41 = 41², 41² + 41 + 41 = 41 × 43, 44² + 44 + 41 = 43 × 47
+        assert_eq!(result["fails"], json!([40, 41, 44]));
     });
 }
 

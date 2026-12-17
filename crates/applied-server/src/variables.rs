@@ -246,6 +246,11 @@ impl Variable {
             value["result"] = engine.result(self.id);
         }
 
+        // The lines its formula reads, for the inspector's "Depends on" and "Used by"
+        if self.formula.is_some() {
+            value["reads"] = json!(engine.reads(self.id));
+        }
+
         let input = match (self.kind, &self.formula) {
             (KIND_NUMBER | KIND_TEST, Some(_)) => {
                 let shown = engine.formula_text(self.id).unwrap_or_default();
@@ -1346,6 +1351,30 @@ pub fn linked_bricks(
     }
 
     Ok(ids)
+}
+
+/// uses_by_page
+///
+/// Args:    connection; bricks: those that use a variable (linked_bricks, of the whole project)
+/// Returns: how many of them each page holds, `(page, count)` in the pages' order of ids
+/// Purpose: the inspector's "Used by" names the pages and counts the objects of each
+///          (docs/specs/variables-pages.md, item 11)
+pub fn uses_by_page(connection: &Connection, bricks: &[i64]) -> Result<Vec<(i64, i64)>, DbError> {
+    let mut counts: BTreeMap<i64, i64> = BTreeMap::new();
+    let mut region_of = connection.prepare_cached(&format!(
+        "SELECT page.id FROM brick JOIN page ON page.region = {REGION} WHERE brick.id = ?1"
+    ))?;
+
+    for brick in bricks {
+        if let Some(page) = region_of
+            .query_row([brick], |row| row.get::<_, i64>(0))
+            .optional()?
+        {
+            *counts.entry(page).or_default() += 1;
+        }
+    }
+
+    Ok(counts.into_iter().collect())
 }
 
 // The bricks that follow a variable given its new value, each logged; the last change's number
