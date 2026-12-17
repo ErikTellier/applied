@@ -7,11 +7,23 @@
 
 mod common;
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use applied_contracts::brick::{SHAPE_ICON, SHAPE_IMAGE, SHAPE_STROKE};
+use applied_contracts::style_more::parse_style;
+use applied_server::colours::colour_id;
 use applied_server::http::App;
+use applied_server::images::{decode_picture, keep_picture};
+use applied_server::seed::{
+    add_border_colours, add_icons, add_images, add_strokes, add_styles, generate_arrows,
+    generate_bricks, seed_pictures,
+};
+use applied_server::store::replace_bricks;
+use applied_server::variables::page_colours;
 use axum::http::StatusCode;
-use common::{TempBoard, describe, plain, post_changes, request, send_json, serve};
+use common::{Alone, TempBoard, describe, plain, post_changes, request, send_json, serve};
+use rusqlite::Connection;
 use serde_json::{Value, json};
 
 // The board's version, as a batch's path names it
@@ -80,7 +92,8 @@ fn a_colour_variable_changed_is_its_row_alone() {
         let brand = named(&made["variables"], "Brand/Main").clone();
         let paint = brand["colour"].as_i64().expect("its colour");
 
-        // Three bricks drawn in it: their fill is its colour's id
+        // Three bricks drawn in it: their fill is its colour's id; no bake takes the changes counted
+        let _held = app.baker.hold();
         let mut brick = plain(0, 0);
         brick["fill"] = json!(paint);
         let ids = create(&app, vec![brick.clone(), brick.clone(), brick]).await;
@@ -270,6 +283,171 @@ fn a_pages_colours_are_counted_and_changed_on_the_whole_page() {
         let fill = column(&board, ids[2], "fill");
         assert!(fill >= 8, "a colour of the board's own");
     });
+}
+
+// The colours of the first page (region 0), or of the page past 2^30 (region 1), counted brick by
+// brick from their rows, whatever page_colours reads: by row and paint, the objects that paint with it
+fn counted_by_row(connection: &Connection, region: i64) -> BTreeMap<(String, i64), i64> {
+    let mut counts: BTreeMap<(String, i64), i64> = BTreeMap::new();
+    let mut add = |row: &str, paint: i64| {
+        let row = if paint >= 8 { "own" } else { row };
+        *counts.entry((row.to_owned(), paint)).or_default() += 1;
+    };
+    let mut bricks = connection
+        .prepare(
+            "SELECT shape, fill, color, stroke_color, style_more FROM brick
+             WHERE (x >= 1073741824) = ?1",
+        )
+        .expect("bricks");
+    let mut rows = bricks.query([region]).expect("bricks");
+
+    while let Some(row) = rows.next().expect("a brick") {
+        let shape: u8 = row.get(0).expect("its shape");
+
+        if shape != SHAPE_IMAGE {
+            if shape != SHAPE_STROKE && shape != SHAPE_ICON {
+                add("fill", row.get(1).expect("its fill"));
+            }
+
+            add("color", row.get(2).expect("its colour"));
+
+            if let Some(stroke) = row.get(3).expect("its border's colour") {
+                add("color", stroke);
+            }
+        }
+
+        let mut paints = parse_style(&row.get::<_, String>(4).expect("its look")).paints();
+        paints.sort_unstable();
+        paints.dedup();
+
+        for paint in paints {
+            add("fill", i64::from(paint));
+        }
+    }
+
+    let mut arrows = connection
+        .prepare("SELECT color FROM arrow WHERE (start_x >= 1073741824) = ?1")
+        .expect("arrows");
+
+    for color in arrows
+        .query_map([region], |row| row.get(0))
+        .expect("arrows")
+    {
+        add("color", color.expect("an arrow"));
+    }
+
+    counts
+}
+
+// The same from what the server answers
+fn counted(listed: &Value) -> BTreeMap<(String, i64), i64> {
+    listed
+        .as_array()
+        .expect("colours")
+        .iter()
+        .map(|colour| {
+            let row = colour["row"].as_str().expect("a row").to_owned();
+            let paint = colour["paint"].as_i64().expect("a paint");
+            ((row, paint), colour["count"].as_i64().expect("a count"))
+        })
+        .collect()
+}
+
+#[test]
+fn a_pages_colours_are_its_bricks_whether_baked_or_changed_since() {
+    let board = TempBoard::new();
+    {
+        // Every kind of brick a count tells apart, over several chunks
+        let mut connection = board.migrated();
+        let pictures: Vec<(String, u32)> = seed_pictures()
+            .into_iter()
+            .map(|(file, name)| {
+                let picture = decode_picture(&file, "image/png").expect("a picture");
+                keep_picture(&connection, &picture, &file, &name).expect("kept");
+                (picture.hash, picture.average)
+            })
+            .collect();
+        let own = colour_id(&connection, 0xF973_16FF, &[]).expect("a colour");
+        let mut bricks = generate_bricks(20_000, 1);
+        let arrows = generate_arrows(&bricks, 300, 1);
+        add_strokes(&mut bricks, 20_000, 200, 1);
+        add_images(&mut bricks, 100, &pictures);
+        add_icons(&mut bricks, 100);
+        add_border_colours(&mut bricks, 100);
+        add_styles(&mut bricks, 100);
+        bricks.fill[7] = own;
+        replace_bricks(&mut connection, &bricks, &arrows, &mut |_, _| {}).expect("seed");
+        let chunks: i64 = connection
+            .query_row("SELECT count(*) FROM board_chunk", [], |row| row.get(0))
+            .expect("chunks");
+        assert!(chunks > 1, "a page counted on several threads");
+    }
+
+    serve(&board, async |app| {
+        let version = describe(&app).await["version"].as_i64().expect("a version");
+        let mut alone = Alone::new(&app, &board);
+        let same = |connection: &Connection| {
+            for region in [0, 1] {
+                let listed = page_colours(connection, region).expect("listed");
+                assert_eq!(counted(&listed), counted_by_row(connection, region));
+            }
+        };
+        alone.bake();
+        same(&alone.reader);
+
+        // Changed since the last bake: a brick recoloured twice, one moved to another page, one
+        // deleted, one made and one made then deleted
+        let boxes: Vec<i64> = alone
+            .reader
+            .prepare("SELECT id FROM brick WHERE shape = 0 AND image IS NULL LIMIT 3")
+            .expect("bricks")
+            .query_map([], |row| row.get(0))
+            .expect("bricks")
+            .collect::<Result<_, _>>()
+            .expect("three boxes");
+        alone.save(
+            version,
+            json!([
+                { "op": "update", "id": boxes[0], "fields": { "fill": 8, "color": 5 } },
+                { "op": "update", "id": boxes[0], "fields": { "color": 6 } },
+                { "op": "update", "id": boxes[1], "fields": { "x": 1_073_741_900.0, "y": 1_073_741_900.0 } },
+                { "op": "delete", "id": boxes[2] },
+                { "op": "create", "ref": "a", "brick": plain(0, 0) },
+            ]),
+        );
+        let gone = alone.save(
+            version,
+            json!([{ "op": "create", "ref": "b", "brick": plain(0, 90) }]),
+        );
+        alone.save(version, json!([{ "op": "delete", "id": gone.ids[0].1 }]));
+        same(&alone.reader);
+
+        // Once baked, the same from the chunks alone
+        let before = page_colours(&alone.reader, 0).expect("listed");
+        assert!(alone.bake().expect("a board").chunks > 0);
+        assert_eq!(page_colours(&alone.reader, 0).expect("listed"), before);
+        same(&alone.reader);
+    });
+}
+
+#[test]
+fn a_projects_colours_are_not_anothers() {
+    // Two projects opened in turn by one process, as the desktop app does, at the same version and
+    // the same last change
+    for fill in [2, 5] {
+        let board = TempBoard::new();
+
+        serve(&board, async |app| {
+            let mut brick = plain(0, 0);
+            brick["fill"] = json!(fill);
+            create(&app, vec![brick]).await;
+            let listed = request(&app, "GET", "/v1/pages/1/colours", &[], Vec::new())
+                .await
+                .json();
+            let counts = counted(&listed["colours"]);
+            assert_eq!(counts.get(&("fill".to_owned(), fill)), Some(&1));
+        });
+    }
 }
 
 #[test]

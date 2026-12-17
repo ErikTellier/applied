@@ -21,17 +21,21 @@
 // with it.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::Read;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use applied_contracts::brick::{
     BRICK_COLORS, BRICK_FILLS, FIRST_BOARD_COLOR, MAX_BRICK_SIDE, MAX_FONT, SHAPE_FRAME,
     SHAPE_ICON, SHAPE_IMAGE, SHAPE_STROKE, border_halves, border_of_width, hex_of, parse_hex,
     text_of_size, text_size_code, text_units,
 };
+use applied_contracts::chunk::chunk_paints;
 use applied_contracts::layout::{
     LAYOUT_NONE, MAX_FREE_SPACING, layout_gap, layout_padding, pack_layout, unpack_layout,
 };
 use applied_contracts::look::{PILL_RADIUS, frame_radius, free_look_of, pack_free_look};
 use applied_contracts::style_more::{EffectKind, FillKind, StyleMore, format_style, parse_style};
+use flate2::read::GzDecoder;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 
@@ -74,6 +78,10 @@ const REGION: &str = "(CASE WHEN x < 1073741824.0 OR y < 1073741824.0 THEN 0
 const ARROW_REGION: &str = "(CASE WHEN start_x < 1073741824.0 OR start_y < 1073741824.0 THEN 0
         ELSE CAST((start_y - 1073741824.0) / 1048576.0 AS INTEGER) * 1024
            + CAST((start_x - 1073741824.0) / 1048576.0 AS INTEGER) + 1 END)";
+
+// A chunk's, as its bricks': an inside's region is 2^20 a side, 32 chunks of 32 768
+const CHUNK_REGION: &str = "(CASE WHEN cx < 32768 OR cy < 32768 THEN 0
+        ELSE (cy - 32768) / 32 * 1024 + (cx - 32768) / 32 + 1 END)";
 
 // The bricks without a text a style applies to (text-style-edits.ts)
 const WITHOUT_TEXT: [u8; 4] = [SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_STROKE];
@@ -1152,90 +1160,238 @@ impl PaintKey {
     }
 }
 
-fn line_key(index: i64) -> Option<PaintKey> {
-    let index = u8::try_from(index).ok()?;
-
-    Some(if index >= FIRST_BOARD_COLOR {
-        PaintKey::Own(index)
-    } else {
-        PaintKey::Line(index)
-    })
+// The objects that paint with each colour, by its index: in the row of the fills, in the lines'
+struct PaintTally {
+    fill: [i64; 256],
+    line: [i64; 256],
 }
 
-fn fill_key(index: i64) -> Option<PaintKey> {
-    let index = u8::try_from(index).ok()?;
+impl Default for PaintTally {
+    fn default() -> Self {
+        Self {
+            fill: [0; 256],
+            line: [0; 256],
+        }
+    }
+}
 
-    Some(if index >= FIRST_BOARD_COLOR {
-        PaintKey::Own(index)
-    } else {
-        PaintKey::Fill(index)
-    })
+impl PaintTally {
+    // A brick that paints with those: a picture has no fill nor colour of its own, a stroke's and an
+    // icon's colour is its line's
+    fn brick(&mut self, shape: u8, fill: u8, color: u8, stroke: Option<u8>) {
+        if shape == SHAPE_IMAGE {
+            return;
+        }
+
+        if shape != SHAPE_STROKE && shape != SHAPE_ICON {
+            self.fill[usize::from(fill)] += 1;
+        }
+
+        self.line[usize::from(color)] += 1;
+
+        if let Some(stroke) = stroke {
+            self.line[usize::from(stroke)] += 1;
+        }
+    }
+
+    // A look past the columns, each of its colours once
+    fn style(&mut self, style: &str) {
+        let paints: HashSet<u8> = parse_style(style).paints().into_iter().collect();
+
+        for paint in paints {
+            self.fill[usize::from(paint)] += 1;
+        }
+    }
+
+    fn add(&mut self, other: &Self) {
+        for (into, from) in [(&mut self.fill, &other.fill), (&mut self.line, &other.line)] {
+            for (count, more) in into.iter_mut().zip(from) {
+                *count += more;
+            }
+        }
+    }
+
+    // How many objects paint with each colour, those of the board's own the same in both rows
+    fn counts(&self) -> HashMap<PaintKey, i64> {
+        let mut counts: HashMap<PaintKey, i64> = HashMap::new();
+
+        for paint in 0..=u8::MAX {
+            let at = usize::from(paint);
+            let keys = if paint >= FIRST_BOARD_COLOR {
+                [PaintKey::Own(paint), PaintKey::Own(paint)]
+            } else {
+                [PaintKey::Fill(paint), PaintKey::Line(paint)]
+            };
+
+            for (key, count) in keys.into_iter().zip([self.fill[at], self.line[at]]) {
+                if count > 0 {
+                    *counts.entry(key).or_default() += count;
+                }
+            }
+        }
+
+        counts
+    }
+}
+
+// The bricks of a page tallied from its chunks, where their colours are columns of a byte a brick,
+// rather than from their rows, a table of 180 MB at a million bricks; those changed after the last
+// bake are left out of the chunks and read from their rows
+fn tally_bricks(
+    connection: &Connection,
+    region: i64,
+    tally: &mut PaintTally,
+) -> Result<(), DbError> {
+    let mut changed: Vec<u64> = connection
+        .prepare_cached("SELECT brick_id FROM brick_change WHERE seq > (SELECT baked FROM board)")?
+        .query_map([], |row| row.get::<_, i64>(0).map(|id| id as u64))?
+        .collect::<Result<_, _>>()?;
+    changed.sort_unstable();
+    changed.dedup();
+
+    const COLUMNS: &str = "SELECT shape, fill, color, stroke_color, style_more FROM brick";
+
+    // A page written whole a moment ago: its rows read in their order, sooner than one by one
+    if changed.len() > MANY_CHANGED {
+        let mut rows = connection.prepare_cached(&format!("{COLUMNS} WHERE {REGION} = ?1"))?;
+
+        return tally_rows(rows.query([region])?, tally);
+    }
+
+    let chunks: Vec<Vec<u8>> = connection
+        .prepare_cached(&format!(
+            "SELECT bytes FROM board_chunk WHERE {CHUNK_REGION} = ?1"
+        ))?
+        .query_map([region], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    tally_chunks(&chunks, &changed, tally)?;
+
+    let mut live =
+        connection.prepare_cached(&format!("{COLUMNS} WHERE id = ?1 AND {REGION} = ?2"))?;
+
+    for id in changed {
+        tally_rows(live.query(params![id as i64, region])?, tally)?;
+    }
+
+    Ok(())
+}
+
+// Bricks read from their rows tallied: shape, fill, color, stroke_color, style_more
+fn tally_rows(mut rows: rusqlite::Rows<'_>, tally: &mut PaintTally) -> Result<(), DbError> {
+    while let Some(row) = rows.next()? {
+        tally.brick(row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?);
+        let style = row.get_ref(4)?.as_str()?;
+
+        if !style.is_empty() {
+            tally.style(style);
+        }
+    }
+
+    Ok(())
+}
+
+// The bricks changed since the last bake past which a page's rows are all read: the time of a million
+// read in turn is that of some hundreds of thousands looked for one by one
+const MANY_CHANGED: usize = 250_000;
+
+// The threads a page's chunks are tallied on: most of the time is their gunzipping, and a few share it
+// without taking the machine from the bakes and the page
+const TALLY_THREADS: usize = 4;
+
+// The chunks' bricks tallied but those changed since (sorted ids), a large page's on a few threads
+fn tally_chunks(
+    chunks: &[Vec<u8>],
+    changed: &[u64],
+    tally: &mut PaintTally,
+) -> Result<(), DbError> {
+    let threads = TALLY_THREADS.min(chunks.len());
+
+    if threads < 2 {
+        for chunk in chunks {
+            tally_chunk(chunk, changed, tally)?;
+        }
+
+        return Ok(());
+    }
+
+    let next = AtomicUsize::new(0);
+    let parts = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                scope.spawn(|| -> Result<PaintTally, DbError> {
+                    let mut part = PaintTally::default();
+
+                    while let Some(chunk) = chunks.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        tally_chunk(chunk, changed, &mut part)?;
+                    }
+
+                    Ok(part)
+                })
+            })
+            .collect();
+
+        workers
+            .into_iter()
+            .map(|worker| {
+                worker
+                    .join()
+                    .unwrap_or_else(|_| Err("Counting a page's colours failed.".into()))
+            })
+            .collect::<Result<Vec<_>, _>>()
+    })?;
+
+    for part in &parts {
+        tally.add(part);
+    }
+
+    Ok(())
+}
+
+// A chunk as stored, gzipped, tallied but for the bricks changed since
+fn tally_chunk(chunk: &[u8], changed: &[u64], tally: &mut PaintTally) -> Result<(), DbError> {
+    let mut bytes = Vec::with_capacity(chunk.len() * 3);
+    GzDecoder::new(chunk).read_to_end(&mut bytes)?;
+    let paints = chunk_paints(&bytes)?;
+    let kept = |i: usize| changed.is_empty() || changed.binary_search(&paints.ids[i]).is_err();
+
+    for i in (0..paints.ids.len()).filter(|&i| kept(i)) {
+        tally.brick(
+            paints.shape[i],
+            paints.fill[i],
+            paints.color[i],
+            paints.stroke_color[i],
+        );
+    }
+
+    for (_, style) in paints.styles.iter().filter(|(i, _)| kept(*i)) {
+        tally.style(style);
+    }
+
+    Ok(())
 }
 
 /// page_colours
 ///
-/// Args:    connection; region: a page's
+/// Args:    connection: in a transaction, so its chunks and its changes are of one state; region: a
+///          page's
 /// Returns: the colours its bricks and arrows paint with and how many objects each, the most used
 ///          first: `[{ "paint", "row": "own" | "fill" | "color", "rgba", "count" }]`. Pictures and
 ///          icons in their own colours are left out: an icon's colour is its `color`, counted
 /// Purpose: the inspector's "Colours" section with nothing selected (item 15)
 pub fn page_colours(connection: &Connection, region: i64) -> Result<Value, DbError> {
-    let mut counts: HashMap<PaintKey, i64> = HashMap::new();
-    let mut add = |key: Option<PaintKey>, count: i64| {
-        if let Some(key) = key {
-            *counts.entry(key).or_default() += count;
-        }
-    };
-    // A picture has no fill nor colour of its own; a stroke's colour is its line's
-    let mut bricks = connection.prepare(&format!(
-        "SELECT fill, color, stroke_color, shape, count(*) FROM brick
-         WHERE {REGION} = ?1 AND shape <> {SHAPE_IMAGE} GROUP BY fill, color, stroke_color, shape"
+    let mut tally = PaintTally::default();
+    tally_bricks(connection, region, &mut tally)?;
+
+    // Tallied here rather than grouped by SQLite, which sorts them first: half the time
+    let mut arrows = connection.prepare_cached(&format!(
+        "SELECT color FROM arrow WHERE {ARROW_REGION} = ?1"
     ))?;
 
-    for row in bricks.query_map([region], |row| {
-        Ok((
-            row.get::<_, i64>(0)?,
-            row.get::<_, i64>(1)?,
-            row.get::<_, Option<i64>>(2)?,
-            row.get::<_, u8>(3)?,
-            row.get::<_, i64>(4)?,
-        ))
-    })? {
-        let (fill, color, stroke, shape, count) = row?;
-
-        if shape != SHAPE_STROKE && shape != SHAPE_ICON {
-            add(fill_key(fill), count);
-        }
-
-        add(line_key(color), count);
-        add(stroke.and_then(line_key), count);
+    for color in arrows.query_map([region], |row| row.get::<_, u8>(0))? {
+        tally.line[usize::from(color?)] += 1;
     }
 
-    let mut styles = connection.prepare(&format!(
-        "SELECT style_more FROM brick WHERE {REGION} = ?1 AND style_more <> ''"
-    ))?;
-
-    for style in styles.query_map([region], |row| row.get::<_, String>(0))? {
-        let mut seen = HashSet::new();
-
-        for paint in parse_style(&style?).paints() {
-            if seen.insert(paint) {
-                add(fill_key(i64::from(paint)), 1);
-            }
-        }
-    }
-
-    let mut arrows = connection.prepare(&format!(
-        "SELECT color, count(*) FROM arrow WHERE {ARROW_REGION} = ?1 GROUP BY color"
-    ))?;
-
-    for row in arrows.query_map([region], |row| {
-        Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
-    })? {
-        let (color, count) = row?;
-        add(line_key(color), count);
-    }
-
+    let counts = tally.counts();
     let colours: HashMap<u8, u32> = crate::colours::board_colours(connection)?
         .into_iter()
         .collect();

@@ -43,6 +43,7 @@ use crate::store::{
     write_title,
 };
 use crate::thumbs::paint_sharp;
+use crate::variable_routes::CountedColours;
 use applied_contracts::brick::hex_of;
 
 /// The largest body a request may carry: a batch of strokes' points, base64, fits
@@ -63,6 +64,8 @@ pub struct App {
     holders: Mutex<Option<Arc<ArrowHolders>>>,
     // How many bricks in no frame the pages asked about have, as of the version and change given
     page_bricks: Mutex<PageBricks>,
+    // The colours of the pages asked about (docs/specs/variables-and-prefabs.md, item 15)
+    pub(crate) page_colours: Mutex<CountedColours>,
     assets: Mutex<AssetCache>,
     // The sharp thumbnails painted last (docs/specs/portal-zoom.md), by inside and revision, the
     // most recent last: SHARP_KEPT at most
@@ -137,6 +140,7 @@ impl App {
             described: Mutex::new(None),
             holders: Mutex::new(None),
             page_bricks: Mutex::default(),
+            page_colours: Mutex::default(),
             assets: Mutex::new(AssetCache::default()),
             sharp: Mutex::new(Vec::new()),
             baker,
@@ -156,6 +160,7 @@ impl App {
             *lock(&self.described)? = None;
             *lock(&self.holders)? = None;
             *lock(&self.page_bricks)? = PageBricks::default();
+            lock(&self.page_colours)?.clear();
             *lock(&self.assets)? = AssetCache::default();
             lock(&self.sharp)?.clear();
             Ok(())

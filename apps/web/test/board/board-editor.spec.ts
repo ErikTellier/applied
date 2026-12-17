@@ -1,7 +1,7 @@
 // The editing API (docs/specs/live-layer.md, criterion 7 and Key functionality 2): a change drawn
 // at once, saved, the brick leaving the live layer only once every chunk is swapped and its
 // change baked; a refused change undone; the other pages' changes drawn, the page's own kept.
-import { ORDER_TOP } from '@applied/contracts/brick';
+import { MAX_ORDER, ORDER_TOP } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import type { BoardDescription } from '../../src/api/client.js';
 import { ChangesRefused } from '../../src/api/client.js';
@@ -282,6 +282,32 @@ describe('BoardEditor', () => {
     // Over the live brick's order, the highest known; an order given kept as it is
     expect(['a', 'b', 'c'].map((key) => layer.get(key)?.fields?.order)).toEqual([2_002, 2_004, 10]);
     expect(editor.orders()).toEqual({ top: 2_004, bottom: 10 });
+  });
+
+  it('creates bricks at the last order once the orders are used up, never past it', async () => {
+    const layer = new LiveLayer();
+    const sent: unknown[] = [];
+    const editor = new BoardEditor(
+      layer,
+      (changes) => {
+        sent.push(...changes);
+        return new Promise(() => undefined);
+      },
+      timers,
+    );
+    editor.sync({ ...described([]), orders: { top: MAX_ORDER - 1, bottom: 900 } });
+
+    editor.apply([
+      { op: 'create', ref: 'a', brick: { ...BAKED, order: ORDER_TOP } },
+      { op: 'create', ref: 'b', brick: { ...BAKED, order: ORDER_TOP } },
+    ]);
+    await vi.advanceTimersByTimeAsync(SEND_EVERY_MS);
+
+    // What the server takes: ORDER_TOP, the page's own mark, is never sent
+    expect(sent).toMatchObject([
+      { ref: 'a', brick: { order: MAX_ORDER } },
+      { ref: 'b', brick: { order: MAX_ORDER } },
+    ]);
   });
 
   it('draws the other pages’ changes, and keeps its own not saved yet', () => {

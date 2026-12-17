@@ -1149,15 +1149,7 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
             let lettering = bytes[narrow(3) + i];
             bricks.text_size.push(lettering & 0b111);
             bricks.align.push((lettering >> 3) & 0b11);
-            bricks.shape.push(if lettering & 0b1000_0000 != 0 {
-                SHAPE_STROKE + ((style >> 5) & 0b11)
-            } else if lettering & 0b10_0000 != 0 {
-                SHAPE_TEXT
-            } else if lettering & 0b100_0000 != 0 {
-                SHAPE_FRAME
-            } else {
-                (style >> 5) & 0b11
-            });
+            bricks.shape.push(shape_of(style, lettering));
         } else {
             bricks.text_size.push((style >> 3) & 0b11);
             bricks.align.push(0);
@@ -1387,6 +1379,159 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
         ids,
         bricks,
     })
+}
+
+/// ChunkPaints
+///
+/// Usage:  what a chunk's bricks paint with, read by chunk_paints: their ids, fills, colours, borders'
+/// own colours (None for the brick's colour) and shapes, one a brick; then the looks past the columns
+/// (style_more.rs), each with its brick's index, the few bricks that have one.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ChunkPaints {
+    pub ids: Vec<u64>,
+    pub fill: Vec<u8>,
+    pub color: Vec<u8>,
+    pub stroke_color: Vec<Option<u8>>,
+    pub shape: Vec<u8>,
+    pub styles: Vec<(usize, String)>,
+}
+
+/// chunk_paints
+///
+/// Args:    bytes: a chunk
+/// Returns: what its bricks paint with, as decode_chunk reads it; an error when it is not a chunk
+/// Purpose: the colours of a page counted (docs/specs/variables-and-prefabs.md, The colours in use)
+///          from a few bytes a brick: the texts, the points and the other columns are skipped, where
+///          decode_chunk makes every brick whole. A chunk of an older version is decoded whole.
+pub fn chunk_paints(bytes: &[u8]) -> Result<ChunkPaints, ChunkError> {
+    if bytes.len() < CHUNK_HEADER_BYTES + 4 || get_u32(bytes, 4) != CHUNK_VERSION {
+        let DecodedChunk { ids, bricks, .. } = decode_chunk(bytes)?;
+
+        return Ok(ChunkPaints {
+            ids,
+            fill: bricks.fill,
+            color: bricks.color,
+            stroke_color: bricks.stroke_color,
+            shape: bricks.shape,
+            styles: bricks
+                .style_more
+                .into_iter()
+                .enumerate()
+                .filter(|(_, style)| !style.is_empty())
+                .collect(),
+        });
+    }
+
+    if &bytes[0..4] != CHUNK_MAGIC {
+        return Err(ChunkError("Not a chunk.".into()));
+    }
+
+    let short = || ChunkError("A chunk too short for its paints.".into());
+    let read = |at: usize| -> Result<usize, ChunkError> {
+        bytes
+            .get(at..at + 4)
+            .map(|four| get_u32(four, 0) as usize)
+            .ok_or_else(short)
+    };
+    let count = read(8)?;
+    let offsets_at = CHUNK_HEADER_BYTES + count * 12;
+    let narrow = |index: usize| {
+        let at = offsets_at + (count + 1) * 4 + index * count;
+        bytes.get(at..at + count).ok_or_else(short)
+    };
+    let (paints, styles, letterings) = (narrow(1)?, narrow(2)?, narrow(3)?);
+    let mut found = ChunkPaints {
+        ids: bytes[CHUNK_HEADER_BYTES..CHUNK_HEADER_BYTES + count * 4]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|id| u64::from(u32::from_le_bytes(*id)))
+            .collect(),
+        fill: paints.iter().map(|paint| paint & 0b111).collect(),
+        color: paints.iter().map(|paint| (paint >> 3) & 0b111).collect(),
+        stroke_color: vec![None; count],
+        shape: styles
+            .iter()
+            .zip(letterings)
+            .map(|(&style, &lettering)| shape_of(style, lettering))
+            .collect(),
+        styles: Vec::new(),
+    };
+
+    // Past the columns, from one list to the next, each starting where the one before ends
+    let points_at = point_offsets_at(count, read(offsets_at + count * 4)?);
+    let order_at = order_offset_at(points_at, count, read(points_at + count * 4)?);
+    let groups_at = order_at + count * 4;
+    let angles_at = groups_at + (count + 1 + read(groups_at + count * 4)?) * 4;
+    let images_at = (angles_at + count * 2).div_ceil(4) * 4;
+    let indexes_at = images_at + 4 + read(images_at)? * 36;
+    let insides_at = (indexes_at + count * 2).div_ceil(4) * 4;
+    let layouts_at = insides_at + 4 + read(insides_at)? * 12;
+    let looks_at = layouts_at + 4 + read(layouts_at)? * 8;
+    let paints_at = looks_end(looks_at, read(looks_at)?, true);
+    let painted = read(paints_at)?;
+
+    for k in 0..painted {
+        let i = read(paints_at + 4 + k * 4)?;
+        let at = paints_at + 4 + painted * 4 + k * 2;
+        let (Some(&[fill, color]), true) = (bytes.get(at..at + 2), i < count) else {
+            return Err(short());
+        };
+        (found.fill[i], found.color[i]) = (fill, color);
+    }
+
+    let sizes_at = paints_end(paints_at, painted);
+    let extras_at = paints_end(sizes_at, read(sizes_at)?);
+    let strokes_at = extras_end(extras_at, read(extras_at)?);
+    let stroked = read(strokes_at)?;
+
+    for k in 0..stroked {
+        let i = read(strokes_at + 4 + k * 4)?;
+        let color = bytes.get(strokes_at + 4 + stroked * 4 + k);
+        *found.stroke_color.get_mut(i).ok_or_else(short)? = Some(*color.ok_or_else(short)?);
+    }
+
+    let large_at = stroke_colors_end(strokes_at, stroked);
+    let parents_at = large_end(large_at, read(large_at)?);
+    let parents = read(parents_at)?;
+    let mut at = parents_end(parents_at, parents);
+
+    for k in 0..parents {
+        let placing = *bytes
+            .get(parents_at + 4 + parents * 8 + k)
+            .ok_or_else(short)?;
+
+        for bit in [PLACING_MORE, PLACING_NAMED, PLACING_STYLED] {
+            if placing & bit == 0 {
+                continue;
+            }
+
+            let size = usize::from(get_u16(bytes.get(at..at + 2).ok_or_else(short)?, 0));
+            let text = bytes.get(at + 2..at + 2 + size).ok_or_else(short)?;
+            at += 2 + size;
+
+            if bit == PLACING_STYLED {
+                let text = String::from_utf8(text.to_vec())
+                    .map_err(|_| ChunkError("A look that is no text.".into()))?;
+                found.styles.push((read(parents_at + 4 + k * 4)?, text));
+            }
+        }
+    }
+
+    Ok(found)
+}
+
+// A brick's shape, from its style and lettering bytes (version 7 on)
+fn shape_of(style: u8, lettering: u8) -> u8 {
+    if lettering & 0b1000_0000 != 0 {
+        SHAPE_STROKE + ((style >> 5) & 0b11)
+    } else if lettering & 0b10_0000 != 0 {
+        SHAPE_TEXT
+    } else if lettering & 0b100_0000 != 0 {
+        SHAPE_FRAME
+    } else {
+        (style >> 5) & 0b11
+    }
 }
 
 // Where the looks end: their count, their indexes (u32), their looks (u32 from version 19; before,
@@ -2026,6 +2171,72 @@ mod tests {
         v23.truncate(v23.len() - 4);
         v23[4..8].copy_from_slice(&CHUNK_VERSION_BEFORE_PARENTS.to_le_bytes());
         assert_eq!(decode_chunk(&v23).unwrap().bricks, two());
+    }
+
+    #[test]
+    fn reads_the_paints_as_the_whole_chunk_does() {
+        // Every list between the columns and the looks' settings with something in it, of sizes that
+        // need padding, so a list misplaced would be read wrong
+        let mut bricks = two();
+        (bricks.fill[0], bricks.color[0]) = (12, 254);
+        bricks.stroke_color[0] = Some(9);
+        bricks.border_width[0] = 5;
+        bricks.font[1] = 1;
+        bricks.width[0] = 32_000.0;
+        (bricks.parent[1], bricks.hidden[2]) = (7, 1);
+        bricks.layout_more[1] = "align:2".into();
+        bricks.name[1] = "Étape 1".into();
+        bricks.style_more[1] = "fills:c,12,50 corners:8,8,0,0".into();
+        bricks.style_more[2] = "opacity:40".into();
+        bricks.push(&Brick {
+            x: 9.0,
+            y: 9.0,
+            width: 80.0,
+            height: 80.0,
+            shape: SHAPE_IMAGE,
+            image: "ab".repeat(32),
+            order: 8,
+            ..Brick::default()
+        });
+        bricks.push(&Brick {
+            x: 9.0,
+            y: 9.0,
+            width: 80.0,
+            height: 80.0,
+            shape: SHAPE_CARD,
+            inside: 4,
+            fill: 3,
+            order: 10,
+            ..Brick::default()
+        });
+        let bytes = encode_chunk(0, 0, &bricks, &[11, 3, 10, 12, 13]).unwrap();
+        let whole = decode_chunk(&bytes).unwrap();
+        let paints = chunk_paints(&bytes).unwrap();
+        assert_eq!(paints.ids, whole.ids);
+        assert_eq!(paints.fill, whole.bricks.fill);
+        assert_eq!(paints.color, whole.bricks.color);
+        assert_eq!(paints.stroke_color, whole.bricks.stroke_color);
+        assert_eq!(paints.shape, whole.bricks.shape);
+        assert_eq!(
+            paints.styles,
+            [
+                (1, whole.bricks.style_more[1].clone()),
+                (2, whole.bricks.style_more[2].clone())
+            ]
+        );
+
+        // Cut anywhere, refused rather than read past its end
+        for length in 0..bytes.len() - 4 {
+            let _ = chunk_paints(&bytes[..length]);
+        }
+
+        assert!(chunk_paints(&bytes[..40]).is_err());
+
+        // A version before is read whole
+        let mut v23 = encode_chunk(0, 0, &two(), &[11, 3, 10]).unwrap();
+        v23.truncate(v23.len() - 4);
+        v23[4..8].copy_from_slice(&CHUNK_VERSION_BEFORE_PARENTS.to_le_bytes());
+        assert_eq!(chunk_paints(&v23).unwrap().color, two().color);
     }
 
     #[test]
