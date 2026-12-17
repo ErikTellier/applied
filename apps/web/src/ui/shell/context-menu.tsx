@@ -1,7 +1,8 @@
 // The board's context menu (docs/specs/whiteboard-shell.md, Key functionality 6): opened by a
 // right-click on the board (the engine selects the object under the pointer first and sets the
 // shell's `contextMenu`) or by the selection bar's "More". On a selection: Cut, Copy, Paste,
-// Duplicate · Bring to front, Send to back and the Order submenu · Group or Ungroup, Lock or
+// Duplicate · Select layer (what lay under the right-click, docs/specs/variables-and-prefabs.md,
+// item 4) · Bring to front, Send to back and the Order submenu · Group or Ungroup, Lock or
 // Unlock, Hide or Show, and Rename from a row of the layers · Move to a new page · Delete, in red. On the empty board: Paste, Select all, Zoom to
 // fit. Each with its key on the right, as the engine's keys have it. Drawn by the lists' menu
 // (list-menu.tsx): its keyboard, its submenus, kept inside the window, the browser's own menu
@@ -14,6 +15,7 @@ import type { StackCommand } from '../../board/stacking.js';
 import { ORDER_ENTRIES } from '../inspector/index.js';
 import { HideIcon, RenameIcon, ShowIcon } from '../icons.js';
 import { ListMenu, type MenuEntry } from '../list-menu.js';
+import { kindOfObject } from './layers-row.js';
 import {
   CopyMenuIcon,
   CutMenuIcon,
@@ -52,6 +54,7 @@ export type ContextMenuEngine = Pick<
   | 'portalAction'
   | 'removeSelected'
   | 'selectAll'
+  | 'selectLayer'
   | 'fitAll'
   | 'closeContextMenu'
   | 'focus'
@@ -135,6 +138,33 @@ export function ContextMenu({
           item('Zoom to fit', <ZoomFitIcon />, 'Shift+1', engine.fitAll),
         ]
       : selectionEntries(engine, state, item, paste, toClipboard, at.onRename);
+
+  // What lay under the right-click, the front first: one picked becomes the selection
+  if (at.layers && at.layers.length > 1) {
+    const submenu = at.layers.map((layer): MenuEntry => {
+      const kind = kindOfObject(layer.kind);
+      const Icon = kind.icon;
+      return {
+        kind: 'item',
+        label: layer.label === '' ? kind.name : layer.label,
+        icon: <Icon />,
+        onPick: pick(() => {
+          engine.selectLayer(layer.key);
+        }),
+      };
+    });
+    entries.splice(
+      at.on === 'board' ? 1 : 4,
+      0,
+      { kind: 'separator' },
+      {
+        kind: 'item',
+        label: 'Select layer',
+        icon: <SelectAllIcon />,
+        submenu,
+      },
+    );
+  }
 
   return (
     <ListMenu

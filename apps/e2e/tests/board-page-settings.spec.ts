@@ -4,7 +4,8 @@
 // - a dark background and no grid: the page drawn on that colour, and its card on the board; undone
 //   with Ctrl+Z, done again, the same after a reload; the board's own page dark down to its preview
 //   tiles, seen through;
-// - a lines grid of 8 with the snap: a box drawn, then moved, lands on it, and Alt frees a move;
+// - a lines grid of 8 with the snap: a box drawn, then moved, lands on it, and Ctrl frees a move
+//   (Alt copies it, docs/specs/variables-and-prefabs.md, item 5);
 // - a setting just chosen kept when a poll's answer read before it arrives after;
 // - the page's colours first in a colour's picker, under the page's name, and one picked stored on
 //   the brick; its H1 picked in a text's style menu, setting its font, size and line height at once;
@@ -203,7 +204,7 @@ test('shows the board’s dark page under its preview tiles, and on a page’s c
     .toBe(true);
 });
 
-test('lands what is drawn and moved on a grid of 8, Alt freeing a move', async ({ page }) => {
+test('lands what is drawn and moved on a grid of 8, Ctrl freeing a move', async ({ page }) => {
   const { region } = await openOwn(page);
   const grid = await section(page, 'Grid');
   await grid.getByRole('button', { name: 'Lines' }).click();
@@ -225,19 +226,23 @@ test('lands what is drawn and moved on a grid of 8, Alt freeing a move', async (
       height: row?.height ?? 0,
     };
   };
-  const drag = async (from: [number, number], to: [number, number], alt = false): Promise<void> => {
+  const drag = async (
+    from: [number, number],
+    to: [number, number],
+    free = false,
+  ): Promise<void> => {
     await page.mouse.move(frame.x + from[0], frame.y + from[1]);
     await page.mouse.down();
 
-    if (alt) {
-      await page.keyboard.down('Alt');
+    if (free) {
+      await page.keyboard.down('Control');
     }
 
     await page.mouse.move(frame.x + to[0], frame.y + to[1], { steps: 6 });
     await page.mouse.up();
 
-    if (alt) {
-      await page.keyboard.up('Alt');
+    if (free) {
+      await page.keyboard.up('Control');
     }
   };
   const offGrid = (value: number): number => Math.abs(value - Math.round(value / 8) * 8);

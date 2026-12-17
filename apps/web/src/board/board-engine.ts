@@ -380,6 +380,9 @@ export interface BoardEngine {
   toggleLock: () => void;
   /** Ctrl+Shift+H and the inspector's "Show all" (docs/specs/layers-and-modes.md, item 27). */
   toggleHide: () => void;
+  /** The context menu's "Select layer": an object under the right-click selected alone
+   * (docs/specs/variables-and-prefabs.md, item 4). */
+  selectLayer: (key: string) => void;
   showHidden: () => void;
   /** Whether a change to a locked object is one the server refuses. */
   lockedOut: (change: EditChange) => boolean;
@@ -1742,7 +1745,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
   // A pointer's place, as the tools read it
   // (the board's rectangle on the screen given: a move or a resize snaps to the bricks there)
-  const input = (point: Point, shift: boolean, alt = false): PointerInput => {
+  const input = (point: Point, shift: boolean, alt = false, ctrl = false): PointerInput => {
     const topLeft = screenToBoard(view, renderer.viewport, { x: 0, y: 0 });
     const bottomRight = screenToBoard(view, renderer.viewport, {
       x: renderer.viewport.width,
@@ -1755,6 +1758,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       scale: view.scale,
       shift,
       alt,
+      ctrl,
       view: { minX: topLeft.x, minY: topLeft.y, maxX: bottomRight.x, maxY: bottomRight.y },
     };
   };
@@ -2205,6 +2209,40 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     }
 
     selection.selectOnly([...copies.map((copy) => copy.ref), ...arrows.map((copy) => copy.ref)]);
+  };
+
+  // Alt and a drag (docs/specs/variables-and-prefabs.md, item 5): copies of the objects dragged
+  // where they stand, with what their frames hold and the arrows among them, in the drag's step;
+  // the copies of those given returned for the drag to carry
+  selection.copier = (keys) => {
+    const all = [...keys, ...selection.contentsOf(new Set(keys)).bricks];
+    const pairs = duplicatePairs(picked(all), nextRef, (key) => editor.frameOf(key), 0);
+    const copied = new Map(pairs.map((pair) => [pair.key, pair.copy.ref]));
+    const originals = pickedArrows(keys);
+    const arrows = duplicateArrows(originals, copied, nextRef, 0);
+
+    if (pairs.length + arrows.length === 0) {
+      return undefined;
+    }
+
+    try {
+      history.apply(
+        freshGroups<EditChange & { op: 'create' }>([...pairs.map((pair) => pair.copy), ...arrows]),
+      );
+    } catch {
+      // Out of the board's extent: nothing copied, the originals dragged
+      return undefined;
+    }
+
+    // An arrow's copy stands for it when every arrow was copied, in their order
+    const arrowCopies = new Map(
+      arrows.length === originals.length
+        ? originals.map((arrow, i) => [arrow.key, arrows[i]?.ref ?? ''])
+        : [],
+    );
+    return keys
+      .map((key) => copied.get(key) ?? arrowCopies.get(key))
+      .filter((key): key is string => key !== undefined && key !== '');
   };
 
   // A brick as the stacking commands read it
@@ -3860,7 +3898,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     },
     zoom: zoomed,
     leftPans: () => shell.get().tool === 'hand',
-    press: (point, shift, ink) => {
+    press: (point, shift, ink, ctrl = false) => {
       if (shell.get().tool === 'pencil') {
         pencil.press(inkOf(ink ?? { ...point, pressure: undefined, time: performance.now() }));
       } else if (drawsBricks(shell.get().tool)) {
@@ -3873,10 +3911,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       } else if (drawsArrows(shell.get().tool)) {
         arrowCreation.press(input(point, shift));
       } else {
-        selection.press(input(point, shift));
+        selection.press(input(point, shift, false, ctrl));
       }
     },
-    move: (point, shift, alt, trail) => {
+    move: (point, shift, alt, trail, ctrl = false) => {
       pointer = { point, shift };
 
       if (shell.get().tool === 'pencil') {
@@ -3886,23 +3924,23 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
           );
         }
       } else if (drawsBricks(shell.get().tool)) {
-        creation.move(input(point, shift, alt));
+        creation.move(input(point, shift, alt, ctrl));
       } else if (drawsArrows(shell.get().tool)) {
         arrowCreation.move(input(point, shift));
       } else {
-        const at = input(point, shift, alt);
+        const at = input(point, shift, alt, ctrl);
         selection.move(at);
       }
     },
-    release: (point, shift, alt) => {
+    release: (point, shift, alt, ctrl = false) => {
       if (shell.get().tool === 'pencil') {
         draw();
       } else if (drawsBricks(shell.get().tool)) {
-        create(input(point, shift, alt));
+        create(input(point, shift, alt, ctrl));
       } else if (drawsArrows(shell.get().tool)) {
         createArrow(input(point, shift));
       } else {
-        selection.release(input(point, shift));
+        selection.release(input(point, shift, alt, ctrl));
       }
     },
     doubleClick: (point) => {
@@ -4033,6 +4071,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     ungroup,
     toggleLock,
     toggleHide,
+    selectLayer: (key: string) => {
+      if (shell.get().tool === 'select' && !selection.busy) {
+        selection.selectLayer(key);
+      }
+    },
     showHidden,
     lockedOut,
     reach,
