@@ -89,7 +89,7 @@ import {
 import { TILE_LINE, tileLayout } from './card-tile.js';
 import {
   arrowInspectorEdits,
-  duplicateArrows,
+  duplicateArrowPairs,
   duplicatePairs,
   boxShifts,
   fontEdits,
@@ -2388,15 +2388,26 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
     // The open text closed first: its step ends, the copies make their own
     selection.close();
-    const keys = carried();
+    const made = copyOnPage(carried());
 
-    // A copy's contents are its original's: duplicated alone, refused (its frame whole is fine)
+    if (made !== undefined && made !== 'refused') {
+      selection.selectOnly([...made.values()]);
+    }
+  };
+
+  // Objects of the page copied on it, what their frames hold among the keys given, `offset` right
+  // and down of where they are: the copies' references by the objects' keys, bricks first; none when
+  // nothing could be copied, 'refused' for what may not be. What Ctrl+D and Alt and a drag share
+  const copyOnPage = (
+    keys: readonly string[],
+    offset?: number,
+  ): Map<string, string> | 'refused' | undefined => {
+    // A copy's contents are its original's: copied alone, refused (its frame whole is fine)
     if (!prefabs.guarded(keys)) {
-      return;
+      return 'refused';
     }
 
-    const pairs = duplicatePairs(picked(keys), nextRef, (key) => editor.frameOf(key));
-    const copies = pairs.map((pair) => pair.copy);
+    const pairs = duplicatePairs(picked(keys), nextRef, (key) => editor.frameOf(key), offset);
     // Duplicating an original or a copy gives a copy (docs/specs/variables-and-prefabs.md, item 23)
     const sources = copySources(
       pairs.map((pair) => pair.key),
@@ -2414,33 +2425,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     }
     // The arrows with them: an end on a brick copied goes to its copy
     const copied = new Map(pairs.map((pair) => [pair.key, pair.copy.ref]));
-    const arrows = duplicateArrows(pickedArrows(keys), copied, nextRef);
-
-    if (copies.length + arrows.length === 0) {
-      return;
-    }
-
-    try {
-      history.apply(freshGroups<EditChange & { op: 'create' }>([...copies, ...arrows]));
-    } catch {
-      // Out of the board's extent: nothing copied
-      return;
-    }
-
-    selection.selectOnly([...copies.map((copy) => copy.ref), ...arrows.map((copy) => copy.ref)]);
-    // Their remarks with them (docs/specs/variables-and-prefabs.md, item 44)
-    remarks.copied(pairs.map((pair) => [pair.key, pair.copy.ref] as const));
-  };
-
-  // Alt and a drag (docs/specs/variables-and-prefabs.md, item 5): copies of the objects dragged
-  // where they stand, with what their frames hold and the arrows among them, in the drag's step;
-  // the copies of those given returned for the drag to carry
-  selection.copier = (keys) => {
-    const all = [...keys, ...selection.contentsOf(new Set(keys)).bricks];
-    const pairs = duplicatePairs(picked(all), nextRef, (key) => editor.frameOf(key), 0);
-    const copied = new Map(pairs.map((pair) => [pair.key, pair.copy.ref]));
-    const originals = pickedArrows(keys);
-    const arrows = duplicateArrows(originals, copied, nextRef, 0);
+    const arrows = duplicateArrowPairs(pickedArrows(keys), copied, nextRef, offset);
 
     if (pairs.length + arrows.length === 0) {
       return undefined;
@@ -2448,22 +2433,29 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
     try {
       history.apply(
-        freshGroups<EditChange & { op: 'create' }>([...pairs.map((pair) => pair.copy), ...arrows]),
+        freshGroups<EditChange & { op: 'create' }>([...pairs, ...arrows].map((pair) => pair.copy)),
       );
     } catch {
-      // Out of the board's extent: nothing copied, the originals dragged
+      // Out of the board's extent: nothing copied
       return undefined;
     }
 
-    // An arrow's copy stands for it when every arrow was copied, in their order
-    const arrowCopies = new Map(
-      arrows.length === originals.length
-        ? originals.map((arrow, i) => [arrow.key, arrows[i]?.ref ?? ''])
-        : [],
-    );
-    return keys
-      .map((key) => copied.get(key) ?? arrowCopies.get(key))
-      .filter((key): key is string => key !== undefined && key !== '');
+    for (const { key, copy } of arrows) {
+      copied.set(key, copy.ref);
+    }
+
+    // Their remarks with them (docs/specs/variables-and-prefabs.md, item 44)
+    remarks.copied([...copied]);
+    return copied;
+  };
+
+  // Alt and a drag (docs/specs/variables-and-prefabs.md, item 5): copies of the objects dragged
+  // where they stand, with what their frames hold and the arrows among them, in the drag's step;
+  // the copies of those given returned for the drag to carry
+  selection.copier = (keys) => {
+    const contents = selection.contentsOf(keys);
+    const copied = copyOnPage([...keys, ...contents.bricks, ...contents.arrows], 0);
+    return copied instanceof Map ? keys.flatMap((key) => copied.get(key) ?? []) : copied;
   };
 
   // A brick as the stacking commands read it

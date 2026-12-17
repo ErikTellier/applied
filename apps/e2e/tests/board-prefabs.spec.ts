@@ -309,8 +309,6 @@ test('a copy out of step gives its border back, then gives it to its original', 
   }));
   await placeCopies(page, screen, 'Step card', points);
   await expect.poll(async () => (await partsOf([card.label])).length).toBe(2);
-  // Read again: the copies made here are known to the page by their ids, as the tests select them
-  await viewAt(page, corner.x + 400, corner.y + 200);
   const [mine, other] = await partsOf([card.label]);
   // Red, by its index in the board's colours
   const red = 6;
@@ -407,8 +405,6 @@ test('a copy of a button with two properties is switched by its lists', async ({
   await placeCopies(page, screen, 'State button', [{ x: corner.x + 300, y: corner.y + 500 }]);
   await expect.poll(async () => (await copiesOf(primary ?? 0)).length).toBe(1);
   const [copy] = await copiesOf(primary ?? 0);
-  // Read again: the copy made here is known to the page by its id, as the test selects it
-  await viewAt(page, corner.x + 400, corner.y + 200);
   await select(page, [copy ?? 0]);
   const section = page.locator('section[aria-label="Prefab"]');
   await expect(section.getByLabel('Kind')).toHaveValue('Primary');
