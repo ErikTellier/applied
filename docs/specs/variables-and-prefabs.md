@@ -1,9 +1,8 @@
 # Variables, prefabs and playable screens: change it once, try it for true
 
-- **Status:** Approved on 2026-12-17, with every recommended answer to the open questions. Built in
-  parallel lanes, each on its own branch merged into `feature/variables-and-prefabs`: the gestures (step
-  1), the variables (step 2), the prefabs and variants (steps 3 and 4), Play (step 5), the versions (step 6) and the remarks (step 7). The links of prefabs and the "change a variant" action are joined once
-  both lanes are merged.
+- **Status:** Approved on 2026-12-17, with every recommended answer to the open questions. Built: the
+  seven steps in parallel lanes, then their joins (links on prefabs, "change a variant", the pipette's
+  variables, the copies' remarks), the gallery and the bench's faults. What differs is in "As built".
 - **Depends on:** the layers (`layers-and-modes.md`), the looks (`inspector-looks.md`), the board's colours
   (`free-values.md`), the page's colours and text styles (`page-settings.md`), the containers
   (`layouts-without-limits.md`), Insert (`icon-sets.md`), the agents' tools (`mcp-visual-settings.md`). All
@@ -329,6 +328,74 @@ Today the page's "Colours" are a list to pick from: changing one changes nothing
    size at each version. Recommended: beside, as the project's file is the one copied to another PC.
 8. **In what order?** Recommended: as numbered, each step merged when it is done: the gestures, the
    variables, the prefabs, the variants, Play, the versions, the remarks.
+
+## As built
+
+Built as written, but for what follows.
+
+### Taking things by hand
+
+- **Ctrl frees a move** from the snap and the grid, since Alt copies. **Tab** goes from sibling to sibling
+  only inside a frame.
+- **A prefab's copy or original on the page is taken whole** by a click, as a frame in a frame is: it would
+  come apart otherwise, and a label of an original dragged by mistake would move in every copy. Its empty
+  inside takes it too, so a marquee starts there only once it is entered.
+- **Alt and a drag** is Ctrl+D's code: it gives a copy of a prefab, with its links and its remarks. Objects
+  in a copy dragged so without it are refused, as Ctrl+D refuses them.
+- **The pipette is our own,** in every browser and in the desktop app: the system's does not say which
+  object was pressed. It takes colours inside the window alone, shows by the pointer what a click would
+  take (the variable's name with it), and links the variable of the object pressed; on a Dark page a
+  variable is known by its dark value. Over the interface's letters, borders and shadows it gives the
+  colour beneath them; far out, where a chunk is not loaded, the variable is found by its value.
+- **Counting fields:** an ASCII `-8` counts down from each object's value, the displayed `−` types a
+  negative number; `50 %` in the opacity's field is 50 % of opacity.
+- **Guides** snap moves and resizes only, are hidden and snap nothing while the rulers are off, and each
+  change of one is its own step to undo.
+
+### Variables
+
+- **Dark is the page's on screen:** the preview's tiles, the thumbnails and the cards keep the light values.
+- **A page's colours** are counted again from the baked chunks after a change, not kept as changes come:
+  some 40 ms at 1 000 000 bricks.
+- Text style variables have no letter spacing. An effect's colour does not take `"$Name"` from agents.
+- The agents' undo does not restore links to variables.
+- "Make it a variable" names it `Colour`. The migration moves bricks onto the variable's own colour.
+- A deleted page's variables are kept for undo: a new page of the same title is refused their names until
+  they are deleted.
+
+### Prefabs and variants
+
+- **The changed fields** are listed with their dots in the Prefab section, not marked on each field.
+- Undoing an original's deletion brings its objects back, not the prefab nor its copies' links. Undoing
+  an agent's deletion of a copy brings it back as a copy, with its changes (`agents/journal.rs`).
+- Undoing "Make a prefab" leaves the frame it drew, and `make_prefab` is not in the agents' journal.
+- Arrows inside an original are not copied.
+- Agents have no tool to make variants, to set a page Dark or to set its first screen.
+
+### Play
+
+- **A link is a field of a copy** like the others (`prefab_links.rs`): carried, kept, counted, given back,
+  given to the original. One whose target is inside the prefab keeps that same target in the copies.
+- **"Change a variant"** names the values of the prefab's properties. The server makes the switch as a
+  person's, in a transaction it rolls back, and the page lays the bricks that differ over its own, in
+  memory. It comes at once, without a transition, and does not see changes the page has not saved yet.
+- An agent's change of a link is not undone by the agents' undo; a deletion's links come back.
+
+### Versions and remarks
+
+- A version is served on the same port, under `/v1/versions/{id}/view/…`, its page at `/?version=<id>`. A
+  person can delete one. There is no "copy this page": Ctrl+A then Ctrl+C.
+- Going back copies every table, and moves every counter and revision forward, so that nothing the
+  browser kept is served again. For the same reason a new board file draws its first version at random.
+- The remarks' marks are HTML over the canvas, updated only while the page has some; Shift+M shows or hides
+  them, and both their keys do nothing in Play. Their changes are not steps of the agents' journal, those
+  of deleted objects are kept hidden, and a paste copies them within the same window only.
+
+### The gallery
+
+Northbound is made of variables (with dark values) and 17 prefabs by the agents' own tools; "Northbound,
+dark" is a Dark page of its five phones; on both pages they play from the first to the last and back, the
+first one scrolling under its bars.
 
 ## Validation
 
