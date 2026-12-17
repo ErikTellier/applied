@@ -786,16 +786,25 @@ pub fn shown_number(quantity: &Quantity, chosen: Option<&Unit>) -> f64 {
 
 /// bind_input
 ///
-/// Args:    connection; text: a formula as typed; home, group: where its line is
+/// Args:    connection; names: the project's, read once for a whole set (read here when None);
+///          text: a formula as typed; home, group: where its line is
 /// Returns: the formula as stored, with the ids of the lines it found; a formula that cannot be read
 ///          is kept as typed, and says why when it is calculated
 pub fn bind_input(
     connection: &Connection,
+    names: Option<&Names>,
     text: &str,
     home: i64,
     group: &str,
 ) -> Result<String, DbError> {
-    let engine = Engine::load(connection)?;
+    let loaded;
+    let names = match names {
+        Some(names) => names,
+        None => {
+            loaded = Engine::load(connection)?;
+            &loaded.names
+        }
+    };
     let page: String = connection
         .query_row("SELECT title FROM page WHERE id = ?1", [home], |row| {
             row.get(0)
@@ -807,7 +816,7 @@ pub fn bind_input(
         section: (!group.is_empty()).then(|| group.to_owned()),
     };
 
-    Ok(match bind_some(text, &engine.names, &place) {
+    Ok(match bind_some(text, names, &place) {
         Ok(formula) => formula.stored(),
         Err(_) => text.to_owned(),
     })

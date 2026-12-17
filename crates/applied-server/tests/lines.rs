@@ -332,3 +332,81 @@ fn a_project_without_variables_gets_no_page() {
         assert_eq!(pages[0]["kind"], json!("whiteboard"));
     });
 }
+
+#[test]
+fn the_variables_of_before_go_to_one_page_their_groups_sections() {
+    let board = TempBoard::new();
+
+    // A project of before: variables with groups and without, no variables page yet
+    serve(&board, async |app| {
+        describe(&app).await;
+    });
+    {
+        let connection = board.connect();
+        connection
+            .execute_batch(
+                "INSERT INTO variable (name, kind, number, ord) VALUES ('Radius', 1, 12, 0);
+                 INSERT INTO variable (name, kind, number, ord) VALUES ('Space/Gap', 1, 8, 1);
+                 INSERT INTO variable (name, kind, number, ord) VALUES ('Space/Pad', 1, 16, 2);",
+            )
+            .expect("variables of before");
+    }
+
+    serve(&board, async |app| {
+        let body = describe(&app).await;
+        let pages = body["notebook"]["pages"].as_array().expect("pages");
+        assert_eq!(pages[0]["title"], json!("Variables"));
+        assert_eq!(pages[0]["kind"], json!("variables"));
+        let home = pages[0]["id"].clone();
+        let titles: Vec<&str> = body["variableSections"]
+            .as_array()
+            .expect("sections")
+            .iter()
+            .map(|section| section["title"].as_str().unwrap_or("?"))
+            .collect();
+        assert_eq!(titles, ["", "Space"]);
+        for variable in body["variables"].as_array().expect("variables") {
+            assert_eq!(variable["home"], home, "{variable}");
+        }
+    });
+
+    // Opened again: nothing more made
+    serve(&board, async |app| {
+        let body = describe(&app).await;
+        let made = body["notebook"]["pages"]
+            .as_array()
+            .expect("pages")
+            .iter()
+            .filter(|page| page["kind"] == json!("variables"))
+            .count();
+        assert_eq!(made, 1);
+    });
+}
+
+#[test]
+fn a_thousand_lines_are_set_and_changed_quickly() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let page = variables_page(&app, "Long").await;
+        let mut lines = vec![json!({ "home": page, "text": "x0 = 1 mm" })];
+        for n in 1..1000 {
+            lines.push(json!({ "home": page, "text": format!("x{n} = x{} * 1.001", n - 1) }));
+        }
+        let started = std::time::Instant::now();
+        let answer = set(&app, json!({ "variables": lines })).await;
+        let made = started.elapsed();
+        let first = line(&answer, "x0")["id"].clone();
+        let started = std::time::Instant::now();
+        let answer = set(
+            &app,
+            json!({ "variables": [{ "id": first, "input": "2 mm" }] }),
+        )
+        .await;
+        let changed = started.elapsed();
+        eprintln!("1000 lines: made in {made:?}, a change in {changed:?}");
+        assert!(line(&answer, "x999")["result"]["text"].is_string());
+        // Generous, for a debug build: the figures are printed for the record
+        assert!(changed.as_millis() < 3000, "{changed:?}");
+    });
+}

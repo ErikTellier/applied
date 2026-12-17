@@ -518,6 +518,13 @@ pub fn set_variables(connection: &Connection, body: &Value) -> Result<VariablesS
         }
     }
 
+    // One reading of the names for the whole set: lines pasted by the thousand stay quick
+    let names = if unbound.is_empty() {
+        None
+    } else {
+        Some(crate::lines::Engine::load(connection)?)
+    };
+
     for (id, text) in unbound {
         let (home, name): (i64, String) = connection.query_row(
             "SELECT coalesce(home, 0), name FROM variable WHERE id = ?1",
@@ -525,7 +532,13 @@ pub fn set_variables(connection: &Connection, body: &Value) -> Result<VariablesS
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
         let (group, _) = crate::lines::split_name(&name);
-        let stored = crate::lines::bind_input(connection, &text, home, group)?;
+        let stored = crate::lines::bind_input(
+            connection,
+            names.as_ref().map(|engine| &engine.names),
+            &text,
+            home,
+            group,
+        )?;
         connection.execute(
             "UPDATE variable SET formula = ?2 WHERE id = ?1",
             params![id, stored],
