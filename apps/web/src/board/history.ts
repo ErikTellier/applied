@@ -313,6 +313,14 @@ export class History implements SelectionEditor {
     return this.editor.renamed?.(key);
   }
 
+  keyNow(key: string): string {
+    return this.editor.keyNow?.(key) ?? key;
+  }
+
+  isPrefab(key: string): boolean {
+    return this.editor.isPrefab?.(key) ?? false;
+  }
+
   float(keys: ReadonlySet<string>, x: number, y: number): void {
     this.editor.float?.(keys, x, y);
   }

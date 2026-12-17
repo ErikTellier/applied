@@ -6,21 +6,24 @@
 // yet, and with whether it is broken: its target deleted, or no longer a frame. A broken link is kept
 // as it is, shown so in the inspector and passed over in Play, and comes back to life with nothing to
 // do if its target is put back under the same id. The agents' tools write and read links through the
-// same functions (agents/board.rs).
+// same functions (agents/board.rs). What a link is to a prefab's copies, and what "change a variant"
+// leads to, are in prefab_links.rs.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use applied_contracts::brick::{SHAPE_FRAME, inside_at};
 use axum::body::Bytes;
-use axum::extract::{Path as UrlPath, State};
+use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, put};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Map, Value, json};
 
 use crate::db::DbError;
 use crate::http::{Answer, App, HttpError, blocking, json_response, lock};
+use crate::prefab_links::{Switch, link_changed, preview, variant_choices, variant_lead};
+use crate::prefabs::MAX_PROPERTIES;
 
 /// The actions a link may take, as `brick_action` holds them.
 pub const ACTIONS: [&str; 6] = ["screen", "overlay", "close", "back", "variant", "page"];
@@ -39,15 +42,19 @@ pub const EVENTS: [&str; 2] = ["press", "hover"];
 ///
 /// Usage:  an object's link as it is written: its action, its target (a frame's brick for a screen or
 /// a frame opened over, a page's id for a page, none for the others), how its screen comes and in how
-/// long, and the variant chosen by "change a variant" (its properties' values, named by the prefabs).
+/// long, and the variant chosen by "change a variant": the values its prefab's properties take, by
+/// their names, the properties left out kept as they are.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Link {
     pub action: String,
     pub target: Option<i64>,
     pub transition: String,
     pub duration: i64,
-    pub value: String,
+    pub variant: BTreeMap<String, String>,
 }
+
+/// An object's links, by event (EVENTS).
+pub type Links = [Option<Link>; 2];
 
 // Whether an action leads to a frame, or to a page, by its target
 fn to_frame(action: &str) -> bool {
@@ -57,7 +64,7 @@ fn to_frame(action: &str) -> bool {
 /// parse_link
 ///
 /// Args:    value: a link as the API and the agents give it: `{ "action", "target"?, "transition"?,
-///          "duration"?, "value"? }`, or null for none
+///          "duration"?, "variant"? }`, or null for none
 /// Returns: the link, None for null; the reason it is refused otherwise. Whether its target exists
 ///          is told by write_link, which reads the board
 pub fn parse_link(value: &Value) -> Result<Option<Link>, String> {
@@ -70,7 +77,7 @@ pub fn parse_link(value: &Value) -> Result<Option<Link>, String> {
     };
 
     if let Some(unknown) = fields.keys().find(|key| {
-        !["action", "target", "transition", "duration", "value"].contains(&key.as_str())
+        !["action", "target", "transition", "duration", "variant"].contains(&key.as_str())
     }) {
         return Err(format!("A link has no field \"{unknown}\"."));
     }
@@ -113,20 +120,39 @@ pub fn parse_link(value: &Value) -> Result<Option<Link>, String> {
             .filter(|duration| (0..=MAX_DURATION).contains(duration))
             .ok_or_else(|| format!("A duration is 0 to {MAX_DURATION} ms."))?,
     };
-    let value = match fields.get("value") {
-        None | Some(Value::Null) => "",
-        Some(value) => value
-            .as_str()
-            .filter(|value| value.len() <= 200)
-            .ok_or("A link's value is a short text.")?,
+    let variant = match fields.get("variant") {
+        None | Some(Value::Null) => BTreeMap::new(),
+        Some(Value::Object(values)) => values
+            .iter()
+            .map(|(property, value)| {
+                value
+                    .as_str()
+                    .filter(|value| value.chars().count() <= 40 && property.chars().count() <= 40)
+                    .map(|value| (property.clone(), value.to_owned()))
+                    .ok_or("A variant is { property: value }, as the prefab names them.")
+            })
+            .collect::<Result<_, _>>()?,
+        Some(_) => {
+            return Err("A variant is { property: value }, as the prefab names them.".into());
+        }
     };
+
+    if (action == "variant") == variant.is_empty() || variant.len() > MAX_PROPERTIES {
+        return Err(if action == "variant" {
+            format!(
+                "A link that does \"variant\" needs the variant: 1 to {MAX_PROPERTIES} properties."
+            )
+        } else {
+            format!("A link that does \"{action}\" takes no variant.")
+        });
+    }
 
     Ok(Some(Link {
         action: action.into(),
         target,
         transition: transition.into(),
         duration,
-        value: value.into(),
+        variant,
     }))
 }
 
@@ -150,8 +176,8 @@ pub fn link_json(link: &Link) -> Value {
         fields.insert("duration".into(), json!(link.duration));
     }
 
-    if !link.value.is_empty() {
-        fields.insert("value".into(), json!(link.value));
+    if !link.variant.is_empty() {
+        fields.insert("variant".into(), json!(link.variant));
     }
 
     Value::Object(fields)
@@ -161,8 +187,10 @@ pub fn link_json(link: &Link) -> Value {
 ///
 /// Args:    connection: in a transaction; brick: the object's id; event: 0 for a press, 1 for the
 ///          mouse over it; link: its link, None for none
-/// Returns: Ok(Err(reason)) when the target of a screen or of a frame opened over is no frame, or a
-///          page's is no page: nothing is written then
+/// Returns: Ok(Err(reason)) when the target of a screen or of a frame opened over is no frame, a
+///          page's is no page, or no prefab holding the object has the variant: nothing is written
+///          then. The link of a prefab's original is carried to its copies, a copy's marked as its own
+///          change (prefab_links.rs)
 pub fn write_link(
     connection: &Connection,
     brick: i64,
@@ -190,9 +218,33 @@ pub fn write_link(
             if found.is_none() {
                 return Ok(Err(format!("The target {target} is no page.")));
             }
+        } else if link.action == "variant"
+            && variant_lead(connection, brick, &link.variant)?.is_none()
+        {
+            return Ok(Err(format!(
+                "Brick {brick} is in no prefab that has the variant {}.",
+                json!(link.variant)
+            )));
         }
     }
 
+    put_link(connection, brick, event, link)?;
+    link_changed(connection, brick, event)?;
+
+    Ok(Ok(()))
+}
+
+/// put_link
+///
+/// Args:    as write_link
+/// Returns: once the row is written as it is, its target not checked and nothing carried: for a link
+///          that follows another, broken or not
+pub(crate) fn put_link(
+    connection: &Connection,
+    brick: i64,
+    event: i64,
+    link: Option<&Link>,
+) -> Result<(), DbError> {
     connection
         .prepare_cached("DELETE FROM brick_action WHERE brick = ?1 AND event = ?2")?
         .execute(params![brick, event])?;
@@ -210,11 +262,61 @@ pub fn write_link(
                 link.target,
                 link.transition,
                 link.duration,
-                link.value
+                if link.variant.is_empty() {
+                    String::new()
+                } else {
+                    json!(link.variant).to_string()
+                }
             ])?;
     }
 
-    Ok(Ok(()))
+    Ok(())
+}
+
+// A link from a row's action, target, transition, duration and value, from column `at`
+fn link_of_row(row: &rusqlite::Row<'_>, at: usize) -> rusqlite::Result<Link> {
+    Ok(Link {
+        action: row.get(at)?,
+        target: row.get(at + 1)?,
+        transition: row.get(at + 2)?,
+        duration: row.get(at + 3)?,
+        variant: serde_json::from_str(&row.get::<_, String>(at + 4)?).unwrap_or_default(),
+    })
+}
+
+/// read_links
+///
+/// Args:    connection; brick: an object's id
+/// Returns: its links, by event: its rows are read even once it is deleted
+pub(crate) fn read_links(connection: &Connection, brick: i64) -> Result<Links, DbError> {
+    let mut statement = connection.prepare_cached(
+        "SELECT event, action, target, transition, duration, value FROM brick_action
+         WHERE brick = ?1",
+    )?;
+    let mut rows = statement.query([brick])?;
+    let mut links: Links = [None, None];
+
+    while let Some(row) = rows.next()? {
+        let event: i64 = row.get(0)?;
+        links[usize::from(event == 1)] = Some(link_of_row(row, 1)?);
+    }
+
+    Ok(links)
+}
+
+/// write_start
+///
+/// Args:    connection; page: a page's id; brick: a frame of it
+/// Returns: once the page's Play starts from that screen when none is selected
+pub fn write_start(connection: &Connection, page: i64, brick: i64) -> Result<(), DbError> {
+    connection
+        .prepare_cached(
+            "INSERT INTO play_start (page, brick) VALUES (?1, ?2)
+             ON CONFLICT (page) DO UPDATE SET brick = excluded.brick",
+        )?
+        .execute(params![page, brick])?;
+
+    Ok(())
 }
 
 /// links_of
@@ -222,23 +324,12 @@ pub fn write_link(
 /// Args:    connection; brick: an object's id
 /// Returns: its links by event (`{ "press": …, "hover": … }`), None when it has none
 pub fn links_of(connection: &Connection, brick: i64) -> Result<Option<Value>, DbError> {
-    let mut statement = connection.prepare_cached(
-        "SELECT event, action, target, transition, duration, value FROM brick_action
-         WHERE brick = ?1 ORDER BY event",
-    )?;
-    let mut rows = statement.query([brick])?;
     let mut links = Map::new();
 
-    while let Some(row) = rows.next()? {
-        let event: i64 = row.get(0)?;
-        let link = Link {
-            action: row.get(1)?,
-            target: row.get(2)?,
-            transition: row.get(3)?,
-            duration: row.get(4)?,
-            value: row.get(5)?,
-        };
-        links.insert(EVENTS[usize::from(event == 1)].into(), link_json(&link));
+    for (event, link) in EVENTS.iter().zip(read_links(connection, brick)?) {
+        if let Some(link) = link {
+            links.insert((*event).into(), link_json(&link));
+        }
     }
 
     Ok((!links.is_empty()).then_some(Value::Object(links)))
@@ -260,8 +351,9 @@ pub fn any_links(connection: &Connection) -> Result<bool, DbError> {
 /// read_play
 ///
 /// Args:    connection
-/// Returns: what Play reads: `links`, each object's link with its target's box and page, and whether
-///          it is broken; `starts`, the screen each page's Play starts from, by the page's id. Links
+/// Returns: what Play reads: `links`, each object's link with its target's box and page (for a
+///          variant, the prefab's copy or original it changes, `instance`, and the original it is
+///          then shown as, `original`), and whether it is broken; `starts`, the screen each page's Play starts from, by the page's id. Links
 ///          of objects deleted are left out (their rows are kept, and serve again if the object is put
 ///          back under its id)
 pub fn read_play(connection: &Connection) -> Result<Value, DbError> {
@@ -294,13 +386,7 @@ pub fn read_play(connection: &Connection) -> Result<Value, DbError> {
 
         while let Some(row) = rows.next()? {
             let event: i64 = row.get(1)?;
-            let link = Link {
-                action: row.get(2)?,
-                target: row.get(3)?,
-                transition: row.get(4)?,
-                duration: row.get(5)?,
-                value: row.get(6)?,
-            };
+            let link = link_of_row(row, 2)?;
             let mut entry = link_json(&link);
             let fields = entry.as_object_mut().expect("a link is an object");
             let (bx, by): (f64, f64) = (row.get(7)?, row.get(8)?);
@@ -332,6 +418,15 @@ pub fn read_play(connection: &Connection) -> Result<Value, DbError> {
                 }
             } else if link.action == "page" {
                 !known_pages.contains(&link.target.unwrap_or(0))
+            } else if link.action == "variant" {
+                match variant_lead(connection, row.get(0)?, &link.variant)? {
+                    Some(lead) => {
+                        fields.insert("instance".into(), json!(lead.instance));
+                        fields.insert("original".into(), json!(lead.original));
+                        false
+                    }
+                    None => true,
+                }
             } else {
                 false
             };
@@ -366,10 +461,14 @@ pub fn read_play(connection: &Connection) -> Result<Value, DbError> {
 /// Returns: Play's routes, for the API's (http.rs): GET /v1/play, what Play reads;
 ///          PUT /v1/bricks/{id}/links, an object's links set (`{ "press": link | null, "hover": link |
 ///          null }`, an event left out kept as it is); PUT /v1/pages/{id}/play-start, the screen a
-///          page's Play starts from (`{ "brick": id | null }`)
+///          page's Play starts from (`{ "brick": id | null }`); GET /v1/play/variants?switches=…, what
+///          Play shows once variants are switched, nothing written; GET /v1/bricks/{id}/variants, the
+///          variants a link of the object may change
 pub fn play_routes() -> axum::Router<Arc<App>> {
     axum::Router::new()
         .route("/v1/play", get(play_get))
+        .route("/v1/play/variants", get(variants_get))
+        .route("/v1/bricks/{id}/variants", get(choices_get))
         .route("/v1/bricks/{id}/links", put(links_put))
         .route("/v1/pages/{id}/play-start", put(start_put))
 }
@@ -377,6 +476,58 @@ pub fn play_routes() -> axum::Router<Arc<App>> {
 async fn play_get(State(app): State<Arc<App>>) -> Answer {
     let worker = app.clone();
     let value = blocking(move || read_play(&*lock(&worker.reader)?)).await?;
+
+    Ok(json_response(
+        StatusCode::OK,
+        serde_json::to_vec(&value).unwrap_or_default(),
+    ))
+}
+
+// What Play shows with variants switched: `switches=<instance>:<original>,…`, an instance a brick's
+// id, then, for one that only a switch before made, the original's bricks it follows (`12.40`). The
+// switches are made as a person's are, in a transaction never committed, so that a page is shown
+// exactly what the board would be, and the board is left as it is
+async fn variants_get(
+    State(app): State<Arc<App>>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Answer {
+    let mut switches: Vec<Switch> = Vec::new();
+
+    for one in query
+        .get("switches")
+        .map_or("", String::as_str)
+        .split(',')
+        .filter(|one| !one.is_empty())
+    {
+        let wrong = || HttpError::new(400, format!("No switch \"{one}\": instance:original."));
+        let (instance, original) = one.split_once(':').ok_or_else(wrong)?;
+        let path: Vec<i64> = instance
+            .split('.')
+            .map(str::parse)
+            .collect::<Result<_, _>>()
+            .map_err(|_| wrong())?;
+        switches.push((path, original.parse().map_err(|_| wrong())?));
+    }
+
+    let writer = app.writer.clone();
+    let value = blocking(move || {
+        let mut connection = lock(&writer)?;
+        // Dropped, never committed: undone
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        preview(&transaction, &switches)
+    })
+    .await?;
+
+    Ok(json_response(
+        StatusCode::OK,
+        serde_json::to_vec(&value).unwrap_or_default(),
+    ))
+}
+
+async fn choices_get(State(app): State<Arc<App>>, UrlPath(id): UrlPath<String>) -> Answer {
+    let brick = id_of(&id)?;
+    let worker = app.clone();
+    let value = blocking(move || variant_choices(&*lock(&worker.reader)?, brick)).await?;
 
     Ok(json_response(
         StatusCode::OK,
@@ -502,12 +653,7 @@ async fn start_put(
             return Ok(Err((400, format!("The screen {brick} is no frame."))));
         }
 
-        connection
-            .prepare_cached(
-                "INSERT INTO play_start (page, brick) VALUES (?1, ?2)
-                 ON CONFLICT (page) DO UPDATE SET brick = excluded.brick",
-            )?
-            .execute(params![page, brick])?;
+        write_start(&connection, page, brick)?;
         Ok(Ok(json!({ "page": page, "brick": brick })))
     })
     .await?;
@@ -542,5 +688,13 @@ mod tests {
         assert!(parse_link(&json!({ "action": "back", "duration": 9000 })).is_err());
         assert!(parse_link(&json!({ "action": "back", "colour": 1 })).is_err());
         assert!(parse_link(&json!({ "action": "close", "transition": "spin" })).is_err());
+
+        let switch = json!({ "action": "variant", "variant": { "State": "On" } });
+        let link = parse_link(&switch).expect("a link").expect("not null");
+        assert_eq!(link_json(&link), switch);
+        assert!(parse_link(&json!({ "action": "variant" })).is_err());
+        assert!(parse_link(&json!({ "action": "variant", "variant": {} })).is_err());
+        assert!(parse_link(&json!({ "action": "variant", "variant": { "State": 1 } })).is_err());
+        assert!(parse_link(&json!({ "action": "back", "variant": { "State": "On" } })).is_err());
     }
 }

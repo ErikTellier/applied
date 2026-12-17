@@ -10,6 +10,7 @@ mod common;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use applied_contracts::brick::MAX_ORDER;
 use applied_contracts::change::BrickFields;
 use applied_server::changes::read_brick;
 use applied_server::http::App;
@@ -192,6 +193,55 @@ fn a_kit_made_and_placed_six_times() {
         let picture = get(&app, &format!("/v1/prefabs/{prefab}/picture/1"), &[]).await;
         assert_eq!(picture.status, StatusCode::OK);
         assert_eq!(picture.header("content-type"), Some("image/png"));
+    });
+}
+
+#[test]
+fn a_prefab_is_placed_on_a_board_whose_orders_are_used_up() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let (f, _, _) = card(&app).await;
+        let (prefab, _) = make(&app, &[f]).await;
+        // A brick at the last order there is: nothing goes over it but by its id
+        let mut last = plain(900, 900);
+        last["order"] = json!(MAX_ORDER);
+        ok(&app, json!([{ "op": "create", "ref": "z", "brick": last }])).await;
+        let template = get(&app, &format!("/v1/prefabs/{prefab}/template"), &[])
+            .await
+            .json();
+
+        // Placed twice: each brick without an order, then at the last one, as a page sends it
+        for order in [None, Some(MAX_ORDER)] {
+            let mut changes = Vec::new();
+            let mut parts = serde_json::Map::new();
+
+            for brick in template["bricks"].as_array().expect("bricks") {
+                let source = &brick["source"];
+                let mut fields = brick["fields"].clone();
+                fields.as_object_mut().expect("fields").remove("order");
+
+                if let Some(order) = order {
+                    fields["order"] = json!(order);
+                }
+
+                if !fields["parent"].is_null() {
+                    fields["parent"] = json!(format!("c{}", fields["parent"]));
+                }
+
+                changes
+                    .push(json!({ "op": "create", "ref": format!("c{source}"), "brick": fields }));
+                parts.insert(format!("c{source}"), source.clone());
+            }
+
+            let (status, answer) = post(&app, Value::Array(changes), Value::Object(parts)).await;
+            assert_eq!(status, StatusCode::OK, "{answer}");
+
+            for id in answer["ids"].as_object().expect("ids").values() {
+                let made = brick(&board, id.as_i64().expect("an id")).expect("a brick");
+                assert_eq!(made.order, Some(MAX_ORDER));
+            }
+        }
     });
 }
 

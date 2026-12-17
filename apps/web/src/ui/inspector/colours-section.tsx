@@ -255,6 +255,7 @@ export function ColoursSection({
               aria-haspopup="true"
               aria-expanded={opened?.name === keyName(row.colour)}
               title={words}
+              data-paint={row.variable?.colour}
               style={{ background: cssOf(row.rgba) }}
               onClick={(event) => {
                 press(event.currentTarget);
@@ -272,7 +273,11 @@ export function ColoursSection({
                 press(event.currentTarget);
               }}
             >
-              <span className="insp-colour-chip" style={{ background: cssOf(row.rgba) }} />
+              <span
+                className="insp-colour-chip"
+                data-paint={row.variable?.colour}
+                style={{ background: cssOf(row.rgba) }}
+              />
               <span className="insp-colour-name">
                 {row.variable ? groupOf(row.variable.name).own : name}
               </span>
@@ -379,6 +384,13 @@ function ColourPopover({
 }): ReactElement {
   const [typed, setTyped] = useState<string | undefined>(undefined);
   const [replacing, setReplacing] = useState(false);
+  // The variables page a colour made a variable goes to: the last used, or another chosen
+  // (docs/specs/variables-pages.md, item 16)
+  const design = usePageDesign();
+  const homes = design.variablesPages ?? [];
+  const [home, setHome] = useState<number | undefined>(
+    homes.find((page) => page.id === design.lastVariables)?.id ?? homes[0]?.id,
+  );
   const variable = row.variable;
   const colourVariables = variables.filter(
     (candidate) => candidate.colour !== undefined && candidate.id !== variable?.id,
@@ -432,6 +444,15 @@ function ColourPopover({
         onApply={(rgba) => {
           actions.apply(target, rgba);
         }}
+        // A variable's own colour takes a value, any other takes the variable's place
+        onVariable={
+          target.kind === 'variable'
+            ? undefined
+            : (taken) => {
+                actions.replaceWith(target, taken);
+                onClose();
+              }
+        }
       />
       <div className="insp-colour-actions">
         <button
@@ -450,12 +471,33 @@ function ColourPopover({
               type="button"
               className="insp-field insp-button-field"
               onClick={() => {
-                actions.makeVariable(target, 'Colour');
+                actions.makeVariable(target, 'Colour', home);
                 onClose();
               }}
             >
               Make it a variable
             </button>
+            {homes.length > 0 ? (
+              <label className="insp-variable-home">
+                <span>In</span>
+                <select
+                  className="insp-field"
+                  aria-label="Variables page"
+                  value={home}
+                  onChange={(event) => {
+                    setHome(Number(event.target.value));
+                  }}
+                >
+                  {homes.map((page) => (
+                    <option key={page.id} value={page.id}>
+                      {page.title === '' ? 'Untitled page' : page.title}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <p className="insp-variable-home shell-insp-muted">In a new page, “Variables”</p>
+            )}
             <button
               type="button"
               className="insp-field insp-button-field"

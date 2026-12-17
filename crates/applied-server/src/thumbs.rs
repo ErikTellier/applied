@@ -126,8 +126,9 @@ pub struct Portal {
 /// Args:    connection: in a snapshot, when read with other things
 /// Returns: every frame with an inside, by id (through the partial index of the portals)
 pub fn read_portals(connection: &Connection) -> Result<Vec<Portal>, DbError> {
+    // `+id`: sorted apart, or SQLite reads every brick of the board in the order of the ids
     let mut statement = connection.prepare_cached(
-        "SELECT id, inside, x, y, width, height, text, fill FROM brick WHERE inside > 0 ORDER BY id",
+        "SELECT id, inside, x, y, width, height, text, fill FROM brick WHERE inside > 0 ORDER BY +id",
     )?;
     let portals = statement
         .query_map([], |row| {

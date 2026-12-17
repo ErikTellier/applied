@@ -157,7 +157,7 @@ pub const TOOLS: [Tool; 20] = [
     Tool {
         name: "create_page",
         title: "Make a page",
-        description: "A new whiteboard page, at the end of a section (the first one by default) or under another page (after its subpages).",
+        description: "A new page, at the end of a section (the first one by default) or under another page (after its subpages): a whiteboard, or a page of variables (lines of values, formulas and tests, for set_variables).",
         writes: true,
         schema: || {
             json!({
@@ -166,6 +166,7 @@ pub const TOOLS: [Tool; 20] = [
                     "title": { "type": "string", "maxLength": 100 },
                     "section": { "type": "integer", "description": "The section's id." },
                     "parent": { "type": "integer", "description": "The page it goes under, as a subpage." },
+                    "kind": { "type": "string", "enum": ["whiteboard", "variables"], "description": "A whiteboard by default." },
                 },
                 "required": [],
                 "additionalProperties": false,
@@ -402,23 +403,27 @@ pub const TOOLS: [Tool; 20] = [
     Tool {
         name: "set_variables",
         title: "Set variables",
-        description: "Makes or changes the project's variables, or deletes them by name. A colour (#RRGGBB, with an optional dark value for pages set to Dark), a number (a size, a gap, a padding, a radius, a border's width, a text's size) or a text style ({ font, textSize, lineHeight }). Give one as \"$Name\" in edit_whiteboard and draw_diagram wherever a colour, a number or a style is taken: what uses it follows each change of it, on every page. Deleting one leaves its last value on what used it.",
+        description: "Makes or changes the variables of one variables page, or deletes them by name. A colour (#RRGGBB, with an optional dark value for pages set to Dark), a number with its unit (\"10 nF\", 12), a formula that calculates one (\"(Vs - Vf) / If\", names of lines of any page), a test that ends in true or false (\"bend < L / 100\"), or a text style ({ font, textSize, lineHeight }). \"/\" puts a line in a section: \"Brand/Main\". Give one as \"$Name\" in edit_whiteboard and draw_diagram wherever a colour, a number or a style is taken: what uses it follows each change of it, on every page. Deleting one leaves its last value on what used it. read_variables lists the pages; create_page with kind variables makes one.",
         writes: true,
         schema: || {
             json!({
                 "type": "object",
                 "properties": {
+                    "page": { "type": "integer", "description": "The variables page the lines are in, by its id." },
                     "variables": {
                         "type": "array",
                         "maxItems": 200,
                         "items": {
                             "type": "object",
                             "properties": {
-                                "name": { "type": "string", "maxLength": 80, "description": "\"/\" makes groups: \"Brand/Main\". A name the project holds changes that variable." },
-                                "kind": { "type": "string", "enum": ["colour", "number", "textStyle"], "description": "Read from the value when left out." },
-                                "value": { "description": "#RRGGBB[AA], a number, or { font, textSize, lineHeight }." },
+                                "name": { "type": "string", "maxLength": 161, "description": "\"Section/Line\", or a line alone. A name the page holds changes that line." },
+                                "kind": { "type": "string", "enum": ["colour", "number", "textStyle", "test"], "description": "Read from the value when left out." },
+                                "value": { "description": "#RRGGBB[AA], a number, a number with its unit (\"10 nF\"), or { font, textSize, lineHeight }." },
+                                "formula": { "type": ["string", "null"], "maxLength": 4000, "description": "Calculates the line: \"Rf * C\". A test ends in true or false: \"Vf < Vs\". null makes it a value again (give value)." },
+                                "unit": { "type": ["string", "null"], "maxLength": 40, "description": "The unit a formula's result is shown in: \"ms\"." },
+                                "note": { "type": ["string", "null"], "maxLength": 200 },
                                 "dark": { "type": ["string", "null"], "description": "A colour's value on a Dark page, #RRGGBB[AA]; null for the same." },
-                                "rename": { "type": "string", "maxLength": 80 },
+                                "rename": { "type": "string", "maxLength": 161 },
                             },
                             "required": ["name"],
                             "additionalProperties": false,
@@ -426,6 +431,7 @@ pub const TOOLS: [Tool; 20] = [
                     },
                     "delete": { "type": "array", "items": { "type": "string" } },
                 },
+                "required": ["page"],
                 "additionalProperties": false,
             })
         },

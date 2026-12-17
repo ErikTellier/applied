@@ -5272,14 +5272,20 @@ async function standChanges(
  * makePrefabCopies
  *
  * Args:    on: the stand; corner: where the original goes, the copies to its right
- * Returns: the prefab, its original's frame and label, and every copy's brick, made through the
+ * Returns: the prefab, its original's frame, label and bricks, and every copy's brick, made through the
  * stand's API as the page makes them: the original drawn, made a prefab, then placed
  * PREFAB_COPIES times
  */
 async function makePrefabCopies(
   on: Stand,
   corner: { x: number; y: number },
-): Promise<{ prefab: number; frame: number; label: number; made: number[] }> {
+): Promise<{
+  prefab: number;
+  frame: number;
+  label: number;
+  original: number[];
+  made: number[];
+}> {
   const box = (i: number, x: number, y: number, w: number, h: number, text = '') => ({
     op: 'create',
     ref: `o${String(i)}`,
@@ -5298,7 +5304,6 @@ async function makePrefabCopies(
       handSized: false,
       color: 0,
       points: '',
-      order: -1,
       groups: [],
       angle: 0,
       locked: false,
@@ -5340,7 +5345,8 @@ async function makePrefabCopies(
           ...rest,
           x: Number(rest['x']) + dx,
           y: Number(rest['y']) + dy,
-          order: -1,
+          // No order, as an agent creates one: the server puts it over the board's top
+          order: undefined,
           groups: [],
           ...(parent === undefined || source === template.original
             ? {}
@@ -5357,7 +5363,7 @@ async function makePrefabCopies(
     }
   }
 
-  return { prefab, frame, label, made };
+  return { prefab, frame, label, original: Object.values(ids), made };
 }
 
 test('variables-and-prefabs.md: an original changed with 1 000 copies of 20 objects on 1 000 000', async ({
@@ -5394,9 +5400,10 @@ test('variables-and-prefabs.md: an original changed with 1 000 copies of 20 obje
     await page.waitForTimeout(1_000);
 
     // The original's label recoloured: the frames measured meanwhile, the copies the page holds
-    // read at the next frame, then every copy's brick on the server
+    // read at the next frame, and the server asked all along until every copy's brick holds it, so
+    // that the time counted is from the change itself (the page and this process share a clock)
     const colour = 6;
-    const measured = await page.evaluate(
+    const played = page.evaluate(
       async ({ label, colour, duration }) => {
         const editor = (
           window as unknown as {
@@ -5408,6 +5415,7 @@ test('variables-and-prefabs.md: an original changed with 1 000 copies of 20 obje
           }
         ).__board;
         const copies = editor.prefabs.copiesOf(label);
+        let appliedAt = 0;
         const frames = await new Promise<number[]>((resolve) => {
           const recorded: number[] = [];
           requestAnimationFrame((first) => {
@@ -5425,16 +5433,16 @@ test('variables-and-prefabs.md: an original changed with 1 000 copies of 20 obje
             };
             requestAnimationFrame(tick);
           });
+          appliedAt = Date.now();
           editor.apply([{ op: 'update', id: label, fields: { color: colour } }]);
         });
         const shown = copies.filter((id) => editor.fieldsOf(`#${String(id)}`)?.color === colour);
 
-        return { frames, copies: copies.length, shown: shown.length };
+        return { frames, appliedAt, copies: copies.length, shown: shown.length };
       },
       { label: kit.label, colour, duration: Math.max(PLAY_MS, PREFAB_SAVED_MAX_MS + 1_000) },
     );
-    const startedAt = Date.now();
-    let savedMs = 0;
+    let savedAt = 0;
     await expect
       .poll(
         async () => {
@@ -5444,12 +5452,14 @@ test('variables-and-prefabs.md: an original changed with 1 000 copies of 20 obje
             [kit.label, colour],
             BENCH_1M.database,
           );
-          savedMs = Date.now() - startedAt;
+          savedAt = Date.now();
           return row?.left ?? -1;
         },
         { timeout: 30_000, intervals: [50] },
       )
       .toBe(0);
+    const measured = await played;
+    const savedMs = savedAt - measured.appliedAt;
     const frames = summarize(measured.frames);
     record(
       testInfo,
@@ -5481,7 +5491,7 @@ test('variables-and-prefabs.md: an original changed with 1 000 copies of 20 obje
 
     await standChanges(
       BENCH_1M,
-      [kit.frame].map((id) => ({ op: 'delete', id })),
+      kit.original.map((id) => ({ op: 'delete', id })),
     ).catch(() => undefined);
   }
 });
@@ -5596,6 +5606,7 @@ test('variables-and-prefabs.md: a frame holding 10 000 bricks scrolls in Play on
     await putBack(page, BENCH_1M, []);
 
     // Opened again, as baked, and played from the frame
+    await inAdvanced(page);
     await page.goto(`${BENCH_1M.baseUrl}/?stats`);
     await markTime(page, SQUARES_MARK);
     await page.evaluate(

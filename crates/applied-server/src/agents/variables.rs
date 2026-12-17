@@ -11,10 +11,11 @@
 use rusqlite::Connection;
 use serde_json::{Map, Value, json};
 
+use super::visual::{font_given, font_view, line_height_of};
 use super::{ToolError, ToolResult, refuse};
 use crate::variables::{
-    KIND_COLOUR, KIND_NUMBER, STYLE_FIELD, Variable, cut_differing, link_counts, read_variables,
-    set_links, set_variables, variable_named,
+    KIND_COLOUR, KIND_NUMBER, KIND_STYLE, STYLE_FIELD, Variable, cut_differing, link_counts,
+    read_variables, set_links, set_variables, variable_in, variable_named,
 };
 
 // The link fields of an argument's path, in an add, an update or a node of a diagram
@@ -51,6 +52,11 @@ pub fn read_variables_tool(connection: &Connection) -> ToolResult {
 
                 if record.get("dark").is_some_and(Value::is_null) {
                     record.remove("dark");
+                }
+
+                if variable.kind == KIND_STYLE {
+                    let shown = style_shown(&record["value"]);
+                    record.insert("value".into(), shown);
                 }
 
                 if variable.kind != KIND_COLOUR {
@@ -102,6 +108,24 @@ pub fn set_variables_tool(connection: &Connection, args: &Value) -> ToolResult {
         return refuse("Give variables to set, or names to delete.");
     }
 
+    // The page the lines are in, named: the pages there are listed otherwise
+    // (docs/specs/variables-pages.md, item 17)
+    let page = match args.get("page").and_then(Value::as_i64) {
+        Some(page) if crate::lines::is_home(connection, page)? => page,
+        given => {
+            let pages = variables_pages(connection)?;
+            let listed = if pages.is_empty() {
+                "The project has none: make one with create_page, kind variables.".to_owned()
+            } else {
+                format!("Its variables pages: {}.", pages.join(", "))
+            };
+            return refuse(match given {
+                Some(page) => format!("page: {page} is not a variables page. {listed}"),
+                None => format!("page: name the variables page, by its id. {listed}"),
+            });
+        }
+    };
+
     let mut changes = Vec::with_capacity(list.len());
     let (mut made, mut changed) = (Vec::new(), Vec::new());
 
@@ -111,10 +135,14 @@ pub fn set_variables_tool(connection: &Connection, args: &Value) -> ToolResult {
             return Err(at("name: needed"));
         };
         let name = name.strip_prefix('$').unwrap_or(name);
-        let value = entry.get("value").map(style_value);
+        let value = entry
+            .get("value")
+            .map(style_value)
+            .transpose()
+            .map_err(|error| at(&error.0))?;
         let mut change = Map::new();
 
-        match variable_named(connection, name)? {
+        match variable_in(connection, page, name)? {
             Some(known) => {
                 change.insert("id".into(), json!(known.id));
 
@@ -127,23 +155,40 @@ pub fn set_variables_tool(connection: &Connection, args: &Value) -> ToolResult {
             None => {
                 let kind = match (entry.get("kind").and_then(Value::as_str), &value) {
                     (Some(kind), _) => kind.to_owned(),
-                    (None, Some(Value::String(_))) => "colour".into(),
-                    (None, Some(Value::Number(_))) => "number".into(),
+                    (None, Some(Value::String(text))) if text.starts_with('#') => "colour".into(),
+                    (None, Some(Value::String(_) | Value::Number(_))) => "number".into(),
                     (None, Some(Value::Object(_))) => "textStyle".into(),
-                    _ => return Err(at("value: a hex colour, a number or a text style")),
+                    (None, None) if entry.get("formula").is_some_and(Value::is_string) => {
+                        "number".into()
+                    }
+                    _ => {
+                        return Err(at(
+                            "value: a hex colour, a number, a text style; or give a formula",
+                        ));
+                    }
                 };
                 change.insert("name".into(), json!(name));
                 change.insert("kind".into(), json!(kind));
+                change.insert("home".into(), json!(page));
                 made.push(name.to_owned());
             }
         }
 
-        if let Some(value) = value {
-            change.insert("value".into(), value);
+        // A number with its unit is read as a cell of the page reads it
+        match value {
+            Some(Value::String(text)) if !text.starts_with('#') => {
+                change.insert("input".into(), json!(text));
+            }
+            Some(value) => {
+                change.insert("value".into(), value);
+            }
+            None => {}
         }
 
-        if let Some(dark) = entry.get("dark") {
-            change.insert("dark".into(), dark.clone());
+        for field in ["dark", "formula", "unit", "note"] {
+            if let Some(given) = entry.get(field) {
+                change.insert(field.into(), given.clone());
+            }
         }
 
         changes.push(Value::Object(change));
@@ -152,7 +197,7 @@ pub fn set_variables_tool(connection: &Connection, args: &Value) -> ToolResult {
     let mut ids = Vec::with_capacity(deleted.len());
 
     for name in &deleted {
-        match variable_named(connection, name)? {
+        match variable_in(connection, page, name)? {
             Some(known) => ids.push(known.id),
             None => return refuse(format!("delete: no variable named {name}")),
         }
@@ -168,10 +213,31 @@ pub fn set_variables_tool(connection: &Connection, args: &Value) -> ToolResult {
     }))
 }
 
-// A text style given as the agents give one (`textSize`), as the variables keep it (`size`)
-fn style_value(value: &Value) -> Value {
+// The variables pages, as "Title (id)"
+fn variables_pages(connection: &Connection) -> Result<Vec<String>, ToolError> {
+    let mut read = connection
+        .prepare("SELECT id, title FROM page WHERE kind = 1 ORDER BY id")
+        .map_err(ToolError::from)?;
+    let pages = read
+        .query_map([], |row| {
+            Ok(format!(
+                "{} ({})",
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(0)?
+            ))
+        })
+        .map_err(ToolError::from)?
+        .collect::<Result<_, _>>()
+        .map_err(ToolError::from)?;
+
+    Ok(pages)
+}
+
+// A text style given as the agents give one (`textSize`, `{ family, weight }`, "auto"), as the
+// variables keep it (`size` and the font's and the line height's numbers)
+fn style_value(value: &Value) -> ToolResult {
     let Some(record) = value.as_object() else {
-        return value.clone();
+        return Ok(value.clone());
     };
     let mut style = record.clone();
 
@@ -179,7 +245,29 @@ fn style_value(value: &Value) -> Value {
         style.insert("size".into(), size);
     }
 
-    Value::Object(style)
+    if !record.get("font").is_some_and(Value::is_number)
+        && let Some(font) = font_given(value, 0)?
+    {
+        style.insert("font".into(), json!(font));
+    }
+
+    if let Some(line_height) = line_height_of(value)? {
+        style.insert("lineHeight".into(), json!(line_height));
+    }
+
+    Ok(Value::Object(style))
+}
+
+// A text style as it is kept, as the agents give one
+fn style_shown(value: &Value) -> Value {
+    let whole = |name: &str| value.get(name).and_then(Value::as_u64).unwrap_or(0);
+    let line_height = whole("lineHeight");
+
+    json!({
+        "font": font_view(u8::try_from(whole("font")).unwrap_or(0)),
+        "textSize": value.get("size"),
+        "lineHeight": if line_height == 0 { json!("auto") } else { json!(line_height) },
+    })
 }
 
 /// Named

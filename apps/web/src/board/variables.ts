@@ -33,6 +33,7 @@ import {
   recolourEdits,
   type PaintKey,
   type PaintUse,
+  type SeenPaints,
   type Painted,
   type PaintedArrow,
 } from './colour-usage.js';
@@ -40,7 +41,7 @@ import { arrowKeyOf } from './arrows.js';
 import type { EditChange } from './board-editor.js';
 import type { Undoable } from './history.js';
 import { keyOf } from './live-layer.js';
-import { boardPaints, COLOR_ROW, FILL_ROW } from './palette-glsl.js';
+import { boardPaints, COLOR_ROW, FILL_ROW, TEXT_ROW, type BoardPaints } from './palette-glsl.js';
 
 /**
  * VariablesList
@@ -159,6 +160,63 @@ export function freeVariableName(wanted: string, taken: readonly Variable[]): st
 }
 
 /**
+ * variablePicked
+ *
+ * Args:    seen: the colour the pipette took, 0xRRGGBBFF, and the colours of the object seen where
+ *          it was read, when the point is known; variables: the project's; board: the page shown
+ *          and the palette, which gives each variable's value as drawn (its dark one on a Dark page)
+ * Returns: the variable to take (docs/specs/variables-and-prefabs.md, item 8), undefined for a plain
+ *          colour. The object's first: its variable drawn in that colour, else, when the colour is
+ *          none of its own (an edge smoothed, an opacity), its body's, or its text's where the
+ *          colour is nearer to it. Then the one whose value it is;
+ *          of several with the same value, the page's own before the others, in the list's order,
+ *          as the pickers show them.
+ */
+export function variablePicked(
+  seen: { rgba: number; object?: SeenPaints | undefined },
+  variables: readonly Variable[],
+  board: { page: number | undefined; paints: Pick<BoardPaints, 'rgba'> },
+): Variable | undefined {
+  const { rgba, object } = seen;
+  const ofPaint = ({ paint, row }: PaintKey): Variable | undefined =>
+    row === 'own' ? variables.find((variable) => variable.colour === paint) : undefined;
+  const valueOf = ({ paint, row }: PaintKey): number =>
+    board.paints.rgba(row === 'color' ? COLOR_ROW : FILL_ROW, paint);
+  // A line's colour is read darker by a text
+  const drawn = (key: PaintKey): boolean =>
+    valueOf(key) === rgba ||
+    (key.row === 'color' && board.paints.rgba(TEXT_ROW, key.paint) === rgba);
+  // How far a colour is from the one seen
+  const apart = (other: number): number =>
+    Math.hypot(
+      (other >>> 24) - (rgba >>> 24),
+      ((other >>> 16) & 0xff) - ((rgba >>> 16) & 0xff),
+      ((other >>> 8) & 0xff) - ((rgba >>> 8) & 0xff),
+    );
+
+  if (object) {
+    const exact = object.paints.filter(drawn);
+    const { body, text } = object;
+    const mixed =
+      body && text && apart(board.paints.rgba(TEXT_ROW, text.paint)) < apart(valueOf(body))
+        ? text
+        : body;
+    const linked =
+      exact.map(ofPaint).find((variable) => variable !== undefined) ??
+      (exact.length === 0 && mixed ? ofPaint(mixed) : undefined);
+
+    if (linked) {
+      return linked;
+    }
+  }
+
+  const same = variables.filter(
+    ({ colour }) => colour !== undefined && drawn({ paint: colour, row: 'own' }),
+  );
+  return same.find(({ page }) => page !== undefined && page === board.page) ?? same[0];
+}
+
+/**
  * ColourTarget
  *
  * Usage:  a colour of the Colours section being changed: a variable (everywhere in the project), a
@@ -208,8 +266,16 @@ export interface VariableActions {
   apply: (target: ColourTarget, rgba: number) => void;
   /** A colour of the section given a variable's place (item 19): one step. */
   replaceWith: (target: Exclude<ColourTarget, { kind: 'variable' }>, variable: Variable) => void;
-  /** A colour of the section made a variable, what uses it then linked (item 19): one step. */
-  makeVariable: (target: Exclude<ColourTarget, { kind: 'variable' }>, name: string) => void;
+  /**
+   * A colour of the section made a variable, what uses it then linked (item 19): one step. It goes
+   * to the variables page `home`; without one, the server makes "Variables" and the page says so
+   * (docs/specs/variables-pages.md, item 16).
+   */
+  makeVariable: (
+    target: Exclude<ColourTarget, { kind: 'variable' }>,
+    name: string,
+    home?: number,
+  ) => void;
   /** What uses a colour or a variable on the page selected. */
   selectUsing: (target: ColourTarget) => void;
   /** Variables made, changed or deleted (the Variables panel): one step. */
@@ -226,21 +292,33 @@ export interface VariableActions {
   linkCounts: () => Promise<Map<number, number>>;
 }
 
+// What undoes a change the server made, and what makes it again
+interface Reversal {
+  undo: () => Promise<unknown>;
+  redo: () => Promise<unknown>;
+}
+
 // The changes of a variable that put it back as it was
 function undoOf(variable: Variable): VariableChange {
   return {
     id: variable.id,
     name: variable.name,
     ord: variable.ord,
-    value:
-      variable.kind === 'colour'
-        ? hexOf(variable.rgba ?? 0xff)
-        : variable.kind === 'number'
-          ? (variable.number ?? 0)
-          : (variable.style ?? { font: 0, size: 16, lineHeight: 0 }),
+    // A test holds no value of its own; a line keeps its page (a move undone puts it back)
+    ...(variable.kind === 'test'
+      ? {}
+      : {
+          value:
+            variable.kind === 'colour'
+              ? hexOf(variable.rgba ?? 0xff)
+              : variable.kind === 'number'
+                ? (variable.number ?? 0)
+                : (variable.style ?? { font: 0, size: 16, lineHeight: 0 }),
+        }),
     ...(variable.kind === 'colour'
       ? { dark: variable.dark === undefined ? null : hexOf(variable.dark) }
       : {}),
+    ...(variable.home === undefined ? {} : { home: variable.home }),
   };
 }
 
@@ -291,54 +369,74 @@ export function variableActions(host: VariablesHost): VariableActions {
     return { bricks, arrows };
   };
 
+  // What the server is asked, one at a time and in the order it was asked: an undo pressed before a
+  // change is answered waits for it
+  let queue: Promise<unknown> = Promise.resolve();
+  const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
+    const asked = queue.then(work);
+    queue = asked.catch(() => undefined);
+    return asked;
+  };
+
+  // A change made by the server, one step of the history at once, not once it is answered: Ctrl+Z
+  // pressed meanwhile undoes it, and not the step before it. A change refused leaves a step that
+  // does nothing
+  const step = (work: () => Promise<Reversal>): Promise<void> => {
+    let made: Reversal | undefined;
+    const asked = inTurn(async () => {
+      made = await work();
+    });
+    const turn = (way: keyof Reversal) => (): void => {
+      void inTurn(async () => {
+        await made?.[way]();
+      }).catch(() => undefined);
+    };
+    host.record({ undo: turn('undo'), redo: turn('redo') });
+    return asked;
+  };
+
   // A variable set, its undo the values before: one step
   const save = async (
     changes: readonly VariableChange[],
     deleted: readonly Variable[] = [],
   ): Promise<void> => {
-    const before = changes.flatMap((change) => {
-      const known = change.id === undefined ? undefined : boardVariables.byId(change.id);
-      return known ? [undoOf(known)] : [];
-    });
-
     try {
-      const saved = await saveVariables(
-        changes,
-        deleted.map((variable) => variable.id),
-      );
-      boardVariables.set(saved.variables);
-      const made = saved.created;
-      const cut = saved.links;
-      const madeBefore = changes
-        .filter((change) => change.id === undefined)
-        .flatMap((change, at) => {
-          const id = made[at];
-          return id === undefined ? [] : [{ ...change, id }];
+      await step(async () => {
+        const before = changes.flatMap((change) => {
+          const known = change.id === undefined ? undefined : boardVariables.byId(change.id);
+          return known ? [undoOf(known)] : [];
         });
-      host.record({
-        undo: () => {
-          void saveVariables([...before, ...deleted.map(remadeOf)], made).then(
-            (back) => {
-              boardVariables.set(back.variables);
+        const saved = await saveVariables(
+          changes,
+          deleted.map((variable) => variable.id),
+        );
+        boardVariables.set(saved.variables);
+        const made = saved.created;
+        const cut = saved.links;
+        const madeBefore = changes
+          .filter((change) => change.id === undefined)
+          .flatMap((change, at) => {
+            const id = made[at];
+            return id === undefined ? [] : [{ ...change, id }];
+          });
 
-              if (cut.length > 0) {
-                void saveLinks(cut);
-              }
-            },
-            () => undefined,
-          );
-        },
-        redo: () => {
-          void saveVariables(
-            [...changes.filter((change) => change.id !== undefined), ...madeBefore],
-            deleted.map((variable) => variable.id),
-          ).then(
-            (again) => {
-              boardVariables.set(again.variables);
-            },
-            () => undefined,
-          );
-        },
+        return {
+          undo: async () => {
+            const back = await saveVariables([...before, ...deleted.map(remadeOf)], made);
+            boardVariables.set(back.variables);
+
+            if (cut.length > 0) {
+              await saveLinks(cut);
+            }
+          },
+          redo: async () => {
+            const again = await saveVariables(
+              [...changes.filter((change) => change.id !== undefined), ...madeBefore],
+              deleted.map((variable) => variable.id),
+            );
+            boardVariables.set(again.variables);
+          },
+        };
       });
     } catch (error) {
       host.notice(error instanceof Error ? error.message : 'The variables were not kept.');
@@ -414,32 +512,27 @@ export function variableActions(host: VariablesHost): VariableActions {
     };
     shownUntil.set(name, release);
 
-    void recolourPage(page, colour, rgba).then(
-      (done) => {
-        // The board's own row changed: the description gives it; a rewrite: its bricks
-        window.setTimeout(release, done.bricks.length + done.arrows.length > 0 ? 1500 : 600);
-        const after: PaintKey = {
-          paint: done.paint,
-          row: done.paint >= FIRST_BOARD_COLOR ? 'own' : colour.row,
-        };
-        const rewritten = { bricks: done.bricks, arrows: done.arrows };
-        const palette = rewritten.bricks.length + rewritten.arrows.length === 0;
-        host.record({
-          undo: () => {
-            void (
-              palette
-                ? recolourPage(page, colour, before)
-                : recolourPage(page, after, before, rewritten)
-            ).catch(() => undefined);
-          },
-          redo: () => {
-            void (
-              palette
-                ? recolourPage(page, colour, rgba)
-                : recolourPage(page, colour, rgba, rewritten)
-            ).catch(() => undefined);
-          },
-        });
+    void step(async () => {
+      const done = await recolourPage(page, colour, rgba);
+      // The board's own row changed: the description gives it; a rewrite: its bricks
+      window.setTimeout(release, done.bricks.length + done.arrows.length > 0 ? 1500 : 600);
+      const after: PaintKey = {
+        paint: done.paint,
+        row: done.paint >= FIRST_BOARD_COLOR ? 'own' : colour.row,
+      };
+      const rewritten = { bricks: done.bricks, arrows: done.arrows };
+      const palette = rewritten.bricks.length + rewritten.arrows.length === 0;
+
+      return {
+        undo: () =>
+          palette
+            ? recolourPage(page, colour, before)
+            : recolourPage(page, after, before, rewritten),
+        redo: () =>
+          palette ? recolourPage(page, colour, rgba) : recolourPage(page, colour, rgba, rewritten),
+      };
+    }).then(
+      () => {
         host.refresh();
       },
       (error: unknown) => {
@@ -589,19 +682,16 @@ export function variableActions(host: VariablesHost): VariableActions {
       return;
     }
 
-    void recolourPage(page, target.colour, { paint }).then(
-      (done) => {
-        const rewritten = { bricks: done.bricks, arrows: done.arrows };
-        host.record({
-          undo: () => {
-            void recolourPage(page, { paint, row: 'own' }, target.rgba, rewritten).catch(
-              () => undefined,
-            );
-          },
-          redo: () => {
-            void recolourPage(page, target.colour, { paint }, rewritten).catch(() => undefined);
-          },
-        });
+    void step(async () => {
+      const done = await recolourPage(page, target.colour, { paint });
+      const rewritten = { bricks: done.bricks, arrows: done.arrows };
+
+      return {
+        undo: () => recolourPage(page, { paint, row: 'own' }, target.rgba, rewritten),
+        redo: () => recolourPage(page, target.colour, { paint }, rewritten),
+      };
+    }).then(
+      () => {
         host.refresh();
       },
       (error: unknown) => {
@@ -613,16 +703,32 @@ export function variableActions(host: VariablesHost): VariableActions {
   const makeVariable = (
     target: Exclude<ColourTarget, { kind: 'variable' }>,
     name: string,
+    home?: number,
   ): void => {
-    const wanted = freeVariableName(name, boardVariables.all());
+    // Names are a page's own: free among the lines of the page it goes to
+    const wanted = freeVariableName(
+      name,
+      boardVariables.all().filter((variable) => home === undefined || variable.home === home),
+    );
 
-    void saveVariables([{ name: wanted, kind: 'colour', value: hexOf(target.rgba) }]).then(
+    void saveVariables([
+      {
+        name: wanted,
+        kind: 'colour',
+        value: hexOf(target.rgba),
+        ...(home === undefined ? {} : { home }),
+      },
+    ]).then(
       (saved) => {
         boardVariables.set(saved.variables);
         const made = saved.variables.find((variable) => variable.id === saved.created[0]);
 
         if (made) {
           replaceWith(target, made);
+
+          if (home === undefined) {
+            host.notice(`“${wanted}” is in a new page, “Variables”, at the top of the tree.`);
+          }
         }
       },
       (error: unknown) => {
@@ -672,19 +778,13 @@ export function variableActions(host: VariablesHost): VariableActions {
 
     const asked: Link[] = bricks.map((brick) => ({ brick, field, variable }));
 
-    void saveLinks(asked).then(
-      (before) => {
-        if (alone) {
-          host.record({
-            undo: () => {
-              void saveLinks(before).catch(() => undefined);
-            },
-            redo: () => {
-              void saveLinks(asked).catch(() => undefined);
-            },
-          });
-        }
+    const linked = async (): Promise<Reversal> => {
+      const before = await saveLinks(asked);
+      return { undo: () => saveLinks(before), redo: () => saveLinks(asked) };
+    };
 
+    void (alone ? step(linked) : inTurn(linked)).then(
+      () => {
         host.refresh();
       },
       (error: unknown) => {

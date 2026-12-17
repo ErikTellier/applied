@@ -86,13 +86,15 @@ struct PageRow {
     snap: bool,
     // Drawn in its colour variables' dark values (docs/specs/variables-and-prefabs.md, item 14)
     dark: bool,
+    // A whiteboard, or a list of variables (docs/specs/variables-pages.md)
+    variables: bool,
     colours: Vec<Value>,
     styles: Vec<Value>,
     // Its guides, `{ axis: "x" | "y", at }`, in their order
     guides: Vec<Value>,
 }
 
-const PAGE_COLUMNS: &str = "id, section, parent, ord, title, created, region, view_x, view_y, view_zoom, folded, background, grid, grid_step, snap, dark";
+const PAGE_COLUMNS: &str = "id, section, parent, ord, title, created, region, view_x, view_y, view_zoom, folded, background, grid, grid_step, snap, dark, kind";
 
 fn page_row(row: &Row) -> rusqlite::Result<PageRow> {
     let view = match (
@@ -119,6 +121,7 @@ fn page_row(row: &Row) -> rusqlite::Result<PageRow> {
         grid_step: row.get(13)?,
         snap: row.get::<_, i64>(14)? != 0,
         dark: row.get::<_, i64>(15)? != 0,
+        variables: row.get::<_, i64>(16)? == 1,
         colours: Vec::new(),
         styles: Vec::new(),
         guides: Vec::new(),
@@ -141,6 +144,7 @@ fn page_json(page: &PageRow) -> Value {
         "gridStep": page.grid_step,
         "snap": page.snap,
         "dark": page.dark,
+        "kind": if page.variables { "variables" } else { "whiteboard" },
         "colours": page.colours,
         "textStyles": page.styles,
         "guides": page.guides,
@@ -724,8 +728,8 @@ fn restore_page(connection: &Connection, page: &Value, section: i64) -> Outcome<
     )?;
     let view = page.get("view").filter(|view| view.is_object());
     connection.execute(
-        "INSERT INTO page (id, section, parent, ord, title, created, region, view_x, view_y, view_zoom)
-         VALUES (?1, ?2, ?3, ?4, ?5, coalesce(?6, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), ?7, ?8, ?9, ?10)",
+        "INSERT INTO page (id, section, parent, ord, title, created, region, view_x, view_y, view_zoom, kind)
+         VALUES (?1, ?2, ?3, ?4, ?5, coalesce(?6, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), ?7, ?8, ?9, ?10, ?11)",
         params![
             id,
             section,
@@ -737,10 +741,17 @@ fn restore_page(connection: &Connection, page: &Value, section: i64) -> Outcome<
             view.and_then(|view| view.get("x")).and_then(Value::as_f64),
             view.and_then(|view| view.get("y")).and_then(Value::as_f64),
             view.and_then(|view| view.get("zoom")).and_then(Value::as_f64).filter(|zoom| *zoom > 0.0),
+            i64::from(page.get("kind").and_then(Value::as_str) == Some("variables")),
         ],
     )?;
 
     write_settings(connection, id, &settings)?;
+
+    // A variables page's sections and lines, with what followed them (docs/specs/variables-pages.md,
+    // item 18)
+    if let Some(lines) = page.get("lines").filter(|lines| lines.is_object()) {
+        crate::lines::give_back(connection, id, lines)?;
+    }
 
     // Its cards turned back from "Deleted page" frames, those still there and still plain
     for card in page
@@ -1003,10 +1014,18 @@ pub fn create_page(connection: &Connection, body: &Value) -> Outcome {
             Ok(parent) => parent.unwrap_or(0),
             Err(refusal) => return Ok(Err(refusal)),
         };
+        let kind = match body.get("kind").and_then(Value::as_str) {
+            None | Some("whiteboard") => 0,
+            Some("variables") => 1,
+            Some(_) => return refused(400, "kind: whiteboard or variables"),
+        };
         let pages = read_pages(&transaction, "section = ?1", section)?;
         let mut order: Vec<i64> = pages.iter().map(|page| page.id).collect();
-        // After the parent and its subpages, or at the end
-        let at = if parent == 0 {
+        // First when asked (the variables of before, docs/specs/variables-pages.md, item 19), else
+        // after the parent and its subpages, or at the end
+        let at = if body.get("first").and_then(Value::as_bool) == Some(true) {
+            0
+        } else if parent == 0 {
             order.len()
         } else {
             let Some(start) = order.iter().position(|&id| id == parent) else {
@@ -1025,8 +1044,9 @@ pub fn create_page(connection: &Connection, body: &Value) -> Outcome {
             return refused(409, "No region left for a page.");
         };
         transaction.execute(
-            "INSERT INTO page (section, parent, ord, title, region) VALUES (?1, ?2, 0, ?3, ?4)",
-            params![section, parent, title, region],
+            "INSERT INTO page (section, parent, ord, title, region, kind)
+             VALUES (?1, ?2, 0, ?3, ?4, ?5)",
+            params![section, parent, title, region, kind],
         )?;
         let id = transaction.last_insert_rowid();
         order.insert(at, id);
@@ -1193,6 +1213,11 @@ pub fn delete_page(connection: &Connection, id: i64) -> Outcome {
 
     let transaction = crate::db::nested(connection)?;
     let mut value = deleted_json(&page, &[]);
+    let lines = if page.variables {
+        Some(crate::lines::take_page(&transaction, id)?)
+    } else {
+        None
+    };
     let children: Vec<i64> = transaction
         .prepare("SELECT id FROM page WHERE parent = ?1 ORDER BY ord")?
         .query_map([id], |row| row.get(0))?
@@ -1214,6 +1239,10 @@ pub fn delete_page(connection: &Connection, id: i64) -> Outcome {
     if let Some(fields) = value.as_object_mut() {
         fields.insert("children".into(), json!(children));
         fields.insert("cards".into(), json!(cards));
+
+        if let Some(lines) = lines {
+            fields.insert("lines".into(), lines);
+        }
     }
 
     Ok(Ok(value))

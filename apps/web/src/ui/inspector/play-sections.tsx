@@ -1,10 +1,12 @@
 // The inspector's rows for Play (docs/specs/variables-and-prefabs.md, step 5), shown for one object
 // selected: its Link (what a press on it, or the mouse over it, does, where it leads and how the screen
-// comes; a link whose target was deleted says so), whether a frame is its page's first screen, how a
-// frame scrolls in Play and from where, and what a child of a frame does while it scrolls. They read
-// Play's own state (board-play.ts) through PlayContext, so the inspector's panels need not carry it.
+// comes, or the prefab's variant it changes; a link that leads nowhere says so), whether a frame is its
+// page's first screen, how a frame scrolls in Play and from where, and what a child of a frame does
+// while it scrolls. They read Play's own state (board-play.ts) through PlayContext, so the inspector's
+// panels need not carry it.
 import { createContext, useContext, useSyncExternalStore, type ReactElement } from 'react';
 import type { ScrollAxes, Stay } from '@applied/contracts/layout-more';
+import type { VariantChoice } from '../../api/play.js';
 import type { BoardPlay, SelectedLinks } from '../../board/board-play.js';
 import {
   DEFAULT_DURATION,
@@ -23,7 +25,7 @@ export const PlayContext = createContext<BoardPlay | undefined>(undefined);
 const nothing = (): (() => void) => () => undefined;
 const none = (): undefined => undefined;
 
-// What each action reads in the menu; "change a variant" comes with the prefabs
+// What each action reads in the menu
 const ACTION_NAMES: Record<PlayAction | 'none', string> = {
   none: 'None',
   screen: 'Go to a screen',
@@ -76,9 +78,30 @@ const written = (link: PlayLink | undefined): Link | null =>
         target: link.target,
         transition: link.transition,
         duration: link.duration,
-        value: link.value,
+        variant: link.variant,
       }
     : null;
+
+/**
+ * usePlayInUse
+ *
+ * Returns: how many of Play's settings the object selected has (a link on press, one on hover, the
+ *          first screen, a scroll, a stay), for Simplified's last line, which does not show them
+ */
+export function usePlayInUse(): number {
+  const play = useContext(PlayContext);
+  const selected = useSyncExternalStore(play?.subscribe ?? nothing, play?.get ?? none)?.selected;
+
+  return selected
+    ? [
+        selected.press !== undefined,
+        selected.hover !== undefined,
+        selected.first,
+        (selected.scroll ?? 'none') !== 'none',
+        (selected.stay ?? 'none') !== 'none',
+      ].filter(Boolean).length
+    : 0;
+}
 
 /**
  * PlaySections
@@ -133,14 +156,22 @@ function LinkRows({
   const set = (next: Partial<Link> | null): void => {
     play.setLink(event, next === null ? null : ({ ...written(link), ...next } as Link));
   };
-  const actionEntries: MenuEntry[] = ACTIONS.map((name) => ({
+  // "Change a variant" for what a prefab with variants holds
+  const offered = ACTIONS.filter(
+    (name) => name !== 'variant' || action === 'variant' || selected.variants.length > 0,
+  );
+  const actionEntries: MenuEntry[] = offered.map((name) => ({
     label: ACTION_NAMES[name],
     chosen: name === action,
     choose: () => {
       if (name === 'none') {
         set(null);
       } else if (name === 'variant') {
-        // Joined with the prefabs (docs/specs/variables-and-prefabs.md, item 36)
+        const variant = firstVariant(selected.variants[0]);
+
+        if (variant && action !== 'variant') {
+          play.setLink(event, { action: name, variant });
+        }
       } else {
         const needs = name === 'screen' || name === 'overlay' || name === 'page';
         const target = needs ? firstTarget(selected, name, link) : undefined;
@@ -183,9 +214,14 @@ function LinkRows({
           <TargetField play={play} selected={selected} link={link} set={set} />
         </Row>
       )}
+      {action === 'variant' && link && (
+        <VariantRows label={label} choices={selected.variants} link={link} set={set} />
+      )}
       {link?.broken === true && (
         <p className="insp-note insp-link-broken" role="status">
-          Its target was deleted: Play passes over it.
+          {action === 'variant'
+            ? 'No prefab holding it has this variant: Play passes over it.'
+            : 'Its target was deleted: Play passes over it.'}
         </p>
       )}
       {leads && link && (
@@ -217,6 +253,98 @@ function LinkRows({
           )}
         </Row>
       )}
+    </>
+  );
+}
+
+// What a switch does first: the nearest prefab's first property given another of its values
+function firstVariant(choice: VariantChoice | undefined): Record<string, string> | undefined {
+  const property = choice?.properties[0];
+  const value = property?.values.find((one) => one !== property.now) ?? property?.values[0];
+
+  return property && value !== undefined ? { [property.name]: value } : undefined;
+}
+
+// The variant a link changes to: the prefab when several hold the object, then a list for each of its
+// properties, "As it is" for one the link leaves alone
+function VariantRows({
+  label,
+  choices,
+  link,
+  set,
+}: {
+  label: string;
+  choices: readonly VariantChoice[];
+  link: PlayLink;
+  set: (next: Partial<Link>) => void;
+}): ReactElement {
+  const variant = link.variant ?? {};
+  const choice =
+    choices.find(({ instance }) => instance === link.instance) ??
+    choices.find(({ properties }) => properties.some(({ name }) => name in variant)) ??
+    choices[0];
+
+  return (
+    <>
+      {choice && choices.length > 1 && (
+        <Row label={`${label}: prefab`}>
+          <MenuField
+            label="Prefab"
+            value={choice.name}
+            face={<span>{choice.name}</span>}
+            entries={choices.map((one) => ({
+              label: one.name,
+              chosen: one === choice,
+              choose: () => {
+                set({ variant: firstVariant(one) });
+              },
+            }))}
+          />
+        </Row>
+      )}
+      {choice?.properties.map(({ name, values }) => {
+        const wanted = variant[name];
+        const others = Object.fromEntries(
+          Object.entries(variant).filter(
+            ([one]) => one !== name && choice.properties.some((property) => property.name === one),
+          ),
+        );
+
+        return (
+          <Row key={name} label={`${label}: ${name}`}>
+            <MenuField
+              label={name}
+              value={wanted ?? 'As it is'}
+              face={
+                <span>
+                  {name}: {wanted ?? 'As it is'}
+                </span>
+              }
+              entries={[
+                // A link changes one property at least
+                ...(Object.keys(others).length > 0
+                  ? [
+                      {
+                        label: 'As it is',
+                        chosen: wanted === undefined,
+                        choose: () => {
+                          set({ variant: others });
+                        },
+                      },
+                    ]
+                  : []),
+                ...values.map((value) => ({
+                  label: value,
+                  chosen: value === wanted,
+                  choose: () => {
+                    set({ variant: { ...others, [name]: value } });
+                  },
+                })),
+              ]}
+            />
+          </Row>
+        );
+      })}
     </>
   );
 }

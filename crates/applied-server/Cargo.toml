@@ -16,6 +16,7 @@ path = "src/main.rs"
 
 [dependencies]
 applied-contracts = { path = "../applied-contracts" }
+applied-formulas = { path = "../applied-formulas" }
 axum = "0.8"
 ab_glyph = { version = "0.2", default-features = false, features = ["std"] }
 base64 = "0.23"

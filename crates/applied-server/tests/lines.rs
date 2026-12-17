@@ -1,0 +1,506 @@
+// The variables pages' lines through the HTTP API (docs/specs/variables-pages.md, step 1, and
+// docs/specs/formulas.md, step 2): a page of variables made, its lines typed as a person types them,
+// their formulas calculated and written on the bricks that follow them, the trials and the curve
+// that write nothing, and a page deleted then given back with its links.
+
+mod common;
+
+use std::sync::Arc;
+
+use applied_server::http::App;
+use axum::http::StatusCode;
+use common::{TempBoard, describe, plain, post_changes, request, send_json, serve};
+use serde_json::{Value, json};
+
+// A variables page made: its id
+async fn variables_page(app: &Arc<App>, title: &str) -> i64 {
+    let made = send_json(
+        app,
+        "POST",
+        "/v1/pages",
+        &json!({ "section": 1, "title": title, "kind": "variables" }),
+    )
+    .await;
+    assert_eq!(made.status, StatusCode::OK, "{:?}", made.json());
+    assert_eq!(made.json()["kind"], json!("variables"));
+    made.json()["id"].as_i64().expect("an id")
+}
+
+// Lines set; the answer, checked to be accepted
+async fn set(app: &Arc<App>, body: Value) -> Value {
+    let answer = send_json(app, "POST", "/v1/variables", &body).await;
+    assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.json());
+    answer.json()
+}
+
+// A line of the answer, by its short name
+fn line<'a>(answer: &'a Value, name: &str) -> &'a Value {
+    answer["variables"]
+        .as_array()
+        .expect("variables")
+        .iter()
+        .find(|variable| variable["line"] == json!(name))
+        .unwrap_or_else(|| panic!("no line {name}"))
+}
+
+// The LED of "LED and filter": the resistor it asks for, and the test that it holds
+async fn led(app: &Arc<App>, page: i64) -> Value {
+    set(
+        app,
+        json!({ "variables": [
+            { "home": page, "name": "Supply/Vs", "input": "5 V" },
+            { "home": page, "name": "LED/Vf", "input": "2 V" },
+            { "home": page, "name": "LED/If", "input": "20 mA" },
+            { "home": page, "name": "LED/R", "input": "(Vs - Vf) / If" },
+        ] }),
+    )
+    .await;
+    // Then a test typed alone in the field at the end of the section LED
+    let sections = request(app, "GET", "/v1/variables", &[], Vec::new())
+        .await
+        .json()["sections"]
+        .clone();
+    let section = sections
+        .as_array()
+        .expect("sections")
+        .iter()
+        .find(|section| section["page"] == json!(page) && section["title"] == json!("LED"))
+        .expect("LED")["id"]
+        .clone();
+    set(
+        app,
+        json!({ "variables": [{ "section": section, "text": "Vf < Vs" }] }),
+    )
+    .await
+}
+
+#[test]
+fn a_page_of_lines_calculates_its_formulas_and_tests() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let page = variables_page(&app, "LED and filter").await;
+        let answer = led(&app, page).await;
+
+        // A value given keeps its unit; a formula reads lines of other sections of its page
+        assert_eq!(line(&answer, "Vs")["input"], json!("5 V"));
+        assert_eq!(line(&answer, "R")["result"]["text"], json!("150 Ω"));
+        assert_eq!(line(&answer, "R")["formula"], json!("(Vs - Vf) / If"));
+        assert_eq!(line(&answer, "R")["kind"], json!("number"));
+        // The lines it reads, by id
+        let reads: Vec<&Value> = ["Vs", "Vf", "If"]
+            .iter()
+            .map(|name| &line(&answer, name)["id"])
+            .collect();
+        assert_eq!(
+            line(&answer, "R")["reads"]
+                .as_array()
+                .map(|ids| ids.iter().collect::<Vec<_>>()),
+            Some(reads)
+        );
+        assert_eq!(line(&answer, "R")["value"], json!(150.0));
+        // A test typed alone is named for it, and holds
+        assert_eq!(line(&answer, "Check")["kind"], json!("test"));
+        assert_eq!(line(&answer, "Check")["result"]["test"], json!(true));
+        // Two sections made, by the groups' names
+        let titles: Vec<&str> = answer["sections"]
+            .as_array()
+            .expect("sections")
+            .iter()
+            .filter(|section| section["page"] == json!(page))
+            .map(|section| section["title"].as_str().unwrap_or(""))
+            .collect();
+        assert_eq!(titles, ["Supply", "LED"]);
+
+        // A value changed: the formula follows, the test fails and says so
+        let vs = line(&answer, "Vs")["id"].clone();
+        let answer = set(
+            &app,
+            json!({ "variables": [{ "id": vs, "input": "1.5 V" }] }),
+        )
+        .await;
+        assert_eq!(line(&answer, "R")["result"]["text"], json!("-25 Ω"));
+        assert_eq!(line(&answer, "Check")["result"]["test"], json!(false));
+
+        // A formula that reads a line not made yet says so, and is calculated once it is made
+        let answer = set(
+            &app,
+            json!({ "variables": [{ "home": page, "name": "LED/P", "input": "If * Vf * k" }] }),
+        )
+        .await;
+        assert!(
+            line(&answer, "P")["result"]["error"]
+                .as_str()
+                .is_some_and(|words| words.contains('k')),
+            "{}",
+            line(&answer, "P")["result"]
+        );
+        let answer = set(
+            &app,
+            json!({ "variables": [{ "home": page, "name": "LED/k", "input": "2" }] }),
+        )
+        .await;
+        assert_eq!(line(&answer, "P")["result"]["text"], json!("80 mW"));
+    });
+}
+
+#[test]
+fn a_formula_drives_the_bricks_that_follow_it() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let page = variables_page(&app, "Sizes").await;
+        let answer = set(
+            &app,
+            json!({ "variables": [
+                { "home": page, "text": "unit = 8" },
+                { "home": page, "text": "gap = unit * 25" },
+            ] }),
+        )
+        .await;
+        let gap = line(&answer, "gap")["id"].clone();
+        let unit = line(&answer, "unit")["id"].clone();
+        assert_eq!(line(&answer, "gap")["value"], json!(200.0));
+
+        let version = describe(&app).await["version"].to_string();
+        let saved = post_changes(
+            &app,
+            &version,
+            json!([{ "op": "create", "ref": "a", "brick": plain(0, 0) }]),
+        )
+        .await;
+        assert_eq!(saved.status, StatusCode::OK);
+        let brick = saved.json()["ids"]["a"].as_i64().expect("an id");
+        let linked = send_json(
+            &app,
+            "POST",
+            "/v1/links",
+            &json!({ "set": [{ "brick": brick, "field": "width", "variable": gap }] }),
+        )
+        .await;
+        assert_eq!(linked.status, StatusCode::OK, "{:?}", linked.json());
+
+        // The value the formula reads changed: the brick follows the formula's result
+        set(
+            &app,
+            json!({ "variables": [{ "id": unit, "input": "12" }] }),
+        )
+        .await;
+        let width: f64 = board
+            .connect()
+            .query_row("SELECT width FROM brick WHERE id = ?1", [brick], |row| {
+                row.get(0)
+            })
+            .expect("the brick");
+        assert_eq!(width, 300.0);
+
+        // Used by: the objects that follow it, by page
+        let uses = request(
+            &app,
+            "GET",
+            &format!("/v1/variables/{gap}/bricks"),
+            &[],
+            Vec::new(),
+        )
+        .await
+        .json();
+        assert_eq!(uses["bricks"], json!([brick]));
+        assert_eq!(uses["pages"], json!([{ "page": 1, "count": 1 }]));
+    });
+}
+
+#[test]
+fn trials_and_the_curve_write_nothing() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let page = variables_page(&app, "LED and filter").await;
+        let answer = led(&app, page).await;
+        let (vs, r, check) = (
+            line(&answer, "Vs")["id"].as_i64().expect("Vs"),
+            line(&answer, "R")["id"].as_i64().expect("R"),
+            line(&answer, "Check")["id"].as_i64().expect("Check"),
+        );
+
+        // The slider being dragged: what follows, calculated
+        let tried = send_json(
+            &app,
+            "POST",
+            "/v1/variables/trial",
+            &json!({ "lines": [{ "id": vs, "input": "1 V" }] }),
+        )
+        .await;
+        assert_eq!(tried.status, StatusCode::OK, "{:?}", tried.json());
+        let results = &tried.json()["results"];
+        assert_eq!(results[r.to_string()]["text"], json!("-50 Ω"));
+        assert_eq!(results[check.to_string()]["test"], json!(false));
+
+        // A formula being typed, with a mistake: its words, and nothing changed
+        let tried = send_json(
+            &app,
+            "POST",
+            "/v1/variables/trial",
+            &json!({ "lines": [{ "id": r, "input": "(Vs - Vff) / If" }] }),
+        )
+        .await;
+        let words = tried.json()["results"][r.to_string()]["error"].clone();
+        assert!(
+            words.as_str().is_some_and(|words| words.contains("Vff")),
+            "{words}"
+        );
+        let answer = request(&app, "GET", "/v1/variables", &[], Vec::new())
+            .await
+            .json();
+        assert_eq!(line(&answer, "R")["result"]["text"], json!("150 Ω"));
+
+        // "Try a range": R against Vs from 3 V to 12 V, and the limit of the test that reads it
+        let curve = send_json(
+            &app,
+            "POST",
+            "/v1/variables/curve",
+            &json!({ "line": r, "of": vs, "from": 3, "to": 12, "count": 10 }),
+        )
+        .await;
+        assert_eq!(curve.status, StatusCode::OK, "{:?}", curve.json());
+        let curve = curve.json();
+        let points = curve["points"].as_array().expect("points");
+        assert_eq!(points.len(), 10);
+        assert_eq!(points[0][0], json!(3.0));
+        assert_eq!(points[0][1], json!(50.0));
+        assert_eq!(points[9][1], json!(500.0));
+        assert_eq!(curve["unit"], json!("Ω"));
+        assert_eq!(curve["xUnit"], json!("V"));
+        assert_eq!(curve["at"], json!(5.0));
+    });
+}
+
+#[test]
+fn names_are_per_page_and_a_deleted_page_comes_back_with_its_links() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let first = variables_page(&app, "Arm").await;
+        let second = variables_page(&app, "Frame").await;
+        let answer = set(
+            &app,
+            json!({ "variables": [
+                { "home": first, "text": "L = 300 mm" },
+                { "home": second, "text": "L = 2 m" },
+                { "home": second, "text": "total = Arm.L + L" },
+            ] }),
+        )
+        .await;
+        let total = answer["variables"]
+            .as_array()
+            .expect("variables")
+            .iter()
+            .find(|variable| variable["line"] == json!("total"))
+            .expect("total");
+        // Shown in the unit of its first term
+        assert_eq!(total["result"]["text"], json!("2300 mm"));
+
+        // The same name twice on one page is refused
+        let refused = send_json(
+            &app,
+            "POST",
+            "/v1/variables",
+            &json!({ "variables": [{ "home": first, "text": "L = 4 mm" }] }),
+        )
+        .await;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+
+        // What uses the first page: a formula of the other
+        let uses = request(
+            &app,
+            "GET",
+            &format!("/v1/pages/{first}/uses"),
+            &[],
+            Vec::new(),
+        )
+        .await
+        .json();
+        assert_eq!(uses, json!({ "lines": 1, "objects": 0, "formulas": 1 }));
+
+        // Deleted: the formula says what was deleted; given back, it reads it again
+        let deleted = send_json(&app, "DELETE", &format!("/v1/pages/{first}"), &json!({})).await;
+        assert_eq!(deleted.status, StatusCode::OK, "{:?}", deleted.json());
+        let page = deleted.json()["page"].clone();
+        let page = if page.is_null() { deleted.json() } else { page };
+        let after = request(&app, "GET", "/v1/variables", &[], Vec::new())
+            .await
+            .json();
+        assert!(
+            line(&after, "total")["result"]["error"]
+                .as_str()
+                .is_some_and(|words| words.contains("L was deleted")),
+            "{}",
+            line(&after, "total")["result"]
+        );
+        let given = send_json(&app, "POST", "/v1/pages", &page).await;
+        assert_eq!(given.status, StatusCode::OK, "{:?}", given.json());
+        let after = request(&app, "GET", "/v1/variables", &[], Vec::new())
+            .await
+            .json();
+        assert_eq!(line(&after, "total")["result"]["text"], json!("2300 mm"));
+    });
+}
+
+#[test]
+fn a_test_over_a_range_lists_the_cases_that_fail() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let page = variables_page(&app, "Theorems").await;
+        let answer = set(
+            &app,
+            json!({ "variables": [
+                { "home": page, "name": "N", "input": "45" },
+                { "home": page, "name": "euler", "input": "isprime(n^2 + n + 41), n = 0..N" },
+            ] }),
+        )
+        .await;
+        let result = &line(&answer, "euler")["result"];
+        assert_eq!(result["test"], json!(false));
+        assert_eq!(result["text"], json!("False from n = 40"));
+        assert_eq!(result["cases"], json!(46));
+        assert_eq!(result["from"], json!(0));
+        assert_eq!(result["letter"], json!("n"));
+        assert_eq!(result["first"], json!(40));
+        // 40² + 40 + 41 = 41², 41² + 41 + 41 = 41 × 43, 44² + 44 + 41 = 43 × 47
+        assert_eq!(result["fails"], json!([40, 41, 44]));
+    });
+}
+
+#[test]
+fn a_project_without_variables_gets_no_page() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let body = describe(&app).await;
+        let pages = body["notebook"]["pages"].as_array().expect("pages");
+        assert_eq!(pages.len(), 1);
+        assert_eq!(pages[0]["kind"], json!("whiteboard"));
+    });
+}
+
+#[test]
+fn the_variables_of_before_go_to_one_page_their_groups_sections() {
+    let board = TempBoard::new();
+
+    // A project of before: variables with groups and without, no variables page yet
+    serve(&board, async |app| {
+        describe(&app).await;
+    });
+    {
+        let connection = board.connect();
+        connection
+            .execute_batch(
+                "INSERT INTO variable (name, kind, number, ord) VALUES ('Radius', 1, 12, 0);
+                 INSERT INTO variable (name, kind, number, ord) VALUES ('Space/Gap', 1, 8, 1);
+                 INSERT INTO variable (name, kind, number, ord) VALUES ('Space/Pad', 1, 16, 2);",
+            )
+            .expect("variables of before");
+    }
+
+    serve(&board, async |app| {
+        let body = describe(&app).await;
+        let pages = body["notebook"]["pages"].as_array().expect("pages");
+        assert_eq!(pages[0]["title"], json!("Variables"));
+        assert_eq!(pages[0]["kind"], json!("variables"));
+        let home = pages[0]["id"].clone();
+        let titles: Vec<&str> = body["variableSections"]
+            .as_array()
+            .expect("sections")
+            .iter()
+            .map(|section| section["title"].as_str().unwrap_or("?"))
+            .collect();
+        assert_eq!(titles, ["", "Space"]);
+        for variable in body["variables"].as_array().expect("variables") {
+            assert_eq!(variable["home"], home, "{variable}");
+        }
+    });
+
+    // Opened again: nothing more made
+    serve(&board, async |app| {
+        let body = describe(&app).await;
+        let made = body["notebook"]["pages"]
+            .as_array()
+            .expect("pages")
+            .iter()
+            .filter(|page| page["kind"] == json!("variables"))
+            .count();
+        assert_eq!(made, 1);
+    });
+}
+
+#[test]
+fn a_thousand_lines_are_set_and_changed_quickly() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let page = variables_page(&app, "Long").await;
+        let mut lines = vec![json!({ "home": page, "text": "x0 = 1 mm" })];
+        for n in 1..1000 {
+            lines.push(json!({ "home": page, "text": format!("x{n} = x{} * 1.001", n - 1) }));
+        }
+        let started = std::time::Instant::now();
+        let answer = set(&app, json!({ "variables": lines })).await;
+        let made = started.elapsed();
+        let first = line(&answer, "x0")["id"].clone();
+        let started = std::time::Instant::now();
+        let answer = set(
+            &app,
+            json!({ "variables": [{ "id": first, "input": "2 mm" }] }),
+        )
+        .await;
+        let changed = started.elapsed();
+        eprintln!("1000 lines: made in {made:?}, a change in {changed:?}");
+        assert!(line(&answer, "x999")["result"]["text"].is_string());
+        // Generous, for a debug build: the figures are printed for the record
+        assert!(changed.as_millis() < 3000, "{changed:?}");
+    });
+}
+
+#[test]
+fn a_colour_line_moved_then_its_page_deleted_comes_back() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let brand = variables_page(&app, "Brand").await;
+        let tokens = variables_page(&app, "Tokens").await;
+        let answer = set(
+            &app,
+            json!({ "variables": [{ "name": "Main", "kind": "colour", "value": "#7C3AED", "home": brand }] }),
+        )
+        .await;
+        let main = line(&answer, "Main")["id"].clone();
+        set(
+            &app,
+            json!({ "variables": [{ "id": main, "home": tokens }] }),
+        )
+        .await;
+        let colour = line(&answer, "Main")["colour"]
+            .as_i64()
+            .expect("its colour");
+        let mut brick = plain(0, 0);
+        brick["fill"] = json!(colour);
+        let version = describe(&app).await["version"].to_string();
+        let saved = post_changes(
+            &app,
+            &version,
+            json!([{ "op": "create", "ref": "a", "brick": brick }]),
+        )
+        .await;
+        assert_eq!(saved.status, StatusCode::OK, "{:?}", saved.json());
+        let deleted = send_json(&app, "DELETE", &format!("/v1/pages/{tokens}"), &json!({})).await;
+        assert_eq!(deleted.status, StatusCode::OK, "{:?}", deleted.json());
+        let body = deleted.json();
+        eprintln!("deleted: {}", body["lines"]);
+        let given = send_json(&app, "POST", "/v1/pages", &body).await;
+        assert_eq!(given.status, StatusCode::OK, "{:?}", given.json());
+        let after = request(&app, "GET", "/v1/variables", &[], Vec::new())
+            .await
+            .json();
+        assert_eq!(line(&after, "Main")["home"], json!(tokens));
+    });
+}

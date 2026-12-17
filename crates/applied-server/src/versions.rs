@@ -17,7 +17,7 @@ use axum::Router;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 
-use crate::db::{DbError, migrate, next_value, open};
+use crate::db::{DbError, migrate, next_board_version, open};
 use crate::http::{App, lock};
 
 /// The longest name a version may have, in characters.
@@ -316,8 +316,9 @@ pub fn go_back(app: &App, id: i64) -> Result<Value, DbError> {
 
 // The tables of the project that a version does not replace: the list of versions (the project's,
 // not the copy's of then), the migrations applied, and meta, merged apart: its counters
-// (board_version and the `_seq`s) never go back, so an id, a revision or a version handed out
-// after the version was saved is never handed out again (the pages keep assets by revision)
+// (board_version, the `_seq`s and the `_rev`s) never go back, so an id, a revision or a version
+// handed out after the version was saved is never handed out again (the pages keep assets by
+// revision, the prefabs' pictures too)
 const KEPT_TABLES: [&str; 3] = ["project_version", "schema_migrations", "meta"];
 
 /// copy_over
@@ -387,18 +388,20 @@ fn copy_tables(connection: &Connection) -> Result<(), DbError> {
         )?;
     }
 
-    // The settings of meta are the version's; its counters, the larger of the two
+    // The settings of meta are the version's; its counters, the larger of the two, and the
+    // revisions one more, as what they number is not what it was
     transaction.execute_batch(
         "UPDATE main.meta SET value = max(value, (SELECT value FROM kept.meta WHERE key = main.meta.key))
-           WHERE (key = 'board_version' OR key LIKE '%\\_seq' ESCAPE '\\')
+           WHERE (key = 'board_version' OR key LIKE '%\\_seq' ESCAPE '\\' OR key LIKE '%\\_rev' ESCAPE '\\')
              AND key IN (SELECT key FROM kept.meta);
+         UPDATE main.meta SET value = value + 1 WHERE key LIKE '%\\_rev' ESCAPE '\\';
          INSERT INTO main.meta (key, value)
            SELECT key, value FROM kept.meta
-           WHERE NOT (key = 'board_version' OR key LIKE '%\\_seq' ESCAPE '\\')
+           WHERE NOT (key = 'board_version' OR key LIKE '%\\_seq' ESCAPE '\\' OR key LIKE '%\\_rev' ESCAPE '\\')
            ON CONFLICT (key) DO UPDATE SET value = excluded.value;",
     )?;
 
-    let version = next_value(&transaction, "board_version")?;
+    let version = next_board_version(&transaction)?;
     transaction.execute("UPDATE main.board SET version = ?1", [version])?;
     transaction.commit()
 }

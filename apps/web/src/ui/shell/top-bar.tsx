@@ -4,15 +4,15 @@
 // Redo), its middle the path of the page shown (its folders, the pages above it, then its title,
 // the pages above clickable to open them). A panel hidden leaves its button at the end it was on
 // (docs/specs/layers-and-modes.md, item 11). Everything else lives next to what it acts on, or in
-// Ctrl+K. Its last button plays the screens (docs/specs/variables-and-prefabs.md, item 34). A path too long for the bar folds the names between its ends into "…", which lists them (docs/specs/top-bar-path.md,
+// Ctrl+K. Play is there only in Advanced while the
+// inspector, whose header has it, is hidden (docs/specs/variables-and-prefabs.md, item 34). A path too long for the bar folds the names between its ends into "…", which lists them (docs/specs/top-bar-path.md,
 // page-tree-nesting.md).
 import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react';
 import { DEFAULT_PAGE_TITLE } from '@applied/contracts/title';
 import { BackIcon, ForwardIcon, ListsIcon, RedoIcon, UndoIcon } from '../icons.js';
 import { ListMenu } from '../list-menu.js';
 import { PageIcon } from '../page-icon.js';
-import { InspectorButton } from './panel-buttons.js';
-import { PlayIcon } from './play-icons.js';
+import { InspectorButton, PlayButton } from './panel-buttons.js';
 import { FolderIcon } from './tree-icons.js';
 import './top-bar.css';
 
@@ -28,7 +28,8 @@ import './top-bar.css';
  *     then are in their own headers, not here)
  *   - canBack, canForward: whether Back and Forward lead somewhere
  *   - onTree, onBack, onForward, onUndo, onRedo, onInspector: what each button runs
- *   - onPlay: Play pressed, from the screen selected or the page's first one
+ *   - onPlay: Play pressed, from the screen selected or the page's first one; left out in
+ *     Simplified, and while the inspector's header has the button
  */
 export interface TopBarProps {
   folders: readonly string[];
@@ -99,7 +100,7 @@ export function TopBar(props: TopBarProps): ReactElement {
       {!props.inspectorShown && (
         <InspectorButton className="top-bar-button" shown={false} press={props.onInspector} />
       )}
-      {props.onPlay && button('Play (Ctrl+Alt+P)', <PlayIcon />, props.onPlay)}
+      {props.onPlay && <PlayButton className="top-bar-button" press={props.onPlay} />}
     </header>
   );
 }

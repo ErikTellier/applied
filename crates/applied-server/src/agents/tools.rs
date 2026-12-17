@@ -162,7 +162,11 @@ pub fn create_page_tool(connection: &Connection, args: &Value) -> ToolResult {
             )
             .map_err(super::ToolError::from)?,
     };
-    let body = json!({ "section": section, "title": title, "parent": parent });
+    let kind = args
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or("whiteboard");
+    let body = json!({ "section": section, "title": title, "parent": parent, "kind": kind });
     let made = match create_page(connection, &body)? {
         Ok(made) => made,
         Err(refused) => return refuse(refused.message),
@@ -172,12 +176,16 @@ pub fn create_page_tool(connection: &Connection, args: &Value) -> ToolResult {
         connection,
         "create_page",
         Some(id),
-        &format!("Made the whiteboard “{title}”"),
+        &if kind == "variables" {
+            format!("Made the variables page “{title}”")
+        } else {
+            format!("Made the whiteboard “{title}”")
+        },
         &json!({ "pages": [{ "op": "delete_page", "id": id }] }),
     )?;
 
     Ok(json!({
-        "page": id, "title": title, "section": section, "parent": parent,
+        "page": id, "title": title, "section": section, "parent": parent, "kind": kind,
     }))
 }
 

@@ -63,7 +63,13 @@ export function toggleMode(): void {
   setMode(mode() === 'advanced' ? 'simplified' : 'advanced');
 }
 
-const subscribe = (listener: () => void): (() => void) => {
+/**
+ * onMode
+ *
+ * Args:    listener: called each time the mode changes
+ * Returns: what stops it
+ */
+export const onMode = (listener: () => void): (() => void) => {
   listeners.add(listener);
 
   return () => {
@@ -76,4 +82,4 @@ const subscribe = (listener: () => void): (() => void) => {
  *
  * Returns: whether the app is in Simplified; the component is drawn again when that changes
  */
-export const useSimplified = (): boolean => useSyncExternalStore(subscribe, mode) === 'simplified';
+export const useSimplified = (): boolean => useSyncExternalStore(onMode, mode) === 'simplified';

@@ -153,6 +153,7 @@ fn describes_the_board_version_count_bounds_its_chunks_row_by_row() {
                 "notebook",
                 "colours",
                 "variables",
+                "variableSections",
                 "remarksRev",
                 "prefabRev"
             ]
@@ -163,10 +164,12 @@ fn describes_the_board_version_count_bounds_its_chunks_row_by_row() {
         assert_eq!(body["pageThumbs"], json!([]));
 
         // Its ETag names the state: version.seq.baked.preview.title.thumbnail.notebook.colours.prefabs (a
-        // new project's notebook written once, no colour of its own)
+        // new project's notebook written once, no colour of its own; the prefabs' revision starts at
+        // random in a new file, as its versions do)
+        let prefabs = &body["prefabRev"];
         assert_eq!(
             answer.header("etag"),
-            Some(format!("\"{version}.0.0.0.0.0.1.0.0\"").as_str())
+            Some(format!("\"{version}.0.0.0.0.0.1.0.{prefabs}\"").as_str())
         );
     });
 }

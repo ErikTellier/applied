@@ -205,6 +205,8 @@ export class BoardRenderer {
   readonly stats: RenderStats;
   private view: View;
   private frame: number | undefined;
+  // Whether bricks baked during a gesture wait for its end to leave the live layer
+  private settleLater = false;
   // Once PixiJS is initialised: frames are drawn, the host's size followed
   private ready = false;
   private observer: ResizeObserver | undefined;
@@ -363,6 +365,9 @@ export class BoardRenderer {
   // The description's poll: its timer, and whether a request is out
   private syncTimer: number | undefined;
   private syncing = false;
+  /** Called once chunks held were baked again, by another page or an agent: their bricks may have
+   * moved under the pointer. */
+  onBaked: () => void = () => undefined;
   private previewRev: number;
   // The preview tiles, cut from the atlas once it arrives; whether it came, or failed
   private readonly tiles = new Map<string, Sprite>();
@@ -612,13 +617,15 @@ export class BoardRenderer {
   /**
    * pixelAt
    *
-   * Args:    point: a point of the board, in CSS pixels from its top-left corner
+   * Args:    point: a point of the board, in CSS pixels from its top-left corner; text: whether
+   *          what is there has a text, which the canvas lacks while the browser draws the texts
    * Returns: the colour drawn there, 0xRRGGBBFF, the board's own background where nothing is;
    *          undefined before the first frame or outside the canvas
-   * Purpose: the pipette where the browser has no EyeDropper (docs/specs/variables-and-prefabs.md,
-   *          item 8): the stage drawn and read in the same task, as the drawing buffer is not kept
+   * Purpose: the pipette (docs/specs/variables-and-prefabs.md, item 8): the stage drawn and read in
+   *          the same task, as the drawing buffer is not kept. Over a text the browser draws, the
+   *          GPU draws it for the read, then the frame without it, the one shown
    */
-  pixelAt(point: Point): number | undefined {
+  pixelAt(point: Point, text: boolean): number | undefined {
     const viewport = this.viewport;
 
     if (
@@ -631,7 +638,20 @@ export class BoardRenderer {
       return undefined;
     }
 
-    this.renderStage(viewport);
+    const lettered = text && this.htmlTexts?.mode === 'html';
+
+    if (lettered) {
+      this.gpuTexts = true;
+
+      try {
+        this.draw();
+      } finally {
+        this.gpuTexts = false;
+      }
+    } else {
+      this.renderStage(viewport);
+    }
+
     const context = this.gl.gl;
     const ratio = this.gl.resolution;
     const x = Math.floor(point.x * ratio);
@@ -639,6 +659,10 @@ export class BoardRenderer {
     const read = new Uint8Array(4);
     context.readPixels(x, y, 1, 1, context.RGBA, context.UNSIGNED_BYTE, read);
     const [r = 0, g = 0, b = 0, a = 0] = read;
+
+    if (lettered) {
+      this.draw();
+    }
 
     if (a === 0) {
       return ((this.background << 8) | 0xff) >>> 0;
@@ -1081,6 +1105,14 @@ export class BoardRenderer {
   // The live bricks whose change is baked leave the live layer, once every chunk is on the GPU
   // at the revision the description gives it
   private settle(): void {
+    // A gesture holds the bricks it moves by their keys, and a brick made here changes key as it
+    // leaves the layer: they all stay in it until the gesture ends (the next frame drawn then)
+    this.settleLater = this.selection.busy;
+
+    if (this.settleLater) {
+      return;
+    }
+
     const swapped = this.board.chunks.every(
       (chunk) => this.loadedRevs.get(chunkKey(chunk.cx, chunk.cy)) === chunk.rev,
     );
@@ -1219,6 +1251,11 @@ export class BoardRenderer {
       this.requestFrame();
     }
 
+    // A gesture over: the bricks it kept in the live layer may leave it
+    if (this.settleLater && !this.selection.busy) {
+      this.settle();
+    }
+
     this.uploadArrived();
     // The text being written is the field's, not drawn
     this.live.edited = this.selection.editing;
@@ -1239,6 +1276,7 @@ export class BoardRenderer {
     this.selection.drawnVersion = this.selection.version;
     this.textEditor?.update(main, viewport);
     this.brickFont?.pages.nextFrame();
+    this.brickFont?.pages.makeRoom();
     const drawn = this.placePass(viewport);
     // The glyphs the pass asked for, sent at once (docs/specs/typography.md)
     this.brickFont?.atlas.flush();
@@ -1460,7 +1498,8 @@ export class BoardRenderer {
       }) ?? 0;
     const drawingShown = this.drawDrawing(viewport);
     const liveStrokesShown = this.drawLiveStrokes(viewport);
-    const squares = scale >= SQUARES_MIN_SCALE ? work.squares : [];
+    const detailed = scale >= SQUARES_MIN_SCALE;
+    const squares = detailed ? work.squares : [];
     const imageDraws = this.images.update(
       squares,
       this.live,
@@ -1512,7 +1551,9 @@ export class BoardRenderer {
 
     // The boxes whose background is blurred: the texts under them are then the GPU's, which alone can
     // blur them
-    const glass = (this.effects?.pickGlass(squares, this.live, this.view, viewport) ?? 0) > 0;
+    const glass =
+      (this.effects?.pickGlass(detailed ? squares : undefined, this.live, this.view, viewport) ??
+        0) > 0;
 
     if (glass && !this.backdropAsked) {
       this.askBackdrop();
@@ -1521,7 +1562,10 @@ export class BoardRenderer {
     const blurred = glass && this.backdrop?.ready === true;
     this.blurred = blurred;
 
-    if (!this.fontAsked && (this.texts.wanted(this.view.scale) || this.selection.editing)) {
+    if (
+      !this.fontAsked &&
+      (this.texts.wanted(this.view.scale, this.live) || this.selection.editing)
+    ) {
       void this.askFont();
     }
 
@@ -1581,7 +1625,8 @@ export class BoardRenderer {
     this.stats.drawnTexts = texts.drawn + liveTexts;
 
     return {
-      more: texts.pending,
+      // A glyph that found no room has some made as the next frame begins
+      more: texts.pending || this.brickFont?.pages.short === true,
       calls:
         (gridShown ? 1 : 0) +
         (drawnTiles > 0 ? 1 : 0) +
@@ -2043,13 +2088,23 @@ export class BoardRenderer {
   // The arrived chunks to the GPU, as a game streams its world: as many as fit in UPLOAD_BUDGET_MS
   // of this frame, one at least; each buffer uploaded here, timed, rather than at the render
   private uploadArrived(): void {
+    if (this.arrived.length > 0 && this.uploadSome()) {
+      // The frames and the halo of the bricks another page moved, drawn where they are now
+      this.overlay.again();
+      this.onBaked();
+    }
+  }
+
+  // Those uploaded within the frame's budget; gives whether one replaced a chunk held
+  private uploadSome(): boolean {
     const start = performance.now();
+    let replaced = false;
 
     do {
       const next = this.arrived.shift();
 
       if (!next) {
-        return;
+        return replaced;
       }
 
       this.loading.delete(next.key);
@@ -2067,6 +2122,7 @@ export class BoardRenderer {
       }
 
       // A chunk baked again replaces its older bytes
+      replaced ||= this.meshes.has(next.key);
       this.dropChunk(next.key);
       const { instances, ids, texts, order, byId } = next.chunk;
 
@@ -2150,6 +2206,8 @@ export class BoardRenderer {
         instances.byteLength + order.byteLength + frameBytes + strokeBytes + effectBytes;
       this.settle();
     } while (performance.now() - start < UPLOAD_BUDGET_MS);
+
+    return replaced;
   }
 
   // A chunk's strokes' meshes, their buffers uploaded now: the pens' after the bricks, the

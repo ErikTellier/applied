@@ -120,6 +120,9 @@ const PLAIN_ARROW = {
   name: '',
 };
 
+// A brick's state under what Play lays over it: its live state, or its baked copy alone, or nothing
+type Under = { kind: 'live'; fields: BrickFields | null } | { kind: 'baked' } | { kind: 'none' };
+
 /**
  * HiddenIds
  *
@@ -147,6 +150,8 @@ export class BoardEditor {
   private readonly held = new Set<string>();
   // The bricks held, whose text is open: they stay in the live layer, even once baked
   private readonly pinned = new Set<string>();
+  // The bricks Play draws otherwise than the board has them (lay), with what is under
+  private readonly laid = new Map<string, Under>();
   // The ids the API gave the bricks created here, by their references
   private readonly identified = new Map<string, number>();
   // And the references they were created by, by their ids
@@ -221,6 +226,13 @@ export class BoardEditor {
       {
         stateOf: (key) => {
           const brick = this.layer.get(key);
+          const under = this.laid.get(key);
+
+          // What Play lays over a brick is never sent
+          if (brick && under?.kind === 'live') {
+            return { id: brick.id, fields: this.sentFields(under.fields) };
+          }
+
           // A brick gliding is saved at its place, not where it is drawn
           const final = this.glide?.items.get(key);
           return brick
@@ -229,6 +241,7 @@ export class BoardEditor {
         },
         arrowChangeOf: (key) => this.arrowChangeOf(key),
         partOf: (key) => this.prefabs.pendingOf(key),
+        linksOf: (key) => this.prefabs.linksOf(key),
         saved: (keys, seq, ids) => {
           this.lost = false;
           this.saved(keys, seq, ids);
@@ -309,7 +322,15 @@ export class BoardEditor {
       return brick.fields ?? undefined;
     }
 
-    return key.startsWith('#') ? this.layer.bakedFields(Number(key.slice(1))) : undefined;
+    if (!key.startsWith('#')) {
+      return undefined;
+    }
+
+    // A brick created here keeps its reference in the live layer until it is baked: its id finds
+    // it there too
+    const id = Number(key.slice(1));
+    const live = this.layer.byIdOf(id);
+    return live ? (live.fields ?? undefined) : this.layer.bakedFields(id);
   }
 
   /**
@@ -749,13 +770,15 @@ export class BoardEditor {
   /**
    * hold
    *
-   * Args:    key: a brick's key in the live layer
+   * Args:    name: a brick's key, its reference or keyOf(its id)
    * Returns: whether the page holds the brick
    * Purpose: the brick drawn from the live layer (its baked copy hidden) without a change to
    * save, so its drawn text may be left out while it is edited (docs/specs/text-editing.md); it
    * stays there until released, even once its changes are baked
    */
-  hold(key: string): boolean {
+  hold(name: string): boolean {
+    const key = this.keyNow(name);
+
     if (this.layer.get(key)) {
       const held = this.fieldsOf(key) !== undefined;
 
@@ -782,11 +805,12 @@ export class BoardEditor {
   /**
    * release
    *
-   * Args:    key: a brick held
+   * Args:    name: a brick held, as it was given to hold()
    * Purpose: a brick held and never changed leaves the live layer, its baked copy shown again; a
    * changed one stays until its change is baked, as any
    */
-  release(key: string): void {
+  release(name: string): void {
+    const key = this.keyNow(name);
     this.pinned.delete(key);
 
     if (!this.held.delete(key)) {
@@ -922,15 +946,141 @@ export class BoardEditor {
    * carryPart
    *
    * Args:    from: the key of a brick deleted; to: the reference it is made again under
-   * Purpose: a brick of a copy made again by an undo is a brick of that copy again
+   * Purpose: a brick of a copy made again by an undo is a brick of that copy again, and any brick has
+   *          its links again
    */
   carryPart(from: string, to: string): void {
     const id = this.idOf(from);
-    const link = id === undefined ? undefined : this.prefabs.formerLinkOf(id);
+    const source =
+      this.prefabs.sourceOf(from, id) ??
+      (id === undefined ? undefined : this.prefabs.formerLinkOf(id)?.source);
 
-    if (link) {
-      this.prefabs.expect(to, link.source);
+    if (source !== undefined) {
+      this.prefabs.expect(to, source);
     }
+
+    if (id !== undefined) {
+      this.prefabs.expectLinks(to, id);
+    }
+  }
+
+  /**
+   * lay
+   *
+   * Args:    bricks: what Play shows otherwise than the board has it (docs/specs/variables-and-prefabs.md,
+   *          item 35), by key: `#id`, or a key of Play's own for a brick the board has not; null for one
+   *          not shown
+   * Purpose: drawn at the next frame, and nothing queued, recorded nor sent; what an earlier call laid
+   *          and this one does not is as the board has it again, so an empty map takes all of it away
+   */
+  lay(bricks: ReadonlyMap<string, BrickFields | null>): void {
+    const next = new Map<string, BrickFields | null>();
+
+    for (const [key, fields] of bricks) {
+      const live = key.startsWith('#') ? this.layer.byIdOf(Number(key.slice(1))) : undefined;
+      next.set(live?.key ?? key, fields);
+    }
+
+    for (const [key, under] of this.laid) {
+      if (next.has(key)) {
+        continue;
+      }
+
+      const was = this.fieldsOf(key);
+      this.laid.delete(key);
+
+      if (under.kind === 'live') {
+        this.layer.put(key, this.layer.get(key)?.id, under.fields, 0);
+      } else {
+        this.layer.remove(key);
+      }
+
+      this.touch(key);
+      this.passed(key, was, this.fieldsOf(key) ?? null);
+    }
+
+    for (const [key, fields] of next) {
+      const brick = this.layer.get(key);
+      const id = brick ? brick.id : key.startsWith('#') ? Number(key.slice(1)) : undefined;
+
+      if (!this.laid.has(key)) {
+        this.laid.set(
+          key,
+          brick
+            ? { kind: 'live', fields: brick.fields }
+            : { kind: id === undefined ? 'none' : 'baked' },
+        );
+      }
+
+      const was = this.fieldsOf(key);
+      this.layer.put(key, id, fields, 0);
+      this.touch(key);
+      this.passed(key, was, fields);
+    }
+
+    this.onChange();
+  }
+
+  /**
+   * isPrefab
+   *
+   * Args:    key: a frame's key
+   * Returns: whether it is a prefab's on the board, taken whole by a click
+   *          (docs/specs/variables-and-prefabs.md, Objective): the frame of a copy, one just made
+   *          here included, or of an original
+   */
+  isPrefab(key: string): boolean {
+    const id = this.idOf(key);
+
+    if (id !== undefined) {
+      if (this.prefabs.isCopyRoot(id) || this.prefabs.prefabOf(id) !== undefined) {
+        return true;
+      }
+
+      if (this.prefabs.linkOf(id)) {
+        return false;
+      }
+    }
+
+    if (this.prefabs.sourceOf(key, id) === undefined) {
+      return false;
+    }
+
+    // A part the server has not listed yet: the copy's frame is the one no other part holds
+    const frame = this.frameOf(key);
+    return frame === undefined || this.prefabs.sourceOf(frame, this.idOf(frame)) === undefined;
+  }
+
+  /**
+   * prefabMark
+   *
+   * Args:    key: a brick's key
+   * Returns: what it is of a prefab: its original's frame, a copy's frame, or a part of a copy;
+   *          undefined for any other brick
+   * Purpose: the overlay's violet and its label, which tell a copy from an original
+   */
+  prefabMark(key: string): 'original' | 'copy' | 'part' | undefined {
+    const id = this.idOf(key);
+
+    if (id !== undefined && this.prefabs.prefabOf(id) !== undefined) {
+      return 'original';
+    }
+
+    if (this.isPrefab(key)) {
+      return 'copy';
+    }
+
+    return this.prefabs.sourceOf(key, id) === undefined ? undefined : 'part';
+  }
+
+  /** The name of the prefab a copy's or an original's frame is of, undefined before it is known. */
+  prefabName(key: string): string | undefined {
+    const id = this.idOf(key);
+    const original =
+      id !== undefined && this.prefabs.prefabOf(id) !== undefined
+        ? id
+        : this.prefabs.sourceOf(key, id);
+    return original === undefined ? undefined : this.prefabs.nameOf(original);
   }
 
   // An original's brick changed by the page: the copies the page holds drawn following it at once,
@@ -950,7 +1100,8 @@ export class BoardEditor {
 
     for (const copy of copies) {
       const link = this.prefabs.linkOf(copy);
-      const key = keyOf(copy);
+      // A copy made here and not baked yet is in the live layer under its reference
+      const key = this.keyNow(keyOf(copy));
       const now = this.fieldsOf(key);
 
       if (!link || !now || this.queue.has(key)) {
@@ -1096,6 +1247,14 @@ export class BoardEditor {
       }
 
       const key = brick?.key ?? keyOf(change.id);
+
+      // Under what Play lays over it: seen once Play closes
+      if (brick && this.laid.has(key)) {
+        this.laid.set(key, { kind: 'live', fields: change.brick });
+        this.layer.put(key, change.id, brick.fields, change.seq);
+        continue;
+      }
+
       const was = this.fieldsOf(key);
       this.layer.put(key, change.id, change.brick, change.seq);
       this.noteOrder(change.brick?.order);
@@ -1141,7 +1300,8 @@ export class BoardEditor {
         brick.seq > 0 &&
         brick.seq <= baked &&
         !this.queue.has(brick.key) &&
-        !this.pinned.has(brick.key)
+        !this.pinned.has(brick.key) &&
+        !this.laid.has(brick.key)
       ) {
         this.layer.remove(brick.key);
         this.bases.delete(brick.key);
@@ -1165,6 +1325,23 @@ export class BoardEditor {
     const id = this.identified.get(key);
 
     return id === undefined || this.layer.get(key) ? undefined : keyOf(id);
+  }
+
+  /**
+   * keyNow
+   *
+   * Args:    key: an object's key: the reference it was created by, or `#id` (`a#id` for an arrow)
+   * Returns: the key the page holds it by now, the one a hit test gives: its key in the live layer
+   *          while it is there, `#id` once baked; the key given when the page has no other
+   */
+  keyNow(key: string): string {
+    if (key.startsWith('a#')) {
+      return this.arrows.byIdOf(Number(key.slice(2)))?.key ?? key;
+    }
+
+    return key.startsWith('#')
+      ? (this.layer.byIdOf(Number(key.slice(1)))?.key ?? key)
+      : (this.renamed(key) ?? key);
   }
 
   /**
@@ -1704,7 +1881,7 @@ export class BoardEditor {
       }
 
       if (created !== undefined) {
-        this.prefabs.sent(key);
+        this.prefabs.sent(key, created);
         this.layer.identify(key, created);
         this.identified.set(key, created);
         this.references.set(created, key);
@@ -1750,6 +1927,11 @@ export class BoardEditor {
       this.touch(key);
 
       if (!base || !brick) {
+        continue;
+      }
+
+      if (this.laid.has(key)) {
+        this.laid.set(key, base);
         continue;
       }
 

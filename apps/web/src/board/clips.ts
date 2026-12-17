@@ -410,7 +410,9 @@ export class ClipTable {
    *          ways for most
    */
   shiftOf(slot: number): { x: number; y: number } {
-    if (slot === 0 || !this.shifted) {
+    // A first scroll not worked out yet has shifted nothing so far: asked of the scrolls too, so the
+    // frame that draws it is told it
+    if (slot === 0 || (this.scrolling === 0 && !this.shifted)) {
       return NO_SHIFT;
     }
 

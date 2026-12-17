@@ -74,6 +74,8 @@ import {
   bricksWithin,
   FRAME_REACH_PX,
   MAX_SELECTED,
+  seenAt,
+  type Found,
   type FrameReach,
   type HitSource,
   type Met,
@@ -295,6 +297,10 @@ export interface SelectionEditor {
   hold: (key: string) => boolean;
   release: (key: string) => void;
   renamed?: (key: string) => string | undefined;
+  /** The key the page holds an object by now, from its reference or its `#id`. */
+  keyNow?: (key: string) => string;
+  /** Whether a frame is a prefab's copy or original (docs/specs/variables-and-prefabs.md). */
+  isPrefab?: (key: string) => boolean;
   /** A brick deleted made again under a reference: a brick of a prefab's copy stays one. */
   carryPart?: (from: string, to: string) => void;
   /** The arrows (docs/specs/arrows.md): one by key, the one whose line is within `reach` of a
@@ -531,9 +537,10 @@ export class Selection {
   connectable = true;
   /** Copies of the objects given, where they stand, on top, in the step open (the engine): the
    * keys of the copies of those given, arrows included (Alt and a drag,
-   * docs/specs/variables-and-prefabs.md, item 5); none when nothing could be copied. Without it,
-   * Alt and a drag only move. */
-  copier: ((keys: readonly string[]) => string[] | undefined) | undefined;
+   * docs/specs/variables-and-prefabs.md, item 5); none when nothing could be copied, the originals
+   * then dragged; 'refused' for what may not be copied (a prefab's copy's contents alone, item 26),
+   * the drag then dropped. Without it, Alt and a drag only move. */
+  copier: ((keys: readonly string[]) => string[] | 'refused' | undefined) | undefined;
   /** The free text and the arrow a quick connect just made: the text closed empty, both go. */
   connected: { brick: string; arrow: string } | undefined;
 
@@ -976,8 +983,43 @@ export class Selection {
       return arrow;
     }
 
-    const deepest = brickAt(this.source, input.board.x, input.board.y, this.reachOf(input))?.key;
-    return deepest === undefined || input.ctrl === true ? deepest : this.levelOf(deepest);
+    return this.takenFrom(this.seenBy(input), input.ctrl === true, true);
+  }
+
+  // What is seen under a pointer, a frame's inside included
+  private seenBy(input: PointerInput): Found | undefined {
+    return seenAt(this.source, input.board.x, input.board.y, this.reachOf(input));
+  }
+
+  // The brick a click takes where `seen` is on top: itself with `deep` (Ctrl), else at the level of
+  // the clicks; on a frame's empty inside, the prefab's copy or original it belongs to, if any.
+  // `leave` as levelOf has it
+  private takenFrom(seen: Found | undefined, deep: boolean, leave: boolean): string | undefined {
+    if (!seen) {
+      return undefined;
+    }
+
+    if (seen.hollow) {
+      return deep || !this.inPrefab(seen.key) ? undefined : this.levelOf(seen.key, leave);
+    }
+
+    return deep ? seen.key : this.levelOf(seen.key, leave);
+  }
+
+  // Whether a frame is a prefab's copy or original, or is held by one, below the frame entered: the
+  // empty inside of one entered is the empty board's
+  private inPrefab(frame: string): boolean {
+    for (
+      let at: string | undefined = frame;
+      at !== undefined && at !== this.inside;
+      at = this.editor.frameOf?.(at)
+    ) {
+      if (this.editor.isPrefab?.(at) === true) {
+        return true;
+      }
+    }
+
+    return false;
   }
 
   /**
@@ -987,7 +1029,8 @@ export class Selection {
    * Returns: the object a click there takes (docs/specs/variables-and-prefabs.md, item 1): the one
    *          just below the frame the clicks are inside, when it holds the brick; else the outermost
    *          frame holding it below a frame that lies on the page (whose children are taken, so that
-   *          a screen does not get in the way); else the brick itself. A frame entered that no longer
+   *          a screen does not get in the way); else the brick itself. A prefab's copy or original on
+   *          the page is taken itself: it would come apart otherwise. A frame entered that no longer
    *          holds the brick is left, unless `leave` is false (a hover changes nothing).
    */
   levelOf(deepest: string, leave = true): string {
@@ -997,36 +1040,30 @@ export class Selection {
       return deepest;
     }
 
-    // The frames holding it, from the innermost out
-    const chain: string[] = [];
+    // The frame entered itself (its border, its title) is taken as it is
+    if (this.inside === deepest) {
+      return deepest;
+    }
+
+    // Out through the frames holding it: the last one met, and the one before it. Nothing is
+    // allocated, as a hover asks this at each move
+    let outermost = deepest;
+    let below = deepest;
 
     for (let at = editor.frameOf(deepest); at !== undefined; at = editor.frameOf(at)) {
-      chain.push(at);
+      if (at === this.inside) {
+        return outermost;
+      }
+
+      below = outermost;
+      outermost = at;
     }
 
-    if (this.inside !== undefined) {
-      // The frame entered itself (its border, its title) is taken as it is
-      if (this.inside === deepest) {
-        return deepest;
-      }
-
-      const entered = chain.indexOf(this.inside);
-
-      if (entered === 0) {
-        return deepest;
-      }
-
-      if (entered > 0) {
-        return chain[entered - 1] ?? deepest;
-      }
-
-      if (leave) {
-        this.inside = undefined;
-      }
+    if (leave) {
+      this.inside = undefined;
     }
 
-    // Below the frame lying on the page: the outermost of the others
-    return chain.length >= 2 ? (chain[chain.length - 2] ?? deepest) : deepest;
+    return outermost !== deepest && editor.isPrefab?.(outermost) === true ? outermost : below;
   }
 
   // Whether a press lands inside a frame selected: on what it holds, or where its own inside is seen
@@ -1057,13 +1094,17 @@ export class Selection {
 
   // The drag under way carried on copies of what it moves: the originals put back where they
   // were, their copies made there and selected, the move's starts read again from them. Nothing
-  // happens when the editor cannot copy or nothing could be copied.
-  private copyForDrag(gesture: Extract<Gesture, { kind: 'move' }>): void {
+  // happens when the editor cannot copy or nothing could be copied. False when the copy is refused.
+  private copyForDrag(gesture: Extract<Gesture, { kind: 'move' }>): boolean {
     const keys = [...this.selected].filter((key) => !this.isLocked(key));
     const copies = keys.length > 0 ? this.copier?.(keys) : undefined;
 
+    if (copies === 'refused') {
+      return false;
+    }
+
     if (!copies || copies.length === 0) {
-      return;
+      return true;
     }
 
     gesture.click = undefined;
@@ -1073,6 +1114,7 @@ export class Selection {
     gesture.starts = starts;
     gesture.arrows = arrows;
     this.changed();
+    return true;
   }
 
   // The selection moved from this press on; a click without a move does what `click` says
@@ -1123,8 +1165,11 @@ export class Selection {
 
       // Alt and a drag: copies left where the originals stand, the copies moved
       // (docs/specs/variables-and-prefabs.md, item 5), in the drag's step
-      if (gesture.kind === 'move' && input.alt === true) {
-        this.copyForDrag(gesture);
+      if (gesture.kind === 'move' && input.alt === true && !this.copyForDrag(gesture)) {
+        this.gesture = { kind: 'none' };
+        this.editor.end?.();
+        this.changed();
+        return;
       }
 
       if (gesture.kind === 'move') {
@@ -1464,7 +1509,8 @@ export class Selection {
     }
 
     this.selected.clear();
-    this.add(keys);
+    // Each by the key the page holds it by, as a press gives it: `#id` finds a brick made here too
+    this.add(keys.map((key) => this.editor.keyNow?.(key) ?? key));
     this.changed();
   }
 
@@ -2054,6 +2100,11 @@ export class Selection {
       this.close();
     }
 
+    // The frame entered, made here and baked since: entered still, by its id
+    if (this.inside !== undefined) {
+      this.inside = this.editor.renamed?.(this.inside) ?? this.inside;
+    }
+
     for (const key of [...this.selected]) {
       if (isArrowKey(key)) {
         if (!this.editor.arrowOf?.(key)) {
@@ -2221,16 +2272,14 @@ export class Selection {
       return;
     }
 
-    const hit = brickAt(this.source, input.board.x, input.board.y, this.reachOf(input));
     // What a click would take there, outlined (docs/specs/variables-and-prefabs.md, item 3)
-    const taken =
-      hit === undefined ? undefined : input.ctrl === true ? hit.key : this.levelOf(hit.key, false);
+    const taken = this.takenFrom(this.seenBy(input), input.ctrl === true, false);
     let hovered = taken !== undefined && !this.selected.has(taken) ? taken : undefined;
     this.measureTo(input.alt === true ? taken : undefined);
 
     // No brick under the pointer: the brick hovered keeps its halo and its handles while the
     // pointer travels from it to one of them
-    if (!hit && this.hovered !== undefined && this.connector && input.alt !== true) {
+    if (taken === undefined && this.hovered !== undefined && this.connector && input.alt !== true) {
       const kept = this.editor.fieldsOf(this.hovered);
 
       if (

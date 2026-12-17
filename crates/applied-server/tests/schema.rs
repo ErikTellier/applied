@@ -2,7 +2,7 @@
 // apps/api's board.schema.int-spec.ts to SQLite: a brick's cell follows its top-left corner (the
 // server writes it, where PostgreSQL generated it), a cell's bricks are read through the index in
 // id order, a brick keeps within its limits, the board holds one row at most, its versions never
-// repeat, and the preview atlas is one row at most. The note's migration rebuilds the brick table
+// repeat, nor those of a file made again in its place, and the preview atlas is one row at most. The note's migration rebuilds the brick table
 // keeping its rows, its index and its ids (docs/specs/note.md); the label's migration gives every
 // arrow there an empty label at the middle and holds a label within its limits
 // (docs/specs/arrow-text.md). The colours' migration rebuilds it again for the diamond, every
@@ -252,6 +252,58 @@ fn never_gives_a_version_twice_even_once_emptied() {
     let second = board_version(&connection).expect("read").expect("a board");
 
     assert!(second > first);
+}
+
+// What a page reads under a version is kept by its browser for good, by its address
+#[test]
+fn a_file_made_again_in_anothers_place_takes_other_versions() {
+    let board = TempBoard::new();
+    let seeded = || {
+        let mut connection = board.migrated();
+        replace_bricks(&mut connection, &generate_bricks(5, 1), &[], &mut |_, _| {})
+            .expect("seed")
+            .version
+    };
+    let first = seeded();
+    // The same file seeded again goes on from its last version
+    assert_eq!(seeded(), first + 1);
+
+    for suffix in ["", "-wal", "-shm"] {
+        let mut name = board.path.as_os_str().to_os_string();
+        name.push(suffix);
+        let _ = std::fs::remove_file(name);
+    }
+
+    assert!(!board.path.exists());
+    let again = seeded();
+    assert!(![first, first + 1].contains(&again), "{first}, {again}");
+}
+
+// The new bricks take the ids of the old ones: they are not linked to what those were
+#[test]
+fn a_seed_leaves_no_link_nor_action_of_the_board_before() {
+    let board = TempBoard::new();
+    let mut connection = board.migrated();
+    let bricks = generate_bricks(5, 1);
+    replace_bricks(&mut connection, &bricks, &[], &mut |_, _| {}).expect("seed");
+    connection
+        .execute_batch(
+            "INSERT INTO brick_link (brick, field, variable) VALUES (1, 'fill', 1);
+             INSERT INTO brick_action (brick, event, action) VALUES (1, 0, 'back');
+             INSERT INTO play_start (page, brick) VALUES (1, 1);",
+        )
+        .expect("linked");
+
+    replace_bricks(&mut connection, &bricks, &[], &mut |_, _| {}).expect("seed");
+
+    for table in ["brick_link", "brick_action", "play_start"] {
+        let left: i64 = connection
+            .query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+                row.get(0)
+            })
+            .expect("a count");
+        assert_eq!(left, 0, "{table}");
+    }
 }
 
 #[test]

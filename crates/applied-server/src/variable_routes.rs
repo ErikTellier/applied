@@ -3,12 +3,12 @@
 // paints with and a colour changed on a whole page. Each write runs in one transaction of the
 // writer, so a variable changed and the bricks that follow it are one step for every page.
 //
-// A page's colours are counted once a change: the count, which reads every brick of the page, is
+// A page's colours are counted once a change: the count, which reads every chunk of the page, is
 // kept by the board's version and last change, so that the inspector asking again while nothing
 // changed costs nothing.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Bytes;
@@ -25,19 +25,15 @@ use crate::http::{
 };
 use crate::variables::{
     PaintKey, RecolourTo, STYLE_FIELD, link_counts, linked_bricks, links_of, page_colours,
-    painted_on_page, read_variables, recolour_page, set_links, set_variables,
+    painted_on_page, recolour_page, set_links, set_variables,
 };
 use applied_contracts::brick::parse_hex;
 
 type Asked = axum::extract::Query<HashMap<String, String>>;
 
-// The colours of the pages counted last: by region, the board's version and last change
-type Counted = HashMap<i64, ((i64, i64), Arc<Value>)>;
-
-fn counted() -> &'static Mutex<Counted> {
-    static COUNTED: OnceLock<Mutex<Counted>> = OnceLock::new();
-    COUNTED.get_or_init(Mutex::default)
-}
+/// The colours of the pages counted last: by region, the board's version and last change. Kept by the
+/// app, so another project opened in the same process never reads them.
+pub(crate) type CountedColours = HashMap<i64, ((i64, i64), Arc<Value>)>;
 
 /// routes
 ///
@@ -46,6 +42,9 @@ pub fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/v1/variables", get(variables_get).post(variables_post))
         .route("/v1/variables/{id}/bricks", get(variable_bricks))
+        .route("/v1/variables/trial", post(trial_post))
+        .route("/v1/variables/curve", post(curve_post))
+        .route("/v1/pages/{id}/uses", get(uses_get))
         .route("/v1/links", get(links_get).post(links_post))
         .route("/v1/pages/{id}/colours", get(colours_get))
         .route("/v1/pages/{id}/recolour", post(recolour_post))
@@ -93,16 +92,14 @@ async fn write<T: Send + 'static>(
 async fn variables_get(State(app): State<Arc<App>>) -> Answer {
     let found = blocking(move || {
         let connection = lock(&app.reader)?;
-        let variables: Vec<Value> = read_variables(&connection)?
-            .iter()
-            .map(crate::variables::Variable::json)
-            .collect();
+        let variables = crate::variables::variables_json(&connection)?;
+        let sections = crate::lines::sections_json(&connection)?;
         let links: serde_json::Map<String, Value> = link_counts(&connection)?
             .into_iter()
             .map(|(id, count)| (id.to_string(), json!(count)))
             .collect();
 
-        Ok(json!({ "variables": variables, "links": links }))
+        Ok(json!({ "variables": variables, "sections": sections, "links": links }))
     })
     .await?;
 
@@ -115,14 +112,13 @@ async fn variables_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
     let body = json_body(&body)?;
     let done = write(&app, move |connection| {
         let done = set_variables(connection, &body)?;
-        let variables: Vec<Value> = read_variables(connection)?
-            .iter()
-            .map(crate::variables::Variable::json)
-            .collect();
+        let variables = crate::variables::variables_json(connection)?;
 
         Ok(json!({
             "variables": variables,
+            "sections": crate::lines::sections_json(connection)?,
             "created": done.created,
+            "createdSections": done.sections,
             "seq": done.seq,
             "links": done.links.iter().map(|(brick, field, variable)| json!({ "brick": brick, "field": field, "variable": variable })).collect::<Vec<_>>(),
         }))
@@ -130,6 +126,63 @@ async fn variables_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
     .await?;
 
     ok(&done)
+}
+
+// Lines calculated without writing (docs/specs/formulas.md, step 2): `{ lines: [{ id, input }] }`
+// answered `{ results: { id: result } }`, for the lines given and every line they change
+async fn trial_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
+    let body = json_body(&body)?;
+    let lines = body
+        .get("lines")
+        .and_then(Value::as_array)
+        .cloned()
+        .ok_or_else(|| HttpError::new(400, "lines: a list of { id, input }"))?;
+    let found = blocking(move || {
+        let connection = lock(&app.reader)?;
+        let engine = crate::lines::Engine::load(&connection)?;
+
+        Ok(engine.trial(&lines))
+    })
+    .await?
+    .map_err(|message| HttpError::new(400, message))?;
+
+    ok(&found)
+}
+
+// "Try a range": `{ line, of, from, to, count? }`, answered by crate::lines::Engine::curve
+async fn curve_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
+    let body = json_body(&body)?;
+    let number = |key: &str| {
+        body.get(key)
+            .and_then(Value::as_f64)
+            .ok_or_else(|| HttpError::new(400, format!("{key}: a number")))
+    };
+    let (line, of) = (number("line")? as i64, number("of")? as i64);
+    let (from, to) = (number("from")?, number("to")?);
+    let count = body.get("count").and_then(Value::as_u64).unwrap_or(200) as usize;
+    let found = blocking(move || {
+        let connection = lock(&app.reader)?;
+        let engine = crate::lines::Engine::load(&connection)?;
+
+        Ok(engine.curve(line, of, from, to, count))
+    })
+    .await?
+    .map_err(|message| HttpError::new(400, message))?;
+
+    ok(&found)
+}
+
+// What uses a variables page's lines, asked before it is deleted: `{ lines, objects, formulas }`
+async fn uses_get(State(app): State<Arc<App>>, UrlPath(id): UrlPath<String>) -> Answer {
+    let id = integer(&id)?;
+    let found = blocking(move || {
+        let connection = lock(&app.reader)?;
+
+        crate::lines::uses_of_page(&connection, id)
+    })
+    .await?;
+
+    ok(&found)
 }
 
 // The bricks that use a variable, on a page when `?page=` is given: `{ bricks: [ids] }`
@@ -147,7 +200,18 @@ async fn variable_bricks(
             None => None,
         };
 
-        Ok(json!({ "bricks": linked_bricks(&connection, id, region)? }))
+        let bricks = linked_bricks(&connection, id, region)?;
+
+        // Of the whole project: by page too, for the inspector's "Used by"
+        if region.is_none() {
+            let pages: Vec<Value> = crate::variables::uses_by_page(&connection, &bricks)?
+                .into_iter()
+                .map(|(page, count)| json!({ "page": page, "count": count }))
+                .collect();
+            return Ok(json!({ "bricks": bricks, "pages": pages }));
+        }
+
+        Ok(json!({ "bricks": bricks }))
     })
     .await?;
 
@@ -276,14 +340,14 @@ async fn colours_get(
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
 
-        if let Some((known, value)) = lock(counted())?.get(&region)
+        if let Some((known, value)) = lock(&app.page_colours)?.get(&region)
             && *known == at
         {
             return Ok(Some(value.clone()));
         }
 
         let value = Arc::new(json!({ "colours": page_colours(&snapshot, region)? }));
-        lock(counted())?.insert(region, (at, value.clone()));
+        lock(&app.page_colours)?.insert(region, (at, value.clone()));
 
         Ok(Some(value))
     })

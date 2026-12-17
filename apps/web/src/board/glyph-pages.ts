@@ -13,6 +13,10 @@ export const PAGE_PX = 1024;
 /** The pages of the atlas. */
 export const PAGE_COUNT = 4;
 
+/** The frames after a repacking during which none is tried again: what still finds no room then is
+ * more than the pages hold, and the board rests. */
+export const REPACK_FRAMES = 60;
+
 /**
  * GlyphCell
  *
@@ -24,10 +28,11 @@ export interface GlyphCell {
   y: number;
 }
 
-// A page: its bytes (made when it is first filled), its shelf being filled, the frame it was last
+// A page: its bytes (made when it is first filled), whether no glyph lies on it, its shelf being filled, the frame it was last
 // used, how many pages had been emptied when it last was, and the rows not yet sent to the GPU
 interface Page {
   bytes: Uint8Array<ArrayBuffer> | undefined;
+  blank: boolean;
   shelfX: number;
   shelfY: number;
   shelfHeight: number;
@@ -52,6 +57,9 @@ export class GlyphPages {
   /** The pages met since it was last set to 0, a bit a page: what a text's glyphs lie on. */
   met = 0;
   private frame = 2;
+  // The misses already answered (makeRoom), and the frame the pages were last repacked
+  private answered = 0;
+  private repackedAt = -Infinity;
   private open = 0;
   private readonly pages: Page[];
 
@@ -63,6 +71,7 @@ export class GlyphPages {
   ) {
     this.pages = Array.from({ length: count }, () => ({
       bytes: undefined,
+      blank: true,
       shelfX: 0,
       shelfY: 0,
       shelfHeight: 0,
@@ -81,6 +90,38 @@ export class GlyphPages {
   /** A frame begins: the pages drawn two frames ago may be emptied. */
   nextFrame(): void {
     this.frame += 1;
+  }
+
+  /** Whether a glyph found no room since makeRoom() was last called: another frame is needed. */
+  get short(): boolean {
+    return this.missed !== this.answered;
+  }
+
+  /**
+   * makeRoom
+   *
+   * Purpose: called as a frame begins, after nextFrame(): when a glyph found no room and no page may
+   *          be emptied, all are. A few letters the texts on the screen share keep every page in use,
+   *          however full of glyphs nobody draws any more; written again, what is on the screen
+   *          takes its own room alone. Not again for REPACK_FRAMES
+   */
+  makeRoom(): void {
+    if (!this.short) {
+      return;
+    }
+
+    this.answered = this.missed;
+
+    if (this.roomy || this.frame - this.repackedAt < REPACK_FRAMES) {
+      return;
+    }
+
+    this.repackedAt = this.frame;
+    this.open = 0;
+
+    for (let i = 0; i < this.pages.length; i += 1) {
+      this.empty(i);
+    }
   }
 
   /**
@@ -136,7 +177,7 @@ export class GlyphPages {
   /** Whether a page is empty or may be emptied: a text that missed glyphs may find room. */
   get roomy(): boolean {
     for (const page of this.pages) {
-      if (page.bytes === undefined || page.used < this.frame - 1) {
+      if (page.blank || page.used < this.frame - 1) {
         return true;
       }
     }
@@ -197,7 +238,7 @@ export class GlyphPages {
     }
   }
 
-  // The page filled next: one never filled, else the least recently used but by the last two
+  // The page filled next: one with no glyph, else the least recently used but by the last two
   // frames, emptied
   private nextPage(): number | undefined {
     let found: number | undefined;
@@ -206,7 +247,7 @@ export class GlyphPages {
     for (let i = 0; i < this.pages.length; i += 1) {
       const page = this.pages[i];
 
-      if (page && page.bytes === undefined) {
+      if (page?.blank === true) {
         return i;
       }
 
@@ -216,10 +257,19 @@ export class GlyphPages {
       }
     }
 
-    const page = found === undefined ? undefined : this.pages[found];
+    if (found !== undefined) {
+      this.empty(found);
+    }
 
-    if (found === undefined || !page) {
-      return undefined;
+    return found;
+  }
+
+  // A page's glyphs gone, its solid patch laid again, whoever kept some told (stale, onEmptied)
+  private empty(index: number): void {
+    const page = this.pages[index];
+
+    if (!page) {
+      return;
     }
 
     this.emptied += 1;
@@ -228,13 +278,13 @@ export class GlyphPages {
     page.shelfX = 0;
     page.shelfY = 0;
     page.shelfHeight = 0;
+    page.used = 0;
+    page.blank = true;
     // All of it is sent again
     page.dirtyFrom = 0;
     page.dirtyTo = this.side;
     this.laySolid(page);
-    this.onEmptied(found);
-
-    return found;
+    this.onEmptied(index);
   }
 
   // A field laid on a page at its shelf's free x, or on a new shelf; undefined when it does not fit
@@ -270,6 +320,7 @@ export class GlyphPages {
     page.shelfY = y;
     this.write(page, field, width, height, x, y);
     page.used = this.frame;
+    page.blank = false;
     this.met |= 1 << index;
 
     return { page: index, x, y };

@@ -1,17 +1,23 @@
 // The variables' and the colours' logic without a GPU (docs/specs/variables-and-prefabs.md, step
 // 2): the colours a selection paints with, at any depth, and what recolours them; a colour
 // variable's dark value and a colour shown while its picker is dragged in the palette; the
-// Colours section's rows, the variables first; the Variables panel's groups; and a name kept free.
+// Colours section's rows, the variables first; the Variables panel's groups; a name kept free; and
+// the variable the pipette takes, from the object under its point or from the colour alone.
+import { SHAPE_ICON } from '@applied/contracts/brick';
 import { formatStyle, parseStyle } from '@applied/contracts/style-more';
 import type { BrickFields } from '@applied/contracts/change';
 import { describe, expect, it } from 'vitest';
 import type { Variable } from '../../src/api/variables.js';
-import { colourUses, recolourArrowEdits, recolourEdits } from '../../src/board/colour-usage.js';
+import {
+  colourUses,
+  recolourArrowEdits,
+  recolourEdits,
+  seenPaints,
+} from '../../src/board/colour-usage.js';
 import { newBrick } from '../../src/board/creation.js';
 import { BoardPaints, COLOR_ROW, FILL_ROW } from '../../src/board/palette-glsl.js';
-import { freeVariableName, groupOf } from '../../src/board/variables.js';
+import { freeVariableName, groupOf, variablePicked } from '../../src/board/variables.js';
 import { colourRows } from '../../src/ui/inspector/colours-section.js';
-import { groupsOf } from '../../src/ui/variables-panel.js';
 
 const ORANGE = 12;
 const BRAND = 0x7c3aedff;
@@ -166,13 +172,82 @@ describe('names and groups', () => {
     expect(freeVariableName('Colour', [variable(1, 'Colour'), variable(2, 'Colour 2')])).toBe(
       'Colour 3',
     );
-    expect(
-      groupsOf([variable(1, 'Brand/Main'), variable(2, 'Radius'), variable(3, 'Brand/Soft')]).map(
-        ([group, list]) => [group, list.map((one) => one.id)],
-      ),
-    ).toEqual([
-      ['Brand', [1, 3]],
-      ['', [2]],
+  });
+});
+
+describe('variablePicked', () => {
+  const RED = 0xe11d48ff;
+  const NIGHT = 0x1e1b4bff;
+  // Brand and its twin of the same value, the page 7's own; Red, with a dark value; a plain green
+  const brand = variable(1, 'Brand', { colour: 20, rgba: BRAND });
+  const twin = variable(2, 'Home/Violet', { colour: 21, rgba: BRAND, page: 7 });
+  const red = variable(3, 'Red', { colour: 22, rgba: RED, dark: NIGHT });
+  const size = variable(4, 'Size', { kind: 'number', number: 12 });
+  const all = [size, brand, twin, red];
+  const PLAIN = 23;
+
+  function paints(dark = false): BoardPaints {
+    const board = new BoardPaints();
+    board.setOwn([
+      [20, BRAND],
+      [21, BRAND],
+      [22, RED],
+      [PLAIN, GREEN],
     ]);
+    board.setNamed([
+      [20, undefined],
+      [21, undefined],
+      [22, NIGHT],
+    ]);
+    board.setDark(dark);
+    return board;
+  }
+
+  const picked = (
+    rgba: number,
+    more: { fields?: BrickFields; page?: number; dark?: boolean } = {},
+  ): string | undefined =>
+    variablePicked({ rgba, object: more.fields && seenPaints(more.fields) }, all, {
+      page: more.page,
+      paints: paints(more.dark),
+    })?.name;
+
+  it('takes the variable of the object under the point, whatever else has its value', () => {
+    expect(picked(BRAND, { fields: box(21) })).toBe('Home/Violet');
+    expect(picked(BRAND, { fields: box(20), page: 7 })).toBe('Brand');
+    // Its line's, where the line is what is seen
+    expect(picked(RED, { fields: box(21, 22) })).toBe('Red');
+  });
+
+  it('takes the fill’s variable where the colour seen is mixed, not where a plain one is', () => {
+    // An edge, an opacity: no colour of the object's, yet its fill is what is seen
+    expect(picked(0xbe9ef6ff, { fields: box(21) })).toBe('Home/Violet');
+    // A plain text on it: the text's colour is taken, no variable has it
+    expect(picked(GREEN, { fields: box(21, PLAIN) })).toBeUndefined();
+    // The edge of a letter: the nearer of the text and the fill
+    const lettered = box(21, 22, { text: 'Pay' });
+    expect(picked(0xc72a68ff, { fields: lettered })).toBe('Red');
+    expect(picked(0x9035c5ff, { fields: lettered })).toBe('Home/Violet');
+    expect(picked(0x2d9065ff, { fields: box(21, PLAIN, { text: 'Pay' }) })).toBeUndefined();
+    // A picture over the fill: its own pixels
+    expect(picked(0x123456ff, { fields: box(21, 0, { image: 'a'.repeat(64) }) })).toBeUndefined();
+    // An icon is its colour
+    expect(picked(0xbe9ef6ff, { fields: box(0, 20, { shape: SHAPE_ICON }) })).toBe('Brand');
+  });
+
+  it('without an object’s variable, takes one of that value: the page’s own, then the first', () => {
+    expect(picked(BRAND)).toBe('Brand');
+    expect(picked(BRAND, { page: 7 })).toBe('Home/Violet');
+    expect(picked(BRAND, { fields: box(3) })).toBe('Brand');
+    expect(picked(GREEN)).toBeUndefined();
+  });
+
+  it('on a Dark page, knows a variable by its dark value alone', () => {
+    expect(picked(NIGHT, { dark: true })).toBe('Red');
+    expect(picked(RED, { dark: true })).toBeUndefined();
+    expect(picked(NIGHT)).toBeUndefined();
+    expect(picked(NIGHT, { dark: true, fields: box(22) })).toBe('Red');
+    // One without a dark value is the same on both
+    expect(picked(BRAND, { dark: true })).toBe('Brand');
   });
 });

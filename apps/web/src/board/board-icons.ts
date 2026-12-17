@@ -29,6 +29,7 @@ import {
   Texture,
 } from 'pixi.js';
 import { parentAtIndex, type ChunkIcons } from './chunk-load.js';
+import type { ClipTable } from './clips.js';
 import { clippedFragment, clippedVertex, clipResources } from './clips-glsl.js';
 import { DEPTH_GLSL } from './depth.js';
 import { effectsOf, type Shade } from './effect-kinds.js';
@@ -299,6 +300,8 @@ export class BoardIcons {
   private worker: Worker | undefined;
   private nextId = 1;
   private readonly waiting = new Map<number, Waiting>();
+  // Where each slot of the frames is drawn: moved from where it lies by a scroll of Play
+  private clips: ClipTable | undefined;
   // The frame's view, for the walk: the visible rect from the origin, device pixels a unit
   private left = 0;
   private top = 0;
@@ -376,6 +379,7 @@ export class BoardIcons {
     this.bottom = rect.maxY - origin.y;
     this.pixels = scale * ratio;
     this.icons.count = 0;
+    this.clips = live.clips;
 
     if (this.shadows) {
       this.shadows.count = 0;
@@ -509,8 +513,10 @@ export class BoardIcons {
     const reach =
       half * Math.SQRT2 +
       (shadow === NO_SHADOW && drops.length === 0 ? 0 : SHADOW_REACH * Math.SQRT2);
-    const cx = x + width / 2;
-    const cy = y + height / 2;
+    // Where Play's scroll draws it (docs/specs/variables-and-prefabs.md, item 37)
+    const shift = this.clips?.shiftOf(clip);
+    const cx = x + width / 2 + (shift?.x ?? 0);
+    const cy = y + height / 2 + (shift?.y ?? 0);
 
     if (
       cx + reach < this.left ||

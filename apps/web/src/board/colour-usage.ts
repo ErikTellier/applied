@@ -3,11 +3,19 @@
 // own colour, the fills, gradients' stops and shadows of a look past the columns, and an arrow's
 // colour, over the selection and all it holds. A picture's colours are its own: its brick's fill is
 // left out. Pure: the engine reads the bricks and applies what these give.
-import { FIRST_BOARD_COLOR, SHAPE_ICON, SHAPE_IMAGE, SHAPE_STROKE } from '@applied/contracts/brick';
+import {
+  FIRST_BOARD_COLOR,
+  SHAPE_FRAME,
+  SHAPE_ICON,
+  SHAPE_IMAGE,
+  SHAPE_STROKE,
+  SHAPE_TEXT,
+} from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import { formatStyle, parseStyle, type StyleMore } from '@applied/contracts/style-more';
 import { arrowTarget } from './arrows.js';
 import type { ArrowEdit, BrickEdit } from './board-editor.js';
+import { readFills } from './fill-list.js';
 import { target } from './selection.js';
 
 /**
@@ -114,6 +122,60 @@ export function paintsOf(fields: BrickFields): PaintKey[] {
     seen.add(name);
     return fresh;
   });
+}
+
+/**
+ * SeenPaints
+ *
+ * Usage:  the colours of an object under a point, for the pipette: all it paints with, the one its
+ * body is drawn in (undefined where a picture or a gradient is seen, or nothing), and its text's when
+ * the two alone are mixed on the edges of its letters (an object seen through mixes others in).
+ */
+export interface SeenPaints {
+  paints: readonly PaintKey[];
+  body: PaintKey | undefined;
+  text?: PaintKey | undefined;
+}
+
+/**
+ * seenPaints
+ *
+ * Args:    fields: a brick's
+ * Returns: its colours, its text's, and its body's: its highest fill shown when that is a plain colour, or the
+ *          line's for what is drawn with one alone (a pencil's stroke, an icon, a free text)
+ */
+export function seenPaints(fields: BrickFields): SeenPaints {
+  const paints = paintsOf(fields);
+
+  if (fields.shape === SHAPE_STROKE || fields.shape === SHAPE_ICON || fields.shape === SHAPE_TEXT) {
+    return { paints, body: lineKey(fields.color) };
+  }
+
+  const style = parseStyle(fields.styleMore);
+  const top = readFills(fields, style).findLast((fill) => fill.hidden !== true);
+
+  if (top?.kind !== 'colour') {
+    return { paints, body: undefined };
+  }
+
+  const solid = top.opacity === 100 && style.opacity === undefined;
+  const lettered = solid && fields.shape !== SHAPE_FRAME && fields.text.trim() !== '';
+  return {
+    paints,
+    body: fillKey(top.color),
+    text: lettered ? lineKey(fields.color) : undefined,
+  };
+}
+
+/**
+ * arrowPaints
+ *
+ * Args:    color: an arrow's
+ * Returns: its one colour, as seenPaints gives a brick's
+ */
+export function arrowPaints(color: number): SeenPaints {
+  const body = lineKey(color);
+  return { paints: [body], body };
 }
 
 // Every paint a look past the columns holds: its fills', its stops', its shadows'

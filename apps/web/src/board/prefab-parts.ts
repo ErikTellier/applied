@@ -13,7 +13,8 @@ import type { PageParts } from '../api/prefabs.js';
  * PART_FIELDS
  *
  * The fields a copy may change, one bit each, as the server numbers them (prefabs.rs, FIELDS):
- * "place" is a brick's place from its copy's corner, "size" its width and height.
+ * "place" is a brick's place from its copy's corner, "size" its width and height. The last two are its
+ * links in Play, which are no fields of the brick: the server alone carries and compares them.
  */
 export const PART_FIELDS = [
   'place',
@@ -43,6 +44,8 @@ export const PART_FIELDS = [
   'styleMore',
   'hidden',
   'name',
+  'pressLink',
+  'hoverLink',
 ] as const;
 
 export type PartField = (typeof PART_FIELDS)[number];
@@ -75,6 +78,8 @@ const FIELD_KEYS: Record<Exclude<PartField, 'place'>, readonly (keyof BrickField
   styleMore: ['styleMore'],
   hidden: ['hidden'],
   name: ['name'],
+  pressLink: [],
+  hoverLink: [],
 };
 
 // The value a field has when a brick leaves it out
@@ -263,6 +268,16 @@ export class PrefabParts {
   private originals = new Map<number, number>();
   private bySource = new Map<number, number[]>();
   private pending = new Map<string, number>();
+  // The parts created here and saved, by their ids, until the server's next list has them
+  private readonly fresh = new Map<number, number>();
+  private linked = new Map<string, number>();
+  // The prefabs' names by their originals' frames, on any page (PrefabActions gives them)
+  private names = new Map<number, string>();
+
+  /** Whether the page holds a copy or an original. */
+  get any(): boolean {
+    return this.parts.size + this.originals.size > 0;
+  }
 
   /** How many copies' bricks the page holds. */
   get size(): number {
@@ -288,6 +303,14 @@ export class PrefabParts {
       }
     }
 
+    // A part saved that the list does not have: deleted since, or in the next list
+    for (const [brick, source] of this.fresh) {
+      if (!next.has(brick)) {
+        this.gone.set(brick, { source, root: 0, changed: 0 });
+      }
+    }
+
+    this.fresh.clear();
     this.parts = next;
     this.originals = new Map(page.originals);
     this.rev = page.rev;
@@ -339,6 +362,16 @@ export class PrefabParts {
     return this.bySource.has(source);
   }
 
+  /** The prefabs' names, by their variants' originals' frames. */
+  name(names: Map<number, string>): void {
+    this.names = names;
+  }
+
+  /** The name of the prefab an original's frame is of, undefined before it is known. */
+  nameOf(original: number): string | undefined {
+    return this.names.get(original);
+  }
+
   /**
    * mark
    *
@@ -353,9 +386,29 @@ export class PrefabParts {
     }
   }
 
-  /** A brick created as a part of a copy: the original's brick it follows, until it is sent. */
-  expect(reference: string, source: number): void {
+  /**
+   * expect
+   *
+   * Args:    reference: a brick created as a part of a copy; source: the original's brick it follows;
+   *          from: the brick it was copied from, whose links it takes, none for its original's
+   * Purpose: kept until it is sent
+   */
+  expect(reference: string, source: number, from?: number): void {
     this.pending.set(reference, source);
+
+    if (from !== undefined && from !== source) {
+      this.linked.set(reference, from);
+    }
+  }
+
+  /** Any brick created that takes another's links: one an undo makes again, until it is sent. */
+  expectLinks(reference: string, from: number): void {
+    this.linked.set(reference, from);
+  }
+
+  /** The brick whose links a brick created takes, undefined for none. */
+  linksOf(reference: string): number | undefined {
+    return this.linked.get(reference);
   }
 
   /** The original's brick a brick created follows, undefined for any other. */
@@ -363,9 +416,28 @@ export class PrefabParts {
     return this.pending.get(reference);
   }
 
-  /** A brick created and saved: its link no longer waits. */
-  sent(reference: string): void {
-    this.pending.delete(reference);
+  /** A brick created and saved under an id: known by it until the server's list has its link. */
+  sent(reference: string, id: number): void {
+    const source = this.pending.get(reference);
+
+    if (source !== undefined) {
+      this.pending.delete(reference);
+      this.fresh.set(id, source);
+    }
+
+    this.linked.delete(reference);
+  }
+
+  /**
+   * sourceOf
+   *
+   * Args:    key: a brick's key on the page; id: its saved id, if it has one
+   * Returns: the original's brick it follows, whether the server listed it yet or not; undefined
+   *          for a brick that is no part of a copy
+   */
+  sourceOf(key: string, id: number | undefined): number | undefined {
+    const saved = id === undefined ? undefined : (this.parts.get(id)?.source ?? this.fresh.get(id));
+    return saved ?? this.pending.get(key);
   }
 }
 
@@ -390,10 +462,6 @@ export function copySources(
   for (const key of keys) {
     const id = idOf(key);
 
-    if (id === undefined) {
-      continue;
-    }
-
     // Within an original taken whole: the original's brick itself
     let at: string | undefined = key;
     let original = false;
@@ -409,15 +477,11 @@ export function copySources(
       at = frameOf(at);
     }
 
-    if (original) {
-      sources.set(key, id);
-      continue;
-    }
+    // A brick of an original not saved yet has no id to follow: copied as an ordinary one
+    const source = original ? id : parts.sourceOf(key, id);
 
-    const link = parts.linkOf(id);
-
-    if (link) {
-      sources.set(key, link.source);
+    if (source !== undefined) {
+      sources.set(key, source);
     }
   }
 

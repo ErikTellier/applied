@@ -65,7 +65,7 @@ import {
 import { lineColorOf } from './gpu-layout.js';
 import { extentAt } from './insides.js';
 import { toBase64, withLook } from '@applied/contracts/stroke';
-import { arrowCopies, copiedArrows, type PickedArrow } from './arrow-copies.js';
+import { arrowCopyPairs, copiedArrows, type PickedArrow } from './arrow-copies.js';
 import {
   arrowDashOf,
   arrowTarget,
@@ -1074,16 +1074,34 @@ export function duplicateArrows(
   ref: () => string,
   offset = DUPLICATE_OFFSET,
 ): (ArrowEdit & { op: 'create' })[] {
+  return duplicateArrowPairs(arrows, copied, ref, offset).map(({ copy }) => copy);
+}
+
+/**
+ * duplicateArrowPairs
+ *
+ * Args:    duplicateArrows' own
+ * Returns: duplicateArrows' copies, each with the key of the arrow it copies
+ */
+export function duplicateArrowPairs(
+  arrows: readonly PickedArrow[],
+  copied: ReadonlyMap<string, string>,
+  ref: () => string,
+  offset = DUPLICATE_OFFSET,
+): { key: string; copy: ArrowEdit & { op: 'create' } }[] {
   const keys = [...copied.keys()];
   const index = new Map(keys.map((key, i) => [key, i]));
 
-  return arrowCopies(
+  return arrowCopyPairs(
     copiedArrows(arrows, index),
     keys.map((key) => copied.get(key)),
     offset,
     offset,
     ref,
-  );
+  ).flatMap(({ of, copy }) => {
+    const key = arrows[of]?.key;
+    return key === undefined ? [] : [{ key, copy }];
+  });
 }
 
 /**

@@ -7,8 +7,8 @@ use std::collections::HashMap;
 
 use applied_contracts::arrow::ArrowFields;
 use applied_contracts::brick::{
-    Bricks, DASH_DOTTED, MAX_GROUP_ID, ORDER_START, angle_of, groups_from_blob, groups_to_blob,
-    in_inside,
+    Bricks, DASH_DOTTED, INSIDE_ORIGIN, MAX_GROUP_ID, ORDER_START, angle_of, groups_from_blob,
+    groups_to_blob, in_inside,
 };
 use applied_contracts::chunk::cell_of;
 use applied_contracts::numbers::{f32_stored, f32_value, json_f32, json_number};
@@ -20,7 +20,7 @@ use serde_json::{Map, Value, json};
 use crate::arrows::{read_arrows, write_seed_arrows};
 use crate::bake::bake_board;
 use crate::containers::contained;
-use crate::db::{DbError, next_value};
+use crate::db::{DbError, next_board_version};
 use crate::notebook::{notebook_json, reset_notebook};
 use crate::thumbs::{bake_thumbs_on, read_portals};
 
@@ -382,11 +382,13 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
     body.insert("baked".into(), json!(baked));
     body.insert("count".into(), json!(count));
     // The orders' ends, where a brick brought to the front or sent to the back goes
-    // (docs/specs/stacking-order.md)
-    let (top, bottom): (Option<i64>, Option<i64>) =
-        transaction.query_row("SELECT max(ord), min(ord) FROM brick", [], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })?;
+    // (docs/specs/stacking-order.md): asked one by one, each an end of the index, as both in one
+    // SELECT read it whole, 60 ms at a million bricks at every description
+    let (top, bottom): (Option<i64>, Option<i64>) = transaction.query_row(
+        "SELECT (SELECT max(ord) FROM brick), (SELECT min(ord) FROM brick)",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
     body.insert(
         "orders".into(),
         json!({ "top": top.unwrap_or(i64::from(ORDER_START)), "bottom": bottom.unwrap_or(i64::from(ORDER_START)) }),
@@ -430,6 +432,11 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
     body.insert(
         "variables".into(),
         crate::variables::variables_json(&transaction)?,
+    );
+    // The variables pages' sections (docs/specs/variables-pages.md)
+    body.insert(
+        "variableSections".into(),
+        crate::lines::sections_json(&transaction)?,
     );
     // The remarks' revision (docs/specs/variables-and-prefabs.md, step 7): a page reads its
     // remarks again when it grows
@@ -752,8 +759,8 @@ pub struct BoardSummary {
 /// Purpose: `seed`, in one transaction, so a failure leaves the previous board as it was: a new
 /// project (docs/specs/notebook.md), its name the default one and its notebook one section and
 /// one page; the bricks, the logs, the arrows and the baked assets emptied; the bricks written
-/// (ids from 1), the cell index rebuilt, the board baked, then the board's row written last with
-/// a new version
+/// (ids from 1, so what the old ones were linked to goes with them), the cell index rebuilt, the
+/// board baked, then the board's row written last with a new version
 pub fn replace_bricks(
     connection: &mut Connection,
     bricks: &Bricks,
@@ -775,6 +782,8 @@ pub fn replace_bricks(
          DELETE FROM board_arrows; DELETE FROM board_chunk; DELETE FROM board_preview;
          DELETE FROM board_preview_dirty; DELETE FROM board; DELETE FROM inside_thumb;
          DELETE FROM prefab_part; DELETE FROM prefab_original; DELETE FROM prefab;
+         DELETE FROM brick_link; DELETE FROM brick_action; DELETE FROM play_start;
+         DELETE FROM colour WHERE named = 1; DELETE FROM variable;
          DELETE FROM sqlite_sequence WHERE name IN ('brick', 'arrow');
          UPDATE meta SET value = 0 WHERE key IN ('change_seq', 'containers_due');
          DROP INDEX brick_cell_idx; DROP INDEX brick_ord_idx;",
@@ -882,7 +891,7 @@ pub fn replace_bricks(
     done("arrows stored");
 
     let bounds = bounds_of(bricks);
-    let version = next_value(&transaction, "board_version")?;
+    let version = next_board_version(&transaction)?;
     transaction.execute(
         "INSERT INTO board (id, version, count, min_x, min_y, max_x, max_y, title) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
@@ -951,9 +960,10 @@ fn bounds_of(bricks: &Bricks) -> [f64; 4] {
 /// Args:    value: a brick's corner, as stored
 /// Returns: it as JSON: as the NestJS API answered a `real` when a float32 holds it (every place
 /// of the board), else whole: a place of an inside's region, past 2^30, keeps its 1/32 step
-/// (docs/specs/insides.md)
+/// (docs/specs/insides.md), also when a float32 happens to hold it: its shortest decimal there is
+/// another place (1 074 003 968, a page's top, would read as 1 074 004 000)
 pub fn json_place(value: f64) -> Value {
-    if f64::from(value as f32) == value {
+    if value < INSIDE_ORIGIN && f64::from(value as f32) == value {
         json_f32(value)
     } else {
         json_number(value)

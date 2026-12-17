@@ -22,27 +22,37 @@ use crate::db::DbError;
 use crate::http::{
     Answer, App, HttpError, batch_error, blocking, integer, json_body, json_response, lock,
 };
+use crate::play::{EVENTS, parse_link, put_link};
+use crate::prefab_links::link_changed;
 use crate::prefabs::{
-    Made, add_variant, copy_root_of, detach, list_json, make_prefab, original_for, page_json,
-    part_json, push_to_original, relink, rename_prefab, set_marks, set_properties, switch_variant,
-    template_json, tree_of, unmake_prefab,
+    Made, Parts, add_variant, copy_root_of, detach, list_json, make_prefab, original_for,
+    page_json, part_json, push_to_original, relink, rename_prefab, set_marks, set_properties,
+    switch_variant, template_json, tree_of, unmake_prefab,
 };
 use crate::thumbs::paint_bricks;
 
 /// parts_of
 ///
 /// Args:    body: a batch as received
-/// Returns: its `parts`, by the reference of a brick it creates, the original's brick each follows
-pub fn parts_of(body: &Value) -> HashMap<String, i64> {
-    body.get("parts")
-        .and_then(Value::as_object)
-        .map(|parts| {
-            parts
-                .iter()
-                .filter_map(|(reference, source)| Some((reference.clone(), source.as_i64()?)))
-                .collect()
-        })
-        .unwrap_or_default()
+/// Returns: its `parts`, by the reference of a brick it creates, the original's brick each follows,
+///          and its `links`, the brick whose links each takes
+pub fn parts_of(body: &Value) -> Parts {
+    let bricks = |key: &str| -> HashMap<String, i64> {
+        body.get(key)
+            .and_then(Value::as_object)
+            .map(|parts| {
+                parts
+                    .iter()
+                    .filter_map(|(reference, brick)| Some((reference.clone(), brick.as_i64()?)))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+
+    Parts {
+        sources: bricks("parts"),
+        links: bricks("links"),
+    }
 }
 
 // A write in one transaction on the writer, the baker told; a refusal answered with its status
@@ -314,7 +324,8 @@ pub async fn part(State(app): State<Arc<App>>, UrlPath(id): UrlPath<String>) -> 
 ///
 /// Returns: POST /v1/bricks/{id}/prefab/{action}, on the copy holding the brick:
 ///          - detach: `{ parts }`, its links as they were;
-///          - push: `{ changes, marks }`, the original's bricks and the copy's marks as they were;
+///          - push: `{ changes, links, marks }`, the original's bricks, their links and the copy's
+///            marks as they were;
 ///          - variant `{ original }`: `{ original }`, the variant it showed
 pub async fn act(
     State(app): State<Arc<App>>,
@@ -335,7 +346,11 @@ pub async fn act(
             "detach" => Ok(json!({ "parts": detach(connection, root)? })),
             "push" => {
                 let pushed = push_to_original(connection, root)?;
-                Ok(json!({ "changes": pushed.undo, "marks": pushed.marks }))
+                Ok(json!({
+                    "changes": pushed.undo,
+                    "links": pushed.links,
+                    "marks": pushed.marks,
+                }))
             }
             "variant" => {
                 let Some(original) = body.get("original").and_then(Value::as_i64) else {
@@ -360,8 +375,9 @@ pub async fn act(
 
 /// restore
 ///
-/// Returns: POST /v1/prefabs/restore `{ parts?, marks?, changes? }`: `{}`, what an action answered
-///          put back: the links, then the marks, then the changes (the original's bricks), carried
+/// Returns: POST /v1/prefabs/restore `{ parts?, marks?, changes?, links? }`: `{}`, what an action
+///          answered put back: the bricks' links to the original, then the marks, then the changes
+///          (the original's bricks) and their links in Play, carried
 pub async fn restore(State(app): State<Arc<App>>, body: Bytes) -> Answer {
     let body = json_body(&body)?;
     let rows = |key: &str, width: usize| -> Vec<Vec<i64>> {
@@ -386,6 +402,25 @@ pub async fn restore(State(app): State<Arc<App>>, body: Bytes) -> Answer {
         .into_iter()
         .map(|row| [row[0], row[1]])
         .collect();
+    let mut links = Vec::new();
+
+    for one in body
+        .get("links")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let event = EVENTS
+            .iter()
+            .position(|event| one.get("event").and_then(Value::as_str) == Some(event));
+        let (Some(brick), Some(event)) = (one.get("brick").and_then(Value::as_i64), event) else {
+            return Err(HttpError::new(400, "links: a brick, its event, its link"));
+        };
+        let link = parse_link(one.get("link").unwrap_or(&Value::Null))
+            .map_err(|reason| HttpError::new(400, reason))?;
+        links.push((brick, event as i64, link));
+    }
+
     let changes = match body.get("changes").and_then(Value::as_array) {
         Some(list) if !list.is_empty() => Some(
             parse_changes(&json!({ "changes": list }))
@@ -403,6 +438,13 @@ pub async fn restore(State(app): State<Arc<App>>, body: Bytes) -> Answer {
 
         if let Some(changes) = changes {
             apply_changes(connection, &changes)?;
+        }
+
+        for (brick, event, link) in &links {
+            if read_brick(connection, *brick)?.is_some() {
+                put_link(connection, *brick, *event, link.as_ref())?;
+                link_changed(connection, *brick, *event)?;
+            }
         }
 
         Ok(Value::Object(Map::new()))

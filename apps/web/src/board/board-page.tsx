@@ -59,15 +59,27 @@ import type { ShownInspector } from './inspector-state.js';
 import type { PrefabState } from './prefab-actions.js';
 import type { ShellState, Tool } from './shell-store.js';
 import { StatsOverlay } from './stats-overlay.js';
+import { boardVariables } from './variables.js';
 import { RemarkLayer, RemarkList } from '../ui/remarks.js';
+import {
+  isVariablesPage,
+  keepVariablesPage,
+  keptVariablesPage,
+  lastVariablesPage,
+  variablesPages,
+} from './variables-home.js';
 
 // The shell's inspector and Ctrl+K's palette, loaded on first use, so the first script does not
 // grow (docs/specs/whiteboard-shell.md, Technical requirements)
 const InspectorPanel = lazy(() =>
   import('../ui/shell/inspector-panel.js').then((module) => ({ default: module.InspectorPanel })),
 );
-const VariablesPanel = lazy(() =>
-  import('../ui/variables-panel.js').then((module) => ({ default: module.VariablesPanel })),
+// A variables page (docs/specs/variables-pages.md), loaded with the first one opened: a whiteboard's
+// first script does not carry it
+const VariablesPage = lazy(() =>
+  import('../ui/variables-page/variables-page.js').then((module) => ({
+    default: module.VariablesPage,
+  })),
 );
 const ColoursSection = lazy(() =>
   import('../ui/inspector/colours-section.js').then((module) => ({
@@ -390,8 +402,8 @@ function Shell({
   // What agents may do, and File › Agents' panel open (docs/specs/mcp.md)
   const [agents, setAgents] = useState<AgentsState | undefined>(undefined);
   const [agentsOpen, setAgentsOpen] = useState(false);
-  // The Variables panel (docs/specs/variables-and-prefabs.md, item 10)
-  const [variablesOpen, setVariablesOpen] = useState(false);
+  // No variables page to open: making one offered (docs/specs/variables-pages.md, item 15)
+  const [offerVariables, setOfferVariables] = useState(false);
   const closeAgents = useCallback(() => {
     setAgentsOpen(false);
   }, []);
@@ -456,6 +468,40 @@ function Shell({
       .catch(() => undefined);
   };
   const page = shell?.notebook.pages.find((candidate) => candidate.id === shell.page);
+  // A variables page covers the board's area with its lines, its inspector in the inspector's place
+  const variablesPage = page?.kind === 'variables';
+  const projectKey = shell?.title ?? '';
+  // The variables page last used (docs/specs/variables-pages.md, items 15 and 16)
+  const lastVariables = shell
+    ? lastVariablesPage(shell.notebook, keptVariablesPage(projectKey))
+    : undefined;
+
+  useEffect(() => {
+    if (page && isVariablesPage(page)) {
+      keepVariablesPage(projectKey, page.id);
+    }
+  }, [page, projectKey]);
+
+  // The Variables entries: the variables page last used opened, or making one offered
+  const openVariables = useCallback(() => {
+    if (lastVariables) {
+      engine?.notebook.openPage(lastVariables.id);
+    } else {
+      setOfferVariables(true);
+    }
+  }, [engine, lastVariables]);
+  const makeVariablesPage = (): void => {
+    setOfferVariables(false);
+    const first = shell?.notebook.sections[0];
+
+    if (first) {
+      engine?.notebook.addPage(first.id, undefined, {
+        kind: 'variables',
+        title: 'Variables',
+        first: true,
+      });
+    }
+  };
   // The page's own colours and text styles, for the inspector's pickers and Text section
   // (docs/specs/page-settings.md)
   const design = useMemo<PageDesign>(
@@ -469,11 +515,11 @@ function Shell({
       page: page?.id,
       variables: engine?.variables,
       watch: engine?.onObjects,
-      openVariables: () => {
-        setVariablesOpen(true);
-      },
+      openVariables,
+      variablesPages: shell ? variablesPages(shell.notebook) : [],
+      lastVariables: lastVariables?.id,
     }),
-    [page, engine],
+    [page, engine, openVariables, shell, lastVariables],
   );
   // What floats on a dark page without a ground of its own is written in white
   const dark = page?.background ? isDark(page.background >>> 8) : false;
@@ -572,6 +618,73 @@ function Shell({
       window.removeEventListener('keydown', onKey);
     };
   }, [engine, openSearch, toggleTree]);
+
+  // Ctrl+Z and Ctrl+Y while the keyboard is in a panel (a picker, a menu, a field just applied): the
+  // board's, as over the board itself. A text being typed keeps the browser's own undo: a field is
+  // being typed in from its first letter to Enter or to its being left. Heard before the fields, which
+  // keep their keys from the board
+  useEffect(() => {
+    if (!engine) {
+      return undefined;
+    }
+
+    let typedIn: EventTarget | null = null;
+    const onInput = (event: Event): void => {
+      // A slider or a box ticked writes no text: the browser has nothing of it to undo
+      const { target } = event;
+      const ticked =
+        target instanceof HTMLInputElement &&
+        ['range', 'checkbox', 'radio', 'color'].includes(target.type);
+      typedIn = ticked ? null : target;
+    };
+    const onLeave = (): void => {
+      typedIn = null;
+    };
+    const onUndo = (event: KeyboardEvent): void => {
+      if (event.key === 'Enter') {
+        typedIn = null;
+        return;
+      }
+
+      const key = event.key.toLowerCase();
+
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || (key !== 'z' && key !== 'y')) {
+        return;
+      }
+
+      const { target } = event;
+
+      if (
+        !(target instanceof HTMLElement) ||
+        target instanceof HTMLCanvasElement ||
+        target instanceof HTMLTextAreaElement ||
+        target.isContentEditable ||
+        target === typedIn ||
+        engine.play.get().playing
+      ) {
+        return;
+      }
+
+      event.preventDefault();
+      event.stopPropagation();
+
+      if (key === 'z' && !event.shiftKey) {
+        engine.undo();
+      } else {
+        engine.redo();
+      }
+    };
+
+    window.addEventListener('input', onInput, true);
+    window.addEventListener('focusout', onLeave, true);
+    window.addEventListener('keydown', onUndo, true);
+
+    return () => {
+      window.removeEventListener('input', onInput, true);
+      window.removeEventListener('focusout', onLeave, true);
+      window.removeEventListener('keydown', onUndo, true);
+    };
+  }, [engine]);
 
   // An inspector's press gives the keyboard back to the board, unless a text is open: it keeps it
   const keyboardBack = (): void => {
@@ -888,9 +1001,7 @@ function Shell({
             onAgents={() => {
               setAgentsOpen(!agentsOpen);
             }}
-            onVariables={() => {
-              setVariablesOpen(!variablesOpen);
-            }}
+            onVariables={openVariables}
             onHide={toggleTree}
             searching={searching}
             onSearch={openSearch}
@@ -931,26 +1042,35 @@ function Shell({
                 run('redo');
               }}
               onInspector={toggleInspector}
-              onPlay={() => {
-                engine.play.start();
-              }}
+              onPlay={
+                simplified || panelShown
+                  ? undefined
+                  : () => {
+                      engine.play.start();
+                    }
+              }
             />
           )}
           <div className="board-area" data-dark={dark || undefined}>
             {!hidden && agentsOpen && (
               <AgentsPanel state={agents} onState={setAgents} onClose={closeAgents} />
             )}
-            {!hidden && variablesOpen && engine && (
-              <Suspense fallback={null}>
-                <VariablesPanel
-                  actions={engine.variables}
-                  watch={engine.onObjects}
-                  onClose={() => {
-                    setVariablesOpen(false);
-                    engine.focus();
+            {!hidden && offerVariables && (
+              <div className="board-notice board-offer" role="alertdialog" aria-label="Variables">
+                <span>This project has no variables page yet.</span>
+                <button type="button" onClick={makeVariablesPage}>
+                  Make one
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOfferVariables(false);
+                    engine?.focus();
                   }}
-                />
-              </Suspense>
+                >
+                  Cancel
+                </button>
+              </div>
             )}
             <div
               ref={host}
@@ -968,12 +1088,35 @@ function Shell({
                 setCardDrop(undefined);
               }}
             />
+            {engine && shell && page && variablesPage && !hidden && (
+              <Suspense fallback={null}>
+                <VariablesPage
+                  key={page.id}
+                  page={page}
+                  pages={shell.notebook.pages}
+                  actions={engine.lines}
+                  onUndo={engine.undo}
+                  onRedo={engine.redo}
+                  onOpenPage={(id) => {
+                    engine.notebook.openPage(id);
+                  }}
+                  onSelectUses={(id) => {
+                    const variable = engine.variables;
+                    const line = boardVariables.byId(id);
+
+                    if (line) {
+                      variable.selectUsing({ kind: 'variable', variable: line });
+                    }
+                  }}
+                />
+              </Suspense>
+            )}
             {/* A page of the lists over the board: its card's tile where it would land */}
             {cardDrop && <CardDropTile drop={cardDrop} />}
             {/* Play's bar (docs/specs/variables-and-prefabs.md, item 34) */}
             {engine && <PlayBar play={engine.play} />}
             {/* The remarks' marks and cards (docs/specs/variables-and-prefabs.md, step 7) */}
-            {engine && !hidden && <RemarkLayer engine={engine} />}
+            {engine && <RemarkLayer engine={engine} hidden={hidden} />}
             {engine && shell && (
               <ZoomMenu
                 zoom={shell.zoom}
@@ -1012,13 +1155,13 @@ function Shell({
                 </button>
               </div>
             )}
-            {shell?.empty && !hidden && (
+            {shell?.empty && !hidden && !variablesPage && (
               <p className="empty-hint">
                 An empty whiteboard. Draw with the tools below, paste an image or a text, or press +
                 to insert a picture, an icon or a page card.
               </p>
             )}
-            {engine && shell && !hidden && (
+            {engine && shell && !hidden && !variablesPage && (
               <>
                 <PageDesignContext value={design}>
                   <ToolBar
@@ -1063,7 +1206,7 @@ function Shell({
         {/* The inspector (docs/specs/whiteboard-shell.md, item 5), loaded on first use; Insert
             (docs/specs/icon-sets.md) shown in it while icons are inserted, kept as they are placed
             and selected, so its tab and search stay */}
-        {engine && shell && !hidden && panelShown && (
+        {engine && shell && !hidden && panelShown && !variablesPage && (
           <Suspense fallback={null}>
             <PageDesignContext value={design}>
               <PlayContext value={engine.play}>

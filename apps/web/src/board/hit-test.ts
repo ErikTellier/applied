@@ -196,7 +196,7 @@ export function frameHolds(
 
 // A brick found under a point: `hollow` for a frame whose inside alone is there, which hides what
 // lies under it and is not met itself
-interface Found extends Hit {
+export interface Found extends Hit {
   hollow?: boolean;
 }
 
@@ -320,8 +320,19 @@ export function topRankAt(source: HitSource, x: number, y: number): number {
   return seenAt(source, x, y, NO_REACH)?.rank ?? -1;
 }
 
-// What is seen on top at a point: a brick met, or the inside of a frame
-function seenAt(source: HitSource, x: number, y: number, reach: FrameReach): Found | undefined {
+/**
+ * seenAt
+ *
+ * Args:    source: the bricks; x, y: a board point; reach: how a frame is met
+ * Returns: what is seen on top there: a brick met (brickAt), or, `hollow`, the frame whose inside is
+ *          (frameInsideAt); one search for both
+ */
+export function seenAt(
+  source: HitSource,
+  x: number,
+  y: number,
+  reach: FrameReach,
+): Found | undefined {
   const cx = Math.floor(x / CHUNK_SIZE);
   const cy = Math.floor(y / CHUNK_SIZE);
   // A frame's title reaches up into this chunk from the one below when the point is near its end
