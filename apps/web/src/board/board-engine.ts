@@ -1899,7 +1899,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     refreshInspector();
     tellObjects();
   };
-  renderer.onShell();
 
   // A pointer's place, as the tools read it
   // (the board's rectangle on the screen given: a move or a resize snaps to the bricks there)
@@ -2018,6 +2017,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   prefabs.subscribe(() => {
     renderer.requestFrame();
   });
+  // The shell read once at the start, now that what it reads (the prefabs above) is made
+  renderer.onShell();
 
   // A brick selected alone and the view flown to it, when the page holds it
   const showBrick = (key: string): void => {
