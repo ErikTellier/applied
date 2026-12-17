@@ -377,6 +377,33 @@ pub fn next_value(connection: &Connection, key: &str) -> Result<i64, DbError> {
     )?)
 }
 
+/// next_board_version
+///
+/// Args:    connection: in the write transaction that writes the board
+/// Returns: the board's next version: one more than its last, or for a file that never had a board
+///          a number drawn at random, up to 2^31
+/// Purpose: the page keeps what it reads under `/v1/board/{version}/…` for good (immutable), by its
+///          address, which does not say the file. A file made again from scratch in place of another
+///          would give the same versions from 1 on, and the page would show the old one's board. The
+///          prefabs' pictures are kept the same way by the prefabs' revision, which starts there too
+pub fn next_board_version(connection: &Connection) -> Result<i64, DbError> {
+    let last: i64 = connection.query_row(
+        "SELECT value FROM meta WHERE key = 'board_version'",
+        [],
+        |row| row.get(0),
+    )?;
+
+    if last == 0 {
+        connection.execute(
+            "UPDATE meta SET value = (SELECT random() & 2147483647)
+             WHERE key IN ('board_version', 'prefab_rev')",
+            [],
+        )?;
+    }
+
+    next_value(connection, "board_version")
+}
+
 /// board_version
 ///
 /// Args:    connection
@@ -430,6 +457,29 @@ mod tests {
     fn applies_the_board_schema() {
         let mut connection = Connection::open_in_memory().unwrap();
         migrate(&mut connection).unwrap();
-        assert_eq!(next_value(&connection, "board_version").unwrap(), 1);
+        assert_eq!(next_value(&connection, "change_seq").unwrap(), 1);
+    }
+
+    #[test]
+    fn draws_a_new_files_first_version_then_counts() {
+        let first = || {
+            let mut connection = Connection::open_in_memory().unwrap();
+            migrate(&mut connection).unwrap();
+            let first = next_board_version(&connection).unwrap();
+            assert!((1..=1 << 31).contains(&first), "{first}");
+            assert_eq!(next_board_version(&connection).unwrap(), first + 1);
+            let prefabs: i64 = connection
+                .query_row(
+                    "SELECT value FROM meta WHERE key = 'prefab_rev'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            (first, prefabs)
+        };
+        let (one, other) = (first(), first());
+
+        assert_ne!(one.0, other.0);
+        assert_ne!(one.1, other.1);
     }
 }

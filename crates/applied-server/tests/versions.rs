@@ -50,6 +50,18 @@ async fn make(app: &Arc<App>, text: &str) -> i64 {
     answer.json()["ids"]["b"].as_i64().expect("an id")
 }
 
+// The prefabs' and the remarks' revisions
+fn revisions(board: &TempBoard) -> Vec<i64> {
+    board
+        .connect()
+        .prepare("SELECT value FROM meta WHERE key IN ('prefab_rev', 'remark_rev') ORDER BY key")
+        .expect("a query")
+        .query_map([], |row| row.get(0))
+        .expect("rows")
+        .collect::<Result<_, _>>()
+        .expect("revisions")
+}
+
 // The texts of the project's boxes, sorted
 fn texts(board: &TempBoard) -> Vec<String> {
     let connection = board.connect();
@@ -201,6 +213,15 @@ fn goes_back_to_a_version_after_saving_today_s_state() {
         make(&app, "Redrawn screen").await;
         let version = describe(&app).await["version"].clone();
         assert_eq!(texts(&board), ["Old screen", "Redrawn screen"]);
+        // Prefabs and remarks changed since, as their revisions say
+        board
+            .connect()
+            .execute(
+                "UPDATE meta SET value = value + 5 WHERE key IN ('prefab_rev', 'remark_rev')",
+                [],
+            )
+            .expect("revised");
+        let revised = revisions(&board);
 
         let answer = request(
             &app,
@@ -222,6 +243,13 @@ fn goes_back_to_a_version_after_saving_today_s_state() {
         let now = describe(&app).await;
         assert_eq!(screens(&app, "/v1").await, ["Old screen"]);
         assert!(now["version"].as_i64() > version.as_i64(), "{now}");
+        // Nor is a revision given again: the prefabs' pictures are kept by theirs
+        assert!(
+            revisions(&board)
+                .iter()
+                .zip(&revised)
+                .all(|(now, then)| now > then)
+        );
 
         // Its versions are today's list, the one holding today's state first
         let names: Vec<Value> = listed(&app)
