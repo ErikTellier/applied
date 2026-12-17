@@ -767,6 +767,10 @@ function Shell({
       on.edit(property, value);
       keyboardBack();
     },
+    onEditEach: (property, of) => {
+      on.editEach(property, of);
+      keyboardBack();
+    },
     onStyle: (change) => {
       on.restyle(change);
 
@@ -1044,6 +1048,7 @@ function Shell({
                   engine={engine}
                   at={shell.contextMenu}
                   state={inspector ?? undefined}
+                  rulers={shell.rulers}
                 />
               </Suspense>
             )}

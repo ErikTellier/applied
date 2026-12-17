@@ -1,7 +1,8 @@
 // Any colour for a fill or a colour (docs/specs/free-values.md, item 1): the colour variables
 // first, the page's own under its name (docs/specs/variables-and-prefabs.md, item 11); under the theme's
 // swatches, the board's own colours ("On this board"), then + opens a picker: a saturation and
-// value square, a hue slider, an opacity slider and the colour's hex. A colour is applied when the
+// value square, a hue slider, an opacity slider, the colour's hex and a pipette that takes any colour
+// seen in the window (docs/specs/variables-and-prefabs.md, item 8). A colour is applied when the
 // pointer is released or the hex is entered, numbered by the server first, so the page and the
 // board hold the same id; the board then offers it first for the next brick.
 import { hexOf, parseHex } from '@applied/contracts/brick';
@@ -20,6 +21,7 @@ import type { Variable } from '../api/variables.js';
 import { boardPaints, COLOR_ROW, FILL_ROW } from '../board/palette-glsl.js';
 import { boardVariables, groupOf } from '../board/variables.js';
 import { usePageDesign } from './page-design.js';
+import { pickColour, takePicked } from './pipette.js';
 
 // A colour as the picker edits it: hue (0 to 360), saturation and value (0 to 1), alpha (0 to 1)
 interface Hsva {
@@ -304,7 +306,7 @@ export function CustomColours({
  *          its choice is let go; onLive: called with each colour while it is dragged, to show it
  *          before it is kept (docs/specs/variables-and-prefabs.md, item 17); opaque: whether a
  *          colour has no opacity (a page's background)
- * Returns: the picker: the square, the hue, the opacity and the hex
+ * Returns: the picker: the square, the hue, the opacity, the hex and the pipette
  */
 export function ColourPicker({
   name,
@@ -450,10 +452,45 @@ export function ColourPicker({
           }}
         />
         {!opaque && <span className="colour-alpha-value">{Math.round(colour.a * 100)} %</span>}
+        <button
+          type="button"
+          className="colour-pipette"
+          aria-label="Pick a colour from the screen"
+          title="Pick a colour from the screen"
+          onClick={() => {
+            void pickColour().then((pick) => {
+              if (pick) {
+                // Its opacity kept, as the hex keeps it
+                const taken = opaque ? pick.rgba : ((pick.rgba & ~0xff) | (rgba & 0xff)) >>> 0;
+                setColour(hsvaOf(taken));
+                takePicked({ ...pick, rgba: taken }, onApply);
+              }
+            });
+          }}
+        >
+          <PipetteIcon />
+        </button>
       </div>
     </div>
   );
 }
+
+// The pipette: a dropper, its bulb up and right
+const PipetteIcon = (): ReactElement => (
+  <svg
+    aria-hidden="true"
+    width="14"
+    height="14"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={1.8}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <path d="M14 6l4 4M12.5 7.5l-8 8V20h4.5l8-8M15 4.5a2.1 2.1 0 013 0l1.5 1.5a2.1 2.1 0 010 3L17 11l-4-4z" />
+  </svg>
+);
 
 /**
  * cssOf

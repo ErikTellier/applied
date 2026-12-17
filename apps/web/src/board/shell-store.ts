@@ -63,6 +63,9 @@ export interface ShellState {
   saves: number;
   /** The context menu open (docs/specs/whiteboard-shell.md, item 6); undefined when closed. */
   contextMenu?: ContextMenuAt | undefined;
+  /** Whether the rulers and the page's guides are shown (docs/specs/variables-and-prefabs.md,
+   * item 8); off, or absent, at first. */
+  rulers?: boolean | undefined;
 }
 
 /**

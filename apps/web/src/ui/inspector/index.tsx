@@ -42,7 +42,7 @@ import {
   type InspectorActions,
   type PanelProps,
 } from './sections.js';
-import { CropContext, RestyleContext } from './restyle.js';
+import { CropContext, EditEachContext, RestyleContext } from './restyle.js';
 import { StrokePanel } from './stroke.js';
 import { PlaySections } from './play-sections.js';
 import { TextPanel } from './text.js';
@@ -228,7 +228,9 @@ export function Inspector({
       {prefab}
       {several && <AlignSection actions={actions} />}
       <RestyleContext.Provider value={actions.onStyle ?? ignore}>
-        <CropContext.Provider value={actions.onCrop}>{panel}</CropContext.Provider>
+        <EditEachContext.Provider value={actions.onEditEach}>
+          <CropContext.Provider value={actions.onCrop}>{panel}</CropContext.Provider>
+        </EditEachContext.Provider>
       </RestyleContext.Provider>
       {!locked && !pencil && colours}
       {/* A link, a scroll, a stay (docs/specs/variables-and-prefabs.md, step 5): one object alone */}

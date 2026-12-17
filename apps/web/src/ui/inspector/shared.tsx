@@ -21,6 +21,9 @@ import { type ColourProps, ICONS, type IconChoice, type PaletteEntry } from './c
  */
 export interface InspectorActions {
   onEdit: (property: InspectorProperty, value: number | boolean) => void;
+  /** A number field's change set on each brick from its own value
+   * (docs/specs/variables-and-prefabs.md, item 8). */
+  onEditEach?: (property: InspectorProperty, of: (own: number) => number) => void;
   /** The looks past the columns changed (docs/specs/inspector-looks.md). */
   onStyle?: (change: Restyle) => void;
   /** The bricks selected changed in colours that may be new to the board, as their effects are

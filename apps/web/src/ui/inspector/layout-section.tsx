@@ -18,8 +18,9 @@ import {
   MAX_SLANT,
   PILL_RADIUS,
 } from '@applied/contracts/look';
+import type { BrickFields } from '@applied/contracts/change';
 import type { Corners } from '@applied/contracts/corners';
-import { FLIP_ACROSS, FLIP_DOWN, MAX_CORNER } from '@applied/contracts/style-more';
+import { FLIP_ACROSS, FLIP_DOWN, MAX_CORNER, type StyleMore } from '@applied/contracts/style-more';
 import { DOT_FORM, SHAPE_FORMS } from '../../board/inspector-edits.js';
 import { OWN_SIDE } from '../../board/layout-edits.js';
 import type { ChildState, Common, InspectorState } from '../../board/inspector-state.js';
@@ -40,7 +41,7 @@ import {
 import { useSimplified } from '../shell/mode.js';
 import { PinsRow } from './pins.js';
 import { CORNER_ICONS, CornersApartIcon, FlipAcrossIcon, FlipDownIcon } from './look-icons.js';
-import { useRestyle } from './restyle.js';
+import { eachOf, useEditEach, useRestyle, useRestyleEach } from './restyle.js';
 import { type Edit, percents } from './shared.js';
 
 /** A rectangle's corners as icons, presets of their radius in units (docs/specs/shape-settings.md). */
@@ -274,6 +275,18 @@ const CORNER_ROWS = [
 // The corners one by one (docs/specs/inspector-looks.md, item 4)
 function CornerFields({ corners }: { corners: Common<Corners> }): ReactElement {
   const restyle = useRestyle();
+  const corner = (at: number) => (style: StyleMore, fields: BrickFields, radius: number) => {
+    const held = Math.min(MAX_CORNER, Math.max(0, Math.round(radius)));
+    const next = cornersOf(fields, style).map((one, i) => (i === at ? held : one));
+    return { style: { ...style, corners: next as unknown as Corners } };
+  };
+  // Each brick's corner from its own radius (docs/specs/variables-and-prefabs.md, item 8)
+  const eachCorner = (at: number) => (of: (own: number) => number) => {
+    restyle((style, fields) => {
+      const radius = of(cornersOf(fields, style)[at] ?? 0);
+      return Number.isFinite(radius) ? corner(at)(style, fields, radius) : undefined;
+    });
+  };
 
   return (
     <>
@@ -288,11 +301,9 @@ function CornerFields({ corners }: { corners: Common<Corners> }): ReactElement {
               min={0}
               max={MAX_CORNER}
               set={(radius) => {
-                restyle((style, fields) => {
-                  const next = cornersOf(fields, style).map((one, i) => (i === at ? radius : one));
-                  return { style: { ...style, corners: next as unknown as Corners } };
-                });
+                restyle((style, fields) => corner(at)(style, fields, radius));
               }}
+              each={eachCorner(at)}
             />
           ))}
           <Spacer />
@@ -306,6 +317,12 @@ function CornerFields({ corners }: { corners: Common<Corners> }): ReactElement {
 // what it holds, and its flips
 function WholeRow({ looks }: { looks: LookState }): ReactElement {
   const restyle = useRestyle();
+  const opacityEach = useRestyleEach(
+    (style) => style.opacity ?? 100,
+    (style, _fields, percent) => ({
+      style: { ...style, opacity: Math.min(100, Math.max(0, Math.round(percent))) },
+    }),
+  );
   const { flip, opacity } = looks;
 
   return (
@@ -321,6 +338,7 @@ function WholeRow({ looks }: { looks: LookState }): ReactElement {
         set={(percent) => {
           restyle((style) => ({ style: { ...style, opacity: percent } }));
         }}
+        each={opacityEach}
       />
       <span className="insp-whole">
         {(flip === undefined ? [] : FLIPS).map(({ label, value, icon }) => (
@@ -383,6 +401,7 @@ export function LayoutSection({
 }): ReactElement | null {
   // The lock's own state, its default by kind (a picture and an icon keep their ratio)
   const [ratio, setRatio] = useState(state.ratio);
+  const editEach = useEditEach();
   const simplified = useSimplified();
   const { looks } = state;
   // Opened by its button, and from the start for corners set one by one
@@ -422,6 +441,7 @@ export function LayoutSection({
               edit(ratio && lock ? 'widthRatio' : 'width', value);
             }
           }}
+          each={eachOf(editEach, ratio && lock ? 'widthRatio' : 'width')}
         />
         <NumberField
           label="Height"
@@ -436,6 +456,7 @@ export function LayoutSection({
           set={(value) => {
             edit(ratio && lock ? 'heightRatio' : 'height', value);
           }}
+          each={eachOf(editEach, ratio && lock ? 'heightRatio' : 'height')}
         />
         {lock ? (
           <IconButton
@@ -461,6 +482,7 @@ export function LayoutSection({
           set={(value) => {
             edit('x', value);
           }}
+          each={eachOf(editEach, 'x')}
         />
         <NumberField
           label="Y"
@@ -471,6 +493,7 @@ export function LayoutSection({
           set={(value) => {
             edit('y', value);
           }}
+          each={eachOf(editEach, 'y')}
         />
         {state.absolute === undefined ? (
           <Spacer />
@@ -502,6 +525,12 @@ export function LayoutSection({
               set={(value) => {
                 edit('angle', (((value % 360) + 360) % 360) / 360);
               }}
+              each={
+                editEach &&
+                ((of) => {
+                  editEach('angle', (turn) => (((of(turn * 360) % 360) + 360) % 360) / 360);
+                })
+              }
             />
           )}
           {rounded && (
@@ -516,6 +545,7 @@ export function LayoutSection({
               set={(value) => {
                 edit('lookCorners', value);
               }}
+              each={eachOf(editEach, 'lookCorners')}
             />
           )}
           {original && (

@@ -544,8 +544,12 @@ describe('Inspector, the Layout section (criterion 2)', () => {
     const calls = shown({ ...BOX, angle: 0.25 });
 
     expect(screen.getByRole('textbox', { name: 'Angle' })).toHaveProperty('value', '90°');
-    type(screen.getByRole('textbox', { name: 'Angle' }), '-90');
+    // The field's own minus sign is a value; a hyphen first counts from the angle held
+    // (docs/specs/variables-and-prefabs.md, item 8)
+    type(screen.getByRole('textbox', { name: 'Angle' }), '−90');
     expect(calls.onEdit).toHaveBeenCalledWith('angle', 0.75);
+    type(screen.getByRole('textbox', { name: 'Angle' }), '-90');
+    expect(calls.onEdit).toHaveBeenLastCalledWith('angle', 0);
     fireEvent.click(screen.getByRole('button', { name: 'Turn a quarter right' }));
     expect(calls.onEdit).toHaveBeenCalledWith('turnBy', 0.25);
   });
