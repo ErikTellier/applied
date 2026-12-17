@@ -5674,3 +5674,47 @@ test('variables-and-prefabs.md: a frame holding 10 000 bricks scrolls in Play on
     await removeScrolled(page);
   }
 });
+
+// A version of the project of 1 000 000 bricks saved while the view pans
+// (docs/specs/variables-and-prefabs.md, Performance): the copy is made by SQLite in the
+// background, on a connection of the server's own, so the page keeps its frames; the version is
+// deleted after, its file with it
+test('variables-and-prefabs.md: a version of 1 000 000 saved while panning', async ({
+  page,
+}, testInfo) => {
+  await ensureBoard(BENCH_1M, 1_000_000);
+  await warmUp(page, BENCH_1M);
+  const started = performance.now();
+  let savedMs = 0;
+  const saving = fetch(`${BENCH_1M.apiUrl}/v1/versions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'Bench: saved while panning' }),
+  }).then(async (response) => {
+    savedMs = performance.now() - started;
+    expect(response.ok).toBe(true);
+    return ((await response.json()) as { id: number; size: number }).id;
+  });
+
+  try {
+    const panned = await play(page, 0, false, 0);
+    const id = await saving;
+    record(
+      testInfo,
+      'versions. 1 000 000: panning while a version is saved',
+      `${describeFrames(panned)}, saved in ${savedMs.toFixed(0)} ms`,
+      {
+        key: 'version-save-pan',
+        metrics: {
+          ...framesOf('version-save-pan', panned).metrics,
+          saved: { value: savedMs, kind: 'time' },
+        },
+      },
+    );
+    expectSmooth(panned);
+    expect.soft(panned.dropped).toBe(0);
+    await fetch(`${BENCH_1M.apiUrl}/v1/versions/${String(id)}`, { method: 'DELETE' });
+  } finally {
+    await saving.catch(() => undefined);
+  }
+});

@@ -156,6 +156,7 @@ fn refuses_agents_until_let_in_and_keeps_read_only_to_reading() {
         assert!(names.contains(&"make_prefab") && names.contains(&"list_prefabs"));
         assert!(names.contains(&"set_variables"));
         assert!(names.contains(&"read_variables"));
+        assert!(names.contains(&"save_version"));
         assert!(names.contains(&"edit_whiteboard"));
         assert!(names.contains(&"draw_diagram"));
 

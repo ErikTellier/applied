@@ -4,8 +4,11 @@
 // copy, the three recent projects, Agents (its panel opened or closed), Variables (their panel), and About with the
 // version, checking for updates, and restarting to install one downloaded (docs/specs/
 // releases.md). New, Open, Save a copy and Recent are the desktop app's: greyed in a browser.
+// "Save a version…" and "Versions…" (docs/specs/variables-and-prefabs.md, step 6) open their
+// dialogs (versions.tsx), in a browser too; a version's own page, read only, offers neither.
 // The menu is the lists' (list-menu.tsx), so it moves by the keyboard and closes as theirs.
 import { useState, type KeyboardEvent, type ReactElement } from 'react';
+import { viewedVersion } from '../../api/versions.js';
 import { DEFAULT_TITLE, MAX_TITLE_LENGTH } from '@applied/contracts/title';
 import type { AppUpdate, ProjectCommand, ProjectInfo } from '../../api/project.js';
 import {
@@ -15,10 +18,13 @@ import {
   OpenProjectIcon,
   RenameIcon,
   SaveCopyIcon,
+  SaveVersionIcon,
   UpdateIcon,
+  VersionsIcon,
 } from '../icons.js';
 import { ListMenu, type MenuEntry } from '../list-menu.js';
 import { TreeMenuIcon } from './tree-icons.js';
+import { SaveVersionDialog, VersionsDialog } from './versions.js';
 
 /** What About says of the update, after the version (as File's About said it). */
 export const UPDATE_WORDS: Record<AppUpdate['state'], string> = {
@@ -72,6 +78,8 @@ export function ProjectMenu({
 }: ProjectMenuProps): ReactElement {
   const [menu, setMenu] = useState<{ x: number; y: number }>();
   const [renaming, setRenaming] = useState(false);
+  // The versions' dialog open, if one
+  const [versions, setVersions] = useState<'save' | 'list'>();
   const name = ready ? project || DEFAULT_TITLE : 'Applied';
   const close = (): void => {
     setMenu(undefined);
@@ -111,6 +119,7 @@ export function ProjectMenu({
     onCommand,
     onAgents,
     onVariables,
+    onVersions: viewedVersion() === undefined ? setVersions : undefined,
   });
 
   return (
@@ -132,6 +141,23 @@ export function ProjectMenu({
         <TreeMenuIcon />
       </button>
       {menu && <ListMenu x={menu.x} y={menu.y} label="Project" entries={entries} onClose={close} />}
+      {versions === 'save' && (
+        <SaveVersionDialog
+          onClose={() => {
+            setVersions(undefined);
+          }}
+        />
+      )}
+      {versions === 'list' && (
+        <VersionsDialog
+          onClose={() => {
+            setVersions(undefined);
+          }}
+          onSave={() => {
+            setVersions('save');
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -145,6 +171,7 @@ function projectEntries({
   onCommand,
   onAgents,
   onVariables,
+  onVersions,
 }: {
   desktop: ProjectInfo | undefined;
   agentsOpen: boolean;
@@ -153,6 +180,7 @@ function projectEntries({
   onCommand: ((command: ProjectCommand, path?: string) => void) | undefined;
   onAgents: (() => void) | undefined;
   onVariables: (() => void) | undefined;
+  onVersions: ((dialog: 'save' | 'list') => void) | undefined;
 }): MenuEntry[] {
   const app = desktop?.desktop === true && onCommand !== undefined ? desktop : undefined;
   const command = (what: ProjectCommand, path?: string) => (): void => {
@@ -207,6 +235,29 @@ function projectEntries({
         ...(entry.open === true ? { shortcut: 'Open', disabled: true } : {}),
         onPick: command('recent', entry.path),
       })),
+    },
+    separator,
+    {
+      kind: 'item',
+      label: 'Save a version…',
+      icon: <SaveVersionIcon />,
+      disabled: onVersions === undefined,
+      onPick: () => {
+        run(() => {
+          onVersions?.('save');
+        });
+      },
+    },
+    {
+      kind: 'item',
+      label: 'Versions…',
+      icon: <VersionsIcon />,
+      disabled: onVersions === undefined,
+      onPick: () => {
+        run(() => {
+          onVersions?.('list');
+        });
+      },
     },
     separator,
     {

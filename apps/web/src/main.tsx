@@ -28,6 +28,10 @@ import '@fontsource/source-serif-4/latin-700-italic.css';
 import '@fontsource/caveat/latin-400.css';
 import '@fontsource/caveat/latin-700.css';
 import './styles.css';
+import { readVersionOnly } from './api/versions.js';
+
+// A version's page reads the version, read only (docs/specs/variables-and-prefabs.md, step 6)
+readVersionOnly();
 
 const root = document.getElementById('root');
 
