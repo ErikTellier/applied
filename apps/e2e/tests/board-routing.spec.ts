@@ -109,8 +109,16 @@ test('routes an elbow arrow around a brick in its way, and straight once it move
     expect(clearOf(around, mx, my, M.width, M.height)).toBe(true);
     expect(around[0]).toEqual([corner.x + A.width, corner.y + A.height / 2]);
     expect(around.at(-1)).toEqual([corner.x + B.dx, corner.y + B.dy + B.height / 2]);
-    // Not drawn over M, where the straight line would cross it (left of its text)
-    await page.waitForTimeout(200);
+    // Drawn on its way out of A, and not over M, where the straight line would cross it (left of
+    // its text)
+    const leaving = onScreen(
+      screen,
+      ((around[0]?.[0] ?? 0) + (around[1]?.[0] ?? 0)) / 2,
+      corner.y + A.height / 2,
+    );
+    await expect
+      .poll(async () => distance(await colourAt(page, leaving), INK))
+      .toBeLessThanOrEqual(100);
     const middle = onScreen(screen, mx + 12, corner.y + A.height / 2);
     expect(distance(await colourAt(page, middle), INK)).toBeGreaterThan(100);
 

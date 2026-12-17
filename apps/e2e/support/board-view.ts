@@ -231,6 +231,29 @@ async function settledStats(page: Page, before: BoardStats): Promise<BoardStats>
   return last;
 }
 
+// The overlay's figures once they say the view wanted and no longer move: the same on two reads past
+// one refresh. A fixed wait instead reads, on a busy machine, a view from before the move
+async function statsOnceStill(
+  page: Page,
+  arrived: (stats: BoardStats) => boolean,
+): Promise<BoardStats> {
+  let last = await readStats(page);
+
+  await expect
+    .poll(
+      async () => {
+        const now = await readStats(page);
+        const still = JSON.stringify(now) === JSON.stringify(last);
+        last = now;
+        return still && arrived(now);
+      },
+      { intervals: [300] },
+    )
+    .toBe(true);
+
+  return last;
+}
+
 /**
  * pixelsOf
  *
@@ -383,11 +406,8 @@ export async function zoomTo(
   await field.fill(String(percent));
   await field.press('Enter');
   await page.keyboard.press('Escape');
-  await expect.poll(async () => Math.round((await readStats(page)).scale * 100)).toBe(percent);
-  // The stats refresh every 250 ms: the view read once settled
-  await page.waitForTimeout(300);
-  const size = await boardFrame(page);
-  return { view: await readStats(page), size };
+  const view = await statsOnceStill(page, ({ scale }) => Math.round(scale * 100) === percent);
+  return { view, size: await boardFrame(page) };
 }
 
 /**
@@ -416,6 +436,11 @@ export async function centreOn(
     x: middle.x + (view.centerX - x) * view.scale,
     y: middle.y + (view.centerY - y) * view.scale,
   });
-  await page.waitForTimeout(300);
-  return { view: await readStats(page), size };
+  // To less than a pixel: where the mouse's moves put it
+  const there = await statsOnceStill(
+    page,
+    ({ centerX, centerY, scale }) =>
+      Math.abs(centerX - x) * scale < 1 && Math.abs(centerY - y) * scale < 1,
+  );
+  return { view: there, size };
 }
