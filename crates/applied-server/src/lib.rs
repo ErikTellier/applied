@@ -14,6 +14,7 @@ pub mod db;
 pub mod diagrams;
 pub mod gallery;
 pub mod gallery_photos;
+pub mod gallery_steps;
 pub mod http;
 pub mod images;
 pub mod layers;

@@ -304,6 +304,21 @@ pub(crate) fn read_links(connection: &Connection, brick: i64) -> Result<Links, D
     Ok(links)
 }
 
+/// write_start
+///
+/// Args:    connection; page: a page's id; brick: a frame of it
+/// Returns: once the page's Play starts from that screen when none is selected
+pub fn write_start(connection: &Connection, page: i64, brick: i64) -> Result<(), DbError> {
+    connection
+        .prepare_cached(
+            "INSERT INTO play_start (page, brick) VALUES (?1, ?2)
+             ON CONFLICT (page) DO UPDATE SET brick = excluded.brick",
+        )?
+        .execute(params![page, brick])?;
+
+    Ok(())
+}
+
 /// links_of
 ///
 /// Args:    connection; brick: an object's id
@@ -638,12 +653,7 @@ async fn start_put(
             return Ok(Err((400, format!("The screen {brick} is no frame."))));
         }
 
-        connection
-            .prepare_cached(
-                "INSERT INTO play_start (page, brick) VALUES (?1, ?2)
-                 ON CONFLICT (page) DO UPDATE SET brick = excluded.brick",
-            )?
-            .execute(params![page, brick])?;
+        write_start(&connection, page, brick)?;
         Ok(Ok(json!({ "page": page, "brick": brick })))
     })
     .await?;

@@ -13,7 +13,7 @@ use applied_contracts::change::{BrickFields, BrickRef};
 use rusqlite::Connection;
 use serde_json::{Map, Value, json};
 
-use super::board::Plan;
+use super::board::{Plan, name_arg};
 use super::{Region, ToolError, ToolResult, refuse, required_integer, text_arg, whiteboard_of};
 use crate::changes::read_brick;
 use crate::prefabs::{
@@ -107,8 +107,9 @@ pub fn copy_tree(connection: &Connection, change: &Value) -> Result<Option<CopyT
         }
     }
 
-    if let Some(name) = text_arg(change, "name")? {
-        bricks[0].1.name = name;
+    // Its frame's title is its name, as any frame's (docs/specs/layers-and-modes.md, item 21)
+    if let Some(name) = name_arg(change)? {
+        bricks[0].1.text = name;
     }
 
     Ok(Some(CopyTree { bricks }))

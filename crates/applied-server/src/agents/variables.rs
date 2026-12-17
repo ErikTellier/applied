@@ -11,10 +11,11 @@
 use rusqlite::Connection;
 use serde_json::{Map, Value, json};
 
+use super::visual::{font_given, font_view, line_height_of};
 use super::{ToolError, ToolResult, refuse};
 use crate::variables::{
-    KIND_COLOUR, KIND_NUMBER, STYLE_FIELD, Variable, cut_differing, link_counts, read_variables,
-    set_links, set_variables, variable_named,
+    KIND_COLOUR, KIND_NUMBER, KIND_STYLE, STYLE_FIELD, Variable, cut_differing, link_counts,
+    read_variables, set_links, set_variables, variable_named,
 };
 
 // The link fields of an argument's path, in an add, an update or a node of a diagram
@@ -51,6 +52,11 @@ pub fn read_variables_tool(connection: &Connection) -> ToolResult {
 
                 if record.get("dark").is_some_and(Value::is_null) {
                     record.remove("dark");
+                }
+
+                if variable.kind == KIND_STYLE {
+                    let shown = style_shown(&record["value"]);
+                    record.insert("value".into(), shown);
                 }
 
                 if variable.kind != KIND_COLOUR {
@@ -111,7 +117,11 @@ pub fn set_variables_tool(connection: &Connection, args: &Value) -> ToolResult {
             return Err(at("name: needed"));
         };
         let name = name.strip_prefix('$').unwrap_or(name);
-        let value = entry.get("value").map(style_value);
+        let value = entry
+            .get("value")
+            .map(style_value)
+            .transpose()
+            .map_err(|error| at(&error.0))?;
         let mut change = Map::new();
 
         match variable_named(connection, name)? {
@@ -168,10 +178,11 @@ pub fn set_variables_tool(connection: &Connection, args: &Value) -> ToolResult {
     }))
 }
 
-// A text style given as the agents give one (`textSize`), as the variables keep it (`size`)
-fn style_value(value: &Value) -> Value {
+// A text style given as the agents give one (`textSize`, `{ family, weight }`, "auto"), as the
+// variables keep it (`size` and the font's and the line height's numbers)
+fn style_value(value: &Value) -> ToolResult {
     let Some(record) = value.as_object() else {
-        return value.clone();
+        return Ok(value.clone());
     };
     let mut style = record.clone();
 
@@ -179,7 +190,29 @@ fn style_value(value: &Value) -> Value {
         style.insert("size".into(), size);
     }
 
-    Value::Object(style)
+    if !record.get("font").is_some_and(Value::is_number)
+        && let Some(font) = font_given(value, 0)?
+    {
+        style.insert("font".into(), json!(font));
+    }
+
+    if let Some(line_height) = line_height_of(value)? {
+        style.insert("lineHeight".into(), json!(line_height));
+    }
+
+    Ok(Value::Object(style))
+}
+
+// A text style as it is kept, as the agents give one
+fn style_shown(value: &Value) -> Value {
+    let whole = |name: &str| value.get(name).and_then(Value::as_u64).unwrap_or(0);
+    let line_height = whole("lineHeight");
+
+    json!({
+        "font": font_view(u8::try_from(whole("font")).unwrap_or(0)),
+        "textSize": value.get("size"),
+        "lineHeight": if line_height == 0 { json!("auto") } else { json!(line_height) },
+    })
 }
 
 /// Named

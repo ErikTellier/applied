@@ -227,3 +227,29 @@ fn a_diagram_places_copies_as_its_nodes_and_an_unknown_prefab_is_refused() {
         );
     });
 }
+
+// A copy named when it is placed: the name is its frame's title, as a frame's always is
+#[test]
+fn names_a_copy_when_it_places_it() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let (page, frame) = kit(&app).await;
+        ok(
+            &app,
+            "make_prefab",
+            json!({ "page": page, "ids": [frame], "name": "Button" }),
+        )
+        .await;
+        let placed = ok(
+            &app,
+            "edit_whiteboard",
+            json!({ "page": page, "changes": [
+                { "op": "add", "key": "copy", "prefab": "Button", "name": "Send", "x": 400, "y": 0 },
+            ] }),
+        )
+        .await;
+        let read = ok(&app, "read_whiteboard", json!({ "page": page })).await;
+        assert_eq!(brick(&read, &placed["ids"]["copy"])["text"], json!("Send"));
+    });
+}

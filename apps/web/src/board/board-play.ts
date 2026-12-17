@@ -199,6 +199,8 @@ export class BoardPlay {
   private flashUntil = 0;
   private loop: number | undefined;
   private scrollers = new Map<string, readonly Scroller[]>();
+  // The chunks loaded when `scrollers` was filled (chunksHeld)
+  private scrollersHeld = 0;
   private readonly visited = new Set<string>();
   // Where each frame shown was, and its page: what Back needs when its page is no longer loaded
   private readonly places = new Map<string, { box: Rect; page: number }>();
@@ -296,22 +298,25 @@ export class BoardPlay {
       return;
     }
 
-    const page = this.board.page();
-    const first = this.firstScreen(page);
+    const selected = this.selectedScreen();
 
-    if (first === undefined) {
-      void this.load().then(() => {
-        const start = this.links.startOf(page.id);
-
-        if (start !== undefined && !this.state.playing) {
-          this.begin(`#${String(start)}`);
-        }
-      });
+    if (selected !== undefined) {
+      this.begin(selected);
+      void this.reload();
       return;
     }
 
-    this.begin(first);
-    void this.reload();
+    // The page's first screen is known once the links are read; read again at each start, as an
+    // agent may have changed them
+    const page = this.board.page();
+    const begin = (): void => {
+      const first = this.board.page().id === page.id ? this.firstScreen(page) : undefined;
+
+      if (first !== undefined && !this.state.playing) {
+        this.begin(first);
+      }
+    };
+    void this.reload().then(begin, begin);
   }
 
   private begin(screen: string): void {
@@ -422,30 +427,35 @@ export class BoardPlay {
     this.hold();
   }
 
-  // The first screen: the one selected, the page's marked one, the page's first frame
-  private firstScreen(page: { id: number; region: number }): string | undefined {
+  // The screen selected: the outermost frame holding the object selected
+  private selectedScreen(): string | undefined {
     const [one, ...others] = this.board.selected();
 
-    if (one !== undefined && others.length === 0) {
-      let screen = isFrame(this.board.fieldsOf(one)) ? one : undefined;
-
-      for (let at = this.board.frameOf(one), depth = 0; at && depth < MOST_DEPTH; depth += 1) {
-        screen = at;
-        at = this.board.frameOf(at);
-      }
-
-      if (screen !== undefined) {
-        return screen;
-      }
+    if (one === undefined || others.length > 0) {
+      return undefined;
     }
 
-    const marked = this.links.startOf(page.id);
+    let screen = isFrame(this.board.fieldsOf(one)) ? one : undefined;
 
-    if (marked !== undefined && this.board.fieldsOf(`#${String(marked)}`)) {
-      return `#${String(marked)}`;
+    for (let at = this.board.frameOf(one), depth = 0; at && depth < MOST_DEPTH; depth += 1) {
+      screen = at;
+      at = this.board.frameOf(at);
     }
 
-    return this.pageFrames(page.region)[0]?.key;
+    return screen;
+  }
+
+  // The page's first screen: the one marked, else its first frame, else the one marked even so, its
+  // chunk not read yet
+  private firstScreen(page: { id: number; region: number }): string | undefined {
+    const start = this.links.startOf(page.id);
+    const marked = start === undefined ? undefined : `#${String(start)}`;
+
+    if (marked !== undefined && this.board.fieldsOf(marked)) {
+      return marked;
+    }
+
+    return this.pageFrames(page.region)[0]?.key ?? marked;
   }
 
   // The frames of the page in no frame, from the top left, as the page holds them: their shapes read
@@ -1005,6 +1015,14 @@ export class BoardPlay {
 
   // The frames of a frame that scroll, itself included, the deepest first
   private scrollersOf(frame: string): readonly Scroller[] {
+    const held = this.chunksHeld();
+
+    // What a frame holds may still be loading when Play shows it: told again with each chunk
+    if (held !== this.scrollersHeld) {
+      this.scrollers.clear();
+      this.scrollersHeld = held;
+    }
+
     const known = this.scrollers.get(frame);
 
     if (known) {
@@ -1046,6 +1064,17 @@ export class BoardPlay {
     this.scrollers.set(frame, scrollers);
 
     return scrollers;
+  }
+
+  // A number that changes with the chunks loaded
+  private chunksHeld(): number {
+    let held = 0;
+
+    for (const { cx, cy } of this.board.hitSource.loadedChunks) {
+      held = (held + Math.imul(cx + 1, 73_856_093) + Math.imul(cy + 1, 19_349_663)) | 0;
+    }
+
+    return held;
   }
 
   // The box of a frame's children, those that stay in place left out

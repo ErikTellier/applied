@@ -7,8 +7,8 @@ use std::collections::HashMap;
 
 use applied_contracts::arrow::ArrowFields;
 use applied_contracts::brick::{
-    Bricks, DASH_DOTTED, MAX_GROUP_ID, ORDER_START, angle_of, groups_from_blob, groups_to_blob,
-    in_inside,
+    Bricks, DASH_DOTTED, INSIDE_ORIGIN, MAX_GROUP_ID, ORDER_START, angle_of, groups_from_blob,
+    groups_to_blob, in_inside,
 };
 use applied_contracts::chunk::cell_of;
 use applied_contracts::numbers::{f32_stored, f32_value, json_f32, json_number};
@@ -778,6 +778,7 @@ pub fn replace_bricks(
          DELETE FROM board_preview_dirty; DELETE FROM board; DELETE FROM inside_thumb;
          DELETE FROM prefab_part; DELETE FROM prefab_original; DELETE FROM prefab;
          DELETE FROM brick_link; DELETE FROM brick_action; DELETE FROM play_start;
+         DELETE FROM colour WHERE named = 1; DELETE FROM variable;
          DELETE FROM sqlite_sequence WHERE name IN ('brick', 'arrow');
          UPDATE meta SET value = 0 WHERE key IN ('change_seq', 'containers_due');
          DROP INDEX brick_cell_idx; DROP INDEX brick_ord_idx;",
@@ -954,9 +955,10 @@ fn bounds_of(bricks: &Bricks) -> [f64; 4] {
 /// Args:    value: a brick's corner, as stored
 /// Returns: it as JSON: as the NestJS API answered a `real` when a float32 holds it (every place
 /// of the board), else whole: a place of an inside's region, past 2^30, keeps its 1/32 step
-/// (docs/specs/insides.md)
+/// (docs/specs/insides.md), also when a float32 happens to hold it: its shortest decimal there is
+/// another place (1 074 003 968, a page's top, would read as 1 074 004 000)
 pub fn json_place(value: f64) -> Value {
-    if f64::from(value as f32) == value {
+    if value < INSIDE_ORIGIN && f64::from(value as f32) == value {
         json_f32(value)
     } else {
         json_number(value)

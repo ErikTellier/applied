@@ -8,6 +8,7 @@ mod common;
 
 use applied_contracts::brick::{SHAPE_CARD, inside_origin};
 use applied_contracts::chunk::{chunk_of, decode_chunk};
+use applied_server::store::json_place;
 use axum::http::StatusCode;
 use common::{Alone, TempBoard, describe, gunzip, plain, post_changes, serve, stored_chunk};
 use serde_json::json;
@@ -161,4 +162,16 @@ fn keeps_a_frames_inside_and_a_brick_of_its_region_to_the_step_out_of_bounds_and
             .expect("counted");
         assert_eq!(left, 1);
     });
+}
+
+// A float32 holds a region's own corner, yet its shortest decimal is another place: what is drawn
+// at a page's very top was sent live 32 units under it
+#[test]
+fn sends_a_place_of_a_region_whole_when_a_float32_holds_it() {
+    let (_, top) = inside_origin(1);
+    assert!(f64::from(top as f32) == top, "held by a float32");
+    assert_eq!(json_place(top), json!(top as i64));
+
+    // On the board, a float32 is still read as the NestJS API read it
+    assert_eq!(json_place(f64::from(0.1_f32)), json!(0.1));
 }
