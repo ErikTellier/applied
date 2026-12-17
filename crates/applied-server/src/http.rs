@@ -30,7 +30,7 @@ use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Map, Value, json};
 
 use crate::baker::Baker;
-use crate::changes::{BatchError, save_changes};
+use crate::changes::{BatchError, save_changes_with};
 use crate::colours::{names_colours, register_colour, resolve_colours};
 use crate::db::{DbError, migrate, open};
 use crate::layers::{ArrowHolders, Within, hidden_json, layer_path, layers, page_bricks};
@@ -226,6 +226,34 @@ pub fn api_routes() -> Router<Arc<App>> {
                 .delete(mcp_other),
         )
         .route("/v1/agents", get(agents_get).put(agents_put))
+        // The prefabs (docs/specs/variables-and-prefabs.md, steps 3 and 4: prefab_routes.rs)
+        .route(
+            "/v1/prefabs",
+            get(crate::prefab_routes::list).post(crate::prefab_routes::make),
+        )
+        .route("/v1/prefabs/restore", post(crate::prefab_routes::restore))
+        .route(
+            "/v1/prefabs/{id}",
+            patch(crate::prefab_routes::change).delete(crate::prefab_routes::unmake),
+        )
+        .route(
+            "/v1/prefabs/{id}/template",
+            get(crate::prefab_routes::template),
+        )
+        .route(
+            "/v1/prefabs/{id}/picture/{rev}",
+            get(crate::prefab_routes::picture),
+        )
+        .route(
+            "/v1/prefabs/{id}/variants",
+            post(crate::prefab_routes::variant_add),
+        )
+        .route("/v1/pages/{id}/prefabs", get(crate::prefab_routes::page))
+        .route("/v1/bricks/{id}/prefab", get(crate::prefab_routes::part))
+        .route(
+            "/v1/bricks/{id}/prefab/{action}",
+            post(crate::prefab_routes::act),
+        )
         .route("/v1/agents/undo", post(agents_undo))
         .route("/v1", axum::routing::any(not_found))
         .route("/v1/{*rest}", axum::routing::any(not_found))
@@ -306,7 +334,7 @@ pub(crate) fn json_response(status: StatusCode, body: Vec<u8>) -> Response {
 // A path's integer, as ParseIntPipe took it: digits after an optional minus only (/^-?\d+$/, so
 // "+1" is refused as Rust's parse would not); one too large for an i64 names nothing that exists,
 // so it saturates and is answered as an unknown version or asset, as NestJS answered it
-fn integer(value: &str) -> Result<i64, HttpError> {
+pub(crate) fn integer(value: &str) -> Result<i64, HttpError> {
     let digits = value.strip_prefix('-').unwrap_or(value);
 
     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
@@ -324,7 +352,7 @@ fn integer(value: &str) -> Result<i64, HttpError> {
 }
 
 // The body's JSON; an empty body reads as {} (as Express's parser left it)
-fn json_body(body: &Bytes) -> Result<Value, HttpError> {
+pub(crate) fn json_body(body: &Bytes) -> Result<Value, HttpError> {
     if body.is_empty() {
         return Ok(Value::Object(Map::new()));
     }
@@ -391,9 +419,12 @@ async fn change(
     }
 
     let changes = parse_changes(&body).map_err(|error| HttpError::new(400, error.0))?;
+    // The bricks created as parts of a prefab's copies, beside the changes: `parts: { ref: the
+    // original's brick }` (docs/specs/variables-and-prefabs.md, step 3)
+    let parts = crate::prefab_routes::parts_of(&body);
     let writer = app.writer.clone();
     let saved = tokio::task::spawn_blocking(move || -> Result<_, DbError> {
-        save_changes(&mut *lock(&writer)?, version, &changes)
+        save_changes_with(&mut *lock(&writer)?, version, &changes, &parts)
     })
     .await
     .map_err(|error| HttpError::from(DbError::from(error.to_string())))?;
@@ -412,7 +443,7 @@ async fn change(
 }
 
 // A batch's refusal with its status, or the store's error
-fn batch_error(error: DbError) -> HttpError {
+pub(crate) fn batch_error(error: DbError) -> HttpError {
     match error.downcast::<BatchError>() {
         Ok(error) => HttpError::new(error.status, error.message),
         Err(error) => HttpError::from(error),

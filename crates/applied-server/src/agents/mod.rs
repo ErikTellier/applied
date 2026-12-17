@@ -40,7 +40,7 @@ pub mod relay;
 pub mod routes;
 pub mod text_looks;
 pub mod tools;
-mod tree;
+pub mod tree;
 pub mod visual;
 
 use std::net::SocketAddr;

@@ -63,6 +63,20 @@ pub fn save_changes(
     version: i64,
     changes: &[BoardChange],
 ) -> Result<SavedBatch, DbError> {
+    save_changes_with(connection, version, changes, &HashMap::new())
+}
+
+/// save_changes_with
+///
+/// Args:    as save_changes; parts: the bricks the batch creates as parts of a prefab's copies,
+///          by their reference, each with the original's brick it follows (prefabs.rs)
+/// Returns: as save_changes
+pub fn save_changes_with(
+    connection: &mut Connection,
+    version: i64,
+    changes: &[BoardChange],
+    parts: &HashMap<String, i64>,
+) -> Result<SavedBatch, DbError> {
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
     if board_version(&transaction)? != Some(version) {
@@ -72,7 +86,7 @@ pub fn save_changes(
         }));
     }
 
-    let saved = apply_changes(&transaction, changes)?;
+    let saved = apply_changes_with(&transaction, changes, parts)?;
     transaction.commit()?;
 
     Ok(saved)
@@ -87,6 +101,20 @@ pub fn apply_changes(
     transaction: &Connection,
     changes: &[BoardChange],
 ) -> Result<SavedBatch, DbError> {
+    apply_changes_with(transaction, changes, &HashMap::new())
+}
+
+/// apply_changes_with
+///
+/// Args:    as apply_changes; parts: as save_changes_with
+/// Returns: as apply_changes, the change of a prefab's original carried to its copies in the same
+///          transaction (docs/specs/variables-and-prefabs.md, step 3)
+pub fn apply_changes_with(
+    transaction: &Connection,
+    changes: &[BoardChange],
+    parts: &HashMap<String, i64>,
+) -> Result<SavedBatch, DbError> {
+    let watch = crate::prefabs::Watch::before(transaction, changes, parts)?;
     let mut ids: HashMap<String, i64> = HashMap::new();
     // The arrows the batch created, by reference: the hosts an end may name before they have an
     // id (docs/specs/free-anchors.md)
@@ -183,6 +211,10 @@ pub fn apply_changes(
         }
     }
 
+    if let Some(last) = watch.after(transaction, changes, &created, parts)? {
+        seq = seq.max(last);
+    }
+
     Ok(SavedBatch { seq, ids: created })
 }
 
@@ -194,8 +226,11 @@ fn known_parent(parent: &BrickRef, ids: &HashMap<String, i64>) -> Option<BrickRe
     }
 }
 
-// A batch refused for what it says, nothing written
-fn refused(message: String) -> DbError {
+/// refused
+///
+/// Args:    message: why
+/// Returns: a batch refused for what it says (400), nothing written
+pub(crate) fn refused(message: String) -> DbError {
     Box::new(BatchError {
         status: 400,
         message,
@@ -265,7 +300,14 @@ fn top_order(connection: &Connection) -> Result<u32, DbError> {
     }))
 }
 
-fn create_brick(connection: &Connection, brick: &BrickFields) -> Result<(i64, i64), DbError> {
+/// create_brick
+///
+/// Args:    connection; brick: checked
+/// Returns: its id and its change's number, the change logged
+pub(crate) fn create_brick(
+    connection: &Connection,
+    brick: &BrickFields,
+) -> Result<(i64, i64), DbError> {
     // The corner kept as a double, already on the 1/32 grid: a brick of an inside's region, past
     // 2^30, would lose its step to a float32 (docs/specs/insides.md)
     let x = brick.x;
@@ -328,6 +370,20 @@ fn create_brick(connection: &Connection, brick: &BrickFields) -> Result<(i64, i6
 }
 
 fn update_brick(connection: &Connection, id: u64, fields: &BrickPatch) -> Result<i64, DbError> {
+    update_brick_as(connection, id, fields, true)
+}
+
+/// update_brick_as
+///
+/// Args:    connection; id; fields: the patch; locks: whether a locked brick refuses it. A
+///          prefab's copy follows its original locked or not (prefabs.rs): its lock is its own
+/// Returns: the change's number, the change logged
+pub(crate) fn update_brick_as(
+    connection: &Connection,
+    id: u64,
+    fields: &BrickPatch,
+    locks: bool,
+) -> Result<i64, DbError> {
     let id = id as i64;
     let before = place_of(connection, id)?;
     let prior = read_brick(connection, id)?;
@@ -531,7 +587,7 @@ fn update_brick(connection: &Connection, id: u64, fields: &BrickPatch) -> Result
     // A locked brick takes no change but to its lock, its order (docs/specs/lock.md), its name and
     // whether it is hidden (docs/specs/layers-and-modes.md): a page
     // sends a brick's fields whole, so what changed is read on the brick as it now is
-    if let Some(prior) = prior.filter(|brick| brick.locked)
+    if let Some(prior) = prior.filter(|brick| locks && brick.locked)
         && !same_but_lock(&prior, &stored)
     {
         return Err(locked_error("Brick", id));
@@ -550,10 +606,22 @@ fn update_brick(connection: &Connection, id: u64, fields: &BrickPatch) -> Result
 }
 
 fn delete_brick(connection: &Connection, id: u64) -> Result<i64, DbError> {
+    delete_brick_as(connection, id, true)
+}
+
+/// delete_brick_as
+///
+/// Args:    connection; id; locks: whether a locked brick refuses it
+/// Returns: the change's number, the change logged
+pub(crate) fn delete_brick_as(
+    connection: &Connection,
+    id: u64,
+    locks: bool,
+) -> Result<i64, DbError> {
     let id = id as i64;
     let before = place_of(connection, id)?;
 
-    if read_brick(connection, id)?.is_some_and(|brick| brick.locked) {
+    if locks && read_brick(connection, id)?.is_some_and(|brick| brick.locked) {
         return Err(locked_error("Brick", id));
     }
 
