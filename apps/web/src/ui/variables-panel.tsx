@@ -17,7 +17,7 @@ import {
 import { ColourPicker, cssOf } from './colour-picker.js';
 
 // What a variable added starts as, by kind
-const STARTS: Readonly<Record<VariableKind, string | number | VariableStyle>> = {
+const STARTS: Readonly<Record<Exclude<VariableKind, 'test'>, string | number | VariableStyle>> = {
   colour: hexOf(0x2563ebff),
   number: 8,
   textStyle: { font: 0, size: 16, lineHeight: 0 },
@@ -27,6 +27,7 @@ const KIND_WORDS: Readonly<Record<VariableKind, string>> = {
   colour: 'Colour',
   number: 'Number',
   textStyle: 'Text style',
+  test: 'Test',
 };
 
 /**
@@ -128,7 +129,7 @@ export function VariablesPanel({
     };
   }, [onClose]);
 
-  const addOf = (kind: VariableKind) => (): void => {
+  const addOf = (kind: Exclude<VariableKind, 'test'>) => (): void => {
     const name = freeVariableName(KIND_WORDS[kind], variables);
     void actions.save([{ name, kind, value: STARTS[kind] }]).then(() => {
       const made = boardVariables.all().find((variable) => variable.name === name);

@@ -153,6 +153,7 @@ fn describes_the_board_version_count_bounds_its_chunks_row_by_row() {
                 "notebook",
                 "colours",
                 "variables",
+                "variableSections",
                 "remarksRev",
                 "prefabRev"
             ]

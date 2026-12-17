@@ -94,6 +94,7 @@ version = "0.3.0"
 dependencies = [
  "ab_glyph",
  "applied-contracts",
+ "applied-formulas",
  "axum",
  "base64 0.23.1",
  "crc32fast",

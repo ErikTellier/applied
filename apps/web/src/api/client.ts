@@ -9,6 +9,7 @@ import {
 } from '@applied/contracts/change';
 import type { Rect } from '../board/rect.js';
 import { parseNotebook, type Notebook } from './notebook.js';
+import { parseSections, type VariableSection } from './lines.js';
 import { parseVariables, type Variable } from './variables.js';
 
 declare global {
@@ -109,6 +110,8 @@ export interface BoardDescription {
   colours?: [number, number][];
   // The project's variables (docs/specs/variables-and-prefabs.md); none from an older API
   variables?: Variable[];
+  // The variables pages' sections (docs/specs/variables-pages.md); none from an older API
+  variableSections?: VariableSection[];
   // The prefabs' revision (docs/specs/variables-and-prefabs.md, step 3): the page reads its
   // copies' links again when it moves; none from an older API
   prefabRev?: number;
@@ -518,6 +521,8 @@ export function parseDescription(body: unknown): BoardDescription | null {
   // An API older than the free colours sends none; a colour it cannot read is left out
   const colours = parseColours(body['colours']);
   const variables = parseVariables(body['variables']);
+  const variableSections =
+    body['variableSections'] === undefined ? undefined : parseSections(body['variableSections']);
 
   return {
     ...body,
@@ -529,6 +534,7 @@ export function parseDescription(body: unknown): BoardDescription | null {
     notebook,
     colours,
     variables,
+    variableSections,
   } as unknown as BoardDescription;
 }
 

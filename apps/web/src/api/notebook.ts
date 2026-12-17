@@ -136,7 +136,12 @@ export interface NotebookPage extends Partial<PageSettings> {
   view: PageView | null;
   bounds?: Rect | null;
   folded?: boolean;
+  /** A whiteboard, or a page of variables (docs/specs/variables-pages.md); a whiteboard when absent. */
+  kind?: PageKind;
 }
+
+/** What a page is. */
+export type PageKind = 'whiteboard' | 'variables';
 
 /** The sections in their order, the pages in theirs (section by section). */
 export interface Notebook {
@@ -247,6 +252,7 @@ export function createPage(
         section: number;
         title?: string;
         parent?: number;
+        kind?: PageKind;
       }
     | NotebookPage,
 ): Promise<NotebookPage> {

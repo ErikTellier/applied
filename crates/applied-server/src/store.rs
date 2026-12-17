@@ -433,6 +433,11 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
         "variables".into(),
         crate::variables::variables_json(&transaction)?,
     );
+    // The variables pages' sections (docs/specs/variables-pages.md)
+    body.insert(
+        "variableSections".into(),
+        crate::lines::sections_json(&transaction)?,
+    );
     // The remarks' revision (docs/specs/variables-and-prefabs.md, step 7): a page reads its
     // remarks again when it grows
     body.insert(

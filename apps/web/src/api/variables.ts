@@ -4,8 +4,16 @@
 // on a whole page. The server keeps them; the page reads them back with the description.
 import { hexOf, parseHex } from '@applied/contracts/brick';
 
-/** A variable's kind. */
-export type VariableKind = 'colour' | 'number' | 'textStyle';
+import {
+  parseResult,
+  parseSections,
+  type LineResult,
+  type SectionChange,
+  type VariableSection,
+} from './lines.js';
+
+/** A variable's kind: a test is a formula that ends in true or false (docs/specs/formulas.md). */
+export type VariableKind = 'colour' | 'number' | 'textStyle' | 'test';
 
 /**
  * VariableStyle
@@ -37,6 +45,18 @@ export interface Variable {
   number?: number;
   style?: VariableStyle;
   page?: number;
+  /** Its variables page and its section there; its own name in the section ("Main"). */
+  home?: number;
+  section?: number;
+  line?: string;
+  /** What its cell of "Value or formula" shows to be changed: "10 nF", "= Rf * C", "#FF6B3D". */
+  input?: string;
+  /** A number's or a test's formula, with names as read from its place; a number's unit; a note. */
+  formula?: string;
+  unit?: string;
+  note?: string;
+  /** A number's or a test's result, as the server's engine calculated it. */
+  result?: LineResult;
 }
 
 /** The fields a number variable is linked to, as the inspector names them. */
@@ -104,7 +124,7 @@ export function parseVariables(value: unknown): Variable[] | undefined {
       !isRecord(entry) ||
       !isInteger(entry['id']) ||
       typeof entry['name'] !== 'string' ||
-      !['colour', 'number', 'textStyle'].includes(String(entry['kind']))
+      !['colour', 'number', 'textStyle', 'test'].includes(String(entry['kind']))
     ) {
       continue;
     }
@@ -119,6 +139,28 @@ export function parseVariables(value: unknown): Variable[] | undefined {
 
     if (isInteger(entry['page'])) {
       variable.page = entry['page'];
+    }
+
+    for (const key of ['home', 'section'] as const) {
+      const given = entry[key];
+
+      if (isInteger(given)) {
+        variable[key] = given;
+      }
+    }
+
+    for (const key of ['line', 'input', 'formula', 'unit', 'note'] as const) {
+      const given = entry[key];
+
+      if (typeof given === 'string') {
+        variable[key] = given;
+      }
+    }
+
+    const result = parseResult(entry['result']);
+
+    if (result) {
+      variable.result = result;
     }
 
     if (kind === 'colour') {
@@ -141,6 +183,8 @@ export function parseVariables(value: unknown): Variable[] | undefined {
       }
 
       variable.number = entry['value'];
+    } else if (kind === 'test') {
+      // A test has no value of its own: its result says whether it holds
     } else {
       const style = entry['value'];
 
@@ -194,6 +238,20 @@ export interface VariableChange {
   ord?: number;
   colour?: number;
   page?: number;
+  /** A line of a variables page: its page or its section (a move, when changed), its own name. */
+  home?: number;
+  section?: number;
+  line?: string;
+  /** Its cell as typed: a number with its unit, a colour, or a formula (an "=" first makes one). */
+  input?: string;
+  /** The field at the end of a section: "tau = Rf * C", "C = 10 nF", or a test alone. */
+  text?: string;
+  /** A formula typed with names, null to make it a value again (with `value` or `input`). */
+  formula?: string | null;
+  /** A formula as the server stored it, with ids: a line given back by an undo. */
+  stored?: string;
+  unit?: string | null;
+  note?: string | null;
 }
 
 /**
@@ -207,19 +265,29 @@ export interface VariablesSaved {
   created: number[];
   seq: number;
   links: Link[];
+  /** The variables pages' sections, and those made in the order given. */
+  sections: VariableSection[];
+  createdSections: number[];
 }
 
 /**
  * saveVariables
  *
- * Args:    variables: those made or changed; deleted: the ids deleted
+ * Args:    variables: those made or changed; deleted: the ids deleted; sections: sections made or
+ *          changed, and those deleted (empty ones), in the same step
  * Returns: the answer (POST /v1/variables); throws the refusal's message
  */
 export async function saveVariables(
   variables: readonly VariableChange[],
   deleted: readonly number[] = [],
+  sections: { set?: readonly SectionChange[]; delete?: readonly number[] } = {},
 ): Promise<VariablesSaved> {
-  const answer = await call('POST', '/v1/variables', { variables, delete: deleted });
+  const answer = await call('POST', '/v1/variables', {
+    variables,
+    delete: deleted,
+    sections: sections.set ?? [],
+    deleteSections: sections.delete ?? [],
+  });
 
   if (!isRecord(answer)) {
     throw new Error('POST /v1/variables answered a body of another shape.');
@@ -230,6 +298,10 @@ export async function saveVariables(
     created: Array.isArray(answer['created']) ? answer['created'].filter(isInteger) : [],
     seq: isInteger(answer['seq']) ? answer['seq'] : 0,
     links: parseLinks(answer['links']),
+    sections: parseSections(answer['sections']),
+    createdSections: Array.isArray(answer['createdSections'])
+      ? answer['createdSections'].filter(isInteger)
+      : [],
   };
 }
 
