@@ -382,11 +382,13 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
     body.insert("baked".into(), json!(baked));
     body.insert("count".into(), json!(count));
     // The orders' ends, where a brick brought to the front or sent to the back goes
-    // (docs/specs/stacking-order.md)
-    let (top, bottom): (Option<i64>, Option<i64>) =
-        transaction.query_row("SELECT max(ord), min(ord) FROM brick", [], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })?;
+    // (docs/specs/stacking-order.md): asked one by one, each an end of the index, as both in one
+    // SELECT read it whole, 60 ms at a million bricks at every description
+    let (top, bottom): (Option<i64>, Option<i64>) = transaction.query_row(
+        "SELECT (SELECT max(ord) FROM brick), (SELECT min(ord) FROM brick)",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
     body.insert(
         "orders".into(),
         json!({ "top": top.unwrap_or(i64::from(ORDER_START)), "bottom": bottom.unwrap_or(i64::from(ORDER_START)) }),

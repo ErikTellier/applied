@@ -202,6 +202,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
 // holds the write lock some seconds
 const BUSY_TIMEOUT_MS: u32 = 60_000;
 
+// The statements a connection keeps prepared: a batch on a board with prefabs uses some thirty for each
+// brick, and the driver's default of 16 prepared most of them again at every one
+const KEPT_STATEMENTS: usize = 128;
+
 /// Nested
 ///
 /// Usage:  a transaction that may run inside another: BEGIN on a connection outside any, a
@@ -291,6 +295,7 @@ pub fn open(path: &Path) -> Result<Connection, DbError> {
     connection.pragma_update(None, "synchronous", "NORMAL")?;
     connection.pragma_update(None, "busy_timeout", BUSY_TIMEOUT_MS)?;
     connection.pragma_update(None, "cache_size", -64_000)?;
+    connection.set_prepared_statement_cache_capacity(KEPT_STATEMENTS);
 
     Ok(connection)
 }
@@ -370,11 +375,9 @@ pub fn migrate_with(
 /// Args:    connection: in a write transaction; key: a counter of meta
 /// Returns: the counter plus one, written
 pub fn next_value(connection: &Connection, key: &str) -> Result<i64, DbError> {
-    Ok(connection.query_row(
-        "UPDATE meta SET value = value + 1 WHERE key = ?1 RETURNING value",
-        [key],
-        |row| row.get(0),
-    )?)
+    Ok(connection
+        .prepare_cached("UPDATE meta SET value = value + 1 WHERE key = ?1 RETURNING value")?
+        .query_row([key], |row| row.get(0))?)
 }
 
 /// board_version

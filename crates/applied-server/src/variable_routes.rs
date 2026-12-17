@@ -3,12 +3,12 @@
 // paints with and a colour changed on a whole page. Each write runs in one transaction of the
 // writer, so a variable changed and the bricks that follow it are one step for every page.
 //
-// A page's colours are counted once a change: the count, which reads every brick of the page, is
+// A page's colours are counted once a change: the count, which reads every chunk of the page, is
 // kept by the board's version and last change, so that the inspector asking again while nothing
 // changed costs nothing.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Bytes;
@@ -31,13 +31,9 @@ use applied_contracts::brick::parse_hex;
 
 type Asked = axum::extract::Query<HashMap<String, String>>;
 
-// The colours of the pages counted last: by region, the board's version and last change
-type Counted = HashMap<i64, ((i64, i64), Arc<Value>)>;
-
-fn counted() -> &'static Mutex<Counted> {
-    static COUNTED: OnceLock<Mutex<Counted>> = OnceLock::new();
-    COUNTED.get_or_init(Mutex::default)
-}
+/// The colours of the pages counted last: by region, the board's version and last change. Kept by the
+/// app, so another project opened in the same process never reads them.
+pub(crate) type CountedColours = HashMap<i64, ((i64, i64), Arc<Value>)>;
 
 /// routes
 ///
@@ -276,14 +272,14 @@ async fn colours_get(
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
 
-        if let Some((known, value)) = lock(counted())?.get(&region)
+        if let Some((known, value)) = lock(&app.page_colours)?.get(&region)
             && *known == at
         {
             return Ok(Some(value.clone()));
         }
 
         let value = Arc::new(json!({ "colours": page_colours(&snapshot, region)? }));
-        lock(counted())?.insert(region, (at, value.clone()));
+        lock(&app.page_colours)?.insert(region, (at, value.clone()));
 
         Ok(Some(value))
     })

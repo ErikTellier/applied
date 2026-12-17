@@ -317,8 +317,8 @@ pub(crate) fn create_brick(
         None => top_order(connection)?,
     };
     known_image(connection, &brick.image)?;
-    let id: i64 = connection.query_row(
-        &format!("INSERT INTO brick ({BRICK_COLUMNS}, cell_x, cell_y) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41) RETURNING id"),
+    let mut create = connection.prepare_cached(&format!("INSERT INTO brick ({BRICK_COLUMNS}, cell_x, cell_y) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41) RETURNING id"))?;
+    let id: i64 = create.query_row(
         params![
             x,
             y,
@@ -578,10 +578,12 @@ pub(crate) fn update_brick_as(
         )?);
     }
 
-    connection.execute(
-        &format!("UPDATE brick SET {} WHERE id = ?1", sets.join(", ")),
-        rusqlite::params_from_iter(values),
-    )?;
+    connection
+        .prepare_cached(&format!(
+            "UPDATE brick SET {} WHERE id = ?1",
+            sets.join(", ")
+        ))?
+        .execute(rusqlite::params_from_iter(values))?;
     let stored = read_brick(connection, id)?.ok_or("A brick written came back as nothing.")?;
 
     // A locked brick takes no change but to its lock, its order (docs/specs/lock.md), its name and
@@ -625,7 +627,9 @@ pub(crate) fn delete_brick_as(
         return Err(locked_error("Brick", id));
     }
 
-    connection.execute("DELETE FROM brick WHERE id = ?1", [id])?;
+    connection
+        .prepare_cached("DELETE FROM brick WHERE id = ?1")?
+        .execute([id])?;
 
     log_change(connection, id, 1, Some(before), None)
 }
@@ -694,19 +698,16 @@ pub fn locked_error(kind: &str, id: i64) -> DbError {
 // The chunks a brick covers now; a BatchError when it is gone
 fn place_of(connection: &Connection, id: i64) -> Result<Span, DbError> {
     let place: Option<(f64, f64, f64, f64, f64)> = connection
-        .query_row(
-            "SELECT x, y, width, height, angle FROM brick WHERE id = ?1",
-            [id],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                ))
-            },
-        )
+        .prepare_cached("SELECT x, y, width, height, angle FROM brick WHERE id = ?1")?
+        .query_row([id], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            ))
+        })
         .optional()?;
     let Some((x, y, width, height, angle)) = place else {
         return Err(Box::new(BatchError {
@@ -738,11 +739,8 @@ fn dash_value(dashed: bool, dotted: bool) -> u8 {
 /// Returns: its stored values, None when there is no such brick
 pub fn read_brick(connection: &Connection, id: i64) -> Result<Option<BrickFields>, DbError> {
     Ok(connection
-        .query_row(
-            &format!("SELECT {BRICK_COLUMNS} FROM brick WHERE id = ?1"),
-            [id],
-            |row| brick_of_row(row, 0),
-        )
+        .prepare_cached(&format!("SELECT {BRICK_COLUMNS} FROM brick WHERE id = ?1"))?
+        .query_row([id], |row| brick_of_row(row, 0))
         .optional()?)
 }
 
@@ -808,72 +806,75 @@ fn log_change(
     brick: Option<&BrickFields>,
 ) -> Result<i64, DbError> {
     let seq = next_value(connection, "change_seq")?;
-    connection.execute(
+    // Kept prepared: a batch, or a prefab's change carried to its copies, logs thousands
+    let mut log = connection.prepare_cached(
         &format!(
             "INSERT INTO brick_change (seq, brick_id, op, from_cx, from_cy, from_cx2, from_cy2, from_bx, from_by, {BRICK_COLUMNS})
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43, ?44, ?45, ?46, ?47, ?48)"
         ),
-        params![
-            seq,
-            id,
-            op,
-            before.map(|span| span.0),
-            before.map(|span| span.1),
-            before.map(|span| span.2),
-            before.map(|span| span.3),
-            before.map(|span| span.4),
-            before.map(|span| span.5),
-            brick.map(|b| b.x),
-            brick.map(|b| b.y),
-            brick.map(|b| b.width),
-            brick.map(|b| b.height),
-            brick.map(|b| b.fill),
-            brick.map(|b| b.border),
-            brick.map(|b| dash_value(b.dashed, b.dotted)),
-            brick.map(|b| b.text.clone()),
-            brick.map(|b| b.text_size),
-            brick.map(|b| b.shape),
-            brick.map(|b| b.hand_sized),
-            brick.map(|b| b.color),
-            brick.map(|b| b.align),
-            brick.map(|b| b.points.clone()),
-            brick.and_then(|b| b.order),
-            brick.map(|b| groups_to_blob(&b.groups)),
-            brick.map(|b| b.angle),
-            brick.map(|b| b.locked),
-            brick.and_then(|b| stored_image(&b.image)),
-            brick.map(|b| b.inside.unwrap_or(0)),
-            brick.map(|b| f64::from(b.inside_scale.unwrap_or(1.0))),
-            brick.map(|b| b.layout.unwrap_or(0)),
-            // NOT NULL: a deletion logs today's look
-            brick.map_or(0, |b| b.look.unwrap_or(0)),
-            // NOT NULL: a deletion logs a text drawn as typed
-            brick.is_some_and(|b| b.rich.unwrap_or(false)),
-            // NOT NULL: a deletion logs its preset's width
-            brick.map_or(0, |b| b.border_width),
-            // NOT NULL: a deletion logs its preset's size
-            brick.map_or(0, |b| b.text_px),
-            // NOT NULL: a deletion logs none of the POCs' values (docs/specs/figma-like-pocs.md)
-            brick.map_or(0, |b| b.font),
-            brick.map_or(0, |b| b.line_height),
-            brick.map_or(0, |b| b.shadow),
-            brick.map_or(0, |b| b.sizing),
-            brick.map_or(0, |b| b.image_fit),
-            brick.and_then(|b| b.stroke_color),
-            brick.and_then(|b| b.parent_id()).map(|parent| parent as i64),
-            // NOT NULL: a deletion logs a child its layout places
-            brick.is_some_and(|b| b.absolute),
-            // NOT NULL: a deletion logs a frame that does not clip
-            brick.is_some_and(|b| b.clip),
-            // NOT NULL: a deletion logs no layout setting
-            brick.map_or("", |b| b.layout_more.as_str()),
-            // NOT NULL: a deletion logs one shown, with no name
-            brick.is_some_and(|b| b.hidden),
-            brick.map_or("", |b| b.name.as_str()),
-            // NOT NULL: a deletion logs no look past its columns
-            brick.map_or("", |b| b.style_more.as_str()),
-        ],
     )?;
+    log.execute(params![
+        seq,
+        id,
+        op,
+        before.map(|span| span.0),
+        before.map(|span| span.1),
+        before.map(|span| span.2),
+        before.map(|span| span.3),
+        before.map(|span| span.4),
+        before.map(|span| span.5),
+        brick.map(|b| b.x),
+        brick.map(|b| b.y),
+        brick.map(|b| b.width),
+        brick.map(|b| b.height),
+        brick.map(|b| b.fill),
+        brick.map(|b| b.border),
+        brick.map(|b| dash_value(b.dashed, b.dotted)),
+        brick.map(|b| b.text.clone()),
+        brick.map(|b| b.text_size),
+        brick.map(|b| b.shape),
+        brick.map(|b| b.hand_sized),
+        brick.map(|b| b.color),
+        brick.map(|b| b.align),
+        brick.map(|b| b.points.clone()),
+        brick.and_then(|b| b.order),
+        brick.map(|b| groups_to_blob(&b.groups)),
+        brick.map(|b| b.angle),
+        brick.map(|b| b.locked),
+        brick.and_then(|b| stored_image(&b.image)),
+        brick.map(|b| b.inside.unwrap_or(0)),
+        brick.map(|b| f64::from(b.inside_scale.unwrap_or(1.0))),
+        brick.map(|b| b.layout.unwrap_or(0)),
+        // NOT NULL: a deletion logs today's look
+        brick.map_or(0, |b| b.look.unwrap_or(0)),
+        // NOT NULL: a deletion logs a text drawn as typed
+        brick.is_some_and(|b| b.rich.unwrap_or(false)),
+        // NOT NULL: a deletion logs its preset's width
+        brick.map_or(0, |b| b.border_width),
+        // NOT NULL: a deletion logs its preset's size
+        brick.map_or(0, |b| b.text_px),
+        // NOT NULL: a deletion logs none of the POCs' values (docs/specs/figma-like-pocs.md)
+        brick.map_or(0, |b| b.font),
+        brick.map_or(0, |b| b.line_height),
+        brick.map_or(0, |b| b.shadow),
+        brick.map_or(0, |b| b.sizing),
+        brick.map_or(0, |b| b.image_fit),
+        brick.and_then(|b| b.stroke_color),
+        brick
+            .and_then(|b| b.parent_id())
+            .map(|parent| parent as i64),
+        // NOT NULL: a deletion logs a child its layout places
+        brick.is_some_and(|b| b.absolute),
+        // NOT NULL: a deletion logs a frame that does not clip
+        brick.is_some_and(|b| b.clip),
+        // NOT NULL: a deletion logs no layout setting
+        brick.map_or("", |b| b.layout_more.as_str()),
+        // NOT NULL: a deletion logs one shown, with no name
+        brick.is_some_and(|b| b.hidden),
+        brick.map_or("", |b| b.name.as_str()),
+        // NOT NULL: a deletion logs no look past its columns
+        brick.map_or("", |b| b.style_more.as_str()),
+    ])?;
 
     Ok(seq)
 }
@@ -889,8 +890,9 @@ fn log_change(
 ///          logged as any change, so its chunk is baked again. Run at every start: nothing to do
 ///          once done
 pub fn cards_from_frames(connection: &Connection) -> Result<usize, DbError> {
+    // `+id`: through the index of the insides, rather than every brick in the order of the ids
     let frames: Vec<(i64, i64)> = connection
-        .prepare("SELECT id, inside FROM brick WHERE inside > 0 AND shape = ?1 ORDER BY id")?
+        .prepare("SELECT id, inside FROM brick WHERE inside > 0 AND shape = ?1 ORDER BY +id")?
         .query_map([SHAPE_FRAME], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<Result<_, _>>()?;
 
