@@ -20,6 +20,7 @@ import {
   SHAPE_RECTANGLE,
 } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
+import { apiAddress } from '../api/versions.js';
 import type { Point } from './camera.js';
 
 /** The widest a picture lands, in board units: a 4K capture does not cover the view. */
@@ -392,5 +393,5 @@ export async function fetchImageInfo(hash: string): Promise<ImageInfo | undefine
  * Purpose: the inspector's Download
  */
 export function originalUrl(hash: string): string {
-  return `/v1/images/${hash}/original`;
+  return apiAddress(`/v1/images/${hash}/original`);
 }

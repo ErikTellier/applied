@@ -7,33 +7,39 @@
     <!-- The bootstrap, as a game's loader: the board's description asked for while the page's
          JavaScript downloads, then its preview atlas as soon as the description names its
          version, decoded off the main thread at once (the page finds it ready, instead of
-         decoding it once WebGL is up); each taken once by the client (src/api/client.ts) -->
+         decoding it once WebGL is up); each taken once by the client (src/api/client.ts). A
+         version's page (`?version=<id>`) asks the version's address, as src/api/versions.ts
+         does for the rest of its requests -->
     <script>
-      window.boardDescription = fetch('/v1/board');
-      window.boardPreview = window.boardDescription
-        .then(function (response) {
-          return response.ok ? response.clone().json() : {};
-        })
-        .then(function (board) {
-          if (!board.version) {
-            return undefined;
-          }
+      (function () {
+        var version = /[?&]version=(\d+)/.exec(window.location.search);
+        var api = version ? '/v1/versions/' + version[1] + '/view/' : '/v1/';
+        window.boardDescription = fetch(api + 'board');
+        window.boardPreview = window.boardDescription
+          .then(function (response) {
+            return response.ok ? response.clone().json() : {};
+          })
+          .then(function (board) {
+            if (!board.version) {
+              return undefined;
+            }
 
-          var path = '/v1/board/' + board.version + '/preview/' + board.preview.rev + '.png?v=2';
+            var path = '/v1/board/' + board.version + '/preview/' + board.preview.rev + '.png?v=2';
 
-          return fetch(path)
-            .then(function (response) {
-              return response.ok ? response.blob() : Promise.reject(new Error(path));
-            })
-            .then(function (blob) {
-              return createImageBitmap(blob, { premultiplyAlpha: 'premultiply' });
-            })
-            .then(function (image) {
-              return { path: path, image: image };
-            });
-        });
-      window.boardDescription.catch(function () {});
-      window.boardPreview.catch(function () {});
+            return fetch(api + path.slice('/v1/'.length))
+              .then(function (response) {
+                return response.ok ? response.blob() : Promise.reject(new Error(path));
+              })
+              .then(function (blob) {
+                return createImageBitmap(blob, { premultiplyAlpha: 'premultiply' });
+              })
+              .then(function (image) {
+                return { path: path, image: image };
+              });
+          });
+        window.boardDescription.catch(function () {});
+        window.boardPreview.catch(function () {});
+      })();
     </script>
   </head>
   <body>

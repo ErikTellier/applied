@@ -72,6 +72,11 @@ pub struct App {
     desktop: Option<Arc<dyn Desktop>>,
     /// The agents' state: their mode and token (docs/specs/mcp.md).
     pub agents: Agents,
+    /// The project's file, beside which its versions are kept
+    /// (docs/specs/variables-and-prefabs.md, step 6).
+    pub path: std::path::PathBuf,
+    /// The versions open to be looked at.
+    pub versions: crate::versions::Opened,
 }
 
 // A board's version and last change, and counts by region as they were then
@@ -134,7 +139,25 @@ impl App {
             baker,
             desktop,
             agents,
+            path: path.to_path_buf(),
+            versions: crate::versions::Opened::default(),
         }))
+    }
+
+    /// forget_board
+    ///
+    /// Returns: once what is kept in memory of the board is dropped, to be read again: after the
+    ///          project went back to a version (docs/specs/variables-and-prefabs.md, step 6)
+    pub fn forget_board(&self) {
+        let forget = || -> Result<(), DbError> {
+            *lock(&self.described)? = None;
+            *lock(&self.holders)? = None;
+            *lock(&self.page_bricks)? = PageBricks::default();
+            *lock(&self.assets)? = AssetCache::default();
+            lock(&self.sharp)?.clear();
+            Ok(())
+        };
+        let _ = forget();
     }
 
     /// listening
@@ -227,9 +250,138 @@ pub fn api_routes() -> Router<Arc<App>> {
         )
         .route("/v1/agents", get(agents_get).put(agents_put))
         .route("/v1/agents/undo", post(agents_undo))
+        // The project's versions (docs/specs/variables-and-prefabs.md, step 6), and one of them
+        // read on an address of its own
+        .route("/v1/versions", get(versions_list).post(version_save))
+        .route("/v1/versions/{id}", axum::routing::delete(version_delete))
+        .route("/v1/versions/{id}/back", post(version_back))
+        .route(
+            "/v1/versions/{id}/view/{*rest}",
+            axum::routing::any(version_view),
+        )
         .route("/v1", axum::routing::any(not_found))
         .route("/v1/{*rest}", axum::routing::any(not_found))
         .method_not_allowed_fallback(not_found)
+}
+
+/// version_router
+///
+/// Args:    app: a version's, open on its file
+/// Returns: the routes that read a board, and those alone: any other request is refused (403),
+///          so a version is looked at and copied from without changing anything
+///          (docs/specs/variables-and-prefabs.md, item 40)
+pub fn version_router(app: Arc<App>) -> Router {
+    Router::new()
+        .route("/v1/board", get(describe))
+        .route("/v1/pages/{id}/layers", get(layer_rows))
+        .route("/v1/pages/{id}/layers/{what}", get(layer_facts))
+        .route("/v1/project", get(project))
+        .route("/v1/search", get(find))
+        .route("/v1/board/{version}/chunks/{cx}/{cy}/{rev}", get(chunk))
+        .route("/v1/board/{version}/arrows/{rev}", get(arrows))
+        .route("/v1/board/{version}/preview/{file}", get(preview))
+        .route("/v1/board/{version}/inside/{id}/{file}", get(inside_thumb))
+        .route("/v1/images/{hash}", get(crate::images::picture_info))
+        .route(
+            "/v1/images/{hash}/{level}",
+            get(crate::images::picture_file),
+        )
+        .fallback(read_only)
+        .method_not_allowed_fallback(read_only)
+        .with_state(app)
+}
+
+// A request a version does not answer: a write refused, a read it has not 404
+async fn read_only(method: Method, uri: Uri) -> HttpError {
+    if method == Method::GET || method == Method::HEAD {
+        HttpError::new(404, format!("Cannot {method} {}", uri.path()))
+    } else {
+        HttpError::new(
+            403,
+            "A version is read only: copy what you need and paste it in today’s project.",
+        )
+    }
+}
+
+// A refusal of versions.rs with its status, or the store's error
+fn versions_error(error: DbError) -> HttpError {
+    match error.downcast::<crate::versions::Refused>() {
+        Ok(refused) => HttpError::new(refused.status, refused.message),
+        Err(error) => HttpError::from(error),
+    }
+}
+
+// Versions' work on a blocking thread, its answer as JSON
+async fn versions_work(work: impl FnOnce() -> Result<Value, DbError> + Send + 'static) -> Answer {
+    let value = tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|error| HttpError::from(DbError::from(error.to_string())))?
+        .map_err(versions_error)?;
+
+    Ok(json_response(
+        StatusCode::OK,
+        serde_json::to_vec(&value).unwrap_or_default(),
+    ))
+}
+
+// The project's versions, the latest first
+async fn versions_list(State(app): State<Arc<App>>) -> Answer {
+    versions_work(move || crate::versions::list(&*lock(&app.reader)?)).await
+}
+
+// A version saved, `{ "name": … }`: the copy made in the background, answered once it is listed
+async fn version_save(State(app): State<Arc<App>>, body: Bytes) -> Answer {
+    let body = json_body(&body)?;
+    let name = body
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    versions_work(move || crate::versions::save(&app, &name, crate::versions::SavedBy::Person))
+        .await
+}
+
+async fn version_delete(State(app): State<Arc<App>>, UrlPath(id): UrlPath<String>) -> Answer {
+    let id = integer(&id)?;
+    versions_work(move || crate::versions::delete(&app, id)).await
+}
+
+// Going back to a version, today's state saved as one first
+async fn version_back(State(app): State<Arc<App>>, UrlPath(id): UrlPath<String>) -> Answer {
+    let id = integer(&id)?;
+    versions_work(move || crate::versions::go_back(&app, id)).await
+}
+
+// A request to a version, read only: `/v1/versions/{id}/view/{rest}` answered as the version's own
+// server answers `/v1/{rest}`, its query kept
+async fn version_view(
+    State(app): State<Arc<App>>,
+    UrlPath((id, rest)): UrlPath<(String, String)>,
+    request: axum::extract::Request,
+) -> Answer {
+    use tower::ServiceExt;
+
+    let id = integer(&id)?;
+    let worker = app.clone();
+    let router = tokio::task::spawn_blocking(move || worker.versions.view(&worker, id))
+        .await
+        .map_err(|error| HttpError::from(DbError::from(error.to_string())))?
+        .map_err(versions_error)?;
+    let (mut parts, body) = request.into_parts();
+    let query = parts
+        .uri
+        .query()
+        .map_or(String::new(), |query| format!("?{query}"));
+    // Asked afresh: this route's own path parameters would be read as the version's route's
+    parts.extensions = axum::http::Extensions::new();
+    parts.uri = format!("/v1/{rest}{query}")
+        .parse()
+        .map_err(|_| HttpError::new(400, "Not a path."))?;
+    let Ok(response) = router
+        .oneshot(axum::extract::Request::from_parts(parts, body))
+        .await;
+
+    Ok(response)
 }
 
 /// HttpError

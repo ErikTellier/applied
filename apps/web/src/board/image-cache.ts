@@ -5,6 +5,7 @@
 // each frame for the level its size on screen needs, and draws the nearest level loaded meanwhile.
 // Downloads run six at once, the pictures nearest the view's centre first; the textures least
 // recently seen go first once the budget is passed, never one seen on this frame.
+import { apiAddress } from '../api/versions.js';
 
 /** The long side of each level, in pixels (the server's LEVEL_SIDES). */
 export const IMAGE_LEVEL_SIDES = [64, 256, 1024, 2048] as const;
@@ -33,7 +34,8 @@ export function levelFor(side: number): number {
  * Returns: the API's path to it
  */
 export function imageUrl(hash: string, level: number | 'original'): string {
-  return `/v1/images/${hash}/${String(level)}`;
+  // A version's page shows the version's pictures (docs/specs/variables-and-prefabs.md, step 6)
+  return apiAddress(`/v1/images/${hash}/${String(level)}`);
 }
 
 /**

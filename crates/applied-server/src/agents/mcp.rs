@@ -50,7 +50,9 @@ first (background, colours, text styles), then a frame for the screen and frames
 brick added into its frame by the frame's key, sized fixed, hug or fill (one that only arranges takes stroke \"none\" and opacity 0), and given a name for what it is (Header, \
 Search field, Save button), which the person reads in the layers. color is a brick's text and, \
 unless stroke.color says another, its border: a button or an input field with a grey line and a dark text is one box with both. Then \
-read_whiteboard to check the boxes it gave.";
+read_whiteboard to check the boxes it gave.\n\
+Before a large change (several screens or pages redrawn, a page replaced whole, many objects deleted), call save_version with a \
+name saying what comes next, so the person can go back to the project as it was.";
 
 /// Tool
 ///
@@ -67,7 +69,7 @@ pub struct Tool {
 /// TOOLS
 ///
 /// Usage:  every tool, in the order the list gives them: those that read, then those that write.
-pub const TOOLS: [Tool; 12] = [
+pub const TOOLS: [Tool; 13] = [
     Tool {
         name: "outline",
         title: "Project outline",
@@ -378,6 +380,22 @@ pub const TOOLS: [Tool; 12] = [
                     "x": { "type": "number" }, "y": { "type": "number" },
                 },
                 "required": ["page", "card"],
+                "additionalProperties": false,
+            })
+        },
+    },
+    Tool {
+        name: "save_version",
+        title: "Save a version",
+        description: "A version of the whole project as it is now (its pages, pictures and styles), saved under a name the person reads in the project's versions (\"Before the redesign of the screens\"). Save one before a large change. The person alone may go back to a version or delete one.",
+        writes: true,
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string", "maxLength": 100, "description": "What the version is before, in a few words." },
+                },
+                "required": ["name"],
                 "additionalProperties": false,
             })
         },
@@ -783,6 +801,16 @@ pub fn call(app: &App, name: &str, args: &Value) -> ToolResult {
     let mut value = if name == "upload_image" {
         // Decoded before the writer is taken, and kept in a transaction of its own
         pictures::upload_image(app, args)?
+    } else if name == "save_version" {
+        // A copy of the project's file, made without the writer (docs/specs/variables-and-prefabs.md,
+        // item 42); no tool goes back to a version nor deletes one
+        let name = super::required_text(args, "name")?;
+        crate::versions::save(app, &name, crate::versions::SavedBy::Agent)
+            .map(|version| json!({ "version": version }))
+            .map_err(|error| match error.downcast::<crate::versions::Refused>() {
+                Ok(refused) => ToolError(refused.message),
+                Err(error) => ToolError::from(error),
+            })?
     } else if tool.writes {
         let writer = lock(&app.writer)?;
         let transaction = writer.unchecked_transaction()?;
