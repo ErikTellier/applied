@@ -214,6 +214,10 @@ function fakeEngine(): BoardEngine {
       links: vi.fn(() => Promise.resolve(new Map())),
       linkCounts: vi.fn(() => Promise.resolve(new Map())),
     },
+    lines: {
+      save: vi.fn(() => Promise.resolve()),
+      trial: vi.fn(() => Promise.resolve(new Map())),
+    },
     play: {
       // The same state at every read, as the store's snapshot must be
       get: () => PLAY_STATE,

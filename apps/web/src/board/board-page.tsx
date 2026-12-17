@@ -59,6 +59,7 @@ import type { ShownInspector } from './inspector-state.js';
 import type { PrefabState } from './prefab-actions.js';
 import type { ShellState, Tool } from './shell-store.js';
 import { StatsOverlay } from './stats-overlay.js';
+import { boardVariables } from './variables.js';
 import { RemarkLayer, RemarkList } from '../ui/remarks.js';
 
 // The shell's inspector and Ctrl+K's palette, loaded on first use, so the first script does not
@@ -68,6 +69,13 @@ const InspectorPanel = lazy(() =>
 );
 const VariablesPanel = lazy(() =>
   import('../ui/variables-panel.js').then((module) => ({ default: module.VariablesPanel })),
+);
+// A variables page (docs/specs/variables-pages.md), loaded with the first one opened: a whiteboard's
+// first script does not carry it
+const VariablesPage = lazy(() =>
+  import('../ui/variables-page/variables-page.js').then((module) => ({
+    default: module.VariablesPage,
+  })),
 );
 const ColoursSection = lazy(() =>
   import('../ui/inspector/colours-section.js').then((module) => ({
@@ -456,6 +464,8 @@ function Shell({
       .catch(() => undefined);
   };
   const page = shell?.notebook.pages.find((candidate) => candidate.id === shell.page);
+  // A variables page covers the board's area with its lines, its inspector in the inspector's place
+  const variablesPage = page?.kind === 'variables';
   // The page's own colours and text styles, for the inspector's pickers and Text section
   // (docs/specs/page-settings.md)
   const design = useMemo<PageDesign>(
@@ -1039,6 +1049,29 @@ function Shell({
                 setCardDrop(undefined);
               }}
             />
+            {engine && shell && page && variablesPage && !hidden && (
+              <Suspense fallback={null}>
+                <VariablesPage
+                  key={page.id}
+                  page={page}
+                  pages={shell.notebook.pages}
+                  actions={engine.lines}
+                  onUndo={engine.undo}
+                  onRedo={engine.redo}
+                  onOpenPage={(id) => {
+                    engine.notebook.openPage(id);
+                  }}
+                  onSelectUses={(id) => {
+                    const variable = engine.variables;
+                    const line = boardVariables.byId(id);
+
+                    if (line) {
+                      variable.selectUsing({ kind: 'variable', variable: line });
+                    }
+                  }}
+                />
+              </Suspense>
+            )}
             {/* A page of the lists over the board: its card's tile where it would land */}
             {cardDrop && <CardDropTile drop={cardDrop} />}
             {/* Play's bar (docs/specs/variables-and-prefabs.md, item 34) */}
@@ -1083,13 +1116,13 @@ function Shell({
                 </button>
               </div>
             )}
-            {shell?.empty && !hidden && (
+            {shell?.empty && !hidden && !variablesPage && (
               <p className="empty-hint">
                 An empty whiteboard. Draw with the tools below, paste an image or a text, or press +
                 to insert a picture, an icon or a page card.
               </p>
             )}
-            {engine && shell && !hidden && (
+            {engine && shell && !hidden && !variablesPage && (
               <>
                 <PageDesignContext value={design}>
                   <ToolBar
@@ -1134,7 +1167,7 @@ function Shell({
         {/* The inspector (docs/specs/whiteboard-shell.md, item 5), loaded on first use; Insert
             (docs/specs/icon-sets.md) shown in it while icons are inserted, kept as they are placed
             and selected, so its tab and search stay */}
-        {engine && shell && !hidden && panelShown && (
+        {engine && shell && !hidden && panelShown && !variablesPage && (
           <Suspense fallback={null}>
             <PageDesignContext value={design}>
               <PlayContext value={engine.play}>

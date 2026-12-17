@@ -49,6 +49,7 @@ import { attachControls, type Ink, type KeyInput } from './board-controls.js';
 import type { BoardEditor, EditChange } from './board-editor.js';
 import { iconBrick } from './icon-set.js';
 import { keyOf } from './live-layer.js';
+import { boardSections, lineActions, type LineActions } from './lines.js';
 import { boardVariables, variableActions, type VariableActions } from './variables.js';
 import { BoardRenderer, boundsOf, type RenderStats } from './board-renderer.js';
 import {
@@ -466,6 +467,8 @@ export interface BoardEngine {
   /** The project's variables and the colours of the page or the selection
    * (docs/specs/variables-and-prefabs.md, step 2). */
   readonly variables: VariableActions;
+  /** The variables pages' changes (docs/specs/variables-pages.md). */
+  readonly lines: LineActions;
   /** The prefabs: made, placed, and the inspector's Prefab section
    * (docs/specs/variables-and-prefabs.md, steps 3 and 4). */
   readonly prefabs: PrefabActions;
@@ -543,6 +546,7 @@ export interface NotebookActions {
 export async function startBoard(host: HTMLElement, board: BoardDescription): Promise<BoardEngine> {
   boardPaints.setOwn(board.colours ?? []);
   boardVariables.set(board.variables ?? []);
+  boardSections.set(board.variableSections ?? []);
   let limits = zoomLimits(boundsOf(board), { width: 1, height: 1 });
   let view: View = { centerX: 0, centerY: 0, scale: 1 };
   // The page's own references for the bricks it creates: unique within the page
@@ -1893,6 +1897,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     // The board's own colours, numbered by this page or another (docs/specs/free-values.md)
     boardPaints.setOwn(description.colours ?? []);
     boardVariables.set(description.variables ?? []);
+    boardSections.set(description.variableSections ?? []);
     // The remarks changed by another page or an agent
     remarks.changed(description.remarksRev);
 
@@ -4609,6 +4614,15 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     portalAction,
     notebook: notebookActions,
     variables: variableActionsOf,
+    // The variables pages' changes (docs/specs/variables-pages.md), steps of the same history
+    lines: lineActions({
+      record: (step) => {
+        history.record(step);
+      },
+      notice: (message) => {
+        renderer.uploads.notice(message);
+      },
+    }),
     play,
     focus: focusBoard,
     stop: () => {
