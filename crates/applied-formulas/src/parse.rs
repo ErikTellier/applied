@@ -1,0 +1,989 @@
+// A formula read into a tree and written back (docs/specs/formulas.md, items 4 to 11 and 14). The same
+// reader takes what a person types, with names, and what is stored, with ids ("{12} * 3"); the writer
+// gives either, with no more brackets than needed, and what it writes reads back the same.
+//
+// From the loosest to the tightest: or, and, not, a comparison, + and -, * and /, a minus sign, ^, and
+// a number with its unit. Two words side by side are one name, as a multiplication is always written.
+
+use std::fmt::Write as _;
+use std::sync::Arc;
+
+use crate::fault::{Fault, MAX_BRACKETS, MAX_CHARS};
+pub use crate::lex::Cmp;
+use crate::lex::{Token, token};
+use crate::unit::{Held, UnitFault, read_at};
+
+// How deep signs may be put one in another (a minus of a minus…), past the brackets' own limit
+const MAX_NESTING: usize = 256;
+
+/// An operation between two values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Op {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Pow,
+    And,
+    Or,
+    Cmp(Cmp),
+}
+
+/// A function, by its name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Func {
+    Sqrt,
+    Abs,
+    Min,
+    Max,
+    Round,
+    Floor,
+    Ceil,
+    Mod,
+    If,
+    Sin,
+    Cos,
+    Tan,
+    Asin,
+    Acos,
+    Atan,
+    Ln,
+    Log,
+    Exp,
+    IsPrime,
+}
+
+// Each function's name and how many values it takes, at least and at most
+const FUNCS: &[(&str, Func, usize, usize)] = &[
+    ("sqrt", Func::Sqrt, 1, 1),
+    ("abs", Func::Abs, 1, 1),
+    ("min", Func::Min, 1, usize::MAX),
+    ("max", Func::Max, 1, usize::MAX),
+    ("round", Func::Round, 1, 1),
+    ("floor", Func::Floor, 1, 1),
+    ("ceil", Func::Ceil, 1, 1),
+    ("mod", Func::Mod, 2, 2),
+    ("if", Func::If, 3, 3),
+    ("sin", Func::Sin, 1, 1),
+    ("cos", Func::Cos, 1, 1),
+    ("tan", Func::Tan, 1, 1),
+    ("asin", Func::Asin, 1, 1),
+    ("acos", Func::Acos, 1, 1),
+    ("atan", Func::Atan, 1, 1),
+    ("ln", Func::Ln, 1, 1),
+    ("log", Func::Log, 1, 1),
+    ("exp", Func::Exp, 1, 1),
+    ("isprime", Func::IsPrime, 1, 1),
+];
+
+impl Func {
+    /// Its name, as it is written.
+    pub fn name(self) -> &'static str {
+        FUNCS
+            .iter()
+            .find(|(_, func, _, _)| *func == self)
+            .map_or("", |(name, _, _, _)| name)
+    }
+}
+
+/// A constant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Const {
+    Pi,
+    E,
+    G,
+}
+
+impl Const {
+    /// The constant a name is, when it is one.
+    pub fn named(name: &str) -> Option<Const> {
+        match name {
+            "pi" => Some(Const::Pi),
+            "e" => Some(Const::E),
+            "g" => Some(Const::G),
+            _ => None,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Const::Pi => "pi",
+            Const::E => "e",
+            Const::G => "g",
+        }
+    }
+}
+
+/// What a name in a formula stands for.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Ref {
+    /// As typed, by its parts: `Arm.L` is ["Arm", "L"].
+    Name(Vec<String>),
+    /// A line, as stored.
+    Id(i64),
+    /// The letter of a range around it.
+    Local(String),
+    Const(Const),
+}
+
+/// A part of a formula.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Node {
+    /// A number as written, with its unit or its percent sign.
+    Number {
+        value: f64,
+        unit: Option<Held>,
+        percent: bool,
+    },
+    Ref(Ref),
+    Neg(Box<Node>),
+    Not(Box<Node>),
+    Binary(Op, Box<Node>, Box<Node>),
+    Call(Func, Vec<Node>),
+    /// sum(body, k = from..to)
+    Sum {
+        body: Box<Node>,
+        range: Box<Range>,
+    },
+}
+
+/// A range: its letter and its two ends, both counted.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Range {
+    pub name: String,
+    pub from: Node,
+    pub to: Node,
+}
+
+/// Formula
+///
+/// Usage:  a formula read; `over` when it is a test over a range, "isprime(n), n = 0..N".
+#[derive(Debug, Clone, PartialEq)]
+pub struct Formula {
+    pub root: Node,
+    pub over: Option<Box<Range>>,
+}
+
+impl Formula {
+    /// read
+    ///
+    /// Args:    text: a formula as typed or as stored, maybe after an "="
+    /// Returns: the formula, its names not yet found: those of its ranges' letters are told apart
+    pub fn read(text: &str) -> Result<Formula, Fault> {
+        let chars: Vec<char> = text.chars().collect();
+
+        if chars.len() > MAX_CHARS {
+            return Err(unreadable(
+                "A formula has 1 000 characters at most",
+                MAX_CHARS,
+                chars.len(),
+            ));
+        }
+
+        let mut reader = Reader {
+            chars: &chars,
+            at: 0,
+            brackets: 0,
+            nesting: 0,
+        };
+
+        // "= Cables * 3", as typed in a block
+        if let (Token::Cmp(Cmp::Eq), _, end) = reader.peek() {
+            reader.at = end;
+        }
+
+        if let (Token::End, start, end) = reader.peek() {
+            return Err(unreadable("The formula is empty", start, end));
+        }
+
+        let root = reader.test()?;
+        let over = match reader.peek() {
+            (Token::Sign(','), _, end) => {
+                reader.at = end;
+                Some(Box::new(reader.range()?))
+            }
+            _ => None,
+        };
+
+        match reader.peek() {
+            (Token::End, _, _) => {}
+            (Token::Bad(why), start, end) => return Err(unreadable(&why, start, end)),
+            (Token::Sign(')'), start, end) => {
+                return Err(unreadable(
+                    "A bracket is closed but was never opened",
+                    start,
+                    end,
+                ));
+            }
+            (_, start, end) => {
+                let seen: String = chars[start..end].iter().collect();
+                return Err(unreadable(
+                    &format!("An operation is missing before {seen}"),
+                    start,
+                    end,
+                ));
+            }
+        }
+
+        Ok(Formula { root, over }.scoped())
+    }
+
+    /// scoped
+    ///
+    /// Returns: the formula with each name that is a range's letter, inside that range, made a letter
+    /// Purpose: done by `read`; open to the tests that build a formula by hand
+    pub fn scoped(mut self) -> Formula {
+        let mut letters = Vec::new();
+
+        if let Some(over) = &mut self.over {
+            scope(&mut over.from, &mut letters);
+            scope(&mut over.to, &mut letters);
+            letters.push(over.name.clone());
+        }
+
+        scope(&mut self.root, &mut letters);
+        self
+    }
+
+    /// settle
+    ///
+    /// Returns: the formula with its names left made constants
+    /// Purpose: a stored formula has ids for its lines, so what is still a name is pi, e or g
+    pub fn settle(mut self) -> Result<Formula, Fault> {
+        let mut fault = None;
+
+        self.each_ref(&mut |reference| {
+            let Ref::Name(parts) = reference else {
+                return;
+            };
+            let constant = match parts.as_slice() {
+                [one] => Const::named(one),
+                _ => None,
+            };
+
+            match constant {
+                Some(constant) => *reference = Ref::Const(constant),
+                None if fault.is_none() => {
+                    fault = Some(Fault::NotAName {
+                        name: parts.join("."),
+                        near: None,
+                    });
+                }
+                None => {}
+            }
+        });
+
+        match fault {
+            Some(fault) => Err(fault),
+            None => Ok(self),
+        }
+    }
+
+    /// each_ref
+    ///
+    /// Args:    visit: called on each name of the formula, which it may change
+    pub fn each_ref(&mut self, visit: &mut dyn FnMut(&mut Ref)) {
+        if let Some(over) = &mut self.over {
+            each_ref(&mut over.from, visit);
+            each_ref(&mut over.to, visit);
+        }
+
+        each_ref(&mut self.root, visit);
+    }
+
+    /// The lines it reads, each once, in the order of their ids.
+    pub fn reads(&self) -> Vec<i64> {
+        let mut ids = Vec::new();
+        let mut copy = self.clone();
+
+        copy.each_ref(&mut |reference| {
+            if let Ref::Id(id) = reference {
+                ids.push(*id);
+            }
+        });
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    }
+
+    /// write
+    ///
+    /// Args:    spell: how a line is written by its id: "{12}" to store, its name to show
+    /// Returns: the formula as text, with no more brackets than needed
+    pub fn write(&self, spell: &dyn Fn(i64) -> String) -> String {
+        let mut out = String::new();
+        write(&self.root, &mut out, spell);
+
+        if let Some(over) = &self.over {
+            out.push_str(", ");
+            write_range(over, &mut out, spell);
+        }
+
+        out
+    }
+
+    /// The formula as stored, its lines by their ids.
+    pub fn stored(&self) -> String {
+        self.write(&|id| format!("{{{id}}}"))
+    }
+}
+
+fn unreadable(why: &str, start: usize, end: usize) -> Fault {
+    Fault::Unreadable {
+        why: why.to_owned(),
+        start,
+        end,
+    }
+}
+
+fn scope(node: &mut Node, letters: &mut Vec<String>) {
+    match node {
+        Node::Ref(reference) => {
+            if let Ref::Name(parts) = reference
+                && let [one] = parts.as_slice()
+                && letters.contains(one)
+            {
+                *reference = Ref::Local(one.clone());
+            }
+        }
+        Node::Number { .. } => {}
+        Node::Neg(inner) | Node::Not(inner) => scope(inner, letters),
+        Node::Binary(_, left, right) => {
+            scope(left, letters);
+            scope(right, letters);
+        }
+        Node::Call(_, args) => args.iter_mut().for_each(|arg| scope(arg, letters)),
+        Node::Sum { body, range } => {
+            scope(&mut range.from, letters);
+            scope(&mut range.to, letters);
+            letters.push(range.name.clone());
+            scope(body, letters);
+            letters.pop();
+        }
+    }
+}
+
+fn each_ref(node: &mut Node, visit: &mut dyn FnMut(&mut Ref)) {
+    match node {
+        Node::Ref(reference) => visit(reference),
+        Node::Number { .. } => {}
+        Node::Neg(inner) | Node::Not(inner) => each_ref(inner, visit),
+        Node::Binary(_, left, right) => {
+            each_ref(left, visit);
+            each_ref(right, visit);
+        }
+        Node::Call(_, args) => args.iter_mut().for_each(|arg| each_ref(arg, visit)),
+        Node::Sum { body, range } => {
+            each_ref(&mut range.from, visit);
+            each_ref(&mut range.to, visit);
+            each_ref(body, visit);
+        }
+    }
+}
+
+fn is_keyword(word: &str) -> bool {
+    matches!(word, "and" | "or" | "not")
+}
+
+struct Reader<'a> {
+    chars: &'a [char],
+    at: usize,
+    brackets: usize,
+    nesting: usize,
+}
+
+impl Reader<'_> {
+    fn peek(&self) -> (Token, usize, usize) {
+        token(self.chars, self.at)
+    }
+
+    fn bump(&mut self) -> (Token, usize, usize) {
+        let next = self.peek();
+        self.at = next.2;
+        next
+    }
+
+    fn text(&self, start: usize, end: usize) -> String {
+        self.chars[start..end].iter().collect()
+    }
+
+    fn deeper(&mut self, start: usize) -> Result<(), Fault> {
+        self.nesting += 1;
+
+        if self.nesting > MAX_NESTING {
+            return Err(unreadable(
+                "The formula is nested too deeply",
+                start,
+                start + 1,
+            ));
+        }
+
+        Ok(())
+    }
+
+    fn bracket(&mut self, start: usize) -> Result<(), Fault> {
+        self.brackets += 1;
+
+        if self.brackets > MAX_BRACKETS {
+            return Err(unreadable(
+                "A formula has 64 levels of brackets at most",
+                start,
+                start + 1,
+            ));
+        }
+
+        Ok(())
+    }
+
+    fn close(&mut self, opened: usize) -> Result<(), Fault> {
+        match self.bump() {
+            (Token::Sign(')'), _, _) => {
+                self.brackets -= 1;
+                Ok(())
+            }
+            (Token::End, _, _) => Err(unreadable("A bracket is never closed", opened, opened + 1)),
+            (_, start, end) => {
+                let seen = self.text(start, end);
+                Err(unreadable(
+                    &format!("A bracket should be closed before {seen}"),
+                    start,
+                    end,
+                ))
+            }
+        }
+    }
+
+    fn word_is(&self, keyword: &str) -> Option<usize> {
+        match self.peek() {
+            (Token::Word(word), _, end) if word == keyword => Some(end),
+            _ => None,
+        }
+    }
+
+    fn test(&mut self) -> Result<Node, Fault> {
+        let mut left = self.and()?;
+
+        while let Some(end) = self.word_is("or") {
+            self.at = end;
+            let right = self.and()?;
+            left = Node::Binary(Op::Or, Box::new(left), Box::new(right));
+        }
+
+        Ok(left)
+    }
+
+    fn and(&mut self) -> Result<Node, Fault> {
+        let mut left = self.not()?;
+
+        while let Some(end) = self.word_is("and") {
+            self.at = end;
+            let right = self.not()?;
+            left = Node::Binary(Op::And, Box::new(left), Box::new(right));
+        }
+
+        Ok(left)
+    }
+
+    fn not(&mut self) -> Result<Node, Fault> {
+        let Some(end) = self.word_is("not") else {
+            return self.compare();
+        };
+
+        self.deeper(self.at)?;
+        self.at = end;
+        let inner = self.not()?;
+        self.nesting -= 1;
+        Ok(Node::Not(Box::new(inner)))
+    }
+
+    fn compare(&mut self) -> Result<Node, Fault> {
+        let left = self.sum()?;
+        let (Token::Cmp(cmp), _, end) = self.peek() else {
+            return Ok(left);
+        };
+
+        self.at = end;
+        let right = self.sum()?;
+
+        if let (Token::Cmp(_), start, end) = self.peek() {
+            return Err(unreadable(
+                "Compare two values at a time, and join the tests with and",
+                start,
+                end,
+            ));
+        }
+
+        Ok(Node::Binary(Op::Cmp(cmp), Box::new(left), Box::new(right)))
+    }
+
+    fn sum(&mut self) -> Result<Node, Fault> {
+        let mut left = self.product()?;
+
+        loop {
+            let op = match self.peek() {
+                (Token::Sign('+'), _, _) => Op::Add,
+                (Token::Sign('-'), _, _) => Op::Sub,
+                _ => return Ok(left),
+            };
+
+            self.bump();
+            let right = self.product()?;
+            left = Node::Binary(op, Box::new(left), Box::new(right));
+        }
+    }
+
+    fn product(&mut self) -> Result<Node, Fault> {
+        let mut left = self.unary()?;
+
+        loop {
+            let op = match self.peek() {
+                (Token::Sign('*'), _, _) => Op::Mul,
+                (Token::Sign('/'), _, _) => Op::Div,
+                _ => return Ok(left),
+            };
+
+            self.bump();
+            let right = self.unary()?;
+            left = Node::Binary(op, Box::new(left), Box::new(right));
+        }
+    }
+
+    fn unary(&mut self) -> Result<Node, Fault> {
+        match self.peek() {
+            (Token::Sign('-'), start, end) => {
+                self.deeper(start)?;
+                self.at = end;
+                let inner = self.unary()?;
+                self.nesting -= 1;
+                Ok(Node::Neg(Box::new(inner)))
+            }
+            (Token::Sign('+'), start, end) => {
+                self.deeper(start)?;
+                self.at = end;
+                let inner = self.unary();
+                self.nesting -= 1;
+                inner
+            }
+            _ => self.power(),
+        }
+    }
+
+    fn power(&mut self) -> Result<Node, Fault> {
+        let base = self.raised()?;
+        let (Token::Sign('^'), start, end) = self.peek() else {
+            return Ok(base);
+        };
+
+        self.deeper(start)?;
+        self.at = end;
+        let exponent = self.unary()?;
+        self.nesting -= 1;
+        Ok(Node::Binary(Op::Pow, Box::new(base), Box::new(exponent)))
+    }
+
+    // A value with raised figures after it: n²
+    fn raised(&mut self) -> Result<Node, Fault> {
+        let value = self.atom()?;
+
+        match self.peek() {
+            (Token::Raised(power), _, end) => {
+                self.at = end;
+                Ok(Node::Binary(
+                    Op::Pow,
+                    Box::new(value),
+                    Box::new(Node::Number {
+                        value: f64::from(power),
+                        unit: None,
+                        percent: false,
+                    }),
+                ))
+            }
+            _ => Ok(value),
+        }
+    }
+
+    fn atom(&mut self) -> Result<Node, Fault> {
+        let (next, start, end) = self.peek();
+
+        match next {
+            Token::Number { value, .. } => {
+                self.at = end;
+                self.number(value, start, end)
+            }
+            Token::Word(ref word) if is_keyword(word) => Err(unreadable(
+                &format!("A value is missing before {word}"),
+                start,
+                end,
+            )),
+            Token::Word(_) | Token::Quoted(_) => {
+                let parts = self.name()?;
+                self.call_or_name(parts, start)
+            }
+            Token::Id(id) => {
+                self.at = end;
+                Ok(Node::Ref(Ref::Id(id)))
+            }
+            Token::Sign('(') => {
+                self.at = end;
+                self.bracket(start)?;
+                let inner = self.test()?;
+                self.close(start)?;
+                Ok(inner)
+            }
+            Token::Root => {
+                self.deeper(start)?;
+                self.at = end;
+                let inner = self.raised()?;
+                self.nesting -= 1;
+                Ok(Node::Call(Func::Sqrt, vec![inner]))
+            }
+            Token::Sign(')') => Err(unreadable(
+                "A bracket is closed but was never opened",
+                start,
+                end,
+            )),
+            Token::End => Err(unreadable("The formula ends too soon", start, end)),
+            Token::Bad(why) => Err(unreadable(&why, start, end)),
+            _ => {
+                let seen = self.text(start, end);
+                Err(unreadable(
+                    &format!("A value is missing before {seen}"),
+                    start,
+                    end,
+                ))
+            }
+        }
+    }
+
+    // A number, then its unit or its percent sign
+    fn number(&mut self, value: f64, start: usize, end: usize) -> Result<Node, Fault> {
+        match read_at(self.chars, end, false) {
+            Ok(Some((unit, after))) => {
+                self.at = after;
+                Ok(Node::Number {
+                    value,
+                    unit: Some(Arc::new(unit)),
+                    percent: false,
+                })
+            }
+            Ok(None) => {
+                let percent = matches!(self.peek(), (Token::Percent, _, _));
+
+                if percent {
+                    self.bump();
+                }
+
+                Ok(Node::Number {
+                    value,
+                    unit: None,
+                    percent,
+                })
+            }
+            Err(UnitFault::Unknown {
+                word,
+                start: from,
+                end: to,
+            }) => {
+                let number = self.text(start, end);
+                Err(unreadable(
+                    &format!("{word} is not a unit. To multiply, write {number} * {word}"),
+                    from,
+                    to,
+                ))
+            }
+            Err(UnitFault::Unfinished { at }) => Err(unreadable(
+                "A unit is unfinished",
+                at.min(self.chars.len()),
+                (at + 1).min(self.chars.len()),
+            )),
+        }
+    }
+
+    // A name: words side by side, or one between quotes, the parts joined by points
+    fn name(&mut self) -> Result<Vec<String>, Fault> {
+        let mut parts = Vec::new();
+
+        loop {
+            let part = match self.bump() {
+                (Token::Quoted(name), _, _) => name,
+                (Token::Word(first), _, _) => {
+                    let mut words = vec![first];
+
+                    loop {
+                        match self.peek() {
+                            (Token::Word(word), _, end) if !is_keyword(&word) => {
+                                words.push(word);
+                                self.at = end;
+                            }
+                            (Token::Number { whole: true, .. }, start, end) => {
+                                words.push(self.text(start, end));
+                                self.at = end;
+                            }
+                            _ => break,
+                        }
+                    }
+
+                    words.join(" ")
+                }
+                (_, start, end) => {
+                    return Err(unreadable("A name is missing after the point", start, end));
+                }
+            };
+
+            parts.push(part);
+
+            match self.peek() {
+                (Token::Dot, _, end) => self.at = end,
+                _ => return Ok(parts),
+            }
+        }
+    }
+
+    fn call_or_name(&mut self, parts: Vec<String>, start: usize) -> Result<Node, Fault> {
+        let (Token::Sign('('), open, after) = self.peek() else {
+            return Ok(Node::Ref(Ref::Name(parts)));
+        };
+        let name = parts.join(".");
+        let func = FUNCS.iter().find(|(written, _, _, _)| *written == name);
+
+        if func.is_none() && name != "sum" {
+            return Err(unreadable(
+                &format!("{name} is not a function. To multiply, write {name} * (…)"),
+                start,
+                after,
+            ));
+        }
+
+        self.at = after;
+        self.bracket(open)?;
+        let mut args = Vec::new();
+
+        if !matches!(self.peek(), (Token::Sign(')'), _, _)) {
+            loop {
+                if name == "sum" && args.len() == 1 {
+                    let range = self.range()?;
+                    self.close(open)?;
+                    let body = args.pop().unwrap_or(Node::Number {
+                        value: 0.0,
+                        unit: None,
+                        percent: false,
+                    });
+                    return Ok(Node::Sum {
+                        body: Box::new(body),
+                        range: Box::new(range),
+                    });
+                }
+
+                args.push(self.test()?);
+
+                match self.peek() {
+                    (Token::Sign(','), _, end) => self.at = end,
+                    _ => break,
+                }
+            }
+        }
+
+        self.close(open)?;
+
+        let Some((_, func, least, most)) = func else {
+            return Err(unreadable(
+                "sum needs a range: sum(2*k - 1, k = 1..n)",
+                start,
+                self.at,
+            ));
+        };
+
+        if args.len() < *least || args.len() > *most {
+            let takes = match (least, most) {
+                (1, 1) => "1 value".to_owned(),
+                (least, most) if least == most => format!("{least} values"),
+                _ => format!("{least} value or more"),
+            };
+            return Err(unreadable(&format!("{name} takes {takes}"), start, self.at));
+        }
+
+        Ok(Node::Call(*func, args))
+    }
+
+    // A range: "k = 1..n"
+    fn range(&mut self) -> Result<Range, Fault> {
+        let how = |start: usize, end: usize| unreadable("Write a range as n = 1..N", start, end);
+        let name = match self.bump() {
+            (Token::Word(word), _, _) if !is_keyword(&word) => word,
+            (_, start, end) => return Err(how(start, end)),
+        };
+
+        match self.bump() {
+            (Token::Cmp(Cmp::Eq), _, _) => {}
+            (_, start, end) => return Err(how(start, end)),
+        }
+
+        let from = self.sum()?;
+
+        match self.bump() {
+            (Token::Through, _, _) => {}
+            (_, start, end) => return Err(how(start, end)),
+        }
+
+        let to = self.sum()?;
+        Ok(Range { name, from, to })
+    }
+}
+
+// How tightly a part holds together, to know where brackets are needed
+fn tightness(node: &Node) -> u8 {
+    match node {
+        Node::Binary(Op::Or, _, _) => 1,
+        Node::Binary(Op::And, _, _) => 2,
+        Node::Not(_) => 3,
+        Node::Binary(Op::Cmp(_), _, _) => 4,
+        Node::Binary(Op::Add | Op::Sub, _, _) => 5,
+        Node::Binary(Op::Mul | Op::Div, _, _) => 6,
+        Node::Neg(_) => 7,
+        Node::Number { unit: Some(_), .. } | Node::Number { percent: true, .. } => 7,
+        Node::Binary(Op::Pow, _, _) => 8,
+        _ => 9,
+    }
+}
+
+fn write_in(node: &Node, bracket: bool, out: &mut String, spell: &dyn Fn(i64) -> String) {
+    if bracket {
+        out.push('(');
+        write(node, out, spell);
+        out.push(')');
+    } else {
+        write(node, out, spell);
+    }
+}
+
+/// The text of a number that reads back the same number.
+pub fn number_text(value: f64) -> String {
+    let size = value.abs();
+
+    if size != 0.0 && !(1e-5..1e15).contains(&size) {
+        format!("{value:e}")
+    } else {
+        format!("{value}")
+    }
+}
+
+/// name_text
+///
+/// Args:    part: a part of a name
+/// Returns: it as a formula writes it: bare when it reads back so, else between quotes
+pub fn name_text(part: &str) -> String {
+    let words: Vec<&str> = part.split(' ').collect();
+    let bare = words.iter().enumerate().all(|(at, word)| {
+        let mut chars = word.chars();
+        let Some(first) = chars.next() else {
+            return false;
+        };
+
+        (at > 0 && word.chars().all(|c| c.is_ascii_digit()))
+            || ((first.is_alphabetic() || first == '_')
+                && first != 'π'
+                && chars.all(|c| c.is_alphabetic() || c.is_ascii_digit() || c == '_')
+                && !is_keyword(word))
+    });
+
+    if bare {
+        part.to_owned()
+    } else {
+        format!("'{}'", part.replace('\'', "''"))
+    }
+}
+
+fn write(node: &Node, out: &mut String, spell: &dyn Fn(i64) -> String) {
+    match node {
+        Node::Number {
+            value,
+            unit,
+            percent,
+        } => {
+            out.push_str(&number_text(*value));
+
+            if let Some(unit) = unit {
+                out.push(' ');
+                out.push_str(&unit.formula_text());
+            }
+
+            if *percent {
+                out.push_str(" %");
+            }
+        }
+        Node::Ref(Ref::Name(parts)) => {
+            let written: Vec<String> = parts.iter().map(|part| name_text(part)).collect();
+            out.push_str(&written.join("."));
+        }
+        Node::Ref(Ref::Id(id)) => out.push_str(&spell(*id)),
+        Node::Ref(Ref::Local(name)) => out.push_str(&name_text(name)),
+        Node::Ref(Ref::Const(constant)) => out.push_str(constant.name()),
+        Node::Neg(inner) => {
+            out.push('-');
+            write_in(inner, tightness(inner) < 7, out, spell);
+        }
+        Node::Not(inner) => {
+            out.push_str("not ");
+            write_in(inner, tightness(inner) < 3, out, spell);
+        }
+        Node::Binary(Op::Pow, base, exponent) => {
+            write_in(base, tightness(base) <= 8, out, spell);
+            out.push('^');
+            write_in(exponent, tightness(exponent) < 7, out, spell);
+        }
+        Node::Binary(op, left, right) => {
+            let own = tightness(node);
+            let (left_in, right_in) = match op {
+                Op::Cmp(_) => (tightness(left) <= own, tightness(right) <= own),
+                _ => (tightness(left) < own, tightness(right) <= own),
+            };
+            let sign = match op {
+                Op::Add => " + ",
+                Op::Sub => " - ",
+                Op::Mul => " * ",
+                Op::Div => " / ",
+                Op::And => " and ",
+                Op::Or => " or ",
+                Op::Cmp(Cmp::Lt) => " < ",
+                Op::Cmp(Cmp::Le) => " <= ",
+                Op::Cmp(Cmp::Gt) => " > ",
+                Op::Cmp(Cmp::Ge) => " >= ",
+                Op::Cmp(Cmp::Eq) => " = ",
+                Op::Cmp(Cmp::Ne) => " != ",
+                Op::Pow => "^",
+            };
+
+            write_in(left, left_in, out, spell);
+            out.push_str(sign);
+            write_in(right, right_in, out, spell);
+        }
+        Node::Call(func, args) => {
+            out.push_str(func.name());
+            out.push('(');
+
+            for (at, arg) in args.iter().enumerate() {
+                if at > 0 {
+                    out.push_str(", ");
+                }
+
+                write(arg, out, spell);
+            }
+
+            out.push(')');
+        }
+        Node::Sum { body, range } => {
+            out.push_str("sum(");
+            write(body, out, spell);
+            out.push_str(", ");
+            write_range(range, out, spell);
+            out.push(')');
+        }
+    }
+}
+
+fn write_range(range: &Range, out: &mut String, spell: &dyn Fn(i64) -> String) {
+    let _ = write!(out, "{} = ", name_text(&range.name));
+    write_in(&range.from, tightness(&range.from) < 5, out, spell);
+    out.push_str("..");
+    write_in(&range.to, tightness(&range.to) < 5, out, spell);
+}

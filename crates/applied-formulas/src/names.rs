@@ -1,0 +1,284 @@
+// The names of the lines, by their place (docs/specs/formulas.md, items 3 to 5 and 39): `L` alone is the
+// page's own, `Tube.L` its section Tube's, `Arm.L` the page Arm's, `Arm.Tube.L` both. The nearest wins:
+// the range's letter, the page's own lines, the constants, then the other pages'. A formula typed with
+// names is kept with ids, so that a line renamed or moved breaks nothing, and shown with the shortest
+// spelling that still reads the same line from where it is shown.
+
+use std::collections::HashMap;
+
+use crate::fault::Fault;
+use crate::parse::{Const, Formula, Ref, name_text};
+
+/// Entry
+///
+/// Usage:  a line as the names know it: its id, its name, its page and its section, if any.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub id: i64,
+    pub name: String,
+    pub page: String,
+    pub section: Option<String>,
+}
+
+/// Place
+///
+/// Usage:  where a formula is written: the page of its line, and its section.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    pub page: String,
+    pub section: Option<String>,
+}
+
+/// Names
+///
+/// Usage:  the lines of a project by their names, to bind a formula typed and to show one stored.
+pub struct Names {
+    entries: Vec<Entry>,
+    by_name: HashMap<String, Vec<usize>>,
+    by_id: HashMap<i64, usize>,
+}
+
+/// What a name reads.
+enum Found {
+    Line(i64),
+    Const(Const),
+    /// The entries it could be.
+    Several(Vec<usize>),
+    Nothing,
+}
+
+/// A name as it is compared: its words separated by one space.
+pub fn normal(name: &str) -> String {
+    name.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+impl Names {
+    /// new
+    ///
+    /// Args:    entries: the project's lines
+    /// Returns: their names, ready to be read
+    pub fn new(entries: Vec<Entry>) -> Names {
+        let entries: Vec<Entry> = entries
+            .into_iter()
+            .map(|entry| Entry {
+                name: normal(&entry.name),
+                ..entry
+            })
+            .collect();
+        let mut by_name: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut by_id = HashMap::new();
+
+        for (at, entry) in entries.iter().enumerate() {
+            by_name.entry(entry.name.clone()).or_default().push(at);
+            by_id.insert(entry.id, at);
+        }
+
+        Names {
+            entries,
+            by_name,
+            by_id,
+        }
+    }
+
+    /// The line of an id, when there is one.
+    pub fn entry(&self, id: i64) -> Option<&Entry> {
+        self.by_id.get(&id).map(|at| &self.entries[*at])
+    }
+
+    // The entries of a name kept by a test
+    fn named(&self, name: &str, keep: &dyn Fn(&Entry) -> bool) -> Vec<usize> {
+        self.by_name
+            .get(name)
+            .map(|all| {
+                all.iter()
+                    .copied()
+                    .filter(|at| keep(&self.entries[*at]))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn one_of(&self, found: Vec<usize>) -> Option<Found> {
+        match found.as_slice() {
+            [] => None,
+            [one] => Some(Found::Line(self.entries[*one].id)),
+            _ => Some(Found::Several(found)),
+        }
+    }
+
+    // What a name read from a place stands for
+    fn find(&self, parts: &[String], here: &Place) -> Found {
+        let parts: Vec<String> = parts.iter().map(|part| normal(part)).collect();
+
+        match parts.as_slice() {
+            [name] => {
+                let own = self.named(name, &|entry| entry.page == here.page);
+
+                if own.len() > 1
+                    && let Some(section) = here.section.as_deref()
+                {
+                    let nearest: Vec<usize> = own
+                        .iter()
+                        .copied()
+                        .filter(|at| self.entries[*at].section.as_deref() == Some(section))
+                        .collect();
+
+                    if nearest.len() == 1 {
+                        return Found::Line(self.entries[nearest[0]].id);
+                    }
+                }
+
+                if let Some(found) = self.one_of(own) {
+                    return found;
+                }
+
+                if let Some(constant) = Const::named(name) {
+                    return Found::Const(constant);
+                }
+
+                self.one_of(self.named(name, &|_| true))
+                    .unwrap_or(Found::Nothing)
+            }
+            [first, name] => {
+                let section = self.named(name, &|entry| {
+                    entry.page == here.page && entry.section.as_deref() == Some(first)
+                });
+                let page = || self.named(name, &|entry| entry.page == *first);
+                let elsewhere =
+                    || self.named(name, &|entry| entry.section.as_deref() == Some(first));
+
+                self.one_of(section)
+                    .or_else(|| self.one_of(page()))
+                    .or_else(|| self.one_of(elsewhere()))
+                    .unwrap_or(Found::Nothing)
+            }
+            [page, section, name] => self
+                .one_of(self.named(name, &|entry| {
+                    entry.page == *page && entry.section.as_deref() == Some(section)
+                }))
+                .unwrap_or(Found::Nothing),
+            _ => Found::Nothing,
+        }
+    }
+
+    /// spell
+    ///
+    /// Args:    id: a line; here: where it is shown
+    /// Returns: the shortest way to write it from there that reads it back, between quotes where needed
+    pub fn spell(&self, id: i64, here: &Place) -> Option<String> {
+        let entry = self.entry(id)?;
+        let mut ways: Vec<Vec<String>> = vec![vec![entry.name.clone()]];
+
+        if let Some(section) = &entry.section {
+            ways.push(vec![section.clone(), entry.name.clone()]);
+        }
+
+        ways.push(vec![entry.page.clone(), entry.name.clone()]);
+
+        if let Some(section) = &entry.section {
+            ways.push(vec![
+                entry.page.clone(),
+                section.clone(),
+                entry.name.clone(),
+            ]);
+        }
+
+        let last = ways.last().cloned().unwrap_or_default();
+        let parts = ways
+            .into_iter()
+            .find(|parts| matches!(self.find(parts, here), Found::Line(found) if found == id))
+            .unwrap_or(last);
+        let written: Vec<String> = parts.iter().map(|part| name_text(part)).collect();
+        Some(written.join("."))
+    }
+
+    // The name nearest to one that is none, as a person mistypes it
+    fn near(&self, name: &str) -> Option<String> {
+        let wanted: Vec<char> = name.to_lowercase().chars().collect();
+        let most = (wanted.len() / 3).max(1);
+
+        self.by_name
+            .keys()
+            .map(|known| {
+                (
+                    distance(&wanted, &known.to_lowercase().chars().collect::<Vec<_>>()),
+                    known,
+                )
+            })
+            .filter(|(far, _)| *far <= most)
+            .min_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1)))
+            .map(|(_, known)| known.clone())
+    }
+}
+
+// How many letters to change, add or remove to go from one word to the other
+fn distance(a: &[char], b: &[char]) -> usize {
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+
+    for (i, ca) in a.iter().enumerate() {
+        let mut last = row[0];
+        row[0] = i + 1;
+
+        for (j, cb) in b.iter().enumerate() {
+            let next = (last + usize::from(ca != cb))
+                .min(row[j] + 1)
+                .min(row[j + 1] + 1);
+            last = row[j + 1];
+            row[j + 1] = next;
+        }
+    }
+
+    row[b.len()]
+}
+
+/// bind
+///
+/// Args:    text: a formula as typed, with names; names: the project's lines; here: where it is typed
+/// Returns: the formula with its lines by their ids, ready to be stored (`stored()`) and calculated
+pub fn bind(text: &str, names: &Names, here: &Place) -> Result<Formula, Fault> {
+    let mut formula = Formula::read(text)?;
+    let mut fault = None;
+
+    formula.each_ref(&mut |reference| {
+        let Ref::Name(parts) = reference else {
+            return;
+        };
+        let found = names.find(parts, here);
+        let written = parts.join(".");
+
+        match found {
+            Found::Line(id) => *reference = Ref::Id(id),
+            Found::Const(constant) => *reference = Ref::Const(constant),
+            _ if fault.is_some() => {}
+            Found::Several(entries) => {
+                let ways = entries
+                    .iter()
+                    .filter_map(|at| names.spell(names.entries[*at].id, here))
+                    .collect();
+                fault = Some(Fault::SeveralNames {
+                    name: written,
+                    ways,
+                });
+            }
+            Found::Nothing => {
+                fault = Some(Fault::NotAName {
+                    near: names.near(parts.last().map_or("", String::as_str)),
+                    name: written,
+                });
+            }
+        }
+    });
+
+    match fault {
+        Some(fault) => Err(fault),
+        None => Ok(formula),
+    }
+}
+
+/// show
+///
+/// Args:    formula: a formula stored, its lines by their ids; names, here: as for `bind`
+/// Returns: the formula with names, as a person reads it there; a line no more is left as its id
+pub fn show(formula: &Formula, names: &Names, here: &Place) -> String {
+    formula.write(&|id| names.spell(id, here).unwrap_or_else(|| format!("{{{id}}}")))
+}

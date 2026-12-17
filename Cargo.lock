@@ -85,6 +85,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "applied-formulas"
+version = "0.3.0"
+
+[[package]]
 name = "applied-server"
 version = "0.3.0"
 dependencies = [

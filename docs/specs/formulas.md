@@ -262,3 +262,34 @@ Each takes its recommended answer.
 ## Validation
 
 Approved by the user on 2026-12-17, with the recommended answers and the two modes as said above.
+
+## As built
+
+### Step 1: the engine (`crates/applied-formulas`)
+
+- **Its parts:** `lex.rs` and `parse.rs` read and write a formula, `unit.rs` the units, `eval.rs` calculates,
+  `names.rs` binds names to ids and back, `sheet.rs` orders the lines (Tarjan's rings, without recursion)
+  and calculates only what a change reaches, `fault.rs` says the errors.
+- **Read more than asked:** `√`, `π` and raised figures (`n²`, `L³`) as a printed formula writes them; a
+  leading `=` is skipped; `≤ ≥ ≠ ==` and `<>`. They are written back as `sqrt(…)`, `pi` and `^2`.
+- **In a formula, units after a number** are joined by `·` and divided by `per` (`3 kN per m`,
+  `9.8 m per s²`); `kN/m` is read so only in a unit's field. A word after a number that is no unit says
+  "Cables is not a unit. To multiply, write 2 * Cables".
+- **A name may end with a whole number** ("Cables 2", as a copied block is named), since a number after a
+  name could not be a product anyway.
+- **The nearest name:** the range's letter, then the page's own lines (the section's first when the page
+  has two), then the constants, then the other pages'. `Tube.L` is the section Tube of this page, else the
+  page Tube, else a section Tube elsewhere. A name shown takes the shortest spelling that reads the same
+  line from there.
+- **The unit of a result:** the one typed is kept while it reads well (540 /min, 25 px, mm⁴); a product of
+  units written with one same symbol keeps it (mm × mm is mm²); else the natural one with its prefix
+  (1.592 kHz, 36.85 MPa), else a named unit and a base (V/m), else the bases (m/s²).
+- **`round`, `floor` and `ceil`** work in the unit shown (`round(2.4 mm)` is 2 mm), after a number a hair
+  from a whole one is taken as whole (`ceil(540 / 180)` is 3).
+- **A test over a range** stops at the first case that fails.
+- **"Waits for"** names the first fault of the chain, not the line next to it, so one press finds it.
+- **Budgets:** 2 000 000 steps a line and 20 000 000 a change. A line the change left without steps is
+  tried again at the next change; one too long by itself is not, until it or what it reads changes.
+- **Tests:** 40 (`tests/`): each rule and error, the six artboards' examples, a thousand random formulas
+  written and read back the same, each limit, a chain of 20 000 lines. The performance figures are
+  measured with step 2, which brings the server's side.
