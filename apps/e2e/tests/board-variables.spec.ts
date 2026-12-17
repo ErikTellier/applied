@@ -6,9 +6,9 @@
 // - a screen recoloured: the selection's colours listed; its orange dragged to a red in the picker,
 //   the boxes follow while it is dragged, kept once it is let go, one step undone with Ctrl+Z;
 // - a dark page: Dark set in the page's panel, what uses a variable is drawn in its dark value;
-// - the pipette takes a variable, not its value (step 1, item 8): the one of the object pressed where
-//   the board's pipette is used, the one of the colour seen with the browser's own, which gives no
-//   point; what took it then follows it.
+// - the pipette takes a variable, not its value (step 1, item 8): the one of the object pressed, even
+//   where another has the same value, and the one a swatch of the interface stands for, on a Dark
+//   page too; what took it then follows it.
 // Each test deletes the page it made with its bricks and the variables it made.
 import { INSIDE_ORIGIN, insideOrigin } from '@applied/contracts/brick';
 import { expect, test, type Page } from '@playwright/test';
@@ -270,14 +270,10 @@ async function pipette(page: Page, region: number): Promise<void> {
   const card = inspector(page);
   await card.getByRole('button', { name: /^Fill: [0-9A-F]{6}, choose a colour$/u }).click();
   await card.getByRole('button', { name: 'Any fill' }).click();
-  await card.getByRole('button', { name: 'Pick a colour from the screen' }).click();
+  await card.getByRole('button', { name: 'Pick a colour in the window' }).click();
 }
 
 test('takes the variable of the object under the pipette, then follows it', async ({ page }) => {
-  // The browser's own pipette is a window of the system: the board's is used without it
-  await page.addInitScript(() => {
-    delete (window as unknown as { EyeDropper?: unknown }).EyeDropper;
-  });
   const { id, region } = await makeOwn();
   const colours = await threeVariables();
   const accent = colours.get('Accent') ?? 0;
@@ -288,6 +284,8 @@ test('takes the variable of the object under the pipette, then follows it', asyn
   // Accent's box pressed: Accent, though Brand is first and has the same value
   await pipette(page, region);
   const left = await boxAt(page, region, 0);
+  await page.mouse.move(left.x, left.y);
+  await expect(page.getByTestId('pipette-preview')).toHaveText('Accent');
   await page.mouse.click(left.x, left.y);
   await expect(page.getByTestId('pipette-layer')).toHaveCount(0);
   await savedChanges(page);
@@ -308,7 +306,7 @@ test('takes the variable of the object under the pipette, then follows it', asyn
   await page.mouse.click(right.x, right.y);
   const used = await section(page, 'Colours');
   await used.getByRole('button', { name: /^16A34A, used/u }).click();
-  await inspector(page).getByRole('button', { name: 'Pick a colour from the screen' }).click();
+  await inspector(page).getByRole('button', { name: 'Pick a colour in the window' }).click();
   await page.mouse.click(left.x, left.y);
   await savedChanges(page);
   expect(await fillsOf(region)).toEqual([accent, accent, accent]);
@@ -331,42 +329,23 @@ test('takes the variable of the object under the pipette, then follows it', asyn
   expect((await fillsOf(region))[1]).toBe(colours.get('Surface'));
 });
 
-test('takes the variable of the colour seen with the browser’s own pipette, on a dark page too', async ({
+test('takes a variable with the pipette on a dark page, by what is seen there', async ({
   page,
 }) => {
-  // The browser's pipette answered by the test: it gives a colour, and no point
-  await page.addInitScript(() => {
-    Object.assign(window, {
-      EyeDropper: class {
-        open(): Promise<{ sRGBHex: string }> {
-          const { picked } = window as unknown as { picked: string };
-          return Promise.resolve({ sRGBHex: picked });
-        }
-      },
-    });
-  });
-  const see = (colour: string): Promise<void> =>
-    page.evaluate((picked) => {
-      Object.assign(window, { picked });
-    }, colour);
   const { id, region } = await makeOwn();
   const colours = await threeVariables();
-  await boxes(region, [colours.get('Surface') ?? 0, 3, 4]);
-  await open(page, id);
-  await page.addStyleTag({ content: '.stats { pointer-events: none; opacity: 0; }' });
-
-  // Two have this value: the first of the list
-  await see('#7c3aed');
-  await pipette(page, region);
-  await savedChanges(page);
-  expect((await fillsOf(region))[1]).toBe(colours.get('Brand'));
-
-  // On the page set to Dark, Surface is seen in its dark value, and known by it
+  await boxes(region, [colours.get('Surface') ?? 0, 3, '#1E1B4B']);
   await api('PATCH', `/v1/pages/${String(id)}`, { dark: true });
   await open(page, id);
   await page.addStyleTag({ content: '.stats { pointer-events: none; opacity: 0; }' });
-  await see('#1e1b4b');
+
+  // A plain box of the colour Surface is drawn in on this page: Surface, known by its dark value
   await pipette(page, region);
+  const right = await boxAt(page, region, 2);
+  // Clear of the picker, which lies over the box's top right
+  await page.mouse.move(right.x - 130, right.y + 120);
+  await expect(page.getByTestId('pipette-preview')).toHaveText('Surface');
+  await page.mouse.click(right.x - 130, right.y + 120);
   await savedChanges(page);
   expect((await fillsOf(region))[1]).toBe(colours.get('Surface'));
   await expect.poll(async () => near(await middle(page), NIGHT)).toBe(true);

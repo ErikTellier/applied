@@ -233,6 +233,11 @@ describe('variablePicked', () => {
     expect(picked(0xbe9ef6ff, { fields: box(21) })).toBe('Home/Violet');
     // A plain text on it: the text's colour is taken, no variable has it
     expect(picked(GREEN, { fields: box(21, PLAIN) })).toBeUndefined();
+    // The edge of a letter: the nearer of the text and the fill
+    const lettered = box(21, 22, { text: 'Pay' });
+    expect(picked(0xc72a68ff, { fields: lettered })).toBe('Red');
+    expect(picked(0x9035c5ff, { fields: lettered })).toBe('Home/Violet');
+    expect(picked(0x2d9065ff, { fields: box(21, PLAIN, { text: 'Pay' }) })).toBeUndefined();
     // A picture over the fill: its own pixels
     expect(picked(0x123456ff, { fields: box(21, 0, { image: 'a'.repeat(64) }) })).toBeUndefined();
     // An icon is its colour

@@ -5,6 +5,7 @@
 // left out. Pure: the engine reads the bricks and applies what these give.
 import {
   FIRST_BOARD_COLOR,
+  SHAPE_FRAME,
   SHAPE_ICON,
   SHAPE_IMAGE,
   SHAPE_STROKE,
@@ -126,19 +127,21 @@ export function paintsOf(fields: BrickFields): PaintKey[] {
 /**
  * SeenPaints
  *
- * Usage:  the colours of an object under a point, for the pipette: all it paints with, and the one
- * its body is drawn in (undefined where a picture or a gradient is seen, or nothing).
+ * Usage:  the colours of an object under a point, for the pipette: all it paints with, the one its
+ * body is drawn in (undefined where a picture or a gradient is seen, or nothing), and its text's when
+ * the two alone are mixed on the edges of its letters (an object seen through mixes others in).
  */
 export interface SeenPaints {
   paints: readonly PaintKey[];
   body: PaintKey | undefined;
+  text?: PaintKey | undefined;
 }
 
 /**
  * seenPaints
  *
  * Args:    fields: a brick's
- * Returns: its colours, and its body's: its highest fill shown when that is a plain colour, or the
+ * Returns: its colours, its text's, and its body's: its highest fill shown when that is a plain colour, or the
  *          line's for what is drawn with one alone (a pencil's stroke, an icon, a free text)
  */
 export function seenPaints(fields: BrickFields): SeenPaints {
@@ -148,10 +151,20 @@ export function seenPaints(fields: BrickFields): SeenPaints {
     return { paints, body: lineKey(fields.color) };
   }
 
-  const top = readFills(fields, parseStyle(fields.styleMore)).findLast(
-    (fill) => fill.hidden !== true,
-  );
-  return { paints, body: top?.kind === 'colour' ? fillKey(top.color) : undefined };
+  const style = parseStyle(fields.styleMore);
+  const top = readFills(fields, style).findLast((fill) => fill.hidden !== true);
+
+  if (top?.kind !== 'colour') {
+    return { paints, body: undefined };
+  }
+
+  const solid = top.opacity === 100 && style.opacity === undefined;
+  const lettered = solid && fields.shape !== SHAPE_FRAME && fields.text.trim() !== '';
+  return {
+    paints,
+    body: fillKey(top.color),
+    text: lettered ? lineKey(fields.color) : undefined,
+  };
 }
 
 /**

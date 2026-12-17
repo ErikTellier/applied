@@ -1,185 +1,244 @@
 // The colour picker's pipette (docs/specs/variables-and-prefabs.md, item 8): any colour seen in the
-// window taken. Where the browser has the EyeDropper API (Chrome, Edge and the desktop app's
-// WebView2), the system's own pipette is opened, which reads the whole screen. Elsewhere the next
-// click is read: on the board, the pixel the board's canvas draws there (the engine gives its
-// reader to `setPipetteBoard`); off it, the colour of the element under the pointer. Escape gives up.
+// window taken with a click. It is the board's own in every browser, never the system's EyeDropper:
+// that one gives a colour without its point, and the point is what tells which object, and so which
+// variable, the person meant. A layer over the window keeps the pointer from what is under it; by
+// the pointer, the colour a click would take is shown, with the variable's name when it would take
+// one. It is read at most once an animation frame, and only after the pointer moved. Escape gives up.
 //
-// On a linked object it takes the variable, not its value: every colour taken goes through
-// `takePicked`, with the colours of the object it was read on when the point is known (the
-// fallback's click; the EyeDropper gives none, and the variable is then known by its value alone).
-import { parseHex } from '@applied/contracts/brick';
+// On a linked object the variable is taken, not its value (variablePicked). Over the board, the
+// engine gives the pixel drawn and the colours of the object there (setPipetteBoard); over the
+// interface, seen-colour.ts reads what is seen, and a swatch that stands for one of the board's
+// colours says which by its `data-paint`.
 import type { Variable } from '../api/variables.js';
 import type { SeenPaints } from '../board/colour-usage.js';
-import { boardPaints } from '../board/palette-glsl.js';
+import { boardPaints, FILL_ROW } from '../board/palette-glsl.js';
 import { boardVariables, variablePicked } from '../board/variables.js';
+import { seenColour } from './seen-colour.js';
+import './pipette.css';
 
 /**
  * PipettePick
  *
- * Usage:  a colour the pipette took: its value, 0xRRGGBBFF, and the colours of the board's object it
- *         was read on, when known.
+ * Usage:  what the pipette took: the colour seen, 0xRRGGBBFF, and the variable to follow instead,
+ *         when there is one.
  */
 export interface PipettePick {
   rgba: number;
-  object?: SeenPaints | undefined;
+  variable?: Variable | undefined;
 }
 
 /**
  * PipetteBoard
  *
- * Usage:  what the engine running reads at a point of the window (its CSS pixels): the colour drawn
- *         there, and the colours of the object seen there, undefined where there is none.
+ * Usage:  what the engine running reads at a point of the window (its CSS pixels): the element the
+ *         board is drawn in, the colour drawn there, and the colours of the object seen there,
+ *         undefined where there is none.
  */
 export interface PipetteBoard {
+  host: HTMLElement;
   pixelAt: (clientX: number, clientY: number) => number | undefined;
   paintsAt: (clientX: number, clientY: number) => SeenPaints | undefined;
 }
 
 let board: PipetteBoard | undefined;
+// What gives up the pipette in use, undefined while there is none
+let giveUp: (() => void) | undefined;
+
+// From the window's right and bottom, how near the preview goes to the pointer's other side
+const ROOM_RIGHT_PX = 220;
+const ROOM_BOTTOM_PX = 60;
 
 /**
  * setPipetteBoard
  *
  * Args:    reader: what reads the board at a point of the window, undefined when the board stops
- * Purpose: the pipette's fallback reads the board's canvas and its objects through it
+ * Purpose: the pipette reads the board's canvas and its objects through it
  */
 export function setPipetteBoard(reader: PipetteBoard | undefined): void {
   board = reader;
 }
 
-// The EyeDropper API, as Chromium has it
-interface EyeDropperLike {
-  open: (options?: { signal?: AbortSignal }) => Promise<{ sRGBHex: string }>;
+/**
+ * isPicking
+ *
+ * Returns: whether the pipette is in use: Escape is then its own, not the panels'
+ */
+export const isPicking = (): boolean => giveUp !== undefined;
+
+// What a click at a point of the window would take
+function pickAt(x: number, y: number, layer: Element, follow: FollowOn | undefined): PipettePick {
+  const elements = document.elementsFromPoint(x, y).filter((element) => element !== layer);
+  const [top] = elements;
+  const onBoard = top !== undefined && board?.host.contains(top) === true;
+  const rgba = seenColour(
+    elements,
+    x,
+    y,
+    board && { host: board.host, rgba: () => board?.pixelAt(x, y) },
+  );
+
+  if (!follow) {
+    return { rgba };
+  }
+
+  const object = onBoard ? board?.paintsAt(x, y) : swatchPaints(top);
+  return {
+    rgba,
+    variable: variablePicked({ rgba, object }, boardVariables.all(), {
+      page: follow.page,
+      paints: boardPaints,
+    }),
+  };
+}
+
+// The colour of the board an interface's swatch stands for
+function swatchPaints(element: Element | undefined): SeenPaints | undefined {
+  const paint = element instanceof HTMLElement ? element.dataset['paint'] : undefined;
+
+  if (paint === undefined) {
+    return undefined;
+  }
+
+  const body = { paint: Number(paint), row: 'own' as const };
+  return { paints: [body], body };
 }
 
 /**
- * hasEyeDropper
+ * FollowOn
  *
- * Returns: whether the browser opens its own pipette
+ * Usage:  given when what is edited can follow a variable: the page shown, whose variables come
+ *         first among those of one value.
  */
-export const hasEyeDropper = (): boolean => 'EyeDropper' in window;
+export interface FollowOn {
+  page: number | undefined;
+}
 
 /**
  * pickColour
  *
- * Returns: the colour taken, undefined when the person gave up (Escape)
+ * Args:    follow: see FollowOn; left out where no variable can be followed (a variable's own value,
+ *          a page's background): the colour alone is then taken
+ * Returns: what the next click of the window took, undefined when the person gave up (Escape)
  */
-export async function pickColour(): Promise<PipettePick | undefined> {
-  if (hasEyeDropper()) {
-    const Dropper = (window as unknown as { EyeDropper: new () => EyeDropperLike }).EyeDropper;
+export function pickColour(follow?: FollowOn): Promise<PipettePick | undefined> {
+  giveUp?.();
 
-    try {
-      const { sRGBHex } = await new Dropper().open();
-      const rgba = parseHex(sRGBHex);
-      return rgba === undefined ? undefined : { rgba: (rgba | 0xff) >>> 0 };
-    } catch {
-      return undefined;
-    }
-  }
-
-  return clickedColour();
-}
-
-/**
- * takePicked
- *
- * Args:    pick: a colour the pipette took; page: the page shown; apply: what puts a colour on what
- *          is edited; follow: what links it to a variable, left out where none can be (a variable's
- *          own value, a page's background)
- * Purpose: the one place a picked colour goes through: the variable it is, followed, else its value,
- *          applied as any colour of the picker is
- */
-export function takePicked(
-  pick: PipettePick,
-  page: number | undefined,
-  apply: (rgba: number) => void,
-  follow?: (variable: Variable) => void,
-): void {
-  const variable =
-    follow && variablePicked(pick, boardVariables.all(), { page, paints: boardPaints });
-
-  if (variable) {
-    follow(variable);
-  } else {
-    apply(pick.rgba);
-  }
-}
-
-// The next click of the window read: a layer over everything, a crosshair, Escape to give up
-function clickedColour(): Promise<PipettePick | undefined> {
   return new Promise((resolve) => {
     const layer = document.createElement('div');
+    layer.className = 'pipette-layer';
     layer.dataset['testid'] = 'pipette-layer';
-    Object.assign(layer.style, {
-      position: 'fixed',
-      inset: '0',
-      zIndex: '2147483647',
-      cursor: 'crosshair',
-    });
+    const preview = makePreview();
+    layer.append(preview.element);
+    let frame: number | undefined;
+    let pointer = { x: 0, y: 0 };
+    // What the preview shows and where it was read: a click there takes it, read once
+    let shown: { x: number; y: number; pick: PipettePick } | undefined;
+    const listening = new AbortController();
+    const { signal } = listening;
+
     const done = (pick: PipettePick | undefined): void => {
+      if (frame !== undefined) {
+        cancelAnimationFrame(frame);
+      }
+
+      giveUp = undefined;
+      listening.abort();
       layer.remove();
-      window.removeEventListener('pointerdown', onPress, true);
-      window.removeEventListener('keydown', onKey, true);
       resolve(pick);
     };
-    const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        done(undefined);
-      }
+    giveUp = () => {
+      done(undefined);
     };
+
     // Caught at the window, before the panels that close on a press outside them: the picker stays
-    // open, as it does with the browser's own pipette, and its swatches may be read too
-    const onPress = (event: PointerEvent): void => {
+    // open, and its swatches may be taken too
+    const hold = (event: Event): void => {
       event.preventDefault();
       event.stopPropagation();
-      const { clientX: x, clientY: y } = event;
-      // The layer out of the way, to read what lies under it
-      layer.style.pointerEvents = 'none';
-      const drawn = board?.pixelAt(x, y);
+    };
 
-      if (drawn !== undefined) {
-        done({ rgba: drawn, object: board?.paintsAt(x, y) });
-        return;
+    for (const name of ['pointerdown', 'pointerup', 'mousedown', 'contextmenu'] as const) {
+      window.addEventListener(name, hold, { capture: true, signal });
+    }
+
+    window.addEventListener(
+      'click',
+      (event) => {
+        hold(event);
+        const { clientX: x, clientY: y } = event;
+        done(shown?.x === x && shown.y === y ? shown.pick : pickAt(x, y, layer, follow));
+      },
+      { capture: true, signal },
+    );
+    window.addEventListener(
+      'keydown',
+      (event) => {
+        // The board's keys are not for the pipette: Delete would take the selection away
+        event.stopPropagation();
+
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          done(undefined);
+        }
+      },
+      { capture: true, signal },
+    );
+    layer.addEventListener('pointermove', (event) => {
+      // Whole pixels, as a click gives them
+      pointer = { x: Math.floor(event.clientX), y: Math.floor(event.clientY) };
+      frame ??= requestAnimationFrame(() => {
+        frame = undefined;
+        const { x, y } = pointer;
+
+        if (shown?.x !== x || shown.y !== y) {
+          shown = { x, y, pick: pickAt(x, y, layer, follow) };
+          preview.show(shown);
+        }
+      });
+    });
+    layer.addEventListener('pointerleave', () => {
+      if (frame !== undefined) {
+        cancelAnimationFrame(frame);
+        frame = undefined;
       }
 
-      const rgba = elementColour(x, y);
-      done(rgba === undefined ? undefined : { rgba });
-    };
-    window.addEventListener('pointerdown', onPress, true);
-    window.addEventListener('keydown', onKey, true);
+      shown = undefined;
+      preview.element.hidden = true;
+    });
     document.body.append(layer);
   });
 }
 
-// The colour of the element under a point: its background, else its text's
-function elementColour(x: number, y: number): number | undefined {
-  const element = document.elementFromPoint(x, y);
+// The preview by the pointer: the colour a click would take, and the variable's name
+function makePreview(): {
+  element: HTMLElement;
+  show: (at: { x: number; y: number; pick: PipettePick }) => void;
+} {
+  const element = document.createElement('div');
+  element.className = 'pipette-preview';
+  element.dataset['testid'] = 'pipette-preview';
+  element.hidden = true;
+  const chip = document.createElement('span');
+  chip.className = 'pipette-chip';
+  const name = document.createElement('span');
+  name.className = 'pipette-name';
+  element.append(chip, name);
 
-  if (!element) {
-    return undefined;
-  }
-
-  const style = getComputedStyle(element);
-  const background = cssColour(style.backgroundColor);
-  return background !== undefined && (background & 0xff) !== 0
-    ? (background | 0xff) >>> 0
-    : cssColour(style.color);
-}
-
-// An `rgb()` or `rgba()` CSS value as 0xRRGGBBAA
-function cssColour(value: string): number | undefined {
-  const parts = /rgba?\(([^)]+)\)/
-    .exec(value)?.[1]
-    ?.split(/[\s,/]+/)
-    .filter(Boolean);
-
-  if (!parts || parts.length < 3) {
-    return undefined;
-  }
-
-  const [r = 0, g = 0, b = 0] = parts.slice(0, 3).map(Number);
-  const alpha = parts[3] === undefined ? 1 : Number(parts[3]);
-  return ((r << 24) | (g << 16) | (b << 8) | Math.round(alpha * 255)) >>> 0;
+  return {
+    element,
+    show: ({ x, y, pick }) => {
+      const { rgba, variable } = pick;
+      chip.style.background =
+        variable?.colour === undefined
+          ? `#${(rgba >>> 8).toString(16).padStart(6, '0')}`
+          : boardPaints.css(FILL_ROW, variable.colour);
+      name.textContent = variable?.name ?? '';
+      name.hidden = variable === undefined;
+      // On the pointer's other side near the window's edges
+      const left = x > window.innerWidth - ROOM_RIGHT_PX;
+      const over = y > window.innerHeight - ROOM_BOTTOM_PX;
+      element.style.transform = `translate(${String(x + (left ? -14 : 14))}px, ${String(y + (over ? -14 : 14))}px) translate(${left ? '-100%' : '0'}, ${over ? '-100%' : '0'})`;
+      element.hidden = false;
+    },
+  };
 }

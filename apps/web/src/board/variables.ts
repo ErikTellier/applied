@@ -166,8 +166,9 @@ export function freeVariableName(wanted: string, taken: readonly Variable[]): st
  *          it was read, when the point is known; variables: the project's; board: the page shown
  *          and the palette, which gives each variable's value as drawn (its dark one on a Dark page)
  * Returns: the variable to take (docs/specs/variables-and-prefabs.md, item 8), undefined for a plain
- *          colour. The object's first: its variable drawn in that colour, else its body's when the
- *          colour is none of its own (an edge smoothed, an opacity). Then the one whose value it is;
+ *          colour. The object's first: its variable drawn in that colour, else, when the colour is
+ *          none of its own (an edge smoothed, an opacity), its body's, or its text's where the
+ *          colour is nearer to it. Then the one whose value it is;
  *          of several with the same value, the page's own before the others, in the list's order,
  *          as the pickers show them.
  */
@@ -179,17 +180,30 @@ export function variablePicked(
   const { rgba, object } = seen;
   const ofPaint = ({ paint, row }: PaintKey): Variable | undefined =>
     row === 'own' ? variables.find((variable) => variable.colour === paint) : undefined;
-  const drawn = ({ paint, row }: PaintKey): boolean =>
-    row === 'color'
-      ? // A line's colour is read darker by a text
-        board.paints.rgba(COLOR_ROW, paint) === rgba || board.paints.rgba(TEXT_ROW, paint) === rgba
-      : board.paints.rgba(FILL_ROW, paint) === rgba;
+  const valueOf = ({ paint, row }: PaintKey): number =>
+    board.paints.rgba(row === 'color' ? COLOR_ROW : FILL_ROW, paint);
+  // A line's colour is read darker by a text
+  const drawn = (key: PaintKey): boolean =>
+    valueOf(key) === rgba ||
+    (key.row === 'color' && board.paints.rgba(TEXT_ROW, key.paint) === rgba);
+  // How far a colour is from the one seen
+  const apart = (other: number): number =>
+    Math.hypot(
+      (other >>> 24) - (rgba >>> 24),
+      ((other >>> 16) & 0xff) - ((rgba >>> 16) & 0xff),
+      ((other >>> 8) & 0xff) - ((rgba >>> 8) & 0xff),
+    );
 
   if (object) {
     const exact = object.paints.filter(drawn);
+    const { body, text } = object;
+    const mixed =
+      body && text && apart(board.paints.rgba(TEXT_ROW, text.paint)) < apart(valueOf(body))
+        ? text
+        : body;
     const linked =
       exact.map(ofPaint).find((variable) => variable !== undefined) ??
-      (exact.length === 0 && object.body ? ofPaint(object.body) : undefined);
+      (exact.length === 0 && mixed ? ofPaint(mixed) : undefined);
 
     if (linked) {
       return linked;

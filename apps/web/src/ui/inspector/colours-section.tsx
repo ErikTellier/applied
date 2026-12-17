@@ -255,6 +255,7 @@ export function ColoursSection({
               aria-haspopup="true"
               aria-expanded={opened?.name === keyName(row.colour)}
               title={words}
+              data-paint={row.variable?.colour}
               style={{ background: cssOf(row.rgba) }}
               onClick={(event) => {
                 press(event.currentTarget);
@@ -272,7 +273,11 @@ export function ColoursSection({
                 press(event.currentTarget);
               }}
             >
-              <span className="insp-colour-chip" style={{ background: cssOf(row.rgba) }} />
+              <span
+                className="insp-colour-chip"
+                data-paint={row.variable?.colour}
+                style={{ background: cssOf(row.rgba) }}
+              />
               <span className="insp-colour-name">
                 {row.variable ? groupOf(row.variable.name).own : name}
               </span>

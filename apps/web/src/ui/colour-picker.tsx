@@ -21,7 +21,7 @@ import type { Variable } from '../api/variables.js';
 import { boardPaints, COLOR_ROW, FILL_ROW } from '../board/palette-glsl.js';
 import { boardVariables, groupOf } from '../board/variables.js';
 import { usePageDesign } from './page-design.js';
-import { pickColour, takePicked } from './pipette.js';
+import { pickColour } from './pipette.js';
 
 // A colour as the picker edits it: hue (0 to 360), saturation and value (0 to 1), alpha (0 to 1)
 interface Hsva {
@@ -178,6 +178,7 @@ export function PageColours({
       aria-label={nameOf(name)}
       aria-pressed={value === variable.colour}
       title={`${variable.name} · ${hexOf(variable.rgba ?? 0).slice(1)}`}
+      data-paint={variable.colour}
       style={{ background: boardPaints.css(row, variable.colour ?? 0) }}
       onClick={() => {
         if (variable.colour !== undefined) {
@@ -464,30 +465,20 @@ export function ColourPicker({
         <button
           type="button"
           className="colour-pipette"
-          aria-label="Pick a colour from the screen"
-          title="Pick a colour from the screen"
+          aria-label="Pick a colour in the window"
+          title="Pick a colour in the window"
           onClick={() => {
-            void pickColour().then((pick) => {
-              if (!pick) {
-                return;
-              }
-
-              takePicked(
-                pick,
-                page,
-                (seen) => {
-                  // Its opacity kept, as the hex keeps it
-                  const taken = opaque ? seen : ((seen & ~0xff) | (rgba & 0xff)) >>> 0;
-                  setColour(hsvaOf(taken));
-                  onApply(taken);
-                },
+            void pickColour(onVariable && { page }).then((pick) => {
+              if (pick?.variable) {
                 // A variable has its own opacity
-                onVariable &&
-                  ((variable) => {
-                    setColour(hsvaOf(boardPaints.rgba(FILL_ROW, variable.colour ?? 0)));
-                    onVariable(variable);
-                  }),
-              );
+                setColour(hsvaOf(boardPaints.rgba(FILL_ROW, pick.variable.colour ?? 0)));
+                onVariable?.(pick.variable);
+              } else if (pick) {
+                // Its opacity kept, as the hex keeps it
+                const taken = opaque ? pick.rgba : ((pick.rgba & ~0xff) | (rgba & 0xff)) >>> 0;
+                setColour(hsvaOf(taken));
+                onApply(taken);
+              }
             });
           }}
         >

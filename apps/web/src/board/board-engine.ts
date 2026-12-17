@@ -567,30 +567,43 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   };
 
   const renderer = await BoardRenderer.create(host, board, onResize);
-  // The pipette's fallback reads the board's canvas (docs/specs/variables-and-prefabs.md, item 8)
-  // and the object seen there, for the variable it is linked to
+  // The pipette reads the board's canvas (docs/specs/variables-and-prefabs.md, item 8) and the
+  // object seen at a point, for the variable it is linked to
   const pipettePoint = (clientX: number, clientY: number): Point => {
     const box = host.getBoundingClientRect();
     return { x: clientX - box.left, y: clientY - box.top };
   };
+  const seenAt = (point: Point): { arrow?: string | undefined; brick?: string | undefined } => {
+    const { x, y } = screenToBoard(view, renderer.viewport, point);
+    const arrow = renderer.editor.arrowAt(x, y, PIPETTE_REACH_PX / view.scale);
+    const source = renderer.hitSource;
+
+    return arrow === undefined
+      ? { brick: frameInsideAt(source, x, y) ?? brickAt(source, x, y)?.key }
+      : { arrow };
+  };
   setPipetteBoard({
-    // Under a panel, the dock or a mark, the board is not what is seen
-    pixelAt: (clientX, clientY) =>
-      host.contains(document.elementFromPoint(clientX, clientY))
-        ? renderer.pixelAt(pipettePoint(clientX, clientY))
-        : undefined,
+    host,
+    pixelAt: (clientX, clientY) => {
+      const point = pipettePoint(clientX, clientY);
+      const { arrow, brick } = seenAt(point);
+      const text =
+        arrow === undefined
+          ? brick === undefined
+            ? undefined
+            : renderer.editor.fieldsOf(brick)?.text
+          : renderer.editor.arrowOf(arrow)?.text;
+      return renderer.pixelAt(point, text !== undefined && text !== '');
+    },
     paintsAt: (clientX, clientY) => {
-      const { x, y } = screenToBoard(view, renderer.viewport, pipettePoint(clientX, clientY));
-      const arrow = renderer.editor.arrowAt(x, y, PIPETTE_REACH_PX / view.scale);
+      const { arrow, brick } = seenAt(pipettePoint(clientX, clientY));
       const color = arrow === undefined ? undefined : renderer.editor.arrowOf(arrow)?.color;
 
       if (color !== undefined) {
         return arrowPaints(color);
       }
 
-      const source = renderer.hitSource;
-      const key = frameInsideAt(source, x, y) ?? brickAt(source, x, y)?.key;
-      const fields = key === undefined ? undefined : renderer.editor.fieldsOf(key);
+      const fields = brick === undefined ? undefined : renderer.editor.fieldsOf(brick);
       return fields && seenPaints(fields);
     },
   });

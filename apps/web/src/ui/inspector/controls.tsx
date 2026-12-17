@@ -23,6 +23,7 @@ import { countedValue, parseCount } from '../../board/count.js';
 import type { Common } from '../../board/inspector-state.js';
 import { boardPaints, COLOR_ROW, FILL_ROW, TEXT_ROW } from '../../board/palette-glsl.js';
 import { CustomColours, PageColours } from '../colour-picker.js';
+import { isPicking } from '../pipette.js';
 import { SOON } from '../shell/commands.js';
 
 /** The suffix a control's name takes when the bricks selected differ. */
@@ -234,9 +235,9 @@ export function Popover({
     };
 
     // Escape closes the popover alone, wherever the keyboard is (its anchor, the board): the
-    // selection stays
+    // selection stays. While its pipette is in use, Escape gives that up alone
     const onKey = (event: globalThis.KeyboardEvent): void => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !isPicking()) {
         event.preventDefault();
         event.stopPropagation();
         onClose();
