@@ -233,7 +233,15 @@ export interface HitSource {
   /** The loaded chunks with large bricks, looked at wherever they are. */
   largeChunks?: () => Iterable<BakedChunk>;
   readonly all: Iterable<{ key: string; fields: BrickFields | null; rank: number }>;
-  readonly clips?: { readonly clipping: number; fadeOf?: (slot: number) => number };
+  readonly clips?: {
+    readonly clipping: number;
+    fadeOf?: (slot: number) => number;
+    /** How many frames scroll in Play, and the largest shift they give (clips.ts). */
+    readonly scrolling?: number;
+    readonly reach?: number;
+  };
+  /** How far a brick met is drawn from where it lies, by the frames that scroll in Play. */
+  shiftAt?: (brick: Met) => { x: number; y: number };
   fadeAt?: (brick: Met) => number;
   clipsAt?: (key: string, brick: Pick<BrickFields, 'parent' | 'hidden'>) => readonly ClipBox[];
   clipsIn?: (chunk: BakedChunk, index: number) => readonly ClipBox[];
@@ -535,6 +543,31 @@ export function bricksMeeting(
   limit = Infinity,
   ranks: RankRange = ALL_RANKS,
 ): Met[] {
+  const reach = (source.clips?.scrolling ?? 0) > 0 ? (source.clips?.reach ?? 0) : 0;
+
+  if (reach === 0 || !source.shiftAt) {
+    return meetingWhereThey(source, rect, limit, ranks);
+  }
+
+  // Frames scroll in Play (docs/specs/variables-and-prefabs.md, item 37): what lies as far as they
+  // shift is read, then met where it is drawn, as the browser's texts place it
+  const wide = {
+    minX: rect.minX - reach,
+    minY: rect.minY - reach,
+    maxX: rect.maxX + reach,
+    maxY: rect.maxY + reach,
+  };
+
+  return meetingWhereThey(source, wide, limit, ranks).flatMap((met) => {
+    const shift = source.shiftAt?.(met) ?? { x: 0, y: 0 };
+    const drawn = { ...met, x: met.x + shift.x, y: met.y + shift.y };
+
+    return meets(drawn, rect) ? [drawn] : [];
+  });
+}
+
+// The bricks meeting a rectangle where they lie
+function meetingWhereThey(source: HitSource, rect: Rect, limit: number, ranks: RankRange): Met[] {
   const found: Met[] = [];
   // A turned brick may overhang its chunk left and up (docs/specs/rotation.md)
   const minCx = Math.floor(rect.minX / CHUNK_SIZE) - 1;

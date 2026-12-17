@@ -13,6 +13,9 @@ import type { BoardDescription } from '../../src/api/client.js';
 import type { Notebook } from '../../src/api/notebook.js';
 import { BoardEditor } from '../../src/board/board-editor.js';
 import type { BoardEngine } from '../../src/board/board-engine.js';
+import type { BoardPlay } from '../../src/board/board-play.js';
+
+const PLAY_STATE = { playing: false, size: 'fit', canBack: false };
 import { History } from '../../src/board/history.js';
 import { InspectorStore } from '../../src/board/inspector-state.js';
 import { LiveLayer } from '../../src/board/live-layer.js';
@@ -205,6 +208,18 @@ function fakeEngine(): BoardEngine {
       links: vi.fn(() => Promise.resolve(new Map())),
       linkCounts: vi.fn(() => Promise.resolve(new Map())),
     },
+    play: {
+      // The same state at every read, as the store's snapshot must be
+      get: () => PLAY_STATE,
+      subscribe: () => () => undefined,
+      start: vi.fn(),
+      stop: vi.fn(),
+      restart: vi.fn(),
+      back: vi.fn(),
+      setSize: vi.fn(),
+      setLink: vi.fn(),
+      setFirst: vi.fn(),
+    } as unknown as BoardPlay,
     focus: vi.fn(),
     level: 0,
     stop: vi.fn(),

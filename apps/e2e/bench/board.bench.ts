@@ -5485,3 +5485,192 @@ test('variables-and-prefabs.md: an original changed with 1 000 copies of 20 obje
     ).catch(() => undefined);
   }
 });
+
+// The scrolling scenario (docs/specs/variables-and-prefabs.md, Performance): a phone-sized frame
+// that clips and scrolls up and down, left of the board, holding SCROLL_COLUMNS × SCROLL_ROWS
+// bricks, played and scrolled by the wheel at every frame. A scroll writes one shift in the clip
+// table: nothing is uploaded but that texel, whatever the frame holds.
+const SCROLL_COLUMNS = 20;
+const SCROLL_ROWS = 500;
+const SCROLL_STEP = 19;
+const SCROLL_TEXT = 'Bench scroll';
+const SCROLL_WHEEL_PX = 40;
+
+// Every brick of a run of the scenario deleted, what the frame holds first
+async function removeScrolled(page: Page): Promise<void> {
+  const made = await query<{ id: number }>(
+    `SELECT id FROM brick WHERE parent IN (SELECT id FROM brick WHERE text = ?1)
+      UNION ALL SELECT id FROM brick WHERE text = ?1`,
+    [SCROLL_TEXT],
+    BENCH_1M.database,
+  );
+
+  if (made.length > 0) {
+    await page.evaluate((ids) => {
+      (window as unknown as LayoutHooks).__board.apply(ids.map(({ id }) => ({ op: 'delete', id })));
+    }, made);
+    await putBack(page, BENCH_1M, []);
+  }
+}
+
+test('variables-and-prefabs.md: a frame holding 10 000 bricks scrolls in Play on 1 000 000', async ({
+  page,
+}, testInfo) => {
+  await ensureBoard(BENCH_1M, 1_000_000);
+  await page.goto(`${BENCH_1M.baseUrl}/?stats`);
+  await markTime(page, SQUARES_MARK);
+  await removeScrolled(page);
+  const [bounds] = await query<{ x: number; y: number }>(
+    'SELECT min(x) AS x, min(y) AS y FROM brick',
+    [],
+    BENCH_1M.database,
+  );
+  const corner = { x: Math.round((bounds?.x ?? 0) - 6_000), y: Math.round(bounds?.y ?? 0) };
+  const saved = async (): Promise<void> => {
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as LayoutHooks).__board.pending), {
+        timeout: 60_000,
+      })
+      .toBe(0);
+  };
+  const look = { color: 0, border: 1, dashed: false, textSize: 1, align: 1, handSized: true };
+
+  try {
+    await page.evaluate(
+      ({ corner, text, look, width }) => {
+        (window as unknown as LayoutHooks).__board.apply([
+          {
+            op: 'create',
+            ref: 'bench-scroll',
+            brick: {
+              ...look,
+              ...corner,
+              width,
+              height: 800,
+              fill: 0,
+              text,
+              shape: 5,
+              clip: true,
+              layoutMore: 'scroll:y',
+            },
+          },
+        ]);
+      },
+      { corner, text: SCROLL_TEXT, look, width: SCROLL_COLUMNS * SCROLL_STEP + 10 },
+    );
+    await saved();
+    const [frame] = await query<{ id: number; x: number; y: number }>(
+      'SELECT id, x, y FROM brick WHERE text = ?1',
+      [SCROLL_TEXT],
+      BENCH_1M.database,
+    );
+
+    if (!frame) {
+      throw new Error('The scrolling frame was not saved');
+    }
+
+    const id = frame.id;
+    await page.evaluate(
+      ({ frame, columns, rows, step, look }) => {
+        (window as unknown as LayoutHooks).__board.apply(
+          Array.from({ length: columns * rows }, (_, i) => ({
+            op: 'create',
+            ref: `bench-scroll-${String(i)}`,
+            brick: {
+              ...look,
+              x: frame.x + 5 + (i % columns) * step,
+              y: frame.y + 40 + Math.floor(i / columns) * step,
+              width: step - 3,
+              height: step - 3,
+              fill: 1 + (i % 7),
+              text: '',
+              shape: 0,
+              parent: frame.id,
+            },
+          })),
+        );
+      },
+      { frame, columns: SCROLL_COLUMNS, rows: SCROLL_ROWS, step: SCROLL_STEP, look },
+    );
+    await saved();
+    await putBack(page, BENCH_1M, []);
+
+    // Opened again, as baked, and played from the frame
+    await page.goto(`${BENCH_1M.baseUrl}/?stats`);
+    await markTime(page, SQUARES_MARK);
+    await page.evaluate(
+      (key) => {
+        (window as unknown as LayoutHooks).__selection.selectOnly([key]);
+      },
+      `#${String(id)}`,
+    );
+    await page.keyboard.press('Control+Alt+P');
+    await expect(page.locator('canvas.play-layer')).toBeVisible();
+    await page.waitForTimeout(1_000);
+
+    const measured = await page.evaluate(
+      async ({ duration, wheel }) => {
+        const layer = document.querySelector<HTMLCanvasElement>('canvas.play-layer');
+
+        if (!layer) {
+          return { frames: [], turns: 0 };
+        }
+
+        const box = layer.getBoundingClientRect();
+        const at = { clientX: box.left + box.width / 2, clientY: box.top + box.height / 2 };
+        let turns = 0;
+        let down = true;
+        const frames = await new Promise<number[]>((resolve) => {
+          const recorded: number[] = [];
+          requestAnimationFrame((first) => {
+            let last = first;
+            const tick = (now: number): void => {
+              recorded.push(now - last);
+              last = now;
+
+              if (now - first >= duration) {
+                resolve(recorded);
+                return;
+              }
+
+              // Down to the end and back up, a wheel turn at every frame
+              turns += 1;
+
+              if (turns % 200 === 0) {
+                down = !down;
+              }
+
+              layer.dispatchEvent(
+                new WheelEvent('wheel', {
+                  ...at,
+                  deltaY: down ? wheel : -wheel,
+                  bubbles: true,
+                  cancelable: true,
+                }),
+              );
+              requestAnimationFrame(tick);
+            };
+            requestAnimationFrame(tick);
+          });
+        });
+
+        return { frames, turns };
+      },
+      { duration: PLAY_MS, wheel: SCROLL_WHEEL_PX },
+    );
+
+    const frames = summarize(measured.frames);
+    record(
+      testInfo,
+      `play. 1 000 000: a frame holding ${String(SCROLL_COLUMNS * SCROLL_ROWS)} bricks scrolled every frame`,
+      `${describeFrames(frames)}, ${String(measured.turns)} wheel turns`,
+      framesOf('play-scroll', frames),
+    );
+    expectSmooth(frames);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('canvas.play-layer')).toHaveCount(0);
+  } finally {
+    await saved();
+    await removeScrolled(page);
+  }
+});

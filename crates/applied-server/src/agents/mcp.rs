@@ -218,6 +218,7 @@ pub const TOOLS: [Tool; 16] = [
                     "layout": layout_schema(),
                     "clip": clip_schema(),
                     "hidden": hidden_schema(),
+                    "scroll": super::play_args::play_schema()["scroll"],
                     "nodes": {
                         "type": "array",
                         "maxItems": 500,
@@ -236,7 +237,7 @@ pub const TOOLS: [Tool; 16] = [
                                 "prefab": prefab_schema(),
                                 "texts": texts_schema(),
                                 "variant": variant_schema(),
-                            }), &["sizing", "alignSelf"]),
+                            }), &["sizing", "alignSelf", "scroll"]),
                             "required": ["key"],
                         },
                     },
@@ -583,6 +584,13 @@ fn with_visual(mut fields: Value, without: &[&str]) -> Value {
 
         if let Value::Object(looks) = text_looks_schema() {
             fields.extend(looks);
+        }
+
+        if let Value::Object(play) = super::play_args::play_schema() {
+            fields.extend(
+                play.into_iter()
+                    .filter(|(name, _)| !without.contains(&name.as_str())),
+            );
         }
     }
 

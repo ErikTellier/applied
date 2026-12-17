@@ -15,6 +15,14 @@
 // the opacities of its frame and of those above it, which every shader multiplies by. A brick faded
 // on its own, a frame's body among them, is drawn within a slot made for its frame and its opacity,
 // shared by all those alike. Fading a frame writes the slots of the frames in it alone.
+//
+// And so does a frame's scroll in Play (docs/specs/variables-and-prefabs.md, items 37 and 38): a slot
+// holds the shift of all that is drawn within it, its frame's scroll added to the shift of where the
+// frame itself is drawn, which the vertex stages add to their positions. Scrolling a list of 10 000
+// bricks writes the slots of its frame and of the frames it holds, not one brick. A child that stays
+// is drawn within a slot of its frame's own that reads none of its frame's scroll (Fixed), or as much
+// of it as keeps it within the frame's top and left edges once it meets them (Sticky). Nothing
+// scrolls on the board: every shift is 0, and none is worked out, until Play scrolls a frame.
 import { SHAPE_FRAME } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import {
@@ -24,6 +32,7 @@ import {
   type ChunkParents,
 } from '@applied/contracts/chunk';
 import { cornersHold, cornersIn, type Corners } from '@applied/contracts/corners';
+import { parseMore } from '@applied/contracts/layout-more';
 import { drawnLook, outline } from '@applied/contracts/look';
 import { parseStyle } from '@applied/contracts/style-more';
 import { INSTANCE_BYTES, lookAt, shapeAt } from './gpu-layout.js';
@@ -33,8 +42,17 @@ import { corners, turnedBox, type Box } from './rotation.js';
 /** The nested clips a brick is cut by at most, the innermost ones. */
 export const MAX_CLIPS = 4;
 
-/** The floats of a slot: three texels. */
-export const CLIP_FLOATS = 12;
+/** The floats of a slot: four texels. */
+export const CLIP_FLOATS = 16;
+
+// Where a slot's shift lies among its floats: the fourth texel's first two
+const SHIFT_AT = 12;
+
+// What a slot is drawn within: a frame (or the bricks of one faded alike, or the hidden ones), a
+// frame's children that stay in place while it scrolls, or one child that sticks to its edges
+const KIND_FRAME = 0;
+const KIND_FIXED = 1;
+const KIND_STICKY = 2;
 
 /** The cells the frames' corners are told from, in board units: exact in float32, as the place in
  * the cell is, wherever the board is. */
@@ -145,6 +163,10 @@ export class ClipTable {
   clipping = 0;
   /** How many slots are faded on their own: 0 when every object is at its full opacity. */
   fading = 0;
+  /** How many frames are scrolled (scroll): 0 on the board, where every shift is 0. */
+  scrolling = 0;
+  // The largest shift a slot has, as the last pass worked it out
+  private reached = 0;
 
   private count = 0;
   private places = new Float64Array(CLIP_ROW * PLACE);
@@ -169,6 +191,20 @@ export class ClipTable {
   private readonly heldSlots = new Set<number>();
   // Whether the frames above were told again since a frame changed holder or clip
   private linked = true;
+  // What each slot is (KIND_FRAME…), its frame's scroll (x, y, past 0 when its contents move up and
+  // left), for a sticky child where it lies on the board, and the shift worked out from them
+  private kinds = new Uint8Array(CLIP_ROW);
+  private scrolls = new Float64Array(CLIP_ROW * 2);
+  private anchors = new Float64Array(CLIP_ROW * 2);
+  private shifts = new Float64Array(CLIP_ROW * 2);
+  // Which slots' shifts the pass worked out already
+  private done = new Uint8Array(CLIP_ROW);
+  // The slots of the children that stay in place, by their frame's slot; of those that stick, by key
+  private readonly fixedSlots = new Map<number, number>();
+  private readonly stickySlots = new Map<string, number>();
+  // Whether the shifts are to be worked out again, and whether one of them is not 0
+  private moved = false;
+  private shifted = false;
 
   /**
    * slotOf
@@ -236,10 +272,151 @@ export class ClipTable {
    *          as it is, or the hidden bricks'; 0 for none, or while a drag holds the brick and not
    *          its frame: it is then seen whole
    */
-  slotFor(key: string, brick: Pick<BrickFields, 'parent' | 'hidden' | 'styleMore'>): number {
+  slotFor(
+    key: string,
+    brick: Pick<BrickFields, 'parent' | 'hidden' | 'styleMore'> &
+      Partial<Pick<BrickFields, 'layoutMore' | 'x' | 'y'>>,
+  ): number {
     return brick.hidden === true
       ? this.hiddenSlot
-      : this.fadedSlot(this.frameSlot(key, brick.parent), brick.styleMore);
+      : this.fadedSlot(
+          this.stayedSlot(this.frameSlot(key, brick.parent), key, brick.layoutMore, brick),
+          brick.styleMore,
+        );
+  }
+
+  // The slot of a child of a frame that stays while the frame scrolls: the frame's children that
+  // stay in place share one, each that sticks has its own; the frame's own for any other
+  private stayedSlot(
+    within: number,
+    key: string,
+    layoutMore: string | undefined,
+    at: { x?: number | undefined; y?: number | undefined },
+  ): number {
+    if (within === 0 || layoutMore?.includes('stay:') !== true) {
+      return within;
+    }
+
+    const stay = parseMore(layoutMore).stay;
+
+    if (stay === 'fixed') {
+      let slot = this.fixedSlots.get(within);
+
+      if (slot === undefined) {
+        slot = this.added() + 1;
+        this.kinds[slot - 1] = KIND_FIXED;
+        this.hang(slot - 1, within, false, false, 1);
+        this.fixedSlots.set(within, slot);
+      }
+
+      return slot;
+    }
+
+    if (stay !== 'sticky') {
+      return within;
+    }
+
+    let slot = this.stickySlots.get(key);
+
+    if (slot === undefined) {
+      slot = this.added() + 1;
+      this.kinds[slot - 1] = KIND_STICKY;
+      this.stickySlots.set(key, slot);
+    }
+
+    const anchor = (slot - 1) * 2;
+
+    if (this.anchors[anchor] !== at.x || this.anchors[anchor + 1] !== at.y) {
+      this.anchors[anchor] = at.x ?? 0;
+      this.anchors[anchor + 1] = at.y ?? 0;
+      this.moved = true;
+    }
+
+    this.hang(slot - 1, within, false, false, 1);
+
+    return slot;
+  }
+
+  /** The largest shift a slot has along either axis, in board units: how far a brick may be seen
+   * from where it lies; 0 on the board. */
+  get reach(): number {
+    if (this.scrolling > 0 || this.shifted) {
+      this.refresh();
+    }
+
+    return this.reached;
+  }
+
+  /**
+   * scroll
+   *
+   * Args:    frame: a frame's key (`#id`, or the reference it was made by); x, y: how far its
+   *          contents are scrolled, in board units, past 0 when they move up and left
+   * Purpose: what it holds, at any depth, drawn, met and clipped that far, its children that stay
+   *          aside; the slots of the frame and of those it holds written again before the next frame
+   */
+  scroll(frame: string, x: number, y: number): void {
+    const slot = this.slotOf(frame) - 1;
+    const at = slot * 2;
+    const was = this.scrolls[at] !== 0 || this.scrolls[at + 1] !== 0;
+
+    if (this.scrolls[at] === x && this.scrolls[at + 1] === y) {
+      return;
+    }
+
+    this.scrolls[at] = x;
+    this.scrolls[at + 1] = y;
+    this.scrolling += (x !== 0 || y !== 0 ? 1 : 0) - (was ? 1 : 0);
+    this.moved = true;
+    this.version += 1;
+  }
+
+  /**
+   * scrollOf
+   *
+   * Args:    frame: a frame's key
+   * Returns: how far its contents are scrolled, as scroll() set it; 0 both ways for most
+   */
+  scrollOf(frame: string): { x: number; y: number } {
+    const id = savedId(frame);
+    const slot = id === undefined ? this.byRef.get(frame) : this.byId.get(id);
+
+    return slot === undefined
+      ? { x: 0, y: 0 }
+      : { x: this.scrolls[slot * 2] ?? 0, y: this.scrolls[slot * 2 + 1] ?? 0 };
+  }
+
+  /**
+   * unscroll
+   *
+   * Purpose: every frame back where it lies: Play closed, nothing of its scrolls kept
+   */
+  unscroll(): void {
+    if (this.scrolling === 0) {
+      return;
+    }
+
+    this.scrolls.fill(0);
+    this.scrolling = 0;
+    this.moved = true;
+    this.version += 1;
+  }
+
+  /**
+   * shiftOf
+   *
+   * Args:    slot: a slot and one, as slotFor gives it
+   * Returns: how far what is drawn within it is moved from where it lies, in board units; 0 both
+   *          ways for most
+   */
+  shiftOf(slot: number): { x: number; y: number } {
+    if (slot === 0 || !this.shifted) {
+      return NO_SHIFT;
+    }
+
+    this.refresh();
+
+    return { x: this.shifts[(slot - 1) * 2] ?? 0, y: this.shifts[(slot - 1) * 2 + 1] ?? 0 };
   }
 
   // The slot of the bricks of a frame with a style's opacity, made when none has it yet; the frame's
@@ -318,7 +495,7 @@ export class ClipTable {
     );
     this.hang(
       slot,
-      this.frameSlot(key, fields.parent),
+      this.stayedSlot(this.frameSlot(key, fields.parent), key, fields.layoutMore, fields),
       fields.clip === true,
       fields.hidden === true,
       opacityIn(fields.styleMore) / 100,
@@ -379,18 +556,17 @@ export class ClipTable {
       const own = parents?.index[entry] === i;
       const placing = own ? (parents.placing[entry] ?? 0) : 0;
       const style = own ? parents.style[entry] : undefined;
-      this.place(
-        slot,
-        chunk.cx * CHUNK_SIZE + (floats[at] ?? 0),
-        chunk.cy * CHUNK_SIZE + (floats[at + 1] ?? 0),
-        floats[at + 2] ?? 0,
-        floats[at + 3] ?? 0,
-        lookAt(shorts, i),
-        style,
-      );
+      const x = chunk.cx * CHUNK_SIZE + (floats[at] ?? 0);
+      const y = chunk.cy * CHUNK_SIZE + (floats[at + 1] ?? 0);
+      this.place(slot, x, y, floats[at + 2] ?? 0, floats[at + 3] ?? 0, lookAt(shorts, i), style);
       this.hang(
         slot,
-        own ? this.slotOf(parents.id[entry]) : 0,
+        own
+          ? this.stayedSlot(this.slotOf(parents.id[entry]), `#${String(id)}`, parents.more[entry], {
+              x,
+              y,
+            })
+          : 0,
         (placing & PLACING_CLIP) !== 0,
         (placing & PLACING_HIDDEN) !== 0,
         opacityIn(style) / 100,
@@ -408,6 +584,12 @@ export class ClipTable {
   chunkSlots(
     parents: ChunkParents | undefined,
     count: number,
+    chunk?: {
+      readonly cx: number;
+      readonly cy: number;
+      readonly instances: ArrayBuffer;
+      readonly ids: Uint32Array;
+    },
   ): Float32Array<ArrayBuffer> | undefined {
     if (
       !parents?.id.some(
@@ -421,12 +603,33 @@ export class ClipTable {
     }
 
     const slots = new Float32Array(count);
+    const placed = chunk && { chunk, floats: new Float32Array(chunk.instances) };
 
     for (let n = 0; n < parents.index.length; n += 1) {
       const hidden = ((parents.placing[n] ?? 0) & PLACING_HIDDEN) !== 0;
-      slots[parents.index[n] ?? 0] = hidden
+      const index = parents.index[n] ?? 0;
+      const more = parents.more[n];
+      // Where a child that sticks lies, read only for one
+      const at =
+        placed && more?.includes('stay:') === true
+          ? {
+              x: placed.chunk.cx * CHUNK_SIZE + (placed.floats[(index * INSTANCE_BYTES) / 4] ?? 0),
+              y:
+                placed.chunk.cy * CHUNK_SIZE +
+                (placed.floats[(index * INSTANCE_BYTES) / 4 + 1] ?? 0),
+            }
+          : {};
+      slots[index] = hidden
         ? this.hiddenSlot
-        : this.fadedSlot(this.slotOf(parents.id[n]), parents.style[n]);
+        : this.fadedSlot(
+            this.stayedSlot(
+              this.slotOf(parents.id[n]),
+              `#${String(chunk?.ids[index] ?? 0)}`,
+              more,
+              at,
+            ),
+            parents.style[n],
+          );
     }
 
     return slots;
@@ -463,6 +666,14 @@ export class ClipTable {
    *          shown: before `data` is read
    */
   refresh(): void {
+    if (this.moved && this.linked) {
+      if (this.scrolling > 0 || this.shifted) {
+        this.reshift();
+      } else {
+        this.moved = false;
+      }
+    }
+
     if (this.linked) {
       return;
     }
@@ -496,6 +707,86 @@ export class ClipTable {
         this.outlined(slot);
       }
     }
+
+    if (this.scrolling > 0 || this.shifted) {
+      this.reshift();
+    }
+  }
+
+  // Each slot's shift worked out again from the scrolls, those that changed written: a slot's
+  // shift is that of the slot above it, less its frame's scroll; a frame's place is drawn where it
+  // is shifted by the slot above it
+  private reshift(): void {
+    this.moved = false;
+    const { shifts, done } = this;
+    done.fill(0, 0, this.count);
+    let reach = 0;
+    let any = false;
+
+    for (let slot = 0; slot < this.count; slot += 1) {
+      this.shiftDown(slot, shifts, done);
+    }
+
+    for (let slot = 0; slot < this.count; slot += 1) {
+      const x = shifts[slot * 2] ?? 0;
+      const y = shifts[slot * 2 + 1] ?? 0;
+      reach = Math.max(reach, Math.abs(x), Math.abs(y));
+      any ||= x !== 0 || y !== 0;
+      const at = slot * CLIP_FLOATS + SHIFT_AT;
+
+      if (this.data[at] !== Math.fround(x) || this.data[at + 1] !== Math.fround(y)) {
+        this.data[at] = x;
+        this.data[at + 1] = y;
+        this.written(slot);
+      }
+    }
+
+    this.shifted = any;
+    this.reached = reach;
+
+    for (let slot = 0; slot < this.count; slot += 1) {
+      this.writePlace(slot);
+    }
+  }
+
+  // A slot's shift, those above it first; a chain past MAX_DEPTH, or one that loops, is left at 0
+  private shiftDown(slot: number, shifts: Float64Array, done: Uint8Array, depth = 0): void {
+    if (done[slot] === 1 || depth > MAX_DEPTH) {
+      return;
+    }
+
+    done[slot] = 1;
+    const above = (this.parents[slot] ?? 0) - 1;
+    let x = 0;
+    let y = 0;
+
+    if (above >= 0) {
+      this.shiftDown(above, shifts, done, depth + 1);
+      x = shifts[above * 2] ?? 0;
+      y = shifts[above * 2 + 1] ?? 0;
+    }
+
+    const kind = this.kinds[slot] ?? KIND_FRAME;
+    const scrolledX = above >= 0 ? (this.scrolls[above * 2] ?? 0) : 0;
+    const scrolledY = above >= 0 ? (this.scrolls[above * 2 + 1] ?? 0) : 0;
+
+    if (kind === KIND_FIXED) {
+      // None of its frame's scroll
+      x += scrolledX;
+      y += scrolledY;
+    } else if (kind === KIND_STICKY && above >= 0) {
+      // As much as keeps it within its frame's top and left once it meets them
+      const fromX = (this.anchors[slot * 2] ?? 0) - (this.places[above * PLACE] ?? 0);
+      const fromY = (this.anchors[slot * 2 + 1] ?? 0) - (this.places[above * PLACE + 1] ?? 0);
+      x += Math.max(0, scrolledX - fromX);
+      y += Math.max(0, scrolledY - fromY);
+    } else {
+      x -= this.scrolls[slot * 2] ?? 0;
+      y -= this.scrolls[slot * 2 + 1] ?? 0;
+    }
+
+    shifts[slot * 2] = x;
+    shifts[slot * 2 + 1] = y;
   }
 
   // A slot's opacity times those of the slots above it
@@ -563,8 +854,9 @@ export class ClipTable {
 
     while (at !== 0 && found.length < MAX_CLIPS) {
       const p = (at - 1) * PLACE;
-      const x = this.places[p] ?? 0;
-      const y = this.places[p + 1] ?? 0;
+      const drawn = this.bodyShift(at - 1);
+      const x = (this.places[p] ?? 0) + drawn.x;
+      const y = (this.places[p + 1] ?? 0) + drawn.y;
       found.push({
         minX: x,
         minY: y,
@@ -647,7 +939,6 @@ export class ClipTable {
     styleMore: string | undefined,
   ): void {
     const p = slot * PLACE;
-    const at = slot * CLIP_FLOATS;
     const asked = parseStyle(styleMore).corners;
     const one = asked ? 0 : clipRadius({ x, y, width, height }, look);
     const [tl, tr, br, bl]: Corners = asked
@@ -675,13 +966,48 @@ export class ClipTable {
     this.places[p + 5] = tr;
     this.places[p + 6] = br;
     this.places[p + 7] = bl;
+    this.writePlace(slot);
+    this.moved ||= this.shifted;
+    this.outlined(slot);
+  }
+
+  // Where a frame's outline is drawn: where it lies, shifted by the slot its body is drawn within
+  private writePlace(slot: number): void {
+    const p = slot * PLACE;
+    const at = slot * CLIP_FLOATS;
+    const above = (this.parents[slot] ?? 0) - 1;
+    const shifted = this.shifted && above >= 0;
+    const x = (this.places[p] ?? 0) + (shifted ? (this.shifts[above * 2] ?? 0) : 0);
+    const y = (this.places[p + 1] ?? 0) + (shifted ? (this.shifts[above * 2 + 1] ?? 0) : 0);
     const cellX = Math.floor(x / CLIP_CELL);
     const cellY = Math.floor(y / CLIP_CELL);
-    this.data[at] = cellX;
-    this.data[at + 1] = cellY;
-    this.data[at + 2] = x - cellX * CLIP_CELL;
-    this.data[at + 3] = y - cellY * CLIP_CELL;
-    this.outlined(slot);
+    const inX = Math.fround(x - cellX * CLIP_CELL);
+    const inY = Math.fround(y - cellY * CLIP_CELL);
+    const { data } = this;
+
+    if (
+      data[at] === cellX &&
+      data[at + 1] === cellY &&
+      data[at + 2] === inX &&
+      data[at + 3] === inY
+    ) {
+      return;
+    }
+
+    data[at] = cellX;
+    data[at + 1] = cellY;
+    data[at + 2] = inX;
+    data[at + 3] = inY;
+    this.written(slot);
+  }
+
+  // The shift of the slot a frame's body is drawn within: that of the slot above its own
+  private bodyShift(slot: number): { x: number; y: number } {
+    const above = (this.parents[slot] ?? 0) - 1;
+
+    return !this.shifted || above < 0
+      ? NO_SHIFT
+      : { x: this.shifts[above * 2] ?? 0, y: this.shifts[above * 2 + 1] ?? 0 };
   }
 
   // What the shaders cut and fade by: a frame's size, its opacity and one, below zero when it does not
@@ -777,6 +1103,19 @@ export class ClipTable {
     const gone = new Uint8Array(size);
     const fades = new Float32Array(size).fill(1);
     const shown = new Float32Array(size).fill(1);
+    const kinds = new Uint8Array(size);
+    const scrolls = new Float64Array(size * 2);
+    const anchors = new Float64Array(size * 2);
+    const shifts = new Float64Array(size * 2);
+    this.done = new Uint8Array(size);
+    kinds.set(this.kinds);
+    scrolls.set(this.scrolls);
+    anchors.set(this.anchors);
+    shifts.set(this.shifts);
+    this.kinds = kinds;
+    this.scrolls = scrolls;
+    this.anchors = anchors;
+    this.shifts = shifts;
     data.set(this.data);
     places.set(this.places);
     parents.set(this.parents);
@@ -797,6 +1136,7 @@ export class ClipTable {
 }
 
 const NO_CLIPS: readonly ClipBox[] = [];
+const NO_SHIFT: { readonly x: number; readonly y: number } = { x: 0, y: 0 };
 
 // A style's whole opacity, in percent: 100 for none. Most styles have none, told without reading them
 function opacityIn(styleMore: string | undefined): number {

@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 
 use super::board::{Placer, Plan, Target, box_of, is_table, new_brick, run_plan, shown_layout};
 use super::layout_args::layout_named;
+use super::play_args::{apply_play, link_given};
 use super::prefab_tools::{CopyTree, copy_tree, placed_root};
 use super::{
     Region, ToolError, ToolResult, number_arg, refuse, required_integer, text_arg, whiteboard_of,
@@ -37,7 +38,7 @@ pub const MAX_EDGES: usize = 1_000;
 const FREE_PADDING: f64 = 24.0;
 const FREE_STEP: (f64, f64) = (200.0, 120.0);
 // What the diagram's frame takes of the call's own values
-const FRAME_FIELDS: [&str; 12] = [
+const FRAME_FIELDS: [&str; 13] = [
     "fill",
     "fills",
     "color",
@@ -50,6 +51,7 @@ const FRAME_FIELDS: [&str; 12] = [
     "font",
     "clip",
     "hidden",
+    "scroll",
 ];
 const FREE_COLUMNS: usize = 4;
 // How much wider than tall the nodes of a layout that wraps are, about
@@ -240,6 +242,8 @@ pub fn draw_diagram(connection: &rusqlite::Connection, args: &Value) -> ToolResu
     frame.layout = (layout != 0).then_some(layout);
     frame.hand_sized = layout == 0;
     frame.layout_more = layout_more;
+    // Its scroll is written in the same text as its layout, so it is set again over it
+    apply_play(&frame_spec, &mut frame)?;
     let frame_ref = plan.add_brick(Some("frame"), frame)?;
     let mut node_refs: HashMap<String, String> = HashMap::new();
 
@@ -251,6 +255,18 @@ pub fn draw_diagram(connection: &rusqlite::Connection, args: &Value) -> ToolResu
             None => plan.add_brick(Some(&node_key), brick)?,
         };
         node_refs.insert(key.clone(), reference);
+    }
+
+    // A node's link may lead to another node, by its key, made in the same call
+    for (index, (node, key)) in nodes.iter().zip(&keys).enumerate() {
+        let at = |error: ToolError| ToolError(format!("nodes[{index}]: {}", error.0));
+
+        if let (Some(link), Some(reference)) = (
+            link_given(node, &node_refs).map_err(at)?,
+            node_refs.get(key),
+        ) {
+            plan.links.push((json!(reference), link));
+        }
     }
 
     let mut edge_keys: Vec<String> = Vec::with_capacity(edges.len());

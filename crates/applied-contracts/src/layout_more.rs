@@ -3,7 +3,8 @@
 // between the lines, wrapping, where the children are packed, a grid's columns one by one, and what
 // a child asks of the layout it is in (its own alignment, its least and largest sides, the columns
 // and rows it takes); and what a child no layout places follows when its frame is given another
-// size, its pins (docs/specs/inspector-looks.md, item 18).
+// size, its pins (docs/specs/inspector-looks.md, item 18); and how a frame scrolls in Play, from
+// where, and what of it stays while it does (docs/specs/variables-and-prefabs.md, items 37 and 38).
 //
 // A brick holds it as a short text, empty for every brick of before: words in a fixed order, each a
 // key and its value ("pad:24,24,12,24 wrap:1 tracks:240,s,h"). The shared fixtures
@@ -86,13 +87,72 @@ impl Pin {
     }
 }
 
+/// ScrollAxes
+///
+/// Usage:  the axes a frame that clips scrolls along in Play: up and down, across, or both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScrollAxes {
+    Y,
+    X,
+    Both,
+}
+
+impl ScrollAxes {
+    /// name, named
+    ///
+    /// Returns: the word the text holds for it; the axes a word names, none for another word
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Y => "y",
+            Self::X => "x",
+            Self::Both => "xy",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<Self> {
+        [Self::Y, Self::X, Self::Both]
+            .into_iter()
+            .find(|axes| axes.name() == name)
+    }
+}
+
+/// Stay
+///
+/// Usage:  what a child of a frame that scrolls does while the rest scrolls: it stays in place (a
+/// header, a tab bar), or it scrolls until it meets the frame's edge and stays there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stay {
+    Fixed,
+    Sticky,
+}
+
+impl Stay {
+    /// name, named
+    ///
+    /// Returns: the word the text holds for it; the stay a word names, none for another word
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Fixed => "fixed",
+            Self::Sticky => "sticky",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<Self> {
+        [Self::Fixed, Self::Sticky]
+            .into_iter()
+            .find(|stay| stay.name() == name)
+    }
+}
+
 /// LayoutMore
 ///
 /// Usage:  the settings read from the text, each none when it is not set: a frame's gap and columns
 /// past what its packed layout holds, the gap between its lines, its paddings (top, right, bottom,
 /// left), whether it wraps, where its children are packed, its columns' widths (those not listed are
 /// shared); a child's alignment, the columns and rows it takes (from 2); the least and largest sides
-/// of either; what a child no layout places follows of its frame, across then down.
+/// of either; what a child no layout places follows of its frame, across then down; the axes a
+/// frame scrolls along in Play and where its scroll starts (from 1); what a child of a frame that
+/// scrolls does while it scrolls.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LayoutMore {
     pub gap: Option<u32>,
@@ -110,6 +170,10 @@ pub struct LayoutMore {
     pub span_columns: Option<u32>,
     pub span_rows: Option<u32>,
     pub pins: Option<[Pin; 2]>,
+    pub scroll: Option<ScrollAxes>,
+    pub scroll_x: Option<u32>,
+    pub scroll_y: Option<u32>,
+    pub stay: Option<Stay>,
 }
 
 // The numbers' keys in the order they are written, each with the range of its value
@@ -184,8 +248,9 @@ fn bounded(value: f64, least: Option<u32>, most: Option<u32>) -> f64 {
 ///
 /// Args:    more: settings, each within its range
 /// Returns: the text a brick holds for them, "" for none: the paddings, the wrapping and the
-/// columns' widths first, then the numbers in their fixed order, then the pins; trailing shared
-/// columns, and a value that says nothing (a start, a span of 1), are left out
+/// columns' widths first, then the numbers in their fixed order, then the pins, then the scroll,
+/// where it starts and the stay; trailing shared columns, and a value that says nothing (a start, a
+/// span of 1, a scroll starting at 0), are left out
 pub fn format_more(more: &LayoutMore) -> String {
     let mut words: Vec<String> = Vec::new();
 
@@ -225,6 +290,20 @@ pub fn format_more(more: &LayoutMore) -> String {
         .filter(|pins| pins.iter().any(|pin| *pin != Pin::Start))
     {
         words.push(format!("pins:{},{}", across.name(), down.name()));
+    }
+
+    if let Some(scroll) = more.scroll {
+        words.push(format!("scroll:{}", scroll.name()));
+    }
+
+    for (key, start) in [("sx", more.scroll_x), ("sy", more.scroll_y)] {
+        if let Some(start) = start.filter(|start| *start > 0) {
+            words.push(format!("{key}:{start}"));
+        }
+    }
+
+    if let Some(stay) = more.stay {
+        words.push(format!("stay:{}", stay.name()));
     }
 
     words.join(" ")
@@ -275,6 +354,10 @@ fn read(text: &str) -> Option<LayoutMore> {
                 let (across, down) = value.split_once(',')?;
                 more.pins = Some([Pin::named(across)?, Pin::named(down)?]);
             }
+            "scroll" => more.scroll = Some(ScrollAxes::named(value)?),
+            "stay" => more.stay = Some(Stay::named(value)?),
+            "sx" => more.scroll_x = Some(whole(value, 1, MOST_SIDE)?),
+            "sy" => more.scroll_y = Some(whole(value, 1, MOST_SIDE)?),
             _ => {
                 let at = NUMBERS.iter().position(|(name, _, _)| *name == key)?;
                 let (_, least, most) = NUMBERS[at];

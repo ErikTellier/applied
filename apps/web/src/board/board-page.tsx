@@ -31,6 +31,8 @@ import { selectionTab } from '../ui/inspector/selection-tab.js';
 import { PageTree, treeSearch } from '../ui/shell/page-tree.js';
 import { pagePath } from '../ui/shell/page-tree-rows.js';
 import { TopBar } from '../ui/shell/top-bar.js';
+import { PlayBar } from '../ui/shell/play-bar.js';
+import { PlayContext } from '../ui/inspector/play-sections.js';
 import { Dock } from '../ui/shell/dock.js';
 import { ToolBar } from '../ui/shell/tool-bar.js';
 import type { PaletteCommand } from '../ui/shell/palette-match.js';
@@ -924,6 +926,9 @@ function Shell({
                 run('redo');
               }}
               onInspector={toggleInspector}
+              onPlay={() => {
+                engine.play.start();
+              }}
             />
           )}
           <div className="board-area" data-dark={dark || undefined}>
@@ -960,6 +965,8 @@ function Shell({
             />
             {/* A page of the lists over the board: its card's tile where it would land */}
             {cardDrop && <CardDropTile drop={cardDrop} />}
+            {/* Play's bar (docs/specs/variables-and-prefabs.md, item 34) */}
+            {engine && <PlayBar play={engine.play} />}
             {engine && shell && (
               <ZoomMenu
                 zoom={shell.zoom}
@@ -1051,96 +1058,98 @@ function Shell({
         {engine && shell && !hidden && panelShown && (
           <Suspense fallback={null}>
             <PageDesignContext value={design}>
-              <InspectorPanel
-                key={inserting ? 'insert' : contextual}
-                pageSettings={
-                  page && (
-                    <PageSettingsSections
-                      key={page.id}
-                      settings={settingsOf(page)}
-                      set={(settings) => {
-                        engine.notebook.setSettings(page.id, settings);
-                      }}
-                      agents={agents?.mode}
-                      onAgents={() => {
-                        setAgentsOpen(!agentsOpen);
-                      }}
-                      colours={<ColoursSection />}
-                    />
-                  )
-                }
-                insert={
-                  inserting
-                    ? {
-                        mode: shell.library === 'replace' ? 'replace' : 'add',
-                        onPick: (name) => {
-                          if (shell.library === 'replace') {
-                            engine.replaceIcon(name);
-                          } else {
-                            engine.placeIcon(name);
-                          }
-                        },
-                        onBack: () => {
-                          engine.prefabs.startPlacing(undefined);
-                          engine.closeLibrary();
-                          engine.focus();
-                        },
-                        prefabs: {
-                          list: prefabs?.list,
-                          placing: prefabs?.placing,
-                          onPick: (prefab) => {
-                            engine.prefabs.startPlacing(prefab);
+              <PlayContext value={engine.play}>
+                <InspectorPanel
+                  key={inserting ? 'insert' : contextual}
+                  pageSettings={
+                    page && (
+                      <PageSettingsSections
+                        key={page.id}
+                        settings={settingsOf(page)}
+                        set={(settings) => {
+                          engine.notebook.setSettings(page.id, settings);
+                        }}
+                        agents={agents?.mode}
+                        onAgents={() => {
+                          setAgentsOpen(!agentsOpen);
+                        }}
+                        colours={<ColoursSection />}
+                      />
+                    )
+                  }
+                  insert={
+                    inserting
+                      ? {
+                          mode: shell.library === 'replace' ? 'replace' : 'add',
+                          onPick: (name) => {
+                            if (shell.library === 'replace') {
+                              engine.replaceIcon(name);
+                            } else {
+                              engine.placeIcon(name);
+                            }
                           },
-                        },
-                      }
-                    : undefined
-                }
-                prefab={
-                  prefabs?.info && prefabs.info.role !== 'none'
-                    ? {
-                        info: prefabs.info,
-                        onGoToOriginal: () => {
-                          engine.prefabs.goToOriginal();
-                        },
-                        onGiveBack: (field) => {
-                          engine.prefabs.giveBack(field);
-                        },
-                        onPush: () => {
-                          void engine.prefabs.push();
-                        },
-                        onDetach: () => {
-                          void engine.prefabs.detach();
-                        },
-                        onVariant: (property, value) => {
-                          void engine.prefabs.chooseVariant(property, value);
-                        },
-                        onChange: (prefab, change) => {
-                          void engine.prefabs.change(prefab, change);
-                        },
-                        onAddVariant: () => {
-                          void engine.prefabs.addVariant();
-                        },
-                      }
-                    : undefined
-                }
-                onHide={toggleInspector}
-                hiddenCount={shell.hidden}
-                onShowHidden={() => {
-                  engine.showHidden();
-                  engine.focus();
-                }}
-                selection={inspector}
-                selectionColours={<ColoursSection selection />}
-                page={page}
-                notebook={shell.notebook}
-                onFrame={(frame) => {
-                  engine.showBlock(frame.key);
-                }}
-                onOpenPage={(id) => {
-                  engine.notebook.openPage(id);
-                }}
-                {...inspectorActions(engine)}
-              />
+                          onBack: () => {
+                            engine.prefabs.startPlacing(undefined);
+                            engine.closeLibrary();
+                            engine.focus();
+                          },
+                          prefabs: {
+                            list: prefabs?.list,
+                            placing: prefabs?.placing,
+                            onPick: (prefab) => {
+                              engine.prefabs.startPlacing(prefab);
+                            },
+                          },
+                        }
+                      : undefined
+                  }
+                  prefab={
+                    prefabs?.info && prefabs.info.role !== 'none'
+                      ? {
+                          info: prefabs.info,
+                          onGoToOriginal: () => {
+                            engine.prefabs.goToOriginal();
+                          },
+                          onGiveBack: (field) => {
+                            engine.prefabs.giveBack(field);
+                          },
+                          onPush: () => {
+                            void engine.prefabs.push();
+                          },
+                          onDetach: () => {
+                            void engine.prefabs.detach();
+                          },
+                          onVariant: (property, value) => {
+                            void engine.prefabs.chooseVariant(property, value);
+                          },
+                          onChange: (prefab, change) => {
+                            void engine.prefabs.change(prefab, change);
+                          },
+                          onAddVariant: () => {
+                            void engine.prefabs.addVariant();
+                          },
+                        }
+                      : undefined
+                  }
+                  onHide={toggleInspector}
+                  hiddenCount={shell.hidden}
+                  onShowHidden={() => {
+                    engine.showHidden();
+                    engine.focus();
+                  }}
+                  selection={inspector}
+                  selectionColours={<ColoursSection selection />}
+                  page={page}
+                  notebook={shell.notebook}
+                  onFrame={(frame) => {
+                    engine.showBlock(frame.key);
+                  }}
+                  onOpenPage={(id) => {
+                    engine.notebook.openPage(id);
+                  }}
+                  {...inspectorActions(engine)}
+                />
+              </PlayContext>
             </PageDesignContext>
           </Suspense>
         )}
