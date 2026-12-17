@@ -7061,6 +7061,46 @@
     {
       "text": "gap:8  lines:8",
       "valid": false
+    },
+    {
+      "text": "scroll:y",
+      "valid": true
+    },
+    {
+      "text": "scroll:xy sx:40 sy:1200",
+      "valid": true
+    },
+    {
+      "text": "pins:end,start scroll:x stay:fixed",
+      "valid": true
+    },
+    {
+      "text": "stay:sticky",
+      "valid": true
+    },
+    {
+      "text": "stay:sticky scroll:y",
+      "valid": false
+    },
+    {
+      "text": "sy:0",
+      "valid": false
+    },
+    {
+      "text": "sy:32001",
+      "valid": false
+    },
+    {
+      "text": "scroll:z",
+      "valid": false
+    },
+    {
+      "text": "stay:pinned",
+      "valid": false
+    },
+    {
+      "text": "sy:20 sx:10",
+      "valid": false
     }
   ],
   "spacings": [

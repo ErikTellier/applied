@@ -38,6 +38,7 @@ use super::journal::{Recorder, brick_difference, read_arrow, record};
 use super::layout::{hugged_box, relayout};
 use super::layout_args::{apply_child, child_view, layout_named, layout_view, suit_sizes};
 use super::page_style::page_style;
+use super::play_args::{apply_play, link_given, play_view, write_links};
 use super::text_looks::{LETTERING, apply_pins, text_looks_view};
 use super::tree::Touch;
 use super::visual::{
@@ -719,6 +720,7 @@ pub fn brick_view(
 
     child_view(brick, &mut value);
     text_looks_view(brick, &mut value);
+    play_view(brick, &mut value);
 
     if brick.clip && kind == "frame" {
         value.insert("clip".into(), json!(true));
@@ -1237,6 +1239,20 @@ pub fn read_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
             .collect::<Vec<_>>(),
     });
 
+    // Its bricks' links in Play, read only when the board has some (play.rs)
+    if crate::play::any_links(connection)?
+        && let Some(views) = answer.get_mut("bricks").and_then(Value::as_array_mut)
+    {
+        for ((id, _), view) in bricks.iter().zip(views.iter_mut()) {
+            if let (Some(links), Some(view)) = (
+                crate::play::links_of(connection, *id)?,
+                view.as_object_mut(),
+            ) {
+                view.insert("link".into(), links);
+            }
+        }
+    }
+
     if offset + limit < total
         && let Some(record) = answer.as_object_mut()
     {
@@ -1553,6 +1569,7 @@ fn size_brick(
     apply_child(args, brick, parent)?;
     suit_sizes(args, brick, parent);
     apply_pins(args, brick)?;
+    apply_play(args, brick)?;
 
     if let Some(sizes) = sizes_of(brick.sizing, brick.hand_sized) {
         (brick.width, brick.height) = hugged_box(brick, Some(sizes), None);
@@ -1896,6 +1913,9 @@ pub struct Plan {
     pub deleted: usize,
     /// Whether the arrows it adds turn to face their bricks once the layouts have placed them.
     pub face_arrows: bool,
+    /// The links its bricks are given, by the brick (an id, or a reference to be made), written
+    /// once the ids are known (play_args.rs).
+    pub links: Vec<(Value, Value)>,
     next: usize,
 }
 
@@ -2171,7 +2191,11 @@ pub fn edit_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
                 }
 
                 let key = text_arg(change, "key").map_err(at)?;
-                plan.add_brick(key.as_deref(), brick.fields).map_err(at)?;
+                let reference = plan.add_brick(key.as_deref(), brick.fields).map_err(at)?;
+
+                if let Some(link) = link_given(change, &plan.keys).map_err(at)? {
+                    plan.links.push((json!(reference), link));
+                }
             }
             "update" => {
                 let id = required_integer(change, "id").map_err(at)?;
@@ -2212,6 +2236,10 @@ pub fn edit_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
                 }
 
                 plan.touch.changed.push(json!(id));
+
+                if let Some(link) = link_given(change, &plan.keys).map_err(at)? {
+                    plan.links.push((json!(id), link));
+                }
 
                 if fields.is_empty() {
                     continue;
@@ -2387,6 +2415,7 @@ pub fn run_plan(
         }
     };
     let touched = plan.touch.resolve(&resolve);
+    write_links(connection, &plan.links, &resolve)?;
     let stopped = relayout(connection, region, &touched, &mut recorder)?;
 
     if plan.face_arrows {

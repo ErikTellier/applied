@@ -392,6 +392,28 @@ export class LiveLayer {
     );
   }
 
+  /**
+   * shiftAt
+   *
+   * Args:    brick: a live brick by its key and its fields, or a chunk's by its chunk and index
+   * Returns: how far it is drawn from where it lies by the frames that scroll in Play
+   *          (docs/specs/variables-and-prefabs.md, item 37); 0 both ways for every brick on the board
+   */
+  shiftAt(brick: {
+    key: string;
+    fields?: BrickFields | undefined;
+    chunk?: BakedChunk | undefined;
+    index: number;
+  }): { x: number; y: number } {
+    return this.clips.shiftOf(
+      this.clips.scrolling === 0
+        ? 0
+        : brick.fields
+          ? this.clips.slotFor(brick.key, brick.fields)
+          : (brick.chunk?.frames?.[brick.index] ?? 0),
+    );
+  }
+
   /** The outlines a brick of a loaded chunk is seen through, by its index in it. */
   clipsIn(chunk: BakedChunk, index: number): readonly ClipBox[] {
     return this.clips.clipping === 0 ? NO_CLIPS : this.clips.clipsOf(chunk.frames?.[index] ?? 0);

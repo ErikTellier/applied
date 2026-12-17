@@ -143,6 +143,7 @@ import {
 import { childEdits, isChildProperty, isLayoutProperty, layoutEdits } from './layout-edits.js';
 import { type Restyle, styleEdits } from './style-edits.js';
 import { isPinProperty, pinEdits } from './pin-edits.js';
+import { BoardPlay } from './board-play.js';
 import { lookStateOf } from './look-state.js';
 import { mode } from '../ui/shell/mode.js';
 import { arrowKeyOf, arrowTarget, isArrowKey } from './arrows.js';
@@ -434,6 +435,8 @@ export interface BoardEngine {
   portalAction: (action: PortalAction) => void;
   /** The notebook's sections and pages, and the page shown (docs/specs/notebook.md). */
   readonly notebook: NotebookActions;
+  /** Play and the links (docs/specs/variables-and-prefabs.md, step 5). */
+  readonly play: BoardPlay;
   focus: () => void;
   stop: () => void;
 }
@@ -3621,6 +3624,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         return true;
       }
 
+      // Ctrl+Alt+P: Play (docs/specs/variables-and-prefabs.md, item 34)
+      if (pressed.alt && (letter === 'p' || pressed.code === 'KeyP')) {
+        play.start();
+        return true;
+      }
+
       // Ctrl+Alt+F: a frame drawn around the selection (docs/specs/insides.md)
       if (pressed.alt && (letter === 'f' || pressed.code === 'KeyF')) {
         moveToNewPage();
@@ -3853,6 +3862,43 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
   showLooks();
 
+  // Play and the links (docs/specs/variables-and-prefabs.md, step 5)
+  const play = new BoardPlay({
+    host,
+    clips: renderer.clips,
+    hitSource: renderer.hitSource,
+    viewport: () => renderer.viewport,
+    view: () => view,
+    setView,
+    requestFrame: () => {
+      renderer.requestFrame();
+    },
+    snapshot: (rect) => renderer.snapshot(rect),
+    fieldsOf: (key) => editor.fieldsOf(key),
+    childrenOf: (frame) => editor.childrenOf(frame),
+    frameOf: (key) => editor.frameOf(key),
+    idOf: (key) => editor.idOf(key),
+    selected: () => [...selection.selected],
+    select: (keys) => {
+      selection.selectOnly(keys);
+    },
+    uiHidden: () => shell.get().uiHidden,
+    setUiHidden,
+    page: () => ({ id: page.id, region: page.region }),
+    pages: () => notebook.pages.map(({ id, title }) => ({ id, title })),
+    openPage: (id) => {
+      notebookActions.openPage(id);
+    },
+    record: (done) => {
+      history.record(done);
+    },
+    apply: (changes) => {
+      history.apply(changes);
+    },
+    focusBoard,
+    onObjects,
+  });
+
   const detach = attachControls(renderer.canvas, {
     pan: (dx, dy) => {
       setView(pan(view, dx, dy));
@@ -4066,8 +4112,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     replaceIcon,
     portalAction,
     notebook: notebookActions,
+    play,
     focus: focusBoard,
     stop: () => {
+      play.dispose();
       keepPageView();
       window.removeEventListener('popstate', onPop);
       host.removeEventListener('pointerdown', onPress, { capture: true });

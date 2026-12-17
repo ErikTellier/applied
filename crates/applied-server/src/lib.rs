@@ -21,6 +21,7 @@ pub mod lettering;
 pub mod looks;
 pub mod notebook;
 pub mod palette;
+pub mod play;
 pub mod png;
 pub mod project;
 pub mod raster;

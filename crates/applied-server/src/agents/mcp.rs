@@ -195,6 +195,7 @@ pub const TOOLS: [Tool; 12] = [
                     "layout": layout_schema(),
                     "clip": clip_schema(),
                     "hidden": hidden_schema(),
+                    "scroll": super::play_args::play_schema()["scroll"],
                     "nodes": {
                         "type": "array",
                         "maxItems": 500,
@@ -210,7 +211,7 @@ pub const TOOLS: [Tool; 12] = [
                                 "width": { "type": "number" }, "height": { "type": "number" },
                                 "x": { "type": "number", "description": "Only with layout none: within the diagram." },
                                 "y": { "type": "number" },
-                            }), &["sizing", "alignSelf"]),
+                            }), &["sizing", "alignSelf", "scroll"]),
                             "required": ["key"],
                         },
                     },
@@ -503,6 +504,13 @@ fn with_visual(mut fields: Value, without: &[&str]) -> Value {
 
         if let Value::Object(looks) = text_looks_schema() {
             fields.extend(looks);
+        }
+
+        if let Value::Object(play) = super::play_args::play_schema() {
+            fields.extend(
+                play.into_iter()
+                    .filter(|(name, _)| !without.contains(&name.as_str())),
+            );
         }
     }
 

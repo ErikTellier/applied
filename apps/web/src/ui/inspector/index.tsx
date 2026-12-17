@@ -44,6 +44,7 @@ import {
 } from './sections.js';
 import { CropContext, RestyleContext } from './restyle.js';
 import { StrokePanel } from './stroke.js';
+import { PlaySections } from './play-sections.js';
 import { TextPanel } from './text.js';
 
 export type { InspectorActions } from './sections.js';
@@ -217,6 +218,8 @@ export function Inspector({ state, onHide, ...actions }: InspectorProps): ReactE
       <RestyleContext.Provider value={actions.onStyle ?? ignore}>
         <CropContext.Provider value={actions.onCrop}>{panel}</CropContext.Provider>
       </RestyleContext.Provider>
+      {/* A link, a scroll, a stay (docs/specs/variables-and-prefabs.md, step 5): one object alone */}
+      {!locked && !('kind' in state) && state.count === 1 && <PlaySections />}
       {!pencil && <ArrangeSection state={state} locked={locked} actions={actions} />}
       {simplified && !locked && !pencil && <AdvancedLine count={advancedInUse(state)} />}
     </div>

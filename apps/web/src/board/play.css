@@ -1,0 +1,42 @@
+/* Play and the links on the board (docs/specs/variables-and-prefabs.md, step 5): Play's layer over the
+   board, above the browser's texts, taking every press; the line from the object selected to where it
+   leads, and the handle dragged onto a screen. */
+.play-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  width: 100%;
+  height: 100%;
+  outline: none;
+  cursor: default;
+  touch-action: none;
+}
+
+.play-lines {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.play-line {
+  fill: none;
+  stroke: #3884ff;
+  stroke-width: 1.5;
+  stroke-dasharray: 5 4;
+}
+
+.play-handle {
+  fill: #fff;
+  stroke: #3884ff;
+  stroke-width: 2;
+  cursor: crosshair;
+  pointer-events: auto;
+}
+
+.play-handle:hover {
+  fill: #3884ff;
+}

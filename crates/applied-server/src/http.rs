@@ -227,6 +227,8 @@ pub fn api_routes() -> Router<Arc<App>> {
         )
         .route("/v1/agents", get(agents_get).put(agents_put))
         .route("/v1/agents/undo", post(agents_undo))
+        // Play's links and starts (docs/specs/variables-and-prefabs.md, step 5)
+        .merge(crate::play::play_routes())
         .route("/v1", axum::routing::any(not_found))
         .route("/v1/{*rest}", axum::routing::any(not_found))
         .method_not_allowed_fallback(not_found)

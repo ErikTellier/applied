@@ -1,0 +1,57 @@
+/* Play's bar (docs/specs/variables-and-prefabs.md, item 34): small and dark at the top of the window,
+   over Play's layer, faded out while the mouse rests. */
+.play-bar {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 10px;
+  background: rgba(32, 33, 38, 0.92);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+  opacity: 0;
+  transform: translateX(-50%) translateY(-6px);
+  transition:
+    opacity 160ms ease,
+    transform 160ms ease;
+}
+
+.play-bar[data-shown],
+.play-bar:hover,
+.play-bar:focus-within {
+  opacity: 1;
+  transform: translateX(-50%);
+}
+
+.play-bar-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: #e7e9ee;
+  cursor: pointer;
+}
+
+.play-bar-button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.play-bar-button:disabled {
+  color: #6c707a;
+  cursor: default;
+}
+
+.play-bar-divider {
+  width: 1px;
+  height: 18px;
+  margin: 0 3px;
+  background: rgba(255, 255, 255, 0.18);
+}
