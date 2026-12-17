@@ -343,6 +343,20 @@ fn painted(
     theme: &[u32],
     what: &str,
 ) -> Result<u8, ToolError> {
+    // A colour variable: the brick paints with its own colour, and follows it
+    // (docs/specs/variables-and-prefabs.md, item 47)
+    if name.trim().starts_with('$') {
+        return match crate::variables::variable_named(connection, name.trim())? {
+            Some(crate::variables::Variable {
+                colour: Some(colour),
+                ..
+            }) => Ok(colour),
+            _ => refuse(format!(
+                "{what}: \"{name}\" is no colour variable (read_variables lists them)"
+            )),
+        };
+    }
+
     if name.trim().starts_with('#') {
         let Some(rgba) = parse_hex(name.trim()) else {
             return refuse(format!(

@@ -111,6 +111,9 @@ impl App {
             crate::changes::cards_from_frames(&transaction)?;
             // Then the frames that stayed frames given what they hold
             crate::containers::settle_board(&transaction)?;
+            // The pages' colours and text styles of before made variables
+            // (docs/specs/variables-and-prefabs.md, item 13)
+            crate::variables::from_page_lists(&transaction)?;
             transaction.commit()?;
         }
         let writer = Arc::new(Mutex::new(writer));
@@ -227,6 +230,8 @@ pub fn api_routes() -> Router<Arc<App>> {
         )
         .route("/v1/agents", get(agents_get).put(agents_put))
         .route("/v1/agents/undo", post(agents_undo))
+        // The variables (docs/specs/variables-and-prefabs.md, step 2)
+        .merge(crate::variable_routes::routes())
         .route("/v1", axum::routing::any(not_found))
         .route("/v1/{*rest}", axum::routing::any(not_found))
         .method_not_allowed_fallback(not_found)
@@ -306,7 +311,7 @@ pub(crate) fn json_response(status: StatusCode, body: Vec<u8>) -> Response {
 // A path's integer, as ParseIntPipe took it: digits after an optional minus only (/^-?\d+$/, so
 // "+1" is refused as Rust's parse would not); one too large for an i64 names nothing that exists,
 // so it saturates and is answered as an unknown version or asset, as NestJS answered it
-fn integer(value: &str) -> Result<i64, HttpError> {
+pub(crate) fn integer(value: &str) -> Result<i64, HttpError> {
     let digits = value.strip_prefix('-').unwrap_or(value);
 
     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
@@ -324,7 +329,7 @@ fn integer(value: &str) -> Result<i64, HttpError> {
 }
 
 // The body's JSON; an empty body reads as {} (as Express's parser left it)
-fn json_body(body: &Bytes) -> Result<Value, HttpError> {
+pub(crate) fn json_body(body: &Bytes) -> Result<Value, HttpError> {
     if body.is_empty() {
         return Ok(Value::Object(Map::new()));
     }
@@ -392,8 +397,29 @@ async fn change(
 
     let changes = parse_changes(&body).map_err(|error| HttpError::new(400, error.0))?;
     let writer = app.writer.clone();
+    // The bricks the batch changed: a link to a number or a style holds while its brick holds the
+    // variable's value (docs/specs/variables-and-prefabs.md, item 12)
+    let updated: Vec<i64> = body
+        .get("changes")
+        .and_then(Value::as_array)
+        .map(|changes| {
+            changes
+                .iter()
+                .filter(|change| change.get("op").and_then(Value::as_str) == Some("update"))
+                .filter(|change| change.get("kind").and_then(Value::as_str) != Some("arrow"))
+                .filter_map(|change| change.get("id").and_then(Value::as_i64))
+                .collect()
+        })
+        .unwrap_or_default();
     let saved = tokio::task::spawn_blocking(move || -> Result<_, DbError> {
-        save_changes(&mut *lock(&writer)?, version, &changes)
+        let mut connection = lock(&writer)?;
+        let saved = save_changes(&mut connection, version, &changes)?;
+
+        if !updated.is_empty() {
+            crate::variables::cut_differing(&connection, &updated)?;
+        }
+
+        Ok(saved)
     })
     .await
     .map_err(|error| HttpError::from(DbError::from(error.to_string())))?;
@@ -498,7 +524,7 @@ async fn find(
 }
 
 // A page's region, 404 for no page
-fn region_of(connection: &Connection, page: i64) -> Result<Option<i64>, DbError> {
+pub(crate) fn region_of(connection: &Connection, page: i64) -> Result<Option<i64>, DbError> {
     Ok(connection
         .prepare_cached("SELECT region FROM page WHERE id = ?1")?
         .query_row([page], |row| row.get(0))

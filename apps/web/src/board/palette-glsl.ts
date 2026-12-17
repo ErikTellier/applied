@@ -5,6 +5,11 @@
 // written once from the contracts' lists; 8 to 254 the board's own colours, written when the board
 // says it holds a new one; 255 the colour being picked, drawn before the board numbers it. A
 // colour added costs one small upload, never one per frame.
+//
+// A colour variable is one of the board's colours (docs/specs/variables-and-prefabs.md): its id
+// is written with its dark value on a page set to Dark, and a colour being changed (a variable, or
+// a colour of the whole page, dragged in a picker) is shown in its place before the server keeps
+// it: one texel written, seen at the next frame, whatever the number of bricks that paint with it.
 import {
   BRICK_COLORS,
   BRICK_FILLS,
@@ -51,6 +56,12 @@ export class BoardPaints {
   // Those this page had numbered and no description has held yet
   private readonly awaited = new Map<number, number>();
   private preview: number | undefined;
+  // The colour variables' ids, with their dark values (undefined for the same in both)
+  private readonly named = new Map<number, number | undefined>();
+  private dark = false;
+  // The colours shown in place of the board's while one is changed: by `row * ROW + index` for
+  // one row, by `-1 - index` for every row
+  private readonly shown = new Map<number, number>();
   private readonly texels = new Uint8Array(ROW * ROWS * 4);
   private texture: BufferImageSource | undefined;
   private readonly listeners = new Set<() => void>();
@@ -141,6 +152,109 @@ export class BoardPaints {
   }
 
   /**
+   * setNamed
+   *
+   * Args:    named: the colour variables, (their colour's id, their dark value or undefined)
+   * Returns: nothing; their ids are the variables' (never given for a colour picked by its
+   *          value), and a Dark page draws them in their dark values
+   */
+  setNamed(named: readonly (readonly [number, number | undefined])[]): void {
+    const same =
+      named.length === this.named.size &&
+      named.every(([id, dark]) => this.named.has(id) && this.named.get(id) === dark);
+
+    if (same) {
+      return;
+    }
+
+    const touched = new Set([...this.named.keys(), ...named.map(([id]) => id)]);
+    this.named.clear();
+
+    for (const [id, dark] of named) {
+      this.named.set(id, dark);
+    }
+
+    for (const id of touched) {
+      this.write(id);
+    }
+
+    this.changed();
+  }
+
+  /**
+   * setDark
+   *
+   * Args:    dark: whether the page shown is set to Dark
+   * Returns: nothing; the colour variables drawn in their dark values, or their light ones
+   */
+  setDark(dark: boolean): void {
+    if (this.dark === dark) {
+      return;
+    }
+
+    this.dark = dark;
+
+    for (const id of this.named.keys()) {
+      this.write(id);
+    }
+
+    this.changed();
+  }
+
+  /**
+   * isDark
+   *
+   * Returns: whether the page shown draws its colour variables in their dark values
+   */
+  get isDark(): boolean {
+    return this.dark;
+  }
+
+  /**
+   * isNamed
+   *
+   * Args:    id: a paint
+   * Returns: whether it is a colour variable's
+   */
+  isNamed(id: number): boolean {
+    return this.named.has(id);
+  }
+
+  /**
+   * show
+   *
+   * Args:    row: FILL_ROW, COLOR_ROW or TEXT_ROW for that row alone, undefined for every row;
+   *          index: a paint; rgba: the colour shown in its place, undefined to show its own again
+   * Returns: nothing; one texel written and sent, nothing told to the components: called at each
+   *          move of a picker dragged
+   */
+  show(row: number | undefined, index: number, rgba: number | undefined): void {
+    const key = row === undefined ? -1 - index : row * ROW + index;
+
+    if (this.shown.get(key) === rgba) {
+      return;
+    }
+
+    if (rgba === undefined) {
+      this.shown.delete(key);
+    } else {
+      this.shown.set(key, rgba);
+    }
+
+    this.write(index);
+    this.texture?.update();
+  }
+
+  /**
+   * shownAny
+   *
+   * Returns: whether a colour is shown in place of the board's
+   */
+  get shownAny(): boolean {
+    return this.shown.size > 0;
+  }
+
+  /**
    * setPreview
    *
    * Args:    rgba: the colour being picked, 0xRRGGBBAA, or undefined once it is not
@@ -162,7 +276,9 @@ export class BoardPaints {
    * Returns: the board's own colours, (id, 0xRRGGBBAA), by id
    */
   colours(): [number, number][] {
-    return [...this.own.entries()].sort((a, b) => a[0] - b[0]);
+    return [...this.own.entries()]
+      .filter(([id]) => !this.named.has(id))
+      .sort((a, b) => a[0] - b[0]);
   }
 
   /**
@@ -173,12 +289,23 @@ export class BoardPaints {
    */
   idOf(rgba: number): number | undefined {
     for (const [id, own] of this.own) {
-      if (own === rgba) {
+      if (own === rgba && !this.named.has(id)) {
         return id;
       }
     }
 
     return undefined;
+  }
+
+  /**
+   * lightRgba
+   *
+   * Args:    row; index: a paint
+   * Returns: its colour as the board holds it, neither shown in place nor in its dark value: what
+   *          a colour of the page is named and counted by
+   */
+  lightRgba(row: number, index: number): number {
+    return paintRgba(index, THEMES[row] ?? BRICK_FILLS, this.own);
   }
 
   /**
@@ -192,7 +319,15 @@ export class BoardPaints {
       return this.preview;
     }
 
-    return paintRgba(index, THEMES[row] ?? BRICK_FILLS, this.own);
+    const shown = this.shown.get(row * ROW + index) ?? this.shown.get(-1 - index);
+
+    if (shown !== undefined) {
+      return shown;
+    }
+
+    const dark = this.dark ? this.named.get(index) : undefined;
+
+    return dark ?? paintRgba(index, THEMES[row] ?? BRICK_FILLS, this.own);
   }
 
   /**

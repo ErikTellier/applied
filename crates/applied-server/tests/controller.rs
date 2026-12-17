@@ -151,7 +151,8 @@ fn describes_the_board_version_count_bounds_its_chunks_row_by_row() {
                 "portals",
                 "pageThumbs",
                 "notebook",
-                "colours"
+                "colours",
+                "variables"
             ]
         );
         // No frame has an inside: no portal (docs/specs/portals.md); no page past the board: no

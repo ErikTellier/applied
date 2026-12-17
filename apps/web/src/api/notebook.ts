@@ -51,13 +51,15 @@ export interface PageTextStyle {
  *
  * Usage:  a page's settings (docs/specs/page-settings.md): its background (0xRRGGBBFF, 0 for none),
  * grid (0 dots, 1 none, 2 lines), grid's step (0 for the default, 20), whether gestures snap to the
- * grid, its colours and its text styles in their order.
+ * grid, whether it is drawn in its colour variables' dark values (docs/specs/variables-and-prefabs.md,
+ * item 14), its colours and its text styles in their order.
  */
 export interface PageSettings {
   background: number;
   grid: number;
   gridStep: number;
   snap: boolean;
+  dark: boolean;
   colours: PageColour[];
   textStyles: PageTextStyle[];
 }
@@ -68,6 +70,7 @@ export const NO_SETTINGS: PageSettings = {
   grid: 0,
   gridStep: 0,
   snap: false,
+  dark: false,
   colours: [],
   textStyles: [],
 };
@@ -89,6 +92,7 @@ export function settingsOf(page: Partial<PageSettings>): PageSettings {
     grid: page.grid ?? NO_SETTINGS.grid,
     gridStep: page.gridStep ?? NO_SETTINGS.gridStep,
     snap: page.snap ?? NO_SETTINGS.snap,
+    dark: page.dark ?? NO_SETTINGS.dark,
     colours: page.colours ?? NO_SETTINGS.colours,
     textStyles: page.textStyles ?? NO_SETTINGS.textStyles,
   };

@@ -408,6 +408,7 @@ export function LayoutSection({
         <NumberField
           label="Width"
           lead="W"
+          link="width"
           value={state.width}
           min={1}
           max={MAX_BRICK_SIDE}
@@ -425,6 +426,7 @@ export function LayoutSection({
         <NumberField
           label="Height"
           lead="H"
+          link="height"
           value={state.height}
           min={1}
           max={MAX_BRICK_SIDE}
@@ -506,6 +508,7 @@ export function LayoutSection({
             <NumberField
               label="Corners"
               lead={<ICONS.corners />}
+              link="corners"
               value={looks?.apart === true && looks.corners ? oneOf(looks.corners) : state.radius}
               min={0}
               max={PILL_RADIUS}

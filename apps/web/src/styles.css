@@ -2390,3 +2390,162 @@ button.notebook-fold:hover {
   flex-direction: column;
   min-width: 0;
 }
+
+/* The Variables panel (docs/specs/variables-and-prefabs.md, item 10): the agents' panel's frame,
+   a line a variable, its count a button selecting what uses it */
+.variables-panel {
+  width: 320px;
+}
+
+.variables-panel-add {
+  display: flex;
+  gap: 6px;
+}
+
+.variables-panel-group ul {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.variables-panel-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.variables-panel-value {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 6px;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  border: 0;
+  border-radius: var(--radius-sm, 4px);
+  background: none;
+  cursor: pointer;
+}
+
+.variables-panel-value:hover,
+.variables-panel-count:hover {
+  background: var(--color-hover, rgba(0, 0, 0, 0.05));
+}
+
+.variables-panel-kind {
+  width: 16px;
+  font-size: 11px;
+  text-align: center;
+  color: var(--color-muted);
+}
+
+.variables-panel-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.variables-panel-note {
+  margin-left: auto;
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+
+.variables-panel-count {
+  min-width: 28px;
+  padding: 4px 6px;
+  font: inherit;
+  color: var(--color-muted);
+  border: 0;
+  border-radius: var(--radius-sm, 4px);
+  background: none;
+  cursor: pointer;
+}
+
+.variables-panel-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px 6px 10px 30px;
+}
+
+.variables-panel-field,
+.variables-panel-dark {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.variables-panel-field input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  font: inherit;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-sm, 4px);
+}
+
+/* The inspector's Colours section in Advanced: a line a colour, its name and its count */
+.insp-colour-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 6px;
+}
+
+.insp-colour-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 4px;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  cursor: pointer;
+}
+
+.insp-colour-row:hover,
+.insp-colour-row[aria-expanded='true'] {
+  background: var(--color-hover, rgba(0, 0, 0, 0.05));
+}
+
+.insp-colour-chip {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+}
+
+.insp-colour-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.insp-colour-count {
+  margin-left: auto;
+  color: var(--color-muted);
+}
+
+.insp-colour-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.insp-link {
+  padding: 0;
+  font: inherit;
+  color: var(--color-accent, #2563eb);
+  border: 0;
+  background: none;
+  cursor: pointer;
+}

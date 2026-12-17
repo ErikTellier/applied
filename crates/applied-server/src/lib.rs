@@ -30,3 +30,5 @@ pub mod site;
 pub mod store;
 pub mod text_looks;
 pub mod thumbs;
+pub mod variable_routes;
+pub mod variables;

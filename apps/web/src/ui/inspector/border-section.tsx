@@ -170,6 +170,7 @@ function BorderWidth({ value, edit }: { value: Common<number>; edit: Edit }): Re
       <NumberField
         label="Stroke width"
         lead={<ICONS.strokeWidth />}
+        link="borderWidth"
         value={value}
         min={0}
         max={MAX_BORDER_HALVES / 2}

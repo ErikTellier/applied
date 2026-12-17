@@ -1,0 +1,1998 @@
+// The project's variables (docs/specs/variables-and-prefabs.md, step 2): values with a name that
+// bricks point to, a colour, a number or a text style, the project's and not a page's.
+//
+// A colour variable is an entry of the board's colours (colours.rs), marked `named`: a brick holds
+// its id as it holds any colour's, so changing it writes the colour's row alone, never a brick nor a
+// chunk, and every page draws it at its next frame once it reads the description. Its dark value is
+// the variable's, drawn on a page set to Dark. A number or a text style is written on the bricks
+// that follow it, the link kept beside in `brick_link`: a change of the variable goes to those
+// bricks in one batch, each logged as any change so that open pages and the chunks take it. A link
+// holds while its brick holds the variable's value: a batch that gives the field another value
+// cuts it (`cut_differing`).
+//
+// The pages' own colours and text styles (docs/specs/page-settings.md) are variables too, named in
+// a group of the page's title and marked with their page: what is drawn on the page in exactly one
+// of those colours or styles is linked to it once, at the first start (`from_page_lists`), drawing
+// the same pixels.
+//
+// The colours used on a page are counted here too, for the inspector's "Colours" section: by the
+// bricks' and arrows' own columns and their looks past them. A plain colour changed on a whole page
+// is written on its bricks in one step (`recolour_page`), its row alone when no other page paints
+// with it.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use applied_contracts::brick::{
+    BRICK_COLORS, BRICK_FILLS, FIRST_BOARD_COLOR, MAX_BRICK_SIDE, MAX_FONT, SHAPE_FRAME,
+    SHAPE_ICON, SHAPE_IMAGE, SHAPE_STROKE, border_halves, border_of_width, hex_of, parse_hex,
+    text_of_size, text_size_code, text_units,
+};
+use applied_contracts::layout::{
+    LAYOUT_NONE, MAX_FREE_SPACING, layout_gap, layout_padding, pack_layout, unpack_layout,
+};
+use applied_contracts::look::{PILL_RADIUS, frame_radius, free_look_of, pack_free_look};
+use applied_contracts::style_more::{EffectKind, FillKind, StyleMore, format_style, parse_style};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde_json::{Value, json};
+
+use crate::changes::{BatchError, log_as_it_is};
+use crate::db::DbError;
+
+/// A link as written or read: the brick, its field and the variable, None for no link
+pub type Link = (i64, String, Option<i64>);
+
+/// A page's own lists, as its settings give them: its colours, then its text styles
+pub type PageLists = (Vec<Value>, Vec<Value>);
+
+/// The kinds of a variable, as stored.
+pub const KIND_COLOUR: i64 = 0;
+pub const KIND_NUMBER: i64 = 1;
+pub const KIND_STYLE: i64 = 2;
+
+/// The most variables a project holds, and the longest name.
+pub const MAX_VARIABLES: usize = 1_000;
+pub const MAX_NAME: usize = 80;
+
+/// The fields a number variable may be linked to, as the inspector names them.
+pub const NUMBER_FIELDS: [&str; 7] = [
+    "width",
+    "height",
+    "corners",
+    "gap",
+    "padding",
+    "borderWidth",
+    "textSize",
+];
+
+/// The field a text style is linked to.
+pub const STYLE_FIELD: &str = "textStyle";
+
+// A brick's region, in the words of layers.rs (the board itself 0, else an inside's)
+const REGION: &str = "(CASE WHEN x < 1073741824.0 OR y < 1073741824.0 THEN 0
+        ELSE CAST((y - 1073741824.0) / 1048576.0 AS INTEGER) * 1024
+           + CAST((x - 1073741824.0) / 1048576.0 AS INTEGER) + 1 END)";
+const ARROW_REGION: &str = "(CASE WHEN start_x < 1073741824.0 OR start_y < 1073741824.0 THEN 0
+        ELSE CAST((start_y - 1073741824.0) / 1048576.0 AS INTEGER) * 1024
+           + CAST((start_x - 1073741824.0) / 1048576.0 AS INTEGER) + 1 END)";
+
+// The bricks without a text a style applies to (text-style-edits.ts)
+const WITHOUT_TEXT: [u8; 4] = [SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_STROKE];
+
+// A number held as the bricks hold it: closer than this is the same
+const SAME_NUMBER: f64 = 0.01;
+
+/// TextStyle
+///
+/// Usage:  a text style variable's values: the brick's font (family and weight), the size in units
+/// and the line height (0 for the default, else percent).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextStyle {
+    pub font: u8,
+    pub size: f64,
+    pub line_height: u8,
+}
+
+impl TextStyle {
+    fn json(self) -> Value {
+        json!({ "font": self.font, "size": self.size, "lineHeight": self.line_height })
+    }
+
+    fn parse(value: &Value) -> Result<Self, String> {
+        let number = |key: &str| value.get(key).and_then(Value::as_f64);
+        let font = number("font").unwrap_or(0.0);
+        let size = number("size").ok_or("size: not a number")?;
+        let line_height = number("lineHeight").unwrap_or(0.0);
+
+        if !(0.0..=f64::from(MAX_FONT)).contains(&font) || font.fract() != 0.0 {
+            return Err("font: not a font".into());
+        }
+
+        if !(8.0..=512.0).contains(&size) {
+            return Err("size: from 8 to 512".into());
+        }
+
+        if line_height != 0.0 && !(100.0..=200.0).contains(&line_height) {
+            return Err("lineHeight: 0, or from 100 to 200".into());
+        }
+
+        Ok(Self {
+            font: font as u8,
+            size: size.round(),
+            line_height: line_height as u8,
+        })
+    }
+}
+
+/// Variable
+///
+/// Usage:  a variable as stored: its value is the colour's id and value, the number or the style,
+/// as its kind says.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Variable {
+    pub id: i64,
+    pub name: String,
+    pub kind: i64,
+    pub colour: Option<u8>,
+    pub rgba: Option<u32>,
+    pub dark: Option<u32>,
+    pub number: Option<f64>,
+    pub style: Option<TextStyle>,
+    pub ord: i64,
+    pub page: Option<i64>,
+}
+
+const VARIABLE_COLUMNS: &str = "variable.id, variable.name, variable.kind, variable.colour,
+    colour.rgba, variable.dark, variable.number, variable.style, variable.ord, variable.page";
+
+fn variable_of(row: &rusqlite::Row) -> rusqlite::Result<Variable> {
+    let style: Option<String> = row.get(7)?;
+
+    Ok(Variable {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        kind: row.get(2)?,
+        colour: row.get(3)?,
+        rgba: row.get(4)?,
+        dark: row.get(5)?,
+        number: row.get(6)?,
+        style: style
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .and_then(|value| TextStyle::parse(&value).ok()),
+        ord: row.get(8)?,
+        page: row.get(9)?,
+    })
+}
+
+impl Variable {
+    /// json
+    ///
+    /// Returns: the variable as the description and the agents give it: its id, name, kind
+    /// ("colour", "number" or "textStyle"), value (a hex, a number or a style), the colour's id
+    /// and its dark value for a colour
+    pub fn json(&self) -> Value {
+        let mut value = json!({
+            "id": self.id,
+            "name": self.name,
+            "kind": kind_name(self.kind),
+            "ord": self.ord,
+        });
+
+        match self.kind {
+            KIND_COLOUR => {
+                value["colour"] = json!(self.colour);
+                value["value"] = json!(hex_of(self.rgba.unwrap_or(0xff)));
+                value["dark"] = self.dark.map_or(Value::Null, |dark| json!(hex_of(dark)));
+            }
+            KIND_NUMBER => value["value"] = json!(self.number.unwrap_or(0.0)),
+            _ => value["value"] = self.style.map_or(Value::Null, TextStyle::json),
+        }
+
+        if let Some(page) = self.page {
+            value["page"] = json!(page);
+        }
+
+        value
+    }
+}
+
+fn kind_name(kind: i64) -> &'static str {
+    match kind {
+        KIND_COLOUR => "colour",
+        KIND_NUMBER => "number",
+        _ => "textStyle",
+    }
+}
+
+fn kind_of(name: &str) -> Option<i64> {
+    match name {
+        "colour" | "color" => Some(KIND_COLOUR),
+        "number" => Some(KIND_NUMBER),
+        "textStyle" => Some(KIND_STYLE),
+        _ => None,
+    }
+}
+
+/// read_variables
+///
+/// Args:    connection
+/// Returns: the project's variables, in their order
+pub fn read_variables(connection: &Connection) -> Result<Vec<Variable>, DbError> {
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT {VARIABLE_COLUMNS} FROM variable LEFT JOIN colour ON colour.id = variable.colour
+         ORDER BY variable.ord, variable.id"
+    ))?;
+    let variables = statement
+        .query_map([], variable_of)?
+        .collect::<Result<_, _>>()?;
+
+    Ok(variables)
+}
+
+/// variable_named
+///
+/// Args:    connection; name: a variable's whole name ("Brand/Main"), a "$" before it or not
+/// Returns: the variable, None when the project holds none so named
+pub fn variable_named(connection: &Connection, name: &str) -> Result<Option<Variable>, DbError> {
+    let name = name.strip_prefix('$').unwrap_or(name);
+
+    Ok(connection
+        .query_row(
+            &format!(
+                "SELECT {VARIABLE_COLUMNS} FROM variable
+                 LEFT JOIN colour ON colour.id = variable.colour WHERE variable.name = ?1"
+            ),
+            [name],
+            variable_of,
+        )
+        .optional()?)
+}
+
+fn variable_by_id(connection: &Connection, id: i64) -> Result<Option<Variable>, DbError> {
+    Ok(connection
+        .query_row(
+            &format!(
+                "SELECT {VARIABLE_COLUMNS} FROM variable
+                 LEFT JOIN colour ON colour.id = variable.colour WHERE variable.id = ?1"
+            ),
+            [id],
+            variable_of,
+        )
+        .optional()?)
+}
+
+/// variables_json
+///
+/// Args:    connection
+/// Returns: the variables as the board's description gives them
+pub fn variables_json(connection: &Connection) -> Result<Value, DbError> {
+    Ok(Value::Array(
+        read_variables(connection)?
+            .iter()
+            .map(Variable::json)
+            .collect(),
+    ))
+}
+
+/// bump
+///
+/// Args:    connection: in a write transaction
+/// Returns: once the board's description says the variables changed
+pub fn bump(connection: &Connection) -> Result<(), DbError> {
+    connection.execute("UPDATE board SET variables_rev = variables_rev + 1", [])?;
+    Ok(())
+}
+
+/// repaint_preview
+///
+/// Args:    connection: in a write transaction
+/// Returns: once the preview is to be baked whole again: a colour's value changed, which no chunk
+///          tells, so its tiles and thumbnails are painted again behind
+pub fn repaint_preview(connection: &Connection) -> Result<(), DbError> {
+    connection.execute(
+        "UPDATE board_preview SET rev = min(rev, (SELECT baked FROM board) - 1)",
+        [],
+    )?;
+    connection.execute("DELETE FROM board_preview_dirty", [])?;
+    Ok(())
+}
+
+fn refused(message: impl Into<String>) -> DbError {
+    Box::new(BatchError {
+        status: 400,
+        message: message.into(),
+    })
+}
+
+/// VariablesSet
+///
+/// Usage:  what a set of variables did: the variables created, by the order given, and the last
+/// change logged on a brick that follows one (0 for none), the links cut by a deletion, and
+/// whether a colour's value changed (the preview is painted again).
+#[derive(Debug, Default)]
+pub struct VariablesSet {
+    pub created: Vec<i64>,
+    pub seq: i64,
+    pub links: Vec<(i64, String, i64)>,
+    pub repainted: bool,
+}
+
+/// set_variables
+///
+/// Args:    connection: in a write transaction; body: `{ "variables": [{ "id"?, "name"?, "kind"?,
+///          "value"?, "dark"?, "ord"? }], "delete"?: [ids] }`: a variable with an id it does not
+///          have yet is made with that id (an undone deletion), one without an id made new
+/// Returns: what was done; a BatchError (400) naming what is refused, nothing written then
+/// Purpose: the Variables panel, the inspector and the agents' `set_variables`
+pub fn set_variables(connection: &Connection, body: &Value) -> Result<VariablesSet, DbError> {
+    let mut done = VariablesSet::default();
+    let empty = Vec::new();
+    let list = match body.get("variables") {
+        None | Some(Value::Null) => &empty,
+        Some(Value::Array(list)) => list,
+        Some(_) => return Err(refused("variables: not a list")),
+    };
+    let deleted = match body.get("delete") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(ids)) => ids
+            .iter()
+            .map(|id| {
+                id.as_i64()
+                    .ok_or_else(|| refused("delete: not a list of ids"))
+            })
+            .collect::<Result<Vec<_>, _>>()?,
+        Some(_) => return Err(refused("delete: not a list of ids")),
+    };
+
+    for id in deleted {
+        done.links.extend(delete_variable(connection, id)?);
+    }
+
+    for (index, entry) in list.iter().enumerate() {
+        let at = |message: String| refused(format!("variables[{index}]: {message}"));
+        let given = entry.get("id").and_then(Value::as_i64);
+        let known = match given {
+            Some(id) => variable_by_id(connection, id)?,
+            None => None,
+        };
+
+        match known {
+            Some(variable) => {
+                let seq = update_variable(connection, &variable, entry).map_err(at)?;
+                done.repainted |= variable.kind == KIND_COLOUR
+                    && (entry.get("value").is_some() || entry.get("dark").is_some());
+                done.seq = done.seq.max(seq?);
+            }
+            None => {
+                let id = create_variable(connection, given, entry).map_err(at)??;
+                done.created.push(id);
+            }
+        }
+    }
+
+    let count: i64 = connection.query_row("SELECT count(*) FROM variable", [], |row| row.get(0))?;
+
+    if count as usize > MAX_VARIABLES {
+        return Err(refused(format!(
+            "A project holds {MAX_VARIABLES} variables at most."
+        )));
+    }
+
+    if done.repainted {
+        repaint_preview(connection)?;
+    }
+
+    bump(connection)?;
+
+    Ok(done)
+}
+
+// A name given, checked: one to MAX_NAME characters, no "/" at either end nor two together
+fn name_of(entry: &Value) -> Result<Option<String>, String> {
+    let Some(name) = entry.get("name") else {
+        return Ok(None);
+    };
+    let Some(name) = name.as_str().map(str::trim) else {
+        return Err("name: not a text".into());
+    };
+    let parts_fine = name.split('/').all(|part| !part.trim().is_empty());
+
+    if name.is_empty() || name.chars().count() > MAX_NAME || !parts_fine {
+        return Err(format!(
+            "name: 1 to {MAX_NAME} characters, groups apart with \"/\""
+        ));
+    }
+
+    Ok(Some(
+        name.split('/').map(str::trim).collect::<Vec<_>>().join("/"),
+    ))
+}
+
+// A colour given as a hex
+fn colour_of(value: &Value, field: &str) -> Result<u32, String> {
+    value
+        .as_str()
+        .and_then(parse_hex)
+        .ok_or_else(|| format!("{field}: not a colour (#RRGGBB or #RRGGBBAA)"))
+}
+
+fn number_of(value: &Value) -> Result<f64, String> {
+    value
+        .as_f64()
+        .filter(|number| number.is_finite() && number.abs() <= MAX_BRICK_SIDE)
+        .ok_or_else(|| "value: not a number".into())
+}
+
+// The name taken by another variable
+fn name_taken(connection: &Connection, name: &str, except: i64) -> Result<bool, DbError> {
+    Ok(connection
+        .query_row(
+            "SELECT 1 FROM variable WHERE name = ?1 AND id <> ?2",
+            params![name, except],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
+}
+
+// A variable made: its colour a row of the board's colours of its own (the one given back when it
+// was its own before, an undone deletion), its place at the end of the list
+fn create_variable(
+    connection: &Connection,
+    id: Option<i64>,
+    entry: &Value,
+) -> Result<Result<i64, DbError>, String> {
+    let name = name_of(entry)?.ok_or("name: needed")?;
+    let kind = entry
+        .get("kind")
+        .and_then(Value::as_str)
+        .and_then(kind_of)
+        .ok_or("kind: colour, number or textStyle")?;
+    let value = entry.get("value").ok_or("value: needed")?;
+    let dark = match entry.get("dark") {
+        None | Some(Value::Null) => None,
+        Some(dark) => Some(colour_of(dark, "dark")?),
+    };
+    let (rgba, number, style) = match kind {
+        KIND_COLOUR => (Some(colour_of(value, "value")?), None, None),
+        KIND_NUMBER => (None, Some(number_of(value)?), None),
+        _ => (None, None, Some(TextStyle::parse(value)?)),
+    };
+
+    Ok((|| -> Result<i64, DbError> {
+        if name_taken(connection, &name, id.unwrap_or(0))? {
+            return Err(refused(format!("{name}: a variable has that name already")));
+        }
+
+        let colour = match rgba {
+            Some(rgba) => Some(named_colour(
+                connection,
+                rgba,
+                entry.get("colour").and_then(Value::as_u64),
+            )?),
+            None => None,
+        };
+        let ord = match entry.get("ord").and_then(Value::as_i64) {
+            Some(ord) => ord,
+            None => connection.query_row(
+                "SELECT coalesce(max(ord), -1) + 1 FROM variable",
+                [],
+                |row| row.get(0),
+            )?,
+        };
+        connection.execute(
+            "INSERT INTO variable (id, name, kind, colour, number, style, dark, ord, page)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                id,
+                name,
+                kind,
+                colour,
+                number,
+                style.map(|style| style.json().to_string()),
+                dark,
+                ord,
+                entry.get("page").and_then(Value::as_i64),
+            ],
+        )?;
+
+        Ok(connection.last_insert_rowid())
+    })())
+}
+
+// The colour row of a new colour variable: `given` when it is a row nothing else names (the
+// variable's own, given back), else a new row, ids shared with the plain colours
+fn named_colour(connection: &Connection, rgba: u32, given: Option<u64>) -> Result<u8, DbError> {
+    if let Some(id) = given.and_then(|id| u8::try_from(id).ok())
+        && id >= FIRST_BOARD_COLOR
+    {
+        let free: Option<i64> = connection
+            .query_row(
+                "SELECT 1 FROM colour WHERE id = ?1
+                 AND NOT EXISTS (SELECT 1 FROM variable WHERE variable.colour = ?1)",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?;
+
+        if free.is_some() {
+            connection.execute(
+                "UPDATE colour SET rgba = ?2, named = 1 WHERE id = ?1",
+                params![id, rgba],
+            )?;
+            return Ok(id);
+        }
+
+        let unused: Option<i64> = connection
+            .query_row("SELECT 1 FROM colour WHERE id = ?1", [id], |row| row.get(0))
+            .optional()?;
+
+        if unused.is_none() {
+            connection.execute(
+                "INSERT INTO colour (id, rgba, named) VALUES (?1, ?2, 1)",
+                params![id, rgba],
+            )?;
+            return Ok(id);
+        }
+    }
+
+    // A plain colour of that value is never this one: the row is the variable's alone
+    let placeholder = crate::colours::colour_id(connection, unique_placeholder(connection)?, &[])?;
+    connection.execute(
+        "UPDATE colour SET rgba = ?2, named = 1 WHERE id = ?1",
+        params![placeholder, rgba],
+    )?;
+
+    Ok(placeholder)
+}
+
+// A value no plain colour holds, to number a row before it is named (colour_id numbers plain
+// colours by their value)
+fn unique_placeholder(connection: &Connection) -> Result<u32, DbError> {
+    let mut candidate: u32 = 0x0102_0300;
+
+    loop {
+        let taken: Option<i64> = connection
+            .query_row(
+                "SELECT 1 FROM colour WHERE rgba = ?1 AND named = 0",
+                [candidate],
+                |row| row.get(0),
+            )
+            .optional()?;
+
+        if taken.is_none() {
+            return Ok(candidate);
+        }
+
+        candidate += 1;
+    }
+}
+
+// A variable changed: its name, place, value or dark value, those given alone; the bricks that
+// follow a number or a style written. Gives the last change logged (0 for none)
+fn update_variable(
+    connection: &Connection,
+    variable: &Variable,
+    entry: &Value,
+) -> Result<Result<i64, DbError>, String> {
+    let name = name_of(entry)?;
+    let value = entry.get("value");
+    let dark = match entry.get("dark") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(dark) => Some(Some(colour_of(dark, "dark")?)),
+    };
+    let rgba = match (variable.kind, value) {
+        (KIND_COLOUR, Some(value)) => Some(colour_of(value, "value")?),
+        _ => None,
+    };
+    let number = match (variable.kind, value) {
+        (KIND_NUMBER, Some(value)) => Some(number_of(value)?),
+        _ => None,
+    };
+    let style = match (variable.kind, value) {
+        (KIND_STYLE, Some(value)) => Some(TextStyle::parse(value)?),
+        _ => None,
+    };
+
+    Ok((|| -> Result<i64, DbError> {
+        if let Some(name) = &name {
+            if name_taken(connection, name, variable.id)? {
+                return Err(refused(format!("{name}: a variable has that name already")));
+            }
+
+            connection.execute(
+                "UPDATE variable SET name = ?2 WHERE id = ?1",
+                params![variable.id, name],
+            )?;
+        }
+
+        // A page's colour or style adopted again by its page (a page deleted, then restored)
+        if let Some(page) = entry.get("page").and_then(Value::as_i64) {
+            connection.execute(
+                "UPDATE variable SET page = ?2 WHERE id = ?1",
+                params![variable.id, page],
+            )?;
+        }
+
+        if let Some(ord) = entry.get("ord").and_then(Value::as_i64) {
+            connection.execute(
+                "UPDATE variable SET ord = ?2 WHERE id = ?1",
+                params![variable.id, ord],
+            )?;
+        }
+
+        if let Some(dark) = dark {
+            connection.execute(
+                "UPDATE variable SET dark = ?2 WHERE id = ?1",
+                params![variable.id, dark],
+            )?;
+        }
+
+        // A colour: its row alone, whatever paints with it
+        if let (Some(rgba), Some(colour)) = (rgba, variable.colour) {
+            connection.execute(
+                "UPDATE colour SET rgba = ?2 WHERE id = ?1",
+                params![colour, rgba],
+            )?;
+        }
+
+        let mut seq = 0;
+
+        if let Some(number) = number {
+            connection.execute(
+                "UPDATE variable SET number = ?2 WHERE id = ?1",
+                params![variable.id, number],
+            )?;
+            seq = write_followers(connection, variable.id, &Value::from(number))?;
+        }
+
+        if let Some(style) = style {
+            connection.execute(
+                "UPDATE variable SET style = ?2 WHERE id = ?1",
+                params![variable.id, style.json().to_string()],
+            )?;
+            seq = write_followers(connection, variable.id, &style.json())?;
+        }
+
+        Ok(seq)
+    })())
+}
+
+// A variable deleted: what used it keeps its last value. A colour's row becomes a plain colour (or
+// stays named, no variable's, while a plain colour holds its value; freed once nothing paints with
+// it); a number's or a style's links are cut, and given back
+fn delete_variable(connection: &Connection, id: i64) -> Result<Vec<(i64, String, i64)>, DbError> {
+    let Some(variable) = variable_by_id(connection, id)? else {
+        return Ok(Vec::new());
+    };
+    let links: Vec<(i64, String, i64)> = connection
+        .prepare_cached("SELECT brick, field, variable FROM brick_link WHERE variable = ?1")?
+        .query_map([id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<Result<_, _>>()?;
+    connection.execute("DELETE FROM brick_link WHERE variable = ?1", [id])?;
+    connection.execute("DELETE FROM variable WHERE id = ?1", [id])?;
+
+    if let Some(colour) = variable.colour {
+        connection.execute(
+            "UPDATE colour SET named = 0 WHERE id = ?1 AND NOT EXISTS
+               (SELECT 1 FROM colour AS plain WHERE plain.rgba = colour.rgba AND plain.named = 0)",
+            [colour],
+        )?;
+    }
+
+    Ok(links)
+}
+
+/// set_links
+///
+/// Args:    connection: in a write transaction; links: (brick, field, variable), the variable None
+///          to cut the field's link
+/// Returns: the links as they were before, (brick, field, variable or None), for an undo, and the
+///          last change logged; the variable's value written on each brick linked; a BatchError
+///          (400) for a field or a variable that is not one
+pub fn set_links(connection: &Connection, links: &[Link]) -> Result<(Vec<Link>, i64), DbError> {
+    let mut before = Vec::with_capacity(links.len());
+    let mut seq = 0;
+
+    for (brick, field, variable) in links {
+        let was: Option<i64> = connection
+            .query_row(
+                "SELECT variable FROM brick_link WHERE brick = ?1 AND field = ?2",
+                params![brick, field],
+                |row| row.get(0),
+            )
+            .optional()?;
+        before.push((*brick, field.clone(), was));
+
+        let Some(variable) = variable else {
+            connection.execute(
+                "DELETE FROM brick_link WHERE brick = ?1 AND field = ?2",
+                params![brick, field],
+            )?;
+            continue;
+        };
+        let Some(found) = variable_by_id(connection, *variable)? else {
+            return Err(refused(format!("No variable {variable}.")));
+        };
+        let fits = match found.kind {
+            KIND_NUMBER => NUMBER_FIELDS.contains(&field.as_str()),
+            KIND_STYLE => field == STYLE_FIELD,
+            _ => false,
+        };
+
+        if !fits {
+            return Err(refused(format!(
+                "{field}: not a field {} links to",
+                found.name
+            )));
+        }
+
+        connection.execute(
+            "INSERT INTO brick_link (brick, field, variable) VALUES (?1, ?2, ?3)
+             ON CONFLICT (brick, field) DO UPDATE SET variable = excluded.variable",
+            params![brick, field, variable],
+        )?;
+        let value = match found.style {
+            Some(style) => style.json(),
+            None => Value::from(found.number.unwrap_or(0.0)),
+        };
+
+        if write_value(connection, *brick, field, &value)? {
+            seq = log_as_it_is(connection, *brick)?;
+        }
+    }
+
+    Ok((before, seq))
+}
+
+/// links_of
+///
+/// Args:    connection; bricks: ids
+/// Returns: their links, (brick, field, variable), by brick then field
+pub fn links_of(
+    connection: &Connection,
+    bricks: &[i64],
+) -> Result<Vec<(i64, String, i64)>, DbError> {
+    let mut statement = connection
+        .prepare_cached("SELECT field, variable FROM brick_link WHERE brick = ?1 ORDER BY field")?;
+    let mut links = Vec::new();
+
+    for &brick in bricks {
+        for link in statement.query_map([brick], |row| Ok((brick, row.get(0)?, row.get(1)?)))? {
+            links.push(link?);
+        }
+    }
+
+    Ok(links)
+}
+
+/// link_counts
+///
+/// Args:    connection
+/// Returns: how many bricks follow each number or style variable, by its id
+pub fn link_counts(connection: &Connection) -> Result<HashMap<i64, i64>, DbError> {
+    let counts = connection
+        .prepare_cached(
+            "SELECT variable, count(*) FROM brick_link
+             WHERE EXISTS (SELECT 1 FROM brick WHERE brick.id = brick_link.brick)
+             GROUP BY variable",
+        )?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+
+    Ok(counts)
+}
+
+/// linked_bricks
+///
+/// Args:    connection; variable: a variable's id; region: a page's, None for the whole project
+/// Returns: the bricks that use it: those painting with its colour, or linked to its number or
+///          style
+/// Purpose: a variable's count pressed selects what uses it on the page
+pub fn linked_bricks(
+    connection: &Connection,
+    variable: i64,
+    region: Option<i64>,
+) -> Result<Vec<i64>, DbError> {
+    let Some(found) = variable_by_id(connection, variable)? else {
+        return Ok(Vec::new());
+    };
+    let within = region.map_or(String::new(), |region| format!(" AND {REGION} = {region}"));
+    let ids = match found.colour {
+        Some(colour) => connection
+            .prepare(&format!(
+                "SELECT id FROM brick WHERE (fill = ?1 OR color = ?1 OR stroke_color = ?1
+                   OR (style_more <> '' AND instr(style_more, ?2) > 0)){within} ORDER BY id"
+            ))?
+            .query_map(params![colour, colour.to_string()], |row| row.get(0))?
+            .collect::<Result<Vec<i64>, _>>()?,
+        None => connection
+            .prepare(&format!(
+                "SELECT brick.id FROM brick_link JOIN brick ON brick.id = brick_link.brick
+                 WHERE brick_link.variable = ?1{within} ORDER BY brick.id"
+            ))?
+            .query_map([variable], |row| row.get(0))?
+            .collect::<Result<Vec<i64>, _>>()?,
+    };
+
+    // A look past the columns names its colours among other numbers: read it to be sure
+    if let Some(colour) = found.colour {
+        let mut kept = Vec::with_capacity(ids.len());
+        let mut read = connection.prepare_cached(
+            "SELECT fill, color, coalesce(stroke_color, -1), style_more FROM brick WHERE id = ?1",
+        )?;
+
+        for id in ids {
+            let (fill, color, stroke, style): (i64, i64, i64, String) = read
+                .query_row([id], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                })?;
+            let painted = [fill, color, stroke].contains(&i64::from(colour))
+                || parse_style(&style).paints().contains(&colour);
+
+            if painted {
+                kept.push(id);
+            }
+        }
+
+        return Ok(kept);
+    }
+
+    Ok(ids)
+}
+
+// The bricks that follow a variable given its new value, each logged; the last change's number
+fn write_followers(connection: &Connection, variable: i64, value: &Value) -> Result<i64, DbError> {
+    let links: Vec<(i64, String)> = connection
+        .prepare_cached("SELECT brick, field FROM brick_link WHERE variable = ?1 ORDER BY brick")?
+        .query_map([variable], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    let mut seq = 0;
+    let mut gone = Vec::new();
+
+    for (brick, field) in links {
+        let exists: Option<i64> = connection
+            .query_row("SELECT 1 FROM brick WHERE id = ?1", [brick], |row| {
+                row.get(0)
+            })
+            .optional()?;
+
+        if exists.is_none() {
+            gone.push((brick, field));
+            continue;
+        }
+
+        if write_value(connection, brick, &field, value)? {
+            seq = log_as_it_is(connection, brick)?;
+        }
+    }
+
+    // The links of bricks deleted since go with them
+    for (brick, field) in gone {
+        connection.execute(
+            "DELETE FROM brick_link WHERE brick = ?1 AND field = ?2",
+            params![brick, field],
+        )?;
+    }
+
+    Ok(seq)
+}
+
+// The values a field reads on a brick: (shape, width, height, look, layout, border, border_width,
+// text_size, text_px, font, line_height)
+type Held = (u8, f64, f64, u32, u32, u8, u8, u8, u8, u8, u8);
+
+fn held_of(connection: &Connection, brick: i64) -> Result<Option<Held>, DbError> {
+    Ok(connection
+        .query_row(
+            "SELECT shape, width, height, look, layout, border, border_width, text_size, text_px,
+               font, line_height FROM brick WHERE id = ?1",
+            [brick],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                    row.get(6)?,
+                    row.get(7)?,
+                    row.get(8)?,
+                    row.get(9)?,
+                    row.get(10)?,
+                ))
+            },
+        )
+        .optional()?)
+}
+
+// A field's value on a brick, as a number or a style's values
+fn value_on(held: &Held, field: &str) -> Value {
+    let &(
+        shape,
+        width,
+        height,
+        look,
+        layout,
+        border,
+        border_width,
+        text_size,
+        text_px,
+        font,
+        line_height,
+    ) = held;
+    let units = text_units(text_size_code(text_size, text_px));
+
+    match field {
+        "width" => json!(width),
+        "height" => json!(height),
+        "corners" => {
+            let radius = free_look_of(look).radius;
+            json!(if shape == SHAPE_FRAME && radius != PILL_RADIUS {
+                frame_radius(radius)
+            } else {
+                radius
+            })
+        }
+        "gap" => json!(layout_gap(unpack_layout(layout))),
+        "padding" => json!(layout_padding(unpack_layout(layout))),
+        "borderWidth" => json!(f64::from(border_halves(border, border_width)) / 2.0),
+        "textSize" => json!(units),
+        STYLE_FIELD => TextStyle {
+            font,
+            size: units,
+            line_height,
+        }
+        .json(),
+        _ => Value::Null,
+    }
+}
+
+// Whether two values of a field are the same
+fn same_value(a: &Value, b: &Value) -> bool {
+    match (a.as_f64(), b.as_f64()) {
+        (Some(a), Some(b)) => (a - b).abs() < SAME_NUMBER,
+        _ => match (TextStyle::parse(a), TextStyle::parse(b)) {
+            (Ok(a), Ok(b)) => {
+                a.font == b.font
+                    && (a.size - b.size).abs() < SAME_NUMBER
+                    && a.line_height == b.line_height
+            }
+            _ => false,
+        },
+    }
+}
+
+// A variable's value written in a field of a brick, as the inspector writes it; whether it changed.
+// A field the brick does not take (corners on an ellipse, a gap without a layout, a style on a
+// picture) is left
+fn write_value(
+    connection: &Connection,
+    brick: i64,
+    field: &str,
+    value: &Value,
+) -> Result<bool, DbError> {
+    let Some(held) = held_of(connection, brick)? else {
+        return Ok(false);
+    };
+
+    if same_value(&value_on(&held, field), value) {
+        return Ok(false);
+    }
+
+    let (shape, _, _, look, layout, ..) = held;
+    let number = value.as_f64().unwrap_or(0.0);
+    let side = number.clamp(1.0, MAX_BRICK_SIDE);
+
+    let written = match field {
+        "width" => connection.execute(
+            "UPDATE brick SET width = ?2 WHERE id = ?1",
+            params![brick, side],
+        )?,
+        "height" => connection.execute(
+            "UPDATE brick SET height = ?2 WHERE id = ?1",
+            params![brick, side],
+        )?,
+        "corners" => {
+            let radius = (number.round().max(0.0) as u32).min(PILL_RADIUS);
+            let mut free = free_look_of(look);
+            free.radius = if shape == SHAPE_FRAME && radius != PILL_RADIUS {
+                frame_radius(radius)
+            } else {
+                radius
+            };
+            connection.execute(
+                "UPDATE brick SET look = ?2 WHERE id = ?1",
+                params![brick, pack_free_look(free)],
+            )?
+        }
+        "gap" | "padding" => {
+            let mut unpacked = unpack_layout(layout);
+
+            if unpacked.mode == LAYOUT_NONE {
+                return Ok(false);
+            }
+
+            let spacing = (number.round().max(0.0) as u32).min(MAX_FREE_SPACING);
+            let (gap, padding) = (
+                layout_gap(unpacked).round() as u32,
+                layout_padding(unpacked).round() as u32,
+            );
+            unpacked.free = true;
+            unpacked.gap = if field == "gap" {
+                spacing
+            } else {
+                gap.min(MAX_FREE_SPACING)
+            };
+            unpacked.padding = if field == "padding" {
+                spacing
+            } else {
+                padding.min(MAX_FREE_SPACING)
+            };
+            connection.execute(
+                "UPDATE brick SET layout = ?2 WHERE id = ?1",
+                params![brick, pack_layout(unpacked)],
+            )?
+        }
+        "borderWidth" => {
+            let halves = (number * 2.0).round().clamp(0.0, 24.0) as u8;
+            let (border, border_width) = border_of_width(halves);
+            connection.execute(
+                "UPDATE brick SET border = ?2, border_width = ?3 WHERE id = ?1",
+                params![brick, border, border_width],
+            )?
+        }
+        "textSize" => {
+            let (text_size, text_px) = text_of_size(number);
+            connection.execute(
+                "UPDATE brick SET text_size = ?2, text_px = ?3 WHERE id = ?1",
+                params![brick, text_size, text_px],
+            )?
+        }
+        STYLE_FIELD => {
+            if WITHOUT_TEXT.contains(&shape) {
+                return Ok(false);
+            }
+
+            let Ok(style) = TextStyle::parse(value) else {
+                return Ok(false);
+            };
+            let (text_size, text_px) = text_of_size(style.size);
+            connection.execute(
+                "UPDATE brick SET font = ?2, line_height = ?3, text_size = ?4, text_px = ?5
+                 WHERE id = ?1",
+                params![brick, style.font, style.line_height, text_size, text_px],
+            )?
+        }
+        _ => 0,
+    };
+
+    Ok(written > 0)
+}
+
+/// cut_differing
+///
+/// Args:    connection: in a write transaction; bricks: those a batch changed
+/// Returns: how many links were cut: those whose brick no longer holds its variable's value (a
+///          value typed, a colour or a size picked that is no variable's)
+/// Purpose: typing a value cuts the link of that field alone (docs/specs/variables-and-prefabs.md,
+///          item 12), whoever wrote it, with no word of links in the batch
+pub fn cut_differing(connection: &Connection, bricks: &[i64]) -> Result<usize, DbError> {
+    let any: bool =
+        connection.query_row("SELECT EXISTS (SELECT 1 FROM brick_link)", [], |row| {
+            row.get(0)
+        })?;
+
+    if !any {
+        return Ok(0);
+    }
+
+    let mut cut = 0;
+    let mut values: HashMap<i64, Value> = HashMap::new();
+
+    for (brick, field, variable) in links_of(connection, bricks)? {
+        let Some(held) = held_of(connection, brick)? else {
+            continue;
+        };
+
+        if let std::collections::hash_map::Entry::Vacant(entry) = values.entry(variable) {
+            let value = match variable_by_id(connection, variable)? {
+                Some(Variable {
+                    style: Some(style), ..
+                }) => style.json(),
+                Some(Variable {
+                    number: Some(number),
+                    ..
+                }) => Value::from(number),
+                _ => Value::Null,
+            };
+            entry.insert(value);
+        }
+
+        if !same_value(&value_on(&held, &field), &values[&variable]) {
+            cut += connection.execute(
+                "DELETE FROM brick_link WHERE brick = ?1 AND field = ?2",
+                params![brick, field],
+            )?;
+        }
+    }
+
+    Ok(cut)
+}
+
+/// PaintKey
+///
+/// Usage:  a colour a page paints with: one of the board's own (8 to 254, the same in every row),
+/// or a theme's index in the row of the field (a fill's or a line's).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum PaintKey {
+    Own(u8),
+    Fill(u8),
+    Line(u8),
+}
+
+impl PaintKey {
+    fn json(self, colours: &HashMap<u8, u32>, count: i64) -> Value {
+        let (paint, row, rgba) = match self {
+            Self::Own(id) => (id, "own", colours.get(&id).copied().unwrap_or(0xff)),
+            Self::Fill(index) => (
+                index,
+                "fill",
+                (BRICK_FILLS[usize::from(index) & 7] << 8) | 0xff,
+            ),
+            Self::Line(index) => (
+                index,
+                "color",
+                (BRICK_COLORS[usize::from(index) & 7] << 8) | 0xff,
+            ),
+        };
+
+        json!({ "paint": paint, "row": row, "rgba": hex_of(rgba), "count": count })
+    }
+}
+
+fn line_key(index: i64) -> Option<PaintKey> {
+    let index = u8::try_from(index).ok()?;
+
+    Some(if index >= FIRST_BOARD_COLOR {
+        PaintKey::Own(index)
+    } else {
+        PaintKey::Line(index)
+    })
+}
+
+fn fill_key(index: i64) -> Option<PaintKey> {
+    let index = u8::try_from(index).ok()?;
+
+    Some(if index >= FIRST_BOARD_COLOR {
+        PaintKey::Own(index)
+    } else {
+        PaintKey::Fill(index)
+    })
+}
+
+/// page_colours
+///
+/// Args:    connection; region: a page's
+/// Returns: the colours its bricks and arrows paint with and how many objects each, the most used
+///          first: `[{ "paint", "row": "own" | "fill" | "color", "rgba", "count" }]`. Pictures and
+///          icons in their own colours are left out: an icon's colour is its `color`, counted
+/// Purpose: the inspector's "Colours" section with nothing selected (item 15)
+pub fn page_colours(connection: &Connection, region: i64) -> Result<Value, DbError> {
+    let mut counts: HashMap<PaintKey, i64> = HashMap::new();
+    let mut add = |key: Option<PaintKey>, count: i64| {
+        if let Some(key) = key {
+            *counts.entry(key).or_default() += count;
+        }
+    };
+    // A picture has no fill nor colour of its own; a stroke's colour is its line's
+    let mut bricks = connection.prepare(&format!(
+        "SELECT fill, color, stroke_color, shape, count(*) FROM brick
+         WHERE {REGION} = ?1 AND shape <> {SHAPE_IMAGE} GROUP BY fill, color, stroke_color, shape"
+    ))?;
+
+    for row in bricks.query_map([region], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, i64>(1)?,
+            row.get::<_, Option<i64>>(2)?,
+            row.get::<_, u8>(3)?,
+            row.get::<_, i64>(4)?,
+        ))
+    })? {
+        let (fill, color, stroke, shape, count) = row?;
+
+        if shape != SHAPE_STROKE && shape != SHAPE_ICON {
+            add(fill_key(fill), count);
+        }
+
+        add(line_key(color), count);
+        add(stroke.and_then(line_key), count);
+    }
+
+    let mut styles = connection.prepare(&format!(
+        "SELECT style_more FROM brick WHERE {REGION} = ?1 AND style_more <> ''"
+    ))?;
+
+    for style in styles.query_map([region], |row| row.get::<_, String>(0))? {
+        let mut seen = HashSet::new();
+
+        for paint in parse_style(&style?).paints() {
+            if seen.insert(paint) {
+                add(fill_key(i64::from(paint)), 1);
+            }
+        }
+    }
+
+    let mut arrows = connection.prepare(&format!(
+        "SELECT color, count(*) FROM arrow WHERE {ARROW_REGION} = ?1 GROUP BY color"
+    ))?;
+
+    for row in arrows.query_map([region], |row| {
+        Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+    })? {
+        let (color, count) = row?;
+        add(line_key(color), count);
+    }
+
+    let colours: HashMap<u8, u32> = crate::colours::board_colours(connection)?
+        .into_iter()
+        .collect();
+    let mut sorted: Vec<(PaintKey, i64)> = counts.into_iter().collect();
+    sorted.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+
+    Ok(Value::Array(
+        sorted
+            .into_iter()
+            .map(|(key, count)| key.json(&colours, count))
+            .collect(),
+    ))
+}
+
+/// Recoloured
+///
+/// Usage:  a page recoloured: the bricks and arrows rewritten (none when the colour's own row was
+/// changed, no other page painting with it), the paint they now hold and the last change logged.
+#[derive(Debug, Default, PartialEq)]
+pub struct Recoloured {
+    pub bricks: Vec<i64>,
+    pub arrows: Vec<i64>,
+    pub paint: u8,
+    pub seq: i64,
+}
+
+/// RecolourTo
+///
+/// Usage:  what a colour of a page becomes: a value (a plain colour, numbered when new), or a paint
+/// the board holds (a colour variable's, put in its place).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecolourTo {
+    Value(u32),
+    Paint(u8),
+}
+
+/// painted_on_page
+///
+/// Args:    connection; region: a page's; key: a colour as page_colours keys it
+/// Returns: the bricks and the arrows of the page that paint with it, by id
+/// Purpose: a colour's row pressed selects what uses it (item 19)
+pub fn painted_on_page(
+    connection: &Connection,
+    region: i64,
+    key: PaintKey,
+) -> Result<(Vec<i64>, Vec<i64>), DbError> {
+    let (fill, line) = match key {
+        PaintKey::Own(id) => (Some(id), Some(id)),
+        PaintKey::Fill(index) => (Some(index), None),
+        PaintKey::Line(index) => (None, Some(index)),
+    };
+    let (fill, line) = (fill.map_or(-1, i64::from), line.map_or(-1, i64::from));
+    let mut bricks = Vec::new();
+    let mut read = connection.prepare(&format!(
+        "SELECT id, fill, color, stroke_color, shape, style_more FROM brick WHERE {REGION} = ?1
+           AND (fill = ?2 OR color = ?3 OR stroke_color = ?3 OR style_more <> '') ORDER BY id"
+    ))?;
+
+    for row in read.query_map(params![region, fill, line], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, i64>(1)?,
+            row.get::<_, i64>(2)?,
+            row.get::<_, Option<i64>>(3)?,
+            row.get::<_, u8>(4)?,
+            row.get::<_, String>(5)?,
+        ))
+    })? {
+        let (id, brick_fill, color, stroke, shape, style) = row?;
+        let painted = (brick_fill == fill && shape != SHAPE_IMAGE)
+            || color == line
+            || stroke == Some(line)
+            || (fill >= 0
+                && parse_style(&style)
+                    .paints()
+                    .contains(&u8::try_from(fill).unwrap_or(255)));
+
+        if painted {
+            bricks.push(id);
+        }
+    }
+
+    let arrows = connection
+        .prepare(&format!(
+            "SELECT id FROM arrow WHERE {ARROW_REGION} = ?1 AND color = ?2 ORDER BY id"
+        ))?
+        .query_map(params![region, line], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+
+    Ok((bricks, arrows))
+}
+
+/// recolour_page
+///
+/// Args:    connection: in a write transaction; region: a page's; from: the colour changed, as
+///          page_colours keys it; to: its new value, 0xRRGGBBAA; only: the bricks and arrows to
+///          rewrite, None for all of the page's that paint with it
+/// Returns: what was rewritten; a BatchError (400) when the board's colours are full
+/// Purpose: a colour that is no variable changed on a whole page, in one step (item 17): its row
+///          alone when it is a plain colour of the board no other page paints with (the chunks
+///          untouched), else written on the bricks that paint with it
+pub fn recolour_page(
+    connection: &Connection,
+    region: i64,
+    from: PaintKey,
+    to: RecolourTo,
+    only: Option<(&[i64], &[i64])>,
+) -> Result<Recoloured, DbError> {
+    let paint = match to {
+        RecolourTo::Paint(paint) => Some(paint),
+        RecolourTo::Value(_) => None,
+    };
+    let to = match to {
+        RecolourTo::Value(rgba) => rgba,
+        RecolourTo::Paint(_) => 0,
+    };
+
+    if only.is_none()
+        && paint.is_none()
+        && let PaintKey::Own(id) = from
+        && !named(connection, id)?
+        && !used_elsewhere(connection, id, region)?
+    {
+        let holder: Option<u8> = connection
+            .query_row(
+                "SELECT id FROM colour WHERE rgba = ?1 AND named = 0 AND id <> ?2",
+                params![to, id],
+                |row| row.get(0),
+            )
+            .optional()?;
+
+        if holder.is_none() {
+            connection.execute("UPDATE colour SET rgba = ?2 WHERE id = ?1", params![id, to])?;
+            repaint_preview(connection)?;
+            bump(connection)?;
+
+            return Ok(Recoloured {
+                paint: id,
+                ..Recoloured::default()
+            });
+        }
+    }
+
+    let (fill_to, line_to) = match paint {
+        Some(paint) => (paint, paint),
+        None => (
+            crate::colours::colour_id(connection, to, &BRICK_FILLS)?,
+            crate::colours::colour_id(connection, to, &BRICK_COLORS)?,
+        ),
+    };
+    let mut done = Recoloured {
+        paint: fill_to,
+        ..Recoloured::default()
+    };
+    let (fill_from, line_from) = match from {
+        PaintKey::Own(id) => (Some(id), Some(id)),
+        PaintKey::Fill(index) => (Some(index), None),
+        PaintKey::Line(index) => (None, Some(index)),
+    };
+    let bricks: Vec<i64> = match only {
+        Some((bricks, _)) => bricks.to_vec(),
+        None => connection
+            .prepare(&format!(
+                "SELECT id FROM brick WHERE {REGION} = ?1 AND (fill = ?2 OR color = ?3
+                   OR stroke_color = ?3 OR style_more <> '') ORDER BY id"
+            ))?
+            .query_map(
+                params![
+                    region,
+                    fill_from.map_or(-1, i64::from),
+                    line_from.map_or(-1, i64::from)
+                ],
+                |row| row.get(0),
+            )?
+            .collect::<Result<_, _>>()?,
+    };
+    let mut read = connection
+        .prepare_cached("SELECT fill, color, stroke_color, style_more FROM brick WHERE id = ?1")?;
+
+    for id in bricks {
+        let Some((fill, color, stroke, style)) = read
+            .query_row([id], |row| {
+                Ok((
+                    row.get::<_, u8>(0)?,
+                    row.get::<_, u8>(1)?,
+                    row.get::<_, Option<u8>>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            })
+            .optional()?
+        else {
+            continue;
+        };
+        let fill = if Some(fill) == fill_from {
+            fill_to
+        } else {
+            fill
+        };
+        let color = if Some(color) == line_from {
+            line_to
+        } else {
+            color
+        };
+        let stroke = stroke.map(|stroke| {
+            if Some(stroke) == line_from {
+                line_to
+            } else {
+                stroke
+            }
+        });
+        let mut look = parse_style(&style);
+        let swapped = swap_paint(&mut look, fill_from.unwrap_or(255), fill_to);
+        let style = if swapped { format_style(&look) } else { style };
+        let changed = connection.execute(
+            "UPDATE brick SET fill = ?2, color = ?3, stroke_color = ?4, style_more = ?5
+             WHERE id = ?1 AND (fill <> ?2 OR color <> ?3 OR stroke_color IS NOT ?4
+               OR style_more <> ?5)",
+            params![id, fill, color, stroke, style],
+        )?;
+
+        if changed > 0 {
+            done.seq = log_as_it_is(connection, id)?;
+            done.bricks.push(id);
+        }
+    }
+
+    if let Some(line_from) = line_from {
+        let arrows: Vec<i64> = match only {
+            Some((_, arrows)) => arrows.to_vec(),
+            None => connection
+                .prepare(&format!(
+                    "SELECT id FROM arrow WHERE {ARROW_REGION} = ?1 AND color = ?2 ORDER BY id"
+                ))?
+                .query_map(params![region, line_from], |row| row.get(0))?
+                .collect::<Result<_, _>>()?,
+        };
+
+        for id in arrows {
+            let changed = connection.execute(
+                "UPDATE arrow SET color = ?2 WHERE id = ?1 AND color = ?3",
+                params![id, line_to, line_from],
+            )?;
+
+            if changed > 0 {
+                done.seq = crate::arrows::log_arrow_as_it_is(connection, id)?;
+                done.arrows.push(id);
+            }
+        }
+    }
+
+    Ok(done)
+}
+
+fn named(connection: &Connection, id: u8) -> Result<bool, DbError> {
+    Ok(connection
+        .query_row("SELECT named FROM colour WHERE id = ?1", [id], |row| {
+            row.get::<_, bool>(0)
+        })
+        .optional()?
+        .unwrap_or(true))
+}
+
+// Whether a brick or an arrow off the page paints with a colour
+fn used_elsewhere(connection: &Connection, id: u8, region: i64) -> Result<bool, DbError> {
+    let direct: bool = connection.query_row(
+        &format!(
+            "SELECT EXISTS (SELECT 1 FROM brick WHERE (fill = ?1 OR color = ?1 OR stroke_color = ?1)
+               AND {REGION} <> ?2)
+             OR EXISTS (SELECT 1 FROM arrow WHERE color = ?1 AND {ARROW_REGION} <> ?2)"
+        ),
+        params![id, region],
+        |row| row.get(0),
+    )?;
+
+    if direct {
+        return Ok(true);
+    }
+
+    let mut styles = connection.prepare(&format!(
+        "SELECT style_more FROM brick WHERE style_more <> '' AND {REGION} <> ?1"
+    ))?;
+
+    for style in styles.query_map([region], |row| row.get::<_, String>(0))? {
+        if parse_style(&style?).paints().contains(&id) {
+            return Ok(true);
+        }
+    }
+
+    Ok(false)
+}
+
+/// page_lists
+///
+/// Args:    connection
+/// Returns: each page's own colours and text styles, as its settings give them (`colours`:
+///          `[{ name, rgba }]`, `textStyles`: `[{ name, font, size, lineHeight }]`),
+///          by page: the variables made from its lists or by its settings, their name without
+///          their group
+pub fn page_lists(connection: &Connection) -> Result<BTreeMap<i64, PageLists>, DbError> {
+    let mut lists: BTreeMap<i64, PageLists> = BTreeMap::new();
+
+    for variable in read_variables(connection)? {
+        let Some(page) = variable.page else {
+            continue;
+        };
+        let name = variable
+            .name
+            .rsplit_once('/')
+            .map_or(variable.name.as_str(), |(_, name)| name);
+        let entry = lists.entry(page).or_default();
+
+        match (variable.rgba, variable.style) {
+            (Some(rgba), _) if variable.kind == KIND_COLOUR => entry.0.push(json!({
+                "name": name,
+                "rgba": rgba,
+            })),
+            (_, Some(style)) => entry.1.push(json!({
+                "name": name,
+                "font": style.font,
+                "size": style.size as i64,
+                "lineHeight": style.line_height,
+            })),
+            _ => {}
+        }
+    }
+
+    Ok(lists)
+}
+
+// A page's group: its title, or "Page <id>" for one without
+fn page_group(connection: &Connection, page: i64) -> Result<String, DbError> {
+    let title: Option<String> = connection
+        .query_row("SELECT title FROM page WHERE id = ?1", [page], |row| {
+            row.get(0)
+        })
+        .optional()?;
+    let title = title
+        .map(|title| title.replace('/', " ").trim().to_owned())
+        .filter(|title| !title.is_empty())
+        .unwrap_or_else(|| format!("Page {page}"));
+
+    Ok(title.chars().take(MAX_NAME / 2).collect())
+}
+
+// A page's colour or style named in its group, its own name kept: "Title/Brand", else
+// "Title 12/Brand" when another page of the same title has one of that name, else a number after it
+fn page_name(
+    connection: &Connection,
+    page: i64,
+    group: &str,
+    name: &str,
+) -> Result<String, DbError> {
+    let own = name.replace('/', " ").trim().to_owned();
+
+    for candidate in [format!("{group}/{own}"), format!("{group} {page}/{own}")] {
+        if candidate.chars().count() <= MAX_NAME && !name_taken(connection, &candidate, 0)? {
+            return Ok(candidate);
+        }
+    }
+
+    free_name(connection, &format!("{group} {page}"), name, 0)
+}
+
+// A name in a group that no other variable has: "Group/Name", then "Group/Name 2"
+fn free_name(
+    connection: &Connection,
+    group: &str,
+    name: &str,
+    except: i64,
+) -> Result<String, DbError> {
+    let base: String = format!("{group}/{}", name.replace('/', " ").trim())
+        .chars()
+        .take(MAX_NAME - 4)
+        .collect();
+    let mut candidate = base.clone();
+    let mut n = 2;
+
+    while name_taken(connection, &candidate, except)? {
+        candidate = format!("{base} {n}");
+        n += 1;
+    }
+
+    Ok(candidate)
+}
+
+/// write_page_colours
+///
+/// Args:    connection: in a write transaction; page: its id; colours: its list, (name, rgba),
+///          in order
+/// Returns: once the page's colour variables are those: one kept by its name takes its new value
+///          and place, a new one is made, one left out deleted (what used it keeps its value)
+/// Purpose: a page's settings, from the inspector and `set_page_style`
+pub fn write_page_colours(
+    connection: &Connection,
+    page: i64,
+    colours: &[(String, i64)],
+) -> Result<(), DbError> {
+    write_page_list(
+        connection,
+        page,
+        KIND_COLOUR,
+        colours
+            .iter()
+            .map(|(name, rgba)| (name.clone(), json!(hex_of(*rgba as u32))))
+            .collect(),
+    )
+}
+
+/// write_page_styles
+///
+/// Args:    connection: in a write transaction; page; styles: (name, font, size, line height)
+/// Returns: once the page's text style variables are those, as write_page_colours does, the texts
+///          linked to one following its new values
+pub fn write_page_styles(
+    connection: &Connection,
+    page: i64,
+    styles: &[(String, i64, i64, i64)],
+) -> Result<(), DbError> {
+    write_page_list(
+        connection,
+        page,
+        KIND_STYLE,
+        styles
+            .iter()
+            .map(|(name, font, size, line_height)| {
+                (
+                    name.clone(),
+                    json!({ "font": font, "size": size, "lineHeight": line_height }),
+                )
+            })
+            .collect(),
+    )
+}
+
+fn write_page_list(
+    connection: &Connection,
+    page: i64,
+    kind: i64,
+    list: Vec<(String, Value)>,
+) -> Result<(), DbError> {
+    let group = page_group(connection, page)?;
+    // The page's own, and those of its group left by a page that is gone: a page deleted and
+    // restored takes back its variables, with the links on its bricks
+    let pages: HashSet<i64> = connection
+        .prepare("SELECT id FROM page")?
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    let prefixes = [format!("{group}/"), format!("{group} {page}/")];
+    let own: Vec<Variable> = read_variables(connection)?
+        .into_iter()
+        .filter(|variable| {
+            variable.kind == kind
+                && match variable.page {
+                    Some(held) if held == page => true,
+                    Some(held) => {
+                        !pages.contains(&held)
+                            && prefixes
+                                .iter()
+                                .any(|prefix| variable.name.starts_with(prefix))
+                    }
+                    None => false,
+                }
+        })
+        .collect();
+    let short = |variable: &Variable| -> String {
+        variable
+            .name
+            .rsplit_once('/')
+            .map_or(variable.name.clone(), |(_, name)| name.to_owned())
+    };
+    let base_ord: i64 = connection.query_row(
+        "SELECT coalesce(max(ord), -1) + 1 FROM variable",
+        [],
+        |row| row.get(0),
+    )?;
+    let mut kept = HashSet::new();
+    let mut changes = Vec::new();
+
+    for (at, (name, value)) in list.iter().enumerate() {
+        match own
+            .iter()
+            .find(|variable| short(variable) == *name && !kept.contains(&variable.id))
+        {
+            Some(variable) => {
+                kept.insert(variable.id);
+                changes.push(json!({ "id": variable.id, "value": value, "page": page, "ord": variable.ord.min(base_ord + at as i64) }));
+            }
+            None => {
+                let full = page_name(connection, page, &group, name)?;
+                changes.push(json!({
+                    "name": full,
+                    "kind": kind_name(kind),
+                    "value": value,
+                    "page": page,
+                    "ord": base_ord + at as i64,
+                }));
+            }
+        }
+    }
+
+    let deleted: Vec<i64> = own
+        .iter()
+        .filter(|variable| !kept.contains(&variable.id))
+        .map(|variable| variable.id)
+        .collect();
+    set_variables(
+        connection,
+        &json!({ "variables": changes, "delete": deleted }),
+    )?;
+
+    Ok(())
+}
+
+/// from_page_lists
+///
+/// Args:    connection: in a write transaction
+/// Returns: how many colours and styles of the pages became variables
+/// Purpose: the pages' colours and text styles of before made variables, in a group of the page's
+///          title (item 13): what is drawn on the page in exactly one of those colours (a board's
+///          own colour of that value, or a theme's that paints the same in every row it is read
+///          from) takes the variable's colour, and a text in exactly one of those styles is linked
+///          to it, so that it follows from the first day and draws the same pixels. Run at every
+///          start: nothing to do once the lists are emptied
+pub fn from_page_lists(connection: &Connection) -> Result<usize, DbError> {
+    let colours: Vec<(i64, String, u32)> = connection
+        .prepare("SELECT page, name, rgba FROM page_colour ORDER BY page, ord")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<Result<_, _>>()?;
+    let styles: Vec<(i64, String, u8, f64, u8)> = connection
+        .prepare(
+            "SELECT page, name, font, size_px, line_height FROM page_text_style ORDER BY page, ord",
+        )?
+        .query_map([], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            ))
+        })?
+        .collect::<Result<_, _>>()?;
+
+    if colours.is_empty() && styles.is_empty() {
+        return Ok(0);
+    }
+
+    let mut ord: i64 = connection.query_row(
+        "SELECT coalesce(max(ord), -1) + 1 FROM variable",
+        [],
+        |row| row.get(0),
+    )?;
+    // The colours of one page given once: a page listing a value twice links it to the first
+    let mut taken: HashSet<(i64, u32)> = HashSet::new();
+
+    for (page, name, rgba) in &colours {
+        let region: Option<i64> = connection
+            .query_row("SELECT region FROM page WHERE id = ?1", [page], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        let Some(region) = region else {
+            continue;
+        };
+        let group = page_group(connection, *page)?;
+        let full = page_name(connection, *page, &group, name)?;
+        let colour = named_colour(connection, *rgba, None)?;
+        connection.execute(
+            "INSERT INTO variable (name, kind, colour, ord, page) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![full, KIND_COLOUR, colour, ord, page],
+        )?;
+        ord += 1;
+
+        if !taken.insert((*page, *rgba)) {
+            continue;
+        }
+
+        link_page_colour(connection, region, *rgba, colour)?;
+    }
+
+    for (page, name, font, size, line_height) in &styles {
+        let region: Option<i64> = connection
+            .query_row("SELECT region FROM page WHERE id = ?1", [page], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        let Some(region) = region else {
+            continue;
+        };
+        let group = page_group(connection, *page)?;
+        let full = page_name(connection, *page, &group, name)?;
+        let style = TextStyle {
+            font: *font,
+            size: *size,
+            line_height: *line_height,
+        };
+        connection.execute(
+            "INSERT INTO variable (name, kind, style, ord, page) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![full, KIND_STYLE, style.json().to_string(), ord, page],
+        )?;
+        let variable = connection.last_insert_rowid();
+        ord += 1;
+        let (text_size, text_px) = text_of_size(*size);
+        connection.execute(
+            &format!(
+                "INSERT OR IGNORE INTO brick_link (brick, field, variable)
+                 SELECT id, ?2, ?3 FROM brick WHERE {REGION} = ?1 AND text <> ''
+                   AND shape NOT IN ({SHAPE_FRAME}, {SHAPE_ICON}, {SHAPE_IMAGE}, {SHAPE_STROKE})
+                   AND font = ?4 AND line_height = ?5 AND text_size = ?6 AND text_px = ?7"
+            ),
+            params![
+                region,
+                STYLE_FIELD,
+                variable,
+                font,
+                line_height,
+                text_size,
+                text_px
+            ],
+        )?;
+    }
+
+    let count = colours.len() + styles.len();
+    connection.execute("DELETE FROM page_colour", [])?;
+    connection.execute("DELETE FROM page_text_style", [])?;
+    bump(connection)?;
+
+    Ok(count)
+}
+
+// What a page paints in exactly one colour given the variable's colour: a fill, a line's colour, a
+// border's own and an arrow's, and the colours of the looks past the columns; a theme's index only
+// when every row it is read from paints that colour (a line's colour also gives its text's shade)
+fn link_page_colour(
+    connection: &Connection,
+    region: i64,
+    rgba: u32,
+    colour: u8,
+) -> Result<(), DbError> {
+    let plain: Option<u8> = connection
+        .query_row(
+            "SELECT id FROM colour WHERE rgba = ?1 AND named = 0",
+            [rgba],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let opaque = rgba & 0xff == 0xff;
+    let theme_fill = BRICK_FILLS
+        .iter()
+        .position(|&rgb| opaque && rgb == rgba >> 8)
+        .map(|index| index as u8);
+    // A line's colour 0 to 7 paints its text in another shade: never the same pixels
+    let fills: Vec<u8> = plain.into_iter().chain(theme_fill).collect();
+    let lines: Vec<u8> = plain.into_iter().collect();
+
+    if fills.is_empty() && lines.is_empty() {
+        return Ok(());
+    }
+
+    let list = |ids: &[u8]| {
+        if ids.is_empty() {
+            "-1".to_owned()
+        } else {
+            ids.iter().map(u8::to_string).collect::<Vec<_>>().join(",")
+        }
+    };
+    let ids: Vec<i64> = connection
+        .prepare(&format!(
+            "SELECT id FROM brick WHERE {REGION} = ?1 AND (fill IN ({fills}) OR color IN ({lines})
+               OR stroke_color IN ({lines}) OR style_more <> '') ORDER BY id",
+            fills = list(&fills),
+            lines = list(&lines),
+        ))?
+        .query_map([region], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+
+    for id in ids {
+        let (fill, color, stroke, style): (u8, u8, Option<u8>, String) = connection.query_row(
+            "SELECT fill, color, stroke_color, style_more FROM brick WHERE id = ?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )?;
+        let fill = if fills.contains(&fill) { colour } else { fill };
+        let color = if lines.contains(&color) {
+            colour
+        } else {
+            color
+        };
+        let stroke = stroke.map(|stroke| {
+            if lines.contains(&stroke) {
+                colour
+            } else {
+                stroke
+            }
+        });
+        let mut look = parse_style(&style);
+        let swapped = plain.is_some_and(|plain| swap_paint(&mut look, plain, colour));
+        let style = if swapped { format_style(&look) } else { style };
+        let changed = connection.execute(
+            "UPDATE brick SET fill = ?2, color = ?3, stroke_color = ?4, style_more = ?5
+             WHERE id = ?1 AND (fill <> ?2 OR color <> ?3 OR stroke_color IS NOT ?4
+               OR style_more <> ?5)",
+            params![id, fill, color, stroke, style],
+        )?;
+
+        if changed > 0 {
+            log_as_it_is(connection, id)?;
+        }
+    }
+
+    if let Some(plain) = plain {
+        let arrows: Vec<i64> = connection
+            .prepare(&format!(
+                "SELECT id FROM arrow WHERE {ARROW_REGION} = ?1 AND color = ?2 ORDER BY id"
+            ))?
+            .query_map(params![region, plain], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+
+        for id in arrows {
+            connection.execute(
+                "UPDATE arrow SET color = ?2 WHERE id = ?1",
+                params![id, colour],
+            )?;
+            crate::arrows::log_arrow_as_it_is(connection, id)?;
+        }
+    }
+
+    Ok(())
+}
+
+// A look's colour `from` given `to` in its fills, gradients' stops and shadows; whether one was
+fn swap_paint(look: &mut StyleMore, from: u8, to: u8) -> bool {
+    let mut swapped = false;
+    let mut swap = |color: &mut u8| {
+        if *color == from {
+            *color = to;
+            swapped = true;
+        }
+    };
+
+    for fill in &mut look.fills {
+        match &mut fill.kind {
+            FillKind::Colour { color, .. } => swap(color),
+            FillKind::Linear { stops, .. } | FillKind::Radial { stops } => {
+                for stop in stops {
+                    swap(&mut stop.color);
+                }
+            }
+            FillKind::Picture { .. } => {}
+        }
+    }
+
+    for effect in &mut look.effects {
+        if let EffectKind::Drop(shade) | EffectKind::Inner(shade) = &mut effect.kind {
+            swap(&mut shade.color);
+        }
+    }
+
+    swapped
+}

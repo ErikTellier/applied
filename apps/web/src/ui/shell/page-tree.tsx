@@ -153,6 +153,8 @@ export interface PageTreeProps {
   onCommand?: ((command: ProjectCommand, path?: string) => void) | undefined;
   agentsOpen?: boolean;
   onAgents?: (() => void) | undefined;
+  /** The Variables panel opened or closed (docs/specs/variables-and-prefabs.md, item 10). */
+  onVariables?: (() => void) | undefined;
   onHide: () => void;
   searching?: number;
   onSearch: () => void;
@@ -208,6 +210,7 @@ export function PageTree({
   onCommand,
   agentsOpen = false,
   onAgents,
+  onVariables,
   onHide,
   searching = 0,
   onSearch,
@@ -1184,6 +1187,7 @@ export function PageTree({
             onCommand={onCommand}
             agentsOpen={agentsOpen}
             onAgents={onAgents}
+            onVariables={onVariables}
           />
           <p className="page-tree-save" aria-live="polite" data-state={save}>
             <span className="page-tree-dot" aria-hidden="true" />

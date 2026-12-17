@@ -2,7 +2,7 @@
 // Background, its Grid and the snap to it, its Colours, its Text styles, then what agents may do,
 // a press opening the Agents panel. Each change is given whole for its setting and is one step of
 // the history. page.tsx draws them between the page's facts and its frames.
-import { useRef, useState, type ReactElement } from 'react';
+import { useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { BOARD_BACKGROUND } from '@applied/contracts/chunk';
 import {
   FONT_FAMILIES,
@@ -123,20 +123,24 @@ const GRIDS: readonly IconChoice<number>[] = [
  *   - set:      called with the settings changed, each whole
  *   - agents:   what agents may do in the notebook, undefined while it is not known
  *   - onAgents: opens the Agents panel
+ *   - colours:  the Colours section the board gives (colours-section.tsx), in place of the page's
+ *               list alone (a panel drawn without a board)
  *
- * Returns: the sections Background, Grid, Colours, Text styles and Agents; the first two in
- *          Simplified
+ * Returns: the sections Background (and Light or Dark), Grid, Colours, Text styles and Agents;
+ *          in Simplified, the first two and the board's Colours section (its swatches alone)
  */
 export function PageSettingsSections({
   settings,
   set,
   agents,
   onAgents,
+  colours,
 }: {
   settings: PageSettings;
   set: (settings: Partial<PageSettings>) => void;
   agents?: AgentMode | undefined;
   onAgents: () => void;
+  colours?: ReactNode;
 }): ReactElement {
   const simplified = useSimplified();
 
@@ -144,6 +148,14 @@ export function PageSettingsSections({
     <>
       <Section title="Background">
         <BackgroundRow settings={settings} set={set} />
+        <Switch
+          label="Dark"
+          value={settings.dark}
+          tip="Colour variables take their dark values on this page"
+          set={(dark) => {
+            set({ dark });
+          }}
+        />
       </Section>
       <Section title="Grid">
         <Row>
@@ -178,9 +190,10 @@ export function PageSettingsSections({
           }}
         />
       </Section>
+      {colours}
       {!simplified && (
         <>
-          <Colours settings={settings} set={set} />
+          {colours === undefined && <Colours settings={settings} set={set} />}
           <TextStyles settings={settings} set={set} />
           <Section title="Agents">
             <div className="insp-row insp-switch-row">

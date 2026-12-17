@@ -91,6 +91,14 @@ async function reset(): Promise<void> {
       changes: drawn.map(({ id }) => ({ op: 'delete', id })),
     });
   }
+
+  // A page's colours and text styles are variables, kept once it is deleted (an undo gives them
+  // back): the next test's names would meet them
+  const { variables } = await api<{ variables: { id: number }[] }>('GET', '/v1/variables');
+
+  if (variables.length > 0) {
+    await api('POST', '/v1/variables', { delete: variables.map((variable) => variable.id) });
+  }
 }
 
 test.beforeEach(reset);
@@ -323,7 +331,7 @@ test('offers the page’s colours first, and sets a text style’s four values a
 
   // Added in the panel: a colour, then a text style, named as a person does
   await (await section(page, 'Colours')).getByRole('button', { name: 'Add a colour' }).click();
-  await typeInto(page, 'Colour name', 'Brand');
+  await typeInto(page, 'Variable name', 'Brand');
   const hex = inspector(page).getByRole('textbox', { name: 'Hex' });
   await hex.fill('#123456');
   await hex.press('Enter');
@@ -430,10 +438,11 @@ test('draws with the page’s colour picked in the bar of every tool', async ({ 
   await draw('a', 'Brand colour', 6);
   await close();
 
-  // Numbered once in the board's colours, whatever the tools that took it
+  // Numbered once in the board's colours, whatever the tools that took it: the row of the page's
+  // Brand, a variable (docs/specs/variables-and-prefabs.md)
   const [brand] = await query<{ id: number }>(
-    'SELECT id FROM colour WHERE rgba = ?1',
-    [0x123456ff],
+    'SELECT colour AS id FROM variable WHERE kind = 0 AND name LIKE ?1',
+    ['%/Brand'],
   );
   expect(brand).toBeDefined();
   const bricks = await query<{ fill: number; color: number }>(

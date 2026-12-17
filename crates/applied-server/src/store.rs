@@ -75,9 +75,12 @@ impl BoardState {
 // The last thumbnail's revision: a thumbnail baked again changes the description (its portals)
 const THUMB_REV_SQL: &str = "coalesce((SELECT max(rev) FROM inside_thumb), 0)";
 
-// The count of the board's own colours: a colour added changes the description
-// (docs/specs/free-values.md)
-const COLOURS_SQL: &str = "(SELECT count(*) FROM colour)";
+// The count of the board's own colours, and the revision of its variables: a colour added, or a
+// variable's value changed, changes the description (docs/specs/free-values.md,
+// docs/specs/variables-and-prefabs.md). A board holds fewer than 256 colours, so the two never
+// meet in one number.
+const COLOURS_SQL: &str =
+    "((SELECT count(*) FROM colour) + 256 * (SELECT variables_rev FROM board))";
 
 // The last change saved, counted from the logs: the last baked once they are emptied
 const SEQ_SQL: &str = "max(board.baked, coalesce((SELECT max(seq) FROM brick_change), 0),
@@ -415,6 +418,11 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
     body.insert(
         "colours".into(),
         crate::colours::colours_json(&transaction)?,
+    );
+    // The project's variables (docs/specs/variables-and-prefabs.md)
+    body.insert(
+        "variables".into(),
+        crate::variables::variables_json(&transaction)?,
     );
     let colours: i64 =
         transaction.query_row(&format!("SELECT {COLOURS_SQL}"), [], |row| row.get(0))?;
