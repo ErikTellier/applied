@@ -4,8 +4,9 @@
 //   it back from both; the menu's Copy look and Paste look with their keys;
 // - the inspector's fields counting: "*2", "+50", "50%" and "24*3+8" typed with two bricks of
 //   different sizes selected, each from its own value, one undo a step;
-// - the pipette of the colour picker, where the browser has no EyeDropper: a click on a brick of
-//   the board gives its colour to the brick selected;
+// - the pipette of the colour picker: the colour under the pointer is shown before it is taken, Escape
+//   gives up the pipette alone, and a click on a brick of the board gives its colour to the brick
+//   selected, a click on a letter the letter's;
 // - the rulers shown by Ctrl+Alt+R, a guide pulled out of the top ruler, kept with the page and read
 //   again after a reload, a brick moved snapping to it, the guide taken away on its ruler.
 // Each test deletes the bricks it made, and the board's page is left without guides.
@@ -167,10 +168,6 @@ test('counts in a field from each brick’s own value', async ({ page }) => {
 });
 
 test('takes a colour seen on the board with the pipette', async ({ page }) => {
-  // The browser's own pipette is a window of the system: the board's is used without it
-  await page.addInitScript(() => {
-    delete (window as unknown as { EyeDropper?: unknown }).EyeDropper;
-  });
   const corner = await emptyCorner();
   const painted = { ...brick(corner.x, corner.y, 200, 120, 'Painted'), fill: VIOLET };
   const plain = brick(corner.x + 280, corner.y, 160, 80, 'Plain');
@@ -182,10 +179,40 @@ test('takes a colour seen on the board with the pipette', async ({ page }) => {
     const card = inspector(page);
     await card.getByRole('button', { name: /^Fill: [0-9A-F]{6}, choose a colour$/u }).click();
     await card.getByRole('button', { name: 'Any fill' }).click();
-    await card.getByRole('button', { name: 'Pick a colour from the screen' }).click();
-    await expect(page.getByTestId('pipette-layer')).toBeVisible();
+    await card.getByRole('button', { name: 'Pick a colour in the window' }).click();
+    const layer = page.getByTestId('pipette-layer');
+    await expect(layer).toBeVisible();
     // Inside the painted brick, clear of its text and border
     const inside = onScreen(screen, painted.x + 20, painted.y + painted.height - 20);
+    await page.mouse.move(inside.x, inside.y);
+    const chip = page.getByTestId('pipette-preview').locator('.pipette-chip');
+    await expect(chip).toHaveCSS('background-color', 'rgb(236, 227, 255)');
+
+    // Escape gives up the pipette, the picker stays
+    await page.keyboard.press('Escape');
+    await expect(layer).toHaveCount(0);
+    const again = card.getByRole('button', { name: 'Pick a colour in the window' });
+    await expect(again).toBeVisible();
+    await again.click();
+
+    // A letter, which the browser draws over the canvas: darker than the fill somewhere along it
+    const middle = onScreen(screen, painted.x + painted.width / 2, painted.y + painted.height / 2);
+    const lightness: number[] = [];
+
+    for (let dx = -24; dx <= 24; dx += 2) {
+      await page.mouse.move(middle.x + dx, middle.y);
+      await page.evaluate(
+        () =>
+          new Promise((done) => {
+            requestAnimationFrame(() => requestAnimationFrame(done));
+          }),
+      );
+      const colour = await chip.evaluate((element) => getComputedStyle(element).backgroundColor);
+      lightness.push(Number(/\d+/u.exec(colour)?.[0]));
+    }
+
+    expect(Math.min(...lightness)).toBeLessThan(120);
+    expect(Math.max(...lightness)).toBe(236);
     await page.mouse.click(inside.x, inside.y);
     await expect(page.getByTestId('pipette-layer')).toHaveCount(0);
     await savedChanges(page);

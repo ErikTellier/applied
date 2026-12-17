@@ -5,14 +5,18 @@
 //   picker given another colour, every box drawn in it turns, no brick written;
 // - a screen recoloured: the selection's colours listed; its orange dragged to a red in the picker,
 //   the boxes follow while it is dragged, kept once it is let go, one step undone with Ctrl+Z;
-// - a dark page: Dark set in the page's panel, what uses a variable is drawn in its dark value.
+// - a dark page: Dark set in the page's panel, what uses a variable is drawn in its dark value;
+// - the pipette takes a variable, not its value (step 1, item 8): the one of the object pressed, even
+//   where another has the same value, and the one a swatch of the interface stands for, on a Dark
+//   page too; what took it then follows it.
 // Each test deletes the page it made with its bricks and the variables it made.
 import { INSIDE_ORIGIN, insideOrigin } from '@applied/contracts/brick';
 import { expect, test, type Page } from '@playwright/test';
 import { E2E } from '../servers.js';
 import { boardFrame, distance, pixelsOf, query, rgb, savedChanges } from '../support/board-view.js';
 import { inspector, section } from '../support/inspector.js';
-import type { Hooks } from '../support/test-bricks.js';
+import { readStats } from '../support/stats.js';
+import { onScreen, type Hooks, type Place } from '../support/test-bricks.js';
 
 test.setTimeout(60_000);
 
@@ -42,8 +46,8 @@ interface Listed {
   variables?: { id: number; name: string; colour?: number }[];
 }
 
-// Three boxes of 300 px side by side on a page, filled with a paint
-async function boxes(region: number, fill: number | string): Promise<void> {
+// Three boxes of 300 px side by side on a page, filled with a paint, or with one each
+async function boxes(region: number, fill: number | string | (number | string)[]): Promise<void> {
   const { version } = await api<Listed>('GET', '/v1/board');
   const { x, y } = insideOrigin(region);
   const changes = [0, 1, 2].map((at) => ({
@@ -54,7 +58,7 @@ async function boxes(region: number, fill: number | string): Promise<void> {
       y: y + 400,
       width: 300,
       height: 300,
-      fill,
+      fill: Array.isArray(fill) ? fill[at] : fill,
       border: 0,
       dashed: false,
       text: '',
@@ -225,5 +229,124 @@ test('draws a dark page in its variables’ dark values, kept after a reload', a
     .toBe(true);
 
   await open(page, id);
+  await expect.poll(async () => near(await middle(page), NIGHT)).toBe(true);
+});
+
+// The middle of one of the page's boxes on the screen
+async function boxAt(page: Page, region: number, at: number): Promise<Place> {
+  const { x, y } = insideOrigin(region);
+  const screen = { view: await readStats(page), size: await boardFrame(page) };
+  return onScreen(screen, x + 400 + at * 320 + 150, y + 550);
+}
+
+// The paints of the page's boxes as saved, from the left
+async function fillsOf(region: number): Promise<number[]> {
+  const rows = await query<{ fill: number }>('SELECT fill FROM brick WHERE x >= ?1 ORDER BY x', [
+    insideOrigin(region).x,
+  ]);
+  return rows.map((row) => row.fill);
+}
+
+// Two variables of the same value, and one with a dark value
+async function threeVariables(): Promise<Map<string, number>> {
+  const made = await api<{ variables: { name: string; colour: number }[] }>(
+    'POST',
+    '/v1/variables',
+    {
+      variables: [
+        { name: 'Brand', kind: 'colour', value: '#7C3AED' },
+        { name: 'Accent', kind: 'colour', value: '#7C3AED' },
+        { name: 'Surface', kind: 'colour', value: '#F97316', dark: '#1E1B4B' },
+      ],
+    },
+  );
+  return new Map(made.variables.map(({ name, colour }) => [name, colour]));
+}
+
+// The middle box selected, the picker of its fill opened and its pipette pressed
+async function pipette(page: Page, region: number): Promise<void> {
+  const middleBox = await boxAt(page, region, 1);
+  await page.mouse.click(middleBox.x, middleBox.y);
+  const card = inspector(page);
+  await card.getByRole('button', { name: /^Fill: [0-9A-F]{6}, choose a colour$/u }).click();
+  await card.getByRole('button', { name: 'Any fill' }).click();
+  await card.getByRole('button', { name: 'Pick a colour in the window' }).click();
+}
+
+test('takes the variable of the object under the pipette, then follows it', async ({ page }) => {
+  const { id, region } = await makeOwn();
+  const colours = await threeVariables();
+  const accent = colours.get('Accent') ?? 0;
+  await boxes(region, [accent, 3, '#16A34A']);
+  await open(page, id);
+  await page.addStyleTag({ content: '.stats { pointer-events: none; opacity: 0; }' });
+
+  // Accent's box pressed: Accent, though Brand is first and has the same value
+  await pipette(page, region);
+  const left = await boxAt(page, region, 0);
+  await page.mouse.move(left.x, left.y);
+  await expect(page.getByTestId('pipette-preview')).toHaveText('Accent');
+  await page.mouse.click(left.x, left.y);
+  await expect(page.getByTestId('pipette-layer')).toHaveCount(0);
+  await savedChanges(page);
+  expect((await fillsOf(region))[1]).toBe(accent);
+
+  // The picker stays open on what was taken, until Escape
+  await expect(inspector(page).getByRole('group', { name: 'Fill picker' })).toBeVisible();
+
+  // Linked: Accent changed, the box that took it turns
+  const listed = await api<Listed>('GET', '/v1/board');
+  const variable = listed.variables?.find((one) => one.name === 'Accent');
+  await api('POST', '/v1/variables', { variables: [{ id: variable?.id, value: '#16A34A' }] });
+  await expect.poll(async () => near(await middle(page), GREEN)).toBe(true);
+
+  // From the selection's Colours: its colour takes the variable's place too
+  await page.keyboard.press('Escape');
+  const right = await boxAt(page, region, 2);
+  await page.mouse.click(right.x, right.y);
+  const used = await section(page, 'Colours');
+  await used.getByRole('button', { name: /^16A34A, used/u }).click();
+  await inspector(page).getByRole('button', { name: 'Pick a colour in the window' }).click();
+  await page.mouse.click(left.x, left.y);
+  await savedChanges(page);
+  expect(await fillsOf(region)).toEqual([accent, accent, accent]);
+
+  // A swatch of the picker, which lies over the board: it is what is seen, not the board under it
+  await page.keyboard.press('Escape');
+  await page.locator('canvas').focus();
+  await page.keyboard.press('Escape');
+  await pipette(page, region);
+  const swatch = await inspector(page)
+    .getByRole('button', { name: 'Fill Surface', exact: true })
+    .boundingBox();
+  const host = await boardFrame(page);
+  expect(swatch).not.toBeNull();
+  const { x, y, width, height } = swatch ?? { x: 0, y: 0, width: 0, height: 0 };
+  expect(x + width).toBeLessThan(host.x + host.width);
+  expect(y).toBeGreaterThan(host.y);
+  await page.mouse.click(x + width / 2, y + height / 2);
+  await savedChanges(page);
+  expect((await fillsOf(region))[1]).toBe(colours.get('Surface'));
+});
+
+test('takes a variable with the pipette on a dark page, by what is seen there', async ({
+  page,
+}) => {
+  const { id, region } = await makeOwn();
+  const colours = await threeVariables();
+  await boxes(region, [colours.get('Surface') ?? 0, 3, '#1E1B4B']);
+  await api('PATCH', `/v1/pages/${String(id)}`, { dark: true });
+  await open(page, id);
+  await page.addStyleTag({ content: '.stats { pointer-events: none; opacity: 0; }' });
+
+  // A plain box of the colour Surface is drawn in on this page: Surface, known by its dark value
+  await pipette(page, region);
+  const right = await boxAt(page, region, 2);
+  // Clear of the picker, which lies over the box's top right
+  await page.mouse.move(right.x - 130, right.y + 120);
+  await expect(page.getByTestId('pipette-preview')).toHaveText('Surface');
+  await page.mouse.click(right.x - 130, right.y + 120);
+  await savedChanges(page);
+  expect((await fillsOf(region))[1]).toBe(colours.get('Surface'));
   await expect.poll(async () => near(await middle(page), NIGHT)).toBe(true);
 });

@@ -3,9 +3,10 @@
 // those in view alone, following its object; a press opens its card (its text, who wrote it and
 // when, its answers, a field to answer, Done, Delete); the card of a remark being written. These
 // are HTML over the canvas, never drawn by the engine: no chunk, preview, thumbnail nor Play shows
-// them, and a page without remarks runs no frame loop for them. In the page's inspector: the list
-// of the page's remarks, the open ones then those done, a press flying to one, the marks shown or
-// hidden in one press.
+// them, and a page without remarks runs no frame loop for them. While Play runs or the interface is
+// hidden, the layer is kept but not displayed, so that the card open and the text being written are
+// back as they were after. In the page's inspector: the list of the page's remarks, the open ones
+// then those done, a press flying to one, the marks shown or hidden in one press.
 import {
   useEffect,
   useRef,
@@ -42,7 +43,7 @@ const EDGE_PX = MARK_PX;
  */
 export type RemarkEngine = Pick<
   BoardEngine,
-  'remarks' | 'view' | 'viewport' | 'focus' | 'showRemark' | 'addRemark'
+  'remarks' | 'view' | 'viewport' | 'focus' | 'showRemark' | 'addRemark' | 'play'
 >;
 
 /**
@@ -106,25 +107,37 @@ const samePoint = (a: Point | undefined, b: Point | undefined): boolean =>
 /**
  * RemarkLayer
  *
- * Args:    engine: the board's (RemarkEngine)
+ * Args:    engine: the board's (RemarkEngine); hidden: whether the interface is hidden
  * Returns: the marks of the open remarks in view, the card of the one open and the card of the one
- *          being written, over the board; placed again at each frame while there is any
+ *          being written, over the board; placed again at each frame while there is any. Nothing is
+ *          displayed nor placed while the interface is hidden, nor in Play, even with the interface
+ *          shown again under it
  */
-export function RemarkLayer({ engine }: { engine: RemarkEngine }): ReactElement | null {
+export function RemarkLayer({
+  engine,
+  hidden,
+}: {
+  engine: RemarkEngine;
+  hidden: boolean;
+}): ReactElement | null {
   const store = engine.remarks;
   const state = useSyncExternalStore(store.subscribe, store.get);
+  const { playing } = useSyncExternalStore(engine.play.subscribe, engine.play.get);
+  const off = hidden || playing;
   const [placed, setPlaced] = useState<readonly Placed[]>([]);
   const [openAt, setOpenAt] = useState<Point | undefined>();
   const [draftAt, setDraftAt] = useState<Point | undefined>();
   const busy = state.remarks.length > 0 || state.draft !== undefined;
 
   useEffect(() => {
-    // A page without remarks runs no loop; what was placed before is not shown
-    if (!busy) {
+    // A page without remarks, or with them hidden, runs no loop; what was placed is not shown
+    if (!busy || off) {
       return undefined;
     }
 
     let frame = 0;
+    // What the layer holds from before it was hidden is out of date: the first frame sets all of it
+    let first = true;
     let last: readonly Placed[] = [];
     let lastOpen: Point | undefined;
     let lastDraft: Point | undefined;
@@ -157,7 +170,7 @@ export function RemarkLayer({ engine }: { engine: RemarkEngine }): ReactElement 
         }
       }
 
-      if (!samePlaced(next, last)) {
+      if (first || !samePlaced(next, last)) {
         last = next;
         setPlaced(next);
       }
@@ -168,7 +181,7 @@ export function RemarkLayer({ engine }: { engine: RemarkEngine }): ReactElement 
       const at = remark && store.pointOf(remark);
       const openPoint = at && screen(at, at.rank);
 
-      if (!samePoint(openPoint, lastOpen)) {
+      if (first || !samePoint(openPoint, lastOpen)) {
         lastOpen = openPoint;
         setOpenAt(openPoint);
       }
@@ -176,11 +189,12 @@ export function RemarkLayer({ engine }: { engine: RemarkEngine }): ReactElement 
       const draft = store.draftPoint();
       const draftPoint = draft && screen(draft, 0);
 
-      if (!samePoint(draftPoint, lastDraft)) {
+      if (first || !samePoint(draftPoint, lastDraft)) {
         lastDraft = draftPoint;
         setDraftAt(draftPoint);
       }
 
+      first = false;
       frame = requestAnimationFrame(place);
     };
 
@@ -189,7 +203,7 @@ export function RemarkLayer({ engine }: { engine: RemarkEngine }): ReactElement 
     return () => {
       cancelAnimationFrame(frame);
     };
-  }, [busy, engine, store]);
+  }, [busy, engine, off, store]);
 
   if (!busy) {
     return null;
@@ -199,8 +213,9 @@ export function RemarkLayer({ engine }: { engine: RemarkEngine }): ReactElement 
     state.open === undefined ? undefined : state.remarks.find((one) => one.id === state.open);
 
   return (
-    <div className="remark-layer" data-testid="remark-layer">
+    <div className="remark-layer" data-testid="remark-layer" hidden={off}>
       {state.shown &&
+        !off &&
         placed.map((mark) => (
           <button
             key={mark.id}

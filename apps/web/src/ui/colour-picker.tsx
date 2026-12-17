@@ -21,7 +21,7 @@ import type { Variable } from '../api/variables.js';
 import { boardPaints, COLOR_ROW, FILL_ROW } from '../board/palette-glsl.js';
 import { boardVariables, groupOf } from '../board/variables.js';
 import { usePageDesign } from './page-design.js';
-import { pickColour, takePicked } from './pipette.js';
+import { pickColour } from './pipette.js';
 
 // A colour as the picker edits it: hue (0 to 360), saturation and value (0 to 1), alpha (0 to 1)
 interface Hsva {
@@ -178,6 +178,7 @@ export function PageColours({
       aria-label={nameOf(name)}
       aria-pressed={value === variable.colour}
       title={`${variable.name} · ${hexOf(variable.rgba ?? 0).slice(1)}`}
+      data-paint={variable.colour}
       style={{ background: boardPaints.css(row, variable.colour ?? 0) }}
       onClick={() => {
         if (variable.colour !== undefined) {
@@ -288,6 +289,11 @@ export function CustomColours({
           name={name}
           start={value === 'mixed' ? 0x3366d6ff : boardPaints.rgba(row, value)}
           onApply={apply}
+          onVariable={(variable) => {
+            if (variable.colour !== undefined) {
+              onPick(variable.colour);
+            }
+          }}
         />
       )}
       {error !== undefined && (
@@ -304,8 +310,9 @@ export function CustomColours({
  *
  * Args:    name: what it colours; start: the colour it opens on; onApply: called with a colour once
  *          its choice is let go; onLive: called with each colour while it is dragged, to show it
- *          before it is kept (docs/specs/variables-and-prefabs.md, item 17); opaque: whether a
- *          colour has no opacity (a page's background)
+ *          before it is kept (docs/specs/variables-and-prefabs.md, item 17); onVariable: called with
+ *          the variable the pipette took, to follow it (item 8), left out where none can be followed;
+ *          opaque: whether a colour has no opacity (a page's background)
  * Returns: the picker: the square, the hue, the opacity, the hex and the pipette
  */
 export function ColourPicker({
@@ -313,12 +320,14 @@ export function ColourPicker({
   start,
   onApply: applied,
   onLive,
+  onVariable,
   opaque = false,
 }: {
   name: string;
   start: number;
   onApply: (rgba: number) => void;
   onLive?: ((rgba: number) => void) | undefined;
+  onVariable?: ((variable: Variable) => void) | undefined;
   opaque?: boolean;
 }): ReactElement {
   const onApply = (rgba: number): void => {
@@ -328,6 +337,7 @@ export function ColourPicker({
     const rgba = rgbaOf(next);
     onLive?.(opaque ? (rgba | 0xff) >>> 0 : rgba);
   };
+  const { page } = usePageDesign();
   const [colour, setColour] = useState<Hsva>(() => hsvaOf(start));
   const [typed, setTyped] = useState<string | undefined>(undefined);
   const square = useRef<HTMLDivElement>(null);
@@ -455,15 +465,19 @@ export function ColourPicker({
         <button
           type="button"
           className="colour-pipette"
-          aria-label="Pick a colour from the screen"
-          title="Pick a colour from the screen"
+          aria-label="Pick a colour in the window"
+          title="Pick a colour in the window"
           onClick={() => {
-            void pickColour().then((pick) => {
-              if (pick) {
+            void pickColour(onVariable && { page }).then((pick) => {
+              if (pick?.variable) {
+                // A variable has its own opacity
+                setColour(hsvaOf(boardPaints.rgba(FILL_ROW, pick.variable.colour ?? 0)));
+                onVariable?.(pick.variable);
+              } else if (pick) {
                 // Its opacity kept, as the hex keeps it
                 const taken = opaque ? pick.rgba : ((pick.rgba & ~0xff) | (rgba & 0xff)) >>> 0;
                 setColour(hsvaOf(taken));
-                takePicked({ ...pick, rgba: taken }, onApply);
+                onApply(taken);
               }
             });
           }}

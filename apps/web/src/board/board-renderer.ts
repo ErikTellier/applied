@@ -614,13 +614,15 @@ export class BoardRenderer {
   /**
    * pixelAt
    *
-   * Args:    point: a point of the board, in CSS pixels from its top-left corner
+   * Args:    point: a point of the board, in CSS pixels from its top-left corner; text: whether
+   *          what is there has a text, which the canvas lacks while the browser draws the texts
    * Returns: the colour drawn there, 0xRRGGBBFF, the board's own background where nothing is;
    *          undefined before the first frame or outside the canvas
-   * Purpose: the pipette where the browser has no EyeDropper (docs/specs/variables-and-prefabs.md,
-   *          item 8): the stage drawn and read in the same task, as the drawing buffer is not kept
+   * Purpose: the pipette (docs/specs/variables-and-prefabs.md, item 8): the stage drawn and read in
+   *          the same task, as the drawing buffer is not kept. Over a text the browser draws, the
+   *          GPU draws it for the read, then the frame without it, the one shown
    */
-  pixelAt(point: Point): number | undefined {
+  pixelAt(point: Point, text: boolean): number | undefined {
     const viewport = this.viewport;
 
     if (
@@ -633,7 +635,20 @@ export class BoardRenderer {
       return undefined;
     }
 
-    this.renderStage(viewport);
+    const lettered = text && this.htmlTexts?.mode === 'html';
+
+    if (lettered) {
+      this.gpuTexts = true;
+
+      try {
+        this.draw();
+      } finally {
+        this.gpuTexts = false;
+      }
+    } else {
+      this.renderStage(viewport);
+    }
+
     const context = this.gl.gl;
     const ratio = this.gl.resolution;
     const x = Math.floor(point.x * ratio);
@@ -641,6 +656,10 @@ export class BoardRenderer {
     const read = new Uint8Array(4);
     context.readPixels(x, y, 1, 1, context.RGBA, context.UNSIGNED_BYTE, read);
     const [r = 0, g = 0, b = 0, a = 0] = read;
+
+    if (lettered) {
+      this.draw();
+    }
 
     if (a === 0) {
       return ((this.background << 8) | 0xff) >>> 0;

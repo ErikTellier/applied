@@ -128,7 +128,8 @@ import {
   unavailableImage,
   uploadImage,
 } from './images.js';
-import { MAX_SELECTED } from './hit-test.js';
+import { arrowPaints, seenPaints } from './colour-usage.js';
+import { brickAt, frameInsideAt, MAX_SELECTED } from './hit-test.js';
 import { intersects, type Rect } from './rect.js';
 import type { History } from './history.js';
 import {
@@ -152,7 +153,7 @@ import { isPinProperty, pinEdits } from './pin-edits.js';
 import { BoardPlay } from './board-play.js';
 import { lookStateOf } from './look-state.js';
 import { mode } from '../ui/shell/mode.js';
-import { setBoardPixels } from '../ui/pipette.js';
+import { setPipetteBoard } from '../ui/pipette.js';
 import { arrowKeyOf, arrowTarget, isArrowKey } from './arrows.js';
 import {
   connectArrow,
@@ -231,6 +232,9 @@ export const ZOOM_STEP = 1.25;
 // "Zoom sur la sélection": the screen pixels kept around the selection, and the largest zoom
 const SELECTION_MARGIN_PX = 48;
 const SELECTION_MAX_SCALE = 4;
+
+// How near an arrow's line the pipette reads the arrow, in CSS pixels: on it, not near it
+const PIPETTE_REACH_PX = 1;
 
 // The room left around the selection by a frame drawn around it, in board units
 const FRAME_AROUND_MARGIN = 40;
@@ -563,10 +567,45 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   };
 
   const renderer = await BoardRenderer.create(host, board, onResize);
-  // The pipette's fallback reads the board's canvas (docs/specs/variables-and-prefabs.md, item 8)
-  setBoardPixels((clientX, clientY) => {
+  // The pipette reads the board's canvas (docs/specs/variables-and-prefabs.md, item 8) and the
+  // object seen at a point, for the variable it is linked to
+  const pipettePoint = (clientX: number, clientY: number): Point => {
     const box = host.getBoundingClientRect();
-    return renderer.pixelAt({ x: clientX - box.left, y: clientY - box.top });
+    return { x: clientX - box.left, y: clientY - box.top };
+  };
+  const seenAt = (point: Point): { arrow?: string | undefined; brick?: string | undefined } => {
+    const { x, y } = screenToBoard(view, renderer.viewport, point);
+    const arrow = renderer.editor.arrowAt(x, y, PIPETTE_REACH_PX / view.scale);
+    const source = renderer.hitSource;
+
+    return arrow === undefined
+      ? { brick: frameInsideAt(source, x, y) ?? brickAt(source, x, y)?.key }
+      : { arrow };
+  };
+  setPipetteBoard({
+    host,
+    pixelAt: (clientX, clientY) => {
+      const point = pipettePoint(clientX, clientY);
+      const { arrow, brick } = seenAt(point);
+      const text =
+        arrow === undefined
+          ? brick === undefined
+            ? undefined
+            : renderer.editor.fieldsOf(brick)?.text
+          : renderer.editor.arrowOf(arrow)?.text;
+      return renderer.pixelAt(point, text !== undefined && text !== '');
+    },
+    paintsAt: (clientX, clientY) => {
+      const { arrow, brick } = seenAt(pipettePoint(clientX, clientY));
+      const color = arrow === undefined ? undefined : renderer.editor.arrowOf(arrow)?.color;
+
+      if (color !== undefined) {
+        return arrowPaints(color);
+      }
+
+      const fields = brick === undefined ? undefined : renderer.editor.fieldsOf(brick);
+      return fields && seenPaints(fields);
+    },
   });
   const selection = renderer.selection;
   const creation = renderer.creation;
@@ -3909,6 +3948,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   // A remark started (docs/specs/variables-and-prefabs.md, item 43): on the object selected (the
   // one selected alone, else the first), else at the pointer, else at the view's centre
   const addRemark = (): void => {
+    // None in Play, which shows none (docs/specs/variables-and-prefabs.md, item 44)
+    if (play.get().playing) {
+      return;
+    }
+
     const [first] = selection.alone !== undefined ? [selection.alone] : [...selection.selected];
     const at = pointer
       ? screenToBoard(view, renderer.viewport, pointer.point)
@@ -4076,7 +4120,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
     // Shift+M: every remark's mark shown or hidden (docs/specs/variables-and-prefabs.md, item 44)
     if (pressed.shift && (letter === 'm' || pressed.code === 'KeyM')) {
-      remarks.toggleShown();
+      if (!play.get().playing) {
+        remarks.toggleShown();
+      }
+
       return true;
     }
 
@@ -4562,7 +4609,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       detach();
       tools.detach();
       rulerLayer?.destroy();
-      setBoardPixels(undefined);
+      setPipetteBoard(undefined);
       renderer.destroy();
     },
   };
