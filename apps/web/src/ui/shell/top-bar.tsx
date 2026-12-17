@@ -2,16 +2,16 @@
 // between the tree and the inspector, a thin quiet row that replaces the title bar and the ribbon's
 // fixed bar. Its left holds what moves between pages and through the history (Back, Forward, Undo,
 // Redo), its middle the path of the page shown (its folders, the pages above it, then its title,
-// the pages above clickable to open them). A panel hidden leaves its button at the end it was on,
-// the inspector the mode's switch too (docs/specs/layers-and-modes.md, item 11). Everything else lives next to what it acts on, or in Ctrl+K. A path too long
-// for the bar folds the names between its ends into "…", which lists them (docs/specs/top-bar-path.md,
+// the pages above clickable to open them). A panel hidden leaves its button at the end it was on
+// (docs/specs/layers-and-modes.md, item 11). Everything else lives next to what it acts on, or in
+// Ctrl+K. A path too long for the bar folds the names between its ends into "…", which lists them (docs/specs/top-bar-path.md,
 // page-tree-nesting.md).
 import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react';
 import { DEFAULT_PAGE_TITLE } from '@applied/contracts/title';
 import { BackIcon, ForwardIcon, ListsIcon, RedoIcon, UndoIcon } from '../icons.js';
 import { ListMenu } from '../list-menu.js';
 import { PageIcon } from '../page-icon.js';
-import { InspectorButton, ModeSwitch } from './panel-buttons.js';
+import { InspectorButton } from './panel-buttons.js';
 import { FolderIcon } from './tree-icons.js';
 import './top-bar.css';
 
@@ -94,10 +94,7 @@ export function TopBar(props: TopBarProps): ReactElement {
       />
       <span className="top-bar-space" />
       {!props.inspectorShown && (
-        <>
-          <ModeSwitch className="top-bar-button" />
-          <InspectorButton className="top-bar-button" shown={false} press={props.onInspector} />
-        </>
+        <InspectorButton className="top-bar-button" shown={false} press={props.onInspector} />
       )}
     </header>
   );

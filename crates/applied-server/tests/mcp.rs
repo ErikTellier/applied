@@ -384,6 +384,72 @@ fn leaves_a_change_the_person_made_since_and_locked_bricks_alone() {
 }
 
 #[test]
+fn leaves_what_a_locked_frame_holds_alone_and_puts_nothing_in_it() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        set_mode(&app, "write").await;
+        let drawn = ok(
+            &app,
+            "edit_whiteboard",
+            json!({ "page": 1, "changes": [
+                { "op": "add", "key": "outer", "kind": "frame", "x": 0, "y": 0, "width": 900, "height": 700 },
+                { "op": "add", "key": "held", "kind": "frame", "frame": "outer", "x": 100, "y": 100, "width": 500, "height": 400 },
+                { "op": "add", "key": "in", "frame": "held", "x": 150, "y": 150, "width": 160, "height": 80 },
+                { "op": "add", "key": "free", "frame": "outer", "x": 700, "y": 150, "width": 160, "height": 80 },
+            ] }),
+        )
+        .await;
+        let id = |key: &str| drawn["ids"][key].as_i64().expect("an id");
+        let version: i64 = board
+            .connect()
+            .query_row("SELECT version FROM board", [], |row| row.get(0))
+            .expect("a version");
+        let locked = common::post_changes(
+            &app,
+            &version.to_string(),
+            json!([{ "op": "update", "id": id("held"), "fields": { "locked": true } }]),
+        )
+        .await;
+        assert_eq!(locked.status, StatusCode::OK);
+
+        // A change and a delete of what it holds, left undone and said so
+        let edited = ok(
+            &app,
+            "edit_whiteboard",
+            json!({ "page": 1, "changes": [
+                { "op": "update", "id": id("in"), "text": "Changed" },
+                { "op": "delete", "id": id("in") },
+            ] }),
+        )
+        .await;
+        assert_eq!(edited["locked"], json!([id("in"), id("in")]));
+
+        let (failed, refused) = tool(
+            &app,
+            "edit_whiteboard",
+            json!({ "page": 1, "changes": [{ "op": "update", "id": id("free"), "frame": id("held") }] }),
+        )
+        .await;
+        assert!(
+            failed && refused.to_string().contains("locked"),
+            "{refused}"
+        );
+
+        // The frame around moved: the locked one stays, and what it holds with it
+        ok(
+            &app,
+            "edit_whiteboard",
+            json!({ "page": 1, "changes": [{ "op": "update", "id": id("outer"), "x": 50 }] }),
+        )
+        .await;
+        let read = ok(&app, "read_whiteboard", json!({ "page": 1 })).await;
+        let x = |key: &str| number(&brick(&read, &json!(id(key)))["x"]);
+        assert_eq!((x("held"), x("in"), x("free")), (100.0, 150.0, 750.0));
+    });
+}
+
+#[test]
 fn makes_renames_and_moves_pages_and_places_a_card() {
     let board = TempBoard::new();
 

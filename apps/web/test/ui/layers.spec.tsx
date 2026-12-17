@@ -88,6 +88,7 @@ async function opened(lists: Record<string, LayerRow[]>, total?: number) {
     selection: {
       selected,
       busy: false,
+      isLocked: (key: string) => bricks.get(key)?.['locked'] === true,
       hoverRow: vi.fn(),
       selectRows: (keys: string[]) => {
         selected.clear();

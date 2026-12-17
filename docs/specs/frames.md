@@ -238,3 +238,10 @@ title on 1 000 000`, key `frame-drag`): 1 000 bricks moved into a 2 000-unit fra
   its pixels), a drag by the title (the boxes wholly inside moved, one half out left, read again
   after a reload), a marquee inside (the boxes, not the frame), copy and paste (the contents
   shifted as the frame) and a delete by the border band with its undo.
+
+### Dragged from inside (2026-12-17)
+
+A selected frame is moved by a drag that starts anywhere inside it: on what it holds, at any depth, or on
+an empty place. Before, the press selected the brick under the pointer and moved it alone, so a frame
+picked in the layers could only be moved by its border or its title. A click still selects what is under
+the pointer; Shift and a drag draws a marquee inside; a frame that is not selected changes nothing.

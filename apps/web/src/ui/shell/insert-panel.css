@@ -21,6 +21,7 @@
 /* The header and the foot go to the panel's edges */
 .shell-insert .shell-insp-head {
   margin: 0 -16px;
+  padding: 0 8px;
 }
 
 .shell-insert .icon-count {

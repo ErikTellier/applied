@@ -47,7 +47,7 @@ export const CLIP_ROW = 512;
 const PLACE = 8;
 
 // The deepest frames nest (the server's MAX_FRAME_DEPTH), past which a chain is not followed
-const MAX_DEPTH = 1_000;
+export const MAX_DEPTH = 1_000;
 
 // The sides of a slot that holds no point, in board units: no pixel is near its outline at any zoom
 const NO_SIDE = -1e9;

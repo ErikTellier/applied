@@ -310,8 +310,8 @@ impl<'c> Tree<'c> {
     /// carry
     ///
     /// Args:    id: a frame's, just moved; dx, dy: how far; except: bricks left where they are
-    /// Returns: once what it holds has followed it, but the locked bricks, which stay
-    ///          (docs/specs/lock.md)
+    /// Returns: once what it holds has followed it, but the locked bricks, which stay, as does what
+    ///          a locked frame holds (docs/specs/lock.md)
     pub fn carry(
         &mut self,
         id: i64,
@@ -319,13 +319,21 @@ impl<'c> Tree<'c> {
         dy: f64,
         except: &BTreeSet<i64>,
     ) -> Result<(), ToolError> {
+        let mut staying: BTreeSet<i64> = BTreeSet::new();
+
+        // A frame comes before what it holds
         for inner in self.contents(id, except)? {
-            if !self.brick(inner)?.is_some_and(|brick| brick.locked) {
-                self.change(inner, |brick| {
-                    brick.x += dx;
-                    brick.y += dy;
-                })?;
+            let locked = self.brick(inner)?.is_some_and(|brick| brick.locked);
+
+            if locked || self.parent(inner)?.is_some_and(|at| staying.contains(&at)) {
+                staying.insert(inner);
+                continue;
             }
+
+            self.change(inner, |brick| {
+                brick.x += dx;
+                brick.y += dy;
+            })?;
         }
 
         Ok(())

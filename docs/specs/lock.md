@@ -39,8 +39,8 @@ It costs one bit per brick in the chunk.
      the inspector shows its name, "locked", Unlock, Duplicate (Delete greyed);
    - shows a small padlock at its top-right corner while the pointer is over it;
    - can still be copied (the copy is not locked), have arrows drawn to it, and take an order.
-3. **Groups and frames:** a locked group is locked whole; a locked frame does not move, but what
-   lies inside it can still be worked on, and is not carried by the frame (it does not move).
+3. **Groups and frames:** a locked group is locked whole; a locked frame is locked with all it holds,
+   at any depth (changed on 2026-12-17: what lay inside could be worked on before).
 4. **Arrows** can be locked as bricks are: a locked arrow keeps its ends and bends.
 
 ## Technical requirements and design
@@ -134,3 +134,20 @@ Approved by the user on 2026-12-10, with the choices of the open questions as pr
 - **History:** an undo or a redo skips the changes that would touch a locked object other than its
   lock or its order, and applies the rest, rather than stopping at that object: the board and the
   server still agree. The lock itself is undone and redone as any field.
+
+### A frame locks what it holds (2026-12-17)
+
+Asked by the user, who locked a layer and could still move what was in it.
+
+- **The lock is read, not written:** only the frame's own `locked` is set. A brick is locked when it or a
+  frame around it is (`BoardEditor.locks`), so unlocking the frame gives back the locks its children had.
+  An arrow is locked too when both its ends are on bricks that locked frames hold.
+- **Unlock on an object inside** (its card, Ctrl+Shift+L) unlocks the frames that keep it locked as well.
+- **The layers:** the padlock of a row locked by its frame stays shown, fainter. A press on it locks that
+  object on its own.
+- **A locked frame takes nothing in:** a brick dropped over it, or its row on the frame's, stays where its
+  parent was. What it holds keeps its place when a frame around it moves or is laid out again.
+- **The agents** are held to the same rule: a change to what a locked frame holds is left undone and said
+  so, and adding to it is refused.
+- **The server** still refuses a page's changes by the object's own lock alone. The page checks the
+  frames: a batch may unlock a frame and change what it holds in any order.

@@ -137,6 +137,10 @@
   display: flex;
 }
 
+.layers-flags .layers-held {
+  opacity: 0.4;
+}
+
 .layers-flags svg {
   width: 14px;
   height: 14px;

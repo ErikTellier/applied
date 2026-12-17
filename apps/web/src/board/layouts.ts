@@ -1158,8 +1158,8 @@ class Batch {
     return found;
   }
 
-  // What a frame holds, at any depth, moved with it, but the locked bricks, which stay
-  // (docs/specs/lock.md)
+  // What a frame holds, at any depth, moved with it, but the locked bricks, which stay, as does
+  // what a locked frame holds (docs/specs/lock.md)
   private carry(frame: string, dx: number, dy: number): void {
     const left = this.childrenOf(frame);
     const seen = new Set<string>([frame]);
@@ -1168,14 +1168,12 @@ class Batch {
       const now = seen.has(key) ? undefined : this.stateOf(key);
       seen.add(key);
 
-      if (!now) {
+      if (!now || now.locked) {
         continue;
       }
 
-      if (!now.locked) {
-        this.remember(key, now);
-        this.states.set(key, { ...now, x: now.x + dx, y: now.y + dy });
-      }
+      this.remember(key, now);
+      this.states.set(key, { ...now, x: now.x + dx, y: now.y + dy });
 
       if (now.shape === SHAPE_FRAME) {
         left.push(...this.childrenOf(key));

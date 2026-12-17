@@ -65,6 +65,8 @@ export interface Shown {
   text: string;
   hidden: boolean;
   locked: boolean;
+  /** Locked by a frame that holds it, not on its own (docs/specs/lock.md). */
+  held: boolean;
 }
 
 // The bricks above a place read to find a free order there, more than any shift goes through
@@ -122,6 +124,7 @@ export class LayerActions {
       text: ('text' in row ? row.text : undefined) ?? '',
       hidden: row.hidden === true,
       locked: row.locked === true,
+      held: false,
     };
     const held = this.keysOf(at).flatMap((key) => this.fieldsOf(key) ?? []);
     const [first] = held;
@@ -130,9 +133,11 @@ export class LayerActions {
       return read;
     }
 
+    const locked = held.every((fields) => fields.locked);
     const flags = {
       hidden: held.every((fields) => fields.hidden === true),
-      locked: held.every((fields) => fields.locked),
+      locked,
+      held: !locked && this.keysOf(at).every((key) => this.engine.selection.isLocked(key)),
     };
 
     if ('group' in row) {
@@ -338,8 +343,13 @@ export class LayerActions {
       ),
     ]);
 
-    // A frame does not go in itself
-    if (frame !== undefined && keys.has(frame)) {
+    // A frame does not go in itself, and a locked one takes nothing in (docs/specs/lock.md)
+    if (
+      frame !== undefined &&
+      (keys.has(frame) ||
+        (this.engine.selection.isLocked(frame) &&
+          roots.some(({ key }) => editor.frameOf(key) !== frame)))
+    ) {
       return false;
     }
 

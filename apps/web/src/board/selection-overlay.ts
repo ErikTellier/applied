@@ -397,7 +397,7 @@ export class SelectionOverlay {
       haloShape(shapes, halo, hovered, rect, ratio);
 
       // A locked brick: a padlock at its top-right corner (docs/specs/lock.md)
-      if (hovered.locked) {
+      if (selection.hovered !== undefined && selection.isLocked(selection.hovered)) {
         const turned = turnedBox(hovered);
         this.padlock(boardToScreen(view, viewport, { x: turned.maxX, y: turned.minY }));
       }

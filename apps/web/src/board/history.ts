@@ -333,6 +333,14 @@ export class History implements SelectionEditor {
     return this.editor.hides?.(key) ?? false;
   }
 
+  locks(key: string): boolean | undefined {
+    return this.editor.locks?.(key);
+  }
+
+  lockHolders(key: string): string[] | undefined {
+    return this.editor.lockHolders?.(key);
+  }
+
   childrenOf(frame: string): string[] {
     return this.editor.childrenOf?.(frame) ?? [];
   }

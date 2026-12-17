@@ -214,3 +214,50 @@ test('drags rows: the order, a slot of a layout, into a frame, each undone', asy
     await remove(page, [...ids.values()]);
   }
 });
+
+test('locks a frame with what it holds, then drags it whole from inside it', async ({ page }) => {
+  const corner = await emptyCorner();
+  const ids = await create(page, [
+    brick(corner.x, corner.y, 500, 300, 'Stack', SHAPE_FRAME),
+    brick(corner.x + 40, corner.y + 60, 160, 80, 'Top card'),
+    brick(corner.x + 280, corner.y + 160, 160, 80, 'Low card'),
+  ]);
+  const padlock = (name: string, word: string): Locator =>
+    rowOf(page, name).getByRole('button', { name: `${word} ${name}` });
+
+  try {
+    const screen = await viewAt(page, corner.x + 250, corner.y + 250);
+    await clearLayers(page);
+    const before = await saved(ids);
+    const drag = async (): Promise<void> => {
+      const from = onScreen(screen, corner.x + 120, corner.y + 100);
+      await page.mouse.move(from.x, from.y);
+      await page.mouse.down();
+      await page.mouse.move(from.x, from.y + 150, { steps: 8 });
+      await page.mouse.up();
+      await savedChanges(page);
+    };
+
+    // Locked by its row: its cards show it, and a drag from one moves nothing
+    await rowOf(page, 'Stack').getByRole('button', { name: 'Unfold Stack' }).click();
+    await rowOf(page, 'Stack').hover();
+    await padlock('Stack', 'Lock').click();
+    await savedChanges(page);
+    await page.mouse.move(0, 0);
+    await expect(padlock('Top card', 'Lock')).toBeVisible();
+    await drag();
+    expect(await saved(ids)).toEqual(before);
+
+    // Unlocked and selected by its row: a drag from a card takes the whole
+    await padlock('Stack', 'Unlock').click();
+    await savedChanges(page);
+    await rowOf(page, 'Stack').click();
+    await drag();
+    const after = await saved(ids);
+    for (const name of ids.keys()) {
+      expect(after[name]?.y).toBe((before[name]?.y ?? 0) + 150);
+    }
+  } finally {
+    await remove(page, [...ids.values()]);
+  }
+});
