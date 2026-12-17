@@ -33,6 +33,7 @@ import {
   recolourEdits,
   type PaintKey,
   type PaintUse,
+  type SeenPaints,
   type Painted,
   type PaintedArrow,
 } from './colour-usage.js';
@@ -40,7 +41,7 @@ import { arrowKeyOf } from './arrows.js';
 import type { EditChange } from './board-editor.js';
 import type { Undoable } from './history.js';
 import { keyOf } from './live-layer.js';
-import { boardPaints, COLOR_ROW, FILL_ROW } from './palette-glsl.js';
+import { boardPaints, COLOR_ROW, FILL_ROW, TEXT_ROW, type BoardPaints } from './palette-glsl.js';
 
 /**
  * VariablesList
@@ -156,6 +157,49 @@ export function freeVariableName(wanted: string, taken: readonly Variable[]): st
   }
 
   return name;
+}
+
+/**
+ * variablePicked
+ *
+ * Args:    seen: the colour the pipette took, 0xRRGGBBFF, and the colours of the object seen where
+ *          it was read, when the point is known; variables: the project's; board: the page shown
+ *          and the palette, which gives each variable's value as drawn (its dark one on a Dark page)
+ * Returns: the variable to take (docs/specs/variables-and-prefabs.md, item 8), undefined for a plain
+ *          colour. The object's first: its variable drawn in that colour, else its body's when the
+ *          colour is none of its own (an edge smoothed, an opacity). Then the one whose value it is;
+ *          of several with the same value, the page's own before the others, in the list's order,
+ *          as the pickers show them.
+ */
+export function variablePicked(
+  seen: { rgba: number; object?: SeenPaints | undefined },
+  variables: readonly Variable[],
+  board: { page: number | undefined; paints: Pick<BoardPaints, 'rgba'> },
+): Variable | undefined {
+  const { rgba, object } = seen;
+  const ofPaint = ({ paint, row }: PaintKey): Variable | undefined =>
+    row === 'own' ? variables.find((variable) => variable.colour === paint) : undefined;
+  const drawn = ({ paint, row }: PaintKey): boolean =>
+    row === 'color'
+      ? // A line's colour is read darker by a text
+        board.paints.rgba(COLOR_ROW, paint) === rgba || board.paints.rgba(TEXT_ROW, paint) === rgba
+      : board.paints.rgba(FILL_ROW, paint) === rgba;
+
+  if (object) {
+    const exact = object.paints.filter(drawn);
+    const linked =
+      exact.map(ofPaint).find((variable) => variable !== undefined) ??
+      (exact.length === 0 && object.body ? ofPaint(object.body) : undefined);
+
+    if (linked) {
+      return linked;
+    }
+  }
+
+  const same = variables.filter(
+    ({ colour }) => colour !== undefined && drawn({ paint: colour, row: 'own' }),
+  );
+  return same.find(({ page }) => page !== undefined && page === board.page) ?? same[0];
 }
 
 /**

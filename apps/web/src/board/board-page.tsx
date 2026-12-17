@@ -973,7 +973,7 @@ function Shell({
             {/* Play's bar (docs/specs/variables-and-prefabs.md, item 34) */}
             {engine && <PlayBar play={engine.play} />}
             {/* The remarks' marks and cards (docs/specs/variables-and-prefabs.md, step 7) */}
-            {engine && !hidden && <RemarkLayer engine={engine} />}
+            {engine && <RemarkLayer engine={engine} hidden={hidden} />}
             {engine && shell && (
               <ZoomMenu
                 zoom={shell.zoom}

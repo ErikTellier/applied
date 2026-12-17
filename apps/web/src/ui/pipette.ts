@@ -2,39 +2,49 @@
 // window taken. Where the browser has the EyeDropper API (Chrome, Edge and the desktop app's
 // WebView2), the system's own pipette is opened, which reads the whole screen. Elsewhere the next
 // click is read: on the board, the pixel the board's canvas draws there (the engine gives its
-// reader to `setBoardPixels`); off it, the colour of the element under the pointer. Escape gives up.
+// reader to `setPipetteBoard`); off it, the colour of the element under the pointer. Escape gives up.
 //
-// HOOK FOR THE VARIABLES (step 2, "on a linked object it takes the variable"): every colour the
-// pipette takes goes through `takePicked`, with the point it was read at when one is known (the
-// fallback's click; the EyeDropper gives none). Resolving it to a variable belongs there: the
-// variable linked on the object under `pick.at`, or else the variable whose value is `pick.rgba`.
+// On a linked object it takes the variable, not its value: every colour taken goes through
+// `takePicked`, with the colours of the object it was read on when the point is known (the
+// fallback's click; the EyeDropper gives none, and the variable is then known by its value alone).
 import { parseHex } from '@applied/contracts/brick';
+import type { Variable } from '../api/variables.js';
+import type { SeenPaints } from '../board/colour-usage.js';
+import { boardPaints } from '../board/palette-glsl.js';
+import { boardVariables, variablePicked } from '../board/variables.js';
 
 /**
  * PipettePick
  *
- * Usage:  a colour the pipette took: its value, 0xRRGGBBFF, and the point of the window it was read
- *         at (CSS pixels of the window), when known.
+ * Usage:  a colour the pipette took: its value, 0xRRGGBBFF, and the colours of the board's object it
+ *         was read on, when known.
  */
 export interface PipettePick {
   rgba: number;
-  at?: { x: number; y: number } | undefined;
+  object?: SeenPaints | undefined;
 }
 
-// The board's pixel reader, given by the engine running: a point of the window in, a colour out
-type PixelReader = (clientX: number, clientY: number) => number | undefined;
+/**
+ * PipetteBoard
+ *
+ * Usage:  what the engine running reads at a point of the window (its CSS pixels): the colour drawn
+ *         there, and the colours of the object seen there, undefined where there is none.
+ */
+export interface PipetteBoard {
+  pixelAt: (clientX: number, clientY: number) => number | undefined;
+  paintsAt: (clientX: number, clientY: number) => SeenPaints | undefined;
+}
 
-let boardPixels: PixelReader | undefined;
+let board: PipetteBoard | undefined;
 
 /**
- * setBoardPixels
+ * setPipetteBoard
  *
- * Args:    reader: what reads the board's colour at a point of the window, undefined when the board
- *          stops
- * Purpose: the pipette's fallback reads the board's canvas through it
+ * Args:    reader: what reads the board at a point of the window, undefined when the board stops
+ * Purpose: the pipette's fallback reads the board's canvas and its objects through it
  */
-export function setBoardPixels(reader: PixelReader | undefined): void {
-  boardPixels = reader;
+export function setPipetteBoard(reader: PipetteBoard | undefined): void {
+  board = reader;
 }
 
 // The EyeDropper API, as Chromium has it
@@ -73,12 +83,26 @@ export async function pickColour(): Promise<PipettePick | undefined> {
 /**
  * takePicked
  *
- * Args:    pick: a colour the pipette took; apply: what puts a colour on the selection
- * Purpose: the one place a picked colour goes through (see the hook above): today its value,
+ * Args:    pick: a colour the pipette took; page: the page shown; apply: what puts a colour on what
+ *          is edited; follow: what links it to a variable, left out where none can be (a variable's
+ *          own value, a page's background)
+ * Purpose: the one place a picked colour goes through: the variable it is, followed, else its value,
  *          applied as any colour of the picker is
  */
-export function takePicked(pick: PipettePick, apply: (rgba: number) => void): void {
-  apply(pick.rgba);
+export function takePicked(
+  pick: PipettePick,
+  page: number | undefined,
+  apply: (rgba: number) => void,
+  follow?: (variable: Variable) => void,
+): void {
+  const variable =
+    follow && variablePicked(pick, boardVariables.all(), { page, paints: boardPaints });
+
+  if (variable) {
+    follow(variable);
+  } else {
+    apply(pick.rgba);
+  }
 }
 
 // The next click of the window read: a layer over everything, a crosshair, Escape to give up
@@ -94,6 +118,7 @@ function clickedColour(): Promise<PipettePick | undefined> {
     });
     const done = (pick: PipettePick | undefined): void => {
       layer.remove();
+      window.removeEventListener('pointerdown', onPress, true);
       window.removeEventListener('keydown', onKey, true);
       resolve(pick);
     };
@@ -104,15 +129,25 @@ function clickedColour(): Promise<PipettePick | undefined> {
         done(undefined);
       }
     };
-    layer.addEventListener('pointerdown', (event) => {
+    // Caught at the window, before the panels that close on a press outside them: the picker stays
+    // open, as it does with the browser's own pipette, and its swatches may be read too
+    const onPress = (event: PointerEvent): void => {
       event.preventDefault();
       event.stopPropagation();
-      const at = { x: event.clientX, y: event.clientY };
+      const { clientX: x, clientY: y } = event;
       // The layer out of the way, to read what lies under it
       layer.style.pointerEvents = 'none';
-      const rgba = boardPixels?.(at.x, at.y) ?? elementColour(at.x, at.y);
-      done(rgba === undefined ? undefined : { rgba, at });
-    });
+      const drawn = board?.pixelAt(x, y);
+
+      if (drawn !== undefined) {
+        done({ rgba: drawn, object: board?.paintsAt(x, y) });
+        return;
+      }
+
+      const rgba = elementColour(x, y);
+      done(rgba === undefined ? undefined : { rgba });
+    };
+    window.addEventListener('pointerdown', onPress, true);
     window.addEventListener('keydown', onKey, true);
     document.body.append(layer);
   });

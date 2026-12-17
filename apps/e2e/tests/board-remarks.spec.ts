@@ -4,8 +4,11 @@
 // - ten remarks on a screen are read by an agent with the objects they are on, each answered and
 //   marked done: their marks go within the poll;
 // - after a reload, the page's inspector lists them under Done, a press flies to one and opens its
-//   card with the agent's answer; Shift+M hides and shows the marks.
+//   card with the agent's answer; Shift+M hides and shows the marks;
+// - Play shows no remark and its keys do nothing to them there; closed, the marks, the card open and
+//   the text being written are back as they were (items 34, 35 and 44).
 // Works left of the board, where it is empty, and deletes what it made.
+import { SHAPE_FRAME } from '@applied/contracts/brick';
 import { expect, test, type Page } from '@playwright/test';
 import { E2E } from '../servers.js';
 import { query, savedChanges, viewAt } from '../support/board-view.js';
@@ -241,5 +244,80 @@ test('a remark goes with its box when deleted, comes back with Ctrl+Z, and is co
       page,
       made.map((row) => row.id),
     );
+  }
+});
+
+test('Play shows no remark, its keys leave them alone, and they come back as they were', async ({
+  page,
+}) => {
+  const corner = await emptyCorner();
+  const phone = { ...brick(corner.x, corner.y, 300, 400, 'Remark phone', SHAPE_FRAME), fill: 0 };
+  const ids = await create(page, [phone]);
+  const id = ids.get('Remark phone') ?? 0;
+  const layer = page.locator('canvas.play-layer');
+  const drafts = page.getByRole('dialog', { name: 'New remark' });
+  const cards = page.getByRole('dialog', { name: 'Remark', exact: true });
+  // Play started by its button, the remarks' keys pressed on its layer, then on the board under
+  // it, which has the keyboard once a link led to another page
+  const played = async (): Promise<void> => {
+    await page.getByRole('button', { name: /^Play/u }).click();
+    await expect(layer).toBeVisible();
+
+    for (const under of [false, true]) {
+      if (under) {
+        await page.locator('canvas:not(.play-layer)').first().focus();
+      }
+
+      await page.keyboard.press('Shift+M');
+      await page.keyboard.press('Control+Alt+M');
+      await expect(marks(page)).toHaveCount(0);
+      await expect(drafts).toBeHidden();
+      await expect(cards).toBeHidden();
+    }
+
+    // The interface shown again from under Play's layer brings no remark back on it
+    await page.keyboard.press('Control+Backslash');
+    await expect(page.getByRole('button', { name: /^Play/u })).toBeVisible();
+    await expect(marks(page)).toHaveCount(0);
+    await layer.focus();
+    await page.keyboard.press('Escape');
+    await expect(layer).toHaveCount(0);
+  };
+
+  try {
+    await remark(id, 'Scrolls');
+    await viewAt(page, corner.x + 150, corner.y + 200);
+    await page.addStyleTag({ content: '.stats { pointer-events: none; opacity: 0; }' });
+    await expect(marks(page)).toHaveCount(1);
+
+    // Shown before: shown after, no remark started
+    await played();
+    await expect(marks(page)).toHaveCount(1);
+    await expect(drafts).toBeHidden();
+
+    // Hidden before: hidden after
+    await page.keyboard.press('Shift+M');
+    await expect(marks(page)).toHaveCount(0);
+    await played();
+    await expect(drafts).toBeHidden();
+    await expect(marks(page)).toHaveCount(0);
+    await page.keyboard.press('Shift+M');
+    await expect(marks(page)).toHaveCount(1);
+
+    // A card open before: open after
+    await marks(page).first().click();
+    await expect(cards).toBeVisible();
+    await played();
+    await expect(cards).toBeVisible();
+    await cards.getByRole('button', { name: 'Close' }).click();
+
+    // A remark half written before: its text kept
+    await page.keyboard.press('Control+Alt+M');
+    await drafts.getByRole('textbox', { name: 'Remark' }).fill('Half wri');
+    await played();
+    await expect(drafts.getByRole('textbox', { name: 'Remark' })).toHaveValue('Half wri');
+    await drafts.getByRole('button', { name: 'Cancel' }).click();
+  } finally {
+    await remove(page, [id]);
   }
 });
