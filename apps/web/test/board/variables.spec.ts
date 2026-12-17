@@ -18,7 +18,6 @@ import { newBrick } from '../../src/board/creation.js';
 import { BoardPaints, COLOR_ROW, FILL_ROW } from '../../src/board/palette-glsl.js';
 import { freeVariableName, groupOf, variablePicked } from '../../src/board/variables.js';
 import { colourRows } from '../../src/ui/inspector/colours-section.js';
-import { groupsOf } from '../../src/ui/variables-panel.js';
 
 const ORANGE = 12;
 const BRAND = 0x7c3aedff;
@@ -173,14 +172,6 @@ describe('names and groups', () => {
     expect(freeVariableName('Colour', [variable(1, 'Colour'), variable(2, 'Colour 2')])).toBe(
       'Colour 3',
     );
-    expect(
-      groupsOf([variable(1, 'Brand/Main'), variable(2, 'Radius'), variable(3, 'Brand/Soft')]).map(
-        ([group, list]) => [group, list.map((one) => one.id)],
-      ),
-    ).toEqual([
-      ['Brand', [1, 3]],
-      ['', [2]],
-    ]);
   });
 });
 

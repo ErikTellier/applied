@@ -1697,6 +1697,31 @@ button.notebook-fold:hover {
   display: none;
 }
 
+/* A question asked over the board: no variables page yet, one offered (variables-pages.md, 15) */
+.board-notice.board-offer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  pointer-events: auto;
+  z-index: 5;
+}
+
+.board-offer button {
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md, 8px);
+  background: var(--color-surface);
+  font: inherit;
+  cursor: pointer;
+}
+
+.board-offer button:first-of-type {
+  border-color: transparent;
+  background: var(--color-accent, #2563eb);
+  color: #fff;
+}
+
 /* A short message, such as a file refused */
 .board-notice {
   position: absolute;
@@ -2393,101 +2418,6 @@ button.notebook-fold:hover {
 
 /* The Variables panel (docs/specs/variables-and-prefabs.md, item 10): the agents' panel's frame,
    a line a variable, its count a button selecting what uses it */
-.variables-panel {
-  width: 320px;
-}
-
-.variables-panel-add {
-  display: flex;
-  gap: 6px;
-}
-
-.variables-panel-group ul {
-  margin: 4px 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.variables-panel-row {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.variables-panel-value {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  padding: 4px 6px;
-  font: inherit;
-  color: inherit;
-  text-align: left;
-  border: 0;
-  border-radius: var(--radius-sm, 4px);
-  background: none;
-  cursor: pointer;
-}
-
-.variables-panel-value:hover,
-.variables-panel-count:hover {
-  background: var(--color-hover, rgba(0, 0, 0, 0.05));
-}
-
-.variables-panel-kind {
-  width: 16px;
-  font-size: 11px;
-  text-align: center;
-  color: var(--color-muted);
-}
-
-.variables-panel-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.variables-panel-note {
-  margin-left: auto;
-  color: var(--color-muted);
-  white-space: nowrap;
-}
-
-.variables-panel-count {
-  min-width: 28px;
-  padding: 4px 6px;
-  font: inherit;
-  color: var(--color-muted);
-  border: 0;
-  border-radius: var(--radius-sm, 4px);
-  background: none;
-  cursor: pointer;
-}
-
-.variables-panel-edit {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 6px 6px 10px 30px;
-}
-
-.variables-panel-field,
-.variables-panel-dark {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.variables-panel-field input {
-  flex: 1;
-  min-width: 0;
-  padding: 4px 6px;
-  font: inherit;
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-sm, 4px);
-}
-
 /* The inspector's Colours section in Advanced: a line a colour, its name and its count */
 .insp-colour-rows {
   display: flex;
@@ -2539,6 +2469,19 @@ button.notebook-fold:hover {
   flex-direction: column;
   gap: 6px;
   margin-top: 8px;
+}
+
+.insp-variable-home {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.insp-variable-home select {
+  flex: 1;
+  min-width: 0;
 }
 
 .insp-link {

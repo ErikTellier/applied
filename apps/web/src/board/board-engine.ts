@@ -195,6 +195,7 @@ import {
   type Notebook,
   type NotebookOrder,
   type NotebookPage,
+  type PageKind,
   type PageSettings,
   type PageTextStyle,
 } from '../api/notebook.js';
@@ -483,6 +484,18 @@ export interface BoardEngine {
 }
 
 /**
+ * NewPageOptions
+ *
+ * Usage:  a new page's kind (a whiteboard when not given), its title ("Untitled page" when not
+ * given), and whether it goes first in its section rather than at its end.
+ */
+export interface NewPageOptions {
+  kind?: PageKind;
+  title?: string;
+  first?: boolean;
+}
+
+/**
  * NotebookActions
  *
  * Usage:  what the lists, the page header and the keys do to the notebook (docs/specs/
@@ -492,7 +505,8 @@ export interface BoardEngine {
  *   - openPage: a page shown, its view as last left; `back`, `forward`: the window's history
  *   - addSection: a section at the end, or a folder inside the folder `parent`
  *     (docs/specs/page-tree-nesting.md), with a first page, opened; addPage: a page at the end of
- *     a section, or under a page (after its subpages), opened
+ *     a section, or under a page (after its subpages), opened: a whiteboard, or a variables page
+ *     (docs/specs/variables-pages.md, item 1), titled or at the top of the tree when asked
  *   - renameSection, recolourSection, renamePage: their names; deleteSection, deletePage: gone
  *     (a section with its pages and its folders), the last one of the first level refused
  *   - arrange: the notebook arranged so (a drag in the lists)
@@ -504,12 +518,17 @@ export interface NotebookActions {
   back: () => void;
   forward: () => void;
   addSection: (parent?: number) => void;
-  addPage: (section: number, parent?: number) => void;
+  addPage: (section: number, parent?: number, options?: NewPageOptions) => void;
   renameSection: (id: number, name: string) => void;
   recolourSection: (id: number, colour: number) => void;
   deleteSection: (id: number) => void;
   renamePage: (id: number, title: string) => Promise<void>;
   deletePage: (id: number) => void;
+  /**
+   * The lines of a variables page moved to another, with what follows them (docs/specs/
+   * variables-pages.md, item 18): one step of the history; refused (said so) when a name is taken.
+   */
+  moveLines: (from: number, to: number) => Promise<boolean>;
   arrange: (order: NotebookOrder) => void;
   foldPage: (id: number, folded: boolean) => void;
   /**
@@ -1560,9 +1579,15 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         }
       })();
     },
-    addPage: (section, parent) => {
+    addPage: (section, parent, options = {}) => {
       const from = page.id;
-      const body = { section, title: 'Untitled page', ...(parent ? { parent } : {}) };
+      const body = {
+        section,
+        title: options.title ?? 'Untitled page',
+        ...(parent ? { parent } : {}),
+        ...(options.kind === 'variables' ? { kind: options.kind } : {}),
+        ...(options.first ? { first: true } : {}),
+      };
       notebookPending += 1;
       void (async () => {
         try {
@@ -1728,6 +1753,20 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         );
         openPage(back.id);
       }, remove);
+    },
+    moveLines: async (from, to) => {
+      const lines = boardVariables.all().filter((variable) => variable.home === from);
+
+      if (lines.length === 0) {
+        return true;
+      }
+
+      const before = boardVariables.all().filter((variable) => variable.home === to).length;
+      await variableActionsOf.save(lines.map((line) => ({ id: line.id, home: to })));
+      return (
+        boardVariables.all().filter((variable) => variable.home === to).length ===
+        before + lines.length
+      );
     },
     setSettings: (id, settings) => {
       const asked = notebook.pages.find((candidate) => candidate.id === id);

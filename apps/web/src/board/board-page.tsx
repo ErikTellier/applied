@@ -60,14 +60,18 @@ import type { PrefabState } from './prefab-actions.js';
 import type { ShellState, Tool } from './shell-store.js';
 import { StatsOverlay } from './stats-overlay.js';
 import { RemarkLayer, RemarkList } from '../ui/remarks.js';
+import {
+  isVariablesPage,
+  keepVariablesPage,
+  keptVariablesPage,
+  lastVariablesPage,
+  variablesPages,
+} from './variables-home.js';
 
 // The shell's inspector and Ctrl+K's palette, loaded on first use, so the first script does not
 // grow (docs/specs/whiteboard-shell.md, Technical requirements)
 const InspectorPanel = lazy(() =>
   import('../ui/shell/inspector-panel.js').then((module) => ({ default: module.InspectorPanel })),
-);
-const VariablesPanel = lazy(() =>
-  import('../ui/variables-panel.js').then((module) => ({ default: module.VariablesPanel })),
 );
 const ColoursSection = lazy(() =>
   import('../ui/inspector/colours-section.js').then((module) => ({
@@ -390,8 +394,8 @@ function Shell({
   // What agents may do, and File › Agents' panel open (docs/specs/mcp.md)
   const [agents, setAgents] = useState<AgentsState | undefined>(undefined);
   const [agentsOpen, setAgentsOpen] = useState(false);
-  // The Variables panel (docs/specs/variables-and-prefabs.md, item 10)
-  const [variablesOpen, setVariablesOpen] = useState(false);
+  // No variables page to open: making one offered (docs/specs/variables-pages.md, item 15)
+  const [offerVariables, setOfferVariables] = useState(false);
   const closeAgents = useCallback(() => {
     setAgentsOpen(false);
   }, []);
@@ -456,6 +460,38 @@ function Shell({
       .catch(() => undefined);
   };
   const page = shell?.notebook.pages.find((candidate) => candidate.id === shell.page);
+  const projectKey = shell?.title ?? '';
+  // The variables page last used (docs/specs/variables-pages.md, items 15 and 16)
+  const lastVariables = shell
+    ? lastVariablesPage(shell.notebook, keptVariablesPage(projectKey))
+    : undefined;
+
+  useEffect(() => {
+    if (page && isVariablesPage(page)) {
+      keepVariablesPage(projectKey, page.id);
+    }
+  }, [page, projectKey]);
+
+  // The Variables entries: the variables page last used opened, or making one offered
+  const openVariables = useCallback(() => {
+    if (lastVariables) {
+      engine?.notebook.openPage(lastVariables.id);
+    } else {
+      setOfferVariables(true);
+    }
+  }, [engine, lastVariables]);
+  const makeVariablesPage = (): void => {
+    setOfferVariables(false);
+    const first = shell?.notebook.sections[0];
+
+    if (first) {
+      engine?.notebook.addPage(first.id, undefined, {
+        kind: 'variables',
+        title: 'Variables',
+        first: true,
+      });
+    }
+  };
   // The page's own colours and text styles, for the inspector's pickers and Text section
   // (docs/specs/page-settings.md)
   const design = useMemo<PageDesign>(
@@ -469,11 +505,11 @@ function Shell({
       page: page?.id,
       variables: engine?.variables,
       watch: engine?.onObjects,
-      openVariables: () => {
-        setVariablesOpen(true);
-      },
+      openVariables,
+      variablesPages: shell ? variablesPages(shell.notebook) : [],
+      lastVariables: lastVariables?.id,
     }),
-    [page, engine],
+    [page, engine, openVariables, shell, lastVariables],
   );
   // What floats on a dark page without a ground of its own is written in white
   const dark = page?.background ? isDark(page.background >>> 8) : false;
@@ -955,9 +991,7 @@ function Shell({
             onAgents={() => {
               setAgentsOpen(!agentsOpen);
             }}
-            onVariables={() => {
-              setVariablesOpen(!variablesOpen);
-            }}
+            onVariables={openVariables}
             onHide={toggleTree}
             searching={searching}
             onSearch={openSearch}
@@ -1011,17 +1045,22 @@ function Shell({
             {!hidden && agentsOpen && (
               <AgentsPanel state={agents} onState={setAgents} onClose={closeAgents} />
             )}
-            {!hidden && variablesOpen && engine && (
-              <Suspense fallback={null}>
-                <VariablesPanel
-                  actions={engine.variables}
-                  watch={engine.onObjects}
-                  onClose={() => {
-                    setVariablesOpen(false);
-                    engine.focus();
+            {!hidden && offerVariables && (
+              <div className="board-notice board-offer" role="alertdialog" aria-label="Variables">
+                <span>This project has no variables page yet.</span>
+                <button type="button" onClick={makeVariablesPage}>
+                  Make one
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOfferVariables(false);
+                    engine?.focus();
                   }}
-                />
-              </Suspense>
+                >
+                  Cancel
+                </button>
+              </div>
             )}
             <div
               ref={host}

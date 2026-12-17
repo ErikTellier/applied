@@ -2,7 +2,7 @@
 // pickers and to the Text section wherever they are drawn, without each panel passing them on.
 // Without a provider (a panel drawn alone in a test) a page has none, as before pages had settings.
 import { createContext, useContext } from 'react';
-import type { PageColour, PageTextStyle } from '../api/notebook.js';
+import type { NotebookPage, PageColour, PageTextStyle } from '../api/notebook.js';
 import type { VariableActions } from '../board/variables.js';
 
 /**
@@ -22,8 +22,11 @@ export interface PageDesign {
   variables?: VariableActions | undefined;
   /** Told of each change of the board's objects, to read the colours used again. */
   watch?: ((listener: () => void) => () => void) | undefined;
-  /** The Variables panel opened. */
+  /** The variables page last used opened, or making one offered (docs/specs/variables-pages.md). */
   openVariables?: (() => void) | undefined;
+  /** The project's variables pages, in the tree's order, and the one last used. */
+  variablesPages?: readonly NotebookPage[] | undefined;
+  lastVariables?: number | undefined;
 }
 
 export const PageDesignContext = createContext<PageDesign>({

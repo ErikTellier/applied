@@ -266,8 +266,16 @@ export interface VariableActions {
   apply: (target: ColourTarget, rgba: number) => void;
   /** A colour of the section given a variable's place (item 19): one step. */
   replaceWith: (target: Exclude<ColourTarget, { kind: 'variable' }>, variable: Variable) => void;
-  /** A colour of the section made a variable, what uses it then linked (item 19): one step. */
-  makeVariable: (target: Exclude<ColourTarget, { kind: 'variable' }>, name: string) => void;
+  /**
+   * A colour of the section made a variable, what uses it then linked (item 19): one step. It goes
+   * to the variables page `home`; without one, the server makes "Variables" and the page says so
+   * (docs/specs/variables-pages.md, item 16).
+   */
+  makeVariable: (
+    target: Exclude<ColourTarget, { kind: 'variable' }>,
+    name: string,
+    home?: number,
+  ) => void;
   /** What uses a colour or a variable on the page selected. */
   selectUsing: (target: ColourTarget) => void;
   /** Variables made, changed or deleted (the Variables panel): one step. */
@@ -296,15 +304,21 @@ function undoOf(variable: Variable): VariableChange {
     id: variable.id,
     name: variable.name,
     ord: variable.ord,
-    value:
-      variable.kind === 'colour'
-        ? hexOf(variable.rgba ?? 0xff)
-        : variable.kind === 'number'
-          ? (variable.number ?? 0)
-          : (variable.style ?? { font: 0, size: 16, lineHeight: 0 }),
+    // A test holds no value of its own; a line keeps its page (a move undone puts it back)
+    ...(variable.kind === 'test'
+      ? {}
+      : {
+          value:
+            variable.kind === 'colour'
+              ? hexOf(variable.rgba ?? 0xff)
+              : variable.kind === 'number'
+                ? (variable.number ?? 0)
+                : (variable.style ?? { font: 0, size: 16, lineHeight: 0 }),
+        }),
     ...(variable.kind === 'colour'
       ? { dark: variable.dark === undefined ? null : hexOf(variable.dark) }
       : {}),
+    ...(variable.home === undefined ? {} : { home: variable.home }),
   };
 }
 
@@ -689,16 +703,32 @@ export function variableActions(host: VariablesHost): VariableActions {
   const makeVariable = (
     target: Exclude<ColourTarget, { kind: 'variable' }>,
     name: string,
+    home?: number,
   ): void => {
-    const wanted = freeVariableName(name, boardVariables.all());
+    // Names are a page's own: free among the lines of the page it goes to
+    const wanted = freeVariableName(
+      name,
+      boardVariables.all().filter((variable) => home === undefined || variable.home === home),
+    );
 
-    void saveVariables([{ name: wanted, kind: 'colour', value: hexOf(target.rgba) }]).then(
+    void saveVariables([
+      {
+        name: wanted,
+        kind: 'colour',
+        value: hexOf(target.rgba),
+        ...(home === undefined ? {} : { home }),
+      },
+    ]).then(
       (saved) => {
         boardVariables.set(saved.variables);
         const made = saved.variables.find((variable) => variable.id === saved.created[0]);
 
         if (made) {
           replaceWith(target, made);
+
+          if (home === undefined) {
+            host.notice(`“${wanted}” is in a new page, “Variables”, at the top of the tree.`);
+          }
         }
       },
       (error: unknown) => {

@@ -199,6 +199,7 @@ function fakeEngine(): BoardEngine {
       foldPage: vi.fn(),
       setSettings: vi.fn(),
       deletePage: vi.fn(),
+      moveLines: vi.fn(() => Promise.resolve(true)),
       arrange: vi.fn(),
     },
     variables: {
