@@ -1,11 +1,12 @@
 // The gallery's product played through (docs/specs/variables-and-prefabs.md, acceptance criterion
 // 5), on its light page and on its Dark one: from the first phone to the last with the mouse, the
 // list scrolled under its fixed tab bar, a way back, and around to the first. The worker's board is
-// the gallery for these tests, and given back as it was after them.
+// the gallery for these tests, and given back as it was after them. It is seeded under a server that
+// runs, which bakes nothing of it: every brick is live, and the texts of each phone are read there.
 import { expect, test, type Page } from '@playwright/test';
 import { boardFrame, distance, TOLERANCE } from '../support/board-view.js';
 import { readStats } from '../support/stats.js';
-import { colourAt, type Hooks, onScreen, type Place } from '../support/test-bricks.js';
+import { colourAt, type Hooks, onScreen, type Place, rowAt } from '../support/test-bricks.js';
 import { E2E, E2E_SQUARES, seedBoard, seedGallery } from '../servers.js';
 
 // Each test plays eight screens, each awaited
@@ -27,6 +28,24 @@ const WALLET = { x: 195, y: 768 };
 // The last place of the list once it is scrolled to its end: its photo's sky, and its card left of it
 const LAST_PHOTO = { x: 64, y: 666 };
 const BESIDE_LAST_PHOTO = { x: 28, y: 666 };
+
+// Texts of each phone as it is first shown: a line through the middle of their letters
+const TEXTS: Record<Phone, readonly Place[]> = {
+  // "Where to next?" and "Close to you"
+  Discover: [
+    { x: 20, y: 105 },
+    { x: 20, y: 563 },
+  ],
+  // "A week in Lofoten"
+  Journey: [{ x: 20, y: 446 }],
+  // "When?"
+  Dates: [{ x: 145, y: 84 }],
+  // "OSL"
+  'Boarding pass': [{ x: 40, y: 332 }],
+  // "Today"
+  'On the way': [{ x: 20, y: 305 }],
+};
+const TEXT_PX = 100;
 
 test.beforeAll(() => {
   seedGallery();
@@ -102,11 +121,29 @@ async function press(on: PlayPage, phone: Phone, spot: Place): Promise<void> {
   await on.page.mouse.click(point.x, point.y);
 }
 
+// Waits for the texts of a phone: letters on the line, of another colour than what they lie on
+async function written(on: PlayPage, phone: Phone): Promise<void> {
+  for (const spot of TEXTS[phone]) {
+    const point = await at(on, phone, spot);
+    await expect
+      .poll(
+        async () => {
+          const row = await rowAt(on.page, point.x, point.y, TEXT_PX);
+          const under = row[0] ?? [];
+          return row.filter((colour) => distance(colour, under) > 3 * TOLERANCE).length;
+        },
+        { message: `the text of ${phone} at ${String(spot.y)}` },
+      )
+      .toBeGreaterThan(5);
+  }
+}
+
 for (const title of ['Visual POC', 'Northbound, dark']) {
   test(`${title}: played from the first phone to the last, back and around`, async ({ page }) => {
     test.setTimeout(PLAYED_MS);
     const on = await play(page, title);
     await shows(on, 'Discover');
+    await written(on, 'Discover');
 
     // The list scrolls to its end under the tab bar, which stays: a tab still answers where it was.
     // The last place's photo lies below the screen until then, and no other phone has loaded it
@@ -129,20 +166,24 @@ for (const title of ['Visual POC', 'Northbound, dark']) {
     // Into a journey and back, then on to the last screen
     await press(on, 'Discover', CARD);
     await shows(on, 'Journey');
+    await written(on, 'Journey');
     await press(on, 'Journey', BACK);
     await shows(on, 'Discover');
     await press(on, 'Discover', CARD);
     await shows(on, 'Journey');
     await press(on, 'Journey', CHOOSE_DATES);
     await shows(on, 'Dates');
+    await written(on, 'Dates');
     await press(on, 'Dates', BACK);
     await shows(on, 'Journey');
     await press(on, 'Journey', CHOOSE_DATES);
     await shows(on, 'Dates');
     await press(on, 'Dates', BOOK_NOW);
     await shows(on, 'Boarding pass');
+    await written(on, 'Boarding pass');
     await press(on, 'Boarding pass', WALLET);
     await shows(on, 'On the way');
+    await written(on, 'On the way');
 
     // And around to the first
     await press(on, 'On the way', DISCOVER_TAB);

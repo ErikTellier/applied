@@ -3,9 +3,11 @@
 // margin; a text box minus the bricks over it; the bricks meeting a rectangle; the layer's
 // elements, one a text on the screen with the layout's lines, none for the text open, clipped
 // where a later brick covers them, the layer's transform the view's.
-import { fontOf } from '@applied/contracts/brick';
+import { fontOf, SHAPE_STROKE, SHAPE_TEXT } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import { CHUNK_SIZE, letteringOf, styleOf } from '@applied/contracts/chunk';
+import { freeLookOf, NO_LOOK, packFreeLook } from '@applied/contracts/look';
+import { formatStyle } from '@applied/contracts/style-more';
 import { COLOR_OFFSET, INSTANCE_BYTES, FILL_OFFSET } from '../../src/board/gpu-layout.js';
 import { bricksMeeting } from '../../src/board/hit-test.js';
 import {
@@ -17,6 +19,7 @@ import {
   type TextsFrame,
 } from '../../src/board/html-texts.js';
 import { keyOf, LiveLayer, type BakedChunk } from '../../src/board/live-layer.js';
+import { boardPaints } from '../../src/board/palette-glsl.js';
 import type { Rect } from '../../src/board/rect.js';
 import { layoutText, type Measure } from '../../src/board/text-layout.js';
 
@@ -244,6 +247,41 @@ describe('HtmlTexts', () => {
     // Closed: shown
     texts.update(frame);
     expect(element(keyOf(3))).not.toBeNull();
+  });
+
+  // The ring drawn over a phone's screen, an agent's see-through box, a label, a pencil's circle:
+  // the text under them is seen, as the GPU draws it
+  it('is hidden by no brick over it that shows nothing there, live or baked', () => {
+    const { layer, texts, frame, element } = setUp([[1, 100, 100, 200, 100, 'Dessous']]);
+    const look = packFreeLook({ ...freeLookOf(NO_LOOK), opacity: 0 });
+    const unfilled = { ...fields(90, 90, '', 400, 400), look };
+    const cut = (): boolean => {
+      const text = element(keyOf(1));
+      // Wholly covered, it has no element
+      return text?.style.clipPath !== '' || text.style.maskImage !== '';
+    };
+    const under = (fields: BrickFields, version: string): boolean => {
+      layer.put('n-1', undefined, fields, 0);
+      texts.update({ ...frame, version });
+      return cut();
+    };
+    const shown = { kind: 'colour', color: 3, opacity: 40 } as const;
+    boardPaints.add(200, 0xffffff00);
+
+    expect(under({ ...unfilled, look: NO_LOOK }, '1')).toBe(true);
+    expect(under(unfilled, '2')).toBe(false);
+    expect(under({ ...unfilled, look: NO_LOOK, fill: 200 }, '3')).toBe(false);
+    expect(under({ ...unfilled, look: NO_LOOK, shape: SHAPE_TEXT, text: 'Dessus' }, '4')).toBe(
+      false,
+    );
+    expect(under({ ...unfilled, look: NO_LOOK, shape: SHAPE_STROKE }, '5')).toBe(false);
+    // A picture over that see-through colour hides what is under it
+    expect(under({ ...unfilled, look: NO_LOOK, fill: 200, image: 'a1' }, '8')).toBe(true);
+    // Another of its fills shows: it hides again, unless that one is switched off
+    expect(under({ ...unfilled, styleMore: formatStyle({ fills: [shown] }) }, '6')).toBe(true);
+    expect(
+      under({ ...unfilled, styleMore: formatStyle({ fills: [{ ...shown, hidden: true }] }) }, '7'),
+    ).toBe(false);
   });
 
   it('follows the view, removes what leaves the screen, and goes back to the GPU', () => {
