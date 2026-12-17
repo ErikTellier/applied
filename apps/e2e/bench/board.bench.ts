@@ -3564,6 +3564,8 @@ test('container-layout.md: a cell dragged across a grid of 500 on 1 000 000', as
             }),
           );
         };
+        // The grid left unselected: a drag from inside a frame selected moves it whole
+        hooks.__selection.selectOnly([]);
         // A cell at the grid's middle, the screen's centre once zoomed on it
         const pressed = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
         pointer('pointermove', pressed.x, pressed.y);

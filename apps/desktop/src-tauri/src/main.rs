@@ -518,6 +518,9 @@ fn run() -> Result<(), Failure> {
                 .title("applied")
                 .inner_size(1280.0, 800.0)
                 .min_inner_size(640.0, 480.0)
+                // On Windows the window would take every drag for itself, the page's own included: the
+                // tree's, the layers' and the icons' rows could not be dragged
+                .disable_drag_drop_handler()
                 // The page's and the project's names, as the page names itself
                 .on_document_title_changed(|window, title| {
                     let _ = window.set_title(&title);

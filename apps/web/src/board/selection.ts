@@ -69,6 +69,7 @@ import { frameArrows, type FrameArrow } from './frame-contents.js';
 import { seenRect } from './clips.js';
 import {
   brickAt,
+  frameInsideAt,
   bricksMeeting,
   bricksWithin,
   FRAME_REACH_PX,
@@ -323,6 +324,9 @@ export interface SelectionEditor {
   keysOf?: (key: string) => string[];
   /** Whether an object is hidden, on its own or by what holds it (docs/specs/layers-and-modes.md). */
   hides?: (key: string) => boolean;
+  /** Whether an object is locked, and what keeps it so: itself, or the frames that hold it (docs/specs/lock.md). */
+  locks?: (key: string) => boolean | undefined;
+  lockHolders?: (key: string) => string[] | undefined;
 }
 
 // The gesture under way, from its press (on the screen) on
@@ -650,12 +654,24 @@ export class Selection {
    * isLocked
    *
    * Args:    key: a brick's or an arrow's
-   * Returns: whether it is locked (docs/specs/lock.md)
+   * Returns: whether it is locked (docs/specs/lock.md), on its own or by a frame that holds it
    */
   isLocked(key: string): boolean {
-    return isArrowKey(key)
+    return this.editor.locks?.(key) ?? this.lockHolders(key).length > 0;
+  }
+
+  // What keeps an object locked: itself, or the frames that hold it
+  private lockHolders(key: string): string[] {
+    const held = this.editor.lockHolders?.(key);
+
+    if (held) {
+      return held;
+    }
+
+    const own = isArrowKey(key)
       ? this.editor.arrowOf?.(key)?.locked === true
       : this.editor.fieldsOf(key)?.locked === true;
+    return own ? [key] : [];
   }
 
   /** Whether the selection takes no handle: it holds a locked object, or one that is not drawn
@@ -730,7 +746,8 @@ export class Selection {
    * toggleLock
    *
    * Returns: whether there was a selection to lock or unlock
-   * Purpose: the selection locked, all of it, when some of it is not; else unlocked
+   * Purpose: the selection locked, all of it, when some of it is not; else unlocked, with the frames
+   * that held it locked
    * (docs/specs/lock.md, Key functionality 1): one step of the history
    */
   toggleLock(): boolean {
@@ -743,14 +760,15 @@ export class Selection {
     }
 
     const lock = keys.some((key) => !this.isLocked(key));
+    const changing = lock
+      ? keys.filter((key) => !this.isLocked(key))
+      : [...new Set(keys.flatMap((key) => this.lockHolders(key)))];
     this.editor.apply(
-      keys
-        .filter((key) => this.isLocked(key) !== lock)
-        .map((key): EditChange =>
-          isArrowKey(key)
-            ? { op: 'update', kind: 'arrow', id: arrowTarget(key), fields: { locked: lock } }
-            : { op: 'update', id: target(key), fields: { locked: lock } },
-        ),
+      changing.map((key): EditChange =>
+        isArrowKey(key)
+          ? { op: 'update', kind: 'arrow', id: arrowTarget(key), fields: { locked: lock } }
+          : { op: 'update', id: target(key), fields: { locked: lock } },
+      ),
     );
     this.changed();
     return true;
@@ -853,6 +871,16 @@ export class Selection {
       return;
     }
 
+    // Inside a frame selected: a drag moves it with all it holds, from wherever it starts; a click
+    // selects what is there, as ever (docs/specs/frames.md, As built)
+    if (!input.shift && this.carriedAt(hit, input)) {
+      this.startMove(input, {
+        keys: hit === undefined ? [] : this.unitKeys(hit),
+        then: 'alone',
+      });
+      return;
+    }
+
     if (hit === undefined) {
       // A press outside goes back out of the groups entered
       if (!input.shift) {
@@ -901,6 +929,40 @@ export class Selection {
       this.add(keys);
     }
 
+    this.startMove(input, click);
+  }
+
+  // Whether a press lands inside a frame selected: on what it holds, or where its own inside is seen
+  private carriedAt(hit: string | undefined, input: PointerInput): boolean {
+    if (this.selected.size === 0 || (hit !== undefined && this.selected.has(hit)) || this.fixed) {
+      return false;
+    }
+
+    if (hit !== undefined && isArrowKey(hit)) {
+      return this.contentsOf(this.selected).arrows.includes(hit);
+    }
+
+    const seen = hit ?? frameInsideAt(this.source, input.board.x, input.board.y);
+
+    // Seen itself, for an empty place; a brick met is carried by a frame around it
+    for (
+      let at = hit === undefined ? seen : seen && this.editor.frameOf?.(seen);
+      at !== undefined;
+      at = this.editor.frameOf?.(at)
+    ) {
+      if (this.selected.has(at)) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  // The selection moved from this press on; a click without a move does what `click` says
+  private startMove(
+    input: PointerInput,
+    click: { keys: string[]; then: 'alone' | 'out' } | undefined,
+  ): void {
     const { starts, arrows } = this.moveStarts();
 
     this.gesture = {
@@ -1368,7 +1430,7 @@ export class Selection {
     for (const [key, { dx, dy }] of bricks) {
       const fields = this.editor.fieldsOf(key);
 
-      if (fields && !fields.locked) {
+      if (fields && !this.isLocked(key)) {
         changes.push({
           op: 'update',
           id: target(key),
@@ -1382,7 +1444,7 @@ export class Selection {
     for (const [key, { dx, dy }] of arrows) {
       const arrow = this.editor.arrowRoute?.(key);
 
-      if (!arrow || arrow.fields.locked) {
+      if (!arrow || this.isLocked(key)) {
         continue;
       }
 
@@ -2315,7 +2377,7 @@ export class Selection {
     for (const key of [...this.selected, ...contents]) {
       const arrow = isArrowKey(key) ? this.editor.arrowRoute?.(key) : undefined;
 
-      if (arrow && !arrow.fields.locked) {
+      if (arrow && !this.isLocked(key)) {
         arrows.set(key, { fields: arrow.fields });
       }
     }
@@ -2335,7 +2397,7 @@ export class Selection {
     for (const key of [...this.selected, ...contents.bricks]) {
       const fields = this.editor.fieldsOf(key);
 
-      if (fields && !fields.locked) {
+      if (fields && !this.isLocked(key)) {
         starts.set(key, { x: fields.x, y: fields.y });
       }
     }

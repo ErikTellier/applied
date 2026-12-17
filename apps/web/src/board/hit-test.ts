@@ -290,6 +290,18 @@ export function brickAt(
 }
 
 /**
+ * frameInsideAt
+ *
+ * Args:    source: the bricks; x, y: a board point
+ * Returns: the key of the frame whose inside is seen on top there, no brick over it; undefined for none
+ */
+export function frameInsideAt(source: HitSource, x: number, y: number): string | undefined {
+  const top = seenAt(source, x, y, NO_REACH);
+
+  return top?.hollow ? top.key : undefined;
+}
+
+/**
  * topRankAt
  *
  * Args:    source: the bricks; x, y: a board point

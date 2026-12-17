@@ -79,12 +79,14 @@ takes the window's whole height, the top bar between them.
 
 8. **The same height:** the tree and the inspector go from the top to the bottom of the window. The top
    bar is over the board only. The three headers are 52 px high, so one line crosses the window.
-9. **The inspector's header:** the name of what is selected, its kind with its icon under it, then the
-   switch and the button that hides the panel (Ctrl+I). A picture's Download goes to its File section.
+9. **The inspector's header:** the button that hides the panel (Ctrl+I) and the switch at its left, on the
+   board's side as the tree's own button is (moved there on 2026-12-17), then, against the
+   window's edge, the name of what is selected, its kind with its icon under it. A picture's Download goes to its File section.
 10. **The tree's header:** the project's name with its menu; under it the saving's state, which leaves the
     foot of the tree; the button that hides the tree (Ctrl+Shift+\\).
 11. **A panel hidden leaves its button in the top bar,** at the end it was on. While the panel is shown the
-    bar does not have it. With the inspector hidden, the bar has the switch too.
+    bar does not have it. The switch is in the inspector
+    alone: hidden with it (changed on 2026-12-17), it stays reached by Ctrl+Shift+A.
 12. **Insert** takes the inspector's place as today, at its full height, with the same header's height.
 
 ### The tree
@@ -311,3 +313,9 @@ median 5.6 ms a frame, none dropped, the last rows there when the scroll stops; 
 The bench's baseline gains these four figures alone. The figures worse than the baseline of version 1.0
 (the first JavaScript, the bytes of a page, the bake of a chunk) were so before this step and are left for a
 decision of their own.
+
+### Drags in the desktop app (2026-12-17)
+
+No row could be dragged in the desktop app, neither a page nor a layer, though both could in a browser,
+where the tests run: on Windows, Tauri takes the window's drags for itself unless told otherwise
+(`disable_drag_drop_handler`, `apps/desktop/src-tauri/src/main.rs`).

@@ -208,6 +208,10 @@ const sameRow = (was: LayerRowProps, is: LayerRowProps): boolean =>
     (key) => key.startsWith('on') || was[key] === is[key],
   );
 
+// A flag's button: shown at rest once set, fainter when a frame around sets it
+const rowAction = (set: boolean, held: boolean): string =>
+  `page-tree-row-action${set ? ' layers-set' : held ? ' layers-set layers-held' : ''}`;
+
 /**
  * LayerRowView
  *
@@ -222,6 +226,7 @@ export const LayerRowView = memo(function LayerRowView({
   text,
   hidden,
   locked,
+  held,
   fold,
   selected,
   current,
@@ -246,7 +251,7 @@ export const LayerRowView = memo(function LayerRowView({
       set: locked,
       word: locked ? 'Unlock' : 'Lock',
       keys: 'Ctrl+Shift+L',
-      icon: <LockIcon open={!locked} />,
+      icon: <LockIcon open={!locked && !held} />,
     },
     {
       which: 'hidden' as const,
@@ -328,7 +333,7 @@ export const LayerRowView = memo(function LayerRowView({
             <button
               key={which}
               type="button"
-              className={set ? 'page-tree-row-action layers-set' : 'page-tree-row-action'}
+              className={rowAction(set, which === 'locked' && held)}
               aria-label={`${word} ${label}`}
               title={`${word} (${keys})`}
               tabIndex={-1}

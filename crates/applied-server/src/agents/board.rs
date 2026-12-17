@@ -5,6 +5,7 @@
 // a person could have drawn. Every write records what it touched (journal.rs) and lays the layout
 // frames it touched out again (layout.rs).
 
+use crate::changes::MAX_FRAME_DEPTH;
 use crate::clips::{ClipBox, Clips, cuts, hides};
 use crate::colours::colour_id;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -2176,7 +2177,7 @@ pub fn edit_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
                 let id = required_integer(change, "id").map_err(at)?;
                 let brick = own_brick(connection, &region, id).map_err(at)?;
 
-                if brick.locked {
+                if brick.locked || locked_around(connection, &brick)? {
                     plan.locked.push(id);
                     continue;
                 }
@@ -2251,7 +2252,7 @@ pub fn edit_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
                 let id = required_integer(change, "id").map_err(at)?;
                 let brick = own_brick(connection, &region, id).map_err(at)?;
 
-                if brick.locked {
+                if brick.locked || locked_around(connection, &brick)? {
                     plan.locked.push(id);
                     continue;
                 }
@@ -2303,7 +2304,7 @@ pub fn edit_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
                     return Err(at(ToolError(format!("There is no arrow {id}."))));
                 };
 
-                if arrow.locked {
+                if arrow.locked || arrow_held(connection, &arrow)? {
                     plan.locked.push(id);
                     continue;
                 }
@@ -2323,7 +2324,7 @@ pub fn edit_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
                     return Err(at(ToolError(format!("There is no arrow {id}."))));
                 };
 
-                if arrow.locked {
+                if arrow.locked || arrow_held(connection, &arrow)? {
                     plan.locked.push(id);
                     continue;
                 }
@@ -2498,7 +2499,52 @@ fn frame_of(
         return refuse("frame: not a frame");
     }
 
+    if brick.locked || locked_around(connection, &brick)? {
+        return refuse("frame: the person locked it, with all it holds");
+    }
+
     Ok((reference, brick))
+}
+
+// Whether a frame around a brick is locked: what it holds is locked with it (docs/specs/lock.md)
+fn locked_around(connection: &Connection, brick: &BrickFields) -> Result<bool, ToolError> {
+    let mut at = brick.parent_id();
+
+    for _ in 0..MAX_FRAME_DEPTH {
+        let Some(frame) = (match at {
+            Some(id) => read_brick(connection, id as i64)?,
+            None => None,
+        }) else {
+            return Ok(false);
+        };
+
+        if frame.locked {
+            return Ok(true);
+        }
+
+        at = frame.parent_id();
+    }
+
+    Ok(false)
+}
+
+// Whether both ends of an arrow are on bricks locked frames hold
+fn arrow_held(connection: &Connection, arrow: &ArrowFields) -> Result<bool, ToolError> {
+    for end in [arrow.start.brick, arrow.end.brick] {
+        let held = match end {
+            Some(id) => match read_brick(connection, id as i64)? {
+                Some(brick) => locked_around(connection, &brick)?,
+                None => false,
+            },
+            None => false,
+        };
+
+        if !held {
+            return Ok(false);
+        }
+    }
+
+    Ok(true)
 }
 
 trait DefaultBrick {

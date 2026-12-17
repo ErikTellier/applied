@@ -87,7 +87,7 @@ export function selectionTools(host: SelectionToolsHost): SelectionTools {
         key,
         groups: host.groupsOf(key),
         box: fields ? turnedBox(fields) : undefined,
-        locked: fields ? fields.locked : arrow?.fields.locked === true,
+        locked: selection.isLocked(key),
       });
     }
 

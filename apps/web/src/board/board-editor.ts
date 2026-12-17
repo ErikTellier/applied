@@ -32,6 +32,7 @@ import { Obstacles } from './arrow-obstacles.js';
 import { ChangeQueue, type Send, type Timers } from './change-queue.js';
 import { dropFrame, isFrame, settled, type ContainerWorld, type StepEntry } from './containers.js';
 import { parentAtIndex } from './chunk-load.js';
+import { MAX_DEPTH } from './clips.js';
 import { bricksMeeting, framesMeeting, topRankAt, type Met } from './hit-test.js';
 import type { LayoutBox } from '@applied/contracts/layout';
 import { type LayoutParent, Layouts, type LayoutWorld } from './layouts.js';
@@ -163,7 +164,8 @@ export class BoardEditor {
     childrenOf: (frame) => this.childrenOf(frame),
     frameKeyOf: (parent) => this.frameKeyOf(parent),
     nameOf: (frame) => this.idOf(frame) ?? frame,
-    framesMeeting: (rect) => framesMeeting(this.layer, rect),
+    // A locked frame takes nothing in (docs/specs/lock.md, As built)
+    framesMeeting: (rect) => framesMeeting(this.layer, rect).filter(({ key }) => !this.locks(key)),
     anyLayoutFrame: () => this.layer.chunkLayouts > 0 || this.layer.layoutKeys.size > 0,
     anyPinned: () => this.layer.anyPinned,
     // A graph's links (docs/specs/auto-layout.md)
@@ -1215,6 +1217,70 @@ export class BoardEditor {
           (host ?? null) === null && (brick === null || this.fieldsOf(brick) !== undefined),
       )
     );
+  }
+
+  /**
+   * locks
+   *
+   * Args:    key: a brick's or an arrow's
+   * Returns: whether it is locked (docs/specs/lock.md), on its own or by a frame that holds it; an arrow
+   *          also when both its ends are on bricks locked so
+   */
+  locks(key: string): boolean {
+    if (isArrowKey(key)) {
+      return this.lockHolders(key).length > 0;
+    }
+
+    let fields = this.fieldsOf(key);
+
+    // Asked of every object selected: a brick in no frame costs one read
+    for (let depth = 0; fields !== undefined && depth < MAX_DEPTH; depth += 1) {
+      if (fields.locked) {
+        return true;
+      }
+
+      const frame = this.frameKeyOf(fields.parent);
+      fields = frame === undefined ? undefined : this.fieldsOf(frame);
+    }
+
+    return false;
+  }
+
+  /**
+   * lockHolders
+   *
+   * Args:    key: a brick's or an arrow's
+   * Returns: what keeps it locked: itself, the frames around it, or those around both ends of an arrow;
+   *          what Unlock frees
+   */
+  lockHolders(key: string): string[] {
+    if (isArrowKey(key)) {
+      const arrow = this.arrowOf(key);
+
+      if (!arrow || arrow.locked) {
+        return arrow ? [key] : [];
+      }
+
+      // A brick locked alone leaves its arrows free
+      const around = (brick: string | null): string[] =>
+        brick === null ? [] : this.lockHolders(brick).filter((holder) => holder !== brick);
+      const start = around(arrow.start.brick);
+      const end = start.length > 0 ? around(arrow.end.brick) : [];
+      return end.length > 0 ? [...new Set([...start, ...end])] : [];
+    }
+
+    const found: string[] = [];
+    let at: string | undefined = key;
+
+    for (let depth = 0; at !== undefined && depth < MAX_DEPTH; depth += 1) {
+      if (this.fieldsOf(at)?.locked === true) {
+        found.push(at);
+      }
+
+      at = this.frameOf(at);
+    }
+
+    return found;
   }
 
   /**

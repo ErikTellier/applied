@@ -1910,7 +1910,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   const cropPicture = (): void => {
     const [only, ...others] = picked();
 
-    if (!only || others.length > 0 || only.fields.locked) {
+    if (!only || others.length > 0 || selection.isLocked(only.key)) {
       return;
     }
 
@@ -2630,7 +2630,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
     if (
       rects.length === 0 ||
-      contents.bricks.some((brick) => editor.fieldsOf(brick)?.locked) ||
+      contents.bricks.some((brick) => selection.isLocked(brick)) ||
       (framing === undefined && contents.bricks.length === 0)
     ) {
       return;
@@ -3141,7 +3141,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     );
   };
 
-  // Whether a change would touch a locked object in a way the server refuses: anything but its
+  // Whether a change would touch a locked object, or one a locked frame holds: anything but its
   // lock, its order, its name (a frame's is its title) and being hidden
   const lockedOut = (change: EditChange): boolean => {
     if (change.op === 'create') {
@@ -3157,8 +3157,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         : change.id;
     const now = arrow ? editor.arrowOf(key) : editor.fieldsOf(key);
 
-    if (now?.locked !== true || change.op === 'delete') {
-      return now?.locked === true;
+    if (!now || !selection.isLocked(key)) {
+      return false;
+    }
+
+    if (change.op === 'delete') {
+      return true;
     }
 
     // A change may carry fields whole: only those whose value differs count
@@ -3401,7 +3405,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     const key = renderer.bricksNear(at.x, at.y, 0, undefined)?.key;
     const fields = key === undefined ? undefined : editor.fieldsOf(key);
 
-    return fields && hasImageFill(fields.shape) && !fields.locked ? key : undefined;
+    return key !== undefined && fields && hasImageFill(fields.shape) && !selection.isLocked(key)
+      ? key
+      : undefined;
   };
 
   // The boxes selected filled with a picture chosen from the inspector's Fill
@@ -3413,7 +3419,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     } else {
       fillBoxes(
         picked()
-          .filter(({ fields }) => hasImageFill(fields.shape) && !fields.locked)
+          .filter(({ key, fields }) => hasImageFill(fields.shape) && !selection.isLocked(key))
           .map(({ key }) => key),
         file,
       );
