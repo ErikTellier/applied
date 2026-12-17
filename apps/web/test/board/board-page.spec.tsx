@@ -137,6 +137,12 @@ function fakeEngine(): BoardEngine {
     editPainted: vi.fn(),
     duplicate: vi.fn(),
     showBlock: vi.fn(),
+    prefabs: {
+      state: { list: undefined, info: undefined, placing: undefined, notice: undefined },
+      subscribe: vi.fn(() => () => undefined),
+      startPlacing: vi.fn(),
+      make: vi.fn(() => Promise.resolve()),
+    } as unknown as BoardEngine['prefabs'],
     stack: vi.fn(),
     stackable: vi.fn(() => ({ front: false, forward: false, backward: false, back: false })),
     group: vi.fn(),

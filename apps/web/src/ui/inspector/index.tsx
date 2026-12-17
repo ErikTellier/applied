@@ -6,7 +6,7 @@
 // The shell's panel (shell/inspector-panel.tsx) draws it, or the page's panel (page.tsx) when
 // nothing is selected. A press keeps the keyboard where it is (an open text stays open), but a
 // field's; Escape gives it back to the board.
-import type { ReactElement } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import { SHAPE_NOTE } from '@applied/contracts/brick';
 import { SHAPE_FORMS } from '../../board/inspector-edits.js';
 import type { ShownInspector } from '../../board/inspector-state.js';
@@ -55,11 +55,13 @@ const ignore = (): void => undefined;
 /**
  * InspectorProps
  *
- * Usage:  the inspector's props: what is selected, and its actions.
+ * Usage:  the inspector's props: what is selected, and its actions; prefab: the Prefab section
+ * (docs/specs/variables-and-prefabs.md), shown under the head when the selection is a prefab's.
  */
 export interface InspectorProps extends InspectorActions {
   state: ShownInspector;
   onHide?: (() => void) | undefined;
+  prefab?: ReactNode;
 }
 
 /**
@@ -154,7 +156,7 @@ function HeadIcon({ state }: { state: ShownInspector }): ReactElement {
  * Returns: the head, then the kind's panel and Arrange; in Simplified, the line that opens Advanced
  *          last (docs/specs/layers-and-modes.md, item 7)
  */
-export function Inspector({ state, onHide, ...actions }: InspectorProps): ReactElement {
+export function Inspector({ state, onHide, prefab, ...actions }: InspectorProps): ReactElement {
   const simplified = useSimplified();
   const locked = 'locked' in state && state.locked === true;
   const pencil = 'kind' in state && state.kind === 'pencil';
@@ -213,6 +215,7 @@ export function Inspector({ state, onHide, ...actions }: InspectorProps): ReactE
       onMouseDown={keepKeyboard}
     >
       <PanelHead icon={<HeadIcon state={state} />} {...head} onHide={onHide} />
+      {prefab}
       {several && <AlignSection actions={actions} />}
       <RestyleContext.Provider value={actions.onStyle ?? ignore}>
         <CropContext.Provider value={actions.onCrop}>{panel}</CropContext.Provider>

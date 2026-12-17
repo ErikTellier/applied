@@ -10,6 +10,7 @@ import type { Notebook, NotebookPage } from '../../api/notebook.js';
 import type { ShownInspector } from '../../board/inspector-state.js';
 import { Inspector, selectionHead, type InspectorActions } from '../inspector/index.js';
 import { PagePanel, type PanelFrame } from '../inspector/page.js';
+import { PrefabSection, type PrefabSectionProps } from '../inspector/prefab-section.js';
 import { InsertPanel, type InsertPanelProps } from './insert-panel.js';
 import type { PageFacts } from './page-info.js';
 import './inspector-panel.css';
@@ -31,6 +32,8 @@ export type { PanelFrame };
  *   - pageSettings: the page's settings' sections (docs/specs/page-settings.md)
  *   - hiddenCount, onShowHidden: how many objects of the page are hidden, and "Show all" pressed
  *   - onHide: the header's button that hides the panel pressed
+ *   - prefab: the Prefab section's props (docs/specs/variables-and-prefabs.md), shown above the
+ *     selection's inspector when the brick selected is a copy or an original
  */
 export interface InspectorPanelProps extends InspectorActions {
   selection: ShownInspector | null | undefined;
@@ -46,6 +49,7 @@ export interface InspectorPanelProps extends InspectorActions {
   hiddenCount?: number;
   onShowHidden?: () => void;
   onHide?: (() => void) | undefined;
+  prefab?: PrefabSectionProps | undefined;
 }
 
 /**
@@ -69,6 +73,7 @@ export function InspectorPanel({
   hiddenCount,
   onShowHidden,
   onHide,
+  prefab,
   ...actions
 }: InspectorPanelProps): ReactElement {
   if (insert) {
@@ -82,7 +87,12 @@ export function InspectorPanel({
   return (
     <aside aria-label="Inspector" className="shell-inspector">
       {selection ? (
-        <Inspector state={selection} onHide={onHide} {...actions} />
+        <Inspector
+          state={selection}
+          onHide={onHide}
+          prefab={prefab && <PrefabSection {...prefab} />}
+          {...actions}
+        />
       ) : (
         <PagePanel
           page={page}

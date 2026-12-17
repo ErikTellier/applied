@@ -67,6 +67,9 @@ export interface Shown {
   locked: boolean;
   /** Locked by a frame that holds it, not on its own (docs/specs/lock.md). */
   held: boolean;
+  /** A prefab's original or a copy's frame (docs/specs/variables-and-prefabs.md), marked by a
+   * diamond, full for an original, hollow for a copy. */
+  prefab: '' | 'original' | 'copy';
 }
 
 // The bricks above a place read to find a free order there, more than any shift goes through
@@ -125,6 +128,7 @@ export class LayerActions {
       hidden: row.hidden === true,
       locked: row.locked === true,
       held: false,
+      prefab: '',
     };
     const held = this.keysOf(at).flatMap((key) => this.fieldsOf(key) ?? []);
     const [first] = held;
@@ -146,6 +150,7 @@ export class LayerActions {
 
     return {
       ...flags,
+      prefab: this.prefabOf(at),
       name: first.name ?? '',
       // An icon's text is its name in the library, read as the server reads it
       text:
@@ -153,6 +158,23 @@ export class LayerActions {
           ? read.text
           : firstLine(first) || (first.text === '' ? '' : read.text),
     };
+  }
+
+  // A row's brick as a prefab's: its original's frame, a copy's frame, or neither
+  private prefabOf(at: RowAt): Shown['prefab'] {
+    const [key] = this.keysOf(at);
+    const id = key === undefined ? undefined : this.engine.editor.idOf(key);
+    const { prefabs } = this.engine.editor;
+
+    if (id === undefined) {
+      return '';
+    }
+
+    return prefabs.prefabOf(id) !== undefined
+      ? 'original'
+      : prefabs.isCopyRoot(id)
+        ? 'copy'
+        : '';
   }
 
   /** Whether every object of a row is selected. */

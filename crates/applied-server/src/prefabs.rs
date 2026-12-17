@@ -2254,7 +2254,7 @@ pub fn part_json(connection: &Connection, id: i64) -> Result<Value, DbError> {
             let mut back = Map::new();
             let mut given = copy.clone();
 
-            for field in 0..FIELDS.len() {
+            for (field, name) in FIELDS.iter().enumerate() {
                 if mask & (1 << field) == 0 {
                     continue;
                 }
@@ -2267,7 +2267,7 @@ pub fn part_json(connection: &Connection, id: i64) -> Result<Value, DbError> {
                 }
 
                 let difference = brick_difference(&copy, &given);
-                back.insert(FIELDS[field].into(), Value::Object(difference));
+                back.insert((*name).into(), Value::Object(difference));
                 given = copy.clone();
             }
 
@@ -2368,11 +2368,13 @@ pub fn read_copy_json(connection: &Connection, root: i64) -> Result<Option<Value
                 }
                 "place" | "size" => {}
                 field => {
-                    other
+                    if let Some(list) = other
                         .entry(key.clone())
                         .or_insert_with(|| json!([]))
                         .as_array_mut()
-                        .map(|list| list.push(json!(field)));
+                    {
+                        list.push(json!(field));
+                    }
                 }
             }
         }

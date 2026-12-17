@@ -15,7 +15,8 @@ use super::layout_args;
 use super::looks;
 use super::text_looks::text_looks_schema;
 use super::{
-    AgentMode, ToolError, ToolResult, board, diagram, effects, page_style, pictures, tools, visual,
+    AgentMode, ToolError, ToolResult, board, diagram, effects, page_style, pictures, prefab_tools,
+    tools, visual,
 };
 use crate::http::{App, lock};
 use applied_contracts::brick::{FONT_FAMILIES, FONT_WEIGHTS, MAX_NAME_LENGTH};
@@ -50,7 +51,11 @@ first (background, colours, text styles), then a frame for the screen and frames
 brick added into its frame by the frame's key, sized fixed, hug or fill (one that only arranges takes stroke \"none\" and opacity 0), and given a name for what it is (Header, \
 Search field, Save button), which the person reads in the layers. color is a brick's text and, \
 unless stroke.color says another, its border: a button or an input field with a grey line and a dark text is one box with both. Then \
-read_whiteboard to check the boxes it gave.";
+read_whiteboard to check the boxes it gave.\n\
+Prefabs: read list_prefabs first. Before drawing several screens or diagrams that repeat a piece (a button, a card, a \
+machine), make a kit: draw each piece once, make_prefab of it, then place copies with \"prefab\": its name in edit_whiteboard \
+or draw_diagram, giving each copy its texts, hidden bricks and variant by the names of the original's bricks. Change the \
+original to change every copy; read_whiteboard shows a copy as one object with what it changed, and opens it when asked.";
 
 /// Tool
 ///
@@ -67,7 +72,7 @@ pub struct Tool {
 /// TOOLS
 ///
 /// Usage:  every tool, in the order the list gives them: those that read, then those that write.
-pub const TOOLS: [Tool; 12] = [
+pub const TOOLS: [Tool; 14] = [
     Tool {
         name: "outline",
         title: "Project outline",
@@ -104,11 +109,19 @@ pub const TOOLS: [Tool; 12] = [
                     "width": { "type": "number" }, "height": { "type": "number" },
                     "offset": { "type": "integer", "minimum": 0, "description": "Where to start, from nextOffset." },
                     "limit": { "type": "integer", "minimum": 1, "maximum": 500 },
+                    "open": { "type": ["boolean", "array"], "items": { "type": "integer" }, "description": "A prefab's copy is read as one object (copy: its prefab, variant, texts, hidden and other changes), its bricks left out: true opens every copy, or a list opens those copies' frames by id." },
                 },
                 "required": ["page"],
                 "additionalProperties": false,
             })
         },
+    },
+    Tool {
+        name: "list_prefabs",
+        title: "List the prefabs",
+        description: "The project's prefabs: each one's id, name, group, original frame and page, size, copies' count, and its variants' properties with each variant's values. Read it before placing copies.",
+        writes: false,
+        schema: || json!({ "type": "object", "properties": {}, "additionalProperties": false }),
     },
     Tool {
         name: "create_section",
@@ -210,6 +223,9 @@ pub const TOOLS: [Tool; 12] = [
                                 "width": { "type": "number" }, "height": { "type": "number" },
                                 "x": { "type": "number", "description": "Only with layout none: within the diagram." },
                                 "y": { "type": "number" },
+                                "prefab": prefab_schema(),
+                                "texts": texts_schema(),
+                                "variant": variant_schema(),
                             }), &["sizing", "alignSelf"]),
                             "required": ["key"],
                         },
@@ -291,12 +307,34 @@ pub const TOOLS: [Tool; 12] = [
                                 "startHead": head_schema(),
                                 "endHead": head_schema(),
                                 "reverse": { "type": "boolean", "description": "update_arrow: swap its ends." },
+                                "prefab": prefab_schema(),
+                                "texts": texts_schema(),
+                                "variant": variant_schema(),
                             }), &[]),
                             "required": ["op"],
                         },
                     },
                 },
                 "required": ["page", "changes"],
+                "additionalProperties": false,
+            })
+        },
+    },
+    Tool {
+        name: "make_prefab",
+        title: "Make a prefab",
+        description: "Makes bricks a prefab: a piece drawn once (a button, a card, a machine) whose copies follow it. One frame becomes the original itself; several bricks are put in a frame first. Its copies are then placed with edit_whiteboard or draw_diagram (\"prefab\": its name), and change when the original changes, keeping what was changed in each.",
+        writes: true,
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "page": { "type": "integer" },
+                    "ids": { "type": "array", "items": { "type": "integer" }, "minItems": 1, "description": "The bricks, by id: one frame, or several bricks of one frame." },
+                    "name": { "type": "string", "maxLength": 80, "description": "Its name, unique in the project: the frame's title by default." },
+                    "group": { "type": "string", "maxLength": 80, "description": "Its group in the Insert panel's Prefabs tab." },
+                },
+                "required": ["page", "ids"],
                 "additionalProperties": false,
             })
         },
@@ -523,7 +561,19 @@ fn name_schema() -> Value {
 }
 
 fn hidden_schema() -> Value {
-    json!({ "type": "boolean", "description": "true: drawn nowhere, with all a frame holds and the arrows on it, its place in a layout given up until it is shown again." })
+    json!({ "type": ["boolean", "object", "array"], "description": "true: drawn nowhere, with all a frame holds and the arrows on it, its place in a layout given up until it is shown again. For a prefab's copy: its bricks to hide, by name, as a list or { name: true }." })
+}
+
+fn prefab_schema() -> Value {
+    json!({ "type": ["string", "integer"], "description": "add, a node: a copy of this prefab (list_prefabs), by name or id, placed as a brick is; only x, y, frame, position, key, name, texts, hidden and variant apply to it." })
+}
+
+fn texts_schema() -> Value {
+    json!({ "type": "object", "additionalProperties": { "type": "string" }, "description": "With prefab: the copy's texts, by the name of the original's brick (its name, or its text)." })
+}
+
+fn variant_schema() -> Value {
+    json!({ "type": "object", "additionalProperties": { "type": "string" }, "description": "With prefab: its variant, { property: value }, as list_prefabs names them." })
 }
 
 fn text_size_schema() -> Value {
@@ -789,7 +839,10 @@ pub fn call(app: &App, name: &str, args: &Value) -> ToolResult {
         let value = run(&transaction, name, args, &project)?;
         transaction.commit()?;
 
-        if matches!(name, "draw_diagram" | "edit_whiteboard" | "place_page_card") {
+        if matches!(
+            name,
+            "draw_diagram" | "edit_whiteboard" | "place_page_card" | "make_prefab"
+        ) {
             app.baker.changed();
         }
 
@@ -825,6 +878,8 @@ fn run(connection: &Connection, name: &str, args: &Value, project: &str) -> Tool
         "edit_whiteboard" => board::edit_whiteboard(connection, args),
         "place_page_card" => board::place_page_card(connection, args),
         "set_page_style" => page_style::set_page_style(connection, args),
+        "make_prefab" => prefab_tools::make_prefab_tool(connection, args),
+        "list_prefabs" => prefab_tools::list_prefabs_tool(connection),
         _ => Err(ToolError(format!("Unknown tool: {name}"))),
     }
 }

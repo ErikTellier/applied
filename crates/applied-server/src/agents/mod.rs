@@ -36,6 +36,7 @@ pub mod mcp;
 pub mod page_style;
 pub mod pictures;
 mod pins;
+pub mod prefab_tools;
 pub mod relay;
 pub mod routes;
 pub mod text_looks;

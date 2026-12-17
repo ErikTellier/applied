@@ -26,15 +26,17 @@ import {
   type IconSetId,
   type SetIcon,
 } from './icon-sets-source.js';
+import { PrefabsTab, type PrefabsTabProps } from './prefabs-tab.js';
 import './insert-panel.css';
 
 /** The Insert mode's tabs, in their order. */
-export type InsertTab = 'icons' | 'logos' | 'cloud';
+export type InsertTab = 'icons' | 'logos' | 'cloud' | 'prefabs';
 
-const TABS: readonly { id: InsertTab; title: string; placeholder: string }[] = [
+const ALL_TABS: readonly { id: InsertTab; title: string; placeholder: string }[] = [
   { id: 'icons', title: 'Icons', placeholder: 'Search icons' },
   { id: 'logos', title: 'Logos', placeholder: 'Search logos' },
   { id: 'cloud', title: 'Cloud', placeholder: 'Search cloud services' },
+  { id: 'prefabs', title: 'Prefabs', placeholder: 'Search prefabs' },
 ];
 
 /** The icons a row of Lucide's grid holds, and a row of the logos' and cloud's tiles. */
@@ -190,6 +192,7 @@ const counted = (count: number): string => count.toLocaleString('en-US');
  *   - onBack:    ←, × or Escape: the inspector back to the selection
  *   - load:      a set's loader (icon-sets-source's; a fake in the tests)
  *   - installed: the cloud providers installed (icon-sets-source's; a fake in the tests)
+ *   - prefabs:   the project's prefabs and how to place one; without it, no Prefabs tab
  */
 export interface InsertPanelProps {
   mode: 'add' | 'replace';
@@ -197,6 +200,7 @@ export interface InsertPanelProps {
   onBack: () => void;
   load?: (id: IconSetId) => Promise<AnyIconSet | null>;
   installed?: readonly CloudSetId[];
+  prefabs?: Omit<PrefabsTabProps, 'query'>;
 }
 
 /**
@@ -211,7 +215,10 @@ export function InsertPanel({
   onBack,
   load = loadIconSet,
   installed = installedCloudProviders(),
+  prefabs,
 }: InsertPanelProps): ReactElement {
+  // Prefabs are placed, never given to an icon: their tab is only in 'add' mode
+  const TABS = ALL_TABS.filter((one) => one.id !== 'prefabs' || (prefabs && mode === 'add'));
   const [tab, setTab] = useState<InsertTab>('icons');
   const [provider, setProvider] = useState<CloudSetId>(
     () => installed[0] ?? CLOUD_PROVIDERS[0]?.id ?? 'cloud-aws',
@@ -227,7 +234,7 @@ export function InsertPanel({
   const search = useRef<HTMLInputElement>(null);
   const asked = useRef(new Set<IconSetId>());
 
-  const setId: IconSetId = tab === 'icons' ? 'icons' : tab === 'logos' ? 'logos' : provider;
+  const setId: IconSetId = tab === 'logos' ? 'logos' : tab === 'cloud' ? provider : 'icons';
   const set = sets[setId];
   const searching = query.trim() !== '';
 
@@ -467,11 +474,15 @@ export function InsertPanel({
         <h2 className="shell-insp-name">{mode === 'replace' ? 'Replace icon' : 'Insert'}</h2>
         {/* The tab's count; its set's licence in the title (ISC: its notice goes with every copy) */}
         <span className="icon-count" title={set?.licence}>
-          {set === undefined
-            ? 'Loading…'
-            : set === null
-              ? ''
-              : `${counted(set.icons.length)} ${unit}`}
+          {tab === 'prefabs'
+            ? prefabs?.list
+              ? `${counted(prefabs.list.prefabs.length)} prefabs`
+              : 'Loading…'
+            : set === undefined
+              ? 'Loading…'
+              : set === null
+                ? ''
+                : `${counted(set.icons.length)} ${unit}`}
         </span>
         <button
           type="button"
@@ -555,103 +566,115 @@ export function InsertPanel({
           ))}
         </div>
       )}
-      <div
-        ref={grid}
-        className="icon-grid"
-        role="tabpanel"
-        aria-label={shownTab?.title}
-        onScroll={(event) => {
-          setScroll(event.currentTarget.scrollTop);
-        }}
-      >
-        <div style={{ position: 'relative', height }}>
-          {inView.map((row) =>
-            row.kind === 'title' ? (
-              <div key={`title-${row.text}`} className="icon-section" style={{ top: row.top }}>
-                <span>{row.text}</span>
-                {row.count !== undefined && <span className="icon-section-count">{row.count}</span>}
-              </div>
-            ) : (
-              <div
-                key={row.index}
-                className={row.layout === 'cell' ? 'icon-row' : 'icon-row icon-row-tiles'}
-                style={{ top: row.top }}
-              >
-                {row.icons.map((icon, column) => {
-                  const index = row.index + column;
-                  const name = icon.title ?? icon.n;
-                  return (
-                    <button
-                      key={icon.n}
-                      type="button"
-                      className={row.layout === 'cell' ? 'icon-cell' : 'icon-cell icon-tile'}
-                      aria-label={name}
-                      aria-selected={index === active}
-                      data-icon={icon.n}
-                      title={name}
-                      draggable
-                      tabIndex={-1}
-                      onClick={() => {
-                        pick(icon);
-                      }}
-                      onDragStart={(event) => {
-                        event.dataTransfer.setData(ICON_DRAG_TYPE, icon.n);
-                        event.dataTransfer.effectAllowed = 'copy';
-                      }}
-                      onDragEnd={(event) => {
-                        // Dropped on the board: placed there, kept in Recent
-                        if (event.dataTransfer.dropEffect !== 'none') {
-                          rememberIcon(icon.n);
-                          setRecent(readRecent());
-                        }
+      {tab === 'prefabs' && prefabs ? (
+        <div className="icon-grid" role="tabpanel" aria-label="Prefabs">
+          <PrefabsTab {...prefabs} query={query} />
+        </div>
+      ) : (
+        <div
+          ref={grid}
+          className="icon-grid"
+          role="tabpanel"
+          aria-label={shownTab?.title}
+          onScroll={(event) => {
+            setScroll(event.currentTarget.scrollTop);
+          }}
+        >
+          <div style={{ position: 'relative', height }}>
+            {inView.map((row) =>
+              row.kind === 'title' ? (
+                <div key={`title-${row.text}`} className="icon-section" style={{ top: row.top }}>
+                  <span>{row.text}</span>
+                  {row.count !== undefined && (
+                    <span className="icon-section-count">{row.count}</span>
+                  )}
+                </div>
+              ) : (
+                <div
+                  key={row.index}
+                  className={row.layout === 'cell' ? 'icon-row' : 'icon-row icon-row-tiles'}
+                  style={{ top: row.top }}
+                >
+                  {row.icons.map((icon, column) => {
+                    const index = row.index + column;
+                    const name = icon.title ?? icon.n;
+                    return (
+                      <button
+                        key={icon.n}
+                        type="button"
+                        className={row.layout === 'cell' ? 'icon-cell' : 'icon-cell icon-tile'}
+                        aria-label={name}
+                        aria-selected={index === active}
+                        data-icon={icon.n}
+                        title={name}
+                        draggable
+                        tabIndex={-1}
+                        onClick={() => {
+                          pick(icon);
+                        }}
+                        onDragStart={(event) => {
+                          event.dataTransfer.setData(ICON_DRAG_TYPE, icon.n);
+                          event.dataTransfer.effectAllowed = 'copy';
+                        }}
+                        onDragEnd={(event) => {
+                          // Dropped on the board: placed there, kept in Recent
+                          if (event.dataTransfer.dropEffect !== 'none') {
+                            rememberIcon(icon.n);
+                            setRecent(readRecent());
+                          }
 
-                        // A drag starts from a press the search could not keep: the keyboard
-                        // given back to it
-                        search.current?.focus();
-                      }}
-                    >
-                      {row.layout === 'cell' ? (
-                        <SetGlyph icon={icon} size={18} />
-                      ) : (
-                        <>
-                          <span className="icon-tile-mark">
-                            <SetGlyph icon={icon} size={22} />
-                          </span>
-                          <span className="icon-tile-title">{name}</span>
-                        </>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            ),
+                          // A drag starts from a press the search could not keep: the keyboard
+                          // given back to it
+                          search.current?.focus();
+                        }}
+                      >
+                        {row.layout === 'cell' ? (
+                          <SetGlyph icon={icon} size={18} />
+                        ) : (
+                          <>
+                            <span className="icon-tile-mark">
+                              <SetGlyph icon={icon} size={22} />
+                            </span>
+                            <span className="icon-tile-title">{name}</span>
+                          </>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              ),
+            )}
+          </div>
+          {set === null && (
+            <p className="icon-empty">
+              {tab === 'cloud'
+                ? `Cloud icons for ${providerTitle} aren’t installed yet.`
+                : tab === 'logos'
+                  ? 'Logos aren’t installed yet.'
+                  : 'Icons aren’t installed.'}
+            </p>
+          )}
+          {set && results.length === 0 && (
+            <p className="icon-empty">
+              {searching
+                ? `No icon matches “${query.trim()}”. Try another word, such as “storage” or “person”.`
+                : 'Nothing in this set yet.'}
+            </p>
           )}
         </div>
-        {set === null && (
-          <p className="icon-empty">
-            {tab === 'cloud'
-              ? `Cloud icons for ${providerTitle} aren’t installed yet.`
-              : tab === 'logos'
-                ? 'Logos aren’t installed yet.'
-                : 'Icons aren’t installed.'}
-          </p>
-        )}
-        {set && results.length === 0 && (
-          <p className="icon-empty">
-            {searching
-              ? `No icon matches “${query.trim()}”. Try another word, such as “storage” or “person”.`
-              : 'Nothing in this set yet.'}
-          </p>
-        )}
-      </div>
+      )}
       {/* How to use it, in one plain line, and whose icons they are */}
       <p className="insert-foot">
         {mode === 'replace'
           ? 'Click: replaces the selected icon.'
-          : 'Click: placed at the centre. Drag: dropped where released.'}{' '}
-        <span className="insert-credit" title={set?.licence}>
-          {credit}
-        </span>
+          : tab === 'prefabs'
+            ? 'Click, then click on the board. Drag: dropped where released.'
+            : 'Click: placed at the centre. Drag: dropped where released.'}{' '}
+        {tab !== 'prefabs' && (
+          <span className="insert-credit" title={set?.licence}>
+            {credit}
+          </span>
+        )}
       </p>
     </div>
   );

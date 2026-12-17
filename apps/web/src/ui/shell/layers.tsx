@@ -678,6 +678,7 @@ function LayerList({ engine, page, saves }: LayersProps): ReactElement {
         hidden={shown.hidden}
         locked={shown.locked}
         held={shown.held}
+        prefab={shown.prefab}
         fold={child === undefined ? 'none' : lists.isOpen(child) ? 'open' : 'folded'}
         selected={actions.isSelected(here)}
         current={at === cursor}

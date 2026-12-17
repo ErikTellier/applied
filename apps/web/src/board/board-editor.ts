@@ -37,6 +37,7 @@ import { bricksMeeting, framesMeeting, topRankAt, type Met } from './hit-test.js
 import type { LayoutBox } from '@applied/contracts/layout';
 import { type LayoutParent, Layouts, type LayoutWorld } from './layouts.js';
 import { keyOf, type LiveLayer } from './live-layer.js';
+import { followed, PrefabParts, touchedMask } from './prefab-parts.js';
 import type { Measure } from './text-layout.js';
 import type { Rect } from './rect.js';
 
@@ -156,6 +157,8 @@ export class BoardEditor {
   readonly arrows: ArrowStore;
   /** The frames' layouts (docs/specs/container-layout.md): every batch laid out as it is applied. */
   readonly layouts = new Layouts();
+  /** The page's copies of prefabs and their originals (docs/specs/variables-and-prefabs.md). */
+  readonly prefabs = new PrefabParts();
   // The bricks gliding to the places a graph layout gave them, while it lasts
   private glide: Glide | undefined;
   // The page as the layouts read it
@@ -225,6 +228,7 @@ export class BoardEditor {
             : undefined;
         },
         arrowChangeOf: (key) => this.arrowChangeOf(key),
+        partOf: (key) => this.prefabs.pendingOf(key),
         saved: (keys, seq, ids) => {
           this.lost = false;
           this.saved(keys, seq, ids);
@@ -891,10 +895,83 @@ export class BoardEditor {
       this.touch(key);
       this.passed(key, was, fields);
       this.queue.mark(key);
+
+      if (id !== undefined && was && fields && this.prefabs.size > 0) {
+        this.prefabs.mark(id, this.copyTouched(id, was, fields));
+        this.follow(id);
+      }
     }
 
     this.startGlide();
     this.onChange();
+  }
+
+  // The fields a change of the page touched in a brick of a copy (none for any other brick)
+  private copyTouched(id: number, was: BrickFields, now: BrickFields): number {
+    const link = this.prefabs.linkOf(id);
+
+    if (!link) {
+      return 0;
+    }
+
+    const root = link.root === id ? now : this.fieldsOf(keyOf(link.root));
+    return root ? touchedMask(was, now, link.root === id, root, root) : 0;
+  }
+
+  /**
+   * carryPart
+   *
+   * Args:    from: the key of a brick deleted; to: the reference it is made again under
+   * Purpose: a brick of a copy made again by an undo is a brick of that copy again
+   */
+  carryPart(from: string, to: string): void {
+    const id = this.idOf(from);
+    const link = id === undefined ? undefined : this.prefabs.formerLinkOf(id);
+
+    if (link) {
+      this.prefabs.expect(to, link.source);
+    }
+  }
+
+  // An original's brick changed by the page: the copies the page holds drawn following it at once,
+  // as the server will make them (prefab-parts.ts); not sent, the server carries it itself
+  private follow(source: number): void {
+    const copies = this.prefabs.copiesOf(source);
+
+    if (copies.length === 0) {
+      return;
+    }
+
+    const original = this.fieldsOf(keyOf(source));
+
+    if (!original) {
+      return;
+    }
+
+    for (const copy of copies) {
+      const link = this.prefabs.linkOf(copy);
+      const key = keyOf(copy);
+      const now = this.fieldsOf(key);
+
+      if (!link || !now || this.queue.has(key)) {
+        continue;
+      }
+
+      const rootLink = this.prefabs.linkOf(link.root);
+      const copyRoot = link.root === copy ? now : this.fieldsOf(keyOf(link.root));
+      const sourceRoot =
+        rootLink === undefined ? undefined : this.fieldsOf(keyOf(rootLink.source));
+
+      if (!copyRoot || !sourceRoot) {
+        continue;
+      }
+
+      const want = followed(now, original, link.changed, link.root === copy, copyRoot, sourceRoot);
+      this.layer.put(key, copy, want, 0);
+      this.noteOrder(want.order);
+      this.touch(key);
+      this.passed(key, now, want);
+    }
   }
 
   /**
@@ -1628,6 +1705,7 @@ export class BoardEditor {
       }
 
       if (created !== undefined) {
+        this.prefabs.sent(key);
         this.layer.identify(key, created);
         this.identified.set(key, created);
         this.references.set(created, key);

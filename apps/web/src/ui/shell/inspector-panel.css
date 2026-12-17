@@ -1054,3 +1054,65 @@
   font-size: 11px;
   color: #b32525;
 }
+
+/* The Prefab section (docs/specs/variables-and-prefabs.md): its diamond, its counts, its
+   variant lists and the changed fields, each with its dot */
+.prefab-head {
+  gap: 6px;
+}
+
+.prefab-diamond {
+  color: #7c5cff;
+  font-size: 11px;
+}
+
+.prefab-title {
+  overflow: hidden;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.prefab-changes,
+.prefab-property-name {
+  color: #6b7280;
+  font-size: 12px;
+}
+
+.prefab-property-name {
+  flex: none;
+  width: 72px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.prefab-actions {
+  flex-wrap: wrap;
+  gap: 4px;
+  height: auto;
+}
+
+.prefab-fields {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.prefab-field {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  height: 24px;
+  font-size: 12px;
+}
+
+.prefab-field-name {
+  flex: 1;
+}
+
+.prefab-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #7c5cff;
+}
