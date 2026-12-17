@@ -22,7 +22,7 @@ use crate::db::{DbError, board_version};
 use crate::notebook::{
     delete_page, delete_section, notebook_json, read_page_settings, update_page, write_order,
 };
-use crate::prefabs::Parts;
+use crate::prefabs::{Parts, copy_root_of, link_again, part_rows};
 use crate::store::arrow_json;
 
 /// How many steps the journal keeps: the older ones are forgotten.
@@ -34,9 +34,11 @@ pub const STEPS_SHOWN: i64 = 20;
 /// Recorder
 ///
 /// Usage:  what a step does to the board, gathered while it runs: each brick and arrow it touches,
-/// as it was before (None for one it created).
+/// as it was before (None for one it created), and the prefabs' copies among them: each brick's
+/// row (brick, root, source, changed), which a deletion takes away.
 #[derive(Default)]
 pub struct Recorder {
+    parts: BTreeMap<i64, [i64; 4]>,
     bricks: BTreeMap<i64, Option<BrickFields>>,
     arrows: BTreeMap<i64, Option<ArrowFields>>,
     from: i64,
@@ -63,6 +65,10 @@ impl Recorder {
             && let Some(brick) = read_brick(connection, id)?
         {
             self.bricks.insert(id, Some(brick));
+
+            for row in part_rows(connection, id)? {
+                self.parts.entry(row[0]).or_insert(row);
+            }
         }
 
         Ok(())
@@ -124,7 +130,8 @@ impl Recorder {
     ///
     /// Args:    connection: in the step's transaction, once its changes are written
     /// Returns: what puts the board back: the board's version, the last change's number, the
-    ///          bricks' and arrows' ids, and the changes to apply (only the fields that differ)
+    ///          bricks' and arrows' ids, the changes to apply (only the fields that differ), and the
+    ///          rows of the prefabs' copies it unlinked
     pub fn undo(&self, connection: &Connection) -> Result<Value, DbError> {
         let mut changes: Vec<Value> = Vec::new();
         // A brick the step deleted comes back under a reference its arrows name
@@ -241,6 +248,15 @@ impl Recorder {
             }
         }
 
+        // The copies' bricks that are none any more
+        let mut parts: Vec<[i64; 4]> = Vec::new();
+
+        for (id, row) in &self.parts {
+            if copy_root_of(connection, *id)?.is_none() {
+                parts.push(*row);
+            }
+        }
+
         Ok(json!({
             "version": board_version(connection)?,
             "from": self.from,
@@ -248,6 +264,7 @@ impl Recorder {
             "bricks": self.bricks.keys().collect::<Vec<_>>(),
             "arrows": self.arrows.keys().collect::<Vec<_>>(),
             "changes": changes,
+            "parts": parts,
         }))
     }
 }
@@ -647,7 +664,23 @@ fn undo_board(connection: &Connection, step: i64, state: &Value) -> Result<(), T
             links,
             ..Parts::default()
         };
-        save_changes_json_with(connection, None, changes, &parts)?;
+        let saved = save_changes_json_with(connection, None, changes, &parts)?;
+
+        // A copy deleted is a copy again, its bricks under their new ids
+        let made: BTreeMap<i64, i64> = saved
+            .ids
+            .iter()
+            .filter_map(|(reference, id)| Some((reference.strip_prefix('b')?.parse().ok()?, *id)))
+            .collect();
+        let now = |id: i64| made.get(&id).copied().unwrap_or(id);
+        let rows: Vec<[i64; 4]> = state
+            .get("parts")
+            .and_then(|rows| serde_json::from_value::<Vec<[i64; 4]>>(rows.clone()).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|[brick, root, source, changed]| [now(brick), now(root), now(source), changed])
+            .collect();
+        link_again(connection, &rows)?;
     }
 
     Ok(())

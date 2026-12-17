@@ -2057,6 +2057,86 @@ pub fn relink(connection: &Connection, rows: &[[i64; 4]]) -> Result<(), DbError>
     moved_on(connection)
 }
 
+/// part_rows
+///
+/// Args:    connection; id: a brick
+/// Returns: what its deletion unlinks, as (brick, root, source, changed): its own row when a copy
+///          holds it, the whole copy's when it is the copy's frame
+pub fn part_rows(connection: &Connection, id: i64) -> Result<Vec<[i64; 4]>, DbError> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT brick, root, source, changed FROM prefab_part WHERE brick = ?1 OR root = ?1",
+        )?
+        .query_map([id], |row| {
+            Ok([row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?])
+        })?
+        .collect::<Result<_, _>>()?)
+}
+
+/// link_again
+///
+/// Args:    connection: in a transaction; rows: the copies' bricks a deletion unlinked, by their ids
+///          now that it is undone (part_rows)
+/// Returns: once they are linked again with their marks, and given what their originals changed
+///          meanwhile; a copy whose original is gone is left as ordinary objects, as is a brick
+///          whose original's brick is gone or has another in the copy
+pub fn link_again(connection: &Connection, rows: &[[i64; 4]]) -> Result<(), DbError> {
+    let mut originals: BTreeSet<i64> = BTreeSet::new();
+    // The copies' frames first: the rest of a copy is nothing without it
+    let (frames, held): (Vec<[i64; 4]>, Vec<[i64; 4]>) =
+        rows.iter().partition(|[brick, root, _, _]| brick == root);
+
+    for [brick, root, source, changed] in frames.into_iter().chain(held) {
+        let follows = if brick == root {
+            prefab_of_original(connection, source)?.is_some()
+        } else {
+            let taken: bool = connection
+                .prepare_cached(
+                    "SELECT EXISTS (SELECT 1 FROM prefab_part WHERE root = ?1 AND source = ?2)",
+                )?
+                .query_row([root, source], |row| row.get(0))?;
+
+            !taken && part_of(connection, root)?.is_some()
+        };
+
+        if !follows
+            || part_of(connection, brick)?.is_some()
+            || read_brick(connection, brick)?.is_none()
+            || read_brick(connection, source)?.is_none()
+        {
+            continue;
+        }
+
+        connection.execute(
+            "INSERT INTO prefab_part (brick, root, source, changed) VALUES (?1, ?2, ?3, ?4)",
+            params![brick, root, source, changed],
+        )?;
+
+        if brick == root {
+            originals.insert(source);
+        }
+
+        for original in originals_of(connection, brick)? {
+            check_original(connection, original)?;
+            originals.insert(original);
+        }
+    }
+
+    if originals.is_empty() {
+        return Ok(());
+    }
+
+    // Their links of Play as their values: the original's now, but those of their own
+    for [_, _, source, _] in rows {
+        for event in 0..EVENTS.len() {
+            carry_link(connection, *source, event)?;
+        }
+    }
+
+    carry(connection, originals.into_iter().collect())?;
+    moved_on(connection)
+}
+
 /// Pushed
 ///
 /// Usage:  what giving a copy's changes to its original did: the original's bricks as they were
