@@ -391,6 +391,18 @@ Built as written, but for what follows.
   them, and both their keys do nothing in Play. Their changes are not steps of the agents' journal, those
   of deleted objects are kept hidden, and a paste copies them within the same window only.
 
+### Seen at the first trial
+
+- A prefab is violet on the board: its outline, its handles and its size, and the halo under the pointer.
+  Its name is over its top-right corner: an original's on violet with a full diamond, a copy's on white
+  with a hollow one, as in the layers. The inspector says "Copy" or "Original". Nothing is drawn while it
+  is neither pointed at nor selected, and a layout's badge gives its place to the name.
+- Ctrl+Z and Ctrl+Y are the board's wherever the keyboard is, a picker or the Variables panel included,
+  but in a text being typed. A change made by the server is a step as soon as it is asked: an undo pressed
+  before the answer waits for it.
+- A field's link to a variable lies over the field's right end, shown when the field is pointed at: the
+  value keeps its room.
+
 ### The gallery
 
 Northbound is made of variables (with dark values) and 17 prefabs by the agents' own tools; "Northbound,

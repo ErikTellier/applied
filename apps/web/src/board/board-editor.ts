@@ -1051,6 +1051,38 @@ export class BoardEditor {
     return frame === undefined || this.prefabs.sourceOf(frame, this.idOf(frame)) === undefined;
   }
 
+  /**
+   * prefabMark
+   *
+   * Args:    key: a brick's key
+   * Returns: what it is of a prefab: its original's frame, a copy's frame, or a part of a copy;
+   *          undefined for any other brick
+   * Purpose: the overlay's violet and its label, which tell a copy from an original
+   */
+  prefabMark(key: string): 'original' | 'copy' | 'part' | undefined {
+    const id = this.idOf(key);
+
+    if (id !== undefined && this.prefabs.prefabOf(id) !== undefined) {
+      return 'original';
+    }
+
+    if (this.isPrefab(key)) {
+      return 'copy';
+    }
+
+    return this.prefabs.sourceOf(key, id) === undefined ? undefined : 'part';
+  }
+
+  /** The name of the prefab a copy's or an original's frame is of, undefined before it is known. */
+  prefabName(key: string): string | undefined {
+    const id = this.idOf(key);
+    const original =
+      id !== undefined && this.prefabs.prefabOf(id) !== undefined
+        ? id
+        : this.prefabs.sourceOf(key, id);
+    return original === undefined ? undefined : this.prefabs.nameOf(original);
+  }
+
   // An original's brick changed by the page: the copies the page holds drawn following it at once,
   // as the server will make them (prefab-parts.ts); not sent, the server carries it itself
   private follow(source: number): void {

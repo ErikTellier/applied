@@ -573,6 +573,73 @@ function Shell({
     };
   }, [engine, openSearch, toggleTree]);
 
+  // Ctrl+Z and Ctrl+Y while the keyboard is in a panel (a picker, a menu, a field just applied): the
+  // board's, as over the board itself. A text being typed keeps the browser's own undo: a field is
+  // being typed in from its first letter to Enter or to its being left. Heard before the fields, which
+  // keep their keys from the board
+  useEffect(() => {
+    if (!engine) {
+      return undefined;
+    }
+
+    let typedIn: EventTarget | null = null;
+    const onInput = (event: Event): void => {
+      // A slider or a box ticked writes no text: the browser has nothing of it to undo
+      const { target } = event;
+      const ticked =
+        target instanceof HTMLInputElement &&
+        ['range', 'checkbox', 'radio', 'color'].includes(target.type);
+      typedIn = ticked ? null : target;
+    };
+    const onLeave = (): void => {
+      typedIn = null;
+    };
+    const onUndo = (event: KeyboardEvent): void => {
+      if (event.key === 'Enter') {
+        typedIn = null;
+        return;
+      }
+
+      const key = event.key.toLowerCase();
+
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || (key !== 'z' && key !== 'y')) {
+        return;
+      }
+
+      const { target } = event;
+
+      if (
+        !(target instanceof HTMLElement) ||
+        target instanceof HTMLCanvasElement ||
+        target instanceof HTMLTextAreaElement ||
+        target.isContentEditable ||
+        target === typedIn ||
+        engine.play.get().playing
+      ) {
+        return;
+      }
+
+      event.preventDefault();
+      event.stopPropagation();
+
+      if (key === 'z' && !event.shiftKey) {
+        engine.undo();
+      } else {
+        engine.redo();
+      }
+    };
+
+    window.addEventListener('input', onInput, true);
+    window.addEventListener('focusout', onLeave, true);
+    window.addEventListener('keydown', onUndo, true);
+
+    return () => {
+      window.removeEventListener('input', onInput, true);
+      window.removeEventListener('focusout', onLeave, true);
+      window.removeEventListener('keydown', onUndo, true);
+    };
+  }, [engine]);
+
   // An inspector's press gives the keyboard back to the board, unless a text is open: it keeps it
   const keyboardBack = (): void => {
     if (engine && engine.selection.editing === undefined) {

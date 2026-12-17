@@ -116,6 +116,17 @@ export class PrefabActions {
   private set(next: Partial<PrefabState>): void {
     this.current = { ...this.current, ...next };
 
+    // The names the board's labels show (selection-overlay.ts)
+    if (next.list) {
+      this.host.editor.prefabs.name(
+        new Map(
+          next.list.prefabs.flatMap((prefab) =>
+            prefab.variants.map((variant) => [variant.brick, prefab.name] as const),
+          ),
+        ),
+      );
+    }
+
     for (const listener of this.listeners) {
       listener();
     }

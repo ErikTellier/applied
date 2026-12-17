@@ -160,6 +160,58 @@ test('changes a brand’s colour everywhere it is used, kept after a reload', as
   await expect.poll(async () => near(await middle(page), GREEN)).toBe(true);
 });
 
+test('undoes a variable’s new colour with the keyboard still in the picker, and redoes it', async ({
+  page,
+}) => {
+  const { id, region } = await makeOwn();
+  const made = await api<{ variables: { name: string; colour: number }[] }>(
+    'POST',
+    '/v1/variables',
+    { variables: [{ name: 'Brand', kind: 'colour', value: '#7C3AED' }] },
+  );
+  const brand = made.variables.find((variable) => variable.name === 'Brand');
+  await boxes(region, brand?.colour ?? 0);
+  await open(page, id);
+  await expect.poll(async () => near(await middle(page), VIOLET)).toBe(true);
+
+  const colours = await section(page, 'Colours');
+  await colours.getByRole('button', { name: 'Brand, used 3 times' }).click();
+  const hex = inspector(page).getByRole('textbox', { name: 'Hex' });
+  await hex.fill('#16A34A');
+  await hex.press('Enter');
+  await expect.poll(async () => near(await middle(page), GREEN)).toBe(true);
+
+  // The keyboard is still in the field: its text is applied, so the undo is the board's
+  await expect(hex).toBeFocused();
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => near(await middle(page), VIOLET)).toBe(true);
+  await page.keyboard.press('Control+y');
+  await expect.poll(async () => near(await middle(page), GREEN)).toBe(true);
+
+  // Dragged in the picker's square, the keyboard left where the drag put it
+  const square = inspector(page).getByRole('slider', { name: 'Saturation and brightness' });
+  const box = await square.boundingBox();
+  const { x, y, width, height } = box ?? { x: 0, y: 0, width: 0, height: 0 };
+  const value = async (): Promise<number | undefined> =>
+    (
+      await query<{ rgba: number }>('SELECT rgba FROM colour WHERE id = ?1', [brand?.colour ?? 0])
+    )[0]?.rgba;
+  await page.mouse.move(x + width * 0.5, y + height * 0.5);
+  await page.mouse.down();
+  await page.mouse.move(x + width * 0.1, y + height * 0.1, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(value).not.toBe(0x16a34aff);
+  await page.keyboard.press('Control+z');
+  await expect.poll(value).toBe(0x16a34aff);
+  await expect.poll(async () => near(await middle(page), GREEN)).toBe(true);
+
+  // While a text is being typed, the undo is the field's: the board keeps its colour
+  await hex.fill('#00');
+  await page.keyboard.press('Control+z');
+  await page.waitForTimeout(500);
+  expect(near(await middle(page), GREEN)).toBe(true);
+});
+
 test('recolours a selection live while its picker is dragged, in one step', async ({ page }) => {
   const { id, region } = await makeOwn();
   await boxes(region, '#F97316');
@@ -190,8 +242,9 @@ test('recolours a selection live while its picker is dragged, in one step', asyn
       'SELECT DISTINCT colour.rgba AS rgba FROM brick JOIN colour ON colour.id = brick.fill WHERE x >= ?1',
       [insideOrigin(region).x],
     );
+  // The drag's own colour, nearly clear, is held until the one let go is numbered: waited for
+  await expect.poll(async () => (await stored()).map((one) => one.rgba & 0xff)).toEqual([0xff]);
   const kept = await stored();
-  expect(kept).toHaveLength(1);
   expect(kept[0]?.rgba).not.toBe(0xf97316ff);
   const final = rgb((kept[0]?.rgba ?? 0) >>> 8);
   await expect.poll(async () => distance(await middle(page), final) <= NEAR).toBe(true);
@@ -278,6 +331,8 @@ test('takes the variable of the object under the pipette, then follows it', asyn
   const colours = await threeVariables();
   const accent = colours.get('Accent') ?? 0;
   await boxes(region, [accent, 3, '#16A34A']);
+  // Tall enough for the whole picker, whatever number of colours the board holds by now
+  await page.setViewportSize({ width: 1680, height: 1400 });
   await open(page, id);
   await page.addStyleTag({ content: '.stats { pointer-events: none; opacity: 0; }' });
 

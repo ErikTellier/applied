@@ -145,9 +145,10 @@ function CopySection({
     <Section title="Prefab" label="Prefab">
       <div className="insp-row prefab-head">
         <span className="prefab-diamond" aria-hidden="true">
-          ◆
+          ◇
         </span>
         <span className="prefab-title">{prefab?.name ?? 'Prefab'}</span>
+        <span className="prefab-role">Copy</span>
         <span className="insp-grow" />
         <span className="prefab-changes" aria-label="Changes">
           {changesText(info.changes)}

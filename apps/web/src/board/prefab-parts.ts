@@ -271,6 +271,8 @@ export class PrefabParts {
   // The parts created here and saved, by their ids, until the server's next list has them
   private readonly fresh = new Map<number, number>();
   private linked = new Map<string, number>();
+  // The prefabs' names by their originals' frames, on any page (PrefabActions gives them)
+  private names = new Map<number, string>();
 
   /** Whether the page holds a copy or an original. */
   get any(): boolean {
@@ -358,6 +360,16 @@ export class PrefabParts {
   /** Whether some copy on the page follows the brick. */
   followedBy(source: number): boolean {
     return this.bySource.has(source);
+  }
+
+  /** The prefabs' names, by their variants' originals' frames. */
+  name(names: Map<number, string>): void {
+    this.names = names;
+  }
+
+  /** The name of the prefab an original's frame is of, undefined before it is known. */
+  nameOf(original: number): string | undefined {
+    return this.names.get(original);
   }
 
   /**
