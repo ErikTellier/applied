@@ -161,7 +161,8 @@ Today the page's "Colours" are a list to pick from: changing one changes nothing
     it, go back, change a variant (a switch goes to On), open a page of the project. A screen may come at
     once, by a fade, or by a slide from a side, in 200 ms by default.
 34. **Play, in Advanced alone** (Simplified is a plain whiteboard: no button, no key, no handle that links
-    an object to a screen, no Link nor Scroll in the inspector): the button beside the switch of the
+    an object to a screen, no Link nor Scroll in the inspector, no Prefab section either, counted on the
+    inspector's last line as an advanced setting in use, decided on 2026-12-18): the button beside the switch of the
     modes, or Ctrl+Alt+P. It starts from the screen selected, else
     from the page's first one, marked by a flag. The frame alone fills the window, at its size or fitted; a
     thin bar, hidden when the mouse rests, has Start again, Back, the size and Close. Escape closes it.
