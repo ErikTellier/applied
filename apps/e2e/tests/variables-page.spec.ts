@@ -206,3 +206,43 @@ test('a colour line shows its light and dark values', async ({ page }) => {
   await expect(value).toContainText('#FF6B3D');
   await expect(value).toContainText('#FF7A4F');
 });
+
+test('lines typed fast one after the other are all kept, in order', async ({ page }) => {
+  const id = await openOwn(page, 'Fast');
+  // The server slowed, so that each line is typed before the one before is answered
+  await page.route('**/v1/variables', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    await route.continue();
+  });
+  const field = page.getByTestId('add-line').first();
+  await field.click();
+
+  for (const line of ['a = 2 mm', 'b = a * 3', 'c = b + 1 mm']) {
+    await page.keyboard.type(line);
+    await page.keyboard.press('Enter');
+    // Taken at once: the field empty for the next one, the line shown on its way
+    await expect(field).toHaveValue('');
+  }
+
+  await expect(page.locator('.vp-adding').first()).toContainText('Adding…');
+  await expect(page.locator('tr[data-line]')).toHaveCount(3);
+  expect(
+    await page
+      .locator('tr[data-line]')
+      .evaluateAll((rows) => rows.map((row) => row.getAttribute('data-line'))),
+  ).toEqual(['a', 'b', 'c']);
+  await expect(page.locator('.vp-adding')).toHaveCount(0);
+  await expect(cell(page, 'c', 'result')).toHaveText('7 mm');
+  await expect(page.getByTestId('add-line').first()).toBeFocused();
+
+  // A line refused is said, and given back in the field, nothing lost
+  await page.keyboard.type('a = 5 mm');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('alert')).toContainText('"a = 5 mm" was not added');
+  await expect(page.getByTestId('add-line').first()).toHaveValue('a = 5 mm');
+
+  await page.unroute('**/v1/variables');
+  await open(page, id);
+  await expect(page.locator('tr[data-line]')).toHaveCount(3);
+  await expect(cell(page, 'c', 'result')).toHaveText('7 mm');
+});

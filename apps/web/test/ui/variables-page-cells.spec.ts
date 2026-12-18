@@ -8,6 +8,7 @@ import {
   moveCursor,
   proposals,
   readPasted,
+  rowsInView,
 } from '../../src/ui/variables-page/cells.js';
 
 describe('moveCursor', () => {
@@ -101,6 +102,37 @@ describe('copy and paste', () => {
     expect(readPasted('C = 10 nF\r\n\r\nVf < Vs\n')).toEqual([
       { text: 'C = 10 nF' },
       { text: 'Vf < Vs' },
+    ]);
+  });
+});
+
+describe('rowsInView', () => {
+  const tens = Array.from({ length: 100 }, () => 10);
+
+  it('draws the rows in view and stands the others for their height', () => {
+    expect(rowsInView(tens, 25, 55, new Set())).toEqual([
+      { gap: 20 },
+      { row: 2 },
+      { row: 3 },
+      { row: 4 },
+      { row: 5 },
+      { gap: 940 },
+    ]);
+  });
+
+  it('draws every row of a short section, and none of one out of view', () => {
+    expect(rowsInView([10, 30], -100, 900, new Set())).toEqual([{ row: 0 }, { row: 1 }]);
+    expect(rowsInView([10, 30], 500, 900, new Set())).toEqual([{ gap: 40 }]);
+  });
+
+  it('keeps the rows asked for wherever they are', () => {
+    expect(rowsInView(tens, 0, 15, new Set([50, 99]))).toEqual([
+      { row: 0 },
+      { row: 1 },
+      { gap: 480 },
+      { row: 50 },
+      { gap: 480 },
+      { row: 99 },
     ]);
   });
 });

@@ -10,7 +10,8 @@ import { applyProposal, proposals } from './cells.js';
  *
  * Usage:  value: what is typed; names: the lines' names that may be read; onChange: each key;
  * onKey: Enter, Escape or Tab (with Shift) when no proposal takes it; label: what a reader names
- * it; placeholder: what it says empty; autoFocus: focused when shown, its text selected.
+ * it; placeholder: what it says empty; autoFocus: focused when shown, its text selected unless
+ * selectOnFocus is false (the field at the end of a section, whose text is typed on).
  */
 export interface FormulaFieldProps {
   value: string;
@@ -20,6 +21,7 @@ export interface FormulaFieldProps {
   label: string;
   placeholder?: string;
   autoFocus?: boolean;
+  selectOnFocus?: boolean;
   className?: string;
   testId?: string;
 }
@@ -38,6 +40,7 @@ export function FormulaField({
   label,
   placeholder,
   autoFocus,
+  selectOnFocus,
   className,
   testId,
 }: FormulaFieldProps): ReactElement {
@@ -105,7 +108,7 @@ export function FormulaField({
         data-testid={testId}
         autoFocus={autoFocus}
         onFocus={(event) => {
-          if (autoFocus) {
+          if (autoFocus && selectOnFocus !== false) {
             event.currentTarget.select();
           }
         }}
