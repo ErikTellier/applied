@@ -161,7 +161,8 @@ Today the page's "Colours" are a list to pick from: changing one changes nothing
     it, go back, change a variant (a switch goes to On), open a page of the project. A screen may come at
     once, by a fade, or by a slide from a side, in 200 ms by default.
 34. **Play, in Advanced alone** (Simplified is a plain whiteboard: no button, no key, no handle that links
-    an object to a screen, no Link nor Scroll in the inspector): the button beside the switch of the
+    an object to a screen, no Link nor Scroll in the inspector, no Prefab section either, counted on the
+    inspector's last line as an advanced setting in use, decided on 2026-12-18): the button beside the switch of the
     modes, or Ctrl+Alt+P. It starts from the screen selected, else
     from the page's first one, marked by a flag. The frame alone fills the window, at its size or fitted; a
     thin bar, hidden when the mouse rests, has Start again, Back, the size and Close. Escape closes it.
@@ -368,8 +369,10 @@ Built as written, but for what follows.
 ### Prefabs and variants
 
 - **The changed fields** are listed with their dots in the Prefab section, not marked on each field.
-- Undoing an original's deletion brings its objects back, not the prefab nor its copies' links. Undoing
-  an agent's deletion of a copy brings it back as a copy, with its changes (`agents/journal.rs`).
+- Undoing an original's deletion, by the page or by the agents, makes its frame the prefab's original
+  again, its copies following it with their changes: the original deleted is kept aside (`prefab_gone`,
+  the last 100) until a brick is made again from it. Undoing an agent's deletion of a copy brings it back
+  as a copy, with its changes (`agents/journal.rs`).
 - Undoing "Make a prefab" leaves the frame it drew, and `make_prefab` is not in the agents' journal.
 - Arrows inside an original are not copied.
 - Agents have no tool to make variants, to set a page Dark or to set its first screen.
@@ -381,7 +384,8 @@ Built as written, but for what follows.
 - **"Change a variant"** names the values of the prefab's properties. The server makes the switch as a
   person's, in a transaction it rolls back, and the page lays the bricks that differ over its own, in
   memory. It comes at once, without a transition, and does not see changes the page has not saved yet.
-- An agent's change of a link is not undone by the agents' undo; a deletion's links come back.
+- An agent's change of a link is undone by the agents' undo, unless the link was changed since; a
+  deletion's links come back.
 
 ### Versions and remarks
 

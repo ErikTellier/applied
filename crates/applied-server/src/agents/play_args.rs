@@ -9,6 +9,7 @@ use applied_contracts::layout_more::{ScrollAxes, Stay, format_more, parse_more};
 use rusqlite::Connection;
 use serde_json::{Map, Value, json};
 
+use super::journal::Recorder;
 use super::visual::known_fields;
 use super::{ToolError, refuse};
 use crate::play::{EVENTS, parse_link, write_link};
@@ -182,17 +183,20 @@ pub fn link_given(
 /// write_links
 ///
 /// Args:    connection: the writer, in the step's transaction; links: each brick's (its id or its
-///          reference) and the link given; resolve: a reference's id
+///          reference) and the link given; resolve: a reference's id; recorder: the step's, which
+///          keeps each brick's links as they were, for the journal's undo
 /// Returns: once each link is written, or the reason one is refused (the whole step is undone)
 pub fn write_links(
     connection: &Connection,
     links: &[(Value, Value)],
     resolve: &dyn Fn(&Value) -> Option<i64>,
+    recorder: &mut Recorder,
 ) -> Result<(), ToolError> {
     for (brick, given) in links {
         let Some(id) = resolve(brick) else {
             continue;
         };
+        recorder.touch_links(connection, id)?;
 
         for (event, name) in EVENTS.iter().enumerate() {
             let Some(one) = given.get(*name) else {

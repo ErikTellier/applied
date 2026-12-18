@@ -58,8 +58,8 @@ import { PageIcon } from '../ui/page-icon.js';
 import type { ShownInspector } from './inspector-state.js';
 import type { PrefabState } from './prefab-actions.js';
 import type { ShellState, Tool } from './shell-store.js';
+import { keyOf } from './live-layer.js';
 import { StatsOverlay } from './stats-overlay.js';
-import { boardVariables } from './variables.js';
 import { RemarkLayer, RemarkList } from '../ui/remarks.js';
 import {
   isVariablesPage,
@@ -74,12 +74,12 @@ import {
 const InspectorPanel = lazy(() =>
   import('../ui/shell/inspector-panel.js').then((module) => ({ default: module.InspectorPanel })),
 );
-// A variables page (docs/specs/variables-pages.md), loaded with the first one opened: a whiteboard's
-// first script does not carry it
-const VariablesPage = lazy(() =>
-  import('../ui/variables-page/variables-page.js').then((module) => ({
-    default: module.VariablesPage,
-  })),
+// A variables page (docs/specs/variables-pages.md): a whiteboard's first script does not carry it.
+// A project that has one fetches it once the board is idle, and it is drawn in the very render
+// that opens it (loaded.ts): a page of 1 000 lines within 200 ms, not about 400 ms behind
+// React.lazy's fallback, which it keeps 300 ms even when the code is there
+const variablesCode = loadedOnce(() =>
+  import('../ui/variables-page/variables-page.js').then((module) => module.VariablesPage),
 );
 const ColoursSection = lazy(() =>
   import('../ui/inspector/colours-section.js').then((module) => ({
@@ -481,6 +481,26 @@ function Shell({
       keepVariablesPage(projectKey, page.id);
     }
   }, [page, projectKey]);
+
+  // The variables page's code loaded while the board is idle, when the project has one
+  const hasVariables = lastVariables !== undefined;
+
+  useEffect(() => {
+    // Not in a test's document without idle callbacks
+    if (!hasVariables || typeof requestIdleCallback !== 'function') {
+      return undefined;
+    }
+
+    const idle = requestIdleCallback(
+      () => {
+        void variablesCode.load();
+      },
+      { timeout: 4000 },
+    );
+    return () => {
+      cancelIdleCallback(idle);
+    };
+  }, [hasVariables]);
 
   // The Variables entries: the variables page last used opened, or making one offered
   const openVariables = useCallback(() => {
@@ -1089,34 +1109,29 @@ function Shell({
               }}
             />
             {engine && shell && page && variablesPage && !hidden && (
-              <Suspense fallback={null}>
-                <VariablesPage
-                  key={page.id}
-                  page={page}
-                  pages={shell.notebook.pages}
-                  actions={engine.lines}
-                  onUndo={engine.undo}
-                  onRedo={engine.redo}
-                  onOpenPage={(id) => {
-                    engine.notebook.openPage(id);
-                  }}
-                  onSelectUses={(id) => {
-                    const variable = engine.variables;
-                    const line = boardVariables.byId(id);
-
-                    if (line) {
-                      variable.selectUsing({ kind: 'variable', variable: line });
-                    }
-                  }}
-                />
-              </Suspense>
+              <variablesCode.Slot
+                key={page.id}
+                page={page}
+                pages={shell.notebook.pages}
+                actions={engine.lines}
+                onUndo={engine.undo}
+                onRedo={engine.redo}
+                onOpenPage={(id) => {
+                  engine.notebook.openPage(id);
+                }}
+                onSelectUses={(uses) => {
+                  // Their page opened, the view flown to them and they selected there
+                  engine.notebook.find(uses.page, uses.box, uses.bricks.map(keyOf));
+                }}
+              />
             )}
             {/* A page of the lists over the board: its card's tile where it would land */}
             {cardDrop && <CardDropTile drop={cardDrop} />}
             {/* Play's bar (docs/specs/variables-and-prefabs.md, item 34) */}
             {engine && <PlayBar play={engine.play} />}
-            {/* The remarks' marks and cards (docs/specs/variables-and-prefabs.md, step 7) */}
-            {engine && <RemarkLayer engine={engine} hidden={hidden} />}
+            {/* The remarks' marks and cards (docs/specs/variables-and-prefabs.md, step 7): none over a
+                variables page, whose engine sleeps, so that no loop follows the board's view there */}
+            {engine && <RemarkLayer engine={engine} hidden={hidden || variablesPage} />}
             {engine && shell && (
               <ZoomMenu
                 zoom={shell.zoom}

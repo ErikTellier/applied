@@ -165,6 +165,41 @@ test('makes a variables page from New page, its icon in the tree, undone by Ctrl
   await expect(pageRows(page).locator('svg[data-kind="variables"]')).toHaveCount(1);
 });
 
+test('undoes a variables page made from a variables page opened by a reload, then redoes it', async ({
+  page,
+}) => {
+  // The page shown at the reload is a variables page with a page after it, so the one made from it
+  // is put right after it: made, put there and titled, it is undone in two steps, then redone
+  const brand = await made('Brand', 'variables');
+  await made('Drawing');
+  await open(page, brand.id);
+  await newVariablesPage(page, 'Tokens');
+  await expect
+    .poll(async () => (await variablesPages()).map((entry) => entry.title))
+    .toEqual(['Brand', 'Tokens']);
+  await expect(currentRow(page)).toHaveText('Tokens');
+
+  await page.keyboard.press('Control+z');
+  await expect
+    .poll(async () => (await variablesPages()).map((entry) => entry.title))
+    .toEqual(['Brand', 'Untitled page']);
+  await page.keyboard.press('Control+z');
+  await expect
+    .poll(async () => (await variablesPages()).map((entry) => entry.title))
+    .toEqual(['Brand']);
+  await expect(currentRow(page)).toHaveText('Brand');
+
+  // Redone: the page, then its title
+  await page.keyboard.press('Control+y');
+  await expect
+    .poll(async () => (await variablesPages()).map((entry) => entry.title))
+    .toEqual(['Brand', 'Untitled page']);
+  await page.keyboard.press('Control+y');
+  await expect
+    .poll(async () => (await variablesPages()).map((entry) => entry.title))
+    .toEqual(['Brand', 'Tokens']);
+});
+
 test('opens the variables page last used, or offers to make one at the top', async ({ page }) => {
   const board = await made('Drawing');
   await open(page, board.id);
@@ -239,6 +274,51 @@ test('makes a colour a variable of the page chosen, or of a new page Variables, 
   await expect(
     inspector(page).getByRole('button', { name: /^Colour( \d+)?, used 3 times$/ }),
   ).toHaveCount(2);
+});
+
+test('undoes a variable made with no page chosen with the page made for it, redone with both', async ({
+  page,
+}) => {
+  const board = await made('Screens');
+  await boxes(board.region, '#F97316');
+  await open(page, board.id);
+  const fills = async (): Promise<number[]> =>
+    (
+      await query<{ fill: number }>('SELECT fill FROM brick WHERE x >= ?1', [
+        insideOrigin(board.region).x,
+      ])
+    ).map((brick) => brick.fill);
+  const before = await fills();
+
+  // Made with no variables page: the server makes "Variables", and the boxes take its colour
+  const colours = await section(page, 'Colours');
+  await colours.getByRole('button', { name: 'F97316, used 3 times' }).click();
+  await page.getByRole('button', { name: 'Make it a variable' }).click();
+  await expect
+    .poll(async () => (await variablesPages()).map((entry) => entry.title))
+    .toEqual(['Variables']);
+  await expect.poll(async () => (await described()).variables?.length ?? 0).toBe(1);
+  const colour = (await described()).variables?.[0]?.colour;
+  await expect.poll(fills).toEqual([colour, colour, colour]);
+
+  // One Ctrl+Z takes the variable and its page away, the boxes painted as before
+  await page.locator('canvas').focus();
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => (await variablesPages()).length).toBe(0);
+  await expect.poll(async () => (await described()).variables?.length ?? 0).toBe(0);
+  await expect.poll(fills).toEqual(before);
+  await expect(pageRows(page).filter({ hasText: 'Variables' })).toHaveCount(0);
+
+  // One Ctrl+Y gives both back, the boxes following the variable again
+  await page.keyboard.press('Control+y');
+  await expect
+    .poll(async () => (await variablesPages()).map((entry) => entry.title))
+    .toEqual(['Variables']);
+  await expect
+    .poll(async () => (await described()).variables?.map((variable) => variable.colour))
+    .toEqual([colour]);
+  await expect.poll(fills).toEqual([colour, colour, colour]);
+  await expect(pageRows(page).filter({ hasText: 'Variables' })).toHaveCount(1);
 });
 
 test('asks before deleting a variables page in use: its lines moved, or given back by Ctrl+Z', async ({

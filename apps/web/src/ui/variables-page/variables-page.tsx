@@ -10,8 +10,18 @@
 // Lines and sections are put in order by a drag, a line to another section the same way. Each
 // change is one step of the project's history (board/lines.ts); a value being typed is tried, so
 // that its results show before it is kept.
+//
+// A line typed in the field at the end of a section is taken at once: the field is emptied and the
+// line shown as being added until the server answers, so that lines typed one after the other
+// fast are all kept, in order; one refused is said, and put back in the field when it is empty.
+//
+// A long page holds only the rows in view (cells.ts, rowsInView), with the height of the others
+// standing for them, so that a page of 1 000 lines opens as fast as a short one. Each row drawn is
+// measured, the others are guessed; the cursor's row, the one being changed and the one dragged are
+// drawn wherever they are, so that the keyboard, a field and a drag outlive a scroll.
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -25,7 +35,7 @@ import { hexOf } from '@applied/contracts/brick';
 import type { LineResult, VariableSection } from '../../api/lines.js';
 import type { NotebookPage } from '../../api/notebook.js';
 import type { Variable, VariableChange } from '../../api/variables.js';
-import { boardSections, inputOf, type LineActions } from '../../board/lines.js';
+import { boardSections, inputOf, typedInput, type LineActions } from '../../board/lines.js';
 import { boardVariables } from '../../board/variables.js';
 import {
   COLUMNS,
@@ -34,11 +44,14 @@ import {
   linesText,
   moveCursor,
   readPasted,
+  refusalWords,
+  rowsInView,
   type Column,
   type Cursor,
 } from './cells.js';
 import { FormulaField } from './formula-field.js';
-import { LineInspector } from './line-inspector.js';
+import { LineInspector, type LineInspectorProps } from './line-inspector.js';
+import { PageCheck } from './page-check.js';
 import './variables-page.css';
 
 /**
@@ -46,7 +59,7 @@ import './variables-page.css';
  *
  * Usage:  page: the variables page shown; pages: every page of the project; actions: the lines'
  * changes (engine.lines); onUndo, onRedo: the project's history; onOpenPage: another page opened;
- * onSelectUses: what follows a line selected on its page.
+ * onSelectUses: the objects that follow a line opened on their page and selected.
  */
 export interface VariablesPageProps {
   page: NotebookPage;
@@ -55,7 +68,7 @@ export interface VariablesPageProps {
   onUndo: () => void;
   onRedo: () => void;
   onOpenPage: (id: number) => void;
-  onSelectUses: (variable: number) => void;
+  onSelectUses: LineInspectorProps['onSelectUses'];
 }
 
 // A row of the page: a line and its section
@@ -70,6 +83,41 @@ interface Editing {
   column: Column;
   text: string;
 }
+
+// A line typed in a field and sent, shown until the server answers: in its section, or on an
+// empty page (its first section made by it)
+interface Adding {
+  key: number;
+  section: number | undefined;
+  text: string;
+}
+
+// The part of the page in view, from the top of its scrolled content, each section's first row
+// there, and the heights of the rows measured, by line
+interface Frame {
+  top: number;
+  bottom: number;
+  starts: ReadonlyMap<number, number>;
+  heights: ReadonlyMap<number, number>;
+}
+
+// A row not yet drawn is guessed this high (a given value's box, its padding and border); the
+// rest of a section and the page's head are guessed too, until they are measured
+const ROW_GUESS = 43;
+const HEAD_GUESS = 100;
+const SECTION_GUESS = 90;
+// The view is widened by this much on each side, and moved in steps, so that a scroll draws again
+// only every STEP pixels and a row is there before it is seen. The first frame of a page draws
+// only what is in view, the rows around it come right after it is painted: the page opens sooner.
+const STEP = 240;
+const OVERSCAN = 480;
+
+const sameMap = (a: ReadonlyMap<number, number>, b: ReadonlyMap<number, number>): boolean =>
+  a.size === b.size && [...a].every(([key, value]) => b.get(key) === value);
+
+// The field's own key in the page's drafts: an empty page's, or a section's
+const draftKey = (section: number | undefined): string =>
+  section === undefined ? 'page' : `section-${String(section)}`;
 
 // A line asked for on another page, selected once that page is shown
 const pending: { line?: number | undefined } = {};
@@ -112,16 +160,26 @@ export function VariablesPage({
     () => allSections.filter((section) => section.page === page.id).sort(byOrder),
     [allSections, page.id],
   );
+  // Each section's rows, in order, and the page's rows, every section's one after the other
+  const bySection = useMemo(() => {
+    const own = new Map<number, Variable[]>(sections.map((section) => [section.id, []]));
+
+    for (const line of lines) {
+      if (line.section !== undefined) {
+        own.get(line.section)?.push(line);
+      }
+    }
+
+    return new Map(
+      sections.map((section): [number, Row[]] => [
+        section.id,
+        (own.get(section.id) ?? []).sort(byOrder).map((line) => ({ line, section })),
+      ]),
+    );
+  }, [lines, sections]);
   const rows = useMemo<Row[]>(
-    () =>
-      sections.flatMap((section) =>
-        lines
-          .filter((line) => line.section === section.id)
-          .slice()
-          .sort(byOrder)
-          .map((line) => ({ line, section })),
-      ),
-    [lines, sections],
+    () => sections.flatMap((section) => bySection.get(section.id) ?? []),
+    [bySection, sections],
   );
   // Every name a formula may read: the lines' own names, and dotted ones of other sections
   const names = useMemo(
@@ -146,17 +204,116 @@ export function VariablesPage({
   const [dragged, setDragged] = useState<
     { kind: 'line'; id: number } | { kind: 'section'; id: number } | undefined
   >(undefined);
+  const [adding, setAdding] = useState<readonly Adding[]>([]);
+  // What is typed in the fields at the end of the sections, by draftKey
+  const [drafts, setDrafts] = useState<ReadonlyMap<string, string>>(new Map());
+  const [frame, setFrame] = useState<Frame | undefined>(undefined);
   const grid = useRef<HTMLDivElement>(null);
+  const bodies = useRef(new Map<number, HTMLTableSectionElement>());
   const tried = useRef(0);
+  const overscan = useRef(0);
+  // The inspector comes with the second frame: what Used by reads goes over every line of the
+  // project, and the rows are seen first
+  const [inspecting, setInspecting] = useState(false);
+  const added = useRef(0);
 
   const current = rows[Math.min(cursor.row, rows.length - 1)];
+  // The line the inspector shows follows the cursor once it rests: an arrow held down a long page
+  // does not ask the server for each line it passes (its curve, what uses it)
+  const [inspected, setInspected] = useState<number | undefined>(undefined);
+  const currentId = current?.line.id;
+
+  useEffect(() => {
+    const rest = setTimeout(() => {
+      setInspected(currentId);
+    }, 150);
+    return () => {
+      clearTimeout(rest);
+    };
+  }, [currentId]);
+
+  const shown =
+    (inspected === undefined ? undefined : lines.find((line) => line.id === inspected)) ??
+    current?.line;
   const selected = useMemo(() => {
     const from = Math.min(anchor ?? cursor.row, cursor.row);
     const to = Math.max(anchor ?? cursor.row, cursor.row);
     return rows.slice(from, to + 1).map((row) => row.line);
   }, [anchor, cursor.row, rows]);
+  const selectedIds = useMemo(() => new Set(selected.map((line) => line.id)), [selected]);
 
-  // The cell the keyboard is on, in sight
+  // The part in view, where each section's rows start and the heights of the rows drawn, read
+  // from the document: after each drawing, on a scroll and when the page changes size. A new
+  // frame is kept only when it differs, so that this settles once every row drawn is measured.
+  const measure = (): void => {
+    const element = grid.current;
+
+    if (!element) {
+      return;
+    }
+
+    setFrame((before) => {
+      let heights = before?.heights ?? new Map<number, number>();
+
+      for (const row of element.querySelectorAll<HTMLElement>('tr[data-id]')) {
+        const id = Number(row.dataset['id']);
+        const height = row.getBoundingClientRect().height;
+
+        if (Math.abs((heights.get(id) ?? -1) - height) > 0.5) {
+          heights = heights === before?.heights ? new Map(heights) : heights;
+          (heights as Map<number, number>).set(id, height);
+        }
+      }
+
+      const origin = element.getBoundingClientRect().top - element.scrollTop;
+      const starts = new Map<number, number>();
+
+      for (const [id, body] of bodies.current) {
+        starts.set(id, Math.round(body.getBoundingClientRect().top - origin));
+      }
+
+      const top = Math.floor(element.scrollTop / STEP) * STEP - overscan.current;
+      const bottom =
+        Math.ceil((element.scrollTop + element.clientHeight) / STEP) * STEP + overscan.current;
+
+      return before?.top === top &&
+        before.bottom === bottom &&
+        before.heights === heights &&
+        sameMap(before.starts, starts)
+        ? before
+        : { top, bottom, starts, heights };
+    });
+  };
+
+  useLayoutEffect(measure);
+
+  useEffect(() => {
+    const element = grid.current;
+
+    if (!element) {
+      return undefined;
+    }
+
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    // Once the first frame is painted (the task after its animation frame), the rows around the
+    // view are drawn too, and the inspector
+    let wide: ReturnType<typeof setTimeout> | undefined;
+    const frameAsked = requestAnimationFrame(() => {
+      wide = setTimeout(() => {
+        overscan.current = OVERSCAN;
+        measure();
+        setInspecting(true);
+      });
+    });
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frameAsked);
+      clearTimeout(wide);
+    };
+  }, []);
+
+  // The cell the keyboard is on, in sight: its row is drawn wherever it is
   useEffect(() => {
     grid.current
       ?.querySelector('[data-cursor="true"]')
@@ -164,7 +321,7 @@ export function VariablesPage({
   }, [cursor]);
 
   // A change sent: what it refused said, the trial's results let go once it is kept
-  const save = (change: Parameters<LineActions['save']>[0]): Promise<boolean> =>
+  const save = (change: Parameters<LineActions['save']>[0], what?: string): Promise<boolean> =>
     actions.save(change).then(
       () => {
         setNotice(undefined);
@@ -172,11 +329,71 @@ export function VariablesPage({
         return true;
       },
       (error: unknown) => {
-        setNotice(error instanceof Error ? error.message : 'The change was not kept.');
+        const reason =
+          error instanceof Error ? refusalWords(error.message) : 'The change was not kept.';
+        setNotice(what ? `${what}: ${reason}` : reason);
         setTrial(new Map());
         return false;
       },
     );
+
+  // What the field of a section (or of an empty page) holds. An empty page's draft goes on in the
+  // first section's field, made by its first line, so that typing on is not lost.
+  const draftOf = (section: number | undefined): string =>
+    drafts.get(draftKey(section)) ??
+    (section !== undefined && section === sections[0]?.id ? drafts.get(draftKey(undefined)) : '') ??
+    '';
+
+  const setDraft = (section: number | undefined, text: string): void => {
+    setDrafts((before) => {
+      const next = new Map(before).set(draftKey(section), text);
+
+      if (section !== undefined && section === sections[0]?.id) {
+        next.delete(draftKey(undefined));
+      }
+
+      return next;
+    });
+  };
+
+  // A line typed taken at once: shown as being added until the server answers. Sent in turn
+  // (board/lines.ts), lines typed fast are kept in the order typed; one refused is said, and put
+  // back in its field when the field is empty.
+  const addLine = (section: number | undefined, text: string): void => {
+    const key = ++added.current;
+    setAdding((before) => [...before, { key, section, text }]);
+
+    if (section === undefined) {
+      // The first section's field, made by this line, takes the keyboard on
+      setFollowed(true);
+    }
+
+    const place = section === undefined ? { home: page.id } : { section };
+    void save({ lines: [{ ...place, text }] }, `"${text}" was not added`).then((kept) => {
+      setAdding((before) => before.filter((line) => line.key !== key));
+      // The field typed in stays in sight under the lines it added
+      requestAnimationFrame(() => {
+        const field = document.activeElement;
+
+        if (field instanceof HTMLElement && field.closest('.vp-add')) {
+          field.scrollIntoView({ block: 'nearest' });
+        }
+      });
+
+      if (!kept) {
+        // The field it was typed in, or the first section's when the page has one now
+        const shown =
+          section ??
+          boardSections
+            .all()
+            .filter((one) => one.page === page.id)
+            .sort(byOrder)[0]?.id;
+        setDrafts((before) =>
+          before.get(draftKey(shown)) ? before : new Map(before).set(draftKey(shown), text),
+        );
+      }
+    });
+  };
 
   // What is typed tried, its results shown before it is kept
   const tryInput = (id: number, input: string): void => {
@@ -245,8 +462,8 @@ export function VariablesPage({
           ? { id: line.id, line: text }
           : undefined
         : edit.column === 'value'
-          ? text && text !== inputOf(line)
-            ? { id: line.id, input: text }
+          ? text && typedInput(line, text) !== inputOf(line)
+            ? { id: line.id, input: typedInput(line, text) }
             : undefined
           : text !== (line.note ?? '')
             ? { id: line.id, note: text || null }
@@ -508,14 +725,58 @@ export function VariablesPage({
     }
   };
 
-  // Each section's first row of the page
-  const firstRows = new Map<number, number>();
+  // The rows drawn wherever they are: the cursor's, the one being changed and the one dragged
+  const kept = new Set<number>([Math.min(cursor.row, rows.length - 1)]);
+
+  for (const id of [editing?.id, dragged?.kind === 'line' ? dragged.id : undefined]) {
+    const at = id === undefined ? -1 : rows.findIndex((row) => row.line.id === id);
+
+    if (at >= 0) {
+      kept.add(at);
+    }
+  }
+
+  // Each section's first row of the page, and where its rows start, measured or guessed
+  const view = frame ?? { top: 0, bottom: window.innerHeight };
+  const placed = new Map<number, { first: number; spans: ReturnType<typeof rowsInView> }>();
   let counted = 0;
+  let guess = HEAD_GUESS;
 
   for (const section of sections) {
-    firstRows.set(section.id, counted);
-    counted += rows.filter((row) => row.section.id === section.id).length;
+    const own = bySection.get(section.id) ?? [];
+    // A plain loop: it runs over every line of the page at each drawing
+    const measured = frame?.heights;
+    const heights = new Array<number>(own.length);
+    let total = 0;
+
+    for (let at = 0; at < own.length; at += 1) {
+      const id = own[at]?.line.id ?? 0;
+      const height = measured?.get(id) ?? ROW_GUESS;
+      heights[at] = height;
+      total += height;
+    }
+
+    const start = frame?.starts.get(section.id) ?? guess + SECTION_GUESS;
+    const keep = new Set(
+      [...kept].flatMap((row) =>
+        row >= counted && row < counted + own.length ? [row - counted] : [],
+      ),
+    );
+    placed.set(section.id, {
+      first: counted,
+      spans: rowsInView(heights, view.top - start, view.bottom - start, keep),
+    });
+    counted += own.length;
+    guess = start + total + SECTION_GUESS;
   }
+
+  // The lines being added, in their section: those of an empty page in its first one
+  const addingIn = (section: number | undefined): Adding[] =>
+    adding.filter(
+      (line) =>
+        line.section === section ||
+        (line.section === undefined && section !== undefined && section === sections[0]?.id),
+    );
 
   return (
     <div className="vp" data-testid="variables-page">
@@ -529,6 +790,7 @@ export function VariablesPage({
         onKeyDown={onGridKey}
         onCopy={onCopy}
         onPaste={onPaste}
+        onScroll={measure}
       >
         <header className="vp-head">
           <h1>{page.title}</h1>
@@ -541,23 +803,32 @@ export function VariablesPage({
         )}
         {sections.length === 0 && (
           <section className="vp-section" aria-label="New lines">
+            {addingIn(undefined).length > 0 && (
+              <ul className="vp-adding-list">
+                {addingIn(undefined).map((line) => (
+                  <li key={line.key} className="vp-adding" aria-busy="true">
+                    <AddingView text={line.text} />
+                  </li>
+                ))}
+              </ul>
+            )}
             <AddLine
               names={names}
-              place={{ home: page.id }}
-              save={(change) =>
-                save(change).then((kept) => {
-                  setFollowed(kept);
-                  return kept;
-                })
-              }
+              value={draftOf(undefined)}
+              onChange={(text) => {
+                setDraft(undefined, text);
+              }}
+              onAdd={(text) => {
+                addLine(undefined, text);
+              }}
               label="Add a line"
               onFocusOut={focusGrid}
             />
           </section>
         )}
         {sections.map((section) => {
-          const own = rows.filter((row) => row.section.id === section.id);
-          const first = firstRows.get(section.id) ?? 0;
+          const own = bySection.get(section.id) ?? [];
+          const { first, spans } = placed.get(section.id) ?? { first: 0, spans: [] };
 
           return (
             <section
@@ -626,7 +897,8 @@ export function VariablesPage({
                       setTitling({ id: section.id, text: section.title });
                     }}
                   >
-                    {section.title || <span className="vp-muted">Untitled section</span>}
+                    {/* The section of the lines with no group shows no title, offered on hover */}
+                    {section.title || <span className="vp-muted vp-untitled">Add a title</span>}
                   </h2>
                 )}
                 <button
@@ -669,15 +941,46 @@ export function VariablesPage({
                     </th>
                   </tr>
                 </thead>
-                <tbody>
-                  {own.map(({ line }, offset) => {
+                <tbody
+                  ref={(body) => {
+                    if (body) {
+                      bodies.current.set(section.id, body);
+                    } else {
+                      bodies.current.delete(section.id);
+                    }
+                  }}
+                >
+                  {spans.map((span, index) => {
+                    if ('gap' in span) {
+                      // The rows out of view, standing for their height
+                      return (
+                        <tr
+                          key={`gap-${String(index)}`}
+                          className="vp-gap"
+                          aria-hidden="true"
+                          style={{ height: span.gap }}
+                        >
+                          <td colSpan={4} />
+                        </tr>
+                      );
+                    }
+
+                    const offset = span.row;
+                    const line = own[offset]?.line;
+
+                    if (!line) {
+                      return null;
+                    }
+
                     const row = first + offset;
-                    const isSelected = selected.some((chosen) => chosen.id === line.id);
+                    const isSelected = selectedIds.has(line.id);
 
                     return (
                       <tr
                         key={line.id}
                         aria-selected={isSelected}
+                        aria-rowindex={row + 1}
+                        data-id={line.id}
                         data-line={line.line ?? line.name}
                         data-dragging={dragged?.kind === 'line' && dragged.id === line.id}
                         onDragOver={dragged?.kind === 'line' ? allowDrop : undefined}
@@ -745,7 +1048,7 @@ export function VariablesPage({
                                     setEditing({ ...edit, text });
 
                                     if (column === 'value') {
-                                      tryInput(line.id, text);
+                                      tryInput(line.id, typedInput(line, text));
                                     }
                                   }}
                                   onKey={(key, back) => {
@@ -773,6 +1076,13 @@ export function VariablesPage({
                       </tr>
                     );
                   })}
+                  {addingIn(section.id).map((line) => (
+                    <tr key={`adding-${String(line.key)}`} className="vp-adding" aria-busy="true">
+                      <td colSpan={4}>
+                        <AddingView text={line.text} />
+                      </td>
+                    </tr>
+                  ))}
                   <tr
                     className="vp-add-row"
                     onDragOver={dragged?.kind === 'line' ? allowDrop : undefined}
@@ -789,8 +1099,13 @@ export function VariablesPage({
                     <td colSpan={4}>
                       <AddLine
                         names={names}
-                        place={{ section: section.id }}
-                        save={save}
+                        value={draftOf(section.id)}
+                        onChange={(text) => {
+                          setDraft(section.id, text);
+                        }}
+                        onAdd={(text) => {
+                          addLine(section.id, text);
+                        }}
                         label={`Add a line to ${section.title || 'the section'}`}
                         onFocusOut={focusGrid}
                         autoFocus={followed && section.id === sections[0]?.id}
@@ -808,16 +1123,22 @@ export function VariablesPage({
         </button>
       </div>
       <div className="vp-inspector">
+        <PageCheck lines={rows.map((row) => row.line)} onGo={onGo} />
         {current ? (
-          <LineInspector
-            line={current.line}
-            lines={lines}
-            sections={allSections}
-            pages={pages}
-            onGo={onGo}
-            onSet={onSet}
-            onSelectUses={onSelectUses}
-          />
+          inspecting && (
+            <LineInspector
+              line={shown ?? current.line}
+              lines={lines}
+              sections={allSections}
+              pages={pages}
+              onGo={onGo}
+              onSet={onSet}
+              onUnit={(id, unit) => {
+                void save({ lines: [{ id, unit }] });
+              }}
+              onSelectUses={onSelectUses}
+            />
+          )
         ) : (
           <p className="vp-muted">Select a line to see what it depends on and what uses it.</p>
         )}
@@ -836,52 +1157,61 @@ const COLUMN_WORDS: Readonly<Record<Column, string>> = {
 /**
  * AddLine
  *
- * Args:    names: those proposed; place: the section the line goes in, or the page (its first
- *          section made); save: the change sent; label: what a reader names the field; onFocusOut:
- *          Escape pressed
+ * Args:    names: those proposed; value: what the field holds (kept by the page, so that it
+ *          outlives the field: an empty page's goes on in its first section's); onChange: each key;
+ *          onAdd: the line typed, taken; label: what a reader names the field; onFocusOut: Escape
+ *          pressed; autoFocus: focused when shown, the caret after what it holds
  * Returns: the field at the end of a section: `tau = Rf * C`, `C = 10 nF`, or a test alone; Enter
- *          adds the line and stays in the field
+ *          takes the line at once, empties the field and stays in it
  */
 function AddLine({
   names,
-  place,
-  save,
+  value,
+  onChange,
+  onAdd,
   label,
   onFocusOut,
   autoFocus,
 }: {
   names: readonly string[];
-  place: { section: number } | { home: number };
-  save: (change: { lines: VariableChange[] }) => Promise<boolean>;
+  value: string;
+  onChange: (text: string) => void;
+  onAdd: (text: string) => void;
   label: string;
   onFocusOut: () => void;
   autoFocus?: boolean | undefined;
 }): ReactElement {
-  const [text, setText] = useState('');
-
   return (
     <FormulaField
       className="vp-add"
-      value={text}
+      value={value}
       names={names}
       label={label}
       placeholder="Add a line: name = value or formula, or a test"
       testId="add-line"
       autoFocus={autoFocus === true}
-      onChange={setText}
+      selectOnFocus={false}
+      onChange={onChange}
       onKey={(key) => {
         if (key === 'Escape') {
-          setText('');
+          onChange('');
           onFocusOut();
-        } else if (key === 'Enter' && text.trim()) {
-          void save({ lines: [{ ...place, text: text.trim() }] }).then((kept) => {
-            if (kept) {
-              setText('');
-            }
-          });
+        } else if (key === 'Enter' && value.trim()) {
+          onAdd(value.trim());
+          onChange('');
         }
       }}
     />
+  );
+}
+
+// A line sent and not yet answered: what was typed, said to be on its way
+function AddingView({ text }: { text: string }): ReactElement {
+  return (
+    <span className="vp-adding-line">
+      <span className="vp-adding-text">{text}</span>
+      <span className="vp-muted">Adding…</span>
+    </span>
   );
 }
 
@@ -983,16 +1313,20 @@ function ResultView({
   }
 
   if (result.test !== undefined) {
+    // The engine's own words, as the inspector says them: "True, 51 of 51", "False from n = 40"
     const failing = result.fails?.length ?? 0;
+    const words =
+      result.text ??
+      (result.test
+        ? result.cases
+          ? `True, ${String(result.cases)} of ${String(result.cases)}`
+          : 'True'
+        : result.cases
+          ? `False: ${String(failing)} of ${String(result.cases)}`
+          : 'False');
     return (
       <span className="vp-test" data-holds={result.test}>
-        {result.test
-          ? result.cases
-            ? `True, ${String(result.cases)} cases`
-            : 'True'
-          : result.cases
-            ? `False: ${String(failing)} of ${String(result.cases)}`
-            : 'False'}
+        {words}
       </span>
     );
   }

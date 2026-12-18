@@ -80,7 +80,6 @@ import {
   levelIndent,
   folderColour,
   newPageFolder,
-  newPageTarget,
   treeLevel,
   treeRows,
   type TreeRow,
@@ -194,11 +193,12 @@ interface OpenMenu {
   uses?: string;
 }
 
-// What was asked for and is awaited from the API: a page (moved after `after` once made) or a
-// folder, found as the one not known before; its name is then ready to type
-type Awaited =
-  | { kind: 'page'; known: ReadonlySet<number>; after?: number }
-  | { kind: 'folder'; known: ReadonlySet<number> };
+// What was asked for and is awaited from the API: a page or a folder, found as the one not known
+// before; its name is then ready to type
+interface Awaited {
+  kind: 'page' | 'folder';
+  known: ReadonlySet<number>;
+}
 
 /**
  * PageTree
@@ -239,10 +239,8 @@ export function PageTree({
   // The page shown last: one newly shown unfolds the folder and the pages it is under
   const [shownLast, setShownLast] = useState(page);
   const unfoldedFor = useRef(page);
-  // What was asked of the API and awaited, then the page made that goes after another
+  // What was asked of the API and awaited
   const [awaited, setAwaited] = useState<Awaited>();
-  const [placing, setPlacing] = useState<{ made: number; after: number }>();
-  const placed = useRef<number | undefined>(undefined);
   const rows = treeRows(notebook, foldedFolders);
   const moving = new Set(dragged?.kind === 'page' ? subtreeOf(notebook, dragged.id) : []);
   const movingFolders = new Set(
@@ -321,7 +319,8 @@ export function PageTree({
     }
   }, [page, notebook, on]);
 
-  // What was asked for has come: its name ready to type, a page then put after the one it follows
+  // What was asked for has come: its name ready to type (a page made after another was put there
+  // by the engine, in the step of its making: one undo takes it away)
   if (awaited) {
     const made =
       awaited.kind === 'folder'
@@ -331,26 +330,8 @@ export function PageTree({
     if (made !== undefined) {
       setAwaited(undefined);
       setRenaming({ kind: awaited.kind, id: made });
-
-      if (awaited.kind === 'page' && awaited.after !== undefined) {
-        setPlacing({ made, after: awaited.after });
-      }
     }
   }
-
-  useEffect(() => {
-    if (!placing || placed.current === placing.made) {
-      return;
-    }
-
-    placed.current = placing.made;
-    const target = newPageTarget(notebook, placing.made, placing.after);
-    const order = target ? movePage(notebook, placing.made, target) : undefined;
-
-    if (order) {
-      on.arrange(order);
-    }
-  }, [placing, notebook, on]);
 
   // A whiteboard (or a variables page) made in a folder, under a page or after one; its title then
   // ready to type
@@ -359,19 +340,21 @@ export function PageTree({
     place: { parent?: number; after?: number },
     kind: PageKind = 'whiteboard',
   ): void => {
-    setAwaited({
-      kind: 'page',
-      known: new Set(notebook.pages.map((entry) => entry.id)),
-      ...(place.after === undefined ? {} : { after: place.after }),
-    });
+    setAwaited({ kind: 'page', known: new Set(notebook.pages.map((entry) => entry.id)) });
     foldFolder(section, false);
 
     if (place.parent !== undefined) {
       on.foldPage(place.parent, false);
     }
 
-    if (kind === 'variables') {
-      on.addPage(section, place.parent, { kind });
+    // Put after `after` by the engine, in the step of its making
+    const options = {
+      ...(kind === 'variables' ? { kind } : {}),
+      ...(place.after === undefined ? {} : { after: place.after }),
+    };
+
+    if (Object.keys(options).length > 0) {
+      on.addPage(section, place.parent, options);
     } else {
       on.addPage(section, place.parent);
     }
@@ -796,8 +779,12 @@ export function PageTree({
     return {
       label,
       entries: [
-        item('New page', <AddIcon />, () => {
+        // A whiteboard or a variables page made in this folder, as the header's + offers them
+        item('New whiteboard', <BoardKindIcon />, () => {
           addWhiteboard(section.id, {});
+        }),
+        item('New variables page', <VariablesKindIcon />, () => {
+          addWhiteboard(section.id, {}, 'variables');
         }),
         item('New folder', <NewFolderIcon />, () => {
           newFolder(section.id);

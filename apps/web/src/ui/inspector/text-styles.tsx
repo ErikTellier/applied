@@ -4,7 +4,7 @@
 // in it. The styles are the project's text style variables (docs/specs/variables-and-prefabs.md,
 // item 20), the page's first: one picked is applied and the texts linked to it, so that they follow
 // its changes.
-import { useSyncExternalStore, type ReactElement } from 'react';
+import { cloneElement, useSyncExternalStore, type ReactElement } from 'react';
 import {
   FONT_FAMILIES,
   FONT_WEIGHTS,
@@ -16,7 +16,7 @@ import type { PageTextStyle } from '../../api/notebook.js';
 import type { InspectorState } from '../../board/inspector-state.js';
 import { boardVariables, groupOf } from '../../board/variables.js';
 import { usePageDesign } from '../page-design.js';
-import { MenuField } from './controls.js';
+import { MenuField, type MenuEntry } from './controls.js';
 
 /** The weights' names, in FONT_WEIGHTS' order. */
 export const WEIGHT_NAMES = ['Regular', 'Medium', 'Semibold', 'Bold'] as const;
@@ -58,21 +58,59 @@ export function styleFace(style: PageTextStyle): { fontFamily: string; fontWeigh
 }
 
 /**
+ * useNewStyleEntry
+ *
+ * Args:    state: the selection's
+ * Returns: the style menu's last entry, "New style from this text": a text style variable made of
+ *          the texts' family, weight, size and line height, in the variables page last used, the
+ *          texts then linked to it; none when they differ or there are no variables to make
+ * Purpose: a text style is made where its looks are chosen, on a text, as a colour is made a
+ *          variable from its row (docs/specs/variables-pages.md, use case 4)
+ */
+export function useNewStyleEntry(state: InspectorState): MenuEntry | undefined {
+  const design = usePageDesign();
+  const actions = design.variables;
+  const { textPx, lineHeight, fontFamily: family, fontWeight: weight } = state;
+
+  if (
+    actions === undefined ||
+    textPx === 'mixed' ||
+    lineHeight === 'mixed' ||
+    family === 'mixed' ||
+    weight === 'mixed'
+  ) {
+    return undefined;
+  }
+
+  const homes = design.variablesPages ?? [];
+  const home = homes.find((page) => page.id === design.lastVariables)?.id ?? homes[0]?.id;
+
+  return {
+    label: 'New style from this text',
+    apart: true,
+    choose: () => {
+      actions.makeStyle({ font: fontOf(family, weight), size: textPx, lineHeight }, 'Style', home);
+    },
+  };
+}
+
+/**
  * TextStyleMenu
  *
  * Args:    state: the selection's; children: the default styles' menu
  * Returns: the page's text styles' menu, the one whose four values the texts have chosen; the
- *          default one on a page without styles
+ *          default one on a page without styles. Either ends with "New style from this text"
  */
 export function TextStyleMenu({
   state,
   children,
 }: {
   state: InspectorState;
-  children: ReactElement;
+  children: ReactElement<{ entries: readonly MenuEntry[] }>;
 }): ReactElement {
   const design = usePageDesign();
   const { applyTextStyle } = design;
+  const newStyle = useNewStyleEntry(state);
   const variables = useSyncExternalStore(
     (listener) => boardVariables.subscribe(listener),
     () => boardVariables.all(),
@@ -95,7 +133,9 @@ export function TextStyleMenu({
       : [...design.textStyles];
 
   if (textStyles.length === 0) {
-    return children;
+    return newStyle
+      ? cloneElement(children, { entries: [...children.props.entries, newStyle] })
+      : children;
   }
 
   const { textPx, lineHeight } = state;
@@ -114,23 +154,26 @@ export function TextStyleMenu({
       label="Text style"
       value={value}
       face={<span>{value}</span>}
-      entries={textStyles.map((style) => ({
-        label: style.name,
-        chosen: style === chosen,
-        note: String(style.size),
-        choose: () => {
-          const applied = style !== chosen;
+      entries={[
+        ...textStyles.map((style) => ({
+          label: style.name,
+          chosen: style === chosen,
+          note: String(style.size),
+          choose: () => {
+            const applied = style !== chosen;
 
-          if (applied) {
-            applyTextStyle(style);
-          }
+            if (applied) {
+              applyTextStyle(style);
+            }
 
-          if (style.variable !== undefined) {
-            // The values written are the step; a style already shown is linked as a step of its own
-            design.variables?.link('textStyle', style.variable, !applied);
-          }
-        },
-      }))}
+            if (style.variable !== undefined) {
+              // The values written are the step; a style already shown is linked as a step of its own
+              design.variables?.link('textStyle', style.variable, !applied);
+            }
+          },
+        })),
+        ...(newStyle ? [newStyle] : []),
+      ]}
     />
   );
 }

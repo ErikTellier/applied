@@ -4,7 +4,8 @@
 //   click on it then six clicks on the board;
 // - each copy keeps its own text when its original changes, and follows the rest;
 // - a copy given a border of its own says "1 change", gives it back, then gives it to its original;
-// - a prefab with two properties: a copy switched by its lists in the inspector.
+// - a prefab with two properties: a copy switched by its lists in the inspector;
+// - an original deleted then undone is its prefab's original again, its copies following it.
 // Each test works left of the board, where it is empty, and deletes the bricks it made.
 import { SHAPE_FRAME } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
@@ -418,4 +419,56 @@ test('a copy of a button with two properties is switched by its lists', async ({
   await expect(section.getByLabel('Kind')).toHaveValue('Quiet');
 
   await cleanUp(page, originals);
+});
+
+test('an original deleted then undone is the original again, its copies following it', async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  const corner = await emptyCorner();
+  const card = await drawCard(page, corner, 'Back card');
+  const screen = await viewAt(page, corner.x + 400, corner.y + 200);
+  const prefab = await makePrefab(page, card.frame);
+  const points = [0, 1].map((column) => ({
+    x: corner.x + 420 + column * COPY_STEP,
+    y: corner.y + 80,
+  }));
+  await placeCopies(page, screen, 'Back card', points);
+  await expect.poll(async () => (await copiesOf(card.frame)).length).toBe(2);
+  const copies = await copiesOf(card.frame);
+  const original = async (): Promise<number> => {
+    const [row] = await query<{ original: number }>('SELECT original FROM prefab WHERE id = ?1', [
+      prefab,
+    ]);
+    return row?.original ?? 0;
+  };
+
+  // Deleted with its label, as a person deletes a frame: its copies left as plain objects
+  await select(page, [card.frame]);
+  await page.locator('canvas').focus();
+  await page.keyboard.press('Delete');
+  await savedChanges(page);
+  await expect.poll(original).toBe(0);
+  expect(await copiesOf(card.frame)).toEqual([]);
+
+  // Undone: made again under a new id, the prefab's original again, the same copies following it
+  await page.keyboard.press('Control+z');
+  await savedChanges(page);
+  await expect.poll(original).toBeGreaterThan(0);
+  const frame = await original();
+  expect(frame).not.toBe(card.frame);
+  expect(await copiesOf(frame)).toEqual(copies);
+  const [label] = await query<{ id: number }>('SELECT id FROM brick WHERE parent = ?1', [frame]);
+  const labelId = label?.id ?? 0;
+
+  // Its next change is its copies'
+  await page.evaluate((id) => {
+    (window as unknown as Hooks).__board?.apply([{ op: 'update', id, fields: { color: 6 } }]);
+  }, labelId);
+  await savedChanges(page);
+  await expect
+    .poll(async () => (await partsOf([labelId])).map((part) => part.color))
+    .toEqual([6, 6]);
+
+  await cleanUp(page, [frame]);
 });

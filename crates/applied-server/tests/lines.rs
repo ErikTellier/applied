@@ -205,7 +205,13 @@ fn a_formula_drives_the_bricks_that_follow_it() {
         .await
         .json();
         assert_eq!(uses["bricks"], json!([brick]));
-        assert_eq!(uses["pages"], json!([{ "page": 1, "count": 1 }]));
+        // Each page with its bricks and the box that holds them, for a press to open it there
+        let pages = uses["pages"].as_array().expect("pages");
+        assert_eq!(pages.len(), 1);
+        assert_eq!(pages[0]["page"], json!(1));
+        assert_eq!(pages[0]["count"], json!(1));
+        assert_eq!(pages[0]["bricks"], json!([brick]));
+        assert_eq!(pages[0]["box"]["width"], json!(300.0));
     });
 }
 
@@ -271,6 +277,33 @@ fn trials_and_the_curve_write_nothing() {
         assert_eq!(curve["unit"], json!("Ω"));
         assert_eq!(curve["xUnit"], json!("V"));
         assert_eq!(curve["at"], json!(5.0));
+
+        // A test over a range of one of its values: whether it holds at each, Vf < Vs from 0 V
+        // to 4 V false until Vs passes 2 V
+        let cases = send_json(
+            &app,
+            "POST",
+            "/v1/variables/curve",
+            &json!({ "line": check, "of": vs, "from": 0, "to": 4, "count": 5 }),
+        )
+        .await;
+        assert_eq!(cases.status, StatusCode::OK, "{:?}", cases.json());
+        let holds: Vec<Value> = cases.json()["points"]
+            .as_array()
+            .expect("points")
+            .iter()
+            .map(|point| point[1].clone())
+            .collect();
+        assert_eq!(
+            holds,
+            vec![
+                json!(false),
+                json!(false),
+                json!(false),
+                json!(true),
+                json!(true)
+            ]
+        );
     });
 }
 
@@ -372,6 +405,43 @@ fn a_test_over_a_range_lists_the_cases_that_fail() {
 }
 
 #[test]
+fn a_colour_line_is_typed_with_its_light_and_dark_values() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let page = variables_page(&app, "Design system").await;
+        // Typed in the field at the end of a section: light, then dark
+        let answer = set(
+            &app,
+            json!({ "variables": [{ "home": page, "text": "Primary = #2563EB / #60A5FA" }] }),
+        )
+        .await;
+        let primary = line(&answer, "Primary");
+        assert_eq!(primary["kind"], json!("colour"));
+        assert_eq!(primary["value"], json!("#2563EB"));
+        assert_eq!(primary["dark"], json!("#60A5FA"));
+        assert_eq!(primary["input"], json!("#2563EB / #60A5FA"));
+        let id = primary["id"].clone();
+
+        // Its cell changed: a light value alone keeps the dark one, both change both
+        let answer = set(
+            &app,
+            json!({ "variables": [{ "id": id, "input": "#1D4ED8" }] }),
+        )
+        .await;
+        assert_eq!(line(&answer, "Primary")["value"], json!("#1D4ED8"));
+        assert_eq!(line(&answer, "Primary")["dark"], json!("#60A5FA"));
+        let answer = set(
+            &app,
+            json!({ "variables": [{ "id": id, "input": "#1E40AF / #93C5FD" }] }),
+        )
+        .await;
+        assert_eq!(line(&answer, "Primary")["value"], json!("#1E40AF"));
+        assert_eq!(line(&answer, "Primary")["dark"], json!("#93C5FD"));
+    });
+}
+
+#[test]
 fn a_project_without_variables_gets_no_page() {
     let board = TempBoard::new();
 
@@ -380,6 +450,46 @@ fn a_project_without_variables_gets_no_page() {
         let pages = body["notebook"]["pages"].as_array().expect("pages");
         assert_eq!(pages.len(), 1);
         assert_eq!(pages[0]["kind"], json!("whiteboard"));
+    });
+}
+
+#[test]
+fn a_variable_made_with_no_page_names_the_page_made_for_it() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        // No variables page: the server makes "Variables", and its answer names it, so that the
+        // page's undo takes it away with the variable (docs/specs/variables-pages.md, item 16)
+        let first = set(
+            &app,
+            json!({ "variables": [{ "name": "Main", "kind": "colour", "value": "#F97316" }] }),
+        )
+        .await;
+        let made = first["createdPages"]
+            .as_array()
+            .expect("createdPages")
+            .clone();
+        assert_eq!(made.len(), 1, "{first}");
+        assert_eq!(line(&first, "Main")["home"], made[0]);
+        let body = describe(&app).await;
+        let page = body["notebook"]["pages"]
+            .as_array()
+            .expect("pages")
+            .iter()
+            .find(|page| page["id"] == made[0])
+            .cloned()
+            .expect("the page made");
+        assert_eq!(page["kind"], json!("variables"));
+        assert_eq!(page["title"], json!("Variables"));
+
+        // One more: it goes to that page, and no page is made
+        let second = set(
+            &app,
+            json!({ "variables": [{ "name": "Other", "kind": "colour", "value": "#16A34A" }] }),
+        )
+        .await;
+        assert_eq!(second["createdPages"], json!([]));
+        assert_eq!(line(&second, "Other")["home"], made[0]);
     });
 }
 

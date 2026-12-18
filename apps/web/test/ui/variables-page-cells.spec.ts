@@ -8,7 +8,24 @@ import {
   moveCursor,
   proposals,
   readPasted,
+  refusalWords,
+  rowsInView,
 } from '../../src/ui/variables-page/cells.js';
+
+describe('refusalWords', () => {
+  it("says a refusal in a person's words, without the entry and field it names", () => {
+    expect(refusalWords('variables[0]: input: a colour stays a colour, a number a number')).toBe(
+      'A colour stays a colour, a number a number',
+    );
+    expect(refusalWords('variables[3]: formula: a test needs one')).toBe('A test needs one');
+    expect(refusalWords('V and Ω cannot be subtracted')).toBe('V and Ω cannot be subtracted');
+  });
+
+  it('leaves a unit or a name first as it is written', () => {
+    expect(refusalWords('variables[0]: unit: km/h2 is not a unit')).toBe('km/h2 is not a unit');
+    expect(refusalWords('variables[0]: unit: mm2x is not a unit')).toBe('mm2x is not a unit');
+  });
+});
 
 describe('moveCursor', () => {
   it('goes between the cells with the arrows, within the page', () => {
@@ -101,6 +118,37 @@ describe('copy and paste', () => {
     expect(readPasted('C = 10 nF\r\n\r\nVf < Vs\n')).toEqual([
       { text: 'C = 10 nF' },
       { text: 'Vf < Vs' },
+    ]);
+  });
+});
+
+describe('rowsInView', () => {
+  const tens = Array.from({ length: 100 }, () => 10);
+
+  it('draws the rows in view and stands the others for their height', () => {
+    expect(rowsInView(tens, 25, 55, new Set())).toEqual([
+      { gap: 20 },
+      { row: 2 },
+      { row: 3 },
+      { row: 4 },
+      { row: 5 },
+      { gap: 940 },
+    ]);
+  });
+
+  it('draws every row of a short section, and none of one out of view', () => {
+    expect(rowsInView([10, 30], -100, 900, new Set())).toEqual([{ row: 0 }, { row: 1 }]);
+    expect(rowsInView([10, 30], 500, 900, new Set())).toEqual([{ gap: 40 }]);
+  });
+
+  it('keeps the rows asked for wherever they are', () => {
+    expect(rowsInView(tens, 0, 15, new Set([50, 99]))).toEqual([
+      { row: 0 },
+      { row: 1 },
+      { gap: 480 },
+      { row: 50 },
+      { gap: 480 },
+      { row: 99 },
     ]);
   });
 });

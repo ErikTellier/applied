@@ -312,4 +312,32 @@ describe('History, per page', () => {
     expect(done).toEqual(['undo', 'redo']);
     expect(history.undoCount).toBe(1);
   });
+
+  it('keeps a step that leaves the page in the history of the page it shows', () => {
+    // A page made from page 1 is undone on it: its undo shows page 1 again, where Ctrl+Y must find
+    // the step; redone, it shows the page made again, where Ctrl+Z undoes it once more
+    const { history, ref } = setUp({});
+    history.usePage('1');
+    history.usePage('2');
+    history.record({
+      undo: () => {
+        history.usePage('1');
+      },
+      redo: () => {
+        history.usePage('2');
+      },
+    });
+
+    history.undo(ref);
+    expect(history.redoCount).toBe(1);
+    expect(history.undoCount).toBe(0);
+    history.redo(ref);
+    expect(history.undoCount).toBe(1);
+    expect(history.redoCount).toBe(0);
+
+    // Page 1 keeps nothing of it once redone
+    history.usePage('1');
+    expect(history.redoCount).toBe(0);
+    expect(history.undoCount).toBe(0);
+  });
 });

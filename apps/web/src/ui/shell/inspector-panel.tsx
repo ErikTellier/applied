@@ -99,6 +99,7 @@ export function InspectorPanel({
           onHide={onHide}
           colours={selectionColours}
           prefab={prefab && <PrefabSection {...prefab} />}
+          prefabInUse={prefab?.info !== undefined && prefab.info.role !== 'none'}
           {...actions}
         />
       ) : (

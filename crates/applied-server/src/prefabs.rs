@@ -10,7 +10,10 @@
 // the same transaction, their layout frames placed again as an agent's change places them
 // (agents/layout.rs). A copy within an original carries on to that original's copies, five levels
 // at most. Undo needs nothing of its own: the page's undo changes the original back, and the change
-// is carried as the first one was. The links of Play are carried beside, as they are written
+// is carried as the first one was. But for a deletion: an original deleted is kept aside with its
+// prefab and its copies' links (`prefab_gone`), and an undo making its frame again (a brick made
+// from the one deleted, `Parts::links`, as the page's undo and the agents' make it) makes it the
+// prefab's original again. The links of Play are carried beside, as they are written
 // (prefab_links.rs).
 
 use std::cell::RefCell;
@@ -638,6 +641,7 @@ impl Watch {
         }
 
         for &original in &self.deleted_originals {
+            keep_gone(connection, original)?;
             forget_original(connection, original)?;
             originals.remove(&original);
             moved = true;
@@ -850,6 +854,125 @@ fn mark_changed(
 
 // An original deleted: its copies stay as they are, as ordinary objects; its prefab goes with its
 // last original
+// How many originals deleted are kept for an undo
+const GONE_KEPT: i64 = 100;
+
+// An original about to be deleted kept aside: its prefab as it is, its variant, and its copies'
+// bricks' rows, for an undo making its frame again (bring_back_originals)
+fn keep_gone(connection: &Connection, original: i64) -> Result<(), DbError> {
+    let Some(prefab) = prefab_of_original(connection, original)? else {
+        return Ok(());
+    };
+    let rows: Vec<[i64; 4]> = connection
+        .prepare(
+            "SELECT brick, root, source, changed FROM prefab_part WHERE root IN
+             (SELECT brick FROM prefab_part WHERE source = ?1 AND brick = root)",
+        )?
+        .query_map([original], |row| {
+            Ok([row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?])
+        })?
+        .collect::<Result<_, _>>()?;
+    connection.execute(
+        "INSERT OR REPLACE INTO prefab_gone (brick, prefab, name, grp, properties, variant, main, parts)
+         SELECT ?1, prefab.id, prefab.name, prefab.grp, prefab.properties, prefab_original.variant,
+                prefab.original = ?1, ?3
+         FROM prefab JOIN prefab_original ON prefab_original.prefab = prefab.id
+         WHERE prefab.id = ?2 AND prefab_original.brick = ?1",
+        params![original, prefab, json!(rows).to_string()],
+    )?;
+    connection.execute(
+        "DELETE FROM prefab_gone WHERE id <= (SELECT max(id) FROM prefab_gone) - ?1",
+        [GONE_KEPT],
+    )?;
+
+    Ok(())
+}
+
+/// bring_back_originals
+///
+/// Args:    connection: in the batch's transaction, its bricks written; made: the bricks a batch made
+///          from deleted ones (`Parts::links`), the new id by the deleted one's
+/// Returns: once each deleted original among them is its prefab's original again under its new id
+///          (the prefab made again under its own id when it went with it), and its copies follow it
+///          again, their marks kept; whether any was
+/// Purpose: an original's deletion undone, by the page or by the agents, gives back the prefab and
+///          its copies, not a plain frame
+pub fn bring_back_originals(
+    connection: &Connection,
+    made: &HashMap<i64, i64>,
+) -> Result<bool, DbError> {
+    let mut back = false;
+
+    for (&from, &to) in made {
+        let gone: Option<(i64, String, String, String, String, bool, String)> = connection
+            .query_row(
+                "SELECT prefab, name, grp, properties, variant, main, parts FROM prefab_gone
+                 WHERE brick = ?1",
+                [from],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                        row.get(6)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((prefab, name, group, properties, variant, main, parts)) = gone else {
+            continue;
+        };
+
+        // Made again as a frame that is nothing else yet
+        let frame = read_brick(connection, to)?.is_some_and(|brick| brick.shape == SHAPE_FRAME);
+
+        if from == to
+            || !frame
+            || prefab_of_original(connection, to)?.is_some()
+            || part_of(connection, to)?.is_some()
+        {
+            continue;
+        }
+
+        connection.execute("DELETE FROM prefab_gone WHERE brick = ?1", [from])?;
+        connection.execute(
+            "INSERT OR IGNORE INTO prefab (id, name, grp, original, properties)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![prefab, name, group, to, properties],
+        )?;
+        connection.execute(
+            "INSERT INTO prefab_original (brick, prefab, variant) VALUES (?1, ?2, ?3)",
+            params![to, prefab, variant],
+        )?;
+
+        if main {
+            connection.execute(
+                "UPDATE prefab SET original = ?2 WHERE id = ?1",
+                params![prefab, to],
+            )?;
+        }
+
+        // Its copies' bricks, by the ids they and the original's bricks have now
+        let now = |id: i64| made.get(&id).copied().unwrap_or(id);
+        let rows: Vec<[i64; 4]> = serde_json::from_str::<Vec<[i64; 4]>>(&parts)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|[brick, root, source, changed]| [now(brick), now(root), now(source), changed])
+            .collect();
+        link_again(connection, &rows)?;
+        back = true;
+    }
+
+    if back {
+        moved_on(connection)?;
+    }
+
+    Ok(back)
+}
+
 fn forget_original(connection: &Connection, original: i64) -> Result<(), DbError> {
     let Some(prefab) = prefab_of_original(connection, original)? else {
         return Ok(());
@@ -1424,6 +1547,8 @@ pub fn unmake_prefab(connection: &Connection, prefab: i64) -> Result<(), DbError
     }
 
     connection.execute("DELETE FROM prefab WHERE id = ?1", [prefab])?;
+    // Unmade: none of its originals deleted is ever its original again
+    connection.execute("DELETE FROM prefab_gone WHERE prefab = ?1", [prefab])?;
     moved_on(connection)
 }
 

@@ -107,17 +107,25 @@ async fn variables_get(State(app): State<Arc<App>>) -> Answer {
 }
 
 // Variables set, made and deleted (crate::variables::set_variables): answered with all of them,
-// those made by the order given, the last change logged and the links a deletion cut
+// those made by the order given, the variables pages made for them (a variable made with no page
+// when the project had none: docs/specs/variables-pages.md, item 16, whose undo takes that page
+// away too), the last change logged and the links a deletion cut
 async fn variables_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
     let body = json_body(&body)?;
     let done = write(&app, move |connection| {
+        let before = variables_pages(connection)?;
         let done = set_variables(connection, &body)?;
+        let made: Vec<i64> = variables_pages(connection)?
+            .into_iter()
+            .filter(|page| !before.contains(page))
+            .collect();
         let variables = crate::variables::variables_json(connection)?;
 
         Ok(json!({
             "variables": variables,
             "sections": crate::lines::sections_json(connection)?,
             "created": done.created,
+            "createdPages": made,
             "createdSections": done.sections,
             "seq": done.seq,
             "links": done.links.iter().map(|(brick, field, variable)| json!({ "brick": brick, "field": field, "variable": variable })).collect::<Vec<_>>(),
@@ -126,6 +134,16 @@ async fn variables_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
     .await?;
 
     ok(&done)
+}
+
+// The variables pages' ids, in the order they were made
+fn variables_pages(connection: &Connection) -> Result<Vec<i64>, DbError> {
+    let mut statement = connection.prepare("SELECT id FROM page WHERE kind = 1 ORDER BY id")?;
+    let ids = statement
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<Vec<i64>, _>>()?;
+
+    Ok(ids)
 }
 
 // Lines calculated without writing (docs/specs/formulas.md, step 2): `{ lines: [{ id, input }] }`
@@ -185,7 +203,8 @@ async fn uses_get(State(app): State<Arc<App>>, UrlPath(id): UrlPath<String>) -> 
     ok(&found)
 }
 
-// The bricks that use a variable, on a page when `?page=` is given: `{ bricks: [ids] }`
+// The bricks that use a variable, on a page when `?page=` is given: `{ bricks: [ids] }`; of the
+// whole project, with `pages: [{ page, count, bricks, box }]` too
 async fn variable_bricks(
     State(app): State<Arc<App>>,
     UrlPath(id): UrlPath<String>,
@@ -206,7 +225,15 @@ async fn variable_bricks(
         if region.is_none() {
             let pages: Vec<Value> = crate::variables::uses_by_page(&connection, &bricks)?
                 .into_iter()
-                .map(|(page, count)| json!({ "page": page, "count": count }))
+                .map(|uses| {
+                    let (x, y, width, height) = uses.bounds;
+                    json!({
+                        "page": uses.page,
+                        "count": uses.bricks.len(),
+                        "bricks": uses.bricks,
+                        "box": { "x": x, "y": y, "width": width, "height": height },
+                    })
+                })
                 .collect();
             return Ok(json!({ "bricks": bricks, "pages": pages }));
         }

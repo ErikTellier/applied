@@ -154,8 +154,10 @@ import { isPinProperty, pinEdits } from './pin-edits.js';
 import { BoardPlay } from './board-play.js';
 import { lookStateOf } from './look-state.js';
 import { mode } from '../ui/shell/mode.js';
+import { newPageTarget } from '../ui/shell/page-tree-rows.js';
 import { setPipetteBoard } from '../ui/pipette.js';
 import { arrowKeyOf, arrowTarget, isArrowKey } from './arrows.js';
+import { isVariablesPage } from './variables-home.js';
 import {
   connectArrow,
   copyOf,
@@ -206,6 +208,7 @@ import {
   boardPage,
   canDeleteSection,
   deletedSectionOf,
+  movePage,
   orderOf,
   pageNear,
   placeOf,
@@ -490,12 +493,14 @@ export interface BoardEngine {
  * NewPageOptions
  *
  * Usage:  a new page's kind (a whiteboard when not given), its title ("Untitled page" when not
- * given), and whether it goes first in its section rather than at its end.
+ * given), and whether it goes first in its section rather than at its end, or right after the page
+ * `after` (and its subpages) when that one is in its section.
  */
 export interface NewPageOptions {
   kind?: PageKind;
   title?: string;
   first?: boolean;
+  after?: number;
 }
 
 /**
@@ -546,12 +551,13 @@ export interface NotebookActions {
   addCard: (id: number, point?: Point) => void;
   /**
    * A search's result: its page opened, the view flown to the object found on it, if any, and that
-   * object, a brick or an arrow by its key, selected once there.
+   * object, a brick or an arrow by its key, selected once there. Several objects (the objects that
+   * use a line, docs/specs/variables-pages.md, item 11) are all selected, `box` holding them all.
    */
   find: (
     id: number,
     box?: { x: number; y: number; width: number; height: number },
-    object?: string,
+    object?: string | readonly string[],
   ) => void;
 }
 
@@ -955,6 +961,15 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   let notebook = shell.get().notebook;
   let page = pageAsked(notebook);
   let pageLevel = page.region;
+  // The whiteboard the engine sleeps on while a variables page is shown (docs/specs/variables-pages.md,
+  // "No engine on this page"): its page and its selection, given back when it is shown again. The
+  // view stays on it meanwhile, its chunks on the GPU, so that it is drawn whole at the first frame
+  let asleepOn: { page: NotebookPage; selected: string[] } | undefined;
+
+  // Opened on a variables page: nothing drawn until a whiteboard is shown
+  if (isVariablesPage(page)) {
+    renderer.sleep();
+  }
   // The remarks of the page shown (docs/specs/variables-and-prefabs.md, step 7): their marks
   // follow their objects as the page holds them now
   const remarks = new RemarkStore({
@@ -1295,7 +1310,46 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       flight = undefined;
     }
 
-    keepPageView();
+    // A variables page is HTML over the board: the whiteboard left keeps its view and its chunks,
+    // its selection noted, and the engine sleeps. The page's own history is in use, as any page's
+    if (isVariablesPage(next)) {
+      if (!isVariablesPage(page)) {
+        keepPageView();
+        asleepOn = { page, selected: [...selection.selected] };
+      }
+
+      selection.selectOnly([]);
+      renderer.prefetch = [];
+      page = next;
+      snapToPage();
+      history.usePage(String(next.id));
+      shell.set({ page: next.id });
+      remarks.load(next.id);
+      renderer.sleep();
+      return;
+    }
+
+    const slept = asleepOn;
+    asleepOn = undefined;
+    renderer.wake();
+
+    // Back on the whiteboard slept on: its view as it was left, its selection given back (less what
+    // was deleted meanwhile), what changed drawn at the first frame
+    if (slept?.page.id === next.id) {
+      page = next;
+      snapToPage();
+      history.usePage(String(next.id));
+      shell.set({ page: next.id });
+      remarks.load(next.id);
+      selection.selectOnly(slept.selected.filter(stillThere));
+      return;
+    }
+
+    // A variables page's view is the whiteboard's it slept on, or none: not kept for it
+    if (!isVariablesPage(page)) {
+      keepPageView();
+    }
+
     // The selection is of the page left: nothing selected on the one shown
     selection.selectOnly([]);
     renderer.prefetch = [];
@@ -1314,6 +1368,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       openWhole();
     }
   };
+
+  // Whether an object selected before a sleep is still on the board
+  const stillThere = (key: string): boolean =>
+    isArrowKey(key) ? Boolean(editor.arrows.get(key)?.fields) : editor.fieldsOf(key) !== undefined;
 
   // A page opened by the user: shown, and pushed in the window's history; through a card, at
   // the view mapped from it, the card kept for a zoom out
@@ -1505,7 +1563,13 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
           () => {
             // Selected once there, its chunk loaded by the flight, so it shows which one it was
             if (object !== undefined && page.id === id) {
-              selection.selectOnly([object]);
+              if (typeof object === 'string') {
+                selection.selectOnly([object]);
+              } else {
+                // Several objects are a selection to work on: the select tool takes them
+                setTool('select');
+                selection.selectOnly([...object]);
+              }
             }
           },
         );
@@ -1596,7 +1660,17 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       void (async () => {
         try {
           const made = await createPage(body);
-          setNotebook(withPage(notebook, made));
+          // Put after the page it follows in the step of its making: one undo takes it away
+          const added = withPage(notebook, made);
+          const target =
+            options.after === undefined ? undefined : newPageTarget(added, made.id, options.after);
+          const order = target ? movePage(added, made.id, target) : undefined;
+          setNotebook(order ? arranged(added, order) : added);
+
+          if (order) {
+            sending(() => writeOrder(order));
+          }
+
           openPage(made.id);
           recordStep(...pageStep(made, from, true));
         } catch {
@@ -4532,6 +4606,51 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     },
     record: (step) => {
       history.record(step);
+    },
+    attach: (step) => {
+      history.attach(step);
+    },
+    pageMade: (id) => {
+      // A variables page the server made for a variable (docs/specs/variables-pages.md, item 16):
+      // taken away with its lines, and given back, as a page deleted from the tree is, each answered
+      // once the API took it so that the variable's step goes on after it
+      let deleted: DeletedPage | undefined;
+      let place = 0;
+      const sent = <T>(request: () => Promise<T>): Promise<T> => {
+        const asked = request();
+        sending(() => asked);
+        return asked;
+      };
+
+      return {
+        undo: async () => {
+          place = Math.max(0, placeOf(notebook, id));
+          leaveFor(undefined, (candidate) => candidate.id !== id);
+          const shown = notebook.pages.find((candidate) => candidate.id === id);
+
+          if (shown) {
+            setNotebook(withoutPage(notebook, shown));
+          }
+
+          deleted = await sent(() => deletePage(id));
+        },
+        redo: async () => {
+          const back = deleted;
+
+          if (!back) {
+            return;
+          }
+
+          const restored = restoredPage(notebook, back, place);
+          setNotebook(restored);
+          await sent(
+            inTurn(
+              () => createPage(back),
+              () => writeOrder(orderOf(restored)),
+            ),
+          );
+        },
+      };
     },
     select: (keys) => {
       setTool('select');

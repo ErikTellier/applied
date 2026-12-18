@@ -120,6 +120,7 @@ import type { Measure } from './text-layout.js';
 import { unturned } from './rotation.js';
 import { ENTER_FADE_MS, InsideTable, spaceOf } from './insides.js';
 import { BoardPortals } from './board-portals.js';
+import { FrameGate } from './frame-gate.js';
 
 /** How often an open page asks for the board's description again, in ms. */
 export const SYNC_EVERY_MS = 2_000;
@@ -166,6 +167,8 @@ const UPLOAD_BUDGET_MS = 4;
  *   - previewAt, squaresAt:         the times of the two marks since the navigation, once left
  *   - liveBricks, pendingChanges:   the bricks of the live layer, and those whose change is not
  *                                   saved yet
+ *   - frames, asleep:               the frames drawn since the start, and whether the engine
+ *                                   sleeps under a variables page (docs/specs/variables-pages.md)
  */
 export interface RenderStats {
   mode: 'tiles' | 'squares';
@@ -192,6 +195,8 @@ export interface RenderStats {
   drawAt: number;
   previewAt: number | undefined;
   squaresAt: number | undefined;
+  frames: number;
+  asleep: boolean;
 }
 
 /**
@@ -204,7 +209,12 @@ export interface RenderStats {
 export class BoardRenderer {
   readonly stats: RenderStats;
   private view: View;
-  private frame: number | undefined;
+  // The frames asked for, none while the engine sleeps (frame-gate.ts)
+  private readonly frames = new FrameGate(() => {
+    this.draw();
+  });
+  // The first frame after a sleep uploads every chunk arrived meanwhile, whatever its budget
+  private uploadAll = false;
   // Whether bricks baked during a gesture wait for its end to leave the live layer
   private settleLater = false;
   // Once PixiJS is initialised: frames are drawn, the host's size followed
@@ -398,8 +408,8 @@ export class BoardRenderer {
     this.pending = [...board.chunks];
     this.previewRev = board.preview.rev;
     this.live = new LiveLayer();
-    this.editor = new BoardEditor(this.live, (changes, parts) =>
-      postChanges(this.board.version, changes, parts).catch((error: unknown) => {
+    this.editor = new BoardEditor(this.live, (changes, parts, links) =>
+      postChanges(this.board.version, changes, parts, links).catch((error: unknown) => {
         // The board was seeded again: the page starts over with the new one
         if (error instanceof ChangesRefused && error.status === 409) {
           window.location.reload();
@@ -482,6 +492,8 @@ export class BoardRenderer {
       drawAt: 0,
       previewAt: undefined,
       squaresAt: undefined,
+      frames: 0,
+      asleep: false,
     };
     this.askPreview();
     this.askChunks();
@@ -707,10 +719,7 @@ export class BoardRenderer {
     this.observer?.disconnect();
     this.stopDensity?.();
 
-    if (this.frame !== undefined) {
-      cancelAnimationFrame(this.frame);
-    }
-
+    this.frames.stop();
     this.images.destroy();
     this.icons.destroy();
     this.backdrop?.destroy();
@@ -921,7 +930,16 @@ export class BoardRenderer {
     this.askArrows();
     this.settle();
     this.requestFrame();
+    this.loadAsleep();
     this.onShell();
+  }
+
+  // While asleep, the chunks baked again in view loaded (by the worker, not the GPU), as the
+  // frames would ask for them: at the wake they are uploaded at once
+  private loadAsleep(): void {
+    if (this.frames.asleep && this.ready) {
+      this.askChunks();
+    }
   }
 
   // The arrows' snapshot the description names asked for, when newer than the one asked last;
@@ -1234,10 +1252,39 @@ export class BoardRenderer {
       return;
     }
 
-    this.frame ??= requestAnimationFrame(() => {
-      this.frame = undefined;
-      this.draw();
-    });
+    this.frames.request();
+  }
+
+  /**
+   * sleep
+   *
+   * Purpose: the board out of sight under a variables page (docs/specs/variables-pages.md, "No
+   * engine on this page"): no frame drawn, nothing sent to the GPU. The poll goes on, and with it
+   * the live layer and the chunks baked again, loaded but not uploaded, so that the board is right
+   * at the wake
+   */
+  sleep(): void {
+    this.frames.sleep();
+    this.stats.asleep = true;
+  }
+
+  /**
+   * wake
+   *
+   * Purpose: the board shown again: one frame at once, which uploads every chunk arrived while
+   * asleep, so that what changed meanwhile is drawn at the first frame
+   */
+  wake(): void {
+    this.stats.asleep = false;
+
+    if (this.frames.wake()) {
+      this.uploadAll = true;
+    }
+  }
+
+  /** Whether the engine sleeps under a variables page. */
+  get asleep(): boolean {
+    return this.frames.asleep;
   }
 
   // Uploads the arrived chunks the budget allows, draws each pass the insides ask for (the view's
@@ -1257,6 +1304,7 @@ export class BoardRenderer {
     }
 
     this.uploadArrived();
+    this.uploadAll = false;
     // The text being written is the field's, not drawn
     this.live.edited = this.selection.editing;
     this.refreshInsides();
@@ -1302,6 +1350,7 @@ export class BoardRenderer {
     this.markProgress();
     this.stats.drawAt = performance.now();
     this.stats.drawMs = this.stats.drawAt - start;
+    this.stats.frames = this.frames.drawn;
 
     // Arrows left to route (a chunk arrived after this frame's routing, or around the bricks
     // beyond this frame's budget) drawn at the next one
@@ -2058,6 +2107,7 @@ export class BoardRenderer {
           this.inFlight -= 1;
           this.arrived.push({ key, place: chunk, chunk: loaded });
           this.requestFrame();
+          this.loadAsleep();
         },
         (error: unknown) => {
           // A chunk that fails (or a revision baked over meanwhile) is asked for again later, at
@@ -2205,7 +2255,7 @@ export class BoardRenderer {
       this.stats.gpuBytes +=
         instances.byteLength + order.byteLength + frameBytes + strokeBytes + effectBytes;
       this.settle();
-    } while (performance.now() - start < UPLOAD_BUDGET_MS);
+    } while (this.uploadAll || performance.now() - start < UPLOAD_BUDGET_MS);
 
     return replaced;
   }

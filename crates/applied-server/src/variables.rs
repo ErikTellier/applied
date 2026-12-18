@@ -264,7 +264,13 @@ impl Variable {
                     None => format!("{number}"),
                 }
             }
-            (KIND_COLOUR, _) => hex_of(self.rgba.unwrap_or(0xff)),
+            // Light and dark when they differ, as they are typed back
+            (KIND_COLOUR, _) => match self.dark {
+                Some(dark) if Some(dark) != self.rgba => {
+                    format!("{} / {}", hex_of(self.rgba.unwrap_or(0xff)), hex_of(dark))
+                }
+                _ => hex_of(self.rgba.unwrap_or(0xff)),
+            },
             _ => String::new(),
         };
         value["input"] = json!(input);
@@ -695,6 +701,8 @@ struct Given {
     /// A formula as typed (bound later, once every line of the set is there), or as stored.
     formula: Option<Option<String>>,
     stored: bool,
+    /// A colour's dark value, typed after its light one: "#2563EB / #60A5FA".
+    dark: Option<u32>,
 }
 
 fn given_of(entry: &Value) -> Result<Given, String> {
@@ -718,9 +726,10 @@ fn given_of(entry: &Value) -> Result<Given, String> {
                 given.unit = Some(unit);
                 given.formula = Some(None);
             }
-            crate::lines::Input::Colour(rgba) => {
+            crate::lines::Input::Colour { rgba, dark } => {
                 given.kind = Some(KIND_COLOUR);
                 given.value = Some(json!(hex_of(rgba)));
+                given.dark = dark;
             }
             crate::lines::Input::Formula(text) => {
                 given.formula = Some(Some(text));
@@ -811,7 +820,7 @@ fn create_variable(
         (None, None, None) => return Err("value: needed".into()),
     };
     let dark = match entry.get("dark") {
-        None | Some(Value::Null) => None,
+        None | Some(Value::Null) => given.dark,
         Some(dark) => Some(colour_of(dark, "dark")?),
     };
     let (rgba, number, style) = match (kind, &value) {
@@ -1018,7 +1027,7 @@ fn update_variable(
     };
     let value = given.value.as_ref().or_else(|| entry.get("value"));
     let dark = match entry.get("dark") {
-        None => None,
+        None => given.dark.map(Some),
         Some(Value::Null) => Some(None),
         Some(dark) => Some(Some(colour_of(dark, "dark")?)),
     };
@@ -1366,28 +1375,58 @@ pub fn linked_bricks(
     Ok(ids)
 }
 
+/// PageUses
+///
+/// Usage:  the objects of one page that use a variable: their ids, in order, and the box that holds
+///         them all, so that a press in "Used by" opens the page there and selects them
+pub struct PageUses {
+    pub page: i64,
+    pub bricks: Vec<i64>,
+    /// `(x, y, width, height)`, in the board's coordinates
+    pub bounds: (f64, f64, f64, f64),
+}
+
 /// uses_by_page
 ///
 /// Args:    connection; bricks: those that use a variable (linked_bricks, of the whole project)
-/// Returns: how many of them each page holds, `(page, count)` in the pages' order of ids
-/// Purpose: the inspector's "Used by" names the pages and counts the objects of each
-///          (docs/specs/variables-pages.md, item 11)
-pub fn uses_by_page(connection: &Connection, bricks: &[i64]) -> Result<Vec<(i64, i64)>, DbError> {
-    let mut counts: BTreeMap<i64, i64> = BTreeMap::new();
-    let mut region_of = connection.prepare_cached(&format!(
-        "SELECT page.id FROM brick JOIN page ON page.region = {REGION} WHERE brick.id = ?1"
+/// Returns: the bricks each page holds, with their box, in the pages' order of ids
+/// Purpose: the inspector's "Used by" names the pages and counts the objects of each, and a press
+///          on one opens it with its objects selected (docs/specs/variables-pages.md, item 11)
+pub fn uses_by_page(connection: &Connection, bricks: &[i64]) -> Result<Vec<PageUses>, DbError> {
+    let mut found: BTreeMap<i64, PageUses> = BTreeMap::new();
+    let mut place_of = connection.prepare_cached(&format!(
+        "SELECT page.id, brick.x, brick.y, brick.width, brick.height
+         FROM brick JOIN page ON page.region = {REGION} WHERE brick.id = ?1"
     ))?;
 
     for brick in bricks {
-        if let Some(page) = region_of
-            .query_row([brick], |row| row.get::<_, i64>(0))
-            .optional()?
-        {
-            *counts.entry(page).or_default() += 1;
+        let place = place_of
+            .query_row([brick], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, f64>(1)?,
+                    row.get::<_, f64>(2)?,
+                    row.get::<_, f64>(3)?,
+                    row.get::<_, f64>(4)?,
+                ))
+            })
+            .optional()?;
+
+        if let Some((page, x, y, width, height)) = place {
+            let uses = found.entry(page).or_insert(PageUses {
+                page,
+                bricks: Vec::new(),
+                bounds: (x, y, width, height),
+            });
+            let (left, top, wide, high) = uses.bounds;
+            let (right, bottom) = ((left + wide).max(x + width), (top + high).max(y + height));
+            let (left, top) = (left.min(x), top.min(y));
+            uses.bounds = (left, top, right - left, bottom - top);
+            uses.bricks.push(*brick);
         }
     }
 
-    Ok(counts.into_iter().collect())
+    Ok(found.into_values().collect())
 }
 
 // The bricks that follow a variable given its new value, each logged; the last change's number

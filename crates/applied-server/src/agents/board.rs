@@ -2503,7 +2503,7 @@ pub fn run_plan(
         }
     };
     let touched = plan.touch.resolve(&resolve);
-    write_links(connection, &plan.links, &resolve)?;
+    write_links(connection, &plan.links, &resolve, &mut recorder)?;
     let stopped = relayout(connection, region, &touched, &mut recorder)?;
 
     if plan.face_arrows {

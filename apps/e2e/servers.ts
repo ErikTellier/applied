@@ -101,6 +101,11 @@ export const BENCH_LARGE = stand('bench-large', '4329');
 export const BENCH_STYLES = stand('bench-styles', '4328');
 /** The million bricks again, 5 000 of them panes that blur what is behind them (same spec). */
 export const BENCH_BLURS = stand('bench-blurs', '4327');
+/**
+ * 10 000 bricks and two variables pages, of 1 000 and 10 000 chained lines, 1 000 bricks following
+ * the second (docs/specs/variables-pages.md and formulas.md, Performance).
+ */
+export const BENCH_LINES = stand('bench-lines', '4326');
 
 // The server's binary and the built front it serves (turbo builds both before: @applied/server and
 // @applied/web are dependencies)

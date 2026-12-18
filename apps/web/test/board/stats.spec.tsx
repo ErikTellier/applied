@@ -47,6 +47,8 @@ const STATS: RenderStats = {
   drawAt: 900,
   previewAt: 240,
   squaresAt: undefined,
+  frames: 0,
+  asleep: false,
 };
 
 const INPUT: StatsInput = {

@@ -12,14 +12,16 @@
 // docs/specs/interface-shell.md); the pointer going from brick to brick and onto their quick-connect
 // handles at 100 %, the handles and the copy's ghost drawn (criterion 9 of
 // docs/specs/quick-connect.md); a line drawn with the Pencil, a move a frame, and a pan, among
-// 100 000 strokes (docs/specs/pencil.md).
+// 100 000 strokes (docs/specs/pencil.md); on the variables pages, a page of 1 000 lines opened, the
+// inspector's slider dragged with its curve, a whiteboard's first script against the front before
+// them, and a change reaching 10 000 lines (docs/specs/variables-pages.md and formulas.md).
 // Each opening is measured SAMPLES times, its median held to the threshold. Its figures are
 // appended to docs/bench/<date>.md, and held to the baseline (baseline.ts): a scenario fails when
 // it is clearly worse than the engine was, even within the spec. Each board has its own stand
 // (servers.ts), seeded only when its database holds another one. The project edge-quick
 // (`pnpm bench:quick`) plays every scenario shorter and samples the openings fewer times.
 import { spawn } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { ARROWS_VERSION } from '@applied/contracts/arrow';
@@ -50,6 +52,7 @@ import {
   BENCH_BORDERS,
   BENCH_BLURS,
   BENCH_LARGE,
+  BENCH_LINES,
   BENCH_STYLES,
   BENCH_SHADOWS,
   BENCH_STROKES,
@@ -648,12 +651,22 @@ async function heapUsed(page: Page): Promise<number> {
  * the modules it preloads, the worker left out (loaded with the board)
  */
 function firstScriptBytes(): number {
-  const html = readFileSync(`${WEB_DIST}index.html`, 'utf8');
-  const sources = [...html.matchAll(/(?:src|href)="\/(assets\/[^"]+\.js)"/g)].map(
-    (match) => match[1] ?? '',
+  return firstScripts().reduce(
+    (sum, source) => sum + gzipSync(readFileSync(WEB_DIST + source)).length,
+    0,
   );
+}
 
-  return sources.reduce((sum, source) => sum + gzipSync(readFileSync(WEB_DIST + source)).length, 0);
+/**
+ * firstScripts
+ *
+ * Returns: the JavaScript files the built page loads first, from the front's dist: its entry
+ * module and the modules it preloads, as `assets/<name>.js`
+ */
+function firstScripts(): string[] {
+  const html = readFileSync(`${WEB_DIST}index.html`, 'utf8');
+
+  return [...html.matchAll(/(?:src|href)="\/(assets\/[^"]+\.js)"/g)].map((match) => match[1] ?? '');
 }
 
 // The baseline, read once per worker
@@ -5727,5 +5740,500 @@ test('variables-and-prefabs.md: a version of 1 000 000 saved while panning', asy
     await fetch(`${BENCH_1M.apiUrl}/v1/versions/${String(id)}`, { method: 'DELETE' });
   } finally {
     await saving.catch(() => undefined);
+  }
+});
+
+// The variables pages (docs/specs/variables-pages.md and formulas.md, Performance), on a stand of
+// their own: 10 000 bricks and two variables pages. "Bench chain" holds 1 000 lines, each the one
+// before plus one, the chain's end placed first on the page so that the inspector opens on it, its
+// curve drawn against the chain's start. "Bench reach" holds 10 000 lines, each the one before
+// times 1.0001, the width of 1 000 bricks following its last 1 000.
+const CHAIN_TITLE = 'Bench chain';
+const REACH_TITLE = 'Bench reach';
+const CHAIN_LINES = 1_000;
+const REACH_LINES = 10_000;
+const REACH_BRICKS = 1_000;
+const LINES_BRICKS = 10_000;
+const REACH_START = 100;
+const REACH_FACTOR = 1.0001;
+
+// The figures the two specs ask for: a page of 1 000 lines opened within 200 ms; the slider
+// dragged on it with its curve, no frame over 33 ms (DROPPED_MS); a trial over 1 000 lines answered
+// within 8 ms; a change reaching 10 000 lines calculated within 50 ms, its bricks saved within 2 s
+const VARIABLES_OPEN_MAX_MS = 200;
+const LINES_TRIAL_MAX_MS = 8;
+const REACH_CALCULATED_MAX_MS = 50;
+const REACH_SAVED_MAX_MS = 2_000;
+
+// A whiteboard's first script not larger by more than 2 kB (variables-pages.md, Performance) than
+// it was before the variables pages: the gzipped size firstScriptBytes() gives for the front built
+// at 79146bf ("Formulas and variables pages: the specs approved"), the last commit before them,
+// measured on 2026-12-18 with the same lockfile's Vite
+const FIRST_JS_BEFORE_VARIABLES_PAGES = 450_548;
+const FIRST_JS_GROWTH_MAX_BYTES = 2 * BYTES_PER_KB;
+// Words only the variables page's module holds (its classes): found in a lazy chunk, never in
+// the scripts loaded first
+const VARIABLES_PAGE_MARKERS = ['vp-add-section', 'try-range-curve'];
+
+/**
+ * BenchLines
+ *
+ * Usage:  the variables pages of the lines' stand, as ensureLines finds them.
+ * Fields: whiteboard (the page of the bricks); chain, reach (the two variables pages); chainStart
+ * (the line the chain's other lines follow); reachStart, reachEnd (the first and last lines of the
+ * reach); linked (a brick following the reach's last line)
+ */
+interface BenchLines {
+  whiteboard: number;
+  chain: number;
+  reach: number;
+  chainStart: number;
+  reachStart: number;
+  reachEnd: number;
+  linked: number;
+}
+
+// A line as GET /v1/variables gives it
+interface BenchLine {
+  id: number;
+  name: string;
+  line?: string;
+  home?: number;
+}
+
+/**
+ * linesOf
+ *
+ * Args:    on: the lines' stand
+ * Returns: its variables pages when both are whole (their lines all there, the reach's last 1 000
+ *          each followed by one brick), else undefined
+ */
+async function linesOf(on: Stand): Promise<BenchLines | undefined> {
+  const { notebook } = await benchApi<{
+    notebook: { pages: { id: number; region: number; title: string; kind?: string }[] };
+  }>(on, 'GET', '/v1/board');
+  const titled = (title: string): number | undefined =>
+    notebook.pages.find((one) => one.kind === 'variables' && one.title === title)?.id;
+  const chain = titled(CHAIN_TITLE);
+  const reach = titled(REACH_TITLE);
+
+  if (chain === undefined || reach === undefined) {
+    return undefined;
+  }
+
+  const { variables, links } = await benchApi<{
+    variables: BenchLine[];
+    links: Record<string, number>;
+  }>(on, 'GET', '/v1/variables');
+  const homed = (page: number): Map<string, number> =>
+    new Map(
+      variables
+        .filter((one) => one.home === page)
+        .map((one) => [one.line ?? one.name, one.id] as const),
+    );
+  const chainLines = homed(chain);
+  const reachLines = homed(reach);
+  const followed = [...reachLines.values()].reduce((sum, id) => sum + (links[String(id)] ?? 0), 0);
+  const chainStart = chainLines.get('x0');
+  const reachStart = reachLines.get('y0');
+  const reachEnd = reachLines.get(`y${String(REACH_LINES - 1)}`);
+
+  if (
+    chainLines.size !== CHAIN_LINES ||
+    reachLines.size !== REACH_LINES ||
+    followed !== REACH_BRICKS ||
+    chainStart === undefined ||
+    reachStart === undefined ||
+    reachEnd === undefined
+  ) {
+    return undefined;
+  }
+
+  const [brick] = await benchApi<{ bricks: number[] }>(
+    on,
+    'GET',
+    `/v1/variables/${String(reachEnd)}/bricks`,
+  ).then((answer) => answer.bricks);
+
+  return {
+    whiteboard: await benchPage(on),
+    chain,
+    reach,
+    chainStart,
+    reachStart,
+    reachEnd,
+    linked: brick ?? 0,
+  };
+}
+
+/**
+ * ensureLines
+ *
+ * Args:    on: the lines' stand
+ * Returns: once its board holds LINES_BRICKS bricks and its two variables pages are whole: kept as
+ *          they are when they are, made again (any half-made one deleted first) when they are not
+ * Purpose: the variables pages' scenarios start from the same pages at every run, made through the
+ *          API as a person's paste would make them
+ */
+async function ensureLines(on: Stand): Promise<BenchLines> {
+  await ensureBoard(on, LINES_BRICKS);
+  const found = await linesOf(on);
+
+  if (found) {
+    return found;
+  }
+
+  const { notebook } = await benchApi<{
+    notebook: { pages: { id: number; region: number; title: string; section: number }[] };
+  }>(on, 'GET', '/v1/board');
+
+  for (const old of notebook.pages.filter(
+    (one) => one.title === CHAIN_TITLE || one.title === REACH_TITLE,
+  )) {
+    await benchApi(on, 'DELETE', `/v1/pages/${String(old.id)}`);
+  }
+
+  const section = notebook.pages.find((one) => one.region === 0)?.section ?? 1;
+  const made = async (title: string): Promise<number> =>
+    (await benchApi<{ id: number }>(on, 'POST', '/v1/pages', { section, title, kind: 'variables' }))
+      .id;
+  const chain = await made(CHAIN_TITLE);
+  const reach = await made(REACH_TITLE);
+
+  // The chain's end first on its page: the inspector opens on the first line
+  await benchApi(on, 'POST', '/v1/variables', {
+    variables: Array.from({ length: CHAIN_LINES }, (_, n) => ({
+      home: chain,
+      text: n === 0 ? 'x0 = 1' : `x${String(n)} = x${String(n - 1)} + 1`,
+      ord: CHAIN_LINES - n,
+    })),
+  });
+  const { variables } = await benchApi<{ variables: BenchLine[] }>(on, 'POST', '/v1/variables', {
+    variables: Array.from({ length: REACH_LINES }, (_, n) => ({
+      home: reach,
+      text:
+        n === 0
+          ? `y0 = ${String(REACH_START)}`
+          : `y${String(n)} = y${String(n - 1)} * ${String(REACH_FACTOR)}`,
+    })),
+  });
+
+  // The width of the board's first 1 000 bricks following the reach's last 1 000 lines
+  const ids = new Map(
+    variables.filter((one) => one.home === reach).map((one) => [one.line ?? one.name, one.id]),
+  );
+  const bricks = await query<{ id: number }>(
+    'SELECT id FROM brick ORDER BY id LIMIT ?1',
+    [REACH_BRICKS],
+    on.database,
+  );
+  await benchApi(on, 'POST', '/v1/links', {
+    set: bricks.map((brick, at) => ({
+      brick: brick.id,
+      field: 'width',
+      variable: ids.get(`y${String(REACH_LINES - REACH_BRICKS + at)}`),
+    })),
+  });
+
+  const lines = await linesOf(on);
+
+  if (!lines) {
+    throw new Error('The variables pages of the lines stand were not made whole');
+  }
+
+  return lines;
+}
+
+/**
+ * openFromTree
+ *
+ * Args:    page: a whiteboard opened, its bricks loaded; title: a variables page's, in the tree
+ * Returns: the time from its name pressed in the tree to the frame after its first rows are in the
+ *          document (drawn), in ms, and how many rows the document then holds
+ */
+async function openFromTree(page: Page, title: string): Promise<{ ms: number; rows: number }> {
+  return page.evaluate(async (title) => {
+    const rows = (): NodeListOf<Element> =>
+      document.querySelectorAll('[data-testid="variables-page"] [data-line]');
+    const name = [
+      ...document.querySelectorAll<HTMLButtonElement>('nav[aria-label="Notebook"] button'),
+    ].find((button) => button.textContent.trim() === title);
+
+    if (!name) {
+      throw new Error(`No page "${title}" in the tree`);
+    }
+
+    const frame = (): Promise<number> => new Promise((resolve) => requestAnimationFrame(resolve));
+    const started = performance.now();
+    name.click();
+
+    while (rows().length === 0) {
+      await frame();
+
+      if (performance.now() - started > 10_000) {
+        throw new Error(`"${title}" showed no row in 10 s`);
+      }
+    }
+
+    // The frame that holds them drawn: the next one starts once it is painted
+    await frame();
+
+    return { ms: performance.now() - started, rows: rows().length };
+  }, title);
+}
+
+/**
+ * sliderFrames
+ *
+ * Args:    page: a variables page opened, the inspector's Try a range shown; duration: in ms
+ * Returns: the frames while its slider is moved at every frame, from one end to the other and
+ *          back in 120 frames each way, as a drag moves it (each move a trial of the page's), then
+ *          let go (one change kept); and the moves made
+ */
+async function sliderFrames(
+  page: Page,
+  duration: number,
+): Promise<{ frames: number[]; moves: number }> {
+  return page.evaluate(async (duration) => {
+    const slider = document.querySelector<HTMLInputElement>(
+      'aside[aria-label="Line"] input[type="range"]',
+    );
+    // React keeps its own copy of an input's value: only the prototype's setter is seen as typed
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+
+    if (!slider || !set) {
+      throw new Error('No slider in the inspector');
+    }
+
+    const sweep = 120;
+    const min = Number(slider.min);
+    const max = Number(slider.max);
+    let moves = 0;
+    slider.focus();
+    slider.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1, bubbles: true }));
+    const frames = await new Promise<number[]>((resolve) => {
+      const recorded: number[] = [];
+      requestAnimationFrame((first) => {
+        let last = first;
+        const tick = (now: number): void => {
+          recorded.push(now - last);
+          last = now;
+
+          if (now - first >= duration) {
+            resolve(recorded);
+            return;
+          }
+
+          // The value React reads as typed: set through the element's own setter, then told
+          const phase = moves % (2 * sweep);
+          const share = phase < sweep ? phase / sweep : 2 - phase / sweep;
+          set.call(slider, String(min + (max - min) * share));
+          slider.dispatchEvent(new Event('input', { bubbles: true }));
+          moves += 1;
+          requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      });
+    });
+    slider.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, bubbles: true }));
+
+    return { frames, moves };
+  }, duration);
+}
+
+/**
+ * timed
+ *
+ * Args:    asked: a request of the bench's, sent when called
+ * Returns: the time its answer took, read whole, in ms, and the answer
+ */
+async function timed<T>(asked: () => Promise<T>): Promise<{ ms: number; answer: T }> {
+  const started = performance.now();
+  const answer = await asked();
+  return { ms: performance.now() - started, answer };
+}
+
+test('variables-pages.md: the slider dragged with its curve, at the end of 1 000 chained lines', async ({
+  page,
+}, testInfo) => {
+  const lines = await ensureLines(BENCH_LINES);
+
+  try {
+    // formulas.md: a trial over 1 000 lines, as the slider asks for one, answered within 8 ms
+    const trials: number[] = [];
+
+    for (let at = 0; at < 4 * FULL_SAMPLES; at += 1) {
+      const tried = await timed(() =>
+        benchApi<{ results: Record<string, unknown> }>(BENCH_LINES, 'POST', '/v1/variables/trial', {
+          lines: [{ id: lines.chainStart, input: String(2 + at) }],
+        }),
+      );
+      expect(Object.keys(tried.answer.results).length).toBeGreaterThanOrEqual(CHAIN_LINES);
+      trials.push(tried.ms);
+    }
+
+    await page.goto(`${BENCH_LINES.baseUrl}/?page=${String(lines.chain)}&stats`);
+    const inspector = page.locator('aside[aria-label="Line"]');
+    // The page reads every line of the project first: 11 000 on this stand
+    await expect(inspector).toContainText(`x${String(CHAIN_LINES - 1)}`, { timeout: 30_000 });
+    await expect(inspector.locator('svg.try-range-curve polyline.try-range-line')).toHaveCount(1);
+    await expect(inspector.locator('input[type="range"]')).toHaveCount(1);
+
+    let answered = 0;
+    const onTrial = (request: Request): void => {
+      if (request.url().endsWith('/v1/variables/trial')) {
+        answered += 1;
+      }
+    };
+    page.on('requestfinished', onTrial);
+    const measured = await sliderFrames(page, PLAY_MS);
+    page.off('requestfinished', onTrial);
+    const frames = summarize(measured.frames);
+    const longest = Math.max(...measured.frames);
+
+    record(
+      testInfo,
+      `variables pages. The slider of a line at the end of ${String(CHAIN_LINES)} chained lines, its curve shown`,
+      `${describeFrames(frames)}, longest ${longest.toFixed(1)} ms, ${String(measured.moves)} moves, ${String(answered)} trials answered; a trial over 1 000 lines from the bench: ${describeTimes(trials)}`,
+      {
+        key: 'variables-slider',
+        metrics: {
+          ...framesOf('variables-slider', frames).metrics,
+          trial: { value: median(trials), kind: 'time' },
+        },
+      },
+    );
+    expectSmooth(frames);
+    // No frame over 33 ms (variables-pages.md, Performance)
+    expect.soft(frames.dropped).toBe(0);
+    expect.soft(answered).toBeGreaterThan(0);
+    expect.soft(median(trials)).toBeLessThanOrEqual(LINES_TRIAL_MAX_MS);
+  } finally {
+    // The chain's start given back its value: the release kept the slider's last one
+    await benchApi(BENCH_LINES, 'POST', '/v1/variables', {
+      variables: [{ id: lines.chainStart, input: '1' }],
+    });
+  }
+});
+
+test('variables-pages.md: a page of 1 000 lines opened from the tree', async ({
+  page,
+}, testInfo) => {
+  const lines = await ensureLines(BENCH_LINES);
+  const opened: number[] = [];
+  let rows = 0;
+
+  // The first opening with the HTTP cache emptied: the page's module fetched and read; the next
+  // ones from the cache, each in a page loaded afresh, as the first variables page of a session
+  for (let sample = 0; sample < SAMPLES; sample += 1) {
+    if (sample === 0) {
+      const session = await page.context().newCDPSession(page);
+      await session.send('Network.clearBrowserCache');
+      await session.detach();
+    }
+
+    await page.goto(`${BENCH_LINES.baseUrl}/?page=${String(lines.whiteboard)}&stats`);
+    await markTime(page, SQUARES_MARK);
+    const open = await openFromTree(page, CHAIN_TITLE);
+    opened.push(open.ms);
+    rows = open.rows;
+  }
+
+  record(
+    testInfo,
+    `variables pages. A page of ${String(CHAIN_LINES)} lines opened from the tree, to its first rows drawn`,
+    `cache emptied ${(opened[0] ?? 0).toFixed(0)} ms; ${describeTimes(opened)}; ${String(rows)} rows in the document`,
+    {
+      key: 'variables-open',
+      metrics: {
+        median: { value: median(opened), kind: 'time' },
+        cold: { value: opened[0] ?? 0, kind: 'time' },
+      },
+    },
+  );
+  expect.soft(median(opened)).toBeLessThanOrEqual(VARIABLES_OPEN_MAX_MS);
+});
+
+// Playwright needs the fixtures' destructuring, even empty
+// eslint-disable-next-line no-empty-pattern
+test("variables-pages.md: a whiteboard's first script, the variables page left out of it", ({}, testInfo) => {
+  const bytes = firstScriptBytes();
+  const first = firstScripts();
+  const holds = (source: string): boolean => {
+    const text = readFileSync(WEB_DIST + source, 'utf8');
+    return VARIABLES_PAGE_MARKERS.some((marker) => text.includes(marker));
+  };
+  const lazy = readdirSync(`${WEB_DIST}assets`)
+    .filter((name) => name.endsWith('.js'))
+    .map((name) => `assets/${name}`)
+    .filter((source) => !first.includes(source) && holds(source));
+  const growth = bytes - FIRST_JS_BEFORE_VARIABLES_PAGES;
+
+  appendRow(
+    testInfo,
+    "variables pages. A whiteboard's first script, gzipped, against the front before them",
+    `${(bytes / BYTES_PER_KB).toFixed(1)} KB, ${(growth / BYTES_PER_KB).toFixed(1)} KB more than before (${(FIRST_JS_BEFORE_VARIABLES_PAGES / BYTES_PER_KB).toFixed(1)} KB); the page in ${lazy.join(', ') || 'no chunk'}`,
+  );
+  // The markers name the page's module: found in a chunk of its own, in none loaded first
+  expect(lazy.length, 'a lazy chunk holds the variables page').toBeGreaterThan(0);
+  expect(first.filter(holds), 'the first scripts hold no part of the variables page').toEqual([]);
+  expect.soft(growth).toBeLessThanOrEqual(FIRST_JS_GROWTH_MAX_BYTES);
+});
+
+// Playwright needs the fixtures' destructuring, even empty
+// eslint-disable-next-line no-empty-pattern
+test('formulas.md: a change reaching 10 000 lines, 1 000 bricks following them', async ({}, testInfo) => {
+  const lines = await ensureLines(BENCH_LINES);
+  const calculated: number[] = [];
+  const saved: number[] = [];
+  const widths: number[] = [];
+
+  try {
+    for (let sample = 0; sample < SAMPLES; sample += 1) {
+      const input = String(REACH_START + 1 + (sample % 2));
+      // Calculated: a trial reaches every line, and writes nothing
+      const tried = await timed(() =>
+        benchApi<{ results: Record<string, unknown> }>(BENCH_LINES, 'POST', '/v1/variables/trial', {
+          lines: [{ id: lines.reachStart, input }],
+        }),
+      );
+      expect(tried.answer.results[String(lines.reachEnd)]).toBeDefined();
+      calculated.push(tried.ms);
+      // Saved: the same change kept, the bricks following the last lines written with it
+      const kept = await timed(() =>
+        benchApi(BENCH_LINES, 'POST', '/v1/variables', {
+          variables: [{ id: lines.reachStart, input }],
+        }),
+      );
+      saved.push(kept.ms);
+      const [brick] = await query<{ width: number }>(
+        'SELECT width FROM brick WHERE id = ?1',
+        [lines.linked],
+        BENCH_LINES.database,
+      );
+      widths.push(brick?.width ?? 0);
+    }
+
+    record(
+      testInfo,
+      `formulas. A change reaching ${String(REACH_LINES)} lines, ${String(REACH_BRICKS)} bricks following the last ones`,
+      `calculated (a trial) ${describeTimes(calculated)}; saved with the bricks ${describeTimes(saved)}`,
+      {
+        key: 'lines-reach',
+        metrics: {
+          calculated: { value: median(calculated), kind: 'time' },
+          saved: { value: median(saved), kind: 'time' },
+        },
+      },
+    );
+    // The brick followed the change: its width differs between two values of the start
+    expect.soft(new Set(widths).size).toBeGreaterThan(1);
+    expect.soft(median(calculated)).toBeLessThanOrEqual(REACH_CALCULATED_MAX_MS);
+    expect.soft(median(saved)).toBeLessThanOrEqual(REACH_SAVED_MAX_MS);
+  } finally {
+    await benchApi(BENCH_LINES, 'POST', '/v1/variables', {
+      variables: [{ id: lines.reachStart, input: String(REACH_START) }],
+    });
   }
 });

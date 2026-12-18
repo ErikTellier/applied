@@ -2,7 +2,9 @@
 // and 11), kept apart from its components so it is tested without a document: the lines a line
 // depends on, given or calculated, and the values reached through those; the lines that read it;
 // a formula cut into its text and its names, each name the line it is; the range "Try a range"
-// starts with; and a curve's points scaled to its picture.
+// starts with; the lines a value given is tried against; a curve's points scaled to its picture, or
+// a test's cases read off it; and the page's tests checked ("Check this page").
+import type { LineResult } from '../../api/lines.js';
 import type { Variable } from '../../api/variables.js';
 
 /** The lines of the project by id. */
@@ -96,6 +98,54 @@ export function givenBehind(line: Variable, lines: LinesById): number[] {
   }
 
   return given;
+}
+
+/**
+ * followersOf
+ *
+ * Args:    id: a value given; lines: every variable of the project
+ * Returns: the numbers calculated by a formula and the tests that depend on it, near or far, the
+ *          nearest first
+ * Purpose: "Try a range" on a value given shows what follows it as the value goes through its range
+ */
+export function followersOf(id: number, lines: readonly Variable[]): number[] {
+  const readers = new Map<number, number[]>();
+
+  for (const line of lines) {
+    for (const read of line.reads ?? []) {
+      const list = readers.get(read) ?? [];
+      list.push(line.id);
+      readers.set(read, list);
+    }
+  }
+
+  const known = byId(lines);
+  const seen = new Set<number>([id]);
+  const found: number[] = [];
+  let wave = readers.get(id) ?? [];
+
+  while (wave.length > 0) {
+    const next: number[] = [];
+
+    for (const reader of wave) {
+      if (seen.has(reader)) {
+        continue;
+      }
+
+      seen.add(reader);
+      const line = known.get(reader);
+
+      if (line && isFormula(line) && (line.kind === 'number' || line.kind === 'test')) {
+        found.push(reader);
+      }
+
+      next.push(...(readers.get(reader) ?? []));
+    }
+
+    wave = next;
+  }
+
+  return found;
 }
 
 /**
@@ -222,6 +272,29 @@ export function defaultRange(value: number): Range {
   }
 
   return value > 0 ? { from: value / 10, to: value * 10 } : { from: value * 10, to: value / 10 };
+}
+
+/**
+ * wholeCases
+ *
+ * Args:    range: the values a test is tried over; count: how many cases at most
+ * Returns: the range and the count that make every case a whole number: a step of whole numbers,
+ *          as many cases as fit from the range's start without passing its end
+ * Purpose: a count such as N in `n = 0..N` is a whole number; tried at N = 15.1, the test cannot
+ *          be calculated, and a grid of such cases says nothing of where it fails.
+ */
+export function wholeCases(range: Range, count: number): { range: Range; count: number } {
+  const from = Math.ceil(range.from);
+  const to = Math.floor(range.to);
+
+  if (!(to > from) || count < 2) {
+    return { range: { from, to: Math.max(from, to) }, count: 1 };
+  }
+
+  const step = Math.max(1, Math.ceil((to - from) / (count - 1)));
+  const cases = Math.floor((to - from) / step) + 1;
+
+  return { range: { from, to: from + step * (cases - 1) }, count: cases };
 }
 
 /**
@@ -365,4 +438,119 @@ export function pointAt(
 export function shown(value: number, unit: string): string {
   const number = Number.isFinite(value) ? String(Number(value.toPrecision(4))) : '?';
   return unit ? `${number} ${unit}` : number;
+}
+
+/**
+ * TriedCases
+ *
+ * Usage:  a test tried over a range of one of its values: each value tried and whether the test
+ * holds there (null where it cannot be calculated), how many are false, the first value where it is
+ * false, and how many cannot be calculated.
+ */
+export interface TriedCases {
+  cases: { at: number; holds: boolean | null }[];
+  failing: number;
+  first?: number;
+  unknown: number;
+}
+
+/**
+ * triedCases
+ *
+ * Args:    points: a test's curve, its values first; holds: whether it holds at each
+ * Returns: its cases; a case that cannot be calculated is counted apart, never as false, so that
+ *          "the first at" names a value where the test is false indeed
+ */
+export function triedCases(
+  points: readonly (readonly [number, ...unknown[]])[],
+  holds: readonly (boolean | null)[],
+): TriedCases {
+  const cases = points.map((point, at) => ({ at: point[0], holds: holds[at] ?? null }));
+  const failed = cases.filter((tried) => tried.holds === false);
+  const unknown = cases.filter((tried) => tried.holds === null).length;
+  const first = failed[0];
+
+  return first
+    ? { cases, failing: failed.length, first: first.at, unknown }
+    : { cases, failing: 0, unknown };
+}
+
+/**
+ * Failing
+ *
+ * Usage:  a test of a page that does not hold, and why in words: "False", "False from n = 40",
+ * "12 of 100 cases false", or the words of the fault that keeps it from being calculated.
+ */
+export interface Failing {
+  line: Variable;
+  why: string;
+}
+
+/**
+ * PageCheck
+ *
+ * Usage:  "Check this page": how many tests the page holds, and those that do not hold, in the
+ * page's order.
+ */
+export interface PageCheck {
+  tests: number;
+  failing: Failing[];
+}
+
+/**
+ * checkPage
+ *
+ * Args:    lines: the page's lines, in the page's order; results: results that stand in for some
+ *          (a trial being dragged), by id
+ * Returns: its tests counted, and those that are false or cannot be calculated
+ * Purpose: every test of the page run at once, so that a design system or a set of theorems is
+ *          checked in one press (the design's page); each line's result is the server's, which every
+ *          change calculates again, so the check reads them rather than asks again
+ */
+export function checkPage(
+  lines: readonly Variable[],
+  results?: ReadonlyMap<number, LineResult>,
+): PageCheck {
+  const failing: Failing[] = [];
+  let tests = 0;
+
+  for (const line of lines) {
+    if (line.kind !== 'test') {
+      continue;
+    }
+
+    tests += 1;
+    const why = failingWords(results?.get(line.id) ?? line.result);
+
+    if (why !== undefined) {
+      failing.push({ line, why });
+    }
+  }
+
+  return { tests, failing };
+}
+
+// Why a test's result does not hold, undefined when it does
+function failingWords(result: LineResult | undefined): string | undefined {
+  if (!result) {
+    return 'Not calculated yet';
+  }
+
+  if (result.error !== undefined) {
+    return result.error;
+  }
+
+  if (result.test !== false) {
+    return undefined;
+  }
+
+  if (result.cases !== undefined && result.fails !== undefined && result.fails.length > 0) {
+    const letter = result.letter ?? 'n';
+    const first = result.first ?? result.fails[0];
+    return result.fails.length === 1
+      ? `False at ${letter} = ${String(first)}`
+      : `${String(result.fails.length)} of ${String(result.cases)} cases false, from ${letter} = ${String(first)}`;
+  }
+
+  return 'False';
 }

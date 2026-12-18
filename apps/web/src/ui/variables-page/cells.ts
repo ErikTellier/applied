@@ -1,7 +1,8 @@
 // What the variables page does with its cells, apart from React so that it is tested alone
 // (docs/specs/variables-pages.md, items 3 to 5): the cursor moved between the cells as in a
 // spreadsheet, a formula cut into names and the rest (the names drawn in blue), the names and
-// functions proposed while a formula is typed, and lines copied as text and pasted back.
+// functions proposed while a formula is typed, lines copied as text and pasted back, and the rows of
+// a long page drawn, those in view only.
 
 /** The columns of a section, in order. */
 export const COLUMNS = ['name', 'value', 'result', 'note'] as const;
@@ -317,4 +318,76 @@ export function readPasted(text: string): Pasted[] {
 
       return { text: line };
     });
+}
+
+/**
+ * Span
+ *
+ * Usage:  a piece of a section's rows as the document holds it: a row drawn (its index in the
+ * section), or the height of the rows left out between two drawn ones.
+ */
+export type Span = { row: number } | { gap: number };
+
+/**
+ * rowsInView
+ *
+ * Args:    heights: each row's height in the section, measured or guessed; top, bottom: the part
+ *          of the page in view, from the section's first row; keep: rows drawn wherever they are
+ *          (the cursor's, the one being changed, the one dragged)
+ * Returns: the rows drawn, in order, with the height of those left out between them
+ * Purpose: a long page holds only the lines in view (docs/specs/variables-pages.md, "Long pages"),
+ *          so that a page of 1 000 lines opens as fast as one of 20; the rows kept anyway let the
+ *          cursor, a field being typed in and a drag outlive a scroll
+ */
+export function rowsInView(
+  heights: readonly number[],
+  top: number,
+  bottom: number,
+  keep: ReadonlySet<number>,
+): Span[] {
+  const spans: Span[] = [];
+  let at = 0;
+  let gap = 0;
+
+  for (const [row, height] of heights.entries()) {
+    if ((at + height > top && at < bottom) || keep.has(row)) {
+      if (gap > 0) {
+        spans.push({ gap });
+        gap = 0;
+      }
+
+      spans.push({ row });
+    } else {
+      gap += height;
+    }
+
+    at += height;
+  }
+
+  if (gap > 0) {
+    spans.push({ gap });
+  }
+
+  return spans;
+}
+
+// The place a refusal names for the API and the agents: "variables[0]: input: ", "sections[2]: "
+const REFUSAL_PLACE = /^(?:[a-z]+\[\d+\]:\s*)?(?:[a-z]+:\s+)?/u;
+
+/**
+ * refusalWords
+ *
+ * Args:    message: a refusal as the server says it: "variables[0]: input: a colour stays a colour"
+ * Returns: the words a person reads: "A colour stays a colour"
+ * Purpose: the server names the entry and the field it refuses, which an agent needs to correct
+ *          it; on the page the change refused is the one just typed, and the path reads as a fault
+ *          of the app.
+ */
+export function refusalWords(message: string): string {
+  const words = message.replace(REFUSAL_PLACE, '').trim() || message.trim();
+
+  // A sentence starts with a capital; a unit or a name first ("km/h2 is not a unit") stays as is
+  return /^(?:a|an|the|[a-z]{3,})\s/u.test(words) && !/^\S+ is not a unit/u.test(words)
+    ? words.charAt(0).toUpperCase() + words.slice(1)
+    : words;
 }

@@ -195,6 +195,21 @@
   flex: 1;
 }
 
+/* The unit a formula's result is shown in, chosen */
+.line-inspector-unit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: var(--text-sm);
+}
+
+.line-inspector-unit span {
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+
+.line-inspector-unit input,
 .try-range-ends input {
   box-sizing: border-box;
   width: 100%;
@@ -271,4 +286,84 @@
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+
+/* The case where the value stands now, in a test tried over a range */
+.case-grid-square[data-current='true'] {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+/* "Check this page": over the line's inspector, its button and what it found */
+.page-check {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--color-line);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+}
+
+.page-check-button {
+  align-self: flex-start;
+  padding: 5px 10px;
+  border: 1px solid var(--color-line);
+  border-radius: 6px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.page-check-button:hover {
+  background: var(--color-hover, rgb(0 0 0 / 4%));
+}
+
+.page-check-button:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+.page-check-found {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.page-check-summary {
+  margin: 0;
+  font-weight: 600;
+}
+
+.page-check-summary[data-holds='true'] {
+  color: #17663f;
+}
+
+.page-check-summary[data-holds='false'] {
+  color: #9b1c1c;
+}
+
+.page-check-failing {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.page-check-failing li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.page-check-failing li span {
+  color: var(--color-muted);
+  text-align: right;
 }

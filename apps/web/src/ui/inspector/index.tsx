@@ -57,7 +57,8 @@ const ignore = (): void => undefined;
  * InspectorProps
  *
  * Usage:  the inspector's props: what is selected, and its actions; prefab: the Prefab section
- * (docs/specs/variables-and-prefabs.md), shown under the head when the selection is a prefab's.
+ * (docs/specs/variables-and-prefabs.md), shown under the head when the selection is a prefab's, in
+ * Advanced alone; prefabInUse: whether the selection is a prefab's, counted on Simplified's last line.
  */
 export interface InspectorProps extends InspectorActions {
   state: ShownInspector;
@@ -65,6 +66,7 @@ export interface InspectorProps extends InspectorActions {
   /** The selection's Colours section (docs/specs/variables-and-prefabs.md, item 16). */
   colours?: ReactNode;
   prefab?: ReactNode;
+  prefabInUse?: boolean;
 }
 
 /**
@@ -165,6 +167,7 @@ export function Inspector({
   onHide,
   colours,
   prefab,
+  prefabInUse = false,
   ...actions
 }: InspectorProps): ReactElement {
   const simplified = useSimplified();
@@ -226,7 +229,9 @@ export function Inspector({
       onMouseDown={keepKeyboard}
     >
       <PanelHead icon={<HeadIcon state={state} />} {...head} onHide={onHide} />
-      {prefab}
+      {/* A prefab's section, in Advanced alone as Play's: Simplified is a plain whiteboard
+          (docs/specs/variables-and-prefabs.md, item 34) */}
+      {!simplified && prefab}
       {several && <AlignSection actions={actions} />}
       <RestyleContext.Provider value={actions.onStyle ?? ignore}>
         <EditEachContext.Provider value={actions.onEditEach}>
@@ -239,7 +244,7 @@ export function Inspector({
       {!simplified && !locked && !('kind' in state) && state.count === 1 && <PlaySections />}
       {!pencil && <ArrangeSection state={state} locked={locked} actions={actions} />}
       {simplified && !locked && !pencil && (
-        <AdvancedLine count={advancedInUse(state) + playInUse} />
+        <AdvancedLine count={advancedInUse(state) + playInUse + (prefabInUse ? 1 : 0)} />
       )}
     </div>
   );
