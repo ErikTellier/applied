@@ -220,6 +220,18 @@ pub fn apply_changes_with(
         }
     }
 
+    // An original deleted, made again by an undo: its prefab's original again, its copies with it
+    if !parts.links.is_empty() {
+        let made: HashMap<i64, i64> = created
+            .iter()
+            .filter_map(|(reference, id)| Some((*parts.links.get(reference)?, *id)))
+            .collect();
+
+        if crate::prefabs::bring_back_originals(transaction, &made)? {
+            seq = seq.max(crate::agents::journal::change_counter(transaction)?);
+        }
+    }
+
     if let Some(last) = watch.after(transaction, changes, &created, parts)? {
         seq = seq.max(last);
     }

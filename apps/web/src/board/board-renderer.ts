@@ -408,8 +408,8 @@ export class BoardRenderer {
     this.pending = [...board.chunks];
     this.previewRev = board.preview.rev;
     this.live = new LiveLayer();
-    this.editor = new BoardEditor(this.live, (changes, parts) =>
-      postChanges(this.board.version, changes, parts).catch((error: unknown) => {
+    this.editor = new BoardEditor(this.live, (changes, parts, links) =>
+      postChanges(this.board.version, changes, parts, links).catch((error: unknown) => {
         // The board was seeded again: the page starts over with the new one
         if (error instanceof ChangesRefused && error.status === 409) {
           window.location.reload();

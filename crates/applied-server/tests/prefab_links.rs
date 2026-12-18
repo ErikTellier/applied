@@ -5,7 +5,9 @@
 // changes, refused and renamed with the prefab's properties; and the variants Play switches shown
 // exactly as the board would have them, with nothing written; the agents' share of it, the undo of
 // their deletions included. A copy an agent deleted is a copy again once undone: following its original,
-// its own changes and their marks kept.
+// its own changes and their marks kept. An agent's change of a link is undone as any other field is.
+// An original deleted, then made again by the page's undo or the agents', is its prefab's original
+// again, its copies following it.
 
 mod common;
 
@@ -995,8 +997,88 @@ fn a_variants_copy_and_one_within_another_are_copies_again_once_undone() {
     });
 }
 
+// The prefabs' originals: [frame, prefab] each, and the prefab's own original
+async fn originals(app: &Arc<App>, prefab: i64) -> (Vec<[i64; 2]>, Value) {
+    let page = read(app, "/v1/pages/1/prefabs").await;
+    let originals = serde_json::from_value(page["originals"].clone()).expect("the originals");
+    let list = read(app, "/v1/prefabs").await;
+    let found = list["prefabs"]
+        .as_array()
+        .expect("prefabs")
+        .iter()
+        .find(|one| one["id"] == json!(prefab))
+        .map_or(Value::Null, |one| one["original"].clone());
+
+    (originals, found)
+}
+
+// The ids of the bricks, by their text: the original's first (the lowest id)
+fn by_text(board: &TempBoard, text: &str) -> Vec<i64> {
+    let connection = rusqlite::Connection::open(&board.path).expect("the board");
+    let mut statement = connection
+        .prepare("SELECT id FROM brick WHERE text = ?1 ORDER BY id")
+        .expect("a query");
+    statement
+        .query_map([text], |row| row.get(0))
+        .expect("the rows")
+        .collect::<Result<_, _>>()
+        .expect("the ids")
+}
+
+// The original made again, under new ids: the prefab's original again, and its copy following it
+async fn followed_again(
+    app: &Arc<App>,
+    board: &TempBoard,
+    prefab: i64,
+    copy: &HashMap<i64, i64>,
+    (button, label): (i64, i64),
+) {
+    let frame = by_text(board, "Button")
+        .into_iter()
+        .find(|id| *id != copy[&button])
+        .expect("the original's frame");
+    let inner = by_text(board, "Book")
+        .into_iter()
+        .find(|id| *id != copy[&label])
+        .expect("the original's label");
+    assert_ne!((frame, inner), (button, label), "made again under new ids");
+
+    let (found, original) = originals(app, prefab).await;
+    assert_eq!(found, vec![[frame, prefab]]);
+    assert_eq!(original, json!(frame));
+    assert_eq!(follower(app, frame).await, copy[&button]);
+    assert_eq!(follower(app, inner).await, copy[&label]);
+
+    // Its next change is its copy's
+    update(app, inner, json!({ "fill": 6 })).await;
+    assert_eq!(stored(board, copy[&label]).fill, 6);
+}
+
 #[test]
-fn an_original_an_agent_deleted_comes_back_as_a_plain_frame() {
+fn an_original_an_agent_deleted_comes_back_with_its_prefab_and_copies() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        sent(&app, "PUT", "/v1/agents", json!({ "mode": "write" })).await;
+        let (prefab, button, label) = kit(&app).await;
+        let copy = place(&app, prefab, 1000.0, None).await;
+        update(&app, copy[&label], json!({ "text": "Pay" })).await;
+
+        // Alone: its copy left as plain objects meanwhile
+        agent_deletes(&app, &[button, label]).await;
+        assert_eq!(parts(&app).await, Vec::<[i64; 4]>::new());
+        assert_eq!(originals(&app, prefab).await, (vec![], Value::Null));
+        agent_undo(&app).await;
+        followed_again(&app, &board, prefab, &copy, (button, label)).await;
+
+        // The copy's own change kept, and still marked
+        assert_eq!(stored(&board, copy[&label]).text, "Pay");
+        assert_eq!(part(&app, copy[&label]).await["changes"], json!(1));
+    });
+}
+
+#[test]
+fn an_original_an_agent_deleted_with_its_copy_comes_back_with_it() {
     let board = TempBoard::new();
 
     serve(&board, async |app| {
@@ -1004,18 +1086,112 @@ fn an_original_an_agent_deleted_comes_back_as_a_plain_frame() {
         let (prefab, button, label) = kit(&app).await;
         let copy = place(&app, prefab, 1000.0, None).await;
 
-        // With its copy in the same call: nothing to follow, so neither is linked, and nothing is lost
+        // With its copy in the same call: both made again, the copy a copy of the original again
         agent_deletes(&app, &[copy[&button], copy[&label], button, label]).await;
         agent_undo(&app).await;
+        let frames = by_text(&board, "Button");
+        let labels = by_text(&board, "Book");
+        assert_eq!((frames.len(), labels.len()), (2, 2));
+        let (found, original) = originals(&app, prefab).await;
+        assert_eq!(found.len(), 1, "{found:?}");
+        let frame = found[0][0];
+        let inner = labels
+            .iter()
+            .copied()
+            .find(|id| stored(&board, *id).parent_id() == Some(frame as u64))
+            .expect("the original's label");
+        assert_eq!(original, json!(frame));
+        let copy_frame = follower(&app, frame).await;
+        let copy_label = follower(&app, inner).await;
+        assert!(frames.contains(&copy_frame) && labels.contains(&copy_label));
+        update(&app, inner, json!({ "fill": 6 })).await;
+        assert_eq!(stored(&board, copy_label).fill, 6);
+    });
+}
+
+#[test]
+fn an_original_the_page_deleted_comes_back_with_its_prefab_and_copies() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let (prefab, button, label) = kit(&app).await;
+        let s = screens(&app, 1).await;
+        link(&app, label, json!({ "press": to(s[0]) })).await;
+        let copy = place(&app, prefab, 1000.0, None).await;
+
+        // Deleted as the page deletes a frame and what it holds
+        change(
+            &app,
+            json!([{ "op": "delete", "id": label }, { "op": "delete", "id": button }]),
+        )
+        .await;
         assert_eq!(parts(&app).await, Vec::<[i64; 4]>::new());
-        let connection = rusqlite::Connection::open(&board.path).expect("the board");
-        let count = |sql: &str| -> i64 {
-            connection
-                .query_row(sql, [], |row| row.get(0))
-                .expect("a count")
+
+        // Made again as the page's undo makes it: each brick under a reference, taking the links of
+        // the one deleted (board-editor.ts, carryPart)
+        let again = post(
+            &app,
+            json!({
+                "changes": [
+                    { "op": "create", "ref": "f", "brick": frame(0, 0, "Button") },
+                    { "op": "create", "ref": "l", "brick": within(20, 20, "Book", json!("f")) },
+                ],
+                "links": { "f": button, "l": label },
+            }),
+        )
+        .await;
+        assert_eq!(links(&app, id(&again, "l")).await, json!({ "press": s[0] }));
+        followed_again(&app, &board, prefab, &copy, (button, label)).await;
+    });
+}
+
+// An agent's change of a link, undone: as it was, on the original and so on its copies; one the person
+// changed since is not taken back
+#[test]
+fn an_agents_change_of_a_link_is_undone() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        sent(&app, "PUT", "/v1/agents", json!({ "mode": "write" })).await;
+        let (prefab, _, label) = kit(&app).await;
+        let s = screens(&app, 3).await;
+        let copy = place(&app, prefab, 1000.0, None).await;
+        link(&app, label, json!({ "press": to(s[0]) })).await;
+        let edit = async |changes: Value| {
+            tool(
+                &app,
+                "edit_whiteboard",
+                json!({ "page": 1, "changes": changes }),
+            )
+            .await;
         };
-        assert_eq!(count("SELECT count(*) FROM brick WHERE text = 'Button'"), 2);
-        assert_eq!(count("SELECT count(*) FROM brick WHERE text = 'Book'"), 2);
-        assert_eq!(count("SELECT count(*) FROM prefab"), 0);
+
+        // Changed
+        edit(json!([{ "op": "update", "id": label, "link": { "press": to(s[1]) } }])).await;
+        assert_eq!(links(&app, copy[&label]).await, json!({ "press": s[1] }));
+        agent_undo(&app).await;
+        assert_eq!(links(&app, label).await, json!({ "press": s[0] }));
+        assert_eq!(links(&app, copy[&label]).await, json!({ "press": s[0] }));
+
+        // Removed
+        edit(json!([{ "op": "update", "id": label, "link": { "press": null } }])).await;
+        assert_eq!(links(&app, copy[&label]).await, json!({}));
+        agent_undo(&app).await;
+        assert_eq!(links(&app, label).await, json!({ "press": s[0] }));
+        assert_eq!(links(&app, copy[&label]).await, json!({ "press": s[0] }));
+
+        // Set where there was none, on a copy: taken away, and with it the copy's own change
+        edit(json!([{ "op": "update", "id": copy[&label], "link": { "hover": to(s[2]) } }])).await;
+        assert_eq!(part(&app, copy[&label]).await["changes"], json!(1));
+        agent_undo(&app).await;
+        assert_eq!(links(&app, copy[&label]).await, json!({ "press": s[0] }));
+        assert_eq!(part(&app, copy[&label]).await["changes"], json!(0));
+
+        // Changed by the person since: refused, the person's link kept
+        edit(json!([{ "op": "update", "id": label, "link": { "press": to(s[1]) } }])).await;
+        link(&app, label, json!({ "press": to(s[2]) })).await;
+        let answer = send_json(&app, "POST", "/v1/agents/undo", &json!({})).await;
+        assert_eq!(answer.status, StatusCode::CONFLICT, "{}", answer.json());
+        assert_eq!(links(&app, label).await, json!({ "press": s[2] }));
     });
 }

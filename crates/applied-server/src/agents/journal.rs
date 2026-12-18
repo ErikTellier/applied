@@ -4,7 +4,9 @@
 // an agent writes in the person's documents, and the person's own Ctrl+Z stays theirs.
 //
 // A step's undo is JSON: the board's bricks and arrows as they were (changes in the page's own
-// format, checked again when they are applied), and the notebook's sections and pages to delete, rename or put back in their places.
+// format, checked again when they are applied), the links of Play the step changed, as they were and
+// as it left them (no field of a brick: written apart, play.rs), and the notebook's sections and pages
+// to delete, rename or put back in their places.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -22,6 +24,8 @@ use crate::db::{DbError, board_version};
 use crate::notebook::{
     delete_page, delete_section, notebook_json, read_page_settings, update_page, write_order,
 };
+use crate::play::{EVENTS, Link, Links, link_json, parse_link, put_link, read_links};
+use crate::prefab_links::link_changed;
 use crate::prefabs::{Parts, copy_root_of, link_again, part_rows};
 use crate::store::arrow_json;
 
@@ -34,13 +38,15 @@ pub const STEPS_SHOWN: i64 = 20;
 /// Recorder
 ///
 /// Usage:  what a step does to the board, gathered while it runs: each brick and arrow it touches,
-/// as it was before (None for one it created), and the prefabs' copies among them: each brick's
-/// row (brick, root, source, changed), which a deletion takes away.
+/// as it was before (None for one it created), the prefabs' copies among them: each brick's row
+/// (brick, root, source, changed), which a deletion takes away; and the links of Play of each brick
+/// it gives one, as they were.
 #[derive(Default)]
 pub struct Recorder {
     parts: BTreeMap<i64, [i64; 4]>,
     bricks: BTreeMap<i64, Option<BrickFields>>,
     arrows: BTreeMap<i64, Option<ArrowFields>>,
+    links: BTreeMap<i64, Links>,
     from: i64,
 }
 
@@ -69,6 +75,19 @@ impl Recorder {
             for row in part_rows(connection, id)? {
                 self.parts.entry(row[0]).or_insert(row);
             }
+        }
+
+        Ok(())
+    }
+
+    /// touch_links
+    ///
+    /// Args:    connection; id: a brick whose links the step is about to write
+    /// Returns: once its links before the step are kept (the first time only); none for a brick the
+    ///          step made, which its undo deletes
+    pub fn touch_links(&mut self, connection: &Connection, id: i64) -> Result<(), DbError> {
+        if !self.links.contains_key(&id) && !matches!(self.bricks.get(&id), Some(None)) {
+            self.links.insert(id, read_links(connection, id)?);
         }
 
         Ok(())
@@ -116,7 +135,7 @@ impl Recorder {
     ///
     /// Returns: whether the step touched no brick and no arrow
     pub fn is_empty(&self) -> bool {
-        self.bricks.is_empty() && self.arrows.is_empty()
+        self.bricks.is_empty() && self.arrows.is_empty() && self.links.is_empty()
     }
 
     /// counts
@@ -130,8 +149,9 @@ impl Recorder {
     ///
     /// Args:    connection: in the step's transaction, once its changes are written
     /// Returns: what puts the board back: the board's version, the last change's number, the
-    ///          bricks' and arrows' ids, the changes to apply (only the fields that differ), and the
-    ///          rows of the prefabs' copies it unlinked
+    ///          bricks' and arrows' ids, the changes to apply (only the fields that differ), the
+    ///          rows of the prefabs' copies it unlinked, and each link it changed: `{ brick, event,
+    ///          was, left }`
     pub fn undo(&self, connection: &Connection) -> Result<Value, DbError> {
         let mut changes: Vec<Value> = Vec::new();
         // A brick the step deleted comes back under a reference its arrows name
@@ -257,6 +277,24 @@ impl Recorder {
             }
         }
 
+        // The links it changed, as they were and as it left them
+        let mut links: Vec<Value> = Vec::new();
+
+        for (id, was) in &self.links {
+            let left = read_links(connection, *id)?;
+
+            for (event, name) in EVENTS.iter().enumerate() {
+                if was[event] != left[event] {
+                    links.push(json!({
+                        "brick": id,
+                        "event": name,
+                        "was": was[event].as_ref().map_or(Value::Null, link_json),
+                        "left": left[event].as_ref().map_or(Value::Null, link_json),
+                    }));
+                }
+            }
+        }
+
         Ok(json!({
             "version": board_version(connection)?,
             "from": self.from,
@@ -265,6 +303,7 @@ impl Recorder {
             "arrows": self.arrows.keys().collect::<Vec<_>>(),
             "changes": changes,
             "parts": parts,
+            "links": links,
         }))
     }
 }
@@ -638,11 +677,30 @@ fn undo_board(connection: &Connection, step: i64, state: &Value) -> Result<(), T
         }
     }
 
+    // The links it changed: each as the step left it, or a later step since undone left it
+    let step_links: Vec<StepLink> = state
+        .get("links")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(StepLink::of)
+        .collect();
+
+    for link in &step_links {
+        if read_links(connection, link.brick)?[link.event] != link.left {
+            return refuse(
+                "A link of Play this agent change set was changed since: undo or change it by hand.",
+            );
+        }
+    }
+
     let changes: Vec<Value> = state
         .get("changes")
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+    // The bricks the undo makes again, by the ids they had
+    let mut made: BTreeMap<i64, i64> = BTreeMap::new();
 
     // A brick the step deleted is made again under the reference that says its id (Recorder::undo):
     // its links of Play are still there to take, and what led to it leads to it again
@@ -667,7 +725,7 @@ fn undo_board(connection: &Connection, step: i64, state: &Value) -> Result<(), T
         let saved = save_changes_json_with(connection, None, changes, &parts)?;
 
         // A copy deleted is a copy again, its bricks under their new ids
-        let made: BTreeMap<i64, i64> = saved
+        made = saved
             .ids
             .iter()
             .filter_map(|(reference, id)| Some((reference.strip_prefix('b')?.parse().ok()?, *id)))
@@ -683,7 +741,54 @@ fn undo_board(connection: &Connection, step: i64, state: &Value) -> Result<(), T
         link_again(connection, &rows)?;
     }
 
+    // Each link as it was, written as a person's is (an original's carried to its copies, a copy's
+    // marked or no longer), on the brick and to the frame as they are now
+    let now = |id: i64| made.get(&id).copied().unwrap_or(id);
+
+    for link in step_links {
+        let brick = now(link.brick);
+
+        if !brick_exists(connection, brick) {
+            continue;
+        }
+
+        let was = link.was.map(|mut was| {
+            if was.action == "screen" || was.action == "overlay" {
+                was.target = was.target.map(now);
+            }
+
+            was
+        });
+        put_link(connection, brick, link.event as i64, was.as_ref())?;
+        link_changed(connection, brick, link.event as i64)?;
+    }
+
     Ok(())
+}
+
+// A link a step changed: its brick, its event (an index of EVENTS), as it was and as the step left it
+struct StepLink {
+    brick: i64,
+    event: usize,
+    was: Option<Link>,
+    left: Option<Link>,
+}
+
+impl StepLink {
+    // Read from the step's undo; None for one that does not read
+    fn of(value: &Value) -> Option<Self> {
+        let event = EVENTS
+            .iter()
+            .position(|name| value.get("event").and_then(Value::as_str) == Some(name))?;
+        let link = |name: &str| parse_link(value.get(name).unwrap_or(&Value::Null)).ok();
+
+        Some(Self {
+            brick: value.get("brick")?.as_i64()?,
+            event,
+            was: link("was")?,
+            left: link("left")?,
+        })
+    }
 }
 
 // A section or a page put back: deleted when the step made it (and it holds nothing since),
