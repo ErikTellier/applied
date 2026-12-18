@@ -156,6 +156,7 @@ import { lookStateOf } from './look-state.js';
 import { mode } from '../ui/shell/mode.js';
 import { setPipetteBoard } from '../ui/pipette.js';
 import { arrowKeyOf, arrowTarget, isArrowKey } from './arrows.js';
+import { isVariablesPage } from './variables-home.js';
 import {
   connectArrow,
   copyOf,
@@ -955,6 +956,15 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   let notebook = shell.get().notebook;
   let page = pageAsked(notebook);
   let pageLevel = page.region;
+  // The whiteboard the engine sleeps on while a variables page is shown (docs/specs/variables-pages.md,
+  // "No engine on this page"): its page and its selection, given back when it is shown again. The
+  // view stays on it meanwhile, its chunks on the GPU, so that it is drawn whole at the first frame
+  let asleepOn: { page: NotebookPage; selected: string[] } | undefined;
+
+  // Opened on a variables page: nothing drawn until a whiteboard is shown
+  if (isVariablesPage(page)) {
+    renderer.sleep();
+  }
   // The remarks of the page shown (docs/specs/variables-and-prefabs.md, step 7): their marks
   // follow their objects as the page holds them now
   const remarks = new RemarkStore({
@@ -1295,7 +1305,46 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       flight = undefined;
     }
 
-    keepPageView();
+    // A variables page is HTML over the board: the whiteboard left keeps its view and its chunks,
+    // its selection noted, and the engine sleeps. The page's own history is in use, as any page's
+    if (isVariablesPage(next)) {
+      if (!isVariablesPage(page)) {
+        keepPageView();
+        asleepOn = { page, selected: [...selection.selected] };
+      }
+
+      selection.selectOnly([]);
+      renderer.prefetch = [];
+      page = next;
+      snapToPage();
+      history.usePage(String(next.id));
+      shell.set({ page: next.id });
+      remarks.load(next.id);
+      renderer.sleep();
+      return;
+    }
+
+    const slept = asleepOn;
+    asleepOn = undefined;
+    renderer.wake();
+
+    // Back on the whiteboard slept on: its view as it was left, its selection given back (less what
+    // was deleted meanwhile), what changed drawn at the first frame
+    if (slept?.page.id === next.id) {
+      page = next;
+      snapToPage();
+      history.usePage(String(next.id));
+      shell.set({ page: next.id });
+      remarks.load(next.id);
+      selection.selectOnly(slept.selected.filter(stillThere));
+      return;
+    }
+
+    // A variables page's view is the whiteboard's it slept on, or none: not kept for it
+    if (!isVariablesPage(page)) {
+      keepPageView();
+    }
+
     // The selection is of the page left: nothing selected on the one shown
     selection.selectOnly([]);
     renderer.prefetch = [];
@@ -1314,6 +1363,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       openWhole();
     }
   };
+
+  // Whether an object selected before a sleep is still on the board
+  const stillThere = (key: string): boolean =>
+    isArrowKey(key) ? Boolean(editor.arrows.get(key)?.fields) : editor.fieldsOf(key) !== undefined;
 
   // A page opened by the user: shown, and pushed in the window's history; through a card, at
   // the view mapped from it, the card kept for a zoom out

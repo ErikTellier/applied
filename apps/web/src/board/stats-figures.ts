@@ -213,6 +213,14 @@ export function statSections(input: StatsInput): StatSection[] {
           stat: 'draw-ms',
           data: { value: stats.drawMs, mean: frames.drawMean },
         },
+        // The board's frames drawn, none while it sleeps under a variables page
+        // (docs/specs/variables-pages.md)
+        {
+          name: 'Board frames',
+          text: stats.asleep ? `${count(stats.frames)} · asleep` : count(stats.frames),
+          stat: 'board-frames',
+          data: { value: stats.frames, asleep: stats.asleep ? 1 : 0 },
+        },
       ],
     },
     {
