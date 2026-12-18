@@ -185,7 +185,8 @@ async fn uses_get(State(app): State<Arc<App>>, UrlPath(id): UrlPath<String>) -> 
     ok(&found)
 }
 
-// The bricks that use a variable, on a page when `?page=` is given: `{ bricks: [ids] }`
+// The bricks that use a variable, on a page when `?page=` is given: `{ bricks: [ids] }`; of the
+// whole project, with `pages: [{ page, count, bricks, box }]` too
 async fn variable_bricks(
     State(app): State<Arc<App>>,
     UrlPath(id): UrlPath<String>,
@@ -206,7 +207,15 @@ async fn variable_bricks(
         if region.is_none() {
             let pages: Vec<Value> = crate::variables::uses_by_page(&connection, &bricks)?
                 .into_iter()
-                .map(|(page, count)| json!({ "page": page, "count": count }))
+                .map(|uses| {
+                    let (x, y, width, height) = uses.bounds;
+                    json!({
+                        "page": uses.page,
+                        "count": uses.bricks.len(),
+                        "bricks": uses.bricks,
+                        "box": { "x": x, "y": y, "width": width, "height": height },
+                    })
+                })
                 .collect();
             return Ok(json!({ "bricks": bricks, "pages": pages }));
         }

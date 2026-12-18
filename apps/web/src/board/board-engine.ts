@@ -546,12 +546,13 @@ export interface NotebookActions {
   addCard: (id: number, point?: Point) => void;
   /**
    * A search's result: its page opened, the view flown to the object found on it, if any, and that
-   * object, a brick or an arrow by its key, selected once there.
+   * object, a brick or an arrow by its key, selected once there. Several objects (the objects that
+   * use a line, docs/specs/variables-pages.md, item 11) are all selected, `box` holding them all.
    */
   find: (
     id: number,
     box?: { x: number; y: number; width: number; height: number },
-    object?: string,
+    object?: string | readonly string[],
   ) => void;
 }
 
@@ -1505,7 +1506,13 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
           () => {
             // Selected once there, its chunk loaded by the flight, so it shows which one it was
             if (object !== undefined && page.id === id) {
-              selection.selectOnly([object]);
+              if (typeof object === 'string') {
+                selection.selectOnly([object]);
+              } else {
+                // Several objects are a selection to work on: the select tool takes them
+                setTool('select');
+                selection.selectOnly([...object]);
+              }
             }
           },
         );

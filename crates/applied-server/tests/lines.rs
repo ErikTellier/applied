@@ -205,7 +205,13 @@ fn a_formula_drives_the_bricks_that_follow_it() {
         .await
         .json();
         assert_eq!(uses["bricks"], json!([brick]));
-        assert_eq!(uses["pages"], json!([{ "page": 1, "count": 1 }]));
+        // Each page with its bricks and the box that holds them, for a press to open it there
+        let pages = uses["pages"].as_array().expect("pages");
+        assert_eq!(pages.len(), 1);
+        assert_eq!(pages[0]["page"], json!(1));
+        assert_eq!(pages[0]["count"], json!(1));
+        assert_eq!(pages[0]["bricks"], json!([brick]));
+        assert_eq!(pages[0]["box"]["width"], json!(300.0));
     });
 }
 
@@ -271,6 +277,33 @@ fn trials_and_the_curve_write_nothing() {
         assert_eq!(curve["unit"], json!("Ω"));
         assert_eq!(curve["xUnit"], json!("V"));
         assert_eq!(curve["at"], json!(5.0));
+
+        // A test over a range of one of its values: whether it holds at each, Vf < Vs from 0 V
+        // to 4 V false until Vs passes 2 V
+        let cases = send_json(
+            &app,
+            "POST",
+            "/v1/variables/curve",
+            &json!({ "line": check, "of": vs, "from": 0, "to": 4, "count": 5 }),
+        )
+        .await;
+        assert_eq!(cases.status, StatusCode::OK, "{:?}", cases.json());
+        let holds: Vec<Value> = cases.json()["points"]
+            .as_array()
+            .expect("points")
+            .iter()
+            .map(|point| point[1].clone())
+            .collect();
+        assert_eq!(
+            holds,
+            vec![
+                json!(false),
+                json!(false),
+                json!(false),
+                json!(true),
+                json!(true)
+            ]
+        );
     });
 }
 

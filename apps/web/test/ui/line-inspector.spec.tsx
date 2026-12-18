@@ -2,23 +2,28 @@
 // The inspector of a variables page's line (docs/specs/variables-pages.md, items 7 to 9 and 11): what
 // a line depends on and what reads it, its formula's names matched to the lines they are, the range
 // "Try a range" starts with and its curve scaled to its picture, the cases of a test over a range,
-// and the inspector's sections as a person reads them.
+// what follows a value given and a test tried over a range, "Check this page", and the inspector's
+// sections as a person reads them.
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 
 import type { Variable } from '../../src/api/variables.js';
 import { CaseGrid } from '../../src/ui/variables-page/case-grid.js';
 import {
   byId,
+  checkPage,
   defaultRange,
   dependsOn,
+  followersOf,
   formulaParts,
   givenBehind,
   plotCurve,
   pointAt,
   readersOf,
   sliderStep,
+  triedCases,
 } from '../../src/ui/variables-page/line-deps.js';
 import { LineInspector } from '../../src/ui/variables-page/line-inspector.js';
+import { PageCheck } from '../../src/ui/variables-page/page-check.js';
 
 afterEach(() => {
   cleanup();
@@ -128,6 +133,99 @@ describe('dependsOn', () => {
   });
 });
 
+describe('followersOf', () => {
+  it('finds the formulas and tests a value given leads to, the nearest first', () => {
+    expect(followersOf(1, LINES)).toEqual([4, 5, 7, 6]);
+    expect(followersOf(3, LINES)).toEqual([5, 6]);
+    expect(followersOf(6, LINES)).toEqual([]);
+  });
+});
+
+describe('triedCases', () => {
+  it('reads a test tried over a range: its cases, how many fail and the first that does', () => {
+    const points = [
+      [0, null, null],
+      [1, null, null],
+      [2, null, null],
+      [3, null, null],
+    ] as const;
+    expect(triedCases(points, [true, true, false, null])).toEqual({
+      cases: [
+        { at: 0, holds: true },
+        { at: 1, holds: true },
+        { at: 2, holds: false },
+        { at: 3, holds: null },
+      ],
+      failing: 2,
+      first: 2,
+    });
+    expect(triedCases(points.slice(0, 2), [true, true]).failing).toBe(0);
+  });
+});
+
+describe('checkPage', () => {
+  it('counts the tests and lists those false or not calculated, with why', () => {
+    const test = (id: number, result: Variable['result']): Variable => ({
+      id,
+      name: `T${String(id)}`,
+      line: `T${String(id)}`,
+      kind: 'test',
+      ord: id,
+      formula: 'x',
+      ...(result ? { result } : {}),
+    });
+    const lines = [
+      line(1),
+      test(10, { text: 'True', test: true }),
+      test(11, { text: 'False', test: false }),
+      test(12, { error: 'gap is not here' }),
+      test(13, {
+        test: false,
+        cases: 50,
+        from: 0,
+        first: 40,
+        fails: [40, 41],
+        letter: 'n',
+      }),
+      test(14, { test: false, cases: 50, from: 0, first: 40, fails: [40], letter: 'n' }),
+    ];
+    const check = checkPage(lines);
+    expect(check.tests).toBe(5);
+    expect(check.failing.map(({ line: failing, why }) => [failing.id, why])).toEqual([
+      [11, 'False'],
+      [12, 'gap is not here'],
+      [13, '2 of 50 cases false, from n = 40'],
+      [14, 'False at n = 40'],
+    ]);
+    // A trial being dragged stands in for its line's result
+    expect(checkPage(lines, new Map([[11, { test: true }]])).failing).toHaveLength(3);
+  });
+});
+
+describe('PageCheck', () => {
+  it('runs every test of the page on a press and goes to a failing one', () => {
+    const onGo = vi.fn();
+    const failing: Variable = {
+      ...line(6),
+      result: { text: 'False', test: false },
+    };
+    render(<PageCheck lines={[line(1), line(5), failing]} onGo={onGo} />);
+    expect(screen.queryByRole('status')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Check this page' }));
+    expect(screen.getByText('1 of 1 test fails:')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Check' }));
+    expect(onGo).toHaveBeenCalledWith(6);
+  });
+
+  it('says when every test holds, and when there is none', () => {
+    const { rerender } = render(<PageCheck lines={[line(6)]} onGo={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Check this page' }));
+    expect(screen.getByText('Its test holds.')).toBeTruthy();
+    rerender(<PageCheck lines={[line(1)]} onGo={vi.fn()} />);
+    expect(screen.getByText('This page has no tests yet.')).toBeTruthy();
+  });
+});
+
 describe('formulaParts', () => {
   it('cuts a formula into its text and its names, each the line it is', () => {
     expect(formulaParts(line(5), KNOWN)).toEqual([
@@ -213,7 +311,17 @@ describe('LineInspector', () => {
           new Response(
             JSON.stringify(
               url.includes('/bricks')
-                ? { bricks: [9, 12], pages: [{ page: 20, count: 2 }] }
+                ? {
+                    bricks: [9, 12],
+                    pages: [
+                      {
+                        page: 20,
+                        count: 2,
+                        bricks: [9, 12],
+                        box: { x: 10, y: 20, width: 300, height: 100 },
+                      },
+                    ],
+                  }
                 : {
                     points: [
                       [1, 0.2, 0.7],
@@ -257,9 +365,117 @@ describe('LineInspector', () => {
     expect(screen.getByRole('button', { name: 'width' })).toBeTruthy();
     // Followed by two objects of Board
     fireEvent.click(await screen.findByRole('button', { name: '2 objects' }));
-    expect(onSelectUses).toHaveBeenCalledWith(4);
+    // Their page opened at their box, with them selected there
+    expect(onSelectUses).toHaveBeenCalledWith({
+      page: 20,
+      count: 2,
+      bricks: [9, 12],
+      box: { x: 10, y: 20, width: 300, height: 100 },
+    });
     // Try a range against Rf or C
     expect(screen.getByRole('combobox')).toBeTruthy();
     expect(await screen.findByText('Dashed: the limit')).toBeTruthy();
+  });
+});
+
+describe('Try a range on a value given and on a test', () => {
+  // The curve server: a test's points are whether it holds, a number's are results
+  const serve = (asked: unknown[]): void => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        if (url.includes('/curve')) {
+          const body = JSON.parse(init?.body as string) as { line: number; count: number };
+          asked.push(body);
+          const test = body.line === 6;
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                points: [
+                  [1, test ? true : 0.9, null],
+                  [10, test ? true : 0.8, null],
+                  [50, test ? false : 0.5, null],
+                  [100, test ? false : 0.3, null],
+                ],
+                unit: '',
+                xUnit: 'nF',
+                at: 10,
+                limit: false,
+              }),
+            ),
+          );
+        }
+
+        return Promise.resolve(new Response(JSON.stringify({ bricks: [], pages: [] })));
+      }),
+    );
+  };
+  const inspect = (id: number): void => {
+    render(
+      <LineInspector
+        line={line(id)}
+        lines={LINES}
+        sections={[]}
+        pages={[]}
+        onGo={vi.fn()}
+        onSet={vi.fn()}
+        onSelectUses={vi.fn()}
+      />,
+    );
+  };
+
+  it('tries a value given over its range and shows what follows it, chosen in a list', async () => {
+    const asked: unknown[] = [];
+    serve(asked);
+    inspect(2);
+    expect(screen.getByRole('heading', { name: 'Try a range' })).toBeTruthy();
+    // C leads to fc, gain, width and Check: fc is shown first
+    const show = screen.getByRole('combobox');
+    expect([...show.querySelectorAll('option')].map((option) => option.textContent)).toEqual([
+      'fc',
+      'gain',
+      'width',
+      'Check',
+    ]);
+    expect(
+      await screen.findByRole('img', { name: /^fc as C goes from 1 nF to 100 nF$/u }),
+    ).toBeTruthy();
+    expect(asked[0]).toMatchObject({ line: 4, of: 2, count: 200 });
+    // The test that follows it: its cases over the range, a cross where it is false
+    fireEvent.change(show, { target: { value: '6' } });
+    expect(await screen.findByText('Check: 2 of 4 false, the first at C = 50 nF')).toBeTruthy();
+    expect(asked[asked.length - 1]).toMatchObject({ line: 6, of: 2, count: 50 });
+    const squares = screen.getAllByRole('button', { name: /^C = / });
+    expect(squares).toHaveLength(4);
+    expect(squares.filter((square) => square.querySelector('svg'))).toHaveLength(2);
+    // The case where C stands now (10 nF) is marked
+    expect(squares[1]?.getAttribute('data-current')).toBe('true');
+  });
+
+  it('tries a test over a range of one of its values, as a grid of cases', async () => {
+    const asked: unknown[] = [];
+    serve(asked);
+    inspect(6);
+    expect(await screen.findByText('Check: 2 of 4 false, the first at f = 50 Hz')).toBeTruthy();
+    expect(asked[0]).toMatchObject({ line: 6, of: 3, count: 50 });
+    fireEvent.click(screen.getByRole('button', { name: 'f = 50 Hz: false' }));
+    expect(screen.getByRole('status').textContent).toBe('f = 50 Hz: false');
+  });
+
+  it('keeps the slider for a value nothing follows', () => {
+    serve([]);
+    render(
+      <LineInspector
+        line={given(30, 'alone', 5, 'mm')}
+        lines={[...LINES, given(30, 'alone', 5, 'mm')]}
+        sections={[]}
+        pages={[]}
+        onGo={vi.fn()}
+        onSet={vi.fn()}
+        onSelectUses={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('Nothing follows it yet: the slider changes it.')).toBeTruthy();
+    expect(screen.getByRole('slider')).toBeTruthy();
   });
 });

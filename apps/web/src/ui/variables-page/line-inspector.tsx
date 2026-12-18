@@ -1,11 +1,18 @@
 // The inspector of a variables page's line (docs/specs/variables-pages.md, items 7 to 9 and 11): its
-// formula and result, "Try a range" (the curve against a value it depends on, with the slider), a
-// test over a range as a grid of its cases, "Depends on" and "Used by". The page (variables-page.tsx)
+// formula and result, "Try a range" (on a formula, the curve against a value it depends on; on a
+// value given, what follows it; on a test, its cases over the range; with the slider), a test over
+// a range as a grid of its cases, "Depends on" and "Used by", whose objects open their page with
+// them selected, whichever page they are on. The page (variables-page.tsx)
 // gives it the line selected and what it needs to go to a name or change a value; the curve is asked
 // of the server, whose engine calculates the page, so that the two cannot disagree.
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
 
-import { fetchLineUses, type LineUses, type VariableSection } from '../../api/lines.js';
+import {
+  fetchLineUses,
+  type LineUses,
+  type PageObjects,
+  type VariableSection,
+} from '../../api/lines.js';
 import type { NotebookPage } from '../../api/notebook.js';
 import type { Variable } from '../../api/variables.js';
 import { CaseGrid } from './case-grid.js';
@@ -19,8 +26,8 @@ import './line-inspector.css';
  * Usage:  line: the line selected; lines: every variable of the project (with their results);
  * sections and pages: to name where a line is; onGo: selects a line, opening its page when it is on
  * another; onSet: a value given changed by the slider, `final` false while it is dragged (a trial,
- * nothing written) and true on release (one step of the history); onSelectUses: selects the objects
- * that follow a line, on their page.
+ * nothing written) and true on release (one step of the history); onSelectUses: opens a page and
+ * selects there the objects that follow a line (its entry of "Used by", with their box).
  */
 export interface LineInspectorProps {
   line: Variable;
@@ -29,7 +36,7 @@ export interface LineInspectorProps {
   pages: readonly NotebookPage[];
   onGo: (id: number) => void;
   onSet: (id: number, input: string, final: boolean) => void;
-  onSelectUses: (variable: number) => void;
+  onSelectUses: (uses: PageObjects) => void;
 }
 
 /**
@@ -87,7 +94,9 @@ export function LineInspector({
         </section>
       )}
 
-      {calculated && line.kind === 'number' && <TryRange line={line} lines={known} onSet={onSet} />}
+      {(line.kind === 'number' || line.kind === 'test') && (
+        <TryRange line={line} lines={known} all={lines} onSet={onSet} />
+      )}
 
       {line.kind === 'test' && result?.cases !== undefined && <CaseGrid result={result} />}
 
@@ -213,7 +222,8 @@ function DependsOn({
   );
 }
 
-// "Used by": the formulas that read the line, by page, and the objects that follow it, by page
+// "Used by": the formulas that read the line, by page, and the objects that follow it, by page; a
+// press on a page's objects opens that page with them selected
 function UsedBy({
   line,
   lines,
@@ -227,7 +237,7 @@ function UsedBy({
   pages: readonly NotebookPage[];
   name: (id: number) => string;
   onGo: (id: number) => void;
-  onSelectUses: (variable: number) => void;
+  onSelectUses: (uses: PageObjects) => void;
 }) {
   const [uses, setUses] = useState<LineUses | undefined>(undefined);
   const readers = readersOf(line.id, lines);
@@ -277,21 +287,25 @@ function UsedBy({
             <span>{home === line.home ? 'this page' : title(home)}</span>
           </li>
         ))}
-        {objects.map(({ page, count }) => (
-          <li key={`objects-${String(page)}`}>
-            <span>{title(page)}</span>
-            <button
-              type="button"
-              className="line-inspector-link"
-              title="Select them on their page"
-              onClick={() => {
-                onSelectUses(line.id);
-              }}
-            >
-              {count === 1 ? '1 object' : `${String(count)} objects`}
-            </button>
-          </li>
-        ))}
+        {objects.map((entry) => {
+          const { page, count } = entry;
+
+          return (
+            <li key={`objects-${String(page)}`}>
+              <span>{title(page)}</span>
+              <button
+                type="button"
+                className="line-inspector-link"
+                title={`Open ${title(page)} with them selected`}
+                onClick={() => {
+                  onSelectUses(entry);
+                }}
+              >
+                {count === 1 ? '1 object' : `${String(count)} objects`}
+              </button>
+            </li>
+          );
+        })}
       </ul>
     </section>
   );

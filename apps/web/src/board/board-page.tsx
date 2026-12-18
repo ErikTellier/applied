@@ -58,8 +58,8 @@ import { PageIcon } from '../ui/page-icon.js';
 import type { ShownInspector } from './inspector-state.js';
 import type { PrefabState } from './prefab-actions.js';
 import type { ShellState, Tool } from './shell-store.js';
+import { keyOf } from './live-layer.js';
 import { StatsOverlay } from './stats-overlay.js';
-import { boardVariables } from './variables.js';
 import { RemarkLayer, RemarkList } from '../ui/remarks.js';
 import {
   isVariablesPage,
@@ -1100,13 +1100,9 @@ function Shell({
                   onOpenPage={(id) => {
                     engine.notebook.openPage(id);
                   }}
-                  onSelectUses={(id) => {
-                    const variable = engine.variables;
-                    const line = boardVariables.byId(id);
-
-                    if (line) {
-                      variable.selectUsing({ kind: 'variable', variable: line });
-                    }
+                  onSelectUses={(uses) => {
+                    // Their page opened, the view flown to them and they selected there
+                    engine.notebook.find(uses.page, uses.box, uses.bricks.map(keyOf));
                   }}
                 />
               </Suspense>
