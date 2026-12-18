@@ -49,7 +49,8 @@ import {
   type Cursor,
 } from './cells.js';
 import { FormulaField } from './formula-field.js';
-import { LineInspector } from './line-inspector.js';
+import { LineInspector, type LineInspectorProps } from './line-inspector.js';
+import { PageCheck } from './page-check.js';
 import './variables-page.css';
 
 /**
@@ -57,7 +58,7 @@ import './variables-page.css';
  *
  * Usage:  page: the variables page shown; pages: every page of the project; actions: the lines'
  * changes (engine.lines); onUndo, onRedo: the project's history; onOpenPage: another page opened;
- * onSelectUses: what follows a line selected on its page.
+ * onSelectUses: the objects that follow a line opened on their page and selected.
  */
 export interface VariablesPageProps {
   page: NotebookPage;
@@ -66,7 +67,7 @@ export interface VariablesPageProps {
   onUndo: () => void;
   onRedo: () => void;
   onOpenPage: (id: number) => void;
-  onSelectUses: (variable: number) => void;
+  onSelectUses: LineInspectorProps['onSelectUses'];
 }
 
 // A row of the page: a line and its section
@@ -1119,6 +1120,7 @@ export function VariablesPage({
         </button>
       </div>
       <div className="vp-inspector">
+        <PageCheck lines={rows.map((row) => row.line)} onGo={onGo} />
         {current ? (
           inspecting && (
             <LineInspector

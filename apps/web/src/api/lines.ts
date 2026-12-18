@@ -195,10 +195,12 @@ export async function tryLines(
  *
  * Usage:  "Try a range": for each value of the line it is drawn against, the line's result and the
  * other side of the first test that compares it (null where there is none), both in `unit`; where
- * the value stands now; whether there is a limit at all.
+ * the value stands now; whether there is a limit at all. A test's curve has no results but
+ * `holds`: for each value, whether the test holds there (null where it cannot be calculated).
  */
 export interface Curve {
   points: [number, number | null, number | null][];
+  holds?: (boolean | null)[];
   unit: string;
   xUnit: string;
   at: number | null;
@@ -227,12 +229,19 @@ export async function fetchCurve(
 
   const orNull = (value: unknown): number | null => (typeof value === 'number' ? value : null);
 
+  const points = answer['points'].filter(
+    (point): point is unknown[] => Array.isArray(point) && typeof point[0] === 'number',
+  );
+  const test = points.some((point) => typeof point[1] === 'boolean');
+
   return {
-    points: answer['points'].flatMap((point) =>
-      Array.isArray(point) && typeof point[0] === 'number'
-        ? [[point[0], orNull(point[1]), orNull(point[2])] as [number, number | null, number | null]]
-        : [],
+    points: points.map(
+      (point) =>
+        [point[0], orNull(point[1]), orNull(point[2])] as [number, number | null, number | null],
     ),
+    ...(test
+      ? { holds: points.map((point) => (typeof point[1] === 'boolean' ? point[1] : null)) }
+      : {}),
     unit: typeof answer['unit'] === 'string' ? answer['unit'] : '',
     xUnit: typeof answer['xUnit'] === 'string' ? answer['xUnit'] : '',
     at: orNull(answer['at']),
@@ -269,11 +278,51 @@ export async function fetchPageUses(page: number): Promise<PageUses> {
 /**
  * LineUses
  *
- * Usage:  the objects that use a line, of every page: their ids, and how many each page holds.
+ * Usage:  the objects that use a line, of every page: their ids, and for each page that holds some,
+ * how many, which, and the box that holds them (where a press opens the page).
  */
 export interface LineUses {
   bricks: number[];
-  pages: { page: number; count: number }[];
+  pages: PageObjects[];
+}
+
+/**
+ * PageObjects
+ *
+ * Usage:  the objects of one page that use a line, and the box that holds them all.
+ */
+export interface PageObjects {
+  page: number;
+  count: number;
+  bricks: number[];
+  box?: { x: number; y: number; width: number; height: number };
+}
+
+// One page's entry of "Used by", or nothing for an entry of another shape
+function pageObjectsOf(entry: unknown): PageObjects[] {
+  if (!isRecord(entry) || !isInteger(entry['page']) || !isInteger(entry['count'])) {
+    return [];
+  }
+
+  const bricks = entry['bricks'];
+  const box = entry['box'];
+  const numbers =
+    isRecord(box) &&
+    typeof box['x'] === 'number' &&
+    typeof box['y'] === 'number' &&
+    typeof box['width'] === 'number' &&
+    typeof box['height'] === 'number'
+      ? { x: box['x'], y: box['y'], width: box['width'], height: box['height'] }
+      : undefined;
+
+  return [
+    {
+      page: entry['page'],
+      count: entry['count'],
+      bricks: Array.isArray(bricks) ? bricks.filter(isInteger) : [],
+      ...(numbers ? { box: numbers } : {}),
+    },
+  ];
 }
 
 /**
@@ -289,12 +338,6 @@ export async function fetchLineUses(id: number): Promise<LineUses> {
 
   return {
     bricks: Array.isArray(bricks) ? bricks.filter(isInteger) : [],
-    pages: Array.isArray(pages)
-      ? pages.flatMap((entry) =>
-          isRecord(entry) && isInteger(entry['page']) && isInteger(entry['count'])
-            ? [{ page: entry['page'], count: entry['count'] }]
-            : [],
-        )
-      : [],
+    pages: Array.isArray(pages) ? pages.flatMap(pageObjectsOf) : [],
   };
 }

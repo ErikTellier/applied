@@ -675,9 +675,10 @@ impl Engine {
 
     /// curve
     ///
-    /// Args:    line: a number; of: a value given it depends on; from, to: the range of that value,
+    /// Args:    line: a number or a test; of: a value given it depends on; from, to: the range of that value,
     ///          in its unit; count: how many points, 2 to MAX_POINTS
-    /// Returns: `{ points: [[x, y, limit]], unit, xUnit, at }`: the line's result for each value, and
+    /// Returns: `{ points: [[x, y, limit]], unit, xUnit, at }`: the line's result for each value (for
+    ///          a test, true or false), and
     ///          the other side of the first test that compares the line, both in the line's unit
     ///          (null where there is none), and where the value stands now
     /// Purpose: "Try a range" (item 8): its 200 trials in one request, calculated by the engine that
@@ -725,8 +726,10 @@ impl Engine {
             });
         }
 
+        // A test's point is whether it holds there: "Try a range" on a test shows its cases
         let y = |sheet: &Sheet, id: i64| match sheet.outcome(id) {
             Some(Ok(Worth::Number(quantity))) => json!(shown_number(quantity, y_unit.as_ref())),
+            Some(Ok(Worth::Test(test))) => json!(test.holds),
             _ => Value::Null,
         };
         let mut points = Vec::with_capacity(count);
