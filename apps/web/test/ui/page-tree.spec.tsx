@@ -338,14 +338,15 @@ describe('the page tree', () => {
     expect(within(menu).queryByRole('menuitem', { name: 'Note page' })).toBeNull();
     expect(within(menu).queryByRole('menuitem', { name: 'Database' })).toBeNull();
     fireEvent.click(within(menu).getByRole('menuitem', { name: 'Whiteboard' }));
-    expect(on.addPage).toHaveBeenCalledWith(1, undefined);
+    // Put after Service by the engine, in the step of its making: no move of its own to undo
+    expect(on.addPage).toHaveBeenCalledWith(1, undefined, { after: 2 });
 
-    // The API's page comes, at the folder's end: moved after Service, its title being typed
+    // The API's page comes: its title being typed
     const after = withPage(before, page(7, 0, 'Untitled', { ord: 99 }));
     rerender(
       <PageTree notebook={after} page={7} on={on} save="saved" project="Shop" {...SEARCH} />,
     );
-    expect(on.arrange).toHaveBeenCalledTimes(1);
+    expect(on.arrange).not.toHaveBeenCalled();
     const field = screen.getByRole('textbox', { name: 'Page title' });
     fireEvent.change(field, { target: { value: 'Checkout' } });
     fireEvent.keyDown(field, { key: 'Enter' });

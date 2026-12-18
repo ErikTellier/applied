@@ -522,11 +522,11 @@ export class History implements SelectionEditor {
    * undefined with nothing to undo (or redo). The step moves to the other stack.
    */
   undo(ref: () => string): Reverted | undefined {
-    return this.revert(this.undoable, this.redoable, 'before', ref);
+    return this.revert('before', ref);
   }
 
   redo(ref: () => string): Reverted | undefined {
-    return this.revert(this.redoable, this.undoable, 'after', ref);
+    return this.revert('after', ref);
   }
 
   /**
@@ -547,13 +547,8 @@ export class History implements SelectionEditor {
     }
   }
 
-  private revert(
-    from: Step[],
-    to: Step[],
-    towards: 'before' | 'after',
-    ref: () => string,
-  ): Reverted | undefined {
-    const step = from.pop();
+  private revert(towards: 'before' | 'after', ref: () => string): Reverted | undefined {
+    const step = (towards === 'before' ? this.undoable : this.redoable).pop();
 
     if (!step) {
       return undefined;
@@ -563,14 +558,16 @@ export class History implements SelectionEditor {
     // has some
     if (step.done) {
       (towards === 'before' ? step.done.undo : step.done.redo)();
-
-      if (step.length === 0) {
-        to.push(step);
-        return { changes: [], keys: [] };
-      }
     }
 
-    to.push(step);
+    // Kept by the page shown now: a page made, undone, shows the page it was made from, where
+    // Ctrl+Y must find it; a page deleted, undone, shows that page again
+    (towards === 'before' ? this.redoable : this.undoable).push(step);
+
+    if (step.done && step.length === 0) {
+      return { changes: [], keys: [] };
+    }
+
     const changes: EditChange[] = [];
     // The arrows' after the bricks': an arrow's end may name a brick made again here
     const arrows: ArrowEdit[] = [];

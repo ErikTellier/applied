@@ -276,6 +276,8 @@ export interface VariablesSaved {
   /** The variables pages' sections, and those made in the order given. */
   sections: VariableSection[];
   createdSections: number[];
+  /** The variables pages the server made for variables given no page (a project without any). */
+  createdPages: number[];
 }
 
 /**
@@ -309,6 +311,9 @@ export async function saveVariables(
     sections: parseSections(answer['sections']),
     createdSections: Array.isArray(answer['createdSections'])
       ? answer['createdSections'].filter(isInteger)
+      : [],
+    createdPages: Array.isArray(answer['createdPages'])
+      ? answer['createdPages'].filter(isInteger)
       : [],
   };
 }
