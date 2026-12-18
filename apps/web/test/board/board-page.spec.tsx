@@ -98,6 +98,8 @@ function fakeEngine(): BoardEngine {
       drawAt: 0,
       previewAt: 120,
       squaresAt: undefined,
+      frames: 0,
+      asleep: false,
     },
     editor,
     selection: new Selection(layer, editor),

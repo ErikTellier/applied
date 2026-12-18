@@ -1115,8 +1115,9 @@ function Shell({
             {cardDrop && <CardDropTile drop={cardDrop} />}
             {/* Play's bar (docs/specs/variables-and-prefabs.md, item 34) */}
             {engine && <PlayBar play={engine.play} />}
-            {/* The remarks' marks and cards (docs/specs/variables-and-prefabs.md, step 7) */}
-            {engine && <RemarkLayer engine={engine} hidden={hidden} />}
+            {/* The remarks' marks and cards (docs/specs/variables-and-prefabs.md, step 7): none over a
+                variables page, whose engine sleeps, so that no loop follows the board's view there */}
+            {engine && <RemarkLayer engine={engine} hidden={hidden || variablesPage} />}
             {engine && shell && (
               <ZoomMenu
                 zoom={shell.zoom}
