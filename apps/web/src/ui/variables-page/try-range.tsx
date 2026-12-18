@@ -20,6 +20,7 @@ import {
   shown,
   sliderStep,
   triedCases,
+  wholeCases,
   type LinesById,
   type Range,
 } from './line-deps.js';
@@ -129,6 +130,7 @@ function RangeOf({
   const value = dragged ?? now;
 
   const test = drawn?.kind === 'test';
+  const whole = unit === '' && Number.isInteger(now);
   const drawnId = drawn?.id;
   // What the curve depends on besides the value drawn against: asked again when one changes
   const others = (drawn ? givenBehind(drawn, lines) : [])
@@ -143,7 +145,13 @@ function RangeOf({
       return undefined;
     }
 
-    fetchCurve(drawnId, of.id, range.from, range.to, test ? TEST_CASES : CURVE_POINTS).then(
+    // A test tried over a whole number with no unit (a count, as N in n = 0..N) at whole numbers alone
+    const asked =
+      test && whole
+        ? wholeCases({ from: range.from, to: range.to }, TEST_CASES)
+        : { range: { from: range.from, to: range.to }, count: test ? TEST_CASES : CURVE_POINTS };
+
+    fetchCurve(drawnId, of.id, asked.range.from, asked.range.to, asked.count).then(
       (answer) => {
         if (current) {
           setCurve(answer);
@@ -160,7 +168,7 @@ function RangeOf({
     return () => {
       current = false;
     };
-  }, [drawnId, drawn?.formula, test, of.id, range.from, range.to, others]);
+  }, [drawnId, drawn?.formula, test, whole, of.id, range.from, range.to, others]);
 
   useEffect(
     () => () => {
@@ -216,8 +224,11 @@ function RangeOf({
         <>
           <p className="case-grid-summary">
             {cases.failing === 0
-              ? `${lineName} holds for all ${String(cases.cases.length)} values tried`
+              ? cases.unknown === 0
+                ? `${lineName} holds for all ${String(cases.cases.length)} values tried`
+                : `${lineName} holds wherever it can be calculated`
               : `${lineName}: ${String(cases.failing)} of ${String(cases.cases.length)} false, the first at ${ofName} = ${shown(cases.first ?? 0, unit)}`}
+            {cases.unknown > 0 && `; ${String(cases.unknown)} cannot be calculated`}
           </p>
           <CaseSquares
             cases={cases.cases.map(({ at, holds }) => ({ label: shown(at, unit), holds }))}

@@ -275,6 +275,29 @@ export function defaultRange(value: number): Range {
 }
 
 /**
+ * wholeCases
+ *
+ * Args:    range: the values a test is tried over; count: how many cases at most
+ * Returns: the range and the count that make every case a whole number: a step of whole numbers,
+ *          as many cases as fit from the range's start without passing its end
+ * Purpose: a count such as N in `n = 0..N` is a whole number; tried at N = 15.1, the test cannot
+ *          be calculated, and a grid of such cases says nothing of where it fails.
+ */
+export function wholeCases(range: Range, count: number): { range: Range; count: number } {
+  const from = Math.ceil(range.from);
+  const to = Math.floor(range.to);
+
+  if (!(to > from) || count < 2) {
+    return { range: { from, to: Math.max(from, to) }, count: 1 };
+  }
+
+  const step = Math.max(1, Math.ceil((to - from) / (count - 1)));
+  const cases = Math.floor((to - from) / step) + 1;
+
+  return { range: { from, to: from + step * (cases - 1) }, count: cases };
+}
+
+/**
  * sliderStep
  *
  * Args:    range: the slider's
@@ -421,29 +444,35 @@ export function shown(value: number, unit: string): string {
  * TriedCases
  *
  * Usage:  a test tried over a range of one of its values: each value tried and whether the test
- * holds there (null where it cannot be calculated), how many fail, and the first value that fails.
+ * holds there (null where it cannot be calculated), how many are false, the first value where it is
+ * false, and how many cannot be calculated.
  */
 export interface TriedCases {
   cases: { at: number; holds: boolean | null }[];
   failing: number;
   first?: number;
+  unknown: number;
 }
 
 /**
  * triedCases
  *
  * Args:    points: a test's curve, its values first; holds: whether it holds at each
- * Returns: its cases, a case that cannot be calculated counted as failing
+ * Returns: its cases; a case that cannot be calculated is counted apart, never as false, so that
+ *          "the first at" names a value where the test is false indeed
  */
 export function triedCases(
   points: readonly (readonly [number, ...unknown[]])[],
   holds: readonly (boolean | null)[],
 ): TriedCases {
   const cases = points.map((point, at) => ({ at: point[0], holds: holds[at] ?? null }));
-  const failed = cases.filter((tried) => tried.holds !== true);
+  const failed = cases.filter((tried) => tried.holds === false);
+  const unknown = cases.filter((tried) => tried.holds === null).length;
   const first = failed[0];
 
-  return first ? { cases, failing: failed.length, first: first.at } : { cases, failing: 0 };
+  return first
+    ? { cases, failing: failed.length, first: first.at, unknown }
+    : { cases, failing: 0, unknown };
 }
 
 /**

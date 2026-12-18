@@ -121,7 +121,10 @@ export function inputOf(line: Variable): string {
   }
 
   if (line.kind === 'colour') {
-    return hexOf(line.rgba ?? 0xff);
+    const light = hexOf(line.rgba ?? 0xff);
+    return line.dark === undefined || line.dark === line.rgba
+      ? light
+      : `${light} / ${hexOf(line.dark)}`;
   }
 
   if (line.kind === 'number') {
@@ -130,6 +133,35 @@ export function inputOf(line: Variable): string {
   }
 
   return '';
+}
+
+// A number alone, as typed in a value's box: "12", "-0.5", "1,5", "2e3"
+const BARE_NUMBER = /^[-+]?(\d+([.,]\d*)?|[.,]\d+)([eE][-+]?\d+)?$/;
+
+/**
+ * typedInput
+ *
+ * Args:    line: a variable; typed: what was typed in its cell of "Value or formula"
+ * Returns: what to send for it: a number typed alone over a given value keeps that value's unit,
+ *          anything else goes as typed
+ * Purpose: the cell shows the number in a box with its unit beside, so typing 40 over "10 nF"
+ *          means 40 nF; sending "40" alone would make it a plain number and break every formula
+ *          that reads it.
+ */
+export function typedInput(line: Variable, typed: string): string {
+  const text = typed.trim();
+
+  if (
+    line.kind === 'number' &&
+    line.formula === undefined &&
+    line.unit !== undefined &&
+    line.unit !== '' &&
+    BARE_NUMBER.test(text)
+  ) {
+    return `${text} ${line.unit}`;
+  }
+
+  return text;
 }
 
 // What puts a line back as it is: its name, place, order, value or formula, unit and note

@@ -264,7 +264,13 @@ impl Variable {
                     None => format!("{number}"),
                 }
             }
-            (KIND_COLOUR, _) => hex_of(self.rgba.unwrap_or(0xff)),
+            // Light and dark when they differ, as they are typed back
+            (KIND_COLOUR, _) => match self.dark {
+                Some(dark) if Some(dark) != self.rgba => {
+                    format!("{} / {}", hex_of(self.rgba.unwrap_or(0xff)), hex_of(dark))
+                }
+                _ => hex_of(self.rgba.unwrap_or(0xff)),
+            },
             _ => String::new(),
         };
         value["input"] = json!(input);
@@ -695,6 +701,8 @@ struct Given {
     /// A formula as typed (bound later, once every line of the set is there), or as stored.
     formula: Option<Option<String>>,
     stored: bool,
+    /// A colour's dark value, typed after its light one: "#2563EB / #60A5FA".
+    dark: Option<u32>,
 }
 
 fn given_of(entry: &Value) -> Result<Given, String> {
@@ -718,9 +726,10 @@ fn given_of(entry: &Value) -> Result<Given, String> {
                 given.unit = Some(unit);
                 given.formula = Some(None);
             }
-            crate::lines::Input::Colour(rgba) => {
+            crate::lines::Input::Colour { rgba, dark } => {
                 given.kind = Some(KIND_COLOUR);
                 given.value = Some(json!(hex_of(rgba)));
+                given.dark = dark;
             }
             crate::lines::Input::Formula(text) => {
                 given.formula = Some(Some(text));
@@ -811,7 +820,7 @@ fn create_variable(
         (None, None, None) => return Err("value: needed".into()),
     };
     let dark = match entry.get("dark") {
-        None | Some(Value::Null) => None,
+        None | Some(Value::Null) => given.dark,
         Some(dark) => Some(colour_of(dark, "dark")?),
     };
     let (rgba, number, style) = match (kind, &value) {
@@ -1018,7 +1027,7 @@ fn update_variable(
     };
     let value = given.value.as_ref().or_else(|| entry.get("value"));
     let dark = match entry.get("dark") {
-        None => None,
+        None => given.dark.map(Some),
         Some(Value::Null) => Some(None),
         Some(dark) => Some(Some(colour_of(dark, "dark")?)),
     };

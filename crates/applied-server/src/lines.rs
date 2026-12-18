@@ -188,8 +188,8 @@ pub fn home_all(connection: &Connection) -> Result<(), DbError> {
 pub enum Input {
     /// A number with its unit as typed: "10 nF".
     Number { value: f64, unit: Option<String> },
-    /// A colour: "#FF6B3D".
-    Colour(u32),
+    /// A colour: "#FF6B3D", or its light and dark values: "#2563EB / #60A5FA".
+    Colour { rgba: u32, dark: Option<u32> },
     /// A formula, as typed with names.
     Formula(String),
 }
@@ -206,7 +206,17 @@ pub fn read_input(text: &str) -> Input {
     }
 
     if let Some(rgba) = parse_hex(text) {
-        return Input::Colour(rgba);
+        return Input::Colour { rgba, dark: None };
+    }
+
+    // A colour's light and dark values, as the cell shows them when they differ
+    if let Some((light, dark)) = text.split_once('/')
+        && let (Some(rgba), Some(dark)) = (parse_hex(light.trim()), parse_hex(dark.trim()))
+    {
+        return Input::Colour {
+            rgba,
+            dark: Some(dark),
+        };
     }
 
     // The number, then the unit from its first letter or sign
@@ -619,7 +629,7 @@ impl Engine {
                     .map(|quantity| Line::value(id, quantity))
                     .map_err(|fault| fault.plain())
             }
-            Input::Colour(_) => Err("A colour is not calculated".to_owned()),
+            Input::Colour { .. } => Err("A colour is not calculated".to_owned()),
             Input::Formula(text) => Ok(match bind_some(&text, &self.names, &place) {
                 Ok(formula) => Line::formula(id, &formula.stored()).in_unit(chosen),
                 Err(fault) => Line {

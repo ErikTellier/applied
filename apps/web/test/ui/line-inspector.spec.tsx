@@ -21,6 +21,7 @@ import {
   readersOf,
   sliderStep,
   triedCases,
+  wholeCases,
 } from '../../src/ui/variables-page/line-deps.js';
 import { LineInspector } from '../../src/ui/variables-page/line-inspector.js';
 import { PageCheck } from '../../src/ui/variables-page/page-check.js';
@@ -156,10 +157,39 @@ describe('triedCases', () => {
         { at: 2, holds: false },
         { at: 3, holds: null },
       ],
-      failing: 2,
+      failing: 1,
       first: 2,
+      unknown: 1,
     });
     expect(triedCases(points.slice(0, 2), [true, true]).failing).toBe(0);
+  });
+
+  it('never counts a case that cannot be calculated as false', () => {
+    const points = [
+      [5, null, null],
+      [15.1, null, null],
+      [40, null, null],
+    ] as const;
+    expect(triedCases(points, [true, null, false])).toMatchObject({
+      failing: 1,
+      first: 40,
+      unknown: 1,
+    });
+  });
+});
+
+describe('wholeCases', () => {
+  it('tries a count at whole numbers alone, within the range asked', () => {
+    // 5 to 500 in 50 cases: a step of 11, so 46 cases from 5 to 500
+    expect(wholeCases({ from: 5, to: 500 }, 50)).toEqual({
+      range: { from: 5, to: 500 },
+      count: 46,
+    });
+    expect(wholeCases({ from: 0, to: 10 }, 50)).toEqual({ range: { from: 0, to: 10 }, count: 11 });
+    expect(wholeCases({ from: 0.5, to: 7.5 }, 50)).toEqual({
+      range: { from: 1, to: 7 },
+      count: 7,
+    });
   });
 });
 

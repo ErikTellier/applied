@@ -35,7 +35,7 @@ import { hexOf } from '@applied/contracts/brick';
 import type { LineResult, VariableSection } from '../../api/lines.js';
 import type { NotebookPage } from '../../api/notebook.js';
 import type { Variable, VariableChange } from '../../api/variables.js';
-import { boardSections, inputOf, type LineActions } from '../../board/lines.js';
+import { boardSections, inputOf, typedInput, type LineActions } from '../../board/lines.js';
 import { boardVariables } from '../../board/variables.js';
 import {
   COLUMNS,
@@ -460,8 +460,8 @@ export function VariablesPage({
           ? { id: line.id, line: text }
           : undefined
         : edit.column === 'value'
-          ? text && text !== inputOf(line)
-            ? { id: line.id, input: text }
+          ? text && typedInput(line, text) !== inputOf(line)
+            ? { id: line.id, input: typedInput(line, text) }
             : undefined
           : text !== (line.note ?? '')
             ? { id: line.id, note: text || null }
@@ -1045,7 +1045,7 @@ export function VariablesPage({
                                     setEditing({ ...edit, text });
 
                                     if (column === 'value') {
-                                      tryInput(line.id, text);
+                                      tryInput(line.id, typedInput(line, text));
                                     }
                                   }}
                                   onKey={(key, back) => {
@@ -1307,16 +1307,20 @@ function ResultView({
   }
 
   if (result.test !== undefined) {
+    // The engine's own words, as the inspector says them: "True, 51 of 51", "False from n = 40"
     const failing = result.fails?.length ?? 0;
+    const words =
+      result.text ??
+      (result.test
+        ? result.cases
+          ? `True, ${String(result.cases)} of ${String(result.cases)}`
+          : 'True'
+        : result.cases
+          ? `False: ${String(failing)} of ${String(result.cases)}`
+          : 'False');
     return (
       <span className="vp-test" data-holds={result.test}>
-        {result.test
-          ? result.cases
-            ? `True, ${String(result.cases)} cases`
-            : 'True'
-          : result.cases
-            ? `False: ${String(failing)} of ${String(result.cases)}`
-            : 'False'}
+        {words}
       </span>
     );
   }

@@ -297,11 +297,18 @@
 
 .vp-colour {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 2px 6px;
+}
+
+/* A hex code is never cut: the dark one goes under the light one when the column is narrow */
+.vp-colour > span:not(.vp-swatch) {
+  white-space: nowrap;
 }
 
 .vp-swatch {
+  flex: none;
   width: 20px;
   height: 20px;
   border-radius: 5px;

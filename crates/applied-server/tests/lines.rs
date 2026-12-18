@@ -405,6 +405,43 @@ fn a_test_over_a_range_lists_the_cases_that_fail() {
 }
 
 #[test]
+fn a_colour_line_is_typed_with_its_light_and_dark_values() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let page = variables_page(&app, "Design system").await;
+        // Typed in the field at the end of a section: light, then dark
+        let answer = set(
+            &app,
+            json!({ "variables": [{ "home": page, "text": "Primary = #2563EB / #60A5FA" }] }),
+        )
+        .await;
+        let primary = line(&answer, "Primary");
+        assert_eq!(primary["kind"], json!("colour"));
+        assert_eq!(primary["value"], json!("#2563EB"));
+        assert_eq!(primary["dark"], json!("#60A5FA"));
+        assert_eq!(primary["input"], json!("#2563EB / #60A5FA"));
+        let id = primary["id"].clone();
+
+        // Its cell changed: a light value alone keeps the dark one, both change both
+        let answer = set(
+            &app,
+            json!({ "variables": [{ "id": id, "input": "#1D4ED8" }] }),
+        )
+        .await;
+        assert_eq!(line(&answer, "Primary")["value"], json!("#1D4ED8"));
+        assert_eq!(line(&answer, "Primary")["dark"], json!("#60A5FA"));
+        let answer = set(
+            &app,
+            json!({ "variables": [{ "id": id, "input": "#1E40AF / #93C5FD" }] }),
+        )
+        .await;
+        assert_eq!(line(&answer, "Primary")["value"], json!("#1E40AF"));
+        assert_eq!(line(&answer, "Primary")["dark"], json!("#93C5FD"));
+    });
+}
+
+#[test]
 fn a_project_without_variables_gets_no_page() {
     let board = TempBoard::new();
 
