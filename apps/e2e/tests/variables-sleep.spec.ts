@@ -172,13 +172,14 @@ test('sleeps under a variables page, and draws what changed meanwhile at its fir
   const before = (await boardFrames(page)).frames;
 
   // Meanwhile the line changes, and an agent recolours the left box: the board learns both by its
-  // poll, its live layer holding the box, and still draws nothing
+  // poll, its live layer holding the box, and still draws nothing. The fill is read before the
+  // change is sent: read after, a poll that came first would already hold the new one
+  const fillBefore = (await fieldsOn(page, left?.id ?? 0))?.fill;
   await api('POST', '/v1/variables', { variables: [{ id: brand?.id, value: '#16A34A' }] });
   const { version } = await described();
   await api('POST', `/v1/board/${String(version)}/changes`, {
     changes: [{ op: 'update', id: left?.id, fields: { fill: '#F97316' } }],
   });
-  const fillBefore = (await fieldsOn(page, left?.id ?? 0))?.fill;
   await expect
     .poll(async () => (await fieldsOn(page, left?.id ?? 0))?.fill, { timeout: 10_000 })
     .not.toBe(fillBefore);
