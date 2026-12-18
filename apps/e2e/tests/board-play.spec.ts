@@ -503,7 +503,18 @@ test('a screen on another page leaves Play the keyboard: Back, Escape, and no un
     const moved = await x();
     await savedChanges(page);
 
+    // Selected again before Play starts from it: under a full run's load the selection the move
+    // was made with could be gone by now, and Play then has nothing to start from
+    await page.evaluate(
+      (key) => {
+        (
+          window as unknown as { __selection: { selectOnly: (keys: string[]) => void } }
+        ).__selection.selectOnly([key]);
+      },
+      `#${String(id('Pages go'))}`,
+    );
     await page.keyboard.press('Control+Alt+P');
+    await expect(page.locator('canvas.play-layer')).toBeVisible();
     await expect.poll(() => showing(page, home)).toBe(true);
     await press(page, home.x + 195, home.y + 428);
     await expect.poll(() => showing(page, far)).toBe(true);
