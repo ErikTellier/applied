@@ -89,6 +89,16 @@
   opacity: 1;
 }
 
+/* The section of the lines with no group: no title shown, one offered on hover */
+.vp-section-head .vp-untitled {
+  font-weight: 400;
+  opacity: 0;
+}
+
+.vp-section-head:hover .vp-untitled {
+  opacity: 1;
+}
+
 .vp-icon {
   display: inline-flex;
   align-items: center;

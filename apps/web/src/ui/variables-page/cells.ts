@@ -370,3 +370,24 @@ export function rowsInView(
 
   return spans;
 }
+
+// The place a refusal names for the API and the agents: "variables[0]: input: ", "sections[2]: "
+const REFUSAL_PLACE = /^(?:[a-z]+\[\d+\]:\s*)?(?:[a-z]+:\s+)?/u;
+
+/**
+ * refusalWords
+ *
+ * Args:    message: a refusal as the server says it: "variables[0]: input: a colour stays a colour"
+ * Returns: the words a person reads: "A colour stays a colour"
+ * Purpose: the server names the entry and the field it refuses, which an agent needs to correct
+ *          it; on the page the change refused is the one just typed, and the path reads as a fault
+ *          of the app.
+ */
+export function refusalWords(message: string): string {
+  const words = message.replace(REFUSAL_PLACE, '').trim() || message.trim();
+
+  // A sentence starts with a capital; a unit or a name first ("km/h2 is not a unit") stays as is
+  return /^(?:a|an|the|[a-z]{3,})\s/u.test(words) && !/^\S+ is not a unit/u.test(words)
+    ? words.charAt(0).toUpperCase() + words.slice(1)
+    : words;
+}

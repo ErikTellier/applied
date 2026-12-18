@@ -168,7 +168,8 @@ function RangeOf({
     return () => {
       current = false;
     };
-  }, [drawnId, drawn?.formula, test, whole, of.id, range.from, range.to, others]);
+    // Asked again when the line drawn is shown in another unit ("Shown in")
+  }, [drawnId, drawn?.formula, drawn?.unit, test, whole, of.id, range.from, range.to, others]);
 
   useEffect(
     () => () => {

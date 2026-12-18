@@ -44,6 +44,7 @@ import {
   linesText,
   moveCursor,
   readPasted,
+  refusalWords,
   rowsInView,
   type Column,
   type Cursor,
@@ -328,7 +329,8 @@ export function VariablesPage({
         return true;
       },
       (error: unknown) => {
-        const reason = error instanceof Error ? error.message : 'The change was not kept.';
+        const reason =
+          error instanceof Error ? refusalWords(error.message) : 'The change was not kept.';
         setNotice(what ? `${what}: ${reason}` : reason);
         setTrial(new Map());
         return false;
@@ -895,7 +897,8 @@ export function VariablesPage({
                       setTitling({ id: section.id, text: section.title });
                     }}
                   >
-                    {section.title || <span className="vp-muted">Untitled section</span>}
+                    {/* The section of the lines with no group shows no title, offered on hover */}
+                    {section.title || <span className="vp-muted vp-untitled">Add a title</span>}
                   </h2>
                 )}
                 <button
@@ -1130,6 +1133,9 @@ export function VariablesPage({
               pages={pages}
               onGo={onGo}
               onSet={onSet}
+              onUnit={(id, unit) => {
+                void save({ lines: [{ id, unit }] });
+              }}
               onSelectUses={onSelectUses}
             />
           )

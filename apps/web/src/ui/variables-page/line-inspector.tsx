@@ -26,8 +26,10 @@ import './line-inspector.css';
  * Usage:  line: the line selected; lines: every variable of the project (with their results);
  * sections and pages: to name where a line is; onGo: selects a line, opening its page when it is on
  * another; onSet: a value given changed by the slider, `final` false while it is dragged (a trial,
- * nothing written) and true on release (one step of the history); onSelectUses: opens a page and
- * selects there the objects that follow a line (its entry of "Used by", with their box).
+ * nothing written) and true on release (one step of the history); onUnit: the unit a formula's
+ * result is shown in, chosen ("N·m" for a moment, which the engine would show in J), null to let
+ * the engine choose; onSelectUses: opens a page and selects there the objects that follow a line
+ * (its entry of "Used by", with their box).
  */
 export interface LineInspectorProps {
   line: Variable;
@@ -36,6 +38,7 @@ export interface LineInspectorProps {
   pages: readonly NotebookPage[];
   onGo: (id: number) => void;
   onSet: (id: number, input: string, final: boolean) => void;
+  onUnit?: (id: number, unit: string | null) => void;
   onSelectUses: (uses: PageObjects) => void;
 }
 
@@ -52,6 +55,7 @@ export function LineInspector({
   pages,
   onGo,
   onSet,
+  onUnit,
   onSelectUses,
 }: LineInspectorProps): ReactElement {
   const known = useMemo(() => byId(lines), [lines]);
@@ -91,6 +95,16 @@ export function LineInspector({
             )}
           </p>
           <Result result={result} name={name} onGo={onGo} />
+          {line.kind === 'number' && onUnit && (
+            <ShownIn
+              key={`${String(line.id)}-${line.unit ?? ''}`}
+              unit={line.unit}
+              natural={result?.unit}
+              onUnit={(unit) => {
+                onUnit(line.id, unit);
+              }}
+            />
+          )}
         </section>
       )}
 
@@ -126,6 +140,54 @@ function kindWords(line: Variable): string {
     case 'number':
       return line.formula === undefined ? 'Value' : 'Formula';
   }
+}
+
+// The unit a formula's result is shown in: the engine names it from its dimensions alone, so a
+// moment (N·m) comes out in J, an energy's; typed here, it is kept with the line. Empty gives the
+// choice back to the engine.
+function ShownIn({
+  unit,
+  natural,
+  onUnit,
+}: {
+  unit: string | undefined;
+  natural: string | undefined;
+  onUnit: (unit: string | null) => void;
+}): ReactElement {
+  const [text, setText] = useState(unit ?? '');
+
+  const keep = (): void => {
+    const typed = text.trim();
+
+    if (typed !== (unit ?? '')) {
+      onUnit(typed === '' ? null : typed);
+    }
+  };
+
+  return (
+    <label className="line-inspector-unit">
+      <span>Shown in</span>
+      <input
+        value={text}
+        placeholder={natural ?? ''}
+        aria-label="Shown in"
+        title="The unit of the result, N·m for a moment; empty: chosen for you"
+        onChange={(event) => {
+          setText(event.target.value);
+        }}
+        onKeyDown={(event) => {
+          event.stopPropagation();
+
+          if (event.key === 'Enter') {
+            keep();
+          } else if (event.key === 'Escape') {
+            setText(unit ?? '');
+          }
+        }}
+        onBlur={keep}
+      />
+    </label>
+  );
 }
 
 // A result, bold; a test's True or False said in words; an error's words, its line to go to

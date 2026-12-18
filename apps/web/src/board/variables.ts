@@ -25,6 +25,7 @@ import {
   type UsedColour,
   type Variable,
   type VariableChange,
+  type VariableStyle,
 } from '../api/variables.js';
 import {
   colourUses,
@@ -283,6 +284,12 @@ export interface VariableActions {
     name: string,
     home?: number,
   ) => void;
+  /**
+   * A text style made from the selection's texts, their family, weight, size and line height, and
+   * those texts linked to it: one step, whose undo takes the style away. It goes to the variables
+   * page `home`, as a colour made a variable does.
+   */
+  makeStyle: (style: VariableStyle, name: string, home?: number) => void;
   /** What uses a colour or a variable on the page selected. */
   selectUsing: (target: ColourTarget) => void;
   /** Variables made, changed or deleted (the Variables panel): one step. */
@@ -801,6 +808,79 @@ export function variableActions(host: VariablesHost): VariableActions {
     );
   };
 
+  const makeStyle = (style: VariableStyle, name: string, home?: number): void => {
+    const bricks = host
+      .selected()
+      .map((key) => host.idOf(key))
+      .filter((id): id is number => id !== undefined);
+    const wanted = freeVariableName(
+      name,
+      boardVariables.all().filter((variable) => home === undefined || variable.home === home),
+    );
+
+    void step(async () => {
+      const saved = await saveVariables([
+        { name: wanted, kind: 'textStyle', value: style, ...(home === undefined ? {} : { home }) },
+      ]);
+      boardVariables.set(saved.variables);
+      const made = saved.variables.find((variable) => variable.id === saved.created[0]);
+
+      if (!made) {
+        throw new Error('The text style was not made.');
+      }
+
+      // The texts follow it from now on; their values are already its own
+      const asked: Link[] = bricks.map((brick) => ({
+        brick,
+        field: 'textStyle',
+        variable: made.id,
+      }));
+      const before = asked.length > 0 ? await saveLinks(asked) : [];
+      const pages = saved.createdPages.map((id) => host.pageMade(id));
+
+      if (home === undefined) {
+        host.notice(`“${wanted}” is in a new page, “Variables”, at the top of the tree.`);
+      }
+
+      // Its undo cuts the links, then takes the style away with the page made for it, if one was
+      return {
+        undo: async () => {
+          if (before.length > 0) {
+            await saveLinks(before);
+          }
+
+          if (pages.length === 0) {
+            boardVariables.set((await saveVariables([], [made.id])).variables);
+          }
+
+          for (const page of pages.toReversed()) {
+            await page.undo();
+          }
+        },
+        redo: async () => {
+          for (const page of pages) {
+            await page.redo();
+          }
+
+          if (pages.length === 0) {
+            boardVariables.set((await saveVariables([remadeOf(made)])).variables);
+          }
+
+          if (asked.length > 0) {
+            await saveLinks(asked);
+          }
+        },
+      };
+    }).then(
+      () => {
+        host.refresh();
+      },
+      (error: unknown) => {
+        host.notice(error instanceof Error ? error.message : 'The text style was not made.');
+      },
+    );
+  };
+
   const selectUsing = (target: ColourTarget): void => {
     const page = host.page();
 
@@ -914,6 +994,7 @@ export function variableActions(host: VariablesHost): VariableActions {
     apply,
     replaceWith,
     makeVariable,
+    makeStyle,
     selectUsing,
     save,
     link,

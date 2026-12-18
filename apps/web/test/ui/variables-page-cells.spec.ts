@@ -8,8 +8,24 @@ import {
   moveCursor,
   proposals,
   readPasted,
+  refusalWords,
   rowsInView,
 } from '../../src/ui/variables-page/cells.js';
+
+describe('refusalWords', () => {
+  it("says a refusal in a person's words, without the entry and field it names", () => {
+    expect(refusalWords('variables[0]: input: a colour stays a colour, a number a number')).toBe(
+      'A colour stays a colour, a number a number',
+    );
+    expect(refusalWords('variables[3]: formula: a test needs one')).toBe('A test needs one');
+    expect(refusalWords('V and Ω cannot be subtracted')).toBe('V and Ω cannot be subtracted');
+  });
+
+  it('leaves a unit or a name first as it is written', () => {
+    expect(refusalWords('variables[0]: unit: km/h2 is not a unit')).toBe('km/h2 is not a unit');
+    expect(refusalWords('variables[0]: unit: mm2x is not a unit')).toBe('mm2x is not a unit');
+  });
+});
 
 describe('moveCursor', () => {
   it('goes between the cells with the arrows, within the page', () => {

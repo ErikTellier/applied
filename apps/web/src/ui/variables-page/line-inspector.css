@@ -195,6 +195,21 @@
   flex: 1;
 }
 
+/* The unit a formula's result is shown in, chosen */
+.line-inspector-unit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: var(--text-sm);
+}
+
+.line-inspector-unit span {
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+
+.line-inspector-unit input,
 .try-range-ends input {
   box-sizing: border-box;
   width: 100%;

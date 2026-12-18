@@ -211,6 +211,7 @@ function fakeEngine(): BoardEngine {
       apply: vi.fn(),
       replaceWith: vi.fn(),
       makeVariable: vi.fn(),
+      makeStyle: vi.fn(),
       selectUsing: vi.fn(),
       save: vi.fn(() => Promise.resolve()),
       link: vi.fn(),

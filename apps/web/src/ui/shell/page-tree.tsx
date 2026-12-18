@@ -779,8 +779,12 @@ export function PageTree({
     return {
       label,
       entries: [
-        item('New page', <AddIcon />, () => {
+        // A whiteboard or a variables page made in this folder, as the header's + offers them
+        item('New whiteboard', <BoardKindIcon />, () => {
           addWhiteboard(section.id, {});
+        }),
+        item('New variables page', <VariablesKindIcon />, () => {
+          addWhiteboard(section.id, {}, 'variables');
         }),
         item('New folder', <NewFolderIcon />, () => {
           newFolder(section.id);

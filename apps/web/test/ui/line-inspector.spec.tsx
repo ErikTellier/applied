@@ -408,6 +408,54 @@ describe('LineInspector', () => {
   });
 });
 
+describe('Shown in', () => {
+  it("keeps the unit a formula's result is shown in, and gives the choice back when emptied", () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve(new Response(JSON.stringify({ bricks: [], pages: [] })))),
+    );
+    const onUnit = vi.fn();
+    const moment: Variable = {
+      ...line(4),
+      result: { text: '6 J', number: 6, unit: 'J' },
+    };
+    const { rerender } = render(
+      <LineInspector
+        line={moment}
+        lines={LINES}
+        sections={[]}
+        pages={[]}
+        onGo={vi.fn()}
+        onSet={vi.fn()}
+        onUnit={onUnit}
+        onSelectUses={vi.fn()}
+      />,
+    );
+    const field = screen.getByRole('textbox', { name: 'Shown in' });
+    expect(field.getAttribute('placeholder')).toBe('J');
+    fireEvent.change(field, { target: { value: 'N·m' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(onUnit).toHaveBeenLastCalledWith(4, 'N·m');
+
+    rerender(
+      <LineInspector
+        line={{ ...moment, unit: 'N·m' }}
+        lines={LINES}
+        sections={[]}
+        pages={[]}
+        onGo={vi.fn()}
+        onSet={vi.fn()}
+        onUnit={onUnit}
+        onSelectUses={vi.fn()}
+      />,
+    );
+    const kept = screen.getByRole('textbox', { name: 'Shown in' });
+    fireEvent.change(kept, { target: { value: '' } });
+    fireEvent.blur(kept);
+    expect(onUnit).toHaveBeenLastCalledWith(4, null);
+  });
+});
+
 describe('Try a range on a value given and on a test', () => {
   // The curve server: a test's points are whether it holds, a number's are results
   const serve = (asked: unknown[]): void => {

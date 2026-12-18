@@ -1,6 +1,6 @@
 # Variables pages: values and formulas in a list, for any subject
 
-- **Status:** Approved on 2026-12-17. To be built after the engine (`formulas.md`, step 1).
+- **Status:** Approved on 2026-12-17. Step 1 built on 2026-12-18 (see "As built"); steps 2 and 3 to come.
 - **Depends on:** the formulas (`formulas.md`, step 1), approved with this one; the variables and prefabs
   (`variables-and-prefabs.md`) and the pages' tree (`page-tree.md`), built.
 - **Place in the plan:** step 2 of the order given in `formulas.md`. The first of the specialised pages.
@@ -163,3 +163,68 @@ Each takes its recommended answer.
 ## Validation
 
 Approved by the user on 2026-12-17, with the recommended answers.
+
+## As built
+
+### Step 1 (items 1 to 13, 15 to 19)
+
+- **Storage:** migration `20270208000000_variables_pages.sql` gives `page.kind`, `variable_section`,
+  `variable.section`, `variable.note` and the variable's home page. The table `variable_read` of
+  `formulas.md` was not made: the server keeps the lines' graph in memory (`lines.rs`), which answers
+  both ways, what a line reads and what reads it.
+- **Names:** a line's whole name stays "Section/Line" in `variable.name`, unique on its page, so that the
+  agents and the bricks' links read it as before; the page shows the line's own part. The first section
+  of a page has no title ("") and holds the lines with no group. Without a title it shows nothing, and
+  "Add a title" on hover, rather than "Untitled section" beside "Section 2".
+- **The page** (`ui/variables-page/`) is HTML, fetched while the board is idle when the project has a
+  variables page, and loaded once (not `React.lazy`, which kept its fallback 300 ms). The board's engine
+  sleeps under it (`board/frame-gate.ts`): no frame is drawn, the poll goes on, and the wake draws at
+  once what changed meanwhile, the view and the selection as they were left.
+- **Typing:** the field at the end of a section takes a line at once on Enter, shown "Adding…" until the
+  server answers, the changes sent in turn, so lines typed fast are all kept, in order. A number typed
+  alone over a value with a unit keeps the unit (40 over "10 nF" is 40 nF). A colour's cell takes
+  "#2563EB / #60A5FA", the light value then the dark, and shows both when they differ.
+- **Long pages:** only the rows in view are in the document (`cells.ts`, `rowsInView`); the cursor's row,
+  the one being changed and the one dragged are drawn wherever they are. The table fits a 1 000 px
+  window, with no horizontal scroll.
+- **Refusals** are said in a notice that stays at the top of the page in view, in the server's words
+  without the place it gives them ("variables[0]: input: …" reads "… is not a unit …").
+- **The inspector,** beyond the spec:
+  - Try a range is offered on a given value (what follows it, chosen in "Show") and on a test (its
+    cases over the range as the grid of item 9). A test tried over a whole number with no unit, a count,
+    is tried at whole numbers alone; a case that cannot be calculated is counted apart, never as false.
+  - "Check this page", from the design, runs every test of the page and lists those false or not
+    calculated, each a way to its line.
+  - "Shown in": the unit a formula's result is shown in, typed and kept with the line. The engine names
+    a unit from its dimensions alone, so a moment, F × L, came out in J; "N·m" typed there shows it in
+    N·m, the curve too. Emptied, the engine chooses again.
+  - Used by opens each page's objects, the view flown to them and they selected
+    (`GET /v1/variables/{id}/bricks` gives each page's bricks and their box).
+- **Text styles (item 12)** are made from a text: the Text section's style menu ends with "New style
+  from this text", which makes a style of the texts' family, weight, size and line height in the
+  variables page last used, and links them to it, as "Make it a variable" does for a colour. One step;
+  its undo takes the style away. The page still does not type a style: it is changed in the inspector.
+- **A home for each variable:** "Make it a variable" saved outside the history at first; now the
+  variable, and the page "Variables" the server made for it (`createdPages`), are part of the colour's
+  step. A page made from the tree is placed in the step of its making (`NewPageOptions.after`).
+- **The tree:** a folder's menu offers "New whiteboard" and "New variables page". A folder is still made
+  with a first whiteboard, as `page-tree-nesting.md` asks.
+- **The gallery** (`pnpm seed --kind diagrams`) has a "Design tokens" page under its product, with
+  colours light and dark that its boxes follow.
+- **Use cases 1 to 4** were typed by hand in the app on 2026-12-18 and read again after a reload; four
+  defects found there were fixed (bf61257). Use cases 5 and 6: 6 is built; 5 waits for the cases
+  (step 3).
+
+### Measured
+
+- A page of 1 000 lines opened from the tree, to the first frame with its rows (e2e, built front):
+  187 ms the first time, 86 ms again. About 12 to 45 rows of 1 000 are in the document.
+- The bench has the scenarios of the spec (`variables-slider`, `variables-open`, `lines-reach`, the
+  first script), on a stand of its own (bench-lines, port 4326). They have not yet been run in Edge
+  against the baseline; a dry run in headless Chromium found the first script 2 711 B larger than
+  before (`api/lines.ts` and `board/lines.ts` imported eagerly), over the 2 kB asked.
+
+### Not built yet
+
+- The prefabs' section (14) and the calculations (22, 23): step 2, with step 4 of `formulas.md`.
+- The cases (20, 21), find a value and the tolerances (10): step 3.

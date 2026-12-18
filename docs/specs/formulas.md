@@ -293,3 +293,28 @@ Approved by the user on 2026-12-17, with the recommended answers and the two mod
 - **Tests:** 40 (`tests/`): each rule and error, the six artboards' examples, a thousand random formulas
   written and read back the same, each limit, a chain of 20 000 lines. The performance figures are
   measured with step 2, which brings the server's side.
+
+### Step 2: the server's side, with the variables pages (`variables-pages.md`)
+
+- **The lines** are calculated by the server alone (`crates/applied-server/src/lines.rs`): every write
+  recalculates what it reaches, and a formula's result is written on the bricks that follow it. Formulas
+  are kept with ids; a name not found yet is bound when its line is made.
+- **Storage:** the table `variable_read` was not made. The graph of the lines is kept in memory and
+  answers both ways, what a line reads (each line's JSON carries `reads`) and what reads it.
+- **Routes:** `POST /v1/variables/trial` (a value tried, nothing written), `POST /v1/variables/curve`
+  (the points of Try a range in one request; a test's are true or false), `GET /v1/pages/{id}/uses` and
+  `GET /v1/variables/{id}/bricks` (each page's bricks with their box).
+- **A test over a range** checks every case, still bounded by its steps, and keeps the failing ones (the
+  first 1 000): a result's `fails` is a list, with `from`, `first` and `letter`. Its text says
+  "False from n = 40", on the page's row as in the inspector.
+- **The unit a result is shown in** may be chosen with the line (its `unit`, "Shown in" in the
+  inspector). The engine names a unit from its dimensions alone, so N × mm comes out in J: a torque is
+  shown in N·m only when chosen so. A unit chosen whose dimensions differ from the result's is a fault.
+- **A colour line** is typed "#light / #dark"; its `input` shows both when they differ.
+- **Refusals** keep their place, `variables[0]: input: …`, for the agents; the page shows the words
+  alone.
+- **The agents:** `set_variables` must name its page and is refused with the list of the pages
+  otherwise; `create_page` takes `kind: "variables"`.
+- **Measured** (release): 1 000 chained lines made in 124 ms, a change recalculated in 35 ms. A page of
+  1 000 lines opens in 187 ms (e2e). The bench's scenarios (`variables-slider`, `lines-reach`) are
+  written; not yet run in Edge against the baseline.
