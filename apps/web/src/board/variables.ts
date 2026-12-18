@@ -245,6 +245,13 @@ export interface VariablesHost {
   begin: () => void;
   end: () => void;
   record: (step: Undoable) => void;
+  /** A step done elsewhere joined to the last step on the bricks (History.attach). */
+  attach: (step: Undoable) => void;
+  /**
+   * The variables page `id` the server just made for a variable given no page: what takes it away,
+   * with its lines, and gives it back (docs/specs/variables-pages.md, item 16).
+   */
+  pageMade: (id: number) => Reversal;
   select: (keys: string[]) => void;
   refresh: () => void;
   notice: (message: string) => void;
@@ -292,8 +299,12 @@ export interface VariableActions {
   linkCounts: () => Promise<Map<number, number>>;
 }
 
-// What undoes a change the server made, and what makes it again
-interface Reversal {
+/**
+ * Reversal
+ *
+ * Usage:  what undoes a change the server made, and what makes it again, each answered once done.
+ */
+export interface Reversal {
   undo: () => Promise<unknown>;
   redo: () => Promise<unknown>;
 }
@@ -467,12 +478,12 @@ export function variableActions(host: VariablesHost): VariableActions {
     return id;
   };
 
-  // The selection's colour given paints, one step open or alone
+  // The selection's colour given paints, one step open or alone; whether it changed anything
   const recolourSelection = (
     from: PaintKey,
     to: { fill: number; line: number },
     keys?: readonly string[],
-  ): void => {
+  ): boolean => {
     const { bricks, arrows } = held();
     const only = keys ? new Set(keys) : undefined;
     const changes: EditChange[] = [
@@ -487,6 +498,8 @@ export function variableActions(host: VariablesHost): VariableActions {
     if (changes.length > 0) {
       host.apply(changes);
     }
+
+    return changes.length > 0;
   };
 
   // The texel of a colour of the page shown in another value (its row's alone for a theme's)
@@ -661,9 +674,12 @@ export function variableActions(host: VariablesHost): VariableActions {
     );
   };
 
+  // A colour given a variable's place, one step; `along`, the variable's own making, undone in the
+  // same step after the colour is put back and redone before it is given again
   const replaceWith = (
     target: Exclude<ColourTarget, { kind: 'variable' }>,
     variable: Variable,
+    along?: Reversal,
   ): void => {
     const paint = variable.colour;
     const page = host.page();
@@ -673,7 +689,22 @@ export function variableActions(host: VariablesHost): VariableActions {
     }
 
     if (target.kind === 'selection') {
-      recolourSelection(target.colour, { fill: paint, line: paint });
+      const recoloured = recolourSelection(target.colour, { fill: paint, line: paint });
+
+      if (along) {
+        const turn = (way: keyof Reversal) => (): void => {
+          void inTurn(along[way]).catch(() => undefined);
+        };
+        const made = { undo: turn('undo'), redo: turn('redo') };
+
+        // Joined to the bricks' step when there is one, else a step of its own
+        if (recoloured) {
+          host.attach(made);
+        } else {
+          host.record(made);
+        }
+      }
+
       host.refresh();
       return;
     }
@@ -687,8 +718,14 @@ export function variableActions(host: VariablesHost): VariableActions {
       const rewritten = { bricks: done.bricks, arrows: done.arrows };
 
       return {
-        undo: () => recolourPage(page, { paint, row: 'own' }, target.rgba, rewritten),
-        redo: () => recolourPage(page, target.colour, { paint }, rewritten),
+        undo: async () => {
+          await recolourPage(page, { paint, row: 'own' }, target.rgba, rewritten);
+          await along?.undo();
+        },
+        redo: async () => {
+          await along?.redo();
+          await recolourPage(page, target.colour, { paint }, rewritten);
+        },
       };
     }).then(
       () => {
@@ -724,7 +761,34 @@ export function variableActions(host: VariablesHost): VariableActions {
         const made = saved.variables.find((variable) => variable.id === saved.created[0]);
 
         if (made) {
-          replaceWith(target, made);
+          // Its undo takes it away, with the page the server made for it if it made one (the
+          // page's deletion takes its lines); its redo gives both back, its id and colour kept
+          const pages = saved.createdPages.map((id) => host.pageMade(id));
+          const along: Reversal = {
+            undo: async () => {
+              if (pages.length === 0) {
+                boardVariables.set((await saveVariables([], [made.id])).variables);
+              }
+
+              for (const page of pages.toReversed()) {
+                await page.undo();
+              }
+
+              host.refresh();
+            },
+            redo: async () => {
+              for (const page of pages) {
+                await page.redo();
+              }
+
+              if (pages.length === 0) {
+                boardVariables.set((await saveVariables([remadeOf(made)])).variables);
+              }
+
+              host.refresh();
+            },
+          };
+          replaceWith(target, made, along);
 
           if (home === undefined) {
             host.notice(`“${wanted}” is in a new page, “Variables”, at the top of the tree.`);

@@ -384,6 +384,46 @@ fn a_project_without_variables_gets_no_page() {
 }
 
 #[test]
+fn a_variable_made_with_no_page_names_the_page_made_for_it() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        // No variables page: the server makes "Variables", and its answer names it, so that the
+        // page's undo takes it away with the variable (docs/specs/variables-pages.md, item 16)
+        let first = set(
+            &app,
+            json!({ "variables": [{ "name": "Main", "kind": "colour", "value": "#F97316" }] }),
+        )
+        .await;
+        let made = first["createdPages"]
+            .as_array()
+            .expect("createdPages")
+            .clone();
+        assert_eq!(made.len(), 1, "{first}");
+        assert_eq!(line(&first, "Main")["home"], made[0]);
+        let body = describe(&app).await;
+        let page = body["notebook"]["pages"]
+            .as_array()
+            .expect("pages")
+            .iter()
+            .find(|page| page["id"] == made[0])
+            .cloned()
+            .expect("the page made");
+        assert_eq!(page["kind"], json!("variables"));
+        assert_eq!(page["title"], json!("Variables"));
+
+        // One more: it goes to that page, and no page is made
+        let second = set(
+            &app,
+            json!({ "variables": [{ "name": "Other", "kind": "colour", "value": "#16A34A" }] }),
+        )
+        .await;
+        assert_eq!(second["createdPages"], json!([]));
+        assert_eq!(line(&second, "Other")["home"], made[0]);
+    });
+}
+
+#[test]
 fn the_variables_of_before_go_to_one_page_their_groups_sections() {
     let board = TempBoard::new();
 

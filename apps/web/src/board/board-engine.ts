@@ -154,6 +154,7 @@ import { isPinProperty, pinEdits } from './pin-edits.js';
 import { BoardPlay } from './board-play.js';
 import { lookStateOf } from './look-state.js';
 import { mode } from '../ui/shell/mode.js';
+import { newPageTarget } from '../ui/shell/page-tree-rows.js';
 import { setPipetteBoard } from '../ui/pipette.js';
 import { arrowKeyOf, arrowTarget, isArrowKey } from './arrows.js';
 import {
@@ -206,6 +207,7 @@ import {
   boardPage,
   canDeleteSection,
   deletedSectionOf,
+  movePage,
   orderOf,
   pageNear,
   placeOf,
@@ -490,12 +492,14 @@ export interface BoardEngine {
  * NewPageOptions
  *
  * Usage:  a new page's kind (a whiteboard when not given), its title ("Untitled page" when not
- * given), and whether it goes first in its section rather than at its end.
+ * given), and whether it goes first in its section rather than at its end, or right after the page
+ * `after` (and its subpages) when that one is in its section.
  */
 export interface NewPageOptions {
   kind?: PageKind;
   title?: string;
   first?: boolean;
+  after?: number;
 }
 
 /**
@@ -1596,7 +1600,17 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       void (async () => {
         try {
           const made = await createPage(body);
-          setNotebook(withPage(notebook, made));
+          // Put after the page it follows in the step of its making: one undo takes it away
+          const added = withPage(notebook, made);
+          const target =
+            options.after === undefined ? undefined : newPageTarget(added, made.id, options.after);
+          const order = target ? movePage(added, made.id, target) : undefined;
+          setNotebook(order ? arranged(added, order) : added);
+
+          if (order) {
+            sending(() => writeOrder(order));
+          }
+
           openPage(made.id);
           recordStep(...pageStep(made, from, true));
         } catch {
@@ -4532,6 +4546,51 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     },
     record: (step) => {
       history.record(step);
+    },
+    attach: (step) => {
+      history.attach(step);
+    },
+    pageMade: (id) => {
+      // A variables page the server made for a variable (docs/specs/variables-pages.md, item 16):
+      // taken away with its lines, and given back, as a page deleted from the tree is, each answered
+      // once the API took it so that the variable's step goes on after it
+      let deleted: DeletedPage | undefined;
+      let place = 0;
+      const sent = <T>(request: () => Promise<T>): Promise<T> => {
+        const asked = request();
+        sending(() => asked);
+        return asked;
+      };
+
+      return {
+        undo: async () => {
+          place = Math.max(0, placeOf(notebook, id));
+          leaveFor(undefined, (candidate) => candidate.id !== id);
+          const shown = notebook.pages.find((candidate) => candidate.id === id);
+
+          if (shown) {
+            setNotebook(withoutPage(notebook, shown));
+          }
+
+          deleted = await sent(() => deletePage(id));
+        },
+        redo: async () => {
+          const back = deleted;
+
+          if (!back) {
+            return;
+          }
+
+          const restored = restoredPage(notebook, back, place);
+          setNotebook(restored);
+          await sent(
+            inTurn(
+              () => createPage(back),
+              () => writeOrder(orderOf(restored)),
+            ),
+          );
+        },
+      };
     },
     select: (keys) => {
       setTool('select');
