@@ -290,6 +290,17 @@ test('on a variables page, the letters are lines over the formula, filled in tur
   expect((await linesOf(id)).map(({ line }) => line)).toEqual(['k', 'x', 'F']);
   await expect(page.locator('tr[data-line="F"]').getByRole('img')).toBeVisible();
 
+  // Nothing cuts its letters, whose soft edges pass the drawing: what scrolls it leaves room around
+  const room = await page
+    .locator('tr[data-line="F"]')
+    .getByTestId('set-formula')
+    .evaluate((view) => {
+      const outer = view.getBoundingClientRect();
+      const inner = view.querySelector('svg')?.getBoundingClientRect() ?? outer;
+      return [inner.top - outer.top, outer.bottom - inner.bottom, inner.left - outer.left];
+    });
+  expect(Math.min(...room)).toBeGreaterThanOrEqual(1.9);
+
   // The two values, then the formula with its letters
   for (let step = 0; step < 3; step += 1) {
     await page.keyboard.press('Control+z');

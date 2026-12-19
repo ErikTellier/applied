@@ -72,7 +72,9 @@ export function SetView({
       return;
     }
 
-    const room = element.clientWidth;
+    const { paddingLeft, paddingRight } = getComputedStyle(element);
+    const room =
+      element.clientWidth - (parseFloat(paddingLeft) || 0) - (parseFloat(paddingRight) || 0);
     const share = room > 0 && read.width > 0 ? room / (read.width * size) : 1;
     drawnAt.current = size * Math.min(Math.max(share, SET_LEAST), 1);
     element.replaceChildren(setSvg(read, drawnAt.current, typed));

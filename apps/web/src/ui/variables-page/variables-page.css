@@ -857,7 +857,10 @@
    press goes into it, and in a cell */
 .set-view {
   display: block;
-  max-width: 100%;
+  max-width: calc(100% + 4px);
+  /* The drawing is as tall as its letters, whose soft edges pass it by a pixel: what scrolls must not cut them */
+  margin: -2px;
+  padding: 2px;
   overflow: auto hidden;
   scrollbar-width: none;
   white-space: nowrap;
@@ -867,7 +870,10 @@
   display: block;
 }
 
+/* Over the line typed */
 .vp-field > .set-view {
+  max-width: 100%;
+  margin: 0;
   padding: 6px 4px;
 }
 
