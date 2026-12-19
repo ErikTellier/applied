@@ -216,6 +216,12 @@ impl<'a> Intervals<'a> {
 
         let sheet = self.sheet;
         let line = sheet.line(id).ok_or(Lost)?;
+
+        // Calculated without units: the spans follow them
+        if line.loose {
+            return Err(Lost);
+        }
+
         let found = match &line.given {
             Given::Value(quantity) => Wide::Number(Span::of(
                 quantity.value,
@@ -228,7 +234,14 @@ impl<'a> Intervals<'a> {
                 let letters = std::mem::take(&mut self.letters);
                 let found = self.formula(formula);
                 self.letters = letters;
-                found?
+
+                match (found?, &line.chosen) {
+                    // A number alone took the unit chosen
+                    (Wide::Number(span), Some(chosen)) if span.dims != chosen.dims => {
+                        return Err(Lost);
+                    }
+                    (found, _) => found,
+                }
             }
         };
         self.known.insert(id, found);
@@ -347,7 +360,7 @@ impl<'a> Intervals<'a> {
                 Const::E => Span::of(std::f64::consts::E, PLAIN, true),
                 Const::G => Span::of(9.806_65, [2, 0, -4, 0, 0, 0, 0, 0, 0, 0], false),
             })),
-            Ref::Name(_) => Err(Lost),
+            Ref::Name(_) | Ref::Group(_) => Err(Lost),
         }
     }
 

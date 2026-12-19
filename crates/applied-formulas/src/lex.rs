@@ -2,7 +2,58 @@
 // items 4, 6, 7 and 11). The reader asks for the next one, and may read a unit itself after a number,
 // so the cutting is done on demand rather than all at once.
 
+use crate::parse::Group;
 use crate::unit::raised_digit;
+
+/// A piece of a formula typed stands for a line whatever it shows ("12", the title two boxes have): its
+/// id in figures no one sees, what is shown, then the same sign that opened it
+/// (docs/specs/formulas-for-people.md, items 12 and 13). The four figures are signs without a width.
+pub const PIECE: char = '\u{2060}';
+/// What opens the piece of a box that is not a line yet, by its brick's id.
+pub const BRICK_PIECE: char = '\u{206f}';
+const PIECE_FIGURES: [char; 4] = ['\u{2061}', '\u{2062}', '\u{2063}', '\u{2064}'];
+/// How many figures an id has in a piece, always the same: a piece changed for another moves nothing.
+pub const PIECE_DIGITS: usize = 16;
+
+/// piece
+///
+/// Args:    id: a line; shown: what it is shown as
+/// Returns: the piece that stands for it in a formula typed
+pub fn piece(id: i64, shown: &str) -> String {
+    let figures: String = (0..PIECE_DIGITS)
+        .rev()
+        .map(|at| PIECE_FIGURES[((id >> (2 * at)) & 3) as usize])
+        .collect();
+    format!("{PIECE}{figures}{shown}{PIECE}")
+}
+
+/// piece_at
+///
+/// Args:    chars: a formula typed; start: a place in it
+/// Returns: the piece that starts there: whether it names a brick, its id, where what it shows starts,
+///          and where the piece ends
+pub fn piece_at(chars: &[char], start: usize) -> Option<(bool, i64, usize, usize)> {
+    let brick = match *chars.get(start)? {
+        PIECE => false,
+        BRICK_PIECE => true,
+        _ => return None,
+    };
+    let shown = start + 1 + PIECE_DIGITS;
+    let mut id = 0;
+
+    for c in chars.get(start + 1..shown)? {
+        let figure = PIECE_FIGURES.iter().position(|figure| figure == c)?;
+        id = id * 4 + figure as i64;
+    }
+
+    let length = chars[shown..].iter().position(|c| *c == PIECE)?;
+    Some((brick, id, shown, shown + length + 1))
+}
+
+/// Whether a sign is one of those a piece hides.
+pub fn is_unseen(c: char) -> bool {
+    c == PIECE || c == BRICK_PIECE || PIECE_FIGURES.contains(&c)
+}
 
 /// A comparison.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +79,8 @@ pub(crate) enum Token {
     Quoted(String),
     /// A line by its id, {12}, as formulas are stored.
     Id(i64),
+    /// Every value of a section or of a frame, {s12} or {f12}, as formulas are stored.
+    Group(Group),
     /// One of + - * / ^ ( ) , and ! after a value; ; and | as typed alone (typed.rs)
     Sign(char),
     Cmp(Cmp),
@@ -78,17 +131,34 @@ pub(crate) fn token(chars: &[char], start: usize) -> (Token, usize, usize) {
             (Token::Word(chars[at..end].iter().collect()), at, end)
         }
         '\'' => quoted(chars, at),
+        PIECE => match piece_at(chars, at) {
+            Some((_, id, _, end)) => (Token::Id(id), at, end),
+            None => one(Token::Bad("This value is no more".to_owned())),
+        },
         '{' => {
-            let mut end = at + 1;
+            let frame = match chars.get(at + 1) {
+                Some('s') => Some(false),
+                Some('f') => Some(true),
+                _ => None,
+            };
+            let first = at + 1 + usize::from(frame.is_some());
+            let mut end = first;
 
             while chars.get(end).is_some_and(char::is_ascii_digit) {
                 end += 1;
             }
 
-            let digits: String = chars[at + 1..end].iter().collect();
+            let digits: String = chars[first..end].iter().collect();
 
             match (chars.get(end), digits.parse::<i64>()) {
-                (Some('}'), Ok(id)) => (Token::Id(id), at, end + 1),
+                (Some('}'), Ok(id)) => (
+                    match frame {
+                        Some(frame) => Token::Group(Group { frame, id }),
+                        None => Token::Id(id),
+                    },
+                    at,
+                    end + 1,
+                ),
                 _ => (
                     Token::Bad("A brace is not a sign of a formula".to_owned()),
                     at,

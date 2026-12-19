@@ -16,20 +16,34 @@ import {
 import type { LineResult, VariableSection } from '../../api/lines.js';
 import type { NotebookPage } from '../../api/notebook.js';
 import type { Variable } from '../../api/variables.js';
-import { copyLines, NEW_LINE, type BlockDraft } from '../../board/blocks.js';
+import {
+  copyLines,
+  isFormula,
+  lineOfBrick,
+  NEW_LINE,
+  typedOf,
+  type BlockDraft,
+} from '../../board/blocks.js';
 import type { BoardEngine } from '../../board/board-engine.js';
 import { isArrowKey } from '../../board/arrows.js';
 import { boardToScreen } from '../../board/camera.js';
-import { inked, nameColour, namesOn } from '../../board/formula-names.js';
-import { boardSections, inputOf } from '../../board/lines.js';
+import { inked, nameColour, namesOn, writtenName } from '../../board/formula-names.js';
+import { asSeen } from '../../board/formula-pieces.js';
+import { boardSections, fieldOf, nameOf } from '../../board/lines.js';
 import { keyOf } from '../../board/live-layer.js';
+import { lineRatio, textSizeOf } from '../../board/text-layout.js';
 import { boardVariables } from '../../board/variables.js';
-import { FormulaField } from '../variables-page/formula-field.js';
+import { FormulaField, type FieldHandle, type Way } from '../variables-page/formula-field.js';
 import { choicesOf, type Choice } from '../variables-page/proposals.js';
+import { UnitField } from '../variables-page/unit-field.js';
+import { SelectedBox } from './selected-box.js';
 import './blocks.css';
 
 /** What the layer uses of the engine (the engine itself fits). */
-export type BlockEngine = Pick<BoardEngine, 'blocks' | 'editor' | 'view' | 'viewport' | 'play'>;
+export type BlockEngine = Pick<
+  BoardEngine,
+  'blocks' | 'editor' | 'view' | 'viewport' | 'play' | 'inspector'
+>;
 
 /**
  * BlockLayerProps
@@ -49,6 +63,14 @@ const MAX_OUTLINES = 300;
 // The editor's least width, and the space kept between it and the board's edges, in CSS pixels
 const EDITOR_PX = 260;
 const EDGE_PX = 8;
+// The tool bar at the board's foot, which the editor stays above
+const TOOLS_PX = 76;
+// The least width of a value's slider, and how far what stands beside a box is from it
+const SLIDER_PX = 180;
+const BESIDE_PX = 10;
+// The slider stands under the box's size and its handles; the title keeps clear of the handle over a narrow box
+const UNDER_PX = 72;
+const HANDLE_PX = 18;
 
 // An outline around a brick: its colour, and why when a test is false
 interface Outline {
@@ -94,7 +116,7 @@ export function BlockLayer({ engine, hidden, page, pages }: BlockLayerProps): Re
       line.watches !== undefined && line.result !== undefined && line.result.test !== true
         ? line.watches.map((brick) => ({
             brick,
-            why: `${line.line ?? line.name}: ${line.result?.error ?? 'False'}`,
+            why: `${nameOf(line)}: ${line.result?.error ?? 'False'}`,
           }))
         : [],
     );
@@ -102,15 +124,21 @@ export function BlockLayer({ engine, hidden, page, pages }: BlockLayerProps): Re
     const read =
       typed === undefined
         ? []
-        : inked(typed, names).flatMap(({ line, rank }) =>
-            bricksOf(line, sections).map((brick) => ({ brick, colour: nameColour(rank ?? 0) })),
+        : inked(typed, names, (of) => lineOfBrick(of, lines)?.line).flatMap(
+            ({ line, brick: box, rank }) =>
+              [...new Set([...bricksOf(line, sections), ...(box === undefined ? [] : [box])])].map(
+                (brick) => ({ brick, colour: nameColour(rank ?? 0) }),
+              ),
           );
 
     return [...read, ...failing].slice(0, MAX_OUTLINES);
   }, [draft, lines, names, sections]);
 
   const layer = useRef<HTMLDivElement>(null);
-  const busy = !off && (draft !== undefined || outlines.length > 0);
+  // The box selected alone, for its title and its slider
+  const alone = useSyncExternalStore(engine.inspector.subscribe, () => blocks.selected());
+  const chosen = draft || alone === undefined || isArrowKey(alone) ? undefined : alone;
+  const busy = !off && (draft !== undefined || outlines.length > 0 || chosen !== undefined);
 
   // The page gone while a formula is typed: it is kept, ended or not
   useEffect(() => {
@@ -163,10 +191,26 @@ export function BlockLayer({ engine, hidden, page, pages }: BlockLayerProps): Re
           const left = Math.max(EDGE_PX, Math.min(corner.x - middleX, width - wide - EDGE_PX));
           const top = Math.max(
             EDGE_PX,
-            Math.min(corner.y - middleY, height - element.offsetHeight - EDGE_PX),
+            Math.min(corner.y - middleY, height - element.offsetHeight - TOOLS_PX),
           );
           element.style.width = `${String(wide)}px`;
           element.style.minHeight = `${String(down)}px`;
+          element.style.transform = `translate(${String(left)}px, ${String(top)}px)`;
+        } else if (element.dataset['place'] !== undefined) {
+          // Over the box at its left, or under it across its width
+          const over = element.dataset['place'] === 'title';
+          const wide = Math.max(across, SLIDER_PX);
+          const middle = corner.x + across / 2;
+          const left = Math.max(
+            EDGE_PX,
+            over
+              ? Math.min(corner.x, middle - HANDLE_PX - element.offsetWidth)
+              : Math.min(middle - wide / 2, width - wide - EDGE_PX),
+          );
+          const top = over
+            ? corner.y - element.offsetHeight - BESIDE_PX
+            : corner.y + down + UNDER_PX;
+          element.style.width = over ? '' : `${String(wide)}px`;
           element.style.transform = `translate(${String(left)}px, ${String(top)}px)`;
         } else {
           const turned = fields.angle ? ` rotate(${String(fields.angle)}turn)` : '';
@@ -206,6 +250,7 @@ export function BlockLayer({ engine, hidden, page, pages }: BlockLayerProps): Re
           )}
         </div>
       ))}
+      {chosen !== undefined && <SelectedBox key={chosen} desk={blocks} brick={chosen} />}
       {draft && (
         <div key={draft.key} className="block-editor" data-brick={draft.key} data-editor="">
           {draft.copy ? (
@@ -257,60 +302,118 @@ function bricksOf(line: Variable | undefined, sections: readonly VariableSection
   return copy?.brick === undefined ? (line?.blocks ?? []).map(({ brick }) => brick) : [copy.brick];
 }
 
-// A press on another block while one is typed writes its name where the caret is, a copy's being that of its
-// first result; one elsewhere keeps what is typed and goes on
+// A press on a box with a value while a formula is typed writes it where one is expected, in place of the one
+// just pressed; Ctrl, or a drag on over others, adds to it (docs/specs/formulas-for-people.md, items 9 to 11).
+// A press elsewhere keeps what is typed and goes on. Returned: the box pressed or pointed at last
 function usePress(
   blocks: BlockEngine['blocks'],
   names: ReadonlyMap<string, Variable>,
   card: RefObject<HTMLDivElement | null>,
-  insertRef: RefObject<((name: string) => void) | undefined>,
-): void {
-  useEffect(() => {
-    const onPress = (event: PointerEvent): void => {
-      const target = event.target as Node;
+  handleRef: RefObject<FieldHandle | undefined>,
+): RefObject<string | undefined> {
+  const last = useRef<string | undefined>(undefined);
 
-      if (event.button !== 0 || card.current?.contains(target)) {
+  useEffect(() => {
+    // The boxes of the drag under way
+    let dragged: Set<string> | undefined;
+    const put = (key: string, more: boolean): boolean => {
+      const field = handleRef.current;
+      const frame = field?.lists() === true ? blocks.frameOf(key) : undefined;
+      const link =
+        blocks.linkOf(key, names) ?? (frame === undefined ? undefined : writtenName(frame));
+
+      if (!field || link === undefined || !field.write(link, more)) {
+        return false;
+      }
+
+      blocks.read([key]);
+      last.current = key;
+      return true;
+    };
+    const under = (event: PointerEvent): string | undefined =>
+      event.target instanceof HTMLCanvasElement
+        ? blocks.at(event.clientX, event.clientY)
+        : undefined;
+
+    const onPress = (event: PointerEvent): void => {
+      if (event.button !== 0 || card.current?.contains(event.target as Node)) {
         return;
       }
 
-      const key =
-        target instanceof HTMLCanvasElement ? blocks.at(event.clientX, event.clientY) : undefined;
-      const copy = key === undefined ? undefined : blocks.copyOf(key);
-      const other =
-        key === undefined
-          ? undefined
-          : copy
-            ? copyLines(copy.id, 'result')[0]
-            : blocks.of(key)?.line;
-      const name = other && [...names].find(([, line]) => line.id === other.id)?.[0];
+      const key = under(event);
+      const own = key !== undefined && key === blocks.draft?.key;
 
-      if (key === blocks.draft?.key || (name !== undefined && insertRef.current)) {
+      if (own || (key !== undefined && put(key, event.ctrlKey || event.metaKey))) {
         event.preventDefault();
         event.stopPropagation();
-
-        if (key !== blocks.draft?.key && name !== undefined) {
-          insertRef.current?.(name);
-        }
-
+        dragged = own ? undefined : new Set([key]);
         return;
       }
 
       blocks.finish();
     };
-    // The keyboard stays in the field when a press wrote a name
+    const onMove = (event: PointerEvent): void => {
+      if (!dragged) {
+        return;
+      }
+
+      if (event.buttons === 0) {
+        dragged = undefined;
+        return;
+      }
+
+      event.stopPropagation();
+      const key = under(event);
+
+      if (key !== undefined && key !== blocks.draft?.key && !dragged.has(key)) {
+        dragged.add(key);
+        put(key, true);
+      }
+    };
+    const onRelease = (): void => {
+      dragged = undefined;
+    };
+    // The keyboard stays in the field when a press wrote a value
     const onMouse = (event: MouseEvent): void => {
       if (event.target instanceof HTMLCanvasElement && blocks.draft) {
         event.preventDefault();
       }
     };
 
-    window.addEventListener('pointerdown', onPress, { capture: true });
-    window.addEventListener('mousedown', onMouse, { capture: true });
+    const first = { capture: true };
+    window.addEventListener('pointerdown', onPress, first);
+    window.addEventListener('pointermove', onMove, first);
+    window.addEventListener('pointerup', onRelease, first);
+    window.addEventListener('mousedown', onMouse, first);
     return () => {
-      window.removeEventListener('pointerdown', onPress, { capture: true });
-      window.removeEventListener('mousedown', onMouse, { capture: true });
+      window.removeEventListener('pointerdown', onPress, first);
+      window.removeEventListener('pointermove', onMove, first);
+      window.removeEventListener('pointerup', onRelease, first);
+      window.removeEventListener('mousedown', onMouse, first);
     };
-  }, [blocks, card, insertRef, names]);
+  }, [blocks, card, handleRef, names]);
+
+  return last;
+}
+
+// What an arrow key points at while a formula is typed: the nearest box with a value that way, from the one
+// pointed at last or from the block itself
+function usePoint(
+  blocks: BlockEngine['blocks'],
+  names: ReadonlyMap<string, Variable>,
+  last: RefObject<string | undefined>,
+): (way: Way, on: boolean) => string | undefined {
+  return (way, on) => {
+    const from = on ? last.current : blocks.draft?.key;
+    const found = from === undefined ? undefined : blocks.nearest(from, way, names);
+
+    if (found) {
+      last.current = found.key;
+      blocks.read([found.key]);
+    }
+
+    return found?.link;
+  };
 }
 
 // The card typed in over a block: Enter and Escape close it, as leaving it by the keyboard does
@@ -358,16 +461,19 @@ function EditorCard({
 function NameField({
   blocks,
   name,
+  label = 'Name',
   autoFocus = false,
 }: {
   blocks: BlockEngine['blocks'];
   name: string;
+  label?: string;
   autoFocus?: boolean;
 }): ReactElement {
   return (
     <input
       className="block-name"
-      aria-label="Name"
+      aria-label={label}
+      placeholder={`+ ${label}`}
       value={name}
       spellCheck={false}
       autoFocus={autoFocus}
@@ -399,8 +505,8 @@ function CopyEditor({
 }): ReactElement {
   const { blocks } = engine;
   const card = useRef<HTMLDivElement>(null);
-  // The field the keyboard is in takes the name of a block pressed
-  const insertRef = useRef<((name: string) => void) | undefined>(undefined);
+  // The field the keyboard is in takes the box pressed
+  const handleRef = useRef<FieldHandle | undefined>(undefined);
   const [tried, setTried] = useState<ReadonlyMap<number, LineResult>>(new Map());
   const [settled, setSettled] = useState(true);
   // An input each arrow has for itself is the arrows' to give
@@ -420,7 +526,8 @@ function CopyEditor({
     }
   }, [blocks, typed]);
 
-  usePress(blocks, names, card, insertRef);
+  const last = usePress(blocks, names, card, handleRef);
+  const onPoint = usePoint(blocks, names, last);
 
   return (
     <EditorCard blocks={blocks} card={card} label="Calculation">
@@ -429,10 +536,11 @@ function CopyEditor({
         <CopyInput
           key={line.id}
           line={line}
-          value={typed[line.id] ?? inputOf(line)}
+          value={typed[line.id] ?? fieldOf(line)}
           choices={choices}
           autoFocus={at === 0}
-          insertRef={insertRef}
+          handleRef={handleRef}
+          onPoint={onPoint}
           onChange={(input) => {
             blocks.type({ copy: { section, inputs: { ...typed, [line.id]: input } } });
           }}
@@ -458,7 +566,7 @@ function CopyEditor({
             data-error={faulty && settled ? '' : undefined}
             data-test={result?.test === undefined ? undefined : String(result.test)}
           >
-            {line.line ?? line.name}: {faulty && !settled ? '' : (worth(result) ?? '')}
+            {nameOf(line)}: {faulty && !settled ? '' : (worth(result) ?? '')}
           </output>
         );
       })}
@@ -471,7 +579,8 @@ function CopyInput({
   value,
   choices,
   autoFocus,
-  insertRef,
+  handleRef,
+  onPoint,
   result,
   onChange,
   onSettled,
@@ -481,22 +590,17 @@ function CopyInput({
   value: string;
   choices: readonly Choice[];
   autoFocus: boolean;
-  insertRef: RefObject<((name: string) => void) | undefined>;
+  handleRef: RefObject<FieldHandle | undefined>;
+  onPoint: (way: Way, on: boolean) => string | undefined;
   result: LineResult | undefined;
   onChange: (input: string) => void;
   onSettled: (settled: boolean) => void;
   onDone: (kept: boolean) => void;
 }): ReactElement {
-  const own = useRef<((name: string) => void) | undefined>(undefined);
-  const name = line.line ?? line.name;
+  const name = nameOf(line);
 
   return (
-    <div
-      className="block-input"
-      onFocus={() => {
-        insertRef.current = (word) => own.current?.(word);
-      }}
-    >
+    <div className="block-input">
       <span aria-hidden="true">{name}</span>
       <FormulaField
         value={value}
@@ -504,7 +608,8 @@ function CopyInput({
         label={name}
         autoFocus={autoFocus}
         className="block-formula"
-        insertRef={own}
+        handleRef={handleRef}
+        onPoint={onPoint}
         result={result}
         onSettled={onSettled}
         onChange={onChange}
@@ -518,7 +623,123 @@ function CopyInput({
   );
 }
 
-// The name, the formula and what it gives, over the block being typed
+// The ids the product and the sum of what the arrows bring are tried under
+const PRODUCT = NEW_LINE - 1;
+const SUM = NEW_LINE - 2;
+
+// What the arrows of a block bring, first in the list: their product and their sum while nothing is typed yet,
+// with what they give, each value, and their total
+function useArriving(
+  blocks: BlockEngine['blocks'],
+  draft: BlockDraft,
+  names: ReadonlyMap<string, Variable>,
+  page: number,
+): readonly Choice[] {
+  const { key } = draft;
+  const formula = isFormula(draft.input);
+  const start = draft.input.trim() === '=';
+  const found = useMemo(() => blocks.arriving(key, names), [blocks, key, names]);
+  const [tried, setTried] = useState<ReadonlyMap<number, LineResult>>(new Map());
+  const links = found.map(({ link }) => link);
+  const product = links.join(' * ');
+  const sum = links.join(' + ');
+  const several = links.length > 1;
+
+  useEffect(() => {
+    if (formula) {
+      blocks.read(found.map((one) => one.key));
+    }
+  }, [blocks, formula, found]);
+
+  useEffect(() => {
+    if (!start || !several) {
+      return;
+    }
+
+    blocks.attempt(
+      [
+        { id: PRODUCT, input: `= ${product}`, home: page },
+        { id: SUM, input: `= ${sum}`, home: page },
+      ],
+      false,
+      ({ results }) => {
+        setTried(results);
+      },
+    );
+  }, [blocks, page, product, several, start, sum]);
+
+  return useMemo(() => {
+    const all: Choice[] = [];
+    const add = (id: number, written: string, note: string): void => {
+      const worth = tried.get(id)?.text;
+
+      if (worth !== undefined) {
+        all.push({
+          name: asSeen(written).replaceAll(' * ', ' × '),
+          put: ` ${written}`,
+          worth,
+          note,
+          lead: true,
+        });
+      }
+    };
+
+    if (start && several) {
+      add(PRODUCT, product, 'Their product');
+      add(SUM, sum, 'Their sum');
+    }
+
+    for (const { key: from, link } of found) {
+      const name = asSeen(link);
+      const held = blocks.valueOf(from);
+      all.push({
+        name,
+        put: link,
+        note: 'By its arrow',
+        ...(held === undefined || held === name ? {} : { worth: held }),
+        lead: true,
+      });
+    }
+
+    if (found.length > 0) {
+      all.push({ name: 'arriving', note: 'The total of its arrows', lead: true });
+    }
+
+    return all;
+  }, [blocks, found, product, several, start, sum, tried]);
+}
+
+// Where the last press on the board was, down the window: a double click on a title opens the title
+let pressedY = 0;
+
+if (typeof window !== 'undefined') {
+  window.addEventListener(
+    'pointerdown',
+    ({ target, clientY }) => {
+      pressedY = target instanceof HTMLCanvasElement ? clientY : 0;
+    },
+    { capture: true },
+  );
+}
+
+// Whether that press was on the first line a block shows, its lines standing in its middle
+function onTitle({ editor, view, viewport }: BlockEngine, key: string): boolean {
+  const fields = editor.fieldsOf(key);
+  const board = document.querySelector('canvas')?.getBoundingClientRect();
+
+  if (!fields || !board || pressedY === 0) {
+    return false;
+  }
+
+  const at = view.centerY + (pressedY - board.top - viewport.height / 2) / view.scale;
+  const line = (fields.textPx ?? textSizeOf(fields.textSize)) * lineRatio(fields.lineHeight ?? 0);
+  const lines = fields.text.split('\n').length;
+  const top = fields.y + fields.height / 2 - (lines * line) / 2;
+
+  return lines > 1 && at < top + line;
+}
+
+// The title, the formula or the value with its unit, and what it gives, over the block being typed
 function BlockEditor({
   engine,
   draft,
@@ -534,7 +755,7 @@ function BlockEditor({
 }): ReactElement {
   const { blocks } = engine;
   const card = useRef<HTMLDivElement>(null);
-  const insertRef = useRef<((name: string) => void) | undefined>(undefined);
+  const handleRef = useRef<FieldHandle | undefined>(undefined);
   // What it gives, and for what was typed: a fault is only that of what is there now
   const [tried, setTried] = useState<{ input: string; result: LineResult | undefined }>({
     input: draft.input,
@@ -542,12 +763,17 @@ function BlockEditor({
   });
   const [settled, setSettled] = useState(true);
   const id = draft.line?.id ?? NEW_LINE;
-  const { input } = draft;
-  const arrow = isArrowKey(draft.key);
+  const { input, loose, key } = draft;
+  const unit = draft.unit.trim();
+  const typed = typedOf(draft);
+  const arrow = isArrowKey(key);
+  const formula = isFormula(input);
+  const [titled] = useState(() => !arrow && draft.name !== '' && onTitle(engine, key));
   // Nothing typed yet but "=", or a label written by hand
-  const bare = ['', '='].includes(input.trim()) || (arrow && !input.trim().startsWith('='));
+  const bare = ['', '='].includes(input.trim()) || (arrow && !formula);
   const result = bare ? undefined : tried.result;
   const now = tried.input === input;
+  const brick = arrow ? undefined : blocks.idOf(key);
 
   // What it gives as it is typed: the server calculates, nothing is written
   useEffect(() => {
@@ -555,62 +781,146 @@ function BlockEditor({
       return;
     }
 
-    blocks.attempt([{ id, input, ...(id === NEW_LINE ? { home: page } : {}) }], false, (answer) => {
-      setTried({ input, result: answer.results.get(id) });
-    });
-  }, [bare, blocks, id, input, page]);
+    blocks.attempt(
+      [
+        {
+          id,
+          input: typed,
+          ...(id === NEW_LINE ? { home: page } : {}),
+          ...(brick === undefined ? {} : { brick }),
+          ...(formula ? { unit: unit === '' ? null : unit, loose } : {}),
+        },
+      ],
+      false,
+      (answer) => {
+        setTried({ input, result: answer.results.get(id) });
+      },
+    );
+  }, [bare, blocks, brick, formula, id, input, loose, page, typed, unit]);
 
-  usePress(blocks, names, card, insertRef);
+  const last = usePress(blocks, names, card, handleRef);
+  const onPoint = usePoint(blocks, names, last);
+  const arriving = useArriving(blocks, draft, names, page);
+  const proposed = useMemo(() => {
+    const brought = new Set(arriving.map(({ put }) => put));
+    return arriving.length === 0
+      ? choices
+      : [...arriving, ...choices.filter(({ name, put }) => !brought.has(put ?? name))];
+  }, [arriving, choices]);
 
   // A fault waits for a pause
   const faulty = result?.error !== undefined;
   const said = settled && now;
+  // The unit of a result is in its own place, beside its number
+  const shownIn = result?.unit ?? '';
+  const measured = formula && !arrow && !faulty && result?.number !== undefined;
+  const text = result?.text ?? '\u00a0';
+  const gives = faulty
+    ? said
+      ? faultWords(result)
+      : '\u00a0'
+    : measured
+      ? (result.number ?? text)
+      : text;
+  const focus = (what: string): void => {
+    card.current?.querySelector<HTMLInputElement>(what)?.focus();
+  };
+  const unitField = (
+    <UnitField
+      value={draft.unit}
+      natural={formula ? shownIn : ''}
+      onChange={(changed) => {
+        blocks.type({ unit: changed });
+      }}
+      onTab={(back) => {
+        focus(back ? FORMULA : TITLE);
+      }}
+    />
+  );
+  const count = (without: boolean): void => {
+    blocks.type({ loose: without });
+    focus(FORMULA);
+  };
 
   return (
-    <EditorCard blocks={blocks} card={card} label="Formula">
-      {!arrow && <NameField blocks={blocks} name={draft.name} />}
-      <FormulaField
-        value={input}
-        choices={choices}
-        label="Value or formula"
-        autoFocus
-        selectOnFocus={draft.line !== undefined && draft.line.formula === undefined}
-        className="block-formula"
-        insertRef={insertRef}
-        pieces={inked(input, names).map(({ text, rank }) => ({
-          text,
-          colour: rank === undefined ? undefined : nameColour(rank),
-        }))}
-        result={now ? result : undefined}
-        onSettled={setSettled}
-        onChange={(value) => {
-          blocks.type({ input: value });
-        }}
-        onKey={(key, back) => {
-          if (key === 'Tab') {
-            if (back) {
-              card.current?.querySelector<HTMLInputElement>('.block-name')?.focus();
+    <EditorCard blocks={blocks} card={card} label={formula || arrow ? 'Formula' : 'Value'}>
+      {!arrow && <NameField blocks={blocks} name={draft.name} label="Title" autoFocus={titled} />}
+      <div className="block-typed">
+        <FormulaField
+          value={input}
+          choices={proposed}
+          label="Value or formula"
+          autoFocus={!titled}
+          selectOnFocus={draft.line !== undefined && draft.line.formula === undefined}
+          className="block-formula"
+          handleRef={handleRef}
+          onPoint={onPoint}
+          pieces={inked(input, names, (of) => lineOfBrick(of)?.line).map(
+            ({ text: part, rank }) => ({
+              text: part,
+              colour: rank === undefined ? undefined : nameColour(rank),
+            }),
+          )}
+          result={now ? result : undefined}
+          onSettled={setSettled}
+          onChange={(value) => {
+            // A value made a formula leaves its unit
+            blocks.type({ input: value, ...(isFormula(value) && !formula ? { unit: '' } : {}) });
+          }}
+          onKey={(pressed, back) => {
+            if (pressed === 'Tab') {
+              focus(back ? TITLE : UNIT);
+            } else if (pressed === 'Enter') {
+              blocks.finish();
+            } else {
+              blocks.giveUp();
             }
-
-            return;
-          }
-
-          if (key === 'Enter') {
-            blocks.finish();
-          } else {
-            blocks.giveUp();
-          }
-        }}
-      />
-      <output
-        className="block-result"
-        data-error={faulty && said && !result.unfinished ? '' : undefined}
-        data-unfinished={faulty && said && result.unfinished ? '' : undefined}
-        data-test={result?.test === undefined ? undefined : String(result.test)}
-      >
-        {faulty ? (said ? faultWords(result) : '\u00a0') : (result?.text ?? '\u00a0')}
-      </output>
+          }}
+        />
+        {!formula && !arrow && unitField}
+      </div>
+      {(formula || faulty) && (
+        <div className="block-gives">
+          <output
+            className="block-result"
+            data-error={faulty && said && !result.unfinished ? '' : undefined}
+            data-unfinished={faulty && said && result.unfinished ? '' : undefined}
+            data-test={result?.test === undefined ? undefined : String(result.test)}
+          >
+            {gives}
+          </output>
+          {measured && unitField}
+        </div>
+      )}
+      {said && result?.units === true && !loose && (
+        <button
+          type="button"
+          className="block-loose"
+          onClick={() => {
+            count(true);
+          }}
+        >
+          Calculate without units
+        </button>
+      )}
+      {formula && loose && (
+        <button
+          type="button"
+          className="block-loose"
+          title="Take the units into account again"
+          onClick={() => {
+            count(false);
+          }}
+        >
+          Without units ✕
+        </button>
+      )}
       {result?.note !== undefined && now && <small className="block-note">{result.note}</small>}
     </EditorCard>
   );
 }
+
+// The fields of a block's editor that Tab goes between
+const TITLE = '.block-name';
+const FORMULA = '.block-formula input';
+const UNIT = '.vp-unit-field';

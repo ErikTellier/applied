@@ -10,7 +10,7 @@ import type { LineBlock, Variable } from '../../api/variables.js';
 import type { BlockDesk } from '../../board/blocks.js';
 import { namesOn } from '../../board/formula-names.js';
 import { isArrowKey } from '../../board/arrows.js';
-import { boardArrows, boardSections, inputOf } from '../../board/lines.js';
+import { boardArrows, boardSections, fieldOf, nameOf } from '../../board/lines.js';
 import { boardVariables } from '../../board/variables.js';
 import { isVariablesPage } from '../../board/variables-home.js';
 import { Switch } from '../inspector/controls.js';
@@ -60,8 +60,34 @@ export function FormulaSection(props: FormulaSectionProps): ReactElement | null 
   const choices = useMemo(() => choicesOf(names, page, pages), [names, page, pages]);
   const key = desk.selected();
 
-  if (key === undefined || names.size === 0) {
+  if (key === undefined) {
     return null;
+  }
+
+  // Any box may have a title, read by a formula or not (docs/specs/formulas-for-people.md, item 47)
+  const title = desk.titleIn(key);
+  const titleField = title !== undefined && (
+    <section className="line-inspector-section" aria-label="Title">
+      <TypedField
+        key={`title-${key}-${title}`}
+        label="Title"
+        value={title}
+        empties
+        placeholder="None"
+        tip="What formulas read it by"
+        set={(text) => {
+          desk.entitle(key, text);
+        }}
+      />
+    </section>
+  );
+
+  if (names.size === 0) {
+    return title === undefined ? null : (
+      <div className="formula-section" aria-label="Formula" role="group">
+        {titleField}
+      </div>
+    );
   }
 
   const own = { desk, brick: key, lines, names, choices };
@@ -95,6 +121,7 @@ export function FormulaSection(props: FormulaSectionProps): ReactElement | null 
 
   return (
     <div className="formula-section" aria-label="Formula" role="group">
+      {titleField}
       {shown && (
         <Shown
           key={`${key}-${String(shown.line.id)}`}
@@ -146,8 +173,10 @@ function Shown({
   );
   const simplified = useSimplified();
   const known = useMemo(() => byId(lines), [lines]);
-  const own = line.line ?? line.name;
-  const name = (id: number): string => known.get(id)?.line ?? known.get(id)?.name ?? '?';
+  const name = (id: number): string => {
+    const one = known.get(id);
+    return one ? nameOf(one) : '?';
+  };
   const calculated = line.formula !== undefined;
   const go = (id: number): void => {
     desk.go(id);
@@ -169,23 +198,26 @@ function Shown({
       <section className="line-inspector-section" aria-label={kindWords(line)}>
         <h3>{kindWords(line)}</h3>
         <TypedField
-          key={`name-${own}`}
-          label="Name"
-          value={own}
-          set={(text) => {
-            void desk.set([{ key: brick, change: { name: text } }]);
-          }}
-        />
-        <TypedField
-          key={`input-${inputOf(line)}`}
+          key={`input-${fieldOf(line)}`}
           label={calculated ? 'Formula' : 'Value'}
-          value={inputOf(line)}
+          value={fieldOf(line)}
           choices={choices}
           set={(input) => {
             void desk.set([{ key: brick, change: { input } }]);
           }}
         />
         {calculated && <Result result={line.result} name={name} onGo={go} />}
+        {calculated && (line.result?.units === true || line.loose === true) && (
+          <button
+            type="button"
+            className="line-inspector-loose"
+            onClick={() => {
+              void desk.set([{ key: brick, change: { loose: line.loose !== true } }]);
+            }}
+          >
+            {line.loose === true ? 'Without units ✕' : 'Calculate without units'}
+          </button>
+        )}
         {calculated && line.kind === 'number' && (
           <ShownIn
             key={`unit-${line.unit ?? ''}`}
@@ -197,22 +229,26 @@ function Shown({
           />
         )}
       </section>
-      <section className="line-inspector-section" aria-label="Shown in the block">
-        <h3>Shown in the block</h3>
-        <Switch label="Name" value={(block.shown & SHOWN_NAME) !== 0} set={part(SHOWN_NAME)} />
-        {calculated && (
+      {block.plain !== true && (
+        <section className="line-inspector-section" aria-label="Shown in the block">
+          <h3>Shown in the block</h3>
+          {desk.titleIn(brick) !== '' && (
+            <Switch label="Title" value={(block.shown & SHOWN_NAME) !== 0} set={part(SHOWN_NAME)} />
+          )}
+          {calculated && (
+            <Switch
+              label="Formula"
+              value={(block.shown & SHOWN_FORMULA) !== 0}
+              set={part(SHOWN_FORMULA)}
+            />
+          )}
           <Switch
-            label="Formula"
-            value={(block.shown & SHOWN_FORMULA) !== 0}
-            set={part(SHOWN_FORMULA)}
+            label={calculated ? 'Result' : 'Value'}
+            value={(block.shown & SHOWN_RESULT) !== 0}
+            set={part(SHOWN_RESULT)}
           />
-        )}
-        <Switch
-          label={calculated ? 'Result' : 'Value'}
-          value={(block.shown & SHOWN_RESULT) !== 0}
-          set={part(SHOWN_RESULT)}
-        />
-      </section>
+        </section>
+      )}
       {line.kind === 'number' && !calculated && (
         <Tolerance
           line={line}
@@ -250,7 +286,7 @@ function Shown({
       )}
       {calculated && <DependsOn line={line} known={known} name={name} onGo={go} />}
       <UsedBy line={line} lines={lines} pages={pages} name={name} onGo={go} onSelectUses={onUses} />
-      {block.own && places.length > 0 && (
+      {block.own && block.plain !== true && places.length > 0 && (
         <section className="line-inspector-section" aria-label="Kept on">
           <h3>Kept on</h3>
           <label className="formula-field">
@@ -288,7 +324,10 @@ function Follows({
   const watching = lines.find(
     ({ watches }) => id !== undefined && (watches?.includes(id) ?? false),
   );
-  const entries = [...names];
+  // A value without a title is chosen by pointing at it, not in a list
+  const entries = [...names]
+    .filter(([, one]) => one.title !== '' || one.id === line?.id)
+    .map(([name, one]) => [one.title === undefined ? name : nameOf(one), one] as const);
   const tests = entries.filter(([, { kind }]) => kind === 'test');
 
   return (

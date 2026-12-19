@@ -257,6 +257,8 @@ function fakeEngine(): BoardEngine {
       draw: () => undefined,
       select: vi.fn(),
       endsOf: () => undefined,
+      arriving: () => [],
+      inView: () => [],
       hold: vi.fn(),
       release: vi.fn(),
       refresh: vi.fn(),

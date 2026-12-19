@@ -7,6 +7,7 @@ import { useState, type ReactElement } from 'react';
 
 import type { Variable } from '../../api/variables.js';
 import { checkPage } from './line-deps.js';
+import { nameOf } from '../../board/lines.js';
 
 /**
  * PageCheckProps
@@ -52,12 +53,12 @@ export function PageCheck({ lines, onGo }: PageCheckProps): ReactElement {
                   <button
                     type="button"
                     className="line-inspector-name"
-                    title={`Go to ${line.line ?? line.name}`}
+                    title={`Go to ${nameOf(line)}`}
                     onClick={() => {
                       onGo(line.id);
                     }}
                   >
-                    {line.line ?? line.name}
+                    {nameOf(line)}
                   </button>
                   <span>{why}</span>
                 </li>

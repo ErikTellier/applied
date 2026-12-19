@@ -520,3 +520,15 @@
   color: var(--color-muted);
   text-align: right;
 }
+
+.line-inspector-loose {
+  width: auto;
+  margin: 4px 0 0;
+  padding: 2px 8px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-sm);
+  background: none;
+  color: #1d4ed8;
+  font: 400 12px / 18px var(--font-ui);
+  cursor: pointer;
+}

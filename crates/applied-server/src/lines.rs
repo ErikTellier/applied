@@ -338,6 +338,8 @@ struct Known {
     unit: Option<String>,
     chosen: Option<Unit>,
     formula: Option<Formula>,
+    /// Whether it is calculated without units.
+    loose: bool,
 }
 
 /// Engine
@@ -349,6 +351,10 @@ pub struct Engine {
     pub names: Names,
     known: HashMap<i64, Known>,
     gone: HashMap<i64, String>,
+    /// What a line is shown as when that is not its name: "" for a box without a title.
+    titles: HashMap<i64, String>,
+    /// Whether the blocks write their numbers with a comma.
+    pub comma: bool,
     /// The arrows that carry a value, and the totals the blocks read (crate::flows).
     pub flows: crate::flows::Flows,
     /// What each value given may be off by, as typed (crate::cases).
@@ -377,6 +383,18 @@ impl Engine {
     /// Args:    connection
     /// Returns: every number and test of the project, calculated
     pub fn load(connection: &Connection) -> Result<Engine, DbError> {
+        Self::load_typed(connection, None)
+    }
+
+    /// load_typed
+    ///
+    /// Args:    connection; typed: a line and the block it is typed in, when it may read what that block's
+    ///          arrows bring: it may not be a line yet
+    /// Returns: as `load`
+    pub fn load_typed(
+        connection: &Connection,
+        typed: Option<(i64, i64)>,
+    ) -> Result<Engine, DbError> {
         type Row = (
             i64,
             String,
@@ -385,11 +403,13 @@ impl Engine {
             Option<String>,
             Option<String>,
             String,
+            Option<String>,
+            bool,
         );
         let rows: Vec<Row> = connection
             .prepare_cached(
                 "SELECT variable.id, variable.name, variable.kind, variable.number, variable.unit,
-                        variable.formula, coalesce(page.title, '')
+                        variable.formula, coalesce(page.title, ''), variable.title, variable.loose
                  FROM variable LEFT JOIN page ON page.id = variable.home
                  WHERE variable.kind IN (1, 3)",
             )?
@@ -402,6 +422,8 @@ impl Engine {
                     row.get(4)?,
                     row.get(5)?,
                     row.get(6)?,
+                    row.get(7)?,
+                    row.get(8)?,
                 ))
             })?
             .collect::<Result<_, _>>()?;
@@ -411,7 +433,7 @@ impl Engine {
             .collect::<Result<_, _>>()?;
         let entries: Vec<Entry> = rows
             .iter()
-            .map(|(id, name, _, _, _, _, page)| {
+            .map(|(id, name, _, _, _, _, page, _, _)| {
                 let (group, line) = split_name(name);
                 Entry {
                     id: *id,
@@ -433,22 +455,34 @@ impl Engine {
                 )
             })
             .collect();
+        let titles: HashMap<i64, String> = rows
+            .iter()
+            .filter_map(|row| Some((row.0, row.7.clone()?)))
+            .collect();
+        let unnamed = titles
+            .iter()
+            .filter(|(_, title)| title.is_empty())
+            .map(|(id, _)| *id)
+            .collect();
         let mut engine = Engine {
             sheet: Sheet::new(),
-            names: Names::new(entries),
+            names: Names::new(entries).with(crate::boxes::groups(connection)?, unnamed),
             known: HashMap::new(),
             gone,
-            flows: crate::flows::Flows::load(connection)?,
+            titles,
+            comma: crate::boxes::comma(connection)?,
+            flows: crate::flows::Flows::load(connection, typed)?,
             tolerances: crate::cases::tolerances(connection)?,
             copies: copies_of(connection)?,
             rebound: Vec::new(),
         };
 
-        for (id, _, kind, number, unit, formula, _) in rows {
+        for (id, _, kind, number, unit, formula, _, _, loose) in rows {
             let place = places.get(&id).cloned();
             let mut known = Known {
                 place: place.clone(),
                 unit: unit.clone(),
+                loose,
                 ..Known::default()
             };
             let line = match formula {
@@ -457,7 +491,7 @@ impl Engine {
                         page: String::new(),
                         section: None,
                     });
-                    let given = engine.given_formula(id, &stored, &place);
+                    let given = engine.given_formula(connection, id, &stored, &place)?;
                     known.stored = Some(stored);
                     known.chosen = unit
                         .as_deref()
@@ -472,6 +506,7 @@ impl Engine {
                         id,
                         given,
                         chosen: known.chosen.clone(),
+                        loose,
                     }
                 }
                 None => {
@@ -486,6 +521,7 @@ impl Engine {
                         id,
                         given,
                         chosen: None,
+                        loose: false,
                     }
                 }
             };
@@ -500,26 +536,35 @@ impl Engine {
     }
 
     // A formula stored, its names found since bound now; a name still found nowhere says why
-    fn given_formula(&mut self, id: i64, stored: &str, place: &Place) -> Given {
+    fn given_formula(
+        &mut self,
+        connection: &Connection,
+        id: i64,
+        stored: &str,
+        place: &Place,
+    ) -> Result<Given, DbError> {
         let formula = match Formula::read(stored) {
             Ok(formula) => formula,
-            Err(fault) => return Given::Fault(fault),
+            Err(fault) => return Ok(Given::Fault(fault)),
         };
+        let formula = self.flows.with_totals(formula, id);
 
-        if let Ok(settled) = self.flows.with_totals(formula.clone(), id).settle() {
-            return Given::Formula(settled);
+        if let Ok(settled) = formula.clone().settle() {
+            return Ok(Given::Formula(expanded(connection, settled, id)?));
         }
 
-        match bind(&show(&formula, &self.names, place), &self.names, place).and_then(|bound| {
-            let settled = self.flows.with_totals(bound.clone(), id).settle()?;
-            Ok((bound, settled))
-        }) {
-            Ok((bound, settled)) => {
-                self.rebound.push((id, bound.stored()));
-                Given::Formula(settled)
-            }
-            Err(fault) => Given::Fault(fault),
-        }
+        Ok(
+            match bind(&show(&formula, &self.names, place), &self.names, place).and_then(|bound| {
+                let settled = self.flows.with_totals(bound.clone(), id).settle()?;
+                Ok((bound, settled))
+            }) {
+                Ok((bound, settled)) => {
+                    self.rebound.push((id, bound.stored()));
+                    Given::Formula(expanded(connection, settled, id)?)
+                }
+                Err(fault) => Given::Fault(fault),
+            },
+        )
     }
 
     /// Where a line is, for the names its formula reads.
@@ -557,6 +602,54 @@ impl Engine {
             .unwrap_or_else(|| format!("{{{id}}}"))
     }
 
+    /// What the blocks and the formulas show a line as: its title, "" for a box without one.
+    pub fn title(&self, id: i64) -> String {
+        self.titles
+            .get(&id)
+            .cloned()
+            .unwrap_or_else(|| self.name(id))
+    }
+
+    /// called
+    ///
+    /// Args:    id: a line; results: a trial's, by the lines' ids
+    /// Returns: its title, or what it is worth when it has none: "12 kg"
+    pub fn called(&self, id: i64, results: &serde_json::Map<String, Value>) -> String {
+        let title = self.title(id);
+
+        if !title.is_empty() {
+            return title;
+        }
+
+        let key = id.to_string();
+        let known;
+        let result = match results.get(&key) {
+            Some(result) => result,
+            None => {
+                known = self.sheet.outcome(id).map_or(Value::Null, |outcome| {
+                    self.outcome_json(
+                        outcome,
+                        self.known.get(&id).and_then(|known| known.chosen.as_ref()),
+                    )
+                });
+                &known
+            }
+        };
+
+        match result.get("text").and_then(Value::as_str) {
+            Some(text) => text.to_owned(),
+            None => "?".to_owned(),
+        }
+    }
+
+    // A line as an error names it
+    fn told(&self, id: i64) -> String {
+        match self.title(id) {
+            title if title.is_empty() => "a box without a title".to_owned(),
+            title => title,
+        }
+    }
+
     /// Whether a line is one of the project's numbers and tests.
     pub fn knows(&self, id: i64) -> bool {
         self.known.contains_key(&id)
@@ -564,24 +657,63 @@ impl Engine {
 
     /// formula_toned
     ///
-    /// Args:    id: a line; name: what each name it reads is written as, a block's in colour
-    /// Returns: its formula as `formula_text`, its names written so; None for a value given
-    pub fn formula_toned(&self, id: i64, name: &dyn Fn(&str) -> String) -> Option<String> {
+    /// Args:    id: a line; results: a trial's, by the lines' ids; name: what each name it reads is written
+    ///          as, a block's in colour
+    /// Returns: its formula as a person types it, a box without a title by its value; None for a value given
+    pub fn formula_toned(
+        &self,
+        id: i64,
+        results: &serde_json::Map<String, Value>,
+        name: &dyn Fn(&str) -> String,
+    ) -> Option<String> {
+        self.written(id, &|read, place| {
+            name(&match self.titles.get(&read) {
+                Some(_) => self.called(read, results),
+                None => self.spell(read, place),
+            })
+        })
+    }
+
+    /// typed_text
+    ///
+    /// Args:    id: a line
+    /// Returns: its formula as its field shows it to be changed: as a person types it, a line whose title is
+    ///          not its name written as a piece that keeps which one it is
+    pub fn typed_text(&self, id: i64) -> Option<String> {
+        self.written(id, &|read, place| match self.titles.get(&read) {
+            Some(_) => applied_formulas::lex::piece(read, &self.called(read, &Default::default())),
+            None => self.spell(read, place),
+        })
+    }
+
+    // A line's name from a place, a deleted one's by its last
+    fn spell(&self, id: i64, place: &Place) -> String {
+        self.names
+            .spell(id, place)
+            .unwrap_or_else(|| applied_formulas::parse::name_text(&self.name(id)))
+    }
+
+    // A line's formula, its names written one way
+    fn written(&self, id: i64, name: &dyn Fn(i64, &Place) -> String) -> Option<String> {
         let known = self.known.get(&id)?;
         let stored = known.stored.as_ref()?;
         let place = known.place.as_ref()?;
 
         Some(match Formula::read(stored) {
-            Ok(formula) => formula.write(&|read| {
-                name(
-                    &self
-                        .names
-                        .spell(read, place)
-                        .unwrap_or_else(|| applied_formulas::parse::name_text(&self.name(read))),
-                )
+            Ok(formula) => formula.written(&applied_formulas::Spelling {
+                line: &|read| name(read, place),
+                group: &|group| self.spell_group(group, place),
+                typed: true,
             }),
             Err(_) => stored.clone(),
         })
+    }
+
+    // A section's or a frame's title, from a place
+    fn spell_group(&self, group: applied_formulas::Group, place: &Place) -> String {
+        self.names
+            .spell_group(group, place)
+            .unwrap_or_else(|| "'a group that is no more'".to_owned())
     }
 
     /// The unit a line's number is in, "" for none.
@@ -608,10 +740,10 @@ impl Engine {
 
     // A formula with names, a deleted line's by its last name
     fn spelled(&self, formula: &Formula, place: &Place) -> String {
-        formula.write(&|id| {
-            self.names
-                .spell(id, place)
-                .unwrap_or_else(|| applied_formulas::parse::name_text(&self.name(id)))
+        formula.written(&applied_formulas::Spelling {
+            line: &|id| self.spell(id, place),
+            group: &|group| self.spell_group(group, place),
+            typed: false,
         })
     }
 
@@ -641,6 +773,11 @@ impl Engine {
                     }
                     Worth::Number(quantity) => {
                         value["value"] = json!(shown_number(quantity, chosen));
+
+                        // Its unit could not be followed: the number is the SI's
+                        if quantity.loose {
+                            value["loose"] = json!(true);
+                        }
                     }
                 }
 
@@ -662,7 +799,7 @@ impl Engine {
                     _ => None,
                 };
                 let fault = written.as_ref().unwrap_or(fault);
-                let mut value = json!({ "error": fault.words(&|id| self.name(id)) });
+                let mut value = json!({ "error": fault.words(&|id| self.told(id)) });
 
                 // Still being typed: not an error yet
                 if fault.unfinished() {
@@ -682,6 +819,8 @@ impl Engine {
                     Fault::Waits(id) => value["waits"] = json!(id),
                     Fault::Loop(ids) => value["loop"] = json!(ids),
                     Fault::Unreadable { start, end, .. } => value["at"] = json!([start, end]),
+                    // "Calculate without units" is offered beside it
+                    Fault::Units { .. } | Fault::ChosenUnit { .. } => value["units"] = json!(true),
                     _ => {}
                 }
 
@@ -703,6 +842,17 @@ impl Engine {
     /// Returns: as `result`
     pub fn result_in(&self, sheet: &Sheet, id: i64, tolerances: &HashMap<i64, f64>) -> Value {
         let chosen = self.known.get(&id).and_then(|known| known.chosen.as_ref());
+        self.result_as(sheet, id, chosen, tolerances)
+    }
+
+    // As result_in, in the unit given
+    fn result_as(
+        &self,
+        sheet: &Sheet,
+        id: i64,
+        chosen: Option<&Unit>,
+        tolerances: &HashMap<i64, f64>,
+    ) -> Value {
         let Some(outcome) = sheet.outcome(id) else {
             return Value::Null;
         };
@@ -721,7 +871,7 @@ impl Engine {
             && !tolerances.is_empty()
             && let Some(doubt) = applied_formulas::doubt::doubt(sheet, id, tolerances)
         {
-            crate::cases::tell_doubt(&doubt, chosen, &|id| self.name(id), sheet, &mut value);
+            crate::cases::tell_doubt(&doubt, chosen, &|id| self.told(id), sheet, &mut value);
         }
 
         value
@@ -802,8 +952,15 @@ impl Engine {
     }
 
     // The line the engine takes for a value or a formula as typed, its names bound from a place
-    fn line_at(&self, id: i64, input: &str, place: &Place) -> Result<Line, String> {
+    fn line_at(
+        &self,
+        id: i64,
+        input: &str,
+        place: &Place,
+        holds: &Holds<'_>,
+    ) -> Result<Line, String> {
         let chosen = self.known.get(&id).and_then(|known| known.chosen.clone());
+        let loose = self.known.get(&id).is_some_and(|known| known.loose);
 
         match read_input(input) {
             Input::Number { value, unit } => {
@@ -819,7 +976,9 @@ impl Engine {
                     Ok(formula) => Line {
                         id,
                         given: match formula.clone().settle() {
-                            Ok(formula) => Given::Formula(formula),
+                            Ok(formula) => {
+                                Given::Formula(formula.expand(&|group| holds(group, id)))
+                            }
                             // Said with the name it looks like
                             Err(fault) => Given::Fault(
                                 bind_typed(&text, &self.names, place, true)
@@ -828,11 +987,13 @@ impl Engine {
                             ),
                         },
                         chosen,
+                        loose,
                     },
                     Err(fault) => Line {
                         id,
                         given: Given::Fault(fault),
                         chosen,
+                        loose,
                     },
                 },
             ),
@@ -859,14 +1020,22 @@ impl Engine {
 
     /// trial
     ///
-    /// Args:    lines: `[{ id, input }]`, values or formulas being typed or dragged; `{ id, input, page }`
+    /// Args:    lines: `[{ id, input }]`, values or formulas being typed or dragged, with the `unit` of the
+    ///          result and `loose` when they change too; `{ id, input, page }`
     ///          for one not made yet, under an id of the caller's that is no line's, read from the page
     ///          of that title; `block: true` for one typed in a block, where "Area = 12 * 3" gives a name
-    ///          shown: the lines some block shows
+    ///          shown: the lines some block shows; holds: the values of a section or a frame
     /// Returns: the results of the lines given and of those they change; nothing is written
-    pub fn trial(&self, lines: &[Value], shown: &HashSet<i64>) -> Result<Tried, String> {
+    pub fn trial(
+        &self,
+        lines: &[Value],
+        shown: &HashSet<i64>,
+        holds: &Holds<'_>,
+    ) -> Result<Tried, String> {
         let mut given = Vec::new();
         let mut ids = Vec::new();
+        // The units tried, in place of those the lines have
+        let mut units: HashMap<i64, Option<Unit>> = HashMap::new();
 
         for (at, entry) in lines.iter().enumerate() {
             let id = entry
@@ -888,7 +1057,19 @@ impl Engine {
                 .then(|| self.titled(id, input, &place))
                 .flatten();
             let read = titled.map_or_else(|| input.to_owned(), |(_, rest)| format!("= {rest}"));
-            let mut line = self.line_at(id, &read, &place)?;
+            let mut line = self.line_at(id, &read, &place, holds)?;
+
+            // Its unit and whether units count, as they are being changed too
+            if let Some(unit) = entry.get("unit") {
+                line.chosen = unit
+                    .as_str()
+                    .and_then(|unit| Unit::read(unit).ok().flatten());
+                units.insert(id, line.chosen.clone());
+            }
+
+            if let Some(loose) = entry.get("loose").and_then(Value::as_bool) {
+                line.loose = loose;
+            }
 
             // Where the fault is in what was typed, whose end is what was read
             if let Given::Fault(Fault::Unreadable { start, end, .. }) = &mut line.given {
@@ -967,6 +1148,11 @@ impl Engine {
         let mut results = String::from("{");
         let mut on_blocks = serde_json::Map::new();
 
+        let chosen_of = |id: i64| match units.get(&id) {
+            Some(tried) => tried.as_ref(),
+            None => self.known.get(&id).and_then(|known| known.chosen.as_ref()),
+        };
+
         for id in changed.into_iter().filter(|id| *id > 0 || ids.contains(id)) {
             let Some(outcome) = sheet.outcome(id) else {
                 continue;
@@ -979,11 +1165,12 @@ impl Engine {
             let _ = write!(results, "\"{id}\":");
 
             if let Ok(Worth::Number(quantity)) = outcome
+                && !quantity.loose
                 && tolerances.is_empty()
                 && !notes.contains_key(&id)
                 && !shown.contains(&id)
             {
-                let chosen = self.known.get(&id).and_then(|known| known.chosen.as_ref());
+                let chosen = chosen_of(id);
                 // Its unit found once for both; neither figures nor units' symbols need escaping
                 let found;
                 let chosen = match chosen {
@@ -1003,7 +1190,7 @@ impl Engine {
                     json!(shown_number(quantity, chosen))
                 );
             } else {
-                let mut result = self.result_in(&sheet, id, &tolerances);
+                let mut result = self.result_as(&sheet, id, chosen_of(id), &tolerances);
 
                 if let Some(note) = notes.get(&id) {
                     result["note"] = json!(note);
@@ -1076,6 +1263,7 @@ impl Engine {
                 id: LIMIT_LINE,
                 given: Given::Formula(limit.clone()),
                 chosen: None,
+                loose: false,
             });
         }
 
@@ -1130,6 +1318,24 @@ impl Engine {
             }
         })
     }
+}
+
+/// What a section or a frame holds for the line that reads it.
+pub type Holds<'a> = dyn Fn(applied_formulas::Group, i64) -> Vec<Node> + 'a;
+
+// A formula with the values of its sections and frames in their place
+fn expanded(connection: &Connection, formula: Formula, line: i64) -> Result<Formula, DbError> {
+    let mut holds = HashMap::new();
+
+    for group in formula.groups() {
+        holds.insert(group, crate::boxes::held(connection, group, line)?);
+    }
+
+    if holds.is_empty() {
+        return Ok(formula);
+    }
+
+    Ok(formula.expand(&|group| holds.get(&group).cloned().unwrap_or_default()))
 }
 
 // The most lines a trial says the range of
@@ -1224,11 +1430,13 @@ const READ: &[&str] = &[
     "SELECT variable.id, variable.name, variable.kind,
             CASE WHEN variable.formula IS NULL THEN variable.number END,
             variable.unit, variable.formula, page.title, variable.tolerance, variable.given,
-            variable.per_arrow, variable.source, variable.section, variable.part
+            variable.per_arrow, variable.source, variable.section, variable.part, variable.title,
+            variable.loose
      FROM variable LEFT JOIN page ON page.id = variable.home
      WHERE variable.kind IN (1, 3) ORDER BY variable.id",
     "SELECT id, name FROM variable_deleted ORDER BY id",
-    "SELECT id, calculation, copy_of FROM variable_section ORDER BY id",
+    "SELECT id, calculation, copy_of, title FROM variable_section ORDER BY id",
+    "SELECT comma FROM board",
     "SELECT brick, line, own, section, gone IS NULL FROM brick_formula ORDER BY brick",
     "SELECT arrow, line, gone IS NULL FROM arrow_formula ORDER BY arrow",
     "SELECT arrow, source, input FROM arrow_input ORDER BY arrow, source",
@@ -1272,6 +1480,16 @@ pub fn digest(connection: &Connection) -> Result<u64, DbError> {
 
         // Where a list ends, so that a row moved from one to the next is seen
         u8::MAX.hash(&mut hasher);
+    }
+
+    // The frames by their titles, and what those read whole hold
+    for one in crate::boxes::groups(connection)? {
+        (one.group, one.title, one.page).hash(&mut hasher);
+    }
+
+    for id in crate::boxes::frames_read(connection)? {
+        let group = applied_formulas::Group { frame: true, id };
+        format!("{:?}", crate::boxes::held(connection, group, 0)?).hash(&mut hasher);
     }
 
     Ok(hasher.finish())

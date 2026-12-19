@@ -3,6 +3,8 @@
 // taking one writes; and the function the caret is in, with the value being typed.
 import type { Variable } from '../../api/variables.js';
 import { commaSeparates } from '../../api/typed-numbers.js';
+import { masked, pieceOf } from '../../board/formula-pieces.js';
+import { nameOf } from '../../board/lines.js';
 
 /**
  * Called
@@ -78,6 +80,10 @@ export interface Choice {
   worth?: string | undefined;
   note?: string | undefined;
   page?: string | undefined;
+  /** What taking it writes, when not its name: the piece of a value told apart by what it shows. */
+  put?: string;
+  /** What the arrows bring: before all the others, in the order given. */
+  lead?: boolean;
 }
 
 /** A row of the list: a name, or a function. */
@@ -109,6 +115,15 @@ const nameRest = (c: string): boolean => /[\p{L}\p{N}_.]/u.test(c);
 
 // Where a value is expected: at the start of a formula, after an operation, a bracket, a separator
 const EXPECTS = /(?:[=+\-−*×·/÷^(;<>≤≥]|,\s|(?:^|[^\p{L}\p{N}_])(?:and|or|not))\s*$/u;
+
+/**
+ * expectsValue
+ *
+ * Args:    text: what is typed; caret: where the caret is
+ * Returns: whether a value is to come there, in a formula: what a press or an arrow key points at
+ */
+export const expectsValue = (text: string, caret: number): boolean =>
+  text.includes('=') && EXPECTS.test(masked(text).slice(0, caret));
 
 // The names last taken, the latest first, kept from one opening to the next
 const RECENT_KEY = 'applied.formula-names';
@@ -173,14 +188,15 @@ function fit(name: string, word: string): number | undefined {
 /**
  * proposals
  *
- * Args:    text: what is typed; caret: where the caret is; choices: the names that may be read, this
+ * Args:    typed: what is; caret: where the caret is; choices: the names that may be read, this
  *          page's first
  * Returns: the rows for the word the caret ends: this page's names, the functions, the other pages'
  *          names, each group with those that start so, then those with a word that does, then those that
  *          hold it, the last used first; a name of several words from any of its spaces ("Copper pl").
  *          With no word, where a value is expected, this page's names alone
  */
-export function proposals(text: string, caret: number, choices: readonly Choice[]): Proposal {
+export function proposals(typed: string, caret: number, choices: readonly Choice[]): Proposal {
+  const text = masked(typed);
   let start = caret;
 
   while (start > 0 && nameRest(text[start - 1] ?? '')) {
@@ -192,6 +208,7 @@ export function proposals(text: string, caret: number, choices: readonly Choice[
   const none: Proposal = { rows: [], start, end: caret, ready: false };
   const ranks = new Map(recents().map((name, at) => [name, at]));
   const byUse = (a: Row, b: Row): number =>
+    Number(b.lead === true) - Number(a.lead === true) ||
     (ranks.get(a.name) ?? RECENT) - (ranks.get(b.name) ?? RECENT);
 
   if (word === '') {
@@ -223,12 +240,12 @@ export function proposals(text: string, caret: number, choices: readonly Choice[
     return none;
   }
 
-  const typed = text.slice(from, caret);
-  const wanted = typed.toLowerCase();
+  const name = text.slice(from, caret);
+  const wanted = name.toLowerCase();
   // The word after a number may be its unit: "0.5 s" is no function, and "10 min" no name yet
   const afterNumber = /(?:^|[^\p{L}\p{N}_.])[0-9][0-9.,]*\s*$/u.test(text.slice(0, from));
 
-  if (afterNumber && typed.length < AFTER_NUMBER_FROM) {
+  if (afterNumber && name.length < AFTER_NUMBER_FROM) {
     return none;
   }
 
@@ -240,7 +257,7 @@ export function proposals(text: string, caret: number, choices: readonly Choice[
     const fits = fit(lower[at] ?? '', wanted);
 
     if (fits !== undefined) {
-      whole ||= choice.name === typed;
+      whole ||= choice.name === name && choice.put === undefined;
       (choice.page === undefined ? own : others)[fits]?.push(choice);
     }
   }
@@ -264,7 +281,7 @@ export function proposals(text: string, caret: number, choices: readonly Choice[
 
   // The name as it is typed first: nothing is to be taken, unless the word goes on
   if (whole) {
-    rows.sort((a, b) => Number(b.name === typed) - Number(a.name === typed));
+    rows.sort((a, b) => Number(b.name === name) - Number(a.name === name));
   }
 
   return whole && rows.length === 1
@@ -286,7 +303,7 @@ export function applyProposal(
 ): { text: string; caret: number } {
   const after = text.slice(place.end);
   const opened = row.isFunction === true && after.startsWith('(');
-  const put = row.isFunction === true && !opened ? `${row.name}(` : row.name;
+  const put = row.isFunction === true && !opened ? `${row.name}(` : (row.put ?? row.name);
 
   return {
     text: text.slice(0, place.start) + put + after,
@@ -303,11 +320,12 @@ export interface Inside {
 /**
  * callAt
  *
- * Args:    text: a formula as typed; caret: where the caret is; commas: whether a comma between two
+ * Args:    typed: a formula; caret: where the caret is; commas: whether a comma between two
  *          digits separates values on this PC
  * Returns: the function whose brackets the caret is in; undefined for none, or brackets that only group
  */
-export function callAt(text: string, caret: number, commas = commaSeparates): Inside | undefined {
+export function callAt(typed: string, caret: number, commas = commaSeparates): Inside | undefined {
+  const text = masked(typed);
   const open: { of: Called | undefined; value: number }[] = [];
   let word = '';
   let quoted = false;
@@ -359,7 +377,7 @@ export function callAt(text: string, caret: number, commas = commaSeparates): In
  *
  * Args:    names: those that may be read, with their lines (namesOn); home: the page typed on; pages: the
  *          project's
- * Returns: each as the list shows it
+ * Returns: each as the list shows it; a value without a title is in none, it is pressed or pointed at
  */
 export function choicesOf(
   names: ReadonlyMap<string, Variable>,
@@ -368,10 +386,17 @@ export function choicesOf(
 ): Choice[] {
   const titles = new Map(pages.map(({ id, title }) => [id, title]));
 
-  return [...names].map(([name, line]) => ({
-    name,
-    worth: line.result?.text ?? line.input,
-    note: line.note,
-    page: line.home === home ? undefined : titles.get(line.home ?? -1),
-  }));
+  return [...names].flatMap(([name, line]) =>
+    line.title === ''
+      ? []
+      : [
+          {
+            name: line.title ?? name,
+            ...(line.title === undefined ? {} : { put: pieceOf('line', line.id, nameOf(line)) }),
+            worth: line.result?.text ?? line.input,
+            note: line.note,
+            page: line.home === home ? undefined : titles.get(line.home ?? -1),
+          },
+        ],
+  );
 }

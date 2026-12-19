@@ -313,6 +313,19 @@ impl Unit {
         text
     }
 
+    /// typed_text
+    ///
+    /// Returns: the unit as a person types it after a number and typed.rs reads it: "m/s", "/min"; one that
+    ///          divides by several as `formula_text`
+    pub fn typed_text(&self) -> String {
+        let (over, under) = self.halves();
+
+        match under.as_slice() {
+            [one] => format!("{}/{one}", over.join("·")),
+            _ => self.formula_text(),
+        }
+    }
+
     // The symbols with a positive power, then those with a negative one, each with its power
     fn halves(&self) -> (Vec<String>, Vec<String>) {
         let written = |sign: i8| -> Vec<String> {
@@ -673,4 +686,43 @@ pub(crate) fn read_at(
     }
 
     Ok(Some((unit, end)))
+}
+
+/// under_at
+///
+/// Args:    chars, start: a formula typed and where its number, or its unit, ends; over: the unit read there
+/// Returns: the unit divided by the one right after a "/", "/s" in "3 m/s" and "/min" in "180 /min"; that
+///          symbol; and where it ends. None when no unit follows the "/" without a space
+pub(crate) fn under_at(
+    chars: &[char],
+    start: usize,
+    over: Option<&Unit>,
+) -> Option<(Unit, String, usize)> {
+    let mut at = start;
+
+    // "180 /min" has a space before it; "3 m /s" divides by a name
+    while over.is_none() && chars.get(at).is_some_and(|c| c.is_whitespace()) {
+        at += 1;
+    }
+
+    if chars.get(at) != Some(&'/') {
+        return None;
+    }
+
+    let from = at + 1;
+    let after = word_end(chars, from, false);
+    let name: String = chars.get(from..after)?.iter().collect();
+    let (known, prefix) = find(&name)?;
+    let (halves, after) = power_at(chars, after).unwrap_or((2, after));
+
+    // "3 m/min(a; b)" calls a function
+    if chars.get(after) == Some(&'(') {
+        return None;
+    }
+
+    let one = Unit::one();
+    let unit = over
+        .unwrap_or(&one)
+        .times(&Unit::of(known, prefix), -halves)?;
+    Some((unit, name, after))
 }

@@ -1,7 +1,13 @@
 // What a person types (docs/specs/formulas-for-people.md, items 18 to 25): each row is a formula as typed
 // and how it is written back, which says how it was read. And what the strict reader took is read the same.
 
-use applied_formulas::{Entry, Formula, Names, Place, Sheet, bind_typed, typed};
+use std::collections::HashSet;
+
+use applied_formulas::lex::piece;
+use applied_formulas::parse::{Node, Ref};
+use applied_formulas::{
+    Entry, Formula, Group, Names, Place, Sheet, Spelling, Titled, bind_typed, typed,
+};
 
 fn names() -> Names {
     let line = |id: i64, name: &str, page: &str, section: Option<&str>| Entry {
@@ -27,7 +33,26 @@ fn names() -> Names {
         line(13, "R", "Two", None),
         line(14, "r", "Two", None),
         line(15, "I", "Here", None),
+        line(16, "Block 1", "Here", None),
     ])
+    .with(
+        vec![
+            Titled {
+                group: Group { frame: true, id: 7 },
+                title: "Fixed costs".to_owned(),
+                page: "Here".to_owned(),
+            },
+            Titled {
+                group: Group {
+                    frame: false,
+                    id: 8,
+                },
+                title: "Tube".to_owned(),
+                page: "Arm".to_owned(),
+            },
+        ],
+        HashSet::from([16]),
+    )
 }
 
 fn here() -> Place {
@@ -58,6 +83,7 @@ fn worth(text: &str) -> String {
         id: 1,
         given: applied_formulas::Given::Formula(formula),
         chosen: None,
+        loose: false,
     });
     sheet.calculate();
 
@@ -221,6 +247,90 @@ fn what_they_are_worth() {
     ] {
         assert_eq!(worth(typed), shown, "{typed}");
     }
+}
+
+#[test]
+fn units_are_typed_as_they_are_written() {
+    for (typed, read) in [
+        ("3 m/s", "3 m per s"),
+        ("3 m/s^2 * 2", "3 m per s² * 2"),
+        ("180 /min", "180 per min"),
+        ("180/min", "180 per min"),
+        ("12 kN/m + 1", "12 kN per m + 1"),
+        ("3 m / s", "3 m / s"),
+        ("1/m", "1 / m"),
+        // n is a name here, and A one that a number is multiplied by
+        ("12 /n", "12 / n"),
+        ("3 m/n", "3 m / n"),
+        ("180 per min", "180 per min"),
+    ] {
+        assert_eq!(back(typed), read, "{typed}");
+    }
+}
+
+#[test]
+fn a_piece_stands_for_its_line() {
+    let twelve = piece(16, "12");
+    let stored = |text: &str| {
+        bind_typed(text, &names(), &here(), true)
+            .unwrap_or_else(|fault| panic!("{}", fault.plain()))
+            .stored()
+    };
+
+    assert_eq!(stored(&format!("{twelve} * 3")), "{16} * 3");
+    assert_eq!(stored(&format!("2{twelve}{twelve}")), "2 * {16} * {16}");
+    assert_eq!(stored(&format!("max({twelve};A)")), "max({16}, {4})");
+    assert_eq!(stored(&piece(4_000_000_001, "Width")), "{4000000001}");
+    // Cut in two by what edits it, it is an error and never another line
+    assert!(bind_typed(&twelve[..9], &names(), &here(), true).is_err());
+    // Nobody named it so: not proposed for a slip
+    assert_eq!(
+        bind_typed("Block 2", &names(), &here(), true)
+            .expect_err("none")
+            .near(),
+        None
+    );
+}
+
+#[test]
+fn a_section_or_a_frame_stands_for_its_values() {
+    let bound =
+        |text: &str| bind_typed(text, &names(), &here(), true).map_err(|fault| fault.plain());
+    let formula = bound("sum(fixed costs) + max(Arm.Tube; 2)").expect("read");
+    assert_eq!(formula.stored(), "sum({f7}) + max({s8}, 2)");
+    assert_eq!(
+        Formula::read(&formula.stored()).expect("stored").stored(),
+        formula.stored()
+    );
+    assert_eq!(
+        formula
+            .expand(&|group| if group.frame {
+                vec![Node::Ref(Ref::Id(4)), Node::Ref(Ref::Id(5))]
+            } else {
+                vec![]
+            })
+            .stored(),
+        "sum({4}, {5}) + max(2)"
+    );
+    assert_eq!(
+        bound("sum(Tube)")
+            .expect("read")
+            .expand(&|_| Vec::new())
+            .stored(),
+        "-0"
+    );
+}
+
+#[test]
+fn a_formula_is_shown_as_it_is_typed() {
+    let names = names();
+    let formula = bind_typed("MAX(A;2,5;3)*12 kN/m", &names, &here(), true).expect("read");
+    let shown = formula.written(&Spelling {
+        line: &|id| names.spell(id, &here()).unwrap_or_default(),
+        group: &|group| names.spell_group(group, &here()).unwrap_or_default(),
+        typed: true,
+    });
+    assert_eq!(shown, "max(A; 2; 5; 3) * 12 kN/m");
 }
 
 #[test]

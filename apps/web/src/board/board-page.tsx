@@ -358,12 +358,17 @@ function BlockSlot({
   const { blocks } = engine;
   const draft = useSyncExternalStore(blocks.subscribe, blocks.get);
   const some = useSyncExternalStore(subscribeVariables, hasBlocks);
+  // A box selected alone may be given a title (docs/specs/formulas-for-people.md, item 47)
+  const box = useSyncExternalStore(engine.inspector.subscribe, () => {
+    const key = blocks.selected();
+    return key !== undefined && blocks.titleIn(key) !== undefined;
+  });
 
   useEffect(() => {
     blocks.loadedBy(blocksCode.load);
   }, [blocks]);
 
-  return draft || some ? (
+  return draft || some || box ? (
     <blocksCode.Slot engine={engine} hidden={hidden} page={page} pages={pages} />
   ) : null;
 }
@@ -1414,7 +1419,7 @@ function Shell({
                   selectionColours={<ColoursSection selection />}
                   formula={
                     // Waited for alone: the inspector stays, and the board beside it with it
-                    calculates && (
+                    (calculates || engine.blocks.selected() !== undefined) && (
                       <Suspense fallback={null}>
                         <FormulaSection
                           desk={engine.blocks}

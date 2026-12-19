@@ -10,9 +10,9 @@ use std::sync::Arc;
 
 use crate::fault::{BAR_OPEN, ENDS_SOON, Fault, MAX_BRACKETS, MAX_CHARS};
 pub use crate::lex::Cmp;
-use crate::lex::{Token, token};
+use crate::lex::{Token, is_unseen, token};
 use crate::typed::{Called, Typing};
-use crate::unit::{Held, UnitFault, read_at};
+use crate::unit::{Held, UnitFault, read_at, under_at};
 
 // How deep signs may be put one in another (a minus of a minus…), past the brackets' own limit
 const MAX_NESTING: usize = 256;
@@ -142,6 +142,23 @@ impl Const {
     }
 }
 
+/// Group
+///
+/// Usage:  every value that a section of a page or a frame of a whiteboard holds, "sum(Costs)": one added
+///         there later counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Group {
+    pub frame: bool,
+    pub id: i64,
+}
+
+impl Group {
+    /// As a formula is stored.
+    pub fn stored(self) -> String {
+        format!("{{{}{}}}", if self.frame { 'f' } else { 's' }, self.id)
+    }
+}
+
 /// What a name in a formula stands for.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Ref {
@@ -149,6 +166,8 @@ pub enum Ref {
     Name(Vec<String>),
     /// A line, as stored.
     Id(i64),
+    /// The values of a section or of a frame.
+    Group(Group),
     /// The letter of a range around it.
     Local(String),
     Const(Const),
@@ -214,7 +233,10 @@ impl Formula {
     pub(crate) fn read_with(text: &str, typed: Option<Typing<'_>>) -> Result<Formula, Fault> {
         let chars: Vec<char> = text.chars().collect();
 
-        if chars.len() > MAX_CHARS {
+        // What a piece hides is not typed
+        let hidden = chars.iter().filter(|c| is_unseen(**c)).count();
+
+        if chars.len() - hidden > MAX_CHARS || hidden > MAX_CHARS * 10 {
             return Err(unreadable(
                 "A formula has 1 000 characters at most",
                 MAX_CHARS,
@@ -356,20 +378,120 @@ impl Formula {
     /// Args:    spell: how a line is written by its id: "{12}" to store, its name to show
     /// Returns: the formula as text, with no more brackets than needed
     pub fn write(&self, spell: &dyn Fn(i64) -> String) -> String {
+        self.written(&Spelling {
+            line: spell,
+            group: &Group::stored,
+            typed: false,
+        })
+    }
+
+    /// written
+    ///
+    /// Args:    spelling: how its lines and groups are written, and whether as a person types it: "; "
+    ///          between values, "3 m/s" for "3 m per s"
+    /// Returns: the formula as text
+    pub fn written(&self, spelling: &Spelling<'_>) -> String {
         let mut out = String::new();
-        write(&self.root, &mut out, spell);
+        write(&self.root, &mut out, spelling);
 
         if let Some(over) = &self.over {
-            out.push_str(", ");
-            write_range(over, &mut out, spell);
+            out.push_str(spelling.between());
+            write_range(over, &mut out, spelling);
         }
 
         out
     }
 
+    /// expand
+    ///
+    /// Args:    holds: the values a section or a frame holds
+    /// Returns: the formula with each group in a function changed for its values, to be calculated
+    pub fn expand(mut self, holds: &dyn Fn(Group) -> Vec<Node>) -> Formula {
+        expand(&mut self.root, holds);
+
+        if let Some(over) = &mut self.over {
+            expand(&mut over.from, holds);
+            expand(&mut over.to, holds);
+        }
+
+        self
+    }
+
+    /// The sections and frames whose values it reads.
+    pub fn groups(&self) -> Vec<Group> {
+        let mut groups = Vec::new();
+        self.clone().each_ref(&mut |read| {
+            if let Ref::Group(group) = read {
+                groups.push(*group);
+            }
+        });
+        groups
+    }
+
     /// The formula as stored, its lines by their ids.
     pub fn stored(&self) -> String {
         self.write(&|id| format!("{{{id}}}"))
+    }
+}
+
+/// Spelling
+///
+/// Usage:  how a formula is written: each line by its id, each group, and whether as a person types it.
+pub struct Spelling<'a> {
+    pub line: &'a dyn Fn(i64) -> String,
+    pub group: &'a dyn Fn(Group) -> String,
+    pub typed: bool,
+}
+
+impl Spelling<'_> {
+    fn between(&self) -> &'static str {
+        if self.typed { "; " } else { ", " }
+    }
+}
+
+// The functions that take as many values as there are
+fn takes_many(func: Func) -> bool {
+    FUNCS
+        .iter()
+        .any(|(_, own, _, most)| *own == func && *most == usize::MAX)
+}
+
+fn expand(node: &mut Node, holds: &dyn Fn(Group) -> Vec<Node>) {
+    match node {
+        Node::Number { .. } | Node::Ref(_) => {}
+        Node::Neg(inner) | Node::Not(inner) => expand(inner, holds),
+        Node::Binary(_, left, right) => {
+            expand(left, holds);
+            expand(right, holds);
+        }
+        Node::Sum { body, range } => {
+            expand(&mut range.from, holds);
+            expand(&mut range.to, holds);
+            expand(body, holds);
+        }
+        Node::Call(func, args) => {
+            if takes_many(*func) {
+                *args = std::mem::take(args)
+                    .into_iter()
+                    .flat_map(|arg| match arg {
+                        Node::Ref(Ref::Group(group)) => holds(group),
+                        arg => vec![arg],
+                    })
+                    .collect();
+
+                // Nothing there yet: its total is 0, whatever the unit of what comes
+                if args.is_empty() && matches!(func, Func::Sum | Func::Count) {
+                    *node = Node::Neg(Box::new(Node::Number {
+                        value: 0.0,
+                        unit: None,
+                        percent: false,
+                    }));
+                    return;
+                }
+            }
+
+            args.iter_mut().for_each(|arg| expand(arg, holds));
+        }
     }
 }
 
@@ -737,6 +859,10 @@ impl Reader<'_> {
                 self.at = end;
                 Ok(Node::Ref(Ref::Id(id)))
             }
+            Token::Group(group) => {
+                self.at = end;
+                Ok(Node::Ref(Ref::Group(group)))
+            }
             Token::Sign('(') => {
                 self.at = end;
                 self.bracket(start)?;
@@ -795,6 +921,23 @@ impl Reader<'_> {
             Ok(None)
         } else {
             read_at(self.chars, end, false)
+        };
+        // "3 m/s" and "180 /min", as a person writes them
+        let unit = match unit {
+            Ok(unit) if self.typed.is_some() => {
+                let from = unit.as_ref().map_or(end, |(_, after)| *after);
+                Ok(
+                    match under_at(self.chars, from, unit.as_ref().map(|(unit, _)| unit)) {
+                        Some((under, name, after))
+                            if unit.is_some() || self.divides_by_unit(end, &name) =>
+                        {
+                            Some((under, after))
+                        }
+                        _ => unit,
+                    },
+                )
+            }
+            unit => unit,
         };
 
         match unit {
@@ -1052,13 +1195,13 @@ fn tightness(node: &Node) -> u8 {
     }
 }
 
-fn write_in(node: &Node, bracket: bool, out: &mut String, spell: &dyn Fn(i64) -> String) {
+fn write_in(node: &Node, bracket: bool, out: &mut String, spelling: &Spelling<'_>) {
     if bracket {
         out.push('(');
-        write(node, out, spell);
+        write(node, out, spelling);
         out.push(')');
     } else {
-        write(node, out, spell);
+        write(node, out, spelling);
     }
 }
 
@@ -1099,7 +1242,7 @@ pub fn name_text(part: &str) -> String {
     }
 }
 
-fn write(node: &Node, out: &mut String, spell: &dyn Fn(i64) -> String) {
+fn write(node: &Node, out: &mut String, spelling: &Spelling<'_>) {
     match node {
         Node::Number {
             value,
@@ -1110,7 +1253,11 @@ fn write(node: &Node, out: &mut String, spell: &dyn Fn(i64) -> String) {
 
             if let Some(unit) = unit {
                 out.push(' ');
-                out.push_str(&unit.formula_text());
+                out.push_str(&if spelling.typed {
+                    unit.typed_text()
+                } else {
+                    unit.formula_text()
+                });
             }
 
             if *percent {
@@ -1121,21 +1268,22 @@ fn write(node: &Node, out: &mut String, spell: &dyn Fn(i64) -> String) {
             let written: Vec<String> = parts.iter().map(|part| name_text(part)).collect();
             out.push_str(&written.join("."));
         }
-        Node::Ref(Ref::Id(id)) => out.push_str(&spell(*id)),
+        Node::Ref(Ref::Id(id)) => out.push_str(&(spelling.line)(*id)),
+        Node::Ref(Ref::Group(group)) => out.push_str(&(spelling.group)(*group)),
         Node::Ref(Ref::Local(name)) => out.push_str(&name_text(name)),
         Node::Ref(Ref::Const(constant)) => out.push_str(constant.name()),
         Node::Neg(inner) => {
             out.push('-');
-            write_in(inner, tightness(inner) < 7, out, spell);
+            write_in(inner, tightness(inner) < 7, out, spelling);
         }
         Node::Not(inner) => {
             out.push_str("not ");
-            write_in(inner, tightness(inner) < 3, out, spell);
+            write_in(inner, tightness(inner) < 3, out, spelling);
         }
         Node::Binary(Op::Pow, base, exponent) => {
-            write_in(base, tightness(base) <= 8, out, spell);
+            write_in(base, tightness(base) <= 8, out, spelling);
             out.push('^');
-            write_in(exponent, tightness(exponent) < 7, out, spell);
+            write_in(exponent, tightness(exponent) < 7, out, spelling);
         }
         Node::Binary(op, left, right) => {
             let own = tightness(node);
@@ -1159,13 +1307,13 @@ fn write(node: &Node, out: &mut String, spell: &dyn Fn(i64) -> String) {
                 Op::Pow => "^",
             };
 
-            write_in(left, left_in, out, spell);
+            write_in(left, left_in, out, spelling);
             out.push_str(sign);
-            write_in(right, right_in, out, spell);
+            write_in(right, right_in, out, spelling);
         }
         Node::Call(Func::Fact, args) => {
             if let [inner] = args.as_slice() {
-                write_in(inner, tightness(inner) < 9, out, spell);
+                write_in(inner, tightness(inner) < 9, out, spelling);
             }
 
             out.push('!');
@@ -1176,27 +1324,27 @@ fn write(node: &Node, out: &mut String, spell: &dyn Fn(i64) -> String) {
 
             for (at, arg) in args.iter().enumerate() {
                 if at > 0 {
-                    out.push_str(", ");
+                    out.push_str(spelling.between());
                 }
 
-                write(arg, out, spell);
+                write(arg, out, spelling);
             }
 
             out.push(')');
         }
         Node::Sum { body, range } => {
             out.push_str("sum(");
-            write(body, out, spell);
-            out.push_str(", ");
-            write_range(range, out, spell);
+            write(body, out, spelling);
+            out.push_str(spelling.between());
+            write_range(range, out, spelling);
             out.push(')');
         }
     }
 }
 
-fn write_range(range: &Range, out: &mut String, spell: &dyn Fn(i64) -> String) {
+fn write_range(range: &Range, out: &mut String, spelling: &Spelling<'_>) {
     let _ = write!(out, "{} = ", name_text(&range.name));
-    write_in(&range.from, tightness(&range.from) < 5, out, spell);
+    write_in(&range.from, tightness(&range.from) < 5, out, spelling);
     out.push_str("..");
-    write_in(&range.to, tightness(&range.to) < 5, out, spell);
+    write_in(&range.to, tightness(&range.to) < 5, out, spelling);
 }

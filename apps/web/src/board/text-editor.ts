@@ -47,6 +47,9 @@ import {
 } from './text-layout.js';
 import { placedDown } from './text-looks.js';
 
+// The title a box's text starts with, its line whole; "" for none
+const titleLine = (text: string): string => /^\u{E001}[^\n]*\n/u.exec(text)?.[0] ?? '';
+
 // The CSS text-align of each alignment, ALIGN_CENTER to ALIGN_RIGHT (docs/specs/free-text.md)
 const CSS_ALIGN = ['center', 'left', 'right'];
 
@@ -575,13 +578,15 @@ export class TextEditor {
     this.placed = '';
     this.last = field.value;
     field.focus({ preventScroll: true });
-    field.select();
+    // The content alone: its title stays (docs/specs/formulas-for-people.md, item 47)
+    const title = titleLine(field.value);
+    field.setSelectionRange(title.length, field.value.length);
     // "=" pressed on the object selected: as if it was typed here
     const starts = blocks?.startsWith(key);
 
     if (starts !== undefined) {
-      field.value = starts;
-      field.setSelectionRange(starts.length, starts.length);
+      field.value = title + starts;
+      field.setSelectionRange(field.value.length, field.value.length);
       this.onInput();
     }
   }
@@ -613,6 +618,8 @@ export class TextEditor {
 
     if (kept && key !== undefined && isArrowKey(key) && blocks?.carries(key, field.value)) {
       blocks.label(key, field.value, this.opened);
+    } else if (kept && key !== undefined && field.value !== this.opened) {
+      void blocks?.readTitle(key, field.value);
     }
 
     this.field = undefined;
@@ -676,28 +683,33 @@ export class TextEditor {
       return false;
     }
 
-    if (!isArrowKey(key) && field.value.startsWith("'=") && !this.last.startsWith("'=")) {
-      field.value = field.value.slice(1);
-      field.setSelectionRange(1, 1);
+    const title = titleLine(field.value);
+    const content = field.value.slice(title.length);
+    const before = this.last.slice(titleLine(this.last).length);
+
+    if (!isArrowKey(key) && content.startsWith("'=") && !before.startsWith("'=")) {
+      field.value = title + content.slice(1);
+      field.setSelectionRange(title.length + 1, title.length + 1);
       return false;
     }
 
     const blocks = this.blocks();
 
-    if (!blocks || !field.value.startsWith('=') || this.last.startsWith('=')) {
+    if (!blocks || !content.startsWith('=') || before.startsWith('=')) {
       return false;
     }
 
     // Typed faster than the editor's code came: a text until then, taken as it stands at that time
     if (!blocks.ready) {
-      const before = this.last;
+      const was = this.last;
       this.ended = false;
       void blocks.prepare().then(() => {
-        if (blocks.ready && this.field === field && field.value.startsWith('=')) {
-          const typed = field.value;
+        const typed = field.value.slice(titleLine(field.value).length);
+
+        if (blocks.ready && this.field === field && typed.startsWith('=')) {
           // An arrow's label is not written while a formula is typed in it
           if (!isArrowKey(key)) {
-            this.selection.write(before, this.measure());
+            this.selection.write(was, this.measure());
           }
 
           this.calculate(key, typed);
@@ -710,7 +722,7 @@ export class TextEditor {
       return isArrowKey(key);
     }
 
-    return this.calculate(key, field.value);
+    return this.calculate(key, content);
   }
 
   // The block's editor opened on what is typed, in place of the field
@@ -749,8 +761,8 @@ export class TextEditor {
     // A formula typed faster than the blocks' code came: ended once it is there
     if (
       event.key === 'Enter' &&
-      field?.value.startsWith('=') === true &&
-      !this.last.startsWith('=') &&
+      field?.value.slice(titleLine(field.value).length).startsWith('=') === true &&
+      !this.last.slice(titleLine(this.last).length).startsWith('=') &&
       this.blocks()?.ready === false
     ) {
       event.preventDefault();

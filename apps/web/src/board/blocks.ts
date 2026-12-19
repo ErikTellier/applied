@@ -5,25 +5,50 @@
 //
 // Kept small and apart from PixiJS and React: the whiteboard's first script carries it, the editor's and
 // the inspector's code come after.
-import { SHAPE_CARD, SHAPE_FRAME, SHAPE_TEXT } from '@applied/contracts/brick';
+import {
+  SHAPE_CARD,
+  SHAPE_DIAMOND,
+  SHAPE_ELLIPSE,
+  SHAPE_FRAME,
+  SHAPE_NOTE,
+  SHAPE_RECTANGLE,
+  SHAPE_TEXT,
+} from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import {
   saveBlocks,
   tryBlocks,
+  writeNumbers,
   type ArrowFace,
   type BlockChange,
   type BlockFace,
   type BlockState,
+  type TrialLine,
   type Tried,
 } from '../api/blocks.js';
 import type { VariableSection } from '../api/lines.js';
+import { comma, withLocal } from '../api/typed-numbers.js';
 import type { LineBlock, Variable, VariableChange } from '../api/variables.js';
 import { arrowKeyOf, isArrowKey } from './arrows.js';
+import { boxContent, nearestBox, numberIn, withTitle } from './box-values.js';
 import type { Undoable } from './history.js';
 import { firstLine } from './first-line.js';
-import { boardArrows, boardSections, inputOf, keepLines } from './lines.js';
+import { linkText } from './formula-names.js';
+import { pieceOf } from './formula-pieces.js';
+import {
+  BARE_NUMBER,
+  boardArrows,
+  boardSections,
+  fieldOf,
+  inputOf,
+  keepLines,
+  nameOf,
+} from './lines.js';
 import { keyOf } from './live-layer.js';
 import { boardVariables } from './variables.js';
+
+// The shapes a title is written in: a frame and a card have theirs, a free text is its own
+const TITLED_SHAPES = new Set([SHAPE_RECTANGLE, SHAPE_ELLIPSE, SHAPE_DIAMOND, SHAPE_NOTE]);
 
 /** The id a line not made yet is tried under. */
 export const NEW_LINE = -1;
@@ -31,8 +56,9 @@ export const NEW_LINE = -1;
 /**
  * BlockDraft
  *
- * Usage:  the block being typed: its brick's key, the line it shows (none for a new one), its name and
- * its value or formula as typed, and the brick's text before. Of a copy of a calculation: its section,
+ * Usage:  the block being typed: its brick's key, the line it shows (none for a new one), its title ("" for
+ * none), its value or formula as typed, the unit beside it (a value's, or the one its result is shown in, ""
+ * for the one found by itself), whether units are left out, and the brick's text before. Of a copy of a calculation: its section,
  * and the inputs typed, by their lines. An arrow's label has no name: its key says it is one.
  */
 export interface BlockDraft {
@@ -40,6 +66,8 @@ export interface BlockDraft {
   line: Variable | undefined;
   name: string;
   input: string;
+  unit: string;
+  loose: boolean;
   was: { text: string; rich: boolean };
   copy?: { section: VariableSection; inputs: Record<string, string> };
 }
@@ -49,7 +77,8 @@ export interface BlockDraft {
  *
  * Usage:  what the blocks need of the board: the page shown, a brick's fields, its id once saved and its
  * key as it is known now; a brick shown otherwise than it is saved, and kept drawn so (hold, release); the
- * history, and whether its last step drew a brick; a brick deleted, or given a text; an arrow's label, and
+ * history, and whether its last step drew a brick; a brick deleted, or given a text; the bricks whose arrows
+ * arrive at one, and those in view; an arrow's label, and
  * one shown; a box drawn at a point of the board's element, selected; the brick under a point of the window;
  * the bricks selected; a line shown, wherever it is; a line no block here shows changed; a message shown;
  * the open text closed, one opened; an object removed by its empty text made again; the last step of the
@@ -64,7 +93,9 @@ export interface BlocksHost {
   record: (step: Undoable) => void;
   madeLast: (key: string) => boolean;
   remove: (key: string) => void;
-  write: (key: string, text: string) => void;
+  write: (key: string, text: string, rich?: boolean) => void;
+  arriving: (key: string) => readonly string[];
+  inView: () => readonly string[];
   labelOf: (key: string) => string | undefined;
   label: (key: string, text: string, seq?: number) => void;
   draw: (point: { x: number; y: number }) => string | undefined;
@@ -132,22 +163,44 @@ export const copyLines = (
     .filter((line) => line.section === section && line.part === part)
     .sort((a, b) => a.ord - b.ord || a.id - b.id);
 
+// A text that may give a title to what follows it: a few words, "=", then something on the same line
+const NAMED = /^\p{L}[^=<>\n]{0,40}=[^=\n]+$/u;
+const OPERATION = /=.*[-+*/×·÷^(\u2212]/u;
+
+/** Whether what is typed in a box is a formula: "=" first. */
+export const isFormula = (input: string): boolean => input.trimStart().startsWith('=');
+
 /**
- * freeBlockName
+ * typedOf
  *
- * Args:    home: a page; lines: the project's variables
- * Returns: the first "Block n" the page has not, as the server names a block
+ * Args:    draft: a block being typed
+ * Returns: its value or formula as the server takes it: a number with the unit beside it
  */
-export function freeBlockName(home: number, lines: readonly Variable[]): string {
-  const names = new Set(lines.filter((line) => line.home === home).map((line) => line.name));
-  let at = 1;
+export const typedOf = ({ input, unit }: Pick<BlockDraft, 'input' | 'unit'>): string => {
+  const typed = input.trim();
+  return unit.trim() !== '' && BARE_NUMBER.test(typed) ? `${typed} ${unit.trim()}` : typed;
+};
 
-  while (names.has(`Block ${String(at)}`)) {
-    at += 1;
-  }
+// A line as its field holds it: a value's number apart from its unit
+function fieldsOfLine(line: Variable): Pick<BlockDraft, 'input' | 'unit' | 'loose'> {
+  const typed = fieldOf(line);
+  const unit = line.unit ?? '';
 
-  return `Block ${String(at)}`;
+  return {
+    input:
+      line.formula === undefined && unit !== '' && typed.endsWith(` ${unit}`)
+        ? typed.slice(0, -unit.length - 1)
+        : typed,
+    unit,
+    loose: line.loose === true,
+  };
 }
+
+// What a draft that starts a formula holds beside it
+const UNITLESS = { unit: '', loose: false };
+
+// The title a person gave a line, "" for none
+const titleOfLine = (line: Variable): string => line.title ?? line.line ?? line.name;
 
 // Nothing typed but the "=" that opened the editor
 const emptied = (draft: BlockDraft): boolean => ['', '='].includes(draft.input.trim());
@@ -232,7 +285,7 @@ export class BlockDesk {
     const copy = boardSections.ofBrick(id);
     const line = lineOfBrick(id)?.line;
     const text = id === undefined ? '' : (this.host.fieldsOf(keyOf(id))?.text ?? '');
-    return copy?.title ?? line?.line ?? line?.name ?? (firstLine(text).trim() || 'a block');
+    return copy?.title ?? (line && nameOf(line)) ?? (firstLine(text).trim() || 'a block');
   };
 
   /** The calculation in hand, for a component (useSyncExternalStore). */
@@ -318,6 +371,39 @@ export class BlockDesk {
     }
   }
 
+  /**
+   * readTitle
+   *
+   * Args:    key: a box whose text was just typed; text: that text
+   * Purpose: "Width = 12" gives it the title Width, and "Area = 12 * 3" makes it a formula with the title
+   *          Area, when the engine can calculate it; any other text stays one
+   */
+  async readTitle(key: string, text: string): Promise<void> {
+    const fields = isArrowKey(key) ? undefined : this.host.fieldsOf(key);
+
+    if (!fields || !NAMED.test(text) || fields.text !== text || !mayCalculate(fields)) {
+      return;
+    }
+
+    const held = numberIn(fields);
+
+    if (held) {
+      this.host.write(key, withTitle({ text: held.value }, held.title), true);
+      return;
+    }
+
+    if (!this.ready || !OPERATION.test(text)) {
+      return;
+    }
+
+    const { results } = await tryBlocks([{ id: NEW_LINE, input: text, home: this.host.page() }]);
+
+    if (results.get(NEW_LINE)?.number !== undefined && this.host.fieldsOf(key)?.text === text) {
+      const { rich = false } = fields;
+      await this.set([{ key, change: { input: text, was: { text, rich } } }]);
+    }
+  }
+
   /** The line a brick's block shows. */
   of(key: string): { line: Variable; block: LineBlock } | undefined {
     return isArrowKey(key) ? undefined : lineOfBrick(this.host.idOf(key));
@@ -331,7 +417,9 @@ export class BlockDesk {
    */
   open(key: string, typed?: string): boolean {
     const opening = this.opening;
-    const known = this.of(key);
+    const shown = this.of(key);
+    // A box that says its number itself is written in as any other, until "=" is typed first
+    const known = shown?.block.plain === true ? undefined : shown;
     const copy = this.copyOf(key);
     const fields = this.host.fieldsOf(key);
 
@@ -356,6 +444,7 @@ export class BlockDesk {
         line: line === undefined ? undefined : boardVariables.byId(line),
         name: '',
         input: this.startsWith(key) ?? typed ?? formula ?? '=',
+        ...UNITLESS,
         was: { text: formula ?? this.host.labelOf(key) ?? '', rich: false },
       };
       this.tell();
@@ -370,6 +459,7 @@ export class BlockDesk {
         line: undefined,
         name: copy.title,
         input: '',
+        ...UNITLESS,
         was: { text, rich },
         copy: { section: copy, inputs: {} },
       };
@@ -381,13 +471,14 @@ export class BlockDesk {
       return false;
     }
 
+    const started = this.startsWith(key);
     this.draft = {
       key,
       line: known?.line,
-      name: known
-        ? (known.line.line ?? known.line.name)
-        : freeBlockName(this.host.page(), boardVariables.all()),
-      input: known ? (this.startsWith(key) ?? inputOf(known.line)) : (typed ?? '='),
+      name: known ? titleOfLine(known.line) : boxContent(fields).title,
+      ...(known && started === undefined
+        ? fieldsOfLine(known.line)
+        : { input: started ?? typed ?? '=', ...UNITLESS }),
       was: { text: fields.text, rich: fields.rich === true },
     };
 
@@ -439,7 +530,7 @@ export class BlockDesk {
   }
 
   /** What is typed in the block's editor, kept for when it closes. */
-  type(change: Partial<Pick<BlockDraft, 'name' | 'input' | 'copy'>>): void {
+  type(change: Partial<Pick<BlockDraft, 'name' | 'input' | 'unit' | 'loose' | 'copy'>>): void {
     if (this.draft) {
       this.draft = { ...this.draft, ...change };
       this.tell();
@@ -463,7 +554,7 @@ export class BlockDesk {
     const brick = isArrowKey(draft.key) ? undefined : this.host.fieldsOf(draft.key);
     const changed = draft.copy
       ? Object.keys(draft.copy.inputs).length > 0
-      : !emptied(draft) && draft.input !== (draft.line ? inputOf(draft.line) : '');
+      : !emptied(draft) && (!draft.line || draft.input !== fieldsOfLine(draft.line).input);
     this.draft = undefined;
 
     if (brick && !draft.line && !draft.copy) {
@@ -542,7 +633,7 @@ export class BlockDesk {
    */
   keep(draft: BlockDraft): void {
     const { key, line } = draft;
-    const input = draft.input.trim();
+    const input = isArrowKey(key) ? draft.input.trim() : typedOf(draft);
     const name = draft.name.trim();
     const empty = emptied(draft);
 
@@ -587,7 +678,19 @@ export class BlockDesk {
         return;
       }
 
-      void this.set([{ key, change: { input, ...(name ? { name } : {}), was: draft.was } }]);
+      void this.set([
+        {
+          key,
+          change: {
+            input,
+            // "Area = 12 * 3" gives the title itself
+            ...(name === '' && boxContent(draft.was).title === '' ? {} : { name }),
+            ...(isFormula(input) && draft.unit.trim() !== '' ? { unit: draft.unit.trim() } : {}),
+            ...(draft.loose ? { loose: true } : {}),
+            was: draft.was,
+          },
+        },
+      ]);
       return;
     }
 
@@ -596,9 +699,17 @@ export class BlockDesk {
       return;
     }
 
+    const held = fieldsOfLine(line);
+    const unit = draft.unit.trim();
+    const formula = isFormula(input);
     const change: Omit<BlockChange, 'brick'> = {
-      ...(input === inputOf(line).trim() ? {} : { input }),
-      ...(name === '' || name === (line.line ?? line.name) ? {} : { name }),
+      ...(input === typedOf(held) ? {} : { input }),
+      ...(name === titleOfLine(line) ? {} : { name }),
+      // The unit a result is shown in; a value's is in its input
+      ...(formula && (unit !== held.unit || line.formula === undefined)
+        ? { unit: unit === '' ? null : unit }
+        : {}),
+      ...(formula && draft.loose !== held.loose ? { loose: draft.loose } : {}),
     };
 
     if (Object.keys(change).length > 0) {
@@ -694,14 +805,12 @@ export class BlockDesk {
    *          (a slider); told: given the results
    * Purpose: one request at a time, the last one asked wins; nothing is written
    */
-  attempt(
-    lines: readonly { id: number; input: string; home?: number }[],
-    live: boolean,
-    told?: (tried: Tried) => void,
-  ): void {
+  attempt(lines: readonly TrialLine[], live: boolean, told?: (tried: Tried) => void): void {
     const ask = (): void => {
       this.trying = true;
-      tryBlocks(lines)
+      // A box pressed is read first
+      this.reads
+        .then(() => tryBlocks(lines))
         .then(
           (tried) => {
             // A trial answered after the value was let go shows nothing
@@ -716,7 +825,11 @@ export class BlockDesk {
                   this.host.hold(key);
                 }
 
-                this.host.show(key, { ...face, rich: true });
+                // A box that says its number itself stays the text it is
+                this.host.show(
+                  key,
+                  lineOfBrick(brick)?.block.plain === true ? face : { ...face, rich: true },
+                );
               }
 
               for (const { arrow, text } of tried.labels) {
@@ -784,13 +897,152 @@ export class BlockDesk {
     }
   }
 
+  // The boxes being read, for the trials that wait for them
+  private reads: Promise<unknown> = Promise.resolve();
+
+  /**
+   * read
+   *
+   * Args:    keys: boxes whose text is a number, pressed or pointed at, or whose arrows arrive
+   * Purpose: each is a value from now on, which formulas read. Nothing of it changes, so it is no step of the
+   *          history; one that is no number after all stays a text, which the formula says
+   */
+  read(keys: readonly string[]): void {
+    const wanted = keys.filter((key) => {
+      const fields = this.of(key) || this.copyOf(key) ? undefined : this.host.fieldsOf(key);
+      return fields !== undefined && mayCalculate(fields) && numberIn(fields) !== undefined;
+    });
+
+    if (wanted.length > 0) {
+      this.reads = this.inTurn(async () => {
+        const ids = await Promise.all(wanted.map((key) => this.saved(key)));
+        await this.send(
+          ids.flatMap((brick) => (brick === undefined ? [] : [{ brick, read: true as const }])),
+        );
+      }).catch(() => undefined);
+    }
+  }
+
+  /**
+   * linkOf
+   *
+   * Args:    key: a brick's; names: those a formula may read here (namesOn)
+   * Returns: what a press on it writes in a formula, undefined when it holds no value: its line's name, a
+   *          copy's first result, or a piece for a box whose text is a number
+   */
+  linkOf(key: string, names: ReadonlyMap<string, Variable>): string | undefined {
+    const copy = this.copyOf(key);
+    const line = copy ? copyLines(copy.id, 'result')[0] : this.of(key)?.line;
+
+    if (line) {
+      return linkText(line, names);
+    }
+
+    const fields = isArrowKey(key) ? undefined : this.host.fieldsOf(key);
+    const id = this.host.idOf(key);
+    const held = fields && mayCalculate(fields) && id !== undefined ? numberIn(fields) : undefined;
+
+    return held && id !== undefined
+      ? pieceOf('brick', id, held.title === '' ? held.value : held.title)
+      : undefined;
+  }
+
+  /** What a box is worth, in words: its line's, else its own number. */
+  valueOf(key: string): string | undefined {
+    const copy = this.copyOf(key);
+    const line = copy ? copyLines(copy.id, 'result')[0] : this.of(key)?.line;
+    const fields = this.host.fieldsOf(key);
+    return line ? (line.result?.text ?? line.input) : fields && numberIn(fields)?.value;
+  }
+
+  /** The title of a frame, that a function takes for all the values it holds. */
+  frameOf(key: string): string | undefined {
+    const fields = isArrowKey(key) ? undefined : this.host.fieldsOf(key);
+    return fields?.shape === SHAPE_FRAME && fields.text.trim() !== ''
+      ? firstLine(fields.text)
+      : undefined;
+  }
+
+  /** The boxes whose arrows arrive at a block, each with what it writes in a formula: those with a value. */
+  arriving(key: string, names: ReadonlyMap<string, Variable>): { key: string; link: string }[] {
+    return this.host.arriving(key).flatMap((from) => {
+      const link = this.linkOf(from, names);
+      return link === undefined ? [] : [{ key: from, link }];
+    });
+  }
+
+  /**
+   * nearest
+   *
+   * Args:    from: a brick's key; way: an arrow key's; names: as linkOf's
+   * Returns: the nearest box in view that way with a value, and what it writes; undefined for none
+   */
+  nearest(
+    from: string,
+    way: 'left' | 'right' | 'up' | 'down',
+    names: ReadonlyMap<string, Variable>,
+  ): { key: string; link: string } | undefined {
+    const start = this.host.fieldsOf(from);
+    const boxes = this.host.inView().flatMap((key) => {
+      const fields = key === from || key === this.draft?.key ? undefined : this.host.fieldsOf(key);
+      const link = fields && this.linkOf(key, names);
+      return fields && link !== undefined ? [{ key, link, fields }] : [];
+    });
+    const at =
+      start &&
+      nearestBox(
+        start,
+        boxes.map(({ fields }) => fields),
+        way,
+      );
+
+    return at === undefined ? undefined : boxes[at];
+  }
+
+  /** The title a brick may be given, "" for none yet; undefined for one that takes none. */
+  titleIn(key: string): string | undefined {
+    const fields = isArrowKey(key) ? undefined : this.host.fieldsOf(key);
+
+    if (!fields || !TITLED_SHAPES.has(fields.shape) || this.copyOf(key)) {
+      return undefined;
+    }
+
+    const shown = this.of(key);
+    return shown && shown.block.plain !== true ? titleOfLine(shown.line) : boxContent(fields).title;
+  }
+
+  /** A brick given a title, or none with "": one step, and the formulas that read it follow. */
+  entitle(key: string, title: string): void {
+    const fields = this.host.fieldsOf(key);
+    const shown = this.of(key);
+
+    if (!fields || title.trim() === this.titleIn(key)) {
+      return;
+    }
+
+    if (shown && shown.block.plain !== true) {
+      void this.set([{ key, change: { name: title.trim() } }]);
+    } else {
+      this.host.write(key, withTitle(fields, title), true);
+    }
+  }
+
+  /** The blocks' numbers written as this PC writes them; asked once as a board opens. */
+  async spell(commas: boolean): Promise<void> {
+    if (commas !== comma) {
+      await writeNumbers(comma).catch(() => undefined);
+    }
+  }
+
   /**
    * give
    *
    * Args:    line: a value given; input: its new value; final: false while it is dragged
    * Purpose: the slider of an inspector: the blocks follow while it is dragged, one step once let go
    */
-  give(line: Variable, input: string, final: boolean): void {
+  give(line: Variable, given: string, final: boolean): void {
+    const input = withLocal(given);
+
     if (!final) {
       this.attempt([{ id: line.id, input }], true);
       return;

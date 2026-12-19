@@ -5,7 +5,10 @@
 // starts with; the lines a value given is tried against; a curve's points scaled to its picture, or
 // a test's cases read off it; and the page's tests checked ("Check this page").
 import type { LineResult } from '../../api/lines.js';
+import { withLocal } from '../../api/typed-numbers.js';
 import type { Variable } from '../../api/variables.js';
+import { piecesIn } from '../../board/formula-pieces.js';
+import { nameOf } from '../../board/lines.js';
 
 /** The lines of the project by id. */
 export type LinesById = ReadonlyMap<number, Variable>;
@@ -205,7 +208,21 @@ function partsOf(name: string): string[] {
  *          by its last part, and when several have that name, by the section or page it gives
  */
 export function formulaParts(line: Variable, lines: LinesById): FormulaPart[] {
-  const text = line.formula ?? '';
+  // As its field shows it, a value without a name by what it shows
+  const typed = line.typed?.replace(/^=\s*/u, '') ?? line.formula ?? '';
+  const parts: FormulaPart[] = [];
+  let at = 0;
+
+  for (const { start, end, id, shown } of piecesIn(typed)) {
+    parts.push(...wordsOf(typed.slice(at, start), line, lines), { text: shown, name: true, id });
+    at = end;
+  }
+
+  return [...parts, ...wordsOf(typed.slice(at), line, lines)];
+}
+
+// The text and the names of a formula's part without pieces
+function wordsOf(text: string, line: Variable, lines: LinesById): FormulaPart[] {
   const reads = (line.reads ?? []).flatMap((id) => {
     const read = lines.get(id);
     return read ? [read] : [];
@@ -228,7 +245,7 @@ export function formulaParts(line: Variable, lines: LinesById): FormulaPart[] {
     const name = found[0];
     const spelled = partsOf(name);
     const own = spelled[spelled.length - 1];
-    const matching = reads.filter((read) => (read.line ?? read.name) === own);
+    const matching = reads.filter((read) => nameOf(read) === own);
     const place = spelled.slice(0, -1);
     const read =
       matching.length > 1 && place.length > 0
@@ -436,7 +453,7 @@ export function pointAt(
  * Returns: it written for a person, four significant figures at most: "4.7 kΩ"
  */
 export function shown(value: number, unit: string): string {
-  const number = Number.isFinite(value) ? String(Number(value.toPrecision(4))) : '?';
+  const number = Number.isFinite(value) ? withLocal(String(Number(value.toPrecision(4)))) : '?';
   return unit ? `${number} ${unit}` : number;
 }
 

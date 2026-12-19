@@ -112,6 +112,115 @@
   color: #b42318;
 }
 
+.block-name::placeholder {
+  color: var(--color-muted);
+  font-weight: 400;
+}
+
+/* A value with its unit beside it, a result with its own */
+.block-typed,
+.block-gives {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.block-typed > .vp-field {
+  flex: 1;
+  min-width: 0;
+}
+
+.block-gives .vp-unit-field {
+  font-size: 15px;
+}
+
+.block-loose {
+  align-self: flex-start;
+  padding: 2px 8px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-sm);
+  background: none;
+  color: #1d4ed8;
+  font: 400 12px / 18px var(--font-ui);
+  cursor: pointer;
+}
+
+.block-loose:hover {
+  background: var(--color-hover, rgb(0 0 0 / 4%));
+}
+
+/* Beside the box selected alone */
+.block-beside {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: auto;
+}
+
+.block-add-title {
+  padding: 1px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-muted);
+  font: 400 12px / 18px var(--font-ui);
+  cursor: pointer;
+}
+
+.block-add-title:hover {
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+
+.block-title-field {
+  width: 160px;
+  height: 24px;
+  box-sizing: border-box;
+  padding: 0 6px;
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: 600 13px / 22px var(--font-ui);
+  outline: none;
+}
+
+.block-slider {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-bar);
+}
+
+.block-slider input[type='range'] {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--color-accent);
+}
+
+.block-slider-end {
+  flex: none;
+  min-width: 18px;
+  max-width: 72px;
+  padding: 0 2px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-muted);
+  font: 400 12px / 18px var(--font-ui);
+  text-align: center;
+  field-sizing: content;
+}
+
+.block-slider-end:focus {
+  outline: 1px solid var(--color-accent);
+  color: var(--color-text);
+}
+
 /* An input of a copy of a calculation: its name before its value */
 .block-input {
   display: grid;

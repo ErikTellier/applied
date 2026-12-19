@@ -129,6 +129,29 @@ fn a_unit_chosen_shows_the_result_in_it() {
 }
 
 #[test]
+fn a_number_alone_takes_the_unit_chosen_or_shown() {
+    let mut book = Book::new();
+    book.value("Box", "Width", "2000", "mm");
+    let width = book.formula("Box", "Twice", "Width * 2");
+    let small = book.formula("Box", "Small", "Width < 2500");
+    let more = book.formula("Box", "More", "Twice + 10");
+    let plain = book.formula("Box", "Load", "3 * 4");
+    let manning = book.formula("Box", "Q", "(8 m)^(2/3)");
+    let after = book.formula("Box", "After", "Q + 1");
+    book.choose(width, "cm");
+    book.choose(plain, "kg");
+    book.choose(manning, "m³/s");
+    book.run();
+
+    // 2500 mm, as Width is typed in them; 10 cm, as Twice is shown in them
+    assert_eq!(book.shown(small), "True");
+    assert_eq!(book.shown(more), "4100 mm");
+    assert_eq!(book.shown(plain), "12 kg");
+    assert_eq!(book.shown(manning), "4 m³/s");
+    assert_eq!(book.shown(after), "5 m³/s");
+}
+
+#[test]
 fn a_loop_is_named_on_each_of_its_lines() {
     let mut book = Book::new();
     let a = book.formula("Page", "A", "B + 1");

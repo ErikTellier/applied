@@ -434,6 +434,12 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
     // The variables pages' sections (docs/specs/variables-pages.md)
     body.insert("variableSections".into(), lines["sections"].take());
 
+    // The sign the blocks write their numbers with: a page on another kind of PC changes it
+    // (docs/specs/formulas-for-people.md, item 18)
+    if lines["comma"] == json!(true) {
+        body.insert("variableComma".into(), json!(true));
+    }
+
     // The values the arrows carry and the pages' cases (docs/specs/formulas.md, steps 4 and 5): a board
     // without any is sent nothing more
     for (key, name) in [("arrows", "variableArrows"), ("cases", "variableCases")] {

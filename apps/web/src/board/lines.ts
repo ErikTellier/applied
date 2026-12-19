@@ -16,6 +16,7 @@ import {
   type VariableSection,
 } from '../api/lines.js';
 import { saveLinks, saveVariables, type Variable, type VariableChange } from '../api/variables.js';
+import { asSeen } from './formula-pieces.js';
 import type { Undoable } from './history.js';
 import { boardVariables } from './variables.js';
 import { hexOf } from '@applied/contracts/brick';
@@ -212,33 +213,75 @@ export function inputOf(line: Variable): string {
   return '';
 }
 
+/**
+ * fieldOf
+ *
+ * Args:    line: a variable
+ * Returns: what a field shows to change it: as inputOf, with ";" between values and the names that say
+ *          nothing as pieces
+ */
+export const fieldOf = (line: Variable): string => line.typed ?? inputOf(line);
+
+/** A line's formula as it is read, without its "=" nor the signs its pieces hide. */
+export const formulaOf = (line: Variable): string =>
+  asSeen(line.typed?.replace(/^=\s*/u, '') ?? line.formula ?? '');
+
+/**
+ * nameOf
+ *
+ * Args:    line: a variable
+ * Returns: what it is called: the title a person gave it, its own name, or for a block without any what it
+ *          shows ("36")
+ */
+export const nameOf = (line: Variable): string =>
+  line.title === undefined
+    ? (line.line ?? line.name)
+    : line.title || (line.result?.text ?? line.input ?? line.name);
+
 // A number alone, as typed in a value's box: "12", "-0.5", "1,5", "2e3"
-const BARE_NUMBER = /^[-+]?(\d+([.,]\d*)?|[.,]\d+)([eE][-+]?\d+)?$/;
+export const BARE_NUMBER = /^[-+]?(\d+([.,]\d*)?|[.,]\d+)([eE][-+]?\d+)?$/;
 
 /**
  * typedInput
  *
- * Args:    line: a variable; typed: what was typed in its cell of "Value or formula"
+ * Args:    line: a variable; typed: what was typed in its cell of "Value or formula"; unit: the unit beside
+ *          it, the one it has when left out
  * Returns: what to send for it: a number typed alone over a given value keeps that value's unit,
  *          anything else goes as typed
  * Purpose: the cell shows the number in a box with its unit beside, so typing 40 over "10 nF"
  *          means 40 nF; sending "40" alone would make it a plain number and break every formula
  *          that reads it.
  */
-export function typedInput(line: Variable, typed: string): string {
+export function typedInput(
+  line: Variable,
+  typed: string,
+  unit = line.formula === undefined ? (line.unit ?? '') : '',
+): string {
   const text = typed.trim();
 
   if (
     line.kind === 'number' &&
-    line.formula === undefined &&
-    line.unit !== undefined &&
-    line.unit !== '' &&
+    !text.startsWith('=') &&
+    unit.trim() !== '' &&
     BARE_NUMBER.test(text)
   ) {
-    return `${text} ${line.unit}`;
+    return `${text} ${unit.trim()}`;
   }
 
   return text;
+}
+
+/**
+ * apart
+ *
+ * Args:    input: a value as its cell takes it, "10 nF"
+ * Returns: its number and its unit, "" for none; a formula whole
+ */
+export function apart(input: string): { number: string; unit: string } {
+  const [, number, unit] = /^([-+\u2212]?[\d.,]+(?:[eE][-+]?\d+)?) (\S.*)$/u.exec(input) ?? [];
+  return number === undefined || unit === undefined
+    ? { number: input, unit: '' }
+    : { number, unit };
 }
 
 // What puts a line back as it is: its name, place, order, value or formula, unit and note
@@ -254,6 +297,10 @@ export function restoreOf(line: Variable): VariableChange {
     back.section = line.section;
   }
 
+  if (line.title !== undefined) {
+    back.title = line.title;
+  }
+
   // A copy's line says which it follows: given back whole, where a change of its name is refused
   if (line.source !== undefined) {
     back.source = line.source;
@@ -267,6 +314,10 @@ export function restoreOf(line: Variable): VariableChange {
   } else {
     back.input = inputOf(line);
     back.unit = line.unit ?? null;
+
+    if (line.kind === 'number') {
+      back.loose = line.loose === true;
+    }
   }
 
   return back;

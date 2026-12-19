@@ -6,7 +6,7 @@
 import { useRef, useState, type ReactElement } from 'react';
 import { findValue, type Found, type FoundValues } from '../../api/lines.js';
 import type { Variable } from '../../api/variables.js';
-import { inputOf } from '../../board/lines.js';
+import { inputOf, nameOf } from '../../board/lines.js';
 import { dependsOn } from './line-deps.js';
 
 /**
@@ -44,7 +44,7 @@ export function FindValue({
   >(undefined);
   const asked = useRef(0);
   const changed = given.find(({ id }) => id === by) ?? given[0];
-  const name = line.line ?? line.name;
+  const name = nameOf(line);
 
   // What was found is of the values as they were, and of the one changed: gone once one is another
   const of = `${String(changed?.id)} ${String(line.result?.value ?? line.result?.text)}`;
@@ -88,7 +88,7 @@ export function FindValue({
       type="button"
       className="line-inspector-button"
       data-part={part}
-      title={`${changed.line ?? changed.name} becomes ${one.text}`}
+      title={`${nameOf(changed)} becomes ${one.text}`}
       onClick={() => {
         onUse(changed.id, one.input);
       }}
@@ -134,7 +134,7 @@ export function FindValue({
           >
             {given.map((one) => (
               <option key={one.id} value={one.id}>
-                {one.line ?? one.name}
+                {nameOf(one)}
               </option>
             ))}
           </select>
@@ -172,13 +172,13 @@ export function FindValue({
           <>
             {found.solutions.length === 0 && (
               <p className="line-inspector-none">
-                No value of {changed.line ?? changed.name} from {found.from} to {found.to} gives it.
+                No value of {nameOf(changed)} from {found.from} to {found.to} gives it.
               </p>
             )}
             {found.solutions.map((one) => (
               <div key={one.input} className="find-solution">
                 <p className="line-inspector-result">
-                  {changed.line ?? changed.name} = {one.text}
+                  {nameOf(changed)} = {one.text}
                 </p>
                 {one.nearest && (
                   <p>

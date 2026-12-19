@@ -8,7 +8,7 @@ import { rangeWords } from '../../api/lines.js';
 import type { Variable } from '../../api/variables.js';
 import { arrowKeyOf } from '../../board/arrows.js';
 import { copyLines, type BlockDesk } from '../../board/blocks.js';
-import { inputOf } from '../../board/lines.js';
+import { fieldOf, formulaOf, inputOf, nameOf } from '../../board/lines.js';
 import { useSimplified } from '../shell/mode.js';
 import type { Choice } from '../variables-page/proposals.js';
 import { TypedField } from '../variables-page/typed-field.js';
@@ -24,7 +24,7 @@ interface SectionProps {
 }
 
 const words = (result: LineResult | undefined): string => result?.error ?? result?.text ?? '';
-const own = (line: Variable): string => line.line ?? line.name;
+const own = (line: Variable): string => nameOf(line);
 
 /**
  * CopySection
@@ -94,9 +94,9 @@ export function CopySection({
         />
         {inputs.map((line) => (
           <TypedField
-            key={`${String(line.id)}-${inputOf(line)}`}
+            key={`${String(line.id)}-${fieldOf(line)}`}
             label={own(line)}
-            value={inputOf(line)}
+            value={fieldOf(line)}
             choices={choices}
             set={(input) => {
               void desk.set([{ key: brick, change: { inputs: { [line.id]: input } } }]);
@@ -119,7 +119,7 @@ export function CopySection({
               >
                 {own(line)}
               </button>
-              <span>{line.formula}</span>
+              <span>{formulaOf(line)}</span>
               <strong data-error={line.result?.error !== undefined}>{words(line.result)}</strong>
               {rangeWords(line.result) && <small>{rangeWords(line.result)}</small>}
             </li>

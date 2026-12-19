@@ -168,13 +168,17 @@ pub struct Variable {
     pub part: Option<i64>,
     pub given: i64,
     pub per_arrow: bool,
+    /// What it is shown as when that is not its name, "" for a box without a title; and whether its formula
+    /// is calculated without units (docs/specs/formulas-for-people.md, step 2)
+    pub title: Option<String>,
+    pub loose: bool,
 }
 
 const VARIABLE_COLUMNS: &str = "variable.id, variable.name, variable.kind, variable.colour,
     colour.rgba, variable.dark, variable.number, variable.style, variable.ord, variable.page,
     variable.home, variable.section, variable.formula, variable.unit, variable.note,
     variable.tolerance, variable.result_unit, variable.source, variable.part, variable.given,
-    variable.per_arrow";
+    variable.per_arrow, variable.title, variable.loose";
 
 fn variable_of(row: &rusqlite::Row) -> rusqlite::Result<Variable> {
     let style: Option<String> = row.get(7)?;
@@ -203,6 +207,8 @@ fn variable_of(row: &rusqlite::Row) -> rusqlite::Result<Variable> {
         part: row.get(18)?,
         given: row.get(19)?,
         per_arrow: row.get(20)?,
+        title: row.get(21)?,
+        loose: row.get(22)?,
     })
 }
 
@@ -268,6 +274,14 @@ impl Variable {
             value["perArrow"] = json!(true);
         }
 
+        if let Some(title) = &self.title {
+            value["title"] = json!(title);
+        }
+
+        if self.loose {
+            value["loose"] = json!(true);
+        }
+
         value
     }
 
@@ -293,6 +307,12 @@ impl Variable {
             (KIND_NUMBER | KIND_TEST, Some(_)) => {
                 let shown = engine.formula_text(self.id).unwrap_or_default();
                 value["formula"] = json!(shown);
+
+                // As its field shows it, where that is not the same
+                if let Some(typed) = engine.typed_text(self.id).filter(|typed| *typed != shown) {
+                    value["typed"] = json!(format!("= {typed}"));
+                }
+
                 format!("= {shown}")
             }
             (KIND_NUMBER, None) => {
@@ -506,6 +526,7 @@ pub fn lines_json_with(
         "variables": variables,
         "sections": crate::lines::sections_json(connection)?,
         "arrows": crate::flows::arrows_json(connection, engine)?,
+        "comma": engine.comma,
         "cases": cases,
     }))
 }
@@ -724,6 +745,18 @@ fn name_taken(
 }
 
 // A text field of an entry: absent, null (to take it away) or a text of a length at most
+// A title given, null for one that is its name
+fn title_of(entry: &Value) -> Result<Option<Option<String>>, String> {
+    match entry.get("title") {
+        None => Ok(None),
+        Some(Value::Null) => Ok(Some(None)),
+        Some(Value::String(title)) if title.chars().count() <= 200 => {
+            Ok(Some(Some(title.trim().to_owned())))
+        }
+        Some(_) => Err("title: a text of 200 characters at most".into()),
+    }
+}
+
 fn text_of(entry: &Value, field: &str, most: usize) -> Result<Option<Option<String>>, String> {
     match entry.get(field) {
         None => Ok(None),
@@ -963,6 +996,8 @@ fn create_variable(
     };
     let unit = given.unit.clone().flatten();
     let note = text_of(entry, "note", MAX_NOTE)?.flatten();
+    let title = title_of(entry)?.flatten();
+    let loose = entry.get("loose") == Some(&json!(true));
     let tolerance = tolerance_of(entry)?.flatten();
 
     if let Some(unit) = &unit
@@ -1021,8 +1056,8 @@ fn create_variable(
         let stored = if given.stored { formula.clone() } else { None };
         connection.execute(
             "INSERT INTO variable (id, name, kind, colour, number, style, dark, ord, page, home,
-                                   section, formula, unit, note, tolerance)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                                   section, formula, unit, note, tolerance, title, loose)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
             params![
                 id,
                 name,
@@ -1039,6 +1074,8 @@ fn create_variable(
                 unit,
                 note,
                 tolerance,
+                title,
+                loose,
             ],
         )?;
         let made = connection.last_insert_rowid();
@@ -1144,6 +1181,7 @@ fn update_variable(
         (None, None) => None,
     };
     let note = text_of(entry, "note", MAX_NOTE)?;
+    let title = title_of(entry)?;
     let tolerance = tolerance_of(entry)?;
 
     if let Some(Some(unit)) = &given.unit
@@ -1238,6 +1276,21 @@ fn update_variable(
             connection.execute(
                 "UPDATE variable SET name = ?2 WHERE id = ?1",
                 params![variable.id, name],
+            )?;
+        }
+
+        // A line renamed is shown by its name, unless another title is given with it
+        if title.is_some() || name.as_ref().is_some_and(|name| *name != variable.name) {
+            connection.execute(
+                "UPDATE variable SET title = ?2 WHERE id = ?1",
+                params![variable.id, title.clone().flatten()],
+            )?;
+        }
+
+        if let Some(loose) = entry.get("loose") {
+            connection.execute(
+                "UPDATE variable SET loose = ?2 WHERE id = ?1",
+                params![variable.id, *loose == json!(true)],
             )?;
         }
 
@@ -1370,7 +1423,14 @@ pub(crate) fn delete_variable(
     // What still reads it says "Cables was deleted"
     connection.execute(
         "INSERT OR REPLACE INTO variable_deleted (id, name) VALUES (?1, ?2)",
-        params![id, variable.name],
+        params![
+            id,
+            match variable.title.as_deref() {
+                Some("") => "The value",
+                Some(title) => title,
+                None => &variable.name,
+            }
+        ],
     )?;
 
     if let Some(colour) = variable.colour {

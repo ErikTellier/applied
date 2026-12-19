@@ -4,24 +4,35 @@
 
 use crate::fault::{Fault, MAX_STEPS};
 use crate::parse::{Cmp, Const, Formula, Func, Node, Op, Range, Ref};
-use crate::unit::{Dims, MAX_HALVES, PLAIN, Unit};
+use crate::unit::{Dims, Held, MAX_HALVES, PLAIN, Unit, natural};
 use crate::value::{MAX_WHOLE, Over, Quantity, Test, Value, equal, figures, snapped};
 
 /// What isprime costs, in steps.
 const PRIME_STEPS: u64 = 64;
 
+/// Lines
+///
+/// Usage:  what a formula reads: `value` a line's by its id, or why there is none; `unit` the one it is
+///         shown in, when it was typed or chosen, which a number alone beside it takes.
+pub struct Lines<'a> {
+    pub value: &'a dyn Fn(i64) -> Result<Value, Fault>,
+    pub unit: &'a dyn Fn(i64) -> Option<Held>,
+}
+
 /// evaluate
 ///
-/// Args:    formula: settled, its lines by their ids; read: a line's value by its id, or why there is
-///          none; steps: the steps it may spend, less those it spent when it returns
+/// Args:    formula: settled, its lines by their ids; lines: what it reads; loose: whether it is calculated
+///          without units; steps: the steps it may spend, less those it spent when it returns
 /// Returns: its value
 pub fn evaluate(
     formula: &Formula,
-    read: &dyn Fn(i64) -> Result<Value, Fault>,
+    lines: &Lines<'_>,
+    loose: bool,
     steps: &mut u64,
 ) -> Result<Value, Fault> {
     let mut run = Run {
-        read,
+        lines,
+        loose,
         steps,
         letters: Vec::new(),
     };
@@ -33,7 +44,9 @@ pub fn evaluate(
 }
 
 struct Run<'a, 'f> {
-    read: &'a dyn Fn(i64) -> Result<Value, Fault>,
+    lines: &'a Lines<'a>,
+    /// Whether every value is a number of the SI's, its unit let go.
+    loose: bool,
     steps: &'a mut u64,
     /// The ranges' letters around the part calculated, with their values.
     letters: Vec<(&'f str, f64)>,
@@ -74,9 +87,18 @@ fn dims_of(left: &Dims, right: &Dims, sign: i32) -> Result<Dims, Fault> {
     Ok(dims)
 }
 
-// Whether a quantity has no unit, nor one shown: 3, not 90°
+// Whether a number alone takes the unit of what it meets, or has none to lose
 fn bare(quantity: &Quantity) -> bool {
-    quantity.is_plain() && quantity.hint.is_none()
+    quantity.is_bare()
+}
+
+// A result worked out of a quantity whose unit could be followed, or not
+fn worth(value: f64, followed: bool) -> Quantity {
+    if followed {
+        Quantity::plain(value)
+    } else {
+        Quantity::loose(value)
+    }
 }
 
 impl<'f> Run<'_, 'f> {
@@ -101,10 +123,11 @@ impl<'f> Run<'_, 'f> {
             } => {
                 let value = if *percent { value / 100.0 } else { *value };
 
-                Ok(Value::Number(match unit {
+                let quantity = match unit {
                     Some(unit) => Quantity::of(value, unit),
                     None => Quantity::plain(value),
-                }))
+                };
+                Ok(Value::Number(self.let_go(quantity)))
             }
             Node::Ref(reference) => self.reference(reference),
             Node::Neg(inner) => {
@@ -122,6 +145,102 @@ impl<'f> Run<'_, 'f> {
             Node::Binary(op, left, right) => self.binary(*op, left, right),
             Node::Call(func, args) => self.call(*func, args),
             Node::Sum { body, range } => self.sum(body, range),
+        }
+    }
+
+    // A quantity without its unit, in a formula calculated so
+    fn let_go(&self, quantity: Quantity) -> Quantity {
+        if self.loose && !quantity.is_bare() {
+            Quantity::loose(quantity.value)
+        } else {
+            quantity
+        }
+    }
+
+    // The unit a number alone takes from what it meets: the one that is shown in, never the prefix its
+    // value would be best read with, which changes as the value does
+    fn unit_beside(&self, node: &Node, quantity: &Quantity) -> Held {
+        let chosen = match node {
+            Node::Ref(Ref::Id(id)) => {
+                (self.lines.unit)(*id).filter(|unit| unit.dims == quantity.dims)
+            }
+            _ => None,
+        };
+
+        chosen
+            .or_else(|| quantity.hint.clone())
+            .unwrap_or_else(|| natural(&quantity.dims, 1.0).into())
+    }
+
+    // together
+    //
+    // Args:    values: each with the part it comes from; verb: what is done to them; apart: whether a
+    //          difference is meant, so that 5 beside 20 °C is five degrees more
+    // Returns: them in one unit: a number alone takes that of the others, and all let theirs go when one
+    //          could not be followed; an error only for two units that were both given
+    fn together(
+        &self,
+        mut values: Vec<(Quantity, &'f Node)>,
+        verb: &'static str,
+        apart: bool,
+    ) -> Result<Vec<Quantity>, Fault> {
+        if values.iter().any(|(value, _)| value.loose) {
+            return Ok(values
+                .into_iter()
+                .map(|(value, _)| Quantity::loose(value.value))
+                .collect());
+        }
+
+        let leads = values
+            .iter()
+            .find(|(value, _)| !value.is_plain())
+            .map(|(value, node)| self.unit_beside(node, value));
+
+        if let Some(unit) = leads {
+            for (value, _) in &mut values {
+                if bare(value) && !value.is_nothing() {
+                    let mut taken = Quantity::of(value.value, &unit);
+
+                    if apart {
+                        taken.value = value.value * unit.factor;
+                    }
+
+                    *value = taken;
+                }
+            }
+        }
+
+        let mut first: Option<&Quantity> = None;
+
+        for (value, _) in &values {
+            match first {
+                Some(first) => same_unit(first, value, verb)?,
+                None if !value.is_nothing() => first = Some(value),
+                None => {}
+            }
+        }
+
+        Ok(values.into_iter().map(|(value, _)| value).collect())
+    }
+
+    // Two values in one unit
+    fn pair(
+        &self,
+        a: (Quantity, &'f Node),
+        b: (Quantity, &'f Node),
+        verb: &'static str,
+        apart: bool,
+    ) -> Result<(Quantity, Quantity), Fault> {
+        // What nearly every formula does costs no list
+        if a.0.dims == b.0.dims && a.0.loose == b.0.loose {
+            return Ok((a.0, b.0));
+        }
+
+        let mut both = self.together(vec![a, b], verb, apart)?.into_iter();
+
+        match (both.next(), both.next()) {
+            (Some(a), Some(b)) => Ok((a, b)),
+            _ => Err(Fault::Refused("There is nothing to calculate".to_owned())),
         }
     }
 
@@ -143,15 +262,15 @@ impl<'f> Run<'_, 'f> {
         }
     }
 
-    // A plain number, or the error that says what the function takes
-    fn plain(&mut self, node: &'f Node, func: Func) -> Result<f64, Fault> {
-        let quantity = self.number(node)?;
-        self.plain_value(&quantity, func)
-    }
-
     fn reference(&mut self, reference: &Ref) -> Result<Value, Fault> {
         match reference {
-            Ref::Id(id) => (self.read)(*id),
+            Ref::Id(id) => Ok(match (self.lines.value)(*id)? {
+                Value::Number(quantity) => Value::Number(self.let_go(quantity)),
+                test => test,
+            }),
+            Ref::Group(_) => Err(Fault::Refused(
+                "Several values at once go in a function, as sum( or max(".to_owned(),
+            )),
             Ref::Local(name) => self
                 .letters
                 .iter()
@@ -164,11 +283,12 @@ impl<'f> Run<'_, 'f> {
                 }),
             Ref::Const(Const::Pi) => Ok(Value::Number(Quantity::plain(std::f64::consts::PI))),
             Ref::Const(Const::E) => Ok(Value::Number(Quantity::plain(std::f64::consts::E))),
-            Ref::Const(Const::G) => Ok(Value::Number(Quantity {
+            Ref::Const(Const::G) => Ok(Value::Number(self.let_go(Quantity {
                 value: 9.806_65,
                 dims: [2, 0, -4, 0, 0, 0, 0, 0, 0, 0],
                 hint: None,
-            })),
+                loose: false,
+            }))),
             Ref::Name(parts) => Err(Fault::NotAName {
                 name: parts.join("."),
                 near: None,
@@ -197,7 +317,7 @@ impl<'f> Run<'_, 'f> {
                     });
                 }
 
-                same_unit(&a, &b, verb)?;
+                let (a, b) = self.pair((a, left), (b, right), verb, true)?;
                 let value = if op == Op::Add {
                     a.value + b.value
                 } else {
@@ -206,8 +326,8 @@ impl<'f> Run<'_, 'f> {
 
                 number(Quantity {
                     value,
-                    dims: a.dims,
                     hint: a.hint.or(b.hint),
+                    ..b
                 })
             }
             Op::Mul | Op::Div => {
@@ -221,7 +341,7 @@ impl<'f> Run<'_, 'f> {
     fn compare(&mut self, cmp: Cmp, left: &'f Node, right: &'f Node) -> Result<Value, Fault> {
         match (self.node(left)?, self.node(right)?) {
             (Value::Number(a), Value::Number(b)) => {
-                same_unit(&a, &b, "compared")?;
+                let (a, b) = self.pair((a, left), (b, right), "compared", false)?;
                 let same = equal(&a, &b);
 
                 Ok(test(match cmp {
@@ -248,13 +368,6 @@ impl<'f> Run<'_, 'f> {
     fn power(&mut self, left: &'f Node, right: &'f Node) -> Result<Value, Fault> {
         let (base, exponent) = (self.number(left)?, self.number(right)?);
 
-        if !exponent.is_plain() {
-            return Err(Fault::Refused(format!(
-                "An exponent is a plain number, not {}",
-                exponent.unit_words()
-            )));
-        }
-
         let power = exponent.value;
 
         if base.value == 0.0 && power < 0.0 {
@@ -270,22 +383,20 @@ impl<'f> Run<'_, 'f> {
             )));
         }
 
+        // An exponent with a unit, or a unit let go before: nothing left to follow
+        if base.loose || exponent.loose || !exponent.is_plain() {
+            return number(Quantity::loose(value));
+        }
+
         if base.is_plain() {
             return number(Quantity::plain(value));
         }
 
-        // A unit is raised in whole halves: m^2, m^0.5, never m^0.3
-        let cannot = || {
-            Fault::Refused(format!(
-                "{} cannot be raised to {}",
-                base.unit_words(),
-                figures(power)
-            ))
-        };
+        // A unit is raised in whole halves: m^2, m^0.5. Past them, as the 2/3 of Manning's, it is let go
         let halves = power * 2.0;
 
         if (halves - halves.round()).abs() > 1e-9 || halves.abs() > f64::from(MAX_HALVES) {
-            return Err(cannot());
+            return number(Quantity::loose(value));
         }
 
         let halves = halves.round() as i32;
@@ -294,11 +405,10 @@ impl<'f> Run<'_, 'f> {
         for (own, base) in dims.iter_mut().zip(base.dims) {
             let quarters = i32::from(base) * halves;
 
-            if quarters % 2 != 0 || (quarters / 2).abs() > MAX_HALVES {
-                return Err(cannot());
+            match i8::try_from(quarters / 2) {
+                Ok(half) if quarters % 2 == 0 && i32::from(half).abs() <= MAX_HALVES => *own = half,
+                _ => return number(Quantity::loose(value)),
             }
-
-            *own = i8::try_from(quarters / 2).map_err(|_| cannot())?;
         }
 
         number(Quantity {
@@ -309,6 +419,7 @@ impl<'f> Run<'_, 'f> {
                 .as_ref()
                 .and_then(|hint| hint.power(halves))
                 .map(Into::into),
+            loose: false,
         })
     }
 
@@ -323,7 +434,7 @@ impl<'f> Run<'_, 'f> {
             }
             Func::IsPrime => {
                 self.step(PRIME_STEPS)?;
-                let value = snapped(self.plain(&args[0], func)?);
+                let value = snapped(self.number(&args[0])?.value);
 
                 if value.fract() != 0.0 || !(0.0..=MAX_WHOLE).contains(&value) {
                     return Err(Fault::Refused(
@@ -334,12 +445,12 @@ impl<'f> Run<'_, 'f> {
                 return Ok(test(is_prime(value as u64)));
             }
             Func::Min | Func::Max => {
-                let mut best = self.number(&args[0])?;
+                let mut values = self.values(args, "compared", false)?.into_iter();
+                let Some(mut best) = values.next() else {
+                    return Err(Fault::Refused("There is nothing to calculate".to_owned()));
+                };
 
-                for arg in &args[1..] {
-                    let other = self.number(arg)?;
-                    same_unit(&best, &other, "compared")?;
-
+                for other in values {
                     if (func == Func::Min && other.value < best.value)
                         || (func == Func::Max && other.value > best.value)
                     {
@@ -354,7 +465,12 @@ impl<'f> Run<'_, 'f> {
             }
             Func::Mod => {
                 let (a, b) = (self.number(&args[0])?, self.number(&args[1])?);
-                same_unit(&a, &b, "divided one by the other")?;
+                let (a, b) = self.pair(
+                    (a, &args[0]),
+                    (b, &args[1]),
+                    "divided one by the other",
+                    false,
+                )?;
 
                 if b.value == 0.0 {
                     return Err(Fault::DividesByZero);
@@ -382,6 +498,8 @@ impl<'f> Run<'_, 'f> {
 
         let quantity = self.number(&args[0])?;
         let x = quantity.value;
+        // sin(5 m): the number is taken, and no unit is left to follow
+        let followed = quantity.is_plain() && !quantity.loose;
         let refuse = |why: &str| Err(Fault::Refused(why.to_owned()));
 
         match func {
@@ -397,7 +515,7 @@ impl<'f> Run<'_, 'f> {
                     .map_or((1.0, 0.0), |unit: &Unit| (unit.factor, unit.offset));
                 // round(2.345, 2): as many figures kept after the point, or before it when below 0
                 let digits = match args.get(1) {
-                    Some(digits) => snapped(self.plain(digits, func)?),
+                    Some(digits) => snapped(self.number(digits)?.value),
                     None => 0.0,
                 };
 
@@ -424,17 +542,21 @@ impl<'f> Run<'_, 'f> {
                     ..quantity
                 })
             }
-            Func::Sign => number(Quantity::plain(if x == 0.0 { 0.0 } else { x.signum() })),
+            Func::Sign => number(worth(
+                if x == 0.0 { 0.0 } else { x.signum() },
+                !quantity.loose,
+            )),
             Func::Fact => {
-                let n = snapped(self.plain_value(&quantity, func)?);
+                let n = snapped(x);
 
                 // 171! is past the largest number
                 if n.fract() != 0.0 || !(0.0..=170.0).contains(&n) {
                     return refuse("n! takes a whole number from 0 to 170");
                 }
 
-                number(Quantity::plain(
+                number(worth(
                     (2..=n as u32).map(f64::from).product::<f64>(),
+                    followed,
                 ))
             }
             Func::Sqrt => {
@@ -442,11 +564,8 @@ impl<'f> Run<'_, 'f> {
                     return refuse("A negative number has no square root");
                 }
 
-                if quantity.dims.iter().any(|half| half % 2 != 0) {
-                    return Err(Fault::Refused(format!(
-                        "{} has no square root",
-                        quantity.unit_words()
-                    )));
+                if quantity.loose || quantity.dims.iter().any(|half| half % 2 != 0) {
+                    return number(Quantity::loose(x.sqrt()));
                 }
 
                 number(Quantity {
@@ -458,10 +577,10 @@ impl<'f> Run<'_, 'f> {
                         .filter(|_| !quantity.is_plain())
                         .and_then(|hint| hint.power(1))
                         .map(Into::into),
+                    loose: false,
                 })
             }
             _ => {
-                let x = self.plain_value(&quantity, func)?;
                 let value = match func {
                     Func::Sin => x.sin(),
                     Func::Cos => x.cos(),
@@ -486,43 +605,58 @@ impl<'f> Run<'_, 'f> {
                     _ => x.exp(),
                 };
 
-                number(Quantity::plain(value))
+                number(worth(value, followed))
             }
         }
     }
 
-    // The functions of a list of values
-    fn list(&mut self, func: Func, args: &'f [Node]) -> Result<Value, Fault> {
+    // The values of a function, in one unit
+    fn values(
+        &mut self,
+        args: &'f [Node],
+        verb: &'static str,
+        apart: bool,
+    ) -> Result<Vec<Quantity>, Fault> {
         let mut values = Vec::with_capacity(args.len());
 
         for arg in args {
-            values.push(self.number(arg)?);
+            values.push((self.number(arg)?, arg));
         }
 
-        let mut values = values.into_iter();
-        let count = args.len() as f64;
-        let Some(first) = values.next() else {
-            return Err(Fault::Refused("There is nothing to calculate".to_owned()));
-        };
+        self.together(values, verb, apart)
+    }
 
+    // The functions of a list of values
+    fn list(&mut self, func: Func, args: &'f [Node]) -> Result<Value, Fault> {
         match func {
-            Func::Count => number(Quantity::plain(count)),
-            Func::Product => values
-                .try_fold(first, |product, value| times(product, value, Op::Mul))
-                .map(Value::Number),
-            _ => {
-                // In one unit, the first that says one
-                let mut all = vec![first];
-
-                for value in values {
-                    same_unit(&all[0], &value, "added")?;
-
-                    if all[0].is_nothing() || all[0].hint.is_none() {
-                        all.insert(0, value);
-                    } else {
-                        all.push(value);
-                    }
+            Func::Count => {
+                for arg in args {
+                    self.number(arg)?;
                 }
+
+                number(Quantity::plain(args.len() as f64))
+            }
+            Func::Product => {
+                let mut product = Quantity::plain(1.0);
+
+                for arg in args {
+                    product = times(product, self.number(arg)?, Op::Mul)?;
+                }
+
+                number(product)
+            }
+            _ => {
+                let all = self.values(args, "added", func == Func::Sum)?;
+                // In the unit of the first that says one
+                let Some(leads) = all
+                    .iter()
+                    .find(|one| one.hint.is_some())
+                    .or_else(|| all.iter().find(|one| !one.is_plain()))
+                    .or(all.first())
+                    .cloned()
+                else {
+                    return Err(Fault::Refused("There is nothing to calculate".to_owned()));
+                };
 
                 let value = if func == Func::Median {
                     let mut sorted: Vec<f64> = all.iter().map(|one| one.value).collect();
@@ -539,32 +673,13 @@ impl<'f> Run<'_, 'f> {
                     if func == Func::Sum {
                         total
                     } else {
-                        total / count
+                        total / all.len() as f64
                     }
                 };
 
-                number(Quantity {
-                    value,
-                    ..all.swap_remove(0)
-                })
+                number(Quantity { value, ..leads })
             }
         }
-    }
-
-    fn plain_value(&self, quantity: &Quantity, func: Func) -> Result<f64, Fault> {
-        if quantity.is_plain() {
-            return Ok(quantity.value);
-        }
-
-        let takes = match func {
-            Func::Sin | Func::Cos | Func::Tan => "an angle or a plain number",
-            _ => "a plain number",
-        };
-        Err(Fault::Refused(format!(
-            "{} takes {takes}, not {}",
-            func.name(),
-            quantity.unit_words()
-        )))
     }
 
     // A range's two ends, whole numbers, and how many steps it has
@@ -607,7 +722,7 @@ impl<'f> Run<'_, 'f> {
             total = Some(match total {
                 None => value,
                 Some(total) => {
-                    same_unit(&total, &value, "added")?;
+                    let (total, value) = self.pair((total, body), (value, body), "added", true)?;
                     finite(Quantity {
                         value: total.value + value.value,
                         ..total
@@ -673,6 +788,16 @@ fn times(a: Quantity, b: Quantity, op: Op) -> Result<Quantity, Fault> {
         return finite(Quantity::nothing());
     }
 
+    let value = if op == Op::Mul {
+        a.value * b.value
+    } else {
+        a.value / b.value
+    };
+
+    if a.loose || b.loose {
+        return finite(Quantity::loose(value));
+    }
+
     let hint = if bare(&b) {
         a.hint.clone()
     } else if bare(&a) && op == Op::Mul {
@@ -685,13 +810,10 @@ fn times(a: Quantity, b: Quantity, op: Op) -> Result<Quantity, Fault> {
     };
 
     finite(Quantity {
-        value: if op == Op::Mul {
-            a.value * b.value
-        } else {
-            a.value / b.value
-        },
+        value,
         dims: dims_of(&a.dims, &b.dims, sign)?,
         hint,
+        loose: false,
     })
 }
 

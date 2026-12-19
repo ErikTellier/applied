@@ -10,6 +10,7 @@ pub mod arrows;
 pub mod bake;
 pub mod baker;
 pub mod blocks;
+pub mod boxes;
 pub mod calculations;
 pub mod cases;
 pub mod changes;

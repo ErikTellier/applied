@@ -153,6 +153,43 @@ fn degrees_are_angles_and_celsius_is_calculated_in_kelvins() {
 }
 
 #[test]
+fn a_number_alone_takes_the_unit_it_meets() {
+    for (formula, shown) in [
+        ("10 + 5 kg", "15 kg"),
+        ("5 kg - 1", "4 kg"),
+        ("20 °C + 5", "25 °C"),
+        ("250 mm < 300", "True"),
+        ("300 = 300 mm", "True"),
+        ("max(250 mm, 300)", "300 mm"),
+        ("sum(1, 2 kg, 3)", "6 kg"),
+        ("average(1, 3 kg)", "2 kg"),
+        ("median(1, 2, 9 kg)", "2 kg"),
+        ("mod(7 m, 2)", "1 m"),
+        ("sum(k * 1 kg, k = 1..3) + 4", "10 kg"),
+        // Two units given stay two units
+        ("5 kg + 2 + 3 m", "kg and m cannot be added"),
+    ] {
+        assert_eq!(calc(formula), shown, "{formula}");
+    }
+}
+
+#[test]
+fn a_unit_that_cannot_be_followed_leaves_the_number_of_the_si() {
+    for (formula, shown) in [
+        ("(8 m)^(2/3)", "4"),
+        ("(8000 mm)^(2/3)", "4"),
+        ("1 / 0.015 * 12 m^2 * (1.5 m)^(2/3) * 0.001^(1/2)", "33.15"),
+        ("(8 m)^(1/3) + 1 kg", "3"),
+        ("sin(2 m)", "0.9093"),
+        ("2^(1 m)", "2"),
+        ("exp(0 kg)", "1"),
+        ("(2 m)^0.3 > 1 s", "True"),
+    ] {
+        assert_eq!(calc(formula), shown, "{formula}");
+    }
+}
+
+#[test]
 fn a_number_without_a_unit_is_plain() {
     assert_eq!(calc("2 * 3"), "6");
     assert_eq!(calc("16275"), "16275");
@@ -168,12 +205,6 @@ fn what_cannot_be_is_refused_in_words() {
     assert_eq!(calc("sqrt(-1)"), "A negative number has no square root");
     assert_eq!(calc("ln(0)"), "ln takes a number above 0");
     assert_eq!(calc("asin(2)"), "asin takes a number from -1 to 1");
-    assert_eq!(
-        calc("sin(2 m)"),
-        "sin takes an angle or a plain number, not m"
-    );
-    assert_eq!(calc("2^(1 m)"), "An exponent is a plain number, not m");
-    assert_eq!(calc("(2 m)^0.3"), "m cannot be raised to 0.3");
     assert_eq!(calc("(-8)^0.5"), "A negative number has no power 0.5");
     assert_eq!(
         calc("isprime(2.5)"),

@@ -8,6 +8,9 @@ import { fileURLToPath } from 'node:url';
 import { defaultClientConditions, defaultServerConditions } from 'vite';
 import { defineConfig } from 'vitest/config';
 
+// The tests read and write numbers with points, whatever this PC's language is (src/api/typed-numbers.ts)
+process.env['LC_ALL'] = 'en_US.UTF-8';
+
 export default defineConfig({
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },

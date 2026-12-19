@@ -23,6 +23,7 @@ import { byId, dependsOn, formulaParts, readersOf } from './line-deps.js';
 import { CalculationMarks, Copies, Tolerance } from './line-marks.js';
 import { TryRange } from './try-range.js';
 import './line-inspector.css';
+import { nameOf } from '../../board/lines.js';
 
 /**
  * LineInspectorProps
@@ -66,7 +67,10 @@ export function LineInspector({
 }: LineInspectorProps): ReactElement {
   const simplified = useSimplified();
   const known = useMemo(() => byId(lines), [lines]);
-  const name = (id: number): string => known.get(id)?.line ?? known.get(id)?.name ?? '?';
+  const name = (id: number): string => {
+    const one = known.get(id);
+    return one ? nameOf(one) : '?';
+  };
   const section = sections.find((candidate) => candidate.id === line.section);
   const result = line.result;
   const calculated = line.formula !== undefined;
@@ -74,7 +78,7 @@ export function LineInspector({
   return (
     <aside className="line-inspector" aria-label="Line">
       <header className="line-inspector-head">
-        <h2>{line.line ?? line.name}</h2>
+        <h2>{nameOf(line)}</h2>
         <span>{kindWords(line)}</span>
       </header>
       {section?.title && <p className="line-inspector-place">{section.title}</p>}
@@ -102,6 +106,17 @@ export function LineInspector({
             )}
           </p>
           <Result result={result} name={name} onGo={onGo} />
+          {onChange && (result?.units === true || line.loose === true) && (
+            <button
+              type="button"
+              className="line-inspector-loose"
+              onClick={() => {
+                onChange({ id: line.id, loose: line.loose !== true });
+              }}
+            >
+              {line.loose === true ? 'Without units ✕' : 'Calculate without units'}
+            </button>
+          )}
           {line.kind === 'number' && onUnit && (
             <ShownIn
               key={`${String(line.id)}-${line.unit ?? ''}`}

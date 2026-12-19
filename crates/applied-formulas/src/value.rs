@@ -21,6 +21,9 @@ pub struct Quantity {
     pub value: f64,
     pub dims: Dims,
     pub hint: Option<Held>,
+    /// A number whose unit could not be followed, or that is calculated without any: worth what it is in
+    /// the bases, the SI's, it goes with whatever it meets (formulas-for-people.md, item 28).
+    pub loose: bool,
 }
 
 /// Over
@@ -83,6 +86,15 @@ impl Quantity {
             value,
             dims: PLAIN,
             hint: None,
+            loose: false,
+        }
+    }
+
+    /// A number in the bases whose unit is let go.
+    pub fn loose(value: f64) -> Quantity {
+        Quantity {
+            loose: true,
+            ..Quantity::plain(value)
         }
     }
 
@@ -105,6 +117,7 @@ impl Quantity {
             value: value * unit.factor + unit.offset,
             dims: unit.dims,
             hint: Some(unit.clone()),
+            loose: false,
         }
     }
 
@@ -132,6 +145,11 @@ impl Quantity {
     /// Whether it has no unit: an angle and a percentage have none either.
     pub fn is_plain(&self) -> bool {
         self.dims == PLAIN
+    }
+
+    /// Whether it is a number alone, with no unit, nor one shown: 3, not 90°.
+    pub fn is_bare(&self) -> bool {
+        self.is_plain() && self.hint.is_none()
     }
 
     /// The unit it is shown in, when it has one.
