@@ -917,12 +917,17 @@ export class ArrowStore {
    *   - instances: its bricks' instances (positions from its corner)
    *
    * Purpose: the rectangles of its bricks arrows are anchored to kept, and those arrows routed
-   * from them at the next update(); the other bricks cost a lookup in a map
+   * from them at the next update(); the other bricks cost a lookup in a map. The elbow arrows near them
+   * are queued too: one whose own bricks came first was routed straight through them
    */
   bricksArrived(cx: number, cy: number, ids: Uint32Array, instances: ArrayBuffer): void {
     const floats = new Float32Array(instances);
     const bytes = new Uint8Array(instances);
     const shorts = new Uint16Array(instances);
+
+    if (this.obstacles && this.avoidingCount > 0) {
+      this.passArrived(cx * CHUNK_SIZE, cy * CHUNK_SIZE, floats, ids.length);
+    }
 
     for (let i = 0; i < ids.length; i += 1) {
       const id = ids[i] ?? 0;
@@ -1471,6 +1476,39 @@ export class ArrowStore {
         for (let i = 0; cell && i < cell.length; i += 1) {
           this.queueNear(cell[i] ?? 0);
         }
+      }
+    }
+
+    for (const slot of this.wide) {
+      this.queueNear(slot);
+    }
+  }
+
+  // The arrows routed around the bricks whose windows meet the box of a chunk's bricks, which may reach out
+  // of it, queued: they are in their way only now
+  private passArrived(x: number, y: number, floats: Float32Array, count: number): void {
+    const near = movedBox;
+    near.fill(Infinity, 0, 2);
+    near.fill(-Infinity, 2, 4);
+
+    for (let at = 0; at < count * CHUNK_FLOATS; at += CHUNK_FLOATS) {
+      const left = x + (floats[at] ?? 0);
+      const top = y + (floats[at + 1] ?? 0);
+      near[0] = Math.min(near[0] ?? 0, left);
+      near[1] = Math.min(near[1] ?? 0, top);
+      near[2] = Math.max(near[2] ?? 0, left + (floats[at + 2] ?? 0));
+      near[3] = Math.max(near[3] ?? 0, top + (floats[at + 3] ?? 0));
+    }
+
+    near[0] = (near[0] ?? 0) - MOVED_REACH;
+    near[1] = (near[1] ?? 0) - MOVED_REACH;
+    near[2] = (near[2] ?? 0) + MOVED_REACH;
+    near[3] = (near[3] ?? 0) + MOVED_REACH;
+
+    // Those in the grid are the ones near the view, fewer than the cells of a chunk
+    for (const cell of this.grid.values()) {
+      for (const slot of cell) {
+        this.queueNear(slot);
       }
     }
 
@@ -3222,7 +3260,7 @@ function gridKey(cx: number, cy: number): number {
   return cy * 4_194_304 + cx;
 }
 
-// A moved brick's box, grown by MOVED_REACH: minX, minY, maxX, maxY
+// A moved brick's box, or that of the bricks arrived, grown by MOVED_REACH: minX, minY, maxX, maxY
 const movedBox = new Float64Array(4);
 
 /** The key of the arrow being drawn (docs/specs/arrows.md, Key functionality 4): never saved. */
