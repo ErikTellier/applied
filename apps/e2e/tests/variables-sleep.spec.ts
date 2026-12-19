@@ -10,7 +10,7 @@ import { E2E } from '../servers.js';
 import { boardFrame, distance, pixelsOf, query, rgb } from '../support/board-view.js';
 import { section } from '../support/inspector.js';
 import { readStats } from '../support/stats.js';
-import { colourAt, fieldsOn, onScreen, type Hooks } from '../support/test-bricks.js';
+import { colourAt, onScreen, type Hooks } from '../support/test-bricks.js';
 import { openPage } from '../support/tree.js';
 
 test.setTimeout(60_000);
@@ -120,6 +120,8 @@ async function middle(page: Page): Promise<number[]> {
   return pixel(5, 5);
 }
 
+// The change reaches the board as a live brick, or in its chunk when the server bakes it before the
+// board's poll: either may come first, and both are drawn at the wake
 test('sleeps under a variables page, and draws what changed meanwhile at its first frame', async ({
   page,
 }) => {
@@ -172,18 +174,27 @@ test('sleeps under a variables page, and draws what changed meanwhile at its fir
   const before = (await boardFrames(page)).frames;
 
   // Meanwhile the line changes, and an agent recolours the left box: the board learns both by its
-  // poll, its live layer holding the box, and still draws nothing. The fill is read before the
-  // change is sent: read after, a poll that came first would already hold the new one
-  const fillBefore = (await fieldsOn(page, left?.id ?? 0))?.fill;
+  // poll, and still draws nothing
+  const chunksAsked: string[] = [];
+  page.on('request', (request) => {
+    if (request.url().includes('/chunks/')) {
+      chunksAsked.push(request.url());
+    }
+  });
   await api('POST', '/v1/variables', { variables: [{ id: brand?.id, value: '#16A34A' }] });
   const { version } = await described();
   await api('POST', `/v1/board/${String(version)}/changes`, {
     changes: [{ op: 'update', id: left?.id, fields: { fill: '#F97316' } }],
   });
+  // Baked by the server, then loaded by the page: once, however many polls go by before the wake
   await expect
-    .poll(async () => (await fieldsOn(page, left?.id ?? 0))?.fill, { timeout: 10_000 })
-    .not.toBe(fillBefore);
-  await page.waitForTimeout(ASLEEP_MS);
+    .poll(async () => (await api<{ live: unknown[] }>('GET', '/v1/board')).live.length, {
+      timeout: 20_000,
+    })
+    .toBe(0);
+  await expect.poll(() => chunksAsked.length, { timeout: 10_000 }).toBeGreaterThan(0);
+  await page.waitForTimeout(2 * ASLEEP_MS);
+  expect(chunksAsked, 'each chunk asked for once a revision').toEqual([...new Set(chunksAsked)]);
   expect(await boardFrames(page)).toEqual({ frames: before, asleep: true });
 
   // The whiteboard shown again: at its first frame, the boxes in the line's new colour and the

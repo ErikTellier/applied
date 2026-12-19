@@ -261,8 +261,8 @@ export class BoardRenderer {
   private readonly arrived: { key: string; place: ChunkPlace; chunk: LoadedChunk }[] = [];
   private readonly loaded = new Set<string>();
   private readonly loadedRevs = new Map<string, number>();
-  // The chunks loading or arrived, not yet on the GPU
-  private readonly loading = new Set<string>();
+  // The chunks loading or arrived, not yet on the GPU, at the last revision asked for
+  private readonly loading = new Map<string, number>();
   // Each chunk on the GPU: its bricks' mesh and its strokes' (pens, then highlighters, those it
   // holds; docs/specs/pencil.md)
   private readonly meshes = new Map<
@@ -908,15 +908,23 @@ export class BoardRenderer {
       ...board.chunks.filter((chunk) => {
         const key = chunkKey(chunk.cx, chunk.cy);
         const rev = this.loadedRevs.get(key);
-        return rev !== undefined && rev !== chunk.rev && !this.isPending(chunk);
+        // Not one already loading or arrived at this revision: while asleep none reaches the GPU,
+        // and each poll would ask for it again
+        return (
+          rev !== undefined &&
+          rev !== chunk.rev &&
+          !this.isPending(chunk) &&
+          !this.isLoadingNow(chunk)
+        );
       }),
-      // A chunk new to the board, unless it could not be read at this revision
+      // A chunk new to the page, unless it could not be read at this revision; one that arrived at
+      // an older revision while asleep is asked for again, so the wake draws it as it is now
       ...board.chunks.filter(
         (chunk) =>
           !this.loadedRevs.has(chunkKey(chunk.cx, chunk.cy)) &&
           !this.unreadableChunks.has(chunkKey(chunk.cx, chunk.cy)) &&
           !this.isPending(chunk) &&
-          !this.isLoading(chunk),
+          !this.isLoadingNow(chunk),
       ),
     ];
     this.chunksVersion += 1;
@@ -1088,8 +1096,16 @@ export class BoardRenderer {
     return this.pending.some((other) => other.cx === chunk.cx && other.cy === chunk.cy);
   }
 
-  private isLoading(chunk: ChunkPlace): boolean {
-    return this.loading.has(chunkKey(chunk.cx, chunk.cy));
+  // Whether a chunk is loading, or arrived, at the revision the board gives it
+  private isLoadingNow(chunk: BoardDescription['chunks'][number]): boolean {
+    return this.loading.get(chunkKey(chunk.cx, chunk.cy)) === chunk.rev;
+  }
+
+  // A chunk uploaded, dropped or failed at a revision: a newer one may still be loading
+  private loadingOver(key: string, rev: number): void {
+    if (this.loading.get(key) === rev) {
+      this.loading.delete(key);
+    }
   }
 
   // A chunk gone from the GPU: its mesh, its texts, the live bricks hidden in it
@@ -2101,7 +2117,7 @@ export class BoardRenderer {
     for (const chunk of next) {
       this.inFlight += 1;
       const key = chunkKey(chunk.cx, chunk.cy);
-      this.loading.add(key);
+      this.loading.set(key, chunk.rev);
       void this.loader.load(chunkUrl(this.board.version, chunk.cx, chunk.cy, chunk.rev)).then(
         (loaded) => {
           this.inFlight -= 1;
@@ -2114,7 +2130,7 @@ export class BoardRenderer {
           // the revision the board gives it then: its tile, or its older bytes, show meanwhile.
           // One this front cannot read is not asked for again at that revision, and said.
           this.inFlight -= 1;
-          this.loading.delete(key);
+          this.loadingOver(key, chunk.rev);
 
           if (error instanceof UnreadableChunk) {
             this.noteUnreadable(() => this.unreadableChunks.set(key, chunk.rev));
@@ -2157,14 +2173,14 @@ export class BoardRenderer {
         return replaced;
       }
 
-      this.loading.delete(next.key);
+      this.loadingOver(next.key, next.place.rev);
       const current = this.board.chunks.find(
         (chunk) => chunk.cx === next.place.cx && chunk.cy === next.place.cy,
       );
 
       // Baked over, or emptied, while it loaded: its newer revision asked for, if any
       if (current?.rev !== next.place.rev) {
-        if (current && !this.isPending(current)) {
+        if (current && !this.isPending(current) && !this.isLoadingNow(current)) {
           this.pending.push(current);
         }
 
