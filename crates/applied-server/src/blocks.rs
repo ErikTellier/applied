@@ -1314,6 +1314,15 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
                 SHOWN_NAME | SHOWN_RESULT,
                 false,
             )?;
+
+            // With its formula, its lines start at the left, as those of a block of its own
+            if entry.get("shown").and_then(Value::as_i64).unwrap_or(0) & SHOWN_FORMULA != 0 {
+                connection.execute(
+                    "UPDATE brick SET align = ?2 WHERE id = ?1 AND align = ?3",
+                    params![brick, ALIGN_LEFT, ALIGN_CENTER],
+                )?;
+            }
+
             grown.push(brick);
         }
 

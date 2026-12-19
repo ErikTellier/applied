@@ -88,7 +88,7 @@ import { choicesOf, type Choice } from './proposals.js';
 import { UnitField } from './unit-field.js';
 import { LineInspector, type LineInspectorProps } from './line-inspector.js';
 import { PageCheck } from './page-check.js';
-import { PlaceIcon, SectionPrefabs } from './section-prefabs.js';
+import { MoveToIcon, PlaceIcon, SectionPrefabs } from './section-prefabs.js';
 import './variables-page.css';
 
 /**
@@ -113,7 +113,7 @@ export interface VariablesPageProps {
   hand: {
     section: VariableSection | undefined;
     take: (section: VariableSection | undefined) => void;
-    takeLines: (lines: readonly Variable[]) => void;
+    takeLines: (lines: readonly Variable[], move: boolean) => void;
   };
   prefabs: {
     list: PrefabList | undefined;
@@ -931,18 +931,23 @@ export function VariablesPage({
           );
         });
 
-  // "Put on the whiteboard" (docs/specs/formulas-for-people.md, item 51)
-  const putEntry = (some: readonly Variable[]): MenuEntry => {
-    const moved = movable(some);
-    return {
+  // "Put on the whiteboard", the lines staying here, and "Move to the whiteboard" (docs/specs/
+  // formulas-for-people.md, item 51)
+  const putEntries = (some: readonly Variable[]): MenuEntry[] => {
+    const put = movable(some);
+    const entry = (label: string, icon: ReactElement, move: boolean): MenuEntry => ({
       kind: 'item',
-      label: 'Put on the whiteboard',
-      icon: <PlaceIcon />,
-      disabled: moved.length === 0,
+      label,
+      icon,
+      disabled: put.length === 0,
       onPick: () => {
-        hand.takeLines(moved);
+        hand.takeLines(put, move);
       },
-    };
+    });
+    return [
+      entry('Put on the whiteboard', <PlaceIcon />, false),
+      entry('Move to the whiteboard', <MoveToIcon />, true),
+    ];
   };
 
   const sectionEntries = (section: VariableSection): MenuEntry[] => {
@@ -959,7 +964,7 @@ export function VariablesPage({
       ...(isCopy
         ? []
         : [
-            putEntry((bySection.get(section.id) ?? []).map(({ line }) => line)),
+            ...putEntries((bySection.get(section.id) ?? []).map(({ line }) => line)),
             { kind: 'separator' } as const,
             {
               kind: 'item',
@@ -1150,7 +1155,7 @@ export function VariablesPage({
                   ...under(event.currentTarget),
                   label: page.title,
                   entries: [
-                    putEntry(rows.map(({ line }) => line)),
+                    ...putEntries(rows.map(({ line }) => line)),
                     {
                       kind: 'item',
                       label: 'Compare cases',
@@ -1457,7 +1462,7 @@ export function VariablesPage({
                               y: event.clientY,
                               label: nameOf(line),
                               entries: [
-                                putEntry(chosen),
+                                ...putEntries(chosen),
                                 { kind: 'separator' },
                                 {
                                   kind: 'item',
@@ -1774,7 +1779,7 @@ export function VariablesPage({
                 movable([shown ?? current.line]).length === 0
                   ? undefined
                   : () => {
-                      hand.takeLines([shown ?? current.line]);
+                      hand.takeLines([shown ?? current.line], false);
                     }
               }
             />

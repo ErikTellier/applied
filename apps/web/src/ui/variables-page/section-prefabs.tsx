@@ -81,6 +81,25 @@ export function SectionPrefabs({
   );
 }
 
+/** A thing that goes elsewhere: an arrow out of a frame. */
+export function MoveToIcon(): ReactElement {
+  return (
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M13 4H5v16h14v-8M11 13l9-9M15 4h5v5" />
+    </svg>
+  );
+}
+
 /** A thing put down: an arrow into a tray. */
 export function PlaceIcon(): ReactElement {
   return (

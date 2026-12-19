@@ -3,7 +3,7 @@
 // from the desk (blocks.ts), which the whiteboard's first script carries: fetched the first time one is made.
 import { SHAPE_FRAME } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
-import type { BlockState } from '../api/blocks.js';
+import { SHOWN_FORMULA, SHOWN_NAME, SHOWN_RESULT, type BlockState } from '../api/blocks.js';
 import type { Variable } from '../api/variables.js';
 import { mayBeConstant } from './block-pointing.js';
 import type { BlockDesk, BlocksHost, Letters } from './blocks.js';
@@ -80,16 +80,18 @@ export function letterPlaces(
 /**
  * putDown
  *
- * Args:    desk: the blocks' desk; host: the board; lines: those in hand; point: where, on the window
+ * Args:    desk: the blocks' desk; host: the board; lines: those in hand; point: where, on the window; move: whether they
+ *          leave their page
  * Returns: whether their boxes were drawn
- * Purpose: a box for each line, whose own it is from then on. One step of the history with the boxes: undone, the
- *          lines are back on their page before the boxes go, which would take them along
+ * Purpose: a box for each line, which shows it, or whose own it is from then on when it moves. One step of the history
+ *          with the boxes: undone, the lines moved are back on their page before the boxes go, which would take them along
  */
 export function putDown(
   desk: BlockDesk,
   host: BlocksHost,
   lines: readonly Variable[],
   point: { x: number; y: number },
+  move: boolean,
 ): boolean {
   let keys = host.drawBoxes(point, boxPlaces(lines));
 
@@ -105,7 +107,16 @@ export function putDown(
     const saved = await desk.send(
       ids.flatMap((id, at) => {
         const line = lines[at];
-        return id === undefined || !line ? [] : [{ brick: id, take: line.id }];
+
+        if (id === undefined || !line) {
+          return [];
+        }
+
+        return [
+          move
+            ? { brick: id, take: line.id }
+            : { brick: id, show: line.id, shown: SHOWN_NAME | SHOWN_FORMULA | SHOWN_RESULT },
+        ];
       }),
     );
     before = saved.before;

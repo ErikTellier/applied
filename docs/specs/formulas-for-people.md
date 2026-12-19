@@ -246,8 +246,9 @@ H4 shows each case with how it is set.
     at its sides. One drag is one Ctrl+Z. It shows when one value is selected alone, not for a text, nor for a value
     a formula gives.
 51. **From one place to the other in one command.** "Make it a constant" on a box puts its line on the variables page; the box goes on
-    showing it. "Put on the whiteboard" on a line or a section makes boxes of them, the values on the left and the formulas on the
-    right. The names are kept, and every formula with them.
+    showing it. "Put on the whiteboard" on a line or a section makes boxes that show them, the values on the left and the formulas on
+    the right: the lines stay on their page, and a value changed in one place is changed in the other. "Move to the
+    whiteboard" takes them off their page. The names are kept, and every formula with them.
 52. **What is seldom used is out of the way, not gone.** The inspector of a value or a formula shows title, content, unit. Under
     one closed line, "More": the tolerance, the test that watches, the parts shown, "Try a range",
     "Find a value", what it depends on and what uses it. One that is used shows by itself.
@@ -474,7 +475,8 @@ whole was approved the same day ("Oui, commence"), step 1 first.
   variables page opened last, in its section Constants. A box without a title is asked for one first: a constant is read by its name.
   It replaces "Kept on".
 - **"Put on the whiteboard"** is in the menus of the page, of a section and of the lines selected, and in the inspector. The lines are
-  in hand, the whiteboard shown last opens, and one press places them, one step to undo. The lines are moved, not copied. Those of a calculation, of a copy
+  in hand, the whiteboard shown last opens, and one press places them, one step to undo. The lines were moved at first, which looked like a deletion: since 2026-12-19 they stay on their
+  page, the boxes showing them, and "Move to the whiteboard", in the menus, moves them. Those of a calculation, of a copy
   and of a page with cases stay, as their page is where they are read; colours and text styles too.
 - **"More"** (item 52) is one line in both inspectors, closed until it is opened, then as it was left. A tolerance given, the test
   that watches, a calculation's marks and its copies show by themselves. What is under it is not asked of the server while it is closed.

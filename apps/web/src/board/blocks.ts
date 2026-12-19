@@ -255,6 +255,8 @@ export class BlockDesk {
   placing: VariableSection | undefined;
   /** The lines of a variables page in hand, put down whole by one press. */
   taking: readonly Variable[] | undefined;
+  // Whether they leave their page for the whiteboard, or are shown there
+  private moving = false;
 
   constructor(readonly host: BlocksHost) {}
 
@@ -356,9 +358,10 @@ export class BlockDesk {
     this.tell();
   }
 
-  /** Lines of a variables page taken in hand, for a whiteboard. */
-  startTaking(lines: readonly Variable[]): void {
+  /** Lines of a variables page taken in hand, for a whiteboard: shown there, or moved there. */
+  startTaking(lines: readonly Variable[], move = false): void {
     this.placing = undefined;
+    this.moving = move;
     this.taking = lines.length === 0 ? undefined : lines;
     this.tell();
   }
@@ -367,12 +370,13 @@ export class BlockDesk {
   placeAt(point: { x: number; y: number }): void {
     if (this.taking) {
       const lines = this.taking;
+      const move = this.moving;
       this.startTaking([]);
       void boxes()
         .then((code) => {
           // No room, or no page to put them on: still in hand
-          if (!code.putDown(this, this.host, lines, point)) {
-            this.startTaking(lines);
+          if (!code.putDown(this, this.host, lines, point, move)) {
+            this.startTaking(lines, move);
           }
         })
         .catch(this.refused);

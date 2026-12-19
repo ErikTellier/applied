@@ -159,7 +159,7 @@ export function LineInspector({
           <button
             type="button"
             className="line-inspector-loose"
-            title="A box of its own on the last whiteboard shown: what reads it goes on reading it"
+            title="A box that shows it, on the last whiteboard shown. It stays on this page"
             onClick={onPut}
           >
             Put on the whiteboard
