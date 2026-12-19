@@ -5,20 +5,22 @@
 // page, the pages lifted past the depth listed after the page holding their card, and a Notes
 // section of its own. Its product, "Northbound" (docs/specs/variables-and-prefabs.md, acceptance
 // criterion 5): made of variables and prefabs, a Dark page, and phones linked from the first
-// screen to the last.
+// screen to the last. And its "Features" folder, with what no other page of it shows.
 
 mod common;
 
-use applied_server::agents::board::read_whiteboard;
+use applied_server::agents::board::{BOX_SHAPES, read_whiteboard};
+use applied_server::agents::effects::EFFECT_NAMES;
+use applied_server::agents::visual::LINE_STYLES;
 use applied_server::diagrams::{DIAGRAMS_TITLE, diagram_board};
 use applied_server::gallery::{
     DARK_TITLE, GALLERY_KEY, Gallery, LOOKS_TITLE, POC_TITLE, fingerprint, forget_gallery,
     keep_gallery_current, seed_gallery,
 };
-use applied_server::play::read_play;
+use applied_server::play::{ACTIONS, TRANSITIONS, read_play};
 use applied_server::seed::generate_bricks;
 use applied_server::store::write_title;
-use applied_server::variables::read_variables;
+use applied_server::variables::{read_variables, variables_json};
 use common::{TempBoard, counts};
 use rusqlite::Connection;
 use serde_json::json;
@@ -481,5 +483,98 @@ fn links_the_phones_from_the_first_screen_to_the_last_and_back() {
             })
             .expect("a screen");
         assert_eq!(text, PHONES[0]);
+    }
+}
+
+// The folder of the features no other page shows (src/gallery_features.rs): each shape, line style,
+// effect and action of Play is there once at least, and its calculations give what they should
+#[test]
+fn shows_every_feature_in_a_folder_of_its_own() {
+    let board = TempBoard::new();
+    let mut connection = board.migrated();
+    seed_gallery(&mut connection, &mut |_, _| {}).expect("seeded");
+    let read = |title: &str| {
+        read_whiteboard(
+            &connection,
+            &json!({ "page": page_of(&connection, title), "open": true }),
+        )
+        .unwrap_or_else(|error| panic!("{}", error.0))
+    };
+
+    let settings = read("Every setting");
+    let drawn = settings.to_string();
+    for shape in BOX_SHAPES {
+        // A rectangle's name is left out, as the default
+        assert!(
+            shape == "rectangle" || drawn.contains(&format!("\"shape\":\"{shape}\"")),
+            "{shape}"
+        );
+    }
+    for style in LINE_STYLES {
+        assert!(drawn.contains(&format!("\"style\":\"{style}\"")), "{style}");
+    }
+    for effect in EFFECT_NAMES {
+        assert!(
+            drawn.contains(&format!("\"kind\":\"{effect}\"")),
+            "{effect}"
+        );
+    }
+    assert!(drawn.contains("\"hidden\":true"));
+
+    let count = |sql: &str| -> i64 {
+        connection
+            .query_row(sql, [], |row| row.get(0))
+            .expect("counted")
+    };
+    for action in ACTIONS {
+        assert!(
+            count(&format!(
+                "SELECT count(*) FROM brick_action WHERE action = '{action}'"
+            )) > 0,
+            "{action}"
+        );
+    }
+    for transition in TRANSITIONS {
+        assert!(
+            count(&format!(
+                "SELECT count(*) FROM brick_action WHERE transition = '{transition}'"
+            )) > 0,
+            "{transition}"
+        );
+    }
+    assert!(count("SELECT count(*) FROM brick_action WHERE event = 1") > 0);
+    assert_eq!(count("SELECT count(*) FROM page_guide"), 4);
+    assert_eq!(count("SELECT count(*) FROM remark"), 4);
+
+    // The card's numbers are calculated from one unit, and reach its bricks
+    for field in [
+        "corners",
+        "borderWidth",
+        "gap",
+        "padding",
+        "height",
+        "textSize",
+    ] {
+        assert!(
+            count(&format!(
+                "SELECT count(*) FROM brick_link l JOIN variable v ON v.id = l.variable
+                 WHERE l.field = '{field}' AND v.formula IS NOT NULL"
+            )) > 0,
+            "{field}"
+        );
+    }
+
+    let lines = variables_json(&connection).expect("lines").to_string();
+    for result in [
+        "495 Ω",
+        "1.592 kHz",
+        "36.85 MPa",
+        "540 /min",
+        "25 px",
+        "True, 50 of 50",
+        "False from n = 40",
+        "V and Ω cannot be subtracted",
+    ] {
+        assert!(lines.contains(result), "{result}");
     }
 }

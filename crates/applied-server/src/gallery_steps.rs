@@ -159,7 +159,11 @@ impl<'a> Drawing<'a> {
         Ok(())
     }
 
-    fn id(&mut self, key: &str) -> Result<i64, ToolError> {
+    /// id
+    ///
+    /// Args:    key: a brick's, or `holder/part`
+    /// Returns: the brick's id; refused when no step gave the key
+    pub fn id(&mut self, key: &str) -> Result<i64, ToolError> {
         if let Some(id) = self.ids.get(key) {
             return Ok(*id);
         }

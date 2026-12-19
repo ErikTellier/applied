@@ -17,8 +17,9 @@ const BUILT = `${ROOT}target/dev-server/applied-server${EXE}`;
 const RUNNING = `${ROOT}target/dev-server/applied-server-dev${EXE}`;
 const BOARD = `${ROOT}boards/dev.db`;
 
-// What a change must touch to build again, and the folders it never counts in
-const WATCHED = /\.(rs|sql|toml)$|Cargo\.lock$/;
+// What a change must touch to build again (the gallery's drawings are in JSON), and the folders it
+// never counts in
+const WATCHED = /\.(rs|sql|toml)$|Cargo\.lock$|gallery-\w+\.json$/;
 const IGNORED = /(^|[\\/])(target|node_modules)[\\/]/;
 
 // The changes of one save gathered before a build, in ms

@@ -211,6 +211,9 @@ Approved by the user on 2026-12-17, with the recommended answers.
   with a first whiteboard, as `page-tree-nesting.md` asks.
 - **The gallery** (`pnpm seed --kind diagrams`) has a "Design tokens" page under its product, with
   colours light and dark that its boxes follow.
+  Its folder "Features" (`gallery_features.rs`) holds what no other page shows: every setting, every
+  action of Play, a card whose sizes follow numbers, and in "Calculations" the use cases 1 to 4, a
+  factory and the faults in words.
 - **Use cases 1 to 4** were typed by hand in the app on 2026-12-18 and read again after a reload; four
   defects found there were fixed (bf61257). Use cases 5 and 6: 6 is built; 5 waits for the cases
   (step 3).

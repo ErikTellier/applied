@@ -16,6 +16,7 @@ use crate::db::{DbError, nested};
 use crate::diagrams::{
     DIAGRAMS_TITLE, Diagrams, MEETING_INSIDE, SKETCH_INSIDE, WELCOME_INSIDE, diagram_board,
 };
+use crate::gallery_features::features_folder;
 use crate::gallery_photos::{PHOTOS, photo};
 use crate::gallery_steps::Drawing;
 use crate::images::{decode_picture, keep_picture};
@@ -40,9 +41,12 @@ pub const LOOKS_TITLE: &str = "Looks";
 // changes
 const POC: &str = include_str!("gallery-poc.json");
 const LOOKS: &str = include_str!("gallery-looks.json");
+// What the folder "Features" holds (gallery_features.rs)
+const FEATURES: &str = include_str!("gallery-features.json");
 
 // What draws the photos and runs the steps: a change of either draws another gallery
-const DRAWN_BY: [&str; 2] = [
+const DRAWN_BY: [&str; 3] = [
+    include_str!("gallery_features.rs"),
     include_str!("gallery_photos.rs"),
     include_str!("gallery_steps.rs"),
 ];
@@ -60,7 +64,7 @@ const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 /// Purpose: telling the gallery a board holds from the one the code draws now
 pub fn fingerprint(diagrams: &Diagrams) -> i64 {
     let drawn = format!(
-        "{:?}{:?}{POC}{LOOKS}{POC_TITLE}{DARK_TITLE}{LOOKS_TITLE}{}",
+        "{:?}{:?}{POC}{LOOKS}{FEATURES}{POC_TITLE}{DARK_TITLE}{LOOKS_TITLE}{}",
         diagrams.bricks,
         diagrams.arrows,
         DRAWN_BY.concat()
@@ -116,10 +120,12 @@ pub fn seed_gallery(
 // The visual proofs of concept (docs/specs/mcp-visual-settings.md), pages under the gallery's: a whole
 // product made of variables and prefabs (docs/specs/variables-and-prefabs.md), then under it its phones on
 // a Dark page, and two screens and the use cases of the looks (docs/specs/inspector-looks.md). Drawn as an
-// agent draws them, by the MCP's own tools; they leave no step for the person to undo
+// agent draws them, by the MCP's own tools; they leave no step for the person to undo. Then the folder of
+// the features none of them shows (gallery_features.rs)
 fn visual_pages(connection: &Connection) -> Result<(), DbError> {
     let product = with_photos(connection, POC)?;
     let looks = with_photos(connection, LOOKS)?;
+    let features = with_photos(connection, FEATURES)?;
     let transaction = nested(connection)?;
     let steps: Vec<&Value> = product["steps"].as_array().into_iter().flatten().collect();
 
@@ -146,6 +152,8 @@ fn visual_pages(connection: &Connection) -> Result<(), DbError> {
     let page = styled_page(&transaction, LOOKS_TITLE, poc, &looks["style"])?;
     looks_page(&transaction, page, &looks)
         .map_err(|error| format!("the gallery's {LOOKS_TITLE}: {}", error.0))?;
+
+    features_folder(&transaction, &features)?;
 
     transaction.execute("DELETE FROM agent_step", [])?;
     transaction.commit()?;
