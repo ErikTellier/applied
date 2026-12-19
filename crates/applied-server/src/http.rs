@@ -618,6 +618,7 @@ async fn change(
         let saved = save_changes_with(&mut connection, version, &changes, &parts)?;
 
         if !updated.is_empty() {
+            crate::variables::lengths_drawn(&connection, &updated)?;
             crate::variables::cut_differing(&connection, &updated)?;
         }
 

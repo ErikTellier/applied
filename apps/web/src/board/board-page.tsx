@@ -370,6 +370,10 @@ const subscribeVariables = (listener: () => void): (() => void) =>
 const hasBlocks = (): boolean =>
   boardVariables.all().some((line) => line.blocks !== undefined || line.watches !== undefined);
 
+// Whether the project has a number, a formula or a test, which an object may show or follow
+const hasNumbers = (): boolean =>
+  boardVariables.all().some(({ kind }) => kind === 'number' || kind === 'test');
+
 // A colour of the palette, 0xRRGGBB, as CSS
 const css = (color: number): string => `#${color.toString(16).padStart(6, '0')}`;
 
@@ -422,6 +426,7 @@ function Shell({
   const inspector = useInspector(engine);
   const prefabs = usePrefabs(engine);
   const inHand = useInHand(engine);
+  const calculates = useSyncExternalStore(subscribeVariables, hasNumbers);
   const sections = useSyncExternalStore(boardSections.subscribe, boardSections.get);
   const calculations = useMemo(() => sections.filter(({ calculation }) => calculation), [sections]);
   const inHandWords =
@@ -1401,14 +1406,19 @@ function Shell({
                   selection={inspector}
                   selectionColours={<ColoursSection selection />}
                   formula={
-                    <FormulaSection
-                      desk={engine.blocks}
-                      pages={shell.notebook.pages}
-                      page={shell.page}
-                      onUses={(uses) => {
-                        engine.notebook.find(uses.page, uses.box, uses.bricks.map(keyOf));
-                      }}
-                    />
+                    // Waited for alone: the inspector stays, and the board beside it with it
+                    calculates && (
+                      <Suspense fallback={null}>
+                        <FormulaSection
+                          desk={engine.blocks}
+                          pages={shell.notebook.pages}
+                          page={shell.page}
+                          onUses={(uses) => {
+                            engine.notebook.find(uses.page, uses.box, uses.bricks.map(keyOf));
+                          }}
+                        />
+                      </Suspense>
+                    )
                   }
                   page={page}
                   notebook={shell.notebook}

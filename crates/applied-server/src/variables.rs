@@ -1872,13 +1872,69 @@ fn write_value(
     Ok(written > 0)
 }
 
+/// lengths_drawn
+///
+/// Args:    connection: not in a transaction; bricks: those a person's batch changed
+/// Returns: once the lengths given whose drawing was changed by hand are what it draws at its page's
+///          scale, their links kept and all that follows them calculated again
+/// Purpose: an arm made longer on its drawing is longer in the calculation (docs/specs/formulas.md, use
+///          case 3). A length a formula gives is not typed: its drawing is cut from it, as any value
+pub fn lengths_drawn(connection: &Connection, bricks: &[i64]) -> Result<(), DbError> {
+    let mut changes: Vec<Value> = Vec::new();
+    let mut seen = HashSet::new();
+
+    for (brick, field, id) in links_of(connection, bricks)? {
+        if !matches!(field.as_str(), "width" | "height") {
+            continue;
+        }
+
+        let Some(variable) = variable_by_id(connection, id)? else {
+            continue;
+        };
+        let (None, Some(number), Some(length), Some(held)) = (
+            &variable.formula,
+            variable.number,
+            variable.millimetres(),
+            held_of(connection, brick)?,
+        ) else {
+            continue;
+        };
+        let drawn = drawn_value(connection, brick, &field, Some(length), &json!(number))?;
+        let now = value_on(&held, &field);
+        let (Some(was), Some(is)) = (drawn.as_f64(), now.as_f64()) else {
+            continue;
+        };
+
+        // Several drawings of one length changed at once: the first says it, the others follow
+        if was > 0.0 && is > 0.0 && !same_value(&now, &drawn) && seen.insert(id) {
+            let given = rounded(number * is / was);
+            let unit = variable.unit.as_deref().unwrap_or("");
+            changes.push(json!({ "id": id, "input": format!("{given} {unit}") }));
+        }
+    }
+
+    if !changes.is_empty() {
+        let transaction = crate::db::nested(connection)?;
+        set_variables(&transaction, &json!({ "variables": changes }))?;
+        transaction.commit()?;
+    }
+
+    Ok(())
+}
+
+// A length read off a drawing, with six figures: a pixel more or less says no more
+fn rounded(value: f64) -> f64 {
+    format!("{value:.5e}").parse().unwrap_or(value)
+}
+
 /// cut_differing
 ///
 /// Args:    connection: in a write transaction; bricks: those a batch changed
 /// Returns: how many links were cut: those whose brick no longer holds its variable's value (a
 ///          value typed, a colour or a size picked that is no variable's)
 /// Purpose: typing a value cuts the link of that field alone (docs/specs/variables-and-prefabs.md,
-///          item 12), whoever wrote it, with no word of links in the batch
+///          item 12), whoever wrote it, with no word of links in the batch. A length given is changed
+///          by its drawing instead (`lengths_drawn`, before)
 pub fn cut_differing(connection: &Connection, bricks: &[i64]) -> Result<usize, DbError> {
     let any: bool =
         connection.query_row("SELECT EXISTS (SELECT 1 FROM brick_link)", [], |row| {

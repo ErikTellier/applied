@@ -363,6 +363,27 @@ fn a_width_follows_a_length_at_its_pages_scale() {
         assert_eq!(width(), 440.0);
         set(&app, json!([{ "brick": ids[0], "input": "100 mm" }])).await;
         assert_eq!(width(), 200.0);
+
+        // The drawing changed by hand: the length is what it draws, still linked, and back again
+        let drawn = async |pixels: f64| {
+            let version = request(&app, "GET", "/v1/board", &[], Vec::new())
+                .await
+                .json()["version"]
+                .to_string();
+            let saved = send_json(
+                &app,
+                "POST",
+                &format!("/v1/board/{version}/changes"),
+                &json!({ "changes": [{ "op": "update", "id": ids[1], "fields": { "width": pixels } }] }),
+            )
+            .await;
+            assert!(saved.status.is_success(), "{:?}", saved.json());
+            line(&variables(&app).await, "L")["result"]["text"].clone()
+        };
+        assert_eq!(drawn(301.0).await, "150.5 mm");
+        assert_eq!(drawn(200.0).await, "100 mm");
+        set(&app, json!([{ "brick": ids[0], "input": "50 mm" }])).await;
+        assert_eq!(width(), 100.0);
     });
 }
 
