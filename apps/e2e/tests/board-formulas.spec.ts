@@ -210,6 +210,10 @@ test('a fault is said in words, and copies made together read one another', asyn
 test('a test watches an object: outlined while it is false, with a mark that says why', async ({
   page,
 }) => {
+  // What is seldom used, left open by its line "More"
+  await page.addInitScript(() => {
+    localStorage.setItem('applied.formula-more', 'open');
+  });
   const id = await openOwn(page);
   await block(page, -260, 0, ' 3 mm', 'Sag');
   await block(page, 60, 0, ' Sag < 2 mm', 'Stiff enough');

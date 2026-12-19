@@ -25,6 +25,7 @@
 // step 4), placed from its head; a copy of one is folded to its inputs and its results; a section may
 // show the project's prefabs.
 import {
+  type CSSProperties,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -36,6 +37,7 @@ import {
   type KeyboardEvent,
   type ReactElement,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { hexOf } from '@applied/contracts/brick';
 import {
   rangeWords,
@@ -60,12 +62,21 @@ import {
 } from '../../board/lines.js';
 import { askedLine } from '../../board/variables-home.js';
 import { boardVariables } from '../../board/variables.js';
-import { CasesBar } from './cases-bar.js';
-import { caseInput, setIn } from './cases.js';
+import { ListMenu, type MenuEntry } from '../list-menu.js';
+import { MoreDotsIcon } from '../shell/selection-icons.js';
+import { CasesBar, CasesIcon } from './cases-bar.js';
+import { addCase, caseInput, setIn } from './cases.js';
+import { ColumnEdges } from './column-edges.js';
+import {
+  columnsIn,
+  fittedWidths,
+  keepWidths,
+  keptWidths,
+  type HandWidths,
+} from './column-widths.js';
 import {
   caseOf,
   columnsOf,
-  editable,
   formulaTokens,
   linesText,
   moveCursor,
@@ -91,7 +102,8 @@ import './variables-page.css';
  * changes (engine.lines); onUndo, onRedo: the project's history; onGoLine: a line of
  * another page shown there;
  * onSelectUses: the objects that follow a line opened on their page and selected; hand: the calculation
- * in hand, a copy of it placed on the next whiteboard or here, and how it is taken; prefabs: the
+ * in hand, a copy of it placed on the next whiteboard or here, and how it is taken, or lines put on the last
+ * whiteboard; prefabs: the
  * project's, the one in hand, how one is taken and how its original is shown.
  */
 export interface VariablesPageProps {
@@ -105,6 +117,7 @@ export interface VariablesPageProps {
   hand: {
     section: VariableSection | undefined;
     take: (section: VariableSection | undefined) => void;
+    takeLines: (lines: readonly Variable[]) => void;
   };
   prefabs: {
     list: PrefabList | undefined;
@@ -130,13 +143,26 @@ interface Editing {
   typedOver: boolean;
 }
 
-// A line typed in a field and sent, shown until the server answers: in its section, or on an
-// empty page (its first section made by it)
+// A section by its id, or by its title for one that a page without any is offered (the first line typed
+// makes them all)
+type Place = number | string;
+
+// A line typed in a field and sent, shown until the server answers
 interface Adding {
   key: number;
-  section: number | undefined;
+  section: Place;
   text: string;
 }
+
+// The sections a page without any is offered (docs/specs/formulas-for-people.md, item 48), with what their
+// fields say is typed there: the kind is read from it, never asked
+const OFFERED = [
+  { title: 'Constants', hint: 'name = value, for example rho = 1000 kg/m³' },
+  { title: 'Sizes', hint: 'name = value, for example large = unit * 4' },
+  { title: 'Colours', hint: 'name = #rrggbb' },
+] as const;
+const hintOf = (title: string): string =>
+  OFFERED.find((one) => one.title === title)?.hint ?? 'name = value or formula, or a test';
 
 // The part of the page in view, from the top of its scrolled content, each section's first row
 // there, and the heights of the rows measured, by line
@@ -165,9 +191,9 @@ const sameMap = (a: ReadonlyMap<number, number>, b: ReadonlyMap<number, number>)
 const takesUnit = (line: Variable, text: string): boolean =>
   line.kind === 'number' && !text.trimStart().startsWith('=');
 
-// The field's own key in the page's drafts: an empty page's, or a section's
-const draftKey = (section: number | undefined): string =>
-  section === undefined ? 'page' : `section-${String(section)}`;
+// A field's own key in the page's drafts
+const draftKey = (section: Place): string =>
+  typeof section === 'string' ? `offered-${section}` : `section-${String(section)}`;
 
 // The row of the line asked for from another page, taken once
 function takeAsked(rows: readonly Row[]): number {
@@ -289,14 +315,20 @@ export function VariablesPage({
   const [trialOf, setTrialOf] = useState<string | undefined>(undefined);
   const [settled, setSettled] = useState(true);
   // What Escape just gave up, for the Ctrl+Z that comes right after
-  const dropped = useRef<Editing | { section: number | undefined; text: string } | undefined>(
-    undefined,
-  );
+  const dropped = useRef<Editing | { section: Place; text: string } | undefined>(undefined);
   // The case the trial is of, undefined for the one in use
   const [trialIn, setTrialIn] = useState<number | undefined>(undefined);
   const [notice, setNotice] = useState<string | undefined>(undefined);
-  // The first line typed on an empty page made its first section: its field takes the keyboard on
-  const [followed, setFollowed] = useState(false);
+  // The first line typed in a section offered made it: its field takes the keyboard on
+  const [followed, setFollowed] = useState<string | undefined>(undefined);
+  const [menu, setMenu] = useState<
+    { x: number; y: number; label: string; entries: MenuEntry[] } | undefined
+  >(undefined);
+  // The columns: what they hold, the widths set by hand, and the room there is
+  const [byHand, setByHand] = useState<HandWidths>(() => keptWidths(page.id));
+  const [room, setRoom] = useState(0);
+  const fitted = useMemo(() => fittedWidths(rows.map(({ line }) => line)), [rows]);
+  const laid = columnsIn(room, fitted, byHand);
   const [titling, setTitling] = useState<{ id: number; text: string } | undefined>(undefined);
   const [dragged, setDragged] = useState<
     { kind: 'line'; id: number } | { kind: 'section'; id: number } | undefined
@@ -349,6 +381,14 @@ export function VariablesPage({
       return;
     }
 
+    const padding = getComputedStyle(element);
+    setRoom(
+      Math.floor(
+        element.clientWidth -
+          (Number.parseFloat(padding.paddingLeft) || 0) -
+          (Number.parseFloat(padding.paddingRight) || 0),
+      ) - 2,
+    );
     setFrame((before) => {
       let heights = before?.heights ?? new Map<number, number>();
 
@@ -439,19 +479,22 @@ export function VariablesPage({
       },
     );
 
-  // What the field of a section (or of an empty page) holds. An empty page's draft goes on in the
-  // first section's field, made by its first line, so that typing on is not lost.
-  const draftOf = (section: number | undefined): string =>
-    drafts.get(draftKey(section)) ??
-    (section !== undefined && section === sections[0]?.id ? drafts.get(draftKey(undefined)) : '') ??
-    '';
+  const titleAt = (section: Place): string =>
+    typeof section === 'string'
+      ? section
+      : (sections.find(({ id }) => id === section)?.title ?? '');
 
-  const setDraft = (section: number | undefined, text: string): void => {
+  // What the field of a section holds. One typed in a section that was only offered goes on in the
+  // section's own field, so that typing on is not lost.
+  const draftOf = (section: Place): string =>
+    drafts.get(draftKey(section)) ?? drafts.get(draftKey(titleAt(section))) ?? '';
+
+  const setDraft = (section: Place, text: string): void => {
     setDrafts((before) => {
       const next = new Map(before).set(draftKey(section), text);
 
-      if (section !== undefined && section === sections[0]?.id) {
-        next.delete(draftKey(undefined));
+      if (typeof section === 'number') {
+        next.delete(draftKey(titleAt(section)));
       }
 
       return next;
@@ -461,16 +504,15 @@ export function VariablesPage({
   // A line typed taken at once: shown as being added until the server answers. Sent in turn
   // (board/lines.ts), lines typed fast are kept in the order typed; one refused is said, and put
   // back in its field when the field is empty.
-  const addLine = (section: number | undefined, text: string): void => {
+  const addLine = (section: Place, text: string): void => {
     const key = ++added.current;
     setAdding((before) => [...before, { key, section, text }]);
 
-    if (section === undefined) {
-      // The first section's field, made by this line, takes the keyboard on
-      setFollowed(true);
+    if (typeof section === 'string') {
+      setFollowed(section);
     }
 
-    const place = section === undefined ? { home: page.id } : { section };
+    const place = typeof section === 'string' ? { home: page.id, offered: section } : { section };
     void save({ lines: [{ ...place, text }] }, `"${text}" was not added`).then((kept) => {
       setAdding((before) => before.filter((line) => line.key !== key));
       // The field typed in stays in sight under the lines it added
@@ -483,13 +525,10 @@ export function VariablesPage({
       });
 
       if (!kept) {
-        // The field it was typed in, or the first section's when the page has one now
+        // The field it was typed in, or its section's when the page has it now
         const shown =
-          section ??
-          boardSections
-            .all()
-            .filter((one) => one.page === page.id)
-            .sort(byOrder)[0]?.id;
+          boardSections.all().find((one) => one.page === page.id && one.title === section)?.id ??
+          section;
         setDrafts((before) =>
           before.get(draftKey(shown)) ? before : new Map(before).set(draftKey(shown), text),
         );
@@ -527,7 +566,7 @@ export function VariablesPage({
   const startEdit = (row: number, column: Column, typed?: string): void => {
     const line = rows[row]?.line;
 
-    if (!line || !editable(column)) {
+    if (!line) {
       return;
     }
 
@@ -840,6 +879,86 @@ export function VariablesPage({
     });
   };
 
+  // Where a menu opens under the button pressed
+  const under = (button: HTMLElement): { x: number; y: number } => {
+    const { left, bottom } = button.getBoundingClientRect();
+    return { x: left, y: bottom + 4 };
+  };
+
+  // The lines that may go to a whiteboard: the numbers and tests, but for those of a calculation, and of a
+  // page with cases, which are read here
+  const movable = (some: readonly Variable[]): Variable[] =>
+    cases.length > 0
+      ? []
+      : some.filter((line) => {
+          const of = sections.find(({ id }) => id === line.section);
+          return (
+            (line.kind === 'number' || line.kind === 'test') &&
+            of?.calculation !== true &&
+            of?.copyOf === undefined
+          );
+        });
+
+  // "Put on the whiteboard" (docs/specs/formulas-for-people.md, item 51)
+  const putEntry = (some: readonly Variable[]): MenuEntry => {
+    const moved = movable(some);
+    return {
+      kind: 'item',
+      label: 'Put on the whiteboard',
+      icon: <PlaceIcon />,
+      disabled: moved.length === 0,
+      onPick: () => {
+        hand.takeLines(moved);
+      },
+    };
+  };
+
+  const sectionEntries = (section: VariableSection): MenuEntry[] => {
+    const isCopy = section.copyOf !== undefined;
+    return [
+      {
+        kind: 'item',
+        label: 'Rename',
+        icon: <PenIcon />,
+        onPick: () => {
+          setTitling({ id: section.id, text: section.title });
+        },
+      },
+      ...(isCopy
+        ? []
+        : [
+            putEntry((bySection.get(section.id) ?? []).map(({ line }) => line)),
+            { kind: 'separator' } as const,
+            {
+              kind: 'item',
+              label: section.calculation ? 'No calculation any more' : 'Make it a calculation',
+              icon: <DiamondIcon />,
+              onPick: () => {
+                void save({ sections: [{ id: section.id, calculation: !section.calculation }] });
+              },
+            } as const,
+            {
+              kind: 'item',
+              label: section.prefabs ? 'Hide the prefabs' : 'Show the prefabs',
+              icon: <PrefabsIcon />,
+              onPick: () => {
+                void save({ sections: [{ id: section.id, prefabs: !section.prefabs }] });
+              },
+            } as const,
+          ]),
+      { kind: 'separator' },
+      {
+        kind: 'item',
+        label: 'Delete the section',
+        icon: <BinIcon />,
+        danger: true,
+        onPick: () => {
+          deleteSection(section);
+        },
+      },
+    ];
+  };
+
   const addSection = (): void => {
     const taken = new Set(sections.map((section) => section.title));
     let at = sections.length + 1;
@@ -950,13 +1069,9 @@ export function VariablesPage({
     guess = start + total + SECTION_GUESS;
   }
 
-  // The lines being added, in their section: those of an empty page in its first one
-  const addingIn = (section: number | undefined): Adding[] =>
-    adding.filter(
-      (line) =>
-        line.section === section ||
-        (line.section === undefined && section !== undefined && section === sections[0]?.id),
-    );
+  // The lines being added, in their section, one only offered until then among them
+  const addingIn = (section: Place): Adding[] =>
+    adding.filter((line) => line.section === section || line.section === titleAt(section));
 
   return (
     <div className="vp" data-testid="variables-page">
@@ -980,9 +1095,9 @@ export function VariablesPage({
         <header className="vp-head">
           <div>
             <h1>{page.title}</h1>
-            <p>Change a value in a box: what depends on it follows.</p>
+            <p>What is used everywhere and seldom changes.</p>
           </div>
-          {(rows.length > 0 || cases.length > 0) && (
+          {cases.length > 0 && (
             <CasesBar
               page={page.id}
               cases={cases}
@@ -991,47 +1106,86 @@ export function VariablesPage({
               }}
             />
           )}
+          {cases.length === 0 && rows.length > 0 && (
+            <button
+              type="button"
+              className="vp-icon"
+              aria-label="Page menu"
+              aria-haspopup="menu"
+              title="More for this page"
+              onClick={(event) => {
+                setMenu({
+                  ...under(event.currentTarget),
+                  label: page.title,
+                  entries: [
+                    putEntry(rows.map(({ line }) => line)),
+                    {
+                      kind: 'item',
+                      label: 'Compare cases',
+                      icon: <CasesIcon />,
+                      onPick: () => {
+                        const step = addCase(page.id, cases);
+
+                        if (step) {
+                          void save(step);
+                        }
+                      },
+                    },
+                  ],
+                });
+              }}
+            >
+              <MoreDotsIcon />
+            </button>
+          )}
         </header>
         {notice && (
           <p className="vp-notice" role="alert">
             {notice}
           </p>
         )}
-        {sections.length === 0 && (
-          <section className="vp-section" aria-label="New lines">
-            {addingIn(undefined).length > 0 && (
-              <ul className="vp-adding-list">
-                {addingIn(undefined).map((line) => (
-                  <li key={line.key} className="vp-adding" aria-busy="true">
-                    <AddingView text={line.text} />
-                  </li>
-                ))}
-              </ul>
-            )}
-            <AddLine
-              key={String(taken === draftKey(undefined))}
-              choices={choices}
-              names={names}
-              pointing={pointing}
-              row={0}
-              onTyping={setAddingIt}
-              value={draftOf(undefined)}
-              onChange={(text) => {
-                setDraft(undefined, text);
-              }}
-              onAdd={(text) => {
-                addLine(undefined, text);
-              }}
-              label="Add a line"
-              onFocusOut={(text) => {
-                dropped.current = { section: undefined, text };
-                setTaken(undefined);
-                focusGrid();
-              }}
-              autoFocus={taken === draftKey(undefined)}
-            />
-          </section>
-        )}
+        {sections.length === 0 &&
+          OFFERED.map(({ title }) => (
+            <section key={title} className="vp-section" aria-label={title}>
+              <div className="vp-section-head">
+                <h2>{title}</h2>
+              </div>
+              <div className="vp-offered">
+                {addingIn(title).length > 0 && (
+                  <ul className="vp-adding-list">
+                    {addingIn(title).map((line) => (
+                      <li key={line.key} className="vp-adding" aria-busy="true">
+                        <AddingView text={line.text} />
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <AddLine
+                  key={String(taken === draftKey(title))}
+                  choices={choices}
+                  names={names}
+                  pointing={pointing}
+                  row={0}
+                  onTyping={setAddingIt}
+                  value={draftOf(title)}
+                  onChange={(text) => {
+                    setDraft(title, text);
+                  }}
+                  onAdd={(text) => {
+                    addLine(title, text);
+                  }}
+                  label={`Add a line to ${title}`}
+                  hint={hintOf(title)}
+                  onFocusOut={(text) => {
+                    dropped.current = { section: title, text };
+                    setTaken(undefined);
+                    focusGrid();
+                  }}
+                  autoFocus={taken === draftKey(title)}
+                />
+              </div>
+            </section>
+          ))}
         {sections.map((section) => {
           const own = bySection.get(section.id) ?? [];
           const { first, spans } = placed.get(section.id) ?? { first: 0, spans: [] };
@@ -1153,349 +1307,385 @@ export function VariablesPage({
                     <PlaceIcon />
                   </button>
                 )}
-                {!isCopy && (
-                  <>
-                    <button
-                      type="button"
-                      className="vp-icon"
-                      aria-label="Calculation"
-                      aria-pressed={section.calculation}
-                      title={
-                        section.calculation
-                          ? 'A calculation, written once and placed as many times as needed'
-                          : 'Make it a calculation: written once, placed as many times as needed, each copy with its own inputs'
-                      }
-                      onClick={() => {
-                        void save({
-                          sections: [{ id: section.id, calculation: !section.calculation }],
-                        });
-                      }}
-                    >
-                      <DiamondIcon />
-                    </button>
-                    <button
-                      type="button"
-                      className="vp-icon"
-                      aria-label="Show the prefabs"
-                      aria-pressed={section.prefabs}
-                      title="Show the project's prefabs in the section"
-                      onClick={() => {
-                        void save({ sections: [{ id: section.id, prefabs: !section.prefabs }] });
-                      }}
-                    >
-                      <PrefabsIcon />
-                    </button>
-                  </>
-                )}
                 <button
                   type="button"
                   className="vp-icon"
-                  aria-label="Rename the section"
-                  title="Rename the section"
-                  onClick={() => {
-                    setTitling({ id: section.id, text: section.title });
+                  aria-label={`Menu of ${section.title || 'the section'}`}
+                  aria-haspopup="menu"
+                  title="More for this section"
+                  onClick={(event) => {
+                    setMenu({
+                      ...under(event.currentTarget),
+                      label: section.title || 'Section',
+                      entries: sectionEntries(section),
+                    });
                   }}
                 >
-                  <PenIcon />
-                </button>
-                <button
-                  type="button"
-                  className="vp-icon"
-                  aria-label="Delete the section"
-                  title="Delete the section and its lines"
-                  onClick={() => {
-                    deleteSection(section);
-                  }}
-                >
-                  <BinIcon />
+                  <MoreDotsIcon />
                 </button>
               </div>
               {section.prefabs && <SectionPrefabs {...prefabs} />}
-              <table className="vp-table" data-cases={cases.length > 0 ? cases.length : undefined}>
-                <thead>
-                  <tr>
-                    {columns.map((column) => (
-                      <th
-                        key={column}
-                        scope="col"
-                        className={columnClass(column)}
-                        data-in-use={inUse(column, cases)}
-                      >
-                        {columnWords(column, cases)}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody
-                  ref={(body) => {
-                    if (body) {
-                      bodies.current.set(section.id, body);
-                    } else {
-                      bodies.current.delete(section.id);
-                    }
-                  }}
+              <div className="vp-table-box">
+                {cases.length === 0 && (
+                  <ColumnEdges
+                    columns={laid}
+                    hand={byHand}
+                    onSet={(widths, done) => {
+                      setByHand(widths);
+
+                      if (done) {
+                        keepWidths(page.id, widths);
+                      }
+                    }}
+                  />
+                )}
+                <table
+                  className="vp-table"
+
+                  data-cases={cases.length > 0 ? cases.length : undefined}
+                  data-under={cases.length === 0 && laid.under ? '' : undefined}
+                  style={
+                    cases.length === 0
+                      ? ({
+                          '--vp-name': `${String(laid.name)}px`,
+                          '--vp-value': laid.under ? '1fr' : `${String(laid.value)}px`,
+                        } as CSSProperties)
+                      : undefined
+                  }
                 >
-                  {spans.map((span, index) => {
-                    if ('gap' in span) {
-                      // The rows out of view, standing for their height
+                  <thead>
+                    <tr>
+                      {columns.map((column) => (
+                        <th
+                          key={column}
+                          scope="col"
+                          className={columnClass(column)}
+                          data-in-use={inUse(column, cases)}
+                        >
+                          {columnWords(column, cases)}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody
+                    ref={(body) => {
+                      if (body) {
+                        bodies.current.set(section.id, body);
+                      } else {
+                        bodies.current.delete(section.id);
+                      }
+                    }}
+                  >
+                    {spans.map((span, index) => {
+                      if ('gap' in span) {
+                        // The rows out of view, standing for their height
+                        return (
+                          <tr
+                            key={`gap-${String(index)}`}
+                            className="vp-gap"
+                            aria-hidden="true"
+                            style={{ height: span.gap }}
+                          >
+                            <td colSpan={columns.length} />
+                          </tr>
+                        );
+                      }
+
+                      const offset = span.row;
+                      const line = own[offset]?.line;
+
+                      if (!line) {
+                        return null;
+                      }
+
+                      const row = first + offset;
+                      const isSelected = selectedIds.has(line.id);
+
                       return (
                         <tr
-                          key={`gap-${String(index)}`}
-                          className="vp-gap"
-                          aria-hidden="true"
-                          style={{ height: span.gap }}
-                        >
-                          <td colSpan={columns.length} />
-                        </tr>
-                      );
-                    }
-
-                    const offset = span.row;
-                    const line = own[offset]?.line;
-
-                    if (!line) {
-                      return null;
-                    }
-
-                    const row = first + offset;
-                    const isSelected = selectedIds.has(line.id);
-
-                    return (
-                      <tr
-                        key={line.id}
-                        aria-selected={isSelected}
-                        aria-rowindex={row + 1}
-                        data-id={line.id}
-                        data-line={nameOf(line)}
-                        data-dragging={dragged?.kind === 'line' && dragged.id === line.id}
-                        onDragOver={dragged?.kind === 'line' && !isCopy ? allowDrop : undefined}
-                        onDrop={(event) => {
-                          event.preventDefault();
-
-                          if (dragged?.kind === 'line' && !isCopy) {
-                            dropLine(dragged.id, section, line.id);
-                          }
-
-                          setDragged(undefined);
-                        }}
-                      >
-                        {columns.map((column, at) => {
-                          const here = cursor.row === row && cursor.column === at;
-                          const edit =
-                            editing?.id === line.id && editing.column === column
-                              ? editing
-                              : undefined;
-                          const Cell = column === 'name' ? 'th' : 'td';
-                          const valued = column !== 'name' && column !== 'note';
-                          const readIn = valued && at === 1 ? colours.get(line.id) : undefined;
-                          const tryNow = (next: Editing): void => {
-                            setEditing(next);
-
-                            if (valued) {
-                              tryInput(
-                                line.id,
-                                typedInput(line, next.text, next.unit),
-                                caseOf(column),
-                              );
+                          key={line.id}
+                          role="row"
+                          onContextMenu={(event) => {
+                            if (editing || (event.target as Element).closest('input')) {
+                              return;
                             }
-                          };
-                          const onNext = (back: boolean): void => {
-                            commit(
-                              moveCursor({ row, column: at }, 'Tab', back, rows.length, columns),
-                            );
-                          };
 
-                          return (
-                            <Cell
-                              key={column}
-                              scope={column === 'name' ? 'row' : undefined}
-                              role="gridcell"
-                              className={`vp-cell ${columnClass(column)}`}
-                              data-cursor={here}
-                              data-column={column}
-                              data-in-use={inUse(column, cases)}
-                              data-read={readIn === undefined ? undefined : ''}
-                              style={readIn === undefined ? undefined : { outlineColor: readIn }}
-                              onPointerDown={() => {
-                                if (!edit) {
-                                  setCursor({ row, column: at });
-                                  setAnchor(undefined);
-                                }
-                              }}
-                              onDoubleClick={() => {
-                                startEdit(row, column);
-                              }}
-                            >
-                              {column === 'name' && !isCopy && (
-                                <span
-                                  className="vp-grip"
-                                  draggable
-                                  aria-hidden="true"
-                                  title="Drag to move the line"
-                                  onDragStart={(event) => {
-                                    event.dataTransfer.effectAllowed = 'move';
-                                    event.dataTransfer.setData('text/plain', line.name);
-                                    setDragged({ kind: 'line', id: line.id });
-                                  }}
-                                  onDragEnd={() => {
-                                    setDragged(undefined);
-                                  }}
-                                >
-                                  <GripIcon />
-                                </span>
-                              )}
-                              {edit ? (
-                                <span className="vp-edited">
-                                  <FormulaField
-                                    value={edit.text}
-                                    choices={valued ? cellChoices : undefined}
-                                    handleRef={pointing.handleRef}
-                                    onPoint={pointing.onPoint(row)}
-                                    {...(calculates
-                                      ? {
-                                          pieces: inked(edit.text, names).map(({ text, rank }) => ({
-                                            text,
-                                            colour:
-                                              rank === undefined ? undefined : nameColour(rank),
-                                          })),
-                                        }
-                                      : {})}
-                                    result={
-                                      trialOf === typedInput(line, edit.text, edit.unit)
-                                        ? trial.get(line.id)
-                                        : undefined
-                                    }
-                                    selectOnFocus={!edit.typedOver}
-                                    onSettled={setSettled}
-                                    onLeave={(to) => {
-                                      // To the unit beside it: the cell is still being changed
-                                      if (!to?.matches('.vp-unit-field')) {
-                                        commit(undefined, true);
+                            event.preventDefault();
+                            const chosen = isSelected ? selected : [line];
+
+                            if (!isSelected) {
+                              setCursor({ row, column: cursor.column });
+                              setAnchor(undefined);
+                            }
+
+                            setMenu({
+                              x: event.clientX,
+                              y: event.clientY,
+                              label: nameOf(line),
+                              entries: [
+                                putEntry(chosen),
+                                { kind: 'separator' },
+                                {
+                                  kind: 'item',
+                                  label: 'Delete',
+                                  icon: <BinIcon />,
+                                  shortcut: 'Delete',
+                                  danger: true,
+                                  onPick: () => {
+                                    remove(chosen);
+                                  },
+                                },
+                              ],
+                            });
+                          }}
+                          aria-selected={isSelected}
+                          aria-rowindex={row + 1}
+                          data-id={line.id}
+                          data-line={nameOf(line)}
+                          data-dragging={dragged?.kind === 'line' && dragged.id === line.id}
+                          onDragOver={dragged?.kind === 'line' && !isCopy ? allowDrop : undefined}
+                          onDrop={(event) => {
+                            event.preventDefault();
+
+                            if (dragged?.kind === 'line' && !isCopy) {
+                              dropLine(dragged.id, section, line.id);
+                            }
+
+                            setDragged(undefined);
+                          }}
+                        >
+                          {columns.map((column, at) => {
+                            const here = cursor.row === row && cursor.column === at;
+                            const edit =
+                              editing?.id === line.id && editing.column === column
+                                ? editing
+                                : undefined;
+                            const Cell = column === 'name' ? 'th' : 'td';
+                            const valued = column !== 'name' && column !== 'note';
+                            const readIn = valued && at === 1 ? colours.get(line.id) : undefined;
+                            const tryNow = (next: Editing): void => {
+                              setEditing(next);
+
+                              if (valued) {
+                                tryInput(
+                                  line.id,
+                                  typedInput(line, next.text, next.unit),
+                                  caseOf(column),
+                                );
+                              }
+                            };
+                            const onNext = (back: boolean): void => {
+                              commit(
+                                moveCursor({ row, column: at }, 'Tab', back, rows.length, columns),
+                              );
+                            };
+
+                            return (
+                              <Cell
+                                key={column}
+                                scope={column === 'name' ? 'row' : undefined}
+                                role="gridcell"
+                                className={`vp-cell ${columnClass(column)}`}
+                                data-cursor={here}
+                                data-column={column}
+                                data-in-use={inUse(column, cases)}
+                                data-read={readIn === undefined ? undefined : ''}
+                                style={readIn === undefined ? undefined : { outlineColor: readIn }}
+                                onPointerDown={(event) => {
+                                  // A right press keeps the lines selected: its menu is for them all
+                                  if (!edit && event.button === 0) {
+                                    setCursor({ row, column: at });
+                                    setAnchor(undefined);
+                                  }
+                                }}
+                                onDoubleClick={() => {
+                                  startEdit(row, column);
+                                }}
+                              >
+                                {column === 'name' && !isCopy && (
+                                  <span
+                                    className="vp-grip"
+                                    draggable
+                                    aria-hidden="true"
+                                    title="Drag to move the line"
+                                    onDragStart={(event) => {
+                                      event.dataTransfer.effectAllowed = 'move';
+                                      event.dataTransfer.setData('text/plain', line.name);
+                                      setDragged({ kind: 'line', id: line.id });
+                                    }}
+                                    onDragEnd={() => {
+                                      setDragged(undefined);
+                                    }}
+                                  >
+                                    <GripIcon />
+                                  </span>
+                                )}
+                                {edit ? (
+                                  <span className="vp-edited">
+                                    <FormulaField
+                                      value={edit.text}
+                                      choices={valued ? cellChoices : undefined}
+                                      handleRef={pointing.handleRef}
+                                      onPoint={pointing.onPoint(row)}
+                                      {...(calculates
+                                        ? {
+                                            pieces: inked(edit.text, names).map(
+                                              ({ text, rank }) => ({
+                                                text,
+                                                colour:
+                                                  rank === undefined ? undefined : nameColour(rank),
+                                              }),
+                                            ),
+                                          }
+                                        : {})}
+                                      result={
+                                        trialOf === typedInput(line, edit.text, edit.unit)
+                                          ? trial.get(line.id)
+                                          : undefined
                                       }
-                                    }}
-                                    label={`${columnWords(column, cases)} of ${nameOf(line)}`}
-                                    autoFocus
-                                    onChange={(text) => {
-                                      tryNow({ ...edit, text });
-                                    }}
-                                    onKey={(key, back) => {
-                                      if (key === 'Escape') {
-                                        giveUp();
-                                      } else if (key === 'Enter') {
-                                        // The line below, as in a spreadsheet
-                                        commit({
-                                          row: Math.min(row + 1, rows.length - 1),
-                                          column: at,
-                                        });
-                                      } else if (valued && !back && takesUnit(line, edit.text)) {
-                                        grid.current
-                                          ?.querySelector<HTMLInputElement>('.vp-unit-field')
-                                          ?.focus();
-                                      } else {
-                                        onNext(back);
-                                      }
-                                    }}
-                                  />
-                                  {valued && takesUnit(line, edit.text) && (
-                                    <UnitField
-                                      value={edit.unit}
-                                      onChange={(unit) => {
-                                        tryNow({ ...edit, unit });
-                                      }}
-                                      onTab={(back) => {
-                                        if (back) {
-                                          grid.current
-                                            ?.querySelector<HTMLInputElement>(
-                                              '.vp-edited .vp-field input',
-                                            )
-                                            ?.focus();
-                                        } else {
-                                          onNext(false);
-                                        }
-                                      }}
-                                      onEnter={() => {
-                                        commit({
-                                          row: Math.min(row + 1, rows.length - 1),
-                                          column: at,
-                                        });
-                                      }}
-                                      onEscape={giveUp}
+                                      selectOnFocus={!edit.typedOver}
+                                      onSettled={setSettled}
                                       onLeave={(to) => {
-                                        if (!to?.closest('.vp-edited')) {
+                                        // To the unit beside it: the cell is still being changed
+                                        if (!to?.matches('.vp-unit-field')) {
                                           commit(undefined, true);
                                         }
                                       }}
+                                      label={`${columnWords(column, cases)} of ${nameOf(line)}`}
+                                      autoFocus
+                                      onChange={(text) => {
+                                        tryNow({ ...edit, text });
+                                      }}
+                                      onKey={(key, back) => {
+                                        if (key === 'Escape') {
+                                          giveUp();
+                                        } else if (key === 'Enter') {
+                                          // The line below, as in a spreadsheet
+                                          commit({
+                                            row: Math.min(row + 1, rows.length - 1),
+                                            column: at,
+                                          });
+                                        } else if (valued && !back && takesUnit(line, edit.text)) {
+                                          grid.current
+                                            ?.querySelector<HTMLInputElement>('.vp-unit-field')
+                                            ?.focus();
+                                        } else {
+                                          onNext(back);
+                                        }
+                                      }}
                                     />
-                                  )}
-                                </span>
-                              ) : (
-                                <CellView
-                                  column={column}
-                                  line={line}
-                                  of={cases.find((one) => one.id === caseOf(column))}
-                                  withCases={cases.length > 0}
-                                  result={resultIn(line, column, cases, trial, trialIn)}
-                                  waits={editing !== undefined && !settled && trial.has(line.id)}
-                                  tried={calculates && editing.id === line.id && trial.has(line.id)}
-                                />
-                              )}
-                            </Cell>
-                          );
-                        })}
+                                    {valued && takesUnit(line, edit.text) && (
+                                      <UnitField
+                                        value={edit.unit}
+                                        onChange={(unit) => {
+                                          tryNow({ ...edit, unit });
+                                        }}
+                                        onTab={(back) => {
+                                          if (back) {
+                                            grid.current
+                                              ?.querySelector<HTMLInputElement>(
+                                                '.vp-edited .vp-field input',
+                                              )
+                                              ?.focus();
+                                          } else {
+                                            onNext(false);
+                                          }
+                                        }}
+                                        onEnter={() => {
+                                          commit({
+                                            row: Math.min(row + 1, rows.length - 1),
+                                            column: at,
+                                          });
+                                        }}
+                                        onEscape={giveUp}
+                                        onLeave={(to) => {
+                                          if (!to?.closest('.vp-edited')) {
+                                            commit(undefined, true);
+                                          }
+                                        }}
+                                      />
+                                    )}
+                                    {calculates && (
+                                      <ResultView
+                                        line={line}
+                                        result={resultIn(line, column, cases, trial, trialIn)}
+                                        waits={!settled && trial.has(line.id)}
+                                        tried={trial.has(line.id)}
+                                      />
+                                    )}
+                                  </span>
+                                ) : (
+                                  <CellView
+                                    column={column}
+                                    line={line}
+                                    of={cases.find((one) => one.id === caseOf(column))}
+                                    withCases={cases.length > 0}
+                                    result={resultIn(line, column, cases, trial, trialIn)}
+                                    waits={editing !== undefined && !settled && trial.has(line.id)}
+                                    tried={
+                                      calculates && editing.id === line.id && trial.has(line.id)
+                                    }
+                                  />
+                                )}
+                              </Cell>
+                            );
+                          })}
+                        </tr>
+                      );
+                    })}
+                    {addingIn(section.id).map((line) => (
+                      <tr key={`adding-${String(line.key)}`} className="vp-adding" aria-busy="true">
+                        <td colSpan={columns.length}>
+                          <AddingView text={line.text} />
+                        </td>
                       </tr>
-                    );
-                  })}
-                  {addingIn(section.id).map((line) => (
-                    <tr key={`adding-${String(line.key)}`} className="vp-adding" aria-busy="true">
+                    ))}
+                    <tr
+                      className="vp-add-row"
+                      hidden={isCopy}
+                      onDragOver={dragged?.kind === 'line' ? allowDrop : undefined}
+                      onDrop={(event) => {
+                        event.preventDefault();
+
+                        if (dragged?.kind === 'line') {
+                          dropLine(dragged.id, section, undefined);
+                        }
+
+                        setDragged(undefined);
+                      }}
+                    >
                       <td colSpan={columns.length}>
-                        <AddingView text={line.text} />
+                        <AddLine
+                          key={String(taken === draftKey(section.id))}
+                          choices={choices}
+                          names={names}
+                          pointing={pointing}
+                          row={first + own.length}
+                          onTyping={setAddingIt}
+                          value={draftOf(section.id)}
+                          onChange={(text) => {
+                            setDraft(section.id, text);
+                          }}
+                          onAdd={(text) => {
+                            addLine(section.id, text);
+                          }}
+                          label={`Add a line to ${section.title || 'the section'}`}
+                          hint={hintOf(section.title)}
+                          onFocusOut={(text) => {
+                            dropped.current = { section: section.id, text };
+                            setTaken(undefined);
+                            focusGrid();
+                          }}
+                          autoFocus={
+                            (followed !== undefined && followed === section.title) ||
+                            taken === draftKey(section.id)
+                          }
+                        />
                       </td>
                     </tr>
-                  ))}
-                  <tr
-                    className="vp-add-row"
-                    hidden={isCopy}
-                    onDragOver={dragged?.kind === 'line' ? allowDrop : undefined}
-                    onDrop={(event) => {
-                      event.preventDefault();
-
-                      if (dragged?.kind === 'line') {
-                        dropLine(dragged.id, section, undefined);
-                      }
-
-                      setDragged(undefined);
-                    }}
-                  >
-                    <td colSpan={columns.length}>
-                      <AddLine
-                        key={String(taken === draftKey(section.id))}
-                        choices={choices}
-                        names={names}
-                        pointing={pointing}
-                        row={first + own.length}
-                        onTyping={setAddingIt}
-                        value={draftOf(section.id)}
-                        onChange={(text) => {
-                          setDraft(section.id, text);
-                        }}
-                        onAdd={(text) => {
-                          addLine(section.id, text);
-                        }}
-                        label={`Add a line to ${section.title || 'the section'}`}
-                        onFocusOut={(text) => {
-                          dropped.current = { section: section.id, text };
-                          setTaken(undefined);
-                          focusGrid();
-                        }}
-                        autoFocus={
-                          (followed && section.id === sections[0]?.id) ||
-                          taken === draftKey(section.id)
-                        }
-                      />
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
+                  </tbody>
+                </table>
+              </div>
             </section>
           );
         })}
@@ -1542,12 +1732,43 @@ export function VariablesPage({
                 void save({ lines: [change] });
               }}
               onSelectUses={onSelectUses}
+              onPut={
+                movable([shown ?? current.line]).length === 0
+                  ? undefined
+                  : () => {
+                      hand.takeLines([shown ?? current.line]);
+                    }
+              }
             />
           )
         ) : (
           <p className="vp-muted">Select a line to see what it depends on and what uses it.</p>
         )}
       </div>
+      {menu &&
+        createPortal(
+          <ListMenu
+            {...menu}
+            entries={menu.entries.map((entry) =>
+              entry.kind === 'item'
+                ? {
+                    ...entry,
+                    onPick: () => {
+                      // Closed first, the keyboard back on the page: a title's field then takes it
+                      setMenu(undefined);
+                      focusGrid();
+                      entry.onPick?.();
+                    },
+                  }
+                : entry,
+            )}
+            onClose={() => {
+              setMenu(undefined);
+              focusGrid();
+            }}
+          />,
+          document.body,
+        )}
     </div>
   );
 }
@@ -1586,7 +1807,6 @@ function keepDrafts(page: number, drafts: ReadonlyMap<string, string>): void {
 const COLUMN_WORDS: Readonly<Record<string, string>> = {
   name: 'Name',
   value: 'Value or formula',
-  result: 'Result',
   note: 'Note',
 };
 
@@ -1624,8 +1844,8 @@ function resultIn(
  *
  * Args:    choices: the names proposed, names: those a formula may read; pointing: the page pointed at from
  *          it, from the row it comes after; onTyping: what it holds while the keyboard is in it; value: what the field holds (kept by the page, so that it
- *          outlives the field: an empty page's goes on in its first section's); onChange: each key;
- *          onAdd: the line typed, taken; label: what a reader names the field; onFocusOut: Escape
+ * *          outlives the field: one offered goes on in the section it makes); onChange: each key;
+ *          onAdd: the line typed, taken; label: what a reader names the field; hint: what it says while empty; onFocusOut: Escape
  *          pressed, given what it held; autoFocus: focused when shown, the caret after what it holds
  * Returns: the field at the end of a section: `tau = Rf * C`, `C = 10 nF`, or a test alone; Enter
  *          takes the line at once, empties the field and stays in it
@@ -1640,6 +1860,7 @@ function AddLine({
   onChange,
   onAdd,
   label,
+  hint,
   onFocusOut,
   autoFocus,
 }: {
@@ -1652,6 +1873,7 @@ function AddLine({
   onChange: (text: string) => void;
   onAdd: (text: string) => void;
   label: string;
+  hint: string;
   onFocusOut: (text: string) => void;
   autoFocus?: boolean | undefined;
 }): ReactElement {
@@ -1661,7 +1883,7 @@ function AddLine({
       value={value}
       choices={choices}
       label={label}
-      placeholder="Add a line: name = value or formula, or a test"
+      placeholder={hint}
       testId="add-line"
       autoFocus={autoFocus === true}
       selectOnFocus={false}
@@ -1742,10 +1964,13 @@ function CellView({
       );
     case 'note':
       return line.note ? <span className="vp-note">{line.note}</span> : null;
-    case 'result':
-      return <ResultView line={line} result={result} waits={waits} tried={tried} />;
     case 'value':
-      return <ValueView line={line} />;
+      return (
+        <span className="vp-valued">
+          <ValueView line={line} />
+          <ResultView line={line} result={result} waits={waits} tried={tried} />
+        </span>
+      );
     default:
       // A case: the value it gives, or what the formula gives in it
       return line.formula === undefined ? (
@@ -1806,7 +2031,7 @@ function ValueView({ line, input }: { line: Variable; input?: string | undefined
   }
 
   if (line.formula !== undefined) {
-    return <FormulaText formula={formulaOf(line)} />;
+    return <FormulaText formula={`= ${formulaOf(line)}`} />;
   }
 
   const [number = '0', ...unit] = (input ?? inputOf(line)).split(' ');
@@ -1823,7 +2048,19 @@ function ValueView({ line, input }: { line: Variable; input?: string | undefined
   );
 }
 
-function ResultView({
+// A line's result beside its formula
+function ResultView(props: Parameters<typeof ResultWords>[0]): ReactElement | null {
+  const words = ResultWords(props);
+  return (
+    words && (
+      <span className="vp-gives" data-part="result">
+        {words}
+      </span>
+    )
+  );
+}
+
+function ResultWords({
   line,
   result,
   waits,

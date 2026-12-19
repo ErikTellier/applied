@@ -20,10 +20,11 @@ import { useSimplified } from '../shell/mode.js';
 import { CaseGrid } from './case-grid.js';
 import { FindValue } from './find-value.js';
 import { byId, dependsOn, formulaParts, readersOf } from './line-deps.js';
+import { More } from './more.js';
 import { CalculationMarks, Copies, Tolerance } from './line-marks.js';
 import { TryRange } from './try-range.js';
 import './line-inspector.css';
-import { nameOf } from '../../board/lines.js';
+import { inputOf, nameOf } from '../../board/lines.js';
 
 /**
  * LineInspectorProps
@@ -34,7 +35,7 @@ import { nameOf } from '../../board/lines.js';
  * nothing written) and true on release (one step of the history); onUnit: the unit a formula's
  * result is shown in, chosen ("N·m" for a moment, which the engine would show in J), null to let
  * the engine choose; onChange: its tolerance or its marks in a calculation; onSelectUses: opens a page and selects there the objects that follow a line
- * (its entry of "Used by", with their box).
+ * (its entry of "Used by", with their box); onPut: the line put on a whiteboard, left out for one that stays.
  */
 export interface LineInspectorProps {
   line: Variable;
@@ -46,6 +47,7 @@ export interface LineInspectorProps {
   onUnit?: (id: number, unit: string | null) => void;
   onChange?: (change: VariableChange) => void;
   onSelectUses: (uses: PageObjects) => void;
+  onPut?: (() => void) | undefined;
 }
 
 /**
@@ -64,6 +66,7 @@ export function LineInspector({
   onUnit,
   onChange,
   onSelectUses,
+  onPut,
 }: LineInspectorProps): ReactElement {
   const simplified = useSimplified();
   const known = useMemo(() => byId(lines), [lines]);
@@ -74,6 +77,14 @@ export function LineInspector({
   const section = sections.find((candidate) => candidate.id === line.section);
   const result = line.result;
   const calculated = line.formula !== undefined;
+  const tolerance = onChange && line.kind === 'number' && !calculated && (
+    <Tolerance
+      line={line}
+      onSet={(given) => {
+        onChange({ id: line.id, tolerance: given });
+      }}
+    />
+  );
 
   return (
     <aside className="line-inspector" aria-label="Line">
@@ -130,48 +141,62 @@ export function LineInspector({
         </section>
       )}
 
-      {onChange && line.kind === 'number' && !calculated && (
-        <Tolerance
-          line={line}
-          onSet={(tolerance) => {
-            onChange({ id: line.id, tolerance });
-          }}
-        />
+      {line.kind === 'number' && !calculated && (
+        <section className="line-inspector-section" aria-label="Value">
+          <p className="line-inspector-result">{inputOf(line)}</p>
+        </section>
       )}
 
+      {onPut && (
+        <section className="line-inspector-section" aria-label="Place">
+          <button
+            type="button"
+            className="line-inspector-loose"
+            title="A box of its own on the last whiteboard shown: what reads it goes on reading it"
+            onClick={onPut}
+          >
+            Put on the whiteboard
+          </button>
+        </section>
+      )}
+
+      {/* What is used shows by itself; the rest waits under More (docs/specs/formulas-for-people.md, item 52) */}
+      {line.tolerance !== undefined && tolerance}
       {onChange && section?.calculation && <CalculationMarks line={line} onChange={onChange} />}
-
-      {!simplified && line.kind === 'number' && calculated && (
-        <FindValue
-          key={`find-${String(line.id)}`}
-          line={line}
-          known={known}
-          onUse={(id, input) => {
-            onSet(id, input, true);
-          }}
-        />
-      )}
-
-      {(line.kind === 'number' || line.kind === 'test') && (
-        <TryRange line={line} lines={known} all={lines} onSet={onSet} />
-      )}
-
-      {line.kind === 'test' && result?.cases !== undefined && <CaseGrid result={result} />}
-
-      {calculated && <DependsOn line={line} known={known} name={name} onGo={onGo} />}
-
-      <UsedBy
-        line={line}
-        lines={lines}
-        pages={pages}
-        name={name}
-        onGo={onGo}
-        onSelectUses={onSelectUses}
-      />
-
-      {section?.calculation && (
+      {section?.calculation && sections.some(({ copyOf }) => copyOf === section.id) && (
         <Copies of={section} lines={lines} sections={sections} pages={pages} onGo={onGo} />
       )}
+      {line.kind === 'test' && result?.cases !== undefined && <CaseGrid result={result} />}
+
+      <More>
+        {line.tolerance === undefined && tolerance}
+
+        {!simplified && line.kind === 'number' && calculated && (
+          <FindValue
+            key={`find-${String(line.id)}`}
+            line={line}
+            known={known}
+            onUse={(id, input) => {
+              onSet(id, input, true);
+            }}
+          />
+        )}
+
+        {(line.kind === 'number' || line.kind === 'test') && (
+          <TryRange line={line} lines={known} all={lines} onSet={onSet} />
+        )}
+
+        {calculated && <DependsOn line={line} known={known} name={name} onGo={onGo} />}
+
+        <UsedBy
+          line={line}
+          lines={lines}
+          pages={pages}
+          name={name}
+          onGo={onGo}
+          onSelectUses={onSelectUses}
+        />
+      </More>
     </aside>
   );
 }

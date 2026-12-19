@@ -791,8 +791,23 @@ fn place_of(
     calculates: bool,
 ) -> Result<Result<Placed, String>, DbError> {
     let (group, line) = crate::lines::split_name(name);
+    let mut section = entry.get("section").and_then(Value::as_i64);
 
-    if let Some(section) = entry.get("section").and_then(Value::as_i64) {
+    // One of the sections a page without any is offered in, by its title
+    if let (None, Some(home), Some(title)) = (
+        section,
+        entry.get("home").and_then(Value::as_i64),
+        entry.get("offered").and_then(Value::as_str),
+    ) {
+        if !crate::lines::OFFERED.contains(&title) || !crate::lines::is_home(connection, home)? {
+            return Ok(Err("offered: not a section a page is offered in".into()));
+        }
+
+        crate::lines::offer_sections(connection, home)?;
+        section = Some(crate::lines::section_for(connection, home, title)?);
+    }
+
+    if let Some(section) = section {
         let Some((home, title)) = crate::lines::section_of(connection, section)? else {
             return Ok(Err("section: no such section".into()));
         };

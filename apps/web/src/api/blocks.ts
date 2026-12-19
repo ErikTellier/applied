@@ -58,6 +58,10 @@ export interface BlockChange {
   read?: true;
   shown?: number;
   show?: number;
+  /** Its line put on a variables page, the box going on showing it (item 51). */
+  constant?: number;
+  /** A line of a variables page made this box's own, on its whiteboard (item 51). */
+  take?: number;
   watch?: number | null;
   off?: boolean;
   text?: string;

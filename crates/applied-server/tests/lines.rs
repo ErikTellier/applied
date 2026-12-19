@@ -679,3 +679,47 @@ fn what_is_typed_is_read_and_kept() {
         );
     });
 }
+
+#[test]
+fn a_page_without_any_section_has_those_it_is_offered_made_with_its_first_line() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let page = variables_page(&app, "Tokens").await;
+        set(
+            &app,
+            json!({ "variables": [
+                { "home": page, "offered": "Sizes", "text": "unit = 4 mm" },
+                { "home": page, "offered": "Sizes", "text": "large = unit * 4" },
+            ] }),
+        )
+        .await;
+        let listed = request(&app, "GET", "/v1/variables", &[], Vec::new())
+            .await
+            .json();
+        let of_page: Vec<&Value> = listed["sections"]
+            .as_array()
+            .expect("sections")
+            .iter()
+            .filter(|section| section["page"] == json!(page))
+            .collect();
+        let titles: Vec<&Value> = of_page.iter().map(|section| &section["title"]).collect();
+        // All three, so that the two others stay offered
+        assert_eq!(
+            titles,
+            [&json!("Constants"), &json!("Sizes"), &json!("Colours")]
+        );
+        assert_eq!(line(&listed, "large")["section"], of_page[1]["id"]);
+        assert_eq!(line(&listed, "large")["result"]["text"], json!("16 mm"));
+
+        // Another title is no section offered
+        let refused = send_json(
+            &app,
+            "POST",
+            "/v1/variables",
+            &json!({ "variables": [{ "home": page, "offered": "Others", "text": "a = 1" }] }),
+        )
+        .await;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    });
+}

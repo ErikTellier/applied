@@ -532,3 +532,32 @@
   font: 400 12px / 18px var(--font-ui);
   cursor: pointer;
 }
+
+/* What is seldom used, under one line (more.tsx) */
+.line-more-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 16px;
+  border: 0;
+  border-bottom: 1px solid var(--color-line);
+  background: none;
+  color: var(--color-muted);
+  font: 400 12px / 18px var(--font-ui);
+  cursor: pointer;
+}
+
+.line-more-line:hover {
+  color: var(--color-text);
+}
+
+.line-more-line:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
+.line-more[data-open='true'] .line-more-line svg {
+  transform: rotate(180deg);
+}

@@ -138,7 +138,7 @@ test('a page of 1 000 lines opens within 200 ms, with only the rows in view', as
   const drawn = await page.locator('tr[data-line]').count();
   expect(drawn).toBeGreaterThan(5);
   expect(drawn).toBeLessThan(120);
-  await expect(page.locator('tr[data-line="p0_1"] [data-column="result"]')).toHaveText('2 mm');
+  await expect(page.locator('tr[data-line="p0_1"] [data-part="result"]')).toHaveText('2 mm');
 
   // The keyboard goes down past the rows first drawn, the cursor's row in view
   await page.locator('tr[data-line="p0_0"] [data-column="name"]').click();
@@ -150,7 +150,7 @@ test('a page of 1 000 lines opens within 200 ms, with only the rows in view', as
   await expect(sixty).toBeInViewport();
   await expect(sixty).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('.vp-inspector')).toContainText('p0_60');
-  await expect(sixty.locator('[data-column="result"]')).toHaveText('61 mm');
+  await expect(sixty.locator('[data-part="result"]')).toHaveText('61 mm');
 
   // Scrolled to the end, the last section's last lines are drawn, the first ones are not
   await page.getByRole('grid').evaluate((grid) => {
@@ -170,7 +170,7 @@ test('a page of 1 000 lines opens within 200 ms, with only the rows in view', as
   await field.fill('= p3_246 + 1000 mm');
   await field.press('Enter');
   // Answered: kept, or refused with its reason (said in the notice, which stays in sight)
-  const result = page.locator('tr[data-line="p3_247"] [data-column="result"]');
+  const result = page.locator('tr[data-line="p3_247"] [data-part="result"]');
   await expect(page.getByRole('alert').or(result.filter({ hasText: /1[.,\s]?25/ }))).toBeVisible({
     timeout: 15_000,
   });

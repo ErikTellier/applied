@@ -3,7 +3,7 @@
 // what it reads and what reads it. On an object that is no such block: a value of the project to show in
 // it, and a test to watch it. Of a copy of a calculation and of an arrow: copy-section.tsx. A project without
 // a line shows nothing here.
-import { useMemo, useSyncExternalStore, type ReactElement } from 'react';
+import { useMemo, useSyncExternalStore, type ReactElement, type ReactNode } from 'react';
 import { SHOWN_FORMULA, SHOWN_NAME, SHOWN_RESULT } from '../../api/blocks.js';
 import type { NotebookPage } from '../../api/notebook.js';
 import type { LineBlock, Variable } from '../../api/variables.js';
@@ -12,7 +12,6 @@ import { namesOn } from '../../board/formula-names.js';
 import { isArrowKey } from '../../board/arrows.js';
 import { boardArrows, boardSections, fieldOf, nameOf } from '../../board/lines.js';
 import { boardVariables } from '../../board/variables.js';
-import { isVariablesPage } from '../../board/variables-home.js';
 import { Switch } from '../inspector/controls.js';
 import { useSimplified } from '../shell/mode.js';
 import { FindValue } from '../variables-page/find-value.js';
@@ -20,6 +19,7 @@ import { byId } from '../variables-page/line-deps.js';
 import { DependsOn, kindWords, Result, ShownIn, UsedBy } from '../variables-page/line-inspector.js';
 import { Tolerance } from '../variables-page/line-marks.js';
 import { choicesOf, type Choice } from '../variables-page/proposals.js';
+import { More } from '../variables-page/more.js';
 import { TryRange } from '../variables-page/try-range.js';
 import { TypedField } from '../variables-page/typed-field.js';
 import { ArrowSection, CopySection } from './copy-section.js';
@@ -118,11 +118,13 @@ export function FormulaSection(props: FormulaSectionProps): ReactElement | null 
   }
 
   const shown = desk.of(key);
+  const { watched, follows } = followsOf({ ...props, brick: key, lines, names, line: shown?.line });
 
   return (
     <div className="formula-section" aria-label="Formula" role="group">
       {titleField}
-      {shown && (
+      {watched && follows}
+      {shown ? (
         <Shown
           key={`${key}-${String(shown.line.id)}`}
           {...props}
@@ -132,16 +134,11 @@ export function FormulaSection(props: FormulaSectionProps): ReactElement | null 
           lines={lines}
           names={names}
           choices={choices}
+          follows={watched ? null : follows}
         />
+      ) : (
+        !watched && <More>{follows}</More>
       )}
-      <Follows
-        {...props}
-        brick={key}
-        line={shown?.line}
-        lines={lines}
-        names={names}
-        choices={choices}
-      />
     </div>
   );
 }
@@ -165,7 +162,8 @@ function Shown({
   lines,
   names,
   choices: all,
-}: PartProps & { line: Variable; block: LineBlock }): ReactElement {
+  follows,
+}: PartProps & { line: Variable; block: LineBlock; follows: ReactNode }): ReactElement {
   // All but itself: a formula that reads its own line never ends
   const choices = useMemo(
     () => all.filter(({ name }) => names.get(name)?.id !== line.id),
@@ -191,7 +189,14 @@ function Shown({
         void desk.set([{ key: brick, change: { shown } }]);
       }
     };
-  const places = pages.filter((page) => isVariablesPage(page) && page.id !== line.home);
+  const tolerance = line.kind === 'number' && !calculated && (
+    <Tolerance
+      line={line}
+      onSet={(given) => {
+        desk.change({ id: line.id, tolerance: given });
+      }}
+    />
+  );
 
   return (
     <>
@@ -229,87 +234,106 @@ function Shown({
           />
         )}
       </section>
-      {block.plain !== true && (
-        <section className="line-inspector-section" aria-label="Shown in the block">
-          <h3>Shown in the block</h3>
-          {desk.titleIn(brick) !== '' && (
-            <Switch label="Title" value={(block.shown & SHOWN_NAME) !== 0} set={part(SHOWN_NAME)} />
-          )}
-          {calculated && (
+      {desk.mayBeConstant(brick) && (
+        <section className="line-inspector-section" aria-label="Place">
+          <button
+            type="button"
+            className="line-inspector-loose"
+            title="Kept on the variables page, for the whole project: this box goes on showing it"
+            onClick={() => {
+              void desk.makeConstant([brick]);
+            }}
+          >
+            Make it a constant
+          </button>
+        </section>
+      )}
+      {/* What is used shows by itself; the rest waits under More (docs/specs/formulas-for-people.md, item 52) */}
+      {line.tolerance !== undefined && tolerance}
+      <More>
+        {follows}
+        {block.plain !== true && (
+          <section className="line-inspector-section" aria-label="Shown in the block">
+            <h3>Shown in the block</h3>
+            {desk.titleIn(brick) !== '' && (
+              <Switch
+                label="Title"
+                value={(block.shown & SHOWN_NAME) !== 0}
+                set={part(SHOWN_NAME)}
+              />
+            )}
+            {calculated && (
+              <Switch
+                label="Formula"
+                value={(block.shown & SHOWN_FORMULA) !== 0}
+                set={part(SHOWN_FORMULA)}
+              />
+            )}
             <Switch
-              label="Formula"
-              value={(block.shown & SHOWN_FORMULA) !== 0}
-              set={part(SHOWN_FORMULA)}
+              label={calculated ? 'Result' : 'Value'}
+              value={(block.shown & SHOWN_RESULT) !== 0}
+              set={part(SHOWN_RESULT)}
             />
-          )}
-          <Switch
-            label={calculated ? 'Result' : 'Value'}
-            value={(block.shown & SHOWN_RESULT) !== 0}
-            set={part(SHOWN_RESULT)}
+          </section>
+        )}
+        {line.tolerance === undefined && tolerance}
+        {!simplified && line.kind === 'number' && calculated && (
+          <FindValue
+            line={line}
+            known={known}
+            onUse={(id, input) => {
+              const changed = boardVariables.byId(id);
+
+              if (changed) {
+                desk.give(changed, input, true);
+              }
+            }}
           />
-        </section>
-      )}
-      {line.kind === 'number' && !calculated && (
-        <Tolerance
-          line={line}
-          onSet={(tolerance) => {
-            desk.change({ id: line.id, tolerance });
-          }}
-        />
-      )}
-      {!simplified && line.kind === 'number' && calculated && (
-        <FindValue
-          line={line}
-          known={known}
-          onUse={(id, input) => {
-            const changed = boardVariables.byId(id);
+        )}
+        {(line.kind === 'number' || line.kind === 'test') && (
+          <TryRange
+            line={line}
+            lines={known}
+            all={lines}
+            onSet={(id, input, final) => {
+              const changed = boardVariables.byId(id);
 
-            if (changed) {
-              desk.give(changed, input, true);
-            }
-          }}
-        />
-      )}
-      {(line.kind === 'number' || line.kind === 'test') && (
-        <TryRange
+              if (changed) {
+                desk.give(changed, input, final);
+              }
+            }}
+          />
+        )}
+        {calculated && <DependsOn line={line} known={known} name={name} onGo={go} />}
+        <UsedBy
           line={line}
-          lines={known}
-          all={lines}
-          onSet={(id, input, final) => {
-            const changed = boardVariables.byId(id);
-
-            if (changed) {
-              desk.give(changed, input, final);
-            }
-          }}
+          lines={lines}
+          pages={pages}
+          name={name}
+          onGo={go}
+          onSelectUses={onUses}
         />
-      )}
-      {calculated && <DependsOn line={line} known={known} name={name} onGo={go} />}
-      <UsedBy line={line} lines={lines} pages={pages} name={name} onGo={go} onSelectUses={onUses} />
-      {block.own && block.plain !== true && places.length > 0 && (
-        <section className="line-inspector-section" aria-label="Kept on">
-          <h3>Kept on</h3>
-          <label className="formula-field">
-            <span>Page</span>
-            <select
-              value=""
-              title="Move the line to a variables page: this block goes on showing it"
-              onChange={(event) => {
-                desk.change({ id: line.id, home: Number(event.target.value) });
-              }}
-            >
-              <option value="">{pages.find(({ id }) => id === line.home)?.title ?? ''}</option>
-              {places.map(({ id, title }) => (
-                <option key={id} value={id}>
-                  {title}
-                </option>
-              ))}
-            </select>
-          </label>
-        </section>
-      )}
+      </More>
     </>
   );
+}
+
+// What an object follows, and whether a test watches it: one that is used shows by itself
+function followsOf(props: Parameters<typeof Follows>[0]): {
+  watched: boolean;
+  follows: ReactElement;
+} {
+  return { watched: watchingOf(props) !== undefined, follows: <Follows {...props} /> };
+}
+
+// The test that watches an object
+function watchingOf({
+  desk,
+  brick,
+  lines,
+}: Pick<PartProps, 'desk' | 'brick' | 'lines'>): Variable | undefined {
+  const id = desk.idOf(brick);
+  return lines.find(({ watches }) => id !== undefined && (watches?.includes(id) ?? false));
 }
 
 // A line of the project shown in the object, and a test that watches it
@@ -319,11 +343,8 @@ function Follows({
   line,
   lines,
   names,
-}: PartProps & { line: Variable | undefined }): ReactElement {
-  const id = desk.idOf(brick);
-  const watching = lines.find(
-    ({ watches }) => id !== undefined && (watches?.includes(id) ?? false),
-  );
+}: Omit<PartProps, 'choices'> & { line: Variable | undefined }): ReactElement {
+  const watching = watchingOf({ desk, brick, lines });
   // A value without a title is chosen by pointing at it, not in a list
   const entries = [...names]
     .filter(([, one]) => one.title !== '' || one.id === line?.id)

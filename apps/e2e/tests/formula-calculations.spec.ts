@@ -49,6 +49,7 @@ test.afterEach(async () => {
 interface Line {
   id: number;
   name: string;
+  line?: string;
   home?: number;
   section?: number;
   source?: number;
@@ -65,7 +66,9 @@ const all = (): Promise<Answer> => api<Answer>('GET', '/v1/variables');
 
 // What a line gives, by its whole name: "Cables/machines"
 const gives = (name: string) => async (): Promise<string | undefined> => {
-  const result = (await all()).variables.find((line) => line.name === name)?.result;
+  const result = (await all()).variables.find(
+    (line) => line.name === name || line.line === name,
+  )?.result;
   return result?.error ?? result?.text;
 };
 
@@ -91,6 +94,13 @@ async function advanced(page: Page): Promise<void> {
 const row = (page: Page, name: string): Locator => page.locator(`tr[data-line="${name}"]`);
 const cell = (page: Page, name: string, at: number): Locator =>
   row(page, name).getByRole('gridcell').nth(at);
+// What its formula gives, beside it
+const gave = (page: Page, name: string): Locator => row(page, name).locator('[data-part="result"]');
+// A command of a page's or a section's menu
+async function menu(page: Page, button: string | RegExp, command: string): Promise<void> {
+  await page.getByRole('button', { name: button }).first().click();
+  await page.getByRole('menuitem', { name: command, exact: true }).click();
+}
 
 async function typeLines(field: Locator, lines: readonly string[]): Promise<void> {
   await field.click();
@@ -199,12 +209,11 @@ test('a calculation is made, placed twice, and its arrow carries what one asks o
   ]);
 
   // Its section named, then made a calculation
-  await page.locator('.vp-section-head').hover();
-  await page.getByRole('button', { name: 'Rename the section' }).click();
+  await menu(page, /^Menu of /, 'Rename');
   await page.getByLabel('Section title').fill('Machine');
   await page.getByLabel('Section title').press('Enter');
   await expect(page.getByRole('heading', { name: 'Machine' })).toBeVisible();
-  await page.getByRole('button', { name: 'Calculation', exact: true }).click();
+  await menu(page, 'Menu of Machine', 'Make it a calculation');
   await expect(page.getByRole('button', { name: 'Place Machine', exact: true })).toBeVisible();
 
   // What its lines are: "out" is what leaves, "in" is given to the arrows, "takes" is each arrow's
@@ -331,9 +340,7 @@ test('a copy on a variables page is a section folded to its inputs and its resul
   await expect(copy.locator('tr[data-line="in"]')).toHaveCount(0);
   await expect(copy.getByRole('button', { name: 'a copy of Machine' })).toBeVisible();
   await change(copy.locator('tr[data-line="out"]').getByRole('gridcell').nth(1), '600 per min');
-  await expect(copy.locator('tr[data-line="machines"]').getByRole('gridcell').nth(2)).toHaveText(
-    '5',
-  );
+  await expect(copy.locator('tr[data-line="machines"] [data-part="result"]')).toHaveText('5');
 
   // Its formulas are the calculation's: refused here, in words
   await change(copy.locator('tr[data-line="machines"]').getByRole('gridcell').nth(1), '= 1');
@@ -385,17 +392,19 @@ test('three tubes side by side: a value a case, each formula in every one', asyn
     'ratio = L / D',
     'ratio < 22',
   ]);
+  await menu(page, 'Page menu', 'Compare cases');
+  // A line's section: those beside it have the same columns
+  const heads = page.getByRole('region', { name: 'Constants' }).getByRole('columnheader');
+  await expect(heads).toHaveText(['Name', 'Case 1', 'Case 2', 'Note']);
   await page.getByRole('button', { name: 'Add a case' }).click();
-  await expect(page.getByRole('columnheader')).toHaveText(['Name', 'Case 1', 'Case 2', 'Note']);
-  await page.getByRole('button', { name: 'Add a case' }).click();
-  await expect(page.getByRole('columnheader')).toHaveCount(5);
+  await expect(heads).toHaveCount(5);
 
   // Named by a double click
   const bar = page.getByRole('group', { name: 'Cases' });
   await bar.getByRole('button', { name: 'Case 2', exact: true }).dblclick();
   await page.getByLabel('Case name').fill('Strong');
   await page.getByLabel('Case name').press('Enter');
-  await expect(page.getByRole('columnheader', { name: 'Strong' })).toBeVisible();
+  await expect(heads.filter({ hasText: 'Strong' })).toBeVisible();
 
   await change(cell(page, 'D', 2), '10');
   await expect(cell(page, 'ratio', 1)).toHaveText('25');
@@ -418,12 +427,12 @@ test('three tubes side by side: a value a case, each formula in every one', asyn
   // One whose values are its own is deleted at the second press, and given back
   const gone = bar.getByRole('button', { name: /Strong/ }).last();
   await gone.click();
-  await expect(page.getByRole('columnheader')).toHaveCount(5);
+  await expect(heads).toHaveCount(5);
   await gone.click();
-  await expect(page.getByRole('columnheader')).toHaveCount(4);
+  await expect(heads).toHaveCount(4);
   await page.getByRole('grid').focus();
   await page.keyboard.press('Control+z');
-  await expect(page.getByRole('columnheader')).toHaveCount(5);
+  await expect(heads).toHaveCount(5);
   await expect.poll(gives('ratio')).toBe('20');
 });
 
@@ -441,12 +450,14 @@ test('a tolerance gives a range and a test its answer, and a value is found and 
   ]);
   await cell(page, 'C', 1).click();
   await expect(page.getByRole('heading', { name: 'C', exact: true })).toBeVisible();
+  // What is seldom used is under one closed line
+  await page.getByRole('button', { name: 'More', exact: true }).click();
   const off = page.getByLabel('± off by');
   await off.fill('5 %');
   await off.press('Enter');
   await expect(cell(page, 'C', 1)).toContainText('± 5 %');
-  await expect(cell(page, 'tau', 2)).toContainText('from 95 to 105');
-  await expect(cell(page, 'Check', 2)).toHaveText('False at worst');
+  await expect(gave(page, 'tau')).toContainText('from 95 to 105');
+  await expect(gave(page, 'Check')).toHaveText('False at worst');
 
   await cell(page, 'tau', 1).click();
   const find = page.getByRole('region', { name: 'Find a value' });

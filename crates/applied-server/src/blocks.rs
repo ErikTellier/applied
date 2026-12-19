@@ -864,10 +864,15 @@ fn restore(
 ) -> Result<(), DbError> {
     let line = state.get("line").and_then(Value::as_i64);
 
+    let back = state.get("back").filter(|back| back.is_object());
+
     if let Some((was, _, true)) = row_of(connection, brick)?
         && line != Some(was)
     {
-        delete_line(connection, was)?;
+        match back {
+            Some(back) if back["id"] == json!(was) => lines.push(back.clone()),
+            _ => delete_line(connection, was)?,
+        }
     }
 
     let copy = state.get("copy").filter(|copy| copy.is_object());
@@ -1019,6 +1024,91 @@ fn read_as_value(connection: &Connection, brick: i64) -> Result<Result<(), Strin
     Ok(Ok(()))
 }
 
+// A block's line put on a variables page, under its title, the block going on showing it: the change of
+// the line (docs/specs/formulas-for-people.md, item 51)
+fn constant(
+    connection: &Connection,
+    brick: i64,
+    page: Option<i64>,
+) -> Result<Result<Value, String>, DbError> {
+    let Some((line, _, true)) = row_of(connection, brick)? else {
+        return Ok(Err("constant: its value is kept elsewhere already".into()));
+    };
+    let Some(variable) = variable_by_id(connection, line)? else {
+        return Ok(Err("constant: no such value".into()));
+    };
+    let (_, own) = split_name(&variable.name);
+    let title = variable.title.as_deref().unwrap_or(own);
+
+    if title.is_empty() {
+        return Ok(Err(
+            "constant: give it a title first, a constant is read by its name".into(),
+        ));
+    }
+
+    let home = match page {
+        Some(page) if crate::lines::is_home(connection, page)? => page,
+        Some(_) => return Ok(Err("constant: not a variables page".into())),
+        None => crate::lines::default_home(connection)?,
+    };
+    crate::lines::offer_sections(connection, home)?;
+    let name = free_name(
+        connection,
+        home,
+        &crate::lines::whole_name(crate::lines::OFFERED[0], &title.replace('/', " ")),
+        line,
+    )?;
+    put_row(connection, brick, line, SHOWN_ALL, false)?;
+    connection.execute(
+        "UPDATE brick SET align = ?2 WHERE id = ?1 AND align = ?3",
+        params![brick, ALIGN_LEFT, ALIGN_CENTER],
+    )?;
+
+    Ok(Ok(
+        json!({ "id": line, "home": home, "name": name, "title": null }),
+    ))
+}
+
+// A line of a variables page made a block's own, on its whiteboard: the change of the line. A calculation's
+// stays with it, and so does one whose page has cases, which are read there
+fn taken(connection: &Connection, brick: i64, line: i64) -> Result<Result<Value, String>, DbError> {
+    let Some(variable) = variable_by_id(connection, line)?
+        .filter(|found| found.kind == KIND_NUMBER || found.kind == KIND_TEST)
+    else {
+        return Ok(Err("take: not a value".into()));
+    };
+    let Some(home) = page_of(connection, brick)? else {
+        return Ok(Err("brick: on no page".into()));
+    };
+    let stays: bool = connection
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM variable_section
+                            WHERE id = ?1 AND (calculation = 1 OR copy_of IS NOT NULL))
+                 OR EXISTS (SELECT 1 FROM variable_case WHERE page = ?2)",
+        )?
+        .query_row(params![variable.section, variable.home], |row| row.get(0))?;
+
+    if stays {
+        return Ok(Err(
+            "take: a line of a calculation, or of a page with cases, stays there".into(),
+        ));
+    }
+
+    end(connection, brick, "")?;
+    let (_, own) = split_name(&variable.name);
+    let name = free_name(connection, home, own, line)?;
+    let title = crate::boxes::titled_as(own, &name);
+    put_row(connection, brick, line, SHOWN_ALL, true)?;
+    connection.execute(
+        "UPDATE brick SET align = ?2 WHERE id = ?1 AND align = ?3",
+        params![brick, ALIGN_LEFT, ALIGN_CENTER],
+    )?;
+
+    Ok(Ok(
+        json!({ "id": line, "home": home, "name": name, "title": title }),
+    ))
+}
+
 /// set_blocks
 ///
 /// Args:    connection: in a write transaction; body: `{ "blocks": [{ "brick", … }] }`, each with any of
@@ -1028,7 +1118,9 @@ fn read_as_value(connection: &Connection, brick: i64) -> Result<Result<(), Strin
 ///          `input` ("= Circuits * 3", "180 per min"), `name`, `unit` (the one its result is shown in),
 ///          `shown` (the parts, added), `show` (a line that lives elsewhere), `watch` (a test, or null),
 ///          `loose` (calculated without units), `read` (a box whose text is a number, read by a formula),
-///          `off` (a block no more, its text then `text`), or `state`, one that was answered before. A
+///          `off` (a block no more, its text then `text`), `constant` (its line put on a variables page, by
+///          its id, or null for the project's first: the block goes on showing it), `take` (a line of a
+///          variables page, which the block then has for its own), or `state`, one that was answered before. A
 ///          name the page has is its title all the same, and "Cables 2" its name; "" leaves it without one. `was`, `{ text, rich }`, is the text an undo
 ///          gives back when the page already shows another
 /// Returns: `{ before, after, created }`: the states of those blocks, for an undo and a redo, and the
@@ -1049,6 +1141,18 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
             continue;
         }
 
+        // A number nothing had read is a value first: an undo gives the box back with it
+        if let (Some(brick), Some(_)) = (
+            entry.get("brick").and_then(Value::as_i64),
+            entry.get("constant"),
+        ) {
+            read_as_value(connection, brick)?.map_err(|_| {
+                refused(format!(
+                    "blocks[{index}]: constant: its text is not a number"
+                ))
+            })?;
+        }
+
         let state = match entry.get("brick").and_then(Value::as_i64) {
             Some(brick) => state_of(connection, brick)?.map(|state| (brick, state)),
             None => None,
@@ -1061,6 +1165,13 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
             if let Some(was) = entry.get("was").and_then(|was| was.get(key)) {
                 state["state"][key] = was.clone();
             }
+        }
+
+        // A line taken from its page goes back there
+        if let Some(line) = entry.get("take").and_then(Value::as_i64)
+            && let Some(variable) = variable_by_id(connection, line)?
+        {
+            state["state"]["back"] = kept_line(&variable);
         }
 
         bricks.push(brick);
@@ -1087,6 +1198,20 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
 
         if entry.get("read") == Some(&json!(true)) {
             read_as_value(connection, brick)?.map_err(|message| fault(&message))?;
+            continue;
+        }
+
+        if let Some(page) = entry.get("constant") {
+            lines.push(
+                constant(connection, brick, page.as_i64())?.map_err(|message| fault(&message))?,
+            );
+            grown.push(brick);
+            continue;
+        }
+
+        if let Some(line) = entry.get("take").and_then(Value::as_i64) {
+            lines.push(taken(connection, brick, line)?.map_err(|message| fault(&message))?);
+            grown.push(brick);
             continue;
         }
 
@@ -1458,8 +1583,25 @@ pub fn rehomed(connection: &Connection, line: i64, home: i64) -> Result<(), DbEr
         .query_map([line], |row| row.get(0))?
         .collect::<Result<_, _>>()?;
 
+    // One block has it for its own, the one it was taken by or the first: with two, deleting one would take
+    // it from the other
+    let held: Option<i64> = connection
+        .prepare_cached("SELECT brick FROM brick_formula WHERE line = ?1 AND own = 1 LIMIT 1")?
+        .query_row([line], |row| row.get(0))
+        .optional()?;
+    let mut owner = None;
+
+    if whiteboard {
+        for &brick in held.iter().chain(&bricks) {
+            if page_of(connection, brick)? == Some(home) {
+                owner = Some(brick);
+                break;
+            }
+        }
+    }
+
     for brick in bricks {
-        let own = whiteboard && page_of(connection, brick)? == Some(home);
+        let own = owner == Some(brick);
         connection.execute(
             "UPDATE brick_formula SET own = ?2 WHERE brick = ?1",
             params![brick, own],
