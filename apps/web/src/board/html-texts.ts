@@ -24,6 +24,7 @@ import {
   TEXT_SIZES,
 } from '@applied/contracts/brick';
 import { opacityOf } from '@applied/contracts/look';
+import { toneOf, untoned } from '@applied/contracts/rich-text';
 import type { ArrowStore, ShownLabel } from './arrows.js';
 import { CHUNK_SIZE, NO_IMAGE_INDEX } from '@applied/contracts/chunk';
 import { visibleRect, type View, type Viewport } from './camera.js';
@@ -660,6 +661,10 @@ function richRow(row: TextRow): HTMLElement {
   element.style.font = faceFont(row.face, row.fontSize);
   element.style.lineHeight = `${String(row.height)}px`;
 
+  if (row.color !== undefined) {
+    element.style.color = boardPaints.css(TEXT_ROW, row.color);
+  }
+
   if (row.centred) {
     element.style.textAlign = 'center';
   }
@@ -685,8 +690,52 @@ function richRow(row: TextRow): HTMLElement {
   }
 
   const text = row.bullet ? `${BULLET} ${row.text}` : row.text;
+
+  if (untoned(text) !== text) {
+    element.append(...tonedWords(text));
+    return element;
+  }
+
   element.textContent = text === '' ? '\u00a0' : text;
   return element;
+}
+
+// A row's words, those in a tone in its colour (docs/specs/formulas.md)
+function tonedWords(text: string): Node[] {
+  const parts: Node[] = [];
+  let tone = 0;
+  let words = '';
+
+  const write = (): void => {
+    if (words === '') {
+      return;
+    }
+
+    if (tone === 0) {
+      parts.push(document.createTextNode(words));
+    } else {
+      const span = document.createElement('span');
+      span.style.color = boardPaints.css(TEXT_ROW, tone);
+      span.textContent = words;
+      parts.push(span);
+    }
+
+    words = '';
+  };
+
+  for (const character of text) {
+    const next = toneOf(character);
+
+    if (next === undefined) {
+      words += character;
+    } else {
+      write();
+      tone = next;
+    }
+  }
+
+  write();
+  return parts;
 }
 
 // A brick's text's colour: from its chunk, or its live fields

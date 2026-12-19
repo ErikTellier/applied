@@ -39,6 +39,9 @@ export interface QueueHost {
   /** The brick whose links a brick created takes: the one it was copied from, or the one deleted that
    * it is again (docs/specs/variables-and-prefabs.md, item 36); undefined for none. */
   linksOf?(key: string): number | undefined;
+  /** The arrow an arrow created is made from, when that one carried a value: its formula and its own
+   * inputs are taken with it (docs/specs/formulas.md, step 4); undefined for any other. */
+  arrowFrom?(key: string): number | undefined;
 }
 
 /**
@@ -51,6 +54,7 @@ export type Send = (
   changes: BoardChange[],
   parts?: Record<string, number>,
   links?: Record<string, number>,
+  arrows?: Record<string, number>,
 ) => Promise<{ seq: number; ids: Record<string, number> }>;
 
 /**
@@ -194,8 +198,17 @@ export class ChangeQueue {
     // And those that take another brick's links
     const links: Record<string, number> = {};
 
+    // And the arrows made from one that carried a value
+    const arrows: Record<string, number> = {};
+
     for (const change of changes) {
-      if (change.op === 'create' && !('kind' in change)) {
+      if (change.op === 'create' && 'kind' in change) {
+        const from = this.host.arrowFrom?.(change.ref);
+
+        if (from !== undefined) {
+          arrows[change.ref] = from;
+        }
+      } else if (change.op === 'create') {
         const source = this.host.partOf?.(change.ref);
 
         if (source !== undefined) {
@@ -215,11 +228,13 @@ export class ChangeQueue {
     this.host.sending?.();
 
     try {
-      const { seq, ids } = await (Object.keys(links).length > 0
-        ? this.send(changes, parts, links)
-        : Object.keys(parts).length > 0
-          ? this.send(changes, parts)
-          : this.send(changes));
+      const { seq, ids } = await (Object.keys(arrows).length > 0
+        ? this.send(changes, parts, links, arrows)
+        : Object.keys(links).length > 0
+          ? this.send(changes, parts, links)
+          : Object.keys(parts).length > 0
+            ? this.send(changes, parts)
+            : this.send(changes));
       this.attempt = 0;
       this.done();
       this.host.saved(keys, seq, ids);

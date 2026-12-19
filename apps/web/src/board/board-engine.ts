@@ -49,7 +49,8 @@ import { attachControls, type Ink, type KeyInput } from './board-controls.js';
 import type { BoardEditor, EditChange } from './board-editor.js';
 import { iconBrick } from './icon-set.js';
 import { keyOf } from './live-layer.js';
-import { boardSections, lineActions, type LineActions } from './lines.js';
+import { BlockDesk } from './blocks.js';
+import { boardArrows, boardCases, boardSections, lineActions, type LineActions } from './lines.js';
 import { boardVariables, variableActions, type VariableActions } from './variables.js';
 import { BoardRenderer, boundsOf, type RenderStats } from './board-renderer.js';
 import {
@@ -157,7 +158,7 @@ import { mode } from '../ui/shell/mode.js';
 import { newPageTarget } from '../ui/shell/page-tree-rows.js';
 import { setPipetteBoard } from '../ui/pipette.js';
 import { arrowKeyOf, arrowTarget, isArrowKey } from './arrows.js';
-import { isVariablesPage } from './variables-home.js';
+import { askLine, isVariablesPage } from './variables-home.js';
 import {
   connectArrow,
   copyOf,
@@ -473,6 +474,8 @@ export interface BoardEngine {
   readonly variables: VariableActions;
   /** The variables pages' changes (docs/specs/variables-pages.md). */
   readonly lines: LineActions;
+  /** The blocks that calculate (docs/specs/formulas.md, step 3). */
+  readonly blocks: BlockDesk;
   /** The prefabs: made, placed, and the inspector's Prefab section
    * (docs/specs/variables-and-prefabs.md, steps 3 and 4). */
   readonly prefabs: PrefabActions;
@@ -572,6 +575,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   boardPaints.setOwn(board.colours ?? []);
   boardVariables.set(board.variables ?? []);
   boardSections.set(board.variableSections ?? []);
+  boardArrows.set(board.variableArrows ?? []);
+  boardCases.set(board.variableCases ?? []);
   let limits = zoomLimits(boundsOf(board), { width: 1, height: 1 });
   let view: View = { centerX: 0, centerY: 0, scale: 1 };
   // The page's own references for the bricks it creates: unique within the page
@@ -1005,7 +1010,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   remarks.load(page.id);
   // The bricks copied last, in the clipboard's order, and those of them with remarks: a paste of
   // that text copies their remarks too
-  let copiedLast: { text: string; keys: string[]; withRemarks: Set<string> } | undefined;
+  let copiedLast:
+    { text: string; keys: string[]; arrows: string[]; withRemarks: Set<string> } | undefined;
   let notebookPending = 0;
   // When the API last took a change of it: a description asked for before may lack that change, and
   // would put a setting just chosen back for the time of a poll
@@ -2012,8 +2018,13 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     prefabs.sync(description.prefabRev ?? 0);
     // The board's own colours, numbered by this page or another (docs/specs/free-values.md)
     boardPaints.setOwn(description.colours ?? []);
-    boardVariables.set(description.variables ?? []);
-    boardSections.set(description.variableSections ?? []);
+
+    if (boardVariables.described(description.variables, renderer.describedAt)) {
+      boardSections.set(description.variableSections ?? []);
+      boardArrows.set(description.variableArrows ?? []);
+      boardCases.set(description.variableCases ?? []);
+    }
+
     // The remarks changed by another page or an agent
     remarks.changed(description.remarksRev);
 
@@ -2561,6 +2572,16 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     }
   };
 
+  // A copy of a block that calculates, calculating for itself (docs/specs/formulas.md, item 26): the server
+  // makes its line from the one it is a copy of
+  const calculatesToo = (key: string, ref: string): void => {
+    const id = editor.idOf(key);
+
+    if (id !== undefined && (blocks.of(key) ?? blocks.copyOf(key))) {
+      editor.prefabs.expectLinks(ref, id);
+    }
+  };
+
   // Objects of the page copied on it, what their frames hold among the keys given, `offset` right
   // and down of where they are: the copies' references by the objects' keys, bricks first; none when
   // nothing could be copied, 'refused' for what may not be. What Ctrl+D and Alt and a drag share
@@ -2587,11 +2608,17 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
       if (source !== undefined) {
         editor.prefabs.expect(pair.copy.ref, source, editor.idOf(pair.key));
+      } else {
+        calculatesToo(pair.key, pair.copy.ref);
       }
     }
     // The arrows with them: an end on a brick copied goes to its copy
     const copied = new Map(pairs.map((pair) => [pair.key, pair.copy.ref]));
     const arrows = duplicateArrowPairs(pickedArrows(keys), copied, nextRef, offset);
+
+    for (const { key, copy } of arrows) {
+      editor.carryArrow(editor.arrowIdOf(key), copy.ref);
+    }
 
     if (pairs.length + arrows.length === 0) {
       return undefined;
@@ -3690,7 +3717,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     );
     // The keys in the clipboard's order, for a paste to copy their remarks
     const ordered = [...bricks].sort(drawingOrder).map((brick) => brick.key);
-    copiedLast = { text, keys: ordered, withRemarks: remarks.withRemarks(ordered) };
+    copiedLast = {
+      text,
+      keys: ordered,
+      arrows: arrows.map((arrow) => arrow.key),
+      withRemarks: remarks.withRemarks(ordered),
+    };
     return text;
   };
 
@@ -3737,6 +3769,25 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
           editor.prefabs.expect(brick.ref, source, from === undefined ? from : editor.idOf(from));
         }
       });
+    }
+
+    if (made && copiedLast?.text === text) {
+      const { keys } = copiedLast;
+      made.bricks.forEach((brick, i) => {
+        const from = keys[i];
+
+        if (from !== undefined && clipped?.parts?.get(i) === undefined) {
+          calculatesToo(from, brick.ref);
+        }
+      });
+
+      // And the arrows with what they carried of their own, none refused, so that each is the one copied
+      if (made.arrows.length === copiedLast.arrows.length) {
+        const from = copiedLast.arrows;
+        made.arrows.forEach((arrow, i) => {
+          editor.carryArrow(editor.arrowIdOf(from[i] ?? ''), arrow.ref);
+        });
+      }
     }
 
     const changes: (EditChange & { op: 'create' })[] = made
@@ -4275,6 +4326,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return true;
     }
 
+    // And the placing of a calculation (docs/specs/formulas.md, item 28)
+    if (pressed.key === 'Escape' && blocks.placing) {
+      blocks.startPlacing(undefined);
+      return true;
+    }
+
     if (pressed.key === 'Escape' && shell.get().library !== 'closed') {
       closeLibrary();
       return true;
@@ -4492,6 +4549,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       } else if (prefabs.placing) {
         // A prefab picked in Insert: a copy at each click, until Escape
         prefabs.placeAt(point);
+      } else if (blocks.placing) {
+        blocks.placeAt(point);
       } else {
         selection.press(input(point, shift, false, ctrl));
       }
@@ -4587,6 +4646,116 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       addCard(id, point);
     },
   });
+
+  const lines = lineActions({
+    record: (step) => {
+      history.record(step);
+    },
+    forget: (step) => {
+      history.forget(step);
+    },
+    notice: (message) => {
+      renderer.uploads.notice(message);
+    },
+  });
+  const blocks = new BlockDesk({
+    page: () => page.id,
+    fieldsOf: (key) => editor.fieldsOf(editor.keyNow(key)),
+    idOf: (key) => (isArrowKey(key) ? editor.arrowIdOf(key) : editor.idOf(key)),
+    resolve: (key) => history.resolve(key),
+    show: (key, fields, seq) => {
+      editor.show(key, fields, seq);
+    },
+    record: (step) => {
+      history.record(step);
+    },
+    madeLast: (key) => history.madeLast(key),
+    remove: (key) => {
+      const brick = editor.idOf(key) ?? key;
+      history.apply([{ op: 'delete', id: brick }]);
+    },
+    write: (key, text) => {
+      history.apply([{ op: 'update', id: editor.idOf(key) ?? key, fields: { text } }]);
+    },
+    labelOf: (key) => editor.arrowOf(editor.keyNow(key))?.text,
+    label: (key, text, seq) => {
+      editor.label(editor.keyNow(key), text, seq);
+    },
+    draw: (point) => {
+      const at = screenToBoard(view, renderer.viewport, point);
+      const ref = nextRef();
+
+      try {
+        history.apply([{ op: 'create', ref, brick: newBrick(at, at, false) }]);
+      } catch {
+        // Out of the board's extent: nothing drawn
+        return undefined;
+      }
+
+      selection.selectOnly([ref]);
+      return ref;
+    },
+    hold: (key) => {
+      editor.hold(key);
+    },
+    release: (key) => {
+      editor.release(key);
+    },
+    refresh: () => {
+      refreshInspector();
+      renderer.requestFrame();
+    },
+    at: (clientX, clientY) => {
+      const box = host.getBoundingClientRect();
+      const { x, y } = screenToBoard(view, renderer.viewport, {
+        x: clientX - box.left,
+        y: clientY - box.top,
+      });
+      return brickAt(renderer.hitSource, x, y)?.key;
+    },
+    selected: () => [...selection.selected],
+    select: (key) => {
+      selection.selectOnly([editor.keyNow(key)]);
+    },
+    endsOf: (key) => {
+      const arrow = editor.arrowOf(editor.keyNow(key));
+      const idOf = (end: { brick: number | string | null } | undefined): number | undefined =>
+        typeof end?.brick === 'string' ? editor.idOf(end.brick) : (end?.brick ?? undefined);
+      return arrow && { from: idOf(arrow.start), to: idOf(arrow.end) };
+    },
+    go: (line) => {
+      // A copy's line is shown by the copy's block
+      const copy = line.section === undefined ? undefined : boardSections.byId(line.section);
+      const shownBy = copy?.brick === undefined ? (line.blocks ?? []) : [{ brick: copy.brick }];
+      const here = shownBy.find(({ brick }) => editor.fieldsOf(editor.keyNow(keyOf(brick))));
+
+      if (here) {
+        showBrick(editor.keyNow(keyOf(here.brick)));
+      } else if (line.home !== undefined) {
+        const [block] = shownBy;
+
+        if (block && !isVariablesPage(notebook.pages.find(({ id }) => id === line.home) ?? page)) {
+          openPage(line.home);
+          // Once its chunks are read
+          setTimeout(() => {
+            showBrick(editor.keyNow(keyOf(block.brick)));
+          }, 800);
+        } else {
+          askLine(line.id);
+          openPage(line.home);
+        }
+      }
+    },
+    saveLine: (change) => lines.save({ lines: [change] }),
+    notice: (message) => {
+      renderer.uploads.notice(message);
+    },
+    close: () => {
+      selection.close();
+      focusBoard();
+    },
+  });
+  renderer.blocks = blocks;
 
   const variableActionsOf = variableActions({
     page: () => page.id,
@@ -4776,14 +4945,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     notebook: notebookActions,
     variables: variableActionsOf,
     // The variables pages' changes (docs/specs/variables-pages.md), steps of the same history
-    lines: lineActions({
-      record: (step) => {
-        history.record(step);
-      },
-      notice: (message) => {
-        renderer.uploads.notice(message);
-      },
-    }),
+    lines,
+    blocks,
     play,
     focus: focusBoard,
     stop: () => {

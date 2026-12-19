@@ -28,6 +28,63 @@ export interface LineResult {
   waits?: number;
   loop?: number[];
   at?: [number, number];
+  /** What it may be, the values it depends on off by their tolerances: from, to, in its unit. */
+  range?: [string, string];
+  /** A test that depends on a tolerance: whether it holds in every case, and the case that fails. */
+  verdict?: 'holds' | 'fails' | 'unsure';
+  worst?: string[];
+}
+
+/**
+ * rangeWords
+ *
+ * Args:    result: a line's
+ * Returns: the range its tolerances give it, "from 3.1 to 3.4 V"; undefined when it has none
+ */
+export function rangeWords(result: LineResult | undefined): string | undefined {
+  return result?.range
+    ? `from ${result.range[0]} to ${result.range[1]} ${result.unit ?? ''}`.trimEnd()
+    : undefined;
+}
+
+/**
+ * ArrowLine
+ *
+ * Usage:  what an arrow carries (docs/specs/formulas.md, items 30 to 33): its id and the value; the line
+ * that gives it, its label's own formula's line, whether a person wrote its label; and the inputs it may
+ * have for itself: the block's line, the calculation's, and its own value when it has one.
+ */
+export interface ArrowLine {
+  arrow: number;
+  result: LineResult;
+  giver?: number;
+  line?: number;
+  hand?: boolean;
+  inputs: { line: number; source: number; input?: string }[];
+}
+
+/**
+ * PageCase
+ *
+ * Usage:  a case of a variables page (docs/specs/variables-pages.md, items 20 and 21): its name, whether
+ * it is the one in use, whose values the lines hold, and the values that are not the same in all, by line.
+ */
+export interface PageCase {
+  id: number;
+  page: number;
+  name: string;
+  inUse: boolean;
+  values: Record<string, string>;
+}
+
+/**
+ * CasesChange
+ *
+ * Usage:  a page's cases set whole: none, or two to eight; a case made has no id yet.
+ */
+export interface CasesChange {
+  page: number;
+  cases: { id?: number; name: string; inUse: boolean; values: Record<string, string> }[];
 }
 
 /**
@@ -43,6 +100,9 @@ export interface VariableSection {
   ord: number;
   calculation: boolean;
   prefabs: boolean;
+  /** The calculation it is a copy of, and the block of a whiteboard that shows that copy. */
+  copyOf?: number;
+  brick?: number;
 }
 
 /**
@@ -58,6 +118,8 @@ export interface SectionChange {
   ord?: number;
   calculation?: boolean;
   prefabs?: boolean;
+  /** Made as a copy of a calculation. */
+  copyOf?: number;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -106,6 +168,22 @@ export function parseResult(value: unknown): LineResult | undefined {
     }
   }
 
+  const range = value['range'];
+
+  if (Array.isArray(range) && typeof range[0] === 'string' && typeof range[1] === 'string') {
+    result.range = [range[0], range[1]];
+  }
+
+  const verdict = value['verdict'];
+
+  if (verdict === 'holds' || verdict === 'fails' || verdict === 'unsure') {
+    result.verdict = verdict;
+  }
+
+  if (Array.isArray(value['worst'])) {
+    result.worst = value['worst'].filter((one): one is string => typeof one === 'string');
+  }
+
   const at = value['at'];
 
   if (Array.isArray(at) && at.length === 2 && isInteger(at[0]) && isInteger(at[1])) {
@@ -139,10 +217,86 @@ export function parseSections(value: unknown): VariableSection[] {
             ord: isInteger(entry['ord']) ? entry['ord'] : 0,
             calculation: entry['calculation'] === true,
             prefabs: entry['prefabs'] === true,
+            ...(isInteger(entry['copyOf']) ? { copyOf: entry['copyOf'] } : {}),
+            ...(isInteger(entry['brick']) ? { brick: entry['brick'] } : {}),
           },
         ]
       : [],
   );
+}
+
+/**
+ * parseArrowLines
+ *
+ * Args:    value: the description's `variableArrows`, or an answer's `arrows`
+ * Returns: the arrows that carry a value; none when none does
+ */
+export function parseArrowLines(value: unknown): ArrowLine[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  return value.flatMap((entry): ArrowLine[] => {
+    if (!isRecord(entry) || !isInteger(entry['arrow'])) {
+      return [];
+    }
+
+    const inputs = Array.isArray(entry['inputs']) ? entry['inputs'] : [];
+
+    return [
+      {
+        arrow: entry['arrow'],
+        result: parseResult(entry['result']) ?? {},
+        ...(isInteger(entry['giver']) ? { giver: entry['giver'] } : {}),
+        ...(isInteger(entry['line']) ? { line: entry['line'] } : {}),
+        ...(entry['hand'] === true ? { hand: true } : {}),
+        inputs: inputs.flatMap((input) =>
+          isRecord(input) && isInteger(input['line']) && isInteger(input['source'])
+            ? [
+                {
+                  line: input['line'],
+                  source: input['source'],
+                  ...(typeof input['input'] === 'string' ? { input: input['input'] } : {}),
+                },
+              ]
+            : [],
+        ),
+      },
+    ];
+  });
+}
+
+/**
+ * parseCases
+ *
+ * Args:    value: the description's `variableCases`, or an answer's `cases`
+ * Returns: the pages' cases, in their order
+ */
+export function parseCases(value: unknown): PageCase[] {
+  return Array.isArray(value)
+    ? value.flatMap((entry) =>
+        isRecord(entry) &&
+        isInteger(entry['id']) &&
+        isInteger(entry['page']) &&
+        typeof entry['name'] === 'string'
+          ? [
+              {
+                id: entry['id'],
+                page: entry['page'],
+                name: entry['name'],
+                inUse: entry['inUse'] === true,
+                values: isRecord(entry['values'])
+                  ? Object.fromEntries(
+                      Object.entries(entry['values']).filter(
+                        (value): value is [string, string] => typeof value[1] === 'string',
+                      ),
+                    )
+                  : {},
+              },
+            ]
+          : [],
+      )
+    : [];
 }
 
 // A request answered with JSON, its refusal's message thrown
@@ -166,14 +320,19 @@ async function call(method: string, url: string, body?: unknown): Promise<unknow
 /**
  * tryLines
  *
- * Args:    lines: a value or a formula for each line, as typed in its cell
+ * Args:    lines: a value or a formula for each line, as typed in its cell; within: the page's case they
+ *          are tried in, the one in use when left out
  * Returns: the results of the lines given and of every line they change, by id; nothing is written
  *          (POST /v1/variables/trial); throws the refusal's message
  */
 export async function tryLines(
   lines: readonly { id: number; input: string }[],
+  within?: number,
 ): Promise<Map<number, LineResult>> {
-  const answer = await call('POST', '/v1/variables/trial', { lines });
+  const answer = await call('POST', '/v1/variables/trial', {
+    lines,
+    ...(within === undefined ? {} : { case: within }),
+  });
   const results = new Map<number, LineResult>();
   const given = isRecord(answer) ? answer['results'] : undefined;
 
@@ -188,6 +347,74 @@ export async function tryLines(
   }
 
   return results;
+}
+
+/**
+ * Found
+ *
+ * Usage:  a value found: as its cell takes it and as it is read, with what the line wanted is then.
+ */
+export interface Found {
+  input: string;
+  text: string;
+  gives: LineResult;
+}
+
+/**
+ * FoundValues
+ *
+ * Usage:  the answer of "Find a value": every value that gives what is wanted, with the nearest part sold
+ * of a resistance, a capacitance or an inductance; the range searched; and the line as it is now.
+ */
+export interface FoundValues {
+  solutions: (Found & { nearest?: Found })[];
+  from: string;
+  to: string;
+  now: LineResult;
+}
+
+const foundOf = (value: unknown): Found[] =>
+  isRecord(value) && typeof value['input'] === 'string' && typeof value['text'] === 'string'
+    ? [{ input: value['input'], text: value['text'], gives: parseResult(value['gives']) ?? {} }]
+    : [];
+
+/**
+ * findValue
+ *
+ * Args:    line: the formula wanted; goal: what it is to be, as typed ("0.7", "12 V"); by: the value
+ *          changed; from, to: the range searched, in that value's unit, around it when left out
+ * Returns: the values that give it (POST /v1/variables/find); nothing is changed
+ */
+export async function findValue(
+  line: number,
+  goal: string,
+  by: number,
+  from?: number,
+  to?: number,
+): Promise<FoundValues> {
+  const answer = await call('POST', '/v1/variables/find', {
+    line,
+    goal,
+    by,
+    ...(from === undefined ? {} : { from }),
+    ...(to === undefined ? {} : { to }),
+  });
+
+  if (!isRecord(answer) || !Array.isArray(answer['solutions'])) {
+    throw new Error('POST /v1/variables/find answered a body of another shape.');
+  }
+
+  return {
+    solutions: answer['solutions'].flatMap((entry) =>
+      foundOf(entry).map((one) => {
+        const [nearest] = foundOf(isRecord(entry) ? entry['nearest'] : undefined);
+        return nearest ? { ...one, nearest } : one;
+      }),
+    ),
+    from: typeof answer['from'] === 'string' ? answer['from'] : '',
+    to: typeof answer['to'] === 'string' ? answer['to'] : '',
+    now: parseResult(answer['now']) ?? {},
+  };
 }
 
 /**

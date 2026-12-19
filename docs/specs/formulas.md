@@ -1,6 +1,7 @@
 # Formulas: blocks that calculate, with names and units
 
-- **Status:** Approved on 2026-12-17. Being built, step by step.
+- **Status:** Approved on 2026-12-17. Built, steps 1 to 5, by 2026-12-19 (see "As built"); the bench in
+  Edge is still to be run against its baseline.
 - **Depends on:** the variables and prefabs (`variables-and-prefabs.md`), the arrows' labels
   (`arrow-text.md`), the rich text (`rich-text.md`), the agents' tools (`mcp.md`). All built.
 - **Goes with:** `variables-pages.md`, the page where values and formulas are kept in lists. This spec says
@@ -318,3 +319,59 @@ Approved by the user on 2026-12-17, with the recommended answers and the two mod
 - **Measured** (release): 1 000 chained lines made in 124 ms, a change recalculated in 35 ms. A page of
   1 000 lines opens in 187 ms (e2e). The bench's scenarios (`variables-slider`, `lines-reach`) are
   written; not yet run in Edge against the baseline.
+
+### Step 3: the blocks
+
+- **A block's formula** is kept beside its brick (`brick_formula`); the server writes the block's text as a
+  rich text of up to three lines, so that the engine draws it as any text. The page never writes it.
+- **The unit in a block** is in the size of its result, in grey. The tones of a formula's names do not go on
+  when it wraps to a second line. A free text that shows a test has no fill to turn green or red.
+- **Typing:** `=` first in a text opens the editor; a press on another block writes its name; `'=` writes a
+  text. The editor's code comes with the first formula, or as a text opens.
+- **A length on a drawing** goes both ways when it is a value given: resized or typed on the drawing, the
+  line changes, and all that follows it; its link is kept. A length a formula gives is cut from its drawing.
+- **The inspector's section** is loaded only in a project with a number, a formula or a test.
+
+### Step 4: the calculations and the arrows
+
+- **A copy is a section** of its own (`copy_of`), on a variables page or on the whiteboard of its block. Its
+  lines are lines as any other (`Cables.machines`); the server writes them again when the original changes,
+  all but the inputs.
+- **What a line is** (input, step, result), what it gives to the arrows, and whether each arrow may have its
+  own value of it, are set in the line's inspector; left alone, they are told from the formulas.
+- **Placing:** the button of the section's head, or Insert's group "Calculations", takes it in hand; a press
+  on a whiteboard places it, "Place X here" at the foot of a variables page too. Escape puts it down.
+- **An arrow** between a block that gives and one that asks carries the value by itself. Its inspector says
+  what it carries and who gives it, and has its own inputs. `=` in its label makes a formula; a label
+  written by hand is left alone until it is emptied. Copied, pasted, deleted and given back, it keeps
+  what it had.
+- **Simplified** shows what is calculated; the arrows' values, the tolerances and the search are set in
+  Advanced.
+
+### Step 5: the value found, the tolerances, the cases
+
+- **Find a value** answers every value in the range, by rising value, each with the nearest part sold (the
+  E series) and what that one gives. Nothing changes until one is used.
+- **A tolerance** is in per cent or in the value's unit. A formula says its range; a test true as given but
+  not in the worst case says "False at worst" and which values make it so; one the engine cannot decide
+  says "Not sure". The ranges are left out of a trial that changes many lines.
+- **The cases** are in `variables-pages.md`.
+
+### The agents
+
+- `set_variables` marks calculations and lines; `edit_whiteboard` and `draw_diagram` take `formula`,
+  `value`, `calculation` and `inputs` on blocks and arrows, and answer `results` and `errors`; `find_value`
+  asks by names. No tool sets the cases.
+- An agent's step undone from the journal gives back the formulas it changed, as they were.
+
+### Measured (release, 2026-12-19, on a PC busy with other programs)
+
+- A trial over 1 000 lines: 4.2 ms, for 8 asked. It was 14 ms: the lines were read and calculated again from
+  SQLite at each move of a slider. They are kept calculated until the file is written (`App::engine`), and a
+  trial shares them instead of copying them.
+- A change reaching 10 000 lines: 43 ms for a trial (it was 155 ms), for 50 asked; 428 ms saved with 1 000
+  bricks that follow, for 2 s asked.
+- The first script: 458 kB compressed, 6.5 kB more than before steps 3 to 5. The store of the blocks, of the
+  lines and of their undo is in it; the editors and the inspector's section are not.
+- Not yet measured: the frames with 10 000 objects that calculate on a board of 1 000 000, and the whole
+  bench in Edge against its baseline.

@@ -44,8 +44,10 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/v1/variables/{id}/bricks", get(variable_bricks))
         .route("/v1/variables/trial", post(trial_post))
         .route("/v1/variables/curve", post(curve_post))
+        .route("/v1/variables/find", post(find_post))
         .route("/v1/pages/{id}/uses", get(uses_get))
         .route("/v1/links", get(links_get).post(links_post))
+        .route("/v1/blocks", post(blocks_post))
         .route("/v1/pages/{id}/colours", get(colours_get))
         .route("/v1/pages/{id}/recolour", post(recolour_post))
 }
@@ -92,14 +94,15 @@ async fn write<T: Send + 'static>(
 async fn variables_get(State(app): State<Arc<App>>) -> Answer {
     let found = blocking(move || {
         let connection = lock(&app.reader)?;
-        let variables = crate::variables::variables_json(&connection)?;
-        let sections = crate::lines::sections_json(&connection)?;
+        let mut lines = crate::variables::lines_json(&connection)?;
         let links: serde_json::Map<String, Value> = link_counts(&connection)?
             .into_iter()
             .map(|(id, count)| (id.to_string(), json!(count)))
             .collect();
 
-        Ok(json!({ "variables": variables, "sections": sections, "links": links }))
+        lines["links"] = json!(links);
+
+        Ok(lines)
     })
     .await?;
 
@@ -119,11 +122,13 @@ async fn variables_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
             .into_iter()
             .filter(|page| !before.contains(page))
             .collect();
-        let variables = crate::variables::variables_json(connection)?;
+        let mut lines = crate::variables::lines_json(connection)?;
 
         Ok(json!({
-            "variables": variables,
-            "sections": crate::lines::sections_json(connection)?,
+            "variables": lines["variables"].take(),
+            "sections": lines["sections"].take(),
+            "arrows": lines["arrows"].take(),
+            "cases": lines["cases"].take(),
             "created": done.created,
             "createdPages": made,
             "createdSections": done.sections,
@@ -146,20 +151,80 @@ fn variables_pages(connection: &Connection) -> Result<Vec<i64>, DbError> {
     Ok(ids)
 }
 
+// Blocks made to calculate, changed, or taken back to a state (crate::blocks::set_blocks): answered
+// with all the variables, the blocks' states before and after, for the undo and the redo, the bricks
+// written with what a page draws of them, and the last change logged
+async fn blocks_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
+    let body = json_body(&body)?;
+    let done = write(&app, move |connection| {
+        let since = crate::agents::journal::change_counter(connection)?;
+        let mut done = crate::blocks::set_blocks(connection, &body)?;
+        done["changed"] = json!(crate::blocks::changed_since(connection, since)?);
+        done["changedArrows"] = json!(crate::blocks::arrows_since(connection, since)?);
+
+        for (key, value) in crate::variables::lines_json(connection)?
+            .as_object()
+            .into_iter()
+            .flatten()
+        {
+            done[key] = value.clone();
+        }
+
+        done["seq"] = json!(crate::agents::journal::change_counter(connection)?);
+
+        Ok(done)
+    })
+    .await?;
+
+    ok(&done)
+}
+
 // Lines calculated without writing (docs/specs/formulas.md, step 2): `{ lines: [{ id, input }] }`
-// answered `{ results: { id: result } }`, for the lines given and every line they change
+// answered `{ results: { id: result }, blocks: [{ brick, text, fill }], arrows: [{ arrow, text }] }`, for
+// the lines given and every line they change, with what the blocks that show them and the arrows' labels
+// would show. A line not made yet is given the `home` it is typed on; `case` is the page's case it is tried
+// in, the one in use when there is none
 async fn trial_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
     let body = json_body(&body)?;
-    let lines = body
+    let mut lines = body
         .get("lines")
         .and_then(Value::as_array)
         .cloned()
         .ok_or_else(|| HttpError::new(400, "lines: a list of { id, input }"))?;
+    let case = body.get("case").and_then(Value::as_i64);
     let found = blocking(move || {
         let connection = lock(&app.reader)?;
-        let engine = crate::lines::Engine::load(&connection)?;
+        let mut engine = app.engine(&connection)?;
 
-        Ok(engine.trial(&lines))
+        // Tried in a case that is not in use: its values below those tried
+        if let Some(id) = case
+            && let Some(case) = crate::cases::cases_json(&connection)?
+                .iter()
+                .find(|case| case["id"] == json!(id) && case["inUse"] == json!(false))
+        {
+            let mut other = crate::lines::Engine::load(&connection)?;
+            other.sheet = crate::cases::in_case(&other, case).0;
+            engine = Arc::new(other);
+        }
+
+        for line in &mut lines {
+            if let Some(home) = line.get("home").and_then(Value::as_i64) {
+                line["page"] = json!(crate::blocks::page_title(&connection, home)?);
+            }
+        }
+
+        let (mut found, carried) = match engine.trial(&lines) {
+            Ok(found) => found,
+            Err(message) => return Ok(Err(message)),
+        };
+        found["arrows"] = json!(crate::flows::labels(&connection, &carried)?);
+        found["blocks"] = json!(crate::blocks::faces(
+            &connection,
+            &engine,
+            &found["results"]
+        )?);
+
+        Ok(Ok(found))
     })
     .await?
     .map_err(|message| HttpError::new(400, message))?;
@@ -180,9 +245,24 @@ async fn curve_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
     let count = body.get("count").and_then(Value::as_u64).unwrap_or(200) as usize;
     let found = blocking(move || {
         let connection = lock(&app.reader)?;
-        let engine = crate::lines::Engine::load(&connection)?;
+        let engine = app.engine(&connection)?;
 
         Ok(engine.curve(line, of, from, to, count))
+    })
+    .await?
+    .map_err(|message| HttpError::new(400, message))?;
+
+    ok(&found)
+}
+
+// "Find a value": `{ line, goal, by, from?, to? }`, answered by crate::cases::find_value; nothing is written
+async fn find_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
+    let body = json_body(&body)?;
+    let found = blocking(move || {
+        let connection = lock(&app.reader)?;
+        let engine = app.engine(&connection)?;
+
+        Ok(crate::cases::find_value(&engine, &body))
     })
     .await?
     .map_err(|message| HttpError::new(400, message))?;

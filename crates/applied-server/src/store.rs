@@ -429,15 +429,19 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
         crate::colours::colours_json(&transaction)?,
     );
     // The project's variables (docs/specs/variables-and-prefabs.md)
-    body.insert(
-        "variables".into(),
-        crate::variables::variables_json(&transaction)?,
-    );
+    let mut lines = crate::variables::lines_json(&transaction)?;
+    body.insert("variables".into(), lines["variables"].take());
     // The variables pages' sections (docs/specs/variables-pages.md)
-    body.insert(
-        "variableSections".into(),
-        crate::lines::sections_json(&transaction)?,
-    );
+    body.insert("variableSections".into(), lines["sections"].take());
+
+    // The values the arrows carry and the pages' cases (docs/specs/formulas.md, steps 4 and 5): a board
+    // without any is sent nothing more
+    for (key, name) in [("arrows", "variableArrows"), ("cases", "variableCases")] {
+        if lines[key][0].is_object() {
+            body.insert(name.into(), lines[key].take());
+        }
+    }
+
     // The remarks' revision (docs/specs/variables-and-prefabs.md, step 7): a page reads its
     // remarks again when it grows
     body.insert(
@@ -783,8 +787,12 @@ pub fn replace_bricks(
          DELETE FROM board_preview_dirty; DELETE FROM board; DELETE FROM inside_thumb;
          DELETE FROM prefab_part; DELETE FROM prefab_original; DELETE FROM prefab;
          DELETE FROM prefab_gone;
+         DELETE FROM brick_formula; DELETE FROM brick_test;
+         DELETE FROM arrow_formula; DELETE FROM arrow_input; DELETE FROM variable_case;
+         DELETE FROM variable_case_value;
          DELETE FROM brick_link; DELETE FROM brick_action; DELETE FROM play_start;
          DELETE FROM colour WHERE named = 1; DELETE FROM variable;
+         DELETE FROM variable_section;
          DELETE FROM sqlite_sequence WHERE name IN ('brick', 'arrow');
          UPDATE meta SET value = 0 WHERE key IN ('change_seq', 'containers_due');
          DROP INDEX brick_cell_idx; DROP INDEX brick_ord_idx;",

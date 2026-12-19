@@ -190,6 +190,25 @@ export function PageSettingsSections({
           }}
         />
       </Section>
+      {(!simplified || settings.mm !== 1) && (
+        <Section title="Scale">
+          <Row>
+            <NumberField
+              label="Board units in 1 mm"
+              lead="1 mm"
+              wide
+              value={settings.mm}
+              min={0.01}
+              max={1000}
+              step={0.01}
+              presets={[1, 2, 5, 10].map((value) => ({ label: String(value), value }))}
+              set={(mm) => {
+                set({ mm });
+              }}
+            />
+          </Row>
+        </Section>
+      )}
       {colours}
       {!simplified && (
         <>

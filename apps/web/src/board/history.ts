@@ -419,6 +419,36 @@ export class History implements SelectionEditor {
   }
 
   /**
+   * forget
+   *
+   * Args:    done: a step recorded before its answer, which was refused
+   * Purpose: nothing was done: no step of the history does nothing
+   */
+  forget(done: Undoable): void {
+    const kept = (step: Step): boolean => step.done !== done;
+    this.undoable = this.undoable.filter(kept);
+    this.redoable = this.redoable.filter(kept);
+
+    for (const page of this.pages.values()) {
+      page.undoable = page.undoable.filter(kept);
+      page.redoable = page.redoable.filter(kept);
+    }
+  }
+
+  /**
+   * madeLast
+   *
+   * Args:    key: a brick's
+   * Returns: whether the last step drew it: what is done to it at once is undone with it
+   */
+  madeLast(key: string): boolean {
+    const step = this.undoable.at(-1);
+    const now = this.resolve(key);
+
+    return step?.some((entry) => entry.before === null && this.resolve(entry.key) === now) ?? false;
+  }
+
+  /**
    * usePage
    *
    * Args:    page: the page shown now, a key of its own
@@ -699,6 +729,8 @@ export class History implements SelectionEditor {
       if (!now) {
         const made = `a:${ref()}`;
         this.aliases.set(key, made);
+        // What it carried of its own is its again (docs/specs/formulas.md, step 4)
+        this.editor.carryPart?.(key, made);
         changes.push({ op: 'create', kind: 'arrow', ref: made, arrow: wanted });
         keys.push(made);
       }

@@ -15,8 +15,8 @@ use super::layout_args;
 use super::looks;
 use super::text_looks::text_looks_schema;
 use super::{
-    AgentMode, ToolError, ToolResult, board, diagram, effects, page_style, pictures, prefab_tools,
-    remarks, tools, variables, visual,
+    AgentMode, ToolError, ToolResult, board, diagram, effects, formulas, page_style, pictures,
+    prefab_tools, remarks, tools, variables, visual,
 };
 use crate::http::{App, lock};
 use applied_contracts::brick::{FONT_FAMILIES, FONT_WEIGHTS, MAX_NAME_LENGTH};
@@ -55,6 +55,11 @@ read_whiteboard to check the boxes it gave.\n\
 Variables: call read_variables before drawing, and use what the project has. Before several screens, make a kit first: \
 set_variables for the colours (with their dark values), the sizes, gaps, radii and text styles, then draw with them as \
 \"$Name\" (\"fill\": \"$Brand/Main\", \"corners\": \"$Radius/Card\"), so that one change of a variable changes every screen.\n\
+Formulas: what is calculated (a factory, a circuit, a part, a budget) is written as formulas, not as numbers you worked out: \
+on a variables page with set_variables, or in the blocks themselves with \"name\" and \"formula\" or \"value\". Units are part of \
+the values (\"180 /min\", \"0.5 s\"), and are divided with per in a formula (\"180 per min\"). Read the errors answered and \
+correct them. A calculation that repeats is written once, in a section named in calculations, then placed with \
+\"calculation\" and its \"inputs\".\n\
 Prefabs: read list_prefabs first. Before drawing several screens or diagrams that repeat a piece (a button, a card, a \
 machine), make a kit: draw each piece once, make_prefab of it, then place copies with \"prefab\": its name in edit_whiteboard \
 or draw_diagram, giving each copy its texts, hidden bricks and variant by the names of the original's bricks. Change the \
@@ -79,7 +84,7 @@ pub struct Tool {
 /// TOOLS
 ///
 /// Usage:  every tool, in the order the list gives them: those that read, then those that write.
-pub const TOOLS: [Tool; 20] = [
+pub const TOOLS: [Tool; 21] = [
     Tool {
         name: "outline",
         title: "Project outline",
@@ -129,6 +134,26 @@ pub const TOOLS: [Tool; 20] = [
         description: "The project's variables: named colours (each with its dark value, if it has one), numbers and text styles, grouped by \"/\" in their names (\"Brand/Main\"), and how many bricks follow each number or style. Read them before drawing, and use them rather than raw values.",
         writes: false,
         schema: || json!({ "type": "object", "properties": {}, "additionalProperties": false }),
+    },
+    Tool {
+        name: "find_value",
+        title: "Find a value",
+        description: "The values of one line that make another what is wanted: \"gain\" 0.7 by changing \"C\". Gives every value in the range searched, or none, and for a resistance, a capacitance or an inductance the nearest part sold with what it gives. Changes nothing: set_variables writes the one chosen.",
+        writes: false,
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "line": { "type": ["string", "integer"], "description": "The formula wanted, by its name (\"Filter.gain\") or its id." },
+                    "goal": { "type": ["string", "number"], "description": "What it is to be: 0.7, \"12 V\"; in its own unit when none is given." },
+                    "by": { "type": ["string", "integer"], "description": "The value changed, one the formula depends on." },
+                    "from": { "type": "number", "description": "The least value tried, in that value's unit: a thousandth of it by default." },
+                    "to": { "type": "number", "description": "The most: a thousand times it by default." },
+                },
+                "required": ["line", "goal", "by"],
+                "additionalProperties": false,
+            })
+        },
     },
     Tool {
         name: "list_prefabs",
@@ -242,6 +267,11 @@ pub const TOOLS: [Tool; 20] = [
                                 "prefab": prefab_schema(),
                                 "texts": texts_schema(),
                                 "variant": variant_schema(),
+                                "formula": { "type": "string", "maxLength": 4000, "description": "A block that calculates: \"Circuits * 3\", \"180 per min\". Its name is what the others read it by. It shows its name, its formula and its result: give no text." },
+                                "value": { "type": ["string", "number"], "description": "A block that shows a value the others read by its name: \"180 /min\"." },
+                                "unit": { "type": ["string", "null"], "maxLength": 40, "description": "The unit a formula's result is shown in." },
+                                "calculation": { "type": ["string", "integer"], "description": "A copy of this calculation (its section's title), called by name; its results are read as \"Name.line\"." },
+                                "inputs": { "type": "object", "description": "That copy's own inputs, by name: { \"time\": \"0.5 s\" }." },
                             }), &["sizing", "alignSelf", "scroll"]),
                             "required": ["key"],
                         },
@@ -255,6 +285,8 @@ pub const TOOLS: [Tool; 20] = [
                                 "from": { "type": "string", "description": "A node's key." },
                                 "to": { "type": "string", "description": "A node's key." },
                                 "text": { "type": "string", "description": "The edge's label, on the arrow." },
+                                "formula": { "type": "string", "maxLength": 4000, "description": "A label that shows a formula's result: \"Cables * 2\"." },
+                                "inputs": { "type": "object", "description": "The inputs this arrow has for itself, by name, where a calculation gives it its value: { \"takes\": 3 }." },
                                 "dashed": { "type": "boolean" },
                                 "width": { "type": "number", "minimum": 0.5, "maximum": 12, "description": "The line's, in units: 1.5 by default." },
                                 "style": line_style_schema(),
@@ -315,6 +347,11 @@ pub const TOOLS: [Tool; 20] = [
                                 "clip": clip_schema(),
                                 "frame": { "type": ["integer", "string"], "description": "add, update: the frame it goes in (an id, or the key of a frame added before). In a frame with a layout it takes the last place; in another, x and y say where. Left out, a brick is in the innermost frame holding it wholly." },
                                 "position": { "type": "string", "enum": ["auto", "absolute"], "description": "In a frame with a layout: absolute takes the brick out of the layout (a floating bar, a badge on a corner). It keeps its place, x and y counting from the frame's top-left corner, takes no room, and may go past the frame's edge. auto puts it back." },
+                                "formula": { "type": "string", "maxLength": 4000, "description": "A block that calculates: \"Circuits * 3\", \"180 per min\". Its name is what the others read it by. It shows its name, its formula and its result: give no text." },
+                                "value": { "type": ["string", "number"], "description": "A block that shows a value the others read by its name: \"180 /min\"." },
+                                "unit": { "type": ["string", "null"], "maxLength": 40, "description": "The unit a formula's result is shown in." },
+                                "calculation": { "type": ["string", "integer"], "description": "add, update: a copy of this calculation (its section's title), called by name; its results are read as \"Name.line\"." },
+                                "inputs": { "type": "object", "description": "With a copy: its own inputs, by name, { \"time\": \"0.5 s\" }. On an arrow: those it has for itself." },
                                 "from": { "description": "add_arrow: a brick's id, the key of a brick added before, or { x, y }." },
                                 "to": { "description": "add_arrow: as from." },
                                 "fromSide": { "type": "string", "enum": ["top", "right", "bottom", "left"] },
@@ -421,6 +458,10 @@ pub const TOOLS: [Tool; 20] = [
                                 "value": { "description": "#RRGGBB[AA], a number, a number with its unit (\"10 nF\"), or { font, textSize, lineHeight }." },
                                 "formula": { "type": ["string", "null"], "maxLength": 4000, "description": "Calculates the line: \"Rf * C\". A test ends in true or false: \"Vf < Vs\". null makes it a value again (give value)." },
                                 "unit": { "type": ["string", "null"], "maxLength": 40, "description": "The unit a formula's result is shown in: \"ms\"." },
+                                "tolerance": { "type": ["string", "null"], "maxLength": 40, "description": "What a value may be off by, either way: \"2 %\", \"0.1 mm\". What reads it gives a range, and a test says whether it holds in every case." },
+                                "part": { "type": ["string", "null"], "enum": ["input", "step", "result", null], "description": "In a calculation: an input is each copy's own, a result is shown in its block. Read from the line when left out." },
+                                "given": { "type": ["string", "null"], "enum": ["arriving", "leaving", null], "description": "In a calculation: the value of each arrow that arrives at its blocks, or leaves them. Its formulas may read leaving and arriving, the totals of those arrows." },
+                                "perArrow": { "type": "boolean", "description": "In a calculation: an input each arrow may have a value of its own for." },
                                 "note": { "type": ["string", "null"], "maxLength": 200 },
                                 "dark": { "type": ["string", "null"], "description": "A colour's value on a Dark page, #RRGGBB[AA]; null for the same." },
                                 "rename": { "type": "string", "maxLength": 161 },
@@ -429,6 +470,7 @@ pub const TOOLS: [Tool; 20] = [
                             "additionalProperties": false,
                         },
                     },
+                    "calculations": { "type": "array", "items": { "type": "string" }, "description": "The page's sections, by title, that are calculations: written once, then placed as blocks with \"calculation\" in edit_whiteboard and draw_diagram." },
                     "delete": { "type": "array", "items": { "type": "string" } },
                 },
                 "required": ["page"],
@@ -1016,7 +1058,9 @@ fn run(connection: &Connection, name: &str, args: &Value, project: &str) -> Tool
     match name {
         "outline" => tools::outline(connection, project),
         "search" => tools::search(connection, args),
-        "read_whiteboard" => board::read_whiteboard(connection, args),
+        "read_whiteboard" => {
+            formulas::told_of_lines(connection, board::read_whiteboard(connection, args)?)
+        }
         "create_section" => tools::create_section_tool(connection, args),
         "create_page" => tools::create_page_tool(connection, args),
         "rename_page" => tools::rename_page(connection, args),
@@ -1024,10 +1068,14 @@ fn run(connection: &Connection, name: &str, args: &Value, project: &str) -> Tool
         "read_variables" => variables::read_variables_tool(connection),
         "set_variables" => variables::set_variables_tool(connection, args),
         // A "$Name" of a number or a style written and linked (docs/specs/variables-and-prefabs.md)
-        "draw_diagram" => variables::with_variables(connection, name, args, diagram::draw_diagram),
-        "edit_whiteboard" => {
+        // and what calculates, set once they are drawn (docs/specs/formulas.md)
+        "draw_diagram" => formulas::with_formulas(connection, name, args, |connection, args| {
+            variables::with_variables(connection, name, args, diagram::draw_diagram)
+        }),
+        "edit_whiteboard" => formulas::with_formulas(connection, name, args, |connection, args| {
             variables::with_variables(connection, name, args, board::edit_whiteboard)
-        }
+        }),
+        "find_value" => formulas::find_value_tool(connection, args),
         "place_page_card" => board::place_page_card(connection, args),
         "set_page_style" => page_style::set_page_style(connection, args),
         "make_prefab" => prefab_tools::make_prefab_tool(connection, args),

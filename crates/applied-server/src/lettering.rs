@@ -25,7 +25,10 @@ use applied_contracts::brick::{
     SHAPE_TEXT, font_of, text_size_up, text_units,
 };
 use applied_contracts::look::{figure_text_shares, free_look_of};
-use applied_contracts::rich_text::{LINE_BULLET, LINE_DIVIDER, LINE_TITLE, RichLine, parse_lines};
+use applied_contracts::rich_text::{
+    FORMULA_COLOR, LINE_BULLET, LINE_DIVIDER, LINE_FORMULA, LINE_NAME, LINE_RESULT, LINE_TITLE,
+    RichLine, parse_lines, tone_of,
+};
 
 use crate::text_looks::TextLooks;
 
@@ -200,7 +203,9 @@ pub fn measure_in(face: usize, text: &str) -> Option<f64> {
         .as_scaled(PxScale::from(lettering.height_per_em));
 
     Some(
+        // A tone, which colours what follows, has no width (docs/specs/formulas.md)
         text.chars()
+            .filter(|&c| tone_of(c).is_none())
             .map(|c| f64::from(scaled.h_advance(scaled.glyph_id(c))))
             .sum(),
     )
@@ -222,7 +227,8 @@ impl Hand {
         Some(if self.spacing == 0.0 {
             width
         } else {
-            width + text.chars().count().saturating_sub(1) as f64 * self.spacing
+            let drawn = text.chars().filter(|&c| tone_of(c).is_none()).count();
+            width + drawn.saturating_sub(1) as f64 * self.spacing
         })
     }
 }
@@ -790,6 +796,9 @@ pub struct RichRow {
     pub divider: bool,
     pub underline: bool,
     pub strike: bool,
+    /// The colour of its own it is drawn in, an index in BRICK_COLORS (a formula's grey); 0 for its
+    /// brick's
+    pub color: u8,
 }
 
 /// RichLayout
@@ -817,7 +826,7 @@ pub fn rich_line_size(kind: u8, text_size: u8, line_height: u8) -> (f64, f64) {
     let ratio = line_ratio(line_height);
 
     match kind {
-        LINE_TITLE => {
+        LINE_TITLE | LINE_RESULT => {
             let up = text_units(text_size_up(text_size));
             (up, up * ratio)
         }
@@ -833,7 +842,7 @@ pub fn rich_line_size(kind: u8, text_size: u8, line_height: u8) -> (f64, f64) {
 pub fn line_face(line: &RichLine, font: u8) -> usize {
     face_of(
         font,
-        line.bold || line.kind == LINE_TITLE,
+        line.bold || matches!(line.kind, LINE_TITLE | LINE_NAME | LINE_RESULT),
         line.italic,
         line.mono,
     )
@@ -1040,13 +1049,19 @@ fn rich_row(
         divider: line.kind == LINE_DIVIDER,
         underline: line.underline,
         strike: line.strike,
+        color: if line.kind == LINE_FORMULA {
+            FORMULA_COLOR
+        } else {
+            0
+        },
     })
 }
 
 /// paint_rich
 ///
 /// Args:    layout: a rich brick's text laid out; centre: its box's centre, in pixels; scale:
-///          pixels a board unit; plot: called with a pixel's column, row and coverage, from 0 to 1
+///          pixels a board unit; plot: called with a pixel's column, row and coverage, from 0 to 1,
+///          and its colour, an index in BRICK_COLORS, 0 for the brick's
 /// Purpose: a rich text's rows painted where the board draws them: centred on the box as a whole,
 ///          each in its face, aligned in its column, its capitals centred in its height; a bullet's
 ///          "•" in the indent before its first row; a divider's rule RULE_WIDTH thick (a pixel at
@@ -1056,7 +1071,7 @@ pub fn paint_rich(
     layout: &RichLayout,
     centre: (f64, f64),
     scale: f64,
-    mut plot: impl FnMut(i64, i64, f32),
+    mut paint: impl FnMut(i64, i64, f32, u8),
 ) {
     let (centre_x, centre_y) = centre;
     let room = layout.room * scale;
@@ -1066,6 +1081,7 @@ pub fn paint_rich(
 
     for row in &layout.rows {
         let height = row.height * scale;
+        let mut plot = |x: i64, y: i64, coverage: f32| paint(x, y, coverage, row.color);
 
         if row.divider {
             let thick = (RULE_WIDTH * scale).max(1.0);
@@ -1079,7 +1095,12 @@ pub fn paint_rich(
             let indent = row.indent * scale;
             let column = room - indent;
             let spacing = layout.spacing * size;
-            let ids: Vec<GlyphId> = row.text.chars().map(|c| scaled.glyph_id(c)).collect();
+            let ids: Vec<GlyphId> = row
+                .text
+                .chars()
+                .filter(|&c| tone_of(c).is_none())
+                .map(|c| scaled.glyph_id(c))
+                .collect();
             let width = line_width(&scaled, &ids, spacing);
             let pen = left
                 + indent
@@ -1102,7 +1123,29 @@ pub fn paint_rich(
                 );
             }
 
-            draw_glyphs(lettering, &scaled, &ids, pen, baseline, spacing, &mut plot);
+            if ids.len() == row.text.chars().count() {
+                draw_glyphs(lettering, &scaled, &ids, pen, baseline, spacing, &mut plot);
+            } else {
+                // Its words one tone after the other (docs/specs/formulas.md)
+                let mut at = pen;
+
+                for (color, words) in toned(&row.text) {
+                    let color = if color == 0 { row.color } else { color };
+                    let ids: Vec<GlyphId> = words.chars().map(|c| scaled.glyph_id(c)).collect();
+                    draw_glyphs(
+                        lettering,
+                        &scaled,
+                        &ids,
+                        at,
+                        baseline,
+                        spacing,
+                        &mut |x, y, coverage| paint(x, y, coverage, color),
+                    );
+                    at += line_width(&scaled, &ids, spacing) + spacing;
+                }
+            }
+
+            let mut plot = |x: i64, y: i64, coverage: f32| paint(x, y, coverage, row.color);
 
             if !ids.is_empty() {
                 let thick = (row.font_size * RULE_SHARE).max(1.0) * scale;
@@ -1123,6 +1166,22 @@ pub fn paint_rich(
 
         top += height;
     }
+}
+
+// A line's words, each with the tone it is in, 0 for the line's own colour
+fn toned(text: &str) -> Vec<(u8, String)> {
+    let mut parts: Vec<(u8, String)> = vec![(0, String::new())];
+
+    for c in text.chars() {
+        match (tone_of(c), parts.last_mut()) {
+            (Some(color), _) => parts.push((color, String::new())),
+            (None, Some((_, words))) => words.push(c),
+            (None, None) => {}
+        }
+    }
+
+    parts.retain(|(_, words)| !words.is_empty());
+    parts
 }
 
 // A rule from `left`, `long` pixels long and `thick` thick, its top at `from`
@@ -1394,13 +1453,40 @@ mod tests {
         )
         .expect("built in");
         let mut rule = std::collections::HashSet::new();
-        paint_rich(&layout, (100.0, 50.0), 1.0, |x, y, coverage| {
+        paint_rich(&layout, (100.0, 50.0), 1.0, |x, y, coverage, _| {
             if coverage > 0.0 && y == 50 {
                 rule.insert(x);
             }
         });
         // The middle row, from the room's left (12) to its right (188)
         assert_eq!(rule.len(), 176, "{}", rule.len());
+    }
+
+    #[test]
+    fn a_block_s_words_are_painted_in_their_tones() {
+        let text = "\u{E001}Cables\n\u{E002}= \u{E012}Circuits\u{E010} * 3\n\u{E003}540";
+        let layout = layout_rich(
+            text,
+            1,
+            220.0,
+            116.0,
+            SHAPE_RECTANGLE,
+            1,
+            TextFont::default(),
+        )
+        .expect("built in");
+        assert_eq!(layout.rows.len(), 3);
+        assert_eq!(layout.rows[1].color, FORMULA_COLOR);
+        assert!(layout.rows[2].font_size > layout.rows[0].font_size);
+        let mut seen = std::collections::BTreeSet::new();
+        paint_rich(&layout, (110.0, 58.0), 1.0, |_, _, coverage, color| {
+            if coverage > 0.0 {
+                seen.insert(color);
+            }
+        });
+        assert_eq!(seen.into_iter().collect::<Vec<_>>(), vec![0, 1, 2]);
+        // A tone has no width
+        assert_eq!(measure("\u{E012}Circuits\u{E010}"), measure("Circuits"));
     }
 
     // The fixture the front is checked against too (packages/contracts/scripts/faces.mjs)

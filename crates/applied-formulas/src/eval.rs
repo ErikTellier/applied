@@ -184,6 +184,19 @@ impl<'f> Run<'_, 'f> {
             Op::Add | Op::Sub => {
                 let (a, b) = (self.number(left)?, self.number(right)?);
                 let verb = if op == Op::Add { "added" } else { "subtracted" };
+
+                // Nothing added to 5 V is 5 V
+                if b.is_nothing() {
+                    return number(a);
+                }
+
+                if a.is_nothing() {
+                    return number(Quantity {
+                        value: if op == Op::Add { b.value } else { -b.value },
+                        ..b
+                    });
+                }
+
                 same_unit(&a, &b, verb)?;
                 let value = if op == Op::Add {
                     a.value + b.value
@@ -203,6 +216,11 @@ impl<'f> Run<'_, 'f> {
 
                 if op == Op::Div && b.value == 0.0 {
                     return Err(Fault::DividesByZero);
+                }
+
+                // Nothing for half a second is nothing, not 0 s
+                if a.is_nothing() || b.is_nothing() {
+                    return number(Quantity::nothing());
                 }
 
                 let hint = if bare(&b) {
@@ -572,7 +590,7 @@ impl<'f> Run<'_, 'f> {
 
 // The error when two quantities do not have the same unit
 fn same_unit(a: &Quantity, b: &Quantity, verb: &'static str) -> Result<(), Fault> {
-    if a.dims == b.dims {
+    if a.dims == b.dims || a.is_nothing() || b.is_nothing() {
         return Ok(());
     }
 

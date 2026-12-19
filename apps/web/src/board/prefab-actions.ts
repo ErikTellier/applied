@@ -337,6 +337,15 @@ export class PrefabActions {
     this.host.selectOnly([root.ref]);
   }
 
+  /** A prefab's first original, shown on its whiteboard. */
+  goTo({ page, original }: { page: number; original: number }): void {
+    if (page !== this.host.pageId() && page !== 0) {
+      this.host.openPage(page);
+    }
+
+    this.host.showBlock(keyOf(original));
+  }
+
   /** The original of the copy holding the brick shown, its page opened when it is another. */
   goToOriginal(): void {
     const info = this.current.info;

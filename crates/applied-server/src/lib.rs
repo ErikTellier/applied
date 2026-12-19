@@ -2,16 +2,23 @@
 // PostgreSQL, in one process and one file, so the desktop app carries it and the browser keeps
 // the same API. The binary (main.rs) serves it and seeds it; the desktop app will start it.
 
+// The agents' tools say their arguments in one long json! each
+#![recursion_limit = "256"]
+
 pub mod agents;
 pub mod arrows;
 pub mod bake;
 pub mod baker;
+pub mod blocks;
+pub mod calculations;
+pub mod cases;
 pub mod changes;
 pub mod clips;
 pub mod colours;
 pub mod containers;
 pub mod db;
 pub mod diagrams;
+pub mod flows;
 pub mod gallery;
 pub mod gallery_features;
 pub mod gallery_photos;

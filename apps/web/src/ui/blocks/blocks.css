@@ -1,0 +1,137 @@
+/* The blocks that calculate, over the board (docs/specs/formulas.md, step 3), as the design F2 draws them:
+   the editor of the one being typed, the outlines of those it reads, the mark of a false test. */
+
+.block-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.block-outline,
+.block-editor {
+  position: absolute;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+}
+
+.block-outline {
+  outline: 2px solid #dc2626;
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.block-outline[data-why] {
+  outline-width: 3px;
+}
+
+.block-mark {
+  position: absolute;
+  top: -14px;
+  right: -14px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #dc2626;
+  color: #fff;
+  font: 700 14px / 22px var(--font-ui);
+  text-align: center;
+  pointer-events: auto;
+}
+
+.block-editor {
+  display: flex;
+  pointer-events: auto;
+}
+
+.block-card {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 2px solid var(--color-accent);
+  border-radius: 10px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  box-shadow: var(--shadow-bar);
+  font-family: var(--font-ui);
+  font-size: 13px;
+}
+
+.block-name {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: 600 13px / 22px var(--font-ui);
+}
+
+.block-name:focus {
+  outline: 1px solid var(--color-accent);
+}
+
+.block-result {
+  padding: 0 4px;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 26px;
+  overflow-wrap: anywhere;
+}
+
+.block-result[data-error] {
+  color: #b42318;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 18px;
+}
+
+.block-result[data-test='true'] {
+  color: #0f7b4f;
+}
+
+.block-result[data-test='false'] {
+  color: #b42318;
+}
+
+/* An input of a copy of a calculation: its name before its value */
+.block-input {
+  display: grid;
+  grid-template-columns: minmax(48px, max-content) minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: #4b5563;
+}
+
+/* The selection's formula in the inspector */
+.formula-section {
+  display: flex;
+  flex-direction: column;
+}
+
+.formula-section .line-inspector-section:last-child {
+  border-bottom: 0;
+}
+
+/* The board's inspector centres its buttons: a name to go to reads as a line of text */
+.formula-section .line-inspector-name,
+.formula-section .line-inspector-link {
+  display: inline;
+  width: auto;
+  color: #1d4ed8;
+  text-align: left;
+}
+
+.formula-section .line-inspector-names {
+  text-align: left;
+}
+
+.formula-section .line-inspector-unit {
+  font-size: var(--text-xs);
+}

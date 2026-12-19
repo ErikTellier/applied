@@ -7,8 +7,11 @@
 // It is pure: no file, no network, no clock, and every calculation has a budget. A formula typed by
 // anyone can neither hang the server nor reach past its own numbers.
 
+pub mod doubt;
 pub mod eval;
 pub mod fault;
+pub mod find;
+mod interval;
 mod lex;
 pub mod names;
 pub mod parse;
@@ -16,7 +19,9 @@ pub mod sheet;
 pub mod unit;
 pub mod value;
 
+pub use doubt::{Doubt, Verdict, doubt};
 pub use fault::Fault;
+pub use find::{Search, find, nearest_part};
 pub use names::{Entry, Names, Place, bind, bind_some, show};
 pub use parse::Formula;
 pub use sheet::{Given, Line, Outcome, Sheet};

@@ -5,6 +5,7 @@
 // says so, and is calculated again if the line comes back.
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 
 use crate::eval::evaluate;
 use crate::fault::Fault;
@@ -84,9 +85,10 @@ pub type Outcome = Result<Value, Fault>;
 /// Usage:  `set` and `remove` lines, then `calculate`; `outcome` and `shown` read the results.
 #[derive(Debug, Clone, Default)]
 pub struct Sheet {
-    lines: HashMap<i64, (Line, Vec<i64>)>,
+    /// Shared by the sheets copied from one: a trial copies a project's lines at each move of a slider.
+    lines: HashMap<i64, Arc<(Line, Vec<i64>)>>,
     /// Who reads each line, a line deleted included, so that it is read again if it comes back.
-    readers: HashMap<i64, BTreeSet<i64>>,
+    readers: HashMap<i64, Arc<BTreeSet<i64>>>,
     outcomes: HashMap<i64, Outcome>,
     dirty: BTreeSet<i64>,
     /// The lines that ran out of steps because the change had spent them, to try again.
@@ -107,19 +109,19 @@ impl Sheet {
         let id = line.id;
         let reads = line.reads();
 
-        if let Some((_, old)) = self.lines.remove(&id) {
-            for read in old {
-                if let Some(readers) = self.readers.get_mut(&read) {
-                    readers.remove(&id);
+        if let Some(old) = self.lines.remove(&id) {
+            for read in &old.1 {
+                if let Some(readers) = self.readers.get_mut(read) {
+                    Arc::make_mut(readers).remove(&id);
                 }
             }
         }
 
         for read in &reads {
-            self.readers.entry(*read).or_default().insert(id);
+            Arc::make_mut(self.readers.entry(*read).or_default()).insert(id);
         }
 
-        self.lines.insert(id, (line, reads));
+        self.lines.insert(id, Arc::new((line, reads)));
         self.dirty.insert(id);
     }
 
@@ -128,10 +130,10 @@ impl Sheet {
     /// Args:    id: a line deleted
     /// Purpose: what reads it says so at the next `calculate`
     pub fn remove(&mut self, id: i64) {
-        if let Some((_, reads)) = self.lines.remove(&id) {
-            for read in reads {
-                if let Some(readers) = self.readers.get_mut(&read) {
-                    readers.remove(&id);
+        if let Some(old) = self.lines.remove(&id) {
+            for read in &old.1 {
+                if let Some(readers) = self.readers.get_mut(read) {
+                    Arc::make_mut(readers).remove(&id);
                 }
             }
         }
@@ -145,6 +147,51 @@ impl Sheet {
         }
     }
 
+    /// behind
+    ///
+    /// Args:    id: a line
+    /// Returns: a sheet of that line and of those it depends on alone, near or far
+    /// Purpose: a line calculated again and again (a curve, a value looked for, a doubt) without the
+    ///          rest of the project
+    pub fn behind(&self, id: i64) -> Sheet {
+        let mut seen = HashSet::new();
+        let mut stack = vec![id];
+        let mut behind = Sheet::new();
+
+        while let Some(id) = stack.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+
+            if let Some((line, reads)) = self.lines.get(&id).map(Arc::as_ref) {
+                behind.set(line.clone());
+                stack.extend(reads.iter().copied());
+            }
+        }
+
+        behind.calculate();
+        behind
+    }
+
+    /// A line as it was set.
+    pub fn line(&self, id: i64) -> Option<&Line> {
+        self.lines.get(&id).map(|held| &held.0)
+    }
+
+    /// The lines given a value, in the order of their ids.
+    pub fn given(&self) -> Vec<(i64, &Quantity)> {
+        let mut given: Vec<(i64, &Quantity)> = self
+            .lines
+            .iter()
+            .filter_map(|(id, held)| match &held.0.given {
+                Given::Value(quantity) => Some((*id, quantity)),
+                _ => None,
+            })
+            .collect();
+        given.sort_unstable_by_key(|(id, _)| *id);
+        given
+    }
+
     /// The outcome of a line, once calculated.
     pub fn outcome(&self, id: i64) -> Option<&Outcome> {
         self.outcomes.get(&id)
@@ -152,7 +199,7 @@ impl Sheet {
 
     /// The result of a line as it is written, in its unit chosen.
     pub fn shown(&self, id: i64) -> Option<Result<Shown, Fault>> {
-        let (line, _) = self.lines.get(&id)?;
+        let line = self.line(id)?;
         let outcome = self.outcomes.get(&id)?;
         Some(
             outcome
@@ -189,7 +236,7 @@ impl Sheet {
         let order = rings(&affected, |id| {
             self.lines
                 .get(&id)
-                .map(|(_, reads)| reads.clone())
+                .map(|held| held.1.clone())
                 .unwrap_or_default()
         });
         let mut changed: HashSet<i64> = HashSet::new();
@@ -201,7 +248,7 @@ impl Sheet {
                 || self
                     .lines
                     .get(&ring[0])
-                    .is_some_and(|(_, reads)| reads.contains(&ring[0]));
+                    .is_some_and(|held| held.1.contains(&ring[0]));
             let mut found: Vec<(i64, Outcome)> = Vec::new();
 
             if looped {
@@ -212,7 +259,7 @@ impl Sheet {
                 }
             } else {
                 let id = ring[0];
-                let (line, reads) = &self.lines[&id];
+                let (line, reads) = self.lines[&id].as_ref();
                 let due = self.dirty.contains(&id)
                     || reads.iter().any(|read| changed.contains(read))
                     || self.starved.contains(&id)
@@ -283,6 +330,7 @@ impl Sheet {
 
         if let (Value::Number(quantity), Some(chosen)) = (&value, &line.chosen)
             && quantity.dims != chosen.dims
+            && !quantity.is_nothing()
         {
             return Err(Fault::ChosenUnit {
                 result: quantity.unit_words(),
@@ -315,7 +363,7 @@ impl Sheet {
             let reads = self
                 .lines
                 .get(&id)
-                .map(|(_, reads)| reads.as_slice())
+                .map(|held| held.1.as_slice())
                 .unwrap_or_default();
 
             for read in reads.iter().filter(|read| members.contains(read)) {

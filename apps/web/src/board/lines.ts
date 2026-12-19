@@ -8,7 +8,10 @@
 // Kept small: the whiteboard's first script carries it, the page's own code is loaded with it.
 import {
   tryLines,
+  type ArrowLine,
+  type CasesChange,
   type LineResult,
+  type PageCase,
   type SectionChange,
   type VariableSection,
 } from '../api/lines.js';
@@ -18,41 +21,39 @@ import { boardVariables } from './variables.js';
 import { hexOf } from '@applied/contracts/brick';
 
 /**
- * SectionsList
+ * Kept
  *
- * Usage:  the variables pages' sections as the page knows them, for the components (subscribe,
- *         all).
+ * Usage:  a list the server keeps, as the page knows it, for the components (subscribe, all).
  */
-export class SectionsList {
-  private list: readonly VariableSection[] = [];
+export class Kept<T> {
+  protected list: readonly T[] = [];
   private readonly listeners = new Set<() => void>();
 
   /**
    * set
    *
-   * Args:    sections: the description's, or an answer's
-   * Returns: nothing; the components told when they changed
+   * Args:    list: the description's, or an answer's
+   * Returns: nothing; the components told when it changed
    */
-  set(sections: readonly VariableSection[]): void {
-    if (JSON.stringify(sections) === JSON.stringify(this.list)) {
+  set(list: readonly T[]): void {
+    if (
+      list === this.list ||
+      (list.length === 0 && this.list.length === 0) ||
+      JSON.stringify(list) === JSON.stringify(this.list)
+    ) {
       return;
     }
 
-    this.list = sections;
+    this.list = list;
 
     for (const listener of this.listeners) {
       listener();
     }
   }
 
-  /** The sections, by page then order (the same list until one changes). */
-  all(): readonly VariableSection[] {
+  /** All of it, the same list until something changes. */
+  all(): readonly T[] {
     return this.list;
-  }
-
-  /** A section, undefined when there is none. */
-  byId(id: number): VariableSection | undefined {
-    return this.list.find((section) => section.id === id);
   }
 
   /**
@@ -61,14 +62,85 @@ export class SectionsList {
    * Args:    listener: called when the sections change
    * Returns: what stops it
    */
-  subscribe(listener: () => void): () => void {
+  readonly subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  };
+
+  /** The list as a component reads it (useSyncExternalStore). */
+  readonly get = (): readonly T[] => this.list;
+}
+
+/**
+ * SectionsList
+ *
+ * Usage:  the variables pages' sections, by page then order, and those of the copies of calculations.
+ */
+export class SectionsList extends Kept<VariableSection> {
+  /** A section, undefined when there is none. */
+  byId(id: number): VariableSection | undefined {
+    return this.list.find((section) => section.id === id);
+  }
+
+  /** The copy of a calculation a block shows. */
+  ofBrick(brick: number | undefined): VariableSection | undefined {
+    return brick === undefined
+      ? undefined
+      : this.list.find((section) => section.copyOf !== undefined && section.brick === brick);
+  }
+}
+
+/**
+ * ArrowLines
+ *
+ * Usage:  what the arrows carry (docs/specs/formulas.md, step 4); `knew` says of an arrow gone since
+ *         whether it carried something, for the undo that makes it again.
+ */
+export class ArrowLines extends Kept<ArrowLine> {
+  private readonly known = new Set<number>();
+
+  override set(list: readonly ArrowLine[]): void {
+    super.set(list);
+
+    for (const { arrow } of list) {
+      this.known.add(arrow);
+    }
+  }
+
+  /** What an arrow carries, undefined for nothing. */
+  byId(arrow: number | undefined): ArrowLine | undefined {
+    return arrow === undefined ? undefined : this.list.find((one) => one.arrow === arrow);
+  }
+
+  knew(arrow: number): boolean {
+    return this.known.has(arrow);
   }
 }
 
 /** The project's variables sections: one board is open at a time. */
 export const boardSections = new SectionsList();
+
+/** What the arrows carry, and the variables pages' cases. */
+export const boardArrows = new ArrowLines();
+export const boardCases = new Kept<PageCase>();
+
+/**
+ * keepLines
+ *
+ * Args:    saved: an answer's variables, sections, arrows and cases
+ * Purpose: what the page knows of them, replaced whole
+ */
+export function keepLines(saved: {
+  variables: readonly Variable[];
+  sections: readonly VariableSection[];
+  arrows: readonly ArrowLine[];
+  cases: readonly PageCase[];
+}): void {
+  boardSections.set(saved.sections);
+  boardCases.set(saved.cases);
+  boardVariables.set(saved.variables);
+  boardArrows.set(saved.arrows);
+}
 
 /**
  * LinesHost
@@ -77,6 +149,7 @@ export const boardSections = new SectionsList();
  */
 export interface LinesHost {
   record: (step: Undoable) => void;
+  forget: (step: Undoable) => void;
   notice: (message: string) => void;
 }
 
@@ -84,13 +157,14 @@ export interface LinesHost {
  * LinesChange
  *
  * Usage:  one change of a variables page, one step: lines made or changed, lines deleted, sections
- * made or changed, and empty sections deleted.
+ * made or changed, empty sections deleted, and a page's cases set whole.
  */
 export interface LinesChange {
   lines?: readonly VariableChange[];
   deleted?: readonly Variable[];
   sections?: readonly SectionChange[];
   deletedSections?: readonly VariableSection[];
+  cases?: CasesChange;
 }
 
 /**
@@ -101,8 +175,11 @@ export interface LinesChange {
 export interface LineActions {
   /** A change sent, one step of the history; resolves once answered, rejects with its refusal. */
   save: (change: LinesChange) => Promise<void>;
-  /** Values or formulas tried, nothing written: the results of the lines they change. */
-  trial: (lines: readonly { id: number; input: string }[]) => Promise<Map<number, LineResult>>;
+  /** Values or formulas tried, in a case of their page, nothing written: the results they change. */
+  trial: (
+    lines: readonly { id: number; input: string }[],
+    within?: number,
+  ) => Promise<Map<number, LineResult>>;
 }
 
 /**
@@ -177,6 +254,11 @@ export function restoreOf(line: Variable): VariableChange {
     back.section = line.section;
   }
 
+  // A copy's line says which it follows: given back whole, where a change of its name is refused
+  if (line.source !== undefined) {
+    back.source = line.source;
+  }
+
   if (line.kind === 'textStyle') {
     back.value = line.style ?? { font: 0, size: 16, lineHeight: 0 };
   } else if (line.kind === 'colour') {
@@ -190,6 +272,25 @@ export function restoreOf(line: Variable): VariableChange {
   return back;
 }
 
+// The marks of a line and its tolerance, those of them a change touches
+function marksOf(line: Variable, change: VariableChange): VariableChange {
+  return {
+    ...('tolerance' in change ? { tolerance: line.tolerance ?? null } : {}),
+    ...('part' in change ? { part: line.part ?? null } : {}),
+    ...('given' in change ? { given: line.given ?? null } : {}),
+    ...('perArrow' in change ? { perArrow: line.perArrow === true } : {}),
+  };
+}
+
+// A page's cases as they are set back
+const casesBack = (page: number): CasesChange => ({
+  page,
+  cases: boardCases
+    .all()
+    .filter((one) => one.page === page)
+    .map(({ id, name, inUse, values }) => ({ id, name, inUse, values })),
+});
+
 // A line made again as it was before its deletion: its id, kind, page and colour kept
 export function remadeOf(line: Variable): VariableChange {
   return {
@@ -198,6 +299,10 @@ export function remadeOf(line: Variable): VariableChange {
     ...(line.home === undefined ? {} : { home: line.home }),
     ...(line.colour === undefined ? {} : { colour: line.colour }),
     ...(line.page === undefined ? {} : { page: line.page }),
+    ...(line.tolerance === undefined ? {} : { tolerance: line.tolerance }),
+    ...(line.part === undefined ? {} : { part: line.part }),
+    ...(line.given === undefined ? {} : { given: line.given }),
+    ...(line.perArrow === undefined ? {} : { perArrow: line.perArrow }),
   };
 }
 
@@ -207,6 +312,9 @@ const sectionBack = (section: VariableSection): SectionChange => ({
   page: section.page,
   title: section.title,
   ord: section.ord,
+  calculation: section.calculation,
+  prefabs: section.prefabs,
+  ...(section.copyOf === undefined ? {} : { copyOf: section.copyOf }),
 });
 
 /**
@@ -230,13 +338,15 @@ export function lineActions(host: LinesHost): LineActions {
     deleted: readonly number[],
     sections: readonly SectionChange[],
     deletedSections: readonly number[],
+    cases: readonly CasesChange[],
   ): Promise<{ created: number[]; createdSections: number[]; links: unknown[] }> => {
-    const saved = await saveVariables(lines, deleted, {
-      set: sections,
-      delete: deletedSections,
-    });
-    boardVariables.set(saved.variables);
-    boardSections.set(saved.sections);
+    const saved = await saveVariables(
+      lines,
+      deleted,
+      { set: sections, delete: deletedSections },
+      cases,
+    );
+    keepLines(saved);
     return saved;
   };
 
@@ -251,8 +361,24 @@ export function lineActions(host: LinesHost): LineActions {
       // What the lines and sections changed were
       const before = lines.flatMap((line) => {
         const known = line.id === undefined ? undefined : boardVariables.byId(line.id);
-        return known ? [restoreOf(known)] : [];
+        return known ? [{ ...restoreOf(known), ...marksOf(known, line) }] : [];
       });
+      // A page's cases with the values its lines hold, which a change of the one in use replaces
+      const { cases } = change;
+      const casesBefore = cases ? [casesBack(cases.page)] : [];
+
+      for (const id of new Set(
+        [...(cases?.cases ?? []), ...(casesBefore[0]?.cases ?? [])].flatMap(({ values }) =>
+          Object.keys(values).map(Number),
+        ),
+      )) {
+        const known = boardVariables.byId(id);
+
+        if (known && !before.some((line) => line.id === id)) {
+          before.push(restoreOf(known));
+        }
+      }
+
       const sectionsBefore = sections.flatMap((section) => {
         const known = section.id === undefined ? undefined : boardSections.byId(section.id);
         return known ? [sectionBack(known)] : [];
@@ -262,7 +388,10 @@ export function lineActions(host: LinesHost): LineActions {
         deleted.map((line) => line.id),
         sections,
         deletedSections.map((section) => section.id),
+        cases ? [cases] : [],
       );
+      // The cases as they are now, those made with their ids
+      const casesAfter = cases ? [casesBack(cases.page)] : [];
       const created = saved.created;
       const createdSections = saved.createdSections;
       // Made again with the ids they were given, so that what follows them still finds them
@@ -285,14 +414,24 @@ export function lineActions(host: LinesHost): LineActions {
           }),
       ];
       const cut = saved.links;
+      // A copy placed has lines of its own, made with it: taken away with it
+      const own = boardVariables
+        .all()
+        .filter((line) => line.section !== undefined && createdSections.includes(line.section))
+        .map((line) => line.id);
+      const ownLines = own.flatMap((id) => {
+        const line = boardVariables.byId(id);
+        return line?.source === undefined ? [] : [remadeOf(line)];
+      });
 
       made = {
         undo: async () => {
           await send(
             [...before, ...deleted.map(remadeOf)],
-            created,
+            [...new Set([...created, ...own])],
             [...sectionsBefore, ...deletedSections.map(sectionBack)],
             createdSections,
+            casesBefore,
           );
 
           if (cut.length > 0) {
@@ -301,10 +440,11 @@ export function lineActions(host: LinesHost): LineActions {
         },
         redo: () =>
           send(
-            linesAgain,
+            [...linesAgain, ...ownLines],
             deleted.map((line) => line.id),
             sectionsAgain,
             deletedSections.map((section) => section.id),
+            casesAfter,
           ),
       };
     });
@@ -315,13 +455,18 @@ export function lineActions(host: LinesHost): LineActions {
         host.notice(error instanceof Error ? error.message : 'The variables were not kept.');
       });
     };
-    host.record({ undo: turn('undo'), redo: turn('redo') });
+    const step = { undo: turn('undo'), redo: turn('redo') };
+    host.record(step);
+    // Recorded at once, in the order typed; one refused did nothing, and leaves no step
+    asked.catch(() => {
+      host.forget(step);
+    });
 
     return asked;
   };
 
   return {
     save,
-    trial: (lines) => tryLines(lines),
+    trial: (lines, within) => tryLines(lines, within),
   };
 }

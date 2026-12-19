@@ -6,6 +6,7 @@
 import {
   LINE_BULLET,
   LINE_DIVIDER,
+  LINE_NAME,
   LINE_PLAIN,
   LINE_TITLE,
   parseLines,
@@ -64,9 +65,9 @@ export function hasStyle(line: RichLine, style: LineStyle): boolean {
   }
 }
 
-// The line with the style set or taken away; a divider unchanged
+// The line with the style set or taken away; a divider and a block's lines unchanged
 function withStyle(line: RichLine, style: LineStyle, on: boolean): RichLine {
-  if (line.kind === LINE_DIVIDER) {
+  if (line.kind === LINE_DIVIDER || line.kind >= LINE_NAME) {
     return line;
   }
 
@@ -162,7 +163,7 @@ function prefixOf(line: RichLine): number {
     return 0;
   }
 
-  const kind = line.kind === LINE_PLAIN ? 0 : 2;
+  const kind = line.kind === LINE_PLAIN ? 0 : line.kind >= LINE_NAME ? 1 : 2;
 
   return kind + (line.text === '' ? 0 : wrappers(line));
 }
@@ -295,8 +296,8 @@ export function markerSpans(raw: string): [number, number][] {
   let at = 0;
 
   if (line.kind !== LINE_PLAIN) {
-    spans.push([0, 2]);
-    at = 2;
+    at = line.kind >= LINE_NAME ? 1 : 2;
+    spans.push([0, at]);
   }
 
   const wrap = wrappers(line);

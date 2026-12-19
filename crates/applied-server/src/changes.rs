@@ -12,7 +12,9 @@ use applied_contracts::brick::{
     DASH_DOTTED, MAX_ORDER, ORDER_START, ORDER_STEP, SHAPE_CARD, SHAPE_FRAME, groups_from_blob,
     groups_to_blob,
 };
-use applied_contracts::change::{BoardChange, BrickFields, BrickPatch, BrickRef, brick_rule};
+use applied_contracts::change::{
+    ArrowPatch, BoardChange, BrickFields, BrickPatch, BrickRef, brick_rule,
+};
 use applied_contracts::chunk::{cell_of, chunk_of};
 use applied_contracts::numbers::{f32_stored, f32_value};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -173,7 +175,18 @@ pub fn apply_changes_with(
                     retitled.push(*id as i64);
                 }
 
-                update_brick(transaction, *id, fields)?
+                // A block's text is its line's (docs/specs/formulas.md, step 3): a page sends a brick's
+                // fields whole, the text as it last saw it
+                if fields.text.is_some() && crate::blocks::is_block(transaction, *id as i64)? {
+                    let kept = BrickPatch {
+                        text: None,
+                        rich: None,
+                        ..fields.clone()
+                    };
+                    update_brick(transaction, *id, &kept)?
+                } else {
+                    update_brick(transaction, *id, fields)?
+                }
             }
             BoardChange::DeleteBrick { id } => delete_brick(transaction, *id)?,
             BoardChange::CreateArrow { reference, arrow } => {
@@ -183,7 +196,22 @@ pub fn apply_changes_with(
                 seq
             }
             BoardChange::UpdateArrow { id, fields } => {
-                save_arrow_update(transaction, *id, fields, &ids, &arrows).map_err(as_batch)?
+                // A label the server writes stays its own, as a block's text does
+                if fields.text.is_some() && crate::flows::is_written(transaction, *id as i64)? {
+                    let kept = ArrowPatch {
+                        text: None,
+                        ..fields.clone()
+                    };
+
+                    if kept == ArrowPatch::default() {
+                        crate::arrows::log_arrow_as_it_is(transaction, *id as i64)?
+                    } else {
+                        save_arrow_update(transaction, *id, &kept, &ids, &arrows)
+                            .map_err(as_batch)?
+                    }
+                } else {
+                    save_arrow_update(transaction, *id, fields, &ids, &arrows).map_err(as_batch)?
+                }
             }
             BoardChange::DeleteArrow { id } => {
                 save_arrow_delete(transaction, *id).map_err(as_batch)?
@@ -233,6 +261,11 @@ pub fn apply_changes_with(
     }
 
     if let Some(last) = watch.after(transaction, changes, &created, parts)? {
+        seq = seq.max(last);
+    }
+
+    // The blocks that calculate follow theirs (docs/specs/formulas.md, step 3)
+    if let Some(last) = crate::blocks::after_batch(transaction, changes, &created, parts)? {
         seq = seq.max(last);
     }
 

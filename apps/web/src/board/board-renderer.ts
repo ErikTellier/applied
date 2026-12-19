@@ -115,6 +115,7 @@ import {
 import { SelectionOverlay } from './selection-overlay.js';
 import { History } from './history.js';
 import { HtmlTexts, type TextsMode } from './html-texts.js';
+import type { BlockDesk } from './blocks.js';
 import { TextEditor } from './text-editor.js';
 import type { Measure } from './text-layout.js';
 import { unturned } from './rotation.js';
@@ -361,6 +362,8 @@ export class BoardRenderer {
   // The field a brick's text is written in (docs/specs/text-editing.md), once the canvas is in
   // the page; the font that measures the texts, once loaded
   private textEditor: TextEditor | undefined;
+  /** The blocks that calculate (docs/specs/formulas.md), given by the engine. */
+  blocks: BlockDesk | undefined;
 
   // The texts the browser draws while they can be read, and a count of the chunks' changes
   private htmlTexts: HtmlTexts | undefined;
@@ -408,8 +411,8 @@ export class BoardRenderer {
     this.pending = [...board.chunks];
     this.previewRev = board.preview.rev;
     this.live = new LiveLayer();
-    this.editor = new BoardEditor(this.live, (changes, parts, links) =>
-      postChanges(this.board.version, changes, parts, links).catch((error: unknown) => {
+    this.editor = new BoardEditor(this.live, (changes, parts, links, arrows) =>
+      postChanges(this.board.version, changes, parts, links, arrows).catch((error: unknown) => {
         // The board was seeded again: the page starts over with the new one
         if (error instanceof ChangesRefused && error.status === 409) {
           window.location.reload();
@@ -803,6 +806,7 @@ export class BoardRenderer {
       this.editor,
       this.editor.arrows,
       () => this.measure,
+      () => this.blocks,
     );
     // The Lines row follows the caret in the text written (docs/specs/rich-text.md, item 5)
     this.textEditor.onCaret = () => {

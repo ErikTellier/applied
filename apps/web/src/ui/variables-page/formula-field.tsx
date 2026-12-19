@@ -2,7 +2,16 @@
 // being changed, and the field at the end of each section. While a name is typed, the lines' names
 // and the functions that fit are proposed under it: the arrows choose one, Tab takes it. Enter,
 // Escape and Tab are told to the page, which keeps or gives up what was typed.
-import { useId, useRef, useState, type KeyboardEvent, type ReactElement } from 'react';
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type RefObject,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
 import { applyProposal, proposals } from './cells.js';
 
 /**
@@ -11,7 +20,9 @@ import { applyProposal, proposals } from './cells.js';
  * Usage:  value: what is typed; names: the lines' names that may be read; onChange: each key;
  * onKey: Enter, Escape or Tab (with Shift) when no proposal takes it; label: what a reader names
  * it; placeholder: what it says empty; autoFocus: focused when shown, its text selected unless
- * selectOnFocus is false (the field at the end of a section, whose text is typed on).
+ * selectOnFocus is false (the field at the end of a section, whose text is typed on); worthOf: what a name
+ * proposed is worth now, on its right; inked: the text drawn under the field's own, its names coloured;
+ * insertRef: given what puts a name where the caret is.
  */
 export interface FormulaFieldProps {
   value: string;
@@ -24,6 +35,9 @@ export interface FormulaFieldProps {
   selectOnFocus?: boolean;
   className?: string;
   testId?: string;
+  worthOf?: (word: string) => string | undefined;
+  inked?: ReactNode;
+  insertRef?: RefObject<((name: string) => void) | undefined>;
 }
 
 /**
@@ -43,6 +57,9 @@ export function FormulaField({
   selectOnFocus,
   className,
   testId,
+  worthOf,
+  inked,
+  insertRef,
 }: FormulaFieldProps): ReactElement {
   const input = useRef<HTMLInputElement>(null);
   const [caret, setCaret] = useState(value.length);
@@ -50,17 +67,34 @@ export function FormulaField({
   const [closed, setClosed] = useState(false);
   const list = useId();
   const proposal = proposals(value, caret, names);
-  const open = !closed && proposal.words.length > 0;
+  const [focused, setFocused] = useState(false);
+  const open = focused && !closed && proposal.words.length > 0;
 
-  const take = (word: string): void => {
-    const put = applyProposal(value, proposal, word);
-    onChange(put.text);
-    setCaret(put.caret);
+  const under = useRef<HTMLSpanElement>(null);
+  const put = (next: { text: string; caret: number }): void => {
+    onChange(next.text);
+    setCaret(next.caret);
     setChosen(0);
     requestAnimationFrame(() => {
-      input.current?.setSelectionRange(put.caret, put.caret);
+      input.current?.focus({ preventScroll: true });
+      input.current?.setSelectionRange(next.caret, next.caret);
     });
   };
+
+  const take = (word: string): void => {
+    put(applyProposal(value, proposal, word));
+  };
+
+  useEffect(() => {
+    if (insertRef) {
+      insertRef.current = (name) => {
+        const start = input.current?.selectionStart ?? value.length;
+        const end = input.current?.selectionEnd ?? start;
+        put({ text: value.slice(0, start) + name + value.slice(end), caret: start + name.length });
+        setClosed(true);
+      };
+    }
+  });
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => {
     // The page's keys are not the field's
@@ -93,6 +127,11 @@ export function FormulaField({
 
   return (
     <span className={`vp-field ${className ?? ''}`}>
+      {inked !== undefined && (
+        <span className="vp-inked" ref={under} aria-hidden="true">
+          {inked}
+        </span>
+      )}
       <input
         ref={input}
         type="text"
@@ -108,6 +147,8 @@ export function FormulaField({
         data-testid={testId}
         autoFocus={autoFocus}
         onFocus={(event) => {
+          setFocused(true);
+
           if (autoFocus && selectOnFocus !== false) {
             event.currentTarget.select();
           }
@@ -122,7 +163,13 @@ export function FormulaField({
           setCaret(event.currentTarget.selectionStart ?? 0);
         }}
         onKeyDown={onKeyDown}
+        onScroll={(event) => {
+          if (under.current) {
+            under.current.scrollLeft = event.currentTarget.scrollLeft;
+          }
+        }}
         onBlur={() => {
+          setFocused(false);
           setClosed(true);
         }}
       />
@@ -139,7 +186,8 @@ export function FormulaField({
                 take(word);
               }}
             >
-              {word}
+              <span>{word}</span>
+              {worthOf?.(word) !== undefined && <span className="vp-worth">{worthOf(word)}</span>}
             </li>
           ))}
         </ul>

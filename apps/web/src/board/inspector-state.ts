@@ -4,6 +4,7 @@
 // alone (docs/specs/inspector-figma.md, item 2: W, H, X and Y). The
 // strokes selected show their width and kind (docs/specs/pencil.md), and the Pencil's own card its
 // settings while the tool is on.
+import { firstLine } from './first-line.js';
 import { lookStateOf, type LookState } from './look-state.js';
 import { HEAD_NONE, ROUTE_CURVED, ROUTE_ELBOW } from '@applied/contracts/arrow';
 import {
@@ -403,7 +404,7 @@ export function inspectorStateOf(
     count: bricks.length,
     name:
       bricks.length === 1
-        ? ([bricks[0]?.name, bricks[0]?.text.split('\n', 1)[0]?.trim()].find(Boolean) ?? '')
+        ? ([bricks[0]?.name, firstLine(bricks[0]?.text ?? '').trim()].find(Boolean) ?? '')
         : undefined,
     fill: common(bricks.map((brick) => brick.fill)),
     color: common([...bricks.map((brick) => brick.color), ...arrows.map((arrow) => arrow.color)]),

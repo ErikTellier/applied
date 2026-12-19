@@ -8,6 +8,7 @@
 // are written each in its face and size, a bullet's mark before its text, a divider as the font's
 // solid patch stretched across the room, as an underline and the rule through a line are. The space a
 // look adds between its letters (docs/specs/inspector-looks.md, item 13) moves the pen.
+import { toneOf } from '@applied/contracts/rich-text';
 import {
   BULLET,
   DIVIDER_THICKNESS,
@@ -237,6 +238,8 @@ function writeRows(
   const turn = title ? titleTurn(title) : angle;
   const spacing = layout.spacing ?? 0;
   let written = 0;
+  // The colour being written: the text's, a row's own, or a tone's (docs/specs/formulas.md)
+  let ink = color;
 
   const quad = (
     x: number,
@@ -245,12 +248,14 @@ function writeRows(
     height: number,
     u: { u0: number; v0: number; u1: number; v1: number },
   ): void => {
-    out.push(x, y, width, height, u.u0 + color * COLOR_STEP, u.v0, u.u1, u.v1, rank);
+    out.push(x, y, width, height, u.u0 + ink * COLOR_STEP, u.v0, u.u1, u.v1, rank);
     out.push(anchorX, anchorY, turn, clip);
     written += 1;
   };
 
   for (const row of rows) {
+    ink = row.color ?? color;
+
     if (row.divider) {
       // The room's width, or the row's when the text is not in a room (a label)
       const width = layout.room > 0 ? layout.room : row.width;
@@ -277,6 +282,13 @@ function writeRows(
       let pen = from;
 
       for (const character of text) {
+        const tone = toneOf(character);
+
+        if (tone !== undefined) {
+          ink = tone === 0 ? (row.color ?? color) : tone;
+          continue;
+        }
+
         const glyph = font.glyphOf(character, row.face);
 
         if (!glyph) {

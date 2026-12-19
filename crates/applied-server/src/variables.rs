@@ -158,11 +158,23 @@ pub struct Variable {
     pub formula: Option<String>,
     pub unit: Option<String>,
     pub note: Option<String>,
+    /// What a value given may be off by, as typed: "2 %", "0.1 mm"
+    pub tolerance: Option<String>,
+    /// The unit a formula's result was last in, as `number` holds it
+    pub result_unit: Option<String>,
+    /// The calculation's line a copy's follows, what it is there, the arrows that carry its value and
+    /// whether each may have its own (docs/specs/formulas.md, step 4)
+    pub source: Option<i64>,
+    pub part: Option<i64>,
+    pub given: i64,
+    pub per_arrow: bool,
 }
 
 const VARIABLE_COLUMNS: &str = "variable.id, variable.name, variable.kind, variable.colour,
     colour.rgba, variable.dark, variable.number, variable.style, variable.ord, variable.page,
-    variable.home, variable.section, variable.formula, variable.unit, variable.note";
+    variable.home, variable.section, variable.formula, variable.unit, variable.note,
+    variable.tolerance, variable.result_unit, variable.source, variable.part, variable.given,
+    variable.per_arrow";
 
 fn variable_of(row: &rusqlite::Row) -> rusqlite::Result<Variable> {
     let style: Option<String> = row.get(7)?;
@@ -185,6 +197,12 @@ fn variable_of(row: &rusqlite::Row) -> rusqlite::Result<Variable> {
         formula: row.get(12)?,
         unit: row.get(13)?,
         note: row.get(14)?,
+        tolerance: row.get(15)?,
+        result_unit: row.get(16)?,
+        source: row.get(17)?,
+        part: row.get(18)?,
+        given: row.get(19)?,
+        per_arrow: row.get(20)?,
     })
 }
 
@@ -228,6 +246,26 @@ impl Variable {
 
         if let Some(note) = &self.note {
             value["note"] = json!(note);
+        }
+
+        if let Some(tolerance) = &self.tolerance {
+            value["tolerance"] = json!(tolerance);
+        }
+
+        if let Some(source) = self.source {
+            value["source"] = json!(source);
+        }
+
+        if let Some(part) = self.part {
+            value["part"] = json!(crate::calculations::part_name(part));
+        }
+
+        if let Some(given) = crate::calculations::given_name(self.given) {
+            value["given"] = json!(given);
+        }
+
+        if self.per_arrow {
+            value["perArrow"] = json!(true);
         }
 
         value
@@ -276,6 +314,19 @@ impl Variable {
         value["input"] = json!(input);
 
         value
+    }
+
+    /// The number in millimetres, when it is a length.
+    pub fn millimetres(&self) -> Option<f64> {
+        let unit = match self.formula {
+            Some(_) => self.result_unit.as_deref(),
+            None => self.unit.as_deref(),
+        }
+        .filter(|unit| !unit.is_empty())?;
+        let quantity = applied_formulas::Quantity::read(&format!("{}", self.number?), unit).ok()?;
+        let millimetre = applied_formulas::Quantity::read("1", "mm").ok()?;
+
+        (quantity.dims == millimetre.dims).then(|| quantity.value / millimetre.value)
     }
 
     /// stored_json
@@ -373,7 +424,14 @@ pub fn variable_named(connection: &Connection, name: &str) -> Result<Option<Vari
     Ok(found.into_iter().next())
 }
 
-fn variable_by_id(connection: &Connection, id: i64) -> Result<Option<Variable>, DbError> {
+/// variable_by_id
+///
+/// Args:    connection; id: a variable's
+/// Returns: it, None when there is none
+pub(crate) fn variable_by_id(
+    connection: &Connection,
+    id: i64,
+) -> Result<Option<Variable>, DbError> {
     Ok(connection
         .query_row(
             &format!(
@@ -415,14 +473,31 @@ pub fn variable_in(
 /// Args:    connection
 /// Returns: the variables as the board's description gives them
 pub fn variables_json(connection: &Connection) -> Result<Value, DbError> {
-    let engine = crate::lines::Engine::load(connection)?;
+    Ok(lines_json(connection)?["variables"].take())
+}
 
-    Ok(Value::Array(
-        read_variables(connection)?
-            .iter()
-            .map(|variable| variable.json_with(&engine))
-            .collect(),
-    ))
+/// lines_json
+///
+/// Args:    connection
+/// Returns: `{ variables, sections, arrows, cases }`: the variables as the board's description gives them, the
+///          sections (crate::lines::sections_json) and the values the arrows carry
+///          (crate::flows::arrows_json), and the pages' cases, calculated once for them all
+pub fn lines_json(connection: &Connection) -> Result<Value, DbError> {
+    let engine = crate::lines::Engine::load(connection)?;
+    let mut variables: Vec<Value> = read_variables(connection)?
+        .iter()
+        .map(|variable| variable.json_with(&engine))
+        .collect();
+    crate::blocks::add_places(connection, &mut variables)?;
+    crate::calculations::add_parts(connection, &mut variables)?;
+    let cases = crate::cases::add_cases(connection, &engine, &mut variables)?;
+
+    Ok(json!({
+        "variables": variables,
+        "sections": crate::lines::sections_json(connection)?,
+        "arrows": crate::flows::arrows_json(connection, &engine)?,
+        "cases": cases,
+    }))
 }
 
 /// bump
@@ -516,18 +591,25 @@ pub fn set_variables(connection: &Connection, body: &Value) -> Result<VariablesS
 
         match known {
             Some(variable) => {
+                crate::calculations::check_copy(connection, variable.id, &variable.name, entry)
+                    .map_err(|error| at(error.to_string()))?;
                 let seq =
                     update_variable(connection, &variable, entry, &mut unbound).map_err(at)?;
                 done.repainted |= variable.kind == KIND_COLOUR
                     && (entry.get("value").is_some() || entry.get("dark").is_some());
                 done.seq = done.seq.max(seq?);
+                crate::calculations::write_marks(connection, variable.id, entry)?;
             }
             None => {
                 let id = create_variable(connection, given, entry, &mut unbound).map_err(at)??;
+                crate::calculations::write_marks(connection, id, entry)?;
                 done.created.push(id);
             }
         }
     }
+
+    // The cases after the lines they give values to
+    crate::cases::set_cases(connection, body)?;
 
     // One reading of the names for the whole set: lines pasted by the thousand stay quick
     let names = if unbound.is_empty() {
@@ -652,16 +734,18 @@ fn text_of(entry: &Value, field: &str, most: usize) -> Result<Option<Option<Stri
 /// Where a line goes and what it is given, as an entry says it (docs/specs/variables-pages.md).
 struct Placed {
     home: i64,
-    section: i64,
+    section: Option<i64>,
     name: String,
 }
 
 // A line's page, section and whole name: its section given, or its page and the group of its name,
-// or the first variables page (made when there is none) and that group
+// or the first variables page (made when there is none) and that group. A number or a test may be on
+// a whiteboard too, a block's, in no section (docs/specs/formulas.md, step 3)
 fn place_of(
     connection: &Connection,
     entry: &Value,
     name: &str,
+    calculates: bool,
 ) -> Result<Result<Placed, String>, DbError> {
     let (group, line) = crate::lines::split_name(name);
 
@@ -671,23 +755,57 @@ fn place_of(
         };
         return Ok(Ok(Placed {
             home,
-            section,
+            section: Some(section),
             name: crate::lines::whole_name(&title, line),
         }));
     }
 
     let home = match entry.get("home").and_then(Value::as_i64) {
         Some(home) if crate::lines::is_home(connection, home)? => home,
+        Some(home) if calculates && is_page(connection, home)? => {
+            let section = match group {
+                "" => None,
+                group => Some(crate::lines::section_for(connection, home, group)?),
+            };
+            return Ok(Ok(Placed {
+                home,
+                section,
+                name: name.to_owned(),
+            }));
+        }
         Some(_) => return Ok(Err("home: not a variables page".into())),
         None => crate::lines::default_home(connection)?,
     };
-    let section = crate::lines::section_for(connection, home, group)?;
+    let section = Some(crate::lines::section_for(connection, home, group)?);
 
     Ok(Ok(Placed {
         home,
         section,
         name: name.to_owned(),
     }))
+}
+
+fn is_page(connection: &Connection, page: i64) -> Result<bool, DbError> {
+    Ok(connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM page WHERE id = ?1)",
+        [page],
+        |row| row.get(0),
+    )?)
+}
+
+// A tolerance given, checked: a percentage or a length of its line's unit, "" or null for none
+fn tolerance_of(entry: &Value) -> Result<Option<Option<String>>, String> {
+    let given = text_of(entry, "tolerance", 40)?;
+
+    if let Some(Some(text)) = &given
+        && applied_formulas::doubt::Tolerance::read(text).is_none()
+    {
+        return Err(format!(
+            "tolerance: {text} is not a percentage nor a value, like 2 % or 0.1 mm"
+        ));
+    }
+
+    Ok(given)
 }
 
 /// What a line is given, read from an entry's `input` (a cell's text), `text` (the field at the end
@@ -832,6 +950,7 @@ fn create_variable(
     };
     let unit = given.unit.clone().flatten();
     let note = text_of(entry, "note", MAX_NOTE)?.flatten();
+    let tolerance = tolerance_of(entry)?.flatten();
 
     if let Some(unit) = &unit
         && applied_formulas::Unit::read(unit).is_err()
@@ -849,6 +968,7 @@ fn create_variable(
             connection,
             entry,
             if name.is_empty() { "Check" } else { &name },
+            matches!(kind, KIND_NUMBER | KIND_TEST),
         )? {
             Ok(placed) => placed,
             Err(message) => return Err(refused(message)),
@@ -888,8 +1008,8 @@ fn create_variable(
         let stored = if given.stored { formula.clone() } else { None };
         connection.execute(
             "INSERT INTO variable (id, name, kind, colour, number, style, dark, ord, page, home,
-                                   section, formula, unit, note)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                                   section, formula, unit, note, tolerance)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
             params![
                 id,
                 name,
@@ -905,6 +1025,7 @@ fn create_variable(
                 stored.clone().or_else(|| formula.clone()),
                 unit,
                 note,
+                tolerance,
             ],
         )?;
         let made = connection.last_insert_rowid();
@@ -1010,6 +1131,7 @@ fn update_variable(
         (None, None) => None,
     };
     let note = text_of(entry, "note", MAX_NOTE)?;
+    let tolerance = tolerance_of(entry)?;
 
     if let Some(Some(unit)) = &given.unit
         && applied_formulas::Unit::read(unit).is_err()
@@ -1049,21 +1171,30 @@ fn update_variable(
         let mut home = variable.home.unwrap_or(0);
         let mut name = name;
 
-        if entry.get("section").is_some() || entry.get("home").is_some() {
+        // A line of a whiteboard is in no section: its state, given back, says the page alone
+        let in_section = entry.get("section").is_some_and(Value::is_number)
+            || (entry.get("section").is_some() && entry.get("home").is_none());
+
+        if in_section || entry.get("home").is_some() {
             let whole = name.clone().unwrap_or_else(|| variable.name.clone());
             let (_, line) = crate::lines::split_name(&whole);
-            let entry_place = if entry.get("section").is_some() {
+            let entry_place = if in_section {
                 json!({ "section": entry["section"] })
             } else {
                 json!({ "home": entry["home"] })
             };
             let (group, _) = crate::lines::split_name(&whole);
-            let target = if entry.get("section").is_some() {
+            let target = if in_section {
                 line.to_owned()
             } else {
                 crate::lines::whole_name(group, line)
             };
-            let placed = match place_of(connection, &entry_place, &target)? {
+            let placed = match place_of(
+                connection,
+                &entry_place,
+                &target,
+                matches!(variable.kind, KIND_NUMBER | KIND_TEST),
+            )? {
                 Ok(placed) => placed,
                 Err(message) => return Err(refused(message)),
             };
@@ -1073,6 +1204,10 @@ fn update_variable(
                 "UPDATE variable SET home = ?2, section = ?3 WHERE id = ?1",
                 params![variable.id, placed.home, placed.section],
             )?;
+
+            if variable.home != Some(placed.home) {
+                crate::blocks::rehomed(connection, variable.id, placed.home)?;
+            }
         }
 
         if let Some(name) = &name {
@@ -1097,6 +1232,13 @@ fn update_variable(
             connection.execute(
                 "UPDATE variable SET note = ?2 WHERE id = ?1",
                 params![variable.id, note],
+            )?;
+        }
+
+        if let Some(tolerance) = &tolerance {
+            connection.execute(
+                "UPDATE variable SET tolerance = ?2 WHERE id = ?1",
+                params![variable.id, tolerance],
             )?;
         }
 
@@ -1175,6 +1317,15 @@ fn update_variable(
             seq = write_followers(connection, variable.id, &Value::from(number))?;
         }
 
+        // A value whose unit alone changes: 5 mm made 5 cm is drawn ten times as wide
+        if number.is_none()
+            && given.unit.is_some()
+            && let Some(number) = variable.number
+            && variable.formula.is_none()
+        {
+            seq = write_followers(connection, variable.id, &Value::from(number))?;
+        }
+
         if let Some(style) = style {
             connection.execute(
                 "UPDATE variable SET style = ?2 WHERE id = ?1",
@@ -1190,7 +1341,10 @@ fn update_variable(
 // A variable deleted: what used it keeps its last value. A colour's row becomes a plain colour (or
 // stays named, no variable's, while a plain colour holds its value; freed once nothing paints with
 // it); a number's or a style's links are cut, and given back
-fn delete_variable(connection: &Connection, id: i64) -> Result<Vec<(i64, String, i64)>, DbError> {
+pub(crate) fn delete_variable(
+    connection: &Connection,
+    id: i64,
+) -> Result<Vec<(i64, String, i64)>, DbError> {
     let Some(variable) = variable_by_id(connection, id)? else {
         return Ok(Vec::new());
     };
@@ -1270,6 +1424,8 @@ pub fn set_links(connection: &Connection, links: &[Link]) -> Result<(Vec<Link>, 
             Some(style) => style.json(),
             None => Value::from(found.number.unwrap_or(0.0)),
         };
+
+        let value = drawn_value(connection, *brick, field, found.millimetres(), &value)?;
 
         if write_value(connection, *brick, field, &value)? {
             seq = log_as_it_is(connection, *brick)?;
@@ -1429,6 +1585,52 @@ pub fn uses_by_page(connection: &Connection, bricks: &[i64]) -> Result<Vec<PageU
     Ok(found.into_values().collect())
 }
 
+// The value a field takes from a variable: a width or a height linked to a length is drawn at its
+// page's scale (docs/specs/formulas.md, item 23), any other value as it is
+fn drawn_value(
+    connection: &Connection,
+    brick: i64,
+    field: &str,
+    millimetres: Option<f64>,
+    value: &Value,
+) -> Result<Value, DbError> {
+    let (Some(length), "width" | "height") = (millimetres, field) else {
+        return Ok(value.clone());
+    };
+    let Some(page) = crate::blocks::page_of(connection, brick)? else {
+        return Ok(json!(length));
+    };
+    let scale: f64 = connection
+        .prepare_cached("SELECT mm FROM page WHERE id = ?1")?
+        .query_row([page], |row| row.get(0))?;
+
+    Ok(json!(length * scale))
+}
+
+/// write_lengths
+///
+/// Args:    connection: in a write transaction
+/// Returns: the last change logged (0 for none): every width and height linked to a length drawn again
+/// Purpose: a page's scale changed
+pub fn write_lengths(connection: &Connection) -> Result<i64, DbError> {
+    let variables: Vec<i64> = connection
+        .prepare("SELECT DISTINCT variable FROM brick_link WHERE field IN ('width', 'height')")?
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    let mut seq = 0;
+
+    for id in variables {
+        if let Some(variable) = variable_by_id(connection, id)?
+            && variable.millimetres().is_some()
+            && let Some(number) = variable.number
+        {
+            seq = seq.max(write_followers(connection, id, &json!(number))?);
+        }
+    }
+
+    Ok(seq)
+}
+
 // The bricks that follow a variable given its new value, each logged; the last change's number
 pub(crate) fn write_followers(
     connection: &Connection,
@@ -1441,6 +1643,11 @@ pub(crate) fn write_followers(
         .collect::<Result<_, _>>()?;
     let mut seq = 0;
     let mut gone = Vec::new();
+    let length = if links.is_empty() {
+        None
+    } else {
+        variable_by_id(connection, variable)?.and_then(|variable| variable.millimetres())
+    };
 
     for (brick, field) in links {
         let exists: Option<i64> = connection
@@ -1454,7 +1661,9 @@ pub(crate) fn write_followers(
             continue;
         }
 
-        if write_value(connection, brick, &field, value)? {
+        let value = drawn_value(connection, brick, &field, length, value)?;
+
+        if write_value(connection, brick, &field, &value)? {
             seq = log_as_it_is(connection, brick)?;
         }
     }
@@ -1663,13 +1872,69 @@ fn write_value(
     Ok(written > 0)
 }
 
+/// lengths_drawn
+///
+/// Args:    connection: not in a transaction; bricks: those a person's batch changed
+/// Returns: once the lengths given whose drawing was changed by hand are what it draws at its page's
+///          scale, their links kept and all that follows them calculated again
+/// Purpose: an arm made longer on its drawing is longer in the calculation (docs/specs/formulas.md, use
+///          case 3). A length a formula gives is not typed: its drawing is cut from it, as any value
+pub fn lengths_drawn(connection: &Connection, bricks: &[i64]) -> Result<(), DbError> {
+    let mut changes: Vec<Value> = Vec::new();
+    let mut seen = HashSet::new();
+
+    for (brick, field, id) in links_of(connection, bricks)? {
+        if !matches!(field.as_str(), "width" | "height") {
+            continue;
+        }
+
+        let Some(variable) = variable_by_id(connection, id)? else {
+            continue;
+        };
+        let (None, Some(number), Some(length), Some(held)) = (
+            &variable.formula,
+            variable.number,
+            variable.millimetres(),
+            held_of(connection, brick)?,
+        ) else {
+            continue;
+        };
+        let drawn = drawn_value(connection, brick, &field, Some(length), &json!(number))?;
+        let now = value_on(&held, &field);
+        let (Some(was), Some(is)) = (drawn.as_f64(), now.as_f64()) else {
+            continue;
+        };
+
+        // Several drawings of one length changed at once: the first says it, the others follow
+        if was > 0.0 && is > 0.0 && !same_value(&now, &drawn) && seen.insert(id) {
+            let given = rounded(number * is / was);
+            let unit = variable.unit.as_deref().unwrap_or("");
+            changes.push(json!({ "id": id, "input": format!("{given} {unit}") }));
+        }
+    }
+
+    if !changes.is_empty() {
+        let transaction = crate::db::nested(connection)?;
+        set_variables(&transaction, &json!({ "variables": changes }))?;
+        transaction.commit()?;
+    }
+
+    Ok(())
+}
+
+// A length read off a drawing, with six figures: a pixel more or less says no more
+fn rounded(value: f64) -> f64 {
+    format!("{value:.5e}").parse().unwrap_or(value)
+}
+
 /// cut_differing
 ///
 /// Args:    connection: in a write transaction; bricks: those a batch changed
 /// Returns: how many links were cut: those whose brick no longer holds its variable's value (a
 ///          value typed, a colour or a size picked that is no variable's)
 /// Purpose: typing a value cuts the link of that field alone (docs/specs/variables-and-prefabs.md,
-///          item 12), whoever wrote it, with no word of links in the batch
+///          item 12), whoever wrote it, with no word of links in the batch. A length given is changed
+///          by its drawing instead (`lengths_drawn`, before)
 pub fn cut_differing(connection: &Connection, bricks: &[i64]) -> Result<usize, DbError> {
     let any: bool =
         connection.query_row("SELECT EXISTS (SELECT 1 FROM brick_link)", [], |row| {
@@ -1681,7 +1946,8 @@ pub fn cut_differing(connection: &Connection, bricks: &[i64]) -> Result<usize, D
     }
 
     let mut cut = 0;
-    let mut values: HashMap<i64, Value> = HashMap::new();
+    // Each variable's value, and its length in millimetres when it is one
+    let mut values: HashMap<i64, (Value, Option<f64>)> = HashMap::new();
 
     for (brick, field, variable) in links_of(connection, bricks)? {
         let Some(held) = held_of(connection, brick)? else {
@@ -1689,7 +1955,9 @@ pub fn cut_differing(connection: &Connection, bricks: &[i64]) -> Result<usize, D
         };
 
         if let std::collections::hash_map::Entry::Vacant(entry) = values.entry(variable) {
-            let value = match variable_by_id(connection, variable)? {
+            let found = variable_by_id(connection, variable)?;
+            let length = found.as_ref().and_then(Variable::millimetres);
+            let value = match found {
                 Some(Variable {
                     style: Some(style), ..
                 }) => style.json(),
@@ -1699,10 +1967,13 @@ pub fn cut_differing(connection: &Connection, bricks: &[i64]) -> Result<usize, D
                 }) => Value::from(number),
                 _ => Value::Null,
             };
-            entry.insert(value);
+            entry.insert((value, length));
         }
 
-        if !same_value(&value_on(&held, &field), &values[&variable]) {
+        let (value, length) = &values[&variable];
+        let value = drawn_value(connection, brick, &field, *length, value)?;
+
+        if !same_value(&value_on(&held, &field), &value) {
             cut += connection.execute(
                 "DELETE FROM brick_link WHERE brick = ?1 AND field = ?2",
                 params![brick, field],

@@ -6,6 +6,12 @@
 // lines out for the portal thumbnails and draws their bars in the preview tiles, so it reads a text
 // as the page does; the shared fixtures (packages/contracts/fixtures/rich-text.json) hold both
 // sides to the same lines.
+//
+// A block that calculates (docs/specs/formulas.md, Storing) is written in three kinds of lines more: its
+// name, its formula and its result, each marked by a character of Unicode's private use at its start,
+// which nobody types, so every text made before reads as it did. Their words may be in a tone, a
+// character of the same kind before them: a colour of the theme, up to the one that gives the line's own
+// colour back. A tone has no width.
 
 use crate::brick::SHAPE_FRAME;
 
@@ -20,6 +26,50 @@ pub const LINE_BULLET: u8 = 2;
 
 /// A divider: a rule across the text box ("---" alone), with no text.
 pub const LINE_DIVIDER: u8 = 3;
+
+/// A block's name: bold.
+pub const LINE_NAME: u8 = 4;
+
+/// A block's formula: in grey, the names it reads in their tone.
+pub const LINE_FORMULA: u8 = 5;
+
+/// A block's result: bold, one size up.
+pub const LINE_RESULT: u8 = 6;
+
+/// The colour a formula's line is in, an index in BRICK_COLORS: grey.
+pub const FORMULA_COLOR: u8 = 1;
+
+// The markers of a block's lines, by kind from LINE_NAME
+const BLOCK_MARKERS: [char; 3] = ['\u{E001}', '\u{E002}', '\u{E003}'];
+
+// The tone that gives a line's own colour back; those after it are the theme's colours 1 to 7
+const TONE: u32 = 0xE010;
+
+/// tone
+///
+/// Args:    color: an index in BRICK_COLORS, 1 to 7; 0 for the line's own colour again
+/// Returns: the character that gives the words after it that colour
+pub fn tone(color: u8) -> char {
+    char::from_u32(TONE + u32::from(color & 7)).unwrap_or('\u{E010}')
+}
+
+/// tone_of
+///
+/// Args:    c: a character of a rich line
+/// Returns: the colour it gives what follows (0 for the line's own), None for a character drawn
+pub fn tone_of(c: char) -> Option<u8> {
+    (TONE..TONE + 8)
+        .contains(&u32::from(c))
+        .then(|| (u32::from(c) - TONE) as u8)
+}
+
+/// untoned
+///
+/// Args:    text: a rich line's
+/// Returns: the characters it draws, its tones taken away
+pub fn untoned(text: &str) -> String {
+    text.chars().filter(|&c| tone_of(c).is_none()).collect()
+}
 
 /// has_rich_text
 ///
@@ -92,7 +142,7 @@ pub fn is_rich_marker(line: &str) -> bool {
 pub fn rich_plain(text: &str) -> String {
     parse_lines(text)
         .into_iter()
-        .map(|line| line.text)
+        .map(|line| untoned(&line.text))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -102,6 +152,17 @@ fn parse_line(line: &str) -> RichLine {
     if line == DIVIDER {
         return RichLine {
             kind: LINE_DIVIDER,
+            ..RichLine::default()
+        };
+    }
+
+    // A block's lines are written by the server: nothing in them is a wrapper
+    if let Some(first) = line.chars().next()
+        && let Some(at) = BLOCK_MARKERS.iter().position(|&marker| marker == first)
+    {
+        return RichLine {
+            kind: LINE_NAME + at as u8,
+            text: line[first.len_utf8()..].to_owned(),
             ..RichLine::default()
         };
     }
@@ -135,6 +196,14 @@ fn parse_line(line: &str) -> RichLine {
 fn write_line(line: &RichLine) -> String {
     if line.kind == LINE_DIVIDER {
         return DIVIDER.to_owned();
+    }
+
+    if (LINE_NAME..=LINE_RESULT).contains(&line.kind) {
+        return format!(
+            "{}{}",
+            BLOCK_MARKERS[usize::from(line.kind - LINE_NAME)],
+            line.text
+        );
     }
 
     let mut text = line.text.clone();

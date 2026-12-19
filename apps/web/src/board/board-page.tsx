@@ -53,12 +53,16 @@ import { settingsOf, type Notebook } from '../api/notebook.js';
 import { PageDesignContext, type PageDesign } from '../ui/page-design.js';
 import { PAGE_TYPES, tileColours } from './card-tile.js';
 import { isDark } from './page-look.js';
+import type { VariableSection } from '../api/lines.js';
+import type { NotebookPage } from '../api/notebook.js';
 import { draggedPage, PAGE_DRAG_TYPE } from './notebook.js';
 import { PageIcon } from '../ui/page-icon.js';
 import type { ShownInspector } from './inspector-state.js';
 import type { PrefabState } from './prefab-actions.js';
 import type { ShellState, Tool } from './shell-store.js';
+import { boardSections } from './lines.js';
 import { keyOf } from './live-layer.js';
+import { boardVariables } from './variables.js';
 import { StatsOverlay } from './stats-overlay.js';
 import { RemarkLayer, RemarkList } from '../ui/remarks.js';
 import {
@@ -80,6 +84,14 @@ const InspectorPanel = lazy(() =>
 // React.lazy's fallback, which it keeps 300 ms even when the code is there
 const variablesCode = loadedOnce(() =>
   import('../ui/variables-page/variables-page.js').then((module) => module.VariablesPage),
+);
+// The blocks that calculate (docs/specs/formulas.md, step 3): their editor and their marks come with the
+// first one, or as a text opens; a board without a formula fetches nothing more
+const blocksCode = loadedOnce(() =>
+  import('../ui/blocks/block-layer.js').then((module) => module.BlockLayer),
+);
+const FormulaSection = lazy(() =>
+  import('../ui/blocks/formula-section.js').then((module) => ({ default: module.FormulaSection })),
 );
 const ColoursSection = lazy(() =>
   import('../ui/inspector/colours-section.js').then((module) => ({
@@ -266,6 +278,11 @@ function useInspector(engine: BoardEngine | undefined): ShownInspector | null {
   );
 }
 
+// The calculation in hand, placed by a press on a whiteboard (docs/specs/formulas.md, item 28)
+function useInHand(engine: BoardEngine | undefined): VariableSection | undefined {
+  return useSyncExternalStore(engine?.blocks.subscribe ?? nothing, () => engine?.blocks.inHand());
+}
+
 // The prefabs' list, the selection's part and the notice, from the engine's store
 // (docs/specs/variables-and-prefabs.md)
 function usePrefabs(engine: BoardEngine | undefined): PrefabState | undefined {
@@ -323,6 +340,40 @@ function cardDropOf(
   };
 }
 
+// The layer of the blocks that calculate, drawn while one is typed or the project has some
+function BlockSlot({
+  engine,
+  hidden,
+  page = 0,
+  pages = [],
+}: {
+  engine: BoardEngine;
+  hidden: boolean;
+  page: number | undefined;
+  pages: readonly NotebookPage[] | undefined;
+}): ReactElement | null {
+  const { blocks } = engine;
+  const draft = useSyncExternalStore(blocks.subscribe, blocks.get);
+  const some = useSyncExternalStore(subscribeVariables, hasBlocks);
+
+  useEffect(() => {
+    blocks.loadedBy(blocksCode.load);
+  }, [blocks]);
+
+  return draft || some ? (
+    <blocksCode.Slot engine={engine} hidden={hidden} page={page} pages={pages} />
+  ) : null;
+}
+
+const subscribeVariables = (listener: () => void): (() => void) =>
+  boardVariables.subscribe(listener);
+const hasBlocks = (): boolean =>
+  boardVariables.all().some((line) => line.blocks !== undefined || line.watches !== undefined);
+
+// Whether the project has a number, a formula or a test, which an object may show or follow
+const hasNumbers = (): boolean =>
+  boardVariables.all().some(({ kind }) => kind === 'number' || kind === 'test');
+
 // A colour of the palette, 0xRRGGBB, as CSS
 const css = (color: number): string => `#${color.toString(16).padStart(6, '0')}`;
 
@@ -374,6 +425,12 @@ function Shell({
   const shell = useShell(engine);
   const inspector = useInspector(engine);
   const prefabs = usePrefabs(engine);
+  const inHand = useInHand(engine);
+  const calculates = useSyncExternalStore(subscribeVariables, hasNumbers);
+  const sections = useSyncExternalStore(boardSections.subscribe, boardSections.get);
+  const calculations = useMemo(() => sections.filter(({ calculation }) => calculation), [sections]);
+  const inHandWords =
+    inHand?.title ?? prefabs?.list?.prefabs.find(({ id }) => id === prefabs.placing)?.name;
   // The inspector shown beside the board, remembered (docs/specs/whiteboard-shell.md, item 1)
   const [inspectorShown, setInspectorShown] = useState(
     () => window.localStorage.getItem(INSPECTOR_KEY) !== 'hidden',
@@ -1116,8 +1173,26 @@ function Shell({
                 actions={engine.lines}
                 onUndo={engine.undo}
                 onRedo={engine.redo}
-                onOpenPage={(id) => {
-                  engine.notebook.openPage(id);
+                onGoLine={(id) => {
+                  engine.blocks.go(id);
+                }}
+                hand={{
+                  section: inHand,
+                  take: (section) => {
+                    engine.prefabs.startPlacing(undefined);
+                    engine.blocks.startPlacing(section);
+                  },
+                }}
+                prefabs={{
+                  list: prefabs?.list,
+                  placing: prefabs?.placing,
+                  onGo: (prefab) => {
+                    engine.prefabs.goTo(prefab);
+                  },
+                  onPlace: (prefab) => {
+                    engine.blocks.startPlacing(undefined);
+                    engine.prefabs.startPlacing(prefab);
+                  },
                 }}
                 onSelectUses={(uses) => {
                   // Their page opened, the view flown to them and they selected there
@@ -1131,6 +1206,14 @@ function Shell({
             {engine && <PlayBar play={engine.play} />}
             {/* The remarks' marks and cards (docs/specs/variables-and-prefabs.md, step 7): none over a
                 variables page, whose engine sleeps, so that no loop follows the board's view there */}
+            {engine && (
+              <BlockSlot
+                engine={engine}
+                hidden={hidden || variablesPage}
+                page={shell?.page}
+                pages={shell?.notebook.pages}
+              />
+            )}
             {engine && <RemarkLayer engine={engine} hidden={hidden || variablesPage} />}
             {engine && shell && (
               <ZoomMenu
@@ -1210,6 +1293,12 @@ function Shell({
                 />
               </Suspense>
             )}
+            {/* What a press places, taken in hand on a variables page */}
+            {inHandWords !== undefined && !variablesPage && !inserting && (
+              <p className="board-notice" role="status">
+                {inHandWords} in hand: press where it goes. Escape puts it down.
+              </p>
+            )}
             {prefabs?.notice !== undefined && (
               <p className="board-notice" role="status">
                 {prefabs.notice}
@@ -1256,6 +1345,7 @@ function Shell({
                           },
                           onBack: () => {
                             engine.prefabs.startPlacing(undefined);
+                            engine.blocks.startPlacing(undefined);
                             engine.closeLibrary();
                             engine.focus();
                           },
@@ -1263,7 +1353,16 @@ function Shell({
                             list: prefabs?.list,
                             placing: prefabs?.placing,
                             onPick: (prefab) => {
+                              engine.blocks.startPlacing(undefined);
                               engine.prefabs.startPlacing(prefab);
+                            },
+                            calculations: {
+                              list: calculations,
+                              placing: inHand?.id,
+                              onPick: (section) => {
+                                engine.prefabs.startPlacing(undefined);
+                                engine.blocks.startPlacing(section);
+                              },
                             },
                           },
                         }
@@ -1306,6 +1405,21 @@ function Shell({
                   }}
                   selection={inspector}
                   selectionColours={<ColoursSection selection />}
+                  formula={
+                    // Waited for alone: the inspector stays, and the board beside it with it
+                    calculates && (
+                      <Suspense fallback={null}>
+                        <FormulaSection
+                          desk={engine.blocks}
+                          pages={shell.notebook.pages}
+                          page={shell.page}
+                          onUses={(uses) => {
+                            engine.notebook.find(uses.page, uses.box, uses.bricks.map(keyOf));
+                          }}
+                        />
+                      </Suspense>
+                    )
+                  }
                   page={page}
                   notebook={shell.notebook}
                   onFrame={(frame) => {

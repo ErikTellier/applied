@@ -86,6 +86,19 @@ impl Quantity {
         }
     }
 
+    /// nothing
+    ///
+    /// Returns: the total of what is not there (no arrow leaves a block): 0 whatever the unit, so that it goes
+    ///          with any. It is the plain zero below zero, which no reader tells from 0
+    pub fn nothing() -> Quantity {
+        Quantity::plain(-0.0)
+    }
+
+    /// Whether it is the total of what is not there.
+    pub fn is_nothing(&self) -> bool {
+        self.value == 0.0 && self.value.is_sign_negative() && self.dims == PLAIN
+    }
+
     /// A number in a unit.
     pub fn of(value: f64, unit: &Held) -> Quantity {
         Quantity {
