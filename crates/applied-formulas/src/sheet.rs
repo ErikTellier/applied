@@ -145,6 +145,51 @@ impl Sheet {
         }
     }
 
+    /// behind
+    ///
+    /// Args:    id: a line
+    /// Returns: a sheet of that line and of those it depends on alone, near or far
+    /// Purpose: a line calculated again and again (a curve, a value looked for, a doubt) without the
+    ///          rest of the project
+    pub fn behind(&self, id: i64) -> Sheet {
+        let mut seen = HashSet::new();
+        let mut stack = vec![id];
+        let mut behind = Sheet::new();
+
+        while let Some(id) = stack.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+
+            if let Some((line, reads)) = self.lines.get(&id) {
+                behind.set(line.clone());
+                stack.extend(reads.iter().copied());
+            }
+        }
+
+        behind.calculate();
+        behind
+    }
+
+    /// A line as it was set.
+    pub fn line(&self, id: i64) -> Option<&Line> {
+        self.lines.get(&id).map(|(line, _)| line)
+    }
+
+    /// The lines given a value, in the order of their ids.
+    pub fn given(&self) -> Vec<(i64, &Quantity)> {
+        let mut given: Vec<(i64, &Quantity)> = self
+            .lines
+            .iter()
+            .filter_map(|(id, (line, _))| match &line.given {
+                Given::Value(quantity) => Some((*id, quantity)),
+                _ => None,
+            })
+            .collect();
+        given.sort_unstable_by_key(|(id, _)| *id);
+        given
+    }
+
     /// The outcome of a line, once calculated.
     pub fn outcome(&self, id: i64) -> Option<&Outcome> {
         self.outcomes.get(&id)
