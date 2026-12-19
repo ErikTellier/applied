@@ -91,6 +91,19 @@
   line-height: 18px;
 }
 
+.block-result[data-unfinished],
+.block-note {
+  padding: 0 4px;
+  color: var(--color-muted);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 18px;
+}
+
+.block-formula .vp-inked {
+  background: #eff5ff;
+}
+
 .block-result[data-test='true'] {
   color: #0f7b4f;
 }

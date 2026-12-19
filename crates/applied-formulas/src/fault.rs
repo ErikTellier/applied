@@ -10,6 +10,11 @@ pub const MAX_STEPS: i64 = 100_000;
 /// How many names of a loop are said; a longer one is cut in the middle.
 const LOOP_NAMES: usize = 8;
 
+/// What a formula still being typed says: it ends before it is whole.
+pub(crate) const ENDS_SOON: &str = "The formula ends too soon";
+pub(crate) const QUOTE_OPEN: &str = "A quote is never closed";
+pub(crate) const BAR_OPEN: &str = "A bar | is never closed";
+
 /// Fault
 ///
 /// Usage:  a line's error. `words` says it to a person.
@@ -99,6 +104,24 @@ impl Fault {
             }
             Fault::Waits(id) => format!("Waits for {}", name(*id)),
             Fault::Deleted(id) => format!("{} was deleted", name(*id)),
+        }
+    }
+
+    /// unfinished
+    ///
+    /// Returns: whether the formula only stops too soon, so that typing on may make it whole
+    pub fn unfinished(&self) -> bool {
+        matches!(self, Fault::Unreadable { why, .. } if [ENDS_SOON, QUOTE_OPEN, BAR_OPEN].contains(&why.as_str()))
+    }
+
+    /// The name of a line that a name found nowhere looks like, "Cables" for "Cabels".
+    pub fn near(&self) -> Option<(&str, &str)> {
+        match self {
+            Fault::NotAName {
+                name,
+                near: Some(near),
+            } => Some((name, near)),
+            _ => None,
         }
     }
 

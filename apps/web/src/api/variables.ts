@@ -16,6 +16,7 @@ import {
   type SectionChange,
   type VariableSection,
 } from './lines.js';
+import { KEEPALIVE_MAX, withPoints } from './typed-numbers.js';
 
 /** A variable's kind: a test is a formula that ends in true or false (docs/specs/formulas.md). */
 export type VariableKind = 'colour' | 'number' | 'textStyle' | 'test';
@@ -317,10 +318,13 @@ export function parseVariables(value: unknown): Variable[] | undefined {
 
 // A request answered with JSON, its refusal's message thrown
 async function call(method: string, url: string, body?: unknown): Promise<unknown> {
+  const text = body === undefined ? null : JSON.stringify(body);
   const response = await fetch(url, {
     method,
     headers: body === undefined ? {} : { 'content-type': 'application/json' },
-    body: body === undefined ? null : JSON.stringify(body),
+    body: text,
+    // What is typed as the page goes is kept too
+    keepalive: method === 'POST' && text !== null && text.length < KEEPALIVE_MAX,
   });
   const answer: unknown = await response.json().catch(() => null);
 
@@ -407,7 +411,11 @@ export async function saveVariables(
   cases: readonly CasesChange[] = [],
 ): Promise<VariablesSaved> {
   const answer = await call('POST', '/v1/variables', {
-    variables,
+    variables: variables.map((variable) => ({
+      ...variable,
+      ...(variable.input === undefined ? {} : { input: withPoints(variable.input) }),
+      ...(variable.text === undefined ? {} : { text: withPoints(variable.text) }),
+    })),
     delete: deleted,
     sections: sections.set ?? [],
     deleteSections: sections.delete ?? [],

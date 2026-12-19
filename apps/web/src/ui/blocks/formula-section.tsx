@@ -19,6 +19,7 @@ import { FindValue } from '../variables-page/find-value.js';
 import { byId } from '../variables-page/line-deps.js';
 import { DependsOn, kindWords, Result, ShownIn, UsedBy } from '../variables-page/line-inspector.js';
 import { Tolerance } from '../variables-page/line-marks.js';
+import { choicesOf, type Choice } from '../variables-page/proposals.js';
 import { TryRange } from '../variables-page/try-range.js';
 import { TypedField } from '../variables-page/typed-field.js';
 import { ArrowSection, CopySection } from './copy-section.js';
@@ -56,13 +57,14 @@ export function FormulaSection(props: FormulaSectionProps): ReactElement | null 
     () => namesOn(page, lines, pages, sections),
     [lines, page, pages, sections],
   );
+  const choices = useMemo(() => choicesOf(names, page, pages), [names, page, pages]);
   const key = desk.selected();
 
   if (key === undefined || names.size === 0) {
     return null;
   }
 
-  const own = { desk, brick: key, lines, names };
+  const own = { desk, brick: key, lines, names, choices };
 
   if (isArrowKey(key)) {
     return (
@@ -102,9 +104,17 @@ export function FormulaSection(props: FormulaSectionProps): ReactElement | null 
           block={shown.block}
           lines={lines}
           names={names}
+          choices={choices}
         />
       )}
-      <Follows {...props} brick={key} line={shown?.line} lines={lines} names={names} />
+      <Follows
+        {...props}
+        brick={key}
+        line={shown?.line}
+        lines={lines}
+        names={names}
+        choices={choices}
+      />
     </div>
   );
 }
@@ -114,6 +124,7 @@ interface PartProps extends FormulaSectionProps {
   brick: string;
   lines: readonly Variable[];
   names: ReadonlyMap<string, Variable>;
+  choices: readonly Choice[];
 }
 
 // The line a block shows: what it is, what it gives, what shows, what it reads
@@ -126,7 +137,13 @@ function Shown({
   block,
   lines,
   names,
+  choices: all,
 }: PartProps & { line: Variable; block: LineBlock }): ReactElement {
+  // All but itself: a formula that reads its own line never ends
+  const choices = useMemo(
+    () => all.filter(({ name }) => names.get(name)?.id !== line.id),
+    [all, line.id, names],
+  );
   const simplified = useSimplified();
   const known = useMemo(() => byId(lines), [lines]);
   const own = line.line ?? line.name;
@@ -163,8 +180,7 @@ function Shown({
           key={`input-${inputOf(line)}`}
           label={calculated ? 'Formula' : 'Value'}
           value={inputOf(line)}
-          names={[...names].flatMap(([text, { id }]) => (id === line.id ? [] : [text]))}
-          worthOf={(word) => names.get(word)?.result?.text}
+          choices={choices}
           set={(input) => {
             void desk.set([{ key: brick, change: { input } }]);
           }}

@@ -28,7 +28,7 @@ pub(crate) enum Token {
     Quoted(String),
     /// A line by its id, {12}, as formulas are stored.
     Id(i64),
-    /// One of + - * / ^ ( ) ,
+    /// One of + - * / ^ ( ) , and ! after a value; ; and | as typed alone (typed.rs)
     Sign(char),
     Cmp(Cmp),
     Dot,
@@ -96,7 +96,7 @@ pub(crate) fn token(chars: &[char], start: usize) -> (Token, usize, usize) {
                 ),
             }
         }
-        '+' | '-' | '*' | '/' | '^' | '(' | ')' | ',' => one(Token::Sign(c)),
+        '+' | '-' | '*' | '/' | '^' | '(' | ')' | ',' | ';' | '|' => one(Token::Sign(c)),
         '×' | '·' | '⋅' => one(Token::Sign('*')),
         '÷' => one(Token::Sign('/')),
         '−' | '–' => one(Token::Sign('-')),
@@ -105,6 +105,7 @@ pub(crate) fn token(chars: &[char], start: usize) -> (Token, usize, usize) {
         '>' if next == Some('=') => two(Token::Cmp(Cmp::Ge)),
         '=' if next == Some('=') => two(Token::Cmp(Cmp::Eq)),
         '!' if next == Some('=') => two(Token::Cmp(Cmp::Ne)),
+        '!' => one(Token::Sign('!')),
         '<' => one(Token::Cmp(Cmp::Lt)),
         '>' => one(Token::Cmp(Cmp::Gt)),
         '=' => one(Token::Cmp(Cmp::Eq)),
@@ -176,7 +177,7 @@ fn quoted(chars: &[char], start: usize) -> (Token, usize, usize) {
         match chars.get(at) {
             None => {
                 return (
-                    Token::Bad("A quote is never closed".to_owned()),
+                    Token::Bad(crate::fault::QUOTE_OPEN.to_owned()),
                     start,
                     chars.len(),
                 );

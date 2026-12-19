@@ -3561,6 +3561,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return;
     }
 
+    // A formula Escape just gave up comes back first
+    if (way === 'undo' && blocks.takeBack()) {
+      return;
+    }
+
     const reverted = way === 'undo' ? history.undo(nextRef) : history.redo(nextRef);
 
     if (!reverted) {
@@ -4351,6 +4356,20 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return true;
     }
 
+    // "=" on the object selected starts its formula, F2 changes what it holds, as in a spreadsheet
+    // (docs/specs/formulas-for-people.md, item 8)
+    if (tool === 'select' && !selection.busy && selection.editing === undefined) {
+      const alone = blocks.selected();
+
+      if (pressed.key === '=' && alone !== undefined && blocks.start(alone)) {
+        return true;
+      }
+
+      if (pressed.key === 'F2' && alone !== undefined) {
+        return selectionKey({ ...pressed, key: 'Enter' });
+      }
+    }
+
     const chosen = pressed.shift ? undefined : TOOL_KEYS[letter];
 
     if (chosen && !creation.busy && !arrowCreation.busy && !selection.busy && !pencil.busy) {
@@ -4754,6 +4773,21 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       selection.close();
       focusBoard();
     },
+    open: (key) => {
+      selection.openNew(editor.keyNow(key));
+    },
+    remake: (fields) => {
+      const ref = nextRef();
+
+      try {
+        history.apply([{ op: 'create', ref, brick: fields }]);
+      } catch {
+        return undefined;
+      }
+
+      return ref;
+    },
+    lastStep: () => history.last,
   });
   renderer.blocks = blocks;
 

@@ -13,7 +13,7 @@ use applied_contracts::arrow::HEAD_NONE;
 use applied_contracts::brick::inside_at;
 use applied_formulas::parse::{Node, Op, Ref};
 use applied_formulas::sheet::Given;
-use applied_formulas::{Fault, Formula, Line, Quantity, Unit, bind_some};
+use applied_formulas::{Fault, Formula, Line, Quantity, Unit, bind_typed};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Map, Value, json};
 
@@ -276,7 +276,8 @@ fn typed(engine: &Engine, id: i64, line: i64, text: &str) -> Line {
         }
         Input::Colour { .. } => Given::Fault(Fault::Refused("A colour is not a value".into())),
         Input::Formula(text) => {
-            match bind_some(&text, &engine.names, &engine.place_of(line)).and_then(Formula::settle)
+            match bind_typed(&text, &engine.names, &engine.place_of(line), false)
+                .and_then(Formula::settle)
             {
                 Ok(formula) => Given::Formula(formula),
                 Err(fault) => Given::Fault(fault),

@@ -1,8 +1,8 @@
 // What the variables page does with its cells, apart from React so that it is tested alone
 // (docs/specs/variables-pages.md, items 3 to 5): the cursor moved between the cells as in a
-// spreadsheet, a formula cut into names and the rest (the names drawn in blue), the names and
-// functions proposed while a formula is typed, lines copied as text and pasted back, and the rows of
-// a long page drawn, those in view only.
+// spreadsheet, a formula cut into names and the rest (the names drawn in blue), lines copied as text
+// and pasted back, and the rows of a long page drawn, those in view only.
+import { FUNCTIONS } from './proposals.js';
 
 /** The columns of a section, in order. */
 export const COLUMNS = ['name', 'value', 'result', 'note'] as const;
@@ -88,29 +88,6 @@ export function moveCursor(
       return undefined;
   }
 }
-
-/** The functions a formula may call, as the engine names them (crates/applied-formulas). */
-export const FUNCTIONS: readonly string[] = [
-  'sqrt',
-  'abs',
-  'min',
-  'max',
-  'round',
-  'floor',
-  'ceil',
-  'mod',
-  'if',
-  'sin',
-  'cos',
-  'tan',
-  'asin',
-  'acos',
-  'atan',
-  'ln',
-  'log',
-  'exp',
-  'isprime',
-];
 
 // The words of a formula that are not names
 const WORDS = new Set(['for', 'in', 'and', 'or', 'not', 'true', 'false', 'per']);
@@ -202,97 +179,6 @@ export function formulaTokens(formula: string): Token[] {
 
   flush();
   return tokens;
-}
-
-/**
- * Proposal
- *
- * Usage:  what is proposed while a formula is typed: the name or function, and the part of the
- * text it replaces ([start, end]).
- */
-export interface Proposal {
-  words: string[];
-  start: number;
-  end: number;
-}
-
-/**
- * proposals
- *
- * Args:    text: what is typed; caret: where the caret is; names: the lines' names that may be read
- * Returns: the names and functions that begin with the word the caret ends, the names first, at
- *          most 8; a name of several words from any of its spaces ("Copper pl" gives "Copper
- *          plates"); none when the caret ends no word, or the word is whole and alone
- */
-export function proposals(text: string, caret: number, names: readonly string[]): Proposal {
-  let start = caret;
-
-  while (start > 0 && nameRest(text[start - 1] ?? '')) {
-    start -= 1;
-  }
-
-  const word = text.slice(start, caret);
-  const none = { words: [], start, end: caret };
-
-  if (!word || !nameStart(word[0] ?? '')) {
-    return none;
-  }
-
-  // Back over the words before, as long as a name begins so
-  for (let back = start; back > 1 && text[back - 1] === ' ' && nameRest(text[back - 2] ?? '');) {
-    back -= 1;
-
-    while (back > 0 && nameRest(text[back - 1] ?? '')) {
-      back -= 1;
-    }
-
-    const longer = text.slice(back, caret).toLowerCase();
-    const several = names.filter((name) => name.toLowerCase().startsWith(longer));
-
-    if (several.length > 0) {
-      return several.length === 1 && several[0] === text.slice(back, caret)
-        ? none
-        : { words: several.slice(0, 8), start: back, end: caret };
-    }
-  }
-
-  // The word after a number is its unit: "0.5 s" is no function
-  if (/(^|[^\p{L}\p{N}_.])[0-9.,]+\s*$/u.test(text.slice(0, start))) {
-    return none;
-  }
-
-  const lower = word.toLowerCase();
-  const fitting = [
-    ...new Set([
-      ...names.filter((name) => name.toLowerCase().startsWith(lower)),
-      ...FUNCTIONS.filter((name) => name.startsWith(lower)),
-    ]),
-  ];
-
-  if (fitting.length === 1 && fitting[0] === word) {
-    return none;
-  }
-
-  return { words: fitting.slice(0, 8), start, end: caret };
-}
-
-/**
- * applyProposal
- *
- * Args:    text: what is typed; proposal: where its word is; word: the one taken
- * Returns: the text with the word in place, and where the caret goes; a function taken opens its
- *          parenthesis
- */
-export function applyProposal(
-  text: string,
-  proposal: Pick<Proposal, 'start' | 'end'>,
-  word: string,
-): { text: string; caret: number } {
-  const put = FUNCTIONS.includes(word) ? `${word}(` : word;
-  return {
-    text: text.slice(0, proposal.start) + put + text.slice(proposal.end),
-    caret: proposal.start + put.length,
-  };
 }
 
 /**

@@ -211,7 +211,7 @@ fn what_cannot_be_read_says_why() {
     );
     assert_eq!(calc("sqrt(1, 2)"), "sqrt takes 1 value");
     assert_eq!(calc("if(1 < 2, 3)"), "if takes 3 values");
-    assert_eq!(calc("sum(k)"), "sum needs a range: sum(2*k - 1, k = 1..n)");
+    assert_eq!(calc("sum()"), "sum takes 1 value or more");
     assert_eq!(calc("sum(k, k 1..2)"), "Write a range as n = 1..N");
     assert_eq!(calc("3 per"), "A unit is unfinished");
 }

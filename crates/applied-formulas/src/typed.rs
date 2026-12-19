@@ -1,0 +1,510 @@
+// A formula as a person types it (docs/specs/formulas-for-people.md, items 18 to 25): a comma or a point,
+// spaces between the thousands, a product without its sign, capitals, Excel's functions and the French
+// ones, |x| and a bracket forgotten at the end. It gives the same tree as the strict reader (parse.rs),
+// which alone reads what is stored: so no formula kept ever changes its meaning, and the formula written
+// back shows how this one was understood.
+//
+// What the strict reader takes, this one reads the same. It knows the project's names, for "Cable
+// machines" is one name when there is one, and "A R" two letters multiplied when there is none.
+
+use crate::fault::Fault;
+use crate::lex::{Token, token};
+use crate::names::{Names, Place};
+use crate::parse::{Formula, Func, Node, Op, Reader, Ref, is_keyword, unreadable};
+use crate::unit::{UnitFault, read_at};
+
+/// The names a typed formula may read, and from where.
+#[derive(Clone, Copy)]
+pub(crate) struct Typing<'a> {
+    pub names: &'a Names,
+    pub here: &'a Place,
+}
+
+/// What a name followed by a bracket stands for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Called {
+    Func(Func),
+    Sum,
+    And,
+    Or,
+    Not,
+    Power,
+    Pi,
+}
+
+// Other names of the functions: Excel's, the French ones and the usual ones, without capitals nor accents
+const ALIASES: &[(&str, Called)] = &[
+    ("and", Called::And),
+    ("arccos", Called::Func(Func::Acos)),
+    ("arcsin", Called::Func(Func::Asin)),
+    ("arctan", Called::Func(Func::Atan)),
+    ("arrondi", Called::Func(Func::Round)),
+    ("arrondi.inf", Called::Func(Func::Floor)),
+    ("arrondi.sup", Called::Func(Func::Ceil)),
+    ("avg", Called::Func(Func::Average)),
+    ("ent", Called::Func(Func::Floor)),
+    ("et", Called::And),
+    ("fact", Called::Func(Func::Fact)),
+    ("int", Called::Func(Func::Floor)),
+    ("log10", Called::Func(Func::Log)),
+    ("mean", Called::Func(Func::Average)),
+    ("mediane", Called::Func(Func::Median)),
+    ("moyenne", Called::Func(Func::Average)),
+    ("nb", Called::Func(Func::Count)),
+    ("non", Called::Not),
+    ("not", Called::Not),
+    ("or", Called::Or),
+    ("ou", Called::Or),
+    ("pi", Called::Pi),
+    ("power", Called::Power),
+    ("produit", Called::Func(Func::Product)),
+    ("puissance", Called::Power),
+    ("racine", Called::Func(Func::Sqrt)),
+    ("rounddown", Called::Func(Func::Floor)),
+    ("roundup", Called::Func(Func::Ceil)),
+    ("si", Called::Func(Func::If)),
+    ("sierreur", Called::Func(Func::IfError)),
+    ("signe", Called::Func(Func::Sign)),
+    ("somme", Called::Sum),
+    ("sum", Called::Sum),
+];
+
+// The Greek letters by their names, which are one letter each on paper
+const GREEK: &[&str] = &[
+    "alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota", "kappa",
+    "lambda", "mu", "nu", "xi", "omicron", "pi", "rho", "sigma", "tau", "upsilon", "phi", "chi",
+    "psi", "omega",
+];
+
+// How many digits make a group of thousands
+const GROUP: usize = 3;
+
+// A name without capitals nor the accents of the functions' names
+fn plain(name: &str) -> String {
+    name.chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            'é' | 'è' | 'ê' => 'e',
+            _ => c,
+        })
+        .collect()
+}
+
+fn called(name: &str) -> Option<Called> {
+    let name = plain(name);
+
+    ALIASES
+        .iter()
+        .find(|(alias, _)| *alias == name)
+        .map(|(_, called)| *called)
+        .or_else(|| Func::named(&name).map(Called::Func))
+}
+
+/// Whether a word stands for one letter on paper: A, R_h, x2, rho.
+pub(crate) fn one_letter(word: &str) -> bool {
+    let head = word.split('_').next().unwrap_or(word);
+    let letters = head.trim_end_matches(|c: char| c.is_ascii_digit());
+
+    letters.chars().count() == 1 || GREEK.contains(&plain(letters).as_str())
+}
+
+/// read
+///
+/// Args:    text: a formula as typed, maybe after an "="; names, here: the project's, and where it is typed
+/// Returns: the formula, its names not yet found
+pub(crate) fn read(text: &str, names: &Names, here: &Place) -> Result<Formula, Fault> {
+    Formula::read_with(text, Some(Typing { names, here }))
+}
+
+/// is_test
+///
+/// Args:    text: a formula as typed
+/// Returns: whether it ends in true or false; a formula that cannot be read does not
+pub fn is_test(text: &str) -> bool {
+    let nowhere = Place {
+        page: String::new(),
+        section: None,
+    };
+
+    read(text, &Names::new(Vec::new()), &nowhere).is_ok_and(|formula| formula.is_test())
+}
+
+/// surprise
+///
+/// Args:    formula: one read
+/// Returns: what it calculates that a person may not expect, with what to write instead (item 25)
+pub fn surprise(formula: &Formula) -> Option<String> {
+    surprise_in(&formula.root)
+}
+
+fn surprise_in(node: &Node) -> Option<String> {
+    let own = match node {
+        Node::Call(func @ (Func::Sin | Func::Cos | Func::Tan), args) => match args.as_slice() {
+            [
+                Node::Number {
+                    value,
+                    unit: None,
+                    percent: false,
+                },
+            ] if value.abs() > std::f64::consts::TAU && value.fract() == 0.0 => Some(format!(
+                "{0} reads radians. For degrees: {0}({value}°)",
+                func.name()
+            )),
+            _ => None,
+        },
+        Node::Binary(op @ (Op::Add | Op::Sub), _, right) => match right.as_ref() {
+            Node::Number {
+                value,
+                percent: true,
+                ..
+            } => {
+                let (sign, does) = if *op == Op::Add {
+                    ('+', "add")
+                } else {
+                    ('-', "take off")
+                };
+                Some(format!(
+                    "{value} % alone is {}. To {does} {value} %: * (1 {sign} {value} %)",
+                    value / 100.0
+                ))
+            }
+            _ => None,
+        },
+        _ => None,
+    };
+
+    own.or_else(|| match node {
+        Node::Number { .. } | Node::Ref(_) => None,
+        Node::Neg(inner) | Node::Not(inner) => surprise_in(inner),
+        Node::Binary(_, left, right) => surprise_in(left).or_else(|| surprise_in(right)),
+        Node::Call(_, args) => args.iter().find_map(surprise_in),
+        Node::Sum { body, .. } => surprise_in(body),
+    })
+}
+
+/// A name that may be read where the reader stands: its parts, and where it ends.
+struct Run {
+    parts: Vec<String>,
+    end: usize,
+    /// Whether a number or a point comes next, which would be a part of it.
+    goes_on: bool,
+}
+
+impl Reader<'_> {
+    fn knows(&self, parts: &[String]) -> bool {
+        self.typed
+            .is_some_and(|typed| typed.names.knows(parts, typed.here))
+    }
+
+    /// Whether the words AND, OR and NOT are the operations: typed in capitals, with no line named so.
+    pub(crate) fn loud(&self, word: &str) -> bool {
+        self.typed.is_some()
+            && matches!(word, "AND" | "OR" | "NOT")
+            && !self.knows(&[word.to_owned()])
+    }
+
+    fn operation(&self, word: &str) -> bool {
+        is_keyword(word) || self.loud(word)
+    }
+
+    /// called_at
+    ///
+    /// Args:    at: where a name may start
+    /// Returns: the function called there, where its name ends, and where its bracket opens
+    pub(crate) fn called_at(&self, at: usize) -> Option<(Called, usize, usize)> {
+        let (Token::Word(first), start, mut end) = token(self.chars, at) else {
+            return None;
+        };
+        let mut name = first;
+
+        // ARRONDI.SUP
+        if let (Token::Dot, _, after) = token(self.chars, end)
+            && let (Token::Word(second), _, last) = token(self.chars, after)
+        {
+            name = format!("{name}.{second}");
+            end = last;
+        }
+
+        let (Token::Sign('('), open, _) = token(self.chars, end) else {
+            return None;
+        };
+        let found = called(&name)?;
+
+        // "Count (2 + 3)", on a page that has a line named Count
+        if open > end && Func::named(&name).is_none() && self.knows(std::slice::from_ref(&name)) {
+            return None;
+        }
+
+        // "not (a and b)" and "a and (b)" are read as they always were
+        (!is_keyword(&name) || start == self.at).then_some((found, end, open))
+    }
+
+    /// starts_factor
+    ///
+    /// Returns: whether what comes next may be multiplied by what was just read, the sign left out; never a
+    ///          number: "5 3" is a slip
+    pub(crate) fn starts_factor(&self) -> bool {
+        self.typed.is_some()
+            && match self.peek().0 {
+                Token::Word(word) => {
+                    word != "per" && (!self.operation(&word) || self.called_at(self.at).is_some())
+                }
+                Token::Quoted(_) | Token::Id(_) | Token::Root | Token::Sign('(') => true,
+                Token::Sign('|') => self.bars == 0,
+                _ => false,
+            }
+    }
+
+    /// Whether what comes next follows with no space between.
+    pub(crate) fn follows_closely(&self) -> bool {
+        self.peek().1 == self.at
+    }
+
+    /// figure
+    ///
+    /// Args:    start: where a number starts; end: where the strict reader ends it; value: what it reads
+    /// Returns: the number with its thousands and its comma, and where it ends
+    /// Purpose: "1 000", "2,5", "1,200". In the brackets of a function a comma separates: the page has
+    ///          written a point there already when the PC writes its decimals with a comma
+    pub(crate) fn figure(
+        &self,
+        start: usize,
+        end: usize,
+        value: f64,
+    ) -> Result<(f64, usize), Fault> {
+        let chars = self.chars;
+        let digits = |mut at: usize| {
+            while chars.get(at).is_some_and(char::is_ascii_digit) {
+                at += 1;
+            }
+
+            at
+        };
+        let first = digits(start);
+        let group = |at: usize, separates: &dyn Fn(char) -> bool| {
+            chars.get(at).is_some_and(|c| separates(*c)) && digits(at + 1) == at + 1 + GROUP
+        };
+        let space = |c: char| matches!(c, ' ' | '\u{a0}' | '\u{202f}' | '\u{2009}');
+        let comma = |c: char| c == ',';
+        let mut at = first;
+        let mut text: String = chars[start..first].iter().collect();
+        let groups = first - start <= GROUP && text != "0" && !text.starts_with('0');
+
+        if groups && group(at, &space) {
+            while group(at, &space) {
+                text.extend(&chars[at + 1..=at + GROUP]);
+                at += 1 + GROUP;
+            }
+        } else if groups && self.calls == 0 && group(at, &comma) {
+            while group(at, &comma) {
+                text.extend(&chars[at + 1..=at + GROUP]);
+                at += 1 + GROUP;
+            }
+        }
+
+        let decimal = match chars.get(at) {
+            Some('.') => true,
+            Some(',') => self.calls == 0 && !(at > first && chars.get(first) == Some(&',')),
+            _ => false,
+        };
+
+        if decimal && digits(at + 1) > at + 1 {
+            let last = digits(at + 1);
+            text.push('.');
+            text.extend(&chars[at + 1..last]);
+            at = last;
+        }
+
+        if at <= end && at <= first {
+            return Ok((value, end));
+        }
+
+        // A power of ten after it
+        if matches!(chars.get(at), Some('e' | 'E')) {
+            let sign = usize::from(matches!(chars.get(at + 1), Some('+' | '-')));
+            let last = digits(at + 1 + sign);
+
+            if last > at + 1 + sign {
+                text.extend(&chars[at..last]);
+                at = last;
+            }
+        }
+
+        match text.parse::<f64>() {
+            Ok(value) if value.is_finite() => Ok((value, at)),
+            _ => Err(unreadable(
+                &format!("{text} is too large a number"),
+                start,
+                at,
+            )),
+        }
+    }
+
+    /// unit_is_letter
+    ///
+    /// Args:    start: where the number starts; end: where it ends
+    /// Returns: whether the word after it is a letter multiplied rather than its unit
+    /// Purpose: V^2/2g is over 2 g, gravity, not two grams; and in "2 A R" A is the area, when the page has
+    ///          one, as nobody multiplies two amperes by a name without a sign
+    pub(crate) fn unit_is_letter(&self, start: usize, end: usize) -> bool {
+        let (Token::Word(word), at, after) = token(self.chars, end) else {
+            return false;
+        };
+        let name = [word];
+
+        if !self.knows(&name)
+            || !matches!(read_at(self.chars, end, false), Ok(Some((_, unit))) if unit == after)
+        {
+            return false;
+        }
+
+        let before = self.chars[..start]
+            .iter()
+            .rev()
+            .find(|c| !c.is_whitespace());
+
+        if at == end && name[0] == "g" && before == Some(&'/') {
+            return true;
+        }
+
+        let mut next = self.copy();
+        next.at = after;
+        next.starts_factor()
+    }
+
+    /// Whether a unit that cannot be read is a name to multiply by: "3 x".
+    pub(crate) fn unit_is_name(&self, end: usize, fault: &UnitFault) -> bool {
+        let (_, start, _) = token(self.chars, end);
+        matches!(fault, UnitFault::Unknown { start: at, .. } if *at == start)
+    }
+
+    /// typed_name
+    ///
+    /// Returns: the name where the reader stands: the longest that is one, "Cable machines" before "Cable";
+    ///          with none, one letter alone, the next one being multiplied by it; or else every word, as a
+    ///          name nobody has made yet
+    pub(crate) fn typed_name(&mut self) -> Result<Vec<String>, Fault> {
+        let runs = self.runs();
+        let chosen = runs
+            .iter()
+            .rev()
+            .find(|run| !run.goes_on && self.knows(&run.parts))
+            .or_else(|| {
+                runs.first().filter(|run| {
+                    !run.goes_on && run.parts.first().is_some_and(|word| one_letter(word))
+                })
+            });
+
+        match chosen {
+            Some(run) => {
+                self.at = run.end;
+                Ok(run.parts.clone())
+            }
+            None => {
+                let last = runs.last().map_or(self.at, |run| run.end);
+                self.name_until(last)
+            }
+        }
+    }
+
+    // The names that may be read from here, each one word longer than the last
+    fn runs(&self) -> Vec<Run> {
+        let mut runs: Vec<Run> = Vec::new();
+        let mut parts: Vec<String> = Vec::new();
+        let mut at = self.at;
+        // Whether the next word starts a part, after a point
+        let mut opens = true;
+
+        loop {
+            let (next, _, end) = token(self.chars, at);
+
+            match next {
+                Token::Quoted(name) if opens => {
+                    parts.push(name);
+                    opens = false;
+                }
+                Token::Word(word) if !self.operation(&word) => {
+                    // "x sqrt(4)": the function is not a word of the name
+                    if !runs.is_empty() && !opens && self.called_at(at).is_some() {
+                        break;
+                    }
+
+                    match parts.last_mut() {
+                        Some(part) if !opens => {
+                            part.push(' ');
+                            part.push_str(&word);
+                        }
+                        _ => parts.push(word),
+                    }
+
+                    opens = false;
+                }
+                Token::Number { whole: true, .. } if !opens => {
+                    if let Some(part) = parts.last_mut() {
+                        part.push(' ');
+                        part.extend(&self.chars[token(self.chars, at).1..end]);
+                    }
+                }
+                Token::Dot if !opens => {
+                    if let Some(run) = runs.last_mut() {
+                        run.goes_on = true;
+                    }
+
+                    opens = true;
+                    at = end;
+                    continue;
+                }
+                _ => break,
+            }
+
+            at = end;
+            runs.push(Run {
+                parts: parts.clone(),
+                end,
+                goes_on: matches!(token(self.chars, end).0, Token::Number { .. }),
+            });
+        }
+
+        runs
+    }
+
+    /// Whether a name right before a bracket may be multiplied by it: one known, or a letter.
+    pub(crate) fn may_multiply(&self, parts: &[String]) -> bool {
+        self.knows(parts) || matches!(parts, [one] if one_letter(one))
+    }
+
+    /// aliased
+    ///
+    /// Args:    what: the function called; start: where its name starts; args: its values
+    /// Returns: what it stands for, for those that are operations here: ET(a; b) is "a and b"
+    pub(crate) fn aliased(
+        &self,
+        what: Called,
+        start: usize,
+        mut args: Vec<Node>,
+    ) -> Result<Node, Fault> {
+        let takes = |words: &str| Err(unreadable(words, start, self.at));
+
+        match what {
+            Called::And | Called::Or => {
+                let op = if what == Called::And { Op::And } else { Op::Or };
+
+                args.into_iter()
+                    .reduce(|left, right| Node::Binary(op, Box::new(left), Box::new(right)))
+                    .map_or_else(|| takes("It takes 1 value or more"), Ok)
+            }
+            Called::Not => match (args.pop(), args.is_empty()) {
+                (Some(inner), true) => Ok(Node::Not(Box::new(inner))),
+                _ => takes("It takes 1 value"),
+            },
+            Called::Power => match (args.pop(), args.pop(), args.is_empty()) {
+                (Some(power), Some(base), true) => {
+                    Ok(Node::Binary(Op::Pow, Box::new(base), Box::new(power)))
+                }
+                _ => takes("It takes 2 values: a number and its power"),
+            },
+            Called::Pi if args.is_empty() => Ok(Node::Ref(Ref::Name(vec!["pi".to_owned()]))),
+            _ => takes("pi takes no value"),
+        }
+    }
+}

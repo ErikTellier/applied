@@ -358,15 +358,17 @@ test('"=" typed in the label of an arrow shows what the formula gives', async ({
   const key = await drawArrow(page, await at(page, -200, 0), await at(page, 200, 0));
   await page.mouse.dblclick(middle.x, middle.y);
   await page.keyboard.type('= Cables * 2');
-  await page.keyboard.press('Escape');
+  await page.keyboard.press('Enter');
   await expect.poll(drawn(page, key)).toBe('1080 /min');
 
   // Opened again, it is the formula that is changed
   await page.mouse.dblclick(middle.x, middle.y);
-  await expect(page.locator('textarea')).toHaveValue('= Cables * 2');
+  await expect(page.getByRole('combobox', { name: 'Value or formula' })).toHaveValue(
+    '= Cables * 2',
+  );
   await page.keyboard.press('Control+a');
   await page.keyboard.type('by hand');
-  await page.keyboard.press('Escape');
+  await page.keyboard.press('Enter');
   await expect.poll(drawn(page, key)).toBe('by hand');
   await page.keyboard.press('Control+z');
   await expect.poll(drawn(page, key)).toBe('1080 /min');

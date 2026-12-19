@@ -18,7 +18,7 @@ use applied_formulas::parse::{Node, Op, Ref};
 use applied_formulas::sheet::Given;
 use applied_formulas::{
     Entry, Fault, Formula, Line, Names, Outcome, Place, Quantity, Sheet, Unit, Value as Worth,
-    bind, bind_some, show,
+    bind, bind_typed, show,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
@@ -204,9 +204,10 @@ pub enum Input {
 /// Args:    text: what is typed in a line's "Value or formula", with a point or a comma
 /// Returns: a number and its unit, a colour, or else a formula; an "=" first makes it a formula
 pub fn read_input(text: &str) -> Input {
-    let text = text.trim();
+    let whole = text.trim();
+    let text = &ungrouped(whole);
 
-    if let Some(formula) = text.strip_prefix('=') {
+    if let Some(formula) = whole.strip_prefix('=') {
         return Input::Formula(formula.trim().to_owned());
     }
 
@@ -245,8 +246,40 @@ pub fn read_input(text: &str) -> Input {
             value: number_written(number).unwrap_or(quantity.value),
             unit: (!unit.is_empty()).then(|| unit.to_owned()),
         },
-        _ => Input::Formula(text.to_owned()),
+        _ => Input::Formula(whole.to_owned()),
     }
+}
+
+// A value typed with its thousands apart, "25 000 kg" or "1,200", without them: figures grouped by three
+// alone, as "2,5" is two and a half
+fn ungrouped(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let digits = |mut at: usize| {
+        while chars.get(at).is_some_and(char::is_ascii_digit) {
+            at += 1;
+        }
+
+        at
+    };
+    let start = usize::from(matches!(chars.first(), Some('-' | '−' | '+')));
+    let first = digits(start);
+
+    if first == start || first - start > 3 || chars[start] == '0' {
+        return text.to_owned();
+    }
+
+    let mut kept: String = chars[..first].iter().collect();
+    let mut at = first;
+
+    if let Some(sign @ (' ' | '\u{a0}' | '\u{202f}' | '\u{2009}' | ',')) = chars.get(first) {
+        while chars.get(at) == Some(sign) && digits(at + 1) == at + 4 {
+            kept.extend(&chars[at + 1..at + 4]);
+            at += 4;
+        }
+    }
+
+    kept.extend(&chars[at..]);
+    kept
 }
 
 // A number as typed, a comma for a point
@@ -293,11 +326,7 @@ pub fn read_line_text(text: &str) -> (Option<String>, String) {
 
 /// Whether a formula ends in true or false, and so is a test.
 pub fn is_test(formula: &Formula) -> bool {
-    formula.over.is_some()
-        || matches!(
-            formula.root,
-            Node::Binary(Op::Cmp(_) | Op::And | Op::Or, _, _) | Node::Not(_)
-        )
+    formula.is_test()
 }
 
 /// A line as the engine knows it beside the sheet.
@@ -635,6 +664,15 @@ impl Engine {
                 let fault = written.as_ref().unwrap_or(fault);
                 let mut value = json!({ "error": fault.words(&|id| self.name(id)) });
 
+                // Still being typed: not an error yet
+                if fault.unfinished() {
+                    value["unfinished"] = json!(true);
+                }
+
+                if let Some((name, near)) = fault.near() {
+                    value["near"] = json!([name, near]);
+                }
+
                 match fault {
                     Fault::Waits(id) if *id < 0 => {
                         if let Some(arrow) = self.flows.arrow_of(*id) {
@@ -763,23 +801,7 @@ impl Engine {
         given
     }
 
-    /// line_of
-    ///
-    /// Args:    id: a line; input: its value or formula as typed
-    /// Returns: the line the engine takes, its formula bound from the line's place
-    pub fn line_of(&self, id: i64, input: &str) -> Result<Line, String> {
-        let place = self
-            .known
-            .get(&id)
-            .and_then(|known| known.place.clone())
-            .unwrap_or(Place {
-                page: String::new(),
-                section: None,
-            });
-        self.line_at(id, input, &place)
-    }
-
-    // A line as `line_of`, from a place given: one not made yet has none of its own
+    // The line the engine takes for a value or a formula as typed, its names bound from a place
     fn line_at(&self, id: i64, input: &str, place: &Place) -> Result<Line, String> {
         let chosen = self.known.get(&id).and_then(|known| known.chosen.clone());
 
@@ -791,7 +813,7 @@ impl Engine {
             }
             Input::Colour { .. } => Err("A colour is not calculated".to_owned()),
             Input::Formula(text) => Ok(
-                match bind_some(&text, &self.names, place)
+                match bind_typed(&text, &self.names, place, false)
                     .map(|formula| self.flows.with_totals(formula, id))
                 {
                     Ok(formula) => Line {
@@ -799,9 +821,11 @@ impl Engine {
                         given: match formula.clone().settle() {
                             Ok(formula) => Given::Formula(formula),
                             // Said with the name it looks like
-                            Err(fault) => {
-                                Given::Fault(bind(&text, &self.names, place).err().unwrap_or(fault))
-                            }
+                            Err(fault) => Given::Fault(
+                                bind_typed(&text, &self.names, place, true)
+                                    .err()
+                                    .unwrap_or(fault),
+                            ),
                         },
                         chosen,
                     },
@@ -815,11 +839,29 @@ impl Engine {
         }
     }
 
+    /// titled
+    ///
+    /// Args:    id: the line typed, one of none for a new one; input: what is typed in a block; place:
+    ///          where it is
+    /// Returns: the name "Area = 12 * 3" gives, and what comes after it; nothing when its left side is
+    ///          another line, as it is then a test, or is more than a name
+    pub fn titled(&self, id: i64, input: &str, place: &Place) -> Option<(String, String)> {
+        let typed = input.trim();
+        let (name, rest) = read_line_text(typed.strip_prefix('=').unwrap_or(typed));
+        let name = name?;
+        let other = match bind_typed(&name, &self.names, place, true) {
+            Ok(formula) => formula.root != Node::Ref(Ref::Id(id)),
+            Err(_) => false,
+        };
+
+        (!other && !rest.is_empty()).then_some((name, rest))
+    }
+
     /// trial
     ///
     /// Args:    lines: `[{ id, input }]`, values or formulas being typed or dragged; `{ id, input, page }`
     ///          for one not made yet, under an id of the caller's that is no line's, read from the page
-    ///          of that title
+    ///          of that title; `block: true` for one typed in a block, where "Area = 12 * 3" gives a name
     ///          shown: the lines some block shows
     /// Returns: the results of the lines given and of those they change; nothing is written
     pub fn trial(&self, lines: &[Value], shown: &HashSet<i64>) -> Result<Tried, String> {
@@ -835,20 +877,41 @@ impl Engine {
                 .get("input")
                 .and_then(Value::as_str)
                 .ok_or_else(|| format!("lines[{at}].input: needed"))?;
-            given.push(match entry.get("page").and_then(Value::as_str) {
-                Some(page) if !self.knows(id) => self.line_at(
-                    id,
-                    input,
-                    &Place {
-                        page: page.to_owned(),
-                        section: None,
-                    },
-                )?,
-                _ => self.line_of(id, input)?,
-            });
+            let place = match entry.get("page").and_then(Value::as_str) {
+                Some(page) if !self.knows(id) => Place {
+                    page: page.to_owned(),
+                    section: None,
+                },
+                _ => self.place_of(id),
+            };
+            let titled = (entry.get("block") == Some(&json!(true)))
+                .then(|| self.titled(id, input, &place))
+                .flatten();
+            let read = titled.map_or_else(|| input.to_owned(), |(_, rest)| format!("= {rest}"));
+            let mut line = self.line_at(id, &read, &place)?;
+
+            // Where the fault is in what was typed, whose end is what was read
+            if let Given::Fault(Fault::Unreadable { start, end, .. }) = &mut line.given {
+                let formula = read.trim().trim_start_matches('=').trim();
+                let before = input.trim_end().chars().count() - formula.chars().count();
+                *start += before;
+                *end += before;
+            }
+
+            given.push(line);
             ids.push(id);
         }
 
+        // What a formula typed calculates that a person may not expect
+        let notes: HashMap<i64, String> = given
+            .iter()
+            .filter_map(|line| match &line.given {
+                Given::Formula(formula) => {
+                    Some((line.id, applied_formulas::typed::surprise(formula)?))
+                }
+                _ => None,
+            })
+            .collect();
         let mut sheet = self.sheet.clone();
 
         for line in given {
@@ -917,6 +980,7 @@ impl Engine {
 
             if let Ok(Worth::Number(quantity)) = outcome
                 && tolerances.is_empty()
+                && !notes.contains_key(&id)
                 && !shown.contains(&id)
             {
                 let chosen = self.known.get(&id).and_then(|known| known.chosen.as_ref());
@@ -939,7 +1003,12 @@ impl Engine {
                     json!(shown_number(quantity, chosen))
                 );
             } else {
-                let result = self.result_in(&sheet, id, &tolerances);
+                let mut result = self.result_in(&sheet, id, &tolerances);
+
+                if let Some(note) = notes.get(&id) {
+                    result["note"] = json!(note);
+                }
+
                 let _ = write!(results, "{result}");
 
                 if shown.contains(&id) {
@@ -1143,7 +1212,7 @@ pub fn bind_input(
         section: (!group.is_empty()).then(|| group.to_owned()),
     };
 
-    Ok(match bind_some(text, names, &place) {
+    Ok(match bind_typed(text, names, &place, false) {
         Ok(formula) => formula.stored(),
         Err(_) => text.to_owned(),
     })

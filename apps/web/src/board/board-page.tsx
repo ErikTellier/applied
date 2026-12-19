@@ -740,6 +740,8 @@ function Shell({
         target instanceof HTMLTextAreaElement ||
         target.isContentEditable ||
         target === typedIn ||
+        // A variables page's grid asks for it itself, after what Escape just gave up
+        target.dataset['ownUndo'] !== undefined ||
         engine.play.get().playing
       ) {
         return;
