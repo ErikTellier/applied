@@ -792,6 +792,7 @@ pub fn replace_bricks(
          DELETE FROM variable_case_value;
          DELETE FROM brick_link; DELETE FROM brick_action; DELETE FROM play_start;
          DELETE FROM colour WHERE named = 1; DELETE FROM variable;
+         DELETE FROM variable_section;
          DELETE FROM sqlite_sequence WHERE name IN ('brick', 'arrow');
          UPDATE meta SET value = 0 WHERE key IN ('change_seq', 'containers_due');
          DROP INDEX brick_cell_idx; DROP INDEX brick_ord_idx;",

@@ -336,6 +336,164 @@
           "note": "says the first fault of its chain"
         }
       ]
+    },
+    {
+      "title": "Recipes",
+      "calculations": ["Machine"],
+      "variables": [
+        {
+          "name": "Machine/time",
+          "value": "0.5 s",
+          "part": "input",
+          "note": "of one craft"
+        },
+        {
+          "name": "Machine/makes",
+          "value": 1,
+          "part": "input",
+          "note": "items a craft"
+        },
+        {
+          "name": "Machine/takes",
+          "value": 1,
+          "part": "input",
+          "perArrow": true,
+          "note": "items a craft, each arrow its own"
+        },
+        {
+          "name": "Machine/out",
+          "formula": "leaving",
+          "part": "step",
+          "note": "what the arrows ask of it"
+        },
+        {
+          "name": "Machine/crafts",
+          "formula": "out / makes",
+          "part": "step"
+        },
+        {
+          "name": "Machine/machines",
+          "formula": "ceil(crafts * time)",
+          "part": "result",
+          "note": "written once, right in every block"
+        },
+        {
+          "name": "Machine/needs",
+          "formula": "crafts * takes",
+          "part": "step",
+          "given": "arriving",
+          "note": "what each arrow carries"
+        }
+      ]
+    },
+    {
+      "title": "Three tubes",
+      "variables": [
+        {
+          "name": "Arm/F",
+          "value": "9.7 N",
+          "note": "what one arm lifts"
+        },
+        {
+          "name": "Arm/L",
+          "value": "220 mm"
+        },
+        {
+          "name": "Arm/E",
+          "value": "70 GPa",
+          "note": "carbon"
+        },
+        {
+          "name": "Tube/D",
+          "value": "10 mm",
+          "note": "outside, its own in each case"
+        },
+        {
+          "name": "Tube/d",
+          "value": "8 mm",
+          "note": "inside, its own in each case"
+        },
+        {
+          "name": "Tube/I",
+          "formula": "pi * (D^4 - d^4) / 64"
+        },
+        {
+          "name": "Tube/bend",
+          "formula": "F * L^3 / (3 * E * I)"
+        },
+        {
+          "name": "Tube/weight",
+          "formula": "pi * (D^2 - d^2) / 4 * L * 1600 kg per m^3",
+          "unit": "g"
+        },
+        {
+          "name": "Tube/Stiff enough",
+          "formula": "bend < L / 100",
+          "kind": "test"
+        },
+        {
+          "name": "Tube/Light enough",
+          "formula": "weight < 12 g",
+          "kind": "test"
+        }
+      ],
+      "cases": [
+        {
+          "name": "Light",
+          "values": {
+            "Tube/D": "8 mm",
+            "Tube/d": "7 mm"
+          }
+        },
+        {
+          "name": "Middle",
+          "inUse": true,
+          "values": {
+            "Tube/D": "10 mm",
+            "Tube/d": "8 mm"
+          }
+        },
+        {
+          "name": "Strong",
+          "values": {
+            "Tube/D": "14 mm",
+            "Tube/d": "11 mm"
+          }
+        }
+      ]
+    },
+    {
+      "title": "Parts never exact",
+      "variables": [
+        {
+          "name": "Heater/U",
+          "value": "5 V",
+          "tolerance": "2 %"
+        },
+        {
+          "name": "Heater/R",
+          "value": "100 Ω",
+          "tolerance": "5 %",
+          "note": "as it is sold"
+        },
+        {
+          "name": "Heater/P",
+          "formula": "U^2 / R",
+          "note": "its range is beside it"
+        },
+        {
+          "name": "Heater/Cool enough",
+          "formula": "P < 300 mW",
+          "kind": "test",
+          "note": "true in the worst case"
+        },
+        {
+          "name": "Heater/Under a quarter watt",
+          "formula": "P < 260 mW",
+          "kind": "test",
+          "note": "not always: the worst case is said"
+        }
+      ]
     }
   ],
   "pages": [
@@ -2846,6 +3004,141 @@
               "sizing": {
                 "width": "fill"
               }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "A factory that calculates",
+      "style": {
+        "background": "#F8F9FA",
+        "grid": "dots"
+      },
+      "steps": [
+        {
+          "name": "blocks",
+          "tool": "edit_whiteboard",
+          "changes": [
+            {
+              "op": "add",
+              "kind": "text",
+              "x": 0,
+              "y": -150,
+              "width": 900,
+              "text": "Change Asked: every machine and every arrow follows. Machine is written once, on the page Recipes.",
+              "textSize": 16
+            },
+            {
+              "op": "add",
+              "key": "copper",
+              "x": 0,
+              "y": 0,
+              "width": 180,
+              "height": 70,
+              "corners": 8,
+              "text": "Copper plates",
+              "fill": "orange"
+            },
+            {
+              "op": "add",
+              "key": "iron",
+              "x": 0,
+              "y": 260,
+              "width": 180,
+              "height": 70,
+              "corners": 8,
+              "text": "Iron plates",
+              "fill": "grey"
+            },
+            {
+              "op": "add",
+              "key": "cables",
+              "x": 340,
+              "y": -10,
+              "width": 240,
+              "height": 90,
+              "corners": 8,
+              "name": "Cables",
+              "calculation": "Machine",
+              "inputs": {
+                "makes": 2
+              }
+            },
+            {
+              "op": "add",
+              "key": "circuits",
+              "x": 760,
+              "y": 120,
+              "width": 240,
+              "height": 90,
+              "corners": 8,
+              "name": "Circuits",
+              "calculation": "Machine"
+            },
+            {
+              "op": "add",
+              "key": "asked",
+              "x": 1180,
+              "y": 130,
+              "width": 180,
+              "height": 70,
+              "corners": 8,
+              "name": "Asked",
+              "value": "180 /min",
+              "fill": "green"
+            },
+            {
+              "op": "add",
+              "key": "belt",
+              "x": 760,
+              "y": 300,
+              "width": 240,
+              "height": 70,
+              "corners": 8,
+              "name": "Fits one belt",
+              "formula": "Asked * 3 < 900 per min"
+            },
+            {
+              "op": "add",
+              "key": "power",
+              "x": 340,
+              "y": 300,
+              "width": 240,
+              "height": 70,
+              "corners": 8,
+              "name": "Power",
+              "formula": "(Cables.machines + Circuits.machines) * 75 kW"
+            }
+          ]
+        },
+        {
+          "name": "arrows",
+          "tool": "edit_whiteboard",
+          "changes": [
+            {
+              "op": "add_arrow",
+              "from": "circuits",
+              "to": "asked",
+              "formula": "Asked"
+            },
+            {
+              "op": "add_arrow",
+              "from": "cables",
+              "to": "circuits",
+              "inputs": {
+                "takes": 3
+              }
+            },
+            {
+              "op": "add_arrow",
+              "from": "iron",
+              "to": "circuits"
+            },
+            {
+              "op": "add_arrow",
+              "from": "copper",
+              "to": "cables"
             }
           ]
         }

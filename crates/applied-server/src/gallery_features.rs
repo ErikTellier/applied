@@ -1,14 +1,15 @@
 // The gallery's "Features" folder (gallery.rs): what no diagram nor product of it would show by itself,
-// so that the development board holds every feature once. Three whiteboards: every setting of the
+// so that the development board holds every feature once. Four whiteboards: every setting of the
 // inspector (shapes, strokes, effects, texts, layouts, guides, remarks, a hidden object), every action
-// of Play, and a card whose sizes follow numbers. Under them, the folder "Calculations": variables
-// pages with the use cases of docs/specs/variables-pages.md, and the faults in words. Read from
-// gallery-features.json and drawn, as the rest, by the MCP's own tools.
+// of Play, a card whose sizes follow numbers, and a factory whose blocks and arrows calculate
+// (docs/specs/formulas.md). Under them, the folder "Calculations": variables pages with the use cases of
+// docs/specs/variables-pages.md, and the faults in words. Read from gallery-features.json and drawn, as
+// the rest, by the MCP's own tools.
 
 use std::collections::HashMap;
 
 use rusqlite::Connection;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::agents::page_style::set_page_style;
 use crate::agents::variables::set_variables_tool;
@@ -16,6 +17,7 @@ use crate::db::DbError;
 use crate::gallery_steps::Drawing;
 use crate::notebook::{create_page, create_section, update_page};
 use crate::remarks::{Anchor, NewRemark, add_remark, finish_remark};
+use crate::variables::{set_variables, variable_in};
 
 /// The name of the folder holding them.
 pub const FEATURES_FOLDER: &str = "Features";
@@ -47,13 +49,38 @@ pub fn features_folder(connection: &Connection, features: &Value) -> Result<(), 
         let id = new_page(connection, inner, title, "variables")?;
         set_variables_tool(
             connection,
-            &json!({ "page": id, "variables": page["variables"] }),
+            &json!({ "page": id, "calculations": page["calculations"], "variables": page["variables"] }),
         )
         .map_err(|error| format!("the gallery's {title}: {}", error.0))?;
+        cases(connection, id, &page["cases"])?;
     }
 
     for page in list(&features["pages"]) {
         whiteboard(connection, features_id, page)?;
+    }
+
+    Ok(())
+}
+
+// A page's cases side by side, their values given by the lines' names: no tool of the agents sets them
+fn cases(connection: &Connection, page: i64, given: &Value) -> Result<(), DbError> {
+    let mut cases = given.clone();
+
+    for case in cases.as_array_mut().into_iter().flatten() {
+        let mut values = Map::new();
+
+        for (name, value) in case["values"].as_object().into_iter().flatten() {
+            let line = variable_in(connection, page, name)?
+                .ok_or_else(|| format!("the gallery's cases: no line {name}"))?;
+            values.insert(line.id.to_string(), value.clone());
+        }
+
+        case["values"] = Value::Object(values);
+    }
+
+    if cases.is_array() {
+        let whole = json!({ "page": page, "cases": cases });
+        set_variables(connection, &json!({ "cases": [whole] }))?;
     }
 
     Ok(())

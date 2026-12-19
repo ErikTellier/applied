@@ -20,7 +20,7 @@ use applied_server::gallery::{
 use applied_server::play::{ACTIONS, TRANSITIONS, read_play};
 use applied_server::seed::generate_bricks;
 use applied_server::store::write_title;
-use applied_server::variables::{read_variables, variables_json};
+use applied_server::variables::{lines_json, read_variables, variables_json};
 use common::{TempBoard, counts};
 use rusqlite::Connection;
 use serde_json::json;
@@ -577,4 +577,28 @@ fn shows_every_feature_in_a_folder_of_its_own() {
     ] {
         assert!(lines.contains(result), "{result}");
     }
+
+    // The factory: its copies of one calculation, each arrow with what it carries; a page with its
+    // cases, and values that are never exact
+    let all = lines_json(&connection).expect("lines");
+    let gives = |name: &str| {
+        all["variables"]
+            .as_array()
+            .expect("variables")
+            .iter()
+            .find(|line| line["name"] == name)
+            .unwrap_or_else(|| panic!("no line {name}"))["result"]["text"]
+            .clone()
+    };
+    assert_eq!(gives("Cables/machines"), "3");
+    assert_eq!(gives("Circuits/machines"), "2");
+    assert_eq!(gives("Heater/Under a quarter watt"), "False at worst");
+    let carried: Vec<&serde_json::Value> = all["arrows"]
+        .as_array()
+        .expect("arrows")
+        .iter()
+        .map(|arrow| &arrow["result"]["text"])
+        .collect();
+    assert_eq!(carried, ["180 /min", "540 /min", "180 /min", "270 /min"]);
+    assert_eq!(all["cases"].as_array().expect("cases").len(), 3);
 }

@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use crate::agents::ToolError;
 use crate::agents::board::{edit_whiteboard, read_whiteboard};
+use crate::agents::formulas::with_formulas;
 use crate::agents::prefab_tools::make_prefab_tool;
 use crate::agents::variables::{set_variables_tool, with_variables};
 use crate::changes::read_brick;
@@ -139,7 +140,12 @@ impl<'a> Drawing<'a> {
         }
 
         let args = json!({ "page": self.page, "changes": changes });
-        let drawn = with_variables(self.connection, "edit_whiteboard", &args, edit_whiteboard)?;
+        let drawn = with_formulas(
+            self.connection,
+            "edit_whiteboard",
+            &args,
+            |connection, args| with_variables(connection, "edit_whiteboard", args, edit_whiteboard),
+        )?;
 
         for (key, id) in drawn["ids"].as_object().into_iter().flatten() {
             self.ids.extend(id.as_i64().map(|id| (key.clone(), id)));
