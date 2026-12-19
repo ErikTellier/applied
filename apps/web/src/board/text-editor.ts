@@ -127,6 +127,8 @@ export class TextEditor {
   private mirrored = '';
   // The text as last written, to tell a marker typed from one already there
   private last = '';
+  // What an arrow's label was as it opened
+  private opened = '';
   // The next write makes the brick rich: a style was applied
   private styling = false;
 
@@ -556,7 +558,9 @@ export class TextEditor {
     const field = document.createElement('textarea');
     field.className = 'brick-text-field';
     field.spellcheck = false;
-    field.value = fields.text;
+    // An arrow that shows a formula is changed by it, not by what it gives
+    field.value = (arrow ? this.blocks()?.labelInput(key) : undefined) ?? fields.text;
+    this.opened = field.value;
     // A label in its line's colour, a brick's text in its colour's text shade
     // (docs/specs/diamond-and-colours.md), a colour of the board's own as it is (free-values.md)
     field.style.color = boardPaints.css(arrow ? COLOR_ROW : TEXT_ROW, fields.color);
@@ -569,7 +573,7 @@ export class TextEditor {
     this.field = field;
     this.key = key;
     this.placed = '';
-    this.last = fields.text;
+    this.last = field.value;
     field.focus({ preventScroll: true });
     field.select();
   }
@@ -592,6 +596,14 @@ export class TextEditor {
 
     if (!field) {
       return;
+    }
+
+    // An arrow's value, or the formula typed in its label: the blocks' to keep
+    const key = this.key;
+    const blocks = this.blocks();
+
+    if (key !== undefined && isArrowKey(key) && blocks?.carries(key, field.value)) {
+      blocks.label(key, field.value, this.opened);
     }
 
     this.field = undefined;
@@ -620,6 +632,15 @@ export class TextEditor {
     }
 
     if (this.calculates(field)) {
+      return;
+    }
+
+    // Kept once it is closed (drop): the server writes what the arrow shows
+    if (
+      this.key !== undefined &&
+      isArrowKey(this.key) &&
+      this.blocks()?.carries(this.key, field.value)
+    ) {
       return;
     }
 

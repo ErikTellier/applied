@@ -236,7 +236,11 @@ export function Inspector({
       {/* A prefab's section, in Advanced alone as Play's: Simplified is a plain whiteboard
           (docs/specs/variables-and-prefabs.md, item 34) */}
       {!simplified && prefab}
-      {!locked && !('kind' in state) && state.count === 1 && formula}
+      {!locked &&
+        (!('kind' in state) || state.kind === 'arrows') &&
+        'count' in state &&
+        state.count === 1 &&
+        formula}
       {several && <AlignSection actions={actions} />}
       <RestyleContext.Provider value={actions.onStyle ?? ignore}>
         <EditEachContext.Provider value={actions.onEditEach}>

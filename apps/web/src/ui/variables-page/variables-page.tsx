@@ -19,6 +19,11 @@
 // standing for them, so that a page of 1 000 lines opens as fast as a short one. Each row drawn is
 // measured, the others are guessed; the cursor's row, the one being changed and the one dragged are
 // drawn wherever they are, so that the keyboard, a field and a drag outlive a scroll.
+//
+// A page with cases has a column a case in place of the value and the result (cases.ts): a formula is
+// read under its name, its results side by side. A section may be a calculation (docs/specs/formulas.md,
+// step 4), placed from its head; a copy of one is folded to its inputs and its results; a section may
+// show the project's prefabs.
 import {
   useEffect,
   useLayoutEffect,
@@ -32,15 +37,31 @@ import {
   type ReactElement,
 } from 'react';
 import { hexOf } from '@applied/contracts/brick';
-import type { LineResult, VariableSection } from '../../api/lines.js';
+import {
+  rangeWords,
+  type LineResult,
+  type PageCase,
+  type VariableSection,
+} from '../../api/lines.js';
 import type { NotebookPage } from '../../api/notebook.js';
+import type { Prefab, PrefabList } from '../../api/prefabs.js';
 import type { Variable, VariableChange } from '../../api/variables.js';
-import { boardSections, inputOf, typedInput, type LineActions } from '../../board/lines.js';
+import { writtenName } from '../../board/formula-names.js';
+import {
+  boardCases,
+  boardSections,
+  inputOf,
+  typedInput,
+  type LineActions,
+} from '../../board/lines.js';
 import { askedLine } from '../../board/variables-home.js';
 import { boardVariables } from '../../board/variables.js';
+import { CasesBar } from './cases-bar.js';
+import { caseInput, setIn } from './cases.js';
 import {
-  COLUMNS,
-  EDITABLE,
+  caseOf,
+  columnsOf,
+  editable,
   formulaTokens,
   linesText,
   moveCursor,
@@ -53,6 +74,7 @@ import {
 import { FormulaField } from './formula-field.js';
 import { LineInspector, type LineInspectorProps } from './line-inspector.js';
 import { PageCheck } from './page-check.js';
+import { PlaceIcon, SectionPrefabs } from './section-prefabs.js';
 import './variables-page.css';
 
 /**
@@ -61,7 +83,9 @@ import './variables-page.css';
  * Usage:  page: the variables page shown; pages: every page of the project; actions: the lines'
  * changes (engine.lines); onUndo, onRedo: the project's history; onGoLine: a line of
  * another page shown there;
- * onSelectUses: the objects that follow a line opened on their page and selected.
+ * onSelectUses: the objects that follow a line opened on their page and selected; hand: the calculation
+ * in hand, a copy of it placed on the next whiteboard or here, and how it is taken; prefabs: the
+ * project's, the one in hand, how one is taken and how its original is shown.
  */
 export interface VariablesPageProps {
   page: NotebookPage;
@@ -71,6 +95,16 @@ export interface VariablesPageProps {
   onRedo: () => void;
   onGoLine: (id: number) => void;
   onSelectUses: LineInspectorProps['onSelectUses'];
+  hand: {
+    section: VariableSection | undefined;
+    take: (section: VariableSection | undefined) => void;
+  };
+  prefabs: {
+    list: PrefabList | undefined;
+    placing: number | undefined;
+    onGo: (prefab: Prefab) => void;
+    onPlace: (prefab: number | undefined) => void;
+  };
 }
 
 // A row of the page: a line and its section
@@ -150,6 +184,8 @@ export function VariablesPage({
   onRedo,
   onSelectUses,
   onGoLine,
+  hand,
+  prefabs,
 }: VariablesPageProps): ReactElement {
   const lines = useSyncExternalStore(subscribeLines, () => boardVariables.all());
   const allSections = useSyncExternalStore(subscribeSections, () => boardSections.all());
@@ -157,6 +193,9 @@ export function VariablesPage({
     () => allSections.filter((section) => section.page === page.id).sort(byOrder),
     [allSections, page.id],
   );
+  const allCases = useSyncExternalStore(boardCases.subscribe, boardCases.get);
+  const cases = useMemo(() => allCases.filter((one) => one.page === page.id), [allCases, page.id]);
+  const columns = useMemo(() => columnsOf(cases.map(({ id }) => id)), [cases]);
   // Each section's rows, in order, and the page's rows, every section's one after the other
   const bySection = useMemo(() => {
     const own = new Map<number, Variable[]>(sections.map((section) => [section.id, []]));
@@ -170,7 +209,10 @@ export function VariablesPage({
     return new Map(
       sections.map((section): [number, Row[]] => [
         section.id,
-        (own.get(section.id) ?? []).sort(byOrder).map((line) => ({ line, section })),
+        (own.get(section.id) ?? [])
+          .filter((line) => section.copyOf === undefined || line.part !== 'step')
+          .sort(byOrder)
+          .map((line) => ({ line, section })),
       ]),
     );
   }, [lines, sections]);
@@ -178,22 +220,37 @@ export function VariablesPage({
     () => sections.flatMap((section) => bySection.get(section.id) ?? []),
     [bySection, sections],
   );
-  // Every name a formula may read: the lines' own names, and dotted ones of other sections
-  const names = useMemo(
-    () => [
-      ...new Set(
-        lines.flatMap((line) =>
-          line.kind === 'number' || line.kind === 'test' ? [line.line ?? line.name] : [],
-        ),
+  // Every name a formula may read: the lines' own, a copy's inputs and results after its name, and the
+  // totals of the arrows where a calculation is written
+  const names = useMemo(() => {
+    const copies = new Map(
+      allSections.flatMap(({ id, title, copyOf }) =>
+        copyOf === undefined ? [] : [[id, writtenName(title)]],
       ),
-    ],
-    [lines],
-  );
+    );
+
+    return [
+      ...new Set([
+        ...lines.flatMap((line) => {
+          const copy = line.section === undefined ? undefined : copies.get(line.section);
+          const name = line.line ?? line.name;
+
+          return (line.kind !== 'number' && line.kind !== 'test') ||
+            (copy !== undefined && line.part === 'step')
+            ? []
+            : [copy === undefined ? name : `${copy}.${writtenName(name)}`];
+        }),
+        ...(sections.some(({ calculation }) => calculation) ? ['leaving', 'arriving'] : []),
+      ]),
+    ];
+  }, [allSections, lines, sections]);
 
   const [cursor, setCursor] = useState<Cursor>(() => ({ row: takeAsked(rows), column: 1 }));
   const [anchor, setAnchor] = useState<number | undefined>(undefined);
   const [editing, setEditing] = useState<Editing | undefined>(undefined);
   const [trial, setTrial] = useState<Map<number, LineResult>>(new Map());
+  // The case the trial is of, undefined for the one in use
+  const [trialIn, setTrialIn] = useState<number | undefined>(undefined);
   const [notice, setNotice] = useState<string | undefined>(undefined);
   // The first line typed on an empty page made its first section: its field takes the keyboard on
   const [followed, setFollowed] = useState(false);
@@ -393,11 +450,13 @@ export function VariablesPage({
   };
 
   // What is typed tried, its results shown before it is kept
-  const tryInput = (id: number, input: string): void => {
+  const tryInput = (id: number, input: string, within?: number): void => {
     const asked = ++tried.current;
-    actions.trial([{ id, input }]).then(
+    const other = cases.find((one) => one.id === within && !one.inUse)?.id;
+    actions.trial([{ id, input }], other).then(
       (results) => {
         if (asked === tried.current) {
+          setTrialIn(other);
           setTrial(results);
         }
       },
@@ -409,24 +468,31 @@ export function VariablesPage({
     grid.current?.focus({ preventScroll: true });
   };
 
+  // A line's value in a column: a case's own, else the line's
+  const inputIn = (line: Variable, column: Column): string => {
+    const id = caseOf(column);
+    const of = cases.find((one) => one.id === id);
+    return of ? caseInput(line, of) : inputOf(line);
+  };
+
   const startEdit = (row: number, column: Column, typed?: string): void => {
     const line = rows[row]?.line;
 
-    if (!line || !EDITABLE.has(column)) {
+    if (!line || !editable(column)) {
       return;
     }
 
     // A text style is changed in the inspector of the whiteboards, not typed
-    if (column === 'value' && line.kind === 'textStyle') {
+    if (column !== 'name' && column !== 'note' && line.kind === 'textStyle') {
       return;
     }
 
     const text =
       column === 'name'
         ? (line.line ?? line.name)
-        : column === 'value'
-          ? inputOf(line)
-          : (line.note ?? '');
+        : column === 'note'
+          ? (line.note ?? '')
+          : inputIn(line, column);
     setEditing({ id: line.id, column, text: typed ?? text });
   };
 
@@ -453,17 +519,37 @@ export function VariablesPage({
       return;
     }
 
+    // A value given changed in one case: the others keep theirs. A formula is the same in all
+    const within = caseOf(edit.column);
+    const typed = typedInput(line, text);
+
+    if (
+      within !== undefined &&
+      text &&
+      line.kind === 'number' &&
+      line.formula === undefined &&
+      !typed.startsWith('=')
+    ) {
+      if (typed !== inputIn(line, edit.column)) {
+        void save(setIn(page.id, cases, line, within, typed));
+      } else {
+        setTrial(new Map());
+      }
+
+      return;
+    }
+
     const change: VariableChange | undefined =
       edit.column === 'name'
         ? text && text !== (line.line ?? line.name)
           ? { id: line.id, line: text }
           : undefined
-        : edit.column === 'value'
-          ? text && typedInput(line, text) !== inputOf(line)
-            ? { id: line.id, input: typedInput(line, text) }
-            : undefined
-          : text !== (line.note ?? '')
+        : edit.column === 'note'
+          ? text !== (line.note ?? '')
             ? { id: line.id, note: text || null }
+            : undefined
+          : text && typed !== inputOf(line)
+            ? { id: line.id, input: typed }
             : undefined;
 
     if (change) {
@@ -518,16 +604,16 @@ export function VariablesPage({
       return;
     }
 
-    const column = COLUMNS[cursor.column] ?? 'value';
+    const column = columns[cursor.column] ?? 'name';
 
     if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && event.shiftKey) {
       event.preventDefault();
       setAnchor(anchor ?? cursor.row);
-      setCursor(moveCursor(cursor, event.key, false, rows.length) ?? cursor);
+      setCursor(moveCursor(cursor, event.key, false, rows.length, columns) ?? cursor);
       return;
     }
 
-    const moved = moveCursor(cursor, event.key, event.shiftKey, rows.length);
+    const moved = moveCursor(cursor, event.key, event.shiftKey, rows.length, columns);
 
     if (moved) {
       event.preventDefault();
@@ -592,8 +678,10 @@ export function VariablesPage({
     }
 
     event.preventDefault();
-    // In the section of the line selected, else the page's last
-    const section = current?.section ?? sections.at(-1);
+    // In the section of the line selected, else the page's last; never in a copy, whose lines are the
+    // calculation's
+    const own = sections.filter(({ copyOf }) => copyOf === undefined);
+    const section = own.find(({ id }) => id === current?.section.id) ?? own.at(-1);
     const place = section ? { section: section.id } : { home: page.id };
     void save({
       lines: pasted.map((line) =>
@@ -688,7 +776,7 @@ export function VariablesPage({
 
   const deleteSection = (section: VariableSection): void => {
     void save({
-      deleted: rows.filter((row) => row.section.id === section.id).map((row) => row.line),
+      deleted: lines.filter((line) => line.section === section.id),
       deletedSections: [section],
     });
   };
@@ -789,8 +877,19 @@ export function VariablesPage({
         onScroll={measure}
       >
         <header className="vp-head">
-          <h1>{page.title}</h1>
-          <p>Change a value in a box: what depends on it follows.</p>
+          <div>
+            <h1>{page.title}</h1>
+            <p>Change a value in a box: what depends on it follows.</p>
+          </div>
+          {(rows.length > 0 || cases.length > 0) && (
+            <CasesBar
+              page={page.id}
+              cases={cases}
+              onStep={(step) => {
+                void save(step);
+              }}
+            />
+          )}
         </header>
         {notice && (
           <p className="vp-notice" role="alert">
@@ -825,6 +924,11 @@ export function VariablesPage({
         {sections.map((section) => {
           const own = bySection.get(section.id) ?? [];
           const { first, spans } = placed.get(section.id) ?? { first: 0, spans: [] };
+          const original =
+            section.copyOf === undefined
+              ? undefined
+              : allSections.find(({ id }) => id === section.copyOf);
+          const isCopy = section.copyOf !== undefined;
 
           return (
             <section
@@ -832,6 +936,7 @@ export function VariablesPage({
               className="vp-section"
               aria-label={section.title || 'Untitled section'}
               data-dragging={dragged?.kind === 'section' && dragged.id === section.id}
+              data-copy={isCopy}
             >
               <div
                 className="vp-section-head"
@@ -893,9 +998,82 @@ export function VariablesPage({
                       setTitling({ id: section.id, text: section.title });
                     }}
                   >
+                    {(section.calculation || isCopy) && (
+                      <span className="copy-diamond" aria-hidden="true">
+                        ◆{' '}
+                      </span>
+                    )}
                     {/* The section of the lines with no group shows no title, offered on hover */}
                     {section.title || <span className="vp-muted vp-untitled">Add a title</span>}
                   </h2>
+                )}
+                {original && (
+                  <button
+                    type="button"
+                    className="vp-of"
+                    title={`Go to ${original.title}: its formulas are changed there`}
+                    onClick={() => {
+                      const line = lines.find((one) => one.section === original.id);
+
+                      if (line) {
+                        onGo(line.id);
+                      }
+                    }}
+                  >
+                    a copy of {original.title}
+                  </button>
+                )}
+                {section.calculation && (
+                  <button
+                    type="button"
+                    className="vp-icon"
+                    aria-label={`Place ${section.title || 'the calculation'}`}
+                    aria-pressed={hand.section?.id === section.id}
+                    title={
+                      hand.section?.id === section.id
+                        ? 'In the hand: open a whiteboard and press where it goes, or place it at the foot of a variables page'
+                        : `Place ${section.title || 'it'}: a copy in the hand, for a whiteboard or a variables page`
+                    }
+                    onClick={() => {
+                      hand.take(hand.section?.id === section.id ? undefined : section);
+                    }}
+                  >
+                    <PlaceIcon />
+                  </button>
+                )}
+                {!isCopy && (
+                  <>
+                    <button
+                      type="button"
+                      className="vp-icon"
+                      aria-label="Calculation"
+                      aria-pressed={section.calculation}
+                      title={
+                        section.calculation
+                          ? 'A calculation, written once and placed as many times as needed'
+                          : 'Make it a calculation: written once, placed as many times as needed, each copy with its own inputs'
+                      }
+                      onClick={() => {
+                        void save({
+                          sections: [{ id: section.id, calculation: !section.calculation }],
+                        });
+                      }}
+                    >
+                      <DiamondIcon />
+                    </button>
+                    <button
+                      type="button"
+                      className="vp-icon"
+                      aria-label="Show the prefabs"
+                      aria-pressed={section.prefabs}
+                      title="Show the project's prefabs in the section"
+                      onClick={() => {
+                        void save({ sections: [{ id: section.id, prefabs: !section.prefabs }] });
+                      }}
+                    >
+                      <PrefabsIcon />
+                    </button>
+                  </>
                 )}
                 <button
                   type="button"
@@ -920,21 +1098,20 @@ export function VariablesPage({
                   <BinIcon />
                 </button>
               </div>
-              <table className="vp-table">
+              {section.prefabs && <SectionPrefabs {...prefabs} />}
+              <table className="vp-table" data-cases={cases.length > 0 ? cases.length : undefined}>
                 <thead>
                   <tr>
-                    <th scope="col" className="vp-col-name">
-                      Name
-                    </th>
-                    <th scope="col" className="vp-col-value">
-                      Value or formula
-                    </th>
-                    <th scope="col" className="vp-col-result">
-                      Result
-                    </th>
-                    <th scope="col" className="vp-col-note">
-                      Note
-                    </th>
+                    {columns.map((column) => (
+                      <th
+                        key={column}
+                        scope="col"
+                        className={columnClass(column)}
+                        data-in-use={inUse(column, cases)}
+                      >
+                        {columnWords(column, cases)}
+                      </th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody
@@ -956,7 +1133,7 @@ export function VariablesPage({
                           aria-hidden="true"
                           style={{ height: span.gap }}
                         >
-                          <td colSpan={4} />
+                          <td colSpan={columns.length} />
                         </tr>
                       );
                     }
@@ -979,18 +1156,18 @@ export function VariablesPage({
                         data-id={line.id}
                         data-line={line.line ?? line.name}
                         data-dragging={dragged?.kind === 'line' && dragged.id === line.id}
-                        onDragOver={dragged?.kind === 'line' ? allowDrop : undefined}
+                        onDragOver={dragged?.kind === 'line' && !isCopy ? allowDrop : undefined}
                         onDrop={(event) => {
                           event.preventDefault();
 
-                          if (dragged?.kind === 'line') {
+                          if (dragged?.kind === 'line' && !isCopy) {
                             dropLine(dragged.id, section, line.id);
                           }
 
                           setDragged(undefined);
                         }}
                       >
-                        {COLUMNS.map((column, at) => {
+                        {columns.map((column, at) => {
                           const here = cursor.row === row && cursor.column === at;
                           const edit =
                             editing?.id === line.id && editing.column === column
@@ -1003,9 +1180,10 @@ export function VariablesPage({
                               key={column}
                               scope={column === 'name' ? 'row' : undefined}
                               role="gridcell"
-                              className={`vp-cell vp-col-${column}`}
+                              className={`vp-cell ${columnClass(column)}`}
                               data-cursor={here}
                               data-column={column}
+                              data-in-use={inUse(column, cases)}
                               onPointerDown={() => {
                                 if (!edit) {
                                   setCursor({ row, column: at });
@@ -1016,7 +1194,7 @@ export function VariablesPage({
                                 startEdit(row, column);
                               }}
                             >
-                              {column === 'name' && (
+                              {column === 'name' && !isCopy && (
                                 <span
                                   className="vp-grip"
                                   draggable
@@ -1037,14 +1215,14 @@ export function VariablesPage({
                               {edit ? (
                                 <FormulaField
                                   value={edit.text}
-                                  names={column === 'value' ? names : []}
-                                  label={`${COLUMN_WORDS[column]} of ${line.line ?? line.name}`}
+                                  names={column === 'name' || column === 'note' ? [] : names}
+                                  label={`${columnWords(column, cases)} of ${line.line ?? line.name}`}
                                   autoFocus
                                   onChange={(text) => {
                                     setEditing({ ...edit, text });
 
-                                    if (column === 'value') {
-                                      tryInput(line.id, typedInput(line, text));
+                                    if (column !== 'name' && column !== 'note') {
+                                      tryInput(line.id, typedInput(line, text), caseOf(column));
                                     }
                                   }}
                                   onKey={(key, back) => {
@@ -1054,7 +1232,13 @@ export function VariablesPage({
                                       commit();
                                     } else {
                                       commit(
-                                        moveCursor({ row, column: at }, 'Tab', back, rows.length),
+                                        moveCursor(
+                                          { row, column: at },
+                                          'Tab',
+                                          back,
+                                          rows.length,
+                                          columns,
+                                        ),
                                       );
                                     }
                                   }}
@@ -1063,7 +1247,9 @@ export function VariablesPage({
                                 <CellView
                                   column={column}
                                   line={line}
-                                  result={trial.get(line.id) ?? line.result}
+                                  of={cases.find((one) => one.id === caseOf(column))}
+                                  withCases={cases.length > 0}
+                                  result={resultIn(line, column, cases, trial, trialIn)}
                                 />
                               )}
                             </Cell>
@@ -1074,13 +1260,14 @@ export function VariablesPage({
                   })}
                   {addingIn(section.id).map((line) => (
                     <tr key={`adding-${String(line.key)}`} className="vp-adding" aria-busy="true">
-                      <td colSpan={4}>
+                      <td colSpan={columns.length}>
                         <AddingView text={line.text} />
                       </td>
                     </tr>
                   ))}
                   <tr
                     className="vp-add-row"
+                    hidden={isCopy}
                     onDragOver={dragged?.kind === 'line' ? allowDrop : undefined}
                     onDrop={(event) => {
                       event.preventDefault();
@@ -1092,7 +1279,7 @@ export function VariablesPage({
                       setDragged(undefined);
                     }}
                   >
-                    <td colSpan={4}>
+                    <td colSpan={columns.length}>
                       <AddLine
                         names={names}
                         value={draftOf(section.id)}
@@ -1113,10 +1300,30 @@ export function VariablesPage({
             </section>
           );
         })}
-        <button type="button" className="vp-add-section" onClick={addSection}>
-          <PlusIcon />
-          <span>Add a section</span>
-        </button>
+        <div className="vp-foot">
+          <button type="button" className="vp-add-section" onClick={addSection}>
+            <PlusIcon />
+            <span>Add a section</span>
+          </button>
+          {hand.section && (
+            <button
+              type="button"
+              className="vp-add-section"
+              title={`A section here with its inputs and its results, whose formulas are those of ${hand.section.title}`}
+              onClick={() => {
+                const of = hand.section;
+
+                if (of) {
+                  hand.take(undefined);
+                  void save({ sections: [{ page: page.id, copyOf: of.id }] });
+                }
+              }}
+            >
+              <PlaceIcon />
+              <span>Place {hand.section.title || 'the calculation'} here</span>
+            </button>
+          )}
+        </div>
       </div>
       <div className="vp-inspector">
         <PageCheck lines={rows.map((row) => row.line)} onGo={onGo} />
@@ -1132,6 +1339,9 @@ export function VariablesPage({
               onUnit={(id, unit) => {
                 void save({ lines: [{ id, unit }] });
               }}
+              onChange={(change) => {
+                void save({ lines: [change] });
+              }}
               onSelectUses={onSelectUses}
             />
           )
@@ -1143,12 +1353,41 @@ export function VariablesPage({
   );
 }
 
-const COLUMN_WORDS: Readonly<Record<Column, string>> = {
+const COLUMN_WORDS: Readonly<Record<string, string>> = {
   name: 'Name',
   value: 'Value or formula',
   result: 'Result',
   note: 'Note',
 };
+
+// A column's title: its case's name
+const columnWords = (column: Column, cases: readonly PageCase[]): string =>
+  COLUMN_WORDS[column] ?? cases.find(({ id }) => id === caseOf(column))?.name ?? '';
+
+const columnClass = (column: Column): string =>
+  caseOf(column) === undefined ? `vp-col-${column}` : 'vp-col-case';
+
+// Whether a column is the case in use, left out for one that is of no case
+const inUse = (column: Column, cases: readonly PageCase[]): boolean | undefined =>
+  cases.find(({ id }) => id === caseOf(column))?.inUse;
+
+// A line's result in a column: a trial's of that case, else the one kept
+function resultIn(
+  line: Variable,
+  column: Column,
+  cases: readonly PageCase[],
+  trial: ReadonlyMap<number, LineResult>,
+  trialIn: number | undefined,
+): LineResult | undefined {
+  const id = caseOf(column);
+  const other = id !== undefined && inUse(column, cases) === false ? id : undefined;
+
+  return (
+    (trialIn === other ? trial.get(line.id) : undefined) ??
+    (other === undefined ? undefined : line.cases?.[String(other)]?.result) ??
+    line.result
+  );
+}
 
 /**
  * AddLine
@@ -1214,31 +1453,66 @@ function AddingView({ text }: { text: string }): ReactElement {
 /**
  * CellView
  *
- * Args:    column: the cell's; line: its line; result: its result, tried or kept
+ * Args:    column: the cell's; line: its line; of: the case of the column; withCases: whether the page has
+ *          some, a formula being then read under its name; result: its result, tried or kept
  * Returns: what the cell shows when it is not being changed
  */
 function CellView({
   column,
   line,
+  of,
+  withCases,
   result,
 }: {
   column: Column;
   line: Variable;
+  of: PageCase | undefined;
+  withCases: boolean;
   result: LineResult | undefined;
 }): ReactElement | null {
   switch (column) {
     case 'name':
-      return <span className="vp-name-text">{line.line ?? line.name}</span>;
+      return (
+        <>
+          <span className="vp-name-text">{line.line ?? line.name}</span>
+          {withCases && line.formula !== undefined && <FormulaText formula={line.formula} />}
+        </>
+      );
     case 'note':
       return line.note ? <span className="vp-note">{line.note}</span> : null;
     case 'result':
       return <ResultView line={line} result={result} />;
     case 'value':
       return <ValueView line={line} />;
+    default:
+      // A case: the value it gives, or what the formula gives in it
+      return line.formula === undefined ? (
+        <ValueView line={line} input={of && caseInput(line, of)} />
+      ) : (
+        <ResultView line={line} result={result} />
+      );
   }
 }
 
-function ValueView({ line }: { line: Variable }): ReactElement {
+// A formula, its names in blue
+function FormulaText({ formula }: { formula: string }): ReactElement {
+  return (
+    <span className="vp-formula">
+      {formulaTokens(formula).map((token, at) =>
+        token.name ? (
+          <span key={at} className="vp-ref">
+            {token.text}
+          </span>
+        ) : (
+          token.text
+        ),
+      )}
+    </span>
+  );
+}
+
+// A line's value or formula; input: its value in a case, as its cell takes it
+function ValueView({ line, input }: { line: Variable; input?: string | undefined }): ReactElement {
   if (line.kind === 'colour') {
     return (
       <span className="vp-colour">
@@ -1270,25 +1544,19 @@ function ValueView({ line }: { line: Variable }): ReactElement {
   }
 
   if (line.formula !== undefined) {
-    return (
-      <span className="vp-formula">
-        {formulaTokens(line.formula).map((token, at) =>
-          token.name ? (
-            <span key={at} className="vp-ref">
-              {token.text}
-            </span>
-          ) : (
-            token.text
-          ),
-        )}
-      </span>
-    );
+    return <FormulaText formula={line.formula} />;
   }
+
+  const [number = '0', ...unit] = (input ?? inputOf(line)).split(' ');
 
   return (
     <span className="vp-given">
-      <span className="vp-box">{String(line.number ?? 0)}</span>
-      {line.unit && <span className="vp-unit">{line.unit}</span>}
+      <span className="vp-box">{number}</span>
+      {(unit.length > 0 || line.tolerance !== undefined) && (
+        <span className="vp-unit">
+          {[...unit, ...(line.tolerance === undefined ? [] : [`± ${line.tolerance}`])].join(' ')}
+        </span>
+      )}
     </span>
   );
 }
@@ -1321,7 +1589,7 @@ function ResultView({
           ? `False: ${String(failing)} of ${String(result.cases)}`
           : 'False');
     return (
-      <span className="vp-test" data-holds={result.test}>
+      <span className="vp-test" data-holds={result.test} data-verdict={result.verdict}>
         {words}
       </span>
     );
@@ -1332,7 +1600,49 @@ function ResultView({
     return null;
   }
 
-  return <strong className="vp-result">{result.text}</strong>;
+  const range = rangeWords(result);
+
+  return (
+    <>
+      <strong className="vp-result">{result.text}</strong>
+      {range && <small className="vp-range">{range}</small>}
+    </>
+  );
+}
+
+function DiamondIcon(): ReactElement {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M12 3l9 9-9 9-9-9z" />
+    </svg>
+  );
+}
+
+// Four tiles, one a diamond: the prefabs
+function PrefabsIcon(): ReactElement {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M4 4h6v6H4zM4 14h6v6H4zM14 14h6v6h-6zM17 3l4 4-4 4-4-4z" />
+    </svg>
+  );
 }
 
 function GripIcon(): ReactElement {

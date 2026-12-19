@@ -7,11 +7,21 @@
 /** The columns of a section, in order. */
 export const COLUMNS = ['name', 'value', 'result', 'note'] as const;
 
-/** A column. */
-export type Column = (typeof COLUMNS)[number];
+/** A column: a page with cases has one a case in place of the value and the result. */
+export type Column = (typeof COLUMNS)[number] | `case:${number}`;
 
 /** The columns a person types in: the result is calculated. */
-export const EDITABLE: ReadonlySet<Column> = new Set(['name', 'value', 'note']);
+export const editable = (column: Column): boolean => column !== 'result';
+
+/** The columns of a page with cases, by their ids; COLUMNS without any. */
+export const columnsOf = (cases: readonly number[]): readonly Column[] =>
+  cases.length === 0
+    ? COLUMNS
+    : ['name', ...cases.map((id): Column => `case:${String(id) as `${number}`}`), 'note'];
+
+/** The case of a column, undefined for one that is of none. */
+export const caseOf = (column: Column): number | undefined =>
+  column.startsWith('case:') ? Number(column.slice('case:'.length)) : undefined;
 
 /**
  * Cursor
@@ -28,7 +38,8 @@ export interface Cursor {
  * moveCursor
  *
  * Args:    cursor: where it is; key: the key pressed (ArrowUp, ArrowDown, ArrowLeft, ArrowRight,
- *          Tab, Home, End); back: Shift held with Tab; rows: how many rows the page has
+ *          Tab, Home, End); back: Shift held with Tab; rows: how many rows the page has; columns:
+ *          the page's
  * Returns: where it goes, within the page; undefined for a key that does not move it
  * Purpose: the arrows go between the cells, Tab to the next editable one and on to the next row
  */
@@ -37,8 +48,9 @@ export function moveCursor(
   key: string,
   back: boolean,
   rows: number,
+  columns: readonly Column[] = COLUMNS,
 ): Cursor | undefined {
-  const last = COLUMNS.length - 1;
+  const last = columns.length - 1;
   const row = (value: number): number => Math.max(0, Math.min(rows - 1, value));
 
   switch (key) {
@@ -68,7 +80,7 @@ export function moveCursor(
           column = last;
           at -= 1;
         }
-      } while (!EDITABLE.has(COLUMNS[column] ?? 'result'));
+      } while (!editable(columns[column] ?? 'result'));
 
       return at < 0 || at >= rows ? cursor : { row: at, column };
     }
@@ -242,6 +254,11 @@ export function proposals(text: string, caret: number, names: readonly string[])
         ? none
         : { words: several.slice(0, 8), start: back, end: caret };
     }
+  }
+
+  // The word after a number is its unit: "0.5 s" is no function
+  if (/(^|[^\p{L}\p{N}_.])[0-9.,]+\s*$/u.test(text.slice(0, start))) {
+    return none;
   }
 
   const lower = word.toLowerCase();

@@ -36,6 +36,7 @@ import { MAX_DEPTH } from './clips.js';
 import { bricksMeeting, framesMeeting, topRankAt, type Met } from './hit-test.js';
 import type { LayoutBox } from '@applied/contracts/layout';
 import { type LayoutParent, Layouts, type LayoutWorld } from './layouts.js';
+import { boardArrows } from './lines.js';
 import { keyOf, type LiveLayer } from './live-layer.js';
 import { followed, PrefabParts, touchedMask } from './prefab-parts.js';
 import type { Measure } from './text-layout.js';
@@ -154,6 +155,8 @@ export class BoardEditor {
   private readonly laid = new Map<string, Under>();
   // The ids the API gave the bricks created here, by their references
   private readonly identified = new Map<string, number>();
+  // The arrows' by the reference each was created by, kept once the live layer dropped it
+  private readonly arrowIds = new Map<string, number>();
   // And the references they were created by, by their ids
   private readonly references = new Map<number, string>();
   // The arrows' states before their first change not saved yet (none: created here)
@@ -242,6 +245,7 @@ export class BoardEditor {
         arrowChangeOf: (key) => this.arrowChangeOf(key),
         partOf: (key) => this.prefabs.pendingOf(key),
         linksOf: (key) => this.prefabs.linksOf(key),
+        arrowFrom: (key) => this.arrowsFrom.get(key),
         saved: (keys, seq, ids) => {
           this.lost = false;
           this.saved(keys, seq, ids);
@@ -965,6 +969,32 @@ export class BoardEditor {
     return root ? touchedMask(was, now, link.root === id, root, root) : 0;
   }
 
+  // The arrows created from one that carried a value, by their reference
+  private readonly arrowsFrom = new Map<string, number>();
+
+  /** An arrow created from another: what that one carried of its own is taken with it. */
+  carryArrow(from: number | undefined, to: string): void {
+    if (from !== undefined && boardArrows.knew(from)) {
+      this.arrowsFrom.set(to, from);
+    }
+  }
+
+  /**
+   * label
+   *
+   * Args:    key: an arrow's; text: the label the server wrote, or tries; seq: the change's number
+   * Purpose: shown at once, before the page's next reading of the board
+   */
+  label(key: string, text: string, seq = 0): void {
+    const entry = this.arrows.get(key);
+
+    if (entry?.fields && entry.fields.text !== text) {
+      this.arrows.put(key, entry.id, { ...entry.fields, text }, seq);
+      this.touch(key);
+      this.onChange();
+    }
+  }
+
   /**
    * carryPart
    *
@@ -973,7 +1003,13 @@ export class BoardEditor {
    *          its links again
    */
   carryPart(from: string, to: string): void {
+    if (isArrowKey(from)) {
+      this.carryArrow(this.arrowIdOf(from), to);
+      return;
+    }
+
     const id = this.idOf(from);
+
     const source =
       this.prefabs.sourceOf(from, id) ??
       (id === undefined ? undefined : this.prefabs.formerLinkOf(id)?.source);
@@ -1375,6 +1411,17 @@ export class BoardEditor {
    */
   idOf(key: string): number | undefined {
     return key.startsWith('#') ? Number(key.slice(1)) : this.identified.get(key);
+  }
+
+  /** An arrow's saved id, by any of its keys; undefined before it is saved, or for a brick's key. */
+  arrowIdOf(key: string): number | undefined {
+    if (!isArrowKey(key)) {
+      return undefined;
+    }
+
+    return key.startsWith('a#')
+      ? Number(key.slice(2))
+      : (this.arrows.get(key)?.id ?? this.arrowIds.get(key));
   }
 
   /** Sends nothing more (the page goes). */
@@ -1892,6 +1939,7 @@ export class BoardEditor {
       if (arrow) {
         if (created !== undefined) {
           this.arrows.identify(key, created);
+          this.arrowIds.set(key, created);
         }
 
         arrow.seq = Math.max(arrow.seq, seq);

@@ -67,7 +67,8 @@ export function FormulaField({
   const [closed, setClosed] = useState(false);
   const list = useId();
   const proposal = proposals(value, caret, names);
-  const open = !closed && proposal.words.length > 0;
+  const [focused, setFocused] = useState(false);
+  const open = focused && !closed && proposal.words.length > 0;
 
   const under = useRef<HTMLSpanElement>(null);
   const put = (next: { text: string; caret: number }): void => {
@@ -146,6 +147,8 @@ export function FormulaField({
         data-testid={testId}
         autoFocus={autoFocus}
         onFocus={(event) => {
+          setFocused(true);
+
           if (autoFocus && selectOnFocus !== false) {
             event.currentTarget.select();
           }
@@ -166,6 +169,7 @@ export function FormulaField({
           }
         }}
         onBlur={() => {
+          setFocused(false);
           setClosed(true);
         }}
       />

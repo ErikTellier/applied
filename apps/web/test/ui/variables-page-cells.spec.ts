@@ -5,6 +5,8 @@ import {
   applyProposal,
   formulaTokens,
   linesText,
+  caseOf,
+  columnsOf,
   moveCursor,
   proposals,
   readPasted,
@@ -24,6 +26,18 @@ describe('refusalWords', () => {
   it('leaves a unit or a name first as it is written', () => {
     expect(refusalWords('variables[0]: unit: km/h2 is not a unit')).toBe('km/h2 is not a unit');
     expect(refusalWords('variables[0]: unit: mm2x is not a unit')).toBe('mm2x is not a unit');
+  });
+});
+
+describe('columnsOf', () => {
+  it('has one column a case in place of the value and the result', () => {
+    const columns = columnsOf([4, 9]);
+    expect(columns).toEqual(['name', 'case:4', 'case:9', 'note']);
+    expect(columns.map(caseOf)).toEqual([undefined, 4, 9, undefined]);
+    expect(moveCursor({ row: 0, column: 3 }, 'Tab', false, 2, columns)).toEqual({
+      row: 1,
+      column: 0,
+    });
   });
 });
 
@@ -79,6 +93,11 @@ describe('formulaTokens', () => {
 });
 
 describe('proposals', () => {
+  it('proposes nothing for the unit after a number', () => {
+    expect(proposals('0.5 s', 5, ['speed']).words).toEqual([]);
+    expect(proposals('= 2 * s', 7, ['speed']).words[0]).toBe('speed');
+  });
+
   const names = ['Vs', 'Vf', 'If', 'fc'];
 
   it('proposes the names, then the functions, that begin with the word typed', () => {

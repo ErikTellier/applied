@@ -10,14 +10,18 @@ import type { BrickFields } from '@applied/contracts/change';
 import {
   saveBlocks,
   tryBlocks,
+  type ArrowFace,
   type BlockChange,
   type BlockFace,
   type BlockState,
   type Tried,
 } from '../api/blocks.js';
+import type { VariableSection } from '../api/lines.js';
 import type { LineBlock, Variable, VariableChange } from '../api/variables.js';
+import { arrowKeyOf, isArrowKey } from './arrows.js';
 import type { Undoable } from './history.js';
-import { boardSections, inputOf } from './lines.js';
+import { firstLine } from './first-line.js';
+import { boardArrows, boardSections, inputOf, keepLines } from './lines.js';
 import { keyOf } from './live-layer.js';
 import { boardVariables } from './variables.js';
 
@@ -28,7 +32,8 @@ export const NEW_LINE = -1;
  * BlockDraft
  *
  * Usage:  the block being typed: its brick's key, the line it shows (none for a new one), its name and
- * its value or formula as typed, and the brick's text before.
+ * its value or formula as typed, and the brick's text before. Of a copy of a calculation: its section,
+ * and the inputs typed, by their lines.
  */
 export interface BlockDraft {
   key: string;
@@ -36,6 +41,7 @@ export interface BlockDraft {
   name: string;
   input: string;
   was: { text: string; rich: boolean };
+  copy?: { section: VariableSection; inputs: Record<string, string> };
 }
 
 /**
@@ -43,7 +49,8 @@ export interface BlockDraft {
  *
  * Usage:  what the blocks need of the board: the page shown, a brick's fields, its id once saved and its
  * key as it is known now; a brick shown otherwise than it is saved, and kept drawn so (hold, release); the
- * history, and whether its last step drew a brick; a brick deleted, or given a text; the brick under a point of the window;
+ * history, and whether its last step drew a brick; a brick deleted, or given a text; an arrow's label, and
+ * one shown; a box drawn at a point of the board's element, selected; the brick under a point of the window;
  * the bricks selected; a line shown, wherever it is; a line no block here shows changed; a message shown;
  * the open text closed.
  */
@@ -57,16 +64,25 @@ export interface BlocksHost {
   madeLast: (key: string) => boolean;
   remove: (key: string) => void;
   write: (key: string, text: string) => void;
+  labelOf: (key: string) => string | undefined;
+  label: (key: string, text: string, seq?: number) => void;
+  draw: (point: { x: number; y: number }) => string | undefined;
   hold: (key: string) => void;
   release: (key: string) => void;
   refresh: () => void;
   at: (clientX: number, clientY: number) => string | undefined;
   selected: () => readonly string[];
+  select: (key: string) => void;
+  endsOf: (key: string) => { from: number | undefined; to: number | undefined } | undefined;
   go: (line: Variable) => void;
   saveLine: (change: VariableChange) => Promise<void>;
   notice: (message: string) => void;
   close: () => void;
 }
+
+// What a block or an arrow is to the server: its id, under the one or the other
+const named = (key: string | undefined, id: number): { brick: number } | { arrow: number } =>
+  key !== undefined && isArrowKey(key) ? { arrow: id } : { brick: id };
 
 // How long a brick just drawn is waited for until the server numbers it
 const SAVE_WAIT_MS = 15_000;
@@ -96,6 +112,21 @@ export function lineOfBrick(
 
   return undefined;
 }
+
+/**
+ * copyLines
+ *
+ * Args:    section: a copy of a calculation, or the calculation; part: the inputs, the results
+ * Returns: its lines of that part, in their order
+ */
+export const copyLines = (
+  section: number,
+  part: Variable['part'],
+  lines: readonly Variable[] = boardVariables.all(),
+): Variable[] =>
+  lines
+    .filter((line) => line.section === section && line.part === part)
+    .sort((a, b) => a.ord - b.ord || a.id - b.id);
 
 /**
  * freeBlockName
@@ -140,6 +171,10 @@ export class BlockDesk {
   private next: (() => void) | undefined;
   // What the bricks a trial shows otherwise were, by key
   private readonly tried = new Map<string, Partial<BrickFields>>();
+  // And the labels of the arrows
+  private readonly triedLabels = new Map<string, string>();
+  /** The calculation in hand: a copy of it is placed by each press on the board, until Escape. */
+  placing: VariableSection | undefined;
 
   constructor(private readonly host: BlocksHost) {}
 
@@ -170,6 +205,28 @@ export class BlockDesk {
     const keys = this.host.selected();
     return keys.length === 1 ? keys[0] : undefined;
   }
+
+  /** An object of the board selected alone. */
+  select(key: string): void {
+    this.host.select(key);
+  }
+
+  /** The bricks an arrow goes from and to, by their ids. */
+  readonly ends = (
+    arrow: number,
+  ): { from: number | undefined; to: number | undefined } | undefined =>
+    this.host.endsOf(arrowKeyOf(arrow));
+
+  /** What a brick is called: its copy's name, its line's, else its first words. */
+  readonly titleOf = (id: number | undefined): string => {
+    const copy = boardSections.ofBrick(id);
+    const line = lineOfBrick(id)?.line;
+    const text = id === undefined ? '' : (this.host.fieldsOf(keyOf(id))?.text ?? '');
+    return copy?.title ?? line?.line ?? line?.name ?? (firstLine(text).trim() || 'a block');
+  };
+
+  /** The calculation in hand, for a component (useSyncExternalStore). */
+  readonly inHand = (): VariableSection | undefined => this.placing;
 
   /** A brick's id, undefined while it is not saved. */
   idOf(key: string): number | undefined {
@@ -203,9 +260,57 @@ export class BlockDesk {
     }
   }
 
+  /** A calculation taken in hand, or none. */
+  startPlacing(section: VariableSection | undefined): void {
+    this.placing = section;
+    this.tell();
+  }
+
+  /** A press on the board with a calculation in hand: a box there, showing a copy of it. */
+  placeAt(point: { x: number; y: number }): void {
+    const of = this.placing;
+    const key = of && this.host.draw(point);
+
+    if (of && key !== undefined) {
+      void this.set([{ key, change: { calculation: of.id, was: { text: '', rich: false } } }]);
+    }
+  }
+
+  /** The copy of a calculation a brick shows. */
+  copyOf(key: string): VariableSection | undefined {
+    return isArrowKey(key) ? undefined : boardSections.ofBrick(this.host.idOf(key));
+  }
+
+  /** Whether an arrow's label is not only a text: it carries a value, or "=" is typed in it. */
+  carries(key: string, typed = ''): boolean {
+    return typed.startsWith('=') || boardArrows.byId(this.host.idOf(key)) !== undefined;
+  }
+
+  /** What an arrow's label is changed from: its formula, or its text. */
+  labelInput(key: string): string | undefined {
+    const line = boardArrows.byId(this.host.idOf(key))?.line;
+    const formula = line === undefined ? undefined : boardVariables.byId(line);
+    return formula ? `= ${inputOf(formula).replace(/^=\s*/u, '')}` : undefined;
+  }
+
+  /**
+   * label
+   *
+   * Args:    key: an arrow's; typed: what its label was given; was: what it was changed from
+   * Purpose: "=" first makes its formula; any other text is written by hand, and nothing at all shows
+   *          the value it is given again
+   */
+  label(key: string, typed: string, was: string): void {
+    const text = typed.trim();
+
+    if (text !== was.trim() && text !== '=') {
+      void this.set([{ key, change: text.startsWith('=') ? { input: text } : { text } }]);
+    }
+  }
+
   /** The line a brick's block shows. */
   of(key: string): { line: Variable; block: LineBlock } | undefined {
-    return lineOfBrick(this.host.idOf(key));
+    return isArrowKey(key) ? undefined : lineOfBrick(this.host.idOf(key));
   }
 
   /**
@@ -216,7 +321,23 @@ export class BlockDesk {
    */
   open(key: string, typed?: string): boolean {
     const known = this.of(key);
+    const copy = this.copyOf(key);
     const fields = this.host.fieldsOf(key);
+
+    // A copy's text is the calculation's: what is typed over it is its name and its inputs
+    if (copy && fields) {
+      const { text, rich = false } = fields;
+      this.draft = {
+        key,
+        line: undefined,
+        name: copy.title,
+        input: '',
+        was: { text, rich },
+        copy: { section: copy, inputs: {} },
+      };
+      this.tell();
+      return true;
+    }
 
     if (!fields || (!known && (typed === undefined || !this.ready)) || !mayCalculate(fields)) {
       return false;
@@ -242,7 +363,7 @@ export class BlockDesk {
   }
 
   /** What is typed in the block's editor, kept for when it closes. */
-  type(change: Partial<Pick<BlockDraft, 'name' | 'input'>>): void {
+  type(change: Partial<Pick<BlockDraft, 'name' | 'input' | 'copy'>>): void {
     if (this.draft) {
       this.draft = { ...this.draft, ...change };
       this.tell();
@@ -254,7 +375,7 @@ export class BlockDesk {
     const draft = this.draft;
 
     // "=" alone in a free text made for it: empty again, so that it goes as it closes
-    if (draft && !draft.line && emptied(draft)) {
+    if (draft && !draft.copy && !draft.line && emptied(draft)) {
       this.host.show(draft.key, draft.was);
     }
 
@@ -289,6 +410,28 @@ export class BlockDesk {
     const input = draft.input.trim();
     const name = draft.name.trim();
     const empty = emptied(draft);
+
+    if (draft.copy) {
+      const { section, inputs } = draft.copy;
+      const changed = Object.entries(inputs).filter(([id, typed]) => {
+        const known = boardVariables.byId(Number(id));
+        return typed.trim() !== '' && known !== undefined && typed.trim() !== inputOf(known);
+      });
+
+      if (changed.length > 0 || (name !== '' && name !== section.title)) {
+        void this.set([
+          {
+            key,
+            change: {
+              ...(name === '' || name === section.title ? {} : { name }),
+              ...(changed.length === 0 ? {} : { inputs: Object.fromEntries(changed) }),
+            },
+          },
+        ]);
+      }
+
+      return;
+    }
 
     if (!line) {
       if (empty) {
@@ -326,14 +469,14 @@ export class BlockDesk {
   /**
    * set
    *
-   * Args:    blocks: bricks' keys, each with its change
+   * Args:    blocks: bricks' or arrows' keys, each with its change
    * Returns: once the server answered, whether it kept them; a refusal is said on the board and changes
    *          nothing
    * Purpose: one step of the page's history, whatever the number of blocks. A block made with the brick
    *          just drawn is the same step: undone with it, and given back with it
    */
   async set(
-    blocks: readonly { key: string; change: Omit<BlockChange, 'brick'> }[],
+    blocks: readonly { key: string; change: Omit<BlockChange, 'brick' | 'arrow'> }[],
   ): Promise<boolean> {
     let made: { before: BlockState[]; after: BlockState[] } | undefined;
     const keys = blocks.map(({ key }) => key);
@@ -341,8 +484,8 @@ export class BlockDesk {
       const ids = await Promise.all(keys.map((key) => this.saved(key)));
       made = await this.send(
         blocks.flatMap(({ change }, at) => {
-          const brick = ids[at];
-          return brick === undefined ? [] : [{ ...change, brick }];
+          const id = ids[at];
+          return id === undefined ? [] : [{ ...change, ...named(keys[at], id) }];
         }),
       );
     });
@@ -353,8 +496,8 @@ export class BlockDesk {
         const ids = await Promise.all(keys.map((key) => this.saved(this.host.resolve(key))));
         await this.send(
           states.flatMap((state, at) => {
-            const brick = ids[at];
-            return brick === undefined ? [] : [{ ...state, brick }];
+            const id = ids[at];
+            return id === undefined ? [] : [{ state: state.state, ...named(keys[at], id) }];
           }),
         );
       }).catch(this.refused);
@@ -362,7 +505,8 @@ export class BlockDesk {
     const [first] = blocks;
     const withBrick =
       blocks.length === 1 &&
-      first?.change.input !== undefined &&
+      (first?.change.input !== undefined || first?.change.calculation !== undefined) &&
+      !isArrowKey(first.key) &&
       !this.of(first.key) &&
       this.host.madeLast(first.key);
 
@@ -376,9 +520,9 @@ export class BlockDesk {
     } catch (error) {
       for (const { key, change } of blocks) {
         // What was typed is not lost: it stays as a text
-        if (change.was) {
+        if (change.was && change.input !== undefined) {
           this.host.show(key, change.was);
-          this.host.write(key, change.input ?? '');
+          this.host.write(key, change.input);
         }
       }
 
@@ -392,10 +536,14 @@ export class BlockDesk {
     this.host.notice(words.replace(/^blocks\[\d+\]: /u, ''));
   };
 
-  /** Shows what the server wrote on bricks, before the page's next reading of the board. */
-  shown(faces: readonly BlockFace[], seq?: number): void {
+  /** Shows what the server wrote on bricks and arrows, before the page's next reading of the board. */
+  shown(faces: readonly BlockFace[], labels: readonly ArrowFace[], seq?: number): void {
     for (const { brick, ...face } of faces) {
       this.host.show(keyOf(brick), face, seq);
+    }
+
+    for (const { arrow, text } of labels) {
+      this.host.label(arrowKeyOf(arrow), text, seq);
     }
   }
 
@@ -429,6 +577,17 @@ export class BlockDesk {
                 }
 
                 this.host.show(key, { ...face, rich: true });
+              }
+
+              for (const { arrow, text } of tried.labels) {
+                const key = arrowKeyOf(arrow);
+                const was = this.host.labelOf(key);
+
+                if (was !== undefined && !this.triedLabels.has(key)) {
+                  this.triedLabels.set(key, was);
+                }
+
+                this.host.label(key, text);
               }
             }
 
@@ -465,6 +624,8 @@ export class BlockDesk {
    */
   async settle(kept: boolean | Promise<boolean>): Promise<void> {
     const tried = [...this.tried];
+    const labels = [...this.triedLabels];
+    this.triedLabels.clear();
     this.over = true;
     this.next = undefined;
     this.tried.clear();
@@ -476,6 +637,10 @@ export class BlockDesk {
       }
 
       this.host.release(key);
+    }
+
+    for (const [key, text] of stays ? [] : labels) {
+      this.host.label(key, text);
     }
   }
 
@@ -497,6 +662,16 @@ export class BlockDesk {
     }
 
     const brick = line.blocks?.[0]?.brick;
+    // A copy's input is its block's to change
+    const copy = line.section === undefined ? undefined : boardSections.byId(line.section);
+
+    if (copy?.copyOf !== undefined && copy.brick !== undefined) {
+      void this.settle(
+        this.set([{ key: keyOf(copy.brick), change: { inputs: { [line.id]: input } } }]),
+      );
+      return;
+    }
+
     void this.settle(
       brick === undefined
         ? this.host.saveLine({ id: line.id, input }).then(
@@ -515,9 +690,8 @@ export class BlockDesk {
     blocks: readonly (BlockChange | BlockState)[],
   ): Promise<{ before: BlockState[]; after: BlockState[] }> {
     const saved = await saveBlocks(blocks);
-    boardVariables.set(saved.variables);
-    boardSections.set(saved.sections);
-    this.shown(saved.changed, saved.seq);
+    keepLines(saved);
+    this.shown(saved.changed, saved.labels, saved.seq);
     this.host.refresh();
     return saved;
   }

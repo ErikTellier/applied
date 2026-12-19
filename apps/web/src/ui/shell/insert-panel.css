@@ -322,6 +322,10 @@
   background: var(--color-accent-soft);
 }
 
+.prefab-diamond {
+  color: #7c3aed;
+}
+
 .prefab-picture {
   width: 100%;
   height: 72px;

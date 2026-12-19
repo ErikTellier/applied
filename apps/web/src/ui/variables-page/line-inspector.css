@@ -103,6 +103,159 @@
   color: #a11d1d;
 }
 
+.line-inspector-result[data-verdict='unsure'] {
+  background: #fff4dc;
+  color: #7a4a00;
+}
+
+.line-inspector-button {
+  align-self: flex-start;
+  width: auto;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.line-inspector-button:hover {
+  background: var(--color-segment);
+}
+
+.line-inspector-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.line-inspector-button[data-part='true'] {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: #fff;
+}
+
+.line-inspector-button:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+/* A field of a line: its name before it */
+.formula-field {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+
+.formula-field > span:first-child {
+  color: var(--color-muted);
+  overflow-wrap: anywhere;
+}
+
+.formula-field input:not([role]),
+.formula-field select {
+  width: 100%;
+  height: 28px;
+  box-sizing: border-box;
+  padding: 0 8px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: inherit;
+  font: inherit;
+}
+
+.formula-field input:focus-visible,
+.formula-field select:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -1px;
+}
+
+/* One where a value or a formula is typed reads as the others until it has the keyboard */
+.formula-field .vp-field input {
+  border-color: var(--color-line);
+}
+
+.formula-field .vp-field input:focus {
+  border-color: var(--color-accent);
+}
+
+/* Find a value: the question, then what was found */
+.find-value {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.find-value .formula-field {
+  grid-template-columns: 96px minmax(0, 1fr);
+}
+
+.find-value strong {
+  color: var(--color-text);
+}
+
+.find-range > span:last-child {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.find-found,
+.find-solution {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.find-found p {
+  margin: 0;
+}
+
+.find-uses {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* A calculation's formulas as a copy calculates them */
+.copy-formulas {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.copy-formulas li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 8px;
+}
+
+.copy-formulas li > span,
+.copy-formulas small {
+  grid-column: 1 / -1;
+  color: var(--color-muted);
+  overflow-wrap: anywhere;
+}
+
+.copy-formulas li > span {
+  order: 1;
+}
+
+.copy-formulas small {
+  order: 2;
+}
+
+.copy-formulas strong[data-error='true'] {
+  color: var(--color-danger);
+  font-weight: 400;
+}
+
 .line-inspector-error {
   margin: 0;
   color: var(--color-danger);

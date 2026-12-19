@@ -9,7 +9,14 @@ import {
 } from '@applied/contracts/change';
 import type { Rect } from '../board/rect.js';
 import { parseNotebook, type Notebook } from './notebook.js';
-import { parseSections, type VariableSection } from './lines.js';
+import {
+  parseArrowLines,
+  parseCases,
+  parseSections,
+  type ArrowLine,
+  type PageCase,
+  type VariableSection,
+} from './lines.js';
 import { parseVariables, type Variable } from './variables.js';
 
 declare global {
@@ -112,6 +119,10 @@ export interface BoardDescription {
   variables?: Variable[];
   // The variables pages' sections (docs/specs/variables-pages.md); none from an older API
   variableSections?: VariableSection[];
+  /** The arrows that carry a value and the variables pages' cases (docs/specs/formulas.md), none sent by
+   * a board without any. */
+  variableArrows?: ArrowLine[];
+  variableCases?: PageCase[];
   // The prefabs' revision (docs/specs/variables-and-prefabs.md, step 3): the page reads its
   // copies' links again when it moves; none from an older API
   prefabRev?: number;
@@ -288,13 +299,19 @@ export async function postChanges(
   changes: BoardChange[],
   parts?: Record<string, number>,
   links?: Record<string, number>,
+  arrows?: Record<string, number>,
 ): Promise<{ seq: number; ids: Record<string, number> }> {
   const response = await fetch(`/v1/board/${String(version)}/changes`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     // The bricks created as parts of a prefab's copies beside the changes, when there are some
     // (docs/specs/variables-and-prefabs.md, step 3)
-    body: JSON.stringify({ changes, ...(parts && { parts }), ...(links && { links }) }),
+    body: JSON.stringify({
+      changes,
+      ...(parts && { parts }),
+      ...(links && { links }),
+      ...(arrows && { arrows }),
+    }),
   });
 
   if (response.status >= 400 && response.status < 500) {
@@ -523,6 +540,10 @@ export function parseDescription(body: unknown): BoardDescription | null {
   const variables = parseVariables(body['variables']);
   const variableSections =
     body['variableSections'] === undefined ? undefined : parseSections(body['variableSections']);
+  const variableArrows =
+    body['variableArrows'] === undefined ? undefined : parseArrowLines(body['variableArrows']);
+  const variableCases =
+    body['variableCases'] === undefined ? undefined : parseCases(body['variableCases']);
 
   return {
     ...body,
@@ -535,6 +556,8 @@ export function parseDescription(body: unknown): BoardDescription | null {
     colours,
     variables,
     variableSections,
+    variableArrows,
+    variableCases,
   } as unknown as BoardDescription;
 }
 

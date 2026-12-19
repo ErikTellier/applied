@@ -35,6 +35,28 @@ describe('namesOn', () => {
       ['Arm.L', 1],
     ]);
   });
+
+  it("gives a copy's inputs and results by its name, and not its steps", () => {
+    const lines = [
+      line(1, 'Cables/out', 1, { line: 'out', section: 4, part: 'input' }),
+      line(2, 'Cables/rate', 1, { line: 'rate', section: 4, part: 'step' }),
+      line(3, 'Cables/machines', 1, { line: 'machines', section: 4, part: 'result' }),
+    ];
+    const copy = {
+      id: 4,
+      page: 1,
+      title: 'Cables',
+      ord: 0,
+      calculation: false,
+      prefabs: false,
+      copyOf: 2,
+    };
+
+    expect([...namesOn(1, lines, [{ id: 1, title: 'Factory' }], [copy]).keys()]).toEqual([
+      'Cables.out',
+      'Cables.machines',
+    ]);
+  });
 });
 
 describe('inked', () => {

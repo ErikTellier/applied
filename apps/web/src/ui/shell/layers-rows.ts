@@ -324,7 +324,8 @@ export class Layers {
       }
     };
 
-    if (!this.lists.has('')) {
+    // Not read yet, or read empty: no line of it would ask for its rows once there are some
+    if ((this.lists.get('')?.total ?? 0) === 0) {
       ask('', 0);
     }
 

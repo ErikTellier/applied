@@ -99,6 +99,16 @@
   color: #b42318;
 }
 
+/* An input of a copy of a calculation: its name before its value */
+.block-input {
+  display: grid;
+  grid-template-columns: minmax(48px, max-content) minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: #4b5563;
+}
+
 /* The selection's formula in the inspector */
 .formula-section {
   display: flex;
@@ -107,36 +117,6 @@
 
 .formula-section .line-inspector-section:last-child {
   border-bottom: 0;
-}
-
-.formula-field {
-  display: grid;
-  grid-template-columns: 56px minmax(0, 1fr);
-  align-items: center;
-  gap: 8px;
-}
-
-.formula-field > span:first-child {
-  color: var(--color-muted);
-}
-
-.formula-field input:not([role]),
-.formula-field select {
-  width: 100%;
-  height: 28px;
-  box-sizing: border-box;
-  padding: 0 8px;
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-sm);
-  background: var(--color-surface);
-  color: inherit;
-  font: inherit;
-}
-
-.formula-field input:focus-visible,
-.formula-field select:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: -1px;
 }
 
 /* The board's inspector centres its buttons: a name to go to reads as a line of text */

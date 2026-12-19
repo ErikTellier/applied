@@ -1,21 +1,27 @@
 // The formula of the block selected, in the inspector (docs/specs/formulas.md, items 19, 21, 22 and 24):
 // its name, its value or formula, what it gives, the parts the block shows, the slider of a value given,
 // what it reads and what reads it. On an object that is no such block: a value of the project to show in
-// it, and a test to watch it. A project without a line shows nothing here.
-import { useMemo, useState, useSyncExternalStore, type ReactElement } from 'react';
+// it, and a test to watch it. Of a copy of a calculation and of an arrow: copy-section.tsx. A project without
+// a line shows nothing here.
+import { useMemo, useSyncExternalStore, type ReactElement } from 'react';
 import { SHOWN_FORMULA, SHOWN_NAME, SHOWN_RESULT } from '../../api/blocks.js';
 import type { NotebookPage } from '../../api/notebook.js';
 import type { LineBlock, Variable } from '../../api/variables.js';
 import type { BlockDesk } from '../../board/blocks.js';
 import { namesOn } from '../../board/formula-names.js';
-import { inputOf } from '../../board/lines.js';
+import { isArrowKey } from '../../board/arrows.js';
+import { boardArrows, boardSections, inputOf } from '../../board/lines.js';
 import { boardVariables } from '../../board/variables.js';
 import { isVariablesPage } from '../../board/variables-home.js';
 import { Switch } from '../inspector/controls.js';
-import { FormulaField } from '../variables-page/formula-field.js';
+import { useSimplified } from '../shell/mode.js';
+import { FindValue } from '../variables-page/find-value.js';
 import { byId } from '../variables-page/line-deps.js';
 import { DependsOn, kindWords, Result, ShownIn, UsedBy } from '../variables-page/line-inspector.js';
+import { Tolerance } from '../variables-page/line-marks.js';
 import { TryRange } from '../variables-page/try-range.js';
+import { TypedField } from '../variables-page/typed-field.js';
+import { ArrowSection, CopySection } from './copy-section.js';
 import '../variables-page/line-inspector.css';
 import '../variables-page/variables-page.css';
 import './blocks.css';
@@ -44,11 +50,43 @@ const subscribeLines = (listener: () => void): (() => void) => boardVariables.su
 export function FormulaSection(props: FormulaSectionProps): ReactElement | null {
   const { desk, page, pages } = props;
   const lines = useSyncExternalStore(subscribeLines, () => boardVariables.all());
-  const names = useMemo(() => namesOn(page, lines, pages), [lines, page, pages]);
+  const sections = useSyncExternalStore(boardSections.subscribe, boardSections.get);
+  const arrows = useSyncExternalStore(boardArrows.subscribe, boardArrows.get);
+  const names = useMemo(
+    () => namesOn(page, lines, pages, sections),
+    [lines, page, pages, sections],
+  );
   const key = desk.selected();
 
   if (key === undefined || names.size === 0) {
     return null;
+  }
+
+  const own = { desk, brick: key, lines, names };
+
+  if (isArrowKey(key)) {
+    return (
+      <div key={key} className="formula-section" aria-label="Formula" role="group">
+        <ArrowSection {...own} carried={boardArrows.byId(desk.idOf(key))} />
+      </div>
+    );
+  }
+
+  const copy = desk.copyOf(key);
+
+  if (copy) {
+    return (
+      <div key={key} className="formula-section" aria-label="Formula" role="group">
+        <CopySection
+          {...own}
+          copy={copy}
+          sections={sections}
+          arrows={arrows}
+          ends={desk.ends}
+          titleOf={desk.titleOf}
+        />
+      </div>
+    );
   }
 
   const shown = desk.of(key);
@@ -89,6 +127,7 @@ function Shown({
   lines,
   names,
 }: PartProps & { line: Variable; block: LineBlock }): ReactElement {
+  const simplified = useSimplified();
   const known = useMemo(() => byId(lines), [lines]);
   const own = line.line ?? line.name;
   const name = (id: number): string => known.get(id)?.line ?? known.get(id)?.name ?? '?';
@@ -112,7 +151,7 @@ function Shown({
     <>
       <section className="line-inspector-section" aria-label={kindWords(line)}>
         <h3>{kindWords(line)}</h3>
-        <Typed
+        <TypedField
           key={`name-${own}`}
           label="Name"
           value={own}
@@ -120,7 +159,7 @@ function Shown({
             void desk.set([{ key: brick, change: { name: text } }]);
           }}
         />
-        <Typed
+        <TypedField
           key={`input-${inputOf(line)}`}
           label={calculated ? 'Formula' : 'Value'}
           value={inputOf(line)}
@@ -158,6 +197,27 @@ function Shown({
           set={part(SHOWN_RESULT)}
         />
       </section>
+      {line.kind === 'number' && !calculated && (
+        <Tolerance
+          line={line}
+          onSet={(tolerance) => {
+            desk.change({ id: line.id, tolerance });
+          }}
+        />
+      )}
+      {!simplified && line.kind === 'number' && calculated && (
+        <FindValue
+          line={line}
+          known={known}
+          onUse={(id, input) => {
+            const changed = boardVariables.byId(id);
+
+            if (changed) {
+              desk.give(changed, input, true);
+            }
+          }}
+        />
+      )}
       {(line.kind === 'number' || line.kind === 'test') && (
         <TryRange
           line={line}
@@ -260,71 +320,5 @@ function Follows({
         </label>
       )}
     </section>
-  );
-}
-
-// A field of the line, kept on Enter or when it is left; Escape gives it back
-function Typed({
-  label,
-  value,
-  names,
-  worthOf,
-  set,
-}: {
-  label: string;
-  value: string;
-  names?: readonly string[];
-  worthOf?: (word: string) => string | undefined;
-  set: (text: string) => void;
-}): ReactElement {
-  const [text, setText] = useState(value);
-  const keep = (): void => {
-    const typed = text.trim();
-
-    if (typed === '') {
-      setText(value);
-    } else if (typed !== value) {
-      set(typed);
-    }
-  };
-
-  return (
-    <div className="formula-field" onBlur={keep}>
-      <span aria-hidden="true">{label}</span>
-      {names ? (
-        <FormulaField
-          value={text}
-          names={names}
-          {...(worthOf ? { worthOf } : {})}
-          label={label}
-          onChange={setText}
-          onKey={(key) => {
-            if (key === 'Enter') {
-              keep();
-            } else if (key === 'Escape') {
-              setText(value);
-            }
-          }}
-        />
-      ) : (
-        <input
-          aria-label={label}
-          value={text}
-          spellCheck={false}
-          onChange={(event) => {
-            setText(event.target.value);
-          }}
-          onKeyDown={(event) => {
-            event.stopPropagation();
-
-            if (event.key === 'Enter') {
-              event.currentTarget.blur();
-            } else if (event.key === 'Escape') {
-              setText(value);
-            }
-          }}
-        />
-      )}
-    </div>
   );
 }

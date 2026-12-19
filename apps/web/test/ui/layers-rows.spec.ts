@@ -193,3 +193,13 @@ describe('where rows dragged go', () => {
     expect(slotPlaces(LAYOUT_COLUMN, undefined, undefined, 1)).toEqual([]);
   });
 });
+
+describe('a page read empty', () => {
+  it('asks for its rows again once the board changed', () => {
+    const lists = new Layers();
+    lists.take('', { total: 0, from: 0, rows: [] });
+    expect(lists.missing(0, 0)).toEqual([]);
+    lists.stale();
+    expect(lists.missing(0, 0)).toEqual([{ list: '', from: 0 }]);
+  });
+});

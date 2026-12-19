@@ -1,7 +1,16 @@
 // The blocks that calculate as the API gives and takes them (docs/specs/formulas.md, step 3): blocks made
 // from a formula, changed, or taken back to a state the server answered, and the trial that says what
 // they would show, nothing written.
-import { parseResult, parseSections, type LineResult, type VariableSection } from './lines.js';
+import {
+  parseArrowLines,
+  parseCases,
+  parseResult,
+  parseSections,
+  type ArrowLine,
+  type LineResult,
+  type PageCase,
+  type VariableSection,
+} from './lines.js';
 import { parseVariables, type Variable } from './variables.js';
 
 /** The parts a block shows, added: its name, its formula, its result. */
@@ -12,10 +21,12 @@ export const SHOWN_RESULT = 4;
 /**
  * BlockState
  *
- * Usage:  a block as the server keeps it for an undo: sent back as it was answered, never read here.
+ * Usage:  a block, or an arrow, as the server keeps it for an undo: sent back as it was answered, never
+ * read here.
  */
 export interface BlockState {
-  brick: number;
+  brick?: number;
+  arrow?: number;
   state: unknown;
 }
 
@@ -25,9 +36,16 @@ export interface BlockState {
  * Usage:  a change of a block: its value or formula as typed, its line's name, the unit its result is
  * shown in, the parts shown, a line that lives elsewhere shown, the test that watches the object (null
  * for none), or a block no more (`off`, its text then `text`). `was` is the text an undo gives back.
+ * A copy of a calculation is placed by its section (`calculation`), and has inputs of its own, by the
+ * ids of its lines. Of an arrow: the formula its label shows (`input`), a label written by hand (`text`,
+ * "" to show its value again), and the inputs it has for itself, by the calculation's lines, null for the
+ * block's.
  */
 export interface BlockChange {
-  brick: number;
+  brick?: number;
+  arrow?: number;
+  calculation?: number;
+  inputs?: Record<string, string | null>;
   input?: string;
   name?: string;
   unit?: string | null;
@@ -55,6 +73,16 @@ export interface BlockFace {
 }
 
 /**
+ * ArrowFace
+ *
+ * Usage:  the label an arrow shows.
+ */
+export interface ArrowFace {
+  arrow: number;
+  text: string;
+}
+
+/**
  * SavedBlocks
  *
  * Usage:  what a change of blocks answers: every variable and section, the blocks' states before and
@@ -63,9 +91,12 @@ export interface BlockFace {
 export interface SavedBlocks {
   variables: Variable[];
   sections: VariableSection[];
+  arrows: ArrowLine[];
+  cases: PageCase[];
   before: BlockState[];
   after: BlockState[];
   changed: BlockFace[];
+  labels: ArrowFace[];
   seq: number;
 }
 
@@ -121,9 +152,22 @@ function facesOf(value: unknown): BlockFace[] {
 
 const statesOf = (value: unknown): BlockState[] =>
   Array.isArray(value)
+    ? value.flatMap((entry): BlockState[] =>
+        !isRecord(entry)
+          ? []
+          : isInteger(entry['brick'])
+            ? [{ brick: entry['brick'], state: entry['state'] }]
+            : isInteger(entry['arrow'])
+              ? [{ arrow: entry['arrow'], state: entry['state'] }]
+              : [],
+      )
+    : [];
+
+const labelsOf = (value: unknown): ArrowFace[] =>
+  Array.isArray(value)
     ? value.flatMap((entry) =>
-        isRecord(entry) && isInteger(entry['brick'])
-          ? [{ brick: entry['brick'], state: entry['state'] }]
+        isRecord(entry) && isInteger(entry['arrow']) && typeof entry['text'] === 'string'
+          ? [{ arrow: entry['arrow'], text: entry['text'] }]
           : [],
       )
     : [];
@@ -142,9 +186,12 @@ export async function saveBlocks(
   return {
     variables: parseVariables(answer['variables']) ?? [],
     sections: parseSections(answer['sections']),
+    arrows: parseArrowLines(answer['arrows']),
+    cases: parseCases(answer['cases']),
     before: statesOf(answer['before']),
     after: statesOf(answer['after']),
     changed: facesOf(answer['changed']),
+    labels: labelsOf(answer['changedArrows']),
     seq: isInteger(answer['seq']) ? answer['seq'] : 0,
   };
 }
@@ -152,11 +199,12 @@ export async function saveBlocks(
 /**
  * Tried
  *
- * Usage:  a trial's answer: the results by line, and what the blocks that show them would show.
+ * Usage:  a trial's answer: the results by line, and what the blocks and the arrows that show them would.
  */
 export interface Tried {
   results: Map<number, LineResult>;
   blocks: BlockFace[];
+  labels: ArrowFace[];
 }
 
 /**
@@ -182,5 +230,9 @@ export async function tryBlocks(
     }
   }
 
-  return { results, blocks: facesOf(answer['blocks']) };
+  return {
+    results,
+    blocks: facesOf(answer['blocks']),
+    labels: labelsOf(answer['arrows']),
+  };
 }

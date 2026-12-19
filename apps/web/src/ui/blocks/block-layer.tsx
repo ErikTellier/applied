@@ -10,14 +10,17 @@ import {
   useState,
   useSyncExternalStore,
   type ReactElement,
+  type ReactNode,
+  type RefObject,
 } from 'react';
-import type { LineResult } from '../../api/lines.js';
+import type { LineResult, VariableSection } from '../../api/lines.js';
 import type { NotebookPage } from '../../api/notebook.js';
 import type { Variable } from '../../api/variables.js';
-import { NEW_LINE, type BlockDraft } from '../../board/blocks.js';
+import { copyLines, NEW_LINE, type BlockDraft } from '../../board/blocks.js';
 import type { BoardEngine } from '../../board/board-engine.js';
 import { boardToScreen } from '../../board/camera.js';
 import { inked, nameColour, namesOn } from '../../board/formula-names.js';
+import { boardSections, inputOf } from '../../board/lines.js';
 import { keyOf } from '../../board/live-layer.js';
 import { boardVariables } from '../../board/variables.js';
 import { FormulaField } from '../variables-page/formula-field.js';
@@ -65,6 +68,7 @@ export function BlockLayer({ engine, hidden, page, pages }: BlockLayerProps): Re
   const draft = useSyncExternalStore(blocks.subscribe, blocks.get);
   const lines = useSyncExternalStore(subscribeLines, () => boardVariables.all());
   const { playing } = useSyncExternalStore(engine.play.subscribe, engine.play.get);
+  const sections = useSyncExternalStore(boardSections.subscribe, boardSections.get);
   const off = hidden || playing;
   const names = useMemo(
     () =>
@@ -73,9 +77,10 @@ export function BlockLayer({ engine, hidden, page, pages }: BlockLayerProps): Re
             page,
             lines.filter((line) => line.id !== draft.line?.id),
             pages,
+            sections,
           )
         : new Map<string, Variable>(),
-    [draft, lines, page, pages],
+    [draft, lines, page, pages, sections],
   );
 
   const outlines = useMemo<Outline[]>(() => {
@@ -87,14 +92,16 @@ export function BlockLayer({ engine, hidden, page, pages }: BlockLayerProps): Re
           }))
         : [],
     );
-    const read = draft
-      ? inked(draft.input, names).flatMap(({ line, rank }) =>
-          (line?.blocks ?? []).map(({ brick }) => ({ brick, colour: nameColour(rank ?? 0) })),
-        )
-      : [];
+    const typed = draft?.copy ? Object.values(draft.copy.inputs).join(' ; ') : draft?.input;
+    const read =
+      typed === undefined
+        ? []
+        : inked(typed, names).flatMap(({ line, rank }) =>
+            bricksOf(line, sections).map((brick) => ({ brick, colour: nameColour(rank ?? 0) })),
+          );
 
     return [...read, ...failing].slice(0, MAX_OUTLINES);
-  }, [draft, lines, names]);
+  }, [draft, lines, names, sections]);
 
   const layer = useRef<HTMLDivElement>(null);
   const busy = !off && (draft !== undefined || outlines.length > 0);
@@ -176,7 +183,17 @@ export function BlockLayer({ engine, hidden, page, pages }: BlockLayerProps): Re
       ))}
       {draft && (
         <div key={draft.key} className="block-editor" data-brick={draft.key} data-editor="">
-          <BlockEditor engine={engine} draft={draft} names={names} page={page} />
+          {draft.copy ? (
+            <CopyEditor
+              engine={engine}
+              draft={draft}
+              copy={draft.copy}
+              names={names}
+              lines={lines}
+            />
+          ) : (
+            <BlockEditor engine={engine} draft={draft} names={names} page={page} />
+          )}
         </div>
       )}
     </div>
@@ -185,6 +202,254 @@ export function BlockLayer({ engine, hidden, page, pages }: BlockLayerProps): Re
 
 // A line's result in a few words, as a proposal and the editor show it
 const worth = (result: LineResult | undefined): string | undefined => result?.error ?? result?.text;
+
+// The blocks that show a line: its own, or that of the copy it is a line of
+function bricksOf(line: Variable | undefined, sections: readonly VariableSection[]): number[] {
+  const copy = sections.find(({ id, copyOf }) => copyOf !== undefined && id === line?.section);
+  return copy?.brick === undefined ? (line?.blocks ?? []).map(({ brick }) => brick) : [copy.brick];
+}
+
+// A press on another block while one is typed writes its name where the caret is, a copy's being that of its
+// first result; one elsewhere keeps what is typed and goes on
+function usePress(
+  blocks: BlockEngine['blocks'],
+  names: ReadonlyMap<string, Variable>,
+  card: RefObject<HTMLDivElement | null>,
+  insertRef: RefObject<((name: string) => void) | undefined>,
+): void {
+  useEffect(() => {
+    const onPress = (event: PointerEvent): void => {
+      const target = event.target as Node;
+
+      if (event.button !== 0 || card.current?.contains(target)) {
+        return;
+      }
+
+      const key =
+        target instanceof HTMLCanvasElement ? blocks.at(event.clientX, event.clientY) : undefined;
+      const copy = key === undefined ? undefined : blocks.copyOf(key);
+      const other =
+        key === undefined
+          ? undefined
+          : copy
+            ? copyLines(copy.id, 'result')[0]
+            : blocks.of(key)?.line;
+      const name = other && [...names].find(([, line]) => line.id === other.id)?.[0];
+
+      if (key === blocks.draft?.key || (name !== undefined && insertRef.current)) {
+        event.preventDefault();
+        event.stopPropagation();
+
+        if (key !== blocks.draft?.key && name !== undefined) {
+          insertRef.current?.(name);
+        }
+
+        return;
+      }
+
+      blocks.finish();
+    };
+    // The keyboard stays in the field when a press wrote a name
+    const onMouse = (event: MouseEvent): void => {
+      if (event.target instanceof HTMLCanvasElement && blocks.draft) {
+        event.preventDefault();
+      }
+    };
+
+    window.addEventListener('pointerdown', onPress, { capture: true });
+    window.addEventListener('mousedown', onMouse, { capture: true });
+    return () => {
+      window.removeEventListener('pointerdown', onPress, { capture: true });
+      window.removeEventListener('mousedown', onMouse, { capture: true });
+    };
+  }, [blocks, card, insertRef, names]);
+}
+
+// The card typed in over a block: Enter and Escape close it, as leaving it by the keyboard does
+function EditorCard({
+  blocks,
+  card,
+  label,
+  children,
+}: {
+  blocks: BlockEngine['blocks'];
+  card: RefObject<HTMLDivElement | null>;
+  label: string;
+  children: ReactNode;
+}): ReactElement {
+  return (
+    <div
+      ref={card}
+      className="block-card"
+      role="group"
+      aria-label={label}
+      onKeyDown={(event) => {
+        event.stopPropagation();
+
+        if (event.key === 'Enter' || event.key === 'Escape') {
+          event.preventDefault();
+          blocks.finish();
+        }
+      }}
+      onBlur={(event) => {
+        // Left by the keyboard for another part of the page
+        if (event.relatedTarget && !card.current?.contains(event.relatedTarget)) {
+          blocks.finish();
+        }
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
+function NameField({
+  blocks,
+  name,
+  autoFocus = false,
+}: {
+  blocks: BlockEngine['blocks'];
+  name: string;
+  autoFocus?: boolean;
+}): ReactElement {
+  return (
+    <input
+      className="block-name"
+      aria-label="Name"
+      value={name}
+      spellCheck={false}
+      autoFocus={autoFocus}
+      onFocus={(event) => {
+        event.currentTarget.select();
+      }}
+      onChange={(event) => {
+        blocks.type({ name: event.target.value });
+      }}
+    />
+  );
+}
+
+// The name of a copy of a calculation and its own inputs, with what it gives as they are typed
+function CopyEditor({
+  engine,
+  draft,
+  copy,
+  names,
+  lines,
+}: {
+  engine: BlockEngine;
+  draft: BlockDraft;
+  copy: NonNullable<BlockDraft['copy']>;
+  names: ReadonlyMap<string, Variable>;
+  lines: readonly Variable[];
+}): ReactElement {
+  const { blocks } = engine;
+  const card = useRef<HTMLDivElement>(null);
+  // The field the keyboard is in takes the name of a block pressed
+  const insertRef = useRef<((name: string) => void) | undefined>(undefined);
+  const [tried, setTried] = useState<ReadonlyMap<number, LineResult>>(new Map());
+  // An input each arrow has for itself is the arrows' to give
+  const inputs = copyLines(copy.section.id, 'input', lines).filter(({ perArrow }) => !perArrow);
+  const results = copyLines(copy.section.id, 'result', lines);
+  const { section, inputs: typed } = copy;
+
+  useEffect(() => {
+    const trial = Object.entries(typed).flatMap(([id, input]) =>
+      input.trim() === '' ? [] : [{ id: Number(id), input }],
+    );
+
+    if (trial.length > 0) {
+      blocks.attempt(trial, false, (answer) => {
+        setTried(answer.results);
+      });
+    }
+  }, [blocks, typed]);
+
+  usePress(blocks, names, card, insertRef);
+
+  return (
+    <EditorCard blocks={blocks} card={card} label="Calculation">
+      <NameField blocks={blocks} name={draft.name} autoFocus={inputs.length === 0} />
+      {inputs.map((line, at) => (
+        <CopyInput
+          key={line.id}
+          line={line}
+          value={typed[line.id] ?? inputOf(line)}
+          names={names}
+          autoFocus={at === 0}
+          insertRef={insertRef}
+          onChange={(input) => {
+            blocks.type({ copy: { section, inputs: { ...typed, [line.id]: input } } });
+          }}
+          onDone={() => {
+            blocks.finish();
+          }}
+        />
+      ))}
+      {results.map((line) => {
+        const result = tried.get(line.id) ?? line.result;
+
+        return (
+          <output
+            key={line.id}
+            className="block-result"
+            data-error={result?.error === undefined ? undefined : ''}
+            data-test={result?.test === undefined ? undefined : String(result.test)}
+          >
+            {line.line ?? line.name}: {worth(result) ?? ''}
+          </output>
+        );
+      })}
+    </EditorCard>
+  );
+}
+
+function CopyInput({
+  line,
+  value,
+  names,
+  autoFocus,
+  insertRef,
+  onChange,
+  onDone,
+}: {
+  line: Variable;
+  value: string;
+  names: ReadonlyMap<string, Variable>;
+  autoFocus: boolean;
+  insertRef: RefObject<((name: string) => void) | undefined>;
+  onChange: (input: string) => void;
+  onDone: () => void;
+}): ReactElement {
+  const own = useRef<((name: string) => void) | undefined>(undefined);
+  const name = line.line ?? line.name;
+
+  return (
+    <div
+      className="block-input"
+      onFocus={() => {
+        insertRef.current = (word) => own.current?.(word);
+      }}
+    >
+      <span aria-hidden="true">{name}</span>
+      <FormulaField
+        value={value}
+        names={[...names.keys()]}
+        worthOf={(word) => worth(names.get(word)?.result)}
+        label={name}
+        autoFocus={autoFocus}
+        className="block-formula"
+        insertRef={own}
+        onChange={onChange}
+        onKey={(key) => {
+          if (key !== 'Tab') {
+            onDone();
+          }
+        }}
+      />
+    </div>
+  );
+}
 
 // The name, the formula and what it gives, over the block being typed
 function BlockEditor({
@@ -218,81 +483,11 @@ function BlockEditor({
     });
   }, [bare, blocks, id, input, page]);
 
-  // A press on another block writes its name; one elsewhere keeps what is typed and goes on
-  useEffect(() => {
-    const onPress = (event: PointerEvent): void => {
-      const target = event.target as Node;
-
-      if (event.button !== 0 || card.current?.contains(target)) {
-        return;
-      }
-
-      const key =
-        target instanceof HTMLCanvasElement ? blocks.at(event.clientX, event.clientY) : undefined;
-      const other = key === undefined ? undefined : blocks.of(key)?.line;
-      const name = other && [...names].find(([, line]) => line.id === other.id)?.[0];
-
-      if (key === blocks.draft?.key || name !== undefined) {
-        event.preventDefault();
-        event.stopPropagation();
-
-        if (name !== undefined) {
-          insertRef.current?.(name);
-        }
-
-        return;
-      }
-
-      blocks.finish();
-    };
-    // The keyboard stays in the field when a press wrote a name
-    const onMouse = (event: MouseEvent): void => {
-      if (event.target instanceof HTMLCanvasElement && blocks.draft) {
-        event.preventDefault();
-      }
-    };
-
-    window.addEventListener('pointerdown', onPress, { capture: true });
-    window.addEventListener('mousedown', onMouse, { capture: true });
-    return () => {
-      window.removeEventListener('pointerdown', onPress, { capture: true });
-      window.removeEventListener('mousedown', onMouse, { capture: true });
-    };
-  }, [blocks, names]);
+  usePress(blocks, names, card, insertRef);
 
   return (
-    <div
-      ref={card}
-      className="block-card"
-      role="group"
-      aria-label="Formula"
-      onKeyDown={(event) => {
-        event.stopPropagation();
-
-        if (event.key === 'Enter' || event.key === 'Escape') {
-          event.preventDefault();
-          blocks.finish();
-        }
-      }}
-      onBlur={(event) => {
-        // Left by the keyboard for another part of the page
-        if (event.relatedTarget && !card.current?.contains(event.relatedTarget)) {
-          blocks.finish();
-        }
-      }}
-    >
-      <input
-        className="block-name"
-        aria-label="Name"
-        value={draft.name}
-        spellCheck={false}
-        onFocus={(event) => {
-          event.currentTarget.select();
-        }}
-        onChange={(event) => {
-          blocks.type({ name: event.target.value });
-        }}
-      />
+    <EditorCard blocks={blocks} card={card} label="Formula">
+      <NameField blocks={blocks} name={draft.name} />
       <FormulaField
         value={input}
         names={[...names.keys()]}
@@ -329,6 +524,6 @@ function BlockEditor({
       >
         {(bare ? undefined : worth(result)) ?? '\u00a0'}
       </output>
-    </div>
+    </EditorCard>
   );
 }

@@ -2,6 +2,7 @@
 // 3, 4 and 20): what is proposed while it is typed, with the line each name is, and the names of a formula
 // found in it, so that each is written in the colour its block is outlined in. Pure: the server's engine
 // alone says what a formula reads once it is kept.
+import type { VariableSection } from '../api/lines.js';
 import type { Variable } from '../api/variables.js';
 
 /** The colours of the names a formula reads, in the order they come, then again: never red, which says
@@ -32,15 +33,20 @@ export function writtenName(part: string): string {
 /**
  * namesOn
  *
- * Args:    home: the page a formula is typed on; lines: the project's variables; pages: its pages
+ * Args:    home: the page a formula is typed on; lines: the project's variables; pages: its pages;
+ *          sections: theirs, for the copies of calculations
  * Returns: each name that may be read, with its line: the page's own first ("Circuits"), then the other
- *          pages' by theirs ("Arm.L")
+ *          pages' by theirs ("Arm.L"); an input or a result of a copy by the copy's ("Cables.machines")
  */
 export function namesOn(
   home: number,
   lines: readonly Variable[],
   pages: readonly { id: number; title: string }[],
+  sections: readonly VariableSection[] = [],
 ): Map<string, Variable> {
+  const copies = new Map(
+    sections.flatMap(({ id, title, copyOf }) => (copyOf === undefined ? [] : [[id, title]])),
+  );
   const titles = new Map(pages.map(({ id, title }) => [id, title]));
   const own = new Map<string, Variable>();
   const others = new Map<string, Variable>();
@@ -50,7 +56,14 @@ export function namesOn(
       continue;
     }
 
-    const name = writtenName(line.line ?? line.name);
+    const copy = line.section === undefined ? undefined : copies.get(line.section);
+
+    if (copy !== undefined && line.part === 'step') {
+      continue;
+    }
+
+    const bare = writtenName(line.line ?? line.name);
+    const name = copy === undefined ? bare : `${writtenName(copy)}.${bare}`;
 
     if (line.home === home) {
       // Two sections with one name: each by its section

@@ -5,9 +5,14 @@
 import { hexOf, parseHex } from '@applied/contracts/brick';
 
 import {
+  parseArrowLines,
+  parseCases,
   parseResult,
   parseSections,
+  type ArrowLine,
+  type CasesChange,
   type LineResult,
+  type PageCase,
   type SectionChange,
   type VariableSection,
 } from './lines.js';
@@ -65,6 +70,40 @@ export interface Variable {
   blocks?: LineBlock[];
   /** The objects a test watches, outlined in red while it is false. */
   watches?: number[];
+  /** In a calculation or a copy of one: what it is there, told or read from the line
+   * (docs/specs/formulas.md, item 27); the line of the calculation a copy's follows. */
+  part?: LinePart;
+  source?: number;
+  /** In a calculation: the arrows it gives its value to, and whether each arrow may have its own. */
+  given?: 'arriving' | 'leaving';
+  perArrow?: boolean;
+  /** What it is in the page's cases that are not in use, by their id, where it differs. */
+  cases?: Record<string, { input?: string; result?: LineResult }>;
+}
+
+/** What a line is in a calculation: an input is each copy's own, a result is shown in its block. */
+export type LinePart = 'input' | 'step' | 'result';
+
+// What a line is in the page's other cases
+function casesOf(value: unknown): NonNullable<Variable['cases']> | undefined {
+  return isRecord(value)
+    ? Object.fromEntries(
+        Object.entries(value).flatMap(([id, told]) => {
+          const result = isRecord(told) ? parseResult(told['result']) : undefined;
+          return isRecord(told)
+            ? [
+                [
+                  id,
+                  {
+                    ...(typeof told['input'] === 'string' ? { input: told['input'] } : {}),
+                    ...(result ? { result } : {}),
+                  },
+                ],
+              ]
+            : [];
+        }),
+      )
+    : undefined;
 }
 
 /**
@@ -198,6 +237,32 @@ export function parseVariables(value: unknown): Variable[] | undefined {
       variable.blocks = blocksOf(entry['blocks']);
     }
 
+    const part = entry['part'];
+
+    if (part === 'input' || part === 'step' || part === 'result') {
+      variable.part = part;
+    }
+
+    const toArrows = entry['given'];
+
+    if (toArrows === 'arriving' || toArrows === 'leaving') {
+      variable.given = toArrows;
+    }
+
+    if (entry['perArrow'] === true) {
+      variable.perArrow = true;
+    }
+
+    if (isInteger(entry['source'])) {
+      variable.source = entry['source'];
+    }
+
+    const cases = casesOf(entry['cases']);
+
+    if (cases) {
+      variable.cases = cases;
+    }
+
     if (Array.isArray(entry['watches'])) {
       variable.watches = entry['watches'].filter(isInteger);
     }
@@ -297,6 +362,14 @@ export interface VariableChange {
   stored?: string;
   unit?: string | null;
   note?: string | null;
+  /** What a value may be off by, "2 %" or "0.1 mm"; null for nothing. */
+  tolerance?: string | null;
+  /** Its marks in a calculation (Variable); null to have it read from the line. */
+  part?: LinePart | null;
+  given?: 'arriving' | 'leaving' | null;
+  perArrow?: boolean;
+  /** The line of the calculation it follows: a copy's line given back by an undo. */
+  source?: number;
 }
 
 /**
@@ -312,6 +385,9 @@ export interface VariablesSaved {
   links: Link[];
   /** The variables pages' sections, and those made in the order given. */
   sections: VariableSection[];
+  /** The arrows that carry a value, and the pages' cases. */
+  arrows: ArrowLine[];
+  cases: PageCase[];
   createdSections: number[];
   /** The variables pages the server made for variables given no page (a project without any). */
   createdPages: number[];
@@ -321,19 +397,21 @@ export interface VariablesSaved {
  * saveVariables
  *
  * Args:    variables: those made or changed; deleted: the ids deleted; sections: sections made or
- *          changed, and those deleted (empty ones), in the same step
+ *          changed, and those deleted (empty ones), in the same step; cases: pages' cases set whole
  * Returns: the answer (POST /v1/variables); throws the refusal's message
  */
 export async function saveVariables(
   variables: readonly VariableChange[],
   deleted: readonly number[] = [],
   sections: { set?: readonly SectionChange[]; delete?: readonly number[] } = {},
+  cases: readonly CasesChange[] = [],
 ): Promise<VariablesSaved> {
   const answer = await call('POST', '/v1/variables', {
     variables,
     delete: deleted,
     sections: sections.set ?? [],
     deleteSections: sections.delete ?? [],
+    ...(cases.length > 0 ? { cases } : {}),
   });
 
   if (!isRecord(answer)) {
@@ -346,6 +424,8 @@ export async function saveVariables(
     seq: isInteger(answer['seq']) ? answer['seq'] : 0,
     links: parseLinks(answer['links']),
     sections: parseSections(answer['sections']),
+    arrows: parseArrowLines(answer['arrows']),
+    cases: parseCases(answer['cases']),
     createdSections: Array.isArray(answer['createdSections'])
       ? answer['createdSections'].filter(isInteger)
       : [],

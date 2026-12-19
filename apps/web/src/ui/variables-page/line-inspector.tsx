@@ -9,14 +9,18 @@ import { useEffect, useMemo, useState, type ReactElement } from 'react';
 
 import {
   fetchLineUses,
+  rangeWords,
   type LineUses,
   type PageObjects,
   type VariableSection,
 } from '../../api/lines.js';
 import type { NotebookPage } from '../../api/notebook.js';
-import type { Variable } from '../../api/variables.js';
+import type { Variable, VariableChange } from '../../api/variables.js';
+import { useSimplified } from '../shell/mode.js';
 import { CaseGrid } from './case-grid.js';
+import { FindValue } from './find-value.js';
 import { byId, dependsOn, formulaParts, readersOf } from './line-deps.js';
+import { CalculationMarks, Copies, Tolerance } from './line-marks.js';
 import { TryRange } from './try-range.js';
 import './line-inspector.css';
 
@@ -28,7 +32,7 @@ import './line-inspector.css';
  * another; onSet: a value given changed by the slider, `final` false while it is dragged (a trial,
  * nothing written) and true on release (one step of the history); onUnit: the unit a formula's
  * result is shown in, chosen ("N·m" for a moment, which the engine would show in J), null to let
- * the engine choose; onSelectUses: opens a page and selects there the objects that follow a line
+ * the engine choose; onChange: its tolerance or its marks in a calculation; onSelectUses: opens a page and selects there the objects that follow a line
  * (its entry of "Used by", with their box).
  */
 export interface LineInspectorProps {
@@ -39,6 +43,7 @@ export interface LineInspectorProps {
   onGo: (id: number) => void;
   onSet: (id: number, input: string, final: boolean) => void;
   onUnit?: (id: number, unit: string | null) => void;
+  onChange?: (change: VariableChange) => void;
   onSelectUses: (uses: PageObjects) => void;
 }
 
@@ -56,8 +61,10 @@ export function LineInspector({
   onGo,
   onSet,
   onUnit,
+  onChange,
   onSelectUses,
 }: LineInspectorProps): ReactElement {
+  const simplified = useSimplified();
   const known = useMemo(() => byId(lines), [lines]);
   const name = (id: number): string => known.get(id)?.line ?? known.get(id)?.name ?? '?';
   const section = sections.find((candidate) => candidate.id === line.section);
@@ -108,6 +115,28 @@ export function LineInspector({
         </section>
       )}
 
+      {onChange && line.kind === 'number' && !calculated && (
+        <Tolerance
+          line={line}
+          onSet={(tolerance) => {
+            onChange({ id: line.id, tolerance });
+          }}
+        />
+      )}
+
+      {onChange && section?.calculation && <CalculationMarks line={line} onChange={onChange} />}
+
+      {!simplified && line.kind === 'number' && calculated && (
+        <FindValue
+          key={`find-${String(line.id)}`}
+          line={line}
+          known={known}
+          onUse={(id, input) => {
+            onSet(id, input, true);
+          }}
+        />
+      )}
+
       {(line.kind === 'number' || line.kind === 'test') && (
         <TryRange line={line} lines={known} all={lines} onSet={onSet} />
       )}
@@ -124,6 +153,10 @@ export function LineInspector({
         onGo={onGo}
         onSelectUses={onSelectUses}
       />
+
+      {section?.calculation && (
+        <Copies of={section} lines={lines} sections={sections} pages={pages} onGo={onGo} />
+      )}
     </aside>
   );
 }
@@ -228,13 +261,31 @@ export function Result({
     );
   }
 
+  const range = rangeWords(result);
+
   return (
-    <p
-      className="line-inspector-result"
-      data-test={result.test === undefined ? undefined : String(result.test)}
-    >
-      {result.text}
-    </p>
+    <>
+      <p
+        className="line-inspector-result"
+        data-test={result.test === undefined ? undefined : String(result.test)}
+        data-verdict={result.verdict}
+      >
+        {result.text}
+      </p>
+      {range && <p className="line-inspector-none">{range}, with the tolerances</p>}
+      {/* A test with tolerances: what its answer says, and no more (docs/specs/formulas.md, item 37) */}
+      {result.verdict === 'holds' && (
+        <p className="line-inspector-none">It holds in every case of the tolerances.</p>
+      )}
+      {result.verdict === 'fails' && (
+        <p className="line-inspector-none">It fails for {result.worst?.join(', ')}.</p>
+      )}
+      {result.verdict === 'unsure' && (
+        <p className="line-inspector-none">
+          No case that fails was found, and it could not be shown to hold in all.
+        </p>
+      )}
+    </>
   );
 }
 
