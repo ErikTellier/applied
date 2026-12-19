@@ -1171,16 +1171,20 @@ fn update_variable(
         let mut home = variable.home.unwrap_or(0);
         let mut name = name;
 
-        if entry.get("section").is_some() || entry.get("home").is_some() {
+        // A line of a whiteboard is in no section: its state, given back, says the page alone
+        let in_section = entry.get("section").is_some_and(Value::is_number)
+            || (entry.get("section").is_some() && entry.get("home").is_none());
+
+        if in_section || entry.get("home").is_some() {
             let whole = name.clone().unwrap_or_else(|| variable.name.clone());
             let (_, line) = crate::lines::split_name(&whole);
-            let entry_place = if entry.get("section").is_some() {
+            let entry_place = if in_section {
                 json!({ "section": entry["section"] })
             } else {
                 json!({ "home": entry["home"] })
             };
             let (group, _) = crate::lines::split_name(&whole);
-            let target = if entry.get("section").is_some() {
+            let target = if in_section {
                 line.to_owned()
             } else {
                 crate::lines::whole_name(group, line)

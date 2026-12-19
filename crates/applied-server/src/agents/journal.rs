@@ -581,11 +581,14 @@ pub fn undo_last(connection: &Connection) -> Result<Undone, ToolError> {
     let undo: Value = serde_json::from_str(&undo).unwrap_or(Value::Null);
     let mut board = false;
     let undo_from = change_counter(&transaction)?;
+    super::formulas::blocks_left(&transaction, &undo)?;
 
     if let Some(state) = undo.get("board").filter(|state| !state.is_null()) {
         undo_board(&transaction, id, state)?;
         board = true;
     }
+
+    board |= super::formulas::undo_blocks(&transaction, &undo)?;
 
     for page in undo
         .get("pages")
@@ -640,11 +643,13 @@ fn undo_board(connection: &Connection, step: i64, state: &Value) -> Result<(), T
         let (undo, undo_from, undo_to) = row?;
         let undo: Value = serde_json::from_str(&undo).unwrap_or(Value::Null);
 
-        if let (Some(from), Some(to)) = (
-            undo.pointer("/board/from").and_then(Value::as_i64),
-            undo.pointer("/board/after").and_then(Value::as_i64),
-        ) {
-            agents.push((from, to));
+        for (from, to) in [("/board/from", "/board/after"), ("/wrote/0", "/wrote/1")] {
+            if let (Some(from), Some(to)) = (
+                undo.pointer(from).and_then(Value::as_i64),
+                undo.pointer(to).and_then(Value::as_i64),
+            ) {
+                agents.push((from, to));
+            }
         }
 
         if let (Some(from), Some(to)) = (undo_from, undo_to) {

@@ -14,8 +14,8 @@ use serde_json::{Map, Value, json};
 use super::visual::{font_given, font_view, line_height_of};
 use super::{ToolError, ToolResult, refuse};
 use crate::variables::{
-    KIND_COLOUR, KIND_NUMBER, KIND_STYLE, STYLE_FIELD, Variable, cut_differing, link_counts,
-    read_variables, set_links, set_variables, variable_in, variable_named,
+    KIND_COLOUR, KIND_NUMBER, KIND_STYLE, KIND_TEST, STYLE_FIELD, Variable, cut_differing,
+    link_counts, read_variables, set_links, set_variables, variable_in, variable_named,
 };
 
 // The link fields of an argument's path, in an add, an update or a node of a diagram
@@ -41,6 +41,8 @@ const MADE_KEY: &str = "__variable_";
 ///          when it has one), and how many bricks follow each number or style
 pub fn read_variables_tool(connection: &Connection) -> ToolResult {
     let counts = link_counts(connection)?;
+    // What each number and each test gives, or why it gives nothing
+    let engine = crate::lines::Engine::load(connection)?;
     let variables: Vec<Value> = read_variables(connection)?
         .iter()
         .map(|variable| {
@@ -57,6 +59,26 @@ pub fn read_variables_tool(connection: &Connection) -> ToolResult {
                 if variable.kind == KIND_STYLE {
                     let shown = style_shown(&record["value"]);
                     record.insert("value".into(), shown);
+                }
+
+                if matches!(variable.kind, KIND_NUMBER | KIND_TEST) {
+                    if let Some(formula) = engine.formula_text(variable.id) {
+                        record.insert("formula".into(), json!(formula));
+                        record.remove("value");
+                    }
+
+                    let result = engine.result(variable.id);
+
+                    for (from, to) in [
+                        ("text", "result"),
+                        ("error", "error"),
+                        ("range", "range"),
+                        ("worst", "worst"),
+                    ] {
+                        if let Some(told) = result.get(from) {
+                            record.insert(to.into(), told.clone());
+                        }
+                    }
                 }
 
                 if variable.kind != KIND_COLOUR {
@@ -104,8 +126,18 @@ pub fn set_variables_tool(connection: &Connection, args: &Value) -> ToolResult {
         Some(_) => return refuse("delete: not a list of names"),
     };
 
-    if list.is_empty() && deleted.is_empty() {
-        return refuse("Give variables to set, or names to delete.");
+    let calculations: Vec<&str> = args
+        .get("calculations")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+
+    if list.is_empty() && deleted.is_empty() && calculations.is_empty() {
+        return refuse(
+            "Give variables to set, names to delete, or sections that are calculations.",
+        );
     }
 
     // The page the lines are in, named: the pages there are listed otherwise
@@ -125,6 +157,19 @@ pub fn set_variables_tool(connection: &Connection, args: &Value) -> ToolResult {
             });
         }
     };
+
+    // The sections that are calculations first: the marks of their lines are read in one
+    let marked: Vec<Value> = calculations
+        .iter()
+        .map(|title| {
+            let id = crate::lines::section_for(connection, page, title)?;
+            Ok(json!({ "id": id, "calculation": true }))
+        })
+        .collect::<Result<_, ToolError>>()?;
+
+    if !marked.is_empty() {
+        set_variables(connection, &json!({ "sections": marked }))?;
+    }
 
     let mut changes = Vec::with_capacity(list.len());
     let (mut made, mut changed) = (Vec::new(), Vec::new());
@@ -185,7 +230,16 @@ pub fn set_variables_tool(connection: &Connection, args: &Value) -> ToolResult {
             None => {}
         }
 
-        for field in ["dark", "formula", "unit", "note"] {
+        for field in [
+            "dark",
+            "formula",
+            "unit",
+            "tolerance",
+            "note",
+            "part",
+            "given",
+            "perArrow",
+        ] {
             if let Some(given) = entry.get(field) {
                 change.insert(field.into(), given.clone());
             }
@@ -205,11 +259,24 @@ pub fn set_variables_tool(connection: &Connection, args: &Value) -> ToolResult {
 
     let done = set_variables(connection, &json!({ "variables": changes, "delete": ids }))?;
 
+    // The errors made, told at once so that they are corrected
+    let engine = crate::lines::Engine::load(connection)?;
+    let mut errors = Vec::new();
+
+    for name in made.iter().chain(&changed) {
+        if let Some(variable) = variable_in(connection, page, name)?
+            && let Some(error) = engine.result(variable.id).get("error")
+        {
+            errors.push(json!({ "name": name, "error": error }));
+        }
+    }
+
     Ok(json!({
         "made": made,
         "changed": changed,
         "deleted": deleted,
         "followed": done.seq > 0,
+        "errors": errors,
     }))
 }
 
