@@ -417,3 +417,37 @@
   outline: 2px solid var(--color-accent);
   outline-offset: 1px;
 }
+
+/* A name proposed, with what it is worth now */
+.vp-proposals li {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  white-space: nowrap;
+}
+
+.vp-worth {
+  color: var(--color-muted);
+}
+
+/* The formula drawn under the field's own letters, its names in colour: both in one box and font */
+.vp-inked {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  padding: 0 9px;
+  border-radius: var(--radius-sm);
+  background: #eff5ff;
+  color: var(--color-text);
+  line-height: 28px;
+  overflow: hidden;
+  white-space: pre;
+  pointer-events: none;
+}
+
+.vp-inked + input {
+  position: relative;
+  background: none;
+  caret-color: var(--color-text);
+  -webkit-text-fill-color: transparent;
+}

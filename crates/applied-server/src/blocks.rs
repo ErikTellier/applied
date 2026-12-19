@@ -13,7 +13,10 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use applied_contracts::brick::{ALIGN_CENTER, ALIGN_LEFT, inside_at, text_size_code};
+use applied_contracts::brick::{
+    ALIGN_CENTER, ALIGN_LEFT, SHAPE_ICON, SHAPE_IMAGE, SHAPE_STROKE, SHAPE_TEXT, inside_at,
+    text_size_code,
+};
 use applied_contracts::change::{BoardChange, BrickPatch};
 use applied_contracts::look::NO_LOOK;
 use applied_contracts::rich_text::{
@@ -291,10 +294,10 @@ fn deleted_face(engine: &Engine, line: i64) -> Face {
 /// Returns: the last change logged (0 for none): every block that no longer shows its line as it is
 ///          given its text, and the fill its line gives it
 pub fn write_blocks(connection: &Connection, engine: &Engine) -> Result<i64, DbError> {
-    type Row = (i64, i64, i64, bool, String, u8, bool);
+    type Row = (i64, i64, i64, bool, String, u8, bool, u8);
     let rows: Vec<Row> = connection
         .prepare_cached(
-            "SELECT brick_formula.brick, line, shown, painted, brick.text, brick.fill, brick.rich
+            "SELECT brick_formula.brick, line, shown, painted, brick.text, brick.fill, brick.rich, shape
              FROM brick_formula JOIN brick ON brick.id = brick_formula.brick",
         )?
         .query_map([], |row| {
@@ -306,18 +309,19 @@ pub fn write_blocks(connection: &Connection, engine: &Engine) -> Result<i64, DbE
                 row.get(4)?,
                 row.get(5)?,
                 row.get(6)?,
+                row.get(7)?,
             ))
         })?
         .collect::<Result<_, _>>()?;
     let mut seq = 0;
 
-    for (brick, line, shown, painted, text, fill, rich) in rows {
+    for (brick, line, shown, painted, text, fill, rich, shape) in rows {
         let face = if engine.knows(line) {
             face_of(engine, &engine.result(line), line, shown)
         } else {
             deleted_face(engine, line)
         };
-        let filled = filled(face.fill, fill, painted);
+        let filled = filled(face.fill, fill, painted, shape);
 
         if text == face.text && rich && filled.is_none() {
             continue;
@@ -367,7 +371,7 @@ pub fn faces(
     let empty = Map::new();
     let results = results.as_object().unwrap_or(&empty);
     let mut blocks = connection.prepare_cached(
-        "SELECT brick_formula.brick, shown, painted, brick.fill FROM brick_formula
+        "SELECT brick_formula.brick, shown, painted, brick.fill, shape FROM brick_formula
          JOIN brick ON brick.id = brick_formula.brick WHERE line = ?1",
     )?;
     let mut found = Vec::new();
@@ -382,7 +386,7 @@ pub fn faces(
             let face = face_of(engine, result, line, row.get(1)?);
             let mut block = json!({ "brick": row.get::<_, i64>(0)?, "text": face.text });
 
-            if let Some((fill, _)) = filled(face.fill, row.get(3)?, row.get(2)?) {
+            if let Some((fill, _)) = filled(face.fill, row.get(3)?, row.get(2)?, row.get(4)?) {
                 block["fill"] = json!(fill);
             }
 
@@ -396,9 +400,14 @@ pub fn faces(
 /// filled
 ///
 /// Args:    wanted: the fill a line gives its block; fill: the one it has; painted: whether its line gave
-///          it that one
-/// Returns: the fill to write and whether it is the line's; None to leave it: a person's own choice stays
-pub fn filled(wanted: u8, fill: u8, painted: bool) -> Option<(u8, bool)> {
+///          it that one; shape: the brick's
+/// Returns: the fill to write and whether it is the line's; None to leave it: a person's own choice stays,
+///          and a free text, an icon, a picture and a stroke have none
+pub fn filled(wanted: u8, fill: u8, painted: bool, shape: u8) -> Option<(u8, bool)> {
+    if [SHAPE_TEXT, SHAPE_ICON, SHAPE_IMAGE, SHAPE_STROKE].contains(&shape) {
+        return None;
+    }
+
     let its = if painted {
         [YELLOW, GREEN, RED].contains(&fill)
     } else {
@@ -618,7 +627,9 @@ fn put_row(
 /// Args:    connection: in a write transaction; body: `{ "blocks": [{ "brick", … }] }`, each with any of
 ///          `input` ("= Circuits * 3", "180 per min"), `name`, `unit` (the one its result is shown in),
 ///          `shown` (the parts, added), `show` (a line that lives elsewhere), `watch` (a test, or null),
-///          `off` (a block no more, its text then `text`), or `state`, one that was answered before
+///          `off` (a block no more, its text then `text`), or `state`, one that was answered before. A
+///          name the page has takes a number, "Cables 2". `was`, `{ text, rich }`, is the text an undo
+///          gives back when the page already shows another
 /// Returns: `{ before, after, created }`: the states of those blocks, for an undo and a redo, and the
 ///          lines made; a BatchError (400) naming what is refused
 pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbError> {
@@ -633,9 +644,16 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
             Some(brick) => state_of(connection, brick)?.map(|state| (brick, state)),
             None => None,
         };
-        let Some((brick, state)) = state else {
+        let Some((brick, mut state)) = state else {
             return Err(refused(format!("blocks[{index}].brick: no such object")));
         };
+
+        for key in ["text", "rich"] {
+            if let Some(was) = entry.get("was").and_then(|was| was.get(key)) {
+                state["state"][key] = was.clone();
+            }
+        }
+
         bricks.push(brick);
         before.push(state);
     }
@@ -697,6 +715,10 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
             .map(str::trim)
             .filter(|name| !name.is_empty());
 
+        if name.is_some_and(|name| name.contains('/')) {
+            return Err(fault("name: a name without \"/\""));
+        }
+
         match (row_of(connection, brick)?, input) {
             (Some((line, _, _)), _) => {
                 let mut change = Map::new();
@@ -705,8 +727,14 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
                     change.insert("input".into(), json!(block_input(input)));
                 }
 
-                if let Some(name) = name {
-                    change.insert("line".into(), json!(name));
+                if let Some(name) = name
+                    && let Some(variable) = variable_by_id(connection, line)?
+                {
+                    let (group, _) = split_name(&variable.name);
+                    let wanted = crate::lines::whole_name(group, name);
+                    let free =
+                        free_name(connection, variable.home.unwrap_or(0), &wanted, variable.id)?;
+                    change.insert("name".into(), json!(free));
                 }
 
                 if let Some(unit) = entry.get("unit") {
@@ -722,7 +750,7 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
             (None, Some(input)) => {
                 let home = page_of(connection, brick)?.ok_or_else(|| fault("brick: on no page"))?;
                 let name = match name {
-                    Some(name) => name.to_owned(),
+                    Some(name) => free_name(connection, home, name, 0)?,
                     None => block_name(connection, home)?,
                 };
                 let mut line = json!({ "home": home, "name": name, "input": block_input(input) });
@@ -808,6 +836,31 @@ fn plain_words(message: &str) -> String {
         Some((place, rest)) if place.starts_with("variables[") => rest.to_owned(),
         _ => message.to_owned(),
     }
+}
+
+/// changed_since
+///
+/// Args:    connection; seq: a change's number
+/// Returns: the bricks written since, up to 500, with what a block changes of them, `[{ brick, text, rich,
+///          fill, align, width, height }]`: the page shows them at once, not at its next reading
+pub fn changed_since(connection: &Connection, seq: i64) -> Result<Vec<Value>, DbError> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT id, text, rich, fill, align, width, height FROM brick
+             WHERE id IN (SELECT brick_id FROM brick_change WHERE seq > ?1) LIMIT 500",
+        )?
+        .query_map([seq], |row| {
+            Ok(json!({
+                "brick": row.get::<_, i64>(0)?,
+                "text": row.get::<_, String>(1)?,
+                "rich": row.get::<_, bool>(2)?,
+                "fill": row.get::<_, i64>(3)?,
+                "align": row.get::<_, i64>(4)?,
+                "width": row.get::<_, f64>(5)?,
+                "height": row.get::<_, f64>(6)?,
+            }))
+        })?
+        .collect::<Result<_, _>>()?)
 }
 
 /// rehomed

@@ -32,6 +32,7 @@ export type { PanelFrame };
  *   - pageSettings: the page's settings' sections (docs/specs/page-settings.md)
  *   - selectionColours: the Colours section of the selection (docs/specs/variables-and-prefabs.md,
  *     item 16)
+ *   - formula: the selection's formula (docs/specs/formulas.md, step 3)
  *   - remarks: the page's remarks (docs/specs/variables-and-prefabs.md, step 7)
  *   - hiddenCount, onShowHidden: how many objects of the page are hidden, and "Show all" pressed
  *   - onHide: the header's button that hides the panel pressed
@@ -50,6 +51,7 @@ export interface InspectorPanelProps extends InspectorActions {
   insert?: InsertPanelProps | undefined;
   pageSettings?: ReactNode;
   selectionColours?: ReactNode;
+  formula?: ReactNode;
   remarks?: ReactNode;
   hiddenCount?: number;
   onShowHidden?: () => void;
@@ -76,6 +78,7 @@ export function InspectorPanel({
   insert,
   pageSettings,
   selectionColours,
+  formula,
   remarks,
   hiddenCount,
   onShowHidden,
@@ -98,6 +101,7 @@ export function InspectorPanel({
           state={selection}
           onHide={onHide}
           colours={selectionColours}
+          formula={formula}
           prefab={prefab && <PrefabSection {...prefab} />}
           prefabInUse={prefab?.info !== undefined && prefab.info.role !== 'none'}
           {...actions}

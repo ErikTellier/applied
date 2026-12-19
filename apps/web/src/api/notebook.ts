@@ -77,6 +77,8 @@ export interface PageSettings {
   colours: PageColour[];
   textStyles: PageTextStyle[];
   guides: PageGuide[];
+  /** How many board units a millimetre is on the page (docs/specs/formulas.md, item 25). */
+  mm: number;
 }
 
 /** The settings of a page that has none, as every page made before them. */
@@ -89,6 +91,7 @@ export const NO_SETTINGS: PageSettings = {
   colours: [],
   textStyles: [],
   guides: [],
+  mm: 1,
 };
 
 /** The most colours and text styles a page holds, and the longest name of either. */
@@ -112,6 +115,7 @@ export function settingsOf(page: Partial<PageSettings>): PageSettings {
     colours: page.colours ?? NO_SETTINGS.colours,
     textStyles: page.textStyles ?? NO_SETTINGS.textStyles,
     guides: page.guides ?? NO_SETTINGS.guides,
+    mm: page.mm ?? NO_SETTINGS.mm,
   };
 }
 

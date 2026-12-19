@@ -13,11 +13,14 @@
 // lines the caret covers, and Enter continues a list; a style applied or a marker typed makes the
 // brick rich. Its look's letter spacing, capitals and place are the browser's over the text as typed
 // (docs/specs/inspector-looks.md, items 13 to 17), which shows whole whatever its lines at most.
+// A block that calculates, or a text where "=" is typed first, is not written here: the field gives way
+// to the block's own editor (docs/specs/formulas.md, items 18 to 20); `'=` writes a text that starts so.
 import { isRichMarker } from '@applied/contracts/rich-text';
 import { parseStyle } from '@applied/contracts/style-more';
 import { SHAPE_CARD, SHAPE_FRAME, textSizeCode } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import { isArrowKey, labelLineRatio, type ArrowStore } from './arrows.js';
+import type { BlockDesk } from './blocks.js';
 import { boardToScreen, type View, type Viewport } from './camera.js';
 import { TILE_GAP, TILE_LINE, TILE_NAME_SIZE, TILE_PAD, tileLayout } from './card-tile.js';
 import {
@@ -141,6 +144,7 @@ export class TextEditor {
     private readonly bricks: Pick<SelectionEditor, 'fieldsOf' | 'arrowOf'>,
     private readonly labels: Pick<ArrowStore, 'labelOf' | 'routePoint'>,
     private readonly measure: () => Measure | undefined,
+    private readonly blocks: () => BlockDesk | undefined = () => undefined,
   ) {}
 
   /**
@@ -541,6 +545,14 @@ export class TextEditor {
       return;
     }
 
+    const blocks = arrow ? undefined : this.blocks();
+
+    if (blocks?.open(key)) {
+      this.key = key;
+      return;
+    }
+
+    void blocks?.prepare();
     const field = document.createElement('textarea');
     field.className = 'brick-text-field';
     field.spellcheck = false;
@@ -567,6 +579,18 @@ export class TextEditor {
 
     if (!field) {
       this.key = undefined;
+      this.blocks()?.close();
+      return;
+    }
+
+    this.drop();
+  }
+
+  // The field taken off the page
+  private drop(): void {
+    const field = this.field;
+
+    if (!field) {
       return;
     }
 
@@ -595,6 +619,10 @@ export class TextEditor {
       return;
     }
 
+    if (this.calculates(field)) {
+      return;
+    }
+
     // A style applied, or a marker typed at a line's start, makes a brick's text rich; a marker
     // that was there before does not (docs/specs/rich-text.md, Key functionality 3)
     const brick = this.key !== undefined && !isArrowKey(this.key);
@@ -606,6 +634,54 @@ export class TextEditor {
       field.value = kept;
     }
   };
+
+  // "=" typed first: the block's editor takes the text, the field gone; `'=` is a text's "="
+  private calculates(field: HTMLTextAreaElement): boolean {
+    const key = this.key;
+
+    if (key === undefined || isArrowKey(key)) {
+      return false;
+    }
+
+    if (field.value.startsWith("'=") && !this.last.startsWith("'=")) {
+      field.value = field.value.slice(1);
+      field.setSelectionRange(1, 1);
+      return false;
+    }
+
+    const blocks = this.blocks();
+
+    if (!blocks || !field.value.startsWith('=') || this.last.startsWith('=')) {
+      return false;
+    }
+
+    // Typed faster than the editor's code came: a text until then, taken as it stands at that time
+    if (!blocks.ready) {
+      const before = this.last;
+      void blocks.prepare().then(() => {
+        if (blocks.ready && this.field === field && field.value.startsWith('=')) {
+          const typed = field.value;
+          this.selection.write(before, this.measure());
+          this.calculate(key, typed);
+        }
+      });
+      return false;
+    }
+
+    return this.calculate(key, field.value);
+  }
+
+  // The block's editor opened on what is typed, in place of the field
+  private calculate(key: string, typed: string): boolean {
+    if (!this.blocks()?.open(key, typed)) {
+      return false;
+    }
+
+    // The text stays open for the selection, so that the brick is held and a press elsewhere closes it
+    this.drop();
+    this.key = key;
+    return true;
+  }
 
   private readonly onKeyDown = (event: KeyboardEvent): void => {
     // A frame's title is one line: Enter closes it

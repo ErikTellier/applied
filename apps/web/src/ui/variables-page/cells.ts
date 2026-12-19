@@ -209,7 +209,8 @@ export interface Proposal {
  *
  * Args:    text: what is typed; caret: where the caret is; names: the lines' names that may be read
  * Returns: the names and functions that begin with the word the caret ends, the names first, at
- *          most 8; none when the caret ends no word, or the word is whole and alone
+ *          most 8; a name of several words from any of its spaces ("Copper pl" gives "Copper
+ *          plates"); none when the caret ends no word, or the word is whole and alone
  */
 export function proposals(text: string, caret: number, names: readonly string[]): Proposal {
   let start = caret;
@@ -223,6 +224,24 @@ export function proposals(text: string, caret: number, names: readonly string[])
 
   if (!word || !nameStart(word[0] ?? '')) {
     return none;
+  }
+
+  // Back over the words before, as long as a name begins so
+  for (let back = start; back > 1 && text[back - 1] === ' ' && nameRest(text[back - 2] ?? '');) {
+    back -= 1;
+
+    while (back > 0 && nameRest(text[back - 1] ?? '')) {
+      back -= 1;
+    }
+
+    const longer = text.slice(back, caret).toLowerCase();
+    const several = names.filter((name) => name.toLowerCase().startsWith(longer));
+
+    if (several.length > 0) {
+      return several.length === 1 && several[0] === text.slice(back, caret)
+        ? none
+        : { words: several.slice(0, 8), start: back, end: caret };
+    }
   }
 
   const lower = word.toLowerCase();

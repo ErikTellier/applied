@@ -17,6 +17,7 @@ import type { BoardPlay } from '../../src/board/board-play.js';
 
 const PLAY_STATE = { playing: false, size: 'fit', canBack: false };
 import { History } from '../../src/board/history.js';
+import { BlockDesk } from '../../src/board/blocks.js';
 import { InspectorStore } from '../../src/board/inspector-state.js';
 import { RemarkStore } from '../../src/board/remarks.js';
 import { LiveLayer } from '../../src/board/live-layer.js';
@@ -240,6 +241,26 @@ function fakeEngine(): BoardEngine {
       arrowMiddle: () => undefined,
       idOf: () => undefined,
       resolve: (key) => key,
+    }),
+    blocks: new BlockDesk({
+      page: () => 1,
+      fieldsOf: () => undefined,
+      idOf: () => undefined,
+      resolve: (key) => key,
+      show: vi.fn(),
+      record: vi.fn(),
+      madeLast: () => false,
+      remove: vi.fn(),
+      write: vi.fn(),
+      hold: vi.fn(),
+      release: vi.fn(),
+      refresh: vi.fn(),
+      at: () => undefined,
+      selected: () => [],
+      go: vi.fn(),
+      saveLine: () => Promise.resolve(),
+      notice: vi.fn(),
+      close: vi.fn(),
     }),
     addRemark: vi.fn(),
     showRemark: vi.fn(),

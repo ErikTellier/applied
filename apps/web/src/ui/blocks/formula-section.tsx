@@ -1,0 +1,330 @@
+// The formula of the block selected, in the inspector (docs/specs/formulas.md, items 19, 21, 22 and 24):
+// its name, its value or formula, what it gives, the parts the block shows, the slider of a value given,
+// what it reads and what reads it. On an object that is no such block: a value of the project to show in
+// it, and a test to watch it. A project without a line shows nothing here.
+import { useMemo, useState, useSyncExternalStore, type ReactElement } from 'react';
+import { SHOWN_FORMULA, SHOWN_NAME, SHOWN_RESULT } from '../../api/blocks.js';
+import type { NotebookPage } from '../../api/notebook.js';
+import type { LineBlock, Variable } from '../../api/variables.js';
+import type { BlockDesk } from '../../board/blocks.js';
+import { namesOn } from '../../board/formula-names.js';
+import { inputOf } from '../../board/lines.js';
+import { boardVariables } from '../../board/variables.js';
+import { isVariablesPage } from '../../board/variables-home.js';
+import { Switch } from '../inspector/controls.js';
+import { FormulaField } from '../variables-page/formula-field.js';
+import { byId } from '../variables-page/line-deps.js';
+import { DependsOn, kindWords, Result, ShownIn, UsedBy } from '../variables-page/line-inspector.js';
+import { TryRange } from '../variables-page/try-range.js';
+import '../variables-page/line-inspector.css';
+import '../variables-page/variables-page.css';
+import './blocks.css';
+
+/**
+ * FormulaSectionProps
+ *
+ * Usage:  desk: the board's blocks; page: the page shown's id; pages: the project's; onUses: opens a page
+ * with the objects that follow a line selected.
+ */
+export interface FormulaSectionProps {
+  desk: BlockDesk;
+  page: number;
+  pages: readonly NotebookPage[];
+  onUses: Parameters<typeof UsedBy>[0]['onSelectUses'];
+}
+
+const subscribeLines = (listener: () => void): (() => void) => boardVariables.subscribe(listener);
+
+/**
+ * FormulaSection
+ *
+ * Args:    props: FormulaSectionProps
+ * Returns: the section of the object selected alone, nothing when the project has no line
+ */
+export function FormulaSection(props: FormulaSectionProps): ReactElement | null {
+  const { desk, page, pages } = props;
+  const lines = useSyncExternalStore(subscribeLines, () => boardVariables.all());
+  const names = useMemo(() => namesOn(page, lines, pages), [lines, page, pages]);
+  const key = desk.selected();
+
+  if (key === undefined || names.size === 0) {
+    return null;
+  }
+
+  const shown = desk.of(key);
+
+  return (
+    <div className="formula-section" aria-label="Formula" role="group">
+      {shown && (
+        <Shown
+          key={`${key}-${String(shown.line.id)}`}
+          {...props}
+          brick={key}
+          line={shown.line}
+          block={shown.block}
+          lines={lines}
+          names={names}
+        />
+      )}
+      <Follows {...props} brick={key} line={shown?.line} lines={lines} names={names} />
+    </div>
+  );
+}
+
+// What the two parts are given: the brick's key, the project's lines and the names they have here
+interface PartProps extends FormulaSectionProps {
+  brick: string;
+  lines: readonly Variable[];
+  names: ReadonlyMap<string, Variable>;
+}
+
+// The line a block shows: what it is, what it gives, what shows, what it reads
+function Shown({
+  desk,
+  pages,
+  onUses,
+  brick,
+  line,
+  block,
+  lines,
+  names,
+}: PartProps & { line: Variable; block: LineBlock }): ReactElement {
+  const known = useMemo(() => byId(lines), [lines]);
+  const own = line.line ?? line.name;
+  const name = (id: number): string => known.get(id)?.line ?? known.get(id)?.name ?? '?';
+  const calculated = line.formula !== undefined;
+  const go = (id: number): void => {
+    desk.go(id);
+  };
+  const part =
+    (bit: number) =>
+    (on: boolean): void => {
+      const shown = on ? block.shown | bit : block.shown & ~bit;
+
+      // A block that shows nothing could not be found again: one part always stays
+      if (shown !== 0) {
+        void desk.set([{ key: brick, change: { shown } }]);
+      }
+    };
+  const places = pages.filter((page) => isVariablesPage(page) && page.id !== line.home);
+
+  return (
+    <>
+      <section className="line-inspector-section" aria-label={kindWords(line)}>
+        <h3>{kindWords(line)}</h3>
+        <Typed
+          key={`name-${own}`}
+          label="Name"
+          value={own}
+          set={(text) => {
+            void desk.set([{ key: brick, change: { name: text } }]);
+          }}
+        />
+        <Typed
+          key={`input-${inputOf(line)}`}
+          label={calculated ? 'Formula' : 'Value'}
+          value={inputOf(line)}
+          names={[...names].flatMap(([text, { id }]) => (id === line.id ? [] : [text]))}
+          worthOf={(word) => names.get(word)?.result?.text}
+          set={(input) => {
+            void desk.set([{ key: brick, change: { input } }]);
+          }}
+        />
+        {calculated && <Result result={line.result} name={name} onGo={go} />}
+        {calculated && line.kind === 'number' && (
+          <ShownIn
+            key={`unit-${line.unit ?? ''}`}
+            unit={line.unit}
+            natural={line.result?.unit}
+            onUnit={(unit) => {
+              void desk.set([{ key: brick, change: { unit } }]);
+            }}
+          />
+        )}
+      </section>
+      <section className="line-inspector-section" aria-label="Shown in the block">
+        <h3>Shown in the block</h3>
+        <Switch label="Name" value={(block.shown & SHOWN_NAME) !== 0} set={part(SHOWN_NAME)} />
+        {calculated && (
+          <Switch
+            label="Formula"
+            value={(block.shown & SHOWN_FORMULA) !== 0}
+            set={part(SHOWN_FORMULA)}
+          />
+        )}
+        <Switch
+          label={calculated ? 'Result' : 'Value'}
+          value={(block.shown & SHOWN_RESULT) !== 0}
+          set={part(SHOWN_RESULT)}
+        />
+      </section>
+      {(line.kind === 'number' || line.kind === 'test') && (
+        <TryRange
+          line={line}
+          lines={known}
+          all={lines}
+          onSet={(id, input, final) => {
+            const changed = boardVariables.byId(id);
+
+            if (changed) {
+              desk.give(changed, input, final);
+            }
+          }}
+        />
+      )}
+      {calculated && <DependsOn line={line} known={known} name={name} onGo={go} />}
+      <UsedBy line={line} lines={lines} pages={pages} name={name} onGo={go} onSelectUses={onUses} />
+      {block.own && places.length > 0 && (
+        <section className="line-inspector-section" aria-label="Kept on">
+          <h3>Kept on</h3>
+          <label className="formula-field">
+            <span>Page</span>
+            <select
+              value=""
+              title="Move the line to a variables page: this block goes on showing it"
+              onChange={(event) => {
+                desk.change({ id: line.id, home: Number(event.target.value) });
+              }}
+            >
+              <option value="">{pages.find(({ id }) => id === line.home)?.title ?? ''}</option>
+              {places.map(({ id, title }) => (
+                <option key={id} value={id}>
+                  {title}
+                </option>
+              ))}
+            </select>
+          </label>
+        </section>
+      )}
+    </>
+  );
+}
+
+// A line of the project shown in the object, and a test that watches it
+function Follows({
+  desk,
+  brick,
+  line,
+  lines,
+  names,
+}: PartProps & { line: Variable | undefined }): ReactElement {
+  const id = desk.idOf(brick);
+  const watching = lines.find(
+    ({ watches }) => id !== undefined && (watches?.includes(id) ?? false),
+  );
+  const entries = [...names];
+  const tests = entries.filter(([, { kind }]) => kind === 'test');
+
+  return (
+    <section className="line-inspector-section" aria-label="Follows">
+      <label className="formula-field">
+        <span>Shows</span>
+        <select
+          aria-label="Show a value"
+          title="Show a value, a formula or a test of the project in this object"
+          value={line?.id ?? ''}
+          onChange={(event) => {
+            const show = Number(event.target.value);
+            void desk.set([
+              { key: brick, change: show === 0 ? { off: true, text: '' } : { show } },
+            ]);
+          }}
+        >
+          <option value="">Nothing</option>
+          {entries.map(([name, { id: one }]) => (
+            <option key={one} value={one}>
+              {name}
+            </option>
+          ))}
+        </select>
+      </label>
+      {tests.length > 0 && (
+        <label className="formula-field">
+          <span>Watched</span>
+          <select
+            aria-label="Watched by a test"
+            title="Outlined in red while this test is false"
+            value={watching?.id ?? ''}
+            onChange={(event) => {
+              const watch = Number(event.target.value);
+              void desk.set([{ key: brick, change: { watch: watch === 0 ? null : watch } }]);
+            }}
+          >
+            <option value="">By no test</option>
+            {tests.map(([name, { id: one }]) => (
+              <option key={one} value={one}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+    </section>
+  );
+}
+
+// A field of the line, kept on Enter or when it is left; Escape gives it back
+function Typed({
+  label,
+  value,
+  names,
+  worthOf,
+  set,
+}: {
+  label: string;
+  value: string;
+  names?: readonly string[];
+  worthOf?: (word: string) => string | undefined;
+  set: (text: string) => void;
+}): ReactElement {
+  const [text, setText] = useState(value);
+  const keep = (): void => {
+    const typed = text.trim();
+
+    if (typed === '') {
+      setText(value);
+    } else if (typed !== value) {
+      set(typed);
+    }
+  };
+
+  return (
+    <div className="formula-field" onBlur={keep}>
+      <span aria-hidden="true">{label}</span>
+      {names ? (
+        <FormulaField
+          value={text}
+          names={names}
+          {...(worthOf ? { worthOf } : {})}
+          label={label}
+          onChange={setText}
+          onKey={(key) => {
+            if (key === 'Enter') {
+              keep();
+            } else if (key === 'Escape') {
+              setText(value);
+            }
+          }}
+        />
+      ) : (
+        <input
+          aria-label={label}
+          value={text}
+          spellCheck={false}
+          onChange={(event) => {
+            setText(event.target.value);
+          }}
+          onKeyDown={(event) => {
+            event.stopPropagation();
+
+            if (event.key === 'Enter') {
+              event.currentTarget.blur();
+            } else if (event.key === 'Escape') {
+              setText(value);
+            }
+          }}
+        />
+      )}
+    </div>
+  );
+}

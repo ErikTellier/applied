@@ -148,12 +148,14 @@ fn variables_pages(connection: &Connection) -> Result<Vec<i64>, DbError> {
 }
 
 // Blocks made to calculate, changed, or taken back to a state (crate::blocks::set_blocks): answered
-// with all the variables, the blocks' states before and after, for the undo and the redo, and the last
-// change logged
+// with all the variables, the blocks' states before and after, for the undo and the redo, the bricks
+// written with what a page draws of them, and the last change logged
 async fn blocks_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
     let body = json_body(&body)?;
     let done = write(&app, move |connection| {
+        let since = crate::agents::journal::change_counter(connection)?;
         let mut done = crate::blocks::set_blocks(connection, &body)?;
+        done["changed"] = json!(crate::blocks::changed_since(connection, since)?);
         done["variables"] = crate::variables::variables_json(connection)?;
         done["sections"] = crate::lines::sections_json(connection)?;
         done["seq"] = json!(crate::agents::journal::change_counter(connection)?);

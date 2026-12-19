@@ -65,6 +65,8 @@ export interface InspectorProps extends InspectorActions {
   onHide?: (() => void) | undefined;
   /** The selection's Colours section (docs/specs/variables-and-prefabs.md, item 16). */
   colours?: ReactNode;
+  /** The formula of the block selected (docs/specs/formulas.md, step 3), in both modes. */
+  formula?: ReactNode;
   prefab?: ReactNode;
   prefabInUse?: boolean;
 }
@@ -158,6 +160,7 @@ function HeadIcon({ state }: { state: ShownInspector }): ReactElement {
  *   - onDone: Escape pressed, the keyboard to give back to the board
  *   - onHide: the header's button that hides the panel pressed
  *   - colours: the selection's Colours section, drawn after the kind's panel
+ *   - formula: the formula of the block selected alone, drawn under the head
  *
  * Returns: the head, then the kind's panel, the Colours and Arrange; in Simplified, the line that opens Advanced
  *          last (docs/specs/layers-and-modes.md, item 7)
@@ -166,6 +169,7 @@ export function Inspector({
   state,
   onHide,
   colours,
+  formula,
   prefab,
   prefabInUse = false,
   ...actions
@@ -232,6 +236,7 @@ export function Inspector({
       {/* A prefab's section, in Advanced alone as Play's: Simplified is a plain whiteboard
           (docs/specs/variables-and-prefabs.md, item 34) */}
       {!simplified && prefab}
+      {!locked && !('kind' in state) && state.count === 1 && formula}
       {several && <AlignSection actions={actions} />}
       <RestyleContext.Provider value={actions.onStyle ?? ignore}>
         <EditEachContext.Provider value={actions.onEditEach}>

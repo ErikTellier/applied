@@ -419,6 +419,19 @@ export class History implements SelectionEditor {
   }
 
   /**
+   * madeLast
+   *
+   * Args:    key: a brick's
+   * Returns: whether the last step drew it: what is done to it at once is undone with it
+   */
+  madeLast(key: string): boolean {
+    const step = this.undoable.at(-1);
+    const now = this.resolve(key);
+
+    return step?.some((entry) => entry.before === null && this.resolve(entry.key) === now) ?? false;
+  }
+
+  /**
    * usePage
    *
    * Args:    page: the page shown now, a key of its own

@@ -53,12 +53,14 @@ import { settingsOf, type Notebook } from '../api/notebook.js';
 import { PageDesignContext, type PageDesign } from '../ui/page-design.js';
 import { PAGE_TYPES, tileColours } from './card-tile.js';
 import { isDark } from './page-look.js';
+import type { NotebookPage } from '../api/notebook.js';
 import { draggedPage, PAGE_DRAG_TYPE } from './notebook.js';
 import { PageIcon } from '../ui/page-icon.js';
 import type { ShownInspector } from './inspector-state.js';
 import type { PrefabState } from './prefab-actions.js';
 import type { ShellState, Tool } from './shell-store.js';
 import { keyOf } from './live-layer.js';
+import { boardVariables } from './variables.js';
 import { StatsOverlay } from './stats-overlay.js';
 import { RemarkLayer, RemarkList } from '../ui/remarks.js';
 import {
@@ -80,6 +82,14 @@ const InspectorPanel = lazy(() =>
 // React.lazy's fallback, which it keeps 300 ms even when the code is there
 const variablesCode = loadedOnce(() =>
   import('../ui/variables-page/variables-page.js').then((module) => module.VariablesPage),
+);
+// The blocks that calculate (docs/specs/formulas.md, step 3): their editor and their marks come with the
+// first one, or as a text opens; a board without a formula fetches nothing more
+const blocksCode = loadedOnce(() =>
+  import('../ui/blocks/block-layer.js').then((module) => module.BlockLayer),
+);
+const FormulaSection = lazy(() =>
+  import('../ui/blocks/formula-section.js').then((module) => ({ default: module.FormulaSection })),
 );
 const ColoursSection = lazy(() =>
   import('../ui/inspector/colours-section.js').then((module) => ({
@@ -322,6 +332,36 @@ function cardDropOf(
     fill: notebook?.sections.find((section) => section.id === page?.section)?.colour ?? 0,
   };
 }
+
+// The layer of the blocks that calculate, drawn while one is typed or the project has some
+function BlockSlot({
+  engine,
+  hidden,
+  page = 0,
+  pages = [],
+}: {
+  engine: BoardEngine;
+  hidden: boolean;
+  page: number | undefined;
+  pages: readonly NotebookPage[] | undefined;
+}): ReactElement | null {
+  const { blocks } = engine;
+  const draft = useSyncExternalStore(blocks.subscribe, blocks.get);
+  const some = useSyncExternalStore(subscribeVariables, hasBlocks);
+
+  useEffect(() => {
+    blocks.loadedBy(blocksCode.load);
+  }, [blocks]);
+
+  return draft || some ? (
+    <blocksCode.Slot engine={engine} hidden={hidden} page={page} pages={pages} />
+  ) : null;
+}
+
+const subscribeVariables = (listener: () => void): (() => void) =>
+  boardVariables.subscribe(listener);
+const hasBlocks = (): boolean =>
+  boardVariables.all().some((line) => line.blocks !== undefined || line.watches !== undefined);
 
 // A colour of the palette, 0xRRGGBB, as CSS
 const css = (color: number): string => `#${color.toString(16).padStart(6, '0')}`;
@@ -1116,8 +1156,8 @@ function Shell({
                 actions={engine.lines}
                 onUndo={engine.undo}
                 onRedo={engine.redo}
-                onOpenPage={(id) => {
-                  engine.notebook.openPage(id);
+                onGoLine={(id) => {
+                  engine.blocks.go(id);
                 }}
                 onSelectUses={(uses) => {
                   // Their page opened, the view flown to them and they selected there
@@ -1131,6 +1171,14 @@ function Shell({
             {engine && <PlayBar play={engine.play} />}
             {/* The remarks' marks and cards (docs/specs/variables-and-prefabs.md, step 7): none over a
                 variables page, whose engine sleeps, so that no loop follows the board's view there */}
+            {engine && (
+              <BlockSlot
+                engine={engine}
+                hidden={hidden || variablesPage}
+                page={shell?.page}
+                pages={shell?.notebook.pages}
+              />
+            )}
             {engine && <RemarkLayer engine={engine} hidden={hidden || variablesPage} />}
             {engine && shell && (
               <ZoomMenu
@@ -1306,6 +1354,16 @@ function Shell({
                   }}
                   selection={inspector}
                   selectionColours={<ColoursSection selection />}
+                  formula={
+                    <FormulaSection
+                      desk={engine.blocks}
+                      pages={shell.notebook.pages}
+                      page={shell.page}
+                      onUses={(uses) => {
+                        engine.notebook.find(uses.page, uses.box, uses.bricks.map(keyOf));
+                      }}
+                    />
+                  }
                   page={page}
                   notebook={shell.notebook}
                   onFrame={(frame) => {

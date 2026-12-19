@@ -96,3 +96,23 @@ export function usesWords(uses: { objects: number; formulas: number }): string |
 
   return `${parts.join(' and ')} ${uses.objects + uses.formulas === 1 ? 'uses' : 'use'} its lines.`;
 }
+
+// A line asked for on another page, selected once that page is shown
+const pending: { line?: number | undefined } = {};
+
+/**
+ * askLine
+ *
+ * Args:    id: a line of a variables page about to be opened
+ * Purpose: that page opens with it selected (askedLine)
+ */
+export function askLine(id: number): void {
+  pending.line = id;
+}
+
+/** The line asked for, taken once. */
+export function askedLine(): number | undefined {
+  const { line } = pending;
+  pending.line = undefined;
+  return line;
+}

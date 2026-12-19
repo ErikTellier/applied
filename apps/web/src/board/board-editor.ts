@@ -803,6 +803,29 @@ export class BoardEditor {
   }
 
   /**
+   * show
+   *
+   * Args:    name: a brick's key; patch: fields shown otherwise; seq: the change that saved them, 0
+   *          when they are only tried
+   * Purpose: what the server wrote in a block that calculates, or would (docs/specs/formulas.md),
+   *          drawn at once: nothing is sent
+   */
+  show(name: string, patch: Partial<BrickFields>, seq = 0): void {
+    const key = this.keyNow(name);
+    const fields = this.fieldsOf(key);
+
+    if (!fields) {
+      return;
+    }
+
+    const live = key.startsWith('#') ? this.layer.byIdOf(Number(key.slice(1))) : undefined;
+    const at = live?.key ?? key;
+    this.layer.put(at, this.idOf(at), { ...fields, ...patch }, seq);
+    this.touch(key);
+    this.onChange();
+  }
+
+  /**
    * release
    *
    * Args:    name: a brick held, as it was given to hold()

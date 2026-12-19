@@ -36,6 +36,7 @@ import type { LineResult, VariableSection } from '../../api/lines.js';
 import type { NotebookPage } from '../../api/notebook.js';
 import type { Variable, VariableChange } from '../../api/variables.js';
 import { boardSections, inputOf, typedInput, type LineActions } from '../../board/lines.js';
+import { askedLine } from '../../board/variables-home.js';
 import { boardVariables } from '../../board/variables.js';
 import {
   COLUMNS,
@@ -58,7 +59,8 @@ import './variables-page.css';
  * VariablesPageProps
  *
  * Usage:  page: the variables page shown; pages: every page of the project; actions: the lines'
- * changes (engine.lines); onUndo, onRedo: the project's history; onOpenPage: another page opened;
+ * changes (engine.lines); onUndo, onRedo: the project's history; onGoLine: a line of
+ * another page shown there;
  * onSelectUses: the objects that follow a line opened on their page and selected.
  */
 export interface VariablesPageProps {
@@ -67,7 +69,7 @@ export interface VariablesPageProps {
   actions: LineActions;
   onUndo: () => void;
   onRedo: () => void;
-  onOpenPage: (id: number) => void;
+  onGoLine: (id: number) => void;
   onSelectUses: LineInspectorProps['onSelectUses'];
 }
 
@@ -119,18 +121,13 @@ const sameMap = (a: ReadonlyMap<number, number>, b: ReadonlyMap<number, number>)
 const draftKey = (section: number | undefined): string =>
   section === undefined ? 'page' : `section-${String(section)}`;
 
-// A line asked for on another page, selected once that page is shown
-const pending: { line?: number | undefined } = {};
-
-function askLine(id: number): void {
-  pending.line = id;
-}
-
-// The row of the line asked for, taken once
+// The row of the line asked for from another page, taken once
 function takeAsked(rows: readonly Row[]): number {
-  const at = rows.findIndex((row) => row.line.id === pending.line);
-  pending.line = undefined;
-  return Math.max(0, at);
+  const asked = askedLine();
+  return Math.max(
+    0,
+    rows.findIndex((row) => row.line.id === asked),
+  );
 }
 
 const byOrder = <T extends { ord: number; id: number }>(a: T, b: T): number =>
@@ -151,8 +148,8 @@ export function VariablesPage({
   actions,
   onUndo,
   onRedo,
-  onOpenPage,
   onSelectUses,
+  onGoLine,
 }: VariablesPageProps): ReactElement {
   const lines = useSyncExternalStore(subscribeLines, () => boardVariables.all());
   const allSections = useSyncExternalStore(subscribeSections, () => boardSections.all());
@@ -705,8 +702,7 @@ export function VariablesPage({
       setAnchor(undefined);
       focusGrid();
     } else if (line?.home !== undefined) {
-      askLine(id);
-      onOpenPage(line.home);
+      onGoLine(id);
     }
   };
 

@@ -14,6 +14,7 @@
 // dropped near the line between their neighbours; docs/specs/arrow-heads-and-curves.md, Key
 // functionality 3). The brick hovered or selected alone shows its quick-connect handles, a press
 // on one starting a quick connect that the engine carries out (docs/specs/quick-connect.md).
+import { firstLine } from './first-line.js';
 import { type LayoutParent, shownSizes } from './layouts.js';
 import {
   SHAPE_ICON,
@@ -2928,7 +2929,7 @@ export class Selection {
 
     const fields = this.editor.fieldsOf(key);
     const name = fields?.name ?? '';
-    const label = name !== '' ? name : (fields?.text.split('\n')[0] ?? '');
+    const label = name !== '' ? name : firstLine(fields?.text ?? '');
     return { kind: fields?.shape ?? 0, label: label.slice(0, LAYER_LABEL_MAX) };
   }
 

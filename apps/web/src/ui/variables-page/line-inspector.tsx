@@ -129,7 +129,7 @@ export function LineInspector({
 }
 
 // What a line is, in a word under its name
-function kindWords(line: Variable): string {
+export function kindWords(line: Variable): string {
   switch (line.kind) {
     case 'colour':
       return 'Colour';
@@ -145,7 +145,7 @@ function kindWords(line: Variable): string {
 // The unit a formula's result is shown in: the engine names it from its dimensions alone, so a
 // moment (N·m) comes out in J, an energy's; typed here, it is kept with the line. Empty gives the
 // choice back to the engine.
-function ShownIn({
+export function ShownIn({
   unit,
   natural,
   onUnit,
@@ -191,7 +191,7 @@ function ShownIn({
 }
 
 // A result, bold; a test's True or False said in words; an error's words, its line to go to
-function Result({
+export function Result({
   result,
   name,
   onGo,
@@ -199,7 +199,7 @@ function Result({
   result: Variable['result'];
   name: (id: number) => string;
   onGo: (id: number) => void;
-}) {
+}): ReactElement | null {
   if (!result) {
     return null;
   }
@@ -239,7 +239,7 @@ function Result({
 }
 
 // "Depends on": each line read, given or a formula, and the values reached through each formula
-function DependsOn({
+export function DependsOn({
   line,
   known,
   name,
@@ -249,7 +249,7 @@ function DependsOn({
   known: ReadonlyMap<number, Variable>;
   name: (id: number) => string;
   onGo: (id: number) => void;
-}) {
+}): ReactElement | null {
   const depends = dependsOn(line, known);
 
   if (depends.direct.length === 0) {
@@ -286,7 +286,7 @@ function DependsOn({
 
 // "Used by": the formulas that read the line, by page, and the objects that follow it, by page; a
 // press on a page's objects opens that page with them selected
-function UsedBy({
+export function UsedBy({
   line,
   lines,
   pages,
@@ -300,7 +300,7 @@ function UsedBy({
   name: (id: number) => string;
   onGo: (id: number) => void;
   onSelectUses: (uses: PageObjects) => void;
-}) {
+}): ReactElement | null {
   const [uses, setUses] = useState<LineUses | undefined>(undefined);
   const readers = readersOf(line.id, lines);
   const title = (page: number | undefined): string =>

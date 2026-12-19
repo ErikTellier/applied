@@ -53,14 +53,43 @@ import { boardPaints, COLOR_ROW, FILL_ROW, TEXT_ROW, type BoardPaints } from './
 export class VariablesList {
   private list: readonly Variable[] = [];
   private readonly listeners = new Set<() => void>();
+  // The description's list last taken, and when an answer last gave one
+  private seen: readonly Variable[] | undefined;
+  private answeredAt = -1;
+
+  /**
+   * described
+   *
+   * Args:    variables: the board's description's; at: when it was asked for
+   * Returns: whether they were taken: not the same description read again, nor one asked for before the
+   *          last answer, which would show for a moment what a change just replaced
+   */
+  described(variables: readonly Variable[] | undefined, at: number): boolean {
+    if (variables === undefined ? this.seen !== undefined : variables === this.seen) {
+      return false;
+    }
+
+    if (at < this.answeredAt) {
+      return false;
+    }
+
+    this.seen = variables;
+    this.take(variables ?? []);
+    return true;
+  }
 
   /**
    * set
    *
-   * Args:    variables: the description's, or an answer's
+   * Args:    variables: an answer's, newer than any description asked for before
    * Returns: nothing; the components told when they changed, the palette given their colours
    */
   set(variables: readonly Variable[]): void {
+    this.answeredAt = performance.now();
+    this.take(variables);
+  }
+
+  private take(variables: readonly Variable[]): void {
     const same =
       variables.length === this.list.length &&
       variables.every((variable, at) => sameVariable(variable, this.list[at]));

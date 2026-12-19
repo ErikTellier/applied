@@ -59,6 +59,35 @@ export interface Variable {
   result?: LineResult;
   /** The lines its formula reads, by id. */
   reads?: number[];
+  /** What a value given may be off by, as typed: "2 %", "0.1 mm" (docs/specs/formulas.md, item 36). */
+  tolerance?: string;
+  /** The blocks of whiteboards that show it: the brick, the parts shown, whether the line is its own. */
+  blocks?: LineBlock[];
+  /** The objects a test watches, outlined in red while it is false. */
+  watches?: number[];
+}
+
+/**
+ * LineBlock
+ *
+ * Usage:  a block that shows a line (docs/specs/formulas.md, step 3): its brick's id, the parts shown
+ * (1 the name, 2 the formula, 4 the result, added), and whether the line was made with the block.
+ */
+export interface LineBlock {
+  brick: number;
+  shown: number;
+  own: boolean;
+}
+
+// The blocks of a line's `blocks`, those it can read
+function blocksOf(value: unknown): LineBlock[] {
+  return Array.isArray(value)
+    ? value.flatMap((entry) =>
+        isRecord(entry) && isInteger(entry['brick']) && isInteger(entry['shown'])
+          ? [{ brick: entry['brick'], shown: entry['shown'], own: entry['own'] === true }]
+          : [],
+      )
+    : [];
 }
 
 /** The fields a number variable is linked to, as the inspector names them. */
@@ -151,7 +180,7 @@ export function parseVariables(value: unknown): Variable[] | undefined {
       }
     }
 
-    for (const key of ['line', 'input', 'formula', 'unit', 'note'] as const) {
+    for (const key of ['line', 'input', 'formula', 'unit', 'note', 'tolerance'] as const) {
       const given = entry[key];
 
       if (typeof given === 'string') {
@@ -163,6 +192,14 @@ export function parseVariables(value: unknown): Variable[] | undefined {
 
     if (Array.isArray(reads)) {
       variable.reads = reads.filter(isInteger);
+    }
+
+    if (entry['blocks'] !== undefined) {
+      variable.blocks = blocksOf(entry['blocks']);
+    }
+
+    if (Array.isArray(entry['watches'])) {
+      variable.watches = entry['watches'].filter(isInteger);
     }
 
     const result = parseResult(entry['result']);

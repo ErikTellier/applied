@@ -11,6 +11,7 @@
 // Outside Play, the object selected with a link shows a line to where it leads, and a handle at its
 // right edge, dragged onto a frame, makes its press lead there. Links are written through the API
 // (api/play.ts), each change a step of the history.
+import { firstLine } from './first-line.js';
 import { SHAPE_FRAME, insideAt } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import { formatMore, parseMore, type ScrollAxes, type Stay } from '@applied/contracts/layout-more';
@@ -1339,7 +1340,7 @@ export class BoardPlay {
       this.pageFrames(page.region)
         .map(({ key, fields: frame }) => ({
           id: Number(key.slice(1)),
-          name: frame.name ?? frame.text.split('\n')[0] ?? '',
+          name: frame.name ?? firstLine(frame.text),
         }))
         .filter((frame) => frame.id !== id);
     const more = parseMore(fields.layoutMore);
