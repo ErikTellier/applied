@@ -179,6 +179,30 @@ describe('RemarkStore', () => {
     });
   });
 
+  it('copies the remarks of an object re-created an instant before, once it has them back', async () => {
+    const calls = api([remark(1, { brick: 5 })]);
+    const store = new RemarkStore(
+      world({
+        resolve: (key) => (key === '#5' ? 'r7' : key),
+        idOf: (key) => (key === 'r7' ? 70 : key === 'r8' ? 80 : undefined),
+      }),
+    );
+    store.load(1);
+    await vi.waitFor(() => {
+      expect(store.get().remarks).toHaveLength(1);
+    });
+    store.recreated(['r7']);
+    store.copied([['r7', 'r8']]);
+    const carried = () => calls.filter((call) => call.url === '/v1/remarks/carry');
+    await vi.waitFor(() => {
+      expect(carried()).toHaveLength(2);
+    });
+    expect(carried().map((call) => call.body)).toEqual([
+      { page: 1, bricks: [[5, 70]], arrows: [], copy: false },
+      { page: 1, bricks: [[70, 80]], arrows: [], copy: true },
+    ]);
+  });
+
   it('writes a remark started on a place, its card then open on it', async () => {
     const calls = api([]);
     const store = new RemarkStore(world());

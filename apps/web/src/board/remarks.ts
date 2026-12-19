@@ -201,6 +201,8 @@ export class RemarkStore {
   private rev: number | undefined;
   private reading = 0;
   // The ids of the objects seen with remarks: an undo re-creating one brings its remarks back
+  // The last carry asked for, the next one after it
+  private carrying: Promise<void> = Promise.resolve();
   private readonly bricksSeen = new Set<number>();
   private readonly arrowsSeen = new Set<number>();
 
@@ -564,19 +566,36 @@ export class RemarkStore {
     }
   }
 
-  // Whether an object of the page shown has a remark now
+  // Whether an object of the page shown has a remark now, as its mark tells: one an undo just re-created
+  // is named by the id it had until its remarks are carried
   private hasRemarks(key: string): boolean {
     const id = this.world.idOf(key);
     const arrow = isArrowKey(key);
+    const now = this.world.resolve(key);
 
-    return (
-      id !== undefined &&
-      this.state.remarks.some((remark) => (arrow ? remark.arrow : remark.brick) === id)
-    );
+    return this.state.remarks.some((remark) => {
+      const on = arrow ? remark.arrow : remark.brick;
+
+      return (
+        on !== null &&
+        (on === id || this.world.resolve(`${arrow ? 'a#' : '#'}${String(on)}`) === now)
+      );
+    });
   }
 
-  private async carry(pairs: readonly (readonly [string, string])[], copy: boolean): Promise<void> {
+  // One at a time, in order: an object re-created has its remarks back before they are copied from it
+  private carry(pairs: readonly (readonly [string, string])[], copy: boolean): Promise<void> {
     const page = this.state.page;
+    const carried = this.carrying.then(() => this.carryNow(page, pairs, copy));
+    this.carrying = carried.catch(() => undefined);
+    return carried;
+  }
+
+  private async carryNow(
+    page: number,
+    pairs: readonly (readonly [string, string])[],
+    copy: boolean,
+  ): Promise<void> {
     const bricks: [number, number][] = [];
     const arrows: [number, number][] = [];
 
