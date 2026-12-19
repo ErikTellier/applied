@@ -199,7 +199,7 @@ fn a_calculation_is_written_once_and_its_arrows_carry_the_flows() {
             json!([{ "brick": extra, "input": "= Cables.machines + Iron.machines" }]),
         )
         .await;
-        assert_eq!(shown(&board, extra)[2], "5");
+        assert_eq!(shown(&board, extra)[1], "5");
     });
 }
 
@@ -299,7 +299,7 @@ fn an_arrow_given_a_value_by_both_ends_says_so_and_a_label_may_be_a_formula() {
             json!([{ "brick": plain[1], "input": "= arriving * 2" }]),
         )
         .await;
-        assert_eq!(shown(&board, plain[1])[2], "360 /min");
+        assert_eq!(shown(&board, plain[1])[1], "360 /min");
 
         // A label written by hand is left alone, and undone
         let by_hand = set(&app, json!([{ "arrow": links[0], "text": "cables" }])).await;
@@ -317,7 +317,7 @@ fn an_arrow_given_a_value_by_both_ends_says_so_and_a_label_may_be_a_formula() {
 
         set(&app, before["before"].clone()).await;
         assert_eq!(label(&board, free), "");
-        assert_eq!(shown(&board, plain[1])[2], "0");
+        assert_eq!(shown(&board, plain[1])[1], "0");
     });
 }
 

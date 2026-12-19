@@ -13,6 +13,7 @@ import { copyLines } from '../../board/blocks.js';
 import { Switch } from '../inspector/controls.js';
 import { useSimplified } from '../shell/mode.js';
 import { TypedField } from './typed-field.js';
+import { nameOf } from '../../board/lines.js';
 
 /**
  * Tolerance
@@ -175,10 +176,7 @@ export function Copies({
               </button>
               <span>
                 {inputs
-                  .map(
-                    (line) =>
-                      `${line.line ?? line.name} ${line.result?.text ?? line.result?.error ?? ''}`,
-                  )
+                  .map((line) => `${nameOf(line)} ${line.result?.text ?? line.result?.error ?? ''}`)
                   .join(', ')}
               </span>
             </li>

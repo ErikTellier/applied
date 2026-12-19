@@ -3,7 +3,8 @@
 // functions that fit the word typed are proposed under it, in the window's top layer so that nothing cuts
 // them: Tab or a press takes one, Enter only once the arrows chose it. Inside a function its values are
 // said. An error waits for a pause: its part of the formula is then underlined, and the name a wrong one
-// looks like is proposed. Enter, Escape and Tab are told to the page, which keeps or gives up what was typed.
+// looks like is proposed. Where a value is expected, a press on one or an arrow key writes it, as in Excel
+// (items 9 to 12): a value without a name is one piece, which the caret goes over. Enter, Escape and Tab are told to the page, which keeps or gives up what was typed.
 import {
   useEffect,
   useId,
@@ -16,9 +17,11 @@ import {
   type RefObject,
 } from 'react';
 import type { LineResult } from '../../api/lines.js';
+import { asSeen, piecesIn, tidied, wholeRange } from '../../board/formula-pieces.js';
 import {
   applyProposal,
   callAt,
+  expectsValue,
   proposals,
   used,
   type Choice,
@@ -33,23 +36,47 @@ export interface Piece {
   colour?: string | undefined;
 }
 
+/** Where an arrow key points. */
+export type Way = 'left' | 'right' | 'up' | 'down';
+
+const WAYS: Readonly<Record<string, Way>> = {
+  ArrowLeft: 'left',
+  ArrowRight: 'right',
+  ArrowUp: 'up',
+  ArrowDown: 'down',
+};
+
+/**
+ * FieldHandle
+ *
+ * Usage:  what a press outside the field does in it. write: a value put where one is expected, in place of
+ *         the one just put, or after it when `more` (Ctrl, a drag); false when none is expected there. lists:
+ *         whether the caret is in a function that takes as many values as wanted, a section's or a frame's.
+ */
+export interface FieldHandle {
+  write: (text: string, more?: boolean) => boolean;
+  lists: () => boolean;
+}
+
 /**
  * FormulaFieldProps
  *
  * Usage:  value: what is typed; choices: the names that may be read, left out for a text that is no
  * formula; onChange: each key; onKey: Enter, Escape or Tab (with Shift) when the list does not take it;
- * onLeave: the keyboard gone elsewhere in the page, not to another window; label: what a reader names it;
+ * onLeave: the keyboard gone elsewhere in the page (to what, if known), not to another window; label: what a reader names it;
  * placeholder: what it says empty; autoFocus: focused when shown, its text selected unless selectOnFocus is
  * false; pieces: what is typed with its names in colour; result: what it gives now, whose fault is
  * underlined; onSettled: told when a fault may be said, 1 s after the last key with the list closed, and
- * when it may not any more; insertRef: given what puts a name where the caret is.
+ * when it may not any more; handleRef: given what a press outside does in the field, while it has the
+ * keyboard; onPoint: an arrow key pressed where a value is expected, given its way and whether it goes on from
+ * the last one pointed at: what to write, undefined for nothing that way.
  */
 export interface FormulaFieldProps {
   value: string;
   choices?: readonly Choice[] | undefined;
   onChange: (value: string) => void;
   onKey: (key: 'Enter' | 'Escape' | 'Tab', back: boolean) => void;
-  onLeave?: () => void;
+  onLeave?: (to: Element | null) => void;
   label: string;
   placeholder?: string;
   autoFocus?: boolean;
@@ -59,7 +86,8 @@ export interface FormulaFieldProps {
   pieces?: readonly Piece[];
   result?: LineResult | undefined;
   onSettled?: (settled: boolean) => void;
-  insertRef?: RefObject<((name: string) => void) | undefined>;
+  handleRef?: RefObject<FieldHandle | undefined>;
+  onPoint?: (way: Way, on: boolean) => string | undefined;
 }
 
 // How long after the last key a fault is said
@@ -87,7 +115,8 @@ export function FormulaField({
   pieces,
   result,
   onSettled,
-  insertRef,
+  handleRef,
+  onPoint,
 }: FormulaFieldProps): ReactElement {
   const input = useRef<HTMLInputElement>(null);
   const under = useRef<HTMLSpanElement>(null);
@@ -100,6 +129,10 @@ export function FormulaField({
   // A name a press wrote is not one to look for
   const written = useRef(false);
   const opened = useRef(false);
+  // Whether the arrow keys point: from the last letter typed until the caret is moved in the formula
+  const points = useRef(selectOnFocus === false || value.trim() === '=');
+  // What a press or an arrow key put last, the text being then this one: the next takes its place
+  const pointed = useRef<{ start: number; end: number; text: string } | undefined>(undefined);
   const list = useId();
   const formula = choices !== undefined;
   const asked = focused && !closed && formula;
@@ -155,34 +188,97 @@ export function FormulaField({
 
     // Every browser keeps this command for editors, as nothing replaces it; a document without it is told
     const { execCommand } = document as { execCommand?: (...args: unknown[]) => boolean };
+    const done =
+      text === ''
+        ? execCommand?.call(document, 'delete')
+        : execCommand?.call(document, 'insertText', false, text);
 
-    if (!execCommand?.call(document, 'insertText', false, text)) {
+    if (!done) {
       onChange(value.slice(0, start) + text + value.slice(end));
     }
 
     setCaret(after);
     setChosen(undefined);
-    requestAnimationFrame(() => {
+
+    if (done) {
+      // At once: a key pressed before the next frame comes after what was put
       field.setSelectionRange(after, after);
-    });
+    } else {
+      requestAnimationFrame(() => {
+        field.setSelectionRange(after, after);
+      });
+    }
   };
 
   const take = (row: Row): void => {
     const next = applyProposal(value, shown, row);
     const taken = next.text.slice(shown.start, next.text.length - (value.length - shown.end));
-    used(row.name);
+
+    if (row.put === undefined && row.lead !== true) {
+      used(row.name);
+    }
+
     put(shown.start, shown.end, taken, next.caret);
   };
 
-  useEffect(() => {
-    if (insertRef) {
-      insertRef.current = (name) => {
-        const start = input.current?.selectionStart ?? value.length;
-        written.current = true;
-        put(start, input.current?.selectionEnd ?? start, name);
-        setClosed(true);
-      };
+  // The last one put, while nothing was typed nor moved since
+  const lastPut = (): { start: number; end: number } | undefined => {
+    const last = pointed.current;
+    const field = input.current;
+    return last?.text === value &&
+      field?.selectionStart === last.end &&
+      field.selectionEnd === last.end
+      ? last
+      : undefined;
+  };
+
+  const write = (text: string, more = false): boolean => {
+    const field = input.current;
+
+    if (!field || !formula) {
+      return false;
     }
+
+    const last = lastPut();
+    const start = last ? (more ? last.end : last.start) : (field.selectionStart ?? value.length);
+    const end = last ? last.end : (field.selectionEnd ?? start);
+
+    if (!last && !expectsValue(value, start)) {
+      return false;
+    }
+
+    const typed = last && more ? `; ${text}` : text;
+    written.current = true;
+    pointed.current = {
+      start: last ? last.start : start,
+      end: start + typed.length,
+      text: value.slice(0, start) + typed + value.slice(end),
+    };
+    put(start, end, typed);
+    setClosed(true);
+    return true;
+  };
+
+  useEffect(() => {
+    if (!handleRef) {
+      return undefined;
+    }
+
+    const own: FieldHandle = {
+      write,
+      lists: () => callAt(value, input.current?.selectionStart ?? value.length)?.of.more === true,
+    };
+
+    // The field the keyboard is in takes what is pressed; the only one does from another control of its card
+    if (focused || handleRef.current === undefined) {
+      handleRef.current = own;
+    }
+
+    return () => {
+      if (handleRef.current === own) {
+        handleRef.current = undefined;
+      }
+    };
   });
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => {
@@ -191,6 +287,59 @@ export function FormulaField({
 
     if (event.nativeEvent.isComposing) {
       return;
+    }
+
+    const way = WAYS[event.key];
+    const { selectionStart: from, selectionEnd: to } = event.currentTarget;
+    const bare = !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey;
+
+    if (way && bare && onPoint && points.current && chosen === undefined) {
+      const last = lastPut();
+      // What the arrows of the board bring is chosen in the list
+      const listed = (way === 'up' || way === 'down') && rows.some(({ lead }) => lead === true);
+      const text =
+        from !== null && !listed && (last ?? (from === to && expectsValue(value, from)))
+          ? onPoint(way, last !== undefined)
+          : undefined;
+
+      if (text !== undefined) {
+        event.preventDefault();
+        write(text);
+        return;
+      }
+
+      // Nothing more that way: the last one stays
+      if (last) {
+        event.preventDefault();
+        return;
+      }
+    }
+
+    if (way === 'left' || way === 'right' || event.key === 'Home' || event.key === 'End') {
+      points.current = false;
+    }
+
+    // A piece is gone over, and taken away, whole
+    if (from !== null && from === to && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      const back = event.key === 'Backspace' || (way === 'left' && !event.shiftKey);
+      const on = event.key === 'Delete' || (way === 'right' && !event.shiftKey);
+      const piece = piecesIn(value).find(
+        ({ start, end }) => (back && end === from) || (on && start === from),
+      );
+
+      if (piece) {
+        event.preventDefault();
+
+        if (way) {
+          const at = back ? piece.start : piece.end;
+          event.currentTarget.setSelectionRange(at, at);
+          setCaret(at);
+        } else {
+          put(piece.start, piece.end, '');
+        }
+
+        return;
+      }
     }
 
     if (rows.length > 0 && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
@@ -267,15 +416,29 @@ export function FormulaField({
 
           opened.current = true;
         }}
+        onPointerDown={() => {
+          points.current = false;
+        }}
         onChange={(event) => {
-          onChange(event.target.value);
+          const typed = tidied(event.target.value);
+          points.current = true;
+          onChange(typed);
           setCaret(event.target.selectionStart ?? event.target.value.length);
           setChosen(undefined);
           setClosed(written.current);
           written.current = false;
         }}
         onSelect={(event) => {
-          setCaret(event.currentTarget.selectionStart ?? 0);
+          const field = event.currentTarget;
+          const start = field.selectionStart ?? 0;
+          const end = field.selectionEnd ?? start;
+          const [from, to] = wholeRange(field.value, start, end);
+
+          if (from !== start || to !== end) {
+            field.setSelectionRange(from, to, field.selectionDirection ?? 'none');
+          }
+
+          setCaret(from);
         }}
         onKeyDown={onKeyDown}
         onScroll={(event) => {
@@ -283,11 +446,11 @@ export function FormulaField({
             under.current.scrollLeft = event.currentTarget.scrollLeft;
           }
         }}
-        onBlur={() => {
+        onBlur={(event) => {
           setFocused(false);
 
           if (document.hasFocus()) {
-            onLeave?.();
+            onLeave?.(event.relatedTarget);
           }
         }}
       />
@@ -321,7 +484,7 @@ function inkedWith(
           className={wrong ? 'vp-fault' : undefined}
           style={colour === undefined ? undefined : { color: colour }}
         >
-          {text}
+          {asSeen(text)}
         </span>,
       );
     }
@@ -362,7 +525,7 @@ function letterAt(field: HTMLInputElement, at: number): number {
   ruler.font = style.font;
   return (
     parseFloat(style.paddingLeft) +
-    ruler.measureText(field.value.slice(0, at)).width -
+    ruler.measureText(asSeen(field.value.slice(0, at))).width -
     field.scrollLeft
   );
 }
@@ -452,7 +615,7 @@ function FieldList({
         <ul id={id} role="listbox" aria-label="Names and functions">
           {rows.map((row, rank) => (
             <li
-              key={`${row.isFunction ? 'f' : 'n'}${row.name}`}
+              key={`${row.isFunction ? 'f' : 'n'}${row.put ?? row.name}`}
               id={`${id}-${String(rank)}`}
               role="option"
               aria-selected={rank === at}

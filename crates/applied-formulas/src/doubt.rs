@@ -224,6 +224,7 @@ impl<'a> Cases<'a> {
     // or the two sides of the comparison a test makes
     fn pushed(&mut self) -> Vec<Vec<f64>> {
         let count = self.axes.len();
+        let loose = self.sheet.line(self.line).is_some_and(|line| line.loose);
         let watched = match self.sheet.line(self.line).map(|line| line.given.clone()) {
             Some(Given::Formula(Formula {
                 root: Node::Binary(Op::Cmp(_), left, right),
@@ -237,6 +238,7 @@ impl<'a> Cases<'a> {
                         over: None,
                     }),
                     chosen: None,
+                    loose,
                 });
                 WATCHED
             }

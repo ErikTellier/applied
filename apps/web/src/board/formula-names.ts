@@ -4,6 +4,8 @@
 // alone says what a formula reads once it is kept.
 import type { VariableSection } from '../api/lines.js';
 import type { Variable } from '../api/variables.js';
+import { pieceOf, piecesIn } from './formula-pieces.js';
+import { nameOf } from './lines.js';
 
 /** The colours of the names a formula reads, in the order they come, then again: never red, which says
  * a test is false. */
@@ -90,6 +92,8 @@ export function namesOn(
 export interface InkedPart {
   text: string;
   line?: Variable;
+  /** The box read, for one that is no line yet. */
+  brick?: number;
   rank?: number;
 }
 
@@ -99,17 +103,56 @@ const inName = (character: string | undefined): boolean =>
 /**
  * inked
  *
- * Args:    text: a formula as typed; names: those that may be read (namesOn)
- * Returns: its pieces, the names it reads apart, the longest first ("Copper plates", not "Copper")
+ * Args:    text: a formula as typed; names: those that may be read (namesOn); lineOf: the line a box is,
+ *          by its brick, once it is one
+ * Returns: its parts, the names and the pieces it reads apart, the longest first ("Copper plates", not
+ *          "Copper")
  */
-export function inked(text: string, names: ReadonlyMap<string, Variable>): InkedPart[] {
-  const known = [...names.keys()].sort((a, b) => b.length - a.length);
-  const ranks = new Map<number, number>();
+export function inked(
+  text: string,
+  names: ReadonlyMap<string, Variable>,
+  lineOf: (brick: number) => Variable | undefined = () => undefined,
+): InkedPart[] {
+  const known = [...names]
+    // One without a title is read by its piece alone
+    .flatMap(([name, { title }]) => (title === undefined ? [name] : []))
+    .sort((a, b) => b.length - a.length);
+  const ranks = new Map<string, number>();
+  const rankOf = (what: string): number => {
+    const rank = ranks.get(what) ?? ranks.size;
+    ranks.set(what, rank);
+    return rank;
+  };
+  const pieces = piecesIn(text);
+  const byId = new Map(pieces.length > 0 ? [...names.values()].map((line) => [line.id, line]) : []);
   const parts: InkedPart[] = [];
   let plain = '';
   let at = 0;
 
+  const end = (): void => {
+    if (plain) {
+      parts.push({ text: plain });
+      plain = '';
+    }
+  };
+
   while (at < text.length) {
+    const [piece] = pieces;
+
+    if (piece?.start === at) {
+      pieces.shift();
+      end();
+      const line = piece.kind === 'line' ? byId.get(piece.id) : lineOf(piece.id);
+      parts.push({
+        text: text.slice(piece.start, piece.end),
+        ...(line ? { line } : {}),
+        ...(piece.kind === 'brick' ? { brick: piece.id } : {}),
+        rank: rankOf(line ? `line ${String(line.id)}` : `${piece.kind} ${String(piece.id)}`),
+      });
+      at = piece.end;
+      continue;
+    }
+
     const name = inName(text[at - 1])
       ? undefined
       : known.find(
@@ -123,22 +166,30 @@ export function inked(text: string, names: ReadonlyMap<string, Variable>): Inked
       continue;
     }
 
-    if (plain) {
-      parts.push({ text: plain });
-      plain = '';
-    }
-
-    const rank = ranks.get(line.id) ?? ranks.size;
-    ranks.set(line.id, rank);
-    parts.push({ text: name, line, rank });
+    end();
+    parts.push({ text: name, line, rank: rankOf(`line ${String(line.id)}`) });
     at += name.length;
   }
 
-  if (plain) {
-    parts.push({ text: plain });
+  end();
+  return parts;
+}
+
+/**
+ * linkText
+ *
+ * Args:    line: a value; names: those a formula may read here (namesOn)
+ * Returns: what a press on it writes in a formula: its name when that says which it is, else a piece that
+ *          stands for it ("12", or the title two of them have); undefined when none may read it here
+ */
+export function linkText(line: Variable, names: ReadonlyMap<string, Variable>): string | undefined {
+  for (const [name, one] of names) {
+    if (one.id === line.id) {
+      return line.title === undefined ? name : pieceOf('line', line.id, nameOf(line));
+    }
   }
 
-  return parts;
+  return undefined;
 }
 
 /** The colour of a name by its rank. */

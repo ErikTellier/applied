@@ -7,11 +7,11 @@
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 
-use crate::eval::evaluate;
+use crate::eval::{Lines, evaluate};
 use crate::fault::Fault;
 use crate::ids::{IdMap, IdSet};
 use crate::parse::Formula;
-use crate::unit::Unit;
+use crate::unit::{Held, PLAIN, Unit};
 use crate::value::{Quantity, Shown, Value};
 
 /// The steps one line may spend.
@@ -31,13 +31,14 @@ pub enum Given {
 
 /// Line
 ///
-/// Usage:  a line as the sheet calculates it: its id, what it is given, and the unit chosen for its
-///         result, if any.
+/// Usage:  a line as the sheet calculates it: its id, what it is given, the unit chosen for its result, if
+///         any, and whether it is calculated without units, its values those of the SI.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Line {
     pub id: i64,
     pub given: Given,
     pub chosen: Option<Unit>,
+    pub loose: bool,
 }
 
 impl Line {
@@ -47,6 +48,7 @@ impl Line {
             id,
             given: Given::Value(quantity),
             chosen: None,
+            loose: false,
         }
     }
 
@@ -62,6 +64,7 @@ impl Line {
                 Err(fault) => Given::Fault(fault),
             },
             chosen: None,
+            loose: false,
         }
     }
 
@@ -326,20 +329,32 @@ impl Sheet {
         let value = match &line.given {
             Given::Value(quantity) => Value::Number(quantity.clone()),
             Given::Fault(fault) => return Err(fault.clone()),
-            Given::Formula(formula) => evaluate(formula, &|id| self.read(id), steps)?,
+            Given::Formula(formula) => {
+                let lines = Lines {
+                    value: &|id| self.read(id),
+                    unit: &|id| self.unit_beside(id),
+                };
+                evaluate(formula, &lines, line.loose, steps)?
+            }
         };
 
-        if let (Value::Number(quantity), Some(chosen)) = (&value, &line.chosen)
-            && quantity.dims != chosen.dims
-            && !quantity.is_nothing()
-        {
-            return Err(Fault::ChosenUnit {
-                result: quantity.unit_words(),
-                chosen: chosen.text(),
-            });
+        match (&line.chosen, value) {
+            (Some(chosen), Value::Number(quantity)) => {
+                in_chosen(quantity, chosen).map(Value::Number)
+            }
+            (_, value) => Ok(value),
         }
+    }
 
-        Ok(value)
+    // The unit a line is shown in, when it was typed or chosen
+    fn unit_beside(&self, id: i64) -> Option<Held> {
+        let line = self.line(id)?;
+
+        match (&line.chosen, &line.given) {
+            (Some(chosen), _) => Some(chosen.clone().into()),
+            (None, Given::Value(quantity)) => quantity.hint.clone(),
+            _ => None,
+        }
     }
 
     // A line's value as a formula reads it, or the fault it waits for
@@ -391,6 +406,32 @@ impl Sheet {
 
         vec![start, start]
     }
+}
+
+// A result in the unit chosen for it: a number alone takes it, one whose unit could not be followed is
+// written in it, and one of another kind cannot be
+fn in_chosen(quantity: Quantity, chosen: &Unit) -> Result<Quantity, Fault> {
+    if quantity.loose {
+        return Ok(Quantity {
+            value: quantity.value,
+            dims: chosen.dims,
+            hint: Some(chosen.clone().into()),
+            loose: false,
+        });
+    }
+
+    if quantity.dims == chosen.dims || quantity.is_nothing() {
+        return Ok(quantity);
+    }
+
+    if quantity.is_bare() && chosen.dims != PLAIN {
+        return Ok(Quantity::of(quantity.value, &chosen.clone().into()));
+    }
+
+    Err(Fault::ChosenUnit {
+        result: quantity.unit_words(),
+        chosen: chosen.text(),
+    })
 }
 
 /// rings

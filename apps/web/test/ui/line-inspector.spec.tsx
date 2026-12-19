@@ -417,7 +417,7 @@ describe('Shown in', () => {
     const onUnit = vi.fn();
     const moment: Variable = {
       ...line(4),
-      result: { text: '6 J', number: 6, unit: 'J' },
+      result: { text: '6 J', number: '6', unit: 'J' },
     };
     const { rerender } = render(
       <LineInspector

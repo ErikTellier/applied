@@ -56,6 +56,16 @@ describe('proposals', () => {
     expect(words('= A ', some)).toEqual([]);
   });
 
+  it('puts what the arrows bring first, and writes it its own way', () => {
+    const some: Choice[] = [
+      { name: '12 × 3', put: ' 12 * 3', worth: '36', lead: true },
+      ...own('Area'),
+    ];
+    expect(words('=', some)).toEqual(['12 × 3', 'Area']);
+    const row = proposals('=', 1, some).rows[0];
+    expect(row && applyProposal('=', proposals('=', 1, some), row).text).toBe('= 12 * 3');
+  });
+
   it('proposes nothing for a word that is whole, nor for the unit after a number', () => {
     expect(words('R = Vs')).toEqual([]);
     expect(words('0.5 s', own('speed'))).toEqual([]);

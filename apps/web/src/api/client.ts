@@ -123,6 +123,8 @@ export interface BoardDescription {
    * a board without any. */
   variableArrows?: ArrowLine[];
   variableCases?: PageCase[];
+  /** Whether the blocks write their numbers with a comma (docs/specs/formulas-for-people.md, item 18). */
+  variableComma?: boolean;
   // The prefabs' revision (docs/specs/variables-and-prefabs.md, step 3): the page reads its
   // copies' links again when it moves; none from an older API
   prefabRev?: number;

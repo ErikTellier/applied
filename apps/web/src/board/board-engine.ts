@@ -49,7 +49,7 @@ import { attachControls, type Ink, type KeyInput } from './board-controls.js';
 import type { BoardEditor, EditChange } from './board-editor.js';
 import { iconBrick } from './icon-set.js';
 import { keyOf } from './live-layer.js';
-import { BlockDesk } from './blocks.js';
+import { BlockDesk, lineOfBrick } from './blocks.js';
 import { boardArrows, boardCases, boardSections, lineActions, type LineActions } from './lines.js';
 import { boardVariables, variableActions, type VariableActions } from './variables.js';
 import { BoardRenderer, boundsOf, type RenderStats } from './board-renderer.js';
@@ -2016,6 +2016,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     };
   };
 
+  renderer.isRead = (brick) => lineOfBrick(brick)?.block.plain === true;
   // What the shell shows, read again from the description, the editor and the poll
   renderer.onShell = () => {
     const description = renderer.description;
@@ -2577,12 +2578,18 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     }
   };
 
+  // Whether a formula or a calculation says what an object shows, and not its own text
+  const calculatesItself = (key: string): boolean => {
+    const shown = blocks.of(key);
+    return (shown !== undefined && shown.block.plain !== true) || blocks.copyOf(key) !== undefined;
+  };
+
   // A copy of a block that calculates, calculating for itself (docs/specs/formulas.md, item 26): the server
   // makes its line from the one it is a copy of
   const calculatesToo = (key: string, ref: string): void => {
     const id = editor.idOf(key);
 
-    if (id !== undefined && (blocks.of(key) ?? blocks.copyOf(key))) {
+    if (id !== undefined && calculatesItself(key)) {
       editor.prefabs.expectLinks(ref, id);
     }
   };
@@ -4698,8 +4705,29 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       const brick = editor.idOf(key) ?? key;
       history.apply([{ op: 'delete', id: brick }]);
     },
-    write: (key, text) => {
-      history.apply([{ op: 'update', id: editor.idOf(key) ?? key, fields: { text } }]);
+    write: (key, text, rich) => {
+      const fields = { text, ...(rich === undefined ? {} : { rich }) };
+      history.apply([{ op: 'update', id: editor.idOf(key) ?? key, fields }]);
+    },
+    arriving: (key) => {
+      const to = editor.keyNow(key);
+      return editor.arrowsAnchoredTo(to).flatMap((arrow) => {
+        const ends = editor.arrowOf(arrow);
+        const [from, at] = [ends?.start.brick, ends?.end.brick].map((brick) =>
+          brick === undefined || brick === null
+            ? undefined
+            : editor.keyNow(typeof brick === 'number' ? keyOf(brick) : brick),
+        );
+        return at === to && from !== undefined && from !== to ? [from] : [];
+      });
+    },
+    inView: () => {
+      const { width, height } = renderer.viewport;
+      const top = screenToBoard(view, renderer.viewport, { x: 0, y: 0 });
+      const bottom = screenToBoard(view, renderer.viewport, { x: width, y: height });
+      return renderer
+        .bricksIn({ minX: top.x, minY: top.y, maxX: bottom.x, maxY: bottom.y })
+        .map(({ key }) => key);
     },
     labelOf: (key) => editor.arrowOf(editor.keyNow(key))?.text,
     label: (key, text, seq) => {
@@ -4795,6 +4823,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     lastStep: () => history.last,
   });
   renderer.blocks = blocks;
+  void blocks.spell(board.variableComma === true);
 
   const variableActionsOf = variableActions({
     page: () => page.id,

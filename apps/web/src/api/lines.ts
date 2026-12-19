@@ -4,7 +4,7 @@
 // calculations that write nothing: a trial (a slider dragged, a formula being typed), the curve of
 // "Try a range" and what uses a page before it is deleted. Kept apart from variables.ts, which the
 // whiteboard's first script loads, so that a whiteboard does not carry the page's code.
-import { withPoints } from './typed-numbers.js';
+import { withLocal, withPoints } from './typed-numbers.js';
 
 /**
  * LineResult
@@ -16,7 +16,7 @@ import { withPoints } from './typed-numbers.js';
  */
 export interface LineResult {
   text?: string;
-  number?: number;
+  number?: string;
   unit?: string;
   value?: number;
   test?: boolean;
@@ -33,6 +33,8 @@ export interface LineResult {
   unfinished?: boolean;
   /** A name found nowhere, and the one it looks like. */
   near?: [string, string];
+  /** A fault of two units that do not go together: it may be calculated without units. */
+  units?: boolean;
   /** What a formula tried calculates that a person may not expect, with what to write instead. */
   note?: string;
   /** What it may be, the values it depends on off by their tolerances: from, to, in its unit. */
@@ -147,15 +149,15 @@ export function parseResult(value: unknown): LineResult | undefined {
 
   const result: LineResult = {};
 
-  for (const key of ['text', 'unit', 'error', 'letter', 'note'] as const) {
+  for (const key of ['text', 'number', 'unit', 'error', 'letter', 'note'] as const) {
     const given = value[key];
 
     if (typeof given === 'string') {
-      result[key] = given;
+      result[key] = withLocal(given);
     }
   }
 
-  for (const key of ['number', 'value', 'cases', 'from', 'first', 'waits'] as const) {
+  for (const key of ['value', 'cases', 'from', 'first', 'waits'] as const) {
     const given = value[key];
 
     if (typeof given === 'number') {
@@ -178,7 +180,7 @@ export function parseResult(value: unknown): LineResult | undefined {
   const range = value['range'];
 
   if (Array.isArray(range) && typeof range[0] === 'string' && typeof range[1] === 'string') {
-    result.range = [range[0], range[1]];
+    result.range = [withLocal(range[0]), withLocal(range[1])];
   }
 
   const verdict = value['verdict'];
@@ -188,7 +190,13 @@ export function parseResult(value: unknown): LineResult | undefined {
   }
 
   if (Array.isArray(value['worst'])) {
-    result.worst = value['worst'].filter((one): one is string => typeof one === 'string');
+    result.worst = value['worst'].flatMap((one) =>
+      typeof one === 'string' ? [withLocal(one)] : [],
+    );
+  }
+
+  if (value['units'] === true) {
+    result.units = true;
   }
 
   if (value['unfinished'] === true) {
@@ -273,7 +281,9 @@ export function parseArrowLines(value: unknown): ArrowLine[] {
                 {
                   line: input['line'],
                   source: input['source'],
-                  ...(typeof input['input'] === 'string' ? { input: input['input'] } : {}),
+                  ...(typeof input['input'] === 'string'
+                    ? { input: withLocal(input['input']) }
+                    : {}),
                 },
               ]
             : [],
@@ -304,8 +314,8 @@ export function parseCases(value: unknown): PageCase[] {
                 inUse: entry['inUse'] === true,
                 values: isRecord(entry['values'])
                   ? Object.fromEntries(
-                      Object.entries(entry['values']).filter(
-                        (value): value is [string, string] => typeof value[1] === 'string',
+                      Object.entries(entry['values']).flatMap(([id, value]) =>
+                        typeof value === 'string' ? [[id, withLocal(value)]] : [],
                       ),
                     )
                   : {},
@@ -392,7 +402,13 @@ export interface FoundValues {
 
 const foundOf = (value: unknown): Found[] =>
   isRecord(value) && typeof value['input'] === 'string' && typeof value['text'] === 'string'
-    ? [{ input: value['input'], text: value['text'], gives: parseResult(value['gives']) ?? {} }]
+    ? [
+        {
+          input: withLocal(value['input']),
+          text: withLocal(value['text']),
+          gives: parseResult(value['gives']) ?? {},
+        },
+      ]
     : [];
 
 /**

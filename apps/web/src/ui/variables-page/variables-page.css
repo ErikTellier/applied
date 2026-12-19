@@ -647,6 +647,60 @@
 }
 
 /* The formula drawn under the field's own letters, its names in colour: both in one box and font */
+/* A cell being changed: its number, then its unit */
+.vp-edited {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.vp-edited > .vp-field {
+  flex: 1;
+  min-width: 0;
+}
+
+/* A line that the formula typed reads, in the colour of its name there */
+.vp-cell[data-read] {
+  outline: 2px solid;
+  outline-offset: -2px;
+}
+
+/* The unit beside a number: quiet until it is used */
+.vp-unit-field {
+  flex: none;
+  min-width: 34px;
+  max-width: 96px;
+  height: 24px;
+  box-sizing: border-box;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-text);
+  font: inherit;
+  outline: none;
+  field-sizing: content;
+}
+
+.vp-unit-field::placeholder {
+  color: var(--color-muted);
+  opacity: 0.55;
+}
+
+.vp-unit-field[data-natural]::placeholder {
+  color: var(--color-text);
+  opacity: 1;
+}
+
+.vp-unit-field:hover {
+  border-color: var(--color-line);
+}
+
+.vp-unit-field:focus {
+  border-color: var(--color-accent);
+  background: var(--color-surface);
+}
+
 .vp-inked {
   position: absolute;
   inset: 0;
@@ -661,7 +715,8 @@
   pointer-events: none;
 }
 
-.vp-inked + input {
+.vp-inked + input,
+.vp-add .vp-inked + input:focus {
   position: relative;
   background: none;
   caret-color: var(--color-text);

@@ -109,6 +109,7 @@ impl Book {
                     id,
                     given: applied_formulas::Given::Fault(fault),
                     chosen: None,
+                    loose: false,
                 },
             },
             Kind::Formula(text) => match bind(text, names, &self.place(id)) {
@@ -117,6 +118,7 @@ impl Book {
                     id,
                     given: applied_formulas::Given::Fault(fault),
                     chosen: None,
+                    loose: false,
                 },
             },
         };

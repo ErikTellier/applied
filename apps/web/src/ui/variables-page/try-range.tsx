@@ -24,6 +24,12 @@ import {
   type LinesById,
   type Range,
 } from './line-deps.js';
+import { nameOf } from '../../board/lines.js';
+
+const nameOfId = (lines: ReadonlyMap<number, Variable>, id: number): string => {
+  const line = lines.get(id);
+  return line ? nameOf(line) : '';
+};
 
 // The curve's picture, as the design draws it
 const WIDTH = 248;
@@ -85,7 +91,7 @@ export function TryRange({ line, lines, all, onSet }: TryRangeProps): ReactEleme
           >
             {candidates.map((id) => (
               <option key={id} value={id}>
-                {lines.get(id)?.line ?? lines.get(id)?.name}
+                {nameOfId(lines, id)}
               </option>
             ))}
           </select>
@@ -187,8 +193,8 @@ function RangeOf({
     [curve],
   );
   const point = plot && curve ? pointAt(plot, curve.points, value) : undefined;
-  const ofName = of.line ?? of.name;
-  const lineName = drawn ? (drawn.line ?? drawn.name) : '';
+  const ofName = nameOf(of);
+  const lineName = drawn ? nameOf(drawn) : '';
   const input = (number: number): string => (unit ? `${String(number)} ${unit}` : String(number));
 
   // A trial at most once a frame while the slider moves

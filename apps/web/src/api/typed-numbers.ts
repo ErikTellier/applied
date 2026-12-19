@@ -3,8 +3,8 @@
 // server reads one way of writing for all, with a point, which formulas are stored in: what is typed is
 // turned into it on its way there, letter for letter, so that a fault is still where the server says.
 
-// What the PC writes between a number's units and its tenths
-const comma = new Intl.NumberFormat().formatToParts(1.5).some(({ value }) => value === ',');
+/** Whether this PC writes a comma between a number's units and its tenths. */
+export const comma = new Intl.NumberFormat().formatToParts(1.5).some(({ value }) => value === ',');
 
 /**
  * withPoints
@@ -15,6 +15,17 @@ const comma = new Intl.NumberFormat().formatToParts(1.5).some(({ value }) => val
 export function withPoints(text: string, decimal = comma): string {
   // Not within a name, nor the second comma of "1,2,3"
   return decimal ? text.replace(/(?<![\p{L}\p{N}_.,])(\d+),(?=\d)/gu, '$1.') : text;
+}
+
+/**
+ * withLocal
+ *
+ * Args:    text: a value, a formula or a result as the server writes it, with points; decimal: whether the
+ *          comma is this PC's decimal sign
+ * Returns: it as this PC writes numbers, as long as it was: withPoints gives it back
+ */
+export function withLocal(text: string, decimal = comma): string {
+  return decimal ? text.replace(/(?<![\p{L}\p{N}_.,])(\d+)\.(?=\d)/gu, '$1,') : text;
 }
 
 /** Whether a comma separates the values of a function on this PC, beside ";". */

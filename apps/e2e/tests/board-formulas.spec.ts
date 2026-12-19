@@ -1,6 +1,6 @@
 // The blocks that calculate, as a person makes and uses them (docs/specs/formulas.md, use cases 1 to 3),
 // with the real keyboard and mouse, on a whiteboard of the test's own, each read again after a reload:
-// - "=" typed first in a text makes a formula, named by itself; what it gives shows while it is typed; a
+// - "=" typed first in a text makes a formula, without a title until one is given; what it gives shows while it is typed; a
 //   press on another block writes its name; Ctrl+Z takes it back and Ctrl+Y gives it again;
 // - a value given changed by a double click, the blocks that read it following, undone in one step;
 // - a fault said in words on its block; a copy that reads the copies made with it;
@@ -37,7 +37,14 @@ async function open(page: Page, id: number): Promise<void> {
   await expect(page.locator('canvas').first()).toBeVisible();
   await page.waitForFunction(() => '__board' in window);
   // The inspector takes its width from the board: the places below are counted once it is there
-  await expect(page.getByRole('complementary', { name: 'Inspector' })).toBeVisible();
+  const inspector = page.getByRole('complementary', { name: 'Inspector' });
+  await expect(inspector).toBeVisible();
+  await expect
+    .poll(async () => {
+      const board = await page.locator('canvas').first().boundingBox();
+      return (board?.x ?? 0) + (board?.width ?? 0) - ((await inspector.boundingBox())?.x ?? 0);
+    })
+    .toBeLessThanOrEqual(1);
 }
 
 test.afterEach(async () => {
@@ -51,11 +58,15 @@ interface Line {
   id: number;
   name: string;
   line?: string;
+  title?: string;
   home?: number;
   formula?: string;
   result?: { text?: string; error?: string; test?: boolean };
   blocks?: { brick: number; shown: number }[];
 }
+
+// What a person calls a line: its title, "" for a block without any
+const called = (line: Line): string => line.title ?? line.line ?? line.name;
 
 // The page's lines as the server has them
 async function linesOf(id: number): Promise<Line[]> {
@@ -65,7 +76,7 @@ async function linesOf(id: number): Promise<Line[]> {
 
 // What a line gives, by its name
 const gives = (id: number, name: string) => async (): Promise<string | undefined> => {
-  const result = (await linesOf(id)).find((line) => (line.line ?? line.name) === name)?.result;
+  const result = (await linesOf(id)).find((line) => called(line) === name)?.result;
   return result?.error ?? result?.text;
 };
 
@@ -104,7 +115,7 @@ async function block(
 
 // The text of a line's block, as the page draws it
 async function drawn(page: Page, id: number, name: string): Promise<string | undefined> {
-  const line = (await linesOf(id)).find((one) => (one.line ?? one.name) === name);
+  const line = (await linesOf(id)).find((one) => called(one) === name);
   const brick = line?.blocks?.[0]?.brick;
   return brick === undefined
     ? undefined
@@ -136,25 +147,26 @@ test('"=" typed in a text makes a formula that reads the block pressed, undone a
   await page.keyboard.press('t');
   await page.mouse.click(second.x, second.y);
   await page.keyboard.type('=');
-  await expect(nameField(page)).toHaveValue('Block 1');
+  await expect(nameField(page)).toHaveValue('');
   const first = await at(page, -245, 12);
   await page.mouse.click(first.x, first.y);
   await expect(editor(page)).toHaveValue('=Cables');
   await expect(editor(page)).toBeFocused();
   await expect(page.locator('.block-outline')).toHaveCount(1);
   await page.keyboard.type(' * 2');
-  await expect(page.locator('.block-result')).toHaveText('1080 /min');
+  await expect(page.locator('.block-result')).toHaveText('1080');
+  await expect(page.getByRole('textbox', { name: 'Unit' })).toHaveAttribute('placeholder', '/min');
   await page.keyboard.press('Enter');
-  await expect.poll(gives(id, 'Block 1')).toBe('1080 /min');
-  await expect.poll(() => drawn(page, id, 'Block 1')).toContain('1080');
+  await expect.poll(gives(id, '')).toBe('1080 /min');
+  await expect.poll(() => drawn(page, id, '')).toContain('1080');
 
   await page.keyboard.press('Control+z');
   await expect.poll(async () => (await linesOf(id)).length).toBe(1);
   await page.keyboard.press('Control+y');
-  await expect.poll(gives(id, 'Block 1')).toBe('1080 /min');
+  await expect.poll(gives(id, '')).toBe('1080 /min');
 
   await open(page, id);
-  await expect.poll(() => drawn(page, id, 'Block 1')).toContain('1080');
+  await expect.poll(() => drawn(page, id, '')).toContain('1080');
 });
 
 test('a value given is changed on its block, what reads it follows, one step to undo', async ({
@@ -165,7 +177,7 @@ test('a value given is changed on its block, what reads it follows, one step to 
   await block(page, 60, 0, ' Cables / 2', 'Half');
   await expect.poll(gives(id, 'Half')).toBe('270');
 
-  const first = await at(page, -245, 12);
+  const first = await at(page, -245, 34);
   await page.mouse.dblclick(first.x, first.y);
   await expect(editor(page)).toBeFocused();
   await page.keyboard.press('Control+a');
@@ -191,7 +203,7 @@ test('a fault is said in words, and copies made together read one another', asyn
   await page.keyboard.press('Control+a');
   await page.keyboard.press('Control+d');
   await expect.poll(async () => (await linesOf(id)).length).toBe(4);
-  const copy = (await linesOf(id)).find((line) => (line.line ?? line.name) === 'Half 2');
+  const copy = (await linesOf(id)).find((line) => called(line) === 'Half 2');
   expect(copy?.formula).toBe('Cables 2 / 2');
 });
 
@@ -213,7 +225,7 @@ test('a test watches an object: outlined while it is false, with a mark that say
   await page.getByLabel('Watched by a test').selectOption({ label: 'Stiff enough' });
   await expect(page.getByRole('img', { name: 'Stiff enough: False' })).toBeVisible();
 
-  const sag = await at(page, -245, 12);
+  const sag = await at(page, -245, 34);
   await page.mouse.dblclick(sag.x, sag.y);
   await expect(editor(page)).toBeFocused();
   await page.keyboard.press('Control+a');

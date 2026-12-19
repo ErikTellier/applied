@@ -48,8 +48,14 @@ export interface BlockChange {
   calculation?: number;
   inputs?: Record<string, string | null>;
   input?: string;
+  /** Its title, "" for none. */
   name?: string;
   unit?: string | null;
+  /** Calculated without its units (docs/specs/formulas-for-people.md, item 28). */
+  loose?: boolean;
+  /** A box whose text is a number, pressed or pointed at: a formula may read it, and nothing of it
+   * changes (item 13). */
+  read?: true;
   shown?: number;
   show?: number;
   watch?: number | null;
@@ -233,15 +239,37 @@ export interface Tried {
 }
 
 /**
+ * TrialLine
+ *
+ * Usage:  a line tried: see tryBlocks; `unit` and `loose` as a change of it would set them.
+ */
+export interface TrialLine {
+  id: number;
+  input: string;
+  home?: number;
+  brick?: number;
+  unit?: string | null;
+  loose?: boolean;
+}
+
+/**
+ * writeNumbers
+ *
+ * Args:    comma: whether the numbers of the blocks and of the arrows take one
+ * Returns: once the server wrote them so (POST /v1/numbers)
+ */
+export async function writeNumbers(comma: boolean): Promise<void> {
+  await post('/v1/numbers', { comma });
+}
+
+/**
  * tryBlocks
  *
  * Args:    lines: a value or a formula for each line; one not made yet under an id below 0, with the
- *          page (`home`) it is typed on
+ *          page (`home`) it is typed on and the block (`brick`), whose arrows may bring values
  * Returns: what they would give (POST /v1/variables/trial), nothing written
  */
-export async function tryBlocks(
-  lines: readonly { id: number; input: string; home?: number }[],
-): Promise<Tried> {
+export async function tryBlocks(lines: readonly TrialLine[]): Promise<Tried> {
   const answer = await post('/v1/variables/trial', {
     lines: lines.map((line) => ({ ...line, input: withPoints(line.input), block: true })),
   });

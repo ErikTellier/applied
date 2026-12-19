@@ -46,13 +46,17 @@ import {
 import type { NotebookPage } from '../../api/notebook.js';
 import type { Prefab, PrefabList } from '../../api/prefabs.js';
 import type { Variable, VariableChange } from '../../api/variables.js';
-import { namesOn } from '../../board/formula-names.js';
+import { inked, nameColour, namesOn } from '../../board/formula-names.js';
 import {
   boardCases,
   boardSections,
   inputOf,
   typedInput,
   type LineActions,
+  nameOf,
+  apart,
+  fieldOf,
+  formulaOf,
 } from '../../board/lines.js';
 import { askedLine } from '../../board/variables-home.js';
 import { boardVariables } from '../../board/variables.js';
@@ -72,7 +76,9 @@ import {
   type Cursor,
 } from './cells.js';
 import { FormulaField } from './formula-field.js';
+import { usePagePointing, type PagePointing } from './page-pointing.js';
 import { choicesOf, type Choice } from './proposals.js';
+import { UnitField } from './unit-field.js';
 import { LineInspector, type LineInspectorProps } from './line-inspector.js';
 import { PageCheck } from './page-check.js';
 import { PlaceIcon, SectionPrefabs } from './section-prefabs.js';
@@ -114,12 +120,13 @@ interface Row {
   section: VariableSection;
 }
 
-// The cell being changed, and what is typed in it; typedOver: started by a key typed over what it held, so
+// The cell being changed, and what is typed in it, a value's unit beside it; typedOver: started by a key typed over what it held, so
 // that the next one comes after it
 interface Editing {
   id: number;
   column: Column;
   text: string;
+  unit: string;
   typedOver: boolean;
 }
 
@@ -153,6 +160,10 @@ const OVERSCAN = 480;
 
 const sameMap = (a: ReadonlyMap<number, number>, b: ReadonlyMap<number, number>): boolean =>
   a.size === b.size && [...a].every(([key, value]) => b.get(key) === value);
+
+// Whether a cell has a place for a unit: a number's, while no formula is typed in it
+const takesUnit = (line: Variable, text: string): boolean =>
+  line.kind === 'number' && !text.trimStart().startsWith('=');
 
 // The field's own key in the page's drafts: an empty page's, or a section's
 const draftKey = (section: number | undefined): string =>
@@ -260,6 +271,19 @@ export function VariablesPage({
   );
   // Whether a formula is being typed, in place of a value or not: what it gives is shown as it is typed
   const calculates = editing?.text.trimStart().startsWith('=') === true;
+  // The formula typed, in a cell or at the end of a section: the lines it reads have its names' colours
+  const [addingIt, setAddingIt] = useState<string | undefined>(undefined);
+  const read = calculates ? editing.text : addingIt;
+  const colours = useMemo(
+    () =>
+      new Map(
+        (read?.includes('=') ? inked(read, names) : []).flatMap(({ line, rank }) =>
+          line === undefined ? [] : [[line.id, nameColour(rank ?? 0)] as const],
+        ),
+      ),
+    [names, read],
+  );
+  const pointing = usePagePointing(rows, names, editedId);
   const [trial, setTrial] = useState<Map<number, LineResult>>(new Map());
   // What the trial is of, so that a fault is only that of what is typed now; and whether one may be said
   const [trialOf, setTrialOf] = useState<string | undefined>(undefined);
@@ -497,7 +521,7 @@ export function VariablesPage({
   const inputIn = (line: Variable, column: Column): string => {
     const id = caseOf(column);
     const of = cases.find((one) => one.id === id);
-    return of ? caseInput(line, of) : inputOf(line);
+    return of ? caseInput(line, of) : fieldOf(line);
   };
 
   const startEdit = (row: number, column: Column, typed?: string): void => {
@@ -514,11 +538,19 @@ export function VariablesPage({
 
     const text =
       column === 'name'
-        ? (line.line ?? line.name)
+        ? nameOf(line)
         : column === 'note'
           ? (line.note ?? '')
           : inputIn(line, column);
-    setEditing({ id: line.id, column, text: typed ?? text, typedOver: typed !== undefined });
+    const value = column !== 'name' && column !== 'note' && line.kind === 'number';
+    const { number, unit } = value ? apart(text) : { number: text, unit: '' };
+    setEditing({
+      id: line.id,
+      column,
+      text: typed ?? number,
+      unit,
+      typedOver: typed !== undefined,
+    });
   };
 
   // The cell being changed kept, the cursor moved after it when asked; left: the keyboard is elsewhere, and
@@ -550,7 +582,7 @@ export function VariablesPage({
 
     // A value given changed in one case: the others keep theirs. A formula is the same in all
     const within = caseOf(edit.column);
-    const typed = typedInput(line, text);
+    const typed = typedInput(line, text, edit.unit);
 
     if (
       within !== undefined &&
@@ -570,14 +602,14 @@ export function VariablesPage({
 
     const change: VariableChange | undefined =
       edit.column === 'name'
-        ? text && text !== (line.line ?? line.name)
+        ? text && text !== nameOf(line)
           ? { id: line.id, line: text }
           : undefined
         : edit.column === 'note'
           ? text !== (line.note ?? '')
             ? { id: line.id, note: text || null }
             : undefined
-          : text && typed !== inputOf(line)
+          : text && typed !== fieldOf(line)
             ? { id: line.id, input: typed }
             : undefined;
 
@@ -720,7 +752,7 @@ export function VariablesPage({
       'text/plain',
       linesText(
         selected.map((line) => ({
-          name: line.line ?? line.name,
+          name: nameOf(line),
           input: inputOf(line),
           // A given value's result is itself: only what is calculated is copied as a result
           result: line.formula === undefined ? '' : (line.result?.text ?? ''),
@@ -930,6 +962,10 @@ export function VariablesPage({
     <div className="vp" data-testid="variables-page">
       <div
         ref={grid}
+        onPointerDownCapture={pointing.press}
+        onPointerMoveCapture={pointing.move}
+        onPointerUpCapture={pointing.release}
+        onMouseDownCapture={pointing.hold}
         className="vp-page"
         role="grid"
         aria-label={page.title}
@@ -975,6 +1011,10 @@ export function VariablesPage({
             <AddLine
               key={String(taken === draftKey(undefined))}
               choices={choices}
+              names={names}
+              pointing={pointing}
+              row={0}
+              onTyping={setAddingIt}
               value={draftOf(undefined)}
               onChange={(text) => {
                 setDraft(undefined, text);
@@ -1065,6 +1105,7 @@ export function VariablesPage({
                   />
                 ) : (
                   <h2
+                    data-title={section.title}
                     onDoubleClick={() => {
                       setTitling({ id: section.id, text: section.title });
                     }}
@@ -1225,7 +1266,7 @@ export function VariablesPage({
                         aria-selected={isSelected}
                         aria-rowindex={row + 1}
                         data-id={line.id}
-                        data-line={line.line ?? line.name}
+                        data-line={nameOf(line)}
                         data-dragging={dragged?.kind === 'line' && dragged.id === line.id}
                         onDragOver={dragged?.kind === 'line' && !isCopy ? allowDrop : undefined}
                         onDrop={(event) => {
@@ -1245,6 +1286,24 @@ export function VariablesPage({
                               ? editing
                               : undefined;
                           const Cell = column === 'name' ? 'th' : 'td';
+                          const valued = column !== 'name' && column !== 'note';
+                          const readIn = valued && at === 1 ? colours.get(line.id) : undefined;
+                          const tryNow = (next: Editing): void => {
+                            setEditing(next);
+
+                            if (valued) {
+                              tryInput(
+                                line.id,
+                                typedInput(line, next.text, next.unit),
+                                caseOf(column),
+                              );
+                            }
+                          };
+                          const onNext = (back: boolean): void => {
+                            commit(
+                              moveCursor({ row, column: at }, 'Tab', back, rows.length, columns),
+                            );
+                          };
 
                           return (
                             <Cell
@@ -1255,6 +1314,8 @@ export function VariablesPage({
                               data-cursor={here}
                               data-column={column}
                               data-in-use={inUse(column, cases)}
+                              data-read={readIn === undefined ? undefined : ''}
+                              style={readIn === undefined ? undefined : { outlineColor: readIn }}
                               onPointerDown={() => {
                                 if (!edit) {
                                   setCursor({ row, column: at });
@@ -1284,52 +1345,89 @@ export function VariablesPage({
                                 </span>
                               )}
                               {edit ? (
-                                <FormulaField
-                                  value={edit.text}
-                                  choices={
-                                    column === 'name' || column === 'note' ? undefined : cellChoices
-                                  }
-                                  result={
-                                    trialOf === typedInput(line, edit.text)
-                                      ? trial.get(line.id)
-                                      : undefined
-                                  }
-                                  selectOnFocus={!edit.typedOver}
-                                  onSettled={setSettled}
-                                  onLeave={() => {
-                                    commit(undefined, true);
-                                  }}
-                                  label={`${columnWords(column, cases)} of ${line.line ?? line.name}`}
-                                  autoFocus
-                                  onChange={(text) => {
-                                    setEditing({ ...edit, text });
-
-                                    if (column !== 'name' && column !== 'note') {
-                                      tryInput(line.id, typedInput(line, text), caseOf(column));
+                                <span className="vp-edited">
+                                  <FormulaField
+                                    value={edit.text}
+                                    choices={valued ? cellChoices : undefined}
+                                    handleRef={pointing.handleRef}
+                                    onPoint={pointing.onPoint(row)}
+                                    {...(calculates
+                                      ? {
+                                          pieces: inked(edit.text, names).map(({ text, rank }) => ({
+                                            text,
+                                            colour:
+                                              rank === undefined ? undefined : nameColour(rank),
+                                          })),
+                                        }
+                                      : {})}
+                                    result={
+                                      trialOf === typedInput(line, edit.text, edit.unit)
+                                        ? trial.get(line.id)
+                                        : undefined
                                     }
-                                  }}
-                                  onKey={(key, back) => {
-                                    if (key === 'Escape') {
-                                      giveUp();
-                                    } else if (key === 'Enter') {
-                                      // The line below, as in a spreadsheet
-                                      commit({
-                                        row: Math.min(row + 1, rows.length - 1),
-                                        column: at,
-                                      });
-                                    } else {
-                                      commit(
-                                        moveCursor(
-                                          { row, column: at },
-                                          'Tab',
-                                          back,
-                                          rows.length,
-                                          columns,
-                                        ),
-                                      );
-                                    }
-                                  }}
-                                />
+                                    selectOnFocus={!edit.typedOver}
+                                    onSettled={setSettled}
+                                    onLeave={(to) => {
+                                      // To the unit beside it: the cell is still being changed
+                                      if (!to?.matches('.vp-unit-field')) {
+                                        commit(undefined, true);
+                                      }
+                                    }}
+                                    label={`${columnWords(column, cases)} of ${nameOf(line)}`}
+                                    autoFocus
+                                    onChange={(text) => {
+                                      tryNow({ ...edit, text });
+                                    }}
+                                    onKey={(key, back) => {
+                                      if (key === 'Escape') {
+                                        giveUp();
+                                      } else if (key === 'Enter') {
+                                        // The line below, as in a spreadsheet
+                                        commit({
+                                          row: Math.min(row + 1, rows.length - 1),
+                                          column: at,
+                                        });
+                                      } else if (valued && !back && takesUnit(line, edit.text)) {
+                                        grid.current
+                                          ?.querySelector<HTMLInputElement>('.vp-unit-field')
+                                          ?.focus();
+                                      } else {
+                                        onNext(back);
+                                      }
+                                    }}
+                                  />
+                                  {valued && takesUnit(line, edit.text) && (
+                                    <UnitField
+                                      value={edit.unit}
+                                      onChange={(unit) => {
+                                        tryNow({ ...edit, unit });
+                                      }}
+                                      onTab={(back) => {
+                                        if (back) {
+                                          grid.current
+                                            ?.querySelector<HTMLInputElement>(
+                                              '.vp-edited .vp-field input',
+                                            )
+                                            ?.focus();
+                                        } else {
+                                          onNext(false);
+                                        }
+                                      }}
+                                      onEnter={() => {
+                                        commit({
+                                          row: Math.min(row + 1, rows.length - 1),
+                                          column: at,
+                                        });
+                                      }}
+                                      onEscape={giveUp}
+                                      onLeave={(to) => {
+                                        if (!to?.closest('.vp-edited')) {
+                                          commit(undefined, true);
+                                        }
+                                      }}
+                                    />
+                                  )}
+                                </span>
                               ) : (
                                 <CellView
                                   column={column}
@@ -1372,6 +1470,10 @@ export function VariablesPage({
                       <AddLine
                         key={String(taken === draftKey(section.id))}
                         choices={choices}
+                        names={names}
+                        pointing={pointing}
+                        row={first + own.length}
+                        onTyping={setAddingIt}
                         value={draftOf(section.id)}
                         onChange={(text) => {
                           setDraft(section.id, text);
@@ -1520,7 +1622,8 @@ function resultIn(
 /**
  * AddLine
  *
- * Args:    choices: the names proposed; value: what the field holds (kept by the page, so that it
+ * Args:    choices: the names proposed, names: those a formula may read; pointing: the page pointed at from
+ *          it, from the row it comes after; onTyping: what it holds while the keyboard is in it; value: what the field holds (kept by the page, so that it
  *          outlives the field: an empty page's goes on in its first section's); onChange: each key;
  *          onAdd: the line typed, taken; label: what a reader names the field; onFocusOut: Escape
  *          pressed, given what it held; autoFocus: focused when shown, the caret after what it holds
@@ -1529,6 +1632,10 @@ function resultIn(
  */
 function AddLine({
   choices,
+  names,
+  pointing,
+  row,
+  onTyping,
   value,
   onChange,
   onAdd,
@@ -1537,6 +1644,10 @@ function AddLine({
   autoFocus,
 }: {
   choices: readonly Choice[];
+  names: ReadonlyMap<string, Variable>;
+  pointing: PagePointing;
+  row: number;
+  onTyping: (text: string | undefined) => void;
   value: string;
   onChange: (text: string) => void;
   onAdd: (text: string) => void;
@@ -1554,8 +1665,26 @@ function AddLine({
       testId="add-line"
       autoFocus={autoFocus === true}
       selectOnFocus={false}
-      onChange={onChange}
+      handleRef={pointing.handleRef}
+      onPoint={pointing.onPoint(row)}
+      {...(value.includes('=')
+        ? {
+            pieces: inked(value, names).map(({ text, rank }) => ({
+              text,
+              colour: rank === undefined ? undefined : nameColour(rank),
+            })),
+          }
+        : {})}
+      onLeave={() => {
+        onTyping(undefined);
+      }}
+      onChange={(text) => {
+        onTyping(text);
+        onChange(text);
+      }}
       onKey={(key) => {
+        onTyping(undefined);
+
         if (key === 'Escape') {
           onChange('');
           onFocusOut(value);
@@ -1607,8 +1736,8 @@ function CellView({
     case 'name':
       return (
         <>
-          <span className="vp-name-text">{line.line ?? line.name}</span>
-          {withCases && line.formula !== undefined && <FormulaText formula={line.formula} />}
+          <span className="vp-name-text">{nameOf(line)}</span>
+          {withCases && line.formula !== undefined && <FormulaText formula={formulaOf(line)} />}
         </>
       );
     case 'note':
@@ -1677,7 +1806,7 @@ function ValueView({ line, input }: { line: Variable; input?: string | undefined
   }
 
   if (line.formula !== undefined) {
-    return <FormulaText formula={line.formula} />;
+    return <FormulaText formula={formulaOf(line)} />;
   }
 
   const [number = '0', ...unit] = (input ?? inputOf(line)).split(' ');

@@ -354,6 +354,8 @@ export class BoardRenderer {
   lastSyncAt: number | undefined;
   /** When the description held was asked for (performance.now()); 0 for the one opened with. */
   describedAt = 0;
+  /** Whether a brick is a box that formulas read by its own text, given by the engine. */
+  isRead: (brick: number) => boolean = () => false;
   /** Called when what the shell shows may have changed: the description, the saving's state. */
   onShell: () => void = () => undefined;
   /** Called when the selection changes (the inspector follows it). */
@@ -412,14 +414,24 @@ export class BoardRenderer {
     this.previewRev = board.preview.rev;
     this.live = new LiveLayer();
     this.editor = new BoardEditor(this.live, (changes, parts, links, arrows) =>
-      postChanges(this.board.version, changes, parts, links, arrows).catch((error: unknown) => {
-        // The board was seeded again: the page starts over with the new one
-        if (error instanceof ChangesRefused && error.status === 409) {
-          window.location.reload();
-        }
+      postChanges(this.board.version, changes, parts, links, arrows).then(
+        (answer) => {
+          // A box read by a formula: what it gives is asked for now, not at the next tick
+          if (changes.some((change) => 'id' in change && this.isRead(change.id))) {
+            window.setTimeout(() => void this.syncBoard(), 0);
+          }
 
-        throw error;
-      }),
+          return answer;
+        },
+        (error: unknown) => {
+          // The board was seeded again: the page starts over with the new one
+          if (error instanceof ChangesRefused && error.status === 409) {
+            window.location.reload();
+          }
+
+          throw error;
+        },
+      ),
     );
     this.images = new BoardImages(() => {
       this.requestFrame();

@@ -266,14 +266,14 @@ test('what is typed in a page is never lost', async ({ page }) => {
 
   // A reload keeps the cell typed in, and what the field that adds a line holds
   await page.getByTestId('add-line').first().click();
-  await page.keyboard.type('D = A +');
+  await page.keyboard.type('D = A + 1');
   await cell(page, 'C', 'value').dblclick();
   await page.keyboard.press('Control+a');
   await page.keyboard.type('= A * 2');
   await page.reload();
   await expect(page.getByTestId('variables-page')).toBeVisible();
   await expect.poll(gives(id, 'C')).toBe('24');
-  await expect(page.getByTestId('add-line').first()).toHaveValue('D = A +');
+  await expect(page.getByTestId('add-line').first()).toHaveValue('D = A + 1');
 });
 
 test('what is typed in a block is never lost', async ({ page }) => {

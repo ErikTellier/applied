@@ -46,6 +46,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/v1/variables/curve", post(curve_post))
         .route("/v1/variables/find", post(find_post))
         .route("/v1/pages/{id}/uses", get(uses_get))
+        .route("/v1/numbers", post(numbers_post))
         .route("/v1/links", get(links_get).post(links_post))
         .route("/v1/blocks", post(blocks_post))
         .route("/v1/pages/{id}/colours", get(colours_get))
@@ -218,18 +219,42 @@ async fn trial_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
             engine = Arc::new(other);
         }
 
+        // What a block's arrows bring, read by the first formula that does
+        let typed = lines.iter().find_map(|line| {
+            let input = line.get("input")?.as_str()?.to_lowercase();
+
+            if !input.contains("arriving") && !input.contains("leaving") {
+                return None;
+            }
+
+            Some((line.get("id")?.as_i64()?, line.get("brick")?.as_i64()?))
+        });
+
+        if case.is_none() && typed.is_some() {
+            engine = Arc::new(crate::lines::Engine::load_typed(&connection, typed)?);
+        }
+
         for line in &mut lines {
+            if let Some(input) = line.get("input").and_then(Value::as_str) {
+                line["input"] = json!(crate::boxes::resolved(&connection, input)?);
+            }
+
             if let Some(home) = line.get("home").and_then(Value::as_i64) {
                 line["page"] = json!(crate::blocks::page_title(&connection, home)?);
             }
         }
 
         let shown = crate::blocks::shown_lines(&connection)?;
-        let tried = match engine.trial(&lines, &shown) {
+        let holds = |group, line| crate::boxes::held(&connection, group, line).unwrap_or_default();
+        let tried = match engine.trial(&lines, &shown, &holds) {
             Ok(tried) => tried,
             Err(message) => return Ok(Err(message)),
         };
-        let arrows = json!(crate::flows::labels(&connection, &tried.carried)?);
+        let arrows = json!(crate::flows::labels(
+            &connection,
+            &tried.carried,
+            engine.comma
+        )?);
         let blocks = json!(crate::blocks::faces(
             &connection,
             &engine,
@@ -283,6 +308,29 @@ async fn find_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
     .map_err(|message| HttpError::new(400, message))?;
 
     ok(&found)
+}
+
+// The sign the person's PC writes its decimals with, `{ comma }`: the blocks and the arrows are written with
+// it (docs/specs/formulas-for-people.md, item 18)
+async fn numbers_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
+    let body = json_body(&body)?;
+    let comma = body
+        .get("comma")
+        .and_then(Value::as_bool)
+        .ok_or_else(|| HttpError::new(400, "comma: true or false"))?;
+    write(&app, move |connection| {
+        connection.execute("UPDATE board SET comma = ?1 WHERE id = 1", [comma])?;
+
+        if crate::blocks::any(connection)? {
+            crate::lines::recalculate(connection)?;
+            crate::variables::bump(connection)?;
+        }
+
+        Ok(())
+    })
+    .await?;
+
+    ok(&json!({ "comma": comma }))
 }
 
 // What uses a variables page's lines, asked before it is deleted: `{ lines, objects, formulas }`

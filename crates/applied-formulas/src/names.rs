@@ -4,11 +4,11 @@
 // names is kept with ids, so that a line renamed or moved breaks nothing, and shown with the shortest
 // spelling that still reads the same line from where it is shown.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 use crate::fault::Fault;
-use crate::parse::{Const, Formula, Ref, name_text};
+use crate::parse::{Const, Formula, Group, Ref, name_text};
 
 /// Entry
 ///
@@ -39,6 +39,20 @@ pub struct Names {
     by_id: HashMap<i64, usize>,
     /// The entries by their names without capitals, made when a typed name first asks for it.
     by_lower: OnceLock<HashMap<String, Vec<usize>>>,
+    /// The sections and frames whose values a function takes together, by their titles.
+    groups: Vec<Titled>,
+    /// The lines a person gave no name: theirs is never proposed for another.
+    unnamed: HashSet<i64>,
+}
+
+/// Titled
+///
+/// Usage:  a section or a frame as the names know it: its title and its page's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Titled {
+    pub group: Group,
+    pub title: String,
+    pub page: String,
 }
 
 /// The totals of the arrows that leave a block and arrive at it (items 31): names its own lines alone read,
@@ -85,7 +99,76 @@ impl Names {
             by_name,
             by_id,
             by_lower: OnceLock::new(),
+            groups: Vec::new(),
+            unnamed: HashSet::new(),
         }
+    }
+
+    /// with
+    ///
+    /// Args:    groups: the project's sections and frames; unnamed: the lines a person gave no name
+    /// Returns: the names, with them
+    pub fn with(self, groups: Vec<Titled>, unnamed: HashSet<i64>) -> Names {
+        let groups = groups
+            .into_iter()
+            .map(|one| Titled {
+                title: normal(&one.title),
+                ..one
+            })
+            .filter(|one| !one.title.is_empty())
+            .collect();
+
+        Names {
+            groups,
+            unnamed,
+            ..self
+        }
+    }
+
+    // The section or the frame a name typed stands for: this page's first, then the only one elsewhere
+    fn group(&self, parts: &[String], here: &Place) -> Option<Group> {
+        let lower = |text: &str| normal(text).to_lowercase();
+        let (title, page) = match parts {
+            [title] => (lower(title), None),
+            [page, title] => (lower(title), Some(lower(page))),
+            _ => return None,
+        };
+        let titled = |one: &&Titled| one.title.to_lowercase() == title;
+        let one = |found: Vec<&Titled>| match found.as_slice() {
+            [one] => Some(one.group),
+            _ => None,
+        };
+
+        match page {
+            Some(page) => one(self
+                .groups
+                .iter()
+                .filter(titled)
+                .filter(|one| lower(&one.page) == page)
+                .collect()),
+            None => one(self
+                .groups
+                .iter()
+                .filter(titled)
+                .filter(|one| one.page == here.page)
+                .collect())
+            .or_else(|| one(self.groups.iter().filter(titled).collect())),
+        }
+    }
+
+    /// spell_group
+    ///
+    /// Args:    group: a section or a frame; here: where it is shown
+    /// Returns: its title, after its page's when it is of another; None for one that is no more
+    pub fn spell_group(&self, group: Group, here: &Place) -> Option<String> {
+        let one = self.groups.iter().find(|one| one.group == group)?;
+        let title = name_text(&one.title);
+
+        Some(if one.page == here.page {
+            title
+        } else {
+            format!("{}.{title}", name_text(&one.page))
+        })
     }
 
     /// The line of an id, when there is one.
@@ -230,7 +313,7 @@ impl Names {
 
     /// Whether a typed name is a line's, several lines' or a constant's.
     pub(crate) fn knows(&self, parts: &[String], here: &Place) -> bool {
-        !matches!(self.find_typed(parts, here), Found::Nothing)
+        !matches!(self.find_typed(parts, here), Found::Nothing) || self.group(parts, here).is_some()
     }
 
     /// spell
@@ -270,8 +353,13 @@ impl Names {
         let most = (wanted.len() / 3).max(1);
 
         self.by_name
-            .keys()
-            .map(|known| {
+            .iter()
+            .filter(|(_, lines)| {
+                lines
+                    .iter()
+                    .any(|at| !self.unnamed.contains(&self.entries[*at].id))
+            })
+            .map(|(known, _)| {
                 (
                     distance(&wanted, &known.to_lowercase().chars().collect::<Vec<_>>()),
                     known,
@@ -359,6 +447,11 @@ fn bind_names(
         match found {
             Found::Line(id) => *reference = Ref::Id(id),
             Found::Const(constant) => *reference = Ref::Const(constant),
+            Found::Nothing if typed && names.group(parts, here).is_some() => {
+                if let Some(group) = names.group(parts, here) {
+                    *reference = Ref::Group(group);
+                }
+            }
             _ if fault.is_some() || !strict => {}
             Found::Several(entries) => {
                 let ways = entries

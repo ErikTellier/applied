@@ -1,7 +1,7 @@
 # Formulas for people: typed as in Excel, set as on paper
 
-- **Status:** Approved on 2026-12-19, with its recommended answers. Step 1 built, to be tried by the user (see
-  "As built"); steps 2 to 5 to do.
+- **Status:** Approved on 2026-12-19, with its recommended answers. Steps 1 and 2 built (see "As built"),
+  the user's corrections being gathered for the end; steps 3 to 5 to do.
 - **Depends on:** `formulas.md` and `variables-pages.md` (built), the rich text (`rich-text.md`), the texts
   drawn in HTML and on the GPU (`html-texts.md`, `typography.md`).
 - **Replaces:** in `formulas.md`, items 4, 6, 8, 11, 14, 18 to 21, and 39 for a text half typed; in `variables-pages.md`,
@@ -435,3 +435,28 @@ whole was approved the same day ("Oui, commence"), step 1 first.
 - **Enter in a cell** goes to the line below, and a first key typed over a cell is no longer replaced by the second one
   (an older fault, found by the tests).
 - **Not measured with the bench.** The list finds a name among 20 000 in under 50 ms in the unit tests, not one frame.
+
+### Step 2 (2026-12-19)
+
+- **A box without a name is one piece of the formula** (items 12 and 13): its id in signs no one sees, then what it shows.
+  The text is the same string in the field, on its way to the server and in the clipboard
+  (`crates/applied-formulas/src/lex.rs`, `apps/web/src/board/formula-pieces.ts`). None of these signs is one that a
+  trim takes off. **A name typed letter by letter stays letters:** only a value pressed or pointed at, without a name or with
+  one that others have, goes whole under Backspace.
+- **A box is read once something reads it** (item 13). It becomes a line then, its text still its own: `boxes.rs` reads the number
+  from the text at each change. So "12" in a diagram costs nothing until it is pressed. What reads a box is asked for again as soon as
+  it is saved, not at the next look at the board, 2 s later.
+- **The arrow keys** (items 10 and 14): when arrows bring values, ↑ and ↓ choose in the list, and ← and → point. Elsewhere the
+  four point. They move the caret again once something is typed after what they wrote.
+- **`Area = 12 * 3`** typed as a text (item 15) is tried when the text is closed: it becomes a formula if it can be
+  calculated, and stays a text if not.
+- **A value without a title is not in the lists,** "Shows" among them, where "12" would say nothing: it is pressed, pointed at, or
+  brought by an arrow.
+- **The slider** (item 50) shows for a value something has read, as another is only a text. It stands under the box's size and
+  handles. The ends typed are kept while the page is open, not on the board.
+- **The result's unit** (item 29), emptied, goes back to the one found by itself.
+- **The PC's decimal sign** (item 18) is what numbers are written with everywhere, in the boxes too: the board takes that of the
+  PC that opens it. The server's answers, the stored formulas and the agents' tools keep the point.
+- **"Calculate without units"** (item 28) is kept with the line, and "Without units ✕" takes it back.
+- **A variables page keeps its Result column** until step 3 (item 41): the pointing, the colours and the unit's place are there.
+- **Not measured with the bench.**

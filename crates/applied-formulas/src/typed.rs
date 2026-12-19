@@ -249,7 +249,11 @@ impl Reader<'_> {
                 Token::Word(word) => {
                     word != "per" && (!self.operation(&word) || self.called_at(self.at).is_some())
                 }
-                Token::Quoted(_) | Token::Id(_) | Token::Root | Token::Sign('(') => true,
+                Token::Quoted(_)
+                | Token::Id(_)
+                | Token::Group(_)
+                | Token::Root
+                | Token::Sign('(') => true,
                 Token::Sign('|') => self.bars == 0,
                 _ => false,
             }
@@ -370,6 +374,16 @@ impl Reader<'_> {
         let mut next = self.copy();
         next.at = after;
         next.starts_factor()
+    }
+
+    /// divides_by_unit
+    ///
+    /// Args:    end: where a number without a unit ends; name: the unit after the "/" that follows
+    /// Returns: whether "180 /min" is meant, 180 every minute, and not a division by what is named so: a
+    ///          letter right after the number, as in 1/m, is a name
+    pub(crate) fn divides_by_unit(&self, end: usize, name: &str) -> bool {
+        !self.knows(&[name.to_owned()])
+            && (self.chars.get(end).is_some_and(|c| c.is_whitespace()) || !one_letter(name))
     }
 
     /// Whether a unit that cannot be read is a name to multiply by: "3 x".

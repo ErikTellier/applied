@@ -32,6 +32,8 @@ pub const NOTHING: i64 = -2;
 const TOTALS: i64 = -(1 << 40);
 const CARRIED: i64 = -(1 << 41);
 const STEPS: i64 = -(1 << 42);
+// The numbers of the boxes an arrow brings that no formula read yet
+const BOXES: i64 = -(1 << 43);
 
 // The longest label the server writes on an arrow
 const LONGEST: usize = 200;
@@ -98,12 +100,12 @@ pub fn speaks(connection: &Connection) -> Result<bool, DbError> {
 impl Flows {
     /// load
     ///
-    /// Args:    connection
+    /// Args:    connection; typed: a line being typed and its block, which may be no line yet
     /// Returns: who speaks to the arrows, and the arrows that touch them
-    pub fn load(connection: &Connection) -> Result<Flows, DbError> {
+    pub fn load(connection: &Connection, typed: Option<(i64, i64)>) -> Result<Flows, DbError> {
         let mut flows = Flows::default();
 
-        if !speaks(connection)? {
+        if typed.is_none() && !speaks(connection)? {
             return Ok(flows);
         }
 
@@ -121,6 +123,7 @@ impl Flows {
             )?
             .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect::<Result<_, _>>()?;
+        flows.speakers.extend(typed);
 
         // An arrow goes the way of its head: one with a head at its start alone goes backwards
         flows.arrows = connection
@@ -131,9 +134,10 @@ impl Flows {
                  WHERE start_brick IN (SELECT brick FROM brick_formula WHERE gone IS NULL)
                     OR end_brick IN (SELECT brick FROM brick_formula WHERE gone IS NULL)
                     OR arrow.id IN (SELECT arrow FROM arrow_formula WHERE gone IS NULL)
+                    OR start_brick = ?1 OR end_brick = ?1
                  ORDER BY arrow.id",
             )?
-            .query_map([], |row| {
+            .query_map([typed.map(|(_, brick)| brick)], |row| {
                 let (start, end): (Option<i64>, Option<i64>) = (row.get(1)?, row.get(2)?);
                 let (first, last): (u8, u8) = (row.get(3)?, row.get(4)?);
                 let back = first != HEAD_NONE && last == HEAD_NONE;
@@ -289,6 +293,7 @@ fn typed(engine: &Engine, id: i64, line: i64, text: &str) -> Line {
         id,
         given,
         chosen: None,
+        loose: false,
     }
 }
 
@@ -348,6 +353,15 @@ pub fn set_flows(connection: &Connection, engine: &mut Engine) -> Result<(), DbE
         .prepare_cached("SELECT arrow, source, input FROM arrow_input")?
         .query_map([], |row| Ok(((row.get(0)?, row.get(1)?), row.get(2)?)))?
         .collect::<Result<_, _>>()?;
+    // The line each block shows, which an arrow brings when nothing says what it carries
+    let shows: HashMap<i64, i64> = connection
+        .prepare_cached(
+            "SELECT brick, line FROM brick_formula JOIN variable ON variable.id = line
+             WHERE gone IS NULL AND brick_formula.section IS NULL AND variable.kind = 1",
+        )?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    let blocks: HashSet<i64> = flows.speakers.values().copied().collect();
     let mut dependent: HashMap<i64, bool> = HashMap::new();
     let mut next = STEPS;
     let mut totals: HashMap<i64, Vec<i64>> = HashMap::new();
@@ -394,7 +408,25 @@ pub fn set_flows(connection: &Connection, engine: &mut Engine) -> Result<(), DbE
                     flow.chosen = engine.chosen(line);
                     Given::Formula(reading(line))
                 }
-                None => continue,
+                None => {
+                    // It carries nothing of its own: the block it arrives at counts the value of the box it
+                    // leaves (formulas-for-people.md, item 14), and its label stays as it is
+                    if let (Some(from), Some(to)) = (from, to)
+                        && blocks.contains(&to)
+                    {
+                        let line = match shows.get(&from) {
+                            Some(line) => Some(*line),
+                            None => crate::boxes::quantity_of(connection, from)?.map(|quantity| {
+                                engine.sheet.set(Line::value(BOXES - from, quantity));
+                                BOXES - from
+                            }),
+                        };
+
+                        totals.entry(total_id(to, false)).or_default().extend(line);
+                    }
+
+                    continue;
+                }
             },
         };
 
@@ -402,6 +434,7 @@ pub fn set_flows(connection: &Connection, engine: &mut Engine) -> Result<(), DbE
             id,
             given,
             chosen: None,
+            loose: false,
         });
         flows
             .names
@@ -427,6 +460,7 @@ pub fn set_flows(connection: &Connection, engine: &mut Engine) -> Result<(), DbE
                 over: None,
             }),
             chosen: None,
+            loose: false,
         });
         flows.names.insert(
             *total,
@@ -512,6 +546,7 @@ fn step_for(
         id: step,
         given: Given::Formula(formula),
         chosen,
+        loose: engine.sheet.line(line).is_some_and(|line| line.loose),
     });
 
     step
@@ -528,7 +563,8 @@ fn arrow_name(
         let brick = brick?;
         let line = *speakers.iter().find(|(_, at)| **at == brick)?.0;
         let entry = engine.names.entry(line)?;
-        Some(entry.section.clone().unwrap_or_else(|| entry.name.clone()))
+        let name = entry.section.clone().unwrap_or_else(|| engine.title(line));
+        (!name.is_empty()).then_some(name)
     };
 
     match (name(from), name(to)) {
@@ -541,16 +577,22 @@ fn arrow_name(
 
 /// label_of
 ///
-/// Args:    engine; result: an arrow's value (Engine::outcome_json)
+/// Args:    result: an arrow's value (Engine::outcome_json); comma: whether numbers take one
 /// Returns: what its label says: the value, or why there is none
-fn label_of(result: &Value) -> String {
+fn label_of(result: &Value, comma: bool) -> String {
     let text = result
         .get("error")
         .or_else(|| result.get("text"))
         .and_then(Value::as_str)
         .unwrap_or("");
 
-    text.chars().take(LONGEST).collect()
+    let text: String = text.chars().take(LONGEST).collect();
+
+    if comma {
+        crate::boxes::commas(&text)
+    } else {
+        text
+    }
 }
 
 /// write_arrows
@@ -594,7 +636,7 @@ pub fn write_arrows(connection: &Connection, engine: &Engine) -> Result<i64, DbE
             Some(line) => engine.result(line),
             None => engine.flow_result(flow),
         };
-        let wanted = label_of(&result);
+        let wanted = label_of(&result, engine.comma);
         let text: String = match row {
             Some((_, _, _, Some(text))) => text.clone(),
             _ => connection
@@ -646,11 +688,12 @@ pub fn write_arrows(connection: &Connection, engine: &Engine) -> Result<i64, DbE
 
 /// labels
 ///
-/// Args:    connection; engine; carried: the values of a trial, by the arrow
+/// Args:    connection; carried: the values of a trial, by the arrow; comma: whether numbers take one
 /// Returns: `[{ arrow, text }]`: what the arrows whose label the server writes would say
 pub fn labels(
     connection: &Connection,
     carried: &[(i64, Option<i64>, Value)],
+    comma: bool,
 ) -> Result<Vec<Value>, DbError> {
     let mut found = Vec::new();
 
@@ -661,7 +704,7 @@ pub fn labels(
             .optional()?;
 
         if written.is_some_and(|(_, hand)| !hand) {
-            found.push(json!({ "arrow": arrow, "text": label_of(result) }));
+            found.push(json!({ "arrow": arrow, "text": label_of(result, comma) }));
         }
     }
 
@@ -813,7 +856,7 @@ pub fn set_arrow(
     }
 
     if let Some(input) = entry.get("input").and_then(Value::as_str) {
-        let input = block_input(input);
+        let input = crate::boxes::resolved(connection, &block_input(input))?;
 
         match line_of(connection, arrow)? {
             Some(line) => lines.push(json!({ "id": line, "input": input })),
@@ -823,7 +866,7 @@ pub fn set_arrow(
                 let name = free_name(connection, home, "Arrow", 0)?;
                 let saved = set_variables(
                     connection,
-                    &json!({ "variables": [{ "home": home, "name": name, "input": input }] }),
+                    &json!({ "variables": [{ "home": home, "name": name, "title": "", "input": input }] }),
                 )?;
                 connection.execute(
                     "INSERT OR REPLACE INTO arrow_formula (arrow, line) VALUES (?1, ?2)",

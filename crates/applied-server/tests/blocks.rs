@@ -105,17 +105,14 @@ fn a_block_shows_its_name_its_formula_and_its_result() {
             shown(&board, ids[0]),
             (vec!["Circuits".into(), "180 /min".into()], 4)
         );
-        // A formula is named for it until a name is typed
-        assert_eq!(
-            shown(&board, ids[1]).0,
-            ["Block 1", "= Circuits * 3", "540 /min"]
-        );
+        // A formula has no title until one is typed
+        assert_eq!(shown(&board, ids[1]).0, ["= Circuits * 3", "540 /min"]);
         let made = line(&answer, "Block 1");
         assert_eq!(made["home"], json!(1));
         assert_eq!(made["section"], Value::Null);
         assert_eq!(
             made["blocks"],
-            json!([{ "brick": ids[1], "shown": 7, "own": true }])
+            json!([{ "brick": ids[1], "shown": 7, "own": true, "plain": false }])
         );
 
         // Renamed, and the value it reads changed: both blocks follow

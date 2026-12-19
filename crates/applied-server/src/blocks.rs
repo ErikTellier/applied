@@ -148,8 +148,8 @@ pub fn free_name(
     }
 }
 
-// The first "Block n" the page has not
-fn block_name(connection: &Connection, home: i64) -> Result<String, DbError> {
+// The first "Block n" the page has not: the name of a line no person named, shown to none
+pub(crate) fn block_name(connection: &Connection, home: i64) -> Result<String, DbError> {
     let mut taken = connection
         .prepare_cached("SELECT EXISTS (SELECT 1 FROM variable WHERE home = ?1 AND name = ?2)")?;
     let mut number = 1;
@@ -228,10 +228,38 @@ pub struct Face {
 
 /// face_of
 ///
-/// Args:    engine: the lines calculated; result: the line's result (Engine::outcome_json), as it is or
-///          as a trial gives it; line: its id; shown: the parts shown
+/// Args:    engine: the lines calculated; results: a trial's, by the lines' ids; result: the line's result
+///          (Engine::outcome_json), as it is or as a trial gives it; line: its id; shown: the parts shown
 /// Returns: the block's lines and fill. An error is always said, whatever the parts shown
-pub fn face_of(engine: &Engine, result: &Value, line: i64, shown: i64) -> Face {
+pub fn face_of(
+    engine: &Engine,
+    results: &Map<String, Value>,
+    result: &Value,
+    line: i64,
+    shown: i64,
+) -> Face {
+    signed(engine, face_of_points(engine, results, result, line, shown))
+}
+
+// A face with its numbers as the person's PC writes them
+fn signed(engine: &Engine, face: Face) -> Face {
+    if engine.comma {
+        Face {
+            text: crate::boxes::commas(&face.text),
+            ..face
+        }
+    } else {
+        face
+    }
+}
+
+fn face_of_points(
+    engine: &Engine,
+    results: &Map<String, Value>,
+    result: &Value,
+    line: i64,
+    shown: i64,
+) -> Face {
     let mut lines = Vec::new();
     let mut push = |kind: u8, text: String| {
         lines.push(RichLine {
@@ -240,11 +268,13 @@ pub fn face_of(engine: &Engine, result: &Value, line: i64, shown: i64) -> Face {
             ..RichLine::default()
         });
     };
-    let formula = engine.formula_toned(line, &|name| toned(name, BLUE));
+    let formula = engine.formula_toned(line, results, &|name| toned(name, BLUE));
     let text = result.get("text").and_then(Value::as_str).unwrap_or("");
 
-    if shown & SHOWN_NAME != 0 {
-        push(LINE_NAME, engine.name(line));
+    let title = engine.title(line);
+
+    if shown & SHOWN_NAME != 0 && !title.is_empty() {
+        push(LINE_NAME, title.clone());
     }
 
     if shown & SHOWN_FORMULA != 0
@@ -280,7 +310,10 @@ pub fn face_of(engine: &Engine, result: &Value, line: i64, shown: i64) -> Face {
     };
 
     // A block shows something: its result when its other parts are hidden or it has none of them
-    if shown & SHOWN_RESULT != 0 || (shown & SHOWN_NAME == 0 && formula.is_none()) {
+    if shown & SHOWN_RESULT != 0
+        || ((shown & SHOWN_NAME == 0 || title.is_empty()) && formula.is_none())
+        || (shown & SHOWN_FORMULA == 0 && title.is_empty())
+    {
         let unit = result.get("unit").and_then(Value::as_str).unwrap_or("");
 
         push(
@@ -313,6 +346,15 @@ pub fn face_of(engine: &Engine, result: &Value, line: i64, shown: i64) -> Face {
 /// Returns: the block's lines: its name after the prefabs' diamond, its first result large, the others and
 ///          the inputs in grey, and the red of a test that is false
 pub fn copy_face(
+    engine: &Engine,
+    results: &Map<String, Value>,
+    copy: &CopyLines,
+    shown: i64,
+) -> Face {
+    signed(engine, copy_face_points(engine, results, copy, shown))
+}
+
+fn copy_face_points(
     engine: &Engine,
     results: &Map<String, Value>,
     copy: &CopyLines,
@@ -374,7 +416,10 @@ pub fn copy_face(
                 format!("{name} {text}")
             })
             .collect();
-        push(LINE_FORMULA, inputs.join(", "));
+        push(
+            LINE_FORMULA,
+            inputs.join(if engine.comma { "; " } else { ", " }),
+        );
     }
 
     // Nothing to show is still a block to press
@@ -397,7 +442,7 @@ fn deleted_face(engine: &Engine, line: i64) -> Face {
     Face {
         text: write_lines(&[RichLine {
             kind: LINE_FORMULA,
-            text: toned(&format!("{} was deleted", engine.name(line)), RED),
+            text: toned(&format!("{} was deleted", engine.title(line)), RED),
             ..RichLine::default()
         }]),
         fill: PLAIN,
@@ -410,11 +455,11 @@ fn deleted_face(engine: &Engine, line: i64) -> Face {
 /// Returns: the last change logged (0 for none): every block that no longer shows its line as it is
 ///          given its text, and the fill its line gives it
 pub fn write_blocks(connection: &Connection, engine: &Engine) -> Result<i64, DbError> {
-    type Row = (i64, i64, i64, bool, String, u8, bool, u8, Option<i64>);
+    type Row = (i64, i64, i64, bool, String, u8, bool, u8, Option<i64>, bool);
     let rows: Vec<Row> = connection
         .prepare_cached(
             "SELECT brick_formula.brick, line, shown, painted, brick.text, brick.fill, brick.rich, shape,
-                    section
+                    section, plain
              FROM brick_formula JOIN brick ON brick.id = brick_formula.brick",
         )?
         .query_map([], |row| {
@@ -428,13 +473,25 @@ pub fn write_blocks(connection: &Connection, engine: &Engine) -> Result<i64, DbE
                 row.get(6)?,
                 row.get(7)?,
                 row.get(8)?,
+                row.get(9)?,
             ))
         })?
         .collect::<Result<_, _>>()?;
     let mut seq = 0;
     let none = Map::new();
 
-    for (brick, line, shown, painted, text, fill, rich, shape, section) in rows {
+    for (brick, line, shown, painted, text, fill, rich, shape, section, plain) in rows {
+        if plain {
+            if let Some(text) = followed(connection, engine, line, &text, rich)? {
+                connection
+                    .prepare_cached("UPDATE brick SET text = ?2 WHERE id = ?1")?
+                    .execute(params![brick, text])?;
+                seq = log_as_it_is(connection, brick)?;
+            }
+
+            continue;
+        }
+
         let copy = match section {
             Some(section) => copy_lines(connection, section)?,
             None => None,
@@ -442,7 +499,7 @@ pub fn write_blocks(connection: &Connection, engine: &Engine) -> Result<i64, DbE
         let face = if let Some(copy) = copy {
             copy_face(engine, &none, &copy, shown)
         } else if engine.knows(line) {
-            face_of(engine, &engine.result(line), line, shown)
+            face_of(engine, &none, &engine.result(line), line, shown)
         } else {
             deleted_face(engine, line)
         };
@@ -468,6 +525,46 @@ pub fn write_blocks(connection: &Connection, engine: &Engine) -> Result<i64, DbE
     }
 
     Ok(seq)
+}
+
+// The text of a box read as a person wrote it, once something else than its text changed its value
+fn followed(
+    connection: &Connection,
+    engine: &Engine,
+    line: i64,
+    text: &str,
+    rich: bool,
+) -> Result<Option<String>, DbError> {
+    let Some((read, _)) = crate::boxes::read_box(text, rich).value else {
+        return Ok(None);
+    };
+    let Some(variable) = variable_by_id(connection, line)?.filter(|own| own.formula.is_none())
+    else {
+        return Ok(None);
+    };
+    let unit = crate::boxes::read_box(text, rich)
+        .value
+        .and_then(|(_, unit)| unit);
+
+    let Some(number) = variable.number else {
+        return Ok(None);
+    };
+
+    if number == read && unit == variable.unit {
+        return Ok(None);
+    }
+
+    let mut value = format!("{number}");
+
+    if engine.comma || text.contains(',') {
+        value = value.replace('.', ",");
+    }
+
+    if let Some(unit) = &variable.unit {
+        value = format!("{value} {unit}");
+    }
+
+    Ok(Some(crate::boxes::write_box(text, rich, &value)))
 }
 
 /// page_title
@@ -514,7 +611,8 @@ pub fn faces(
     let empty = Map::new();
     let results = results.as_object().unwrap_or(&empty);
     let mut blocks = connection.prepare_cached(
-        "SELECT brick_formula.brick, shown, painted, brick.fill, shape FROM brick_formula
+        "SELECT brick_formula.brick, shown, painted, brick.fill, shape, plain, text, rich
+         FROM brick_formula
          JOIN brick ON brick.id = brick_formula.brick WHERE line = ?1 AND section IS NULL",
     )?;
     let mut copies = connection.prepare_cached(
@@ -534,7 +632,23 @@ pub fn faces(
         let mut rows = blocks.query([line])?;
 
         while let Some(row) = rows.next()? {
-            let face = face_of(engine, result, line, row.get(1)?);
+            // A box's own text, its number alone changed
+            if row.get(5)? {
+                if let Some(value) = result.get("text").and_then(Value::as_str) {
+                    let text: String = row.get(6)?;
+                    let value = if engine.comma || text.contains(',') {
+                        crate::boxes::commas(value)
+                    } else {
+                        value.to_owned()
+                    };
+                    let text = crate::boxes::write_box(&text, row.get(7)?, &value);
+                    found.push(json!({ "brick": row.get::<_, i64>(0)?, "text": text }));
+                }
+
+                continue;
+            }
+
+            let face = face_of(engine, results, result, line, row.get(1)?);
             let mut block = json!({ "brick": row.get::<_, i64>(0)?, "text": face.text });
 
             if let Some((fill, _)) = filled(face.fill, row.get(3)?, row.get(2)?, row.get(4)?) {
@@ -665,6 +779,8 @@ pub(crate) fn kept_line(variable: &Variable) -> Value {
     }
 
     value["perArrow"] = json!(variable.per_arrow);
+    value["title"] = json!(variable.title);
+    value["loose"] = json!(variable.loose);
     value
 }
 
@@ -729,6 +845,7 @@ pub fn state_of(connection: &Connection, brick: i64) -> Result<Option<Value>, Db
         state["line"] = json!(line);
         state["shown"] = json!(shown);
         state["own"] = json!(own);
+        state["plain"] = json!(crate::boxes::plain_line(connection, brick)?.is_some());
 
         if let Some(variable) = variable_by_id(connection, line)? {
             state["variable"] = kept_line(&variable);
@@ -783,6 +900,7 @@ fn restore(
                 .unwrap_or(SHOWN_ALL);
             let own = state.get("own").and_then(Value::as_bool).unwrap_or(true);
             put_row(connection, brick, line, shown, own)?;
+            set_plain(connection, brick, state.get("plain") == Some(&json!(true)))?;
         }
         None => {
             connection.execute("DELETE FROM brick_formula WHERE brick = ?1", [brick])?;
@@ -859,6 +977,48 @@ fn put_row(
     Ok(())
 }
 
+// Whether a block is a box whose own text says its value
+fn set_plain(connection: &Connection, brick: i64, plain: bool) -> Result<(), DbError> {
+    connection.execute(
+        "UPDATE brick_formula SET plain = ?2 WHERE brick = ?1",
+        params![brick, plain],
+    )?;
+
+    Ok(())
+}
+
+// A box whose text is a number made a line, when a formula is to read it: nothing of it is changed. A box
+// that is one already stays as it is
+fn read_as_value(connection: &Connection, brick: i64) -> Result<Result<(), String>, DbError> {
+    if row_of(connection, brick)?.is_some() || section_row(connection, brick)?.is_some() {
+        return Ok(Ok(()));
+    }
+
+    let (Some(fields), Some(home)) = (read_brick(connection, brick)?, page_of(connection, brick)?)
+    else {
+        return Ok(Err("brick: on no page".into()));
+    };
+    let read = crate::boxes::read_box(&fields.text, fields.rich.unwrap_or(false));
+    let Some((value, unit)) = read.value else {
+        return Ok(Err("read: its text is not a number".into()));
+    };
+    let wanted = read.title.unwrap_or_default().replace('/', " ");
+    let name = if wanted.is_empty() {
+        block_name(connection, home)?
+    } else {
+        free_name(connection, home, &wanted, 0)?
+    };
+    let title = crate::boxes::titled_as(&wanted, &name);
+    let line = json!({ "home": home, "name": name, "title": title, "kind": "number", "value": value,
+                       "unit": unit });
+    let saved = set_variables(connection, &json!({ "variables": [line] }))
+        .map_err(|error| refused(plain_words(&error.to_string())))?;
+    put_row(connection, brick, saved.created[0], SHOWN_ALL, true)?;
+    set_plain(connection, brick, true)?;
+
+    Ok(Ok(()))
+}
+
 /// set_blocks
 ///
 /// Args:    connection: in a write transaction; body: `{ "blocks": [{ "brick", … }] }`, each with any of
@@ -867,8 +1027,9 @@ fn put_row(
 ///          (crate::flows::set_arrow);
 ///          `input` ("= Circuits * 3", "180 per min"), `name`, `unit` (the one its result is shown in),
 ///          `shown` (the parts, added), `show` (a line that lives elsewhere), `watch` (a test, or null),
+///          `loose` (calculated without units), `read` (a box whose text is a number, read by a formula),
 ///          `off` (a block no more, its text then `text`), or `state`, one that was answered before. A
-///          name the page has takes a number, "Cables 2". `was`, `{ text, rich }`, is the text an undo
+///          name the page has is its title all the same, and "Cables 2" its name; "" leaves it without one. `was`, `{ text, rich }`, is the text an undo
 ///          gives back when the page already shows another
 /// Returns: `{ before, after, created }`: the states of those blocks, for an undo and a redo, and the
 ///          lines made; a BatchError (400) naming what is refused
@@ -921,6 +1082,11 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
 
         if let Some(state) = entry.get("state").filter(|state| state.is_object()) {
             restore(connection, brick, state, &mut lines)?;
+            continue;
+        }
+
+        if entry.get("read") == Some(&json!(true)) {
+            read_as_value(connection, brick)?.map_err(|message| fault(&message))?;
             continue;
         }
 
@@ -993,12 +1159,54 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
             continue;
         }
 
-        let input = entry.get("input").and_then(Value::as_str);
+        let given = match entry.get("input").and_then(Value::as_str) {
+            Some(input) => Some(crate::boxes::resolved(connection, input)?),
+            None => None,
+        };
+        let input = given.as_deref();
+
+        // A box that says its value itself, changed by a slider: its own text is
+        if let (Some(line), Some(input)) = (crate::boxes::plain_line(connection, brick)?, input) {
+            if input.trim_start().starts_with('=') {
+                set_plain(connection, brick, false)?;
+                connection.execute(
+                    "UPDATE brick SET align = ?2 WHERE id = ?1 AND align = ?3",
+                    params![brick, ALIGN_LEFT, ALIGN_CENTER],
+                )?;
+            } else {
+                let (text, rich): (String, bool) = connection.query_row(
+                    "SELECT text, rich FROM brick WHERE id = ?1",
+                    [brick],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?;
+                connection.execute(
+                    "UPDATE brick SET text = ?2 WHERE id = ?1",
+                    params![brick, crate::boxes::write_box(&text, rich, input.trim())],
+                )?;
+                log_as_it_is(connection, brick)?;
+                lines.push(json!({ "id": line, "input": block_input(input) }));
+                continue;
+            }
+        }
+
+        // The title a text already had stays its formula's
+        let had = match (input, entry.get("name")) {
+            (Some(_), None) if row_of(connection, brick)?.is_none() => connection
+                .query_row(
+                    "SELECT text, rich FROM brick WHERE id = ?1",
+                    [brick],
+                    |row| Ok((row.get::<_, String>(0)?, row.get(1)?)),
+                )
+                .optional()?
+                .and_then(|(text, rich)| crate::boxes::title_line(&text, rich))
+                .map(|title| title.replace('/', " ")),
+            _ => None,
+        };
         let name = entry
             .get("name")
             .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|name| !name.is_empty());
+            .or(had.as_deref())
+            .map(str::trim);
 
         if name.is_some_and(|name| name.contains('/')) {
             return Err(fault("name: a name without \"/\""));
@@ -1033,15 +1241,30 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
                 if let Some(name) = name
                     && let Some(variable) = variable_by_id(connection, line)?
                 {
-                    let (group, _) = split_name(&variable.name);
-                    let wanted = crate::lines::whole_name(group, name);
-                    let free =
-                        free_name(connection, variable.home.unwrap_or(0), &wanted, variable.id)?;
-                    change.insert("name".into(), json!(free));
+                    let home = variable.home.unwrap_or(0);
+
+                    if !name.is_empty() {
+                        let (group, _) = split_name(&variable.name);
+                        let wanted = crate::lines::whole_name(group, name);
+                        let free = free_name(connection, home, &wanted, variable.id)?;
+                        // Two boxes may have one title; the lines of a variables page each their own name
+                        let title = if variable.section.is_none() {
+                            crate::boxes::titled_as(name, &free)
+                        } else {
+                            Value::Null
+                        };
+                        change.insert("name".into(), json!(free));
+                        change.insert("title".into(), title);
+                    } else if variable.section.is_none() && variable.title.as_deref() != Some("") {
+                        change.insert("name".into(), json!(block_name(connection, home)?));
+                        change.insert("title".into(), json!(""));
+                    }
                 }
 
-                if let Some(unit) = entry.get("unit") {
-                    change.insert("unit".into(), unit.clone());
+                for key in ["unit", "loose"] {
+                    if let Some(value) = entry.get(key) {
+                        change.insert(key.into(), value.clone());
+                    }
                 }
 
                 if !change.is_empty() {
@@ -1052,14 +1275,20 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
             }
             (None, Some(input)) => {
                 let home = page_of(connection, brick)?.ok_or_else(|| fault("brick: on no page"))?;
-                let name = match name {
-                    Some(name) => free_name(connection, home, name, 0)?,
-                    None => block_name(connection, home)?,
+                let wanted = name.unwrap_or("");
+                let name = if wanted.is_empty() {
+                    block_name(connection, home)?
+                } else {
+                    free_name(connection, home, wanted, 0)?
                 };
-                let mut line = json!({ "home": home, "name": name, "input": block_input(input) });
+                let title = crate::boxes::titled_as(wanted, &name);
+                let mut line = json!({ "home": home, "name": name, "title": title,
+                                       "input": block_input(input) });
 
-                if let Some(unit) = entry.get("unit") {
-                    line["unit"] = unit.clone();
+                for key in ["unit", "loose"] {
+                    if let Some(value) = entry.get(key) {
+                        line[key] = value.clone();
+                    }
                 }
 
                 let saved = set_variables(connection, &json!({ "variables": [line] }))
@@ -1074,7 +1303,7 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
                 made.push((brick, line));
                 grown.push(brick);
             }
-            (None, None) if name.is_some() => {
+            (None, None) if name.is_some_and(|name| !name.is_empty()) => {
                 return Err(fault("name: not a block that calculates"));
             }
             (None, None) => {}
@@ -1250,7 +1479,9 @@ pub fn rehomed(connection: &Connection, line: i64, home: i64) -> Result<(), DbEr
 ///          older than the result
 pub fn is_block(connection: &Connection, brick: i64) -> Result<bool, DbError> {
     Ok(connection
-        .prepare_cached("SELECT EXISTS (SELECT 1 FROM brick_formula WHERE brick = ?1)")?
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM brick_formula WHERE brick = ?1 AND plain = 0)",
+        )?
         .query_row([brick], |row| row.get(0))?)
 }
 
@@ -1274,9 +1505,19 @@ pub fn after_batch(
     let mut touched = false;
     // An arrow drawn, moved to another block or deleted changes what the blocks read of theirs
     let speaks = crate::flows::speaks(connection)?;
+    // And a number put in a frame whose values are read together, changed there or taken out
+    let framed = !crate::boxes::frames_read(connection)?.is_empty();
 
     for change in changes {
         match change {
+            BoardChange::CreateBrick { .. } => touched |= framed,
+            BoardChange::UpdateBrick { id, fields }
+                if fields.text.is_some() || (framed && fields.parent.is_some()) =>
+            {
+                touched |= framed || speaks;
+                touched |= crate::boxes::follow(connection, *id as i64)?;
+                touched |= follow_page(connection, *id as i64)?;
+            }
             BoardChange::CreateArrow { .. } => touched |= speaks,
             BoardChange::UpdateArrow { fields, .. } => {
                 touched |= speaks
@@ -1290,7 +1531,7 @@ pub fn after_batch(
                 touched |= speaks;
             }
             BoardChange::DeleteBrick { id } => {
-                touched |= take_with(connection, *id as i64)?;
+                touched |= take_with(connection, *id as i64)? || framed;
             }
             BoardChange::UpdateBrick { id, fields } if fields.x.is_some() || fields.y.is_some() => {
                 touched |= follow_page(connection, *id as i64)?;
@@ -1402,16 +1643,19 @@ fn copy_blocks(
     pairs: &[(i64, i64)],
     arrows: &[(i64, i64)],
 ) -> Result<bool, DbError> {
-    type Row = (i64, i64, bool, bool, Option<String>, Option<i64>);
+    type Row = (i64, i64, bool, bool, Option<String>, Option<i64>, bool);
     // The lines given back, then those copied (from, to)
     let mut again: Vec<Value> = Vec::new();
     let mut lines: HashMap<i64, i64> = HashMap::new();
+    // The boxes that say their value themselves, followed once their lines are there
+    let mut follows: Vec<i64> = Vec::new();
     let mut made = false;
 
     for &(from, to) in pairs {
         let row: Option<Row> = connection
             .prepare_cached(
-                "SELECT line, shown, own, painted, gone, section FROM brick_formula WHERE brick = ?1",
+                "SELECT line, shown, own, painted, gone, section, plain FROM brick_formula
+                 WHERE brick = ?1",
             )?
             .query_row([from], |row| {
                 Ok((
@@ -1421,10 +1665,11 @@ fn copy_blocks(
                     row.get(3)?,
                     row.get(4)?,
                     row.get(5)?,
+                    row.get(6)?,
                 ))
             })
             .optional()?;
-        let Some((line, shown, own, painted, gone, section)) = row else {
+        let Some((line, shown, own, painted, gone, section, plain)) = row else {
             continue;
         };
         let home = page_of(connection, to)?;
@@ -1473,8 +1718,9 @@ fn copy_blocks(
                 let name = free_name(connection, home, split_name(&variable.name).1, 0)?;
                 connection.execute(
                     "INSERT INTO variable (name, kind, number, ord, home, formula, unit, note,
-                                           tolerance, result_unit)
-                     SELECT ?2, kind, number, ord, ?3, formula, unit, note, tolerance, result_unit
+                                           tolerance, result_unit, loose, title)
+                     SELECT ?2, kind, number, ord, ?3, formula, unit, note, tolerance, result_unit,
+                            loose, CASE WHEN title = '' THEN '' END
                      FROM variable WHERE id = ?1",
                     params![line, name, home],
                 )?;
@@ -1485,11 +1731,15 @@ fn copy_blocks(
         }
 
         connection.execute(
-            "INSERT OR REPLACE INTO brick_formula (brick, line, shown, own, painted)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![to, shows, shown, own, painted],
+            "INSERT OR REPLACE INTO brick_formula (brick, line, shown, own, painted, plain)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![to, shows, shown, own, painted, plain],
         )?;
         made = true;
+
+        if plain {
+            follows.push(to);
+        }
     }
 
     made |= crate::flows::copy_arrows(connection, arrows, &mut lines, &mut again)?;
@@ -1533,6 +1783,10 @@ fn copy_blocks(
         set_variables(connection, &json!({ "variables": again }))?;
     }
 
+    for brick in follows {
+        crate::boxes::follow(connection, brick)?;
+    }
+
     Ok(made)
 }
 
@@ -1571,7 +1825,7 @@ pub fn add_places(connection: &Connection, variables: &mut [Value]) -> Result<()
         .filter_map(|(at, variable)| Some((variable.get("id")?.as_i64()?, at)))
         .collect();
     let mut blocks = connection.prepare_cached(
-        "SELECT line, brick_formula.brick, shown, own FROM brick_formula
+        "SELECT line, brick_formula.brick, shown, own, plain FROM brick_formula
          JOIN brick ON brick.id = brick_formula.brick WHERE section IS NULL
          ORDER BY line, brick_formula.brick",
     )?;
@@ -1586,6 +1840,7 @@ pub fn add_places(connection: &Connection, variables: &mut [Value]) -> Result<()
                     "brick": row.get::<_, i64>(1)?,
                     "shown": row.get::<_, i64>(2)?,
                     "own": row.get::<_, bool>(3)?,
+                    "plain": row.get::<_, bool>(4)?,
                 }),
             );
         }

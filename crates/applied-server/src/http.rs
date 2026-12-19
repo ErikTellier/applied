@@ -194,6 +194,13 @@ impl App {
             crate::variables::from_page_lists(&transaction)?;
             // The variables of before given a page and sections (docs/specs/variables-pages.md, item 19)
             crate::lines::home_all(&transaction)?;
+
+            // The blocks of before written as they are now (docs/specs/formulas-for-people.md)
+            if crate::blocks::any(&transaction)? {
+                let engine = crate::lines::Engine::load(&transaction)?;
+                crate::blocks::write_blocks(&transaction, &engine)?;
+            }
+
             transaction.commit()?;
         }
         let writer = Arc::new(Mutex::new(writer));
