@@ -5,10 +5,17 @@
 // keeps the faces it waits for, a bit a face, and draws it once one of them is loaded. The
 // widths that are saved (a brick grown to its text) wait for every face (complete): none is ever
 // measured in a fallback font. Kept apart from the browser's fonts, so it is tested without them.
-import { DRAWN_FACES, drawnFace } from './text-faces.js';
+import { DRAWN_FACES, drawnFace, MATH_FACE } from './text-faces.js';
 
-// Every face that has a font of its own, a bit a face
-const ALL_FACES = DRAWN_FACES.reduce((mask, face) => mask | (1 << face), 0);
+// The maths font's bit: that of a face no font of its own draws (the hand in 500), there being 32 bits for
+// the texts' 32 faces
+const MATH_BIT = 1 << 7;
+
+const bitOf = (face: number): number => (face === MATH_FACE ? MATH_BIT : 1 << face);
+
+// Every face a text may be in that has a font of its own, a bit a face: the maths font is not one, no width
+// saved being measured in it
+const ALL_FACES = DRAWN_FACES.reduce((mask, face) => mask | bitOf(face), 0);
 
 /**
  * FaceLoads
@@ -30,7 +37,7 @@ export class FaceLoads {
 
   /** Whether every face is loaded: a width may then be saved, whatever its text's face. */
   get complete(): boolean {
-    return this.loaded === ALL_FACES;
+    return (this.loaded & ALL_FACES) === ALL_FACES;
   }
 
   /**
@@ -42,7 +49,7 @@ export class FaceLoads {
    */
   has(face: number): boolean {
     const drawn = drawnFace(face);
-    const bit = 1 << drawn;
+    const bit = bitOf(drawn);
 
     if ((this.loaded & bit) !== 0) {
       return true;
@@ -66,7 +73,7 @@ export class FaceLoads {
 
     if (!asked) {
       asked = this.load(face).then(() => {
-        this.loaded |= 1 << face;
+        this.loaded |= bitOf(face);
         this.onLoaded();
       });
       this.asked.set(face, asked);

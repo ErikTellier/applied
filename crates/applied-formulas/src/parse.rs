@@ -5,6 +5,7 @@
 // From the loosest to the tightest: or, and, not, a comparison, + and -, * and /, a minus sign, ^, and
 // a number with its unit. Two words side by side are one name, as a multiplication is always written.
 
+use std::cell::RefCell;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
@@ -209,6 +210,19 @@ pub struct Range {
 pub struct Formula {
     pub root: Node,
     pub over: Option<Box<Range>>,
+    /// Where a person went to a new line (docs/specs/formulas-for-people.md, item 37): the number of its
+    /// values and names before each.
+    pub breaks: Vec<usize>,
+}
+
+impl From<Node> for Formula {
+    fn from(root: Node) -> Formula {
+        Formula {
+            root,
+            over: None,
+            breaks: Vec::new(),
+        }
+    }
 }
 
 impl Formula {
@@ -252,6 +266,7 @@ impl Formula {
             calls: 0,
             bars: 0,
             typed,
+            leaves: chars.contains(&'\n').then(Vec::new),
         };
 
         // "= Cables * 3", as typed in a block
@@ -292,7 +307,19 @@ impl Formula {
             }
         }
 
-        Ok(Formula { root, over }.scoped())
+        let mut leaves = reader.leaves.take().unwrap_or_default();
+        leaves.sort_unstable();
+        leaves.dedup();
+        let mut breaks: Vec<usize> = chars
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| **c == '\n')
+            .map(|(at, _)| leaves.partition_point(|leaf| *leaf < at))
+            .filter(|before| *before > 0 && *before < leaves.len())
+            .collect();
+        breaks.dedup();
+
+        Ok(Formula { root, over, breaks }.scoped())
     }
 
     /// scoped
@@ -391,12 +418,34 @@ impl Formula {
     ///          between values, "3 m/s" for "3 m per s"
     /// Returns: the formula as text
     pub fn written(&self, spelling: &Spelling<'_>) -> String {
+        let spelling = Writing {
+            as_is: spelling,
+            leaves: (!self.breaks.is_empty()).then(RefCell::default),
+        };
         let mut out = String::new();
-        write(&self.root, &mut out, spelling);
+        write(&self.root, &mut out, &spelling);
 
         if let Some(over) = &self.over {
             out.push_str(spelling.between());
-            write_range(over, &mut out, spelling);
+            write_range(over, &mut out, &spelling);
+        }
+
+        let leaves = spelling.leaves.map(RefCell::into_inner).unwrap_or_default();
+
+        // From the last one, as each moves what follows it
+        for &before in self.breaks.iter().rev() {
+            let Some(&end) = before.checked_sub(1).and_then(|at| leaves.get(at)) else {
+                continue;
+            };
+            // The space that comes first, past the brackets that close
+            let space = out[end..].find(' ').map_or(end, |space| end + space);
+            let next = leaves.get(before).copied().unwrap_or(out.len());
+
+            if space < next {
+                out.replace_range(space..=space, "\n");
+            } else {
+                out.insert(end, '\n');
+            }
         }
 
         out
@@ -443,9 +492,21 @@ pub struct Spelling<'a> {
     pub typed: bool,
 }
 
-impl Spelling<'_> {
+// A formula being written: where each of its values and names ends, when its lines are to be kept
+struct Writing<'a, 'b> {
+    as_is: &'a Spelling<'b>,
+    leaves: Option<RefCell<Vec<usize>>>,
+}
+
+impl Writing<'_, '_> {
     fn between(&self) -> &'static str {
-        if self.typed { "; " } else { ", " }
+        if self.as_is.typed { "; " } else { ", " }
+    }
+
+    fn leaf(&self, out: &str) {
+        if let Some(leaves) = &self.leaves {
+            leaves.borrow_mut().push(out.len());
+        }
     }
 }
 
@@ -563,9 +624,43 @@ pub(crate) struct Reader<'a> {
     pub(crate) bars: usize,
     /// Set when a person types the formula: what is read then is told in typed.rs.
     pub(crate) typed: Option<Typing<'a>>,
+    /// Where each value and name starts, when the formula has several lines.
+    pub(crate) leaves: Option<Vec<usize>>,
+}
+
+impl<'a> Reader<'a> {
+    /// A reader that stands somewhere in a formula a person types.
+    pub(crate) fn standing(
+        chars: &'a [char],
+        at: usize,
+        calls: usize,
+        typing: Typing<'a>,
+    ) -> Reader<'a> {
+        Reader {
+            chars,
+            at,
+            brackets: 0,
+            nesting: 0,
+            calls,
+            bars: 0,
+            typed: Some(typing),
+            leaves: None,
+        }
+    }
 }
 
 impl Reader<'_> {
+    fn leaf(&mut self, start: usize) {
+        if let Some(leaves) = &mut self.leaves {
+            leaves.push(start);
+        }
+    }
+
+    /// Passes the number where it stands, its unit or its percent sign with it.
+    pub(crate) fn one_number(&mut self) -> Result<(), Fault> {
+        self.atom().map(|_| ())
+    }
+
     pub(crate) fn peek(&self) -> (Token, usize, usize) {
         let (next, start, end) = token(self.chars, self.at);
         let next = match next {
@@ -580,7 +675,10 @@ impl Reader<'_> {
 
     /// The same reader, to look ahead with.
     pub(crate) fn copy(&self) -> Reader<'_> {
-        Reader { ..*self }
+        Reader {
+            leaves: None,
+            ..*self
+        }
     }
 
     fn bump(&mut self) -> (Token, usize, usize) {
@@ -804,7 +902,8 @@ impl Reader<'_> {
         }
 
         match self.peek() {
-            (Token::Raised(power), _, end) => {
+            (Token::Raised(power), start, end) => {
+                self.leaf(start);
                 self.at = end;
                 Ok(Node::Binary(
                     Op::Pow,
@@ -831,6 +930,7 @@ impl Reader<'_> {
                     (value, end)
                 };
                 self.at = end;
+                self.leaf(start);
                 self.number(value, start, end)
             }
             Token::Word(_) if self.typed.is_some() && self.called_at(start).is_some() => {
@@ -856,10 +956,12 @@ impl Reader<'_> {
                 self.call_or_name(parts, start)
             }
             Token::Id(id) => {
+                self.leaf(start);
                 self.at = end;
                 Ok(Node::Ref(Ref::Id(id)))
             }
             Token::Group(group) => {
+                self.leaf(start);
                 self.at = end;
                 Ok(Node::Ref(Ref::Group(group)))
             }
@@ -1037,6 +1139,7 @@ impl Reader<'_> {
 
     fn call_or_name(&mut self, parts: Vec<String>, start: usize) -> Result<Node, Fault> {
         let (Token::Sign('('), open, after) = self.peek() else {
+            self.leaf(start);
             return Ok(Node::Ref(Ref::Name(parts)));
         };
         let name = parts.join(".");
@@ -1071,6 +1174,7 @@ impl Reader<'_> {
             ));
         }
 
+        self.leaf(start);
         Ok(Node::Ref(Ref::Name(parts)))
     }
 
@@ -1195,7 +1299,7 @@ fn tightness(node: &Node) -> u8 {
     }
 }
 
-fn write_in(node: &Node, bracket: bool, out: &mut String, spelling: &Spelling<'_>) {
+fn write_in(node: &Node, bracket: bool, out: &mut String, spelling: &Writing<'_, '_>) {
     if bracket {
         out.push('(');
         write(node, out, spelling);
@@ -1242,7 +1346,7 @@ pub fn name_text(part: &str) -> String {
     }
 }
 
-fn write(node: &Node, out: &mut String, spelling: &Spelling<'_>) {
+fn write(node: &Node, out: &mut String, spelling: &Writing<'_, '_>) {
     match node {
         Node::Number {
             value,
@@ -1253,7 +1357,7 @@ fn write(node: &Node, out: &mut String, spelling: &Spelling<'_>) {
 
             if let Some(unit) = unit {
                 out.push(' ');
-                out.push_str(&if spelling.typed {
+                out.push_str(&if spelling.as_is.typed {
                     unit.typed_text()
                 } else {
                     unit.formula_text()
@@ -1263,15 +1367,22 @@ fn write(node: &Node, out: &mut String, spelling: &Spelling<'_>) {
             if *percent {
                 out.push_str(" %");
             }
+
+            spelling.leaf(out);
         }
-        Node::Ref(Ref::Name(parts)) => {
-            let written: Vec<String> = parts.iter().map(|part| name_text(part)).collect();
-            out.push_str(&written.join("."));
+        Node::Ref(name) => {
+            out.push_str(&match name {
+                Ref::Name(parts) => {
+                    let written: Vec<String> = parts.iter().map(|part| name_text(part)).collect();
+                    written.join(".")
+                }
+                Ref::Id(id) => (spelling.as_is.line)(*id),
+                Ref::Group(group) => (spelling.as_is.group)(*group),
+                Ref::Local(name) => name_text(name),
+                Ref::Const(constant) => constant.name().to_owned(),
+            });
+            spelling.leaf(out);
         }
-        Node::Ref(Ref::Id(id)) => out.push_str(&(spelling.line)(*id)),
-        Node::Ref(Ref::Group(group)) => out.push_str(&(spelling.group)(*group)),
-        Node::Ref(Ref::Local(name)) => out.push_str(&name_text(name)),
-        Node::Ref(Ref::Const(constant)) => out.push_str(constant.name()),
         Node::Neg(inner) => {
             out.push('-');
             write_in(inner, tightness(inner) < 7, out, spelling);
@@ -1342,7 +1453,7 @@ fn write(node: &Node, out: &mut String, spelling: &Spelling<'_>) {
     }
 }
 
-fn write_range(range: &Range, out: &mut String, spelling: &Spelling<'_>) {
+fn write_range(range: &Range, out: &mut String, spelling: &Writing<'_, '_>) {
     let _ = write!(out, "{} = ", name_text(&range.name));
     write_in(&range.from, tightness(&range.from) < 5, out, spelling);
     out.push_str("..");

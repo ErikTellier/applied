@@ -98,7 +98,7 @@ pub fn parts_of(lines: &[Row]) -> HashMap<i64, i64> {
         .map(|line| {
             let part = line.part.unwrap_or(if line.kind == KIND_TEST {
                 PART_RESULT
-            } else if line.formula.is_none() || line.per_arrow {
+            } else if line.formula.as_deref().is_none_or(str::is_empty) || line.per_arrow {
                 PART_INPUT
             } else if read.contains(&line.id) || line.given != 0 {
                 PART_STEP
@@ -211,6 +211,13 @@ fn sync_copy(
             place.insert(connection.last_insert_rowid());
         }
     }
+
+    connection
+        .prepare_cached(
+            "UPDATE variable SET written = NOT written WHERE section = ?1 AND source IS NOT NULL
+               AND written <> (SELECT own.written FROM variable AS own WHERE own.id = variable.source)",
+        )?
+        .execute([copy])?;
 
     for line in lines {
         let id = ids[&line.id];
@@ -739,9 +746,9 @@ pub fn duplicate(
     for line in lines_of(connection, section)? {
         connection.execute(
             "INSERT INTO variable (name, kind, number, ord, home, section, formula, unit, note,
-                                   tolerance, result_unit, source, part, given, per_arrow)
+                                   tolerance, result_unit, source, part, given, per_arrow, written)
              SELECT ?2, kind, number, ord, ?3, ?4, formula, unit, note, tolerance, result_unit,
-                    source, part, given, per_arrow
+                    source, part, given, per_arrow, written
              FROM variable WHERE id = ?1",
             params![
                 line.id,

@@ -37,7 +37,7 @@ describe('proposals', () => {
 
   it("puts this page's names before the functions, and the other pages' after", () => {
     const some: Choice[] = [...own('summit'), { name: 'Arm.sum of loads', page: 'Arm' }];
-    expect(words('= sum', some)).toEqual(['summit', 'sum', 'Arm.sum of loads']);
+    expect(words('= sum', some)).toEqual(['summit', 'sum', 'sum of', 'Arm.sum of loads']);
   });
 
   it('puts the last one used first in its group', () => {

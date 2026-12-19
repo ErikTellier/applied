@@ -9,6 +9,7 @@
 // solid patch stretched across the room, as an underline and the rule through a line are. The space a
 // look adds between its letters (docs/specs/inspector-looks.md, item 13) moves the pen.
 import { toneOf } from '@applied/contracts/rich-text';
+import type { SetFormula } from '@applied/contracts/set-formula';
 import {
   BULLET,
   DIVIDER_THICKNESS,
@@ -208,6 +209,9 @@ export function writeGlyphs(
   return written;
 }
 
+// No patch to draw a rule with
+const NONE = { u0: 0, v0: 0, u1: 0, v1: 0 };
+
 // How far below a line's middle a face's baseline lies, twice, at a font size of 1
 function centring(font: GlyphFont, face: number): number {
   return font.centringOf ? font.centringOf(face) : font.capHeight;
@@ -253,6 +257,33 @@ function writeRows(
     written += 1;
   };
 
+  // A formula set as on paper: each letter at its place, its rules of the solid patch
+  const writeSet = (set: SetFormula, row: TextRow, start: number): void => {
+    const size = row.fontSize;
+    const baseline = top + row.top + (row.height + (set.ascent - set.descent) * size) / 2;
+
+    for (const letter of set.letters) {
+      const glyph = font.glyphOf(letter.code, row.face);
+
+      if (glyph && glyph.width > 0 && glyph.height > 0) {
+        const at = size * letter.size;
+        quad(
+          start + letter.x * size + glyph.x * at,
+          baseline + letter.y * size + glyph.y * at,
+          glyph.width * at,
+          glyph.height * at,
+          glyph,
+        );
+      }
+    }
+
+    for (const rule of font.solid ? set.rules : []) {
+      const { x, y, width, height } = rule;
+      /* v8 ignore next */
+      quad(start + x * size, baseline + y * size, width * size, height * size, font.solid ?? NONE);
+    }
+  };
+
   for (const row of rows) {
     ink = row.color ?? color;
 
@@ -271,6 +302,11 @@ function writeRows(
         );
       }
 
+      continue;
+    }
+
+    if (row.set) {
+      writeSet(row.set, row, rowStart(row, centreX, layout));
       continue;
     }
 

@@ -5,17 +5,13 @@
 // them selected, whichever page they are on. The page (variables-page.tsx)
 // gives it the line selected and what it needs to go to a name or change a value; the curve is asked
 // of the server, whose engine calculates the page, so that the two cannot disagree.
+import { rangeWords } from '../../api/line-lookups.js';
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
-
-import {
-  fetchLineUses,
-  rangeWords,
-  type LineUses,
-  type PageObjects,
-  type VariableSection,
-} from '../../api/lines.js';
+import { fetchLineUses, type LineUses, type PageObjects } from '../../api/line-lookups.js';
+import { waiting, type VariableSection } from '../../api/lines.js';
 import type { NotebookPage } from '../../api/notebook.js';
 import type { Variable, VariableChange } from '../../api/variables.js';
+import { Switch } from '../inspector/controls.js';
 import { useSimplified } from '../shell/mode.js';
 import { CaseGrid } from './case-grid.js';
 import { FindValue } from './find-value.js';
@@ -86,6 +82,16 @@ export function LineInspector({
     />
   );
 
+  const onlyWritten = onChange && calculated && (
+    <Switch
+      label="Only written"
+      value={line.written === true}
+      set={(written) => {
+        onChange({ id: line.id, written });
+      }}
+    />
+  );
+
   return (
     <aside className="line-inspector" aria-label="Line">
       <header className="line-inspector-head">
@@ -117,6 +123,7 @@ export function LineInspector({
             )}
           </p>
           <Result result={result} name={name} onGo={onGo} />
+          {line.written === true && onlyWritten}
           {onChange && (result?.units === true || line.loose === true) && (
             <button
               type="button"
@@ -128,7 +135,7 @@ export function LineInspector({
               {line.loose === true ? 'Without units ✕' : 'Calculate without units'}
             </button>
           )}
-          {line.kind === 'number' && onUnit && (
+          {line.kind === 'number' && line.written !== true && onUnit && (
             <ShownIn
               key={`${String(line.id)}-${line.unit ?? ''}`}
               unit={line.unit}
@@ -169,9 +176,14 @@ export function LineInspector({
       {line.kind === 'test' && result?.cases !== undefined && <CaseGrid result={result} />}
 
       <More>
+        {line.written !== true && onlyWritten && (
+          <section className="line-inspector-section" aria-label="Kind">
+            {onlyWritten}
+          </section>
+        )}
         {line.tolerance === undefined && tolerance}
 
-        {!simplified && line.kind === 'number' && calculated && (
+        {!simplified && line.kind === 'number' && calculated && line.written !== true && (
           <FindValue
             key={`find-${String(line.id)}`}
             line={line}
@@ -277,11 +289,15 @@ export function Result({
     return null;
   }
 
+  if (result.written) {
+    return null;
+  }
+
   if (result.error !== undefined) {
     const waits = result.waits;
 
     return (
-      <p className="line-inspector-error" role="status">
+      <p className={waiting(result) ? 'line-inspector-none' : 'line-inspector-error'} role="status">
         {result.error}
         {waits !== undefined && (
           <>

@@ -3143,6 +3143,211 @@
           ]
         }
       ]
+    },
+    {
+      "title": "Formulas, as on paper",
+      "style": {
+        "background": "#F8F9FA",
+        "grid": "dots"
+      },
+      "steps": [
+        {
+          "name": "formulas",
+          "tool": "edit_whiteboard",
+          "changes": [
+            {
+              "op": "add",
+              "kind": "text",
+              "x": 0,
+              "y": -150,
+              "width": 900,
+              "text": "Type = in a box, then the formula as it comes: it is set as on paper. Letters nobody has made become boxes to fill.",
+              "textSize": 16
+            },
+            {
+              "op": "add",
+              "kind": "text",
+              "x": 0,
+              "y": -60,
+              "width": 400,
+              "text": "Calculated",
+              "textSize": 14
+            },
+            {
+              "op": "add",
+              "key": "n",
+              "x": 0,
+              "y": 0,
+              "width": 180,
+              "height": 70,
+              "corners": 8,
+              "name": "n",
+              "value": "0.013"
+            },
+            {
+              "op": "add",
+              "key": "area",
+              "x": 0,
+              "y": 88,
+              "width": 180,
+              "height": 70,
+              "corners": 8,
+              "name": "A",
+              "value": "8"
+            },
+            {
+              "op": "add",
+              "key": "rh",
+              "x": 0,
+              "y": 176,
+              "width": 180,
+              "height": 70,
+              "corners": 8,
+              "name": "R_h",
+              "value": "1"
+            },
+            {
+              "op": "add",
+              "key": "slope",
+              "x": 0,
+              "y": 264,
+              "width": 180,
+              "height": 70,
+              "corners": 8,
+              "name": "S",
+              "value": "0.001325"
+            },
+            {
+              "op": "add",
+              "key": "flow",
+              "x": 260,
+              "y": 100,
+              "width": 300,
+              "height": 110,
+              "corners": 8,
+              "name": "Q",
+              "formula": "1/n A R_h^(2/3) S^(1/2)"
+            },
+            {
+              "op": "add",
+              "kind": "text",
+              "x": 660,
+              "y": -60,
+              "width": 400,
+              "text": "Waiting for its values",
+              "textSize": 14
+            },
+            {
+              "op": "add",
+              "key": "mass",
+              "x": 660,
+              "y": 0,
+              "width": 180,
+              "height": 70,
+              "corners": 8,
+              "name": "m",
+              "value": ""
+            },
+            {
+              "op": "add",
+              "key": "light",
+              "x": 660,
+              "y": 88,
+              "width": 180,
+              "height": 70,
+              "corners": 8,
+              "name": "c",
+              "value": "3"
+            },
+            {
+              "op": "add",
+              "key": "energy",
+              "x": 920,
+              "y": 40,
+              "width": 260,
+              "height": 90,
+              "corners": 8,
+              "name": "E",
+              "formula": "m c^2"
+            },
+            {
+              "op": "add",
+              "kind": "text",
+              "x": 0,
+              "y": 400,
+              "width": 400,
+              "text": "Only written",
+              "textSize": 14
+            },
+            {
+              "op": "add",
+              "key": "w0",
+              "x": 0,
+              "y": 450,
+              "width": 340,
+              "height": 90,
+              "corners": 8,
+              "formula": "vec(q) = -K grad(h)",
+              "written": true
+            },
+            {
+              "op": "add",
+              "key": "w1",
+              "x": 400,
+              "y": 450,
+              "width": 340,
+              "height": 90,
+              "corners": 8,
+              "formula": "sum(k^2; k = 1..n) = (n (n + 1) (2 n + 1)) / 6",
+              "written": true
+            },
+            {
+              "op": "add",
+              "key": "w2",
+              "x": 800,
+              "y": 450,
+              "width": 340,
+              "height": 90,
+              "corners": 8,
+              "formula": "int(e^(-x^2); x = -infinity..infinity) = sqrt(pi)",
+              "written": true
+            },
+            {
+              "op": "add",
+              "key": "w3",
+              "x": 0,
+              "y": 580,
+              "width": 340,
+              "height": 90,
+              "corners": 8,
+              "formula": "lim(sin(x) / x; x -> 0) = 1",
+              "written": true
+            },
+            {
+              "op": "add",
+              "key": "w4",
+              "x": 400,
+              "y": 580,
+              "width": 340,
+              "height": 90,
+              "corners": 8,
+              "formula": "div(vec(E)) = rho / epsilon_0",
+              "written": true
+            },
+            {
+              "op": "add",
+              "key": "w5",
+              "x": 800,
+              "y": 580,
+              "width": 340,
+              "height": 90,
+              "corners": 8,
+              "formula": "x = (-b +- sqrt(b^2 - 4 a c)) / (2 a)",
+              "written": true
+            }
+          ]
+        }
+      ]
     }
   ]
 }

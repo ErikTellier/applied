@@ -20,6 +20,7 @@ pub mod containers;
 pub mod db;
 pub mod diagrams;
 pub mod flows;
+pub mod formulas_set;
 pub mod gallery;
 pub mod gallery_features;
 pub mod gallery_photos;

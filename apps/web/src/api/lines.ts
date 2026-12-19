@@ -1,10 +1,8 @@
 // The variables pages' lines as the API gives them (docs/specs/variables-pages.md, step 1, and
 // docs/specs/formulas.md, step 2): a line's place (its page and section), what its cell of "Value or
-// formula" shows, its result as the server's engine calculated it, the sections of the pages, and the
-// calculations that write nothing: a trial (a slider dragged, a formula being typed), the curve of
-// "Try a range" and what uses a page before it is deleted. Kept apart from variables.ts, which the
-// whiteboard's first script loads, so that a whiteboard does not carry the page's code.
-import { withLocal, withPoints } from './typed-numbers.js';
+// formula" shows, its result as the server's engine calculated it, and the sections of the
+// pages. What the panels ask for is in line-lookups.ts, so that a whiteboard's first script does not carry it.
+import { withLocal } from './typed-numbers.js';
 
 /**
  * LineResult
@@ -42,19 +40,40 @@ export interface LineResult {
   /** A test that depends on a tolerance: whether it holds in every case, and the case that fails. */
   verdict?: 'holds' | 'fails' | 'unsure';
   worst?: string[];
+  /** A formula tried, as on paper (board.set-formula.ts), and where its parts are: left, top from its first
+   * baseline, width and height for a size of 1, then from where to where in what is typed. */
+  set?: string;
+  spots?: Spot[];
+  /** Only written: it has no result, and no fault. */
+  written?: boolean;
+  /** The names nobody has made, which become values to fill once the formula is ended. */
+  letters?: string[];
+  /** A value nobody has filled yet; and those a formula waits for, by their lines. */
+  empty?: boolean;
+  fill?: number[];
 }
 
+/** A part of a formula set, and where it is in what is typed (LineResult.spots). */
+export type Spot = [
+  left: number,
+  top: number,
+  width: number,
+  height: number,
+  start: number,
+  end: number,
+];
+
 /**
- * rangeWords
+ * waiting
  *
  * Args:    result: a line's
- * Returns: the range its tolerances give it, "from 3.1 to 3.4 V"; undefined when it has none
+ * Returns: whether what it says is no fault: a formula half typed, or one whose values are to fill
  */
-export function rangeWords(result: LineResult | undefined): string | undefined {
-  return result?.range
-    ? `from ${result.range[0]} to ${result.range[1]} ${result.unit ?? ''}`.trimEnd()
-    : undefined;
-}
+export const waiting = (result: LineResult): boolean =>
+  result.unfinished === true ||
+  result.empty === true ||
+  result.letters !== undefined ||
+  result.fill !== undefined;
 
 /**
  * ArrowLine
@@ -131,10 +150,10 @@ export interface SectionChange {
   copyOf?: number;
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
+export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const isInteger = (value: unknown): value is number => Number.isInteger(value);
+export const isInteger = (value: unknown): value is number => Number.isInteger(value);
 
 /**
  * parseResult
@@ -169,7 +188,7 @@ export function parseResult(value: unknown): LineResult | undefined {
     result.test = value['test'];
   }
 
-  for (const key of ['fails', 'loop'] as const) {
+  for (const key of ['fails', 'loop', 'fill'] as const) {
     const given = value[key];
 
     if (Array.isArray(given)) {
@@ -195,12 +214,19 @@ export function parseResult(value: unknown): LineResult | undefined {
     );
   }
 
-  if (value['units'] === true) {
-    result.units = true;
+  for (const key of ['units', 'unfinished', 'written', 'empty'] as const) {
+    if (value[key] === true) {
+      result[key] = true;
+    }
   }
 
-  if (value['unfinished'] === true) {
-    result.unfinished = true;
+  if (typeof value['set'] === 'string') {
+    result.set = value['set'];
+    result.spots = Array.isArray(value['spots']) ? (value['spots'] as Spot[]) : [];
+  }
+
+  if (Array.isArray(value['letters'])) {
+    result.letters = value['letters'].filter((name) => typeof name === 'string');
   }
 
   const near = value['near'];
@@ -327,7 +353,7 @@ export function parseCases(value: unknown): PageCase[] {
 }
 
 // A request answered with JSON, its refusal's message thrown
-async function call(method: string, url: string, body?: unknown): Promise<unknown> {
+export async function call(method: string, url: string, body?: unknown): Promise<unknown> {
   const response = await fetch(url, {
     method,
     headers: body === undefined ? {} : { 'content-type': 'application/json' },
@@ -344,260 +370,9 @@ async function call(method: string, url: string, body?: unknown): Promise<unknow
   return answer;
 }
 
-/**
- * tryLines
- *
- * Args:    lines: a value or a formula for each line, as typed in its cell; within: the page's case they
- *          are tried in, the one in use when left out
- * Returns: the results of the lines given and of every line they change, by id; nothing is written
- *          (POST /v1/variables/trial); throws the refusal's message
- */
-export async function tryLines(
-  lines: readonly { id: number; input: string }[],
-  within?: number,
-): Promise<Map<number, LineResult>> {
-  const answer = await call('POST', '/v1/variables/trial', {
-    lines: lines.map((line) => ({ ...line, input: withPoints(line.input) })),
-    ...(within === undefined ? {} : { case: within }),
-  });
-  const results = new Map<number, LineResult>();
-  const given = isRecord(answer) ? answer['results'] : undefined;
-
-  if (isRecord(given)) {
-    for (const [id, value] of Object.entries(given)) {
-      const result = parseResult(value);
-
-      if (result) {
-        results.set(Number(id), result);
-      }
-    }
-  }
-
-  return results;
-}
-
-/**
- * Found
- *
- * Usage:  a value found: as its cell takes it and as it is read, with what the line wanted is then.
- */
-export interface Found {
+/** A line tried on a variables page; one not made yet under an id below 0, with its page (`home`). */
+export interface TriedLine {
+  id: number;
   input: string;
-  text: string;
-  gives: LineResult;
-}
-
-/**
- * FoundValues
- *
- * Usage:  the answer of "Find a value": every value that gives what is wanted, with the nearest part sold
- * of a resistance, a capacitance or an inductance; the range searched; and the line as it is now.
- */
-export interface FoundValues {
-  solutions: (Found & { nearest?: Found })[];
-  from: string;
-  to: string;
-  now: LineResult;
-}
-
-const foundOf = (value: unknown): Found[] =>
-  isRecord(value) && typeof value['input'] === 'string' && typeof value['text'] === 'string'
-    ? [
-        {
-          input: withLocal(value['input']),
-          text: withLocal(value['text']),
-          gives: parseResult(value['gives']) ?? {},
-        },
-      ]
-    : [];
-
-/**
- * findValue
- *
- * Args:    line: the formula wanted; goal: what it is to be, as typed ("0.7", "12 V"); by: the value
- *          changed; from, to: the range searched, in that value's unit, around it when left out
- * Returns: the values that give it (POST /v1/variables/find); nothing is changed
- */
-export async function findValue(
-  line: number,
-  goal: string,
-  by: number,
-  from?: number,
-  to?: number,
-): Promise<FoundValues> {
-  const answer = await call('POST', '/v1/variables/find', {
-    line,
-    goal,
-    by,
-    ...(from === undefined ? {} : { from }),
-    ...(to === undefined ? {} : { to }),
-  });
-
-  if (!isRecord(answer) || !Array.isArray(answer['solutions'])) {
-    throw new Error('POST /v1/variables/find answered a body of another shape.');
-  }
-
-  return {
-    solutions: answer['solutions'].flatMap((entry) =>
-      foundOf(entry).map((one) => {
-        const [nearest] = foundOf(isRecord(entry) ? entry['nearest'] : undefined);
-        return nearest ? { ...one, nearest } : one;
-      }),
-    ),
-    from: typeof answer['from'] === 'string' ? answer['from'] : '',
-    to: typeof answer['to'] === 'string' ? answer['to'] : '',
-    now: parseResult(answer['now']) ?? {},
-  };
-}
-
-/**
- * Curve
- *
- * Usage:  "Try a range": for each value of the line it is drawn against, the line's result and the
- * other side of the first test that compares it (null where there is none), both in `unit`; where
- * the value stands now; whether there is a limit at all. A test's curve has no results but
- * `holds`: for each value, whether the test holds there (null where it cannot be calculated).
- */
-export interface Curve {
-  points: [number, number | null, number | null][];
-  holds?: (boolean | null)[];
-  unit: string;
-  xUnit: string;
-  at: number | null;
-  limit: boolean;
-}
-
-/**
- * fetchCurve
- *
- * Args:    line: the line drawn; of: a value given it depends on; from, to: its range, in its unit;
- *          count: the points, 200 by default
- * Returns: the curve (POST /v1/variables/curve), calculated by the engine that calculates the page
- */
-export async function fetchCurve(
-  line: number,
-  of: number,
-  from: number,
-  to: number,
-  count = 200,
-): Promise<Curve> {
-  const answer = await call('POST', '/v1/variables/curve', { line, of, from, to, count });
-
-  if (!isRecord(answer) || !Array.isArray(answer['points'])) {
-    throw new Error('POST /v1/variables/curve answered a body of another shape.');
-  }
-
-  const orNull = (value: unknown): number | null => (typeof value === 'number' ? value : null);
-
-  const points = answer['points'].filter(
-    (point): point is unknown[] => Array.isArray(point) && typeof point[0] === 'number',
-  );
-  const test = points.some((point) => typeof point[1] === 'boolean');
-
-  return {
-    points: points.map(
-      (point) =>
-        [point[0], orNull(point[1]), orNull(point[2])] as [number, number | null, number | null],
-    ),
-    ...(test
-      ? { holds: points.map((point) => (typeof point[1] === 'boolean' ? point[1] : null)) }
-      : {}),
-    unit: typeof answer['unit'] === 'string' ? answer['unit'] : '',
-    xUnit: typeof answer['xUnit'] === 'string' ? answer['xUnit'] : '',
-    at: orNull(answer['at']),
-    limit: answer['limit'] === true,
-  };
-}
-
-/**
- * PageUses
- *
- * Usage:  what uses a variables page's lines: how many it holds, how many objects of any page
- *         follow them, and how many formulas of other pages read them (item 18).
- */
-export interface PageUses {
-  lines: number;
-  objects: number;
-  formulas: number;
-}
-
-/**
- * fetchPageUses
- *
- * Args:    page: a variables page's id
- * Returns: what uses its lines (GET /v1/pages/:id/uses), asked before it is deleted
- */
-export async function fetchPageUses(page: number): Promise<PageUses> {
-  const answer = await call('GET', `/v1/pages/${String(page)}/uses`);
-  const count = (key: string): number =>
-    isRecord(answer) && isInteger(answer[key]) ? answer[key] : 0;
-
-  return { lines: count('lines'), objects: count('objects'), formulas: count('formulas') };
-}
-
-/**
- * LineUses
- *
- * Usage:  the objects that use a line, of every page: their ids, and for each page that holds some,
- * how many, which, and the box that holds them (where a press opens the page).
- */
-export interface LineUses {
-  bricks: number[];
-  pages: PageObjects[];
-}
-
-/**
- * PageObjects
- *
- * Usage:  the objects of one page that use a line, and the box that holds them all.
- */
-export interface PageObjects {
-  page: number;
-  count: number;
-  bricks: number[];
-  box?: { x: number; y: number; width: number; height: number };
-}
-
-// One page's entry of "Used by", or nothing for an entry of another shape
-function pageObjectsOf(entry: unknown): PageObjects[] {
-  if (!isRecord(entry) || !isInteger(entry['page']) || !isInteger(entry['count'])) {
-    return [];
-  }
-
-  const bricks = entry['bricks'];
-  const box = entry['box'];
-  const numbers =
-    isRecord(box) &&
-    typeof box['x'] === 'number' &&
-    typeof box['y'] === 'number' &&
-    typeof box['width'] === 'number' &&
-    typeof box['height'] === 'number'
-      ? { x: box['x'], y: box['y'], width: box['width'], height: box['height'] }
-      : undefined;
-
-  return [
-    {
-      page: entry['page'],
-      count: entry['count'],
-      bricks: Array.isArray(bricks) ? bricks.filter(isInteger) : [],
-      ...(numbers ? { box: numbers } : {}),
-    },
-  ];
-}
-
-/**
- * fetchLineUses
- *
- * Args:    id: a line's
- * Returns: the objects of the whole project that use it (GET /v1/variables/:id/bricks), by page
- */
-export async function fetchLineUses(id: number): Promise<LineUses> {
-  const answer = await call('GET', `/v1/variables/${String(id)}/bricks`);
-  const bricks = isRecord(answer) ? answer['bricks'] : undefined;
-  const pages = isRecord(answer) ? answer['pages'] : undefined;
-
-  return {
-    bricks: Array.isArray(bricks) ? bricks.filter(isInteger) : [],
-    pages: Array.isArray(pages) ? pages.flatMap(pageObjectsOf) : [],
-  };
+  home?: number;
 }

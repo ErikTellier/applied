@@ -58,7 +58,9 @@ set_variables for the colours (with their dark values), the sizes, gaps, radii a
 Formulas: what is calculated (a factory, a circuit, a part, a budget) is written as formulas, not as numbers you worked out: \
 on a variables page with set_variables, or in the blocks themselves with \"name\" and \"formula\" or \"value\". Units are part of \
 the values (\"180 /min\", \"0.5 s\"), and are divided with per in a formula (\"180 per min\"). Values in a function are separated by ; and numbers have a point: \
-\"round(a / b; 2)\", \"sum(a; b; c)\", average, median, count, product, iferror, n!. Read the errors answered and \
+\"round(a / b; 2)\", \"sum(a; b; c)\", average, median, count, product, iferror, n!. A times sign may be \
+left out (\"1/n A R_h^(2/3)\"). An equation that has no value (\"vec(q) = -K grad(h)\", \"partial\", \"int\", \"lim\") is a formula with \
+\"written\": true. formulas gives each one back as it was read: check it, then read the errors answered and \
 correct them. A calculation that repeats is written once, in a section named in calculations, then placed with \
 \"calculation\" and its \"inputs\".\n\
 Prefabs: read list_prefabs first. Before drawing several screens or diagrams that repeat a piece (a button, a card, a \
@@ -269,8 +271,9 @@ pub const TOOLS: [Tool; 21] = [
                                 "texts": texts_schema(),
                                 "variant": variant_schema(),
                                 "formula": { "type": "string", "maxLength": 4000, "description": "A block that calculates: \"Circuits * 3\", \"180 per min\". Its name is what the others read it by. It shows its name, its formula and its result: give no text." },
-                                "value": { "type": ["string", "number"], "description": "A block that shows a value the others read by its name: \"180 /min\"." },
+                                "value": { "type": ["string", "number"], "description": "A block that shows a value the others read by its name: \"180 /min\". \"\" leaves it for the person to fill." },
                                 "unit": { "type": ["string", "null"], "maxLength": 40, "description": "The unit a formula's result is shown in." },
+                                "written": { "type": "boolean", "description": "true: the formula is only written, set as maths, with no result nor error: \"vec(q) = -K grad(h)\"." },
                                 "calculation": { "type": ["string", "integer"], "description": "A copy of this calculation (its section's title), called by name; its results are read as \"Name.line\"." },
                                 "inputs": { "type": "object", "description": "That copy's own inputs, by name: { \"time\": \"0.5 s\" }." },
                             }), &["sizing", "alignSelf", "scroll"]),
@@ -349,8 +352,9 @@ pub const TOOLS: [Tool; 21] = [
                                 "frame": { "type": ["integer", "string"], "description": "add, update: the frame it goes in (an id, or the key of a frame added before). In a frame with a layout it takes the last place; in another, x and y say where. Left out, a brick is in the innermost frame holding it wholly." },
                                 "position": { "type": "string", "enum": ["auto", "absolute"], "description": "In a frame with a layout: absolute takes the brick out of the layout (a floating bar, a badge on a corner). It keeps its place, x and y counting from the frame's top-left corner, takes no room, and may go past the frame's edge. auto puts it back." },
                                 "formula": { "type": "string", "maxLength": 4000, "description": "A block that calculates: \"Circuits * 3\", \"180 per min\". Its name is what the others read it by. It shows its name, its formula and its result: give no text." },
-                                "value": { "type": ["string", "number"], "description": "A block that shows a value the others read by its name: \"180 /min\"." },
+                                "value": { "type": ["string", "number"], "description": "A block that shows a value the others read by its name: \"180 /min\". \"\" leaves it for the person to fill." },
                                 "unit": { "type": ["string", "null"], "maxLength": 40, "description": "The unit a formula's result is shown in." },
+                                "written": { "type": "boolean", "description": "true: the formula is only written, set as maths, with no result nor error: \"vec(q) = -K grad(h)\"." },
                                 "calculation": { "type": ["string", "integer"], "description": "add, update: a copy of this calculation (its section's title), called by name; its results are read as \"Name.line\"." },
                                 "inputs": { "type": "object", "description": "With a copy: its own inputs, by name, { \"time\": \"0.5 s\" }. On an arrow: those it has for itself." },
                                 "from": { "description": "add_arrow: a brick's id, the key of a brick added before, or { x, y }." },
@@ -459,6 +463,7 @@ pub const TOOLS: [Tool; 21] = [
                                 "value": { "description": "#RRGGBB[AA], a number, a number with its unit (\"10 nF\"), or { font, textSize, lineHeight }." },
                                 "formula": { "type": ["string", "null"], "maxLength": 4000, "description": "Calculates the line: \"Rf * C\". A test ends in true or false: \"Vf < Vs\". null makes it a value again (give value)." },
                                 "unit": { "type": ["string", "null"], "maxLength": 40, "description": "The unit a formula's result is shown in: \"ms\"." },
+                                "written": { "type": "boolean", "description": "true: the formula is only written, set as maths, with no result nor error: \"vec(q) = -K grad(h)\"." },
                                 "tolerance": { "type": ["string", "null"], "maxLength": 40, "description": "What a value may be off by, either way: \"2 %\", \"0.1 mm\". What reads it gives a range, and a test says whether it holds in every case." },
                                 "part": { "type": ["string", "null"], "enum": ["input", "step", "result", null], "description": "In a calculation: an input is each copy's own, a result is shown in its block. Read from the line when left out." },
                                 "given": { "type": ["string", "null"], "enum": ["arriving", "leaving", null], "description": "In a calculation: the value of each arrow that arrives at its blocks, or leaves them. Its formulas may read leaving and arriving, the totals of those arrows." },

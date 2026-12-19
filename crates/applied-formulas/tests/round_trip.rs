@@ -170,6 +170,7 @@ fn a_thousand_formulas_read_back_the_same() {
         let formula = Formula {
             root: node(&mut dice, 4, &units),
             over,
+            breaks: Vec::new(),
         }
         .scoped();
         let text = formula.stored();

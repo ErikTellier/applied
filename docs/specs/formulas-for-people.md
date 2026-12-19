@@ -1,7 +1,7 @@
 # Formulas for people: typed as in Excel, set as on paper
 
-- **Status:** Approved on 2026-12-19, with its recommended answers. Steps 1 to 3 built (see "As built"),
-  the user's corrections being gathered for the end; steps 4 and 5 to do.
+- **Status:** Approved on 2026-12-19, with its recommended answers. Steps 1 to 4 built (see "As built"),
+  the user's corrections being gathered for the end; step 5 to do.
 - **Depends on:** `formulas.md` and `variables-pages.md` (built), the rich text (`rich-text.md`), the texts
   drawn in HTML and on the GPU (`html-texts.md`, `typography.md`).
 - **Replaces:** in `formulas.md`, items 4, 6, 8, 11, 14, 18 to 21, and 39 for a text half typed; in `variables-pages.md`,
@@ -483,3 +483,32 @@ whole was approved the same day ("Oui, commence"), step 1 first.
 - **Fixed on the way:** a message over the board was as high as the board, and "900 /min" had its unit drawn as a name.
   F2 right after Enter opened the box's text in place of its formula, until the server had answered.
 - **Not measured with the bench.** The bench opens "More" itself to move the slider of "Try a range".
+
+### Step 4 (2026-12-19)
+
+- **The layout** (item 30) is made by the server, in `crates/applied-formulas/src/{paper,layout,font}.rs`: each letter and each rule at its
+  place, for a size of 1. STIX Two Math, cut to the signs a formula may hold (`scripts/math-font.py`, 27 kB), draws it in the browser and on
+  the GPU. Twenty formulas are kept as fixtures that both languages read.
+- **Where it is kept:** in the rich text of the box, as a kind of line of its own that also holds what was typed. So there is no new part in a
+  chunk, and no column in `brick_formula`. A variables page asks for its own with `GET /v1/variables/sets`.
+- **The formulas made before** are set at the first opening. A block keeps its width, and may get taller, as a fraction is.
+- **A long formula** (item 37) widens its block, then gets smaller, down to three fifths, then ends with "…". Shift+Enter shows as ⏎ in the
+  field. The line break is lost when the formula goes out of the app as plain text.
+- **Only written** (item 31) is what a formula with a vector, a gradient or an unfinished equality becomes by itself. The switch is in the
+  inspector: first when it is on, under More when it is off.
+- **Letters to fill** (item 16): a value to fill is kept as an empty one. The boxes are in a column on the formula's left, further left when
+  something stands there. On a variables page they are lines above the formula. The letters of a block drawn for it are a second step of the
+  history: one Ctrl+Z takes them back, another takes the block. Typed as a text, `Q = 1/n A…` becomes a formula when all it reads is
+  single letters or Greek names; words stay a sentence.
+- **The signs** (item 33) are in the same list as the functions, from two letters on, each drawn at the right of its row.
+- **`(partial^2 u)/(partial x^2)`** after a factor keeps its brackets: the typed line does not say they are only there to group.
+- **The agents** (item 45) give `written: true`, or `value: ""` for a value the person will fill. Each answer holds `formulas`, as they were read.
+  A name nobody has made stays an error for them: no box is made.
+- **The first script** had grown since the variables pages, most of it at steps 2 and 3. What points, tries, fills and names now comes when it
+  is used (`block-pointing.ts`, `block-trials.ts`, `block-boxes.ts`, `box-titles.ts`, `line-actions.ts`, `line-lookups.ts`): 443.4 kB by the
+  bench's measure, 2.5 kB less than at step 3, but 3.4 kB more than before the variables pages where 2 are allowed.
+- **Measured:** a key typed on a page of 1 000 lines, read, tried and laid out, is answered in 4.5 ms. On a million bricks of which 10 000 are
+  formulas, 90 of them on the screen: 5.6 ms a frame when panning, zooming, and dragging 100, with 0 to 2 frames of about 1 800 over 33 ms (a
+  scenario of the bench).
+- **Left as it was before this step:** the slider at the end of 1 000 chained lines loses 2 to 6 frames of about 1 760, one after it was let go and
+  one every two seconds. The front of step 3 does the same, on the same server.

@@ -24,11 +24,14 @@ import {
   LINE_FORMULA,
   LINE_NAME,
   LINE_RESULT,
+  LINE_SET,
   LINE_TITLE,
   parseLines,
   type RichLine,
+  SET_MARK,
   untoned,
 } from '@applied/contracts/rich-text';
+import { fitSet, readSet, SET_LEAST, type SetFormula } from '@applied/contracts/set-formula';
 import {
   ALIGN_CENTER,
   ALIGN_LEFT,
@@ -49,7 +52,7 @@ import {
 } from '@applied/contracts/brick';
 import { FIGURE_NONE, figureOf, figureTextBox } from '@applied/contracts/look';
 import { NO_STYLE, type StyleMore } from '@applied/contracts/style-more';
-import { faceOf } from './text-faces.js';
+import { faceOf, MATH_FACE } from './text-faces.js';
 import { drawnCase, placedDown, spacedMeasure } from './text-looks.js';
 
 /** The space between a brick's edge and its text, in board units. */
@@ -81,6 +84,14 @@ export function lineRatio(lineHeight: number): number {
  * brick grows downward (docs/specs/note.md). A brick already wider keeps its width.
  */
 export const FIT_MAX_WIDTH = 400;
+
+/** The same for a block that shows a formula (docs/specs/formulas-for-people.md, item 37). */
+export const SET_MAX_WIDTH = 1200;
+
+// A formula's size beside its text's, and the space over and under it together, as a share of the text's
+// (lettering.rs, SET_SIZE and SET_SPACE)
+const SET_SIZE = 1.2;
+const SET_SPACE = 0.5;
 
 /** The widest an arrow's label grows before it wraps, in board units (docs/specs/arrow-text.md). */
 export const LABEL_MAX_WIDTH = 200;
@@ -152,6 +163,8 @@ export interface TextRow {
   /** The colour of its own it is drawn in, an index in BRICK_COLORS (a formula's grey); its brick's
    * when left out. */
   color?: number | undefined;
+  /** The letters and rules of a formula set as on paper, for a size of 1 (`text` as it was typed). */
+  set?: SetFormula | undefined;
 }
 
 /**
@@ -751,7 +764,8 @@ export function fitBox(
   }
 
   const wanted = longest > 0 ? Math.ceil((longest + 2 * TEXT_PADDING) / across + 0.01) : 0;
-  const widest = Math.min(Math.max(FIT_MAX_WIDTH, width), MAX_BRICK_SIDE);
+  const most = rich && text.includes(SET_MARK) ? SET_MAX_WIDTH : FIT_MAX_WIDTH;
+  const widest = Math.min(Math.max(most, width), MAX_BRICK_SIDE);
   const fitted = Math.max(width, Math.min(wanted, widest));
 
   return {
@@ -932,6 +946,15 @@ export function layoutRows(
       continue;
     }
 
+    if (line.kind === LINE_SET) {
+      const row = setRow(line, baseSize, ratio, roomWidth, roomHeight, top);
+      // Asks for its font, which no width is measured in: the text waits for it
+      measure('x', MATH_FACE);
+      rows.push(row);
+      top += row.height;
+      continue;
+    }
+
     const title = line.kind === LINE_TITLE;
     const larger = title || line.kind === LINE_RESULT;
     const fontSize = larger ? textSizeOf(textSizeUp(textSize)) : baseSize;
@@ -973,7 +996,7 @@ export function layoutRows(
   if (kept.length < rows.length) {
     const last = kept[kept.length - 1];
 
-    if (last && !last.divider) {
+    if (last && !last.divider && !last.set) {
       const faced = (part: string): number => spaced(part, last.face);
       last.text = fit(last.text, (roomWidth - last.indent) / last.fontSize, faced, ELLIPSIS);
       last.width = last.indent + faced(last.text) * last.fontSize;
@@ -981,6 +1004,40 @@ export function layoutRows(
   }
 
   return kept;
+}
+
+// A formula's row (docs/specs/formulas-for-people.md, item 37): as large as its room lets it be, its height its own
+function setRow(
+  line: RichLine,
+  baseSize: number,
+  ratio: number,
+  roomWidth: number,
+  roomHeight: number,
+  top: number,
+): TextRow {
+  const size = baseSize * SET_SIZE;
+  const whole = readSet(line.set ?? '');
+  const tall = (set: SetFormula, at: number): number =>
+    (set.ascent + set.descent) * at + SET_SPACE * baseSize;
+  const low = Math.min(Math.max(roomHeight / tall(whole, size), SET_LEAST), 1);
+  const { scale, set } = fitSet(whole, roomWidth / size);
+  const fontSize = size * Math.min(scale, low);
+
+  return {
+    text: line.text,
+    face: MATH_FACE,
+    fontSize,
+    top,
+    height: Math.max(tall(set, fontSize), baseSize * ratio),
+    indent: 0,
+    bullet: false,
+    divider: false,
+    centred: false,
+    underline: false,
+    strike: false,
+    width: set.width * fontSize,
+    set,
+  };
 }
 
 // The text's lines in `room` (in font sizes): each paragraph wrapped at words, a word wider than

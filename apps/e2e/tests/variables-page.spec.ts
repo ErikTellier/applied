@@ -81,7 +81,9 @@ test('lines typed in the field are calculated, and read again after a reload', a
   // The field kept the keyboard for the next line
   await expect(field).toBeFocused();
   await expect(cell(page, 'R', 'result')).toHaveText('150 Ω');
-  await expect(cell(page, 'R', 'value').locator('.vp-ref')).toHaveText(['Vs', 'Vf', 'If']);
+  await expect(
+    cell(page, 'R', 'value').getByRole('img', { name: '(Vs minus Vf) over If' }),
+  ).toBeVisible();
   await expect(cell(page, 'Vs', 'value')).toHaveText('5V');
   await expect(cell(page, 'Check', 'result')).toHaveText('True');
 

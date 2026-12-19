@@ -1,13 +1,11 @@
 // The blocks that calculate as the API gives and takes them (docs/specs/formulas.md, step 3): blocks made
-// from a formula, changed, or taken back to a state the server answered, and the trial that says what
-// they would show, nothing written.
+// from a formula, changed, or taken back to a state the server answered. What they would show, nothing
+// written, is asked by block-trials.ts.
 import {
   parseArrowLines,
   parseCases,
-  parseResult,
   parseSections,
   type ArrowLine,
-  type LineResult,
   type PageCase,
   type VariableSection,
 } from './lines.js';
@@ -53,6 +51,9 @@ export interface BlockChange {
   unit?: string | null;
   /** Calculated without its units (docs/specs/formulas-for-people.md, item 28). */
   loose?: boolean;
+  /** Only written, or calculated; a value to fill, with its `name` (items 16 and 31). */
+  written?: boolean;
+  empty?: true;
   /** A box whose text is a number, pressed or pointed at: a formula may read it, and nothing of it
    * changes (item 13). */
   read?: true;
@@ -108,6 +109,8 @@ export interface SavedBlocks {
   after: BlockState[];
   changed: BlockFace[];
   labels: ArrowFace[];
+  /** The letters nobody has made that a formula just set reads, by its brick. */
+  missing: { brick: number; letters: string[] }[];
   seq: number;
 }
 
@@ -138,7 +141,11 @@ function asSent(block: BlockChange | BlockState): BlockChange | BlockState {
 }
 
 // A request answered with JSON, its refusal's message thrown; keeps: whether it outlives the page
-async function post(url: string, body: unknown, keeps = false): Promise<Record<string, unknown>> {
+export async function post(
+  url: string,
+  body: unknown,
+  keeps = false,
+): Promise<Record<string, unknown>> {
   const text = JSON.stringify(body);
   const response = await fetch(url, {
     method: 'POST',
@@ -159,7 +166,7 @@ async function post(url: string, body: unknown, keeps = false): Promise<Record<s
 }
 
 // The faces of an answer, those it can read
-function facesOf(value: unknown): BlockFace[] {
+export function facesOf(value: unknown): BlockFace[] {
   return Array.isArray(value)
     ? value.flatMap((entry): BlockFace[] => {
         if (!isRecord(entry) || !isInteger(entry['brick']) || typeof entry['text'] !== 'string') {
@@ -198,7 +205,7 @@ const statesOf = (value: unknown): BlockState[] =>
       )
     : [];
 
-const labelsOf = (value: unknown): ArrowFace[] =>
+export const labelsOf = (value: unknown): ArrowFace[] =>
   Array.isArray(value)
     ? value.flatMap((entry) =>
         isRecord(entry) && isInteger(entry['arrow']) && typeof entry['text'] === 'string'
@@ -207,16 +214,35 @@ const labelsOf = (value: unknown): ArrowFace[] =>
       )
     : [];
 
+const missingOf = (value: unknown): SavedBlocks['missing'] =>
+  Array.isArray(value)
+    ? value.flatMap((entry) =>
+        isRecord(entry) && isInteger(entry['brick']) && Array.isArray(entry['letters'])
+          ? [
+              {
+                brick: entry['brick'],
+                letters: entry['letters'].filter((name) => typeof name === 'string'),
+              },
+            ]
+          : [],
+      )
+    : [];
+
 /**
  * saveBlocks
  *
- * Args:    blocks: changes, or states answered before
+ * Args:    blocks: changes, or states answered before; fill: whether the letters nobody has made are told
  * Returns: what the server did (POST /v1/blocks); throws its refusal's message
  */
 export async function saveBlocks(
   blocks: readonly (BlockChange | BlockState)[],
+  fill = false,
 ): Promise<SavedBlocks> {
-  const answer = await post('/v1/blocks', { blocks: blocks.map(asSent) }, true);
+  const answer = await post(
+    '/v1/blocks',
+    { blocks: blocks.map(asSent), ...(fill ? { fill } : {}) },
+    true,
+  );
 
   return {
     variables: parseVariables(answer['variables']) ?? [],
@@ -227,71 +253,7 @@ export async function saveBlocks(
     after: statesOf(answer['after']),
     changed: facesOf(answer['changed']),
     labels: labelsOf(answer['changedArrows']),
+    missing: missingOf(answer['missing']),
     seq: isInteger(answer['seq']) ? answer['seq'] : 0,
-  };
-}
-
-/**
- * Tried
- *
- * Usage:  a trial's answer: the results by line, and what the blocks and the arrows that show them would.
- */
-export interface Tried {
-  results: Map<number, LineResult>;
-  blocks: BlockFace[];
-  labels: ArrowFace[];
-}
-
-/**
- * TrialLine
- *
- * Usage:  a line tried: see tryBlocks; `unit` and `loose` as a change of it would set them.
- */
-export interface TrialLine {
-  id: number;
-  input: string;
-  home?: number;
-  brick?: number;
-  unit?: string | null;
-  loose?: boolean;
-}
-
-/**
- * writeNumbers
- *
- * Args:    comma: whether the numbers of the blocks and of the arrows take one
- * Returns: once the server wrote them so (POST /v1/numbers)
- */
-export async function writeNumbers(comma: boolean): Promise<void> {
-  await post('/v1/numbers', { comma });
-}
-
-/**
- * tryBlocks
- *
- * Args:    lines: a value or a formula for each line; one not made yet under an id below 0, with the
- *          page (`home`) it is typed on and the block (`brick`), whose arrows may bring values
- * Returns: what they would give (POST /v1/variables/trial), nothing written
- */
-export async function tryBlocks(lines: readonly TrialLine[]): Promise<Tried> {
-  const answer = await post('/v1/variables/trial', {
-    lines: lines.map((line) => ({ ...line, input: withPoints(line.input), block: true })),
-  });
-  const results = new Map<number, LineResult>();
-
-  if (isRecord(answer['results'])) {
-    for (const [id, value] of Object.entries(answer['results'])) {
-      const result = parseResult(value);
-
-      if (result) {
-        results.set(Number(id), result);
-      }
-    }
-  }
-
-  return {
-    results,
-    blocks: facesOf(answer['blocks']),
-    labels: labelsOf(answer['arrows']),
   };
 }

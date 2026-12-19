@@ -38,6 +38,7 @@ import { corners, turnedBox, unturned, type Box } from './rotation.js';
 import { parseStyle } from '@applied/contracts/style-more';
 import { opacityOf as fillOpacity } from './fill-list.js';
 import { faceFamily, faceFont, faceOf, faceWeight } from './text-faces.js';
+import { formulaDrawing } from './math-font.js';
 import { boardPaints, COLOR_ROW, FILL_ROW, TEXT_ROW } from './palette-glsl.js';
 import {
   BULLET,
@@ -523,7 +524,10 @@ export class HtmlTexts {
 
       if (spacing !== undefined) {
         for (const row of element.children) {
-          spaceRow(row as HTMLElement, spacing);
+          // A formula's letters are placed, not spaced
+          if (row.firstElementChild?.localName !== 'svg') {
+            spaceRow(row as HTMLElement, spacing);
+          }
         }
       }
     }
@@ -655,6 +659,23 @@ function richRow(row: TextRow): HTMLElement {
     rule.style.height = `${String(DIVIDER_THICKNESS)}px`;
     rule.style.background = 'currentColor';
     element.appendChild(rule);
+    return element;
+  }
+
+  if (row.set) {
+    // Its letters' middle on its row's, whichever is taller (docs/specs/formulas-for-people.md, item 31)
+    const drawing = formulaDrawing()?.(row.set, row.fontSize, row.text);
+
+    // Its font not there yet: the text is drawn again once it is
+    if (!drawing) {
+      return element;
+    }
+
+    element.style.lineHeight = '0';
+    drawing.style.verticalAlign = 'top';
+    const height = (row.set.ascent + row.set.descent) * row.fontSize;
+    drawing.style.marginTop = `${String((row.height - height) / 2)}px`;
+    element.appendChild(drawing);
     return element;
   }
 

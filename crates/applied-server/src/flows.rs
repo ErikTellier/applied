@@ -455,10 +455,7 @@ pub fn set_flows(connection: &Connection, engine: &mut Engine) -> Result<(), DbE
         let lines = totals.get(total).map(Vec::as_slice).unwrap_or_default();
         engine.sheet.set(Line {
             id: *total,
-            given: Given::Formula(Formula {
-                root: sum_of(lines),
-                over: None,
-            }),
+            given: Given::Formula(sum_of(lines).into()),
             chosen: None,
             loose: false,
         });
@@ -479,10 +476,7 @@ pub fn set_flows(connection: &Connection, engine: &mut Engine) -> Result<(), DbE
 
 // A formula that reads one line alone
 fn reading(line: i64) -> Formula {
-    Formula {
-        root: Node::Ref(Ref::Id(line)),
-        over: None,
-    }
+    Node::Ref(Ref::Id(line)).into()
 }
 
 // The line an arrow reads in place of one its block gives: itself when it depends on nothing the arrow has

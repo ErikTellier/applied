@@ -168,13 +168,13 @@ fn a_block_set_is_undone_and_done_again_by_its_states() {
         assert_eq!(variables(&app).await["variables"], json!([]));
 
         let again = set(&app, made["after"].clone()).await;
-        assert_eq!(shown(&board, ids[0]).0, ["A", "= 2 * 3", "6"]);
+        assert_eq!(shown(&board, ids[0]).0, ["A = 2 * 3", "6"]);
         assert_eq!(line(&again, "A")["id"], line_id);
 
         let changed = set(&app, json!([{ "brick": ids[0], "input": "7 mm" }])).await;
         assert_eq!(shown(&board, ids[0]).0, ["A", "7 mm"]);
         set(&app, changed["before"].clone()).await;
-        assert_eq!(shown(&board, ids[0]).0, ["A", "= 2 * 3", "6"]);
+        assert_eq!(shown(&board, ids[0]).0, ["A = 2 * 3", "6"]);
     });
 }
 
@@ -429,7 +429,7 @@ fn a_whiteboard_deleted_takes_its_lines_and_gives_them_back() {
         let given = send_json(&app, "POST", "/v1/pages", &deleted.json()).await;
         assert_eq!(given.status, StatusCode::OK, "{:?}", given.json());
         assert_eq!(line(&variables(&app).await, "A")["home"], json!(1));
-        assert_eq!(shown(&board, ids[0]).0, ["A", "= 2 * 3", "6"]);
+        assert_eq!(shown(&board, ids[0]).0, ["A = 2 * 3", "6"]);
     });
 }
 
@@ -450,7 +450,7 @@ fn a_batch_never_writes_a_blocks_text() {
             json!({}),
         )
         .await;
-        assert_eq!(shown(&board, ids[0]).0, ["A", "= 2 * 3", "6"]);
+        assert_eq!(shown(&board, ids[0]).0, ["A = 2 * 3", "6"]);
     });
 }
 

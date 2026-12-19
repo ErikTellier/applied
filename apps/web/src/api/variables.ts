@@ -63,6 +63,10 @@ export interface Variable {
   typed?: string;
   /** Whether it is calculated without its units. */
   loose?: boolean;
+  /** A formula only written, never calculated; a value nobody has filled yet
+   * (docs/specs/formulas-for-people.md, items 16 and 31). */
+  written?: boolean;
+  empty?: boolean;
   /** What its cell of "Value or formula" shows to be changed: "10 nF", "= Rf * C", "#FF6B3D". */
   input?: string;
   /** A number's or a test's formula, with names as read from its place; a number's unit; a note. */
@@ -256,8 +260,10 @@ export function parseVariables(value: unknown): Variable[] | undefined {
       }
     }
 
-    if (entry['loose'] === true) {
-      variable.loose = true;
+    for (const key of ['loose', 'written', 'empty'] as const) {
+      if (entry[key] === true) {
+        variable[key] = true;
+      }
     }
 
     const reads = entry['reads'];
@@ -321,11 +327,12 @@ export function parseVariables(value: unknown): Variable[] | undefined {
         variable.dark = dark;
       }
     } else if (kind === 'number') {
-      if (typeof entry['value'] !== 'number') {
+      // A value to fill, or a formula only written, has none
+      if (typeof entry['value'] === 'number') {
+        variable.number = entry['value'];
+      } else if (!variable.empty && !variable.written) {
         continue;
       }
-
-      variable.number = entry['value'];
     } else if (kind === 'test') {
       // A test has no value of its own: its result says whether it holds
     } else {
@@ -401,6 +408,9 @@ export interface VariableChange {
   unit?: string | null;
   /** Whether it is calculated without its units. */
   loose?: boolean;
+  /** Whether it is only written, and a value put back to fill. */
+  written?: boolean;
+  empty?: boolean;
   /** What a person calls it when that is not its name: a line given back by an undo. */
   title?: string | null;
   note?: string | null;
@@ -423,6 +433,8 @@ export interface VariableChange {
 export interface VariablesSaved {
   variables: Variable[];
   created: number[];
+  /** The values to fill, made for the letters of a formula. */
+  filled: number[];
   seq: number;
   links: Link[];
   /** The variables pages' sections, and those made in the order given. */
@@ -447,6 +459,7 @@ export async function saveVariables(
   deleted: readonly number[] = [],
   sections: { set?: readonly SectionChange[]; delete?: readonly number[] } = {},
   cases: readonly CasesChange[] = [],
+  fill = false,
 ): Promise<VariablesSaved> {
   const answer = await call('POST', '/v1/variables', {
     variables: variables.map((variable) => ({
@@ -458,6 +471,7 @@ export async function saveVariables(
         ? { tolerance: withPoints(variable.tolerance) }
         : {}),
     })),
+    ...(fill ? { fill: true } : {}),
     delete: deleted,
     sections: sections.set ?? [],
     deleteSections: sections.delete ?? [],
@@ -483,6 +497,7 @@ export async function saveVariables(
   return {
     variables: parseVariables(answer['variables']) ?? [],
     created: Array.isArray(answer['created']) ? answer['created'].filter(isInteger) : [],
+    filled: Array.isArray(answer['filled']) ? answer['filled'].filter(isInteger) : [],
     seq: isInteger(answer['seq']) ? answer['seq'] : 0,
     links: parseLinks(answer['links']),
     sections: parseSections(answer['sections']),
@@ -495,27 +510,6 @@ export async function saveVariables(
       ? answer['createdPages'].filter(isInteger)
       : [],
   };
-}
-
-/**
- * fetchLinkCounts
- *
- * Returns: how many bricks follow each number or style variable, by id (GET /v1/variables)
- */
-export async function fetchLinkCounts(): Promise<Map<number, number>> {
-  const answer = await call('GET', '/v1/variables');
-  const counts = new Map<number, number>();
-  const links = isRecord(answer) ? answer['links'] : undefined;
-
-  if (isRecord(links)) {
-    for (const [id, count] of Object.entries(links)) {
-      if (isInteger(count)) {
-        counts.set(Number(id), count);
-      }
-    }
-  }
-
-  return counts;
 }
 
 function parseLinks(value: unknown): Link[] {
@@ -561,68 +555,6 @@ export async function fetchLinks(bricks: readonly number[]): Promise<Link[]> {
 export async function saveLinks(links: readonly Link[]): Promise<Link[]> {
   const answer = await call('POST', '/v1/links', { set: links });
   return parseLinks(isRecord(answer) ? answer['before'] : undefined);
-}
-
-/**
- * fetchVariableBricks
- *
- * Args:    id: a variable's; page: the page whose bricks are asked
- * Returns: the ids of the bricks of the page that use it
- */
-export async function fetchVariableBricks(id: number, page: number): Promise<number[]> {
-  const answer = await call('GET', `/v1/variables/${String(id)}/bricks?page=${String(page)}`);
-  const bricks = isRecord(answer) ? answer['bricks'] : undefined;
-  return Array.isArray(bricks) ? bricks.filter(isInteger) : [];
-}
-
-/**
- * fetchPageColours
- *
- * Args:    page: a page's id
- * Returns: the colours it paints with, the most used first (GET /v1/pages/:id/colours)
- */
-export async function fetchPageColours(page: number): Promise<UsedColour[]> {
-  const answer = await call('GET', `/v1/pages/${String(page)}/colours`);
-  const colours = isRecord(answer) ? answer['colours'] : undefined;
-
-  if (!Array.isArray(colours)) {
-    return [];
-  }
-
-  return colours.flatMap((entry) => {
-    const rgba =
-      isRecord(entry) && typeof entry['rgba'] === 'string' ? parseHex(entry['rgba']) : undefined;
-    const row = isRecord(entry) ? entry['row'] : undefined;
-
-    return isRecord(entry) &&
-      isInteger(entry['paint']) &&
-      isInteger(entry['count']) &&
-      rgba !== undefined &&
-      (row === 'own' || row === 'fill' || row === 'color')
-      ? [{ paint: entry['paint'], row, rgba, count: entry['count'] }]
-      : [];
-  });
-}
-
-/**
- * fetchPainted
- *
- * Args:    page: a page's id; colour: one it paints with
- * Returns: the ids of its bricks and arrows that paint with it
- */
-export async function fetchPainted(
-  page: number,
-  colour: Pick<UsedColour, 'paint' | 'row'>,
-): Promise<{ bricks: number[]; arrows: number[] }> {
-  const answer = await call(
-    'GET',
-    `/v1/pages/${String(page)}/colours?paint=${String(colour.paint)}&row=${colour.row}`,
-  );
-  const ids = (value: unknown): number[] => (Array.isArray(value) ? value.filter(isInteger) : []);
-
-  return isRecord(answer)
-    ? { bricks: ids(answer['bricks']), arrows: ids(answer['arrows']) }
-    : { bricks: [], arrows: [] };
 }
 
 /**

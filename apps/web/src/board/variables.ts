@@ -13,11 +13,7 @@ import { FIRST_BOARD_COLOR, hexOf } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import { registerColour } from '../api/client.js';
 import {
-  fetchLinkCounts,
   fetchLinks,
-  fetchPageColours,
-  fetchPainted,
-  fetchVariableBricks,
   recolourPage,
   saveLinks,
   saveVariables,
@@ -331,8 +327,6 @@ export interface VariableActions {
   link: (field: string, variable: number | null, alone?: boolean) => void;
   /** The links of the selection's bricks, by field: the variable, or 'mixed'. */
   links: () => Promise<Map<string, number | 'mixed'>>;
-  /** How many bricks follow each number or style. */
-  linkCounts: () => Promise<Map<number, number>>;
 }
 
 /**
@@ -926,12 +920,14 @@ export function variableActions(host: VariablesHost): VariableActions {
       return;
     }
 
-    const asked =
-      target.kind === 'variable'
-        ? fetchVariableBricks(target.variable.id, page).then((bricks) => ({ bricks, arrows: [] }))
-        : fetchPainted(page, target.colour);
+    const asked = async (): Promise<{ bricks: number[]; arrows: number[] }> => {
+      const lookups = await import('../api/line-lookups.js');
+      return target.kind === 'variable'
+        ? { bricks: await lookups.fetchVariableBricks(target.variable.id, page), arrows: [] }
+        : lookups.fetchPainted(page, target.colour);
+    };
 
-    void asked.then(
+    void asked().then(
       ({ bricks, arrows }) => {
         host.select([...bricks.map(keyOf), ...arrows.map(arrowKeyOf)]);
       },
@@ -1017,7 +1013,9 @@ export function variableActions(host: VariablesHost): VariableActions {
     },
     pageColours: async () => {
       const page = host.page();
-      return page === undefined ? [] : fetchPageColours(page);
+      return page === undefined
+        ? []
+        : (await import('../api/line-lookups.js')).fetchPageColours(page);
     },
     live,
     apply,
@@ -1028,6 +1026,5 @@ export function variableActions(host: VariablesHost): VariableActions {
     save,
     link,
     links,
-    linkCounts: fetchLinkCounts,
   };
 }

@@ -191,3 +191,48 @@ fn an_agent_finds_a_value_by_names() {
         assert_eq!(found["solutions"][0]["nearest"]["input"], "15 nF");
     });
 }
+
+#[test]
+fn an_agent_writes_a_formula_only_written_and_sees_each_as_it_was_read() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let mode = send_json(&app, "PUT", "/v1/agents", &json!({ "mode": "write" })).await;
+        assert!(mode.status.is_success(), "{:?}", mode.json());
+        // A PC that writes its numbers with a comma: the agents keep the point
+        let comma = send_json(&app, "POST", "/v1/numbers", &json!({ "comma": true })).await;
+        assert!(comma.status.is_success(), "{:?}", comma.json());
+
+        let made = ok(
+            &app,
+            "edit_whiteboard",
+            json!({ "page": 1, "changes": [
+                { "op": "add", "key": "n", "x": 0, "y": 0, "name": "n", "value": "0.013" },
+                { "op": "add", "key": "a", "x": 0, "y": 100, "name": "A", "value": 8 },
+                { "op": "add", "key": "q", "x": 300, "y": 0, "name": "Q", "formula": "1/n A" },
+                { "op": "add", "key": "r", "x": 300, "y": 100, "name": "R", "formula": "n B" },
+                { "op": "add", "key": "d", "x": 300, "y": 200,
+                  "formula": "vec(q) = -K grad(h)", "written": true },
+            ] }),
+        )
+        .await;
+        assert_eq!(made["formulas"]["Q"], "1 / n * A");
+        assert_eq!(made["results"]["Q"], "615.4");
+        // A name nobody has is an error for an agent, and nothing is made for it
+        let errors = made["errors"].as_array().expect("a list");
+        assert_eq!(errors.len(), 1, "{made}");
+        assert_eq!(errors[0]["name"], "R");
+
+        let read = ok(&app, "read_whiteboard", json!({ "page": 1 })).await;
+        let darcy = read["bricks"]
+            .as_array()
+            .expect("bricks")
+            .iter()
+            .find(|brick| brick["id"] == made["ids"]["d"])
+            .expect("the formula")["calculates"]
+            .clone();
+        assert_eq!(darcy["written"], true);
+        assert_eq!(darcy["formula"], "vec(q) = -K grad(h)");
+        assert!(darcy.get("result").is_none() && darcy.get("error").is_none());
+    });
+}

@@ -16,8 +16,10 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import type { LineResult } from '../../api/lines.js';
+import type { LineResult, Spot } from '../../api/lines.js';
 import { asSeen, piecesIn, tidied, wholeRange } from '../../board/formula-pieces.js';
+import { SetView } from './set-formula.js';
+import { SignDrawing } from './sign-drawing.js';
 import {
   applyProposal,
   callAt,
@@ -65,7 +67,8 @@ export interface FieldHandle {
  * formula; onChange: each key; onKey: Enter, Escape or Tab (with Shift) when the list does not take it;
  * onLeave: the keyboard gone elsewhere in the page (to what, if known), not to another window; label: what a reader names it;
  * placeholder: what it says empty; autoFocus: focused when shown, its text selected unless selectOnFocus is
- * false; pieces: what is typed with its names in colour; result: what it gives now, whose fault is
+ * false; pieces: what is typed with its names in colour; drawn: the last formula tried, set as on paper
+ * over the line, which a press on one of its parts goes into; result: what it gives now, whose fault is
  * underlined; onSettled: told when a fault may be said, 1 s after the last key with the list closed, and
  * when it may not any more; handleRef: given what a press outside does in the field, while it has the
  * keyboard; onPoint: an arrow key pressed where a value is expected, given its way and whether it goes on from
@@ -84,6 +87,7 @@ export interface FormulaFieldProps {
   className?: string;
   testId?: string;
   pieces?: readonly Piece[];
+  drawn?: { set?: string; spots?: Spot[] } | undefined;
   result?: LineResult | undefined;
   onSettled?: (settled: boolean) => void;
   handleRef?: RefObject<FieldHandle | undefined>;
@@ -92,6 +96,12 @@ export interface FormulaFieldProps {
 
 // How long after the last key a fault is said
 const SETTLE_MS = 1000;
+// The size of a formula set over its line, in CSS pixels
+const SET_PX = 19;
+// A line ended in a formula (Shift+Enter), which a field of one line shows by a sign
+const BREAK = '⏎';
+
+const oneLine = (text: string): string => text.replaceAll('\n', BREAK);
 const NOTHING: Proposal = { rows: [], start: 0, end: 0, ready: false };
 
 /**
@@ -113,6 +123,7 @@ export function FormulaField({
   className,
   testId,
   pieces,
+  drawn,
   result,
   onSettled,
   handleRef,
@@ -191,7 +202,7 @@ export function FormulaField({
     const done =
       text === ''
         ? execCommand?.call(document, 'delete')
-        : execCommand?.call(document, 'insertText', false, text);
+        : execCommand?.call(document, 'insertText', false, oneLine(text));
 
     if (!done) {
       onChange(value.slice(0, start) + text + value.slice(end));
@@ -369,6 +380,13 @@ export function FormulaField({
       return;
     }
 
+    // A formula goes on under itself
+    if (event.key === 'Enter' && event.shiftKey && formula && value.includes('=')) {
+      event.preventDefault();
+      put(from ?? value.length, to ?? value.length, '\n');
+      return;
+    }
+
     if (event.key === 'Enter' || event.key === 'Escape' || event.key === 'Tab') {
       event.preventDefault();
       onKey(event.key, event.shiftKey);
@@ -376,84 +394,129 @@ export function FormulaField({
   };
 
   const fault = settled && result?.unfinished !== true ? result?.at : undefined;
-  const drawn = pieces ?? (fault ? [{ text: value }] : undefined);
+  const inked = pieces ?? (fault ? [{ text: value }] : undefined);
+  const { set } = drawn ?? {};
 
   return (
     <span className={`vp-field ${className ?? ''}`}>
-      {drawn && (
-        <span className="vp-inked" ref={under} aria-hidden="true">
-          {inkedWith(drawn, fault)}
-        </span>
+      {set !== undefined && value.includes('=') && (
+        <SetView
+          set={set}
+          typed={asSeen(value)}
+          size={SET_PX}
+          spots={drawn?.spots}
+          caret={caret}
+          onPress={(to) => {
+            const field = input.current;
+            const at = Math.min(to, value.length);
+            field?.focus({ preventScroll: true });
+            field?.setSelectionRange(at, at);
+            setCaret(at);
+            setClosed(true);
+          }}
+        />
       )}
-      <input
-        ref={input}
-        type="text"
-        value={value}
-        aria-label={label}
-        placeholder={placeholder}
-        spellCheck={false}
-        autoComplete="off"
-        {...(formula
-          ? {
-              role: 'combobox',
-              'aria-expanded': rows.length > 0,
-              'aria-controls': list,
-              'aria-autocomplete': 'list' as const,
-              'aria-activedescendant': rows[at] ? `${list}-${String(at)}` : undefined,
+      <span className="vp-line">
+        {inked && (
+          <span className="vp-inked" ref={under} aria-hidden="true">
+            {inkedWith(inked, fault)}
+          </span>
+        )}
+        <input
+          ref={input}
+          type="text"
+          value={oneLine(value)}
+          aria-label={label}
+          placeholder={placeholder}
+          spellCheck={false}
+          autoComplete="off"
+          {...(formula
+            ? {
+                role: 'combobox',
+                'aria-expanded': rows.length > 0,
+                'aria-controls': list,
+                'aria-autocomplete': 'list' as const,
+                'aria-activedescendant': rows[at] ? `${list}-${String(at)}` : undefined,
+              }
+            : { role: 'textbox' })}
+          aria-invalid={fault ? true : undefined}
+          data-testid={testId}
+          autoFocus={autoFocus}
+          onFocus={(event) => {
+            setFocused(true);
+
+            // Once: back from another window, what was typed goes on where it was
+            if (autoFocus && !opened.current) {
+              const { length } = event.currentTarget.value;
+              event.currentTarget.setSelectionRange(selectOnFocus === false ? length : 0, length);
             }
-          : { role: 'textbox' })}
-        aria-invalid={fault ? true : undefined}
-        data-testid={testId}
-        autoFocus={autoFocus}
-        onFocus={(event) => {
-          setFocused(true);
 
-          // Once: back from another window, what was typed goes on where it was
-          if (autoFocus && !opened.current) {
-            const { length } = event.currentTarget.value;
-            event.currentTarget.setSelectionRange(selectOnFocus === false ? length : 0, length);
-          }
+            opened.current = true;
+          }}
+          onPointerDown={() => {
+            points.current = false;
+          }}
+          onChange={(event) => {
+            const typed = tidied(event.target.value.replaceAll(BREAK, '\n'));
+            points.current = true;
+            onChange(typed);
+            setCaret(event.target.selectionStart ?? event.target.value.length);
+            setChosen(undefined);
+            setClosed(written.current);
+            written.current = false;
+          }}
+          onSelect={(event) => {
+            const field = event.currentTarget;
+            const start = field.selectionStart ?? 0;
+            const end = field.selectionEnd ?? start;
+            const [from, to] = wholeRange(field.value, start, end);
 
-          opened.current = true;
-        }}
-        onPointerDown={() => {
-          points.current = false;
-        }}
-        onChange={(event) => {
-          const typed = tidied(event.target.value);
-          points.current = true;
-          onChange(typed);
-          setCaret(event.target.selectionStart ?? event.target.value.length);
-          setChosen(undefined);
-          setClosed(written.current);
-          written.current = false;
-        }}
-        onSelect={(event) => {
-          const field = event.currentTarget;
-          const start = field.selectionStart ?? 0;
-          const end = field.selectionEnd ?? start;
-          const [from, to] = wholeRange(field.value, start, end);
+            if (from !== start || to !== end) {
+              field.setSelectionRange(from, to, field.selectionDirection ?? 'none');
+            }
 
-          if (from !== start || to !== end) {
-            field.setSelectionRange(from, to, field.selectionDirection ?? 'none');
-          }
+            setCaret(from);
+          }}
+          onKeyDown={onKeyDown}
+          onPaste={(event) => {
+            const pasted = event.clipboardData.getData('text/plain');
 
-          setCaret(from);
-        }}
-        onKeyDown={onKeyDown}
-        onScroll={(event) => {
-          if (under.current) {
-            under.current.scrollLeft = event.currentTarget.scrollLeft;
-          }
-        }}
-        onBlur={(event) => {
-          setFocused(false);
+            // A formula of several lines; into a field that holds none yet they are lines of their own
+            if (pasted.trim().includes('\n') && formula && value.includes('=')) {
+              event.preventDefault();
+              event.stopPropagation();
+              const { selectionStart, selectionEnd } = event.currentTarget;
+              put(
+                selectionStart ?? value.length,
+                selectionEnd ?? value.length,
+                pasted.trim().replace(/\r\n?/gu, '\n'),
+              );
+            }
+          }}
+          onCopy={(event) => {
+            const { value: shown, selectionStart, selectionEnd } = event.currentTarget;
+            const copied = shown.slice(selectionStart ?? 0, selectionEnd ?? 0);
 
-          if (document.hasFocus()) {
-            onLeave?.(event.relatedTarget);
-          }
-        }}
-      />
+            // As it was typed, for another app
+            if (copied.includes(BREAK)) {
+              event.preventDefault();
+              event.clipboardData.setData('text/plain', copied.replaceAll(BREAK, '\n'));
+            }
+          }}
+          onScroll={(event) => {
+            if (under.current) {
+              under.current.scrollLeft = event.currentTarget.scrollLeft;
+            }
+          }}
+          onBlur={(event) => {
+            setFocused(false);
+
+            if (document.hasFocus()) {
+              onLeave?.(event.relatedTarget);
+            }
+          }}
+        />
+      </span>
       {(rows.length > 0 || inside) && (
         <FieldList
           id={list}
@@ -484,7 +547,7 @@ function inkedWith(
           className={wrong ? 'vp-fault' : undefined}
           style={colour === undefined ? undefined : { color: colour }}
         >
-          {asSeen(text)}
+          {oneLine(asSeen(text))}
         </span>,
       );
     }
@@ -615,7 +678,7 @@ function FieldList({
         <ul id={id} role="listbox" aria-label="Names and functions">
           {rows.map((row, rank) => (
             <li
-              key={`${row.isFunction ? 'f' : 'n'}${row.put ?? row.name}`}
+              key={`${row.isFunction ? 'f' : row.sample ? 's' : 'n'}${row.put ?? row.name}`}
               id={`${id}-${String(rank)}`}
               role="option"
               aria-selected={rank === at}
@@ -624,11 +687,12 @@ function FieldList({
                 onTake(row);
               }}
             >
-              <span className={row.isFunction ? 'vp-function' : 'vp-choice'}>
+              <span className={row.isFunction || row.sample ? 'vp-function' : 'vp-choice'}>
                 {row.name}
                 {row.isFunction && '('}
               </span>
               <span className="vp-about">{row.page ?? row.note}</span>
+              {row.sample !== undefined && <SignDrawing sample={row.sample} />}
               {row.worth !== undefined && <span className="vp-worth">{row.worth}</span>}
             </li>
           ))}

@@ -114,7 +114,9 @@ test('a new page offers its sections, and a line typed in one goes there', async
     page.getByRole('region', { name: 'Sizes' }).locator('tr[data-line="large"]'),
   ).toBeVisible();
   // The result beside its formula, in the same cell
-  await expect(row(page, 'large').locator('[data-column="value"]')).toHaveText('= unit * 416 mm');
+  await expect(
+    row(page, 'large').locator('[data-column="value"]').getByRole('img', { name: 'unit times 4' }),
+  ).toBeVisible();
   await expect(result(page, 'large')).toHaveText('16 mm');
 
   await add(page, 'Colours', 'Brand = #FF6B3D');

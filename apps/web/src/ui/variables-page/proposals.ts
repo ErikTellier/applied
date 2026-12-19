@@ -67,6 +67,64 @@ export const CALLED: readonly Called[] = [
   called('isprime', 'value', 'Whether it is prime'),
 ];
 
+/**
+ * Sign
+ *
+ * Usage:  a sign of a formula that is only written (docs/specs/formulas-for-people.md, item 33), which no key
+ *         types: its name, what taking it writes and where the caret goes in that, at its end when left out,
+ *         what it is, the formula its drawing in the list shows, and other words it is found by.
+ */
+export interface Sign {
+  name: string;
+  put: string;
+  caret?: number;
+  note: string;
+  sample: string;
+  aliases?: readonly string[];
+}
+
+const sign = (
+  name: string,
+  put: string,
+  note: string,
+  sample: string,
+  aliases: readonly string[] = [],
+): Sign => {
+  // "|" says where the caret goes
+  const caret = put.indexOf('|');
+  return {
+    name,
+    put: put.replace('|', ''),
+    ...(caret < 0 ? {} : { caret }),
+    note,
+    sample,
+    aliases,
+  };
+};
+
+/** The signs, in the order they are proposed. */
+export const SIGNS: readonly Sign[] = [
+  sign('vec', 'vec(', 'A vector', 'vec(u)', ['vecteur', 'arrow']),
+  sign('hat', 'hat(', 'A hat over it', 'hat(x)', ['chapeau']),
+  sign('dot', 'dot(', 'Its rate in time', 'dot(x)', ['point']),
+  sign('grad', 'grad(', 'Gradient', 'grad(f)', ['nabla']),
+  sign('div', 'div(', 'Divergence', 'div(vec(u))', ['nabla']),
+  sign('curl', 'curl(', 'Curl', 'curl(vec(u))', ['rot', 'nabla']),
+  sign('d/dx', 'd/dx ', 'Derivative', 'd/dx f', ['derivative', 'derivee']),
+  sign('partial', 'partial ', 'Partial derivative', 'partial u/partial t', []),
+  sign('int', 'int(|; x = 0..1)', 'Integral, with its bounds', 'int(f; x = a..b)', ['integral']),
+  sign('sum of', 'sum(|; k = 1..n)', 'Sum, with its bounds', 'sum(u; k = 1..n)'),
+  sign('product of', 'product(|; k = 1..n)', 'Product, with its bounds', 'product(u; k = 1..n)'),
+  sign('lim', 'lim(|; x -> 0)', 'Limit', 'lim(f; x -> 0)', ['limit']),
+  sign('about', '≈ ', 'About equal to', 'a ≈ b', ['approx', 'environ', 'almost']),
+  sign('to', '→ ', 'Goes to', 'a → b', ['tends', 'arrow', 'vers']),
+  sign('implies', '⇒ ', 'Implies', 'a ⇒ b', ['donc', 'so']),
+  sign('plusminus', '± ', 'Plus or minus', 'a ± b', ['plus or minus', 'minus']),
+  sign('infinity', '∞', 'Infinity', '∞', ['infini']),
+  sign('in', '∈ ', 'Belongs to', 'x ∈ E', ['belongs', 'element', 'dans']),
+  sign('"words"', '"|"', 'Words in the formula', '"words"', ['text', 'words', 'texte', 'mots']),
+];
+
 /** Their names. */
 export const FUNCTIONS: readonly string[] = CALLED.map(({ name }) => name);
 
@@ -86,9 +144,12 @@ export interface Choice {
   lead?: boolean;
 }
 
-/** A row of the list: a name, or a function. */
+/** A row of the list: a name, a function, or a sign. */
 export interface Row extends Choice {
   isFunction?: boolean;
+  /** Of a sign: the formula its drawing shows, and where the caret goes in what it writes. */
+  sample?: string;
+  caret?: number;
 }
 
 /**
@@ -190,7 +251,7 @@ function fit(name: string, word: string): number | undefined {
  *
  * Args:    typed: what is; caret: where the caret is; choices: the names that may be read, this
  *          page's first
- * Returns: the rows for the word the caret ends: this page's names, the functions, the other pages'
+ * Returns: the rows for the word the caret ends: this page's names, the functions, the signs, the other pages'
  *          names, each group with those that start so, then those with a word that does, then those that
  *          hold it, the last used first; a name of several words from any of its spaces ("Copper pl").
  *          With no word, where a value is expected, this page's names alone
@@ -277,7 +338,18 @@ export function proposals(typed: string, caret: number, choices: readonly Choice
     }
   }
 
-  const rows = [...own, ...functions, ...others].flatMap((group) => group.sort(byUse));
+  const signs: Row[][] = [[], [], []];
+
+  // From two letters: one alone is most often a name of the formula
+  for (const { aliases, ...one } of from < start || afterNumber || name.length < INSIDE_FROM
+    ? []
+    : SIGNS) {
+    if ([one.name, ...(aliases ?? [])].some((called) => called.startsWith(wanted))) {
+      signs[0]?.push(one);
+    }
+  }
+
+  const rows = [...own, ...functions, ...signs, ...others].flatMap((group) => group.sort(byUse));
 
   // The name as it is typed first: nothing is to be taken, unless the word goes on
   if (whole) {
@@ -307,7 +379,7 @@ export function applyProposal(
 
   return {
     text: text.slice(0, place.start) + put + after,
-    caret: place.start + put.length + (opened ? 1 : 0),
+    caret: place.start + (row.caret ?? put.length) + (opened ? 1 : 0),
   };
 }
 

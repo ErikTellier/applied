@@ -217,10 +217,9 @@ function fakeEngine(): BoardEngine {
       save: vi.fn(() => Promise.resolve()),
       link: vi.fn(),
       links: vi.fn(() => Promise.resolve(new Map())),
-      linkCounts: vi.fn(() => Promise.resolve(new Map())),
     },
     lines: {
-      save: vi.fn(() => Promise.resolve()),
+      save: vi.fn(() => Promise.resolve([])),
       trial: vi.fn(() => Promise.resolve(new Map())),
     },
     play: {
@@ -255,6 +254,7 @@ function fakeEngine(): BoardEngine {
       labelOf: () => undefined,
       label: vi.fn(),
       draw: () => undefined,
+      drawAt: () => undefined,
       drawBoxes: () => undefined,
       erase: vi.fn(),
       redraw: () => undefined,

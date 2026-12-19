@@ -889,6 +889,7 @@ fn rich_lines(value: &Value) -> Vec<RichLine> {
             italic: line["italic"].as_bool().unwrap(),
             mono: line["mono"].as_bool().unwrap(),
             text: line["text"].as_str().unwrap().to_owned(),
+            set: line["set"].as_str().unwrap_or_default().to_owned(),
         })
         .collect()
 }

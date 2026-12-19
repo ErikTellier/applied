@@ -852,3 +852,45 @@
   caret-color: var(--color-text);
   -webkit-text-fill-color: transparent;
 }
+
+/* A formula set as on paper (docs/specs/formulas-for-people.md, items 30 to 32): over the line typed, where a
+   press goes into it, and in a cell */
+.set-view {
+  display: block;
+  max-width: 100%;
+  overflow: auto hidden;
+  scrollbar-width: none;
+  white-space: nowrap;
+}
+
+.set-view > svg {
+  display: block;
+}
+
+.vp-field > .set-view {
+  padding: 6px 4px;
+}
+
+.set-view[data-presses] {
+  cursor: text;
+}
+
+.vp-line {
+  position: relative;
+  display: block;
+}
+
+.vp-sign {
+  flex: none;
+  color: var(--color-text);
+}
+
+/* A value nobody has filled yet */
+.vp-empty {
+  color: var(--color-muted);
+  font-style: italic;
+}
+
+.vp-proposals li:has(.vp-sign) {
+  align-items: center;
+}

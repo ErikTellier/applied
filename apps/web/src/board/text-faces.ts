@@ -19,6 +19,13 @@ export const FACE_ITALIC = 16;
 /** How many faces there are, those drawn by another included: 4 families × 4 weights × 2. */
 export const FACE_COUNT = 32;
 
+/** The face of the formulas set as on paper (docs/specs/formulas-for-people.md, item 30), past those a text
+ * may be in: its font is loaded with the first formula alone (math-font.ts). */
+export const MATH_FACE = 32;
+
+/** The maths font's family, as a page names it. */
+export const MATH_FAMILY = 'STIX Two Math';
+
 // The weights' and the families' indexes the rules below name (FONT_WEIGHTS, FONT_FAMILIES)
 const REGULAR = 0;
 const SEMIBOLD = 2;
@@ -37,6 +44,10 @@ export const MONO_FAMILY = FONT_FAMILIES[MONO];
  * Returns: the face that draws it: itself, or the nearest weight its family has
  */
 export function drawnFace(face: number): number {
+  if (face === MATH_FACE) {
+    return face;
+  }
+
   const family = fontFamily(face);
   const weight = fontWeight(face);
   const italic = family === HAND ? 0 : face & FACE_ITALIC;
@@ -75,6 +86,10 @@ export function faceOf(bold: boolean, italic: boolean, mono: boolean, font = 0):
  * Returns: its family, as CSS names it
  */
 export function faceFamily(face: number): string {
+  if (face === MATH_FACE) {
+    return `"${MATH_FAMILY}"`;
+  }
+
   const family = fontFamily(face);
 
   return family === 0 ? 'Inter' : `"${FONT_FAMILIES[family] ?? 'Inter'}"`;
@@ -87,7 +102,7 @@ export function faceFamily(face: number): string {
  * Returns: the weight that draws it, as CSS numbers it
  */
 export function faceWeight(face: number): number {
-  return FONT_WEIGHTS[fontWeight(drawnFace(face))] ?? 400;
+  return face === MATH_FACE ? 400 : (FONT_WEIGHTS[fontWeight(drawnFace(face))] ?? 400);
 }
 
 /**
@@ -114,6 +129,10 @@ export function faceFont(face: number, px: number, line?: number): string {
  *          every text of before was drawn by
  */
 export function centredByMetrics(face: number): boolean {
+  if (face === MATH_FACE) {
+    return false;
+  }
+
   const family = fontFamily(face);
 
   return family === SERIF || family === HAND;
@@ -130,6 +149,10 @@ export function centredByMetrics(face: number): boolean {
  *          JetBrains Mono, which older texts are drawn in, are left as they were
  */
 export function thinningOf(face: number): number {
+  if (face === MATH_FACE) {
+    return 0.08;
+  }
+
   const family = fontFamily(face);
 
   if (family === HAND) {

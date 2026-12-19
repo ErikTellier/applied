@@ -2,7 +2,7 @@
 // 1 000 squares (criterion 9 of engine-optimisation.md): all of them shown once streamed in, the view following a drag exactly, zooming toward
 // the pointer, keeping its centre when the window is resized.
 import { expect, test, type Page } from '@playwright/test';
-import { E2E_SQUARES } from '../servers.js';
+import { E2E_SQUARES, seedBoard } from '../servers.js';
 import { boardFrame, dragView, zoomWheel, type BoardFrame } from '../support/board-view.js';
 import { readStats, type BoardStats } from '../support/stats.js';
 
@@ -38,6 +38,11 @@ async function statsChangedFrom(page: Page, before: BoardStats): Promise<BoardSt
 
   return last;
 }
+
+// Its thousand squares alone: a page another file deleted leaves its bricks on the worker's board
+test.beforeAll(() => {
+  seedBoard(E2E_SQUARES);
+});
 
 // The page opened, its chunks all streamed in: the overlay changes only with the view after that
 test.beforeEach(async ({ page }) => {

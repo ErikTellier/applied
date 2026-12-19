@@ -13,7 +13,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import type { LineResult, VariableSection } from '../../api/lines.js';
+import { waiting, type LineResult, type VariableSection } from '../../api/lines.js';
 import type { NotebookPage } from '../../api/notebook.js';
 import type { Variable } from '../../api/variables.js';
 import {
@@ -24,6 +24,15 @@ import {
   typedOf,
   type BlockDraft,
 } from '../../board/blocks.js';
+import { trialsOf } from '../../board/block-trials.js';
+import {
+  arriving,
+  emptyAfter,
+  frameOf,
+  linkOf,
+  nearest,
+  valueOf,
+} from '../../board/block-pointing.js';
 import type { BoardEngine } from '../../board/board-engine.js';
 import { isArrowKey } from '../../board/arrows.js';
 import { boardToScreen } from '../../board/camera.js';
@@ -318,9 +327,9 @@ function usePress(
     let dragged: Set<string> | undefined;
     const put = (key: string, more: boolean): boolean => {
       const field = handleRef.current;
-      const frame = field?.lists() === true ? blocks.frameOf(key) : undefined;
+      const frame = field?.lists() === true ? frameOf(blocks, key) : undefined;
       const link =
-        blocks.linkOf(key, names) ?? (frame === undefined ? undefined : writtenName(frame));
+        linkOf(blocks, key, names) ?? (frame === undefined ? undefined : writtenName(frame));
 
       if (!field || link === undefined || !field.write(link, more)) {
         return false;
@@ -405,7 +414,7 @@ function usePoint(
 ): (way: Way, on: boolean) => string | undefined {
   return (way, on) => {
     const from = on ? last.current : blocks.draft?.key;
-    const found = from === undefined ? undefined : blocks.nearest(from, way, names);
+    const found = from === undefined ? undefined : nearest(blocks, from, way, names);
 
     if (found) {
       last.current = found.key;
@@ -440,7 +449,7 @@ function EditorCard({
 
         if (event.key === 'Enter') {
           event.preventDefault();
-          blocks.finish();
+          blocks.finish(emptyAfter(blocks, blocks.draft?.line));
         } else if (event.key === 'Escape') {
           event.preventDefault();
           blocks.giveUp();
@@ -520,7 +529,7 @@ function CopyEditor({
     );
 
     if (trial.length > 0) {
-      blocks.attempt(trial, false, (answer) => {
+      trialsOf(blocks).attempt(trial, false, (answer) => {
         setTried(answer.results);
       });
     }
@@ -563,7 +572,7 @@ function CopyEditor({
           <output
             key={line.id}
             className="block-result"
-            data-error={faulty && settled ? '' : undefined}
+            data-error={faulty && settled && !waiting(result) ? '' : undefined}
             data-test={result?.test === undefined ? undefined : String(result.test)}
           >
             {nameOf(line)}: {faulty && !settled ? '' : (worth(result) ?? '')}
@@ -638,7 +647,7 @@ function useArriving(
   const { key } = draft;
   const formula = isFormula(draft.input);
   const start = draft.input.trim() === '=';
-  const found = useMemo(() => blocks.arriving(key, names), [blocks, key, names]);
+  const found = useMemo(() => arriving(blocks, key, names), [blocks, key, names]);
   const [tried, setTried] = useState<ReadonlyMap<number, LineResult>>(new Map());
   const links = found.map(({ link }) => link);
   const product = links.join(' * ');
@@ -656,7 +665,7 @@ function useArriving(
       return;
     }
 
-    blocks.attempt(
+    trialsOf(blocks).attempt(
       [
         { id: PRODUCT, input: `= ${product}`, home: page },
         { id: SUM, input: `= ${sum}`, home: page },
@@ -691,7 +700,7 @@ function useArriving(
 
     for (const { key: from, link } of found) {
       const name = asSeen(link);
-      const held = blocks.valueOf(from);
+      const held = valueOf(blocks, from);
       all.push({
         name,
         put: link,
@@ -781,7 +790,7 @@ function BlockEditor({
       return;
     }
 
-    blocks.attempt(
+    trialsOf(blocks).attempt(
       [
         {
           id,
@@ -789,6 +798,7 @@ function BlockEditor({
           ...(id === NEW_LINE ? { home: page } : {}),
           ...(brick === undefined ? {} : { brick }),
           ...(formula ? { unit: unit === '' ? null : unit, loose } : {}),
+          ...(arrow ? {} : { fill: true }),
         },
       ],
       false,
@@ -796,7 +806,7 @@ function BlockEditor({
         setTried({ input, result: answer.results.get(id) });
       },
     );
-  }, [bare, blocks, brick, formula, id, input, loose, page, typed, unit]);
+  }, [arrow, bare, blocks, brick, formula, id, input, loose, page, typed, unit]);
 
   const last = usePress(blocks, names, card, handleRef);
   const onPoint = usePoint(blocks, names, last);
@@ -861,6 +871,7 @@ function BlockEditor({
               colour: rank === undefined ? undefined : nameColour(rank),
             }),
           )}
+          drawn={formula && !bare ? tried.result : undefined}
           result={now ? result : undefined}
           onSettled={setSettled}
           onChange={(value) => {
@@ -871,7 +882,7 @@ function BlockEditor({
             if (pressed === 'Tab') {
               focus(back ? TITLE : UNIT);
             } else if (pressed === 'Enter') {
-              blocks.finish();
+              blocks.finish(emptyAfter(blocks, blocks.draft?.line));
             } else {
               blocks.giveUp();
             }
@@ -883,8 +894,8 @@ function BlockEditor({
         <div className="block-gives">
           <output
             className="block-result"
-            data-error={faulty && said && !result.unfinished ? '' : undefined}
-            data-unfinished={faulty && said && result.unfinished ? '' : undefined}
+            data-error={faulty && said && !waiting(result) ? '' : undefined}
+            data-unfinished={faulty && said && waiting(result) ? '' : undefined}
             data-test={result?.test === undefined ? undefined : String(result.test)}
           >
             {gives}

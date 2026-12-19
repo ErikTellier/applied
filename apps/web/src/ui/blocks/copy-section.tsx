@@ -2,13 +2,14 @@
 // (docs/specs/formulas.md, items 27 to 33): the copy's name and its own inputs, the calculation's formulas
 // with what they give here, and the arrows of the block with what each carries; of an arrow, what it carries
 // and who gives it, the inputs it has for itself, and its label, which may be a formula.
+import { formulaOf } from '../../board/line-cells.js';
+import { rangeWords } from '../../api/line-lookups.js';
 import type { ReactElement } from 'react';
 import type { ArrowLine, LineResult, VariableSection } from '../../api/lines.js';
-import { rangeWords } from '../../api/lines.js';
 import type { Variable } from '../../api/variables.js';
 import { arrowKeyOf } from '../../board/arrows.js';
 import { copyLines, type BlockDesk } from '../../board/blocks.js';
-import { fieldOf, formulaOf, inputOf, nameOf } from '../../board/lines.js';
+import { fieldOf, inputOf, nameOf } from '../../board/lines.js';
 import { useSimplified } from '../shell/mode.js';
 import type { Choice } from '../variables-page/proposals.js';
 import { TypedField } from '../variables-page/typed-field.js';

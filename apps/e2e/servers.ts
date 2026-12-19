@@ -106,6 +106,8 @@ export const BENCH_BLURS = stand('bench-blurs', '4327');
  * the second (docs/specs/variables-pages.md and formulas.md, Performance).
  */
 export const BENCH_LINES = stand('bench-lines', '4326');
+/** The million bricks again, 10 000 of them formulas set as on paper (docs/specs/formulas-for-people.md, step 4). */
+export const BENCH_FORMULAS = stand('bench-formulas', '4325');
 
 // The server's binary and the built front it serves (turbo builds both before: @applied/server and
 // @applied/web are dependencies)

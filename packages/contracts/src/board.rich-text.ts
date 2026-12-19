@@ -12,6 +12,10 @@
 // which nobody types, so every text made before reads as it did. Their words may be in a tone, a
 // character of the same kind before them: a colour of the theme, up to the one that gives the line's
 // own colour back. A tone has no width.
+//
+// A formula set as on paper (docs/specs/formulas-for-people.md, item 30) is one kind more: its letters and
+// rules placed (board.set-formula.ts), then, after a mark of their own, the line as it was typed, which is
+// its text for a search, a copy and a reader.
 
 import { SHAPE_FRAME } from './board.brick.js';
 
@@ -36,11 +40,20 @@ export const LINE_FORMULA = 5;
 /** A block's result: bold, one size up. */
 export const LINE_RESULT = 6;
 
+/** A formula set as on paper. */
+export const LINE_SET = 7;
+
 /** The colour a formula's line is in, an index in BRICK_COLORS: grey. */
 export const FORMULA_COLOR = 1;
 
 // The markers of a block's lines, by kind from LINE_NAME
-const BLOCK_MARKERS = '\u{E001}\u{E002}\u{E003}';
+const BLOCK_MARKERS = '\u{E001}\u{E002}\u{E003}\u{E004}';
+
+/** What a formula set starts with in a text. */
+export const SET_MARK = '\u{E004}';
+
+// Between a formula's places and its text
+const SET_TEXT = '\u{E005}';
 
 // The tone that gives a line's own colour back; those after it are the theme's colours 1 to 7
 const TONE = 0xe010;
@@ -83,6 +96,8 @@ export interface RichLine {
   italic: boolean;
   mono: boolean;
   text: string;
+  /** A formula's letters and rules (board.set-formula.ts), for LINE_SET alone. */
+  set?: string | undefined;
 }
 
 /**
@@ -171,14 +186,18 @@ function parseLine(line: string): RichLine {
   const block = line === '' ? -1 : BLOCK_MARKERS.indexOf(line.charAt(0));
 
   if (block >= 0) {
+    const kind = LINE_NAME + block;
+    const cut = kind === LINE_SET ? line.indexOf(SET_TEXT) : -1;
+
     return {
-      kind: LINE_NAME + block,
+      kind,
       bold: false,
       underline: false,
       strike: false,
       italic: false,
       mono: false,
-      text: line.slice(1),
+      text: line.slice(Math.max(cut, 0) + 1),
+      ...(cut < 0 ? {} : { set: line.slice(1, cut) }),
     };
   }
 
@@ -215,7 +234,8 @@ function writeLine(line: RichLine): string {
   }
 
   if (line.kind >= LINE_NAME) {
-    return BLOCK_MARKERS.charAt(line.kind - LINE_NAME) + line.text;
+    const places = line.set === undefined ? '' : line.set + SET_TEXT;
+    return BLOCK_MARKERS.charAt(line.kind - LINE_NAME) + places + line.text;
   }
 
   let text = line.text;

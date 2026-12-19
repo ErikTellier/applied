@@ -353,11 +353,11 @@ fn a_unit_that_does_not_go_is_let_go_on_purpose_and_numbers_take_a_comma() {
         )
         .await;
         assert_eq!(line(&answer, "A")["result"]["text"], "9.5");
-        assert_eq!(shown(&board, ids[1]).0[2], "4 m³/s");
+        assert_eq!(shown(&board, ids[1]).0[1], "4 m³/s");
 
         let comma = send_json(&app, "POST", "/v1/numbers", &json!({ "comma": true })).await;
         assert_eq!(comma.status, StatusCode::OK);
-        assert_eq!(shown(&board, ids[0]).0, ["A", "= 12 V - 2,5 Ω", "9,5"]);
+        assert_eq!(shown(&board, ids[0]).0, ["A = 12 V - 2,5 Ω", "9,5"]);
         assert_eq!(line(&variables(&app).await, "A")["result"]["text"], "9.5");
     });
 }
