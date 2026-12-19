@@ -60,6 +60,8 @@ pub struct App {
     pub writer: Arc<Mutex<Connection>>,
     pub(crate) reader: Mutex<Connection>,
     described: Mutex<Option<KnownBoard>>,
+    // The project's lines calculated, as of the last write of the file (`App::engine`)
+    lines: Mutex<Option<(i64, Arc<crate::lines::Engine>)>>,
     // Where the arrows are listed in the layers, as of the last change asked about
     holders: Mutex<Option<Arc<ArrowHolders>>>,
     // How many bricks in no frame the pages asked about have, as of the version and change given
@@ -92,6 +94,32 @@ type SharpThumb = ((i64, i64), Arc<Vec<u8>>);
 const SHARP_KEPT: usize = 8;
 
 impl App {
+    /// engine
+    ///
+    /// Args:    connection: the reader, which writes nothing
+    /// Returns: the project's lines calculated, read again only when something was written since
+    /// Purpose: a slider dragged asks for a trial at each frame, and nothing is written meanwhile
+    pub(crate) fn engine(
+        &self,
+        connection: &Connection,
+    ) -> Result<Arc<crate::lines::Engine>, DbError> {
+        // Changed by every write of another connection; read first, so that a write while the lines
+        // are read makes them read again
+        let version: i64 = connection.query_row("PRAGMA data_version", [], |row| row.get(0))?;
+        let mut known = lock(&self.lines)?;
+
+        if let Some((of, engine)) = known.as_ref()
+            && *of == version
+        {
+            return Ok(engine.clone());
+        }
+
+        let engine = Arc::new(crate::lines::Engine::load(connection)?);
+        *known = Some((version, engine.clone()));
+
+        Ok(engine)
+    }
+
     /// open
     ///
     /// Args:    path: the board's file (created when missing)
@@ -140,6 +168,7 @@ impl App {
             writer,
             reader: Mutex::new(open(path)?),
             described: Mutex::new(None),
+            lines: Mutex::new(None),
             holders: Mutex::new(None),
             page_bricks: Mutex::default(),
             page_colours: Mutex::default(),

@@ -5,6 +5,7 @@
 // says so, and is calculated again if the line comes back.
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 
 use crate::eval::evaluate;
 use crate::fault::Fault;
@@ -84,9 +85,10 @@ pub type Outcome = Result<Value, Fault>;
 /// Usage:  `set` and `remove` lines, then `calculate`; `outcome` and `shown` read the results.
 #[derive(Debug, Clone, Default)]
 pub struct Sheet {
-    lines: HashMap<i64, (Line, Vec<i64>)>,
+    /// Shared by the sheets copied from one: a trial copies a project's lines at each move of a slider.
+    lines: HashMap<i64, Arc<(Line, Vec<i64>)>>,
     /// Who reads each line, a line deleted included, so that it is read again if it comes back.
-    readers: HashMap<i64, BTreeSet<i64>>,
+    readers: HashMap<i64, Arc<BTreeSet<i64>>>,
     outcomes: HashMap<i64, Outcome>,
     dirty: BTreeSet<i64>,
     /// The lines that ran out of steps because the change had spent them, to try again.
@@ -107,19 +109,19 @@ impl Sheet {
         let id = line.id;
         let reads = line.reads();
 
-        if let Some((_, old)) = self.lines.remove(&id) {
-            for read in old {
-                if let Some(readers) = self.readers.get_mut(&read) {
-                    readers.remove(&id);
+        if let Some(old) = self.lines.remove(&id) {
+            for read in &old.1 {
+                if let Some(readers) = self.readers.get_mut(read) {
+                    Arc::make_mut(readers).remove(&id);
                 }
             }
         }
 
         for read in &reads {
-            self.readers.entry(*read).or_default().insert(id);
+            Arc::make_mut(self.readers.entry(*read).or_default()).insert(id);
         }
 
-        self.lines.insert(id, (line, reads));
+        self.lines.insert(id, Arc::new((line, reads)));
         self.dirty.insert(id);
     }
 
@@ -128,10 +130,10 @@ impl Sheet {
     /// Args:    id: a line deleted
     /// Purpose: what reads it says so at the next `calculate`
     pub fn remove(&mut self, id: i64) {
-        if let Some((_, reads)) = self.lines.remove(&id) {
-            for read in reads {
-                if let Some(readers) = self.readers.get_mut(&read) {
-                    readers.remove(&id);
+        if let Some(old) = self.lines.remove(&id) {
+            for read in &old.1 {
+                if let Some(readers) = self.readers.get_mut(read) {
+                    Arc::make_mut(readers).remove(&id);
                 }
             }
         }
@@ -161,7 +163,7 @@ impl Sheet {
                 continue;
             }
 
-            if let Some((line, reads)) = self.lines.get(&id) {
+            if let Some((line, reads)) = self.lines.get(&id).map(Arc::as_ref) {
                 behind.set(line.clone());
                 stack.extend(reads.iter().copied());
             }
@@ -173,7 +175,7 @@ impl Sheet {
 
     /// A line as it was set.
     pub fn line(&self, id: i64) -> Option<&Line> {
-        self.lines.get(&id).map(|(line, _)| line)
+        self.lines.get(&id).map(|held| &held.0)
     }
 
     /// The lines given a value, in the order of their ids.
@@ -181,7 +183,7 @@ impl Sheet {
         let mut given: Vec<(i64, &Quantity)> = self
             .lines
             .iter()
-            .filter_map(|(id, (line, _))| match &line.given {
+            .filter_map(|(id, held)| match &held.0.given {
                 Given::Value(quantity) => Some((*id, quantity)),
                 _ => None,
             })
@@ -197,7 +199,7 @@ impl Sheet {
 
     /// The result of a line as it is written, in its unit chosen.
     pub fn shown(&self, id: i64) -> Option<Result<Shown, Fault>> {
-        let (line, _) = self.lines.get(&id)?;
+        let line = self.line(id)?;
         let outcome = self.outcomes.get(&id)?;
         Some(
             outcome
@@ -234,7 +236,7 @@ impl Sheet {
         let order = rings(&affected, |id| {
             self.lines
                 .get(&id)
-                .map(|(_, reads)| reads.clone())
+                .map(|held| held.1.clone())
                 .unwrap_or_default()
         });
         let mut changed: HashSet<i64> = HashSet::new();
@@ -246,7 +248,7 @@ impl Sheet {
                 || self
                     .lines
                     .get(&ring[0])
-                    .is_some_and(|(_, reads)| reads.contains(&ring[0]));
+                    .is_some_and(|held| held.1.contains(&ring[0]));
             let mut found: Vec<(i64, Outcome)> = Vec::new();
 
             if looped {
@@ -257,7 +259,7 @@ impl Sheet {
                 }
             } else {
                 let id = ring[0];
-                let (line, reads) = &self.lines[&id];
+                let (line, reads) = self.lines[&id].as_ref();
                 let due = self.dirty.contains(&id)
                     || reads.iter().any(|read| changed.contains(read))
                     || self.starved.contains(&id)
@@ -361,7 +363,7 @@ impl Sheet {
             let reads = self
                 .lines
                 .get(&id)
-                .map(|(_, reads)| reads.as_slice())
+                .map(|held| held.1.as_slice())
                 .unwrap_or_default();
 
             for read in reads.iter().filter(|read| members.contains(read)) {

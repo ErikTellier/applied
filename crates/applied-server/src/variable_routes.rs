@@ -194,7 +194,7 @@ async fn trial_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
     let case = body.get("case").and_then(Value::as_i64);
     let found = blocking(move || {
         let connection = lock(&app.reader)?;
-        let mut engine = crate::lines::Engine::load(&connection)?;
+        let mut engine = app.engine(&connection)?;
 
         // Tried in a case that is not in use: its values below those tried
         if let Some(id) = case
@@ -202,7 +202,9 @@ async fn trial_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
                 .iter()
                 .find(|case| case["id"] == json!(id) && case["inUse"] == json!(false))
         {
-            engine.sheet = crate::cases::in_case(&engine, case).0;
+            let mut other = crate::lines::Engine::load(&connection)?;
+            other.sheet = crate::cases::in_case(&other, case).0;
+            engine = Arc::new(other);
         }
 
         for line in &mut lines {
@@ -243,7 +245,7 @@ async fn curve_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
     let count = body.get("count").and_then(Value::as_u64).unwrap_or(200) as usize;
     let found = blocking(move || {
         let connection = lock(&app.reader)?;
-        let engine = crate::lines::Engine::load(&connection)?;
+        let engine = app.engine(&connection)?;
 
         Ok(engine.curve(line, of, from, to, count))
     })
@@ -258,7 +260,7 @@ async fn find_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
     let body = json_body(&body)?;
     let found = blocking(move || {
         let connection = lock(&app.reader)?;
-        let engine = crate::lines::Engine::load(&connection)?;
+        let engine = app.engine(&connection)?;
 
         Ok(crate::cases::find_value(&engine, &body))
     })

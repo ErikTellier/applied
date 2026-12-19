@@ -1,6 +1,6 @@
 # Variables pages: values and formulas in a list, for any subject
 
-- **Status:** Approved on 2026-12-17. Step 1 built on 2026-12-18 (see "As built"); steps 2 and 3 to come.
+- **Status:** Approved on 2026-12-17. Built, steps 1 to 3, by 2026-12-19 (see "As built").
 - **Depends on:** the formulas (`formulas.md`, step 1), approved with this one; the variables and prefabs
   (`variables-and-prefabs.md`) and the pages' tree (`page-tree.md`), built.
 - **Place in the plan:** step 2 of the order given in `formulas.md`. The first of the specialised pages.
@@ -227,7 +227,14 @@ Approved by the user on 2026-12-17, with the recommended answers.
   against the baseline; a dry run in headless Chromium found the first script 2 711 B larger than
   before (`api/lines.ts` and `board/lines.ts` imported eagerly), over the 2 kB asked.
 
-### Not built yet
+### Steps 2 and 3 (items 10, 14, 20 to 23)
 
-- The prefabs' section (14) and the calculations (22, 23): step 2, with step 4 of `formulas.md`.
-- The cases (20, 21), find a value and the tolerances (10): step 3.
+- **The prefabs' section** is turned on from a section's head. A press on a prefab goes to its original;
+  "Place" takes a copy in hand for the next whiteboard opened.
+- **A calculation's copies** are listed in the inspector of its lines, each with its inputs. A copy on this
+  page is folded to its inputs and its results; its steps are read in the original.
+- **The cases** are in the page's head, one column each, the formula then under its line's name. A press
+  puts a case in use, a double click renames it; the press waits 220 ms for the second one. Deleting a
+  case asks only when its values differ. Undo gives a page's cases back whole.
+- **The gallery** has "Recipes", "Three tubes" (use case 5) and "Parts never exact" in "Calculations", and the
+  whiteboard "A factory that calculates".
