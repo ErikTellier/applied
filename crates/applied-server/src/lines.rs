@@ -140,6 +140,30 @@ pub fn section_for(connection: &Connection, home: i64, title: &str) -> Result<i6
     Ok(connection.last_insert_rowid())
 }
 
+/// The sections a variables page is offered in: one is for anything, the others say what they are for.
+pub const OFFERED: [&str; 3] = ["Constants", "Sizes", "Colours"];
+
+/// offer_sections
+///
+/// Args:    connection: in a write transaction; home: a variables page
+/// Returns: once a page without any section has the three offered (docs/specs/formulas-for-people.md,
+///          item 48), made with its first line: one nobody wrote on stays empty
+pub fn offer_sections(connection: &Connection, home: i64) -> Result<(), DbError> {
+    let any: bool = connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM variable_section WHERE page = ?1)",
+        [home],
+        |row| row.get(0),
+    )?;
+
+    if !any {
+        for title in OFFERED {
+            section_for(connection, home, title)?;
+        }
+    }
+
+    Ok(())
+}
+
 /// A section's page and title, when it is one.
 pub fn section_of(connection: &Connection, section: i64) -> Result<Option<(i64, String)>, DbError> {
     Ok(connection

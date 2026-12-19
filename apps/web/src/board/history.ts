@@ -435,6 +435,20 @@ export class History implements SelectionEditor {
     }
   }
 
+  /**
+   * renew
+   *
+   * Args:    key: a brick's, gone; now: the one made again in its place, elsewhere than here
+   * Purpose: the steps that were done on it are undone and redone on that one
+   */
+  renew(key: string, now: string): void {
+    const last = this.resolve(key);
+
+    if (last !== now) {
+      this.aliases.set(last, now);
+    }
+  }
+
   /** The last step kept, to know whether another was since. */
   get last(): unknown {
     return this.undoable.at(-1);

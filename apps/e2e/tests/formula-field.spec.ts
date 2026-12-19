@@ -76,7 +76,9 @@ async function openBoard(page: Page, id: number): Promise<void> {
 }
 
 const cell = (page: Page, line: string, column: string): Locator =>
-  page.locator(`tr[data-line="${line}"] [data-column="${column}"]`);
+  page.locator(
+    `tr[data-line="${line}"] [data-${column === 'result' ? 'part' : 'column'}="${column}"]`,
+  );
 const list = (page: Page): Locator => page.locator('.vp-proposals');
 const rows = (page: Page): Locator => list(page).getByRole('option');
 
@@ -222,7 +224,7 @@ test('an error waits for a pause, and the name meant is one press away', async (
   await page.keyboard.type('= Cabels / 2');
   const result = cell(page, 'Half', 'result');
   await page.waitForTimeout(400);
-  await expect(result).toHaveText('');
+  await expect(result).toHaveCount(0);
   await expect(result).toContainText('Cabels');
   await expect(rows(page)).toHaveText(/Cables.*instead of Cabels/u);
   await rows(page).first().click();
@@ -328,6 +330,31 @@ test('"=" and F2 on the object selected start its formula and change it', async 
 
   await page.keyboard.press('F2');
   await expect(editor(page)).toHaveValue('= 6 * 7');
+  await page.keyboard.press('End');
+  await page.keyboard.type('+1');
+  await page.keyboard.press('Enter');
+  await expect.poll(gives(id, 'Block 1')).toBe('43');
+});
+
+test('F2 right after Enter opens the formula, before the server has answered', async ({ page }) => {
+  const id = await newPage('Keys in a hurry', []);
+  await openBoard(page, id);
+  await page.route('**/v1/blocks', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await route.continue();
+  });
+  const { x, y } = await at(page, 400, 200);
+  await page.keyboard.press('r');
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 200, y + 100, { steps: 4 });
+  await page.mouse.up();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('=');
+  await page.keyboard.type('6*7');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('F2');
+  await expect(editor(page)).toHaveValue(/^= ?6 ?\* ?7$/u);
   await page.keyboard.press('End');
   await page.keyboard.type('+1');
   await page.keyboard.press('Enter');

@@ -110,6 +110,11 @@ const line = (id: number): Variable => {
   return found;
 };
 
+// What is seldom used, shown: its line "More" was left open
+beforeEach(() => {
+  localStorage.setItem('applied.formula-more', 'open');
+});
+
 describe('dependsOn', () => {
   it('names each line read, given or a formula, and the values given through each formula', () => {
     expect(dependsOn(line(5), KNOWN)).toEqual({

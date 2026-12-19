@@ -158,7 +158,12 @@ import { mode } from '../ui/shell/mode.js';
 import { newPageTarget } from '../ui/shell/page-tree-rows.js';
 import { setPipetteBoard } from '../ui/pipette.js';
 import { arrowKeyOf, arrowTarget, isArrowKey } from './arrows.js';
-import { askLine, isVariablesPage } from './variables-home.js';
+import {
+  askLine,
+  isVariablesPage,
+  keptVariablesPage,
+  lastVariablesPage,
+} from './variables-home.js';
 import {
   connectArrow,
   copyOf,
@@ -4344,7 +4349,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     }
 
     // And the placing of a calculation (docs/specs/formulas.md, item 28)
-    if (pressed.key === 'Escape' && blocks.placing) {
+    if (pressed.key === 'Escape' && (blocks.placing || blocks.taking)) {
       blocks.startPlacing(undefined);
       return true;
     }
@@ -4580,7 +4585,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       } else if (prefabs.placing) {
         // A prefab picked in Insert: a copy at each click, until Escape
         prefabs.placeAt(point);
-      } else if (blocks.placing) {
+      } else if (blocks.placing || blocks.taking) {
         blocks.placeAt(point);
       } else {
         selection.press(input(point, shift, false, ctrl));
@@ -4689,6 +4694,25 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       renderer.uploads.notice(message);
     },
   });
+  // Bricks drawn without a step of their own, for an action that keeps its step whole
+  const drawOutside = (made: readonly BrickFields[]): string[] | undefined => {
+    const refs = made.map(() => nextRef());
+
+    try {
+      editor.apply(
+        made.flatMap((brick, at) => {
+          const ref = refs[at];
+          return ref === undefined ? [] : [{ op: 'create' as const, ref, brick }];
+        }),
+      );
+    } catch {
+      // Out of the board's extent: nothing drawn
+      return undefined;
+    }
+
+    selection.selectOnly(refs);
+    return refs;
+  };
   const blocks = new BlockDesk({
     page: () => page.id,
     fieldsOf: (key) => editor.fieldsOf(editor.keyNow(key)),
@@ -4699,6 +4723,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     },
     record: (step) => {
       history.record(step);
+    },
+    forget: (step) => {
+      history.forget(step);
     },
     madeLast: (key) => history.madeLast(key),
     remove: (key) => {
@@ -4746,6 +4773,41 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
       selection.selectOnly([ref]);
       return ref;
+    },
+    drawBoxes: (point, places) => {
+      const at = screenToBoard(view, renderer.viewport, point);
+      const first = newBrick(at, at, false);
+      return drawOutside(places.map(({ x, y }) => ({ ...first, x: first.x + x, y: first.y + y })));
+    },
+    erase: (keys) => {
+      const there = keys
+        .map((key) => editor.keyNow(key))
+        .filter((key) => editor.fieldsOf(key) !== undefined);
+      selection.selectOnly([]);
+      editor.apply(there.map((key) => ({ op: 'delete', id: editor.idOf(key) ?? key })));
+    },
+    redraw: (made, was) => {
+      const keys = drawOutside(made);
+      keys?.forEach((key, at) => {
+        history.renew(was[at] ?? key, key);
+      });
+      return keys;
+    },
+    constantsPage: async () => {
+      const kept = lastVariablesPage(notebook, keptVariablesPage(shell.get().title));
+
+      if (kept) {
+        return kept;
+      }
+
+      const made = await createPage({
+        section: notebook.sections[0]?.id ?? 0,
+        title: 'Variables',
+        kind: 'variables',
+        first: true,
+      });
+      setNotebook(withPage(notebook, made));
+      return made;
     },
     hold: (key) => {
       editor.hold(key);

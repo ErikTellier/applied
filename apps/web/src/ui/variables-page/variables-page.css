@@ -29,6 +29,11 @@
   outline: none;
 }
 
+/* The cell the keyboard is on says it: no second frame around the page */
+.vp-page:focus-visible {
+  outline: none;
+}
+
 .vp-head {
   display: flex;
   flex-wrap: wrap;
@@ -95,6 +100,12 @@
 .vp-section-head:hover .vp-icon,
 .vp-section-head .vp-icon:focus-visible,
 .vp-section-head .vp-icon[aria-pressed='true'] {
+  opacity: 1;
+}
+
+/* Where what is seldom used is: seen before the pointer is there */
+.vp-section-head .vp-icon[aria-haspopup='menu'] {
+  margin-left: auto;
   opacity: 1;
 }
 
@@ -274,7 +285,7 @@
 }
 
 .vp-section-head .vp-grip {
-  margin-left: -20px;
+  margin-left: -24px;
 }
 
 .vp-section-head:hover .vp-grip,
@@ -314,20 +325,121 @@
   border-bottom: 0;
 }
 
-.vp-col-name {
-  width: 20%;
+/* Without cases, three columns: the name and the value as wide as what they hold (column-widths.ts), the
+   note what is left, or under its line when that is too little. No head: what each is shows by itself */
+.vp-table-box {
+  position: relative;
 }
 
-.vp-col-value {
-  width: 34%;
+.vp-table:not([data-cases]),
+.vp-table:not([data-cases]) tbody {
+  display: block;
 }
 
-.vp-col-result {
-  width: 24%;
+.vp-table:not([data-cases]) thead {
+  position: absolute;
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
 }
 
-.vp-col-note {
-  width: 22%;
+.vp-table:not([data-cases]) tbody tr {
+  display: grid;
+  grid-template-columns: var(--vp-name) var(--vp-value) minmax(0, 1fr);
+  align-items: stretch;
+  border-bottom: 1px solid #eceef1;
+  min-height: 43px;
+  box-sizing: border-box;
+}
+
+.vp-table:not([data-cases]) tbody tr:last-child,
+.vp-table:not([data-cases]) tbody tr.vp-gap {
+  border-bottom: 0;
+}
+
+.vp-table:not([data-cases]) tbody tr:is(.vp-gap, .vp-add-row) {
+  min-height: 0;
+}
+
+.vp-table:not([data-cases]) tbody tr[hidden] {
+  display: none;
+}
+
+.vp-table:not([data-cases]) :is(th, td) {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  border-bottom: 0;
+}
+
+.vp-table:not([data-cases]) td[colspan] {
+  display: block;
+  grid-column: 1 / -1;
+}
+
+.vp-table:not([data-cases]) .vp-name-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vp-table[data-under] tbody tr {
+  grid-template-columns: var(--vp-name) minmax(0, 1fr);
+}
+
+.vp-table[data-under] .vp-col-note {
+  grid-column: 1 / -1;
+  padding: 0 12px 8px 22px;
+}
+
+/* Nothing to say under a line: its place is there once the keyboard is on it */
+.vp-table[data-under] .vp-col-note:empty:not([data-cursor='true']) {
+  display: none;
+}
+
+.vp-table[data-under] .vp-col-note:empty {
+  min-height: 24px;
+}
+
+.vp-edge {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  bottom: 0;
+  width: 9px;
+  margin-left: -4px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.vp-edge::after {
+  content: '';
+  position: absolute;
+  inset: 0 4px;
+  background: transparent;
+}
+
+.vp-edge:hover::after,
+.vp-edge:active::after {
+  background: var(--color-accent);
+}
+
+/* The sections offered by a page without any */
+.vp-offered {
+  padding: 4px 6px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+
+/* A formula and what it gives beside it, under it when the column is narrow */
+.vp-valued {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 14px;
+  min-width: 0;
 }
 
 /* The rows out of view, standing for their height (variables-page.tsx) */
@@ -371,6 +483,16 @@
 .vp-page:focus .vp-cell[data-cursor='true'],
 .vp-cell[data-cursor='true']:has(.vp-field) {
   box-shadow: inset 0 0 0 2px var(--color-accent);
+}
+
+/* One outline around the cell being used: its field and its value's box have none */
+.vp-page:focus .vp-cell[data-cursor='true'] .vp-box,
+.vp-cell .vp-field input,
+.vp-cell .vp-field input:focus-visible,
+.vp-cell .vp-unit-field {
+  border-color: transparent;
+  background: none;
+  outline: none;
 }
 
 .vp-col-case {
@@ -521,6 +643,7 @@
 .vp-add input:focus {
   border-color: var(--color-accent);
   background: var(--color-surface);
+  outline: none;
 }
 
 .vp-add-row td {
@@ -650,12 +773,19 @@
 /* A cell being changed: its number, then its unit */
 .vp-edited {
   display: flex;
+  flex: 1;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
+  gap: 2px 4px;
+  min-width: 0;
+}
+
+.vp-edited > .vp-gives {
+  padding: 0 8px;
 }
 
 .vp-edited > .vp-field {
-  flex: 1;
+  flex: 1 1 130px;
   min-width: 0;
 }
 

@@ -44,6 +44,7 @@ test.afterEach(async () => {
 interface Line {
   id: number;
   name: string;
+  line?: string;
   home?: number;
   watches?: number[];
   result?: { text?: string; error?: string };
@@ -53,7 +54,7 @@ const lines = async (): Promise<Line[]> =>
   (await api<{ variables: Line[] }>('GET', '/v1/variables')).variables;
 
 const gives = (name: string) => async (): Promise<string | undefined> => {
-  const result = (await lines()).find((line) => line.name === name)?.result;
+  const result = (await lines()).find((line) => line.name === name || line.line === name)?.result;
   return result?.error ?? result?.text;
 };
 
@@ -67,6 +68,8 @@ async function openBoard(page: Page, id: number): Promise<void> {
 async function advanced(page: Page): Promise<void> {
   await page.addInitScript(() => {
     localStorage.setItem('applied.mode', 'advanced');
+    // What is seldom used, left open by its line "More"
+    localStorage.setItem('applied.formula-more', 'open');
   });
 }
 
@@ -215,15 +218,14 @@ test('the prefabs are shown on a variables page, and one is placed from there', 
 
   await page.goto(`/?page=${String(design)}&stats`);
   await page
-    .getByRole('textbox', { name: /Add a line/ })
-    .or(page.getByPlaceholder(/Add a line/))
+    .getByRole('combobox', { name: /Add a line/ })
     .first()
     .click();
   await page.keyboard.type('unit = 8');
   await page.keyboard.press('Enter');
   await expect.poll(gives('unit')).toBe('8');
-  const show = page.getByRole('button', { name: 'Show the prefabs' }).first();
-  await show.click({ force: true });
+  await page.getByRole('button', { name: 'Menu of Constants' }).click();
+  await page.getByRole('menuitem', { name: 'Show the prefabs' }).click();
   const place = page.getByRole('button', { name: /^Place / }).first();
   await place.click();
   await expect(place).toHaveAttribute('aria-pressed', 'true');

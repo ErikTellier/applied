@@ -81,7 +81,9 @@ export interface BlockDraft {
  * arrive at one, and those in view; an arrow's label, and
  * one shown; a box drawn at a point of the board's element, selected; the brick under a point of the window;
  * the bricks selected; a line shown, wherever it is; a line no block here shows changed; a message shown;
- * the open text closed, one opened; an object removed by its empty text made again; the last step of the
+ * the open text closed, one opened; boxes drawn at places from a point of the window, erased and drawn
+ * again, outside of the history, which the caller keeps; the variables page the constants go to, made when
+ * the project has none; an object removed by its empty text made again; the last step of the
  * history, to know whether anything was done since.
  */
 export interface BlocksHost {
@@ -91,6 +93,7 @@ export interface BlocksHost {
   resolve: (key: string) => string;
   show: (key: string, fields: Partial<BrickFields>, seq?: number) => void;
   record: (step: Undoable) => void;
+  forget: (step: Undoable) => void;
   madeLast: (key: string) => boolean;
   remove: (key: string) => void;
   write: (key: string, text: string, rich?: boolean) => void;
@@ -99,6 +102,13 @@ export interface BlocksHost {
   labelOf: (key: string) => string | undefined;
   label: (key: string, text: string, seq?: number) => void;
   draw: (point: { x: number; y: number }) => string | undefined;
+  drawBoxes: (
+    point: { x: number; y: number },
+    places: readonly { x: number; y: number }[],
+  ) => string[] | undefined;
+  erase: (keys: readonly string[]) => void;
+  redraw: (made: readonly BrickFields[], was: readonly string[]) => string[] | undefined;
+  constantsPage: () => Promise<{ id: number; title: string }>;
   hold: (key: string) => void;
   release: (key: string) => void;
   refresh: () => void;
@@ -118,6 +128,30 @@ export interface BlocksHost {
 // What a block or an arrow is to the server: its id, under the one or the other
 const named = (key: string | undefined, id: number): { brick: number } | { arrow: number } =>
   key !== undefined && isArrowKey(key) ? { arrow: id } : { brick: id };
+
+// The most objects selected whose values are offered to become constants
+const CONSTANTS_MOST = 200;
+
+// The boxes of the lines put on a whiteboard, the values in a column and the formulas at their right
+const BOX_STEP_X = 260;
+const BOX_STEP_Y = 100;
+
+/**
+ * boxPlaces
+ *
+ * Args:    lines: those put on a whiteboard, in their order
+ * Returns: where each box goes, from the first value's
+ */
+export function boxPlaces(lines: readonly Pick<Variable, 'formula'>[]): { x: number; y: number }[] {
+  const given = lines.filter(({ formula }) => formula === undefined).length;
+  let [left, right] = [0, 0];
+
+  return lines.map(({ formula }) =>
+    formula === undefined
+      ? { x: 0, y: BOX_STEP_Y * left++ }
+      : { x: given > 0 ? BOX_STEP_X : 0, y: BOX_STEP_Y * right++ },
+  );
+}
 
 // How long a brick just drawn is waited for until the server numbers it
 const SAVE_WAIT_MS = 15_000;
@@ -236,8 +270,12 @@ export class BlockDesk {
     { draft: BlockDraft; fields: BrickFields | undefined; step: unknown } | undefined;
   // What the next block to open is opened with: "=" pressed on it, or what Escape gave up
   private opening: BlockDraft | string | undefined;
+  // The formulas sent and not answered yet, by their object: opened again before that, one is what was typed
+  private readonly sent = new Map<string, BlockDraft>();
   /** The calculation in hand: a copy of it is placed by each press on the board, until Escape. */
   placing: VariableSection | undefined;
+  /** The lines of a variables page in hand, put down whole by one press. */
+  taking: readonly Variable[] | undefined;
 
   constructor(private readonly host: BlocksHost) {}
 
@@ -291,6 +329,15 @@ export class BlockDesk {
   /** The calculation in hand, for a component (useSyncExternalStore). */
   readonly inHand = (): VariableSection | undefined => this.placing;
 
+  /** What a press would put down, in words, for a component. */
+  readonly inHandWords = (): string | undefined => {
+    const [first, ...others] = this.taking ?? [];
+    return (
+      this.placing?.title ??
+      (first && (others.length === 0 ? nameOf(first) : `${String(others.length + 1)} lines`))
+    );
+  };
+
   /** A brick's id, undefined while it is not saved. */
   idOf(key: string): number | undefined {
     return this.host.idOf(key);
@@ -326,16 +373,128 @@ export class BlockDesk {
   /** A calculation taken in hand, or none. */
   startPlacing(section: VariableSection | undefined): void {
     this.placing = section;
+    this.taking = undefined;
+    this.tell();
+  }
+
+  /** Lines of a variables page taken in hand, for a whiteboard. */
+  startTaking(lines: readonly Variable[]): void {
+    this.placing = undefined;
+    this.taking = lines.length === 0 ? undefined : lines;
     this.tell();
   }
 
   /** A press on the board with a calculation in hand: a box there, showing a copy of it. */
   placeAt(point: { x: number; y: number }): void {
+    if (this.taking) {
+      this.takeAt(this.taking, point);
+      return;
+    }
+
     const of = this.placing;
     const key = of && this.host.draw(point);
 
     if (of && key !== undefined) {
       void this.set([{ key, change: { calculation: of.id, was: { text: '', rich: false } } }]);
+    }
+  }
+
+  // Lines in hand put down: a box for each, whose own it is from then on. One step of the history with the
+  // boxes: undone, the lines are back on their page before the boxes go, which would take them along
+  private takeAt(lines: readonly Variable[], point: { x: number; y: number }): void {
+    let keys = this.host.drawBoxes(point, boxPlaces(lines));
+
+    if (!keys) {
+      return;
+    }
+
+    this.startTaking([]);
+    const first = keys;
+    const fields = keys.flatMap((key) => this.host.fieldsOf(key) ?? []);
+    let before: BlockState[] = [];
+    const take = async (): Promise<void> => {
+      const ids = await Promise.all((keys ?? []).map((key) => this.saved(key)));
+      const saved = await this.send(
+        ids.flatMap((id, at) => {
+          const line = lines[at];
+          return id === undefined || !line ? [] : [{ brick: id, take: line.id }];
+        }),
+      );
+      before = saved.before;
+    };
+    const step: Undoable = {
+      undo: () => {
+        void this.inTurn(async () => {
+          const ids = await Promise.all(first.map((key) => this.saved(this.host.resolve(key))));
+          await this.send(
+            before.flatMap(({ state }, at) => {
+              const id = ids[at];
+              return id === undefined ? [] : [{ brick: id, state }];
+            }),
+          );
+          this.host.erase(first.map((key) => this.host.resolve(key)));
+        }).catch(this.refused);
+      },
+      redo: () => {
+        void this.inTurn(async () => {
+          keys = this.host.redraw(fields, first);
+          await take();
+        }).catch(this.refused);
+      },
+    };
+    this.host.record(step);
+    this.inTurn(take).catch((error: unknown) => {
+      // Refused: the lines are where they were, and no empty box is left
+      this.host.forget(step);
+      this.host.erase(keys ?? []);
+      this.refused(error);
+    });
+  }
+
+  /** Whether a brick's value or formula may go to a variables page: one that lives on this whiteboard. */
+  mayBeConstant(key: string): boolean {
+    if (isArrowKey(key) || this.copyOf(key)) {
+      return false;
+    }
+
+    const shown = this.of(key);
+    return shown ? shown.block.own : this.valueOf(key) !== undefined;
+  }
+
+  /** Those of the selection that may: not read for a large one, which is no set of values. */
+  constantsIn(): string[] {
+    const keys = this.host.selected();
+    return keys.length > CONSTANTS_MOST ? [] : keys.filter((key) => this.mayBeConstant(key));
+  }
+
+  /**
+   * makeConstant
+   *
+   * Args:    keys: bricks that hold a value or a formula
+   * Purpose: "Make it a constant" (item 51): their lines go to the variables page last used, made when there is
+   *          none, and the bricks go on showing them; one step of the history
+   */
+  async makeConstant(keys: readonly string[]): Promise<void> {
+    const chosen = keys.filter((key) => this.mayBeConstant(key));
+
+    if (chosen.some((key) => (this.titleIn(key) ?? '') === '')) {
+      this.host.notice('Give it a title first: a constant is read by its name.');
+      return;
+    }
+
+    try {
+      const page = await this.host.constantsPage();
+
+      if (await this.set(chosen.map((key) => ({ key, change: { constant: page.id } })))) {
+        const [first = ''] = chosen;
+        this.host.notice(
+          chosen.length === 1
+            ? `${this.titleOf(this.host.idOf(this.host.resolve(first)))} is on the page ${page.title}.`
+            : `${String(chosen.length)} constants are on the page ${page.title}.`,
+        );
+      }
+    } catch (error) {
+      this.refused(error);
     }
   }
 
@@ -467,6 +626,14 @@ export class BlockDesk {
       return true;
     }
 
+    const sent = known ? undefined : this.sent.get(key);
+
+    if (sent && fields && typed === undefined && typeof opening !== 'string') {
+      this.draft = sent;
+      this.tell();
+      return true;
+    }
+
     if (!fields || (!known && (typed === undefined || !this.ready)) || !mayCalculate(fields)) {
       return false;
     }
@@ -544,7 +711,7 @@ export class BlockDesk {
    *          Ctrl+Z that comes right after
    */
   giveUp(): void {
-    const { draft } = this;
+    const draft = this.draft && this.answered(this.draft);
 
     if (!draft) {
       this.host.close();
@@ -622,7 +789,13 @@ export class BlockDesk {
 
     this.draft = undefined;
     this.tell();
-    this.keep(draft);
+    this.keep(this.answered(draft));
+  }
+
+  // A draft opened again before its line was answered, with that line when it came since
+  private answered(draft: BlockDraft): BlockDraft {
+    const shown = draft.line || draft.copy ? undefined : this.of(draft.key);
+    return shown && shown.block.plain !== true ? { ...draft, line: shown.line } : draft;
   }
 
   /**
@@ -678,7 +851,8 @@ export class BlockDesk {
         return;
       }
 
-      void this.set([
+      this.sent.set(key, draft);
+      const sent = this.set([
         {
           key,
           change: {
@@ -691,6 +865,11 @@ export class BlockDesk {
           },
         },
       ]);
+      void sent.finally(() => {
+        if (this.sent.get(key) === draft) {
+          this.sent.delete(key);
+        }
+      });
       return;
     }
 

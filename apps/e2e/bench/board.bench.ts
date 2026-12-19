@@ -6078,6 +6078,10 @@ test('variables-pages.md: the slider dragged with its curve, at the end of 1 000
       trials.push(tried.ms);
     }
 
+    // "Try a range" is under the inspector's line "More", left open
+    await page.addInitScript(() => {
+      localStorage.setItem('applied.formula-more', 'open');
+    });
     await page.goto(`${BENCH_LINES.baseUrl}/?page=${String(lines.chain)}&stats`);
     const inspector = page.locator('aside[aria-label="Line"]');
     // The page reads every line of the project first: 11 000 on this stand

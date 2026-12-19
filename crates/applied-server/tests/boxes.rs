@@ -361,3 +361,65 @@ fn a_unit_that_does_not_go_is_let_go_on_purpose_and_numbers_take_a_comma() {
         assert_eq!(line(&variables(&app).await, "A")["result"]["text"], "9.5");
     });
 }
+
+#[test]
+fn a_value_goes_to_a_variables_page_and_back_with_what_reads_it() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let ids = boxes(&app, &["E = 70 GPa", "3", "", "", ""]).await;
+        set(&app, json!([{ "brick": ids[0], "read": true }])).await;
+        set(&app, json!([{ "brick": ids[2], "input": "Twice = E * 2" }])).await;
+        assert_eq!(shown(&board, ids[2]).0[2], "140 GPa");
+
+        // Its page is made with it when the project has none, and the box goes on showing it
+        let moved = set(&app, json!([{ "brick": ids[0], "constant": null }])).await;
+        let kept = line(&moved, "E").clone();
+        assert_eq!(kept["name"], "Constants/E");
+        assert_ne!(kept["home"], json!(1));
+        assert_eq!(shown(&board, ids[0]).0, ["E", "70 GPa"]);
+        assert_eq!(shown(&board, ids[2]).0[2], "140 GPa");
+        // Deleted, the box takes nothing with it
+        change(&app, json!([{ "op": "delete", "id": ids[0] }]), json!({})).await;
+        assert_eq!(shown(&board, ids[2]).0[2], "140 GPa");
+
+        // On the whiteboard again, the box's own, and back to its page by an undo
+        let taken = set(&app, json!([{ "brick": ids[3], "take": kept["id"] }])).await;
+        assert_eq!(line(&taken, "E")["home"], json!(1));
+        assert_eq!(shown(&board, ids[3]).0, ["E", "70 GPa"]);
+        let back = set(&app, taken["before"].clone()).await;
+        assert_eq!(line(&back, "E")["name"], "Constants/E");
+        assert_eq!(line(&back, "E")["home"], kept["home"]);
+        assert_eq!(shown(&board, ids[3]).0, [""]);
+        let again = set(&app, taken["after"].clone()).await;
+        assert_eq!(line(&again, "E")["home"], json!(1));
+        assert_eq!(shown(&board, ids[2]).0[2], "140 GPa");
+
+        // One without a title has no name to be read by
+        let refused = send_json(
+            &app,
+            "POST",
+            "/v1/blocks",
+            &json!({ "blocks": [{ "brick": ids[1], "constant": null }] }),
+        )
+        .await;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+        assert!(refused.json().to_string().contains("title first"));
+    });
+}
+
+#[test]
+fn a_constant_made_is_undone_whole() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let ids = boxes(&app, &["g = 9.81 m/s²"]).await;
+        let moved = set(&app, json!([{ "brick": ids[0], "constant": null }])).await;
+        let back = set(&app, moved["before"].clone()).await;
+        assert_eq!(line(&back, "g")["home"], json!(1));
+        assert_eq!(shown(&board, ids[0]).0, ["g = 9.81 m/s²"]);
+        // Its own text is its value again
+        write(&app, ids[0], "g = 10 m/s²").await;
+        assert_eq!(line(&variables(&app).await, "g")["input"], "10 m/s²");
+    });
+}

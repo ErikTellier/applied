@@ -1,7 +1,7 @@
 # Formulas for people: typed as in Excel, set as on paper
 
-- **Status:** Approved on 2026-12-19, with its recommended answers. Steps 1 and 2 built (see "As built"),
-  the user's corrections being gathered for the end; steps 3 to 5 to do.
+- **Status:** Approved on 2026-12-19, with its recommended answers. Steps 1 to 3 built (see "As built"),
+  the user's corrections being gathered for the end; steps 4 and 5 to do.
 - **Depends on:** `formulas.md` and `variables-pages.md` (built), the rich text (`rich-text.md`), the texts
   drawn in HTML and on the GPU (`html-texts.md`, `typography.md`).
 - **Replaces:** in `formulas.md`, items 4, 6, 8, 11, 14, 18 to 21, and 39 for a text half typed; in `variables-pages.md`,
@@ -460,3 +460,26 @@ whole was approved the same day ("Oui, commence"), step 1 first.
 - **"Calculate without units"** (item 28) is kept with the line, and "Without units ✕" takes it back.
 - **A variables page keeps its Result column** until step 3 (item 41): the pointing, the colours and the unit's place are there.
 - **Not measured with the bench.**
+
+### Step 3 (2026-12-19)
+
+- **The result is in the Value cell** (item 41), beside its formula, also while it is typed. The columns have no heads: what each one
+  holds shows by itself. A page with cases keeps its heads and its layout, a column a case.
+- **The widths** (item 42) are `apps/web/src/ui/variables-page/column-widths.ts`, the same for every section of a page: those of the
+  longest name and value, up to two fifths and half of the table. Past that a name ends with "…" and is whole on hover, and a formula
+  goes to a second line. The widths dragged are kept in the browser, by page, not on the board.
+- **Constants, Sizes and Colours** (item 48) are only offered on a page without any section: its first line makes the three. A page
+  that has sections is left as it is. A line typed there is named `Sizes/large` whole, and is still read as `large`.
+- **"Make it a constant"** (item 51) is in the board's right-click menu and in the inspector, for one value or several. It goes to the
+  variables page opened last, in its section Constants. A box without a title is asked for one first: a constant is read by its name.
+  It replaces "Kept on".
+- **"Put on the whiteboard"** is in the menus of the page, of a section and of the lines selected, and in the inspector. The lines are
+  in hand, the whiteboard shown last opens, and one press places them, one step to undo. The lines are moved, not copied. Those of a calculation, of a copy
+  and of a page with cases stay, as their page is where they are read; colours and text styles too.
+- **"More"** (item 52) is one line in both inspectors, closed until it is opened, then as it was left. A tolerance given, the test
+  that watches, a calculation's marks and its copies show by themselves. What is under it is not asked of the server while it is closed.
+- **The menus** (item 53): "Compare cases" in the page's; the calculation, the prefabs, the name and the deletion in the section's. The
+  buttons of the cases and of a calculation show once there is one.
+- **Fixed on the way:** a message over the board was as high as the board, and "900 /min" had its unit drawn as a name.
+  F2 right after Enter opened the box's text in place of its formula, until the server had answered.
+- **Not measured with the bench.** The bench opens "More" itself to move the slider of "Try a range".

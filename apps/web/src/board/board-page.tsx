@@ -437,8 +437,11 @@ function Shell({
   const calculates = useSyncExternalStore(subscribeVariables, hasNumbers);
   const sections = useSyncExternalStore(boardSections.subscribe, boardSections.get);
   const calculations = useMemo(() => sections.filter(({ calculation }) => calculation), [sections]);
+  const linesInHand = useSyncExternalStore(engine?.blocks.subscribe ?? nothing, () =>
+    engine?.blocks.inHandWords(),
+  );
   const inHandWords =
-    inHand?.title ?? prefabs?.list?.prefabs.find(({ id }) => id === prefabs.placing)?.name;
+    linesInHand ?? prefabs?.list?.prefabs.find(({ id }) => id === prefabs.placing)?.name;
   // The inspector shown beside the board, remembered (docs/specs/whiteboard-shell.md, item 1)
   const [inspectorShown, setInspectorShown] = useState(
     () => window.localStorage.getItem(INSPECTOR_KEY) !== 'hidden',
@@ -541,9 +544,14 @@ function Shell({
     ? lastVariablesPage(shell.notebook, keptVariablesPage(projectKey))
     : undefined;
 
+  // The whiteboard shown last, where the lines of a variables page are put
+  const lastBoard = useRef<number | undefined>(undefined);
+
   useEffect(() => {
     if (page && isVariablesPage(page)) {
       keepVariablesPage(projectKey, page.id);
+    } else if (page) {
+      lastBoard.current = page.id;
     }
   }, [page, projectKey]);
 
@@ -1193,6 +1201,16 @@ function Shell({
                   take: (section) => {
                     engine.prefabs.startPlacing(undefined);
                     engine.blocks.startPlacing(section);
+                  },
+                  takeLines: (lines) => {
+                    const boards = shell.notebook.pages.filter((one) => !isVariablesPage(one));
+                    const board = boards.find(({ id }) => id === lastBoard.current) ?? boards[0];
+
+                    if (board) {
+                      engine.prefabs.startPlacing(undefined);
+                      engine.blocks.startTaking(lines);
+                      engine.notebook.openPage(board.id);
+                    }
                   },
                 }}
                 prefabs={{

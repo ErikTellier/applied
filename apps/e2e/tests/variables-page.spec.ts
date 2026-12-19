@@ -53,8 +53,11 @@ test.afterEach(async () => {
 
 // A line's row, by its name
 const row = (page: Page, name: string): Locator => page.locator(`tr[data-line="${name}"]`);
+// A cell of a line; "result" is what its formula gives, beside it
 const cell = (page: Page, name: string, column: string): Locator =>
-  row(page, name).locator(`[data-column="${column}"]`);
+  row(page, name).locator(
+    column === 'result' ? '[data-part="result"]' : `[data-column="${column}"]`,
+  );
 
 // Lines typed one after the other in a field at the end of a section
 async function typeLines(field: Locator, lines: readonly string[]): Promise<void> {
@@ -107,7 +110,7 @@ test('the keyboard changes a value as in a spreadsheet, and Ctrl+Z undoes it', a
   await page.keyboard.press('Escape');
   await expect(cell(page, 'Vf', 'value')).toHaveText('2V');
 
-  // Tab goes past the result to the note, which keeps what is typed
+  // Tab goes to the note, which keeps what is typed
   await page.keyboard.press('Tab');
   await page.keyboard.press('Enter');
   await page.keyboard.type('Red LED');
@@ -174,7 +177,9 @@ test('lines copied are text a person reads, and paste back into a section', asyn
   await title.fill('Second');
   await title.press('Enter');
   const second = page.getByRole('region', { name: 'Second' });
-  await typeLines(second.getByTestId('add-line'), ['fc = 1 / (2 * pi * Second.Rf * Second.C)']);
+  await typeLines(second.getByTestId('add-line').first(), [
+    'fc = 1 / (2 * pi * Second.Rf * Second.C)',
+  ]);
   await second.locator('tr[data-line="fc"] [data-column="name"]').click();
   await page.getByRole('grid').evaluate((grid, text) => {
     const data = new DataTransfer();
@@ -182,7 +187,7 @@ test('lines copied are text a person reads, and paste back into a section', asyn
     grid.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true }));
   }, copied);
   await expect(second.locator('tr[data-line="C"]')).toBeVisible();
-  await expect(second.locator('tr[data-line="fc"] [data-column="result"]')).toHaveText(
+  await expect(second.locator('tr[data-line="fc"] [data-part="result"]')).toHaveText(
     /^1\.59\d* kHz$/,
   );
 

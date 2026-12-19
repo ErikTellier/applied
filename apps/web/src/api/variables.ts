@@ -387,6 +387,8 @@ export interface VariableChange {
   /** A line of a variables page: its page or its section (a move, when changed), its own name. */
   home?: number;
   section?: number;
+  /** With `home`: one of the sections offered by a page that has none yet, made with the line. */
+  offered?: string;
   line?: string;
   /** Its cell as typed: a number with its unit, a colour, or a formula (an "=" first makes one). */
   input?: string;

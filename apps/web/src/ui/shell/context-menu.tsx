@@ -20,6 +20,7 @@ import { ListMenu, type MenuEntry } from '../list-menu.js';
 import { kindOfObject } from './layers-row.js';
 import { RemarkIcon } from '../remark-icons.js';
 import {
+  ConstantIcon,
   CopyLookIcon,
   CopyMenuIcon,
   CutMenuIcon,
@@ -71,6 +72,7 @@ export type ContextMenuEngine = Pick<
   | 'closeContextMenu'
   | 'focus'
   | 'addRemark'
+  | 'blocks'
 >;
 
 /**
@@ -224,6 +226,7 @@ function selectionEntries(
   const locked = state !== undefined && 'locked' in state && state.locked === true;
   const hidden = state !== undefined && 'hidden' in state && state.hidden === true;
   const orderable = engine.stackable();
+  const constants = engine.blocks.constantsIn();
   const order = (command: StackCommand, icon: ReactElement): MenuEntry => {
     const entry = ORDER_ENTRIES.find((one) => one.command === command);
 
@@ -289,6 +292,20 @@ function selectionEntries(
     item('Make a prefab', <PrefabMenuIcon />, 'Ctrl+Alt+K', () => {
       void engine.prefabs.make();
     }),
+    // The values and formulas of the selection kept on a variables page (docs/specs/formulas-for-people.md,
+    // item 51), offered when there are some
+    ...(constants.length === 0
+      ? []
+      : [
+          item(
+            constants.length === 1 ? 'Make it a constant' : 'Make them constants',
+            <ConstantIcon />,
+            '',
+            () => {
+              void engine.blocks.makeConstant(constants);
+            },
+          ),
+        ]),
     { kind: 'separator' },
     item('Delete', <DeleteMenuIcon />, 'Delete', engine.removeSelected, { danger: true }),
   ];

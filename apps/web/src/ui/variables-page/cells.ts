@@ -5,13 +5,10 @@
 import { FUNCTIONS } from './proposals.js';
 
 /** The columns of a section, in order. */
-export const COLUMNS = ['name', 'value', 'result', 'note'] as const;
+export const COLUMNS = ['name', 'value', 'note'] as const;
 
-/** A column: a page with cases has one a case in place of the value and the result. */
+/** A column: a page with cases has one a case in place of the value. */
 export type Column = (typeof COLUMNS)[number] | `case:${number}`;
-
-/** The columns a person types in: the result is calculated. */
-export const editable = (column: Column): boolean => column !== 'result';
 
 /** The columns of a page with cases, by their ids; COLUMNS without any. */
 export const columnsOf = (cases: readonly number[]): readonly Column[] =>
@@ -41,7 +38,7 @@ export interface Cursor {
  *          Tab, Home, End); back: Shift held with Tab; rows: how many rows the page has; columns:
  *          the page's
  * Returns: where it goes, within the page; undefined for a key that does not move it
- * Purpose: the arrows go between the cells, Tab to the next editable one and on to the next row
+ * Purpose: the arrows go between the cells, Tab to the next one and on to the next row
  */
 export function moveCursor(
   cursor: Cursor,
@@ -67,20 +64,16 @@ export function moveCursor(
     case 'End':
       return { row: cursor.row, column: last };
     case 'Tab': {
-      // The next cell one types in, past the result
       let { row: at, column } = cursor;
+      column += back ? -1 : 1;
 
-      do {
-        column += back ? -1 : 1;
-
-        if (column > last) {
-          column = 0;
-          at += 1;
-        } else if (column < 0) {
-          column = last;
-          at -= 1;
-        }
-      } while (!editable(columns[column] ?? 'result'));
+      if (column > last) {
+        column = 0;
+        at += 1;
+      } else if (column < 0) {
+        column = last;
+        at -= 1;
+      }
 
       return at < 0 || at >= rows ? cursor : { row: at, column };
     }
@@ -169,7 +162,12 @@ export function formulaTokens(formula: string): Token[] {
 
     if (/[0-9]/.test(c)) {
       afterNumber = true;
-    } else if (!/\s/.test(c) && c !== '·') {
+    } else if (
+      !/\s/.test(c) &&
+      c !== '·' &&
+      // "900 /min": a stroke that touches the word after it alone is its unit's
+      !(c === '/' && formula[at - 1] === ' ' && nameStart(formula[at + 1] ?? ''))
+    ) {
       afterNumber = false;
     }
 

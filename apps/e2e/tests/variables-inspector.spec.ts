@@ -93,6 +93,10 @@ async function boxes(region: number, count: number): Promise<number[]> {
 }
 
 async function open(page: Page, id: number): Promise<void> {
+  // What is seldom used, left open by its line "More"
+  await page.addInitScript(() => {
+    localStorage.setItem('applied.formula-more', 'open');
+  });
   // With the stats, for the page's hooks (the selection)
   await page.goto(`/?page=${String(id)}&stats`);
   // The page is loaded when one is first opened: the first time may take a while

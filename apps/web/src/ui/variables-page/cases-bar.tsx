@@ -19,7 +19,7 @@ const DOUBLE_MS = 220;
 /**
  * CasesBar
  *
- * Args:    page: the page's id; cases: its own; onStep: an action sent, one step of the history
+ * Args:    page: the page's id; cases: its own, shown once there are some; onStep: an action sent, one step of the history
  * Returns: the bar
  */
 export function CasesBar({
@@ -171,7 +171,7 @@ export function CasesBar({
 }
 
 // Columns side by side, one more at their end
-function CasesIcon(): ReactElement {
+export function CasesIcon(): ReactElement {
   return (
     <svg
       width="16"
