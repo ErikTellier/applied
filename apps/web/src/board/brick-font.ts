@@ -14,7 +14,15 @@ import { GlyphPages, PAGE_PX } from './glyph-pages.js';
 import { signedDistanceField } from './sdf.js';
 import { PAGE_STEP, type Glyph, type GlyphFont } from './text-glyphs.js';
 import type { Measure } from './text-layout.js';
-import { centredByMetrics, drawnFace, FACE_COUNT, faceFont, thinningOf } from './text-faces.js';
+import { loadMathFont } from './math-font.js';
+import {
+  centredByMetrics,
+  drawnFace,
+  FACE_COUNT,
+  faceFont,
+  MATH_FACE,
+  thinningOf,
+} from './text-faces.js';
 
 // The size a character is drawn at, in pixels, the margin around it, and the field's reach:
 // the field holds SDF_RADIUS × (1 - SDF_CUTOFF) pixels outside the outline, within the margin
@@ -24,6 +32,9 @@ const SDF_RADIUS = 8;
 const SDF_CUTOFF = 0.25;
 
 const FONT = faceFont(0, GLYPH_PX);
+
+// The texts' faces, and the formulas'
+const FACES = FACE_COUNT + 1;
 
 // The solid patch's side on the page, in pixels: a square filled, whose middle samples inside
 const SOLID_PX = 24;
@@ -61,7 +72,9 @@ export interface BrickFont extends GlyphFont {
  */
 export async function installBrickFont(): Promise<BrickFont> {
   // Inter 400 alone: nearly every text is in it, and it centres the lines of most faces
-  const faces = new FaceLoads((face) => document.fonts.load(faceFont(face, GLYPH_PX)));
+  const faces = new FaceLoads((face) =>
+    face === MATH_FACE ? loadMathFont() : document.fonts.load(faceFont(face, GLYPH_PX)),
+  );
   await faces.ask(0);
 
   const glyphCanvas = document.createElement('canvas');
@@ -74,12 +87,12 @@ export async function installBrickFont(): Promise<BrickFont> {
   glyphContext.font = FONT;
   const capHeight = glyphContext.measureText('H').actualBoundingBoxAscent / GLYPH_PX;
   // A face's glyphs and advances, by character; a face drawn by another has that one's
-  const glyphs = Array.from({ length: FACE_COUNT }, () => new Map<string, PagedGlyph>());
-  const advances = Array.from({ length: FACE_COUNT }, () => new Map<string, number>());
+  const glyphs = Array.from({ length: FACES }, () => new Map<string, PagedGlyph>());
+  const advances = Array.from({ length: FACES }, () => new Map<string, number>());
   // How far below a line's middle each face's baseline lies, twice, once asked
-  const centrings: (number | undefined)[] = Array.from({ length: FACE_COUNT }, () => undefined);
+  const centrings: (number | undefined)[] = Array.from({ length: FACES }, () => undefined);
   // The face that draws each, read at each character rather than worked out
-  const drawnBy = Uint8Array.from({ length: FACE_COUNT }, (_, face) => drawnFace(face));
+  const drawnBy = Uint8Array.from({ length: FACES }, (_, face) => drawnFace(face));
 
   // The solid patch: a square filled, its middle quarter read as the inside
   const solidCoverage = new Uint8ClampedArray(SOLID_CELL * SOLID_CELL);

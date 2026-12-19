@@ -5,6 +5,8 @@ import { useRef, useState, useSyncExternalStore, type ReactElement } from 'react
 import { withLocal, withPoints } from '../../api/typed-numbers.js';
 import type { Variable } from '../../api/variables.js';
 import type { BlockDesk } from '../../board/blocks.js';
+import { trialsOf } from '../../board/block-trials.js';
+import { entitle } from '../../board/box-titles.js';
 import { sliderEnds, steady, stepOf, type SliderEnds } from '../../board/slider-ends.js';
 import { boardVariables } from '../../board/variables.js';
 
@@ -71,7 +73,7 @@ function AddTitle({ desk, brick }: { desk: BlockDesk; brick: string }): ReactEle
     setTyped(undefined);
 
     if (kept && typed.trim() !== '') {
-      desk.entitle(brick, typed);
+      entitle(desk, brick, typed);
     }
   };
 
@@ -116,7 +118,7 @@ function ValueSlider({ desk, line }: { desk: BlockDesk; line: Variable }): React
 
   const release = (): void => {
     if (moved.current !== undefined) {
-      desk.give(line, given(moved.current), true);
+      trialsOf(desk).give(line, given(moved.current), true);
       moved.current = undefined;
       setAt(undefined);
     }
@@ -155,7 +157,7 @@ function ValueSlider({ desk, line }: { desk: BlockDesk; line: Variable }): React
           moved.current = value;
           setEnds(ends);
           setAt(value);
-          desk.give(line, given(value), false);
+          trialsOf(desk).give(line, given(value), false);
         }}
         onPointerUp={release}
         onKeyUp={release}

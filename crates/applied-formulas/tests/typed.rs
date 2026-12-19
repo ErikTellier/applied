@@ -380,3 +380,41 @@ fn a_test_is_told_by_its_text() {
         assert_eq!(typed::is_test(text), test, "{text}");
     }
 }
+
+#[test]
+fn a_new_line_typed_stays_where_it_is() {
+    let names = names();
+    let written = |text: &str| {
+        let formula = bind_typed(text, &names, &here(), false).expect("read");
+        let again = applied_formulas::Formula::read(&formula.stored()).expect("stored");
+        assert_eq!(again.breaks, formula.breaks, "{text}");
+        formula.write(&|id| names.spell(id, &here()).unwrap_or_default())
+    };
+    assert_eq!(written("(1 + 2)\n+ 3"), "1 + 2\n+ 3");
+    assert_eq!(
+        written("max(1;2) +\n 2x² \n- 4"),
+        "max(1, 2)\n+ 2 * x^2\n- 4"
+    );
+    assert_eq!(written("\n1 + 2\n"), "1 + 2");
+}
+
+#[test]
+fn the_letters_nobody_made_are_told() {
+    let names = names();
+    let unknown = |text: &str| {
+        applied_formulas::unknown(
+            &bind_typed(text, &names, &here(), false).expect("read"),
+            &names,
+            &here(),
+        )
+    };
+    // n, A, R_h and S are there; K has not been made, nor have the two others
+    assert_eq!(
+        unknown("1/n K R_h^(2/3) S^(1/2) + K T_0 + pi + Speed"),
+        ["K", "T_0", "Speed"]
+    );
+    assert_eq!(unknown("sum(2k; k = 1..Z)"), ["Z"]);
+    // A slip is not a new letter, nor is a name two lines have
+    assert!(unknown("Cabel * K").is_empty());
+    assert!(unknown("A + S").is_empty());
+}

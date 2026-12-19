@@ -24,6 +24,8 @@
 // read under its name, its results side by side. A section may be a calculation (docs/specs/formulas.md,
 // step 4), placed from its head; a copy of one is folded to its inputs and its results; a section may
 // show the project's prefabs.
+import { typedInput, apart, formulaOf } from '../../board/line-cells.js';
+import { rangeWords } from '../../api/line-lookups.js';
 import {
   type CSSProperties,
   useEffect,
@@ -39,12 +41,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { hexOf } from '@applied/contracts/brick';
-import {
-  rangeWords,
-  type LineResult,
-  type PageCase,
-  type VariableSection,
-} from '../../api/lines.js';
+import { waiting, type LineResult, type PageCase, type VariableSection } from '../../api/lines.js';
 import type { NotebookPage } from '../../api/notebook.js';
 import type { Prefab, PrefabList } from '../../api/prefabs.js';
 import type { Variable, VariableChange } from '../../api/variables.js';
@@ -53,12 +50,9 @@ import {
   boardCases,
   boardSections,
   inputOf,
-  typedInput,
   type LineActions,
   nameOf,
-  apart,
   fieldOf,
-  formulaOf,
 } from '../../board/lines.js';
 import { askedLine } from '../../board/variables-home.js';
 import { boardVariables } from '../../board/variables.js';
@@ -87,12 +81,14 @@ import {
   type Cursor,
 } from './cells.js';
 import { FormulaField } from './formula-field.js';
+import { SetView } from './set-formula.js';
+import { useDrawn, useSets } from './use-sets.js';
 import { usePagePointing, type PagePointing } from './page-pointing.js';
 import { choicesOf, type Choice } from './proposals.js';
 import { UnitField } from './unit-field.js';
 import { LineInspector, type LineInspectorProps } from './line-inspector.js';
 import { PageCheck } from './page-check.js';
-import { PlaceIcon, SectionPrefabs } from './section-prefabs.js';
+import { MoveToIcon, PlaceIcon, SectionPrefabs } from './section-prefabs.js';
 import './variables-page.css';
 
 /**
@@ -117,7 +113,7 @@ export interface VariablesPageProps {
   hand: {
     section: VariableSection | undefined;
     take: (section: VariableSection | undefined) => void;
-    takeLines: (lines: readonly Variable[]) => void;
+    takeLines: (lines: readonly Variable[], move: boolean) => void;
   };
   prefabs: {
     list: PrefabList | undefined;
@@ -310,6 +306,7 @@ export function VariablesPage({
     [names, read],
   );
   const pointing = usePagePointing(rows, names, editedId);
+  const sets = useSets(page.id, lines);
   const [trial, setTrial] = useState<Map<number, LineResult>>(new Map());
   // What the trial is of, so that a fault is only that of what is typed now; and whether one may be said
   const [trialOf, setTrialOf] = useState<string | undefined>(undefined);
@@ -333,6 +330,8 @@ export function VariablesPage({
   const [dragged, setDragged] = useState<
     { kind: 'line'; id: number } | { kind: 'section'; id: number } | undefined
   >(undefined);
+  // The first of the values to fill just made, until its row is there
+  const [toFill, setToFill] = useState<number | undefined>(undefined);
   const [adding, setAdding] = useState<readonly Adding[]>([]);
   // What is typed in the fields at the end of the sections, by draftKey
   const [drafts, setDrafts] = useState<ReadonlyMap<string, string>>(() => keptDrafts(page.id));
@@ -465,9 +464,15 @@ export function VariablesPage({
   // A change sent: what it refused said, the trial's results let go once it is kept
   const save = (change: Parameters<LineActions['save']>[0], what?: string): Promise<boolean> =>
     actions.save(change).then(
-      () => {
+      ([first]) => {
         setNotice(undefined);
         setTrial(new Map());
+
+        // The letters of a formula made values to fill: the keyboard goes to the first
+        if (first !== undefined) {
+          setToFill(first);
+        }
+
         return true;
       },
       (error: unknown) => {
@@ -513,27 +518,29 @@ export function VariablesPage({
     }
 
     const place = typeof section === 'string' ? { home: page.id, offered: section } : { section };
-    void save({ lines: [{ ...place, text }] }, `"${text}" was not added`).then((kept) => {
-      setAdding((before) => before.filter((line) => line.key !== key));
-      // The field typed in stays in sight under the lines it added
-      requestAnimationFrame(() => {
-        const field = document.activeElement;
+    void save({ lines: [{ ...place, text }], fill: true }, `"${text}" was not added`).then(
+      (kept) => {
+        setAdding((before) => before.filter((line) => line.key !== key));
+        // The field typed in stays in sight under the lines it added
+        requestAnimationFrame(() => {
+          const field = document.activeElement;
 
-        if (field instanceof HTMLElement && field.closest('.vp-add')) {
-          field.scrollIntoView({ block: 'nearest' });
+          if (field instanceof HTMLElement && field.closest('.vp-add')) {
+            field.scrollIntoView({ block: 'nearest' });
+          }
+        });
+
+        if (!kept) {
+          // The field it was typed in, or its section's when the page has it now
+          const shown =
+            boardSections.all().find((one) => one.page === page.id && one.title === section)?.id ??
+            section;
+          setDrafts((before) =>
+            before.get(draftKey(shown)) ? before : new Map(before).set(draftKey(shown), text),
+          );
         }
-      });
-
-      if (!kept) {
-        // The field it was typed in, or its section's when the page has it now
-        const shown =
-          boardSections.all().find((one) => one.page === page.id && one.title === section)?.id ??
-          section;
-        setDrafts((before) =>
-          before.get(draftKey(shown)) ? before : new Map(before).set(draftKey(shown), text),
-        );
-      }
-    });
+      },
+    );
   };
 
   // What is typed tried, its results shown before it is kept
@@ -590,7 +597,32 @@ export function VariablesPage({
       unit,
       typedOver: typed !== undefined,
     });
+
+    // Set as on paper at once, not from the first key
+    if (value && typed === undefined && text.startsWith('=')) {
+      tryInput(line.id, text, caseOf(column));
+    }
   };
+
+  useEffect(() => {
+    const row = toFill === undefined ? -1 : rows.findIndex(({ line }) => line.id === toFill);
+
+    if (row < 0) {
+      return undefined;
+    }
+
+    const asked = requestAnimationFrame(() => {
+      setToFill(undefined);
+      setCursor({ row, column: 1 });
+      setAnchor(undefined);
+      startEdit(row, columns[1] ?? 'value');
+    });
+    return () => {
+      cancelAnimationFrame(asked);
+    };
+    // Once its row is there
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, toFill]);
 
   // The cell being changed kept, the cursor moved after it when asked; left: the keyboard is elsewhere, and
   // stays there
@@ -653,7 +685,7 @@ export function VariablesPage({
             : undefined;
 
     if (change) {
-      void save({ lines: [change] });
+      void save({ lines: [change], fill: true });
     } else {
       setTrial(new Map());
     }
@@ -899,18 +931,23 @@ export function VariablesPage({
           );
         });
 
-  // "Put on the whiteboard" (docs/specs/formulas-for-people.md, item 51)
-  const putEntry = (some: readonly Variable[]): MenuEntry => {
-    const moved = movable(some);
-    return {
+  // "Put on the whiteboard", the lines staying here, and "Move to the whiteboard" (docs/specs/
+  // formulas-for-people.md, item 51)
+  const putEntries = (some: readonly Variable[]): MenuEntry[] => {
+    const put = movable(some);
+    const entry = (label: string, icon: ReactElement, move: boolean): MenuEntry => ({
       kind: 'item',
-      label: 'Put on the whiteboard',
-      icon: <PlaceIcon />,
-      disabled: moved.length === 0,
+      label,
+      icon,
+      disabled: put.length === 0,
       onPick: () => {
-        hand.takeLines(moved);
+        hand.takeLines(put, move);
       },
-    };
+    });
+    return [
+      entry('Put on the whiteboard', <PlaceIcon />, false),
+      entry('Move to the whiteboard', <MoveToIcon />, true),
+    ];
   };
 
   const sectionEntries = (section: VariableSection): MenuEntry[] => {
@@ -927,7 +964,7 @@ export function VariablesPage({
       ...(isCopy
         ? []
         : [
-            putEntry((bySection.get(section.id) ?? []).map(({ line }) => line)),
+            ...putEntries((bySection.get(section.id) ?? []).map(({ line }) => line)),
             { kind: 'separator' } as const,
             {
               kind: 'item',
@@ -1118,7 +1155,7 @@ export function VariablesPage({
                   ...under(event.currentTarget),
                   label: page.title,
                   entries: [
-                    putEntry(rows.map(({ line }) => line)),
+                    ...putEntries(rows.map(({ line }) => line)),
                     {
                       kind: 'item',
                       label: 'Compare cases',
@@ -1161,6 +1198,8 @@ export function VariablesPage({
                   </ul>
                 )}
                 <AddLine
+                  trial={actions.trial}
+                  page={page.id}
                   key={String(taken === draftKey(title))}
                   choices={choices}
                   names={names}
@@ -1423,7 +1462,7 @@ export function VariablesPage({
                               y: event.clientY,
                               label: nameOf(line),
                               entries: [
-                                putEntry(chosen),
+                                ...putEntries(chosen),
                                 { kind: 'separator' },
                                 {
                                   kind: 'item',
@@ -1538,6 +1577,7 @@ export function VariablesPage({
                                             ),
                                           }
                                         : {})}
+                                      drawn={calculates ? trial.get(line.id) : undefined}
                                       result={
                                         trialOf === typedInput(line, edit.text, edit.unit)
                                           ? trial.get(line.id)
@@ -1618,6 +1658,7 @@ export function VariablesPage({
                                   <CellView
                                     column={column}
                                     line={line}
+                                    set={sets.get(line.id)}
                                     of={cases.find((one) => one.id === caseOf(column))}
                                     withCases={cases.length > 0}
                                     result={resultIn(line, column, cases, trial, trialIn)}
@@ -1656,6 +1697,8 @@ export function VariablesPage({
                     >
                       <td colSpan={columns.length}>
                         <AddLine
+                          trial={actions.trial}
+                          page={page.id}
                           key={String(taken === draftKey(section.id))}
                           choices={choices}
                           names={names}
@@ -1736,7 +1779,7 @@ export function VariablesPage({
                 movable([shown ?? current.line]).length === 0
                   ? undefined
                   : () => {
-                      hand.takeLines([shown ?? current.line]);
+                      hand.takeLines([shown ?? current.line], false);
                     }
               }
             />
@@ -1842,7 +1885,7 @@ function resultIn(
 /**
  * AddLine
  *
- * Args:    choices: the names proposed, names: those a formula may read; pointing: the page pointed at from
+ * Args:    trial, page: what it is tried with as it is typed; choices: the names proposed, names: those a formula may read; pointing: the page pointed at from
  *          it, from the row it comes after; onTyping: what it holds while the keyboard is in it; value: what the field holds (kept by the page, so that it
  * *          outlives the field: one offered goes on in the section it makes); onChange: each key;
  *          onAdd: the line typed, taken; label: what a reader names the field; hint: what it says while empty; onFocusOut: Escape
@@ -1851,6 +1894,8 @@ function resultIn(
  *          takes the line at once, empties the field and stays in it
  */
 function AddLine({
+  trial,
+  page,
   choices,
   names,
   pointing,
@@ -1864,6 +1909,8 @@ function AddLine({
   onFocusOut,
   autoFocus,
 }: {
+  trial: LineActions['trial'];
+  page: number;
   choices: readonly Choice[];
   names: ReadonlyMap<string, Variable>;
   pointing: PagePointing;
@@ -1877,6 +1924,8 @@ function AddLine({
   onFocusOut: (text: string) => void;
   autoFocus?: boolean | undefined;
 }): ReactElement {
+  const drawn = useDrawn(value, trial, page);
+
   return (
     <FormulaField
       className="vp-add"
@@ -1889,6 +1938,7 @@ function AddLine({
       selectOnFocus={false}
       handleRef={pointing.handleRef}
       onPoint={pointing.onPoint(row)}
+      drawn={drawn}
       {...(value.includes('=')
         ? {
             pieces: inked(value, names).map(({ text, rank }) => ({
@@ -1932,7 +1982,7 @@ function AddingView({ text }: { text: string }): ReactElement {
 /**
  * CellView
  *
- * Args:    column: the cell's; line: its line; of: the case of the column; withCases: whether the page has
+ * Args:    column: the cell's; line: its line; set: its formula as on paper, once it is there; of: the case of the column; withCases: whether the page has
  *          some, a formula being then read under its name; result: its result, tried or kept; waits:
  *          whether a formula is being typed, whose faults are not said yet; tried: whether it is this line's
  * Returns: what the cell shows when it is not being changed
@@ -1940,6 +1990,7 @@ function AddingView({ text }: { text: string }): ReactElement {
 function CellView({
   column,
   line,
+  set,
   of,
   withCases,
   result,
@@ -1948,6 +1999,7 @@ function CellView({
 }: {
   column: Column;
   line: Variable;
+  set: string | undefined;
   of: PageCase | undefined;
   withCases: boolean;
   result: LineResult | undefined;
@@ -1959,7 +2011,9 @@ function CellView({
       return (
         <>
           <span className="vp-name-text">{nameOf(line)}</span>
-          {withCases && line.formula !== undefined && <FormulaText formula={formulaOf(line)} />}
+          {withCases && line.formula !== undefined && (
+            <FormulaText formula={formulaOf(line)} set={set} />
+          )}
         </>
       );
     case 'note':
@@ -1967,7 +2021,7 @@ function CellView({
     case 'value':
       return (
         <span className="vp-valued">
-          <ValueView line={line} />
+          <ValueView line={line} set={set} />
           <ResultView line={line} result={result} waits={waits} tried={tried} />
         </span>
       );
@@ -1981,8 +2035,19 @@ function CellView({
   }
 }
 
-// A formula, its names in blue
-function FormulaText({ formula }: { formula: string }): ReactElement {
+// The size of a formula set in a cell, in CSS pixels
+const CELL_SET_PX = 16;
+
+// A formula as on paper, its line typed on hover; until it is there, that line with its names in blue
+function FormulaText({ formula, set }: { formula: string; set: string | undefined }): ReactElement {
+  if (set !== undefined) {
+    return (
+      <span className="vp-formula vp-set" title={formula}>
+        <SetView set={set} typed={formula} size={CELL_SET_PX} />
+      </span>
+    );
+  }
+
   return (
     <span className="vp-formula">
       {formulaTokens(formula).map((token, at) =>
@@ -1999,7 +2064,23 @@ function FormulaText({ formula }: { formula: string }): ReactElement {
 }
 
 // A line's value or formula; input: its value in a case, as its cell takes it
-function ValueView({ line, input }: { line: Variable; input?: string | undefined }): ReactElement {
+function ValueView({
+  line,
+  input,
+  set,
+}: {
+  line: Variable;
+  input?: string | undefined;
+  set?: string | undefined;
+}): ReactElement {
+  if (line.empty === true && !input) {
+    return (
+      <span className="vp-given">
+        <span className="vp-box vp-empty">To fill</span>
+      </span>
+    );
+  }
+
   if (line.kind === 'colour') {
     return (
       <span className="vp-colour">
@@ -2031,7 +2112,7 @@ function ValueView({ line, input }: { line: Variable; input?: string | undefined
   }
 
   if (line.formula !== undefined) {
-    return <FormulaText formula={`= ${formulaOf(line)}`} />;
+    return <FormulaText formula={`= ${formulaOf(line)}`} set={set} />;
   }
 
   const [number = '0', ...unit] = (input ?? inputOf(line)).split(' ');
@@ -2071,17 +2152,18 @@ function ResultWords({
   waits: boolean;
   tried: boolean;
 }): ReactElement | null {
-  if (!result || (line.kind !== 'number' && line.kind !== 'test')) {
+  if (!result || result.written || (line.kind !== 'number' && line.kind !== 'test')) {
     return null;
   }
 
   if (result.error !== undefined) {
-    if (waits) {
+    // A value to fill says it in its own box
+    if (waits || result.empty) {
       return null;
     }
 
-    return result.unfinished ? (
-      <span className="vp-muted">To finish</span>
+    return waiting(result) ? (
+      <span className="vp-muted">{result.unfinished ? 'To finish' : result.error}</span>
     ) : (
       <span className="vp-error">{result.error}</span>
     );

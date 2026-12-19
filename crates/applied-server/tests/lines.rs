@@ -565,6 +565,20 @@ fn a_thousand_lines_are_set_and_changed_quickly() {
         .await;
         let changed = started.elapsed();
         eprintln!("1000 lines: made in {made:?}, a change in {changed:?}");
+
+        // A key typed in a formula of that page: read, tried and laid out (docs/specs/formulas-for-people.md)
+        let key = json!({ "lines": [{ "id": line(&answer, "x500")["id"], "fill": true,
+                                      "input": "= 1/x499 A R_h^(2/3) S^(1/2)" }] });
+        let mut keys: Vec<f64> = Vec::new();
+        for _ in 0..21 {
+            let started = std::time::Instant::now();
+            let tried = send_json(&app, "POST", "/v1/variables/trial", &key).await;
+            keys.push(started.elapsed().as_secs_f64() * 1000.0);
+            assert_eq!(tried.status, StatusCode::OK, "{:?}", tried.json());
+        }
+        keys.sort_by(f64::total_cmp);
+        eprintln!("1000 lines: a key in {:.1} ms, the middle of 21", keys[10]);
+        assert!(keys[10] < 200.0, "{keys:?}");
         assert!(line(&answer, "x999")["result"]["text"].is_string());
         // Generous, for a debug build: the figures are printed for the record
         assert!(changed.as_millis() < 3000, "{changed:?}");

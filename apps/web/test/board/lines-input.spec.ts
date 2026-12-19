@@ -1,8 +1,8 @@
 // What a value's cell sends when something is typed over it (docs/specs/variables-pages.md,
 // item 3): a number typed alone over a given value keeps that value's unit.
+import { typedInput } from '../../src/board/line-cells.js';
 import { describe, expect, it } from 'vitest';
 import type { Variable } from '../../src/api/variables.js';
-import { typedInput } from '../../src/board/lines.js';
 
 const capacitor: Variable = {
   id: 1,

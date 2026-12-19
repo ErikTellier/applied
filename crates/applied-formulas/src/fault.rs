@@ -60,6 +60,33 @@ pub enum Fault {
     Waits(i64),
     /// A line read that is no more.
     Deleted(i64),
+    /// A value nobody has filled yet.
+    Empty,
+    /// A formula only written, which has no value (docs/specs/formulas-for-people.md, item 31).
+    Written,
+    /// Letters nobody has made, while a formula is typed: they become values to fill (item 16).
+    Letters(Vec<String>),
+}
+
+// The most names a wait tells
+const TOLD: usize = 4;
+
+/// listed
+///
+/// Args:    names: those of several lines
+/// Returns: them as a sentence says them: "A, R_h and S", the first ones alone when they are many
+pub fn listed(names: &[String]) -> String {
+    let (told, last) = match names {
+        [] => return String::new(),
+        [one] => return one.clone(),
+        [told @ .., last] if names.len() <= TOLD => (told, last.clone()),
+        _ => (
+            &names[..TOLD - 1],
+            format!("{} others", names.len() - TOLD + 1),
+        ),
+    };
+
+    format!("{} and {last}", told.join(", "))
 }
 
 impl Fault {
@@ -104,6 +131,9 @@ impl Fault {
             }
             Fault::Waits(id) => format!("Waits for {}", name(*id)),
             Fault::Deleted(id) => format!("{} was deleted", name(*id)),
+            Fault::Empty => "To fill".to_owned(),
+            Fault::Written => "Only written".to_owned(),
+            Fault::Letters(names) => format!("Waits for {}", listed(names)),
         }
     }
 

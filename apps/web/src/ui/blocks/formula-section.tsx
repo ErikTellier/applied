@@ -8,6 +8,9 @@ import { SHOWN_FORMULA, SHOWN_NAME, SHOWN_RESULT } from '../../api/blocks.js';
 import type { NotebookPage } from '../../api/notebook.js';
 import type { LineBlock, Variable } from '../../api/variables.js';
 import type { BlockDesk } from '../../board/blocks.js';
+import { mayBeConstant } from '../../board/block-pointing.js';
+import { trialsOf } from '../../board/block-trials.js';
+import { entitle } from '../../board/box-titles.js';
 import { namesOn } from '../../board/formula-names.js';
 import { isArrowKey } from '../../board/arrows.js';
 import { boardArrows, boardSections, fieldOf, nameOf } from '../../board/lines.js';
@@ -76,7 +79,7 @@ export function FormulaSection(props: FormulaSectionProps): ReactElement | null 
         placeholder="None"
         tip="What formulas read it by"
         set={(text) => {
-          desk.entitle(key, text);
+          entitle(desk, key, text);
         }}
       />
     </section>
@@ -198,6 +201,17 @@ function Shown({
     />
   );
 
+  // What has no value shows its formula alone (docs/specs/formulas-for-people.md, item 31)
+  const onlyWritten = (
+    <Switch
+      label="Only written"
+      value={line.written === true}
+      set={(on) => {
+        desk.writeOnly(brick, on);
+      }}
+    />
+  );
+
   return (
     <>
       <section className="line-inspector-section" aria-label={kindWords(line)}>
@@ -208,10 +222,11 @@ function Shown({
           value={fieldOf(line)}
           choices={choices}
           set={(input) => {
-            void desk.set([{ key: brick, change: { input } }]);
+            void desk.set([{ key: brick, change: { input } }], { fill: true });
           }}
         />
         {calculated && <Result result={line.result} name={name} onGo={go} />}
+        {line.written === true && onlyWritten}
         {calculated && (line.result?.units === true || line.loose === true) && (
           <button
             type="button"
@@ -223,7 +238,7 @@ function Shown({
             {line.loose === true ? 'Without units ✕' : 'Calculate without units'}
           </button>
         )}
-        {calculated && line.kind === 'number' && (
+        {calculated && line.kind === 'number' && line.written !== true && (
           <ShownIn
             key={`unit-${line.unit ?? ''}`}
             unit={line.unit}
@@ -234,7 +249,7 @@ function Shown({
           />
         )}
       </section>
-      {desk.mayBeConstant(brick) && (
+      {mayBeConstant(desk, brick) && (
         <section className="line-inspector-section" aria-label="Place">
           <button
             type="button"
@@ -255,6 +270,7 @@ function Shown({
         {block.plain !== true && (
           <section className="line-inspector-section" aria-label="Shown in the block">
             <h3>Shown in the block</h3>
+            {calculated && line.written !== true && onlyWritten}
             {desk.titleIn(brick) !== '' && (
               <Switch
                 label="Title"
@@ -262,22 +278,24 @@ function Shown({
                 set={part(SHOWN_NAME)}
               />
             )}
-            {calculated && (
+            {calculated && line.written !== true && (
               <Switch
                 label="Formula"
                 value={(block.shown & SHOWN_FORMULA) !== 0}
                 set={part(SHOWN_FORMULA)}
               />
             )}
-            <Switch
-              label={calculated ? 'Result' : 'Value'}
-              value={(block.shown & SHOWN_RESULT) !== 0}
-              set={part(SHOWN_RESULT)}
-            />
+            {line.written !== true && (
+              <Switch
+                label={calculated ? 'Result' : 'Value'}
+                value={(block.shown & SHOWN_RESULT) !== 0}
+                set={part(SHOWN_RESULT)}
+              />
+            )}
           </section>
         )}
         {line.tolerance === undefined && tolerance}
-        {!simplified && line.kind === 'number' && calculated && (
+        {!simplified && line.kind === 'number' && calculated && line.written !== true && (
           <FindValue
             line={line}
             known={known}
@@ -285,7 +303,7 @@ function Shown({
               const changed = boardVariables.byId(id);
 
               if (changed) {
-                desk.give(changed, input, true);
+                trialsOf(desk).give(changed, input, true);
               }
             }}
           />
@@ -299,7 +317,7 @@ function Shown({
               const changed = boardVariables.byId(id);
 
               if (changed) {
-                desk.give(changed, input, final);
+                trialsOf(desk).give(changed, input, final);
               }
             }}
           />

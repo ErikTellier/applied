@@ -841,6 +841,50 @@
     "plain": "Cable machines\n= ceil(Cables / 180 per min)\n3 machines"
   },
   {
+    "name": "a formula set",
+    "text": "QQ = 2\n2",
+    "lines": [
+      {
+        "kind": 7,
+        "bold": false,
+        "underline": false,
+        "strike": false,
+        "italic": false,
+        "mono": false,
+        "text": "Q = 2",
+        "set": "Q"
+      },
+      {
+        "kind": 6,
+        "bold": false,
+        "underline": false,
+        "strike": false,
+        "italic": false,
+        "mono": false,
+        "text": "2"
+      }
+    ],
+    "written": "QQ = 2\n2",
+    "plain": "Q = 2\n2"
+  },
+  {
+    "name": "a formula without its places",
+    "text": "Q = 2",
+    "lines": [
+      {
+        "kind": 7,
+        "bold": false,
+        "underline": false,
+        "strike": false,
+        "italic": false,
+        "mono": false,
+        "text": "Q = 2"
+      }
+    ],
+    "written": "Q = 2",
+    "plain": "Q = 2"
+  },
+  {
     "name": "a block named as a wrapper is",
     "text": "_x_\n",
     "lines": [

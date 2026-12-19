@@ -10,6 +10,7 @@
 // (list-menu.tsx): its keyboard, its submenus, kept inside the window, the browser's own menu
 // never shown over it.
 import type { ReactElement } from 'react';
+import { constantsIn } from '../../board/block-pointing.js';
 import type { BoardEngine } from '../../board/board-engine.js';
 import type { ShownInspector } from '../../board/inspector-state.js';
 import type { ContextMenuAt } from '../../board/shell-store.js';
@@ -226,7 +227,7 @@ function selectionEntries(
   const locked = state !== undefined && 'locked' in state && state.locked === true;
   const hidden = state !== undefined && 'hidden' in state && state.hidden === true;
   const orderable = engine.stackable();
-  const constants = engine.blocks.constantsIn();
+  const constants = constantsIn(engine.blocks);
   const order = (command: StackCommand, icon: ReactElement): MenuEntry => {
     const entry = ORDER_ENTRIES.find((one) => one.command === command);
 

@@ -68,6 +68,7 @@ pub fn read_variables_tool(connection: &Connection) -> ToolResult {
                     }
 
                     let result = engine.result(variable.id);
+                    let written = result.get("written").is_some();
 
                     for (from, to) in [
                         ("text", "result"),
@@ -75,7 +76,7 @@ pub fn read_variables_tool(connection: &Connection) -> ToolResult {
                         ("range", "range"),
                         ("worst", "worst"),
                     ] {
-                        if let Some(told) = result.get(from) {
+                        if !written && let Some(told) = result.get(from) {
                             record.insert(to.into(), told.clone());
                         }
                     }
@@ -233,6 +234,7 @@ pub fn set_variables_tool(connection: &Connection, args: &Value) -> ToolResult {
         for field in [
             "dark",
             "formula",
+            "written",
             "unit",
             "tolerance",
             "note",
@@ -262,12 +264,20 @@ pub fn set_variables_tool(connection: &Connection, args: &Value) -> ToolResult {
     // The errors made, told at once so that they are corrected
     let engine = crate::lines::Engine::load(connection)?;
     let mut errors = Vec::new();
+    // Each formula as it was read, so that a mistake is seen
+    let mut formulas = serde_json::Map::new();
 
     for name in made.iter().chain(&changed) {
-        if let Some(variable) = variable_in(connection, page, name)?
-            && let Some(error) = engine.result(variable.id).get("error")
-        {
+        let Some(variable) = variable_in(connection, page, name)? else {
+            continue;
+        };
+
+        if let Some(error) = engine.result(variable.id).get("error") {
             errors.push(json!({ "name": name, "error": error }));
+        }
+
+        if let Some(formula) = engine.formula_text(variable.id) {
+            formulas.insert(name.clone(), json!(formula));
         }
     }
 
@@ -276,6 +286,7 @@ pub fn set_variables_tool(connection: &Connection, args: &Value) -> ToolResult {
         "changed": changed,
         "deleted": deleted,
         "followed": done.seq > 0,
+        "formulas": formulas,
         "errors": errors,
     }))
 }

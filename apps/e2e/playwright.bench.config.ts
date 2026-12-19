@@ -13,6 +13,7 @@ import {
   BENCH_LOOKS,
   BENCH_BORDERS,
   BENCH_LARGE,
+  BENCH_FORMULAS,
   BENCH_LINES,
   BENCH_SHADOWS,
   BENCH_STROKES,
@@ -62,5 +63,6 @@ export default defineConfig({
     ...serversOf(BENCH_STYLES),
     ...serversOf(BENCH_BLURS),
     ...serversOf(BENCH_LINES),
+    ...serversOf(BENCH_FORMULAS),
   ],
 });

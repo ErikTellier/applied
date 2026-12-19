@@ -196,6 +196,33 @@ impl Sheet {
         given
     }
 
+    /// empties
+    ///
+    /// Args:    id: a line
+    /// Returns: the values nobody has filled that it waits for, near or far, in the order of their ids
+    pub fn empties(&self, id: i64) -> Vec<i64> {
+        let mut seen = IdSet::default();
+        let mut stack = vec![id];
+        let mut empties = Vec::new();
+
+        while let Some(id) = stack.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+
+            if let Some((line, reads)) = self.lines.get(&id).map(Arc::as_ref) {
+                if line.given == Given::Fault(Fault::Empty) {
+                    empties.push(id);
+                }
+
+                stack.extend(reads.iter().copied());
+            }
+        }
+
+        empties.sort_unstable();
+        empties
+    }
+
     /// The outcome of a line, once calculated.
     pub fn outcome(&self, id: i64) -> Option<&Outcome> {
         self.outcomes.get(&id)

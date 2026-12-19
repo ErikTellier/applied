@@ -1,7 +1,8 @@
 // The agents' formulas (docs/specs/formulas.md, items 43 to 45): `name` with `formula` or `value` on a
 // block, `calculation` with `inputs` to place a copy of one, `formula` and `inputs` on an arrow, in
 // edit_whiteboard and draw_diagram; what calculates, in read_whiteboard; and find_value, which changes
-// nothing.
+// nothing. `written` makes a formula only written, and each formula is given back as it was read
+// (docs/specs/formulas-for-people.md, item 45).
 //
 // The tools themselves know bricks and arrows alone: these fields are taken out before they run, and set on
 // what they made or changed after, in the same step of the journal, undone with it.
@@ -29,7 +30,14 @@ struct Asked {
 }
 
 // The fields taken out
-const FIELDS: [&str; 5] = ["formula", "value", "calculation", "inputs", "unit"];
+const FIELDS: [&str; 6] = [
+    "formula",
+    "value",
+    "calculation",
+    "inputs",
+    "unit",
+    "written",
+];
 
 // The key given to an add without one, taken out of the answer (as variables.rs does)
 const MADE_KEY: &str = "__formula_";
@@ -166,7 +174,8 @@ fn calculation_of(connection: &Connection, named: &Value) -> Result<i64, ToolErr
 /// Args:    connection: in the step's transaction; tool: "edit_whiteboard" or "draw_diagram"; args: its
 ///          arguments; run: the tool
 /// Returns: the tool's answer, the formulas, the values and the calculations it named set on what it made
-///          or changed, with `results` (what each gives) and `errors` (those that give nothing, in words)
+///          or changed, with `formulas` (each as it was read), `results` (what each gives) and `errors`
+///          (those that give nothing, in words)
 pub fn with_formulas(
     connection: &Connection,
     tool: &str,
@@ -247,11 +256,14 @@ pub fn with_formulas(
 
         if let Some(named) = one.fields.get("calculation") {
             entry["calculation"] = json!(calculation_of(connection, named).map_err(at)?);
+        } else if one.fields.get("value") == Some(&json!("")) {
+            // Left for the person to fill
+            entry["empty"] = json!(true);
         } else if let Some(input) = input {
             entry["input"] = json!(input);
         }
 
-        for field in ["name", "inputs", "unit"] {
+        for field in ["name", "inputs", "unit", "written"] {
             if let Some(value) = one.fields.get(field) {
                 entry[field] = value.clone();
             }
@@ -494,6 +506,7 @@ fn tell(
     answer: &mut Value,
 ) -> Result<(), ToolError> {
     let lines = Lines::read(connection)?;
+    let mut formulas = Map::new();
     let mut results = Map::new();
     let mut errors = Vec::new();
 
@@ -502,7 +515,9 @@ fn tell(
         let mut push = |name: String, result: &Value| {
             if let Some(error) = result.get("error") {
                 errors.push(json!({ "at": key, "name": name, "error": error }));
-            } else if let Some(text) = result.get("text") {
+            } else if result.get("written").is_none()
+                && let Some(text) = result.get("text")
+            {
                 results.insert(name, text.clone());
             }
         };
@@ -522,12 +537,18 @@ fn tell(
             }
         } else {
             for line in lines.variables.iter().filter(|line| shows(line, &id)) {
-                push(
-                    line["line"].as_str().unwrap_or("").to_owned(),
-                    &line["result"],
-                );
+                let name = line["line"].as_str().unwrap_or("").to_owned();
+                push(name.clone(), &line["result"]);
+
+                if let Some(formula) = line["formula"].as_str() {
+                    formulas.insert(name, json!(formula));
+                }
             }
         }
+    }
+
+    if !formulas.is_empty() {
+        answer["formulas"] = json!(formulas);
     }
 
     if !results.is_empty() {
@@ -554,6 +575,12 @@ fn said(line: &Value) -> Value {
         said["value"] = line["input"].clone();
     }
 
+    // Only written: it has no result to tell
+    if line["result"].get("written").is_some() {
+        said["written"] = json!(true);
+        return said;
+    }
+
     for (from, to) in [
         ("text", "result"),
         ("error", "error"),
@@ -572,7 +599,7 @@ fn said(line: &Value) -> Value {
 ///
 /// Args:    connection; answer: read_whiteboard's
 /// Returns: it, each block that calculates with its text as it reads and `calculates` (`{ name, formula? |
-///          value?, result? | error? }`, or a copy's `{ name, calculation, inputs, results }`), and each
+///          value?, result? | error? | written? }`, or a copy's `{ name, calculation, inputs, results }`), and each
 ///          arrow that carries a value with it (`carries`)
 pub fn told_of_lines(connection: &Connection, mut answer: Value) -> ToolResult {
     if !crate::blocks::any(connection)? {

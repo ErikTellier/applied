@@ -4,7 +4,7 @@
 // gives. Nothing is changed until one is used. The server looks for them, with the engine that calculates
 // the page.
 import { useRef, useState, type ReactElement } from 'react';
-import { findValue, type Found, type FoundValues } from '../../api/lines.js';
+import { findValue, type Found, type FoundValues } from '../../api/line-lookups.js';
 import type { Variable } from '../../api/variables.js';
 import { inputOf, nameOf } from '../../board/lines.js';
 import { dependsOn } from './line-deps.js';

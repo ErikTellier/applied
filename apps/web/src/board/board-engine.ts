@@ -4695,7 +4695,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     },
   });
   // Bricks drawn without a step of their own, for an action that keeps its step whole
-  const drawOutside = (made: readonly BrickFields[]): string[] | undefined => {
+  const drawOutside = (made: readonly BrickFields[], select = true): string[] | undefined => {
     const refs = made.map(() => nextRef());
 
     try {
@@ -4710,7 +4710,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return undefined;
     }
 
-    selection.selectOnly(refs);
+    if (select) {
+      selection.selectOnly(refs);
+    }
+
     return refs;
   };
   const blocks = new BlockDesk({
@@ -4779,6 +4782,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       const first = newBrick(at, at, false);
       return drawOutside(places.map(({ x, y }) => ({ ...first, x: first.x + x, y: first.y + y })));
     },
+    drawAt: (places) =>
+      drawOutside(
+        places.map(({ x, y }) => ({ ...newBrick({ x, y }, { x, y }, false), x, y })),
+        false,
+      ),
     erase: (keys) => {
       const there = keys
         .map((key) => editor.keyNow(key))
@@ -4860,7 +4868,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         }
       }
     },
-    saveLine: (change) => lines.save({ lines: [change] }),
+    saveLine: async (change) => {
+      await lines.save({ lines: [change] });
+    },
     notice: (message) => {
       renderer.uploads.notice(message);
     },

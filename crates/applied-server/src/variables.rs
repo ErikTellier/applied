@@ -172,13 +172,15 @@ pub struct Variable {
     /// is calculated without units (docs/specs/formulas-for-people.md, step 2)
     pub title: Option<String>,
     pub loose: bool,
+    /// Whether its formula is only written, without a value (step 4 of the same)
+    pub written: bool,
 }
 
 const VARIABLE_COLUMNS: &str = "variable.id, variable.name, variable.kind, variable.colour,
     colour.rgba, variable.dark, variable.number, variable.style, variable.ord, variable.page,
     variable.home, variable.section, variable.formula, variable.unit, variable.note,
     variable.tolerance, variable.result_unit, variable.source, variable.part, variable.given,
-    variable.per_arrow, variable.title, variable.loose";
+    variable.per_arrow, variable.title, variable.loose, variable.written";
 
 fn variable_of(row: &rusqlite::Row) -> rusqlite::Result<Variable> {
     let style: Option<String> = row.get(7)?;
@@ -198,7 +200,10 @@ fn variable_of(row: &rusqlite::Row) -> rusqlite::Result<Variable> {
         page: row.get(9)?,
         home: row.get(10)?,
         section: row.get(11)?,
-        formula: row.get(12)?,
+        // An empty one is a value to fill
+        formula: row
+            .get::<_, Option<String>>(12)?
+            .filter(|formula| !formula.is_empty()),
         unit: row.get(13)?,
         note: row.get(14)?,
         tolerance: row.get(15)?,
@@ -209,6 +214,7 @@ fn variable_of(row: &rusqlite::Row) -> rusqlite::Result<Variable> {
         per_arrow: row.get(20)?,
         title: row.get(21)?,
         loose: row.get(22)?,
+        written: row.get(23)?,
     })
 }
 
@@ -232,6 +238,7 @@ impl Variable {
                 value["value"] = json!(hex_of(self.rgba.unwrap_or(0xff)));
                 value["dark"] = self.dark.map_or(Value::Null, |dark| json!(hex_of(dark)));
             }
+            KIND_NUMBER if self.empty() => value["value"] = Value::Null,
             KIND_NUMBER => value["value"] = json!(self.number.unwrap_or(0.0)),
             KIND_TEST => value["value"] = Value::Null,
             _ => value["value"] = self.style.map_or(Value::Null, TextStyle::json),
@@ -282,6 +289,14 @@ impl Variable {
             value["loose"] = json!(true);
         }
 
+        if self.written {
+            value["written"] = json!(true);
+        }
+
+        if self.empty() {
+            value["empty"] = json!(true);
+        }
+
         value
     }
 
@@ -315,6 +330,7 @@ impl Variable {
 
                 format!("= {shown}")
             }
+            (KIND_NUMBER, None) if self.empty() => String::new(),
             (KIND_NUMBER, None) => {
                 let number = self.number.unwrap_or(0.0);
                 match &self.unit {
@@ -334,6 +350,11 @@ impl Variable {
         value["input"] = json!(input);
 
         value
+    }
+
+    /// Whether it is a value nobody has filled yet.
+    pub fn empty(&self) -> bool {
+        self.kind == KIND_NUMBER && self.formula.is_none() && self.number.is_none()
     }
 
     /// The number in millimetres, when it is a length.
@@ -574,13 +595,29 @@ pub struct VariablesSet {
     pub repainted: bool,
     /// The sections made, by the order given
     pub sections: Vec<i64>,
+    /// The empty values made for the letters of the formulas ended (`fill`)
+    pub filled: Vec<i64>,
+}
+
+// A formula typed, bound once its whole set is written
+struct Typed {
+    id: i64,
+    /// What was typed; None for the line's own, asked to calculate or to be only written.
+    text: Option<String>,
+    /// Whether it is only written, when a person says so.
+    written: Option<bool>,
+    /// The formula the line had, when it was only written.
+    was: Option<String>,
 }
 
 /// set_variables
 ///
 /// Args:    connection: in a write transaction; body: `{ "variables": [{ "id"?, "name"?, "kind"?,
 ///          "value"?, "dark"?, "ord"? }], "delete"?: [ids] }`: a variable with an id it does not
-///          have yet is made with that id (an undone deletion), one without an id made new
+///          have yet is made with that id (an undone deletion), one without an id made new. A line takes
+///          `written` (its formula is only written, or is to calculate) and `empty` (a value to fill); `fill:
+///          true` beside them makes the letters nobody has made, of the formulas typed on a variables page,
+///          empty lines above each
 /// Returns: what was done; a BatchError (400) naming what is refused, nothing written then
 /// Purpose: the Variables panel, the inspector and the agents' `set_variables`
 pub fn set_variables(connection: &Connection, body: &Value) -> Result<VariablesSet, DbError> {
@@ -610,7 +647,7 @@ pub fn set_variables(connection: &Connection, body: &Value) -> Result<VariablesS
     done.sections = crate::lines::set_sections(connection, body)?;
     // The formulas typed, bound once every line of the set is there: lines pasted together read
     // one another
-    let mut unbound: Vec<(i64, String)> = Vec::new();
+    let mut unbound: Vec<Typed> = Vec::new();
 
     for (index, entry) in list.iter().enumerate() {
         let at = |message: String| refused(format!("variables[{index}]: {message}"));
@@ -649,24 +686,16 @@ pub fn set_variables(connection: &Connection, body: &Value) -> Result<VariablesS
         Some(crate::lines::Engine::load(connection)?)
     };
 
-    for (id, text) in unbound {
-        let (home, name): (i64, String) = connection.query_row(
-            "SELECT coalesce(home, 0), name FROM variable WHERE id = ?1",
-            [id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?;
-        let (group, _) = crate::lines::split_name(&name);
-        let stored = crate::lines::bind_input(
-            connection,
-            names.as_ref().map(|engine| &engine.names),
-            &text,
-            home,
-            group,
-        )?;
-        connection.execute(
-            "UPDATE variable SET formula = ?2 WHERE id = ?1",
-            params![id, stored],
-        )?;
+    let typed: Vec<i64> = unbound.iter().map(|typed| typed.id).collect();
+
+    for typed in unbound {
+        if let Some(engine) = &names {
+            bind_formula(connection, engine, typed)?;
+        }
+    }
+
+    if body.get("fill") == Some(&json!(true)) && !typed.is_empty() {
+        done.filled = fill_letters(connection, &typed)?;
     }
 
     let count: i64 = connection.query_row("SELECT count(*) FROM variable", [], |row| row.get(0))?;
@@ -843,6 +872,107 @@ fn place_of(
     }))
 }
 
+// A formula typed kept: with the ids of what it reads when it calculates, as typed when it is only written
+fn bind_formula(
+    connection: &Connection,
+    engine: &crate::lines::Engine,
+    typed: Typed,
+) -> Result<(), DbError> {
+    use crate::formulas_set::{only_written, tests, without_pieces};
+
+    let id = typed.id;
+    let place = engine.place_of(id);
+    let names = &engine.names;
+    let text = match typed.text {
+        Some(text) => text,
+        None => engine.typed_text(id).unwrap_or_default(),
+    };
+    // One a person made only written stays so when it is changed
+    let written = typed.written.unwrap_or_else(|| {
+        only_written(&text, names, &place)
+            || typed
+                .was
+                .is_some_and(|was| !only_written(&was, names, &place))
+    });
+
+    if written {
+        connection.execute(
+            "UPDATE variable SET formula = ?2, written = 1, kind = ?3, number = NULL, unit = NULL
+             WHERE id = ?1",
+            params![id, without_pieces(&text), KIND_NUMBER],
+        )?;
+        return Ok(());
+    }
+
+    let stored = match applied_formulas::bind_typed(&text, names, &place, false) {
+        Ok(formula) => formula.stored(),
+        Err(_) => text,
+    };
+    let kind = if tests(&stored) {
+        KIND_TEST
+    } else {
+        KIND_NUMBER
+    };
+    connection.execute(
+        "UPDATE variable SET formula = ?2, written = 0, kind = ?3,
+                number = CASE WHEN ?3 = 3 THEN NULL ELSE number END,
+                unit = CASE WHEN ?3 = 3 THEN NULL ELSE unit END
+         WHERE id = ?1",
+        params![id, stored, kind],
+    )?;
+
+    Ok(())
+}
+
+// The letters nobody has made, of formulas typed on the variables pages, made empty lines above each: those
+// made, in their order
+fn fill_letters(connection: &Connection, formulas: &[i64]) -> Result<Vec<i64>, DbError> {
+    let mut made = Vec::new();
+
+    for &id in formulas {
+        let place: Option<(String, i64, i64, i64)> = connection
+            .query_row(
+                "SELECT name, home, section, ord FROM variable
+                 WHERE id = ?1 AND section IN (SELECT id FROM variable_section WHERE copy_of IS NULL)",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .optional()?;
+        let Some((name, home, section, ord)) = place else {
+            continue;
+        };
+        // Read again for each: two formulas typed together may read the same letter
+        let letters = crate::lines::Engine::load(connection)?.unknown(id);
+
+        if letters.is_empty() {
+            continue;
+        }
+
+        connection.execute(
+            "UPDATE variable SET ord = ord + ?2 WHERE ord >= ?1",
+            params![ord, letters.len() as i64],
+        )?;
+        let (group, _) = crate::lines::split_name(&name);
+
+        for (at, letter) in letters.iter().enumerate() {
+            connection.execute(
+                "INSERT INTO variable (name, kind, ord, home, section, formula)
+                 VALUES (?1, ?2, ?3, ?4, ?5, '')",
+                params![
+                    crate::lines::whole_name(group, letter),
+                    KIND_NUMBER,
+                    ord + at as i64,
+                    home,
+                    section
+                ],
+            )?;
+            made.push(connection.last_insert_rowid());
+        }
+    }
+
+    Ok(made)
+}
+
 fn is_page(connection: &Connection, page: i64) -> Result<bool, DbError> {
     Ok(connection.query_row(
         "SELECT EXISTS (SELECT 1 FROM page WHERE id = ?1)",
@@ -879,6 +1009,8 @@ struct Given {
     stored: bool,
     /// A colour's dark value, typed after its light one: "#2563EB / #60A5FA".
     dark: Option<u32>,
+    /// A value nobody has filled yet.
+    empty: bool,
 }
 
 fn given_of(entry: &Value) -> Result<Given, String> {
@@ -913,6 +1045,15 @@ fn given_of(entry: &Value) -> Result<Given, String> {
         }
     }
 
+    if entry.get("empty") == Some(&json!(true)) {
+        return Ok(Given {
+            kind: Some(KIND_NUMBER),
+            unit: text_of(entry, "unit", 40)?,
+            empty: true,
+            ..Given::default()
+        });
+    }
+
     if let Some(formula) = entry.get("formula") {
         given.formula = Some(formula.as_str().map(str::to_owned));
     }
@@ -928,7 +1069,9 @@ fn given_of(entry: &Value) -> Result<Given, String> {
 
     // A formula is a test when it ends in true or false
     if let Some(Some(text)) = &given.formula {
-        let test = if given.stored {
+        let test = if entry.get("written") == Some(&json!(true)) {
+            false
+        } else if given.stored {
             applied_formulas::Formula::read(text)
                 .is_ok_and(|formula| crate::lines::is_test(&formula))
         } else {
@@ -968,7 +1111,7 @@ fn create_variable(
     connection: &Connection,
     id: Option<i64>,
     entry: &Value,
-    unbound: &mut Vec<(i64, String)>,
+    unbound: &mut Vec<Typed>,
 ) -> Result<Result<i64, DbError>, String> {
     let given = given_of(entry)?;
     let named = match name_of(entry)? {
@@ -993,9 +1136,14 @@ fn create_variable(
         return Err("formula: a test needs one".into());
     }
 
-    let value = match (given.value.as_ref(), entry.get("value"), &formula) {
+    let value = match (
+        given.value.as_ref(),
+        entry.get("value").filter(|_| !given.empty),
+        &formula,
+    ) {
         (Some(value), _, _) | (None, Some(value), _) => Some(value.clone()),
         (None, None, Some(_)) => None,
+        (None, None, None) if given.empty => None,
         (None, None, None) => return Err("value: needed".into()),
     };
     let dark = match entry.get("dark") {
@@ -1071,8 +1219,8 @@ fn create_variable(
         let stored = if given.stored { formula.clone() } else { None };
         connection.execute(
             "INSERT INTO variable (id, name, kind, colour, number, style, dark, ord, page, home,
-                                   section, formula, unit, note, tolerance, title, loose)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+                                   section, formula, unit, note, tolerance, title, loose, written)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
             params![
                 id,
                 name,
@@ -1085,19 +1233,28 @@ fn create_variable(
                 entry.get("page").and_then(Value::as_i64),
                 placed.home,
                 placed.section,
-                stored.clone().or_else(|| formula.clone()),
+                stored
+                    .clone()
+                    .or_else(|| formula.clone())
+                    .or_else(|| given.empty.then(String::new)),
                 unit,
                 note,
                 tolerance,
                 title,
                 loose,
+                given.stored && entry.get("written") == Some(&json!(true)),
             ],
         )?;
         let made = connection.last_insert_rowid();
         connection.execute("DELETE FROM variable_deleted WHERE id = ?1", [made])?;
 
         if let (Some(text), false) = (&formula, given.stored) {
-            unbound.push((made, text.clone()));
+            unbound.push(Typed {
+                id: made,
+                text: Some(text.clone()),
+                written: entry.get("written").and_then(Value::as_bool),
+                was: None,
+            });
         }
 
         Ok(made)
@@ -1178,7 +1335,7 @@ fn update_variable(
     connection: &Connection,
     variable: &Variable,
     entry: &Value,
-    unbound: &mut Vec<(i64, String)>,
+    unbound: &mut Vec<Typed>,
 ) -> Result<Result<i64, DbError>, String> {
     let given = given_of(entry)?;
     let line = entry
@@ -1213,7 +1370,11 @@ fn update_variable(
         }
         (own, _) => own,
     };
-    let value = given.value.as_ref().or_else(|| entry.get("value"));
+    let value = given
+        .value
+        .as_ref()
+        .or_else(|| entry.get("value").filter(|_| !given.empty));
+    let written = entry.get("written").and_then(Value::as_bool);
     let dark = match entry.get("dark") {
         None => given.dark.map(Some),
         Some(Value::Null) => Some(None),
@@ -1345,15 +1506,44 @@ fn update_variable(
                     )?;
                 }
 
-                if !given.stored {
-                    unbound.push((variable.id, text.clone()));
+                if given.stored {
+                    connection.execute(
+                        "UPDATE variable SET written = ?2 WHERE id = ?1",
+                        params![variable.id, written == Some(true)],
+                    )?;
+                } else {
+                    unbound.push(Typed {
+                        id: variable.id,
+                        text: Some(text.clone()),
+                        written,
+                        was: variable.formula.clone().filter(|_| variable.written),
+                    });
                 }
             }
             Some(None) if number.is_some() => {
                 connection.execute(
-                    "UPDATE variable SET kind = 1, formula = NULL, number = ?2 WHERE id = ?1",
+                    "UPDATE variable SET kind = 1, formula = NULL, number = ?2, written = 0
+                     WHERE id = ?1",
                     params![variable.id, number],
                 )?;
+            }
+            _ if given.empty => {
+                connection.execute(
+                    "UPDATE variable SET kind = 1, formula = '', number = NULL, written = 0
+                     WHERE id = ?1",
+                    [variable.id],
+                )?;
+            }
+            // The switch alone: "Only written", or back to calculating
+            None if written.is_some_and(|written| written != variable.written)
+                && variable.formula.is_some() =>
+            {
+                unbound.push(Typed {
+                    id: variable.id,
+                    text: None,
+                    written,
+                    was: None,
+                });
             }
             _ => {}
         }

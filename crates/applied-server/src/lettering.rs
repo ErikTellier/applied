@@ -26,9 +26,10 @@ use applied_contracts::brick::{
 };
 use applied_contracts::look::{figure_text_shares, free_look_of};
 use applied_contracts::rich_text::{
-    FORMULA_COLOR, LINE_BULLET, LINE_DIVIDER, LINE_FORMULA, LINE_NAME, LINE_RESULT, LINE_TITLE,
-    RichLine, parse_lines, tone_of,
+    FORMULA_COLOR, LINE_BULLET, LINE_DIVIDER, LINE_FORMULA, LINE_NAME, LINE_RESULT, LINE_SET,
+    LINE_TITLE, RichLine, parse_lines, tone_of,
 };
+use applied_contracts::set_formula::{SET_LEAST, SetFormula, fit_set, read_set};
 
 use crate::text_looks::TextLooks;
 
@@ -58,8 +59,16 @@ const FACES: [(usize, &[u8]); 20] = [
     (30, include_bytes!("../fonts/JetBrainsMono-BoldItalic.ttf")),
 ];
 
+/// The face of the formulas set as on paper (docs/specs/formulas-for-people.md, item 30): STIX Two Math, cut to
+/// the signs their layout uses. Its size beside the text's, and the space over and under a formula, as a share
+/// of the text's (text-layout.ts, SET_SIZE and SET_SPACE).
+pub const MATH_FACE: usize = 32;
+const MATH: &[u8] = include_bytes!("../fonts/StixTwoMath.ttf");
+pub const SET_SIZE: f64 = 1.2;
+const SET_SPACE: f64 = 0.5;
+
 /// How many faces there are, those drawn by another included: 4 families, 4 weights, 2 slopes.
-pub const FACE_COUNT: usize = 32;
+pub const FACE_COUNT: usize = 33;
 
 /// A face's bit for italic, above its font's.
 pub const FACE_ITALIC: usize = 16;
@@ -132,7 +141,11 @@ fn lettering(face: usize) -> Option<&'static Lettering> {
     LETTERINGS
         .get(face)?
         .get_or_init(|| {
-            let (_, bytes) = FACES.iter().find(|(index, _)| *index == face)?;
+            let bytes = if face == MATH_FACE {
+                MATH
+            } else {
+                FACES.iter().find(|(index, _)| *index == face)?.1
+            };
             let font = FontRef::try_from_slice(bytes).ok()?;
             let em = font.units_per_em()?;
             let centring = if matches!(face & 3, FAMILY_SERIF | FAMILY_HAND) {
@@ -157,6 +170,10 @@ fn lettering(face: usize) -> Option<&'static Lettering> {
 /// Returns: the face that draws it: itself, or the nearest weight its family has (the italics are in
 ///          400 and 700 alone, Caveat in 400 and 700 with no italic)
 pub fn drawn_face(face: usize) -> usize {
+    if face == MATH_FACE {
+        return face;
+    }
+
     let hand = face & 3 == FAMILY_HAND;
     let italic = if hand { 0 } else { face & FACE_ITALIC };
 
@@ -549,6 +566,7 @@ pub fn hugged_width(lettered: &Lettered) -> Option<f64> {
     let hand = plain_hand(lettered);
     let free = lettered.shape == SHAPE_TEXT;
     let mut longest: f64 = 0.0;
+    let mut set = false;
 
     if lettered.rich {
         // Those past its lines at most too: the box keeps its width while its text is written whole
@@ -560,7 +578,12 @@ pub fn hugged_width(lettered: &Lettered) -> Option<f64> {
                 face: row.face,
                 ..hand
             };
-            longest = longest.max(row.indent + hand.width(&row.text)? * row.font_size);
+            let wide = match &row.set {
+                Some(set) => set.width,
+                None => hand.width(&row.text)?,
+            };
+            set |= row.set.is_some();
+            longest = longest.max(row.indent + wide * row.font_size);
         }
     } else {
         for paragraph in lettered.font.looks.drawn(lettered.text).split('\n') {
@@ -590,7 +613,10 @@ pub fn hugged_width(lettered: &Lettered) -> Option<f64> {
         let (across, _) = text_shares(lettered.shape, lettered.look);
         ((longest + 2.0 * TEXT_PADDING) / across + 0.01)
             .ceil()
-            .clamp(MIN_BRICK_SIDE, HUG_MAX_WIDTH)
+            .clamp(
+                MIN_BRICK_SIDE,
+                if set { SET_MAX_WIDTH } else { HUG_MAX_WIDTH },
+            )
     })
 }
 
@@ -624,6 +650,9 @@ fn rich_rows(lettered: &Lettered, width: f64) -> Option<Vec<RichRow>> {
 
 // The widest a box grows to with its text (text-layout.ts, FIT_MAX_WIDTH)
 const HUG_MAX_WIDTH: f64 = 400.0;
+
+/// The widest a block grows to with a formula set (docs/specs/formulas-for-people.md, item 37).
+pub const SET_MAX_WIDTH: f64 = 1200.0;
 
 // A height no text reaches, in board units
 const UNBOUNDED: f64 = 1.0e7;
@@ -799,6 +828,8 @@ pub struct RichRow {
     /// The colour of its own it is drawn in, an index in BRICK_COLORS (a formula's grey); 0 for its
     /// brick's
     pub color: u8,
+    /// The letters and rules of a formula set as on paper, for a size of 1, cut to the room there is.
+    pub set: Option<SetFormula>,
 }
 
 /// RichLayout
@@ -968,9 +999,15 @@ fn rows_within(
     let mut cut = false;
 
     'lines: for line in lines {
-        let first = rich_row(line, text_size, room, align, font)?;
+        let first = if line.kind == LINE_SET {
+            set_row(line, text_size, room, available, align, font)
+        } else {
+            rich_row(line, text_size, room, align, font)?
+        };
         let column = ((room - first.indent) / first.font_size).max(0.0);
-        let words = if line.kind == LINE_DIVIDER || line.text.trim().is_empty() {
+        let words = if line.kind == LINE_SET {
+            vec![line.text.clone()]
+        } else if line.kind == LINE_DIVIDER || line.text.trim().is_empty() {
             vec![String::new()]
         } else {
             let hand = Hand {
@@ -996,7 +1033,11 @@ fn rows_within(
         }
     }
 
-    if cut && let Some(last) = rows.last_mut().filter(|row| !row.text.is_empty()) {
+    if cut
+        && let Some(last) = rows
+            .last_mut()
+            .filter(|row| !row.text.is_empty() && row.set.is_none())
+    {
         last.text = fit(
             Hand {
                 face: last.face,
@@ -1054,7 +1095,41 @@ fn rich_row(
         } else {
             0
         },
+        set: None,
     })
+}
+
+// A formula's row: as large as its room lets it be, its height its own
+fn set_row(
+    line: &RichLine,
+    text_size: u8,
+    room: f64,
+    available: f64,
+    align: u8,
+    font: TextFont,
+) -> RichRow {
+    let (text, least) = rich_line_size(line.kind, text_size, font.line_height);
+    let size = text * SET_SIZE;
+    let whole = read_set(&line.set);
+    let tall = |set: &SetFormula, size: f64| (set.ascent + set.descent) * size + SET_SPACE * text;
+    let low = (available / tall(&whole, size)).clamp(SET_LEAST, 1.0);
+    let (scale, set) = fit_set(whole, room / size);
+    let font_size = size * scale.min(low);
+
+    RichRow {
+        text: String::new(),
+        face: MATH_FACE,
+        font_size,
+        height: tall(&set, font_size).max(least),
+        align,
+        indent: 0.0,
+        bullet: false,
+        divider: false,
+        underline: false,
+        strike: false,
+        color: 0,
+        set: Some(set),
+    }
 }
 
 /// paint_rich
@@ -1086,6 +1161,17 @@ pub fn paint_rich(
         if row.divider {
             let thick = (RULE_WIDTH * scale).max(1.0);
             draw_rule(left, room, top + (height - thick) / 2.0, thick, &mut plot);
+        } else if let Some(set) = &row.set {
+            let size = row.font_size * scale;
+            let free = room - set.width * size;
+            let pen = left
+                + match row.align {
+                    ALIGN_LEFT => 0.0,
+                    ALIGN_RIGHT => free,
+                    _ => free / 2.0,
+                };
+            let baseline = top + (height + (set.ascent - set.descent) * size) / 2.0;
+            draw_set(set, pen, baseline, size, &mut plot);
         } else if let Some(lettering) = lettering(row.face) {
             let size = row.font_size * scale;
             let scaled = lettering
@@ -1165,6 +1251,43 @@ pub fn paint_rich(
         }
 
         top += height;
+    }
+}
+
+// A formula's letters and rules, from its left and its first baseline, in pixels
+fn draw_set(
+    set: &SetFormula,
+    left: f64,
+    baseline: f64,
+    size: f64,
+    plot: &mut impl FnMut(i64, i64, f32),
+) {
+    let Some(lettering) = lettering(MATH_FACE) else {
+        return;
+    };
+
+    for letter in &set.letters {
+        let scaled = lettering.font.as_scaled(PxScale::from(
+            (size * letter.size) as f32 * lettering.height_per_em,
+        ));
+        let ids = [scaled.glyph_id(letter.code)];
+        let pen = left + letter.x * size;
+        draw_glyphs(
+            lettering,
+            &scaled,
+            &ids,
+            pen,
+            baseline + letter.y * size,
+            0.0,
+            plot,
+        );
+    }
+
+    for rule in &set.rules {
+        let thick = (rule.height * size).max(1.0);
+        // A rule thinner than a pixel is one, about its own middle
+        let top = baseline + (rule.y + rule.height / 2.0) * size - thick / 2.0;
+        draw_rule(left + rule.x * size, rule.width * size, top, thick, plot);
     }
 }
 
@@ -1503,7 +1626,8 @@ mod tests {
     fn the_faces_are_the_fronts() {
         let fixture = fixture();
         let faces = fixture["faces"].as_array().expect("faces");
-        assert_eq!(faces.len(), FACE_COUNT);
+        // The maths font is no face a text chooses
+        assert_eq!(faces.len(), MATH_FACE);
 
         for row in faces {
             let face = row["face"].as_u64().expect("face") as usize;
@@ -1650,6 +1774,25 @@ mod tests {
             };
             assert_eq!(text_height(&lettered, width), Some(units("tall")), "{case}");
             assert_eq!(hugged_width(&lettered), Some(units("hug")), "{case}");
+        }
+    }
+
+    #[test]
+    fn every_letter_of_a_formula_is_in_its_font() {
+        let maths = lettering(MATH_FACE).expect("the maths font");
+        let set = read_set(&crate::formulas_set::set_text(
+            "Q = vec(x) + sqrt((1/2)/(3/4)) A R_h^(2/3) + sum(alpha; k = 1..n)",
+            false,
+        ));
+        assert!(set.letters.len() > 20);
+
+        for letter in &set.letters {
+            assert_ne!(
+                maths.font.glyph_id(letter.code).0,
+                0,
+                "{:x}",
+                letter.code as u32
+            );
         }
     }
 }

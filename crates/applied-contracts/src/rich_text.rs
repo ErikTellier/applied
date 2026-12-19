@@ -12,6 +12,10 @@
 // which nobody types, so every text made before reads as it did. Their words may be in a tone, a
 // character of the same kind before them: a colour of the theme, up to the one that gives the line's own
 // colour back. A tone has no width.
+//
+// A formula set as on paper (docs/specs/formulas-for-people.md, item 30) is one kind more: its letters and
+// rules placed (set_formula.rs), then, after a mark of their own, the line as it was typed, which is its text
+// for a search, a copy and a reader.
 
 use crate::brick::SHAPE_FRAME;
 
@@ -36,11 +40,20 @@ pub const LINE_FORMULA: u8 = 5;
 /// A block's result: bold, one size up.
 pub const LINE_RESULT: u8 = 6;
 
+/// A formula set as on paper.
+pub const LINE_SET: u8 = 7;
+
 /// The colour a formula's line is in, an index in BRICK_COLORS: grey.
 pub const FORMULA_COLOR: u8 = 1;
 
 // The markers of a block's lines, by kind from LINE_NAME
-const BLOCK_MARKERS: [char; 3] = ['\u{E001}', '\u{E002}', '\u{E003}'];
+const BLOCK_MARKERS: [char; 4] = ['\u{E001}', '\u{E002}', '\u{E003}', '\u{E004}'];
+
+/// What a formula set starts with in a text.
+pub const SET_MARK: char = '\u{E004}';
+
+// Between a formula's places and its text
+const SET_TEXT: char = '\u{E005}';
 
 // The tone that gives a line's own colour back; those after it are the theme's colours 1 to 7
 const TONE: u32 = 0xE010;
@@ -103,6 +116,8 @@ pub struct RichLine {
     pub italic: bool,
     pub mono: bool,
     pub text: String,
+    /// A formula's letters and rules (set_formula.rs), for LINE_SET alone.
+    pub set: String,
 }
 
 /// parse_lines
@@ -160,9 +175,17 @@ fn parse_line(line: &str) -> RichLine {
     if let Some(first) = line.chars().next()
         && let Some(at) = BLOCK_MARKERS.iter().position(|&marker| marker == first)
     {
+        let rest = &line[first.len_utf8()..];
+        let kind = LINE_NAME + at as u8;
+        let (set, text) = match rest.split_once(SET_TEXT) {
+            Some((set, text)) if kind == LINE_SET => (set, text),
+            _ => ("", rest),
+        };
+
         return RichLine {
-            kind: LINE_NAME + at as u8,
-            text: line[first.len_utf8()..].to_owned(),
+            kind,
+            text: text.to_owned(),
+            set: set.to_owned(),
             ..RichLine::default()
         };
     }
@@ -189,6 +212,7 @@ fn parse_line(line: &str) -> RichLine {
         italic,
         mono,
         text: rest.to_owned(),
+        set: String::new(),
     }
 }
 
@@ -198,12 +222,14 @@ fn write_line(line: &RichLine) -> String {
         return DIVIDER.to_owned();
     }
 
-    if (LINE_NAME..=LINE_RESULT).contains(&line.kind) {
-        return format!(
-            "{}{}",
-            BLOCK_MARKERS[usize::from(line.kind - LINE_NAME)],
-            line.text
-        );
+    if (LINE_NAME..=LINE_SET).contains(&line.kind) {
+        let marker = BLOCK_MARKERS[usize::from(line.kind - LINE_NAME)];
+
+        return if line.kind == LINE_SET && !line.set.is_empty() {
+            format!("{marker}{}{SET_TEXT}{}", line.set, line.text)
+        } else {
+            format!("{marker}{}", line.text)
+        };
     }
 
     let mut text = line.text.clone();
@@ -301,6 +327,20 @@ mod tests {
             ]
         );
         assert_eq!(parse_lines(""), vec![RichLine::default()]);
+    }
+
+    #[test]
+    fn reads_a_formula_set_and_its_text() {
+        let set = RichLine {
+            kind: LINE_SET,
+            text: "1/n A".into(),
+            set: "\u{E100}\u{E120}n\u{E101}".into(),
+            ..RichLine::default()
+        };
+        let text = write_lines(&[line(LINE_NAME, false, false, false, "Q"), set.clone()]);
+        assert_eq!(parse_lines(&text)[1], set);
+        assert_eq!(write_lines(&parse_lines(&text)), text);
+        assert_eq!(rich_plain(&text), "Q\n1/n A");
     }
 
     #[test]

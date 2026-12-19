@@ -3,7 +3,8 @@
 // - a page without any section offers Constants, Sizes and Colours; a line typed in one makes it;
 // - the result is beside the formula, and a column's edge is dragged, kept, and fitted by a double press;
 // - a box made a constant goes on a variables page, and is read from there; Ctrl+Z gives it back;
-// - lines put on the whiteboard are boxes where one presses, and what read them goes on reading them;
+// - lines put on the whiteboard are shown by boxes where one presses, and stay on their page; those moved there leave
+//   it, and what read them goes on reading them;
 // - what is seldom used is under "More", and stays open once opened.
 // Each test deletes the pages it made, and their lines with them.
 import { expect, test, type Locator, type Page } from '@playwright/test';
@@ -25,6 +26,7 @@ async function api<T>(method: string, path: string, body?: unknown): Promise<T> 
 interface Line {
   line: string;
   home: number;
+  blocks?: { brick: number; own: boolean }[];
   input?: string;
   result?: { text: string };
 }
@@ -47,11 +49,17 @@ test.afterEach(async () => {
   }
 });
 
-const lines = (home: number) => async (): Promise<string[]> =>
+const told = async (which: (line: Line) => boolean): Promise<string[]> =>
   (await api<{ variables: Line[] }>('GET', '/v1/variables')).variables
-    .filter((line) => line.home === home)
+    .filter(which)
     .map(({ line, input, result }) => `${line}: ${result?.text ?? input ?? ''}`)
     .sort();
+
+const lines = (home: number) => () => told((line) => line.home === home);
+
+// Those of a page that a box of a whiteboard shows
+const shown = (home: number) => () =>
+  told((line) => line.home === home && (line.blocks ?? []).length > 0);
 
 const row = (page: Page, name: string): Locator => page.locator(`tr[data-line="${name}"]`);
 const result = (page: Page, name: string): Locator =>
@@ -114,7 +122,9 @@ test('a new page offers its sections, and a line typed in one goes there', async
     page.getByRole('region', { name: 'Sizes' }).locator('tr[data-line="large"]'),
   ).toBeVisible();
   // The result beside its formula, in the same cell
-  await expect(row(page, 'large').locator('[data-column="value"]')).toHaveText('= unit * 416 mm');
+  await expect(
+    row(page, 'large').locator('[data-column="value"]').getByRole('img', { name: 'unit times 4' }),
+  ).toBeVisible();
   await expect(result(page, 'large')).toHaveText('16 mm');
 
   await add(page, 'Colours', 'Brand = #FF6B3D');
@@ -178,7 +188,9 @@ test('a box is made a constant, read from its page, and given back by Ctrl+Z', a
   await expect.poll(lines(constants)).toEqual([]);
 });
 
-test('a section is put on the whiteboard, where one presses, and given back', async ({ page }) => {
+test('a section is put on the whiteboard, where one presses, and stays on its page', async ({
+  page,
+}) => {
   const board = await newPage('Beam trial');
   const home = await newPage('Beam', 'variables');
   await openBoard(page, board);
@@ -188,6 +200,44 @@ test('a section is put on the whiteboard, where one presses, and given back', as
   await add(page, 'Sizes', 'C = A * 2');
   await page.getByRole('button', { name: 'Menu of Constants' }).click();
   await page.getByRole('menuitem', { name: 'Put on the whiteboard' }).click();
+
+  await expect(page.getByText('3 lines in hand')).toBeVisible();
+  await onBoard(page);
+  const place = await at(page, -100, -60);
+  await page.mouse.click(place.x, place.y);
+  // The boxes show the lines, which are where they were
+  const all = ['A: 6 m²', 'B: 3 m', 'C: 12 m²', 'L: 2 m'];
+  await expect.poll(shown(home)).toEqual(['A: 6 m²', 'B: 3 m', 'L: 2 m']);
+  await expect.poll(lines(home)).toEqual(all);
+  await expect.poll(lines(board)).toEqual([]);
+
+  // The value changed in its box is changed on its page
+  await page.mouse.dblclick(place.x, place.y);
+  await page.keyboard.press('Control+a');
+  await page.keyboard.type('4 m');
+  await page.keyboard.press('Enter');
+  await expect.poll(lines(home)).toEqual(['A: 12 m²', 'B: 3 m', 'C: 24 m²', 'L: 4 m']);
+  await expect.poll(shown(home)).toEqual(['A: 12 m²', 'B: 3 m', 'L: 4 m']);
+  await page.keyboard.press('Escape');
+
+  // The boxes go with Ctrl+Z, the lines stay
+  await page.keyboard.press('Control+z');
+  await expect.poll(lines(home)).toEqual(all);
+  await page.keyboard.press('Control+z');
+  await expect.poll(shown(home)).toEqual([]);
+  await expect.poll(lines(home)).toEqual(all);
+});
+
+test('a section is moved to the whiteboard, and given back', async ({ page }) => {
+  const board = await newPage('Moved trial');
+  const home = await newPage('Moved beam', 'variables');
+  await openBoard(page, board);
+  await page.getByRole('button', { name: 'Moved beam', exact: true }).first().click();
+  await expect(page.getByTestId('variables-page')).toBeVisible();
+  await add(page, 'Constants', 'L = 2 m', 'B = 3 m', 'A = L * B');
+  await add(page, 'Sizes', 'C = A * 2');
+  await page.getByRole('button', { name: 'Menu of Constants' }).click();
+  await page.getByRole('menuitem', { name: 'Move to the whiteboard' }).click();
 
   await expect(page.getByText('3 lines in hand')).toBeVisible();
   await onBoard(page);

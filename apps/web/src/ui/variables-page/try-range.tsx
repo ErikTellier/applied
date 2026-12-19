@@ -8,7 +8,7 @@
 // is asked of the server, whose engine calculates the page, so the two cannot disagree.
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 
-import { fetchCurve, type Curve } from '../../api/lines.js';
+import { fetchCurve, type Curve } from '../../api/line-lookups.js';
 import type { Variable } from '../../api/variables.js';
 import { CaseSquares } from './case-grid.js';
 import {

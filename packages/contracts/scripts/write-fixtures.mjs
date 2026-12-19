@@ -2294,6 +2294,12 @@ const richTexts = [
       '\u{E003}3 \u{E011}machines\u{E010}',
     ].join(NL),
   ],
+  // A formula set as on paper (docs/specs/formulas-for-people.md): its places, then its text
+  [
+    'a formula set',
+    ['\u{E004}\u{E100}\u{E150}\u{E120}Q\u{E101}\u{E005}Q = 2', '\u{E003}2'].join(NL),
+  ],
+  ['a formula without its places', '\u{E004}Q = 2'],
   ['a block named as a wrapper is', ['\u{E001}_x_', '\u{E003}'].join(NL)],
   ["a block's marker inside a line", 'a\u{E001}b'],
 ].map(([name, text]) => ({

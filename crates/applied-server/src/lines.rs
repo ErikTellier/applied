@@ -364,6 +364,8 @@ struct Known {
     formula: Option<Formula>,
     /// Whether it is calculated without units.
     loose: bool,
+    /// Whether it is only written: its formula is as typed, and has no value.
+    written: bool,
 }
 
 /// Engine
@@ -429,11 +431,13 @@ impl Engine {
             String,
             Option<String>,
             bool,
+            bool,
         );
         let rows: Vec<Row> = connection
             .prepare_cached(
                 "SELECT variable.id, variable.name, variable.kind, variable.number, variable.unit,
-                        variable.formula, coalesce(page.title, ''), variable.title, variable.loose
+                        variable.formula, coalesce(page.title, ''), variable.title, variable.loose,
+                        variable.written
                  FROM variable LEFT JOIN page ON page.id = variable.home
                  WHERE variable.kind IN (1, 3)",
             )?
@@ -448,6 +452,7 @@ impl Engine {
                     row.get(6)?,
                     row.get(7)?,
                     row.get(8)?,
+                    row.get(9)?,
                 ))
             })?
             .collect::<Result<_, _>>()?;
@@ -457,7 +462,7 @@ impl Engine {
             .collect::<Result<_, _>>()?;
         let entries: Vec<Entry> = rows
             .iter()
-            .map(|(id, name, _, _, _, _, page, _, _)| {
+            .map(|(id, name, _, _, _, _, page, ..)| {
                 let (group, line) = split_name(name);
                 Entry {
                     id: *id,
@@ -501,15 +506,28 @@ impl Engine {
             rebound: Vec::new(),
         };
 
-        for (id, _, kind, number, unit, formula, _, _, loose) in rows {
+        for (id, _, kind, number, unit, formula, _, _, loose, written) in rows {
+            // An empty formula is a value nobody has filled yet
+            let formula = formula.filter(|formula| !formula.is_empty());
             let place = places.get(&id).cloned();
             let mut known = Known {
                 place: place.clone(),
                 unit: unit.clone(),
                 loose,
+                written,
                 ..Known::default()
             };
             let line = match formula {
+                Some(stored) if written => {
+                    known.stored = Some(stored);
+
+                    Line {
+                        id,
+                        given: Given::Fault(Fault::Written),
+                        chosen: None,
+                        loose: false,
+                    }
+                }
                 Some(stored) => {
                     let place = place.unwrap_or(Place {
                         page: String::new(),
@@ -534,12 +552,12 @@ impl Engine {
                     }
                 }
                 None => {
-                    let given = match Quantity::read(
-                        &format!("{}", number.unwrap_or(0.0)),
-                        unit.as_deref().unwrap_or(""),
-                    ) {
-                        Ok(quantity) => Given::Value(quantity),
-                        Err(fault) => Given::Fault(fault),
+                    let given = match number.map(|number| {
+                        Quantity::read(&format!("{number}"), unit.as_deref().unwrap_or(""))
+                    }) {
+                        Some(Ok(quantity)) => Given::Value(quantity),
+                        Some(Err(fault)) => Given::Fault(fault),
+                        None => Given::Fault(Fault::Empty),
                     };
                     Line {
                         id,
@@ -679,23 +697,56 @@ impl Engine {
         self.known.contains_key(&id)
     }
 
-    /// formula_toned
+    /// set_line
     ///
-    /// Args:    id: a line; results: a trial's, by the lines' ids; name: what each name it reads is written
-    ///          as, a block's in colour
-    /// Returns: its formula as a person types it, a box without a title by its value; None for a value given
-    pub fn formula_toned(
+    /// Args:    id: a line; results: a trial's, by the lines' ids; before: what is written before it, "Q = "
+    /// Returns: its formula laid out as a block's line holds it (crate::formulas_set), and as a person types
+    ///          it, a box without a title by its value; None for a value given
+    pub fn set_line(
         &self,
         id: i64,
         results: &serde_json::Map<String, Value>,
-        name: &dyn Fn(&str) -> String,
-    ) -> Option<String> {
-        self.written(id, &|read, place| {
-            name(&match self.titles.get(&read) {
-                Some(_) => self.called(read, results),
-                None => self.spell(read, place),
-            })
-        })
+        before: &str,
+    ) -> Option<(Arc<str>, String)> {
+        // What it reads goes whole, whatever its name is made of; on paper a name's page is left out
+        let pieces = self.written(id, &|read, _| {
+            applied_formulas::lex::piece(read, &self.called(read, results))
+        })?;
+        let typed = self.written(id, &|read, place| match self.titles.get(&read) {
+            Some(_) => self.called(read, results),
+            None => self.spell(read, place),
+        })?;
+
+        Some((
+            crate::formulas_set::set_text(&format!("{before}{pieces}"), self.comma),
+            format!(
+                "{}{}",
+                if before.is_empty() { "= " } else { before },
+                typed.replace('\n', " ")
+            ),
+        ))
+    }
+
+    /// Whether a line is a formula only written.
+    pub fn only_written(&self, id: i64) -> bool {
+        self.known.get(&id).is_some_and(|known| known.written)
+    }
+
+    /// unknown
+    ///
+    /// Args:    id: a line
+    /// Returns: the letters its formula reads that nobody has made (applied_formulas::unknown)
+    pub fn unknown(&self, id: i64) -> Vec<String> {
+        let Some(known) = self.known.get(&id).filter(|known| !known.written) else {
+            return Vec::new();
+        };
+
+        match (&known.stored, &known.place) {
+            (Some(stored), Some(place)) => Formula::read(stored)
+                .map(|formula| applied_formulas::unknown(&formula, &self.names, place))
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        }
     }
 
     /// typed_text
@@ -722,6 +773,10 @@ impl Engine {
         let known = self.known.get(&id)?;
         let stored = known.stored.as_ref()?;
         let place = known.place.as_ref()?;
+
+        if known.written {
+            return Some(stored.clone());
+        }
 
         Some(match Formula::read(stored) {
             Ok(formula) => formula.written(&applied_formulas::Spelling {
@@ -756,6 +811,10 @@ impl Engine {
         let stored = known.stored.as_ref()?;
         let place = known.place.as_ref()?;
 
+        if known.written {
+            return Some(stored.clone());
+        }
+
         Some(match Formula::read(stored) {
             Ok(formula) => self.spelled(&formula, place),
             Err(_) => stored.clone(),
@@ -775,9 +834,10 @@ impl Engine {
     ///
     /// Args:    outcome: a line's; chosen: the unit it is shown in
     /// Returns: `{ text, number, unit, value?, test?, cases?, fails? }`, or `{ error, waits?, loop?,
-    ///          at? }`
+    ///          at?, empty?, letters? }`, or `{ text: "", written }` for a formula only written
     pub fn outcome_json(&self, outcome: &Outcome, chosen: Option<&Unit>) -> Value {
         match outcome {
+            Err(Fault::Written) => json!({ "text": "", "written": true }),
             Ok(worth) => {
                 let shown = worth.shown(chosen);
                 let mut value =
@@ -842,6 +902,8 @@ impl Engine {
                     }
                     Fault::Waits(id) => value["waits"] = json!(id),
                     Fault::Loop(ids) => value["loop"] = json!(ids),
+                    Fault::Empty => value["empty"] = json!(true),
+                    Fault::Letters(names) => value["letters"] = json!(names),
                     Fault::Unreadable { start, end, .. } => value["at"] = json!([start, end]),
                     // "Calculate without units" is offered beside it
                     Fault::Units { .. } | Fault::ChosenUnit { .. } => value["units"] = json!(true),
@@ -881,6 +943,17 @@ impl Engine {
             return Value::Null;
         };
         let mut value = self.outcome_json(outcome, chosen);
+
+        // Every value nobody has filled yet, not the first one alone (item 16)
+        if let Err(Fault::Waits(_)) = outcome {
+            let empties = sheet.empties(id);
+
+            if !empties.is_empty() {
+                let names: Vec<String> = empties.iter().map(|id| self.told(*id)).collect();
+                value["error"] = json!(Fault::Letters(names).plain());
+                value["fill"] = json!(empties);
+            }
+        }
 
         // A value given has its own tolerance to show: no need to say its range
         let calculated = matches!(
@@ -1058,6 +1131,8 @@ impl Engine {
     ) -> Result<Tried, String> {
         let mut given = Vec::new();
         let mut ids = Vec::new();
+        // The formulas typed, laid out
+        let mut sets: HashMap<i64, Value> = HashMap::new();
         // The units tried, in place of those the lines have
         let mut units: HashMap<i64, Option<Unit>> = HashMap::new();
 
@@ -1077,11 +1152,55 @@ impl Engine {
                 },
                 _ => self.place_of(id),
             };
+            // As it would be set, above the line typed (item 32)
+            if matches!(read_input(input), Input::Formula(_)) {
+                sets.insert(
+                    id,
+                    crate::formulas_set::set_typed(input, &self.names, &place, self.comma),
+                );
+            }
+
             let titled = (entry.get("block") == Some(&json!(true)))
                 .then(|| self.titled(id, input, &place))
                 .flatten();
             let read = titled.map_or_else(|| input.to_owned(), |(_, rest)| format!("= {rest}"));
-            let mut line = self.line_at(id, &read, &place, holds)?;
+            let typed = read.trim_start().strip_prefix('=').unwrap_or(&read);
+            let written = match entry.get("written").and_then(Value::as_bool) {
+                Some(written) => written,
+                None => {
+                    let only =
+                        |text: &str| crate::formulas_set::only_written(text, &self.names, &place);
+                    // One a person made only written stays so while it is changed
+                    matches!(read_input(&read), Input::Formula(_))
+                        && (only(typed)
+                            || (self.only_written(id)
+                                && self.typed_text(id).is_some_and(|was| !only(&was))))
+                }
+            };
+
+            let mut line = if written {
+                Line {
+                    id,
+                    given: Given::Fault(Fault::Written),
+                    chosen: None,
+                    loose: false,
+                }
+            } else {
+                self.line_at(id, &read, &place, holds)?
+            };
+
+            // Letters that will be made when the formula is ended are no error
+            if entry.get("fill") == Some(&json!(true))
+                && let Given::Fault(Fault::NotAName { .. }) = &line.given
+                && let Input::Formula(text) = read_input(&read)
+                && let Ok(formula) = bind_typed(&text, &self.names, &place, false)
+            {
+                let letters = applied_formulas::unknown(&formula, &self.names, &place);
+
+                if !letters.is_empty() {
+                    line.given = Given::Fault(Fault::Letters(letters));
+                }
+            }
 
             // Its unit and whether units count, as they are being changed too
             if let Some(unit) = entry.get("unit") {
@@ -1192,6 +1311,7 @@ impl Engine {
                 && !quantity.loose
                 && tolerances.is_empty()
                 && !notes.contains_key(&id)
+                && !sets.contains_key(&id)
                 && !shown.contains(&id)
             {
                 let chosen = chosen_of(id);
@@ -1218,6 +1338,12 @@ impl Engine {
 
                 if let Some(note) = notes.get(&id) {
                     result["note"] = json!(note);
+                }
+
+                if let Some(Value::Object(set)) = sets.remove(&id) {
+                    for (key, value) in set {
+                        result[key] = value;
+                    }
                 }
 
                 let _ = write!(results, "{result}");
@@ -1333,10 +1459,7 @@ impl Engine {
                         _ => return None,
                     };
 
-                    Some(Formula {
-                        root: other.clone(),
-                        over: None,
-                    })
+                    Some(other.clone().into())
                 }
                 _ => None,
             }
@@ -1455,7 +1578,7 @@ const READ: &[&str] = &[
             CASE WHEN variable.formula IS NULL THEN variable.number END,
             variable.unit, variable.formula, page.title, variable.tolerance, variable.given,
             variable.per_arrow, variable.source, variable.section, variable.part, variable.title,
-            variable.loose
+            variable.loose, variable.written
      FROM variable LEFT JOIN page ON page.id = variable.home
      WHERE variable.kind IN (1, 3) ORDER BY variable.id",
     "SELECT id, name FROM variable_deleted ORDER BY id",

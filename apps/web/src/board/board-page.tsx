@@ -1202,13 +1202,13 @@ function Shell({
                     engine.prefabs.startPlacing(undefined);
                     engine.blocks.startPlacing(section);
                   },
-                  takeLines: (lines) => {
+                  takeLines: (lines, move) => {
                     const boards = shell.notebook.pages.filter((one) => !isVariablesPage(one));
                     const board = boards.find(({ id }) => id === lastBoard.current) ?? boards[0];
 
                     if (board) {
                       engine.prefabs.startPlacing(undefined);
-                      engine.blocks.startTaking(lines);
+                      engine.blocks.startTaking(lines, move);
                       engine.notebook.openPage(board.id);
                     }
                   },

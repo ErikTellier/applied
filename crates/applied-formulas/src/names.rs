@@ -371,6 +371,19 @@ impl Names {
     }
 }
 
+// Whether a word is another but for one letter changed, added or left out, or two exchanged
+fn is_slip(a: &str, b: &str) -> bool {
+    let chars = |text: &str| text.to_lowercase().chars().collect::<Vec<_>>();
+    let (a, b) = (chars(a), chars(b));
+    let differs: Vec<usize> = (0..a.len().min(b.len()))
+        .filter(|at| a[*at] != b[*at])
+        .collect();
+    let exchanged = a.len() == b.len()
+        && matches!(differs[..], [i, j] if j == i + 1 && a[i] == b[j] && a[j] == b[i]);
+
+    exchanged || distance(&a, &b) <= 1
+}
+
 // How many letters to change, add or remove to go from one word to the other
 fn distance(a: &[char], b: &[char]) -> usize {
     let mut row: Vec<usize> = (0..=b.len()).collect();
@@ -477,6 +490,42 @@ fn bind_names(
         Some(fault) => Err(fault),
         None => Ok(formula),
     }
+}
+
+/// unknown
+///
+/// Args:    formula: one read by `bind_typed`, the names found made ids; names, here: as for `bind`
+/// Returns: the letters and names nobody has made, each once, in their order: they become values to fill
+///          (docs/specs/formulas-for-people.md, item 16). None when one of them is rather a slip (item 17), or is
+///          the name of several lines
+pub fn unknown(formula: &Formula, names: &Names, here: &Place) -> Vec<String> {
+    let mut made: Vec<String> = Vec::new();
+    let mut asks = false;
+
+    formula.clone().each_ref(&mut |reference| {
+        let Ref::Name(parts) = reference else {
+            return;
+        };
+        let [name] = parts.as_slice() else {
+            asks = true;
+            return;
+        };
+
+        if TOTALS.contains(&name.as_str()) {
+            return;
+        }
+
+        // A word of four letters that one letter makes another's name
+        let slips =
+            name.chars().count() >= 4 && names.by_name.keys().any(|known| is_slip(name, known));
+        asks |= slips || !matches!(names.find_typed(parts, here), Found::Nothing);
+
+        if !made.contains(name) {
+            made.push(name.clone());
+        }
+    });
+
+    if asks { Vec::new() } else { made }
 }
 
 /// show

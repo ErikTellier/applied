@@ -35,7 +35,6 @@ import {
 import { DEFAULT_PAGE_TITLE, MAX_TITLE_LENGTH } from '@applied/contracts/title';
 import type { Notebook, NotebookOrder, PageKind } from '../../api/notebook.js';
 import type { NewPageOptions } from '../../board/board-engine.js';
-import { fetchPageUses } from '../../api/lines.js';
 import { isVariablesPage, usesWords, variablesPages } from '../../board/variables-home.js';
 import type { ProjectCommand, ProjectInfo } from '../../api/project.js';
 import {
@@ -451,27 +450,29 @@ export function PageTree({
     const doomed = notebook.pages.find((candidate) => candidate.id === id);
 
     if (isVariablesPage(doomed)) {
-      void fetchPageUses(id).then(
-        (uses) => {
-          const words = usesWords(uses);
+      void import('../../api/line-lookups.js')
+        .then((code) => code.fetchPageUses(id))
+        .then(
+          (uses) => {
+            const words = usesWords(uses);
 
-          if (words !== undefined || parent) {
-            setMenu({
-              kind: 'page',
-              id,
-              x,
-              y,
-              confirming: true,
-              ...(words ? { uses: words } : {}),
-            });
-          } else {
-            on.deletePage(id);
-          }
-        },
-        () => {
-          setMenu({ kind: 'page', id, x, y, confirming: true });
-        },
-      );
+            if (words !== undefined || parent) {
+              setMenu({
+                kind: 'page',
+                id,
+                x,
+                y,
+                confirming: true,
+                ...(words ? { uses: words } : {}),
+              });
+            } else {
+              on.deletePage(id);
+            }
+          },
+          () => {
+            setMenu({ kind: 'page', id, x, y, confirming: true });
+          },
+        );
       return;
     }
 

@@ -2,9 +2,10 @@
 // value's are those of what they hold, the note takes what is left, and goes under its line when that is
 // too little. One set by hand is kept in this browser, by page, as a comfort. Apart from React, so that it
 // is tested alone.
+import { formulaOf } from '../../board/line-cells.js';
 import { hexOf } from '@applied/contracts/brick';
 import type { Variable } from '../../api/variables.js';
-import { formulaOf, inputOf, nameOf } from '../../board/lines.js';
+import { inputOf, nameOf } from '../../board/lines.js';
 
 /** The widths of the two columns that have one, in pixels, those set by hand alone. */
 export interface HandWidths {

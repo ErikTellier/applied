@@ -229,14 +229,12 @@ impl<'a> Cases<'a> {
             Some(Given::Formula(Formula {
                 root: Node::Binary(Op::Cmp(_), left, right),
                 over: None,
+                ..
             })) => {
                 // left - right says how far the test is from turning
                 self.sheet.set(Line {
                     id: WATCHED,
-                    given: Given::Formula(Formula {
-                        root: Node::Binary(Op::Sub, left, right),
-                        over: None,
-                    }),
+                    given: Given::Formula(Node::Binary(Op::Sub, left, right).into()),
                     chosen: None,
                     loose,
                 });

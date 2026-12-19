@@ -1,8 +1,8 @@
 // The gallery's "Features" folder (gallery.rs): what no diagram nor product of it would show by itself,
-// so that the development board holds every feature once. Four whiteboards: every setting of the
+// so that the development board holds every feature once. Five whiteboards: every setting of the
 // inspector (shapes, strokes, effects, texts, layouts, guides, remarks, a hidden object), every action
-// of Play, a card whose sizes follow numbers, and a factory whose blocks and arrows calculate
-// (docs/specs/formulas.md). Under them, the folder "Calculations": variables pages with the use cases of
+// of Play, a card whose sizes follow numbers, a factory whose blocks and arrows calculate
+// (docs/specs/formulas.md), and formulas set as on paper (docs/specs/formulas-for-people.md). Under them, the folder "Calculations": variables pages with the use cases of
 // docs/specs/variables-pages.md, and the faults in words. Read from gallery-features.json and drawn, as
 // the rest, by the MCP's own tools.
 

@@ -52,6 +52,7 @@ import {
   BENCH_BORDERS,
   BENCH_BLURS,
   BENCH_LARGE,
+  BENCH_FORMULAS,
   BENCH_LINES,
   BENCH_STYLES,
   BENCH_SHADOWS,
@@ -5037,7 +5038,9 @@ async function benchApi<T>(on: Stand, method: string, path: string, body?: unkno
       ? {}
       : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
   });
-  expect(response.ok, `${method} ${path}`).toBe(true);
+  // What the server refused, in the failure's message
+  const refused = response.ok ? '' : (await response.text()).slice(0, 300);
+  expect(response.ok, `${method} ${path} ${refused}`).toBe(true);
   return (await response.json()) as T;
 }
 
@@ -6166,6 +6169,142 @@ test('variables-pages.md: a page of 1 000 lines opened from the tree', async ({
     },
   );
   expect.soft(median(opened)).toBeLessThanOrEqual(VARIABLES_OPEN_MAX_MS);
+});
+
+// The formulas set on the million bricks, around where the view looks (docs/specs/formulas-for-people.md, Performance), and
+// how far the view zooms out of 100 % to have about a hundred of them on the screen
+const SET_FORMULAS = 10_000;
+const FORMULA_BATCH = 500;
+const HUNDRED_ZOOM = 3.2;
+const SET_FIXTURE = new URL(
+  '../../../packages/contracts/fixtures/set-formulas.json',
+  import.meta.url,
+);
+
+/**
+ * ensureFormulas
+ *
+ * Args:    on: the formulas' stand; x, y: the board point the view looks at
+ * Returns: once the 10 000 boxes of its million nearest that point show a formula set as on paper, the fixtures'
+ *          twenty in turn, kept between the runs; whether they were made now
+ */
+async function ensureFormulas(on: Stand, x: number, y: number): Promise<boolean> {
+  const [held] = await query<{ count: number }>(
+    'SELECT count(*) AS count FROM brick WHERE rich = 1 AND text LIKE ?1',
+    ['\u{E004}%'],
+    on.database,
+  );
+
+  if (held?.count === SET_FORMULAS) {
+    return false;
+  }
+
+  const formulas = JSON.parse(readFileSync(SET_FIXTURE, 'utf8')) as { text: string; set: string }[];
+  const boxes = await nearestBricks(on, x, y, SET_FORMULAS);
+  const { version } = await benchApi<{ version: number }>(on, 'GET', '/v1/board');
+
+  for (let from = 0; from < boxes.length; from += FORMULA_BATCH) {
+    await benchApi(on, 'POST', `/v1/board/${String(version)}/changes`, {
+      changes: boxes.slice(from, from + FORMULA_BATCH).map(({ id }, at) => {
+        const formula = formulas[(from + at) % formulas.length];
+        const text = `\u{E004}${formula?.set ?? ''}\u{E005}${formula?.text ?? ''}`;
+        return { op: 'update', id, fields: { text, rich: true } };
+      }),
+    });
+  }
+
+  return true;
+}
+
+test('formulas-for-people.md: panning, zooming and dragging over 10 000 formulas set among 1 000 000', async ({
+  page,
+}, testInfo) => {
+  await ensureBoard(BENCH_FORMULAS, 1_000_000);
+  const stat = async (name: string, attribute: string): Promise<number> =>
+    Number(await page.locator(`[data-stat="${name}"]`).getAttribute(attribute));
+  // About a hundred on the screen, around its middle
+  const open = async (): Promise<{ x: number; y: number }> => {
+    await warmUp(page, BENCH_FORMULAS);
+    await page.mouse.move(BOARD_CENTRE.x, BOARD_CENTRE.y);
+    await page.keyboard.down('Control');
+    await page.mouse.wheel(
+      0,
+      Math.round(
+        Math.log((await stat('scale', 'data-scale')) * HUNDRED_ZOOM) / WHEEL_ZOOM_PER_PIXEL,
+      ),
+    );
+    await page.keyboard.up('Control');
+    await page.mouse.move(0, 0);
+    await page.waitForTimeout(1_000);
+    return { x: await stat('center', 'data-x'), y: await stat('center', 'data-y') };
+  };
+  let middle = await open();
+
+  if (await ensureFormulas(BENCH_FORMULAS, middle.x, middle.y)) {
+    middle = await open();
+  }
+
+  // Those the screen holds, counted where they are: the bench is worth nothing over other texts
+  const scale = await stat('scale', 'data-scale');
+  const canvas = await page.locator('canvas').boundingBox();
+  const [seen] = await query<{ count: number }>(
+    `SELECT count(*) AS count FROM brick
+      WHERE rich = 1 AND text LIKE ?1 AND abs(x - ?2) < ?4 AND abs(y - ?3) < ?5`,
+    [
+      '\u{E004}%',
+      middle.x,
+      middle.y,
+      (canvas?.width ?? 0) / scale / 2,
+      (canvas?.height ?? 0) / scale / 2,
+    ],
+    BENCH_FORMULAS.database,
+  );
+  const shown = seen?.count ?? 0;
+  await testInfo.attach('formulas', { body: await page.screenshot(), contentType: 'image/png' });
+  const panned = await play(page, 0, false, 0);
+  record(
+    testInfo,
+    `formulas set: panning, ${String(shown)} on the screen`,
+    describeFrames(panned),
+    framesOf('formulas-set-pan', panned),
+  );
+  expectSmooth(panned);
+  expect.soft(shown).toBeGreaterThanOrEqual(80);
+
+  const zoomed = await play(page, 0);
+  record(
+    testInfo,
+    'formulas set: zooming out and in over them',
+    describeFrames(zoomed),
+    framesOf('formulas-set-zoom', zoomed),
+  );
+  expectSmooth(zoomed);
+
+  // A hundred of them dragged
+  await page.waitForTimeout(500);
+  const near = await nearestBricks(
+    BENCH_FORMULAS,
+    await stat('center', 'data-x'),
+    await stat('center', 'data-y'),
+    100,
+  );
+
+  try {
+    const dragged = await htmlDragFrames(
+      page,
+      near.map(({ id }) => `#${String(id)}`),
+    );
+    const frames = summarize(dragged.frames);
+    record(
+      testInfo,
+      `formulas set: ${String(dragged.selected)} dragged`,
+      describeFrames(frames),
+      framesOf('formulas-set-drag', frames),
+    );
+    expectSmooth(frames);
+  } finally {
+    await putBack(page, BENCH_FORMULAS, near);
+  }
 });
 
 // Playwright needs the fixtures' destructuring, even empty

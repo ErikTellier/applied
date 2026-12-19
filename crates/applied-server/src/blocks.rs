@@ -20,7 +20,7 @@ use applied_contracts::brick::{
 use applied_contracts::change::{BoardChange, BrickPatch};
 use applied_contracts::look::NO_LOOK;
 use applied_contracts::rich_text::{
-    LINE_FORMULA, LINE_NAME, LINE_RESULT, RichLine, tone, write_lines,
+    LINE_FORMULA, LINE_NAME, LINE_RESULT, LINE_SET, RichLine, SET_MARK, tone, write_lines,
 };
 use applied_formulas::parse::Ref;
 use applied_formulas::{Formula, Place};
@@ -30,7 +30,7 @@ use serde_json::{Map, Value, json};
 use crate::calculations::{CopyLines, copy_lines, result_of};
 use crate::changes::{BatchError, log_as_it_is, read_brick, update_brick_as};
 use crate::db::DbError;
-use crate::lettering::{Lettered, TextFont, hugged_width, text_height};
+use crate::lettering::{Lettered, SET_MAX_WIDTH, TextFont, hugged_width, text_height};
 use crate::lines::{Engine, Input, read_input, split_name};
 use crate::prefabs::Parts;
 use crate::variables::{KIND_NUMBER, KIND_TEST, Variable, bump, set_variables, variable_by_id};
@@ -41,10 +41,9 @@ pub const SHOWN_FORMULA: i64 = 2;
 pub const SHOWN_RESULT: i64 = 4;
 const SHOWN_ALL: i64 = SHOWN_NAME | SHOWN_FORMULA | SHOWN_RESULT;
 
-// The theme's colours: a name read (blue), a unit (grey), a test (green, red), a value given (yellow)
+// The theme's colours: a unit (grey), a test (green, red), a value given (yellow)
 const PLAIN: u8 = 0;
 const GREY: u8 = 1;
-const BLUE: u8 = 2;
 const GREEN: u8 = 3;
 const YELLOW: u8 = 4;
 const RED: u8 = 6;
@@ -268,34 +267,64 @@ fn face_of_points(
             ..RichLine::default()
         });
     };
-    let formula = engine.formula_toned(line, results, &|name| toned(name, BLUE));
     let text = result.get("text").and_then(Value::as_str).unwrap_or("");
-
+    let written = result.get("written").is_some();
     let title = engine.title(line);
+    let named = shown & SHOWN_NAME != 0 && !title.is_empty();
+    // A letter starts its formula, "Q = …"; a name is a line of its own over it
+    let before = if named && crate::formulas_set::is_symbol(&title) {
+        format!("{title} = ")
+    } else {
+        String::new()
+    };
+    let formula = engine.set_line(line, results, &before);
+    // One only written shows nothing else
+    let formula_shown = formula.is_some() && (shown & SHOWN_FORMULA != 0 || written);
 
-    if shown & SHOWN_NAME != 0 && !title.is_empty() {
+    if named && (before.is_empty() || !formula_shown) {
         push(LINE_NAME, title.clone());
     }
 
-    if shown & SHOWN_FORMULA != 0
-        && let Some(formula) = &formula
-    {
-        push(LINE_FORMULA, format!("= {formula}"));
+    if formula_shown && let Some((set, typed)) = &formula {
+        lines.push(RichLine {
+            kind: LINE_SET,
+            text: typed.clone(),
+            set: set.to_string(),
+            ..RichLine::default()
+        });
     }
 
+    if written {
+        return Face {
+            text: write_lines(&lines),
+            fill: PLAIN,
+        };
+    }
+
+    let mut push = |kind: u8, text: String| {
+        lines.push(RichLine {
+            kind,
+            text,
+            ..RichLine::default()
+        });
+    };
+
     if let Some(error) = result.get("error").and_then(Value::as_str) {
-        // Left half typed: it waits, and is no fault
+        // Left half typed, or with values to fill: it waits, and is no fault
+        let empty = result.get("empty").is_some();
         push(
             LINE_FORMULA,
             if result.get("unfinished").is_some() {
                 toned("To finish", GREY)
+            } else if empty || result.get("fill").is_some() {
+                toned(error, GREY)
             } else {
                 toned(error, RED)
             },
         );
         return Face {
             text: write_lines(&lines),
-            fill: PLAIN,
+            fill: if empty { YELLOW } else { PLAIN },
         };
     }
 
@@ -518,9 +547,16 @@ pub fn write_blocks(connection: &Connection, engine: &Engine) -> Result<i64, DbE
                 .execute(params![brick, fill])?;
         }
 
+        // A formula of before, set for the first time: its block keeps its width, and is as tall as it needs
+        let tall = face.text.contains(SET_MARK) && !text.contains(SET_MARK);
         connection
             .prepare_cached("UPDATE brick SET text = ?2, rich = 1 WHERE id = ?1")?
             .execute(params![brick, face.text])?;
+
+        if tall {
+            heighten(connection, brick)?;
+        }
+
         seq = log_as_it_is(connection, brick)?;
     }
 
@@ -705,6 +741,26 @@ pub fn filled(wanted: u8, fill: u8, painted: bool, shape: u8) -> Option<(u8, boo
     (its && wanted != fill).then_some((wanted, wanted != PLAIN))
 }
 
+// A block made as tall as its lines, its width kept
+fn heighten(connection: &Connection, brick: i64) -> Result<(), DbError> {
+    let Some(fields) = read_brick(connection, brick)? else {
+        return Ok(());
+    };
+    let lettered = Lettered {
+        text: &fields.text,
+        size: text_size_code(fields.text_size, fields.text_px),
+        shape: fields.shape,
+        look: fields.look.unwrap_or(NO_LOOK),
+        rich: true,
+        font: TextFont::of(fields.font, fields.line_height, &fields.style_more),
+    };
+
+    match text_height(&lettered, fields.width) {
+        Some(height) if height > fields.height => sized(connection, brick, None, Some(height)),
+        _ => Ok(()),
+    }
+}
+
 // A block grown to show its lines whole, never made smaller
 fn fit(connection: &Connection, brick: i64) -> Result<(), DbError> {
     let Some(fields) = read_brick(connection, brick)? else {
@@ -719,7 +775,13 @@ fn fit(connection: &Connection, brick: i64) -> Result<(), DbError> {
         font: TextFont::of(fields.font, fields.line_height, &fields.style_more),
     };
     let wide = hugged_width(&lettered).unwrap_or(fields.width);
-    let width = fields.width.max(wide.min(WIDEST.max(fields.width)));
+    // A long formula makes its block wider than a text does (docs/specs/formulas-for-people.md, item 37)
+    let widest = if fields.text.contains(SET_MARK) {
+        SET_MAX_WIDTH
+    } else {
+        WIDEST
+    };
+    let width = fields.width.max(wide.min(widest.max(fields.width)));
     let height = text_height(&lettered, width)
         .unwrap_or(fields.height)
         .max(fields.height);
@@ -781,6 +843,7 @@ pub(crate) fn kept_line(variable: &Variable) -> Value {
     value["perArrow"] = json!(variable.per_arrow);
     value["title"] = json!(variable.title);
     value["loose"] = json!(variable.loose);
+    value["written"] = json!(variable.written);
     value
 }
 
@@ -1118,13 +1181,15 @@ fn taken(connection: &Connection, brick: i64, line: i64) -> Result<Result<Value,
 ///          `input` ("= Circuits * 3", "180 per min"), `name`, `unit` (the one its result is shown in),
 ///          `shown` (the parts, added), `show` (a line that lives elsewhere), `watch` (a test, or null),
 ///          `loose` (calculated without units), `read` (a box whose text is a number, read by a formula),
+///          `written` (its formula is only written, or is to calculate), `empty` (a value to fill),
 ///          `off` (a block no more, its text then `text`), `constant` (its line put on a variables page, by
 ///          its id, or null for the project's first: the block goes on showing it), `take` (a line of a
 ///          variables page, which the block then has for its own), or `state`, one that was answered before. A
 ///          name the page has is its title all the same, and "Cables 2" its name; "" leaves it without one. `was`, `{ text, rich }`, is the text an undo
 ///          gives back when the page already shows another
-/// Returns: `{ before, after, created }`: the states of those blocks, for an undo and a redo, and the
-///          lines made; a BatchError (400) naming what is refused
+/// Returns: `{ before, after, created, missing }`: the states of those blocks, for an undo and a redo, the
+///          lines made, and, with `fill: true`, the letters nobody has made that the formulas typed read,
+///          `[{ brick, letters }]`, for the page to make boxes of; a BatchError (400) naming what is refused
 pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbError> {
     let Some(list) = body.get("blocks").and_then(Value::as_array) else {
         return Err(refused("blocks: not a list"));
@@ -1249,6 +1314,15 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
                 SHOWN_NAME | SHOWN_RESULT,
                 false,
             )?;
+
+            // With its formula, its lines start at the left, as those of a block of its own
+            if entry.get("shown").and_then(Value::as_i64).unwrap_or(0) & SHOWN_FORMULA != 0 {
+                connection.execute(
+                    "UPDATE brick SET align = ?2 WHERE id = ?1 AND align = ?3",
+                    params![brick, ALIGN_LEFT, ALIGN_CENTER],
+                )?;
+            }
+
             grown.push(brick);
         }
 
@@ -1338,6 +1412,7 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
         }
 
         let row = row_of(connection, brick)?;
+        let empty = entry.get("empty") == Some(&json!(true));
         // "Area = 12 * 3" names the block Area
         let titled = match (input, page_of(connection, brick)?) {
             (Some(input), Some(home)) if input.trim_start_matches([' ', '=']).contains('=') => {
@@ -1386,7 +1461,7 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
                     }
                 }
 
-                for key in ["unit", "loose"] {
+                for key in ["unit", "loose", "written", "empty"] {
                     if let Some(value) = entry.get(key) {
                         change.insert(key.into(), value.clone());
                     }
@@ -1398,7 +1473,7 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
                     grown.push(brick);
                 }
             }
-            (None, Some(input)) => {
+            (None, input) if input.is_some() || empty => {
                 let home = page_of(connection, brick)?.ok_or_else(|| fault("brick: on no page"))?;
                 let wanted = name.unwrap_or("");
                 let name = if wanted.is_empty() {
@@ -1407,10 +1482,13 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
                     free_name(connection, home, wanted, 0)?
                 };
                 let title = crate::boxes::titled_as(wanted, &name);
-                let mut line = json!({ "home": home, "name": name, "title": title,
-                                       "input": block_input(input) });
+                let mut line = json!({ "home": home, "name": name, "title": title });
 
-                for key in ["unit", "loose"] {
+                if let Some(input) = input {
+                    line["input"] = json!(block_input(input));
+                }
+
+                for key in ["unit", "loose", "written", "empty"] {
                     if let Some(value) = entry.get(key) {
                         line[key] = value.clone();
                     }
@@ -1428,10 +1506,10 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
                 made.push((brick, line));
                 grown.push(brick);
             }
-            (None, None) if name.is_some_and(|name| !name.is_empty()) => {
+            (None, _) if name.is_some_and(|name| !name.is_empty()) => {
                 return Err(fault("name: not a block that calculates"));
             }
-            (None, None) => {}
+            (None, _) => {}
         }
 
         if let Some(shown) = entry.get("shown").and_then(Value::as_i64) {
@@ -1451,6 +1529,24 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
         fit(connection, brick)?;
     }
 
+    let mut missing = Vec::new();
+
+    if body.get("fill") == Some(&json!(true)) {
+        let engine = Engine::load(connection)?;
+
+        for (entry, &brick) in list.iter().zip(&bricks) {
+            if entry.get("input").is_some()
+                && let Some((line, _, true)) = row_of(connection, brick)?
+            {
+                let letters = engine.unknown(line);
+
+                if !letters.is_empty() {
+                    missing.push(json!({ "brick": brick, "letters": letters }));
+                }
+            }
+        }
+    }
+
     let mut after = Vec::with_capacity(bricks.len());
 
     for (entry, &brick) in list.iter().zip(&bricks) {
@@ -1463,6 +1559,7 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
     Ok(json!({
         "before": before,
         "after": after,
+        "missing": missing,
         "created": made.iter().map(|(brick, line)| json!({ "brick": brick, "line": line })).collect::<Vec<_>>(),
     }))
 }
@@ -1860,9 +1957,9 @@ fn copy_blocks(
                 let name = free_name(connection, home, split_name(&variable.name).1, 0)?;
                 connection.execute(
                     "INSERT INTO variable (name, kind, number, ord, home, formula, unit, note,
-                                           tolerance, result_unit, loose, title)
+                                           tolerance, result_unit, loose, written, title)
                      SELECT ?2, kind, number, ord, ?3, formula, unit, note, tolerance, result_unit,
-                            loose, CASE WHEN title = '' THEN '' END
+                            loose, written, CASE WHEN title = '' THEN '' END
                      FROM variable WHERE id = ?1",
                     params![line, name, home],
                 )?;

@@ -1,11 +1,13 @@
 // What a formula reads on a whiteboard (docs/specs/formulas-for-people.md, step 2): the pieces that stand for
 // values without a name, the boxes whose text is a number, their titles, the nearest box to an arrow key, and
 // the ends of a value's slider.
+import { apart, typedInput } from '../../src/board/line-cells.js';
 import { describe, expect, it } from 'vitest';
 import { withLocal, withPoints } from '../../src/api/typed-numbers.js';
-import { boxContent, nearestBox, numberIn, withTitle } from '../../src/board/box-values.js';
+import { nearestBox } from '../../src/board/block-pointing.js';
+import { withTitle } from '../../src/board/box-titles.js';
+import { boxContent, numberIn } from '../../src/board/box-values.js';
 import { asSeen, masked, pieceOf, piecesIn } from '../../src/board/formula-pieces.js';
-import { apart, typedInput } from '../../src/board/lines.js';
 import { sliderEnds, steady } from '../../src/board/slider-ends.js';
 
 describe('formula pieces', () => {

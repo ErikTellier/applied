@@ -43,6 +43,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/v1/variables", get(variables_get).post(variables_post))
         .route("/v1/variables/{id}/bricks", get(variable_bricks))
         .route("/v1/variables/trial", post(trial_post))
+        .route("/v1/variables/sets", get(sets_get))
         .route("/v1/variables/curve", post(curve_post))
         .route("/v1/variables/find", post(find_post))
         .route("/v1/pages/{id}/uses", get(uses_get))
@@ -141,6 +142,7 @@ async fn variables_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
             "arrows": lines["arrows"].take(),
             "cases": lines["cases"].take(),
             "created": done.created,
+            "filled": done.filled,
             "createdPages": made,
             "createdSections": done.sections,
             "seq": done.seq,
@@ -270,6 +272,30 @@ async fn trial_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
     .map_err(|message| HttpError::new(400, message))?;
 
     Ok(json_response(StatusCode::OK, found.into_bytes()))
+}
+
+// The formulas of a variables page as on paper, by the ids of their lines (docs/specs/formulas-for-people.md, item
+// 30): `{ sets: { "12": "…" } }`. Apart from the lines themselves, which every page of the project has
+async fn sets_get(State(app): State<Arc<App>>, axum::extract::Query(query): Asked) -> Answer {
+    let page = integer(query.get("page").map_or("", String::as_str))?;
+    let found = blocking(move || {
+        let connection = lock(&app.reader)?;
+        let engine = app.engine(&connection)?;
+        let lines: Vec<i64> = connection
+            .prepare_cached("SELECT id FROM variable WHERE home = ?1 AND formula <> ''")?
+            .query_map([page], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        let none = serde_json::Map::new();
+        let sets: serde_json::Map<String, Value> = lines
+            .into_iter()
+            .filter_map(|id| Some((id.to_string(), json!(*engine.set_line(id, &none, "")?.0))))
+            .collect();
+
+        Ok(json!({ "sets": sets }))
+    })
+    .await?;
+
+    ok(&found)
 }
 
 // "Try a range": `{ line, of, from, to, count? }`, answered by crate::lines::Engine::curve

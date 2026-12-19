@@ -32,6 +32,62 @@ pub(crate) enum Called {
     Pi,
 }
 
+impl Called {
+    /// Its name as the formula set writes it.
+    fn written(self) -> &'static str {
+        match self {
+            Called::Func(Func::Fact) => "fact",
+            Called::Func(func) => func.name(),
+            Called::Sum => "sum",
+            Called::And => "and",
+            Called::Or => "or",
+            Called::Not => "not",
+            Called::Power => "power",
+            Called::Pi => "pi",
+        }
+    }
+}
+
+// What the formula set reads as the calculation does (paper.rs)
+impl<'a> Typing<'a> {
+    fn at(self, chars: &'a [char], at: usize, calls: usize) -> Reader<'a> {
+        Reader::standing(chars, at, calls, self)
+    }
+
+    /// The function called at a place: its name, where the name typed ends, where its bracket opens.
+    pub(crate) fn called(self, chars: &[char], at: usize) -> Option<(&'static str, usize, usize)> {
+        let (called, end, open) = Typing { ..self }.at(chars, at, 0).called_at(at)?;
+        Some((called.written(), end, open))
+    }
+
+    /// The name at a place, by its parts, and where it ends.
+    pub(crate) fn name(self, chars: &[char], at: usize) -> Option<(Vec<String>, usize)> {
+        let mut reader = Typing { ..self }.at(chars, at, 0);
+        let parts = reader.typed_name().ok()?;
+        Some((parts, reader.at))
+    }
+
+    /// number
+    ///
+    /// Args:    chars: a formula; at: where a number starts; calls: the brackets around
+    /// Returns: where its figures end, and where its unit or its percent sign does
+    pub(crate) fn number(self, chars: &[char], at: usize, calls: usize) -> (usize, usize) {
+        let mut reader = Typing { ..self }.at(chars, at, calls);
+        let (next, start, end) = reader.peek();
+        let Token::Number { value, .. } = next else {
+            return (end.max(at + 1), end.max(at + 1));
+        };
+        let figures = reader
+            .figure(start, end, value)
+            .map_or(end, |(_, figures)| figures);
+
+        match reader.one_number() {
+            Ok(()) => (figures, reader.at.max(figures)),
+            Err(_) => (figures, figures),
+        }
+    }
+}
+
 // Other names of the functions: Excel's, the French ones and the usual ones, without capitals nor accents
 const ALIASES: &[(&str, Called)] = &[
     ("and", Called::And),
@@ -70,7 +126,7 @@ const ALIASES: &[(&str, Called)] = &[
 ];
 
 // The Greek letters by their names, which are one letter each on paper
-const GREEK: &[&str] = &[
+pub(crate) const GREEK: &[&str] = &[
     "alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota", "kappa",
     "lambda", "mu", "nu", "xi", "omicron", "pi", "rho", "sigma", "tau", "upsilon", "phi", "chi",
     "psi", "omega",
@@ -114,6 +170,11 @@ pub(crate) fn one_letter(word: &str) -> bool {
 /// Returns: the formula, its names not yet found
 pub(crate) fn read(text: &str, names: &Names, here: &Place) -> Result<Formula, Fault> {
     Formula::read_with(text, Some(Typing { names, here }))
+}
+
+/// Whether a word is the name of a Greek letter.
+pub fn is_greek(word: &str) -> bool {
+    GREEK.contains(&word.to_lowercase().as_str())
 }
 
 /// is_test
