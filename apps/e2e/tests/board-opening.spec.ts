@@ -11,12 +11,17 @@ import { tree } from '../support/tree.js';
 
 const TITLE = 'Opened from the tree';
 
+// The first page's bricks alone: those of the pages other files made lie millions of units away, and
+// stay there, unseen, once their page is deleted
+const FIRST_PAGE_REACH = 1_000_000;
+
 // The share of the board's free width or height, the larger, that the bricks take, and whether all
 // of them are in view
 async function shown(page: Page): Promise<{ whole: boolean; filled: number; scale: number }> {
   const [bounds] = await query<{ x: number; y: number; x2: number; y2: number }>(
-    'SELECT min(x) AS x, min(y) AS y, max(x + width) AS x2, max(y + height) AS y2 FROM brick',
-    [],
+    `SELECT min(x) AS x, min(y) AS y, max(x + width) AS x2, max(y + height) AS y2 FROM brick
+      WHERE abs(x) < ?1 AND abs(y) < ?1`,
+    [FIRST_PAGE_REACH],
   );
   const { centerX, centerY, scale } = await readStats(page);
   const { width, height } = await boardFrame(page);
