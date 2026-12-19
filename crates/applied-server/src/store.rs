@@ -783,6 +783,7 @@ pub fn replace_bricks(
          DELETE FROM board_preview_dirty; DELETE FROM board; DELETE FROM inside_thumb;
          DELETE FROM prefab_part; DELETE FROM prefab_original; DELETE FROM prefab;
          DELETE FROM prefab_gone;
+         DELETE FROM brick_formula; DELETE FROM brick_test;
          DELETE FROM brick_link; DELETE FROM brick_action; DELETE FROM play_start;
          DELETE FROM colour WHERE named = 1; DELETE FROM variable;
          DELETE FROM sqlite_sequence WHERE name IN ('brick', 'arrow');

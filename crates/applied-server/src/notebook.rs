@@ -86,6 +86,8 @@ struct PageRow {
     snap: bool,
     // Drawn in its colour variables' dark values (docs/specs/variables-and-prefabs.md, item 14)
     dark: bool,
+    // Its drawing's scale, the board units of a millimetre (docs/specs/formulas.md, item 23)
+    mm: f64,
     // A whiteboard, or a list of variables (docs/specs/variables-pages.md)
     variables: bool,
     colours: Vec<Value>,
@@ -94,7 +96,7 @@ struct PageRow {
     guides: Vec<Value>,
 }
 
-const PAGE_COLUMNS: &str = "id, section, parent, ord, title, created, region, view_x, view_y, view_zoom, folded, background, grid, grid_step, snap, dark, kind";
+const PAGE_COLUMNS: &str = "id, section, parent, ord, title, created, region, view_x, view_y, view_zoom, folded, background, grid, grid_step, snap, dark, kind, mm";
 
 fn page_row(row: &Row) -> rusqlite::Result<PageRow> {
     let view = match (
@@ -122,6 +124,7 @@ fn page_row(row: &Row) -> rusqlite::Result<PageRow> {
         snap: row.get::<_, i64>(14)? != 0,
         dark: row.get::<_, i64>(15)? != 0,
         variables: row.get::<_, i64>(16)? == 1,
+        mm: row.get(17)?,
         colours: Vec::new(),
         styles: Vec::new(),
         guides: Vec::new(),
@@ -144,6 +147,7 @@ fn page_json(page: &PageRow) -> Value {
         "gridStep": page.grid_step,
         "snap": page.snap,
         "dark": page.dark,
+        "mm": json_number(page.mm),
         "kind": if page.variables { "variables" } else { "whiteboard" },
         "colours": page.colours,
         "textStyles": page.styles,
@@ -372,6 +376,7 @@ struct PageSettings {
     grid_step: Option<i64>,
     snap: Option<bool>,
     dark: Option<bool>,
+    mm: Option<f64>,
     colours: Option<Vec<(String, i64)>>,
     styles: Option<Vec<(String, i64, i64, i64)>>,
     guides: Option<Vec<(i64, f64)>>,
@@ -384,6 +389,7 @@ impl PageSettings {
             && self.grid_step.is_none()
             && self.snap.is_none()
             && self.dark.is_none()
+            && self.mm.is_none()
             && self.colours.is_none()
             && self.styles.is_none()
             && self.guides.is_none()
@@ -506,6 +512,21 @@ fn guides_field(body: &Value) -> Result<Option<Vec<(i64, f64)>>, Refused> {
         .map(Some)
 }
 
+// A page's scale, the board units of a millimetre: 0.001 to 1000 of them
+fn scale_field(body: &Value) -> Result<Option<f64>, Refused> {
+    match body.get("mm") {
+        None | Some(Value::Null) => Ok(None),
+        Some(scale) => scale
+            .as_f64()
+            .filter(|scale| (0.001..=1000.0).contains(scale))
+            .map(Some)
+            .ok_or_else(|| Refused {
+                status: 400,
+                message: "mm: not a number from 0.001 to 1000".into(),
+            }),
+    }
+}
+
 fn page_settings(body: &Value) -> Result<PageSettings, Refused> {
     let rgba = i64::from(u32::MAX);
 
@@ -519,6 +540,7 @@ fn page_settings(body: &Value) -> Result<PageSettings, Refused> {
             .transpose()?,
         snap: switch_field(body, "snap")?,
         dark: switch_field(body, "dark")?,
+        mm: scale_field(body)?,
         colours: named_list(body, "colours", MAX_PAGE_COLOURS, |entry, name| {
             Ok((name, needed(entry, "rgba", 0, rgba)?))
         })?,
@@ -547,16 +569,22 @@ fn write_settings(
     connection.execute(
         "UPDATE page SET background = coalesce(?2, background), grid = coalesce(?3, grid),
          grid_step = coalesce(?4, grid_step), snap = coalesce(?5, snap),
-         dark = coalesce(?6, dark) WHERE id = ?1",
+         dark = coalesce(?6, dark), mm = coalesce(?7, mm) WHERE id = ?1",
         params![
             id,
             settings.background,
             settings.grid,
             settings.grid_step,
             settings.snap.map(i64::from),
-            settings.dark.map(i64::from)
+            settings.dark.map(i64::from),
+            settings.mm
         ],
     )?;
+
+    // What is linked to a length is drawn again
+    if settings.mm.is_some() {
+        crate::variables::write_lengths(connection)?;
+    }
 
     // Its colours and styles are variables of the project, in a group of its title
     // (docs/specs/variables-and-prefabs.md, item 13)
@@ -1094,15 +1122,16 @@ pub fn read_page_settings(connection: &Connection, id: i64) -> Result<Value, DbE
         .first()
         .map_or(Value::Null, |page| {
             json!({
-                "background": page.background,
-                "grid": page.grid,
-                "gridStep": page.grid_step,
-                "snap": page.snap,
-                "dark": page.dark,
-                "colours": page.colours,
-                "textStyles": page.styles,
-                "guides": page.guides,
-            })
+                    "background": page.background,
+                    "grid": page.grid,
+                    "gridStep": page.grid_step,
+                    "snap": page.snap,
+                    "dark": page.dark,
+            "mm": json_number(page.mm),
+                    "colours": page.colours,
+                    "textStyles": page.styles,
+                    "guides": page.guides,
+                })
         }))
 }
 
@@ -1213,7 +1242,8 @@ pub fn delete_page(connection: &Connection, id: i64) -> Outcome {
 
     let transaction = crate::db::nested(connection)?;
     let mut value = deleted_json(&page, &[]);
-    let lines = if page.variables {
+    // A whiteboard's lines, its blocks', go with it too (docs/specs/formulas.md, step 3)
+    let lines = if page.variables || crate::lines::has_lines(&transaction, id)? {
         Some(crate::lines::take_page(&transaction, id)?)
     } else {
         None

@@ -153,13 +153,17 @@ pub fn section_of(connection: &Connection, section: i64) -> Result<Option<(i64, 
 /// home_all
 ///
 /// Args:    connection: in a write transaction
-/// Returns: once every variable has a home and a section
+/// Returns: once every variable has a home, and a section when that home is a variables page (a
+///          block's line is on its whiteboard, in no section)
 /// Purpose: the variables of a project made before go to one page, "Variables", at the top of the
 ///          tree, each group a section (item 19); run at every start, nothing to do afterwards
 pub fn home_all(connection: &Connection) -> Result<(), DbError> {
     let homeless: Vec<(i64, String)> = connection
         .prepare(
-            "SELECT id, name FROM variable WHERE home IS NULL OR section IS NULL ORDER BY ord, id",
+            "SELECT id, name FROM variable
+             WHERE home IS NULL
+                OR (section IS NULL AND home IN (SELECT id FROM page WHERE kind = 1))
+             ORDER BY ord, id",
         )?
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<Result<_, _>>()?;
@@ -474,6 +478,43 @@ impl Engine {
             .unwrap_or_else(|| format!("{{{id}}}"))
     }
 
+    /// Whether a line is one of the project's numbers and tests.
+    pub fn knows(&self, id: i64) -> bool {
+        self.known.contains_key(&id)
+    }
+
+    /// formula_toned
+    ///
+    /// Args:    id: a line; name: what each name it reads is written as, a block's in colour
+    /// Returns: its formula as `formula_text`, its names written so; None for a value given
+    pub fn formula_toned(&self, id: i64, name: &dyn Fn(&str) -> String) -> Option<String> {
+        let known = self.known.get(&id)?;
+        let stored = known.stored.as_ref()?;
+        let place = known.place.as_ref()?;
+
+        Some(match Formula::read(stored) {
+            Ok(formula) => formula.write(&|read| {
+                name(
+                    &self
+                        .names
+                        .spell(read, place)
+                        .unwrap_or_else(|| applied_formulas::parse::name_text(&self.name(read))),
+                )
+            }),
+            Err(_) => stored.clone(),
+        })
+    }
+
+    /// The unit a line's number is in, "" for none.
+    pub fn unit(&self, id: i64) -> Option<String> {
+        let chosen = self.known.get(&id).and_then(|known| known.chosen.as_ref());
+
+        match self.sheet.outcome(id)? {
+            Ok(worth @ Worth::Number(_)) => Some(worth.shown(chosen).unit),
+            _ => None,
+        }
+    }
+
     /// The formula of a line as a person reads it from its place.
     pub fn formula_text(&self, id: i64) -> Option<String> {
         let known = self.known.get(&id)?;
@@ -621,6 +662,11 @@ impl Engine {
                 page: String::new(),
                 section: None,
             });
+        self.line_at(id, input, &place)
+    }
+
+    // A line as `line_of`, from a place given: one not made yet has none of its own
+    fn line_at(&self, id: i64, input: &str, place: &Place) -> Result<Line, String> {
         let chosen = self.known.get(&id).and_then(|known| known.chosen.clone());
 
         match read_input(input) {
@@ -630,7 +676,7 @@ impl Engine {
                     .map_err(|fault| fault.plain())
             }
             Input::Colour { .. } => Err("A colour is not calculated".to_owned()),
-            Input::Formula(text) => Ok(match bind_some(&text, &self.names, &place) {
+            Input::Formula(text) => Ok(match bind_some(&text, &self.names, place) {
                 Ok(formula) => Line::formula(id, &formula.stored()).in_unit(chosen),
                 Err(fault) => Line {
                     id,
@@ -643,7 +689,9 @@ impl Engine {
 
     /// trial
     ///
-    /// Args:    lines: `[{ id, input }]`, values or formulas being typed or dragged
+    /// Args:    lines: `[{ id, input }]`, values or formulas being typed or dragged; `{ id, input, page }`
+    ///          for one not made yet, under an id of the caller's that is no line's, read from the page
+    ///          of that title
     /// Returns: `{ results: { id: result } }` for the lines given and those they change; nothing
     ///          is written
     pub fn trial(&self, lines: &[Value]) -> Result<Value, String> {
@@ -659,7 +707,17 @@ impl Engine {
                 .get("input")
                 .and_then(Value::as_str)
                 .ok_or_else(|| format!("lines[{at}].input: needed"))?;
-            given.push(self.line_of(id, input)?);
+            given.push(match entry.get("page").and_then(Value::as_str) {
+                Some(page) if !self.knows(id) => self.line_at(
+                    id,
+                    input,
+                    &Place {
+                        page: page.to_owned(),
+                        section: None,
+                    },
+                )?,
+                _ => self.line_of(id, input)?,
+            });
             ids.push(id);
         }
 
@@ -854,22 +912,27 @@ pub fn recalculate(connection: &Connection) -> Result<(Engine, i64), DbError> {
         )?;
     }
 
-    let numbers: Vec<(i64, Option<f64>)> = connection
-        .prepare_cached("SELECT id, number FROM variable WHERE kind = 1 AND formula IS NOT NULL")?
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+    type Row = (i64, Option<f64>, Option<String>);
+    let numbers: Vec<Row> = connection
+        .prepare_cached(
+            "SELECT id, number, result_unit FROM variable WHERE kind = 1 AND formula IS NOT NULL",
+        )?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
         .collect::<Result<_, _>>()?;
     let mut seq = 0;
 
-    for (id, before) in numbers {
+    for (id, before, before_unit) in numbers {
         let Some(now) = engine.number(id) else {
             continue;
         };
-        let same = before.is_some_and(|before| (before - now).abs() <= 1e-12 * now.abs().max(1.0));
+        let unit = engine.unit(id).unwrap_or_default();
+        let same = before.is_some_and(|before| (before - now).abs() <= 1e-12 * now.abs().max(1.0))
+            && before_unit.as_deref().unwrap_or("") == unit;
 
         if !same {
             connection.execute(
-                "UPDATE variable SET number = ?2 WHERE id = ?1",
-                params![id, now],
+                "UPDATE variable SET number = ?2, result_unit = ?3 WHERE id = ?1",
+                params![id, now, unit],
             )?;
             seq = seq.max(crate::variables::write_followers(
                 connection,
@@ -878,6 +941,9 @@ pub fn recalculate(connection: &Connection) -> Result<(Engine, i64), DbError> {
             )?);
         }
     }
+
+    // What the blocks show (docs/specs/formulas.md, step 3)
+    seq = seq.max(crate::blocks::write_blocks(connection, &engine)?);
 
     Ok((engine, seq))
 }
@@ -986,8 +1052,14 @@ pub fn set_sections(connection: &Connection, body: &Value) -> Result<Vec<i64>, D
                     .and_then(Value::as_i64)
                     .ok_or_else(|| fault("page: needed"))?;
 
-                if !is_home(connection, page)? {
-                    return Err(fault("page: not a variables page"));
+                let there: bool = connection.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM page WHERE id = ?1)",
+                    [page],
+                    |row| row.get(0),
+                )?;
+
+                if !there {
+                    return Err(fault("page: no such page"));
                 }
 
                 let title = title.unwrap_or_default();
@@ -1077,6 +1149,19 @@ fn rename_section(
 
         Ok(())
     })())
+}
+
+/// has_lines
+///
+/// Args:    connection; page: a page's id
+/// Returns: whether any line or section is on it: a variables page's, or a whiteboard's blocks'
+pub fn has_lines(connection: &Connection, page: i64) -> Result<bool, DbError> {
+    Ok(connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM variable WHERE home = ?1)
+             OR EXISTS (SELECT 1 FROM variable_section WHERE page = ?1)",
+        [page],
+        |row| row.get(0),
+    )?)
 }
 
 /// take_page

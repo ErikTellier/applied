@@ -46,6 +46,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/v1/variables/curve", post(curve_post))
         .route("/v1/pages/{id}/uses", get(uses_get))
         .route("/v1/links", get(links_get).post(links_post))
+        .route("/v1/blocks", post(blocks_post))
         .route("/v1/pages/{id}/colours", get(colours_get))
         .route("/v1/pages/{id}/recolour", post(recolour_post))
 }
@@ -146,11 +147,31 @@ fn variables_pages(connection: &Connection) -> Result<Vec<i64>, DbError> {
     Ok(ids)
 }
 
+// Blocks made to calculate, changed, or taken back to a state (crate::blocks::set_blocks): answered
+// with all the variables, the blocks' states before and after, for the undo and the redo, and the last
+// change logged
+async fn blocks_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
+    let body = json_body(&body)?;
+    let done = write(&app, move |connection| {
+        let mut done = crate::blocks::set_blocks(connection, &body)?;
+        done["variables"] = crate::variables::variables_json(connection)?;
+        done["sections"] = crate::lines::sections_json(connection)?;
+        done["seq"] = json!(crate::agents::journal::change_counter(connection)?);
+
+        Ok(done)
+    })
+    .await?;
+
+    ok(&done)
+}
+
 // Lines calculated without writing (docs/specs/formulas.md, step 2): `{ lines: [{ id, input }] }`
-// answered `{ results: { id: result } }`, for the lines given and every line they change
+// answered `{ results: { id: result }, blocks: [{ brick, text, fill }] }`, for the lines given and every
+// line they change, with what the blocks that show them would show. A line not made yet is given the
+// `home` it is typed on
 async fn trial_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
     let body = json_body(&body)?;
-    let lines = body
+    let mut lines = body
         .get("lines")
         .and_then(Value::as_array)
         .cloned()
@@ -159,7 +180,22 @@ async fn trial_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
         let connection = lock(&app.reader)?;
         let engine = crate::lines::Engine::load(&connection)?;
 
-        Ok(engine.trial(&lines))
+        for line in &mut lines {
+            if let Some(home) = line.get("home").and_then(Value::as_i64) {
+                line["page"] = json!(crate::blocks::page_title(&connection, home)?);
+            }
+        }
+
+        let Ok(mut found) = engine.trial(&lines) else {
+            return Ok(engine.trial(&lines));
+        };
+        found["blocks"] = json!(crate::blocks::faces(
+            &connection,
+            &engine,
+            &found["results"]
+        )?);
+
+        Ok(Ok(found))
     })
     .await?
     .map_err(|message| HttpError::new(400, message))?;

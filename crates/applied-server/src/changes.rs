@@ -173,7 +173,18 @@ pub fn apply_changes_with(
                     retitled.push(*id as i64);
                 }
 
-                update_brick(transaction, *id, fields)?
+                // A block's text is its line's (docs/specs/formulas.md, step 3): a page sends a brick's
+                // fields whole, the text as it last saw it
+                if fields.text.is_some() && crate::blocks::is_block(transaction, *id as i64)? {
+                    let kept = BrickPatch {
+                        text: None,
+                        rich: None,
+                        ..fields.clone()
+                    };
+                    update_brick(transaction, *id, &kept)?
+                } else {
+                    update_brick(transaction, *id, fields)?
+                }
             }
             BoardChange::DeleteBrick { id } => delete_brick(transaction, *id)?,
             BoardChange::CreateArrow { reference, arrow } => {
@@ -233,6 +244,11 @@ pub fn apply_changes_with(
     }
 
     if let Some(last) = watch.after(transaction, changes, &created, parts)? {
+        seq = seq.max(last);
+    }
+
+    // The blocks that calculate follow theirs (docs/specs/formulas.md, step 3)
+    if let Some(last) = crate::blocks::after_batch(transaction, changes, &created, parts)? {
         seq = seq.max(last);
     }
 

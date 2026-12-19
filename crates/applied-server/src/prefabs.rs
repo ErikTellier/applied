@@ -1267,6 +1267,7 @@ pub fn sync_copy(
             params![id, root, source],
         )?;
         take_links(connection, *source, id)?;
+        crate::blocks::copied(*source, id);
         by_source.insert(*source, (id, 0));
 
         if let Some(made) = read_brick(connection, id)? {

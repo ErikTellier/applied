@@ -1,0 +1,475 @@
+// The blocks that calculate through the HTTP API (docs/specs/formulas.md, step 3): a block made to
+// calculate, what its text shows, its line deleted, given back and copied with it, a value shown from
+// elsewhere, an object watched by a test, and a width drawn at its page's scale.
+
+mod common;
+
+use std::sync::Arc;
+
+use applied_contracts::rich_text::{parse_lines, untoned};
+use applied_server::http::App;
+use axum::http::StatusCode;
+use common::{TempBoard, describe, plain, request, send_json, serve};
+use serde_json::{Value, json};
+
+// A batch of changes, with the bricks copied or made again in `links`; its ids by reference
+async fn change(app: &Arc<App>, changes: Value, links: Value) -> Value {
+    let version = describe(app).await["version"].to_string();
+    let saved = send_json(
+        app,
+        "POST",
+        &format!("/v1/board/{version}/changes"),
+        &json!({ "changes": changes, "links": links }),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::OK, "{:?}", saved.json());
+    saved.json()["ids"].clone()
+}
+
+// Empty blocks made, one under the other: their ids
+async fn bricks(app: &Arc<App>, count: i64) -> Vec<i64> {
+    let changes: Vec<Value> = (0..count)
+        .map(|at| {
+            let mut brick = plain(0, at * 200);
+            brick["fill"] = json!(0);
+            brick["text"] = json!("");
+            json!({ "op": "create", "ref": format!("b{at}"), "brick": brick })
+        })
+        .collect();
+    let ids = change(app, json!(changes), json!({})).await;
+
+    (0..count)
+        .map(|at| ids[format!("b{at}")].as_i64().expect("an id"))
+        .collect()
+}
+
+async fn set(app: &Arc<App>, blocks: Value) -> Value {
+    let answer = send_json(app, "POST", "/v1/blocks", &json!({ "blocks": blocks })).await;
+    assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.json());
+    answer.json()
+}
+
+async fn variables(app: &Arc<App>) -> Value {
+    request(app, "GET", "/v1/variables", &[], Vec::new())
+        .await
+        .json()
+}
+
+fn line<'a>(answer: &'a Value, name: &str) -> &'a Value {
+    answer["variables"]
+        .as_array()
+        .expect("variables")
+        .iter()
+        .find(|variable| variable["line"] == json!(name))
+        .unwrap_or_else(|| panic!("no line {name}"))
+}
+
+// A brick's text as it reads, and its fill
+fn shown(board: &TempBoard, brick: i64) -> (Vec<String>, i64) {
+    board
+        .connect()
+        .query_row(
+            "SELECT text, fill FROM brick WHERE id = ?1",
+            [brick],
+            |row| {
+                let text: String = row.get(0)?;
+                let lines = parse_lines(&text)
+                    .iter()
+                    .map(|line| untoned(&line.text).to_string())
+                    .collect();
+                Ok((lines, row.get(1)?))
+            },
+        )
+        .expect("the brick")
+}
+
+#[test]
+fn a_block_shows_its_name_its_formula_and_its_result() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let ids = bricks(&app, 3).await;
+        set(
+            &app,
+            json!([{ "brick": ids[0], "name": "Circuits", "input": "= 180 per min" }]),
+        )
+        .await;
+        let answer = set(
+            &app,
+            json!([{ "brick": ids[1], "input": "= Circuits * 3" }]),
+        )
+        .await;
+
+        // A value given shows its name and its value, in the colour of what can be changed
+        assert_eq!(
+            shown(&board, ids[0]),
+            (vec!["Circuits".into(), "180 /min".into()], 4)
+        );
+        // A formula is named for it until a name is typed
+        assert_eq!(
+            shown(&board, ids[1]).0,
+            ["Block 1", "= Circuits * 3", "540 /min"]
+        );
+        let made = line(&answer, "Block 1");
+        assert_eq!(made["home"], json!(1));
+        assert_eq!(made["section"], Value::Null);
+        assert_eq!(
+            made["blocks"],
+            json!([{ "brick": ids[1], "shown": 7, "own": true }])
+        );
+
+        // Renamed, and the value it reads changed: both blocks follow
+        set(&app, json!([{ "brick": ids[1], "name": "Cables" }])).await;
+        set(&app, json!([{ "brick": ids[0], "input": "200 /min" }])).await;
+        assert_eq!(
+            shown(&board, ids[1]).0,
+            ["Cables", "= Circuits * 3", "600 /min"]
+        );
+
+        // Its parts hidden, an error still said
+        set(&app, json!([{ "brick": ids[1], "shown": 4 }])).await;
+        assert_eq!(shown(&board, ids[1]).0, ["600 /min"]);
+        set(
+            &app,
+            json!([{ "brick": ids[1], "input": "= Circuits * Nothing" }]),
+        )
+        .await;
+        assert!(
+            shown(&board, ids[1]).0[0].contains("Nothing"),
+            "{:?}",
+            shown(&board, ids[1])
+        );
+
+        // A test, green then red with its word
+        set(
+            &app,
+            json!([{ "brick": ids[2], "name": "Enough", "input": "= Circuits > 100 per min" }]),
+        )
+        .await;
+        let (lines, fill) = shown(&board, ids[2]);
+        assert_eq!((lines.last().map(String::as_str), fill), (Some("True"), 3));
+        set(&app, json!([{ "brick": ids[0], "input": "90 /min" }])).await;
+        let (lines, fill) = shown(&board, ids[2]);
+        assert_eq!((lines.last().map(String::as_str), fill), (Some("False"), 6));
+    });
+}
+
+#[test]
+fn a_block_set_is_undone_and_done_again_by_its_states() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let ids = bricks(&app, 1).await;
+        let made = set(
+            &app,
+            json!([{ "brick": ids[0], "name": "A", "input": "= 2 * 3" }]),
+        )
+        .await;
+        let line_id = made["created"][0]["line"].clone();
+        set(&app, made["before"].clone()).await;
+        assert_eq!(shown(&board, ids[0]), (vec![String::new()], 0));
+        assert_eq!(variables(&app).await["variables"], json!([]));
+
+        let again = set(&app, made["after"].clone()).await;
+        assert_eq!(shown(&board, ids[0]).0, ["A", "= 2 * 3", "6"]);
+        assert_eq!(line(&again, "A")["id"], line_id);
+
+        let changed = set(&app, json!([{ "brick": ids[0], "input": "7 mm" }])).await;
+        assert_eq!(shown(&board, ids[0]).0, ["A", "7 mm"]);
+        set(&app, changed["before"].clone()).await;
+        assert_eq!(shown(&board, ids[0]).0, ["A", "= 2 * 3", "6"]);
+    });
+}
+
+#[test]
+fn a_block_deleted_takes_its_line_and_an_undo_gives_it_back() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let ids = bricks(&app, 2).await;
+        set(
+            &app,
+            json!([
+                { "brick": ids[0], "name": "Cables", "input": "= 5 * 2" },
+            ]),
+        )
+        .await;
+        set(
+            &app,
+            json!([{ "brick": ids[1], "name": "Plates", "input": "= Cables + 1" }]),
+        )
+        .await;
+        let cables = line(&variables(&app).await, "Cables")["id"].clone();
+        change(&app, json!([{ "op": "delete", "id": ids[0] }]), json!({})).await;
+        assert!(
+            shown(&board, ids[1])
+                .0
+                .iter()
+                .any(|line| line.contains("Cables was deleted")),
+            "{:?}",
+            shown(&board, ids[1])
+        );
+
+        // The undo makes the brick again, from the one deleted
+        let ids_again = change(
+            &app,
+            json!([{ "op": "create", "ref": "again", "brick": plain(0, 0) }]),
+            json!({ "again": ids[0] }),
+        )
+        .await;
+        let again = ids_again["again"].as_i64().expect("an id");
+        assert_eq!(line(&variables(&app).await, "Cables")["id"], cables);
+        assert_eq!(shown(&board, again).0, ["Cables", "= 5 * 2", "10"]);
+        assert_eq!(shown(&board, ids[1]).0, ["Plates", "= Cables + 1", "11"]);
+    });
+}
+
+#[test]
+fn blocks_copied_together_read_one_another() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let ids = bricks(&app, 2).await;
+        set(
+            &app,
+            json!([
+                { "brick": ids[0], "name": "Circuits", "input": "180 /min" },
+                { "brick": ids[1], "name": "Cables", "input": "= Circuits * 3" },
+            ]),
+        )
+        .await;
+        let made = change(
+            &app,
+            json!([
+                { "op": "create", "ref": "a", "brick": plain(400, 0) },
+                { "op": "create", "ref": "b", "brick": plain(400, 200) },
+            ]),
+            json!({ "a": ids[0], "b": ids[1] }),
+        )
+        .await;
+        let copy = made["b"].as_i64().expect("an id");
+        assert_eq!(
+            shown(&board, copy).0,
+            ["Cables 2", "= Circuits 2 * 3", "540 /min"]
+        );
+
+        // Each its own: the copy's value changed changes the copy alone
+        set(&app, json!([{ "brick": made["a"], "input": "10 /min" }])).await;
+        assert_eq!(shown(&board, copy).0[2], "30 /min");
+        assert_eq!(shown(&board, ids[1]).0[2], "540 /min");
+
+        // One copied alone reads what its original reads
+        let alone = change(
+            &app,
+            json!([{ "op": "create", "ref": "c", "brick": plain(800, 0) }]),
+            json!({ "c": ids[1] }),
+        )
+        .await;
+        assert_eq!(
+            shown(&board, alone["c"].as_i64().expect("an id")).0,
+            ["Cables 3", "= Circuits * 3", "540 /min"]
+        );
+    });
+}
+
+#[test]
+fn a_value_is_shown_from_elsewhere_and_moved_there() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let page = send_json(
+            &app,
+            "POST",
+            "/v1/pages",
+            &json!({ "section": 1, "title": "Frame", "kind": "variables" }),
+        )
+        .await
+        .json()["id"]
+            .clone();
+        let made = send_json(
+            &app,
+            "POST",
+            "/v1/variables",
+            &json!({ "variables": [{ "home": page, "name": "Arm/L", "input": "220 mm" }] }),
+        )
+        .await
+        .json();
+        let length = line(&made, "L")["id"].clone();
+        let ids = bricks(&app, 2).await;
+        set(&app, json!([{ "brick": ids[0], "show": length }])).await;
+        assert_eq!(shown(&board, ids[0]).0, ["L", "220 mm"]);
+
+        // Changed in the block, it changes at its place; the block deleted leaves it there
+        let answer = set(&app, json!([{ "brick": ids[0], "input": "= 230 mm" }])).await;
+        assert_eq!(line(&answer, "L")["input"], json!("230 mm"));
+        change(&app, json!([{ "op": "delete", "id": ids[0] }]), json!({})).await;
+        line(&variables(&app).await, "L");
+
+        // A block's line moved to a variables page is no longer its own
+        set(
+            &app,
+            json!([{ "brick": ids[1], "name": "Half", "input": "= Frame.Arm.L / 2" }]),
+        )
+        .await;
+        let half = line(&variables(&app).await, "Half")["id"].clone();
+        let moved = send_json(
+            &app,
+            "POST",
+            "/v1/variables",
+            &json!({ "variables": [{ "id": half, "home": page }] }),
+        )
+        .await;
+        assert_eq!(moved.status, StatusCode::OK, "{:?}", moved.json());
+        let moved = moved.json();
+        assert_eq!(line(&moved, "Half")["home"], page);
+        assert_eq!(line(&moved, "Half")["blocks"][0]["own"], json!(false));
+        assert_eq!(shown(&board, ids[1]).0, ["Half", "= L / 2", "115 mm"]);
+    });
+}
+
+#[test]
+fn a_width_follows_a_length_at_its_pages_scale() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let ids = bricks(&app, 2).await;
+        set(
+            &app,
+            json!([{ "brick": ids[0], "name": "L", "input": "22 cm" }]),
+        )
+        .await;
+        let length = line(&variables(&app).await, "L")["id"].clone();
+        let linked = send_json(
+            &app,
+            "POST",
+            "/v1/links",
+            &json!({ "set": [{ "brick": ids[1], "field": "width", "variable": length }] }),
+        )
+        .await;
+        assert_eq!(linked.status, StatusCode::OK);
+        let width = || -> f64 {
+            board
+                .connect()
+                .query_row("SELECT width FROM brick WHERE id = ?1", [ids[1]], |row| {
+                    row.get(0)
+                })
+                .expect("a width")
+        };
+        assert_eq!(width(), 220.0);
+
+        let scaled = send_json(&app, "PATCH", "/v1/pages/1", &json!({ "mm": 2 })).await;
+        assert_eq!(scaled.status, StatusCode::OK, "{:?}", scaled.json());
+        assert_eq!(scaled.json()["mm"], json!(2));
+        assert_eq!(width(), 440.0);
+        set(&app, json!([{ "brick": ids[0], "input": "100 mm" }])).await;
+        assert_eq!(width(), 200.0);
+    });
+}
+
+#[test]
+fn a_test_watches_an_object() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let ids = bricks(&app, 2).await;
+        let made = set(
+            &app,
+            json!([{ "brick": ids[0], "name": "Fits", "input": "= 3 < 2" }]),
+        )
+        .await;
+        let test = line(&made, "Fits")["id"].clone();
+        let answer = set(&app, json!([{ "brick": ids[1], "watch": test }])).await;
+        assert_eq!(line(&answer, "Fits")["watches"], json!([ids[1]]));
+        // Its own look is left
+        assert_eq!(shown(&board, ids[1]), (vec![String::new()], 0));
+        let undone = set(&app, answer["before"].clone()).await;
+        assert_eq!(line(&undone, "Fits").get("watches"), None);
+    });
+}
+
+#[test]
+fn a_whiteboard_deleted_takes_its_lines_and_gives_them_back() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let ids = bricks(&app, 1).await;
+        send_json(
+            &app,
+            "POST",
+            "/v1/pages",
+            &json!({ "section": 1, "title": "Other" }),
+        )
+        .await;
+        set(
+            &app,
+            json!([{ "brick": ids[0], "name": "A", "input": "= 2 * 3" }]),
+        )
+        .await;
+        let deleted = send_json(&app, "DELETE", "/v1/pages/1", &json!({})).await;
+        assert_eq!(deleted.status, StatusCode::OK, "{:?}", deleted.json());
+        assert_eq!(variables(&app).await["variables"], json!([]));
+        let given = send_json(&app, "POST", "/v1/pages", &deleted.json()).await;
+        assert_eq!(given.status, StatusCode::OK, "{:?}", given.json());
+        assert_eq!(line(&variables(&app).await, "A")["home"], json!(1));
+        assert_eq!(shown(&board, ids[0]).0, ["A", "= 2 * 3", "6"]);
+    });
+}
+
+#[test]
+fn a_batch_never_writes_a_blocks_text() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let ids = bricks(&app, 1).await;
+        set(
+            &app,
+            json!([{ "brick": ids[0], "name": "A", "input": "= 2 * 3" }]),
+        )
+        .await;
+        change(
+            &app,
+            json!([{ "op": "update", "id": ids[0], "fields": { "x": 40, "text": "old", "rich": false } }]),
+            json!({}),
+        )
+        .await;
+        assert_eq!(shown(&board, ids[0]).0, ["A", "= 2 * 3", "6"]);
+    });
+}
+
+#[test]
+fn a_trial_says_what_the_blocks_would_show_and_writes_nothing() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let ids = bricks(&app, 2).await;
+        set(
+            &app,
+            json!([
+                { "brick": ids[0], "name": "Circuits", "input": "180 /min" },
+                { "brick": ids[1], "name": "Cables", "input": "= Circuits * 3" },
+            ]),
+        )
+        .await;
+        let circuits = line(&variables(&app).await, "Circuits")["id"].clone();
+        let tried = send_json(
+            &app,
+            "POST",
+            "/v1/variables/trial",
+            &json!({ "lines": [
+                { "id": circuits, "input": "200 /min" },
+                { "id": -1, "home": 1, "input": "= Cables * 2" },
+            ] }),
+        )
+        .await
+        .json();
+        assert_eq!(tried["results"]["-1"]["text"], json!("1200 /min"));
+        let blocks = tried["blocks"].as_array().expect("blocks");
+        assert_eq!(blocks.len(), 2);
+        let cables = blocks
+            .iter()
+            .find(|block| block["brick"] == json!(ids[1]))
+            .expect("the block");
+        assert!(untoned(cables["text"].as_str().expect("a text")).contains("600"));
+        assert_eq!(shown(&board, ids[1]).0[2], "540 /min");
+    });
+}

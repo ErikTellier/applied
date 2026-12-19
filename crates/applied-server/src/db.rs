@@ -204,6 +204,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "20270214000000_prefab_gone.sql",
         include_str!("../migrations/20270214000000_prefab_gone.sql"),
     ),
+    (
+        "20270216000000_blocks.sql",
+        include_str!("../migrations/20270216000000_blocks.sql"),
+    ),
 ];
 
 // How long a statement waits for another connection's lock, in ms: a seed of a million bricks

@@ -6,6 +6,7 @@ pub mod agents;
 pub mod arrows;
 pub mod bake;
 pub mod baker;
+pub mod blocks;
 pub mod changes;
 pub mod clips;
 pub mod colours;

@@ -282,3 +282,71 @@ fn halton(mut at: usize, base: usize) -> f64 {
 
     result
 }
+
+/// Tolerance
+///
+/// Usage:  how far a value given may be, as a person types it: a share of it ("2 %"), or so much of its
+///         unit ("0.1 mm", "0.1" for a value without a unit).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Tolerance {
+    Share(f64),
+    Far { number: f64, unit: String },
+}
+
+impl Tolerance {
+    /// read
+    ///
+    /// Args:    text: "2 %", "± 0.1 mm", with a point or a comma
+    /// Returns: the tolerance, None when it is neither
+    pub fn read(text: &str) -> Option<Tolerance> {
+        let text = text
+            .trim()
+            .trim_start_matches('±')
+            .trim_start_matches("+/-")
+            .trim()
+            .replace(',', ".");
+        let end = text
+            .find(|letter: char| !letter.is_ascii_digit() && letter != '.')
+            .unwrap_or(text.len());
+        let number: f64 = text[..end].parse().ok()?;
+        let unit = text[end..].trim();
+
+        if unit == "%" {
+            return Some(Tolerance::Share(number / 100.0));
+        }
+
+        Quantity::read("1", unit).ok()?;
+
+        Some(Tolerance::Far {
+            number,
+            unit: unit.to_owned(),
+        })
+    }
+
+    /// far
+    ///
+    /// Args:    of: the value given
+    /// Returns: how far it may be, either way, in its base unit; None for another kind of unit
+    pub fn far(&self, of: &Quantity) -> Option<f64> {
+        match self {
+            Tolerance::Share(share) => Some((of.value * share).abs()),
+            Tolerance::Far { number, unit } => {
+                let far = Quantity::read(&format!("{number}"), unit).ok()?;
+                // "0.5 °C" off is half a degree, not half a degree above zero
+                let none = Quantity::read("0", unit).ok()?;
+
+                // "0.1" alone is so much of the value's own unit
+                if unit.is_empty() && of.dims != far.dims {
+                    let hint = of.shown(None).unit;
+                    return Tolerance::Far {
+                        number: *number,
+                        unit: hint,
+                    }
+                    .far(of);
+                }
+
+                (far.dims == of.dims).then(|| (far.value - none.value).abs())
+            }
+        }
+    }
+}
