@@ -3,7 +3,7 @@
 // margin; a text box minus the bricks over it; the bricks meeting a rectangle; the layer's
 // elements, one a text on the screen with the layout's lines, none for the text open, clipped
 // where a later brick covers them, the layer's transform the view's.
-import { fontOf, SHAPE_STROKE, SHAPE_TEXT } from '@applied/contracts/brick';
+import { fontOf, SHAPE_FRAME, SHAPE_STROKE, SHAPE_TEXT } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import { CHUNK_SIZE, letteringOf, styleOf } from '@applied/contracts/chunk';
 import { freeLookOf, NO_LOOK, packFreeLook } from '@applied/contracts/look';
@@ -319,6 +319,28 @@ describe('HtmlTexts', () => {
     layer.put(keyOf(1), 1, fields(100, 100, 'Après'), 0);
     texts.update({ ...frame, version: '1' });
     expect(element(keyOf(1))?.textContent).toBe('Après');
+  });
+
+  // docs/specs/variables-and-prefabs.md, item 37: a scroll edits no brick and moves no view
+  it('follows a frame scrolled in Play, with no brick edited', () => {
+    const { layer, texts, frame, element } = setUp([]);
+    layer.put(
+      keyOf(1),
+      1,
+      { ...fields(0, 0, '', 400, 600), shape: SHAPE_FRAME, clip: true, layoutMore: 'scroll:y' },
+      0,
+    );
+    layer.put(keyOf(2), 2, { ...fields(0, 300, 'Row'), parent: 1 }, 0);
+    texts.update(frame);
+    expect(element(keyOf(2))?.style.transform).toBe('translate(0px, 300px)');
+
+    layer.clips.scroll(keyOf(1), 0, 100);
+    texts.update(frame);
+    expect(element(keyOf(2))?.style.transform).toBe('translate(0px, 200px)');
+
+    layer.clips.unscroll();
+    texts.update(frame);
+    expect(element(keyOf(2))?.style.transform).toBe('translate(0px, 300px)');
   });
 
   // docs/specs/typography.md

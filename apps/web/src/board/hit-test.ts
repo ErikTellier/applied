@@ -235,6 +235,8 @@ export interface HitSource {
   readonly all: Iterable<{ key: string; fields: BrickFields | null; rank: number }>;
   readonly clips?: {
     readonly clipping: number;
+    /** Grows when a frame is moved, rounded or scrolled (clips.ts): what it holds is met elsewhere. */
+    readonly version?: number;
     fadeOf?: (slot: number) => number;
     /** How many frames scroll in Play, and the largest shift they give (clips.ts). */
     readonly scrolling?: number;

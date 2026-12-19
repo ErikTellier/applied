@@ -223,6 +223,8 @@ export class HtmlTexts {
       // A face loaded: the texts that waited for it are shown
       font?.faces.loaded ?? 0,
       version,
+      // A frame scrolled in Play edits no brick and moves no view, yet its texts move
+      source.clips?.version ?? 0,
       labels ? 1 : 0,
     ].join('|');
 

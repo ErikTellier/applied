@@ -265,6 +265,48 @@ test('use case 10: an order placed, scrolled, a sheet opened, back, and nothing 
   }
 });
 
+// The browser draws the texts: they are placed again on the frame that draws the scroll, though no
+// brick was edited and the view did not move
+test('a list scrolled: its texts move with their boxes, at each turn of the wheel', async ({
+  page,
+}) => {
+  test.setTimeout(PLAYED_MS);
+  const corner = await emptyCorner();
+  const home = { x: corner.x, y: corner.y, ...PHONE };
+  const ids = await create(page, [
+    phone(home.x, home.y, 'Texts home', 'scroll:y'),
+    ...Array.from({ length: 20 }, (_, i) => ({
+      ...brick(home.x + 20, home.y + 20 + i * 100, 350, 80, `Texts row ${String(i)}`),
+      parent: 'test-0',
+    })),
+  ]);
+  const top = async (row: number): Promise<number> =>
+    (
+      await page
+        .locator(`.brick-texts [data-key="#${String(ids.get(`Texts row ${String(row)}`))}"]`)
+        .boundingBox()
+    )?.y ?? NaN;
+
+  try {
+    await play(page, ids.get('Texts home'));
+    await expect.poll(() => showing(page, home)).toBe(true);
+    const middle = await at(page, home.x + 195, home.y + 400);
+    await page.mouse.move(middle.x, middle.y);
+    await expect.poll(() => top(5)).toBeGreaterThan(0);
+
+    for (const turn of [60, 60, -60]) {
+      const was = await top(5);
+      await page.mouse.wheel(0, turn);
+      // Soon: without it, they only caught up when something else changed the board
+      await expect
+        .poll(async () => Math.sign(was - (await top(5))), { timeout: 1_000 })
+        .toBe(Math.sign(turn));
+    }
+  } finally {
+    await remove(page, [...ids.values()]);
+  }
+});
+
 test('use case 11: a drone remote of five screens, tried button by button', async ({ page }) => {
   test.setTimeout(PLAYED_MS);
   const corner = await emptyCorner();
