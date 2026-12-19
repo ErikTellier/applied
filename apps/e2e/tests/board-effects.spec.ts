@@ -12,6 +12,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
   distance,
   isBoard,
+  pixelsOf,
   pressBoardCorner,
   query,
   rgb,
@@ -66,27 +67,40 @@ test('draws shadows with their spread, inner ones and a softened body, live then
   const ids = await create(page, made);
 
   try {
+    // One picture of the four boxes, every colour read in it: a picture each took the test near its limit
     const looks = async (screen: Awaited<ReturnType<typeof viewAt>>): Promise<void> => {
-      const seen = (x: number, y: number) => colourAt(page, onScreen(screen, at.x + x, at.y + y));
       const fill = rgb(BRICK_FILLS[FILL]);
+      const floor = ({ x, y }: { x: number; y: number }) => ({
+        x: Math.floor(x),
+        y: Math.floor(y),
+      });
+      const from = floor(onScreen(screen, at.x - 30, at.y));
 
-      await expect.poll(async () => distance(await seen(-15, 40), colour(ONE))).toBeLessThan(20);
-      expect(distance(await seen(-5, 40), colour(TWO))).toBeLessThan(20);
-      expect(distance(await seen(135, 40), colour(ONE))).toBeLessThan(20);
-      expect(isBoard(await seen(-26, 40))).toBe(true);
+      await expect(async () => {
+        const pixel = await pixelsOf(page, { ...from, width: 480, height: 220 });
+        const seen = (x: number, y: number): number[] => {
+          const point = floor(onScreen(screen, at.x + x, at.y + y));
+          return pixel(point.x - from.x, point.y - from.y);
+        };
 
-      expect(distance(await seen(206, 40), colour(ONE))).toBeLessThan(20);
-      expect(distance(await seen(218, 20), fill)).toBeLessThan(20);
-      expect(isBoard(await seen(194, 40))).toBe(true);
+        expect(distance(seen(-15, 40), colour(ONE))).toBeLessThan(20);
+        expect(distance(seen(-5, 40), colour(TWO))).toBeLessThan(20);
+        expect(distance(seen(135, 40), colour(ONE))).toBeLessThan(20);
+        expect(isBoard(seen(-26, 40))).toBe(true);
 
-      // Past its edge, between the board and its own colours, warmer than either the board or a dot of
-      // its grid; its middle as it was
-      const [red = 0, , blue = 0] = await seen(396, 40);
-      expect(red - blue).toBeGreaterThan(20);
-      expect(distance(await seen(430, 20), fill)).toBeLessThan(20);
+        expect(distance(seen(206, 40), colour(ONE))).toBeLessThan(20);
+        expect(distance(seen(218, 20), fill)).toBeLessThan(20);
+        expect(isBoard(seen(194, 40))).toBe(true);
 
-      expect(isBoard(await seen(190, 200))).toBe(true);
-      expect(distance(await seen(206, 180), fill)).toBeLessThan(20);
+        // Past its edge, between the board and its own colours, warmer than either the board or a dot of
+        // its grid; its middle as it was
+        const [red = 0, , blue = 0] = seen(396, 40);
+        expect(red - blue).toBeGreaterThan(20);
+        expect(distance(seen(430, 20), fill)).toBeLessThan(20);
+
+        expect(isBoard(seen(190, 200))).toBe(true);
+        expect(distance(seen(206, 180), fill)).toBeLessThan(20);
+      }).toPass({ timeout: 10_000 });
     };
     const screen = await viewAt(page, corner.x, corner.y, { texts: false });
     await looks(screen);

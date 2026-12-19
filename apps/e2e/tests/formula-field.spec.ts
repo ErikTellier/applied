@@ -328,8 +328,9 @@ test('"=" and F2 on the object selected start its formula and change it', async 
   await page.keyboard.press('Enter');
   await expect.poll(gives(id, 'Block 1')).toBe('42');
 
+  // As it was typed while the page waits for the answer the server just gave (the next test), else as it is written
   await page.keyboard.press('F2');
-  await expect(editor(page)).toHaveValue('= 6 * 7');
+  await expect(editor(page)).toHaveValue(/^= ?6 ?\* ?7$/);
   await page.keyboard.press('End');
   await page.keyboard.type('+1');
   await page.keyboard.press('Enter');

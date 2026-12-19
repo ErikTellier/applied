@@ -309,3 +309,6 @@ a clearance of 16 units.
 - **Looked at:** the gallery in the app at 54 %, as a user: unchanged at load; a rectangle drawn
   on the dashed arrow of the checkout flow, the arrow went around it 16 units clear, dragged away
   the arrow went straight, back around again; console without errors.
+- **Bricks that arrive late (2026-12-19):** as a board loads, a chunk's bricks had only the arrows anchored to them routed. A
+  brick in another chunk than the two an arrow links, arriving after them, was crossed until something else moved. The elbow
+  arrows whose windows meet the box of the bricks that arrive are queued now, within the same budget.
