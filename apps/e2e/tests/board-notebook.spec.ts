@@ -269,6 +269,21 @@ test('goes Back to the page left, where its view was, and Forward again', async 
   await expect(zoom).toHaveAttribute('aria-label', zoomed ?? '');
 });
 
+test('never says that a page with bricks is empty, coming from an empty one', async ({ page }) => {
+  const hint = page.getByText(/An empty whiteboard/);
+  await page.goto('/');
+  await newWhiteboard(page, 'Blank');
+  await expect(hint).toBeVisible();
+
+  // The next description never comes: the page shown says what it holds by itself
+  await page.route('**/v1/board', (route) => route.abort());
+  await pageRows(page).first().click();
+  await expect(pageRows(page).first()).toHaveAttribute('aria-current', 'page');
+  await expect(hint).toBeHidden({ timeout: 300 });
+  await pageRows(page).nth(1).click();
+  await expect(hint).toBeVisible({ timeout: 300 });
+});
+
 test('folds a page, kept after a reload, unfolded by opening a page in it; its path in the top bar; New subpage from the right-click', async ({
   page,
 }) => {

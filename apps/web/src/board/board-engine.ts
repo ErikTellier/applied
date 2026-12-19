@@ -1074,6 +1074,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   const pageBounds = (): Rect | undefined =>
     page.region === 0 ? boundsOf(renderer.description) : (page.bounds ?? undefined);
 
+  // Whether the page shown holds nothing, as its hint says. Told with each page shown: the page left
+  // may have been empty (a variables page always is), and the next description is seconds away
+  const holdsNothing = (): boolean =>
+    (page.region === 0 ? renderer.description.count === 0 : !page.bounds) && editor.live === 0;
+
   // The view a page opens on: its contents whole (at 100 % at most), or for an empty page of a
   // region its origin at the screen's top left
   const openingPage = (): View => {
@@ -1329,7 +1334,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       page = next;
       snapToPage();
       history.usePage(String(next.id));
-      shell.set({ page: next.id });
+      shell.set({ page: next.id, empty: holdsNothing() });
       remarks.load(next.id);
       renderer.sleep();
       return;
@@ -1345,7 +1350,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       page = next;
       snapToPage();
       history.usePage(String(next.id));
-      shell.set({ page: next.id });
+      shell.set({ page: next.id, empty: holdsNothing() });
       remarks.load(next.id);
       selection.selectOnly(slept.selected.filter(stillThere));
       return;
@@ -1363,7 +1368,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     snapToPage();
     pageLevel = next.region;
     history.usePage(String(next.id));
-    shell.set({ page: next.id });
+    shell.set({ page: next.id, empty: holdsNothing() });
     remarks.load(next.id);
     const last = through?.at ?? (back ? (lastViews.get(next.region) ?? keptView(next)) : undefined);
     enter(next.region, last ?? openingPage(), through?.left);
@@ -2050,7 +2055,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
     limits = zoomLimits(levelBounds(), renderer.viewport);
     shell.set({
-      empty: (page.region === 0 ? description.count === 0 : !page.bounds) && editor.live === 0,
+      empty: holdsNothing(),
       save: saveStateOf(editor.pending, editor.retrying, renderer.pollFailing, editor.givenUp),
       unreadable: renderer.unreadable,
       saves: editor.seq,
