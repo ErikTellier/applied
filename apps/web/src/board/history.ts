@@ -435,6 +435,11 @@ export class History implements SelectionEditor {
     }
   }
 
+  /** The last step kept, to know whether another was since. */
+  get last(): unknown {
+    return this.undoable.at(-1);
+  }
+
   /**
    * madeLast
    *

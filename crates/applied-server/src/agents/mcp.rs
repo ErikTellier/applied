@@ -57,7 +57,8 @@ set_variables for the colours (with their dark values), the sizes, gaps, radii a
 \"$Name\" (\"fill\": \"$Brand/Main\", \"corners\": \"$Radius/Card\"), so that one change of a variable changes every screen.\n\
 Formulas: what is calculated (a factory, a circuit, a part, a budget) is written as formulas, not as numbers you worked out: \
 on a variables page with set_variables, or in the blocks themselves with \"name\" and \"formula\" or \"value\". Units are part of \
-the values (\"180 /min\", \"0.5 s\"), and are divided with per in a formula (\"180 per min\"). Read the errors answered and \
+the values (\"180 /min\", \"0.5 s\"), and are divided with per in a formula (\"180 per min\"). Values in a function are separated by ; and numbers have a point: \
+\"round(a / b; 2)\", \"sum(a; b; c)\", average, median, count, product, iferror, n!. Read the errors answered and \
 correct them. A calculation that repeats is written once, in a section named in calculations, then placed with \
 \"calculation\" and its \"inputs\".\n\
 Prefabs: read list_prefabs first. Before drawing several screens or diagrams that repeat a piece (a button, a card, a \

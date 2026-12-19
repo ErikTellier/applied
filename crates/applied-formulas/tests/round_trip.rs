@@ -4,6 +4,7 @@
 use applied_formulas::Formula;
 use applied_formulas::parse::{Cmp, Func, Node, Op, Range, Ref};
 use applied_formulas::unit::Held;
+use applied_formulas::{Entry, Names, Place, bind, bind_typed};
 
 // A small generator of its own, so that a failure is played again the same
 struct Dice(u64);
@@ -83,12 +84,17 @@ fn node(dice: &mut Dice, depth: usize, units: &[Held]) -> Node {
             Node::Binary(op, inner(dice), inner(dice))
         }
         5 => {
-            const FUNCS: [(Func, usize); 5] = [
+            const FUNCS: [(Func, usize); 10] = [
                 (Func::Sqrt, 1),
                 (Func::Max, 3),
                 (Func::If, 3),
                 (Func::Mod, 2),
                 (Func::IsPrime, 1),
+                (Func::Fact, 1),
+                (Func::Sum, 2),
+                (Func::Average, 1),
+                (Func::IfError, 2),
+                (Func::Round, 2),
             ];
             let (func, count) = FUNCS[dice.roll(FUNCS.len())];
             Node::Call(func, (0..count).map(|_| *inner(dice)).collect())
@@ -103,6 +109,35 @@ fn node(dice: &mut Dice, depth: usize, units: &[Held]) -> Node {
         },
         _ => *inner(dice),
     }
+}
+
+// The lines the random formulas read
+fn known() -> (Names, Place) {
+    let names = [
+        ("x", "Here"),
+        ("Cable machines", "Here"),
+        ("L", "Arm"),
+        ("gap-small", "Here"),
+        ("Cables 2", "Here"),
+        ("k", "Here"),
+        ("n", "Here"),
+    ];
+    let entries = names
+        .iter()
+        .zip(1..)
+        .map(|((name, page), id)| Entry {
+            id,
+            name: (*name).to_owned(),
+            page: (*page).to_owned(),
+            section: None,
+        })
+        .collect();
+    let here = Place {
+        page: "Here".to_owned(),
+        section: None,
+    };
+
+    (Names::new(entries), here)
 }
 
 #[test]
@@ -121,6 +156,7 @@ fn a_thousand_formulas_read_back_the_same() {
     .map(|text| unit(text))
     .collect();
     let mut dice = Dice(0x9e37_79b9_7f4a_7c15);
+    let (names, here) = known();
     let mut written = 0;
 
     while written < 1_000 {
@@ -147,6 +183,12 @@ fn a_thousand_formulas_read_back_the_same() {
             .unwrap_or_else(|fault| panic!("{text} could not be read again: {}", fault.plain()));
         assert_eq!(read, formula, "{text} was read again differently");
         assert_eq!(read.stored(), text);
+
+        // Opened by a person and closed again, it has not changed (typed.rs)
+        let strict = bind(&text, &names, &here).expect(&text);
+        let typed = bind_typed(&text, &names, &here, true)
+            .unwrap_or_else(|fault| panic!("{text} cannot be typed: {}", fault.plain()));
+        assert_eq!(typed.stored(), strict.stored(), "{text} is typed otherwise");
         written += 1;
     }
 }

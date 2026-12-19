@@ -101,8 +101,7 @@ test('the keyboard changes a value as in a spreadsheet, and Ctrl+Z undoes it', a
   await expect(cell(page, 'R', 'result')).toHaveText('-25 Ω');
   await expect(cell(page, 'Check', 'result')).toHaveText('False');
 
-  // A character typed starts the cell over; Escape gives it up
-  await page.keyboard.press('ArrowDown');
+  // Enter went to the line below; a character typed starts the cell over; Escape gives it up
   await page.keyboard.press('9');
   await expect(cell(page, 'Vf', 'value').getByRole('combobox')).toHaveValue('9');
   await page.keyboard.press('Escape');

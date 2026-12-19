@@ -481,6 +481,28 @@ impl<'a> Intervals<'a> {
                 let prime = is_prime(least as u64);
                 return Ok(Wide::Test(Tri::settled(prime, !prime)));
             }
+            Func::Count => return Ok(Wide::Number(Span::of(args.len() as f64, PLAIN, true))),
+            Func::Sum | Func::Average => {
+                let mut total = self.number(&args[0])?;
+
+                for arg in &args[1..] {
+                    total = total.add(&self.number(arg)?)?;
+                }
+
+                let by = if func == Func::Sum {
+                    1.0
+                } else {
+                    args.len() as f64
+                };
+                return Span::around(&[total.least / by, total.most / by], total.dims, total.bare)
+                    .map(Wide::Number);
+            }
+            // Whether the value kept is the one given or the other depends on the case; and the middle of a
+            // list, a product, a sign or figures kept are found by trying the ends
+            Func::IfError | Func::Median | Func::Product | Func::Sign | Func::Fact => {
+                return Err(Lost);
+            }
+            Func::Round | Func::Floor | Func::Ceil if args.len() > 1 => return Err(Lost),
             _ => {}
         }
 

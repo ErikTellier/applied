@@ -212,37 +212,7 @@ impl<'f> Run<'_, 'f> {
             }
             Op::Mul | Op::Div => {
                 let (a, b) = (self.number(left)?, self.number(right)?);
-                let sign = if op == Op::Mul { 1 } else { -1 };
-
-                if op == Op::Div && b.value == 0.0 {
-                    return Err(Fault::DividesByZero);
-                }
-
-                // Nothing for half a second is nothing, not 0 s
-                if a.is_nothing() || b.is_nothing() {
-                    return number(Quantity::nothing());
-                }
-
-                let hint = if bare(&b) {
-                    a.hint.clone()
-                } else if bare(&a) && op == Op::Mul {
-                    b.hint.clone()
-                } else {
-                    match (&a.hint, &b.hint) {
-                        (Some(left), Some(right)) => left.product(right, sign).map(Into::into),
-                        _ => None,
-                    }
-                };
-
-                number(Quantity {
-                    value: if op == Op::Mul {
-                        a.value * b.value
-                    } else {
-                        a.value / b.value
-                    },
-                    dims: dims_of(&a.dims, &b.dims, sign)?,
-                    hint,
-                })
+                times(a, b, op).map(Value::Number)
             }
             Op::Pow => self.power(left, right),
         }
@@ -395,6 +365,18 @@ impl<'f> Run<'_, 'f> {
                     ..a
                 });
             }
+            Func::IfError => {
+                return match self.node(&args[0]) {
+                    // What never ends is not put right by another value
+                    Err(fault) if !matches!(fault, Fault::TooLong | Fault::Loop(_)) => {
+                        self.node(&args[1])
+                    }
+                    value => value,
+                };
+            }
+            Func::Sum | Func::Average | Func::Median | Func::Count | Func::Product => {
+                return self.list(func, args);
+            }
             _ => {}
         }
 
@@ -413,17 +395,47 @@ impl<'f> Run<'_, 'f> {
                 let (factor, offset) = unit
                     .as_ref()
                     .map_or((1.0, 0.0), |unit: &Unit| (unit.factor, unit.offset));
-                let shown = snapped((x - offset) / factor);
+                // round(2.345, 2): as many figures kept after the point, or before it when below 0
+                let digits = match args.get(1) {
+                    Some(digits) => snapped(self.plain(digits, func)?),
+                    None => 0.0,
+                };
+
+                if digits.fract() != 0.0 || digits.abs() > 15.0 {
+                    return refuse("The figures kept are a whole number from -15 to 15");
+                }
+
+                let scale = 10f64.powi(digits.abs() as i32);
+                let scaled = |x: f64| if digits < 0.0 { x / scale } else { x * scale };
+                let shown = snapped(scaled((x - offset) / factor));
                 let rounded = match func {
                     Func::Round => shown.round(),
                     Func::Floor => shown.floor(),
                     _ => shown.ceil(),
+                };
+                let rounded = if digits < 0.0 {
+                    rounded * scale
+                } else {
+                    rounded / scale
                 };
 
                 number(Quantity {
                     value: rounded * factor + offset,
                     ..quantity
                 })
+            }
+            Func::Sign => number(Quantity::plain(if x == 0.0 { 0.0 } else { x.signum() })),
+            Func::Fact => {
+                let n = snapped(self.plain_value(&quantity, func)?);
+
+                // 171! is past the largest number
+                if n.fract() != 0.0 || !(0.0..=170.0).contains(&n) {
+                    return refuse("n! takes a whole number from 0 to 170");
+                }
+
+                number(Quantity::plain(
+                    (2..=n as u32).map(f64::from).product::<f64>(),
+                ))
             }
             Func::Sqrt => {
                 if x < 0.0 {
@@ -475,6 +487,66 @@ impl<'f> Run<'_, 'f> {
                 };
 
                 number(Quantity::plain(value))
+            }
+        }
+    }
+
+    // The functions of a list of values
+    fn list(&mut self, func: Func, args: &'f [Node]) -> Result<Value, Fault> {
+        let mut values = Vec::with_capacity(args.len());
+
+        for arg in args {
+            values.push(self.number(arg)?);
+        }
+
+        let mut values = values.into_iter();
+        let count = args.len() as f64;
+        let Some(first) = values.next() else {
+            return Err(Fault::Refused("There is nothing to calculate".to_owned()));
+        };
+
+        match func {
+            Func::Count => number(Quantity::plain(count)),
+            Func::Product => values
+                .try_fold(first, |product, value| times(product, value, Op::Mul))
+                .map(Value::Number),
+            _ => {
+                // In one unit, the first that says one
+                let mut all = vec![first];
+
+                for value in values {
+                    same_unit(&all[0], &value, "added")?;
+
+                    if all[0].is_nothing() || all[0].hint.is_none() {
+                        all.insert(0, value);
+                    } else {
+                        all.push(value);
+                    }
+                }
+
+                let value = if func == Func::Median {
+                    let mut sorted: Vec<f64> = all.iter().map(|one| one.value).collect();
+                    sorted.sort_by(f64::total_cmp);
+                    let middle = sorted.len() / 2;
+
+                    if sorted.len().is_multiple_of(2) {
+                        f64::midpoint(sorted[middle - 1], sorted[middle])
+                    } else {
+                        sorted[middle]
+                    }
+                } else {
+                    let total: f64 = all.iter().map(|one| one.value).sum();
+                    if func == Func::Sum {
+                        total
+                    } else {
+                        total / count
+                    }
+                };
+
+                number(Quantity {
+                    value,
+                    ..all.swap_remove(0)
+                })
             }
         }
     }
@@ -586,6 +658,41 @@ impl<'f> Run<'_, 'f> {
             }),
         }))
     }
+}
+
+// One quantity by the other, or divided by it, with the unit that reads best
+fn times(a: Quantity, b: Quantity, op: Op) -> Result<Quantity, Fault> {
+    let sign = if op == Op::Mul { 1 } else { -1 };
+
+    if op == Op::Div && b.value == 0.0 {
+        return Err(Fault::DividesByZero);
+    }
+
+    // Nothing for half a second is nothing, not 0 s
+    if a.is_nothing() || b.is_nothing() {
+        return finite(Quantity::nothing());
+    }
+
+    let hint = if bare(&b) {
+        a.hint.clone()
+    } else if bare(&a) && op == Op::Mul {
+        b.hint.clone()
+    } else {
+        match (&a.hint, &b.hint) {
+            (Some(left), Some(right)) => left.product(right, sign).map(Into::into),
+            _ => None,
+        }
+    };
+
+    finite(Quantity {
+        value: if op == Op::Mul {
+            a.value * b.value
+        } else {
+            a.value / b.value
+        },
+        dims: dims_of(&a.dims, &b.dims, sign)?,
+        hint,
+    })
 }
 
 // The error when two quantities do not have the same unit

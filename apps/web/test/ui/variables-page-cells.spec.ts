@@ -1,14 +1,12 @@
 // The variables page's cells (docs/specs/variables-pages.md, items 3 to 5): the keys between the
-// cells, a formula's names, the names proposed while one is typed, and lines copied and pasted.
+// cells, a formula's names, and lines copied and pasted.
 import { describe, expect, it } from 'vitest';
 import {
-  applyProposal,
   formulaTokens,
   linesText,
   caseOf,
   columnsOf,
   moveCursor,
-  proposals,
   readPasted,
   refusalWords,
   rowsInView,
@@ -89,34 +87,6 @@ describe('formulaTokens', () => {
         .map((token) => token.text)
         .join(''),
     ).toBe(formula);
-  });
-});
-
-describe('proposals', () => {
-  it('proposes nothing for the unit after a number', () => {
-    expect(proposals('0.5 s', 5, ['speed']).words).toEqual([]);
-    expect(proposals('= 2 * s', 7, ['speed']).words[0]).toBe('speed');
-  });
-
-  const names = ['Vs', 'Vf', 'If', 'fc'];
-
-  it('proposes the names, then the functions, that begin with the word typed', () => {
-    expect(proposals('R = V', 5, names).words).toEqual(['Vs', 'Vf']);
-    expect(proposals('g = sq', 6, names).words).toEqual(['sqrt']);
-    expect(proposals('g = f', 5, names).words).toEqual(['fc', 'floor']);
-    // No word, or a whole one alone
-    expect(proposals('R = ', 4, names).words).toEqual([]);
-    expect(proposals('R = Vs', 6, names).words).toEqual([]);
-  });
-
-  it('puts the word taken in place, a function with its parenthesis', () => {
-    const typed = 'g = 1 / sq';
-    const proposal = proposals(typed, typed.length, names);
-    expect(applyProposal(typed, proposal, 'sqrt')).toEqual({ text: 'g = 1 / sqrt(', caret: 13 });
-    expect(applyProposal('R = V - 1', { start: 4, end: 5 }, 'Vs')).toEqual({
-      text: 'R = Vs - 1',
-      caret: 6,
-    });
   });
 });
 

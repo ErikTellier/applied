@@ -22,8 +22,8 @@ use applied_contracts::look::NO_LOOK;
 use applied_contracts::rich_text::{
     LINE_FORMULA, LINE_NAME, LINE_RESULT, RichLine, tone, write_lines,
 };
-use applied_formulas::Formula;
 use applied_formulas::parse::Ref;
+use applied_formulas::{Formula, Place};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Map, Value, json};
 
@@ -254,7 +254,15 @@ pub fn face_of(engine: &Engine, result: &Value, line: i64, shown: i64) -> Face {
     }
 
     if let Some(error) = result.get("error").and_then(Value::as_str) {
-        push(LINE_FORMULA, toned(error, RED));
+        // Left half typed: it waits, and is no fault
+        push(
+            LINE_FORMULA,
+            if result.get("unfinished").is_some() {
+                toned("To finish", GREY)
+            } else {
+                toned(error, RED)
+            },
+        );
         return Face {
             text: write_lines(&lines),
             fill: PLAIN,
@@ -996,7 +1004,25 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
             return Err(fault("name: a name without \"/\""));
         }
 
-        match (row_of(connection, brick)?, input) {
+        let row = row_of(connection, brick)?;
+        // "Area = 12 * 3" names the block Area
+        let titled = match (input, page_of(connection, brick)?) {
+            (Some(input), Some(home)) if input.trim_start_matches([' ', '=']).contains('=') => {
+                let place = Place {
+                    page: page_title(connection, home)?,
+                    section: None,
+                };
+                let line = row.as_ref().map_or(0, |(line, _, _)| *line);
+                Engine::load(connection)?.titled(line, input, &place)
+            }
+            _ => None,
+        };
+        let (name, input) = match &titled {
+            Some((name, rest)) => (Some(name.as_str()), Some(rest.as_str())),
+            None => (name, input),
+        };
+
+        match (row, input) {
             (Some((line, _, _)), _) => {
                 let mut change = Map::new();
 

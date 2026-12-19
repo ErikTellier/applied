@@ -434,6 +434,12 @@ export class BoardEditor {
     return this.arrows.labelOf(key);
   }
 
+  /** The point of an arrow's route at a place along it, 0 to 1, where its label goes. */
+  routePoint(key: string, at: number): { x: number; y: number } | undefined {
+    this.arrows.update();
+    return this.arrows.routePoint(key, at);
+  }
+
   labelPlace(key: string, x: number, y: number): number | undefined {
     this.arrows.update();
     return this.arrows.labelPlace(key, x, y);

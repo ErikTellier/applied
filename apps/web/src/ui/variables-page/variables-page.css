@@ -527,30 +527,82 @@
   padding: 4px 6px;
 }
 
+/* In the window's top layer, placed from the caret: the browser centres a popover otherwise */
 .vp-proposals {
-  position: absolute;
-  z-index: 2;
-  top: 100%;
-  left: 0;
-  min-width: 160px;
-  margin: 4px 0 0;
+  inset: 0 auto auto 0;
+  box-sizing: border-box;
+  min-width: 220px;
+  max-width: min(460px, calc(100vw - 16px));
+  margin: 0;
   padding: 4px;
-  list-style: none;
   border: 1px solid var(--color-line);
   border-radius: var(--radius-md);
   background: var(--color-surface);
+  color: var(--color-text);
   box-shadow: var(--shadow-bar);
+  font: 400 13px / 20px var(--font-ui);
+  overflow: hidden;
+}
+
+/* Eight rows of 28 px, the others scrolled to */
+.vp-proposals ul {
+  max-height: 224px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
 }
 
 .vp-proposals li {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
   padding: 4px 8px;
   border-radius: var(--radius-sm);
+  white-space: nowrap;
   cursor: pointer;
+}
+
+.vp-proposals li:hover {
+  background: var(--color-hover, rgb(0 0 0 / 4%));
 }
 
 .vp-proposals li[aria-selected='true'] {
   background: var(--color-accent-soft);
+}
+
+.vp-choice {
   color: #1d4ed8;
+}
+
+.vp-about {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+}
+
+.vp-worth {
+  color: var(--color-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.vp-signature {
+  padding: 4px 8px;
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+
+.vp-signature b {
+  color: var(--color-text);
+}
+
+/* The part of a formula that cannot be read */
+.vp-fault {
+  text-decoration: underline wavy #dc2626;
+  text-underline-offset: 3px;
 }
 
 .vp-foot {
@@ -594,18 +646,6 @@
   outline-offset: 1px;
 }
 
-/* A name proposed, with what it is worth now */
-.vp-proposals li {
-  display: flex;
-  justify-content: space-between;
-  gap: 16px;
-  white-space: nowrap;
-}
-
-.vp-worth {
-  color: var(--color-muted);
-}
-
 /* The formula drawn under the field's own letters, its names in colour: both in one box and font */
 .vp-inked {
   position: absolute;
@@ -613,7 +653,7 @@
   box-sizing: border-box;
   padding: 0 9px;
   border-radius: var(--radius-sm);
-  background: #eff5ff;
+  background: var(--color-surface);
   color: var(--color-text);
   line-height: 28px;
   overflow: hidden;

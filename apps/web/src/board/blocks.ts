@@ -33,7 +33,7 @@ export const NEW_LINE = -1;
  *
  * Usage:  the block being typed: its brick's key, the line it shows (none for a new one), its name and
  * its value or formula as typed, and the brick's text before. Of a copy of a calculation: its section,
- * and the inputs typed, by their lines.
+ * and the inputs typed, by their lines. An arrow's label has no name: its key says it is one.
  */
 export interface BlockDraft {
   key: string;
@@ -52,7 +52,8 @@ export interface BlockDraft {
  * history, and whether its last step drew a brick; a brick deleted, or given a text; an arrow's label, and
  * one shown; a box drawn at a point of the board's element, selected; the brick under a point of the window;
  * the bricks selected; a line shown, wherever it is; a line no block here shows changed; a message shown;
- * the open text closed.
+ * the open text closed, one opened; an object removed by its empty text made again; the last step of the
+ * history, to know whether anything was done since.
  */
 export interface BlocksHost {
   page: () => number;
@@ -78,6 +79,9 @@ export interface BlocksHost {
   saveLine: (change: VariableChange) => Promise<void>;
   notice: (message: string) => void;
   close: () => void;
+  open: (key: string) => void;
+  remake: (fields: BrickFields) => string | undefined;
+  lastStep: () => unknown;
 }
 
 // What a block or an arrow is to the server: its id, under the one or the other
@@ -173,6 +177,12 @@ export class BlockDesk {
   private readonly tried = new Map<string, Partial<BrickFields>>();
   // And the labels of the arrows
   private readonly triedLabels = new Map<string, string>();
+  // What Escape gave up, with the brick it was typed in and the history's last step then: Ctrl+Z right
+  // after gives it back
+  private dropped:
+    { draft: BlockDraft; fields: BrickFields | undefined; step: unknown } | undefined;
+  // What the next block to open is opened with: "=" pressed on it, or what Escape gave up
+  private opening: BlockDraft | string | undefined;
   /** The calculation in hand: a copy of it is placed by each press on the board, until Escape. */
   placing: VariableSection | undefined;
 
@@ -320,9 +330,37 @@ export class BlockDesk {
    * Returns: whether the block's editor takes it: a block that calculates already, or "=" typed
    */
   open(key: string, typed?: string): boolean {
+    const opening = this.opening;
     const known = this.of(key);
     const copy = this.copyOf(key);
     const fields = this.host.fieldsOf(key);
+
+    if (typeof opening === 'object') {
+      this.opening = undefined;
+      this.draft = { ...opening, key };
+      this.hold(this.draft);
+      this.tell();
+      return true;
+    }
+
+    if (isArrowKey(key)) {
+      const formula = this.labelInput(key);
+
+      if (formula === undefined && (typed === undefined || !this.ready)) {
+        return false;
+      }
+
+      const line = formula === undefined ? undefined : boardArrows.byId(this.host.idOf(key))?.line;
+      this.draft = {
+        key,
+        line: line === undefined ? undefined : boardVariables.byId(line),
+        name: '',
+        input: this.startsWith(key) ?? typed ?? formula ?? '=',
+        was: { text: formula ?? this.host.labelOf(key) ?? '', rich: false },
+      };
+      this.tell();
+      return true;
+    }
 
     // A copy's text is the calculation's: what is typed over it is its name and its inputs
     if (copy && fields) {
@@ -349,16 +387,54 @@ export class BlockDesk {
       name: known
         ? (known.line.line ?? known.line.name)
         : freeBlockName(this.host.page(), boardVariables.all()),
-      input: known ? inputOf(known.line) : (typed ?? '='),
+      input: known ? (this.startsWith(key) ?? inputOf(known.line)) : (typed ?? '='),
       was: { text: fields.text, rich: fields.rich === true },
     };
 
-    // A free text left empty goes when it closes: it holds something while it is typed
-    if (!known && fields.shape === SHAPE_TEXT && fields.text.trim() === '') {
+    this.hold(this.draft);
+    this.tell();
+    return true;
+  }
+
+  // A free text left empty goes when it closes: it holds something while it is typed
+  private hold({ key, line, copy }: BlockDraft): void {
+    const fields = isArrowKey(key) ? undefined : this.host.fieldsOf(key);
+
+    if (!line && !copy && fields?.shape === SHAPE_TEXT && fields.text.trim() === '') {
       this.host.show(key, { text: '=' });
     }
+  }
 
-    this.tell();
+  /** What an object is opened with, once: "=" pressed on it, undefined when nothing was. */
+  startsWith(key: string): string | undefined {
+    const opening = this.opening;
+
+    if (typeof opening !== 'string' || key !== this.startedOn) {
+      return undefined;
+    }
+
+    this.opening = undefined;
+    return opening;
+  }
+
+  private startedOn: string | undefined;
+
+  /**
+   * start
+   *
+   * Args:    key: the object selected alone
+   * Returns: whether "=" pressed on it starts its formula: what it showed is written over
+   */
+  start(key: string): boolean {
+    const fields = isArrowKey(key) ? undefined : this.host.fieldsOf(key);
+
+    if (this.copyOf(key) || (!isArrowKey(key) && !mayCalculate(fields))) {
+      return false;
+    }
+
+    this.startedOn = key;
+    this.opening = '=';
+    this.host.open(key);
     return true;
   }
 
@@ -370,12 +446,71 @@ export class BlockDesk {
     }
   }
 
+  /**
+   * giveUp
+   *
+   * Purpose: Escape: the object as it was before it was typed in, what was typed kept aside for the
+   *          Ctrl+Z that comes right after
+   */
+  giveUp(): void {
+    const { draft } = this;
+
+    if (!draft) {
+      this.host.close();
+      return;
+    }
+
+    const brick = isArrowKey(draft.key) ? undefined : this.host.fieldsOf(draft.key);
+    const changed = draft.copy
+      ? Object.keys(draft.copy.inputs).length > 0
+      : !emptied(draft) && draft.input !== (draft.line ? inputOf(draft.line) : '');
+    this.draft = undefined;
+
+    if (brick && !draft.line && !draft.copy) {
+      this.host.show(draft.key, draft.was);
+    }
+
+    this.tell();
+    this.host.close();
+    this.dropped = changed
+      ? { draft, fields: brick && { ...brick, ...draft.was }, step: this.host.lastStep() }
+      : undefined;
+  }
+
+  /**
+   * takeBack
+   *
+   * Returns: whether Ctrl+Z gives back what Escape just gave up: its editor open again, as it was left.
+   *          Anything done since is undone first, as ever
+   */
+  takeBack(): boolean {
+    const { dropped } = this;
+    this.dropped = undefined;
+
+    if (!dropped || dropped.step !== this.host.lastStep()) {
+      return false;
+    }
+
+    const { draft, fields } = dropped;
+    const there = this.host.fieldsOf(draft.key) !== undefined || isArrowKey(draft.key);
+    // A free text made for the formula went with it
+    const key = there ? draft.key : fields && this.host.remake(fields);
+
+    if (key === undefined) {
+      return false;
+    }
+
+    this.opening = { ...draft, key };
+    this.host.open(key);
+    return true;
+  }
+
   /** The editor closed by its keys: the selection closes the text, which keeps it. */
   finish(): void {
     const draft = this.draft;
 
     // "=" alone in a free text made for it: empty again, so that it goes as it closes
-    if (draft && !draft.copy && !draft.line && emptied(draft)) {
+    if (draft && !isArrowKey(draft.key) && !draft.copy && !draft.line && emptied(draft)) {
       this.host.show(draft.key, draft.was);
     }
 
@@ -410,6 +545,11 @@ export class BlockDesk {
     const input = draft.input.trim();
     const name = draft.name.trim();
     const empty = emptied(draft);
+
+    if (isArrowKey(key)) {
+      this.label(key, input, draft.was.text);
+      return;
+    }
 
     if (draft.copy) {
       const { section, inputs } = draft.copy;
@@ -531,7 +671,7 @@ export class BlockDesk {
     }
   }
 
-  private readonly refused = (error: unknown): void => {
+  readonly refused = (error: unknown): void => {
     const words = error instanceof Error ? error.message : 'This block was not kept.';
     this.host.notice(words.replace(/^blocks\[\d+\]: /u, ''));
   };

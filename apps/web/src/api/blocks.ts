@@ -11,6 +11,7 @@ import {
   type PageCase,
   type VariableSection,
 } from './lines.js';
+import { KEEPALIVE_MAX, withPoints } from './typed-numbers.js';
 import { parseVariables, type Variable } from './variables.js';
 
 /** The parts a block shows, added: its name, its formula, its result. */
@@ -105,12 +106,36 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 const isInteger = (value: unknown): value is number => Number.isInteger(value);
 
-// A request answered with JSON, its refusal's message thrown
-async function post(url: string, body: unknown): Promise<Record<string, unknown>> {
+// A change's numbers as the server reads them; a state it answered goes back as it is
+function asSent(block: BlockChange | BlockState): BlockChange | BlockState {
+  if ('state' in block) {
+    return block;
+  }
+
+  const { input, inputs } = block;
+
+  return {
+    ...block,
+    ...(input === undefined ? {} : { input: withPoints(input) }),
+    ...(inputs === undefined
+      ? {}
+      : {
+          inputs: Object.fromEntries(
+            Object.entries(inputs).map(([id, own]) => [id, own === null ? null : withPoints(own)]),
+          ),
+        }),
+  };
+}
+
+// A request answered with JSON, its refusal's message thrown; keeps: whether it outlives the page
+async function post(url: string, body: unknown, keeps = false): Promise<Record<string, unknown>> {
+  const text = JSON.stringify(body);
   const response = await fetch(url, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
+    body: text,
+    // What is typed as the page goes is kept too
+    keepalive: keeps && text.length < KEEPALIVE_MAX,
   });
   const answer: unknown = await response.json().catch(() => null);
 
@@ -181,7 +206,7 @@ const labelsOf = (value: unknown): ArrowFace[] =>
 export async function saveBlocks(
   blocks: readonly (BlockChange | BlockState)[],
 ): Promise<SavedBlocks> {
-  const answer = await post('/v1/blocks', { blocks });
+  const answer = await post('/v1/blocks', { blocks: blocks.map(asSent) }, true);
 
   return {
     variables: parseVariables(answer['variables']) ?? [],
@@ -217,7 +242,9 @@ export interface Tried {
 export async function tryBlocks(
   lines: readonly { id: number; input: string; home?: number }[],
 ): Promise<Tried> {
-  const answer = await post('/v1/variables/trial', { lines });
+  const answer = await post('/v1/variables/trial', {
+    lines: lines.map((line) => ({ ...line, input: withPoints(line.input), block: true })),
+  });
   const results = new Map<number, LineResult>();
 
   if (isRecord(answer['results'])) {

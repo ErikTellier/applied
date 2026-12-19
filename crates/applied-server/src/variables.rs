@@ -880,10 +880,13 @@ fn given_of(entry: &Value) -> Result<Given, String> {
 
     // A formula is a test when it ends in true or false
     if let Some(Some(text)) = &given.formula {
-        given.kind = Some(match applied_formulas::Formula::read(text) {
-            Ok(formula) if crate::lines::is_test(&formula) => KIND_TEST,
-            _ => KIND_NUMBER,
-        });
+        let test = if given.stored {
+            applied_formulas::Formula::read(text)
+                .is_ok_and(|formula| crate::lines::is_test(&formula))
+        } else {
+            applied_formulas::typed::is_test(text)
+        };
+        given.kind = Some(if test { KIND_TEST } else { KIND_NUMBER });
     }
 
     Ok(given)

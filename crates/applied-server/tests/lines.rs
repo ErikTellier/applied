@@ -614,3 +614,68 @@ fn a_colour_line_moved_then_its_page_deleted_comes_back() {
         assert_eq!(line(&after, "Main")["home"], json!(tokens));
     });
 }
+
+// Formulas as a person types them, kept and read again (docs/specs/formulas-for-people.md, items 18 to 25)
+#[test]
+fn what_is_typed_is_read_and_kept() {
+    let board = TempBoard::new();
+    serve(&board, async |app| {
+        let page = variables_page(&app, "Manning").await;
+        let made = set(
+            &app,
+            json!({ "variables": [
+                { "home": page, "text": "n = 0.03" },
+                { "home": page, "text": "A = 12" },
+                { "home": page, "text": "R_h = 1.4" },
+                { "home": page, "text": "S = 0.002" },
+                { "home": page, "text": "Q = 1/n A R_h^(2/3) S^(1/2)" },
+                { "home": page, "text": "load = 25 000 kg" },
+                { "home": page, "text": "total = SOMME(A; 2,5; 1 000)" },
+                { "home": page, "text": "ok = ET(Q > 20; Q < 25)" },
+                { "home": page, "text": "half = 2 *" },
+            ] }),
+        )
+        .await;
+
+        let flow = line(&made, "Q");
+        assert_eq!(
+            flow["formula"],
+            json!("1 / n * A * R_h^(2 / 3) * S^(1 / 2)")
+        );
+        assert_eq!(flow["result"]["text"], json!("22.39"));
+        assert_eq!(line(&made, "load")["value"], json!(25_000.0));
+        assert_eq!(line(&made, "load")["unit"], json!("kg"));
+        assert_eq!(line(&made, "total")["kind"], json!("number"));
+        assert_eq!(line(&made, "ok")["kind"], json!("test"));
+        assert_eq!(line(&made, "ok")["result"]["test"], json!(true));
+        // Left half typed: kept as it is, and said unfinished
+        assert_eq!(line(&made, "half")["formula"], json!("2 *"));
+        assert_eq!(line(&made, "half")["result"]["unfinished"], json!(true));
+
+        let id = flow["id"].as_i64().expect("an id");
+        let tried = send_json(
+            &app,
+            "POST",
+            "/v1/variables/trial",
+            &json!({ "lines": [{ "id": id, "input": "= sin(90)" }] }),
+        )
+        .await
+        .json();
+        assert_eq!(
+            tried["results"][id.to_string()]["note"],
+            json!("sin reads radians. For degrees: sin(90°)")
+        );
+        let tried = send_json(
+            &app,
+            "POST",
+            "/v1/variables/trial",
+            &json!({ "lines": [{ "id": id, "input": "= totl * 2" }] }),
+        )
+        .await
+        .json();
+        assert_eq!(
+            tried["results"][id.to_string()]["near"],
+            json!(["totl", "total"])
+        );
+    });
+}

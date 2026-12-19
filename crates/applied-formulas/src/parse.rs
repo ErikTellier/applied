@@ -8,13 +8,16 @@
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-use crate::fault::{Fault, MAX_BRACKETS, MAX_CHARS};
+use crate::fault::{BAR_OPEN, ENDS_SOON, Fault, MAX_BRACKETS, MAX_CHARS};
 pub use crate::lex::Cmp;
 use crate::lex::{Token, token};
+use crate::typed::{Called, Typing};
 use crate::unit::{Held, UnitFault, read_at};
 
 // How deep signs may be put one in another (a minus of a minus…), past the brackets' own limit
 const MAX_NESTING: usize = 256;
+// What a range that cannot be read says
+const RANGE: &str = "Write a range as n = 1..N";
 
 /// An operation between two values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +54,16 @@ pub enum Func {
     Log,
     Exp,
     IsPrime,
+    /// A sum of the values given, sum(a, b): that over a range is Node::Sum.
+    Sum,
+    Average,
+    Median,
+    Count,
+    Product,
+    Sign,
+    IfError,
+    /// n!
+    Fact,
 }
 
 // Each function's name and how many values it takes, at least and at most
@@ -59,9 +72,9 @@ const FUNCS: &[(&str, Func, usize, usize)] = &[
     ("abs", Func::Abs, 1, 1),
     ("min", Func::Min, 1, usize::MAX),
     ("max", Func::Max, 1, usize::MAX),
-    ("round", Func::Round, 1, 1),
-    ("floor", Func::Floor, 1, 1),
-    ("ceil", Func::Ceil, 1, 1),
+    ("round", Func::Round, 1, 2),
+    ("floor", Func::Floor, 1, 2),
+    ("ceil", Func::Ceil, 1, 2),
     ("mod", Func::Mod, 2, 2),
     ("if", Func::If, 3, 3),
     ("sin", Func::Sin, 1, 1),
@@ -74,9 +87,24 @@ const FUNCS: &[(&str, Func, usize, usize)] = &[
     ("log", Func::Log, 1, 1),
     ("exp", Func::Exp, 1, 1),
     ("isprime", Func::IsPrime, 1, 1),
+    ("sum", Func::Sum, 1, usize::MAX),
+    ("average", Func::Average, 1, usize::MAX),
+    ("median", Func::Median, 1, usize::MAX),
+    ("count", Func::Count, 1, usize::MAX),
+    ("product", Func::Product, 1, usize::MAX),
+    ("sign", Func::Sign, 1, 1),
+    ("iferror", Func::IfError, 2, 2),
 ];
 
 impl Func {
+    /// The function of a name, as it is stored; n! is written by its sign.
+    pub(crate) fn named(name: &str) -> Option<Func> {
+        FUNCS
+            .iter()
+            .find(|(written, _, _, _)| *written == name)
+            .map(|(_, func, _, _)| *func)
+    }
+
     /// Its name, as it is written.
     pub fn name(self) -> &'static str {
         FUNCS
@@ -170,6 +198,20 @@ impl Formula {
     /// Args:    text: a formula as typed or as stored, maybe after an "="
     /// Returns: the formula, its names not yet found: those of its ranges' letters are told apart
     pub fn read(text: &str) -> Result<Formula, Fault> {
+        Formula::read_with(text, None)
+    }
+
+    /// Whether it ends in true or false, and so is a test.
+    pub fn is_test(&self) -> bool {
+        self.over.is_some()
+            || matches!(
+                self.root,
+                Node::Binary(Op::Cmp(_) | Op::And | Op::Or, _, _) | Node::Not(_)
+            )
+    }
+
+    // The same reader for both: `typed` when a person types it (typed.rs), none for what is stored
+    pub(crate) fn read_with(text: &str, typed: Option<Typing<'_>>) -> Result<Formula, Fault> {
         let chars: Vec<char> = text.chars().collect();
 
         if chars.len() > MAX_CHARS {
@@ -185,6 +227,9 @@ impl Formula {
             at: 0,
             brackets: 0,
             nesting: 0,
+            calls: 0,
+            bars: 0,
+            typed,
         };
 
         // "= Cables * 3", as typed in a block
@@ -328,7 +373,7 @@ impl Formula {
     }
 }
 
-fn unreadable(why: &str, start: usize, end: usize) -> Fault {
+pub(crate) fn unreadable(why: &str, start: usize, end: usize) -> Fault {
     Fault::Unreadable {
         why: why.to_owned(),
         start,
@@ -381,20 +426,39 @@ fn each_ref(node: &mut Node, visit: &mut dyn FnMut(&mut Ref)) {
     }
 }
 
-fn is_keyword(word: &str) -> bool {
+pub(crate) fn is_keyword(word: &str) -> bool {
     matches!(word, "and" | "or" | "not")
 }
 
-struct Reader<'a> {
-    chars: &'a [char],
-    at: usize,
+pub(crate) struct Reader<'a> {
+    pub(crate) chars: &'a [char],
+    pub(crate) at: usize,
     brackets: usize,
     nesting: usize,
+    /// The functions' brackets around, where a comma separates.
+    pub(crate) calls: usize,
+    /// The bars opened and not closed, |x|.
+    pub(crate) bars: usize,
+    /// Set when a person types the formula: what is read then is told in typed.rs.
+    pub(crate) typed: Option<Typing<'a>>,
 }
 
 impl Reader<'_> {
-    fn peek(&self) -> (Token, usize, usize) {
-        token(self.chars, self.at)
+    pub(crate) fn peek(&self) -> (Token, usize, usize) {
+        let (next, start, end) = token(self.chars, self.at);
+        let next = match next {
+            Token::Sign(';') if self.typed.is_some() => Token::Sign(','),
+            Token::Sign(c @ (';' | '|')) if self.typed.is_none() => {
+                Token::Bad(format!("{c} cannot be read in a formula"))
+            }
+            next => next,
+        };
+        (next, start, end)
+    }
+
+    /// The same reader, to look ahead with.
+    pub(crate) fn copy(&self) -> Reader<'_> {
+        Reader { ..*self }
     }
 
     fn bump(&mut self) -> (Token, usize, usize) {
@@ -441,6 +505,11 @@ impl Reader<'_> {
                 self.brackets -= 1;
                 Ok(())
             }
+            // Forgotten at the end: closed there, as Excel does
+            (Token::End, _, _) if self.typed.is_some() => {
+                self.brackets -= 1;
+                Ok(())
+            }
             (Token::End, _, _) => Err(unreadable("A bracket is never closed", opened, opened + 1)),
             (_, start, end) => {
                 let seen = self.text(start, end);
@@ -455,7 +524,11 @@ impl Reader<'_> {
 
     fn word_is(&self, keyword: &str) -> Option<usize> {
         match self.peek() {
-            (Token::Word(word), _, end) if word == keyword => Some(end),
+            (Token::Word(word), _, end)
+                if word == keyword || (self.loud(&word) && word.to_lowercase() == keyword) =>
+            {
+                Some(end)
+            }
             _ => None,
         }
     }
@@ -539,6 +612,12 @@ impl Reader<'_> {
             let op = match self.peek() {
                 (Token::Sign('*'), _, _) => Op::Mul,
                 (Token::Sign('/'), _, _) => Op::Div,
+                // "A R": multiplied, the sign left out
+                _ if self.starts_factor() => {
+                    let right = self.factor()?;
+                    left = Node::Binary(Op::Mul, Box::new(left), Box::new(right));
+                    continue;
+                }
                 _ => return Ok(left),
             };
 
@@ -564,8 +643,20 @@ impl Reader<'_> {
                 self.nesting -= 1;
                 inner
             }
-            _ => self.power(),
+            _ => self.factor(),
         }
+    }
+
+    // What is written side by side without a space holds tighter than a division: V^2/2g is over 2g
+    fn factor(&mut self) -> Result<Node, Fault> {
+        let mut left = self.power()?;
+
+        while self.follows_closely() && self.starts_factor() {
+            let right = self.power()?;
+            left = Node::Binary(Op::Mul, Box::new(left), Box::new(right));
+        }
+
+        Ok(left)
     }
 
     fn power(&mut self) -> Result<Node, Fault> {
@@ -583,7 +674,12 @@ impl Reader<'_> {
 
     // A value with raised figures after it: n²
     fn raised(&mut self) -> Result<Node, Fault> {
-        let value = self.atom()?;
+        let mut value = self.atom()?;
+
+        while let (Token::Sign('!'), _, end) = self.peek() {
+            self.at = end;
+            value = Node::Call(Func::Fact, vec![value]);
+        }
 
         match self.peek() {
             (Token::Raised(power), _, end) => {
@@ -607,8 +703,21 @@ impl Reader<'_> {
 
         match next {
             Token::Number { value, .. } => {
+                let (value, end) = if self.typed.is_some() {
+                    self.figure(start, end, value)?
+                } else {
+                    (value, end)
+                };
                 self.at = end;
                 self.number(value, start, end)
+            }
+            Token::Word(_) if self.typed.is_some() && self.called_at(start).is_some() => {
+                let Some((what, name_end, open)) = self.called_at(start) else {
+                    return Err(unreadable(ENDS_SOON, start, end));
+                };
+                let name = self.text(start, name_end);
+                self.at = open + 1;
+                self.call(what, &name, start, open)
             }
             Token::Word(ref word) if is_keyword(word) => Err(unreadable(
                 &format!("A value is missing before {word}"),
@@ -616,6 +725,11 @@ impl Reader<'_> {
                 end,
             )),
             Token::Word(_) | Token::Quoted(_) => {
+                if self.typed.is_some() {
+                    let parts = self.typed_name()?;
+                    return self.typed_ref(parts, start);
+                }
+
                 let parts = self.name()?;
                 self.call_or_name(parts, start)
             }
@@ -626,9 +740,29 @@ impl Reader<'_> {
             Token::Sign('(') => {
                 self.at = end;
                 self.bracket(start)?;
+                let bars = std::mem::take(&mut self.bars);
                 let inner = self.test()?;
+                self.bars = bars;
                 self.close(start)?;
                 Ok(inner)
+            }
+            // |x|
+            Token::Sign('|') if self.typed.is_some() => {
+                self.deeper(start)?;
+                self.at = end;
+                self.bars += 1;
+                let inner = self.test()?;
+                self.bars -= 1;
+                self.nesting -= 1;
+
+                match self.peek() {
+                    (Token::Sign('|'), _, end) => {
+                        self.at = end;
+                        Ok(Node::Call(Func::Abs, vec![inner]))
+                    }
+                    (Token::End, _, _) => Err(unreadable(BAR_OPEN, start, end)),
+                    (_, start, end) => Err(unreadable(BAR_OPEN, start, end)),
+                }
             }
             Token::Root => {
                 self.deeper(start)?;
@@ -642,7 +776,7 @@ impl Reader<'_> {
                 start,
                 end,
             )),
-            Token::End => Err(unreadable("The formula ends too soon", start, end)),
+            Token::End => Err(unreadable(ENDS_SOON, start, end)),
             Token::Bad(why) => Err(unreadable(&why, start, end)),
             _ => {
                 let seen = self.text(start, end);
@@ -657,7 +791,21 @@ impl Reader<'_> {
 
     // A number, then its unit or its percent sign
     fn number(&mut self, value: f64, start: usize, end: usize) -> Result<Node, Fault> {
-        match read_at(self.chars, end, false) {
+        let unit = if self.typed.is_some() && self.unit_is_letter(start, end) {
+            Ok(None)
+        } else {
+            read_at(self.chars, end, false)
+        };
+
+        match unit {
+            // "3 x": no unit, so a name it multiplies
+            Err(ref fault) if self.typed.is_some() && self.unit_is_name(end, fault) => {
+                Ok(Node::Number {
+                    value,
+                    unit: None,
+                    percent: false,
+                })
+            }
             Ok(Some((unit, after))) => {
                 self.at = after;
                 Ok(Node::Number {
@@ -701,6 +849,11 @@ impl Reader<'_> {
 
     // A name: words side by side, or one between quotes, the parts joined by points
     fn name(&mut self) -> Result<Vec<String>, Fault> {
+        self.name_until(usize::MAX)
+    }
+
+    // A name, its words read up to a place
+    pub(crate) fn name_until(&mut self, last: usize) -> Result<Vec<String>, Fault> {
         let mut parts = Vec::new();
 
         loop {
@@ -711,11 +864,11 @@ impl Reader<'_> {
 
                     loop {
                         match self.peek() {
-                            (Token::Word(word), _, end) if !is_keyword(&word) => {
+                            (Token::Word(word), _, end) if !is_keyword(&word) && end <= last => {
                                 words.push(word);
                                 self.at = end;
                             }
-                            (Token::Number { whole: true, .. }, start, end) => {
+                            (Token::Number { whole: true, .. }, start, end) if end <= last => {
                                 words.push(self.text(start, end));
                                 self.at = end;
                             }
@@ -744,34 +897,53 @@ impl Reader<'_> {
             return Ok(Node::Ref(Ref::Name(parts)));
         };
         let name = parts.join(".");
-        let func = FUNCS.iter().find(|(written, _, _, _)| *written == name);
 
-        if func.is_none() && name != "sum" {
+        let Some(func) = Func::named(&name) else {
             return Err(unreadable(
                 &format!("{name} is not a function. To multiply, write {name} * (…)"),
                 start,
                 after,
             ));
-        }
+        };
+        let what = if func == Func::Sum {
+            Called::Sum
+        } else {
+            Called::Func(func)
+        };
 
         self.at = after;
-        self.bracket(open)?;
-        let mut args = Vec::new();
+        self.call(what, &name, start, open)
+    }
 
-        if !matches!(self.peek(), (Token::Sign(')'), _, _)) {
+    // A name as typed, multiplied by a bracket right after it: "k(a + b)". A word nobody has made is rather a
+    // function mistyped
+    fn typed_ref(&mut self, parts: Vec<String>, start: usize) -> Result<Node, Fault> {
+        let called = matches!(self.peek(), (Token::Sign('('), open, _) if open == self.at);
+
+        if called && !self.may_multiply(&parts) {
+            return Err(unreadable(
+                &format!("{} is not a function", parts.join(".")),
+                start,
+                self.at,
+            ));
+        }
+
+        Ok(Node::Ref(Ref::Name(parts)))
+    }
+
+    // What is between a function's brackets, the first one read
+    fn call(&mut self, what: Called, name: &str, start: usize, open: usize) -> Result<Node, Fault> {
+        self.bracket(open)?;
+        self.calls += 1;
+        let bars = std::mem::take(&mut self.bars);
+        let mut args = Vec::new();
+        let mut range = None;
+
+        if !matches!(self.peek(), (Token::Sign(')') | Token::End, _, _)) {
             loop {
-                if name == "sum" && args.len() == 1 {
-                    let range = self.range()?;
-                    self.close(open)?;
-                    let body = args.pop().unwrap_or(Node::Number {
-                        value: 0.0,
-                        unit: None,
-                        percent: false,
-                    });
-                    return Ok(Node::Sum {
-                        body: Box::new(body),
-                        range: Box::new(range),
-                    });
+                if what == Called::Sum && args.len() == 1 && self.range_comes() {
+                    range = Some(Box::new(self.range()?));
+                    break;
                 }
 
                 args.push(self.test()?);
@@ -783,31 +955,65 @@ impl Reader<'_> {
             }
         }
 
+        self.bars = bars;
+        self.calls -= 1;
+
+        // "sum(k, 1..3)": the letter of the range is missing
+        if let (Token::Through, at, end) = self.peek()
+            && what == Called::Sum
+        {
+            return Err(unreadable(RANGE, at, end));
+        }
+
         self.close(open)?;
 
-        let Some((_, func, least, most)) = func else {
-            return Err(unreadable(
-                "sum needs a range: sum(2*k - 1, k = 1..n)",
-                start,
-                self.at,
-            ));
-        };
+        let func = match (what, range, args.pop()) {
+            (_, Some(range), Some(body)) => {
+                return Ok(Node::Sum {
+                    body: Box::new(body),
+                    range,
+                });
+            }
+            (what, _, last) => {
+                args.extend(last);
 
-        if args.len() < *least || args.len() > *most {
+                match what {
+                    Called::Func(func) => func,
+                    Called::Sum => Func::Sum,
+                    what => return self.aliased(what, start, args),
+                }
+            }
+        };
+        let (least, most) = FUNCS
+            .iter()
+            .find(|(_, own, _, _)| *own == func)
+            .map_or((1, 1), |(_, _, least, most)| (*least, *most));
+
+        if args.len() < least || args.len() > most {
             let takes = match (least, most) {
                 (1, 1) => "1 value".to_owned(),
+                (1, 2) => "1 or 2 values".to_owned(),
                 (least, most) if least == most => format!("{least} values"),
                 _ => format!("{least} value or more"),
             };
             return Err(unreadable(&format!("{name} takes {takes}"), start, self.at));
         }
 
-        Ok(Node::Call(*func, args))
+        Ok(Node::Call(func, args))
+    }
+
+    // Whether "k =" comes next, and so a range
+    fn range_comes(&self) -> bool {
+        let (Token::Word(_), _, end) = self.peek() else {
+            return false;
+        };
+
+        matches!(token(self.chars, end).0, Token::Cmp(Cmp::Eq))
     }
 
     // A range: "k = 1..n"
     fn range(&mut self) -> Result<Range, Fault> {
-        let how = |start: usize, end: usize| unreadable("Write a range as n = 1..N", start, end);
+        let how = |start: usize, end: usize| unreadable(RANGE, start, end);
         let name = match self.bump() {
             (Token::Word(word), _, _) if !is_keyword(&word) => word,
             (_, start, end) => return Err(how(start, end)),
@@ -956,6 +1162,13 @@ fn write(node: &Node, out: &mut String, spell: &dyn Fn(i64) -> String) {
             write_in(left, left_in, out, spell);
             out.push_str(sign);
             write_in(right, right_in, out, spell);
+        }
+        Node::Call(Func::Fact, args) => {
+            if let [inner] = args.as_slice() {
+                write_in(inner, tightness(inner) < 9, out, spell);
+            }
+
+            out.push('!');
         }
         Node::Call(func, args) => {
             out.push_str(func.name());

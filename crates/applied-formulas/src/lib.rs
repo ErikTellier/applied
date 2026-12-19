@@ -1,5 +1,5 @@
 // The formulas' engine (docs/specs/formulas.md, step 1). A line has a name, and a value or a formula that
-// reads other lines by their names. The engine reads a formula (parse.rs over lex.rs), carries the units
+// reads other lines by their names. The engine reads a formula (parse.rs over lex.rs; typed.rs, what a person types), carries the units
 // (unit.rs), calculates (eval.rs), orders the lines and finds their loops (sheet.rs), and says each error
 // in words (fault.rs). A formula is kept with the ids of what it reads, "{12} * 3", so that a name changed
 // breaks nothing; names.rs goes from one spelling to the other.
@@ -17,6 +17,7 @@ mod lex;
 pub mod names;
 pub mod parse;
 pub mod sheet;
+pub mod typed;
 pub mod unit;
 pub mod value;
 
@@ -24,7 +25,7 @@ pub use doubt::{Doubt, Verdict, doubt};
 pub use fault::Fault;
 pub use find::{Search, find, nearest_part};
 pub use ids::{IdMap, IdSet};
-pub use names::{Entry, Names, Place, bind, bind_some, show};
+pub use names::{Entry, Names, Place, bind, bind_some, bind_typed, show};
 pub use parse::Formula;
 pub use sheet::{Given, Line, Outcome, Sheet};
 pub use unit::Unit;

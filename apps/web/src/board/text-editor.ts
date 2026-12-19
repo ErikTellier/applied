@@ -547,7 +547,7 @@ export class TextEditor {
       return;
     }
 
-    const blocks = arrow ? undefined : this.blocks();
+    const blocks = this.blocks();
 
     if (blocks?.open(key)) {
       this.key = key;
@@ -576,6 +576,14 @@ export class TextEditor {
     this.last = field.value;
     field.focus({ preventScroll: true });
     field.select();
+    // "=" pressed on the object selected: as if it was typed here
+    const starts = blocks?.startsWith(key);
+
+    if (starts !== undefined) {
+      field.value = starts;
+      field.setSelectionRange(starts.length, starts.length);
+      this.onInput();
+    }
   }
 
   private close(): void {
@@ -590,8 +598,9 @@ export class TextEditor {
     this.drop();
   }
 
-  // The field taken off the page
-  private drop(): void {
+  // The field taken off the page; kept: whether a formula typed in an arrow's label is, as it is not when
+  // the blocks' editor goes on with it
+  private drop(kept = true): void {
     const field = this.field;
 
     if (!field) {
@@ -602,7 +611,7 @@ export class TextEditor {
     const key = this.key;
     const blocks = this.blocks();
 
-    if (key !== undefined && isArrowKey(key) && blocks?.carries(key, field.value)) {
+    if (kept && key !== undefined && isArrowKey(key) && blocks?.carries(key, field.value)) {
       blocks.label(key, field.value, this.opened);
     }
 
@@ -656,15 +665,18 @@ export class TextEditor {
     }
   };
 
+  // Whether Enter ended a formula typed before the blocks' code came
+  private ended = false;
+
   // "=" typed first: the block's editor takes the text, the field gone; `'=` is a text's "="
   private calculates(field: HTMLTextAreaElement): boolean {
     const key = this.key;
 
-    if (key === undefined || isArrowKey(key)) {
+    if (key === undefined) {
       return false;
     }
 
-    if (field.value.startsWith("'=") && !this.last.startsWith("'=")) {
+    if (!isArrowKey(key) && field.value.startsWith("'=") && !this.last.startsWith("'=")) {
       field.value = field.value.slice(1);
       field.setSelectionRange(1, 1);
       return false;
@@ -679,14 +691,23 @@ export class TextEditor {
     // Typed faster than the editor's code came: a text until then, taken as it stands at that time
     if (!blocks.ready) {
       const before = this.last;
+      this.ended = false;
       void blocks.prepare().then(() => {
         if (blocks.ready && this.field === field && field.value.startsWith('=')) {
           const typed = field.value;
-          this.selection.write(before, this.measure());
+          // An arrow's label is not written while a formula is typed in it
+          if (!isArrowKey(key)) {
+            this.selection.write(before, this.measure());
+          }
+
           this.calculate(key, typed);
+
+          if (this.ended) {
+            blocks.finish();
+          }
         }
       });
-      return false;
+      return isArrowKey(key);
     }
 
     return this.calculate(key, field.value);
@@ -699,7 +720,7 @@ export class TextEditor {
     }
 
     // The text stays open for the selection, so that the brick is held and a press elsewhere closes it
-    this.drop();
+    this.drop(false);
     this.key = key;
     return true;
   }
@@ -724,6 +745,18 @@ export class TextEditor {
     }
 
     const field = this.field;
+
+    // A formula typed faster than the blocks' code came: ended once it is there
+    if (
+      event.key === 'Enter' &&
+      field?.value.startsWith('=') === true &&
+      !this.last.startsWith('=') &&
+      this.blocks()?.ready === false
+    ) {
+      event.preventDefault();
+      this.ended = true;
+      return;
+    }
 
     if (!field || this.key === undefined || isArrowKey(this.key)) {
       return;

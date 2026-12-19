@@ -5,6 +5,7 @@
 // spelling that still reads the same line from where it is shown.
 
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 use crate::fault::Fault;
 use crate::parse::{Const, Formula, Ref, name_text};
@@ -36,6 +37,8 @@ pub struct Names {
     entries: Vec<Entry>,
     by_name: HashMap<String, Vec<usize>>,
     by_id: HashMap<i64, usize>,
+    /// The entries by their names without capitals, made when a typed name first asks for it.
+    by_lower: OnceLock<HashMap<String, Vec<usize>>>,
 }
 
 /// The totals of the arrows that leave a block and arrive at it (items 31): names its own lines alone read,
@@ -81,6 +84,7 @@ impl Names {
             entries,
             by_name,
             by_id,
+            by_lower: OnceLock::new(),
         }
     }
 
@@ -165,6 +169,70 @@ impl Names {
         }
     }
 
+    // What a typed name stands for: its capitals are looked at first, then let go when one line alone
+    // differs by them. Never for a letter: in D^4 - d^4, d not made yet is not D
+    fn find_typed(&self, parts: &[String], here: &Place) -> Found {
+        let found = self.find(parts, here);
+
+        if !matches!(found, Found::Nothing) {
+            return found;
+        }
+
+        let lower = |text: &str| normal(text).to_lowercase();
+        let Some((name, places)) = parts.split_last() else {
+            return Found::Nothing;
+        };
+        // E and G are letters a person may mean: only pi has no other meaning
+        if places.is_empty() && lower(name) == "pi" {
+            return Found::Const(Const::Pi);
+        }
+
+        if crate::typed::one_letter(name) {
+            return Found::Nothing;
+        }
+
+        let name = lower(name);
+
+        let by_lower = self.by_lower.get_or_init(|| {
+            let mut all: HashMap<String, Vec<usize>> = HashMap::new();
+
+            for (at, entry) in self.entries.iter().enumerate() {
+                all.entry(entry.name.to_lowercase()).or_default().push(at);
+            }
+
+            all
+        });
+        let places: Vec<String> = places.iter().map(|place| lower(place)).collect();
+        let kept = |keep: &dyn Fn(&Entry) -> bool| -> Option<Found> {
+            self.one_of(
+                by_lower
+                    .get(&name)?
+                    .iter()
+                    .copied()
+                    .filter(|at| keep(&self.entries[*at]))
+                    .collect(),
+            )
+        };
+        let section = |entry: &Entry| entry.section.as_deref().map(lower);
+
+        match places.as_slice() {
+            [] => kept(&|entry| entry.page == here.page).or_else(|| kept(&|_| true)),
+            [place] => kept(&|entry| {
+                lower(&entry.page) == *place || section(entry).as_deref() == Some(place)
+            }),
+            [page, within] => kept(&|entry| {
+                lower(&entry.page) == *page && section(entry).as_deref() == Some(within)
+            }),
+            _ => None,
+        }
+        .unwrap_or(Found::Nothing)
+    }
+
+    /// Whether a typed name is a line's, several lines' or a constant's.
+    pub(crate) fn knows(&self, parts: &[String], here: &Place) -> bool {
+        !matches!(self.find_typed(parts, here), Found::Nothing)
+    }
+
     /// spell
     ///
     /// Args:    id: a line; here: where it is shown
@@ -240,7 +308,7 @@ fn distance(a: &[char], b: &[char]) -> usize {
 /// Args:    text: a formula as typed, with names; names: the project's lines; here: where it is typed
 /// Returns: the formula with its lines by their ids, ready to be stored (`stored()`) and calculated
 pub fn bind(text: &str, names: &Names, here: &Place) -> Result<Formula, Fault> {
-    bind_names(text, names, here, true)
+    bind_names(Formula::read(text)?, names, here, true, false)
 }
 
 /// bind_some
@@ -250,18 +318,42 @@ pub fn bind(text: &str, names: &Names, here: &Place) -> Result<Formula, Fault> {
 ///          once a line of that name is made; an error only when the formula cannot be read
 /// Purpose: a formula is kept as typed even while it reads a line not made yet
 pub fn bind_some(text: &str, names: &Names, here: &Place) -> Result<Formula, Fault> {
-    bind_names(text, names, here, false)
+    bind_names(Formula::read(text)?, names, here, false, false)
 }
 
-fn bind_names(text: &str, names: &Names, here: &Place, strict: bool) -> Result<Formula, Fault> {
-    let mut formula = Formula::read(text)?;
+/// bind_typed
+///
+/// Args:    text: a formula as a person types it, read by typed.rs; strict: whether a name found nowhere is an
+///          error, as for `bind`, or is left as `bind_some` does
+/// Returns: the formula, its lines by their ids
+pub fn bind_typed(text: &str, names: &Names, here: &Place, strict: bool) -> Result<Formula, Fault> {
+    bind_names(
+        crate::typed::read(text, names, here)?,
+        names,
+        here,
+        strict,
+        true,
+    )
+}
+
+fn bind_names(
+    mut formula: Formula,
+    names: &Names,
+    here: &Place,
+    strict: bool,
+    typed: bool,
+) -> Result<Formula, Fault> {
     let mut fault = None;
 
     formula.each_ref(&mut |reference| {
         let Ref::Name(parts) = reference else {
             return;
         };
-        let found = names.find(parts, here);
+        let found = if typed {
+            names.find_typed(parts, here)
+        } else {
+            names.find(parts, here)
+        };
         let written = parts.join(".");
 
         match found {

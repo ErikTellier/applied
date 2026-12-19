@@ -10,6 +10,7 @@ import { arrowKeyOf } from '../../board/arrows.js';
 import { copyLines, type BlockDesk } from '../../board/blocks.js';
 import { inputOf } from '../../board/lines.js';
 import { useSimplified } from '../shell/mode.js';
+import type { Choice } from '../variables-page/proposals.js';
 import { TypedField } from '../variables-page/typed-field.js';
 
 // What the sections are given: the desk, the object's key, the project's lines, and the names a formula may
@@ -19,6 +20,7 @@ interface SectionProps {
   brick: string;
   lines: readonly Variable[];
   names: ReadonlyMap<string, Variable>;
+  choices: readonly Choice[];
 }
 
 const words = (result: LineResult | undefined): string => result?.error ?? result?.text ?? '';
@@ -37,7 +39,7 @@ export function CopySection({
   copy,
   sections,
   lines,
-  names,
+  choices,
   arrows,
   ends,
   titleOf,
@@ -95,8 +97,7 @@ export function CopySection({
             key={`${String(line.id)}-${inputOf(line)}`}
             label={own(line)}
             value={inputOf(line)}
-            names={[...names.keys()]}
-            worthOf={(word) => words(names.get(word)?.result)}
+            choices={choices}
             set={(input) => {
               void desk.set([{ key: brick, change: { inputs: { [line.id]: input } } }]);
             }}
@@ -161,7 +162,7 @@ export function ArrowSection({
   desk,
   brick,
   lines,
-  names,
+  choices,
   carried,
 }: SectionProps & { carried: ArrowLine | undefined }): ReactElement {
   const simplified = useSimplified();
@@ -236,14 +237,13 @@ export function ArrowSection({
           })}
         </section>
       )}
-      {(names.size > 0 || label) && (
+      {(choices.length > 0 || label) && (
         <section className="line-inspector-section" aria-label="Label">
           <TypedField
             key={`label-${formula}`}
             label="Shows"
             value={formula}
-            names={[...names.keys()]}
-            worthOf={(word) => words(names.get(word)?.result)}
+            choices={choices}
             empties={label !== undefined}
             placeholder="= a formula"
             tip="A formula whose result the arrow shows: = Cables"

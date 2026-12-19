@@ -4,6 +4,7 @@
 // calculations that write nothing: a trial (a slider dragged, a formula being typed), the curve of
 // "Try a range" and what uses a page before it is deleted. Kept apart from variables.ts, which the
 // whiteboard's first script loads, so that a whiteboard does not carry the page's code.
+import { withPoints } from './typed-numbers.js';
 
 /**
  * LineResult
@@ -28,6 +29,12 @@ export interface LineResult {
   waits?: number;
   loop?: number[];
   at?: [number, number];
+  /** An error that is a formula not ended yet: it waits, and is no fault. */
+  unfinished?: boolean;
+  /** A name found nowhere, and the one it looks like. */
+  near?: [string, string];
+  /** What a formula tried calculates that a person may not expect, with what to write instead. */
+  note?: string;
   /** What it may be, the values it depends on off by their tolerances: from, to, in its unit. */
   range?: [string, string];
   /** A test that depends on a tolerance: whether it holds in every case, and the case that fails. */
@@ -140,7 +147,7 @@ export function parseResult(value: unknown): LineResult | undefined {
 
   const result: LineResult = {};
 
-  for (const key of ['text', 'unit', 'error', 'letter'] as const) {
+  for (const key of ['text', 'unit', 'error', 'letter', 'note'] as const) {
     const given = value[key];
 
     if (typeof given === 'string') {
@@ -182,6 +189,16 @@ export function parseResult(value: unknown): LineResult | undefined {
 
   if (Array.isArray(value['worst'])) {
     result.worst = value['worst'].filter((one): one is string => typeof one === 'string');
+  }
+
+  if (value['unfinished'] === true) {
+    result.unfinished = true;
+  }
+
+  const near = value['near'];
+
+  if (Array.isArray(near) && typeof near[0] === 'string' && typeof near[1] === 'string') {
+    result.near = [near[0], near[1]];
   }
 
   const at = value['at'];
@@ -330,7 +347,7 @@ export async function tryLines(
   within?: number,
 ): Promise<Map<number, LineResult>> {
   const answer = await call('POST', '/v1/variables/trial', {
-    lines,
+    lines: lines.map((line) => ({ ...line, input: withPoints(line.input) })),
     ...(within === undefined ? {} : { case: within }),
   });
   const results = new Map<number, LineResult>();

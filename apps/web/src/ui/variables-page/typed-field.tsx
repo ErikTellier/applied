@@ -3,6 +3,7 @@
 // one that names lines proposes them as a cell does.
 import { useState, type ReactElement } from 'react';
 import { FormulaField } from './formula-field.js';
+import type { Choice } from './proposals.js';
 
 /**
  * TypedField
@@ -11,7 +12,7 @@ import { FormulaField } from './formula-field.js';
  *   - label:       what the field is, shown before it
  *   - value:       what it holds; the field is made again (its key) when that changes
  *   - set:         given what is typed, once kept and other than `value`
- *   - names, worthOf: the names proposed and what each is worth, for a value or a formula
+ *   - choices:     the names proposed, for a value or a formula
  *   - empties:     whether nothing typed is kept too: "" then, where another field takes its value back
  *   - placeholder, tip: what it says empty, and on hover
  * Returns: the field
@@ -19,8 +20,7 @@ import { FormulaField } from './formula-field.js';
 export function TypedField({
   label,
   value,
-  names,
-  worthOf,
+  choices,
   set,
   empties = false,
   placeholder,
@@ -28,8 +28,7 @@ export function TypedField({
 }: {
   label: string;
   value: string;
-  names?: readonly string[];
-  worthOf?: (word: string) => string | undefined;
+  choices?: readonly Choice[];
   set: (text: string) => void;
   empties?: boolean;
   placeholder?: string | undefined;
@@ -49,11 +48,10 @@ export function TypedField({
   return (
     <div className="formula-field" title={tip} onBlur={keep}>
       <span aria-hidden="true">{label}</span>
-      {names ? (
+      {choices ? (
         <FormulaField
           value={text}
-          names={names}
-          {...(worthOf ? { worthOf } : {})}
+          choices={choices}
           {...(placeholder === undefined ? {} : { placeholder })}
           label={label}
           onChange={setText}

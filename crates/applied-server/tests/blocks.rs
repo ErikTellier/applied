@@ -494,3 +494,55 @@ fn a_trial_says_what_the_blocks_would_show_and_writes_nothing() {
         assert_eq!(shown(&board, ids[1]).0[2], "540 /min");
     });
 }
+
+#[test]
+fn a_name_typed_before_the_formula_names_the_block() {
+    let board = TempBoard::new();
+    serve(&board, async |app| {
+        let made = bricks(&app, 3).await;
+        set(
+            &app,
+            json!([{ "brick": made[0], "name": "Block 1", "input": "= Area = 12*3" }]),
+        )
+        .await;
+        let answer = variables(&app).await;
+        assert_eq!(line(&answer, "Area")["formula"], json!("12 * 3"));
+        assert_eq!(line(&answer, "Area")["result"]["text"], json!("36"));
+
+        // Changed by the same name, it keeps it; before another block's name, it is a test
+        set(
+            &app,
+            json!([
+                { "brick": made[0], "input": "= Area = 12*4" },
+                { "brick": made[1], "input": "= Area = 48" },
+                { "brick": made[2], "input": "= 3 * (" },
+            ]),
+        )
+        .await;
+        let answer = variables(&app).await;
+        assert_eq!(line(&answer, "Area")["result"]["text"], json!("48"));
+        assert_eq!(line(&answer, "Block 1")["kind"], json!("test"));
+        assert_eq!(line(&answer, "Block 1")["result"]["test"], json!(true));
+        // Half typed, it is kept and its block says so without red
+        assert_eq!(
+            line(&answer, "Block 2")["result"]["unfinished"],
+            json!(true)
+        );
+        let (texts, _) = shown(&board, made[2]);
+        assert!(
+            texts.iter().any(|text| text.contains("To finish")),
+            "{texts:?}"
+        );
+
+        // Tried: the same name, and where the fault is in what was typed
+        let tried = send_json(
+            &app,
+            "POST",
+            "/v1/variables/trial",
+            &json!({ "lines": [{ "id": -1, "home": 1, "block": true, "input": "= w = 2 * * 3" }] }),
+        )
+        .await
+        .json();
+        assert_eq!(tried["results"]["-1"]["at"], json!([10, 11]));
+    });
+}
