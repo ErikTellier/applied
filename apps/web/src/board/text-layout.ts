@@ -18,11 +18,16 @@
 // more of a text (docs/specs/inspector-looks.md, items 13 to 17; text-looks.ts): space between its
 // letters, capitals, its place from top to bottom, and the most lines it shows.
 import {
+  FORMULA_COLOR,
   LINE_BULLET,
   LINE_DIVIDER,
+  LINE_FORMULA,
+  LINE_NAME,
+  LINE_RESULT,
   LINE_TITLE,
   parseLines,
   type RichLine,
+  untoned,
 } from '@applied/contracts/rich-text';
 import {
   ALIGN_CENTER,
@@ -144,6 +149,9 @@ export interface TextRow {
   underline: boolean;
   strike: boolean;
   width: number;
+  /** The colour of its own it is drawn in, an index in BRICK_COLORS (a formula's grey); its brick's
+   * when left out. */
+  color?: number | undefined;
 }
 
 /**
@@ -549,7 +557,7 @@ function layoutTitle(
   // A rich title is its first line's text, in its face (docs/specs/rich-text.md): one line
   const [first] = rich ? parseLines(text) : [];
   const face = first ? lineFace(first, font) : faceOf(false, false, false, font);
-  const faced = inFace(measure, face);
+  const faced = inFace(tonedMeasure(measure, text), face);
   // A title's line one size up, as in a box; a divider draws nothing
   const size = first?.kind === LINE_TITLE ? textSizeOf(textSizeUp(textSize)) : fontSize;
   const line = (first ? first.text : text.split(LINE_BREAK).join(' ')).trim();
@@ -798,9 +806,19 @@ export function layoutLabel(
   };
 }
 
+// The kinds of line drawn bold whatever their own flag: a title, a block's name and its result
+const isHeavy = (kind: number): boolean =>
+  kind === LINE_TITLE || kind === LINE_NAME || kind === LINE_RESULT;
+
+// The widths of a rich text's parts, its tones having none (docs/specs/formulas.md); the font's own for a
+// text without any, as almost all are
+function tonedMeasure(measure: Measure, text: string): Measure {
+  return untoned(text) === text ? measure : (part, face) => measure(untoned(part), face);
+}
+
 // A rich text's line's face, in its brick's font: a title is bold (docs/specs/rich-text.md)
 function lineFace(line: RichLine, font: number): number {
-  return faceOf(line.bold || line.kind === LINE_TITLE, line.italic, line.mono, font);
+  return faceOf(line.bold || isHeavy(line.kind), line.italic, line.mono, font);
 }
 
 // The rows' height together
@@ -882,7 +900,7 @@ export function layoutRows(
   style: StyleMore = NO_STYLE,
 ): TextRow[] {
   const lines = styledLines(text, style);
-  const spaced = spacedMeasure(measure, style.spacing);
+  const spaced = tonedMeasure(spacedMeasure(measure, style.spacing), text);
 
   if (lines.every((line) => line.kind !== LINE_DIVIDER && line.text.trim() === '')) {
     return [];
@@ -915,7 +933,8 @@ export function layoutRows(
     }
 
     const title = line.kind === LINE_TITLE;
-    const fontSize = title ? textSizeOf(textSizeUp(textSize)) : baseSize;
+    const larger = title || line.kind === LINE_RESULT;
+    const fontSize = larger ? textSizeOf(textSizeUp(textSize)) : baseSize;
     const height = fontSize * ratio;
     const face = lineFace(line, font);
     const faced = (part: string): number => spaced(part, face);
@@ -939,6 +958,7 @@ export function layoutRows(
         underline: line.underline,
         strike: line.strike,
         width: indent + faced(part) * fontSize,
+        ...(line.kind === LINE_FORMULA ? { color: FORMULA_COLOR } : {}),
       });
       top += height;
     });

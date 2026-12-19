@@ -2285,6 +2285,17 @@ const richTexts = [
     ),
   ],
   ['a note with bullets', ['**Next steps**', '- `deploy`', '- ask _Ana_', '- 🔑 keys'].join(NL)],
+  // A block that calculates (docs/specs/formulas.md): its name, its formula, its result, and tones
+  [
+    'a block that calculates',
+    [
+      '\u{E001}Cable machines',
+      '\u{E002}= ceil(\u{E012}Cables\u{E010} / 180 per min)',
+      '\u{E003}3 \u{E011}machines\u{E010}',
+    ].join(NL),
+  ],
+  ['a block named as a wrapper is', ['\u{E001}_x_', '\u{E003}'].join(NL)],
+  ["a block's marker inside a line", 'a\u{E001}b'],
 ].map(([name, text]) => ({
   name,
   text,

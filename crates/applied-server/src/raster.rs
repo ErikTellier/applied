@@ -28,7 +28,7 @@ use applied_contracts::brick::{
 use applied_contracts::chunk::CELL_SIZE;
 use applied_contracts::look::{LookBox, opacity_of};
 use applied_contracts::numbers::js_round;
-use applied_contracts::rich_text::{LINE_BULLET, LINE_DIVIDER, LINE_TITLE, parse_lines};
+use applied_contracts::rich_text::{LINE_BULLET, LINE_DIVIDER, LINE_TITLE, parse_lines, untoned};
 
 use crate::clips::{ClipBox, fade_of, shown};
 use crate::lettering::{FREE_TEXT_PADDING, RULE_WIDTH, rich_line_size};
@@ -262,7 +262,7 @@ fn rich_title_bar(bricks: &Bricks, i: usize) -> Option<(f64, f64, f64, f64)> {
         return None;
     }
 
-    let characters = line.text.chars().count() + bullet_characters(line.kind);
+    let characters = untoned(&line.text).chars().count() + bullet_characters(line.kind);
     let width = (characters as f64 * size * CHARACTER_WIDTH).min(frame);
 
     Some((0.0, -FRAME_TITLE_GAP - line_height, width, line_height))
@@ -306,7 +306,7 @@ pub(crate) fn rich_bars(bricks: &Bricks, i: usize) -> Vec<(f64, f64, f64, f64)> 
             continue;
         }
 
-        let characters = line.text.chars().count() + bullet_characters(line.kind);
+        let characters = untoned(&line.text).chars().count() + bullet_characters(line.kind);
         let wide = characters as f64 * size * CHARACTER_WIDTH;
         let rows = if room > 0.0 {
             (wide / room).ceil().max(1.0)

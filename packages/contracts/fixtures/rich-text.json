@@ -806,6 +806,84 @@
     "plain": "Next steps\ndeploy\nask _Ana_\n🔑 keys"
   },
   {
+    "name": "a block that calculates",
+    "text": "Cable machines\n= ceil(Cables / 180 per min)\n3 machines",
+    "lines": [
+      {
+        "kind": 4,
+        "bold": false,
+        "underline": false,
+        "strike": false,
+        "italic": false,
+        "mono": false,
+        "text": "Cable machines"
+      },
+      {
+        "kind": 5,
+        "bold": false,
+        "underline": false,
+        "strike": false,
+        "italic": false,
+        "mono": false,
+        "text": "= ceil(Cables / 180 per min)"
+      },
+      {
+        "kind": 6,
+        "bold": false,
+        "underline": false,
+        "strike": false,
+        "italic": false,
+        "mono": false,
+        "text": "3 machines"
+      }
+    ],
+    "written": "Cable machines\n= ceil(Cables / 180 per min)\n3 machines",
+    "plain": "Cable machines\n= ceil(Cables / 180 per min)\n3 machines"
+  },
+  {
+    "name": "a block named as a wrapper is",
+    "text": "_x_\n",
+    "lines": [
+      {
+        "kind": 4,
+        "bold": false,
+        "underline": false,
+        "strike": false,
+        "italic": false,
+        "mono": false,
+        "text": "_x_"
+      },
+      {
+        "kind": 6,
+        "bold": false,
+        "underline": false,
+        "strike": false,
+        "italic": false,
+        "mono": false,
+        "text": ""
+      }
+    ],
+    "written": "_x_\n",
+    "plain": "_x_\n"
+  },
+  {
+    "name": "a block's marker inside a line",
+    "text": "ab",
+    "lines": [
+      {
+        "kind": 0,
+        "bold": false,
+        "underline": false,
+        "strike": false,
+        "italic": false,
+        "mono": false,
+        "text": "ab"
+      }
+    ],
+    "written": "ab",
+    "plain": "ab"
+  },
+  {
     "name": "a marker typed in a plain line",
     "lines": [
       {

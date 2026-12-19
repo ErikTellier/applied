@@ -6,6 +6,12 @@
 // (crates/applied-contracts/src/rich_text.rs): the page that lays a text out and the server that
 // draws its thumbnails read it alike. The shared fixtures (fixtures/rich-text.json) hold the cases
 // both test suites check.
+//
+// A block that calculates (docs/specs/formulas.md, Storing) is written in three kinds of lines more: its
+// name, its formula and its result, each marked by a character of Unicode's private use at its start,
+// which nobody types, so every text made before reads as it did. Their words may be in a tone, a
+// character of the same kind before them: a colour of the theme, up to the one that gives the line's
+// own colour back. A tone has no width.
 
 import { SHAPE_FRAME } from './board.brick.js';
 
@@ -20,6 +26,48 @@ export const LINE_BULLET = 2;
 
 /** A divider: a rule across the text box ("---" alone), with no text. */
 export const LINE_DIVIDER = 3;
+
+/** A block's name: bold. */
+export const LINE_NAME = 4;
+
+/** A block's formula: in grey, the names it reads in their tone. */
+export const LINE_FORMULA = 5;
+
+/** A block's result: bold, one size up. */
+export const LINE_RESULT = 6;
+
+/** The colour a formula's line is in, an index in BRICK_COLORS: grey. */
+export const FORMULA_COLOR = 1;
+
+// The markers of a block's lines, by kind from LINE_NAME
+const BLOCK_MARKERS = '\u{E001}\u{E002}\u{E003}';
+
+// The tone that gives a line's own colour back; those after it are the theme's colours 1 to 7
+const TONE = 0xe010;
+
+const TONES = /[\u{E010}-\u{E017}]/gu;
+
+/**
+ * toneOf
+ *
+ * Args:    character: one of a rich line
+ * Returns: the colour it gives what follows, an index in BRICK_COLORS (0 for the line's own);
+ *          undefined for a character drawn
+ */
+export function toneOf(character: string): number | undefined {
+  const at = (character.codePointAt(0) ?? 0) - TONE;
+  return at >= 0 && at < 8 ? at : undefined;
+}
+
+/**
+ * untoned
+ *
+ * Args:    text: a rich line's
+ * Returns: the characters it draws, its tones taken away
+ */
+export function untoned(text: string): string {
+  return text.replace(TONES, '');
+}
 
 /**
  * RichLine
@@ -101,7 +149,7 @@ export function isRichMarker(line: string): boolean {
  */
 export function richPlain(text: string): string {
   return parseLines(text)
-    .map((line) => line.text)
+    .map((line) => untoned(line.text))
     .join('\n');
 }
 
@@ -116,6 +164,21 @@ function parseLine(line: string): RichLine {
       italic: false,
       mono: false,
       text: '',
+    };
+  }
+
+  // A block's lines are written by the server: nothing in them is a wrapper
+  const block = line === '' ? -1 : BLOCK_MARKERS.indexOf(line.charAt(0));
+
+  if (block >= 0) {
+    return {
+      kind: LINE_NAME + block,
+      bold: false,
+      underline: false,
+      strike: false,
+      italic: false,
+      mono: false,
+      text: line.slice(1),
     };
   }
 
@@ -149,6 +212,10 @@ function parseLine(line: string): RichLine {
 function writeLine(line: RichLine): string {
   if (line.kind === LINE_DIVIDER) {
     return DIVIDER;
+  }
+
+  if (line.kind >= LINE_NAME) {
+    return BLOCK_MARKERS.charAt(line.kind - LINE_NAME) + line.text;
   }
 
   let text = line.text;

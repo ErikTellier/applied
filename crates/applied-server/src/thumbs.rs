@@ -1767,7 +1767,7 @@ impl Canvas {
         let (x, y, width, height) = place;
         let ink = rgba_of(paints.text(bricks.color[i]) >> 8);
         let (columns, rows) = (self.width as i64, self.height as i64);
-        let plot = |column: i64, row: i64, coverage: f32| {
+        let mut draw = |column: i64, row: i64, coverage: f32, ink: [u8; 4]| {
             if column < 0
                 || row < 0
                 || column >= columns
@@ -1804,7 +1804,22 @@ impl Canvas {
                 return false;
             };
 
-            paint_rich(&layout, (x + width / 2.0, y + height / 2.0), scale, plot);
+            // A block's words in their tones (docs/specs/formulas.md)
+            let inks: [[u8; 4]; 8] = std::array::from_fn(|color| {
+                if color == 0 {
+                    ink
+                } else {
+                    rgba_of(paints.text(color as u8) >> 8)
+                }
+            });
+            paint_rich(
+                &layout,
+                (x + width / 2.0, y + height / 2.0),
+                scale,
+                |column, row, coverage, color| {
+                    draw(column, row, coverage, inks[usize::from(color & 7)]);
+                },
+            );
 
             return !layout.rows.is_empty();
         }
@@ -1821,7 +1836,12 @@ impl Canvas {
             return false;
         };
 
-        paint_text(&layout, (x + width / 2.0, y + height / 2.0), scale, plot);
+        paint_text(
+            &layout,
+            (x + width / 2.0, y + height / 2.0),
+            scale,
+            |column, row, coverage| draw(column, row, coverage, ink),
+        );
 
         !layout.lines.is_empty()
     }
