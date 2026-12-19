@@ -4,11 +4,12 @@
 // ring; a line that reads a fault says which first fault it waits for; one that reads a line deleted
 // says so, and is calculated again if the line comes back.
 
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use crate::eval::evaluate;
 use crate::fault::Fault;
+use crate::ids::{IdMap, IdSet};
 use crate::parse::Formula;
 use crate::unit::Unit;
 use crate::value::{Quantity, Shown, Value};
@@ -86,10 +87,10 @@ pub type Outcome = Result<Value, Fault>;
 #[derive(Debug, Clone, Default)]
 pub struct Sheet {
     /// Shared by the sheets copied from one: a trial copies a project's lines at each move of a slider.
-    lines: HashMap<i64, Arc<(Line, Vec<i64>)>>,
+    lines: IdMap<Arc<(Line, Vec<i64>)>>,
     /// Who reads each line, a line deleted included, so that it is read again if it comes back.
-    readers: HashMap<i64, Arc<BTreeSet<i64>>>,
-    outcomes: HashMap<i64, Outcome>,
+    readers: IdMap<Arc<BTreeSet<i64>>>,
+    outcomes: IdMap<Outcome>,
     dirty: BTreeSet<i64>,
     /// The lines that ran out of steps because the change had spent them, to try again.
     starved: BTreeSet<i64>,
@@ -154,7 +155,7 @@ impl Sheet {
     /// Purpose: a line calculated again and again (a curve, a value looked for, a doubt) without the
     ///          rest of the project
     pub fn behind(&self, id: i64) -> Sheet {
-        let mut seen = HashSet::new();
+        let mut seen = IdSet::default();
         let mut stack = vec![id];
         let mut behind = Sheet::new();
 
@@ -236,10 +237,10 @@ impl Sheet {
         let order = rings(&affected, |id| {
             self.lines
                 .get(&id)
-                .map(|held| held.1.clone())
+                .map(|held| held.1.as_slice())
                 .unwrap_or_default()
         });
-        let mut changed: HashSet<i64> = HashSet::new();
+        let mut changed: IdSet = IdSet::default();
         let mut changes = Vec::new();
         let mut left = CHANGE_STEPS;
 
@@ -252,7 +253,7 @@ impl Sheet {
             let mut found: Vec<(i64, Outcome)> = Vec::new();
 
             if looped {
-                let members: HashSet<i64> = ring.iter().copied().collect();
+                let members: IdSet = ring.iter().copied().collect();
 
                 for id in &ring {
                     found.push((*id, Err(Fault::Loop(self.cycle(*id, &members)))));
@@ -298,7 +299,7 @@ impl Sheet {
 
     // The lines dirty and all that read them, near or far
     fn affected(&self) -> Vec<i64> {
-        let mut seen = HashSet::new();
+        let mut seen = IdSet::default();
         let mut affected = Vec::new();
         let mut stack: Vec<i64> = self.dirty.iter().copied().collect();
 
@@ -355,8 +356,8 @@ impl Sheet {
     }
 
     // The shortest way round a ring from a line back to it: [A, B, A]
-    fn cycle(&self, start: i64, members: &HashSet<i64>) -> Vec<i64> {
-        let mut came_from: HashMap<i64, i64> = HashMap::new();
+    fn cycle(&self, start: i64, members: &IdSet) -> Vec<i64> {
+        let mut came_from: IdMap<i64> = IdMap::default();
         let mut queue = VecDeque::from([start]);
 
         while let Some(id) = queue.pop_front() {
@@ -397,14 +398,14 @@ impl Sheet {
 /// Args:    ids: lines; reads: what a line reads
 /// Returns: the lines grouped in rings (Tarjan's strongly connected parts, without recursion), each
 ///          ring after those it reads: the order to calculate them in
-fn rings(ids: &[i64], reads: impl Fn(i64) -> Vec<i64>) -> Vec<Vec<i64>> {
-    let at: HashMap<i64, usize> = ids.iter().enumerate().map(|(i, id)| (*id, i)).collect();
+fn rings<'a>(ids: &[i64], reads: impl Fn(i64) -> &'a [i64]) -> Vec<Vec<i64>> {
+    let at: IdMap<usize> = ids.iter().enumerate().map(|(i, id)| (*id, i)).collect();
     let edges: Vec<Vec<usize>> = ids
         .iter()
         .map(|id| {
             reads(*id)
-                .into_iter()
-                .filter_map(|read| at.get(&read).copied())
+                .iter()
+                .filter_map(|read| at.get(read).copied())
                 .collect()
         })
         .collect();

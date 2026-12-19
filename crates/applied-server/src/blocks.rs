@@ -475,6 +475,24 @@ pub fn page_title(connection: &Connection, page: i64) -> Result<String, DbError>
         .unwrap_or_default())
 }
 
+/// shown_lines
+///
+/// Args:    connection
+/// Returns: the lines some block shows, alone or in its copy of a calculation: a change of ten thousand
+///          looks for the blocks of those alone
+pub fn shown_lines(connection: &Connection) -> Result<HashSet<i64>, DbError> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT line FROM brick_formula WHERE section IS NULL AND line IS NOT NULL
+             UNION ALL
+             SELECT variable.id FROM brick_formula
+               JOIN variable ON variable.section = brick_formula.section
+               WHERE brick_formula.section IS NOT NULL",
+        )?
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?)
+}
+
 /// faces
 ///
 /// Args:    connection; engine: the lines as they are; results: those of a trial, by the lines' ids
@@ -496,18 +514,6 @@ pub fn faces(
          FROM brick_formula JOIN brick ON brick.id = brick_formula.brick
          WHERE brick_formula.section = (SELECT section FROM variable WHERE id = ?1)",
     )?;
-    // The lines some block shows, so that a change of ten thousand looks for the blocks of those alone
-    let ids = |sql: &str| -> Result<HashSet<i64>, DbError> {
-        Ok(connection
-            .prepare_cached(sql)?
-            .query_map([], |row| row.get(0))?
-            .collect::<Result<_, _>>()?)
-    };
-    let alone = ids("SELECT line FROM brick_formula WHERE section IS NULL AND line IS NOT NULL")?;
-    let in_copies = ids(
-        "SELECT variable.id FROM brick_formula JOIN variable ON variable.section = brick_formula.section
-         WHERE brick_formula.section IS NOT NULL",
-    )?;
     let mut found = Vec::new();
     // The blocks of the copies, each once, whatever the number of its lines that change
     let mut told: Vec<i64> = Vec::new();
@@ -516,10 +522,6 @@ pub fn faces(
         let Ok(line) = id.parse::<i64>() else {
             continue;
         };
-
-        if !alone.contains(&line) && !in_copies.contains(&line) {
-            continue;
-        }
 
         let mut rows = blocks.query([line])?;
 

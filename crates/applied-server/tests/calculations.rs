@@ -471,3 +471,83 @@ fn a_copy_on_a_variables_page_is_a_section_and_the_calculation_comes_back() {
         assert_eq!(line(&changed, "Press/out")["input"], "600 /min");
     });
 }
+
+// The lines calculated are kept between two trials (crate::lines::digest): after every sort of write, by
+// the app or by another program, a trial says what a server just started says
+#[test]
+fn a_trial_is_never_answered_from_lines_gone_stale() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let (ids, links, _) = factory(&app).await;
+        let recipes: i64 = board
+            .connect()
+            .query_row("SELECT id FROM page WHERE title = 'Recipes'", [], |row| {
+                row.get(0)
+            })
+            .expect("the page");
+        let machines = line(&all(&app).await, "Machine/machines")["id"].clone();
+        let given = line(&all(&app).await, "Machine/time")["id"].clone();
+        let same = async |after: &str| {
+            let body = json!({ "lines": [{ "id": given, "input": "0.25 s" }] });
+            let fresh = App::open(&board.path).expect("a server just started");
+            let kept = post(&app, "/v1/variables/trial", body.clone()).await;
+            assert_eq!(
+                kept,
+                post(&fresh, "/v1/variables/trial", body).await,
+                "{after}"
+            );
+            assert_eq!(
+                all(&app).await["variables"],
+                all(&fresh).await["variables"],
+                "{after}"
+            );
+        };
+        same("nothing").await;
+
+        post(
+            &app,
+            "/v1/variables",
+            json!({ "variables": [{ "id": given, "input": "0.75 s" }] }),
+        )
+        .await;
+        same("a value saved").await;
+
+        change(
+            &app,
+            json!({ "changes": [{ "op": "update", "id": ids[2], "fields": { "x": 900 } }] }),
+        )
+        .await;
+        same("a brick moved").await;
+
+        change(
+            &app,
+            json!({ "changes": [{ "op": "delete", "kind": "arrow", "id": links[0] }] }),
+        )
+        .await;
+        same("an arrow deleted").await;
+
+        let renamed = send_json(
+            &app,
+            "PATCH",
+            &format!("/v1/pages/{recipes}"),
+            &json!({ "title": "Other recipes" }),
+        )
+        .await;
+        assert!(renamed.status.is_success(), "{:?}", renamed.json());
+        same("a page renamed").await;
+
+        // Another program's write, which the app is not told of
+        board
+            .connect()
+            .execute(
+                "UPDATE variable SET name = 'Machine/rate' WHERE id = ?1",
+                [given.as_i64()],
+            )
+            .expect("a write from outside");
+        same("a line renamed from outside").await;
+
+        post(&app, "/v1/variables", json!({ "delete": [machines] })).await;
+        same("a line deleted").await;
+    });
+}

@@ -99,6 +99,24 @@ async function wheel(page: Page, px: number): Promise<void> {
   await expect.poll(async () => (await readStats(page)).scale).not.toBe(before.scale);
 }
 
+// Zooms to a scale, to a wheel's pixel. The scale is read once the overlay has it (it refreshes every
+// 250 ms) and corrected if it was still moving: the board fits its page again as the interface is hidden
+async function zoomTo(page: Page, scale: number): Promise<void> {
+  await expect
+    .poll(async () => {
+      await page.waitForTimeout(400);
+      const now = (await readStats(page)).scale;
+      const px = Math.round(Math.log(now / scale) / WHEEL_ZOOM_PER_PIXEL);
+
+      if (px !== 0) {
+        await wheel(page, px);
+      }
+
+      return Math.abs(px);
+    })
+    .toBe(0);
+}
+
 // A window small enough that the zoom may go out past 1/64 px per unit: it stops at half the zoom
 // fitting the board, 1/80 px per unit at 450 px for this board's 19 000 units
 test.use({ viewport: { width: 800, height: 450 } });
@@ -127,9 +145,7 @@ test('shows the same picture on both sides of the switch to the squares', async 
     .toBe(true);
 
   // Just above the switch: the squares
-  const fit = await readStats(page);
-  const above = SWITCH_SCALE * Math.exp(SIDE_PX * WHEEL_ZOOM_PER_PIXEL);
-  await wheel(page, Math.round(Math.log(fit.scale / above) / WHEEL_ZOOM_PER_PIXEL));
+  await zoomTo(page, SWITCH_SCALE * Math.exp(SIDE_PX * WHEEL_ZOOM_PER_PIXEL));
   // The overlay shows the view's scale at once, the mode at the frame drawn after it: polled
   await expect
     .poll(async () => (await readStats(page)).mode, { timeout: SWITCH_MS })

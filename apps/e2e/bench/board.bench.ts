@@ -5140,7 +5140,8 @@ test('variables-and-prefabs.md: a colour variable changed at 1 000 000 linked br
       BENCH_1M.database,
     );
 
-    await page.goto(`${BENCH_1M.baseUrl}/?stats`);
+    // The bricks' page asked for: the variable made a variables page, which comes first in the tree
+    await page.goto(`${BENCH_1M.baseUrl}/?stats&page=${String(pageId)}`);
     await markTime(page, SQUARES_MARK);
     const measured = await colourDragFrames(page, { kind: 'variable', variable }, PLAY_MS);
 
@@ -5762,8 +5763,12 @@ const REACH_FACTOR = 1.0001;
 // within 8 ms; a change reaching 10 000 lines calculated within 50 ms, its bricks saved within 2 s
 const VARIABLES_OPEN_MAX_MS = 200;
 const LINES_TRIAL_MAX_MS = 8;
+// The drag played before the one measured
+const WARM_UP_MS = 500;
 const REACH_CALCULATED_MAX_MS = 50;
 const REACH_SAVED_MAX_MS = 2_000;
+// Enough of them that a program busy beside the bench moves no median
+const REACH_SAMPLES = 15;
 
 // A whiteboard's first script not larger by more than 2 kB (variables-pages.md, Performance) than
 // it was before the variables pages: the gzipped size firstScriptBytes() gives for the front built
@@ -6080,6 +6085,10 @@ test('variables-pages.md: the slider dragged with its curve, at the end of 1 000
     await expect(inspector.locator('svg.try-range-curve polyline.try-range-line')).toHaveCount(1);
     await expect(inspector.locator('input[type="range"]')).toHaveCount(1);
 
+    // A short drag first, not measured: the bench's browser starts with no shader kept, and Edge takes
+    // about 95 ms of its GPU process to compile those of a panel it never drew (a trace of 2026-12-19);
+    // a person's browser keeps them on its disk
+    await sliderFrames(page, WARM_UP_MS);
     let answered = 0;
     const onTrial = (request: Request): void => {
       if (request.url().endsWith('/v1/variables/trial')) {
@@ -6190,7 +6199,7 @@ test('formulas.md: a change reaching 10 000 lines, 1 000 bricks following them',
   const widths: number[] = [];
 
   try {
-    for (let sample = 0; sample < SAMPLES; sample += 1) {
+    for (let sample = 0; sample < REACH_SAMPLES; sample += 1) {
       const input = String(REACH_START + 1 + (sample % 2));
       // Calculated: a trial reaches every line, and writes nothing
       const tried = await timed(() =>

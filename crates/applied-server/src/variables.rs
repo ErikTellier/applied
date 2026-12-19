@@ -483,19 +483,29 @@ pub fn variables_json(connection: &Connection) -> Result<Value, DbError> {
 ///          sections (crate::lines::sections_json) and the values the arrows carry
 ///          (crate::flows::arrows_json), and the pages' cases, calculated once for them all
 pub fn lines_json(connection: &Connection) -> Result<Value, DbError> {
-    let engine = crate::lines::Engine::load(connection)?;
+    lines_json_with(connection, &crate::lines::Engine::load(connection)?)
+}
+
+/// lines_json_with
+///
+/// Args:    connection; engine: the project's lines as they are in it
+/// Returns: as lines_json
+pub fn lines_json_with(
+    connection: &Connection,
+    engine: &crate::lines::Engine,
+) -> Result<Value, DbError> {
     let mut variables: Vec<Value> = read_variables(connection)?
         .iter()
-        .map(|variable| variable.json_with(&engine))
+        .map(|variable| variable.json_with(engine))
         .collect();
     crate::blocks::add_places(connection, &mut variables)?;
     crate::calculations::add_parts(connection, &mut variables)?;
-    let cases = crate::cases::add_cases(connection, &engine, &mut variables)?;
+    let cases = crate::cases::add_cases(connection, engine, &mut variables)?;
 
     Ok(json!({
         "variables": variables,
         "sections": crate::lines::sections_json(connection)?,
-        "arrows": crate::flows::arrows_json(connection, &engine)?,
+        "arrows": crate::flows::arrows_json(connection, engine)?,
         "cases": cases,
     }))
 }

@@ -25,14 +25,13 @@ import {
   type ProjectInfo,
 } from '../api/project.js';
 import { fetchAgents, type AgentsState } from '../api/agents.js';
-import { AgentsPanel } from '../ui/agents-panel.js';
 import type { InspectorActions } from '../ui/inspector/index.js';
 import { selectionTab } from '../ui/inspector/selection-tab.js';
 import { PageTree, treeSearch } from '../ui/shell/page-tree.js';
 import { pagePath } from '../ui/shell/page-tree-rows.js';
 import { TopBar } from '../ui/shell/top-bar.js';
 import { PlayBar } from '../ui/shell/play-bar.js';
-import { PlayContext } from '../ui/inspector/play-sections.js';
+import { PlayContext } from '../ui/inspector/play-context.js';
 import { Dock } from '../ui/shell/dock.js';
 import { ToolBar } from '../ui/shell/tool-bar.js';
 import type { PaletteCommand } from '../ui/shell/palette-match.js';
@@ -92,6 +91,10 @@ const blocksCode = loadedOnce(() =>
 );
 const FormulaSection = lazy(() =>
   import('../ui/blocks/formula-section.js').then((module) => ({ default: module.FormulaSection })),
+);
+// The agents' panel, loaded as it is opened
+const AgentsPanel = lazy(() =>
+  import('../ui/agents-panel.js').then((module) => ({ default: module.AgentsPanel })),
 );
 const ColoursSection = lazy(() =>
   import('../ui/inspector/colours-section.js').then((module) => ({
@@ -1130,7 +1133,9 @@ function Shell({
           )}
           <div className="board-area" data-dark={dark || undefined}>
             {!hidden && agentsOpen && (
-              <AgentsPanel state={agents} onState={setAgents} onClose={closeAgents} />
+              <Suspense fallback={null}>
+                <AgentsPanel state={agents} onState={setAgents} onClose={closeAgents} />
+              </Suspense>
             )}
             {!hidden && offerVariables && (
               <div className="board-notice board-offer" role="alertdialog" aria-label="Variables">

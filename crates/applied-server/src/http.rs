@@ -60,8 +60,8 @@ pub struct App {
     pub writer: Arc<Mutex<Connection>>,
     pub(crate) reader: Mutex<Connection>,
     described: Mutex<Option<KnownBoard>>,
-    // The project's lines calculated, as of the last write of the file (`App::engine`)
-    lines: Mutex<Option<(i64, Arc<crate::lines::Engine>)>>,
+    // The project's lines calculated, and what they were calculated from (`App::engine`)
+    lines: Mutex<Option<KeptLines>>,
     // Where the arrows are listed in the layers, as of the last change asked about
     holders: Mutex<Option<Arc<ArrowHolders>>>,
     // How many bricks in no frame the pages asked about have, as of the version and change given
@@ -84,6 +84,15 @@ pub struct App {
     pub versions: crate::versions::Opened,
 }
 
+// The project's lines calculated
+struct KeptLines {
+    // The file's version they were last known to be right at, as the reader counts them; none for lines a
+    // write just calculated
+    version: Option<i64>,
+    digest: u64,
+    engine: Arc<crate::lines::Engine>,
+}
+
 // A board's version and last change, and counts by region as they were then
 type PageBricks = ((i64, i64), HashMap<i64, usize>);
 
@@ -97,8 +106,9 @@ impl App {
     /// engine
     ///
     /// Args:    connection: the reader, which writes nothing
-    /// Returns: the project's lines calculated, read again only when something was written since
-    /// Purpose: a slider dragged asks for a trial at each frame, and nothing is written meanwhile
+    /// Returns: the project's lines calculated, calculated again only when what they are read from changed
+    /// Purpose: a slider dragged asks for a trial at each frame; a trial just after a save, or while the
+    ///          board is written by others, waits for no calculation either
     pub(crate) fn engine(
         &self,
         connection: &Connection,
@@ -108,16 +118,48 @@ impl App {
         let version: i64 = connection.query_row("PRAGMA data_version", [], |row| row.get(0))?;
         let mut known = lock(&self.lines)?;
 
-        if let Some((of, engine)) = known.as_ref()
-            && *of == version
+        if let Some(kept) = known.as_ref()
+            && kept.version == Some(version)
         {
-            return Ok(engine.clone());
+            return Ok(kept.engine.clone());
         }
 
-        let engine = Arc::new(crate::lines::Engine::load(connection)?);
-        *known = Some((version, engine.clone()));
+        // One state of the file for both: the digest and the lines
+        let reading = connection.unchecked_transaction()?;
+        let digest = crate::lines::digest(&reading)?;
+
+        if let Some(kept) = known.as_mut()
+            && kept.digest == digest
+        {
+            kept.version = Some(version);
+            return Ok(kept.engine.clone());
+        }
+
+        let engine = Arc::new(crate::lines::Engine::load(&reading)?);
+        *known = Some(KeptLines {
+            version: Some(version),
+            digest,
+            engine: engine.clone(),
+        });
 
         Ok(engine)
+    }
+
+    /// keep_lines
+    ///
+    /// Args:    digest: crate::lines::digest at the end of a write; engine: the lines calculated there
+    /// Returns: once they are kept, for the next trial; right or not, its digest says it
+    pub(crate) fn keep_lines(
+        &self,
+        digest: u64,
+        engine: crate::lines::Engine,
+    ) -> Result<(), DbError> {
+        *lock(&self.lines)? = Some(KeptLines {
+            version: None,
+            digest,
+            engine: Arc::new(engine),
+        });
+        Ok(())
     }
 
     /// open

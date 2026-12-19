@@ -90,11 +90,20 @@ async fn write<T: Send + 'static>(
     Ok(done)
 }
 
+// The lines as a write leaves them, at its end, for its answer: they are kept for the trials that follow
+fn answer_lines(app: &App, connection: &Connection) -> Result<Value, DbError> {
+    let engine = crate::lines::Engine::load(connection)?;
+    let lines = crate::variables::lines_json_with(connection, &engine)?;
+    app.keep_lines(crate::lines::digest(connection)?, engine)?;
+
+    Ok(lines)
+}
+
 // The variables, and how many bricks follow each number or style: `{ variables, links }`
 async fn variables_get(State(app): State<Arc<App>>) -> Answer {
     let found = blocking(move || {
         let connection = lock(&app.reader)?;
-        let mut lines = crate::variables::lines_json(&connection)?;
+        let mut lines = crate::variables::lines_json_with(&connection, &*app.engine(&connection)?)?;
         let links: serde_json::Map<String, Value> = link_counts(&connection)?
             .into_iter()
             .map(|(id, count)| (id.to_string(), json!(count)))
@@ -115,6 +124,7 @@ async fn variables_get(State(app): State<Arc<App>>) -> Answer {
 // away too), the last change logged and the links a deletion cut
 async fn variables_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
     let body = json_body(&body)?;
+    let kept = app.clone();
     let done = write(&app, move |connection| {
         let before = variables_pages(connection)?;
         let done = set_variables(connection, &body)?;
@@ -122,7 +132,7 @@ async fn variables_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
             .into_iter()
             .filter(|page| !before.contains(page))
             .collect();
-        let mut lines = crate::variables::lines_json(connection)?;
+        let mut lines = answer_lines(&kept, connection)?;
 
         Ok(json!({
             "variables": lines["variables"].take(),
@@ -156,13 +166,14 @@ fn variables_pages(connection: &Connection) -> Result<Vec<i64>, DbError> {
 // written with what a page draws of them, and the last change logged
 async fn blocks_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
     let body = json_body(&body)?;
+    let kept = app.clone();
     let done = write(&app, move |connection| {
         let since = crate::agents::journal::change_counter(connection)?;
         let mut done = crate::blocks::set_blocks(connection, &body)?;
         done["changed"] = json!(crate::blocks::changed_since(connection, since)?);
         done["changedArrows"] = json!(crate::blocks::arrows_since(connection, since)?);
 
-        for (key, value) in crate::variables::lines_json(connection)?
+        for (key, value) in answer_lines(&kept, connection)?
             .as_object()
             .into_iter()
             .flatten()
@@ -213,23 +224,27 @@ async fn trial_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
             }
         }
 
-        let (mut found, carried) = match engine.trial(&lines) {
-            Ok(found) => found,
+        let shown = crate::blocks::shown_lines(&connection)?;
+        let tried = match engine.trial(&lines, &shown) {
+            Ok(tried) => tried,
             Err(message) => return Ok(Err(message)),
         };
-        found["arrows"] = json!(crate::flows::labels(&connection, &carried)?);
-        found["blocks"] = json!(crate::blocks::faces(
+        let arrows = json!(crate::flows::labels(&connection, &tried.carried)?);
+        let blocks = json!(crate::blocks::faces(
             &connection,
             &engine,
-            &found["results"]
+            &tried.on_blocks
         )?);
 
-        Ok(Ok(found))
+        Ok(Ok(format!(
+            r#"{{"results":{},"arrows":{arrows},"blocks":{blocks}}}"#,
+            tried.results
+        )))
     })
     .await?
     .map_err(|message| HttpError::new(400, message))?;
 
-    ok(&found)
+    Ok(json_response(StatusCode::OK, found.into_bytes()))
 }
 
 // "Try a range": `{ line, of, from, to, count? }`, answered by crate::lines::Engine::curve
