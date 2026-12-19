@@ -7,7 +7,7 @@
 // "Save a version…" and "Versions…" (docs/specs/variables-and-prefabs.md, step 6) open their
 // dialogs (versions.tsx), in a browser too; a version's own page, read only, offers neither.
 // The menu is the lists' (list-menu.tsx), so it moves by the keyboard and closes as theirs.
-import { useState, type KeyboardEvent, type ReactElement } from 'react';
+import { lazy, Suspense, useState, type KeyboardEvent, type ReactElement } from 'react';
 import { viewedVersion } from '../../api/versions.js';
 import { DEFAULT_TITLE, MAX_TITLE_LENGTH } from '@applied/contracts/title';
 import type { AppUpdate, ProjectCommand, ProjectInfo } from '../../api/project.js';
@@ -24,7 +24,14 @@ import {
 } from '../icons.js';
 import { ListMenu, type MenuEntry } from '../list-menu.js';
 import { TreeMenuIcon } from './tree-icons.js';
-import { SaveVersionDialog, VersionsDialog } from './versions.js';
+
+// The versions' dialogs, loaded as one is opened: the first script does not carry them
+const SaveVersionDialog = lazy(() =>
+  import('./versions.js').then((module) => ({ default: module.SaveVersionDialog })),
+);
+const VersionsDialog = lazy(() =>
+  import('./versions.js').then((module) => ({ default: module.VersionsDialog })),
+);
 
 /** What About says of the update, after the version (as File's About said it). */
 export const UPDATE_WORDS: Record<AppUpdate['state'], string> = {
@@ -141,23 +148,25 @@ export function ProjectMenu({
         <TreeMenuIcon />
       </button>
       {menu && <ListMenu x={menu.x} y={menu.y} label="Project" entries={entries} onClose={close} />}
-      {versions === 'save' && (
-        <SaveVersionDialog
-          onClose={() => {
-            setVersions(undefined);
-          }}
-        />
-      )}
-      {versions === 'list' && (
-        <VersionsDialog
-          onClose={() => {
-            setVersions(undefined);
-          }}
-          onSave={() => {
-            setVersions('save');
-          }}
-        />
-      )}
+      <Suspense fallback={null}>
+        {versions === 'save' && (
+          <SaveVersionDialog
+            onClose={() => {
+              setVersions(undefined);
+            }}
+          />
+        )}
+        {versions === 'list' && (
+          <VersionsDialog
+            onClose={() => {
+              setVersions(undefined);
+            }}
+            onSave={() => {
+              setVersions('save');
+            }}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }

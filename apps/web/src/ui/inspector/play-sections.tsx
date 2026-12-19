@@ -4,7 +4,7 @@
 // page's first screen, how a frame scrolls in Play and from where, and what a child of a frame does
 // while it scrolls. They read Play's own state (board-play.ts) through PlayContext, so the inspector's
 // panels need not carry it.
-import { createContext, useContext, useSyncExternalStore, type ReactElement } from 'react';
+import { useContext, useSyncExternalStore, type ReactElement } from 'react';
 import type { ScrollAxes, Stay } from '@applied/contracts/layout-more';
 import type { VariantChoice } from '../../api/play.js';
 import type { BoardPlay, SelectedLinks } from '../../board/board-play.js';
@@ -18,9 +18,7 @@ import {
 } from '../../board/play.js';
 import { FlagIcon, LinkIcon } from '../shell/play-icons.js';
 import { MenuField, NumberField, Row, Section, Switch, type MenuEntry } from './controls.js';
-
-/** The engine's Play, for the rows; none where there is no board, as in a panel's test. */
-export const PlayContext = createContext<BoardPlay | undefined>(undefined);
+import { PlayContext } from './play-context.js';
 
 const nothing = (): (() => void) => () => undefined;
 const none = (): undefined => undefined;

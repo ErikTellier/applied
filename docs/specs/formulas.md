@@ -1,7 +1,6 @@
 # Formulas: blocks that calculate, with names and units
 
-- **Status:** Approved on 2026-12-17. Built, steps 1 to 5, by 2026-12-19 (see "As built"); the bench in
-  Edge is still to be run against its baseline.
+- **Status:** Approved on 2026-12-17. Built, steps 1 to 5, by 2026-12-19 (see "As built").
 - **Depends on:** the variables and prefabs (`variables-and-prefabs.md`), the arrows' labels
   (`arrow-text.md`), the rich text (`rich-text.md`), the agents' tools (`mcp.md`). All built.
 - **Goes with:** `variables-pages.md`, the page where values and formulas are kept in lists. This spec says
@@ -366,12 +365,19 @@ Approved by the user on 2026-12-17, with the recommended answers and the two mod
 
 ### Measured (release, 2026-12-19, on a PC busy with other programs)
 
-- A trial over 1 000 lines: 4.2 ms, for 8 asked. It was 14 ms: the lines were read and calculated again from
-  SQLite at each move of a slider. They are kept calculated until the file is written (`App::engine`), and a
-  trial shares them instead of copying them.
-- A change reaching 10 000 lines: 43 ms for a trial (it was 155 ms), for 50 asked; 428 ms saved with 1 000
-  bricks that follow, for 2 s asked.
-- The first script: 458 kB compressed, 6.5 kB more than before steps 3 to 5. The store of the blocks, of the
-  lines and of their undo is in it; the editors and the inspector's section are not.
-- Not yet measured: the frames with 10 000 objects that calculate on a board of 1 000 000, and the whole
-  bench in Edge against its baseline.
+- A trial over 1 000 lines: 1.4 ms, for 8 asked (14 ms at first). The lines stay calculated
+  (`App::engine`) as long as what they are read from is the same (`lines::digest`, 6 ms for 10 000 lines,
+  asked only when the file was written since): a save, a brick moved or a chunk baked calculates nothing
+  again for the next trial. A trial shares the lines instead of copying them, and writes its answer as it
+  finds it.
+- A change reaching 10 000 lines, tried just after a save, as the bench does: 22 ms in the bench (up to 43 ms when the PC is busiest), for 50 asked
+  (149 ms before); 280 to 470 ms saved with 1 000 bricks that follow, for 2 s asked.
+- The slider dragged with its curve over 1 000 lines: 5.6 ms a frame. Edge compiles its shaders for that panel
+  at the first drag of a browser that never drew it, about 95 ms once; the bench drags once before it
+  measures.
+- The first script: 451.0 kB compressed, 0.4 kB more than before the variables pages. The inspector's rows, which
+  Play's context brought in, the versions' dialogs and the agents' panel now come when they are opened.
+- The whole bench was run in Edge (`docs/bench/2026-12-19.md`) beside a game using most of the processor:
+  several frame intervals were 11 ms at the median, for 5.6 in the baseline of 2026-12-13, within the 16.7 ms
+  the engine asks. The baseline was not changed.
+- Not yet measured: the frames with 10 000 objects that calculate on a board of 1 000 000.

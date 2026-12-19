@@ -223,9 +223,9 @@ Approved by the user on 2026-12-17, with the recommended answers.
 - A page of 1 000 lines opened from the tree, to the first frame with its rows (e2e, built front):
   187 ms the first time, 86 ms again. About 12 to 45 rows of 1 000 are in the document.
 - The bench has the scenarios of the spec (`variables-slider`, `variables-open`, `lines-reach`, the
-  first script), on a stand of its own (bench-lines, port 4326). They have not yet been run in Edge
-  against the baseline; a dry run in headless Chromium found the first script 2 711 B larger than
-  before (`api/lines.ts` and `board/lines.ts` imported eagerly), over the 2 kB asked.
+  first script), on a stand of its own (bench-lines, port 4326). Run in Edge on
+  2026-12-19: a page of 1 000 lines opens in 21 ms, and the first script is 407 B larger than before
+  (`formulas.md`, "Measured").
 
 ### Steps 2 and 3 (items 10, 14, 20 to 23)
 

@@ -10,6 +10,7 @@
 // slider being dragged, the formula being typed, the curve of "Try a range".
 
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use applied_contracts::brick::parse_hex;
@@ -328,6 +329,17 @@ pub struct Engine {
     copies: Vec<(HashMap<i64, i64>, HashSet<i64>)>,
     /// The formulas whose names were found since they were stored, to store again with ids.
     pub rebound: Vec<(i64, String)>,
+}
+
+/// Tried
+///
+/// Usage:  what Engine::trial finds.
+/// Fields: results (`{ id: result }`, as JSON); on_blocks (the same, of the lines some block shows alone);
+///         carried (the arrows whose value changes, each with the line that gives it and its result)
+pub struct Tried {
+    pub results: String,
+    pub on_blocks: Value,
+    pub carried: Vec<(i64, Option<i64>, Value)>,
 }
 
 impl Engine {
@@ -808,14 +820,9 @@ impl Engine {
     /// Args:    lines: `[{ id, input }]`, values or formulas being typed or dragged; `{ id, input, page }`
     ///          for one not made yet, under an id of the caller's that is no line's, read from the page
     ///          of that title
-    /// Returns: `{ results: { id: result } }` for the lines given and those they change, and the arrows
-    ///          whose value they change: each with its result, and the line of its own formula when it has one; nothing
-    ///          is written
-    #[allow(clippy::type_complexity)]
-    pub fn trial(
-        &self,
-        lines: &[Value],
-    ) -> Result<(Value, Vec<(i64, Option<i64>, Value)>), String> {
+    ///          shown: the lines some block shows
+    /// Returns: the results of the lines given and of those they change; nothing is written
+    pub fn trial(&self, lines: &[Value], shown: &HashSet<i64>) -> Result<Tried, String> {
         let mut given = Vec::new();
         let mut ids = Vec::new();
 
@@ -874,8 +881,6 @@ impl Engine {
 
         let mut changed = sheet.calculate();
         changed.extend(ids.iter().copied());
-        let mut results = serde_json::Map::new();
-
         let changed: HashSet<i64> = changed.into_iter().collect();
         // The ranges are worth a wait when few lines change, not while a slider moves a thousand
         let tolerances = if changed.len() <= DOUBTED {
@@ -895,13 +900,61 @@ impl Engine {
             })
             .collect();
 
+        // Written as they are found: an object made for each took a third of a trial over ten thousand lines
+        let mut results = String::from("{");
+        let mut on_blocks = serde_json::Map::new();
+
         for id in changed.into_iter().filter(|id| *id > 0 || ids.contains(id)) {
-            if sheet.outcome(id).is_some() {
-                results.insert(id.to_string(), self.result_in(&sheet, id, &tolerances));
+            let Some(outcome) = sheet.outcome(id) else {
+                continue;
+            };
+
+            if results.len() > 1 {
+                results.push(',');
+            }
+
+            let _ = write!(results, "\"{id}\":");
+
+            if let Ok(Worth::Number(quantity)) = outcome
+                && tolerances.is_empty()
+                && !shown.contains(&id)
+            {
+                let chosen = self.known.get(&id).and_then(|known| known.chosen.as_ref());
+                // Its unit found once for both; neither figures nor units' symbols need escaping
+                let found;
+                let chosen = match chosen {
+                    Some(unit) => Some(unit),
+                    None => {
+                        found = quantity.unit();
+                        found.as_ref()
+                    }
+                };
+                let says = quantity.shown(chosen);
+                let space = if says.unit.is_empty() { "" } else { " " };
+                let _ = write!(
+                    results,
+                    r#"{{"text":"{0}{space}{1}","number":"{0}","unit":"{1}","value":{2}}}"#,
+                    says.number,
+                    says.unit,
+                    json!(shown_number(quantity, chosen))
+                );
+            } else {
+                let result = self.result_in(&sheet, id, &tolerances);
+                let _ = write!(results, "{result}");
+
+                if shown.contains(&id) {
+                    on_blocks.insert(id.to_string(), result);
+                }
             }
         }
 
-        Ok((json!({ "results": results }), carried))
+        results.push('}');
+
+        Ok(Tried {
+            results,
+            on_blocks: Value::Object(on_blocks),
+            carried,
+        })
     }
 
     /// curve
@@ -1094,6 +1147,65 @@ pub fn bind_input(
         Ok(formula) => formula.stored(),
         Err(_) => text.to_owned(),
     })
+}
+
+// All that Engine::load reads, the flows' part included: a table or a column read there is told here too. A
+// formula's result (`number`) is left out, for the engine writes it and never reads it
+const READ: &[&str] = &[
+    "SELECT variable.id, variable.name, variable.kind,
+            CASE WHEN variable.formula IS NULL THEN variable.number END,
+            variable.unit, variable.formula, page.title, variable.tolerance, variable.given,
+            variable.per_arrow, variable.source, variable.section, variable.part
+     FROM variable LEFT JOIN page ON page.id = variable.home
+     WHERE variable.kind IN (1, 3) ORDER BY variable.id",
+    "SELECT id, name FROM variable_deleted ORDER BY id",
+    "SELECT id, calculation, copy_of FROM variable_section ORDER BY id",
+    "SELECT brick, line, own, section, gone IS NULL FROM brick_formula ORDER BY brick",
+    "SELECT arrow, line, gone IS NULL FROM arrow_formula ORDER BY arrow",
+    "SELECT arrow, source, input FROM arrow_input ORDER BY arrow, source",
+];
+// And the arrows, read only where lines speak to one another
+const READ_ARROWS: &str = "SELECT id, start_brick, end_brick, start_head, end_head FROM arrow
+     WHERE start_brick IN (SELECT brick FROM brick_formula WHERE gone IS NULL)
+        OR end_brick IN (SELECT brick FROM brick_formula WHERE gone IS NULL)
+        OR id IN (SELECT arrow FROM arrow_formula WHERE gone IS NULL)
+     ORDER BY id";
+
+/// digest
+///
+/// Args:    connection
+/// Returns: a number that stays the same as long as Engine::load would read the same things
+/// Purpose: reading the lines takes a tenth of the time of calculating them: those calculated are kept
+///          through the writes that leave them alone (a brick moved, a chunk baked)
+pub fn digest(connection: &Connection) -> Result<u64, DbError> {
+    use rusqlite::types::ValueRef;
+    use std::hash::{Hash, Hasher};
+
+    let mut hasher = std::hash::DefaultHasher::new();
+    let arrows = crate::flows::speaks(connection)?.then_some(&READ_ARROWS);
+
+    for sql in READ.iter().chain(arrows) {
+        let mut statement = connection.prepare_cached(sql)?;
+        let columns = statement.column_count();
+        let mut rows = statement.query([])?;
+
+        while let Some(row) = rows.next()? {
+            for column in 0..columns {
+                match row.get_ref(column)? {
+                    ValueRef::Null => 0u8.hash(&mut hasher),
+                    ValueRef::Integer(value) => (1u8, value).hash(&mut hasher),
+                    ValueRef::Real(value) => (2u8, value.to_bits()).hash(&mut hasher),
+                    ValueRef::Text(value) => (3u8, value).hash(&mut hasher),
+                    ValueRef::Blob(value) => (4u8, value).hash(&mut hasher),
+                }
+            }
+        }
+
+        // Where a list ends, so that a row moved from one to the next is seen
+        u8::MAX.hash(&mut hasher);
+    }
+
+    Ok(hasher.finish())
 }
 
 /// recalculate

@@ -6,7 +6,7 @@
 import { useContext, type ReactElement } from 'react';
 import { useSimplified } from '../shell/mode.js';
 import { InspectorButton, ModeSwitch, PlayButton } from '../shell/panel-buttons.js';
-import { PlayContext } from './play-sections.js';
+import { PlayContext } from './play-context.js';
 
 /**
  * PanelHead
