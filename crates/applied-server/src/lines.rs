@@ -319,6 +319,13 @@ pub struct Engine {
     pub names: Names,
     known: HashMap<i64, Known>,
     gone: HashMap<i64, String>,
+    /// The arrows that carry a value, and the totals the blocks read (crate::flows).
+    pub flows: crate::flows::Flows,
+    /// What each value given may be off by, as typed (crate::cases).
+    tolerances: HashMap<i64, applied_formulas::doubt::Tolerance>,
+    /// The copies of the calculations: each one's lines by the line they follow, and those that are its
+    /// own inputs.
+    copies: Vec<(HashMap<i64, i64>, HashSet<i64>)>,
     /// The formulas whose names were found since they were stored, to store again with ids.
     pub rebound: Vec<(i64, String)>,
 }
@@ -390,6 +397,9 @@ impl Engine {
             names: Names::new(entries),
             known: HashMap::new(),
             gone,
+            flows: crate::flows::Flows::load(connection)?,
+            tolerances: crate::cases::tolerances(connection)?,
+            copies: copies_of(connection)?,
             rebound: Vec::new(),
         };
 
@@ -443,6 +453,7 @@ impl Engine {
             engine.sheet.set(line);
         }
 
+        crate::flows::set_flows(connection, &mut engine)?;
         engine.sheet.calculate();
         Ok(engine)
     }
@@ -454,19 +465,45 @@ impl Engine {
             Err(fault) => return Given::Fault(fault),
         };
 
-        if let Ok(settled) = formula.clone().settle() {
+        if let Ok(settled) = self.flows.with_totals(formula.clone(), id).settle() {
             return Given::Formula(settled);
         }
 
-        match bind(&show(&formula, &self.names, place), &self.names, place)
-            .and_then(Formula::settle)
-        {
-            Ok(bound) => {
+        match bind(&show(&formula, &self.names, place), &self.names, place).and_then(|bound| {
+            let settled = self.flows.with_totals(bound.clone(), id).settle()?;
+            Ok((bound, settled))
+        }) {
+            Ok((bound, settled)) => {
                 self.rebound.push((id, bound.stored()));
-                Given::Formula(bound)
+                Given::Formula(settled)
             }
             Err(fault) => Given::Fault(fault),
         }
+    }
+
+    /// Where a line is, for the names its formula reads.
+    pub fn place_of(&self, id: i64) -> Place {
+        self.known
+            .get(&id)
+            .and_then(|known| known.place.clone())
+            .unwrap_or(Place {
+                page: String::new(),
+                section: None,
+            })
+    }
+
+    /// The unit chosen for a line's result.
+    pub fn chosen(&self, id: i64) -> Option<Unit> {
+        self.known.get(&id).and_then(|known| known.chosen.clone())
+    }
+
+    /// The value an arrow carries, as `outcome_json` gives it.
+    pub fn flow_result(&self, flow: &crate::flows::Flow) -> Value {
+        self.sheet
+            .outcome(flow.line)
+            .map_or(Value::Null, |outcome| {
+                self.outcome_json(outcome, flow.chosen.as_ref())
+            })
     }
 
     /// A line's name, a deleted one's too.
@@ -474,6 +511,7 @@ impl Engine {
         self.names
             .entry(id)
             .map(|entry| entry.name.clone())
+            .or_else(|| self.flows.name(id).cloned())
             .or_else(|| self.gone.get(&id).map(|name| split_name(name).1.to_owned()))
             .unwrap_or_else(|| format!("{{{id}}}"))
     }
@@ -568,9 +606,29 @@ impl Engine {
                 value
             }
             Err(fault) => {
+                // A loop through the arrows is told by the lines a person wrote
+                let written = match fault {
+                    Fault::Loop(ids) if ids.iter().any(|id| *id < 0) => {
+                        let mut named: Vec<i64> =
+                            ids.iter().copied().filter(|id| *id > 0).collect();
+
+                        if named.first() != named.last() || named.len() == 1 {
+                            named.extend(named.first().copied());
+                        }
+
+                        (!named.is_empty()).then_some(Fault::Loop(named))
+                    }
+                    _ => None,
+                };
+                let fault = written.as_ref().unwrap_or(fault);
                 let mut value = json!({ "error": fault.words(&|id| self.name(id)) });
 
                 match fault {
+                    Fault::Waits(id) if *id < 0 => {
+                        if let Some(arrow) = self.flows.arrow_of(*id) {
+                            value["waitsArrow"] = json!(arrow);
+                        }
+                    }
                     Fault::Waits(id) => value["waits"] = json!(id),
                     Fault::Loop(ids) => value["loop"] = json!(ids),
                     Fault::Unreadable { start, end, .. } => value["at"] = json!([start, end]),
@@ -582,13 +640,60 @@ impl Engine {
         }
     }
 
-    /// The result of a line, as `outcome_json` gives it; null for a line that is no number.
+    /// The result of a line, as `outcome_json` gives it, with its range or what a test is at worst when it
+    /// depends on a value with a tolerance; null for a line that is no number.
     pub fn result(&self, id: i64) -> Value {
-        let chosen = self.known.get(&id).and_then(|known| known.chosen.as_ref());
+        self.result_in(&self.sheet, id, &self.tolerances_in(&self.sheet))
+    }
 
-        self.sheet
-            .outcome(id)
-            .map_or(Value::Null, |outcome| self.outcome_json(outcome, chosen))
+    /// result_in
+    ///
+    /// Args:    sheet: the lines as they are, in a case or in a trial; id: a line; tolerances: as
+    ///          `tolerances_in` gives them for that sheet
+    /// Returns: as `result`
+    pub fn result_in(&self, sheet: &Sheet, id: i64, tolerances: &HashMap<i64, f64>) -> Value {
+        let chosen = self.known.get(&id).and_then(|known| known.chosen.as_ref());
+        let Some(outcome) = sheet.outcome(id) else {
+            return Value::Null;
+        };
+        let mut value = self.outcome_json(outcome, chosen);
+
+        // A value given has its own tolerance to show: no need to say its range
+        let calculated = matches!(
+            sheet.line(id),
+            Some(Line {
+                given: Given::Formula(_),
+                ..
+            })
+        );
+
+        if calculated
+            && !tolerances.is_empty()
+            && let Some(doubt) = applied_formulas::doubt::doubt(sheet, id, tolerances)
+        {
+            crate::cases::tell_doubt(&doubt, chosen, &|id| self.name(id), sheet, &mut value);
+        }
+
+        value
+    }
+
+    /// How far each value given may be in a sheet, in its base unit.
+    pub fn tolerances_in(&self, sheet: &Sheet) -> HashMap<i64, f64> {
+        self.tolerances
+            .iter()
+            .filter_map(|(id, tolerance)| match &sheet.line(*id)?.given {
+                Given::Value(quantity) => Some((*id, tolerance.far(quantity)?)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The unit a value is given in.
+    pub fn given_unit(&self, id: i64) -> Option<Unit> {
+        self.known
+            .get(&id)
+            .and_then(|known| known.unit.as_deref())
+            .and_then(|unit| Unit::read(unit).ok().flatten())
     }
 
     /// The number a line's result is, in the unit it is shown in, when it is one.
@@ -608,6 +713,9 @@ impl Engine {
             .and_then(|known| known.formula.as_ref())
             .map(Formula::reads)
             .unwrap_or_default()
+            .into_iter()
+            .filter(|read| *read > 0)
+            .collect()
     }
 
     /// The lines whose formula reads a line.
@@ -629,21 +737,15 @@ impl Engine {
 
     /// The values given that a line depends on, near or far.
     pub fn given_behind(&self, id: i64) -> Vec<i64> {
-        let mut seen = HashSet::new();
-        let mut stack = self.reads(id);
-        let mut given = Vec::new();
-
-        while let Some(read) = stack.pop() {
-            if !seen.insert(read) {
-                continue;
-            }
-
-            match self.known.get(&read) {
-                Some(known) if known.stored.is_none() => given.push(read),
-                Some(_) => stack.extend(self.reads(read)),
-                None => {}
-            }
-        }
+        // Through the arrows too, whose values are lines of the sheet
+        let mut given: Vec<i64> = self
+            .sheet
+            .behind(id)
+            .given()
+            .into_iter()
+            .map(|(read, _)| read)
+            .filter(|read| *read > 0 && *read != id)
+            .collect();
 
         given.sort_unstable();
         given
@@ -676,14 +778,28 @@ impl Engine {
                     .map_err(|fault| fault.plain())
             }
             Input::Colour { .. } => Err("A colour is not calculated".to_owned()),
-            Input::Formula(text) => Ok(match bind_some(&text, &self.names, place) {
-                Ok(formula) => Line::formula(id, &formula.stored()).in_unit(chosen),
-                Err(fault) => Line {
-                    id,
-                    given: Given::Fault(fault),
-                    chosen,
+            Input::Formula(text) => Ok(
+                match bind_some(&text, &self.names, place)
+                    .map(|formula| self.flows.with_totals(formula, id))
+                {
+                    Ok(formula) => Line {
+                        id,
+                        given: match formula.clone().settle() {
+                            Ok(formula) => Given::Formula(formula),
+                            // Said with the name it looks like
+                            Err(fault) => {
+                                Given::Fault(bind(&text, &self.names, place).err().unwrap_or(fault))
+                            }
+                        },
+                        chosen,
+                    },
+                    Err(fault) => Line {
+                        id,
+                        given: Given::Fault(fault),
+                        chosen,
+                    },
                 },
-            }),
+            ),
         }
     }
 
@@ -692,9 +808,14 @@ impl Engine {
     /// Args:    lines: `[{ id, input }]`, values or formulas being typed or dragged; `{ id, input, page }`
     ///          for one not made yet, under an id of the caller's that is no line's, read from the page
     ///          of that title
-    /// Returns: `{ results: { id: result } }` for the lines given and those they change; nothing
+    /// Returns: `{ results: { id: result } }` for the lines given and those they change, and the arrows
+    ///          whose value they change: each with its result, and the line of its own formula when it has one; nothing
     ///          is written
-    pub fn trial(&self, lines: &[Value]) -> Result<Value, String> {
+    #[allow(clippy::type_complexity)]
+    pub fn trial(
+        &self,
+        lines: &[Value],
+    ) -> Result<(Value, Vec<(i64, Option<i64>, Value)>), String> {
         let mut given = Vec::new();
         let mut ids = Vec::new();
 
@@ -724,21 +845,63 @@ impl Engine {
         let mut sheet = self.sheet.clone();
 
         for line in given {
+            // A calculation's line tried is tried in its copies too
+            for (lines, inputs) in &self.copies {
+                let Some(&copy) = lines.get(&line.id).filter(|copy| !inputs.contains(copy)) else {
+                    continue;
+                };
+                let mut tried = Line {
+                    id: copy,
+                    ..line.clone()
+                };
+
+                if let Given::Formula(formula) = &mut tried.given {
+                    formula.each_ref(&mut |read| {
+                        if let Ref::Id(id) = read
+                            && let Some(&own) = lines.get(id)
+                        {
+                            *read = Ref::Id(own);
+                        }
+                    });
+                    *formula = self.flows.retold(formula.clone(), line.id, copy);
+                }
+
+                sheet.set(tried);
+            }
+
             sheet.set(line);
         }
 
         let mut changed = sheet.calculate();
-        changed.extend(ids);
+        changed.extend(ids.iter().copied());
         let mut results = serde_json::Map::new();
 
-        for id in changed {
-            if let Some(outcome) = sheet.outcome(id) {
-                let chosen = self.known.get(&id).and_then(|known| known.chosen.as_ref());
-                results.insert(id.to_string(), self.outcome_json(outcome, chosen));
+        let changed: HashSet<i64> = changed.into_iter().collect();
+        // The ranges are worth a wait when few lines change, not while a slider moves a thousand
+        let tolerances = if changed.len() <= DOUBTED {
+            self.tolerances_in(&sheet)
+        } else {
+            HashMap::new()
+        };
+        let carried = self
+            .flows
+            .carried
+            .iter()
+            .filter(|flow| changed.contains(&flow.line))
+            .filter_map(|flow| {
+                let outcome = sheet.outcome(flow.line)?;
+                let result = self.outcome_json(outcome, flow.chosen.as_ref());
+                Some((flow.arrow, flow.giver, result))
+            })
+            .collect();
+
+        for id in changed.into_iter().filter(|id| *id > 0 || ids.contains(id)) {
+            if sheet.outcome(id).is_some() {
+                results.insert(id.to_string(), self.result_in(&sheet, id, &tolerances));
             }
         }
 
-        Ok(json!({ "results": results }))
+        Ok((json!({ "results": results }), carried))
     }
 
     /// curve
@@ -847,6 +1010,43 @@ impl Engine {
     }
 }
 
+// The most lines a trial says the range of
+const DOUBTED: usize = 40;
+
+// The copies' lines by those they follow, a section after the other
+#[allow(clippy::type_complexity)]
+fn copies_of(connection: &Connection) -> Result<Vec<(HashMap<i64, i64>, HashSet<i64>)>, DbError> {
+    let rows: Vec<(i64, i64, i64, bool)> = connection
+        .prepare_cached(
+            "SELECT section, source, id, coalesce(part, 0) = 1 FROM variable
+             WHERE section IN (SELECT id FROM variable_section WHERE copy_of IS NOT NULL)
+               AND source IS NOT NULL ORDER BY section",
+        )?
+        .query_map([], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?
+        .collect::<Result<_, _>>()?;
+    let mut copies: Vec<(HashMap<i64, i64>, HashSet<i64>)> = Vec::new();
+    let mut at = None;
+
+    for (section, source, id, input) in rows {
+        if at != Some(section) {
+            at = Some(section);
+            copies.push(Default::default());
+        }
+
+        if let Some((lines, inputs)) = copies.last_mut() {
+            lines.insert(source, id);
+
+            if input {
+                inputs.insert(id);
+            }
+        }
+    }
+
+    Ok(copies)
+}
+
 // The line of the curve's limit, an id no line has
 const LIMIT_LINE: i64 = -1;
 
@@ -903,6 +1103,8 @@ pub fn bind_input(
 ///          result changed (0 for none)
 /// Purpose: after each write: a formula's result is written in its row and on its followers
 pub fn recalculate(connection: &Connection) -> Result<(Engine, i64), DbError> {
+    crate::calculations::sync(connection)?;
+    crate::cases::keep(connection)?;
     let engine = Engine::load(connection)?;
 
     for (id, stored) in &engine.rebound {
@@ -944,6 +1146,8 @@ pub fn recalculate(connection: &Connection) -> Result<(Engine, i64), DbError> {
 
     // What the blocks show (docs/specs/formulas.md, step 3)
     seq = seq.max(crate::blocks::write_blocks(connection, &engine)?);
+    // And what the arrows carry (step 4)
+    seq = seq.max(crate::flows::write_arrows(connection, &engine)?);
 
     Ok((engine, seq))
 }
@@ -951,23 +1155,36 @@ pub fn recalculate(connection: &Connection) -> Result<(Engine, i64), DbError> {
 /// sections_json
 ///
 /// Args:    connection
-/// Returns: the variables pages' sections, `[{ id, page, title, ord, calculation, prefabs }]`, in
-///          their order
+/// Returns: the variables pages' sections, `[{ id, page, title, ord, calculation, prefabs, copyOf?,
+///          brick? }]`, in their order: `copyOf` is the calculation one is a copy of, `brick` the block
+///          that shows it
 pub fn sections_json(connection: &Connection) -> Result<Value, DbError> {
     let sections: Vec<Value> = connection
         .prepare_cached(
-            "SELECT id, page, title, ord, calculation, prefabs FROM variable_section
-             ORDER BY page, ord, id",
+            "SELECT id, page, title, ord, calculation, prefabs, copy_of,
+                    (SELECT brick FROM brick_formula
+                     WHERE brick_formula.section = variable_section.id AND gone IS NULL)
+             FROM variable_section ORDER BY page, ord, id",
         )?
         .query_map([], |row| {
-            Ok(json!({
+            let mut section = json!({
                 "id": row.get::<_, i64>(0)?,
                 "page": row.get::<_, i64>(1)?,
                 "title": row.get::<_, String>(2)?,
                 "ord": row.get::<_, i64>(3)?,
                 "calculation": row.get::<_, i64>(4)? == 1,
                 "prefabs": row.get::<_, i64>(5)? == 1,
-            }))
+            });
+
+            if let Some(of) = row.get::<_, Option<i64>>(6)? {
+                section["copyOf"] = json!(of);
+            }
+
+            if let Some(brick) = row.get::<_, Option<i64>>(7)? {
+                section["brick"] = json!(brick);
+            }
+
+            Ok(section)
         })?
         .collect::<Result<_, _>>()?;
 
@@ -977,8 +1194,9 @@ pub fn sections_json(connection: &Connection) -> Result<Value, DbError> {
 /// set_sections
 ///
 /// Args:    connection: in a write transaction; body: `{ sections?: [{ id?, page, title?, ord?,
-///          calculation?, prefabs? }], deleteSections?: [ids] }`: a section with an id it does not
-///          have yet is made with it (an undo); a title changed renames its lines' groups
+///          calculation?, prefabs?, copyOf? }], deleteSections?: [ids] }`: a section with an id it does
+///          not have yet is made with it (an undo); a title changed renames its lines' groups; one made
+///          with `copyOf` is a copy of that calculation, under a name free on the page
 /// Returns: the sections made, by the order given
 pub fn set_sections(connection: &Connection, body: &Value) -> Result<Vec<i64>, DbError> {
     let mut made = Vec::new();
@@ -1062,6 +1280,16 @@ pub fn set_sections(connection: &Connection, body: &Value) -> Result<Vec<i64>, D
                     return Err(fault("page: no such page"));
                 }
 
+                // A copy placed: its lines made with it. One an undo gives back has its own again
+                if id.is_none()
+                    && let Some(of) = entry.get("copyOf").and_then(Value::as_i64)
+                {
+                    let copy = crate::calculations::place(connection, page, of, title.as_deref())?;
+                    made.push(copy);
+                    set_section_ord(connection, copy, entry)?;
+                    continue;
+                }
+
                 let title = title.unwrap_or_default();
                 let taken: bool = connection.query_row(
                     "SELECT EXISTS (SELECT 1 FROM variable_section WHERE page = ?1 AND title = ?2)",
@@ -1079,8 +1307,15 @@ pub fn set_sections(connection: &Connection, body: &Value) -> Result<Vec<i64>, D
                     |row| row.get(0),
                 )?;
                 connection.execute(
-                    "INSERT INTO variable_section (id, page, title, ord) VALUES (?1, ?2, ?3, ?4)",
-                    params![id, page, title, ord],
+                    "INSERT INTO variable_section (id, page, title, ord, copy_of)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![
+                        id,
+                        page,
+                        title,
+                        ord,
+                        entry.get("copyOf").and_then(Value::as_i64)
+                    ],
                 )?;
                 let made_id = connection.last_insert_rowid();
                 made.push(made_id);
@@ -1088,12 +1323,7 @@ pub fn set_sections(connection: &Connection, body: &Value) -> Result<Vec<i64>, D
             }
         };
 
-        if let Some(ord) = entry.get("ord").and_then(Value::as_i64) {
-            connection.execute(
-                "UPDATE variable_section SET ord = ?2 WHERE id = ?1",
-                params![id, ord],
-            )?;
-        }
+        set_section_ord(connection, id, entry)?;
 
         for key in ["calculation", "prefabs"] {
             if let Some(on) = flag(key) {
@@ -1106,6 +1336,17 @@ pub fn set_sections(connection: &Connection, body: &Value) -> Result<Vec<i64>, D
     }
 
     Ok(made)
+}
+
+fn set_section_ord(connection: &Connection, id: i64, entry: &Value) -> Result<(), DbError> {
+    if let Some(ord) = entry.get("ord").and_then(Value::as_i64) {
+        connection.execute(
+            "UPDATE variable_section SET ord = ?2 WHERE id = ?1",
+            params![id, ord],
+        )?;
+    }
+
+    Ok(())
 }
 
 // A section renamed: its lines' whole names follow
@@ -1189,12 +1430,14 @@ pub fn take_page(connection: &Connection, page: i64) -> Result<Value, DbError> {
         .iter()
         .filter_map(|line| line.get("id").and_then(Value::as_i64))
         .collect();
+    let cases = crate::cases::taken(connection, page)?;
     let done = crate::variables::set_variables(connection, &json!({ "delete": ids }))?;
     connection.execute("DELETE FROM variable_section WHERE page = ?1", [page])?;
 
     Ok(json!({
         "sections": sections,
         "variables": lines,
+        "cases": cases,
         "links": done.links.iter().map(|(brick, field, variable)| json!({ "brick": brick, "field": field, "variable": variable })).collect::<Vec<_>>(),
     }))
 }
@@ -1228,7 +1471,13 @@ pub fn give_back(connection: &Connection, page: i64, lines: &Value) -> Result<()
             line
         })
         .collect();
-    crate::variables::set_variables(connection, &json!({ "variables": variables }))?;
+    let mut body = json!({ "variables": variables });
+
+    if let Some(cases) = lines.get("cases").filter(|cases| cases[0].is_object()) {
+        body["cases"] = json!([{ "page": page, "cases": cases }]);
+    }
+
+    crate::variables::set_variables(connection, &body)?;
     let links: Vec<crate::variables::Link> = lines
         .get("links")
         .and_then(Value::as_array)

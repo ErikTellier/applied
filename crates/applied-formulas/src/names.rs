@@ -38,6 +38,10 @@ pub struct Names {
     by_id: HashMap<i64, usize>,
 }
 
+/// The totals of the arrows that leave a block and arrive at it (items 31): names its own lines alone read,
+/// found by what calculates them, and left as names here unless a line has that name.
+pub const TOTALS: [&str; 2] = ["leaving", "arriving"];
+
 /// What a name reads.
 enum Found {
     Line(i64),
@@ -274,6 +278,7 @@ fn bind_names(text: &str, names: &Names, here: &Place, strict: bool) -> Result<F
                     ways,
                 });
             }
+            Found::Nothing if TOTALS.contains(&written.as_str()) => {}
             Found::Nothing => {
                 fault = Some(Fault::NotAName {
                     near: names.near(parts.last().map_or("", String::as_str)),

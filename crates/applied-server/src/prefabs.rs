@@ -94,11 +94,13 @@ pub(crate) const HOVER_LINK: usize = 28;
 ///
 /// Usage:  what a batch says of the bricks it creates, by their reference: `sources`, the original's
 /// brick each brick of a copy follows; `links`, the brick whose links each takes (the one it was
-/// copied from, or the one deleted that an undo makes again), else its original's.
+/// copied from, or the one deleted that an undo makes again), else its original's; `arrows`, the arrow
+/// each arrow was copied from, or made again from (docs/specs/formulas.md, step 4).
 #[derive(Clone, Debug, Default)]
 pub struct Parts {
     pub sources: HashMap<String, i64>,
     pub links: HashMap<String, i64>,
+    pub arrows: HashMap<String, i64>,
 }
 
 // What a place or a size may differ by and still be the same, in board units
@@ -1964,6 +1966,7 @@ pub fn add_variant(connection: &Connection, original: i64) -> Result<i64, DbErro
         sources: parts,
         // Its links are the original's, each brick's
         links: refs.iter().map(|(id, name)| (name.clone(), *id)).collect(),
+        ..Parts::default()
     };
     let saved = apply_changes_with(connection, &changes, &parts)?;
     let made = saved

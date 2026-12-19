@@ -52,6 +52,7 @@ pub fn parts_of(body: &Value) -> Parts {
     Parts {
         sources: bricks("parts"),
         links: bricks("links"),
+        arrows: bricks("arrows"),
     }
 }
 

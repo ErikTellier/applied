@@ -27,6 +27,7 @@ use applied_formulas::parse::Ref;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Map, Value, json};
 
+use crate::calculations::{CopyLines, copy_lines, result_of};
 use crate::changes::{BatchError, log_as_it_is, read_brick, update_brick_as};
 use crate::db::DbError;
 use crate::lettering::{Lettered, TextFont, hugged_width, text_height};
@@ -80,7 +81,8 @@ pub(crate) fn copied(from: i64, to: i64) {
 pub fn any(connection: &Connection) -> Result<bool, DbError> {
     Ok(connection
         .prepare_cached(
-            "SELECT EXISTS (SELECT 1 FROM brick_formula) OR EXISTS (SELECT 1 FROM brick_test)",
+            "SELECT EXISTS (SELECT 1 FROM brick_formula) OR EXISTS (SELECT 1 FROM brick_test)
+                 OR EXISTS (SELECT 1 FROM arrow_formula)",
         )?
         .query_row([], |row| row.get(0))?)
 }
@@ -202,6 +204,19 @@ fn toned(text: &str, color: u8) -> String {
         .join(" ")
 }
 
+// What a result may be, its values off by their tolerances: "from 3.1 to 3.4 V"
+fn range_words(result: &Value) -> Option<String> {
+    let range = result.get("range")?.as_array()?;
+    let (least, most) = (range.first()?.as_str()?, range.get(1)?.as_str()?);
+    let unit = result.get("unit").and_then(Value::as_str).unwrap_or("");
+
+    Some(
+        format!("from {least} to {most} {unit}")
+            .trim_end()
+            .to_owned(),
+    )
+}
+
 /// Face
 ///
 /// Usage:  what a block shows: its text, and the fill its line gives it (0 for none of its own).
@@ -247,7 +262,9 @@ pub fn face_of(engine: &Engine, result: &Value, line: i64, shown: i64) -> Face {
     }
 
     let holds = result.get("test").and_then(Value::as_bool);
+    let sure = result.get("verdict") != Some(&json!("unsure"));
     let fill = match holds {
+        Some(true) if !sure => PLAIN,
         Some(true) => GREEN,
         Some(false) => RED,
         None if formula.is_none() => YELLOW,
@@ -261,6 +278,7 @@ pub fn face_of(engine: &Engine, result: &Value, line: i64, shown: i64) -> Face {
         push(
             LINE_RESULT,
             match holds {
+                Some(true) if !sure => text.to_owned(),
                 Some(holds) => toned(text, if holds { GREEN } else { RED }),
                 None => match text.strip_suffix(unit) {
                     Some(number) if !unit.is_empty() => format!("{number}{}", toned(unit, GREY)),
@@ -268,6 +286,96 @@ pub fn face_of(engine: &Engine, result: &Value, line: i64, shown: i64) -> Face {
                 },
             },
         );
+
+        if let Some(range) = range_words(result) {
+            push(LINE_FORMULA, range);
+        }
+    }
+
+    Face {
+        text: write_lines(&lines),
+        fill,
+    }
+}
+
+/// copy_face
+///
+/// Args:    engine: the lines calculated; results: a trial's, by the lines' ids; copy: a calculation's copy;
+///          shown: the parts shown, its inputs being what its formula is to another block
+/// Returns: the block's lines: its name after the prefabs' diamond, its first result large, the others and
+///          the inputs in grey, and the red of a test that is false
+pub fn copy_face(
+    engine: &Engine,
+    results: &Map<String, Value>,
+    copy: &CopyLines,
+    shown: i64,
+) -> Face {
+    let mut lines = Vec::new();
+    let mut push = |kind: u8, text: String| {
+        lines.push(RichLine {
+            kind,
+            text,
+            ..RichLine::default()
+        });
+    };
+    let mut fill = PLAIN;
+
+    if shown & SHOWN_NAME != 0 {
+        push(LINE_NAME, format!("◆ {}", copy.title));
+    }
+
+    let mut told = Vec::new();
+
+    for (at, (line, name)) in copy.results.iter().enumerate() {
+        let result = result_of(engine, results, *line);
+
+        if let Some(error) = result.get("error").and_then(Value::as_str) {
+            if !told.contains(&error.to_owned()) {
+                push(LINE_FORMULA, toned(error, RED));
+                told.push(error.to_owned());
+            }
+
+            continue;
+        }
+
+        if shown & SHOWN_RESULT == 0 && shown & !SHOWN_RESULT != 0 {
+            continue;
+        }
+
+        let text = result.get("text").and_then(Value::as_str).unwrap_or("");
+        let holds = result.get("test").and_then(Value::as_bool);
+
+        if holds == Some(false) {
+            fill = RED;
+        }
+
+        let words = match holds {
+            Some(holds) => format!("{name}: {}", toned(text, if holds { GREEN } else { RED })),
+            None => format!("{text} {}", toned(name, GREY)),
+        };
+        push(if at == 0 { LINE_RESULT } else { LINE_FORMULA }, words);
+    }
+
+    if shown & SHOWN_FORMULA != 0 && !copy.inputs.is_empty() {
+        let inputs: Vec<String> = copy
+            .inputs
+            .iter()
+            .map(|(line, name)| {
+                let result = result_of(engine, results, *line);
+                let text = result.get("text").and_then(Value::as_str).unwrap_or("?");
+                format!("{name} {text}")
+            })
+            .collect();
+        push(LINE_FORMULA, inputs.join(", "));
+    }
+
+    // Nothing to show is still a block to press
+    if lines.is_empty() {
+        lines.push(RichLine {
+            kind: LINE_NAME,
+            text: format!("◆ {}", copy.title),
+            ..RichLine::default()
+        });
     }
 
     Face {
@@ -294,10 +402,11 @@ fn deleted_face(engine: &Engine, line: i64) -> Face {
 /// Returns: the last change logged (0 for none): every block that no longer shows its line as it is
 ///          given its text, and the fill its line gives it
 pub fn write_blocks(connection: &Connection, engine: &Engine) -> Result<i64, DbError> {
-    type Row = (i64, i64, i64, bool, String, u8, bool, u8);
+    type Row = (i64, i64, i64, bool, String, u8, bool, u8, Option<i64>);
     let rows: Vec<Row> = connection
         .prepare_cached(
-            "SELECT brick_formula.brick, line, shown, painted, brick.text, brick.fill, brick.rich, shape
+            "SELECT brick_formula.brick, line, shown, painted, brick.text, brick.fill, brick.rich, shape,
+                    section
              FROM brick_formula JOIN brick ON brick.id = brick_formula.brick",
         )?
         .query_map([], |row| {
@@ -310,13 +419,21 @@ pub fn write_blocks(connection: &Connection, engine: &Engine) -> Result<i64, DbE
                 row.get(5)?,
                 row.get(6)?,
                 row.get(7)?,
+                row.get(8)?,
             ))
         })?
         .collect::<Result<_, _>>()?;
     let mut seq = 0;
+    let none = Map::new();
 
-    for (brick, line, shown, painted, text, fill, rich, shape) in rows {
-        let face = if engine.knows(line) {
+    for (brick, line, shown, painted, text, fill, rich, shape, section) in rows {
+        let copy = match section {
+            Some(section) => copy_lines(connection, section)?,
+            None => None,
+        };
+        let face = if let Some(copy) = copy {
+            copy_face(engine, &none, &copy, shown)
+        } else if engine.knows(line) {
             face_of(engine, &engine.result(line), line, shown)
         } else {
             deleted_face(engine, line)
@@ -372,9 +489,16 @@ pub fn faces(
     let results = results.as_object().unwrap_or(&empty);
     let mut blocks = connection.prepare_cached(
         "SELECT brick_formula.brick, shown, painted, brick.fill, shape FROM brick_formula
-         JOIN brick ON brick.id = brick_formula.brick WHERE line = ?1",
+         JOIN brick ON brick.id = brick_formula.brick WHERE line = ?1 AND section IS NULL",
+    )?;
+    let mut copies = connection.prepare_cached(
+        "SELECT brick_formula.brick, shown, painted, brick.fill, shape, brick_formula.section
+         FROM brick_formula JOIN brick ON brick.id = brick_formula.brick
+         WHERE brick_formula.section = (SELECT section FROM variable WHERE id = ?1)",
     )?;
     let mut found = Vec::new();
+    // The blocks of the copies, each once, whatever the number of its lines that change
+    let mut told: Vec<i64> = Vec::new();
 
     for (id, result) in results {
         let Ok(line) = id.parse::<i64>() else {
@@ -391,6 +515,29 @@ pub fn faces(
             }
 
             found.push(block);
+        }
+
+        let mut rows = copies.query([line])?;
+
+        while let Some(row) = rows.next()? {
+            let brick: i64 = row.get(0)?;
+
+            if told.contains(&brick) {
+                continue;
+            }
+
+            told.push(brick);
+
+            if let Some(copy) = copy_lines(connection, row.get(5)?)? {
+                let face = copy_face(engine, results, &copy, row.get(1)?);
+                let mut block = json!({ "brick": brick, "text": face.text });
+
+                if let Some((fill, _)) = filled(face.fill, row.get(3)?, row.get(2)?, row.get(4)?) {
+                    block["fill"] = json!(fill);
+                }
+
+                found.push(block);
+            }
         }
     }
 
@@ -474,7 +621,7 @@ fn row_of(connection: &Connection, brick: i64) -> Result<Option<(i64, i64, bool)
 }
 
 // A line as a state keeps it: whole, so that what it was replaces what it is
-fn kept_line(variable: &Variable) -> Value {
+pub(crate) fn kept_line(variable: &Variable) -> Value {
     let mut value = variable.stored_json();
     value["unit"] = json!(variable.unit);
     value["note"] = json!(variable.note);
@@ -483,7 +630,45 @@ fn kept_line(variable: &Variable) -> Value {
         value["formula"] = Value::Null;
     }
 
+    // What it is in its calculation, nothing said being something to give back too
+    for key in ["part", "given", "source"] {
+        if value.get(key).is_none() {
+            value[key] = Value::Null;
+        }
+    }
+
+    value["perArrow"] = json!(variable.per_arrow);
     value
+}
+
+// The copy of a calculation a block shows, with the parts shown
+fn section_row(connection: &Connection, brick: i64) -> Result<Option<(i64, i64)>, DbError> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT section, shown FROM brick_formula
+             WHERE brick = ?1 AND gone IS NULL AND section IS NOT NULL",
+        )?
+        .query_row([brick], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()?)
+}
+
+// A block made the one of a copy
+fn put_section(
+    connection: &Connection,
+    brick: i64,
+    section: i64,
+    shown: i64,
+) -> Result<(), DbError> {
+    let first = copy_lines(connection, section)?
+        .and_then(|copy| copy.results.first().or(copy.inputs.first()).cloned())
+        .map_or(0, |(line, _)| line);
+    put_row(connection, brick, first, shown, false)?;
+    connection.execute(
+        "UPDATE brick_formula SET section = ?2 WHERE brick = ?1",
+        params![brick, section],
+    )?;
+
+    Ok(())
 }
 
 /// state_of
@@ -510,7 +695,10 @@ pub fn state_of(connection: &Connection, brick: i64) -> Result<Option<Value>, Db
         "watch": watch,
     });
 
-    if let Some((line, shown, own)) = row_of(connection, brick)? {
+    if let Some((section, shown)) = section_row(connection, brick)? {
+        state["shown"] = json!(shown);
+        state["copy"] = json!(crate::calculations::kept(connection, section)?);
+    } else if let Some((line, shown, own)) = row_of(connection, brick)? {
         state["line"] = json!(line);
         state["shown"] = json!(shown);
         state["own"] = json!(own);
@@ -538,7 +726,29 @@ fn restore(
         delete_line(connection, was)?;
     }
 
+    let copy = state.get("copy").filter(|copy| copy.is_object());
+
+    if let Some((section, _)) = section_row(connection, brick)?
+        && copy.is_none_or(|copy| copy["section"]["id"] != json!(section))
+    {
+        crate::calculations::take(connection, section)?;
+    }
+
+    let copy = match copy {
+        Some(copy) => {
+            crate::calculations::give_back(connection, copy, page_of(connection, brick)?)?
+        }
+        None => None,
+    };
+
     match line {
+        _ if copy.is_some() => {
+            let shown = state
+                .get("shown")
+                .and_then(Value::as_i64)
+                .unwrap_or(SHOWN_ALL);
+            put_section(connection, brick, copy.unwrap_or(0), shown)?;
+        }
         Some(line) => {
             let shown = state
                 .get("shown")
@@ -625,6 +835,9 @@ fn put_row(
 /// set_blocks
 ///
 /// Args:    connection: in a write transaction; body: `{ "blocks": [{ "brick", … }] }`, each with any of
+///          `calculation` (a calculation's section, a copy of which the block shows, named `name`) and
+///          `inputs` (that copy's, by their names or ids), or an `arrow` in place of a brick
+///          (crate::flows::set_arrow);
 ///          `input` ("= Circuits * 3", "180 per min"), `name`, `unit` (the one its result is shown in),
 ///          `shown` (the parts, added), `show` (a line that lives elsewhere), `watch` (a test, or null),
 ///          `off` (a block no more, its text then `text`), or `state`, one that was answered before. A
@@ -640,6 +853,14 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
     let mut before = Vec::with_capacity(list.len());
 
     for (index, entry) in list.iter().enumerate() {
+        if let Some(arrow) = entry.get("arrow").and_then(Value::as_i64) {
+            let state = crate::flows::state_of(connection, arrow)?
+                .ok_or_else(|| refused(format!("blocks[{index}].arrow: no such arrow")))?;
+            bricks.push(0);
+            before.push(state);
+            continue;
+        }
+
         let state = match entry.get("brick").and_then(Value::as_i64) {
             Some(brick) => state_of(connection, brick)?.map(|state| (brick, state)),
             None => None,
@@ -665,6 +886,11 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
 
     for (index, (entry, &brick)) in list.iter().zip(&bricks).enumerate() {
         let fault = |message: &str| refused(format!("blocks[{index}]: {message}"));
+
+        if let Some(arrow) = entry.get("arrow").and_then(Value::as_i64) {
+            crate::flows::set_arrow(connection, arrow, entry, &mut lines)?;
+            continue;
+        }
 
         if let Some(state) = entry.get("state").filter(|state| state.is_object()) {
             restore(connection, brick, state, &mut lines)?;
@@ -706,6 +932,38 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
                 false,
             )?;
             grown.push(brick);
+        }
+
+        if let Some(of) = entry.get("calculation").and_then(Value::as_i64) {
+            let home = page_of(connection, brick)?.ok_or_else(|| fault("brick: on no page"))?;
+            end(connection, brick, "")?;
+            let section = crate::calculations::place(
+                connection,
+                home,
+                of,
+                entry.get("name").and_then(Value::as_str),
+            )?;
+            put_section(connection, brick, section, SHOWN_ALL)?;
+            connection.execute(
+                "UPDATE brick SET align = ?2 WHERE id = ?1 AND align = ?3",
+                params![brick, ALIGN_LEFT, ALIGN_CENTER],
+            )?;
+            grown.push(brick);
+        }
+
+        if let Some((section, _)) = section_row(connection, brick)? {
+            set_copy(connection, section, entry, &mut lines)
+                .map_err(|error| fault(&error.to_string()))?;
+
+            if let Some(shown) = entry.get("shown").and_then(Value::as_i64) {
+                connection.execute(
+                    "UPDATE brick_formula SET shown = ?2 WHERE brick = ?1",
+                    params![brick, shown.clamp(1, SHOWN_ALL)],
+                )?;
+            }
+
+            grown.push(brick);
+            continue;
         }
 
         let input = entry.get("input").and_then(Value::as_str);
@@ -796,8 +1054,11 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
 
     let mut after = Vec::with_capacity(bricks.len());
 
-    for &brick in &bricks {
-        after.extend(state_of(connection, brick)?);
+    for (entry, &brick) in list.iter().zip(&bricks) {
+        after.extend(match entry.get("arrow").and_then(Value::as_i64) {
+            Some(arrow) => crate::flows::state_of(connection, arrow)?,
+            None => state_of(connection, brick)?,
+        });
     }
 
     Ok(json!({
@@ -807,8 +1068,40 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
     }))
 }
 
+// A copy of a calculation renamed, or given inputs
+fn set_copy(
+    connection: &Connection,
+    section: i64,
+    entry: &Value,
+    lines: &mut Vec<Value>,
+) -> Result<(), DbError> {
+    if entry.get("calculation").is_none()
+        && let Some(name) = entry.get("name").and_then(Value::as_str).map(str::trim)
+        && !name.is_empty()
+        && let Some((page, _)) = crate::lines::section_of(connection, section)?
+    {
+        let title = crate::calculations::free_title(connection, page, name, section)?;
+        crate::lines::set_sections(
+            connection,
+            &json!({ "sections": [{ "id": section, "title": title }] }),
+        )?;
+    }
+
+    if let Some(inputs) = entry.get("inputs").and_then(Value::as_object) {
+        lines.extend(crate::calculations::input_changes(
+            connection, section, inputs,
+        )?);
+    }
+
+    Ok(())
+}
+
 // A block that calculates no more: a plain text again, its own line deleted
 fn end(connection: &Connection, brick: i64, text: &str) -> Result<(), DbError> {
+    if let Some((section, _)) = section_row(connection, brick)? {
+        crate::calculations::take(connection, section)?;
+    }
+
     let Some((line, _, own)) = row_of(connection, brick)? else {
         return Ok(());
     };
@@ -859,6 +1152,22 @@ pub fn changed_since(connection: &Connection, seq: i64) -> Result<Vec<Value>, Db
                 "width": row.get::<_, f64>(5)?,
                 "height": row.get::<_, f64>(6)?,
             }))
+        })?
+        .collect::<Result<_, _>>()?)
+}
+
+/// arrows_since
+///
+/// Args:    connection; seq: a change's number
+/// Returns: the arrows whose label was written since, up to 500, `[{ arrow, text }]`
+pub fn arrows_since(connection: &Connection, seq: i64) -> Result<Vec<Value>, DbError> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT id, text FROM arrow
+             WHERE id IN (SELECT arrow_id FROM arrow_change WHERE seq > ?1) LIMIT 500",
+        )?
+        .query_map([seq], |row| {
+            Ok(json!({ "arrow": row.get::<_, i64>(0)?, "text": row.get::<_, String>(1)? }))
         })?
         .collect::<Result<_, _>>()?)
 }
@@ -918,9 +1227,23 @@ pub fn after_batch(
     }
 
     let mut touched = false;
+    // An arrow drawn, moved to another block or deleted changes what the blocks read of theirs
+    let speaks = crate::flows::speaks(connection)?;
 
     for change in changes {
         match change {
+            BoardChange::CreateArrow { .. } => touched |= speaks,
+            BoardChange::UpdateArrow { fields, .. } => {
+                touched |= speaks
+                    && (fields.start.is_some()
+                        || fields.end.is_some()
+                        || fields.start_head.is_some()
+                        || fields.end_head.is_some());
+            }
+            BoardChange::DeleteArrow { id } => {
+                crate::flows::take_with(connection, *id as i64)?;
+                touched |= speaks;
+            }
             BoardChange::DeleteBrick { id } => {
                 touched |= take_with(connection, *id as i64)?;
             }
@@ -938,7 +1261,11 @@ pub fn after_batch(
             .or_else(|| parts.sources.get(reference))?;
         Some((*from, *id))
     }));
-    touched |= copy_blocks(connection, &pairs)?;
+    let arrows: Vec<(i64, i64)> = created
+        .iter()
+        .filter_map(|(reference, id)| Some((*parts.arrows.get(reference)?, *id)))
+        .collect();
+    touched |= copy_blocks(connection, &pairs, &arrows)?;
 
     if touched {
         let (_, seq) = crate::lines::recalculate(connection)?;
@@ -966,6 +1293,15 @@ pub fn after_batch(
 
 // A block deleted: its own line goes with it, kept for an undo
 fn take_with(connection: &Connection, brick: i64) -> Result<bool, DbError> {
+    if let Some((section, _)) = section_row(connection, brick)? {
+        let kept = crate::calculations::take(connection, section)?;
+        connection.execute(
+            "UPDATE brick_formula SET gone = ?2 WHERE brick = ?1",
+            params![brick, json!(kept).to_string()],
+        )?;
+        return Ok(true);
+    }
+
     let Some((line, _, true)) = row_of(connection, brick)? else {
         return Ok(false);
     };
@@ -983,6 +1319,13 @@ fn take_with(connection: &Connection, brick: i64) -> Result<bool, DbError> {
 
 // A block moved to another page: its own line is that page's, under a name free there
 fn follow_page(connection: &Connection, brick: i64) -> Result<bool, DbError> {
+    if let Some((section, _)) = section_row(connection, brick)? {
+        return match page_of(connection, brick)? {
+            Some(page) => crate::calculations::moved(connection, section, page),
+            None => Ok(false),
+        };
+    }
+
     let Some((line, _, true)) = row_of(connection, brick)? else {
         return Ok(false);
     };
@@ -1009,8 +1352,12 @@ fn follow_page(connection: &Connection, brick: i64) -> Result<bool, DbError> {
 // The blocks of bricks made from others: one made again by an undo gets its line back, with its id; a
 // copy gets a line of its own, and those copied together read one another; a block that shows a line from
 // elsewhere shows the same one
-fn copy_blocks(connection: &Connection, pairs: &[(i64, i64)]) -> Result<bool, DbError> {
-    type Row = (i64, i64, bool, bool, Option<String>);
+fn copy_blocks(
+    connection: &Connection,
+    pairs: &[(i64, i64)],
+    arrows: &[(i64, i64)],
+) -> Result<bool, DbError> {
+    type Row = (i64, i64, bool, bool, Option<String>, Option<i64>);
     // The lines given back, then those copied (from, to)
     let mut again: Vec<Value> = Vec::new();
     let mut lines: HashMap<i64, i64> = HashMap::new();
@@ -1019,7 +1366,7 @@ fn copy_blocks(connection: &Connection, pairs: &[(i64, i64)]) -> Result<bool, Db
     for &(from, to) in pairs {
         let row: Option<Row> = connection
             .prepare_cached(
-                "SELECT line, shown, own, painted, gone FROM brick_formula WHERE brick = ?1",
+                "SELECT line, shown, own, painted, gone, section FROM brick_formula WHERE brick = ?1",
             )?
             .query_row([from], |row| {
                 Ok((
@@ -1028,13 +1375,41 @@ fn copy_blocks(connection: &Connection, pairs: &[(i64, i64)]) -> Result<bool, Db
                     row.get(2)?,
                     row.get(3)?,
                     row.get(4)?,
+                    row.get(5)?,
                 ))
             })
             .optional()?;
-        let Some((line, shown, own, painted, gone)) = row else {
+        let Some((line, shown, own, painted, gone, section)) = row else {
             continue;
         };
         let home = page_of(connection, to)?;
+
+        // A calculation's copy, given back or copied with its inputs
+        if let Some(section) = section {
+            let made_one = match (&gone, home) {
+                (Some(kept), Some(home)) => {
+                    let kept = serde_json::from_str(kept).unwrap_or(Value::Null);
+                    connection.execute("DELETE FROM brick_formula WHERE brick = ?1", [from])?;
+                    crate::calculations::give_back(connection, &kept, Some(home))?
+                }
+                (None, Some(home)) if from != to => {
+                    crate::calculations::duplicate(connection, section, home, &mut lines)?
+                }
+                _ => None,
+            };
+
+            if let Some(section) = made_one {
+                put_section(connection, to, section, shown)?;
+                connection.execute(
+                    "UPDATE brick_formula SET painted = ?2 WHERE brick = ?1",
+                    params![to, painted],
+                )?;
+                made = true;
+            }
+
+            continue;
+        }
+
         let mut shows = line;
 
         match (gone, own, home) {
@@ -1071,6 +1446,8 @@ fn copy_blocks(connection: &Connection, pairs: &[(i64, i64)]) -> Result<bool, Db
         )?;
         made = true;
     }
+
+    made |= crate::flows::copy_arrows(connection, arrows, &mut lines, &mut again)?;
 
     // The formulas copied read the lines copied with them
     for &line in lines.values() {
@@ -1150,7 +1527,8 @@ pub fn add_places(connection: &Connection, variables: &mut [Value]) -> Result<()
         .collect();
     let mut blocks = connection.prepare_cached(
         "SELECT line, brick_formula.brick, shown, own FROM brick_formula
-         JOIN brick ON brick.id = brick_formula.brick ORDER BY line, brick_formula.brick",
+         JOIN brick ON brick.id = brick_formula.brick WHERE section IS NULL
+         ORDER BY line, brick_formula.brick",
     )?;
     let mut rows = blocks.query([])?;
 

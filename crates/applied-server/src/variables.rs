@@ -162,12 +162,19 @@ pub struct Variable {
     pub tolerance: Option<String>,
     /// The unit a formula's result was last in, as `number` holds it
     pub result_unit: Option<String>,
+    /// The calculation's line a copy's follows, what it is there, the arrows that carry its value and
+    /// whether each may have its own (docs/specs/formulas.md, step 4)
+    pub source: Option<i64>,
+    pub part: Option<i64>,
+    pub given: i64,
+    pub per_arrow: bool,
 }
 
 const VARIABLE_COLUMNS: &str = "variable.id, variable.name, variable.kind, variable.colour,
     colour.rgba, variable.dark, variable.number, variable.style, variable.ord, variable.page,
     variable.home, variable.section, variable.formula, variable.unit, variable.note,
-    variable.tolerance, variable.result_unit";
+    variable.tolerance, variable.result_unit, variable.source, variable.part, variable.given,
+    variable.per_arrow";
 
 fn variable_of(row: &rusqlite::Row) -> rusqlite::Result<Variable> {
     let style: Option<String> = row.get(7)?;
@@ -192,6 +199,10 @@ fn variable_of(row: &rusqlite::Row) -> rusqlite::Result<Variable> {
         note: row.get(14)?,
         tolerance: row.get(15)?,
         result_unit: row.get(16)?,
+        source: row.get(17)?,
+        part: row.get(18)?,
+        given: row.get(19)?,
+        per_arrow: row.get(20)?,
     })
 }
 
@@ -239,6 +250,22 @@ impl Variable {
 
         if let Some(tolerance) = &self.tolerance {
             value["tolerance"] = json!(tolerance);
+        }
+
+        if let Some(source) = self.source {
+            value["source"] = json!(source);
+        }
+
+        if let Some(part) = self.part {
+            value["part"] = json!(crate::calculations::part_name(part));
+        }
+
+        if let Some(given) = crate::calculations::given_name(self.given) {
+            value["given"] = json!(given);
+        }
+
+        if self.per_arrow {
+            value["perArrow"] = json!(true);
         }
 
         value
@@ -446,14 +473,31 @@ pub fn variable_in(
 /// Args:    connection
 /// Returns: the variables as the board's description gives them
 pub fn variables_json(connection: &Connection) -> Result<Value, DbError> {
+    Ok(lines_json(connection)?["variables"].take())
+}
+
+/// lines_json
+///
+/// Args:    connection
+/// Returns: `{ variables, sections, arrows, cases }`: the variables as the board's description gives them, the
+///          sections (crate::lines::sections_json) and the values the arrows carry
+///          (crate::flows::arrows_json), and the pages' cases, calculated once for them all
+pub fn lines_json(connection: &Connection) -> Result<Value, DbError> {
     let engine = crate::lines::Engine::load(connection)?;
     let mut variables: Vec<Value> = read_variables(connection)?
         .iter()
         .map(|variable| variable.json_with(&engine))
         .collect();
     crate::blocks::add_places(connection, &mut variables)?;
+    crate::calculations::add_parts(connection, &mut variables)?;
+    let cases = crate::cases::add_cases(connection, &engine, &mut variables)?;
 
-    Ok(Value::Array(variables))
+    Ok(json!({
+        "variables": variables,
+        "sections": crate::lines::sections_json(connection)?,
+        "arrows": crate::flows::arrows_json(connection, &engine)?,
+        "cases": cases,
+    }))
 }
 
 /// bump
@@ -547,18 +591,25 @@ pub fn set_variables(connection: &Connection, body: &Value) -> Result<VariablesS
 
         match known {
             Some(variable) => {
+                crate::calculations::check_copy(connection, variable.id, &variable.name, entry)
+                    .map_err(|error| at(error.to_string()))?;
                 let seq =
                     update_variable(connection, &variable, entry, &mut unbound).map_err(at)?;
                 done.repainted |= variable.kind == KIND_COLOUR
                     && (entry.get("value").is_some() || entry.get("dark").is_some());
                 done.seq = done.seq.max(seq?);
+                crate::calculations::write_marks(connection, variable.id, entry)?;
             }
             None => {
                 let id = create_variable(connection, given, entry, &mut unbound).map_err(at)??;
+                crate::calculations::write_marks(connection, id, entry)?;
                 done.created.push(id);
             }
         }
     }
+
+    // The cases after the lines they give values to
+    crate::cases::set_cases(connection, body)?;
 
     // One reading of the names for the whole set: lines pasted by the thousand stay quick
     let names = if unbound.is_empty() {

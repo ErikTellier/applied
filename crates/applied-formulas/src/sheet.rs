@@ -328,6 +328,7 @@ impl Sheet {
 
         if let (Value::Number(quantity), Some(chosen)) = (&value, &line.chosen)
             && quantity.dims != chosen.dims
+            && !quantity.is_nothing()
         {
             return Err(Fault::ChosenUnit {
                 result: quantity.unit_words(),
