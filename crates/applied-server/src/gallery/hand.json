@@ -1,0 +1,446 @@
+{
+  "style": { "background": "#F4F5F8", "grid": "none" },
+  "settings": {
+    "guides": [
+      { "axis": "x", "at": 1180 },
+      { "axis": "y", "at": 640 }
+    ]
+  },
+  "steps": [
+    {
+      "tool": "check_sheet",
+      "name": "sheet",
+      "title": "By hand",
+      "lead": "Samples to take and move. Ctrl+Z gives everything back.",
+      "groups": [
+        {
+          "title": "Move and copy",
+          "column": 0,
+          "columns": 3,
+          "cell": [280, 150],
+          "with": { "color": "#111827", "corners": 10, "stroke": "none", "textSize": 14 },
+          "samples": [
+            {
+              "name": "Guides that show by themselves",
+              "try": "Drag the pink box beside the two others.",
+              "see": "Lines show when edges, middles or gaps are the same.",
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 0,
+                  "width": 80,
+                  "height": 50,
+                  "fill": "#DBEAFE",
+                  "text": ""
+                },
+                {
+                  "op": "add",
+                  "x": 100,
+                  "y": 0,
+                  "width": 80,
+                  "height": 50,
+                  "fill": "#DBEAFE",
+                  "text": ""
+                },
+                {
+                  "op": "add",
+                  "x": 190,
+                  "y": 90,
+                  "width": 80,
+                  "height": 50,
+                  "fill": "#FCE7F3",
+                  "text": "Drag me"
+                }
+              ]
+            },
+            {
+              "name": "The distance to another",
+              "try": "Select the green one, hold Alt, point at the yellow one.",
+              "see": "The distances between them, in units.",
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 20,
+                  "width": 90,
+                  "height": 60,
+                  "fill": "#DCFCE7",
+                  "text": "Select me"
+                },
+                {
+                  "op": "add",
+                  "x": 180,
+                  "y": 70,
+                  "width": 90,
+                  "height": 60,
+                  "fill": "#FEF3C7",
+                  "text": "Point here"
+                }
+              ]
+            },
+            {
+              "name": "Copies, evenly spaced",
+              "try": "Hold Alt and drag it to the right, then Ctrl+D, Ctrl+D.",
+              "see": "A copy, then others at the same step.",
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 20,
+                  "width": 70,
+                  "height": 60,
+                  "fill": "#EDE9FE",
+                  "text": "Copy me"
+                }
+              ]
+            },
+            {
+              "name": "One step at a time",
+              "try": "Select it, press →, then Shift+→.",
+              "see": "It moves a little, then further.",
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 60,
+                  "y": 40,
+                  "width": 120,
+                  "height": 60,
+                  "fill": "#FFE8D6",
+                  "text": "Arrow keys"
+                }
+              ]
+            },
+            {
+              "name": "Without any help",
+              "try": "Drag it and hold Ctrl.",
+              "see": "Nothing holds it: it goes exactly where the hand does.",
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 0,
+                  "width": 80,
+                  "height": 50,
+                  "fill": "#DBEAFE",
+                  "text": ""
+                },
+                {
+                  "op": "add",
+                  "x": 120,
+                  "y": 70,
+                  "width": 80,
+                  "height": 50,
+                  "fill": "#FCE7F3",
+                  "text": "Drag me"
+                }
+              ]
+            },
+            {
+              "name": "Several sizes at once",
+              "try": "Select the three, then type 60 in Height.",
+              "see": "One field changes the three.",
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 10,
+                  "width": 60,
+                  "height": 50,
+                  "fill": "#DCFCE7",
+                  "text": ""
+                },
+                {
+                  "op": "add",
+                  "x": 80,
+                  "y": 10,
+                  "width": 60,
+                  "height": 70,
+                  "fill": "#DCFCE7",
+                  "text": ""
+                },
+                {
+                  "op": "add",
+                  "x": 160,
+                  "y": 10,
+                  "width": 60,
+                  "height": 90,
+                  "fill": "#DCFCE7",
+                  "text": ""
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "Put in order",
+          "column": 0,
+          "columns": 3,
+          "cell": [280, 150],
+          "with": { "color": "#111827", "corners": 10, "stroke": "none", "textSize": 14 },
+          "samples": [
+            {
+              "name": "Align and distribute",
+              "try": "Select the four; in the inspector, align their tops, then Distribute.",
+              "see": "One line, with equal gaps.",
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 0,
+                  "width": 60,
+                  "height": 40,
+                  "fill": "#DBEAFE",
+                  "text": "1"
+                },
+                {
+                  "op": "add",
+                  "x": 75,
+                  "y": 70,
+                  "width": 60,
+                  "height": 40,
+                  "fill": "#DCFCE7",
+                  "text": "2"
+                },
+                {
+                  "op": "add",
+                  "x": 170,
+                  "y": 25,
+                  "width": 60,
+                  "height": 40,
+                  "fill": "#FEF3C7",
+                  "text": "3"
+                },
+                {
+                  "op": "add",
+                  "x": 215,
+                  "y": 95,
+                  "width": 60,
+                  "height": 40,
+                  "fill": "#FCE7F3",
+                  "text": "4"
+                }
+              ]
+            },
+            {
+              "name": "In front, behind",
+              "try": "Select 1, press Ctrl+], then Ctrl+Shift+].",
+              "see": "It goes over 2, then over them all.",
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 0,
+                  "width": 120,
+                  "height": 80,
+                  "fill": "#DBEAFE",
+                  "text": "1",
+                  "align": "left",
+                  "verticalAlign": "top"
+                },
+                {
+                  "op": "add",
+                  "x": 50,
+                  "y": 30,
+                  "width": 120,
+                  "height": 80,
+                  "fill": "#DCFCE7",
+                  "text": "2",
+                  "align": "left",
+                  "verticalAlign": "top"
+                },
+                {
+                  "op": "add",
+                  "x": 100,
+                  "y": 60,
+                  "width": 120,
+                  "height": 80,
+                  "fill": "#FEF3C7",
+                  "text": "3",
+                  "align": "left",
+                  "verticalAlign": "top"
+                }
+              ]
+            },
+            {
+              "name": "Group",
+              "try": "Press one, drag; then double-click one.",
+              "see": "The three move as one; the double click takes that one alone.",
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 30,
+                  "width": 70,
+                  "height": 70,
+                  "fill": "#DBEAFE",
+                  "text": "A",
+                  "key": "g1"
+                },
+                {
+                  "op": "add",
+                  "x": 80,
+                  "y": 30,
+                  "width": 70,
+                  "height": 70,
+                  "fill": "#DCFCE7",
+                  "text": "B",
+                  "key": "g2"
+                },
+                {
+                  "op": "add",
+                  "x": 160,
+                  "y": 30,
+                  "width": 70,
+                  "height": 70,
+                  "fill": "#FEF3C7",
+                  "text": "C",
+                  "key": "g3"
+                }
+              ]
+            },
+            {
+              "name": "Locked",
+              "try": "Drag it. Then right-click it and unlock it.",
+              "see": "It stays, until it is unlocked (Ctrl+Shift+L).",
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 30,
+                  "y": 30,
+                  "width": 180,
+                  "height": 80,
+                  "fill": "#E2E8F0",
+                  "text": "Locked",
+                  "key": "lock",
+                  "layerOpacity": 100
+                }
+              ]
+            },
+            {
+              "name": "Hide and show",
+              "try": "Select it, Ctrl+Shift+H, then Ctrl+Z.",
+              "see": "It leaves, and comes back.",
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 30,
+                  "y": 30,
+                  "width": 180,
+                  "height": 80,
+                  "fill": "#FFE8D6",
+                  "text": "Ctrl+Shift+H hides me"
+                }
+              ]
+            },
+            {
+              "name": "The one under",
+              "try": "Right-click, \"Select layer\".",
+              "see": "The list of all that is under the pointer.",
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 10,
+                  "y": 10,
+                  "width": 220,
+                  "height": 120,
+                  "fill": "#DBEAFE",
+                  "text": ""
+                },
+                {
+                  "op": "add",
+                  "x": 50,
+                  "y": 40,
+                  "width": 140,
+                  "height": 60,
+                  "fill": "#FFFFFF",
+                  "text": "Right-click me"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "From one object to the next",
+          "column": 1,
+          "columns": 1,
+          "cell": [300, 190],
+          "with": { "color": "#111827", "corners": 10, "stroke": "none", "textSize": 14 },
+          "samples": [
+            {
+              "name": "Ctrl and an arrow key",
+              "try": "Select it, press Ctrl+→, type, Escape, and again.",
+              "see": "A whole chain drawn without the mouse.",
+              "draw": {
+                "op": "add",
+                "x": 0,
+                "y": 60,
+                "width": 120,
+                "height": 60,
+                "fill": "#DBEAFE",
+                "text": "Start"
+              }
+            },
+            {
+              "name": "Rulers and guides",
+              "try": "Press Ctrl+Alt+R, then drag from a ruler.",
+              "see": "One more guide, which objects hold onto.",
+              "height": 150,
+              "draw": {
+                "op": "add",
+                "x": 0,
+                "y": 20,
+                "width": 280,
+                "height": 130,
+                "fill": "#F1F5F9",
+                "text": "Two guides cross this board"
+              }
+            },
+            {
+              "name": "Wrap in a frame that arranges",
+              "try": "Select the three, press Shift+A.",
+              "see": "They line up in a frame; add one, it makes room.",
+              "height": 150,
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 0,
+                  "width": 90,
+                  "height": 50,
+                  "fill": "#DCFCE7",
+                  "text": "One"
+                },
+                {
+                  "op": "add",
+                  "x": 120,
+                  "y": 30,
+                  "width": 90,
+                  "height": 50,
+                  "fill": "#FEF3C7",
+                  "text": "Two"
+                },
+                {
+                  "op": "add",
+                  "x": 40,
+                  "y": 90,
+                  "width": 90,
+                  "height": 50,
+                  "fill": "#FCE7F3",
+                  "text": "Three"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "tool": "set_fields",
+      "name": "group",
+      "ids": ["g1", "g2", "g3"],
+      "fields": { "groups": [1] }
+    },
+    { "tool": "set_fields", "name": "lock", "ids": ["lock"], "fields": { "locked": true } }
+  ]
+}

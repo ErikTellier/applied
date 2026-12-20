@@ -7,7 +7,7 @@
 // environment, else the nearest .env, as the front's proxy reads it), and the built front in
 // <dir> at every other path when given; `seed` replaces the board
 // with a generated one, as `pnpm seed` did on PostgreSQL, with one arrow or line for ten bricks
-// unless `--arrows` says how many, or with the diagrams' gallery (diagrams.rs) when `--kind
+// unless `--arrows` says how many, or with the gallery (gallery.rs) when `--kind
 // diagrams` is given; `gallery` seeds the gallery again on a board that holds an older one
 // (gallery.rs), and leaves any other board alone: `pnpm dev` runs it before each start.
 

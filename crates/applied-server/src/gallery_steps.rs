@@ -1,24 +1,28 @@
-// The gallery's product drawn step by step (gallery.rs), as an agent draws one: each step is a call of
-// the MCP's own tools (set_variables, edit_whiteboard, make_prefab), read from gallery-poc.json with
-// the bricks named by keys instead of ids. A key given by a step is known to the steps after it,
-// and `"choose-dates/Label"` is the brick named Label within the copy (or the original) `choose-dates`,
-// found by reading that copy opened. Three things no tool does yet are asked of the server's own
-// functions: the variants of a prefab, the screen a page's Play starts from, and a formula among the
-// words of a text.
+// The gallery's pages drawn step by step (gallery.rs), as an agent draws one: each step is a call of the
+// MCP's own tools (edit_whiteboard, make_prefab, place_page_card), read from a page's file in gallery/
+// with the bricks named by keys instead of ids. A key given by a step is known to the steps after it, and
+// `"choose-dates/Label"` is the brick named Label within the copy (or the original) `choose-dates`,
+// found by reading that copy opened. What no tool does is asked of the server's own functions: pencil
+// strokes, locks and groups, the variants of a prefab, the screen a page's Play starts from, and a
+// formula among the words of a text. The check sheets are placed by gallery_sheets.rs.
 
 use std::collections::{BTreeMap, HashMap};
 
 use applied_contracts::change::parse_changes;
+use applied_contracts::stroke::{MAX_STROKE_POINTS, STROKE_FORMAT, STROKE_HIGHLIGHTER, STROKE_PEN};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
-use crate::agents::ToolError;
-use crate::agents::board::{edit_whiteboard, read_whiteboard};
+use crate::agents::board::{edit_whiteboard, place_page_card, read_whiteboard};
 use crate::agents::formulas::with_formulas;
 use crate::agents::prefab_tools::make_prefab_tool;
-use crate::agents::variables::{set_variables_tool, with_variables};
+use crate::agents::variables::with_variables;
+use crate::agents::{Region, ToolError, page_of};
 use crate::changes::{apply_changes, read_brick};
 use crate::db::DbError;
+use crate::gallery_sheets::sheet_changes;
 use crate::play::write_start;
 use crate::prefabs::{add_variant, prefab_named, set_properties};
 
@@ -34,8 +38,6 @@ pub struct Drawing<'a> {
     page: i64,
     ids: HashMap<String, i64>,
     opened: HashMap<String, HashMap<String, i64>>,
-    // The variables page its variables are in, made beside it at the first step that sets some
-    tokens: Option<i64>,
 }
 
 impl<'a> Drawing<'a> {
@@ -45,7 +47,6 @@ impl<'a> Drawing<'a> {
             page,
             ids: HashMap::new(),
             opened: HashMap::new(),
-            tokens: None,
         }
     }
 
@@ -56,13 +57,6 @@ impl<'a> Drawing<'a> {
     /// Returns: once it is drawn, the keys it gives known; the tool's refusal otherwise
     pub fn draw(&mut self, step: &Value) -> Result<(), ToolError> {
         match step["tool"].as_str() {
-            Some("set_variables") => {
-                let page = self.tokens()?;
-                set_variables_tool(
-                    self.connection,
-                    &json!({ "page": page, "variables": step["variables"] }),
-                )?;
-            }
             Some("edit_whiteboard") => {
                 self.edit(step["changes"].as_array().cloned().unwrap_or_default())?;
             }
@@ -77,37 +71,20 @@ impl<'a> Drawing<'a> {
                     .collect::<Result<_, _>>()?;
                 make_prefab_tool(self.connection, &args)?;
             }
+            Some("check_sheet") => {
+                let (changes, strokes) = sheet_changes(step)?;
+                self.edit(changes)?;
+                self.strokes(&json!({ "strokes": strokes }))?;
+            }
+            Some("place_cards") => self.cards(step)?,
+            Some("draw_strokes") => self.strokes(step)?,
+            Some("set_fields") => self.fields(step)?,
             Some("add_variants") => self.variants(step)?,
             Some("write_texts") => self.texts(step)?,
             _ => return Err(ToolError(format!("no such step: {}", step["tool"]))),
         }
 
         Ok(())
-    }
-
-    // The page's variables page, "Design tokens", made as its subpage the first time
-    fn tokens(&mut self) -> Result<i64, ToolError> {
-        if let Some(page) = self.tokens {
-            return Ok(page);
-        }
-
-        let section: i64 = self
-            .connection
-            .query_row(
-                "SELECT section FROM page WHERE id = ?1",
-                [self.page],
-                |row| row.get(0),
-            )
-            .map_err(ToolError::from)?;
-        let made = crate::notebook::create_page(
-            self.connection,
-            &json!({ "section": section, "title": "Design tokens", "parent": self.page, "kind": "variables" }),
-        )?
-        .map_err(|refused| ToolError(refused.message))?;
-        let page = made["id"].as_i64().unwrap_or(0);
-        self.tokens = Some(page);
-
-        Ok(page)
     }
 
     /// start
@@ -123,7 +100,20 @@ impl<'a> Drawing<'a> {
     }
 
     fn edit(&mut self, mut changes: Vec<Value>) -> Result<(), ToolError> {
-        for change in &mut changes {
+        // What a press opens may be added after the brick pressed, so the links are given last
+        let mut links = Vec::new();
+
+        for (index, change) in changes.iter_mut().enumerate() {
+            if change["op"] == json!("add")
+                && let Some(link) = change.as_object_mut().and_then(|one| one.remove("link"))
+            {
+                if change["key"].is_null() {
+                    change["key"] = json!(format!("pressed-{}-{index}", self.ids.len()));
+                }
+
+                links.push(json!({ "op": "update", "id": change["key"], "link": link }));
+            }
+
             for name in NAMING {
                 if let Some(value) = change.get_mut(name) {
                     self.name(value)?;
@@ -154,7 +144,11 @@ impl<'a> Drawing<'a> {
             self.ids.extend(id.as_i64().map(|id| (key.clone(), id)));
         }
 
-        Ok(())
+        if links.is_empty() {
+            return Ok(());
+        }
+
+        self.edit(links)
     }
 
     // A key of an earlier step replaced by its brick's id; one of this very call left to the tool
@@ -206,7 +200,11 @@ impl<'a> Drawing<'a> {
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(|brick| Some((brick["name"].as_str()?.to_owned(), brick["id"].as_i64()?)))
+            .filter_map(|brick| {
+                // A frame's name is its title
+                let name = brick["name"].as_str().or(brick["text"].as_str())?;
+                Some((name.to_owned(), brick["id"].as_i64()?))
+            })
             .collect())
     }
 
@@ -236,6 +234,104 @@ impl<'a> Drawing<'a> {
         }
 
         Ok(())
+    }
+
+    // Cards of other pages, at the size and with the words given
+    fn cards(&mut self, step: &Value) -> Result<(), ToolError> {
+        for card in step["cards"].as_array().into_iter().flatten() {
+            let made = place_page_card(
+                self.connection,
+                &json!({ "page": self.page, "card": card["card"], "x": card["x"], "y": card["y"] }),
+            )?;
+            let id = made["ids"]["card"]
+                .as_i64()
+                .ok_or_else(|| ToolError(format!("no card of {}", card["card"])))?;
+
+            if let Some(key) = card["key"].as_str() {
+                self.ids.insert(key.to_owned(), id);
+            }
+
+            if card["fields"].is_object() {
+                self.change(json!({ "op": "update", "id": id, "fields": card["fields"] }))?;
+            }
+        }
+
+        Ok(())
+    }
+
+    // Lines drawn by hand: each a smooth curve through the few points given, the pen's pressure easing in
+    // and out
+    fn strokes(&mut self, step: &Value) -> Result<(), ToolError> {
+        let region = page_of(self.connection, self.page)?.region;
+        let origin = Region::of(region).origin;
+        let mut coloured = Vec::new();
+
+        for stroke in step["strokes"].as_array().into_iter().flatten() {
+            let points = through(&points_of(&stroke["points"]));
+            let (mut left, mut top) = (f64::MAX, f64::MAX);
+            let (mut right, mut bottom) = (f64::MIN, f64::MIN);
+
+            for &(x, y) in &points {
+                (left, top) = (left.min(x), top.min(y));
+                (right, bottom) = (right.max(x), bottom.max(y));
+            }
+
+            let (width, height) = ((right - left).max(1.0), (bottom - top).max(1.0));
+            let kind = if stroke["highlighter"] == json!(true) {
+                STROKE_HIGHLIGHTER
+            } else {
+                STROKE_PEN
+            };
+            let line = stroke["width"].as_u64().unwrap_or(1) as u8;
+            let mut bytes = vec![STROKE_FORMAT, line, kind, 0];
+            let unit = |value: f64| (value * 65_535.0).round().clamp(0.0, 65_535.0) as u16;
+
+            for (at, &(x, y)) in points.iter().enumerate() {
+                let along = at as f64 / (points.len() - 1).max(1) as f64;
+                let pressure = 170.0 + 85.0 * (along * std::f64::consts::PI).sin();
+                bytes.extend_from_slice(&unit((x - left) / width).to_le_bytes());
+                bytes.extend_from_slice(&unit((y - top) / height).to_le_bytes());
+                bytes.push(pressure as u8);
+            }
+
+            let id = self.change(json!({ "op": "create", "ref": "n1", "brick": {
+                "x": origin.0 + left, "y": origin.1 + top, "width": width, "height": height,
+                "fill": 0, "border": 0, "dashed": false, "text": "", "textSize": 0,
+                "shape": applied_contracts::brick::SHAPE_STROKE,
+                "points": STANDARD.encode(&bytes),
+            } }))?;
+
+            if let (Some(key), Some(id)) = (stroke["key"].as_str(), id) {
+                self.ids.insert(key.to_owned(), id);
+            }
+
+            coloured.push(json!({ "op": "update", "id": id, "color": stroke["color"] }));
+        }
+
+        if coloured.is_empty() {
+            return Ok(());
+        }
+
+        self.edit(coloured)
+    }
+
+    // Fields no tool sets (locked, groups), in the words of the page's own changes
+    fn fields(&mut self, step: &Value) -> Result<(), ToolError> {
+        for id in step["ids"].as_array().into_iter().flatten() {
+            let id = self.id(id.as_str().unwrap_or(""))?;
+            self.change(json!({ "op": "update", "id": id, "fields": step["fields"] }))?;
+        }
+
+        Ok(())
+    }
+
+    // A change as the page itself sends it; the id of what it made
+    fn change(&self, change: Value) -> Result<Option<i64>, ToolError> {
+        let changes =
+            parse_changes(&json!({ "changes": [change] })).map_err(|error| ToolError(error.0))?;
+        let saved = apply_changes(self.connection, &changes)?;
+
+        Ok(saved.ids.first().map(|(_, id)| *id))
     }
 
     // A prefab's variants, each made from its first original and given its values
@@ -278,4 +374,52 @@ impl<'a> Drawing<'a> {
 
         Ok(())
     }
+}
+
+fn points_of(given: &Value) -> Vec<(f64, f64)> {
+    given
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|point| {
+            (
+                point[0].as_f64().unwrap_or(0.0),
+                point[1].as_f64().unwrap_or(0.0),
+            )
+        })
+        .collect()
+}
+
+// A curve through the points given (Catmull-Rom), as a hand would draw it
+fn through(given: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    const STEPS: usize = 10;
+    let last = given.len().saturating_sub(1);
+    let mut curve = Vec::new();
+
+    for at in 0..last {
+        let [before, from, to, after] = [
+            given[at.saturating_sub(1)],
+            given[at],
+            given[at + 1],
+            given[(at + 2).min(last)],
+        ];
+
+        for step in 0..STEPS {
+            let t = step as f64 / STEPS as f64;
+            let along = |before: f64, from: f64, to: f64, after: f64| {
+                0.5 * (2.0 * from
+                    + (to - before) * t
+                    + (2.0 * before - 5.0 * from + 4.0 * to - after) * t * t
+                    + (3.0 * from - before - 3.0 * to + after) * t * t * t)
+            };
+            curve.push((
+                along(before.0, from.0, to.0, after.0),
+                along(before.1, from.1, to.1, after.1),
+            ));
+        }
+    }
+
+    curve.extend(given.last());
+    curve.truncate(MAX_STROKE_POINTS);
+    curve
 }

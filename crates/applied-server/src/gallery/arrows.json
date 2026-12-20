@@ -1,0 +1,609 @@
+{
+  "style": { "background": "#F4F5F8", "grid": "none" },
+  "steps": [
+    {
+      "tool": "check_sheet",
+      "name": "sheet",
+      "title": "Arrows",
+      "lead": "Press A and drag from one object to another. They stay tied: move one, the arrow follows.",
+      "groups": [
+        {
+          "title": "Three ways to go",
+          "column": 0,
+          "columns": 3,
+          "cell": [230, 110],
+          "with": { "color": "#111827" },
+          "samples": [
+            {
+              "name": "Elbow",
+              "try": "Drag the green box around.",
+              "see": "The arrow finds its way again, always at right angles.",
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 0,
+                  "width": 62,
+                  "height": 44,
+                  "fill": "#DBEAFE",
+                  "key": "ea",
+                  "corners": 8
+                },
+                {
+                  "op": "add",
+                  "x": 168,
+                  "y": 64,
+                  "width": 62,
+                  "height": 44,
+                  "fill": "#DCFCE7",
+                  "key": "eb",
+                  "corners": 8
+                },
+                {
+                  "op": "add_arrow",
+                  "from": "ea",
+                  "to": "eb",
+                  "route": "elbow",
+                  "endHead": "arrow"
+                }
+              ]
+            },
+            {
+              "name": "Straight",
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 0,
+                  "width": 62,
+                  "height": 44,
+                  "fill": "#DBEAFE",
+                  "key": "sa",
+                  "corners": 8
+                },
+                {
+                  "op": "add",
+                  "x": 168,
+                  "y": 64,
+                  "width": 62,
+                  "height": 44,
+                  "fill": "#DCFCE7",
+                  "key": "sb",
+                  "corners": 8
+                },
+                {
+                  "op": "add_arrow",
+                  "from": "sa",
+                  "to": "sb",
+                  "route": "straight",
+                  "endHead": "arrow"
+                }
+              ]
+            },
+            {
+              "name": "Curved",
+              "try": "Select it and drag the pill in its middle.",
+              "see": "The curve passes where you let go.",
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 0,
+                  "width": 62,
+                  "height": 44,
+                  "fill": "#DBEAFE",
+                  "key": "ca",
+                  "corners": 8
+                },
+                {
+                  "op": "add",
+                  "x": 168,
+                  "y": 64,
+                  "width": 62,
+                  "height": 44,
+                  "fill": "#DCFCE7",
+                  "key": "cb",
+                  "corners": 8
+                },
+                {
+                  "op": "add_arrow",
+                  "from": "ca",
+                  "to": "cb",
+                  "route": "curved",
+                  "endHead": "arrow"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "The line",
+          "column": 0,
+          "columns": 3,
+          "cell": [230, 60],
+          "with": { "color": "#111827" },
+          "samples": [
+            {
+              "name": "Solid",
+              "draw": {
+                "op": "add_arrow",
+                "from": { "x": 2, "y": 30 },
+                "to": { "x": 226, "y": 30 },
+                "route": "straight",
+                "width": 1.5,
+                "endHead": "arrow"
+              }
+            },
+            {
+              "name": "Dashed",
+              "draw": {
+                "op": "add_arrow",
+                "from": { "x": 2, "y": 30 },
+                "to": { "x": 226, "y": 30 },
+                "route": "straight",
+                "width": 2,
+                "style": "dashed",
+                "color": "#2563EB",
+                "endHead": "arrow"
+              }
+            },
+            {
+              "name": "Dotted",
+              "draw": {
+                "op": "add_arrow",
+                "from": { "x": 2, "y": 30 },
+                "to": { "x": 226, "y": 30 },
+                "route": "straight",
+                "width": 2.5,
+                "style": "dotted",
+                "color": "#DC2626",
+                "endHead": "arrow"
+              }
+            },
+            {
+              "name": "Thick, both ways",
+              "draw": {
+                "op": "add_arrow",
+                "from": { "x": 2, "y": 30 },
+                "to": { "x": 226, "y": 30 },
+                "route": "straight",
+                "width": 7,
+                "color": "#16A34A",
+                "startHead": "arrow",
+                "endHead": "arrow"
+              }
+            },
+            {
+              "name": "A wide label",
+              "draw": {
+                "op": "add_arrow",
+                "from": { "x": 2, "y": 30 },
+                "to": { "x": 226, "y": 30 },
+                "text": "400 V three-phase",
+                "route": "straight",
+                "width": 2,
+                "endHead": "arrow",
+                "textSize": 14
+              }
+            },
+            {
+              "name": "No head: a line",
+              "try": "Select the first one and press \"Swap heads\".",
+              "see": "It points the other way.",
+              "draw": {
+                "op": "add_arrow",
+                "from": { "x": 2, "y": 30 },
+                "to": { "x": 226, "y": 30 },
+                "route": "straight",
+                "width": 2,
+                "endHead": "none"
+              }
+            }
+          ]
+        },
+        {
+          "title": "Fourteen ends",
+          "column": 0,
+          "columns": 4,
+          "cell": [165, 40],
+          "with": { "color": "#111827" },
+          "samples": [
+            {
+              "name": "None",
+              "draw": {
+                "op": "add_arrow",
+                "from": { "x": 4, "y": 20 },
+                "to": { "x": 150, "y": 20 },
+                "startHead": "none",
+                "endHead": "none",
+                "route": "straight",
+                "width": 2
+              }
+            },
+            {
+              "name": "Arrow",
+              "draw": {
+                "op": "add_arrow",
+                "from": { "x": 4, "y": 20 },
+                "to": { "x": 150, "y": 20 },
+                "startHead": "none",
+                "endHead": "arrow",
+                "route": "straight",
+                "width": 2
+              }
+            },
+            {
+              "name": "Open arrow",
+              "draw": {
+                "op": "add_arrow",
+                "from": { "x": 4, "y": 20 },
+                "to": { "x": 150, "y": 20 },
+                "startHead": "none",
+                "endHead": "open arrow",
+                "route": "straight",
+                "width": 2
+              }
+            },
+            {
+              "name": "Triangle",
+              "draw": {
+                "op": "add_arrow",
+                "from": { "x": 4, "y": 20 },
+                "to": { "x": 150, "y": 20 },
+                "startHead": "none",
+                "endHead": "triangle",
+                "route": "straight",
+                "width": 2
+              }
+            },
+            {
+              "name": "Diamond",
+              "draw": {
+                "op": "add_arrow",
+                "from": { "x": 4, "y": 20 },
+                "to": { "x": 150, "y": 20 },
+                "startHead": "none",
+                "endHead": "diamond",
+                "route": "straight",
+                "width": 2
+              }
+            },
+            {
+              "name": "Open diamond",
+              "draw": {
+                "op": "add_arrow",
+                "from": { "x": 4, "y": 20 },
+                "to": { "x": 150, "y": 20 },
+                "startHead": "none",
+                "endHead": "open diamond",
+                "route": "straight",
+                "width": 2
+              }
+            },
+            {
+              "name": "Dot",
+              "draw": {
+                "op": "add_arrow",
+                "from": { "x": 4, "y": 20 },
+                "to": { "x": 150, "y": 20 },
+                "startHead": "none",
+                "endHead": "dot",
+                "route": "straight",
+                "width": 2
+              }
+            },
+            {
+              "name": "Circle",
+              "draw": {
+                "op": "add_arrow",
+                "from": { "x": 4, "y": 20 },
+                "to": { "x": 150, "y": 20 },
+                "startHead": "none",
+                "endHead": "circle",
+                "route": "straight",
+                "width": 2
+              }
+            },
+            {
+              "name": "Bar",
+              "draw": {
+                "op": "add_arrow",
+                "from": { "x": 4, "y": 20 },
+                "to": { "x": 150, "y": 20 },
+                "startHead": "none",
+                "endHead": "bar",
+                "route": "straight",
+                "width": 2
+              }
+            },
+            {
+              "name": "Many",
+              "draw": {
+                "op": "add_arrow",
+                "from": { "x": 4, "y": 20 },
+                "to": { "x": 150, "y": 20 },
+                "startHead": "none",
+                "endHead": "many",
+                "route": "straight",
+                "width": 2
+              }
+            },
+            {
+              "name": "One",
+              "draw": {
+                "op": "add_arrow",
+                "from": { "x": 4, "y": 20 },
+                "to": { "x": 150, "y": 20 },
+                "startHead": "none",
+                "endHead": "one",
+                "route": "straight",
+                "width": 2
+              }
+            },
+            {
+              "name": "Zero or one",
+              "draw": {
+                "op": "add_arrow",
+                "from": { "x": 4, "y": 20 },
+                "to": { "x": 150, "y": 20 },
+                "startHead": "none",
+                "endHead": "zero or one",
+                "route": "straight",
+                "width": 2
+              }
+            },
+            {
+              "name": "One or many",
+              "draw": {
+                "op": "add_arrow",
+                "from": { "x": 4, "y": 20 },
+                "to": { "x": 150, "y": 20 },
+                "startHead": "none",
+                "endHead": "one or many",
+                "route": "straight",
+                "width": 2
+              }
+            },
+            {
+              "name": "Zero or many",
+              "draw": {
+                "op": "add_arrow",
+                "from": { "x": 4, "y": 20 },
+                "to": { "x": 150, "y": 20 },
+                "startHead": "none",
+                "endHead": "zero or many",
+                "route": "straight",
+                "width": 2
+              }
+            }
+          ]
+        },
+        {
+          "title": "What else they do",
+          "column": 1,
+          "columns": 2,
+          "cell": [340, 180],
+          "with": { "color": "#111827", "stroke": { "color": "#111827", "width": 1.5 } },
+          "samples": [
+            {
+              "name": "A label",
+              "try": "Double-click the arrow, type, then drag the label.",
+              "see": "The line is cut around the words; they slide along it.",
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 60,
+                  "width": 80,
+                  "height": 50,
+                  "fill": "#DBEAFE",
+                  "corners": 8,
+                  "key": "la"
+                },
+                {
+                  "op": "add",
+                  "x": 250,
+                  "y": 60,
+                  "width": 80,
+                  "height": 50,
+                  "fill": "#DCFCE7",
+                  "corners": 8,
+                  "key": "lb"
+                },
+                { "op": "add_arrow", "from": "la", "to": "lb", "text": "12 V", "endHead": "arrow" }
+              ]
+            },
+            {
+              "name": "Around what is in the way",
+              "try": "Drag the wall up, then back.",
+              "see": "The arrow goes straight, then around again.",
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 70,
+                  "width": 70,
+                  "height": 50,
+                  "fill": "#DBEAFE",
+                  "corners": 8,
+                  "key": "oa"
+                },
+                {
+                  "op": "add",
+                  "x": 260,
+                  "y": 70,
+                  "width": 70,
+                  "height": 50,
+                  "fill": "#DCFCE7",
+                  "corners": 8,
+                  "key": "ob"
+                },
+                {
+                  "op": "add",
+                  "x": 130,
+                  "y": 30,
+                  "width": 70,
+                  "height": 130,
+                  "fill": "#FECACA",
+                  "text": "Wall",
+                  "corners": 8,
+                  "key": "ow"
+                },
+                {
+                  "op": "add_arrow",
+                  "from": "oa",
+                  "to": "ob",
+                  "route": "elbow",
+                  "endHead": "arrow",
+                  "fromSide": "right",
+                  "toSide": "left"
+                }
+              ]
+            },
+            {
+              "name": "A chosen side",
+              "try": "Drag an end of the arrow along a side.",
+              "see": "It holds where you leave it, with a light snap at the middle.",
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 20,
+                  "y": 10,
+                  "width": 90,
+                  "height": 50,
+                  "fill": "#DBEAFE",
+                  "text": "From below",
+                  "corners": 8,
+                  "key": "xa",
+                  "textSize": 12
+                },
+                {
+                  "op": "add",
+                  "x": 220,
+                  "y": 120,
+                  "width": 90,
+                  "height": 50,
+                  "fill": "#DCFCE7",
+                  "text": "From the left",
+                  "corners": 8,
+                  "key": "xb",
+                  "textSize": 12
+                },
+                {
+                  "op": "add_arrow",
+                  "from": "xa",
+                  "to": "xb",
+                  "fromSide": "bottom",
+                  "toSide": "left",
+                  "endHead": "arrow"
+                }
+              ]
+            },
+            {
+              "name": "Shaped by hand",
+              "try": "Select it, drag the pill of a segment, then press \"Auto route\".",
+              "see": "The bend moves; then the shortest way comes back.",
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 20,
+                  "width": 70,
+                  "height": 50,
+                  "fill": "#DBEAFE",
+                  "corners": 8,
+                  "key": "ha"
+                },
+                {
+                  "op": "add",
+                  "x": 250,
+                  "y": 120,
+                  "width": 70,
+                  "height": 50,
+                  "fill": "#DCFCE7",
+                  "corners": 8,
+                  "key": "hb"
+                },
+                {
+                  "op": "add_arrow",
+                  "from": "ha",
+                  "to": "hb",
+                  "route": "elbow",
+                  "endHead": "arrow"
+                }
+              ]
+            },
+            {
+              "name": "An arrow on an arrow",
+              "try": "Press A, drag from the grey line down.",
+              "see": "The new arrow holds onto the line itself.",
+              "draw": [
+                {
+                  "op": "add_arrow",
+                  "from": { "x": 0, "y": 50 },
+                  "to": { "x": 330, "y": 50 },
+                  "width": 4,
+                  "color": "#5B6472",
+                  "route": "straight",
+                  "endHead": "none"
+                },
+                {
+                  "op": "add",
+                  "x": 40,
+                  "y": 120,
+                  "width": 90,
+                  "height": 50,
+                  "fill": "#DBEAFE",
+                  "text": "Motor",
+                  "corners": 8,
+                  "key": "b1"
+                },
+                {
+                  "op": "add",
+                  "x": 200,
+                  "y": 120,
+                  "width": 90,
+                  "height": 50,
+                  "fill": "#DCFCE7",
+                  "text": "Camera",
+                  "corners": 8,
+                  "key": "b2"
+                },
+                {
+                  "op": "add_arrow",
+                  "from": { "x": 85, "y": 50 },
+                  "to": "b1",
+                  "toSide": "top",
+                  "endHead": "arrow",
+                  "route": "straight"
+                },
+                {
+                  "op": "add_arrow",
+                  "from": { "x": 245, "y": 50 },
+                  "to": "b2",
+                  "toSide": "top",
+                  "endHead": "arrow",
+                  "route": "straight"
+                }
+              ]
+            },
+            {
+              "name": "The next box, already tied",
+              "try": "Select it and press Ctrl+→, or one of its round handles.",
+              "see": "A second box, its arrow, and the caret in it.",
+              "draw": {
+                "x": 90,
+                "y": 60,
+                "width": 140,
+                "height": 60,
+                "fill": "#FEF3C7",
+                "corners": 10,
+                "text": "Step 1"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

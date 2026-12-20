@@ -1,0 +1,172 @@
+{
+  "style": { "background": "#F5F7FA", "grid": "dots" },
+  "steps": [
+    {
+      "tool": "edit_whiteboard",
+      "name": "page",
+      "changes": [
+        {
+          "op": "add",
+          "kind": "text",
+          "x": 0,
+          "y": -150,
+          "width": 1500,
+          "height": 56,
+          "text": "Judging one square",
+          "textSize": 42,
+          "color": "#111827",
+          "align": "left",
+          "font": { "weight": 700 }
+        },
+        {
+          "op": "add",
+          "kind": "text",
+          "x": 0,
+          "y": -90,
+          "width": 1500,
+          "height": 30,
+          "text": "The last level: a few questions, always in the same order.",
+          "textSize": 18,
+          "color": "#5B6472",
+          "align": "left"
+        },
+        {
+          "op": "add",
+          "key": "tree",
+          "kind": "frame",
+          "x": 0,
+          "y": 0,
+          "width": 900,
+          "height": 620,
+          "text": "",
+          "layout": { "mode": "layers", "direction": "down", "gap": 50, "padding": 30 },
+          "fill": "#FFFFFF",
+          "corners": 20,
+          "stroke": { "color": "#DDE1E8", "width": 1 }
+        },
+        {
+          "op": "add",
+          "key": "q0",
+          "frame": "tree",
+          "width": 180,
+          "height": 54,
+          "shape": "pill",
+          "text": "A square",
+          "fill": "#0F172A",
+          "stroke": "none",
+          "color": "#FFFFFF",
+          "font": { "weight": 600 }
+        },
+        {
+          "op": "add",
+          "key": "q1",
+          "frame": "tree",
+          "width": 270,
+          "height": 140,
+          "text": "Darker than\nits neighbours?",
+          "shape": "diamond",
+          "fill": "#FFEDD5",
+          "stroke": { "color": "#C2410C", "width": 2 },
+          "color": "#111827",
+          "textSize": 15
+        },
+        {
+          "op": "add",
+          "key": "q2",
+          "frame": "tree",
+          "width": 240,
+          "height": 124,
+          "text": "Longer than\n2 cm?",
+          "shape": "diamond",
+          "fill": "#FFEDD5",
+          "stroke": { "color": "#C2410C", "width": 2 },
+          "color": "#111827",
+          "textSize": 15
+        },
+        {
+          "op": "add",
+          "key": "ok",
+          "frame": "tree",
+          "width": 170,
+          "height": 60,
+          "text": "Nothing",
+          "fill": "#DCFCE7",
+          "stroke": "none",
+          "corners": 12,
+          "color": "#111827",
+          "font": { "weight": 600 }
+        },
+        {
+          "op": "add",
+          "key": "dirt",
+          "frame": "tree",
+          "width": 170,
+          "height": 60,
+          "text": "Watch it next time",
+          "fill": "#FEF3C7",
+          "stroke": "none",
+          "corners": 12,
+          "color": "#111827",
+          "font": { "weight": 600 }
+        },
+        {
+          "op": "add",
+          "key": "crack",
+          "frame": "tree",
+          "width": 170,
+          "height": 60,
+          "text": "A fault",
+          "fill": "#FFEDD5",
+          "stroke": "none",
+          "corners": 12,
+          "color": "#111827",
+          "font": { "weight": 600 }
+        },
+        {
+          "op": "add_arrow",
+          "from": "q0",
+          "to": "q1",
+          "endHead": "arrow",
+          "color": "#475569",
+          "width": 2
+        },
+        {
+          "op": "add_arrow",
+          "from": "q1",
+          "to": "ok",
+          "text": "no",
+          "endHead": "arrow",
+          "color": "#475569",
+          "width": 2
+        },
+        {
+          "op": "add_arrow",
+          "from": "q1",
+          "to": "q2",
+          "text": "yes",
+          "endHead": "arrow",
+          "color": "#475569",
+          "width": 2
+        },
+        {
+          "op": "add_arrow",
+          "from": "q2",
+          "to": "dirt",
+          "text": "no",
+          "endHead": "arrow",
+          "color": "#475569",
+          "width": 2
+        },
+        {
+          "op": "add_arrow",
+          "from": "q2",
+          "to": "crack",
+          "text": "yes",
+          "endHead": "arrow",
+          "color": "#475569",
+          "width": 2
+        }
+      ]
+    }
+  ]
+}

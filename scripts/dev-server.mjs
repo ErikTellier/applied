@@ -1,5 +1,5 @@
 // The board's server for `pnpm dev`, kept up to date with its code: built (cargo's dev-server
-// profile), the development board's diagram gallery seeded again when its code draws a new one
+// profile), the development board's gallery seeded again when its code draws a new one
 // (`applied-server gallery`, src/gallery.rs), then served. Every change to the Rust code, a
 // migration or a Cargo file builds it again; a build that passes replaces the running server, one
 // that fails leaves it running and says so. The page sees the board's new version and reloads
@@ -19,7 +19,7 @@ const BOARD = `${ROOT}boards/dev.db`;
 
 // What a change must touch to build again (the gallery's drawings are in JSON), and the folders it
 // never counts in
-const WATCHED = /\.(rs|sql|toml)$|Cargo\.lock$|gallery-\w+\.json$/;
+const WATCHED = /\.(rs|sql|toml)$|Cargo\.lock$|gallery[\\/]\S+\.json$/;
 const IGNORED = /(^|[\\/])(target|node_modules)[\\/]/;
 
 // The changes of one save gathered before a build, in ms

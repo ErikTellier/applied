@@ -1,0 +1,152 @@
+[
+  {
+    "folder": "Start here",
+    "colour": 6,
+    "pages": [
+      {
+        "title": "Welcome",
+        "file": "welcome"
+      },
+      {
+        "title": "The presentation",
+        "file": "presentation"
+      }
+    ]
+  },
+  {
+    "folder": "Kestrel, a drone",
+    "colour": 4,
+    "pages": [
+      {
+        "title": "The idea",
+        "file": "idea"
+      },
+      {
+        "title": "The airframe",
+        "file": "airframe"
+      },
+      {
+        "title": "Numbers",
+        "file": "numbers",
+        "kind": "variables"
+      },
+      {
+        "title": "How long does it fly?",
+        "file": "flight-time"
+      },
+      {
+        "title": "The assembly line",
+        "file": "line",
+        "pages": [
+          {
+            "title": "One station",
+            "file": "station",
+            "kind": "variables"
+          }
+        ]
+      },
+      {
+        "title": "The control app",
+        "file": "app",
+        "pages": [
+          {
+            "title": "Design tokens",
+            "file": "tokens",
+            "kind": "variables"
+          },
+          {
+            "title": "The control app, at night",
+            "file": "app-night"
+          }
+        ]
+      },
+      {
+        "title": "The system",
+        "file": "system",
+        "pages": [
+          {
+            "title": "From a photo to a fault",
+            "file": "sorting",
+            "pages": [
+              {
+                "title": "Judging one square",
+                "file": "judging"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "title": "Its data",
+        "file": "data"
+      },
+      {
+        "title": "In flight",
+        "file": "states"
+      },
+      {
+        "title": "The plan",
+        "file": "plan"
+      },
+      {
+        "title": "The handbook",
+        "file": "handbook"
+      }
+    ]
+  },
+  {
+    "folder": "Every feature",
+    "colour": 2,
+    "pages": [
+      {
+        "title": "Shapes",
+        "file": "shapes"
+      },
+      {
+        "title": "Fills, strokes and effects",
+        "file": "fills"
+      },
+      {
+        "title": "Texts",
+        "file": "texts"
+      },
+      {
+        "title": "Arrows",
+        "file": "arrows"
+      },
+      {
+        "title": "Layouts",
+        "file": "layouts"
+      },
+      {
+        "title": "Pictures, icons and pencil",
+        "file": "pictures"
+      },
+      {
+        "title": "Prefabs",
+        "file": "prefabs"
+      },
+      {
+        "title": "Play",
+        "file": "play"
+      },
+      {
+        "title": "Formulas on a whiteboard",
+        "file": "formulas"
+      },
+      {
+        "title": "Formulas on a page",
+        "file": "formula-page",
+        "kind": "variables"
+      },
+      {
+        "title": "By hand",
+        "file": "hand"
+      },
+      {
+        "title": "Around the board",
+        "file": "around"
+      }
+    ]
+  }
+]

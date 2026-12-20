@@ -1,0 +1,330 @@
+{
+  "style": { "background": "#F5F7FA", "grid": "dots" },
+  "steps": [
+    {
+      "tool": "edit_whiteboard",
+      "name": "page",
+      "changes": [
+        {
+          "op": "add",
+          "kind": "text",
+          "x": 0,
+          "y": -150,
+          "width": 1500,
+          "height": 56,
+          "text": "How long does it fly?",
+          "textSize": 42,
+          "color": "#111827",
+          "align": "left",
+          "font": { "weight": 700 }
+        },
+        {
+          "op": "add",
+          "kind": "text",
+          "x": 0,
+          "y": -90,
+          "width": 1500,
+          "height": 30,
+          "text": "Press Wind: a slider shows under it. Drag it, and watch the last test.",
+          "textSize": 18,
+          "color": "#5B6472",
+          "align": "left"
+        },
+        {
+          "op": "add",
+          "kind": "text",
+          "x": 0,
+          "y": 0,
+          "width": 300,
+          "height": 30,
+          "text": "What we choose",
+          "textSize": 20,
+          "color": "#0E7490",
+          "align": "left",
+          "font": { "weight": 600 }
+        },
+        {
+          "op": "add",
+          "kind": "text",
+          "x": 420,
+          "y": 0,
+          "width": 400,
+          "height": 30,
+          "text": "What follows",
+          "textSize": 20,
+          "color": "#0E7490",
+          "align": "left",
+          "font": { "weight": 600 }
+        },
+        {
+          "op": "add",
+          "kind": "text",
+          "x": 1060,
+          "y": 0,
+          "width": 400,
+          "height": 30,
+          "text": "What we wanted to know",
+          "textSize": 20,
+          "color": "#0E7490",
+          "align": "left",
+          "font": { "weight": 600 }
+        },
+        {
+          "op": "add",
+          "x": 0,
+          "y": 50,
+          "width": 260,
+          "height": 84,
+          "fill": "#FEF3C7",
+          "corners": 12,
+          "stroke": { "color": "#94A3B8", "width": 1.5 },
+          "color": "#111827",
+          "name": "Wind",
+          "value": "6 m/s",
+          "key": "wind"
+        },
+        {
+          "op": "add",
+          "x": 0,
+          "y": 190,
+          "width": 260,
+          "height": 84,
+          "fill": "#FEF3C7",
+          "corners": 12,
+          "stroke": { "color": "#94A3B8", "width": 1.5 },
+          "color": "#111827",
+          "name": "Battery energy",
+          "value": "266 Wh",
+          "key": "energy"
+        },
+        {
+          "op": "add",
+          "x": 0,
+          "y": 330,
+          "width": 260,
+          "height": 84,
+          "fill": "#FEF3C7",
+          "corners": 12,
+          "stroke": { "color": "#94A3B8", "width": 1.5 },
+          "color": "#111827",
+          "name": "Kept to land",
+          "value": "15 %",
+          "key": "kept"
+        },
+        {
+          "op": "add",
+          "x": 0,
+          "y": 470,
+          "width": 260,
+          "height": 84,
+          "fill": "#FEF3C7",
+          "corners": 12,
+          "stroke": { "color": "#94A3B8", "width": 1.5 },
+          "color": "#111827",
+          "name": "Power by weight",
+          "value": "150 W/kg",
+          "key": "by-weight"
+        },
+        {
+          "op": "add",
+          "x": 420,
+          "y": 50,
+          "width": 420,
+          "height": 130,
+          "fill": "#FFFFFF",
+          "corners": 12,
+          "stroke": { "color": "#94A3B8", "width": 1.5 },
+          "color": "#111827",
+          "name": "Power",
+          "formula": "Takeoff mass * Power by weight * (1 + (Wind / (20 m/s))^2)",
+          "unit": "W",
+          "key": "power"
+        },
+        {
+          "op": "add",
+          "x": 420,
+          "y": 290,
+          "width": 420,
+          "height": 130,
+          "fill": "#FFFFFF",
+          "corners": 12,
+          "stroke": { "color": "#94A3B8", "width": 1.5 },
+          "color": "#111827",
+          "name": "Flight time",
+          "formula": "Battery energy * (1 - Kept to land) / Power",
+          "unit": "min",
+          "key": "time"
+        },
+        {
+          "op": "add",
+          "x": 1060,
+          "y": 50,
+          "width": 330,
+          "height": 120,
+          "fill": "#FFFFFF",
+          "corners": 12,
+          "stroke": { "color": "#94A3B8", "width": 1.5 },
+          "color": "#111827",
+          "name": "Blades in one flight",
+          "formula": "floor((Flight time - 6 min) / Time for a blade)",
+          "key": "blades"
+        },
+        {
+          "op": "add",
+          "x": 1060,
+          "y": 230,
+          "width": 330,
+          "height": 90,
+          "fill": "#FFFFFF",
+          "corners": 12,
+          "stroke": { "color": "#94A3B8", "width": 1.5 },
+          "color": "#111827",
+          "name": "A whole turbine",
+          "formula": "Blades in one flight >= 3",
+          "key": "whole"
+        },
+        {
+          "op": "add",
+          "x": 1060,
+          "y": 380,
+          "width": 330,
+          "height": 90,
+          "fill": "#FFFFFF",
+          "corners": 12,
+          "stroke": { "color": "#94A3B8", "width": 1.5 },
+          "color": "#111827",
+          "name": "Safe to take off",
+          "formula": "Wind < 12 m/s",
+          "key": "safe"
+        },
+        {
+          "op": "add_arrow",
+          "from": "wind",
+          "to": "power",
+          "fromSide": "right",
+          "toSide": "left",
+          "endHead": "arrow",
+          "color": "#475569",
+          "width": 2
+        },
+        {
+          "op": "add_arrow",
+          "from": "by-weight",
+          "to": "power",
+          "fromSide": "right",
+          "toSide": "left",
+          "endHead": "arrow",
+          "color": "#475569",
+          "width": 2
+        },
+        {
+          "op": "add_arrow",
+          "from": "energy",
+          "to": "time",
+          "fromSide": "right",
+          "toSide": "left",
+          "endHead": "arrow",
+          "color": "#475569",
+          "width": 2
+        },
+        {
+          "op": "add_arrow",
+          "from": "kept",
+          "to": "time",
+          "fromSide": "right",
+          "toSide": "left",
+          "endHead": "arrow",
+          "color": "#475569",
+          "width": 2
+        },
+        {
+          "op": "add_arrow",
+          "from": "power",
+          "to": "time",
+          "formula": "Power",
+          "fromSide": "bottom",
+          "toSide": "top",
+          "endHead": "arrow",
+          "color": "#475569",
+          "width": 2
+        },
+        {
+          "op": "add_arrow",
+          "from": "time",
+          "to": "blades",
+          "fromSide": "right",
+          "toSide": "left",
+          "endHead": "arrow",
+          "color": "#475569",
+          "width": 2
+        },
+        {
+          "op": "add_arrow",
+          "from": "blades",
+          "to": "whole",
+          "fromSide": "bottom",
+          "toSide": "top",
+          "endHead": "arrow",
+          "color": "#475569",
+          "width": 2
+        },
+        {
+          "op": "add",
+          "key": "sentence",
+          "x": 420,
+          "y": 500,
+          "width": 970,
+          "height": 96,
+          "fill": "#0F172A",
+          "stroke": "none",
+          "corners": 16,
+          "color": "#FFFFFF",
+          "text": " ",
+          "textSize": 22,
+          "align": "left"
+        },
+        {
+          "op": "add",
+          "kind": "note",
+          "x": 0,
+          "y": 610,
+          "width": 260,
+          "height": 150,
+          "text": "At 10 m/s it no longer does the three blades. Bigger battery, or two flights?",
+          "fill": "yellow",
+          "angle": -2,
+          "textSize": 16
+        },
+        {
+          "op": "add",
+          "kind": "text",
+          "x": 420,
+          "y": 630,
+          "width": 970,
+          "height": 30,
+          "text": "Takeoff mass and Time for a blade are read from the page Numbers, by their names alone.",
+          "textSize": 16,
+          "color": "#5B6472",
+          "align": "left"
+        }
+      ]
+    },
+    {
+      "tool": "write_texts",
+      "name": "in words",
+      "texts": [
+        {
+          "id": "sentence",
+          "parts": [
+            "With this wind it flies ",
+            { "input": "= round(Flight time / (1 min))", "shown": 4 },
+            " minutes",
+            ", and sees ",
+            { "input": "= Blades in one flight", "shown": 4 },
+            " blades before it has to land."
+          ]
+        }
+      ]
+    }
+  ]
+}

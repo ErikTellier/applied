@@ -1,0 +1,898 @@
+{
+  "style": { "background": "#F1F0EB", "grid": "none" },
+  "steps": [
+    {
+      "tool": "edit_whiteboard",
+      "name": "page",
+      "changes": [
+        {
+          "op": "add",
+          "kind": "text",
+          "x": 0,
+          "y": -150,
+          "width": 1500,
+          "height": 56,
+          "text": "The idea",
+          "textSize": 42,
+          "color": "#111827",
+          "align": "left",
+          "font": { "weight": 700 }
+        },
+        {
+          "op": "add",
+          "kind": "text",
+          "x": 0,
+          "y": -90,
+          "width": 1500,
+          "height": 30,
+          "text": "A pencil, a few notes, two pictures: where it all started. Press P and draw on it.",
+          "textSize": 18,
+          "color": "#5B6472",
+          "align": "left"
+        },
+        {
+          "op": "add",
+          "x": 0,
+          "y": -40,
+          "width": 1180,
+          "height": 640,
+          "fill": "#FFFFFF",
+          "text": "",
+          "corners": 20,
+          "stroke": { "color": "#DDE1E8", "width": 1 }
+        },
+        {
+          "op": "add",
+          "kind": "text",
+          "x": 60,
+          "y": 520,
+          "width": 300,
+          "height": 40,
+          "text": "four propellers, one eye",
+          "textSize": 28,
+          "color": "#111827",
+          "align": "left",
+          "font": { "family": "Caveat", "weight": 600 }
+        },
+        {
+          "op": "add",
+          "kind": "text",
+          "x": 930,
+          "y": 500,
+          "width": 220,
+          "height": 40,
+          "text": "goes all around",
+          "textSize": 28,
+          "color": "#C2410C",
+          "align": "left",
+          "font": { "family": "Caveat", "weight": 600 }
+        },
+        {
+          "op": "add",
+          "kind": "text",
+          "x": 250,
+          "y": 400,
+          "width": 160,
+          "height": 36,
+          "text": "camera",
+          "textSize": 26,
+          "color": "#C2410C",
+          "align": "left",
+          "font": { "family": "Caveat", "weight": 600 }
+        },
+        {
+          "op": "add",
+          "kind": "text",
+          "x": 60,
+          "y": 628,
+          "width": 620,
+          "height": 44,
+          "text": "Look at a blade without climbing it",
+          "textSize": 30,
+          "color": "#111827",
+          "align": "left",
+          "font": { "weight": 700 }
+        },
+        {
+          "op": "add",
+          "kind": "note",
+          "x": 1240,
+          "y": -40,
+          "width": 230,
+          "height": 170,
+          "text": "A rope team takes 6 hours a turbine. And only when there is no wind.",
+          "fill": "yellow",
+          "angle": -3,
+          "textSize": 17
+        },
+        {
+          "op": "add",
+          "kind": "note",
+          "x": 1500,
+          "y": -20,
+          "width": 230,
+          "height": 170,
+          "text": "What if it flies by itself, and we only look at the photos?",
+          "fill": "green",
+          "angle": 4,
+          "textSize": 17
+        },
+        {
+          "op": "add",
+          "kind": "note",
+          "x": 1250,
+          "y": 160,
+          "width": 230,
+          "height": 170,
+          "text": "It must stay 4 m away: blades are 180 k€ each.",
+          "fill": "pink",
+          "angle": 2,
+          "textSize": 17
+        },
+        {
+          "op": "add",
+          "kind": "note",
+          "x": 1510,
+          "y": 180,
+          "width": 230,
+          "height": 170,
+          "text": "Ask Léa what the insurers want to see.",
+          "fill": "blue",
+          "angle": -2,
+          "textSize": 17
+        },
+        {
+          "op": "add",
+          "kind": "picture",
+          "image": "{turbines}",
+          "x": 1250,
+          "y": 380,
+          "width": 330,
+          "height": 220,
+          "angle": -2,
+          "effects": [{ "kind": "dropShadow", "y": 8, "blur": 20, "color": "#0F172A44" }]
+        },
+        {
+          "op": "add",
+          "kind": "picture",
+          "image": "{blade}",
+          "x": 1540,
+          "y": 430,
+          "width": 270,
+          "height": 180,
+          "angle": 3,
+          "effects": [{ "kind": "dropShadow", "y": 8, "blur": 20, "color": "#0F172A44" }]
+        },
+        {
+          "op": "add",
+          "kind": "text",
+          "x": 1250,
+          "y": 620,
+          "width": 560,
+          "height": 36,
+          "text": "Saint-Brin, one morning of March",
+          "textSize": 26,
+          "color": "#5B6472",
+          "align": "left",
+          "font": { "family": "Caveat", "weight": 600 }
+        },
+        {
+          "op": "add",
+          "key": "mind",
+          "kind": "frame",
+          "x": 0,
+          "y": 800,
+          "width": 900,
+          "height": 560,
+          "text": "",
+          "layout": { "mode": "radial", "gap": 44, "padding": 30 },
+          "fill": "#FFFFFF",
+          "corners": 20,
+          "stroke": { "color": "#DDE1E8", "width": 1 }
+        },
+        {
+          "op": "add",
+          "key": "m-root",
+          "frame": "mind",
+          "width": 190,
+          "height": 76,
+          "shape": "ellipse",
+          "text": "Kestrel",
+          "fill": "#0F172A",
+          "stroke": "none",
+          "color": "#FFFFFF",
+          "textSize": 22,
+          "font": { "weight": 700 }
+        },
+        {
+          "op": "add",
+          "key": "m-why",
+          "frame": "mind",
+          "width": 120,
+          "height": 44,
+          "text": "Why",
+          "corners": 24,
+          "fill": "#C2410C",
+          "stroke": "none",
+          "color": "#FFFFFF",
+          "textSize": 16,
+          "font": { "weight": 600 }
+        },
+        {
+          "op": "add",
+          "key": "m-safe",
+          "frame": "mind",
+          "width": 150,
+          "height": 48,
+          "text": "Nobody on ropes",
+          "corners": 10,
+          "fill": "#FFEDD5",
+          "stroke": "none",
+          "color": "#111827",
+          "textSize": 14,
+          "font": { "weight": 400 }
+        },
+        {
+          "op": "add",
+          "key": "m-stop",
+          "frame": "mind",
+          "width": 150,
+          "height": 48,
+          "text": "Turbine stopped\n20 min, not 6 h",
+          "corners": 10,
+          "fill": "#FFEDD5",
+          "stroke": "none",
+          "color": "#111827",
+          "textSize": 14,
+          "font": { "weight": 400 }
+        },
+        {
+          "op": "add",
+          "key": "m-how",
+          "frame": "mind",
+          "width": 120,
+          "height": 44,
+          "text": "How",
+          "corners": 24,
+          "fill": "#0E7490",
+          "stroke": "none",
+          "color": "#FFFFFF",
+          "textSize": 16,
+          "font": { "weight": 600 }
+        },
+        {
+          "op": "add",
+          "key": "m-cam",
+          "frame": "mind",
+          "width": 150,
+          "height": 48,
+          "text": "4K camera",
+          "corners": 10,
+          "fill": "#CFFAFE",
+          "stroke": "none",
+          "color": "#111827",
+          "textSize": 14,
+          "font": { "weight": 400 }
+        },
+        {
+          "op": "add",
+          "key": "m-near",
+          "frame": "mind",
+          "width": 150,
+          "height": 48,
+          "text": "Stays 4 m away",
+          "corners": 10,
+          "fill": "#CFFAFE",
+          "stroke": "none",
+          "color": "#111827",
+          "textSize": 14,
+          "font": { "weight": 400 }
+        },
+        {
+          "op": "add",
+          "key": "m-who",
+          "frame": "mind",
+          "width": 120,
+          "height": 44,
+          "text": "For whom",
+          "corners": 24,
+          "fill": "#16A34A",
+          "stroke": "none",
+          "color": "#FFFFFF",
+          "textSize": 16,
+          "font": { "weight": 600 }
+        },
+        {
+          "op": "add",
+          "key": "m-park",
+          "frame": "mind",
+          "width": 150,
+          "height": 48,
+          "text": "Wind parks",
+          "corners": 10,
+          "fill": "#DCFCE7",
+          "stroke": "none",
+          "color": "#111827",
+          "textSize": 14,
+          "font": { "weight": 400 }
+        },
+        {
+          "op": "add",
+          "key": "m-work",
+          "frame": "mind",
+          "width": 150,
+          "height": 48,
+          "text": "Their workshops",
+          "corners": 10,
+          "fill": "#DCFCE7",
+          "stroke": "none",
+          "color": "#111827",
+          "textSize": 14,
+          "font": { "weight": 400 }
+        },
+        {
+          "op": "add",
+          "key": "m-price",
+          "frame": "mind",
+          "width": 120,
+          "height": 44,
+          "text": "Price",
+          "corners": 24,
+          "fill": "#4F46E5",
+          "stroke": "none",
+          "color": "#FFFFFF",
+          "textSize": 16,
+          "font": { "weight": 600 }
+        },
+        {
+          "op": "add",
+          "key": "m-fly",
+          "frame": "mind",
+          "width": 150,
+          "height": 48,
+          "text": "A price a turbine",
+          "corners": 10,
+          "fill": "#EDE9FE",
+          "stroke": "none",
+          "color": "#111827",
+          "textSize": 14,
+          "font": { "weight": 400 }
+        },
+        {
+          "op": "add_arrow",
+          "from": "m-root",
+          "to": "m-why",
+          "route": "curved",
+          "endHead": "none",
+          "color": "#C2410C",
+          "width": 3
+        },
+        {
+          "op": "add_arrow",
+          "from": "m-why",
+          "to": "m-safe",
+          "route": "curved",
+          "endHead": "none",
+          "color": "#C2410C",
+          "width": 2
+        },
+        {
+          "op": "add_arrow",
+          "from": "m-why",
+          "to": "m-stop",
+          "route": "curved",
+          "endHead": "none",
+          "color": "#C2410C",
+          "width": 2
+        },
+        {
+          "op": "add_arrow",
+          "from": "m-root",
+          "to": "m-how",
+          "route": "curved",
+          "endHead": "none",
+          "color": "#0E7490",
+          "width": 3
+        },
+        {
+          "op": "add_arrow",
+          "from": "m-how",
+          "to": "m-cam",
+          "route": "curved",
+          "endHead": "none",
+          "color": "#0E7490",
+          "width": 2
+        },
+        {
+          "op": "add_arrow",
+          "from": "m-how",
+          "to": "m-near",
+          "route": "curved",
+          "endHead": "none",
+          "color": "#0E7490",
+          "width": 2
+        },
+        {
+          "op": "add_arrow",
+          "from": "m-root",
+          "to": "m-who",
+          "route": "curved",
+          "endHead": "none",
+          "color": "#16A34A",
+          "width": 3
+        },
+        {
+          "op": "add_arrow",
+          "from": "m-who",
+          "to": "m-park",
+          "route": "curved",
+          "endHead": "none",
+          "color": "#16A34A",
+          "width": 2
+        },
+        {
+          "op": "add_arrow",
+          "from": "m-who",
+          "to": "m-work",
+          "route": "curved",
+          "endHead": "none",
+          "color": "#16A34A",
+          "width": 2
+        },
+        {
+          "op": "add_arrow",
+          "from": "m-root",
+          "to": "m-price",
+          "route": "curved",
+          "endHead": "none",
+          "color": "#4F46E5",
+          "width": 3
+        },
+        {
+          "op": "add_arrow",
+          "from": "m-price",
+          "to": "m-fly",
+          "route": "curved",
+          "endHead": "none",
+          "color": "#4F46E5",
+          "width": 2
+        },
+        {
+          "op": "add",
+          "kind": "text",
+          "x": 1010,
+          "y": 800,
+          "width": 600,
+          "height": 36,
+          "text": "What we believe",
+          "textSize": 26,
+          "color": "#111827",
+          "align": "left",
+          "font": { "weight": 700 }
+        },
+        {
+          "op": "add",
+          "x": 1010,
+          "y": 850,
+          "width": 56,
+          "height": 56,
+          "shape": "ellipse",
+          "fill": "#0E7490",
+          "stroke": "none",
+          "text": "1",
+          "color": "#FFFFFF",
+          "textSize": 20,
+          "font": { "weight": 700 }
+        },
+        {
+          "op": "add",
+          "kind": "text",
+          "x": 1084,
+          "y": 848,
+          "width": 780,
+          "height": 32,
+          "text": "A fault found early costs ten times less",
+          "textSize": 20,
+          "color": "#111827",
+          "align": "left",
+          "font": { "weight": 600 }
+        },
+        {
+          "op": "add",
+          "kind": "text",
+          "x": 1084,
+          "y": 880,
+          "width": 780,
+          "height": 28,
+          "text": "A crack of 12 cm is a repair; one of a metre is a new blade.",
+          "textSize": 16,
+          "color": "#5B6472",
+          "align": "left"
+        },
+        {
+          "op": "add",
+          "x": 1010,
+          "y": 980,
+          "width": 56,
+          "height": 56,
+          "shape": "ellipse",
+          "fill": "#0E7490",
+          "stroke": "none",
+          "text": "2",
+          "color": "#FFFFFF",
+          "textSize": 20,
+          "font": { "weight": 700 }
+        },
+        {
+          "op": "add",
+          "kind": "text",
+          "x": 1084,
+          "y": 978,
+          "width": 780,
+          "height": 32,
+          "text": "The photos are the product",
+          "textSize": 20,
+          "color": "#111827",
+          "align": "left",
+          "font": { "weight": 600 }
+        },
+        {
+          "op": "add",
+          "kind": "text",
+          "x": 1084,
+          "y": 1010,
+          "width": 780,
+          "height": 28,
+          "text": "The drone is only the way to get them, always from the same place.",
+          "textSize": 16,
+          "color": "#5B6472",
+          "align": "left"
+        },
+        {
+          "op": "add",
+          "x": 1010,
+          "y": 1110,
+          "width": 56,
+          "height": 56,
+          "shape": "ellipse",
+          "fill": "#0E7490",
+          "stroke": "none",
+          "text": "3",
+          "color": "#FFFFFF",
+          "textSize": 20,
+          "font": { "weight": 700 }
+        },
+        {
+          "op": "add",
+          "kind": "text",
+          "x": 1084,
+          "y": 1108,
+          "width": 780,
+          "height": 32,
+          "text": "It must be boring to use",
+          "textSize": 20,
+          "color": "#111827",
+          "align": "left",
+          "font": { "weight": 600 }
+        },
+        {
+          "op": "add",
+          "kind": "text",
+          "x": 1084,
+          "y": 1140,
+          "width": 780,
+          "height": 28,
+          "text": "One person, one case, twenty minutes.",
+          "textSize": 16,
+          "color": "#5B6472",
+          "align": "left"
+        }
+      ]
+    },
+    {
+      "tool": "draw_strokes",
+      "name": "pencil",
+      "strokes": [
+        {
+          "points": [
+            [385.40951636928514, 267.825778865812],
+            [373.7526709110058, 289.2805573996045],
+            [350.3060171543334, 301.9190477238951],
+            [325.5179874472545, 308.7087347856304],
+            [300.70087978700406, 301.9522040892989],
+            [283.7310525847142, 281.84833525294385],
+            [270.47572781852125, 258.3528615008971],
+            [275.43729932850255, 232.32089281087335],
+            [288.2531005748075, 209.70778467420106],
+            [308.04045542153943, 197.97538375782432],
+            [334.23237477899096, 192.8022243174533],
+            [359.23359398834754, 197.8079308891944],
+            [379.1454997131214, 217.33925278484776],
+            [385.0681804459547, 241.74337867239691],
+            [386.97465669317006, 267.3018470157863],
+            [372.58310248062855, 290.95809189837644]
+          ],
+          "width": 1,
+          "color": "#111827"
+        },
+        {
+          "points": [
+            [351.01740276076333, 256.76150232841144],
+            [343.5751777188954, 267.5227224180787],
+            [330.29911230063306, 271.14709757766775],
+            [317.0286863538459, 268.2515177678919],
+            [308.98944445495863, 257.3406384124071],
+            [309.7185864773652, 243.65511333351725],
+            [316.3204260091089, 232.88973016950817],
+            [329.6932670800688, 227.3105327760063],
+            [342.457599333864, 231.65230801965072],
+            [351.6255251951335, 243.16652958657107],
+            [350.3059885584063, 256.42988617920605],
+            [343.26976424966847, 268.31017391291596]
+          ],
+          "width": 0,
+          "color": "#5B6472"
+        },
+        {
+          "points": [
+            [286, 210],
+            [240, 168],
+            [190, 126]
+          ],
+          "width": 2,
+          "color": "#111827"
+        },
+        {
+          "points": [
+            [203.49874296382467, 53.22023888900593],
+            [224.7868768146249, 75.73911137367995],
+            [228.61090690894014, 101.96853067163845],
+            [230.00398487450286, 129.44749058833395],
+            [213.89275983939547, 154.19237023799548],
+            [189.0317582467604, 164.95111936837503],
+            [162.09889788683017, 167.34142140207848],
+            [137.1412026460789, 162.2217126313779],
+            [118.33007448409113, 141.3008212756733],
+            [105.36082301541376, 114.04695502018645],
+            [114.15013410558225, 87.23992979063677],
+            [126.22967501869968, 61.54326133051481],
+            [149.47568940104532, 49.22166768247786],
+            [177.16840205454602, 49.51956069408246],
+            [204.68153242057403, 55.21366651550415],
+            [222.9693777307132, 74.01469163602037]
+          ],
+          "width": 0,
+          "color": "#2563EB"
+        },
+        {
+          "points": [
+            [118, 90],
+            [170, 110],
+            [220, 128]
+          ],
+          "width": 1,
+          "color": "#2563EB"
+        },
+        {
+          "points": [
+            [374, 210],
+            [420, 168],
+            [470, 126]
+          ],
+          "width": 2,
+          "color": "#111827"
+        },
+        {
+          "points": [
+            [523.4987429638247, 162.77976111099406],
+            [497.8264093347322, 169.14273853067925],
+            [471.08590690424955, 163.8801326539017],
+            [445.33553719154764, 153.10466068933218],
+            [431.0327510531514, 129.96470189091926],
+            [431.0244728485054, 101.85293281578802],
+            [434.6902545394632, 76.68954461666128],
+            [457.1412026460789, 53.77828736862212],
+            [482.6188530740508, 44.88631978803536],
+            [510.85945220091224, 51.9763960845695],
+            [531.5723099610047, 64.34100321324443],
+            [548.8027651735911, 85.90958960446997],
+            [553.6006416906015, 114.34428895760009],
+            [540.1806567383628, 138.85617335114674],
+            [524.6815324205741, 160.78633348449583],
+            [497.56677614110595, 172.4109605055333]
+          ],
+          "width": 0,
+          "color": "#2563EB"
+        },
+        {
+          "points": [
+            [438, 90],
+            [490, 110],
+            [540, 128]
+          ],
+          "width": 1,
+          "color": "#2563EB"
+        },
+        {
+          "points": [
+            [374, 290],
+            [420, 332],
+            [470, 374]
+          ],
+          "width": 2,
+          "color": "#111827"
+        },
+        {
+          "points": [
+            [523.4987429638247, 446.77976111099406],
+            [497.8264093347322, 453.14273853067925],
+            [471.08590690424955, 447.88013265390174],
+            [445.33553719154764, 437.10466068933215],
+            [431.0327510531514, 413.9647018909193],
+            [431.0244728485054, 385.852932815788],
+            [434.6902545394632, 360.6895446166613],
+            [457.1412026460789, 337.7782873686221],
+            [482.6188530740508, 328.88631978803534],
+            [510.85945220091224, 335.9763960845695],
+            [531.5723099610047, 348.34100321324445],
+            [548.8027651735911, 369.90958960446994],
+            [553.6006416906015, 398.3442889576001],
+            [540.1806567383628, 422.8561733511467],
+            [524.6815324205741, 444.78633348449586],
+            [497.56677614110595, 456.4109605055333]
+          ],
+          "width": 0,
+          "color": "#2563EB"
+        },
+        {
+          "points": [
+            [438, 374],
+            [490, 394],
+            [540, 412]
+          ],
+          "width": 1,
+          "color": "#2563EB"
+        },
+        {
+          "points": [
+            [286, 290],
+            [240, 332],
+            [190, 374]
+          ],
+          "width": 2,
+          "color": "#111827"
+        },
+        {
+          "points": [
+            [203.49874296382467, 337.22023888900594],
+            [224.7868768146249, 359.73911137368],
+            [228.61090690894014, 385.96853067163846],
+            [230.00398487450286, 413.44749058833395],
+            [213.89275983939547, 438.1923702379955],
+            [189.0317582467604, 448.95111936837503],
+            [162.09889788683017, 451.3414214020785],
+            [137.1412026460789, 446.2217126313779],
+            [118.33007448409113, 425.3008212756733],
+            [105.36082301541376, 398.04695502018643],
+            [114.15013410558225, 371.2399297906368],
+            [126.22967501869968, 345.54326133051484],
+            [149.47568940104532, 333.22166768247786],
+            [177.16840205454602, 333.51956069408243],
+            [204.68153242057403, 339.21366651550414],
+            [222.9693777307132, 358.01469163602036]
+          ],
+          "width": 0,
+          "color": "#2563EB"
+        },
+        {
+          "points": [
+            [118, 374],
+            [170, 394],
+            [220, 412]
+          ],
+          "width": 1,
+          "color": "#2563EB"
+        },
+        {
+          "points": [
+            [860, 470],
+            [866, 330],
+            [868, 170]
+          ],
+          "width": 2,
+          "color": "#111827"
+        },
+        {
+          "points": [
+            [868, 168],
+            [900, 90],
+            [936, 14]
+          ],
+          "width": 1,
+          "color": "#111827"
+        },
+        {
+          "points": [
+            [868, 168],
+            [944, 206],
+            [1010, 252]
+          ],
+          "width": 1,
+          "color": "#111827"
+        },
+        {
+          "points": [
+            [868, 168],
+            [790, 182],
+            [712, 206]
+          ],
+          "width": 1,
+          "color": "#111827"
+        },
+        {
+          "points": [
+            [770, 420],
+            [700, 330],
+            [690, 230],
+            [740, 120],
+            [840, 40],
+            [960, 30],
+            [1050, 110],
+            [1060, 230],
+            [990, 330]
+          ],
+          "width": 0,
+          "color": "#C2410C"
+        },
+        {
+          "points": [
+            [972, 318],
+            [988, 334],
+            [1006, 322]
+          ],
+          "width": 0,
+          "color": "#C2410C"
+        },
+        {
+          "points": [
+            [600, 545],
+            [760, 548],
+            [1000, 541],
+            [1130, 546]
+          ],
+          "width": 1,
+          "color": "#5B6472"
+        },
+        {
+          "points": [
+            [320, 310],
+            [316, 360],
+            [300, 404]
+          ],
+          "width": 1,
+          "color": "#C2410C"
+        },
+        {
+          "points": [
+            [296, 392],
+            [299, 406],
+            [311, 400]
+          ],
+          "width": 1,
+          "color": "#C2410C"
+        },
+        {
+          "points": [
+            [62, 652],
+            [180, 648],
+            [330, 655],
+            [602, 649]
+          ],
+          "width": 2,
+          "color": "#FACC15",
+          "highlighter": true
+        }
+      ]
+    }
+  ]
+}

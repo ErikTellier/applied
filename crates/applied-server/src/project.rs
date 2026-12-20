@@ -11,7 +11,7 @@
 
 use std::path::{Path, PathBuf};
 
-use applied_contracts::brick::inside_at;
+use applied_contracts::brick::{Bricks, inside_at};
 use applied_contracts::fold::{fold, fold_into};
 use applied_contracts::rich_text::rich_plain;
 use rusqlite::Connection;
@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 
 use crate::agents::{AgentLink, AgentMode};
 use crate::db::DbError;
-use crate::diagrams::welcome_board;
+use crate::gallery::draw_new_project;
 use crate::store::{replace_bricks, write_title};
 
 /// ProjectAction
@@ -121,15 +121,14 @@ pub fn project_name(path: &Path) -> String {
 ///
 /// Args:    connection: a new project's file, migrated; name: the project's (its file's)
 /// Returns: once it holds the board of a new project: named `name`, its first page "Welcome",
-///          showing how the notebook works (diagrams.rs, welcome_board)
+///          showing how the notebook works (gallery/new-project.json)
 /// Purpose: a new project opens on how to use it rather than on an empty page
 pub fn write_new_project(connection: &mut Connection, name: &str) -> Result<(), DbError> {
-    let welcome = welcome_board();
-    replace_bricks(connection, &welcome.bricks, &welcome.arrows, &mut |_, _| {})?;
+    replace_bricks(connection, &Bricks::default(), &[], &mut |_, _| {})?;
     write_title(connection, name)?;
     connection.execute("UPDATE page SET title = 'Welcome' WHERE region = 0", [])?;
 
-    Ok(())
+    draw_new_project(connection)
 }
 
 /// check_project_file

@@ -1,0 +1,1236 @@
+{
+  "style": { "background": "#F4F5F8", "grid": "none" },
+  "steps": [
+    {
+      "tool": "check_sheet",
+      "name": "sheet",
+      "title": "Layouts",
+      "lead": "Select several objects and press Shift+A: a frame that arranges what it holds. A double click goes one level in.",
+      "groups": [
+        {
+          "title": "Rows, columns and grids",
+          "column": 0,
+          "columns": 3,
+          "cell": [290, 170],
+          "samples": [
+            {
+              "name": "Column",
+              "try": "Double-click box 3 to take it alone, then drag it above box 1.",
+              "see": "The others make room where it will land.",
+              "draw": [
+                {
+                  "op": "add",
+                  "key": "col",
+                  "x": 0,
+                  "y": 0,
+                  "width": 140,
+                  "height": 160,
+                  "layout": { "mode": "column", "gap": 8, "padding": 12 },
+                  "text": "",
+                  "kind": "frame",
+                  "fill": "#F8FAFC",
+                  "stroke": { "color": "#94A3B8", "width": 1.5 },
+                  "corners": 12,
+                  "color": "#111827"
+                },
+                {
+                  "op": "add",
+                  "frame": "col",
+                  "width": 110,
+                  "height": 34,
+                  "fill": "#DBEAFE",
+                  "corners": 8,
+                  "text": "1",
+                  "color": "#111827"
+                },
+                {
+                  "op": "add",
+                  "frame": "col",
+                  "width": 110,
+                  "height": 34,
+                  "fill": "#DCFCE7",
+                  "corners": 8,
+                  "text": "2",
+                  "color": "#111827"
+                },
+                {
+                  "op": "add",
+                  "frame": "col",
+                  "width": 110,
+                  "height": 34,
+                  "fill": "#FEF3C7",
+                  "corners": 8,
+                  "text": "3",
+                  "color": "#111827"
+                }
+              ]
+            },
+            {
+              "name": "Row",
+              "try": "Ctrl+click box 2, then press Ctrl+→.",
+              "see": "A new box after it; the frame grows.",
+              "draw": [
+                {
+                  "op": "add",
+                  "key": "row",
+                  "x": 0,
+                  "y": 0,
+                  "width": 280,
+                  "height": 70,
+                  "layout": { "mode": "row", "gap": 10, "padding": 14 },
+                  "text": "",
+                  "kind": "frame",
+                  "fill": "#F8FAFC",
+                  "stroke": { "color": "#94A3B8", "width": 1.5 },
+                  "corners": 12,
+                  "color": "#111827"
+                },
+                {
+                  "op": "add",
+                  "frame": "row",
+                  "width": 70,
+                  "height": 34,
+                  "fill": "#DBEAFE",
+                  "corners": 8,
+                  "text": "1",
+                  "color": "#111827"
+                },
+                {
+                  "op": "add",
+                  "frame": "row",
+                  "width": 70,
+                  "height": 34,
+                  "fill": "#DCFCE7",
+                  "corners": 8,
+                  "text": "2",
+                  "color": "#111827"
+                },
+                {
+                  "op": "add",
+                  "frame": "row",
+                  "width": 70,
+                  "height": 34,
+                  "fill": "#FEF3C7",
+                  "corners": 8,
+                  "text": "3",
+                  "color": "#111827"
+                }
+              ]
+            },
+            {
+              "name": "A row that wraps",
+              "try": "Drag the right side of the frame in.",
+              "see": "Boxes go to the next line, the frame gets taller.",
+              "draw": [
+                {
+                  "op": "add",
+                  "key": "wrap",
+                  "x": 0,
+                  "y": 0,
+                  "width": 280,
+                  "height": 130,
+                  "layout": { "mode": "row", "wrap": true, "gap": 8, "lineGap": 8, "padding": 12 },
+                  "text": "",
+                  "kind": "frame",
+                  "fill": "#F8FAFC",
+                  "stroke": { "color": "#94A3B8", "width": 1.5 },
+                  "corners": 12,
+                  "color": "#111827",
+                  "sizing": { "width": "fixed", "height": "hug" }
+                },
+                {
+                  "op": "add",
+                  "frame": "wrap",
+                  "width": 74,
+                  "height": 34,
+                  "fill": "#DBEAFE",
+                  "corners": 8,
+                  "text": "1",
+                  "color": "#111827"
+                },
+                {
+                  "op": "add",
+                  "frame": "wrap",
+                  "width": 74,
+                  "height": 34,
+                  "fill": "#DCFCE7",
+                  "corners": 8,
+                  "text": "2",
+                  "color": "#111827"
+                },
+                {
+                  "op": "add",
+                  "frame": "wrap",
+                  "width": 74,
+                  "height": 34,
+                  "fill": "#FEF3C7",
+                  "corners": 8,
+                  "text": "3",
+                  "color": "#111827"
+                },
+                {
+                  "op": "add",
+                  "frame": "wrap",
+                  "width": 74,
+                  "height": 34,
+                  "fill": "#FCE7F3",
+                  "corners": 8,
+                  "text": "4",
+                  "color": "#111827"
+                },
+                {
+                  "op": "add",
+                  "frame": "wrap",
+                  "width": 74,
+                  "height": 34,
+                  "fill": "#EDE9FE",
+                  "corners": 8,
+                  "text": "5",
+                  "color": "#111827"
+                },
+                {
+                  "op": "add",
+                  "frame": "wrap",
+                  "width": 74,
+                  "height": 34,
+                  "fill": "#FFE8D6",
+                  "corners": 8,
+                  "text": "6",
+                  "color": "#111827"
+                },
+                {
+                  "op": "add",
+                  "frame": "wrap",
+                  "width": 74,
+                  "height": 34,
+                  "fill": "#DBEAFE",
+                  "corners": 8,
+                  "text": "7",
+                  "color": "#111827"
+                }
+              ]
+            },
+            {
+              "name": "Space between",
+              "try": "Change where the children are packed.",
+              "see": "Start, middle, end, or spread out.",
+              "draw": [
+                {
+                  "op": "add",
+                  "key": "btw",
+                  "x": 0,
+                  "y": 0,
+                  "width": 280,
+                  "height": 70,
+                  "layout": { "mode": "row", "justify": "between", "padding": 14 },
+                  "text": "",
+                  "kind": "frame",
+                  "fill": "#F8FAFC",
+                  "stroke": { "color": "#94A3B8", "width": 1.5 },
+                  "corners": 12,
+                  "color": "#111827",
+                  "sizing": { "width": "fixed", "height": "fixed" }
+                },
+                {
+                  "op": "add",
+                  "frame": "btw",
+                  "width": 60,
+                  "height": 34,
+                  "fill": "#DBEAFE",
+                  "corners": 8,
+                  "text": "1",
+                  "color": "#111827"
+                },
+                {
+                  "op": "add",
+                  "frame": "btw",
+                  "width": 60,
+                  "height": 34,
+                  "fill": "#DCFCE7",
+                  "corners": 8,
+                  "text": "2",
+                  "color": "#111827"
+                },
+                {
+                  "op": "add",
+                  "frame": "btw",
+                  "width": 60,
+                  "height": 34,
+                  "fill": "#FEF3C7",
+                  "corners": 8,
+                  "text": "3",
+                  "color": "#111827"
+                }
+              ]
+            },
+            {
+              "name": "Grid",
+              "draw": [
+                {
+                  "op": "add",
+                  "key": "grid",
+                  "x": 0,
+                  "y": 0,
+                  "width": 280,
+                  "height": 150,
+                  "layout": { "mode": "grid", "columns": 3, "gap": 8, "padding": 12 },
+                  "text": "",
+                  "kind": "frame",
+                  "fill": "#F8FAFC",
+                  "stroke": { "color": "#94A3B8", "width": 1.5 },
+                  "corners": 12,
+                  "color": "#111827",
+                  "sizing": { "width": "fixed", "height": "fixed" }
+                },
+                {
+                  "op": "add",
+                  "frame": "grid",
+                  "width": 70,
+                  "height": 34,
+                  "fill": "#DBEAFE",
+                  "corners": 8,
+                  "text": "1",
+                  "color": "#111827",
+                  "sizing": { "width": "fill" }
+                },
+                {
+                  "op": "add",
+                  "frame": "grid",
+                  "width": 70,
+                  "height": 34,
+                  "fill": "#DCFCE7",
+                  "corners": 8,
+                  "text": "2",
+                  "color": "#111827",
+                  "sizing": { "width": "fill" }
+                },
+                {
+                  "op": "add",
+                  "frame": "grid",
+                  "width": 70,
+                  "height": 34,
+                  "fill": "#FEF3C7",
+                  "corners": 8,
+                  "text": "3",
+                  "color": "#111827",
+                  "sizing": { "width": "fill" }
+                },
+                {
+                  "op": "add",
+                  "frame": "grid",
+                  "width": 70,
+                  "height": 34,
+                  "fill": "#FCE7F3",
+                  "corners": 8,
+                  "text": "4",
+                  "color": "#111827",
+                  "sizing": { "width": "fill" }
+                },
+                {
+                  "op": "add",
+                  "frame": "grid",
+                  "width": 70,
+                  "height": 34,
+                  "fill": "#EDE9FE",
+                  "corners": 8,
+                  "text": "5",
+                  "color": "#111827",
+                  "sizing": { "width": "fill" }
+                },
+                {
+                  "op": "add",
+                  "frame": "grid",
+                  "width": 70,
+                  "height": 34,
+                  "fill": "#FFE8D6",
+                  "corners": 8,
+                  "text": "6",
+                  "color": "#111827",
+                  "sizing": { "width": "fill" }
+                }
+              ]
+            },
+            {
+              "name": "Cells that span",
+              "draw": [
+                {
+                  "op": "add",
+                  "key": "span",
+                  "x": 0,
+                  "y": 0,
+                  "width": 280,
+                  "height": 170,
+                  "layout": { "mode": "grid", "columns": 3, "gap": 8, "padding": 12 },
+                  "text": "",
+                  "kind": "frame",
+                  "fill": "#F8FAFC",
+                  "stroke": { "color": "#94A3B8", "width": 1.5 },
+                  "corners": 12,
+                  "color": "#111827",
+                  "sizing": { "width": "fixed", "height": "fixed" }
+                },
+                {
+                  "op": "add",
+                  "frame": "span",
+                  "width": 80,
+                  "height": 38,
+                  "fill": "#DBEAFE",
+                  "text": "Two columns",
+                  "corners": 8,
+                  "color": "#111827",
+                  "columnSpan": 2,
+                  "sizing": { "width": "fill" }
+                },
+                {
+                  "op": "add",
+                  "frame": "span",
+                  "width": 80,
+                  "height": 84,
+                  "fill": "#FCE7F3",
+                  "text": "Two rows",
+                  "corners": 8,
+                  "color": "#111827",
+                  "rowSpan": 2,
+                  "sizing": { "width": "fill", "height": "fill" }
+                },
+                {
+                  "op": "add",
+                  "frame": "span",
+                  "width": 80,
+                  "height": 38,
+                  "fill": "#DCFCE7",
+                  "text": "3",
+                  "corners": 8,
+                  "color": "#111827",
+                  "sizing": { "width": "fill" }
+                },
+                {
+                  "op": "add",
+                  "frame": "span",
+                  "width": 80,
+                  "height": 38,
+                  "fill": "#FEF3C7",
+                  "text": "4",
+                  "corners": 8,
+                  "color": "#111827",
+                  "sizing": { "width": "fill" }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "How wide, how tall",
+          "column": 0,
+          "columns": 3,
+          "cell": [290, 140],
+          "samples": [
+            {
+              "name": "Fill its frame",
+              "try": "Make the frame wider.",
+              "see": "The green box takes the new room, the blue one does not.",
+              "draw": [
+                {
+                  "op": "add",
+                  "key": "fill",
+                  "x": 0,
+                  "y": 0,
+                  "width": 270,
+                  "height": 110,
+                  "layout": { "mode": "row", "gap": 10, "padding": 14 },
+                  "text": "",
+                  "kind": "frame",
+                  "fill": "#F8FAFC",
+                  "stroke": { "color": "#94A3B8", "width": 1.5 },
+                  "corners": 12,
+                  "color": "#111827",
+                  "sizing": { "width": "fixed", "height": "fixed" }
+                },
+                {
+                  "op": "add",
+                  "frame": "fill",
+                  "width": 70,
+                  "height": 82,
+                  "fill": "#DBEAFE",
+                  "text": "Fixed",
+                  "corners": 8,
+                  "color": "#111827"
+                },
+                {
+                  "op": "add",
+                  "frame": "fill",
+                  "width": 70,
+                  "height": 82,
+                  "fill": "#DCFCE7",
+                  "text": "Fills what is left",
+                  "corners": 8,
+                  "color": "#111827",
+                  "sizing": { "width": "fill", "height": "fill" }
+                }
+              ]
+            },
+            {
+              "name": "Hug its contents",
+              "try": "Write a longer text in it.",
+              "see": "The frame follows its words: a button.",
+              "draw": [
+                {
+                  "op": "add",
+                  "key": "hug",
+                  "x": 0,
+                  "y": 0,
+                  "width": 120,
+                  "height": 50,
+                  "layout": { "mode": "row", "gap": 8, "padding": 14 },
+                  "text": "",
+                  "kind": "frame",
+                  "fill": "#F8FAFC",
+                  "stroke": { "color": "#94A3B8", "width": 1.5 },
+                  "corners": 12,
+                  "color": "#111827",
+                  "sizing": { "width": "hug", "height": "hug" }
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "frame": "hug",
+                  "width": 120,
+                  "height": 26,
+                  "text": "Start the flight",
+                  "textSize": 16,
+                  "color": "#111827"
+                }
+              ]
+            },
+            {
+              "name": "Never over",
+              "draw": [
+                {
+                  "op": "add",
+                  "key": "most",
+                  "x": 0,
+                  "y": 0,
+                  "width": 270,
+                  "height": 120,
+                  "layout": { "mode": "column", "gap": 10, "padding": 14 },
+                  "text": "",
+                  "kind": "frame",
+                  "fill": "#F8FAFC",
+                  "stroke": { "color": "#94A3B8", "width": 1.5 },
+                  "corners": 12,
+                  "color": "#111827",
+                  "sizing": { "width": "fixed", "height": "fixed" }
+                },
+                {
+                  "op": "add",
+                  "frame": "most",
+                  "width": 70,
+                  "height": 40,
+                  "fill": "#FEF3C7",
+                  "text": "150 at most",
+                  "corners": 8,
+                  "color": "#111827",
+                  "maxWidth": 150,
+                  "sizing": { "width": "fill" }
+                },
+                {
+                  "op": "add",
+                  "frame": "most",
+                  "width": 70,
+                  "height": 40,
+                  "fill": "#FCE7F3",
+                  "text": "No limit",
+                  "corners": 8,
+                  "color": "#111827",
+                  "sizing": { "width": "fill" }
+                }
+              ]
+            },
+            {
+              "name": "One apart from the others",
+              "draw": [
+                {
+                  "op": "add",
+                  "key": "self",
+                  "x": 0,
+                  "y": 0,
+                  "width": 270,
+                  "height": 120,
+                  "layout": { "mode": "row", "gap": 10, "padding": 14, "align": "start" },
+                  "text": "",
+                  "kind": "frame",
+                  "fill": "#F8FAFC",
+                  "stroke": { "color": "#94A3B8", "width": 1.5 },
+                  "corners": 12,
+                  "color": "#111827",
+                  "sizing": { "width": "fixed", "height": "fixed" }
+                },
+                {
+                  "op": "add",
+                  "frame": "self",
+                  "width": 70,
+                  "height": 34,
+                  "fill": "#DBEAFE",
+                  "corners": 8,
+                  "text": "1",
+                  "color": "#111827"
+                },
+                {
+                  "op": "add",
+                  "frame": "self",
+                  "width": 70,
+                  "height": 34,
+                  "fill": "#DCFCE7",
+                  "corners": 8,
+                  "text": "2",
+                  "color": "#111827"
+                },
+                {
+                  "op": "add",
+                  "frame": "self",
+                  "width": 80,
+                  "height": 34,
+                  "fill": "#FFE8D6",
+                  "text": "At the end",
+                  "corners": 8,
+                  "color": "#111827",
+                  "alignSelf": "end",
+                  "textSize": 12
+                }
+              ]
+            },
+            {
+              "name": "Frames in frames",
+              "try": "Double-click \"One\" twice to reach it, then drag it to the other column.",
+              "see": "It changes frames: this is how a board of tasks is made.",
+              "draw": [
+                {
+                  "op": "add",
+                  "key": "nest",
+                  "x": 0,
+                  "y": 0,
+                  "width": 280,
+                  "height": 130,
+                  "layout": { "mode": "row", "gap": 10, "padding": 12 },
+                  "text": "",
+                  "kind": "frame",
+                  "fill": "#F8FAFC",
+                  "stroke": { "color": "#94A3B8", "width": 1.5 },
+                  "corners": 12,
+                  "color": "#111827",
+                  "sizing": { "width": "fixed", "height": "fixed" }
+                },
+                {
+                  "op": "add",
+                  "key": "n0",
+                  "kind": "frame",
+                  "frame": "nest",
+                  "width": 120,
+                  "height": 100,
+                  "text": "",
+                  "layout": { "mode": "column", "gap": 6, "padding": 8 },
+                  "fill": "#DBEAFE",
+                  "corners": 10,
+                  "sizing": { "width": "fill", "height": "fill" },
+                  "stroke": "none"
+                },
+                {
+                  "op": "add",
+                  "frame": "n0",
+                  "width": 60,
+                  "height": 28,
+                  "fill": "#FFFFFF",
+                  "text": "One",
+                  "corners": 6,
+                  "color": "#111827",
+                  "sizing": { "width": "fill" },
+                  "textSize": 12
+                },
+                {
+                  "op": "add",
+                  "frame": "n0",
+                  "width": 60,
+                  "height": 28,
+                  "fill": "#FFFFFF",
+                  "text": "Two",
+                  "corners": 6,
+                  "color": "#111827",
+                  "sizing": { "width": "fill" },
+                  "textSize": 12
+                },
+                {
+                  "op": "add",
+                  "key": "n1",
+                  "kind": "frame",
+                  "frame": "nest",
+                  "width": 120,
+                  "height": 100,
+                  "text": "",
+                  "layout": { "mode": "column", "gap": 6, "padding": 8 },
+                  "fill": "#DCFCE7",
+                  "corners": 10,
+                  "sizing": { "width": "fill", "height": "fill" },
+                  "stroke": "none"
+                },
+                {
+                  "op": "add",
+                  "frame": "n1",
+                  "width": 60,
+                  "height": 28,
+                  "fill": "#FFFFFF",
+                  "text": "One",
+                  "corners": 6,
+                  "color": "#111827",
+                  "sizing": { "width": "fill" },
+                  "textSize": 12
+                },
+                {
+                  "op": "add",
+                  "frame": "n1",
+                  "width": 60,
+                  "height": 28,
+                  "fill": "#FFFFFF",
+                  "text": "Two",
+                  "corners": 6,
+                  "color": "#111827",
+                  "sizing": { "width": "fill" },
+                  "textSize": 12
+                }
+              ]
+            },
+            {
+              "name": "Out of the layout",
+              "try": "Make the frame wider.",
+              "see": "The badge stays on its corner.",
+              "draw": [
+                {
+                  "op": "add",
+                  "key": "badge",
+                  "x": 0,
+                  "y": 0,
+                  "width": 250,
+                  "height": 110,
+                  "layout": { "mode": "column", "gap": 8, "padding": 14 },
+                  "text": "",
+                  "kind": "frame",
+                  "fill": "#F8FAFC",
+                  "stroke": { "color": "#94A3B8", "width": 1.5 },
+                  "corners": 12,
+                  "color": "#111827",
+                  "sizing": { "width": "fixed", "height": "fixed" }
+                },
+                {
+                  "op": "add",
+                  "frame": "badge",
+                  "width": 70,
+                  "height": 34,
+                  "fill": "#DBEAFE",
+                  "corners": 8,
+                  "text": "1",
+                  "color": "#111827",
+                  "sizing": { "width": "fill" }
+                },
+                {
+                  "op": "add",
+                  "frame": "badge",
+                  "width": 70,
+                  "height": 34,
+                  "fill": "#DCFCE7",
+                  "corners": 8,
+                  "text": "2",
+                  "color": "#111827",
+                  "sizing": { "width": "fill" }
+                },
+                {
+                  "op": "add",
+                  "frame": "badge",
+                  "width": 28,
+                  "height": 28,
+                  "fill": "#DC2626",
+                  "text": "3",
+                  "corners": 14,
+                  "color": "#FFFFFF",
+                  "x": 234,
+                  "y": -12,
+                  "position": "absolute",
+                  "textSize": 12,
+                  "font": { "weight": 600 },
+                  "pins": { "across": "right", "down": "top" }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "Diagrams that arrange themselves",
+          "column": 1,
+          "columns": 2,
+          "cell": [330, 230],
+          "samples": [
+            {
+              "name": "Tree",
+              "try": "Ctrl+click B, then press Ctrl+↓.",
+              "see": "A new box under it, and the whole tree settles.",
+              "draw": [
+                {
+                  "op": "add",
+                  "key": "t",
+                  "x": 0,
+                  "y": 0,
+                  "width": 300,
+                  "height": 200,
+                  "layout": { "mode": "tree", "gap": 26, "padding": 16, "direction": "down" },
+                  "text": "",
+                  "kind": "frame",
+                  "fill": "#F8FAFC",
+                  "stroke": { "color": "#94A3B8", "width": 1.5 },
+                  "corners": 12,
+                  "color": "#111827"
+                },
+                {
+                  "op": "add",
+                  "key": "tA",
+                  "frame": "t",
+                  "width": 64,
+                  "height": 32,
+                  "fill": "#DBEAFE",
+                  "corners": 8,
+                  "text": "A",
+                  "color": "#111827"
+                },
+                {
+                  "op": "add",
+                  "key": "tB",
+                  "frame": "t",
+                  "width": 64,
+                  "height": 32,
+                  "fill": "#DCFCE7",
+                  "corners": 8,
+                  "text": "B",
+                  "color": "#111827"
+                },
+                {
+                  "op": "add",
+                  "key": "tC",
+                  "frame": "t",
+                  "width": 64,
+                  "height": 32,
+                  "fill": "#FEF3C7",
+                  "corners": 8,
+                  "text": "C",
+                  "color": "#111827"
+                },
+                {
+                  "op": "add",
+                  "key": "tD",
+                  "frame": "t",
+                  "width": 64,
+                  "height": 32,
+                  "fill": "#FCE7F3",
+                  "corners": 8,
+                  "text": "D",
+                  "color": "#111827"
+                },
+                {
+                  "op": "add",
+                  "key": "tE",
+                  "frame": "t",
+                  "width": 64,
+                  "height": 32,
+                  "fill": "#EDE9FE",
+                  "corners": 8,
+                  "text": "E",
+                  "color": "#111827"
+                },
+                {
+                  "op": "add_arrow",
+                  "from": "tA",
+                  "to": "tB",
+                  "endHead": "arrow",
+                  "route": "elbow",
+                  "color": "#5B6472"
+                },
+                {
+                  "op": "add_arrow",
+                  "from": "tA",
+                  "to": "tC",
+                  "endHead": "arrow",
+                  "route": "elbow",
+                  "color": "#5B6472"
+                },
+                {
+                  "op": "add_arrow",
+                  "from": "tB",
+                  "to": "tD",
+                  "endHead": "arrow",
+                  "route": "elbow",
+                  "color": "#5B6472"
+                },
+                {
+                  "op": "add_arrow",
+                  "from": "tB",
+                  "to": "tE",
+                  "endHead": "arrow",
+                  "route": "elbow",
+                  "color": "#5B6472"
+                }
+              ]
+            },
+            {
+              "name": "Layers",
+              "draw": [
+                {
+                  "op": "add",
+                  "key": "l",
+                  "x": 0,
+                  "y": 0,
+                  "width": 300,
+                  "height": 200,
+                  "layout": { "mode": "layers", "gap": 26, "padding": 16, "direction": "right" },
+                  "text": "",
+                  "kind": "frame",
+                  "fill": "#F8FAFC",
+                  "stroke": { "color": "#94A3B8", "width": 1.5 },
+                  "corners": 12,
+                  "color": "#111827"
+                },
+                {
+                  "op": "add",
+                  "key": "lA",
+                  "frame": "l",
+                  "width": 64,
+                  "height": 32,
+                  "fill": "#DBEAFE",
+                  "corners": 8,
+                  "text": "A",
+                  "color": "#111827"
+                },
+                {
+                  "op": "add",
+                  "key": "lB",
+                  "frame": "l",
+                  "width": 64,
+                  "height": 32,
+                  "fill": "#DCFCE7",
+                  "corners": 8,
+                  "text": "B",
+                  "color": "#111827"
+                },
+                {
+                  "op": "add",
+                  "key": "lC",
+                  "frame": "l",
+                  "width": 64,
+                  "height": 32,
+                  "fill": "#FEF3C7",
+                  "corners": 8,
+                  "text": "C",
+                  "color": "#111827"
+                },
+                {
+                  "op": "add",
+                  "key": "lD",
+                  "frame": "l",
+                  "width": 64,
+                  "height": 32,
+                  "fill": "#FCE7F3",
+                  "corners": 8,
+                  "text": "D",
+                  "color": "#111827"
+                },
+                {
+                  "op": "add_arrow",
+                  "from": "lA",
+                  "to": "lB",
+                  "endHead": "arrow",
+                  "route": "elbow",
+                  "color": "#5B6472"
+                },
+                {
+                  "op": "add_arrow",
+                  "from": "lA",
+                  "to": "lC",
+                  "endHead": "arrow",
+                  "route": "elbow",
+                  "color": "#5B6472"
+                },
+                {
+                  "op": "add_arrow",
+                  "from": "lB",
+                  "to": "lD",
+                  "endHead": "arrow",
+                  "route": "elbow",
+                  "color": "#5B6472"
+                },
+                {
+                  "op": "add_arrow",
+                  "from": "lC",
+                  "to": "lD",
+                  "endHead": "arrow",
+                  "route": "elbow",
+                  "color": "#5B6472"
+                }
+              ]
+            },
+            {
+              "name": "Radial",
+              "draw": [
+                {
+                  "op": "add",
+                  "key": "r",
+                  "x": 0,
+                  "y": 0,
+                  "width": 300,
+                  "height": 200,
+                  "layout": { "mode": "radial", "gap": 26, "padding": 16 },
+                  "text": "",
+                  "kind": "frame",
+                  "fill": "#F8FAFC",
+                  "stroke": { "color": "#94A3B8", "width": 1.5 },
+                  "corners": 12,
+                  "color": "#111827"
+                },
+                {
+                  "op": "add",
+                  "key": "rA",
+                  "frame": "r",
+                  "width": 64,
+                  "height": 32,
+                  "fill": "#DBEAFE",
+                  "corners": 8,
+                  "text": "A",
+                  "color": "#111827"
+                },
+                {
+                  "op": "add",
+                  "key": "rB",
+                  "frame": "r",
+                  "width": 64,
+                  "height": 32,
+                  "fill": "#DCFCE7",
+                  "corners": 8,
+                  "text": "B",
+                  "color": "#111827"
+                },
+                {
+                  "op": "add",
+                  "key": "rC",
+                  "frame": "r",
+                  "width": 64,
+                  "height": 32,
+                  "fill": "#FEF3C7",
+                  "corners": 8,
+                  "text": "C",
+                  "color": "#111827"
+                },
+                {
+                  "op": "add",
+                  "key": "rD",
+                  "frame": "r",
+                  "width": 64,
+                  "height": 32,
+                  "fill": "#FCE7F3",
+                  "corners": 8,
+                  "text": "D",
+                  "color": "#111827"
+                },
+                {
+                  "op": "add",
+                  "key": "rE",
+                  "frame": "r",
+                  "width": 64,
+                  "height": 32,
+                  "fill": "#EDE9FE",
+                  "corners": 8,
+                  "text": "E",
+                  "color": "#111827"
+                },
+                {
+                  "op": "add_arrow",
+                  "from": "rA",
+                  "to": "rB",
+                  "endHead": "none",
+                  "route": "curved",
+                  "color": "#5B6472"
+                },
+                {
+                  "op": "add_arrow",
+                  "from": "rA",
+                  "to": "rC",
+                  "endHead": "none",
+                  "route": "curved",
+                  "color": "#5B6472"
+                },
+                {
+                  "op": "add_arrow",
+                  "from": "rA",
+                  "to": "rD",
+                  "endHead": "none",
+                  "route": "curved",
+                  "color": "#5B6472"
+                },
+                {
+                  "op": "add_arrow",
+                  "from": "rA",
+                  "to": "rE",
+                  "endHead": "none",
+                  "route": "curved",
+                  "color": "#5B6472"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "Without a layout",
+          "column": 1,
+          "columns": 2,
+          "cell": [330, 140],
+          "samples": [
+            {
+              "name": "Pins",
+              "try": "Make the frame larger by its corner.",
+              "see": "Green stretches, pink follows its corner, blue stays.",
+              "draw": [
+                {
+                  "op": "add",
+                  "key": "pin",
+                  "x": 0,
+                  "y": 0,
+                  "width": 280,
+                  "height": 130,
+                  "layout": "none",
+                  "text": "",
+                  "kind": "frame",
+                  "fill": "#F8FAFC",
+                  "stroke": { "color": "#94A3B8", "width": 1.5 },
+                  "corners": 12,
+                  "color": "#111827"
+                },
+                {
+                  "op": "add",
+                  "x": 14,
+                  "y": 14,
+                  "width": 60,
+                  "height": 30,
+                  "fill": "#DBEAFE",
+                  "text": "Corner",
+                  "corners": 6,
+                  "textSize": 12
+                },
+                {
+                  "op": "add",
+                  "x": 90,
+                  "y": 14,
+                  "width": 176,
+                  "height": 30,
+                  "fill": "#DCFCE7",
+                  "text": "Stretches",
+                  "corners": 6,
+                  "textSize": 12,
+                  "pins": { "across": "both", "down": "top" }
+                },
+                {
+                  "op": "add",
+                  "x": 206,
+                  "y": 86,
+                  "width": 60,
+                  "height": 30,
+                  "fill": "#FCE7F3",
+                  "text": "Follows",
+                  "corners": 6,
+                  "textSize": 12,
+                  "pins": { "across": "right", "down": "bottom" }
+                }
+              ]
+            },
+            {
+              "name": "Cut to its outline",
+              "try": "Turn off \"Clip content\".",
+              "see": "The blue shape goes past the frame.",
+              "draw": [
+                {
+                  "op": "add",
+                  "key": "clip",
+                  "x": 0,
+                  "y": 0,
+                  "width": 280,
+                  "height": 130,
+                  "layout": "none",
+                  "text": "",
+                  "kind": "frame",
+                  "fill": "#F8FAFC",
+                  "stroke": { "color": "#94A3B8", "width": 1.5 },
+                  "corners": 40,
+                  "color": "#111827",
+                  "clip": true
+                },
+                {
+                  "op": "add",
+                  "frame": "clip",
+                  "x": -30,
+                  "y": 50,
+                  "width": 220,
+                  "height": 140,
+                  "fills": [
+                    {
+                      "gradient": "linear",
+                      "angle": 90,
+                      "stops": [
+                        { "at": 0, "color": "#0EA5E9" },
+                        { "at": 100, "color": "#6366F1" }
+                      ]
+                    }
+                  ],
+                  "angle": -12
+                }
+              ]
+            },
+            {
+              "name": "A plain frame",
+              "try": "Press F, draw a frame around both, drag it by its title.",
+              "see": "What it holds comes along.",
+              "draw": [
+                {
+                  "op": "add",
+                  "key": "plain",
+                  "x": 0,
+                  "y": 0,
+                  "width": 280,
+                  "height": 130,
+                  "layout": "none",
+                  "text": "",
+                  "kind": "frame",
+                  "fill": "#F8FAFC",
+                  "stroke": { "color": "#94A3B8", "width": 1.5 },
+                  "corners": 12,
+                  "color": "#111827"
+                },
+                {
+                  "op": "add",
+                  "x": 20,
+                  "y": 40,
+                  "width": 90,
+                  "height": 50,
+                  "fill": "#EDE9FE",
+                  "text": "One",
+                  "corners": 8
+                },
+                {
+                  "op": "add",
+                  "x": 150,
+                  "y": 50,
+                  "width": 90,
+                  "height": 50,
+                  "fill": "#FFE8D6",
+                  "text": "Two",
+                  "corners": 8
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

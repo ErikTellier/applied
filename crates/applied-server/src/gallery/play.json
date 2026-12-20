@@ -1,0 +1,739 @@
+{
+  "style": { "background": "#E9ECF2", "grid": "none" },
+  "steps": [
+    {
+      "tool": "check_sheet",
+      "name": "sheet",
+      "title": "Play",
+      "lead": "Press Ctrl+Alt+P: the page is played from its first screen, as the thing itself would work. Escape stops.",
+      "groups": [
+        {
+          "title": "The screens played",
+          "column": 0,
+          "columns": 4,
+          "cell": [300, 600],
+          "samples": [
+            {
+              "name": "Menu, played first",
+              "try": "Press Ctrl+Alt+P, then each button.",
+              "see": "Each arrives in its own way: at once, fading, or from a side.",
+              "draw": [
+                {
+                  "op": "add",
+                  "key": "play-menu",
+                  "kind": "frame",
+                  "x": 0,
+                  "y": 0,
+                  "width": 300,
+                  "height": 600,
+                  "text": "Menu",
+                  "corners": 28,
+                  "clip": true,
+                  "fill": "#FFFFFF",
+                  "stroke": { "color": "#D8DEE8", "width": 1 },
+                  "shadow": { "y": 12, "blur": 32, "color": "#11182722" }
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "frame": "play-menu",
+                  "x": 20,
+                  "y": 24,
+                  "width": 260,
+                  "height": 30,
+                  "text": "Press them one by one",
+                  "textSize": 19,
+                  "color": "#111827",
+                  "align": "left",
+                  "font": { "weight": 700 }
+                },
+                {
+                  "op": "add",
+                  "frame": "play-menu",
+                  "x": 20,
+                  "y": 70,
+                  "width": 260,
+                  "height": 40,
+                  "text": "At once",
+                  "fill": "#4F46E5",
+                  "stroke": "none",
+                  "corners": 12,
+                  "color": "#FFFFFF",
+                  "textSize": 14,
+                  "font": { "weight": 600 },
+                  "link": {
+                    "press": {
+                      "action": "screen",
+                      "target": "play-second",
+                      "transition": "instant"
+                    }
+                  }
+                },
+                {
+                  "op": "add",
+                  "frame": "play-menu",
+                  "x": 20,
+                  "y": 121,
+                  "width": 260,
+                  "height": 40,
+                  "text": "Fade",
+                  "fill": "#4F46E5",
+                  "stroke": "none",
+                  "corners": 12,
+                  "color": "#FFFFFF",
+                  "textSize": 14,
+                  "font": { "weight": 600 },
+                  "link": {
+                    "press": {
+                      "action": "screen",
+                      "target": "play-second",
+                      "transition": "fade",
+                      "duration": 300
+                    }
+                  }
+                },
+                {
+                  "op": "add",
+                  "frame": "play-menu",
+                  "x": 20,
+                  "y": 172,
+                  "width": 260,
+                  "height": 40,
+                  "text": "From the right",
+                  "fill": "#4F46E5",
+                  "stroke": "none",
+                  "corners": 12,
+                  "color": "#FFFFFF",
+                  "textSize": 14,
+                  "font": { "weight": 600 },
+                  "link": {
+                    "press": {
+                      "action": "screen",
+                      "target": "play-second",
+                      "transition": "right",
+                      "duration": 300
+                    }
+                  }
+                },
+                {
+                  "op": "add",
+                  "frame": "play-menu",
+                  "x": 20,
+                  "y": 223,
+                  "width": 260,
+                  "height": 40,
+                  "text": "From the left",
+                  "fill": "#4F46E5",
+                  "stroke": "none",
+                  "corners": 12,
+                  "color": "#FFFFFF",
+                  "textSize": 14,
+                  "font": { "weight": 600 },
+                  "link": {
+                    "press": {
+                      "action": "screen",
+                      "target": "play-second",
+                      "transition": "left",
+                      "duration": 300
+                    }
+                  }
+                },
+                {
+                  "op": "add",
+                  "frame": "play-menu",
+                  "x": 20,
+                  "y": 274,
+                  "width": 260,
+                  "height": 40,
+                  "text": "From below, slowly",
+                  "fill": "#4F46E5",
+                  "stroke": "none",
+                  "corners": 12,
+                  "color": "#FFFFFF",
+                  "textSize": 14,
+                  "font": { "weight": 600 },
+                  "link": {
+                    "press": {
+                      "action": "screen",
+                      "target": "play-second",
+                      "transition": "down",
+                      "duration": 900
+                    }
+                  }
+                },
+                {
+                  "op": "add",
+                  "frame": "play-menu",
+                  "x": 20,
+                  "y": 325,
+                  "width": 260,
+                  "height": 40,
+                  "text": "From above",
+                  "fill": "#4F46E5",
+                  "stroke": "none",
+                  "corners": 12,
+                  "color": "#FFFFFF",
+                  "textSize": 14,
+                  "font": { "weight": 600 },
+                  "link": {
+                    "press": {
+                      "action": "screen",
+                      "target": "play-second",
+                      "transition": "up",
+                      "duration": 300
+                    }
+                  }
+                },
+                {
+                  "op": "add",
+                  "frame": "play-menu",
+                  "x": 20,
+                  "y": 376,
+                  "width": 260,
+                  "height": 40,
+                  "text": "Open a dialog over it",
+                  "fill": "#0F766E",
+                  "stroke": "none",
+                  "corners": 12,
+                  "color": "#FFFFFF",
+                  "textSize": 14,
+                  "font": { "weight": 600 },
+                  "link": {
+                    "press": { "action": "overlay", "target": "play-dialog", "transition": "fade" }
+                  }
+                },
+                {
+                  "op": "add",
+                  "frame": "play-menu",
+                  "x": 20,
+                  "y": 427,
+                  "width": 260,
+                  "height": 40,
+                  "text": "A list that scrolls",
+                  "fill": "#0F766E",
+                  "stroke": "none",
+                  "corners": 12,
+                  "color": "#FFFFFF",
+                  "textSize": 14,
+                  "font": { "weight": 600 },
+                  "link": {
+                    "press": {
+                      "action": "screen",
+                      "target": "play-list",
+                      "transition": "right",
+                      "duration": 300
+                    }
+                  }
+                },
+                {
+                  "op": "add",
+                  "frame": "play-menu",
+                  "x": 20,
+                  "y": 478,
+                  "width": 260,
+                  "height": 40,
+                  "text": "Go to the sheet Shapes",
+                  "fill": "#0F766E",
+                  "stroke": "none",
+                  "corners": 12,
+                  "color": "#FFFFFF",
+                  "textSize": 14,
+                  "font": { "weight": 600 },
+                  "link": { "press": { "action": "page", "target": "{page:Shapes}" } }
+                },
+                {
+                  "op": "add",
+                  "frame": "play-menu",
+                  "x": 20,
+                  "y": 529,
+                  "width": 260,
+                  "height": 40,
+                  "text": "Rest the mouse here",
+                  "fill": "#B45309",
+                  "stroke": "none",
+                  "corners": 12,
+                  "color": "#FFFFFF",
+                  "textSize": 14,
+                  "font": { "weight": 600 },
+                  "link": {
+                    "hover": { "action": "overlay", "target": "play-hint", "transition": "fade" }
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Second screen",
+              "try": "While playing, press the switch, then Back.",
+              "see": "It slides to its other side; the menu comes back.",
+              "draw": [
+                {
+                  "op": "add",
+                  "key": "play-second",
+                  "kind": "frame",
+                  "x": 0,
+                  "y": 0,
+                  "width": 300,
+                  "height": 600,
+                  "text": "Second screen",
+                  "corners": 28,
+                  "clip": true,
+                  "fill": "#EEF2FF",
+                  "stroke": { "color": "#D8DEE8", "width": 1 },
+                  "shadow": { "y": 12, "blur": 32, "color": "#11182722" }
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "frame": "play-second",
+                  "x": 20,
+                  "y": 24,
+                  "width": 260,
+                  "height": 34,
+                  "text": "There you are",
+                  "textSize": 24,
+                  "color": "#111827",
+                  "align": "left",
+                  "font": { "weight": 700 }
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "frame": "play-second",
+                  "x": 20,
+                  "y": 70,
+                  "width": 260,
+                  "height": 66,
+                  "text": "The switch is a prefab: pressed, its copy takes its other variant.",
+                  "textSize": 15,
+                  "color": "#111827",
+                  "align": "left",
+                  "font": { "weight": 400 }
+                },
+                {
+                  "op": "add",
+                  "prefab": "Switch",
+                  "key": "play-switch",
+                  "frame": "play-second",
+                  "x": 122,
+                  "y": 170
+                },
+                {
+                  "op": "add",
+                  "frame": "play-second",
+                  "x": 20,
+                  "y": 530,
+                  "width": 260,
+                  "height": 40,
+                  "text": "Back",
+                  "fill": "#111827",
+                  "stroke": "none",
+                  "corners": 12,
+                  "color": "#FFFFFF",
+                  "textSize": 14,
+                  "font": { "weight": 600 },
+                  "link": { "press": { "action": "back" } }
+                }
+              ]
+            },
+            {
+              "name": "A list that scrolls",
+              "try": "Turn the wheel over it.",
+              "see": "The yellow line stops at the top, the black bar never moves.",
+              "draw": [
+                {
+                  "op": "add",
+                  "key": "play-list",
+                  "kind": "frame",
+                  "x": 0,
+                  "y": 0,
+                  "width": 300,
+                  "height": 600,
+                  "text": "A list that scrolls",
+                  "corners": 28,
+                  "clip": true,
+                  "fill": "#F8FAFC",
+                  "stroke": { "color": "#D8DEE8", "width": 1 },
+                  "shadow": { "y": 12, "blur": 32, "color": "#11182722" },
+                  "scroll": "vertical"
+                },
+                {
+                  "op": "add",
+                  "frame": "play-list",
+                  "x": 20,
+                  "y": 20,
+                  "width": 260,
+                  "height": 64,
+                  "text": "Turbine A1",
+                  "fill": "#FFFFFF",
+                  "stroke": { "color": "#DDE1E8", "width": 1 },
+                  "corners": 12,
+                  "color": "#111827",
+                  "textSize": 15
+                },
+                {
+                  "op": "add",
+                  "frame": "play-list",
+                  "x": 20,
+                  "y": 96,
+                  "width": 260,
+                  "height": 64,
+                  "text": "Turbine A2",
+                  "fill": "#FFFFFF",
+                  "stroke": { "color": "#DDE1E8", "width": 1 },
+                  "corners": 12,
+                  "color": "#111827",
+                  "textSize": 15
+                },
+                {
+                  "op": "add",
+                  "frame": "play-list",
+                  "x": 20,
+                  "y": 172,
+                  "width": 260,
+                  "height": 64,
+                  "text": "Turbine A3",
+                  "fill": "#FFFFFF",
+                  "stroke": { "color": "#DDE1E8", "width": 1 },
+                  "corners": 12,
+                  "color": "#111827",
+                  "textSize": 15
+                },
+                {
+                  "op": "add",
+                  "frame": "play-list",
+                  "x": 0,
+                  "y": 248,
+                  "width": 300,
+                  "height": 44,
+                  "text": "Stops here once reached",
+                  "fill": "#FEF3C7",
+                  "stroke": "none",
+                  "corners": 0,
+                  "color": "#92400E",
+                  "textSize": 14,
+                  "font": { "weight": 600 },
+                  "fixed": "sticky"
+                },
+                {
+                  "op": "add",
+                  "frame": "play-list",
+                  "x": 20,
+                  "y": 304,
+                  "width": 260,
+                  "height": 64,
+                  "text": "Turbine B1",
+                  "fill": "#FFFFFF",
+                  "stroke": { "color": "#DDE1E8", "width": 1 },
+                  "corners": 12,
+                  "color": "#111827",
+                  "textSize": 15
+                },
+                {
+                  "op": "add",
+                  "frame": "play-list",
+                  "x": 20,
+                  "y": 380,
+                  "width": 260,
+                  "height": 64,
+                  "text": "Turbine B2",
+                  "fill": "#FFFFFF",
+                  "stroke": { "color": "#DDE1E8", "width": 1 },
+                  "corners": 12,
+                  "color": "#111827",
+                  "textSize": 15
+                },
+                {
+                  "op": "add",
+                  "frame": "play-list",
+                  "x": 20,
+                  "y": 456,
+                  "width": 260,
+                  "height": 64,
+                  "text": "Turbine B3",
+                  "fill": "#FFFFFF",
+                  "stroke": { "color": "#DDE1E8", "width": 1 },
+                  "corners": 12,
+                  "color": "#111827",
+                  "textSize": 15
+                },
+                {
+                  "op": "add",
+                  "frame": "play-list",
+                  "x": 20,
+                  "y": 532,
+                  "width": 260,
+                  "height": 64,
+                  "text": "Turbine C1",
+                  "fill": "#FFFFFF",
+                  "stroke": { "color": "#DDE1E8", "width": 1 },
+                  "corners": 12,
+                  "color": "#111827",
+                  "textSize": 15
+                },
+                {
+                  "op": "add",
+                  "frame": "play-list",
+                  "x": 20,
+                  "y": 608,
+                  "width": 260,
+                  "height": 64,
+                  "text": "Turbine C2",
+                  "fill": "#FFFFFF",
+                  "stroke": { "color": "#DDE1E8", "width": 1 },
+                  "corners": 12,
+                  "color": "#111827",
+                  "textSize": 15
+                },
+                {
+                  "op": "add",
+                  "frame": "play-list",
+                  "x": 20,
+                  "y": 684,
+                  "width": 260,
+                  "height": 64,
+                  "text": "Turbine C3",
+                  "fill": "#FFFFFF",
+                  "stroke": { "color": "#DDE1E8", "width": 1 },
+                  "corners": 12,
+                  "color": "#111827",
+                  "textSize": 15
+                },
+                {
+                  "op": "add",
+                  "frame": "play-list",
+                  "x": 20,
+                  "y": 760,
+                  "width": 260,
+                  "height": 64,
+                  "text": "Turbine D1",
+                  "fill": "#FFFFFF",
+                  "stroke": { "color": "#DDE1E8", "width": 1 },
+                  "corners": 12,
+                  "color": "#111827",
+                  "textSize": 15
+                },
+                {
+                  "op": "add",
+                  "frame": "play-list",
+                  "x": 20,
+                  "y": 836,
+                  "width": 260,
+                  "height": 64,
+                  "text": "Turbine D2",
+                  "fill": "#FFFFFF",
+                  "stroke": { "color": "#DDE1E8", "width": 1 },
+                  "corners": 12,
+                  "color": "#111827",
+                  "textSize": 15
+                },
+                {
+                  "op": "add",
+                  "key": "play-bar",
+                  "frame": "play-list",
+                  "x": 0,
+                  "y": 536,
+                  "width": 300,
+                  "height": 64,
+                  "text": "Always here: back",
+                  "fill": "#111827",
+                  "stroke": "none",
+                  "corners": 0,
+                  "color": "#FFFFFF",
+                  "textSize": 15,
+                  "font": { "weight": 600 },
+                  "fixed": true,
+                  "link": { "press": { "action": "back" } }
+                }
+              ]
+            },
+            {
+              "name": "What opens over, and across",
+              "try": "Open them from the menu; rest the mouse on the last button.",
+              "see": "The dialog waits for Close; the hint leaves with the mouse.",
+              "draw": [
+                {
+                  "op": "add",
+                  "key": "play-dialog",
+                  "kind": "frame",
+                  "x": 0,
+                  "y": 0,
+                  "width": 280,
+                  "height": 190,
+                  "text": "Dialog",
+                  "fill": "#FFFFFF",
+                  "stroke": { "color": "#D8DEE8", "width": 1 },
+                  "corners": 20,
+                  "shadow": { "y": 16, "blur": 40, "color": "#11182744" }
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "frame": "play-dialog",
+                  "x": 20,
+                  "y": 22,
+                  "width": 240,
+                  "height": 70,
+                  "text": "Opened over the screen, which stays behind.",
+                  "textSize": 16,
+                  "color": "#111827",
+                  "align": "left",
+                  "font": { "weight": 400 }
+                },
+                {
+                  "op": "add",
+                  "frame": "play-dialog",
+                  "x": 20,
+                  "y": 126,
+                  "width": 240,
+                  "height": 40,
+                  "text": "Close",
+                  "fill": "#111827",
+                  "stroke": "none",
+                  "corners": 12,
+                  "color": "#FFFFFF",
+                  "textSize": 14,
+                  "font": { "weight": 600 },
+                  "link": { "press": { "action": "close" } }
+                },
+                {
+                  "op": "add",
+                  "key": "play-hint",
+                  "kind": "frame",
+                  "x": 0,
+                  "y": 250,
+                  "width": 240,
+                  "height": 70,
+                  "text": "Hint",
+                  "fill": "#111827",
+                  "stroke": "none",
+                  "corners": 14
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "frame": "play-hint",
+                  "x": 16,
+                  "y": 256,
+                  "width": 210,
+                  "height": 58,
+                  "text": "Here while the mouse rests on the button",
+                  "textSize": 14,
+                  "color": "#FFFFFF",
+                  "align": "left",
+                  "font": { "weight": 400 }
+                },
+                {
+                  "op": "add",
+                  "key": "play-wide",
+                  "kind": "frame",
+                  "x": 0,
+                  "y": 400,
+                  "width": 300,
+                  "height": 130,
+                  "text": "Scrolls across",
+                  "clip": true,
+                  "fill": "#FFFFFF",
+                  "stroke": { "color": "#D8DEE8", "width": 1 },
+                  "corners": 16,
+                  "scroll": "horizontal"
+                },
+                {
+                  "op": "add",
+                  "frame": "play-wide",
+                  "x": 16,
+                  "y": 420,
+                  "width": 100,
+                  "height": 90,
+                  "fill": "#DBEAFE",
+                  "stroke": "none",
+                  "corners": 12,
+                  "text": "1",
+                  "color": "#111827"
+                },
+                {
+                  "op": "add",
+                  "frame": "play-wide",
+                  "x": 128,
+                  "y": 420,
+                  "width": 100,
+                  "height": 90,
+                  "fill": "#DCFCE7",
+                  "stroke": "none",
+                  "corners": 12,
+                  "text": "2",
+                  "color": "#111827"
+                },
+                {
+                  "op": "add",
+                  "frame": "play-wide",
+                  "x": 240,
+                  "y": 420,
+                  "width": 100,
+                  "height": 90,
+                  "fill": "#FEF3C7",
+                  "stroke": "none",
+                  "corners": 12,
+                  "text": "3",
+                  "color": "#111827"
+                },
+                {
+                  "op": "add",
+                  "frame": "play-wide",
+                  "x": 352,
+                  "y": 420,
+                  "width": 100,
+                  "height": 90,
+                  "fill": "#FCE7F3",
+                  "stroke": "none",
+                  "corners": 12,
+                  "text": "4",
+                  "color": "#111827"
+                },
+                {
+                  "op": "add",
+                  "frame": "play-wide",
+                  "x": 464,
+                  "y": 420,
+                  "width": 100,
+                  "height": 90,
+                  "fill": "#EDE9FE",
+                  "stroke": "none",
+                  "corners": 12,
+                  "text": "5",
+                  "color": "#111827"
+                },
+                {
+                  "op": "add",
+                  "frame": "play-wide",
+                  "x": 576,
+                  "y": 420,
+                  "width": 100,
+                  "height": 90,
+                  "fill": "#FFE8D6",
+                  "stroke": "none",
+                  "corners": 12,
+                  "text": "6",
+                  "color": "#111827"
+                },
+                {
+                  "op": "add",
+                  "frame": "play-wide",
+                  "x": 688,
+                  "y": 420,
+                  "width": 100,
+                  "height": 90,
+                  "fill": "#DBEAFE",
+                  "stroke": "none",
+                  "corners": 12,
+                  "text": "7",
+                  "color": "#111827"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "start": "play-menu"
+}

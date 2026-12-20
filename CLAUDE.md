@@ -40,7 +40,7 @@ database server, no Docker. The development board is `boards/dev.db`.
 | E2E, only specs touched by uncommitted changes  | `pnpm test:e2e:changed`                              | less                |
 | E2E, one file                                   | `pnpm test:e2e -- tests/board-text.spec.ts`          |                     |
 | Fill the dev board (bricks, arrows and lines)   | `pnpm seed --count 100000 [--arrows n] [--seed 2]`   |                     |
-| Replace the dev board with the diagram gallery  | `pnpm seed --kind diagrams`                          |                     |
+| Replace the dev board with the gallery          | `pnpm seed --kind diagrams`                          |                     |
 | Benchmark (Edge, headed, window visible)        | `pnpm bench`                                         | ~25 min             |
 | Benchmark, shorter plays                        | `pnpm bench:quick`                                   | ~2 min              |
 | Benchmark before a merge: a scenario a hot path | `pnpm bench:merge`                                   | ~1 min 30           |
@@ -52,7 +52,7 @@ database server, no Docker. The development board is `boards/dev.db`.
 
 - `pnpm dev` runs the server through `scripts/dev-server.mjs`: built again at each change to the
   Rust code, a migration or a Cargo file (a failed build leaves the last one running), and the
-  dev board seeded again with the diagram gallery when it shows the gallery and the gallery's
+  dev board seeded again with the gallery when it shows the gallery and the gallery's
   code changed (`applied-server gallery`, `src/gallery.rs`). The page reloads on the new board, so
   the gallery shown is always the latest; edits made on it last until its code changes.
 - The server's integration tests are `cargo test` (`crates/applied-server/tests/`), each on a

@@ -1,0 +1,1043 @@
+{
+  "style": { "background": "#F4F5F8", "grid": "none" },
+  "steps": [
+    {
+      "tool": "check_sheet",
+      "name": "sheet",
+      "title": "Around the board",
+      "lead": "What no drawing shows. Go down the list: each key, then what it does.",
+      "groups": [
+        {
+          "title": "Find",
+          "column": 0,
+          "columns": 1,
+          "cell": [430, 46],
+          "samples": [
+            {
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 2,
+                  "width": 80,
+                  "height": 30,
+                  "fill": "#F1F5F9",
+                  "text": "Ctrl+F",
+                  "corners": 8,
+                  "stroke": { "color": "#CBD5E1", "width": 1 },
+                  "color": "#111827",
+                  "textSize": 13,
+                  "font": { "weight": 600 }
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "x": 92,
+                  "y": 4,
+                  "width": 338,
+                  "height": 26,
+                  "text": "Search in every page",
+                  "textSize": 14,
+                  "color": "#111827",
+                  "align": "left"
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "x": 92,
+                  "y": 24,
+                  "width": 338,
+                  "height": 22,
+                  "text": "Type \"turbine\": the pages and objects that say it",
+                  "textSize": 12,
+                  "color": "#5B6472",
+                  "align": "left"
+                }
+              ]
+            },
+            {
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 2,
+                  "width": 80,
+                  "height": 30,
+                  "fill": "#F1F5F9",
+                  "text": "Ctrl+K",
+                  "corners": 8,
+                  "stroke": { "color": "#CBD5E1", "width": 1 },
+                  "color": "#111827",
+                  "textSize": 13,
+                  "font": { "weight": 600 }
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "x": 92,
+                  "y": 4,
+                  "width": 338,
+                  "height": 26,
+                  "text": "Any command by its name",
+                  "textSize": 14,
+                  "color": "#111827",
+                  "align": "left"
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "x": 92,
+                  "y": 24,
+                  "width": 338,
+                  "height": 22,
+                  "text": "Type \"grid\", or the name of a page",
+                  "textSize": 12,
+                  "color": "#5B6472",
+                  "align": "left"
+                }
+              ]
+            },
+            {
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 2,
+                  "width": 98,
+                  "height": 30,
+                  "fill": "#F1F5F9",
+                  "text": "Alt+Left",
+                  "corners": 8,
+                  "stroke": { "color": "#CBD5E1", "width": 1 },
+                  "color": "#111827",
+                  "textSize": 13,
+                  "font": { "weight": 600 }
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "x": 110,
+                  "y": 4,
+                  "width": 320,
+                  "height": 26,
+                  "text": "Back to the page before",
+                  "textSize": 14,
+                  "color": "#111827",
+                  "align": "left"
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "x": 110,
+                  "y": 24,
+                  "width": 320,
+                  "height": 22,
+                  "text": "As in a browser; Alt+Right goes on",
+                  "textSize": 12,
+                  "color": "#5B6472",
+                  "align": "left"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "Move in the board",
+          "column": 0,
+          "columns": 1,
+          "cell": [430, 36],
+          "samples": [
+            {
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 2,
+                  "width": 71,
+                  "height": 30,
+                  "fill": "#F1F5F9",
+                  "text": "Wheel",
+                  "corners": 8,
+                  "stroke": { "color": "#CBD5E1", "width": 1 },
+                  "color": "#111827",
+                  "textSize": 13,
+                  "font": { "weight": 600 }
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "x": 83,
+                  "y": 4,
+                  "width": 347,
+                  "height": 26,
+                  "text": "Scrolls; with Ctrl, zooms to the pointer",
+                  "textSize": 14,
+                  "color": "#111827",
+                  "align": "left"
+                }
+              ]
+            },
+            {
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 2,
+                  "width": 71,
+                  "height": 30,
+                  "fill": "#F1F5F9",
+                  "text": "Space",
+                  "corners": 8,
+                  "stroke": { "color": "#CBD5E1", "width": 1 },
+                  "color": "#111827",
+                  "textSize": 13,
+                  "font": { "weight": 600 }
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "x": 83,
+                  "y": 4,
+                  "width": 347,
+                  "height": 26,
+                  "text": "Held, the hand moves the board",
+                  "textSize": 14,
+                  "color": "#111827",
+                  "align": "left"
+                }
+              ]
+            },
+            {
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 2,
+                  "width": 89,
+                  "height": 30,
+                  "fill": "#F1F5F9",
+                  "text": "Shift+1",
+                  "corners": 8,
+                  "stroke": { "color": "#CBD5E1", "width": 1 },
+                  "color": "#111827",
+                  "textSize": 13,
+                  "font": { "weight": 600 }
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "x": 101,
+                  "y": 4,
+                  "width": 329,
+                  "height": 26,
+                  "text": "All the page in the window",
+                  "textSize": 14,
+                  "color": "#111827",
+                  "align": "left"
+                }
+              ]
+            },
+            {
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 2,
+                  "width": 89,
+                  "height": 30,
+                  "fill": "#F1F5F9",
+                  "text": "Shift+2",
+                  "corners": 8,
+                  "stroke": { "color": "#CBD5E1", "width": 1 },
+                  "color": "#111827",
+                  "textSize": 13,
+                  "font": { "weight": 600 }
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "x": 101,
+                  "y": 4,
+                  "width": 329,
+                  "height": 26,
+                  "text": "What is selected in the window",
+                  "textSize": 14,
+                  "color": "#111827",
+                  "align": "left"
+                }
+              ]
+            },
+            {
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 2,
+                  "width": 80,
+                  "height": 30,
+                  "fill": "#F1F5F9",
+                  "text": "Ctrl+0",
+                  "corners": 8,
+                  "stroke": { "color": "#CBD5E1", "width": 1 },
+                  "color": "#111827",
+                  "textSize": 13,
+                  "font": { "weight": 600 }
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "x": 92,
+                  "y": 4,
+                  "width": 338,
+                  "height": 26,
+                  "text": "100 %",
+                  "textSize": 14,
+                  "color": "#111827",
+                  "align": "left"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "More room",
+          "column": 0,
+          "columns": 1,
+          "cell": [430, 46],
+          "samples": [
+            {
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 2,
+                  "width": 80,
+                  "height": 30,
+                  "fill": "#F1F5F9",
+                  "text": "Ctrl+\\",
+                  "corners": 8,
+                  "stroke": { "color": "#CBD5E1", "width": 1 },
+                  "color": "#111827",
+                  "textSize": 13,
+                  "font": { "weight": 600 }
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "x": 92,
+                  "y": 4,
+                  "width": 338,
+                  "height": 26,
+                  "text": "Hides all but the board",
+                  "textSize": 14,
+                  "color": "#111827",
+                  "align": "left"
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "x": 92,
+                  "y": 24,
+                  "width": 338,
+                  "height": 22,
+                  "text": "Again, and it comes back",
+                  "textSize": 12,
+                  "color": "#5B6472",
+                  "align": "left"
+                }
+              ]
+            },
+            {
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 2,
+                  "width": 134,
+                  "height": 30,
+                  "fill": "#F1F5F9",
+                  "text": "Ctrl+Shift+\\",
+                  "corners": 8,
+                  "stroke": { "color": "#CBD5E1", "width": 1 },
+                  "color": "#111827",
+                  "textSize": 13,
+                  "font": { "weight": 600 }
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "x": 146,
+                  "y": 4,
+                  "width": 284,
+                  "height": 26,
+                  "text": "The tree of pages",
+                  "textSize": 14,
+                  "color": "#111827",
+                  "align": "left"
+                }
+              ]
+            },
+            {
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 2,
+                  "width": 80,
+                  "height": 30,
+                  "fill": "#F1F5F9",
+                  "text": "Ctrl+I",
+                  "corners": 8,
+                  "stroke": { "color": "#CBD5E1", "width": 1 },
+                  "color": "#111827",
+                  "textSize": 13,
+                  "font": { "weight": 600 }
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "x": 92,
+                  "y": 4,
+                  "width": 338,
+                  "height": 26,
+                  "text": "The inspector",
+                  "textSize": 14,
+                  "color": "#111827",
+                  "align": "left"
+                }
+              ]
+            },
+            {
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 2,
+                  "width": 134,
+                  "height": 30,
+                  "fill": "#F1F5F9",
+                  "text": "Ctrl+Shift+A",
+                  "corners": 8,
+                  "stroke": { "color": "#CBD5E1", "width": 1 },
+                  "color": "#111827",
+                  "textSize": 13,
+                  "font": { "weight": 600 }
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "x": 146,
+                  "y": 4,
+                  "width": 284,
+                  "height": 26,
+                  "text": "Every setting, or only the usual ones",
+                  "textSize": 14,
+                  "color": "#111827",
+                  "align": "left"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "Pages and folders",
+          "column": 1,
+          "columns": 1,
+          "cell": [430, 46],
+          "samples": [
+            {
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 2,
+                  "width": 54,
+                  "height": 30,
+                  "fill": "#F1F5F9",
+                  "text": "+",
+                  "corners": 8,
+                  "stroke": { "color": "#CBD5E1", "width": 1 },
+                  "color": "#111827",
+                  "textSize": 13,
+                  "font": { "weight": 600 }
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "x": 66,
+                  "y": 4,
+                  "width": 364,
+                  "height": 26,
+                  "text": "Beside Pages: a whiteboard, variables, a folder",
+                  "textSize": 14,
+                  "color": "#111827",
+                  "align": "left"
+                }
+              ]
+            },
+            {
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 2,
+                  "width": 62,
+                  "height": 30,
+                  "fill": "#F1F5F9",
+                  "text": "Drag",
+                  "corners": 8,
+                  "stroke": { "color": "#CBD5E1", "width": 1 },
+                  "color": "#111827",
+                  "textSize": 13,
+                  "font": { "weight": 600 }
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "x": 74,
+                  "y": 4,
+                  "width": 356,
+                  "height": 26,
+                  "text": "A page in the tree: under another, or in a folder",
+                  "textSize": 14,
+                  "color": "#111827",
+                  "align": "left"
+                }
+              ]
+            },
+            {
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 2,
+                  "width": 54,
+                  "height": 30,
+                  "fill": "#F1F5F9",
+                  "text": "...",
+                  "corners": 8,
+                  "stroke": { "color": "#CBD5E1", "width": 1 },
+                  "color": "#111827",
+                  "textSize": 13,
+                  "font": { "weight": 600 }
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "x": 66,
+                  "y": 4,
+                  "width": 364,
+                  "height": 26,
+                  "text": "Its menu: rename, copy, move, delete",
+                  "textSize": 14,
+                  "color": "#111827",
+                  "align": "left"
+                }
+              ]
+            },
+            {
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 2,
+                  "width": 116,
+                  "height": 30,
+                  "fill": "#F1F5F9",
+                  "text": "Ctrl+Alt+F",
+                  "corners": 8,
+                  "stroke": { "color": "#CBD5E1", "width": 1 },
+                  "color": "#111827",
+                  "textSize": 13,
+                  "font": { "weight": 600 }
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "x": 128,
+                  "y": 4,
+                  "width": 302,
+                  "height": 26,
+                  "text": "What is selected goes to a new page",
+                  "textSize": 14,
+                  "color": "#111827",
+                  "align": "left"
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "x": 128,
+                  "y": 24,
+                  "width": 302,
+                  "height": 22,
+                  "text": "A card of that page takes its place",
+                  "textSize": 12,
+                  "color": "#5B6472",
+                  "align": "left"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "Nothing is lost",
+          "column": 1,
+          "columns": 1,
+          "cell": [430, 46],
+          "samples": [
+            {
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 2,
+                  "width": 80,
+                  "height": 30,
+                  "fill": "#F1F5F9",
+                  "text": "Ctrl+Z",
+                  "corners": 8,
+                  "stroke": { "color": "#CBD5E1", "width": 1 },
+                  "color": "#111827",
+                  "textSize": 13,
+                  "font": { "weight": 600 }
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "x": 92,
+                  "y": 4,
+                  "width": 338,
+                  "height": 26,
+                  "text": "Undone, also after the app was closed",
+                  "textSize": 14,
+                  "color": "#111827",
+                  "align": "left"
+                }
+              ]
+            },
+            {
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 2,
+                  "width": 80,
+                  "height": 30,
+                  "fill": "#F1F5F9",
+                  "text": "Ctrl+Y",
+                  "corners": 8,
+                  "stroke": { "color": "#CBD5E1", "width": 1 },
+                  "color": "#111827",
+                  "textSize": 13,
+                  "font": { "weight": 600 }
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "x": 92,
+                  "y": 4,
+                  "width": 338,
+                  "height": 26,
+                  "text": "Done again",
+                  "textSize": 14,
+                  "color": "#111827",
+                  "align": "left"
+                }
+              ]
+            },
+            {
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 2,
+                  "width": 107,
+                  "height": 30,
+                  "fill": "#F1F5F9",
+                  "text": "Versions…",
+                  "corners": 8,
+                  "stroke": { "color": "#CBD5E1", "width": 1 },
+                  "color": "#111827",
+                  "textSize": 13,
+                  "font": { "weight": 600 }
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "x": 119,
+                  "y": 4,
+                  "width": 311,
+                  "height": 26,
+                  "text": "In the project's menu: see an older day",
+                  "textSize": 14,
+                  "color": "#111827",
+                  "align": "left"
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "x": 119,
+                  "y": 24,
+                  "width": 311,
+                  "height": 22,
+                  "text": "Then give it back, whole",
+                  "textSize": 12,
+                  "color": "#5B6472",
+                  "align": "left"
+                }
+              ]
+            },
+            {
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 2,
+                  "width": 71,
+                  "height": 30,
+                  "fill": "#F1F5F9",
+                  "text": "Saved",
+                  "corners": 8,
+                  "stroke": { "color": "#CBD5E1", "width": 1 },
+                  "color": "#111827",
+                  "textSize": 13,
+                  "font": { "weight": 600 }
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "x": 83,
+                  "y": 4,
+                  "width": 347,
+                  "height": 26,
+                  "text": "Each change, as it is made: no key to press",
+                  "textSize": 14,
+                  "color": "#111827",
+                  "align": "left"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "The page itself",
+          "column": 1,
+          "columns": 1,
+          "cell": [430, 46],
+          "samples": [
+            {
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 2,
+                  "width": 71,
+                  "height": 30,
+                  "fill": "#F1F5F9",
+                  "text": "Click",
+                  "corners": 8,
+                  "stroke": { "color": "#CBD5E1", "width": 1 },
+                  "color": "#111827",
+                  "textSize": 13,
+                  "font": { "weight": 600 }
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "x": 83,
+                  "y": 4,
+                  "width": 347,
+                  "height": 26,
+                  "text": "On the empty board: the page in the inspector",
+                  "textSize": 14,
+                  "color": "#111827",
+                  "align": "left"
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "x": 83,
+                  "y": 24,
+                  "width": 347,
+                  "height": 22,
+                  "text": "Its background, its grid, its colours, Dark",
+                  "textSize": 12,
+                  "color": "#5B6472",
+                  "align": "left"
+                }
+              ]
+            },
+            {
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 2,
+                  "width": 62,
+                  "height": 30,
+                  "fill": "#F1F5F9",
+                  "text": "Snap",
+                  "corners": 8,
+                  "stroke": { "color": "#CBD5E1", "width": 1 },
+                  "color": "#111827",
+                  "textSize": 13,
+                  "font": { "weight": 600 }
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "x": 74,
+                  "y": 4,
+                  "width": 356,
+                  "height": 26,
+                  "text": "To the grid, or not",
+                  "textSize": 14,
+                  "color": "#111827",
+                  "align": "left"
+                }
+              ]
+            },
+            {
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 2,
+                  "width": 89,
+                  "height": 30,
+                  "fill": "#F1F5F9",
+                  "text": "Colours",
+                  "corners": 8,
+                  "stroke": { "color": "#CBD5E1", "width": 1 },
+                  "color": "#111827",
+                  "textSize": 13,
+                  "font": { "weight": 600 }
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "x": 101,
+                  "y": 4,
+                  "width": 329,
+                  "height": 26,
+                  "text": "Those of the page, offered everywhere",
+                  "textSize": 14,
+                  "color": "#111827",
+                  "align": "left"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "One file a project",
+          "column": 2,
+          "columns": 1,
+          "cell": [430, 36],
+          "samples": [
+            {
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 2,
+                  "width": 134,
+                  "height": 30,
+                  "fill": "#F1F5F9",
+                  "text": "Save a copy…",
+                  "corners": 8,
+                  "stroke": { "color": "#CBD5E1", "width": 1 },
+                  "color": "#111827",
+                  "textSize": 13,
+                  "font": { "weight": 600 }
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "x": 146,
+                  "y": 4,
+                  "width": 284,
+                  "height": 26,
+                  "text": "One file to send, or to keep",
+                  "textSize": 14,
+                  "color": "#111827",
+                  "align": "left"
+                }
+              ]
+            },
+            {
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 2,
+                  "width": 71,
+                  "height": 30,
+                  "fill": "#F1F5F9",
+                  "text": "Open…",
+                  "corners": 8,
+                  "stroke": { "color": "#CBD5E1", "width": 1 },
+                  "color": "#111827",
+                  "textSize": 13,
+                  "font": { "weight": 600 }
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "x": 83,
+                  "y": 4,
+                  "width": 347,
+                  "height": 26,
+                  "text": "Another project",
+                  "textSize": 14,
+                  "color": "#111827",
+                  "align": "left"
+                }
+              ]
+            },
+            {
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 2,
+                  "width": 89,
+                  "height": 30,
+                  "fill": "#F1F5F9",
+                  "text": "Offline",
+                  "corners": 8,
+                  "stroke": { "color": "#CBD5E1", "width": 1 },
+                  "color": "#111827",
+                  "textSize": 13,
+                  "font": { "weight": 600 }
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "x": 101,
+                  "y": 4,
+                  "width": 329,
+                  "height": 26,
+                  "text": "No account, and no network needed",
+                  "textSize": 14,
+                  "color": "#111827",
+                  "align": "left"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "With an AI",
+          "column": 2,
+          "columns": 1,
+          "cell": [430, 46],
+          "samples": [
+            {
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 2,
+                  "width": 80,
+                  "height": 30,
+                  "fill": "#F1F5F9",
+                  "text": "Agents",
+                  "corners": 8,
+                  "stroke": { "color": "#CBD5E1", "width": 1 },
+                  "color": "#111827",
+                  "textSize": 13,
+                  "font": { "weight": 600 }
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "x": 92,
+                  "y": 4,
+                  "width": 338,
+                  "height": 26,
+                  "text": "In the project's menu: connect one",
+                  "textSize": 14,
+                  "color": "#111827",
+                  "align": "left"
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "x": 92,
+                  "y": 24,
+                  "width": 338,
+                  "height": 22,
+                  "text": "It draws with the same tools as you, on your board",
+                  "textSize": 12,
+                  "color": "#5B6472",
+                  "align": "left"
+                }
+              ]
+            },
+            {
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 2,
+                  "width": 80,
+                  "height": 30,
+                  "fill": "#F1F5F9",
+                  "text": "Ctrl+Z",
+                  "corners": 8,
+                  "stroke": { "color": "#CBD5E1", "width": 1 },
+                  "color": "#111827",
+                  "textSize": 13,
+                  "font": { "weight": 600 }
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "x": 92,
+                  "y": 4,
+                  "width": 338,
+                  "height": 26,
+                  "text": "Takes back what it did, as your own",
+                  "textSize": 14,
+                  "color": "#111827",
+                  "align": "left"
+                }
+              ]
+            },
+            {
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 2,
+                  "width": 107,
+                  "height": 30,
+                  "fill": "#F1F5F9",
+                  "text": "This tour",
+                  "corners": 8,
+                  "stroke": { "color": "#CBD5E1", "width": 1 },
+                  "color": "#111827",
+                  "textSize": 13,
+                  "font": { "weight": 600 }
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "x": 119,
+                  "y": 4,
+                  "width": 311,
+                  "height": 26,
+                  "text": "Was drawn that way, page after page",
+                  "textSize": 14,
+                  "color": "#111827",
+                  "align": "left"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

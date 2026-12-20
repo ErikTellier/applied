@@ -1,0 +1,486 @@
+{
+  "style": { "background": "#F4F5F8", "grid": "none" },
+  "steps": [
+    {
+      "tool": "check_sheet",
+      "name": "sheet",
+      "title": "Pictures, icons and pencil",
+      "lead": "Drop a file, paste a screenshot, press I for an icon, P to draw.",
+      "groups": [
+        {
+          "title": "Pictures",
+          "column": 0,
+          "columns": 4,
+          "cell": [230, 150],
+          "samples": [
+            {
+              "name": "A picture",
+              "try": "Drag a corner; then again with Shift.",
+              "see": "It keeps its proportions, unless Shift is held.",
+              "draw": { "kind": "picture", "image": "{turbines}" }
+            },
+            {
+              "name": "Cropped",
+              "try": "Double-click it, then drag the picture inside its box.",
+              "see": "The same picture, another part of it.",
+              "draw": {
+                "kind": "picture",
+                "image": "{turbines}",
+                "crop": { "x": 54, "y": 62, "zoom": 210 }
+              }
+            },
+            {
+              "name": "Flipped",
+              "draw": { "kind": "picture", "image": "{turbines}", "flip": "horizontal" }
+            },
+            {
+              "name": "Round corners and a shadow",
+              "draw": {
+                "image": "{coast}",
+                "corners": 24,
+                "stroke": "none",
+                "effects": [{ "kind": "dropShadow", "y": 10, "blur": 24, "color": "#11182766" }]
+              }
+            },
+            {
+              "name": "Fills a shape",
+              "draw": {
+                "shape": "ellipse",
+                "image": "{peaks}",
+                "stroke": { "color": "#FFFFFF", "width": 4 },
+                "effects": [{ "kind": "dropShadow", "y": 6, "blur": 16, "color": "#11182755" }]
+              }
+            },
+            {
+              "name": "Seen whole",
+              "try": "In its fill, change Contain to Cover.",
+              "see": "It fills the box, its sides cut.",
+              "draw": {
+                "image": "{peaks}",
+                "imageFit": "contain",
+                "fill": "#CBD5E1",
+                "corners": 12,
+                "stroke": "none",
+                "x": 55,
+                "width": 120
+              }
+            },
+            {
+              "name": "Turned",
+              "draw": {
+                "kind": "picture",
+                "image": "{coast}",
+                "angle": -5,
+                "x": 15,
+                "y": 10,
+                "width": 200,
+                "height": 130
+              }
+            },
+            {
+              "name": "Your own",
+              "try": "Take a screenshot, then Ctrl+V.",
+              "see": "The picture lands at the middle of the view.",
+              "draw": {
+                "fill": "#FFFFFF",
+                "stroke": { "color": "#94A3B8", "width": 1.5, "style": "dashed" },
+                "corners": 12,
+                "text": "Paste here",
+                "color": "#5B6472"
+              }
+            }
+          ]
+        },
+        {
+          "title": "Pencil and highlighter",
+          "column": 0,
+          "columns": 2,
+          "cell": [474, 170],
+          "samples": [
+            {
+              "name": "Three pens",
+              "try": "Press P and draw. With a pen tablet, press harder.",
+              "see": "A line as you drew it, thicker where you press.",
+              "draw": [
+                {
+                  "stroke": {
+                    "points": [
+                      [10, 30.0],
+                      [28, 40.966576734784766],
+                      [46, 43.63386683229473],
+                      [64, 35.983318323273615],
+                      [82, 23.804713793872065],
+                      [100, 16.314578352688642],
+                      [118, 19.18129717421618],
+                      [136, 30.235394606780897],
+                      [154, 41.11135009388814],
+                      [172, 43.578457351831204],
+                      [190, 35.76965879338459],
+                      [208, 23.594497487145503],
+                      [226, 16.266892779069117],
+                      [244, 19.332229825133552],
+                      [262, 30.470722661095913],
+                      [280, 41.25298197172269],
+                      [298, 43.519208871689884],
+                      [316, 35.554368023828566],
+                      [334, 23.386092190421472],
+                      [352, 16.223089928856993],
+                      [370, 19.486178545196534],
+                      [388, 30.705917629295406],
+                      [406, 41.39143232509947],
+                      [424, 43.456138143029634],
+                      [442, 35.33750688316916]
+                    ],
+                    "width": 0,
+                    "color": "#111827"
+                  }
+                },
+                {
+                  "stroke": {
+                    "points": [
+                      [10, 85.0],
+                      [28, 95.96657673478477],
+                      [46, 98.63386683229473],
+                      [64, 90.98331832327362],
+                      [82, 78.80471379387207],
+                      [100, 71.31457835268864],
+                      [118, 74.18129717421618],
+                      [136, 85.2353946067809],
+                      [154, 96.11135009388815],
+                      [172, 98.5784573518312],
+                      [190, 90.7696587933846],
+                      [208, 78.5944974871455],
+                      [226, 71.26689277906912],
+                      [244, 74.33222982513355],
+                      [262, 85.47072266109592],
+                      [280, 96.25298197172269],
+                      [298, 98.51920887168988],
+                      [316, 90.55436802382857],
+                      [334, 78.38609219042148],
+                      [352, 71.223089928857],
+                      [370, 74.48617854519654],
+                      [388, 85.70591762929541],
+                      [406, 96.39143232509947],
+                      [424, 98.45613814302963],
+                      [442, 90.33750688316917]
+                    ],
+                    "width": 1,
+                    "color": "#2563EB"
+                  }
+                },
+                {
+                  "stroke": {
+                    "points": [
+                      [10, 140.0],
+                      [28, 150.96657673478478],
+                      [46, 153.63386683229473],
+                      [64, 145.9833183232736],
+                      [82, 133.80471379387205],
+                      [100, 126.31457835268864],
+                      [118, 129.18129717421618],
+                      [136, 140.2353946067809],
+                      [154, 151.11135009388815],
+                      [172, 153.57845735183122],
+                      [190, 145.7696587933846],
+                      [208, 133.5944974871455],
+                      [226, 126.26689277906912],
+                      [244, 129.33222982513354],
+                      [262, 140.47072266109592],
+                      [280, 151.2529819717227],
+                      [298, 153.5192088716899],
+                      [316, 145.55436802382857],
+                      [334, 133.38609219042146],
+                      [352, 126.223089928857],
+                      [370, 129.48617854519654],
+                      [388, 140.7059176292954],
+                      [406, 151.3914323250995],
+                      [424, 153.45613814302962],
+                      [442, 145.33750688316917]
+                    ],
+                    "width": 2,
+                    "color": "#DC2626"
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Highlighter",
+              "try": "Press P, choose Highlighter, draw over the words.",
+              "see": "The colour goes over them, they stay readable.",
+              "draw": [
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "x": 20,
+                  "y": 30,
+                  "width": 440,
+                  "height": 40,
+                  "text": "What matters is easy to find",
+                  "textSize": 26,
+                  "color": "#111827",
+                  "align": "left",
+                  "font": { "weight": 600 }
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "x": 20,
+                  "y": 90,
+                  "width": 440,
+                  "height": 40,
+                  "text": "and the rest stays quiet.",
+                  "textSize": 26,
+                  "color": "#111827",
+                  "align": "left"
+                },
+                {
+                  "stroke": {
+                    "points": [
+                      [18, 52],
+                      [150, 49],
+                      [290, 53],
+                      [400, 50]
+                    ],
+                    "width": 2,
+                    "color": "#FACC15",
+                    "highlighter": true
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "Icons, in any colour",
+          "column": 1,
+          "columns": 4,
+          "cell": [120, 56],
+          "samples": [
+            {
+              "name": "Plane",
+              "draw": {
+                "kind": "icon",
+                "icon": "plane",
+                "x": 0,
+                "y": 0,
+                "width": 56,
+                "height": 56,
+                "color": "#111827"
+              }
+            },
+            {
+              "name": "Wind",
+              "draw": {
+                "kind": "icon",
+                "icon": "wind",
+                "x": 0,
+                "y": 0,
+                "width": 56,
+                "height": 56,
+                "color": "#2563EB"
+              }
+            },
+            {
+              "name": "Battery",
+              "draw": {
+                "kind": "icon",
+                "icon": "battery-charging",
+                "x": 0,
+                "y": 0,
+                "width": 56,
+                "height": 56,
+                "color": "#16A34A"
+              }
+            },
+            {
+              "name": "Map",
+              "draw": {
+                "kind": "icon",
+                "icon": "map",
+                "x": 0,
+                "y": 0,
+                "width": 56,
+                "height": 56,
+                "color": "#D97706"
+              }
+            },
+            {
+              "name": "Camera",
+              "draw": {
+                "kind": "icon",
+                "icon": "camera",
+                "x": 0,
+                "y": 0,
+                "width": 56,
+                "height": 56,
+                "color": "#4F46E5"
+              }
+            },
+            {
+              "name": "Shield",
+              "draw": {
+                "kind": "icon",
+                "icon": "shield",
+                "x": 0,
+                "y": 0,
+                "width": 56,
+                "height": 56,
+                "color": "#0F766E"
+              }
+            },
+            {
+              "name": "Wrench",
+              "draw": {
+                "kind": "icon",
+                "icon": "wrench",
+                "x": 0,
+                "y": 0,
+                "width": 56,
+                "height": 56,
+                "color": "#5B6472"
+              }
+            },
+            {
+              "name": "Rocket",
+              "draw": {
+                "kind": "icon",
+                "icon": "rocket",
+                "x": 0,
+                "y": 0,
+                "width": 56,
+                "height": 56,
+                "color": "#DB2777"
+              }
+            }
+          ]
+        },
+        {
+          "title": "Cloud services and logos, in their own colours",
+          "column": 1,
+          "columns": 4,
+          "cell": [120, 56],
+          "samples": [
+            {
+              "name": "Lambda",
+              "draw": {
+                "kind": "icon",
+                "icon": "aws-lambda",
+                "x": 0,
+                "y": 0,
+                "width": 56,
+                "height": 56,
+                "color": null
+              }
+            },
+            {
+              "name": "DynamoDB",
+              "draw": {
+                "kind": "icon",
+                "icon": "aws-dynamodb",
+                "x": 0,
+                "y": 0,
+                "width": 56,
+                "height": 56,
+                "color": null
+              }
+            },
+            {
+              "name": "Cosmos DB",
+              "draw": {
+                "kind": "icon",
+                "icon": "azure-azure-cosmos-db",
+                "x": 0,
+                "y": 0,
+                "width": 56,
+                "height": 56,
+                "color": null
+              }
+            },
+            {
+              "name": "BigQuery",
+              "draw": {
+                "kind": "icon",
+                "icon": "gcp-bigquery",
+                "x": 0,
+                "y": 0,
+                "width": 56,
+                "height": 56,
+                "color": null
+              }
+            },
+            {
+              "name": "Pod",
+              "draw": {
+                "kind": "icon",
+                "icon": "k8s-pod",
+                "x": 0,
+                "y": 0,
+                "width": 56,
+                "height": 56,
+                "color": null
+              }
+            },
+            {
+              "name": "Docker",
+              "draw": {
+                "kind": "icon",
+                "icon": "logo-docker",
+                "x": 0,
+                "y": 0,
+                "width": 56,
+                "height": 56,
+                "color": null
+              }
+            },
+            {
+              "name": "GitHub",
+              "draw": {
+                "kind": "icon",
+                "icon": "logo-github",
+                "x": 0,
+                "y": 0,
+                "width": 56,
+                "height": 56,
+                "color": null
+              }
+            },
+            {
+              "name": "Rust",
+              "draw": {
+                "kind": "icon",
+                "icon": "logo-rust",
+                "x": 0,
+                "y": 0,
+                "width": 56,
+                "height": 56,
+                "color": null
+              }
+            }
+          ]
+        },
+        {
+          "title": "Change one",
+          "column": 1,
+          "columns": 1,
+          "cell": [564, 90],
+          "samples": [
+            {
+              "name": "Any icon for another",
+              "try": "Select it, \"Replace icon…\", and search \"drone\".",
+              "see": "The new one takes its place, its size and its colour.",
+              "draw": {
+                "kind": "icon",
+                "icon": "fan",
+                "x": 0,
+                "y": 10,
+                "width": 80,
+                "height": 80,
+                "color": "#4F46E5"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
