@@ -27,6 +27,11 @@ parameter shows the frame time and bricks on screen. `pnpm seed` erases the dev 
 Formatting is done by a hook, and a guard refuses what cannot be undone: neither needs your care.
 A hot path (rendering, selection, loading, saving) needs `pnpm bench:merge` before a merge.
 
+## Way of working
+
+The conversation on the main checkout discusses and delegates, never builds; builders work in warm
+worktrees (`pnpm stands`, the `conduct` skill), and the main checkout only writes `docs/` (a hook holds it).
+
 ## Conventions
 
 - **Language:** code, comments, specs, commits and the UI's texts are in English, so any reader
