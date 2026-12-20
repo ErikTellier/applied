@@ -85,8 +85,10 @@ class BlockTrials {
   attempt(lines: readonly TrialLine[], live: boolean, told?: (tried: Tried) => void): void {
     const ask = (): void => {
       this.trying = true;
-      // A box pressed is read first
-      this.desk.reads
+      // A box pressed is read first. Looked for once the press is done: it writes the formula, which is tried
+      // at once, then has the box read
+      Promise.resolve()
+        .then(() => this.desk.reads)
         .then(() => tryBlocks(lines))
         .then(
           (tried) => {
