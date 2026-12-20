@@ -36,7 +36,7 @@ import {
 import {
   chromium,
   expect,
-  test,
+  test as base,
   type Browser,
   type Page,
   type Request,
@@ -62,7 +62,7 @@ import {
 } from '../servers.js';
 import { query } from '../support/board-view.js';
 import { readStats } from '../support/stats.js';
-import { BOARD_CENTRE, BOARD_SHRINK } from './window.js';
+import { BOARD_CENTRE, BOARD_SHRINK, quietPage, windowPosition } from './window.js';
 import {
   BASELINE_FILE,
   compare,
@@ -71,6 +71,13 @@ import {
   recordLatest,
   type Metrics,
 } from './baseline.js';
+
+// Each test's window opens without taking the keyboard from the app in use
+const test = base.extend({
+  page: async ({ browser, context }, use) => {
+    await use(await quietPage(browser, context));
+  },
+});
 
 // The bricks nearest the centre left out of the drag of snap-guides.md 7, to snap to
 const SNAP_NEIGHBOURS_LEFT = 200;
@@ -696,7 +703,7 @@ const REFRESH_FRAMES = 60;
 const REFRESH_STEP_HZ = 5;
 
 test.beforeAll(async ({ browser }) => {
-  const page = await browser.newPage();
+  const page = await quietPage(browser, await browser.newContext());
   const interval = await page.evaluate(
     (frames) =>
       new Promise<number>((resolve) => {
@@ -717,7 +724,7 @@ test.beforeAll(async ({ browser }) => {
       }),
     REFRESH_FRAMES,
   );
-  await page.close();
+  await page.context().close();
   REFRESH_HZ = Math.round(1000 / interval / REFRESH_STEP_HZ) * REFRESH_STEP_HZ;
 
   if (BASELINE !== null && !comparable(BASELINE, REFRESH_HZ)) {
@@ -1105,6 +1112,7 @@ async function openDesktop(on: Stand): Promise<{ page: Page; close: () => Promis
     env: {
       ...process.env,
       APPLIED_BOARD: on.database,
+      APPLIED_WINDOW: windowPosition(),
       WEBVIEW2_USER_DATA_FOLDER: DESKTOP_PROFILE,
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${String(DESKTOP_DEBUG_PORT)}`,
     },
