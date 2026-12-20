@@ -14,9 +14,9 @@
       "dropped": 0
     },
     "1m-memory": {
-      "transferred": 27047618,
+      "transferred": 29457909,
       "gpu": 121478485.33333333,
-      "heap": 8331500
+      "heap": 10900000
     },
     "1m-moving-while-loading": {
       "median": 5.599999999999966,
@@ -66,7 +66,7 @@
       "dropped": 0
     },
     "first-js": {
-      "gzipped": 349676
+      "gzipped": 452332
     },
     "frame-drag": {
       "median": 5.599999999991269,

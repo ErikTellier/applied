@@ -7,6 +7,7 @@
   "scripts": {
     "bench": "playwright test --config playwright.bench.config.ts --project=edge",
     "bench:quick": "playwright test --config playwright.bench.config.ts --project=edge-quick",
+    "bench:merge": "playwright test --config playwright.bench.config.ts --project=edge-merge",
     "lint": "eslint . --max-warnings=0",
     "test:e2e": "playwright test",
     "typecheck": "tsc --noEmit"

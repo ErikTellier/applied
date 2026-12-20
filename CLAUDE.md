@@ -31,23 +31,24 @@ All commands run from the root. `pnpm dev`, the tests and the bench run `pnpm bo
 which creates `.env` from `.env.example` if it is missing. Nothing else needs starting: no
 database server, no Docker. The development board is `boards/dev.db`.
 
-| Need                                           | Command                                              | Time                |
-| ---------------------------------------------- | ---------------------------------------------------- | ------------------- |
-| Run the app                                    | `pnpm dev` (front http://localhost:4311, API :4310)  | ~15 s               |
-| Fast feedback after a change                   | `pnpm check` (prettier, typecheck, lint, unit tests) | ~15 s, <1 s cached  |
-| Everything before a commit                     | `pnpm check:full` (check + e2e)                      | ~75 s               |
-| E2E, all                                       | `pnpm test:e2e`                                      | ~70 s               |
-| E2E, only specs touched by uncommitted changes | `pnpm test:e2e:changed`                              | less                |
-| E2E, one file                                  | `pnpm test:e2e -- tests/board-text.spec.ts`          |                     |
-| Fill the dev board (bricks, arrows and lines)  | `pnpm seed --count 100000 [--arrows n] [--seed 2]`   |                     |
-| Replace the dev board with the diagram gallery | `pnpm seed --kind diagrams`                          |                     |
-| Benchmark (Edge, headed, window visible)       | `pnpm bench`                                         | ~4 min              |
-| Benchmark, shorter plays                       | `pnpm bench:quick`                                   | ~2 min              |
-| Benchmark, some scenarios                      | `pnpm bench -- -g selection`                         |                     |
-| Keep the last bench run as the baseline        | `pnpm bench:baseline`                                | <1 s                |
-| Format                                         | `pnpm format`                                        |                     |
-| Desktop app's installer (NSIS)                 | `pnpm desktop:build`                                 | ~2 min              |
-| Release a version (on `main`, when asked)      | `pnpm release <patch\|minor\|major> [--dry-run]`     | <1 min + ~15 min CI |
+| Need                                            | Command                                              | Time                |
+| ----------------------------------------------- | ---------------------------------------------------- | ------------------- |
+| Run the app                                     | `pnpm dev` (front http://localhost:4311, API :4310)  | ~15 s               |
+| Fast feedback after a change                    | `pnpm check` (prettier, typecheck, lint, unit tests) | ~15 s, <1 s cached  |
+| Everything before a commit                      | `pnpm check:full` (check + e2e)                      | ~75 s               |
+| E2E, all                                        | `pnpm test:e2e`                                      | ~70 s               |
+| E2E, only specs touched by uncommitted changes  | `pnpm test:e2e:changed`                              | less                |
+| E2E, one file                                   | `pnpm test:e2e -- tests/board-text.spec.ts`          |                     |
+| Fill the dev board (bricks, arrows and lines)   | `pnpm seed --count 100000 [--arrows n] [--seed 2]`   |                     |
+| Replace the dev board with the diagram gallery  | `pnpm seed --kind diagrams`                          |                     |
+| Benchmark (Edge, headed, window visible)        | `pnpm bench`                                         | ~25 min             |
+| Benchmark, shorter plays                        | `pnpm bench:quick`                                   | ~2 min              |
+| Benchmark before a merge: a scenario a hot path | `pnpm bench:merge`                                   | ~1 min 30           |
+| Benchmark, some scenarios                       | `pnpm bench -- -g selection`                         |                     |
+| Keep the last bench run as the baseline         | `pnpm bench:baseline`                                | <1 s                |
+| Format                                          | `pnpm format`                                        |                     |
+| Desktop app's installer (NSIS)                  | `pnpm desktop:build`                                 | ~2 min              |
+| Release a version (on `main`, when asked)       | `pnpm release <patch\|minor\|major> [--dry-run]`     | <1 min + ~15 min CI |
 
 - `pnpm dev` runs the server through `scripts/dev-server.mjs`: built again at each change to the
   Rust code, a migration or a Cargo file (a failed build leaves the last one running), and the
@@ -67,6 +68,10 @@ database server, no Docker. The development board is `boards/dev.db`.
   (built by `pnpm desktop:build`) over WebView2's debugging port 4339, and is skipped when the app
   is not built. The bench opens an Edge window (and the app's) that must stay visible, because a
   hidden page gets fewer animation frames. Tell the user before running it.
+- `pnpm bench:merge` plays the scenarios tagged `@merge` (2 s each) and measures a failed one once more. It is
+  held to the same baseline with wider margins (times twice + 50 ms, frames + 11.5 ms), as the PC is busy with other
+  apps; it prints its figures and keeps none. A scenario for a new hot path takes the tag in place of one like it,
+  so that the run stays under two minutes. The screen must be on: a sleeping display draws no frame.
 - **Bench guard:** every scenario is held to the spec's absolute thresholds and to
   `docs/bench/baseline.json`, the figures this machine last reached. A figure worse than its
   baseline by more than its kind's tolerance fails the bench (`apps/e2e/bench/baseline.ts`:
@@ -82,7 +87,8 @@ database server, no Docker. The development board is `boards/dev.db`.
 2. For an engine, UI or API change, look at it in the running app. The project skill `run`
    (`.claude/skills/run/SKILL.md`) says how to start it, drive it and read its stats.
 3. Before committing, run `pnpm check:full`. For a change on a hot path (rendering, selection,
-   loading, saving), also run `pnpm bench:quick`, or the relevant scenarios with `-g`. Bench
+   loading, saving), also run `pnpm bench:merge`, and the scenarios of what changed with
+   `pnpm bench:quick -- -g`. The whole `pnpm bench` takes 25 minutes: only before a release, or when asked. Bench
    figures are a 16.7 ms median frame and under about 1 % dropped frames at 1 000 000 bricks.
 
 ## Claude Code setup
