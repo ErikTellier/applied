@@ -905,6 +905,12 @@ export class TextEditor {
 
     // Typed faster than the editor's code came: a text until then, taken as it stands at that time
     if (!blocks.ready) {
+      // Waited for already: an arrow's label comes here at each letter, and the one waiting takes
+      // what is typed by then
+      if (this.early) {
+        return isArrowKey(key);
+      }
+
       const was = this.last;
       const early = { ended: false, again: false };
       this.early = early;

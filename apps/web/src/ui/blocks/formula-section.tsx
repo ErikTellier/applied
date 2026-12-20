@@ -68,12 +68,16 @@ export function FormulaSection(props: FormulaSectionProps): ReactElement | null 
     return null;
   }
 
+  // An object just drawn changes of key once it is baked: its fields follow its id, so that what is
+  // being typed in one is not lost at that moment
+  const same = String(desk.idOf(key) ?? key);
+
   // Any box may have a title, read by a formula or not (docs/specs/formulas-for-people.md, item 47)
   const title = desk.titleIn(key);
   const titleField = title !== undefined && (
     <section className="line-inspector-section" aria-label="Title">
       <TypedField
-        key={`title-${key}-${title}`}
+        key={`title-${same}-${title}`}
         label="Title"
         value={title}
         empties
@@ -98,7 +102,7 @@ export function FormulaSection(props: FormulaSectionProps): ReactElement | null 
 
   if (isArrowKey(key)) {
     return (
-      <div key={key} className="formula-section" aria-label="Formula" role="group">
+      <div key={same} className="formula-section" aria-label="Formula" role="group">
         <ArrowSection {...own} carried={boardArrows.byId(desk.idOf(key))} />
       </div>
     );
@@ -108,7 +112,7 @@ export function FormulaSection(props: FormulaSectionProps): ReactElement | null 
 
   if (copy) {
     return (
-      <div key={key} className="formula-section" aria-label="Formula" role="group">
+      <div key={same} className="formula-section" aria-label="Formula" role="group">
         <CopySection
           {...own}
           copy={copy}
@@ -131,7 +135,7 @@ export function FormulaSection(props: FormulaSectionProps): ReactElement | null 
       {watched && follows}
       {shown ? (
         <Shown
-          key={`${key}-${String(shown.line.id)}`}
+          key={`${same}-${String(shown.line.id)}`}
           {...props}
           brick={key}
           line={shown.line}

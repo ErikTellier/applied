@@ -167,6 +167,10 @@ test('adds folders and pages, each its own bricks, renamed, arranged, the same a
   ]);
   await expect(tree(page).locator('li[aria-level="3"]')).toHaveCount(2);
 
+  // The tree shows the move before it is saved
+  await expect
+    .poll(async () => (await notebook()).pages.find(({ region }) => region === 0)?.parent)
+    .toBe(second?.id);
   const before = await notebook();
   expect(before.sections.map((section) => [section.name, section.colour])).toEqual([
     [DEFAULT_SECTION_NAME, 2],
@@ -442,7 +446,7 @@ test("disables the project menu's commands in a browser", async ({ page }) => {
     .click();
   const menu = page.getByRole('menu', { name: 'Project' });
   await expect(menu).toBeVisible();
-  for (const name of ['New project…', 'Open…', 'Save a copy…', 'Recent']) {
+  for (const name of ['New project…', 'Open…', 'Save a copy…', 'Recent', 'Open the example']) {
     await expect(menu.getByRole('menuitem', { name })).toBeDisabled();
   }
   await expect(menu.getByRole('menuitem', { name: 'Agents' })).toBeEnabled();
