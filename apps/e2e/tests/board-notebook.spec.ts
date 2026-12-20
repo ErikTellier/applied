@@ -17,7 +17,8 @@
 //   makes a whiteboard under a page; the top bar's path names the page above a subpage, and
 //   opens it;
 // - folders in folders (docs/specs/page-tree-nesting.md): a folder made in a folder from its menu,
-//   pages five levels deep, the same after a reload, the folder deleted then given back whole.
+//   pages five levels deep, the same after a reload, the folder deleted then given back whole;
+// - the tree scrolled, no page's row slides over another's, but an open page's over its subpages'.
 // Each test puts the notebook back as it found it: one folder, one page.
 import { INSIDE_ORIGIN, insideAt, insideOrigin } from '@applied/contracts/brick';
 import { DEFAULT_PAGE_TITLE, DEFAULT_SECTION_NAME } from '@applied/contracts/title';
@@ -514,4 +515,73 @@ test('nests a folder in a folder and pages five levels deep, kept after a reload
   await expect(folderRows(page)).toHaveCount(2);
   await expect.poll(async () => (await notebook()).pages.length).toBe(6);
   await expect(tree(page).locator('li[aria-level="7"]')).toHaveCount(1);
+});
+
+test('scrolls the tree without a page over another, but an open page over its own subpages', async ({
+  page,
+}) => {
+  const [section] = (await notebook()).sections;
+  const add = async (title: string, parent?: number): Promise<number> => {
+    const response = await fetch(`${E2E.apiUrl}/v1/pages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ section: section?.id, title, ...(parent ? { parent } : {}) }),
+    });
+    return ((await response.json()) as { id: number }).id;
+  };
+
+  await add('Alone 1');
+  await add('Alone 2');
+  const open = await add('Open');
+
+  for (let i = 1; i <= 4; i += 1) {
+    await add(`Under ${String(i)}`, open);
+  }
+
+  for (let i = 3; i <= 40; i += 1) {
+    await add(`Alone ${String(i)}`);
+  }
+
+  await page.goto('/');
+  await expect(pageRows(page)).toHaveCount(46);
+
+  // Every scroll of the first rows, a pixel at a time: which row lies over which, and where Open is
+  const seen = await tree(page)
+    .locator('.page-tree-scroll')
+    .evaluate((scroll) => {
+      const over = new Set<string>();
+      const held: number[] = [];
+      const top = scroll.getBoundingClientRect().top;
+
+      for (let y = 0; y < 400; y += 1) {
+        scroll.scrollTop = y;
+        const rows = [...scroll.querySelectorAll('li.page-tree-page')].map((row) => ({
+          name: row.querySelector('.page-tree-name')?.textContent ?? '',
+          at: Math.round(row.getBoundingClientRect().top - top),
+        }));
+
+        for (const [i, one] of rows.entries()) {
+          for (const other of rows.slice(i + 1)) {
+            if (Math.abs(one.at - other.at) < 27) {
+              over.add(`${one.name} / ${other.name}`);
+            }
+          }
+
+          if (one.name === 'Open' && one.at === 28) {
+            held.push(y);
+          }
+        }
+      }
+
+      return { over: [...over].sort(), held: held.length };
+    });
+
+  expect(seen.over).toEqual([
+    'Open / Under 1',
+    'Open / Under 2',
+    'Open / Under 3',
+    'Open / Under 4',
+  ]);
+  // Under its folder's title while its four subpages pass
+  expect(seen.held).toBeGreaterThan(4 * 27);
 });

@@ -166,6 +166,7 @@
 /* A top-level folder's block (page-tree.tsx): its rows, so that its pinned row and pages leave the
    top with it when the next folder comes */
 .page-tree-block,
+.page-tree-branch,
 .page-tree-block-rows {
   display: flex;
   flex: none;
@@ -236,14 +237,19 @@
 }
 
 /* The top level pinned while the tree scrolls (revision 2): a top-level folder's title at the top,
-   the page right in it under it, the later one over the earlier, on the tree's own colour so
-   nothing shows through; a thin line under the pinned page once rows pass beneath */
+   the open page right in it under it until its last subpage has passed (its branch holds it), on the
+   tree's own colour so nothing shows through; a thin line under the pinned page once rows pass beneath */
 .page-tree-pinned {
   position: sticky;
   z-index: 2;
   top: 28px;
   background: var(--tree-bg);
   container-type: scroll-state;
+}
+
+/* Square while it has no tint of its own: the row passing under it showed in its round corners */
+.page-tree-pinned:not(:hover, [aria-current='page'], .page-tree-target) {
+  border-radius: 0;
 }
 
 .page-tree-folder.page-tree-pinned {
