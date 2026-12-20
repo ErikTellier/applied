@@ -105,3 +105,6 @@ None. Proposed here and worth a look: item 8, one double click instead of one pe
   least size the name takes most of its card, and a double click there opens the page.
 - **The count** is of the boxes, texts, pictures and drawings as last baked, a few seconds after a change; the arrows are
   not counted.
+- **The first script** had grown by 1 kB with the cards, past what the bench allows. The project menu's lines
+  (`project-menu-list.tsx`), the palette's commands (`command-list.tsx`) and the tile of a page being dragged
+  (`card-drop.tsx`) now come once the board is shown: it is 1 kB lighter than before this work.

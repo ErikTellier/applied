@@ -6,24 +6,13 @@
 // releases.md). New, Open, Save a copy, Recent and the example are the desktop app's: greyed in a browser.
 // "Save a version…" and "Versions…" (docs/specs/variables-and-prefabs.md, step 6) open their
 // dialogs (versions.tsx), in a browser too; a version's own page, read only, offers neither.
-// The menu is the lists' (list-menu.tsx), so it moves by the keyboard and closes as theirs.
-import { lazy, Suspense, useState, type KeyboardEvent, type ReactElement } from 'react';
+// Its lines are project-menu-list.tsx's; the menu is the lists' (list-menu.tsx), so it moves by the keyboard and closes as theirs.
+import { lazy, Suspense, useState, type ReactElement } from 'react';
 import { viewedVersion } from '../../api/versions.js';
-import { DEFAULT_TITLE, MAX_TITLE_LENGTH } from '@applied/contracts/title';
-import type { AppUpdate, ProjectCommand, ProjectInfo } from '../../api/project.js';
-import {
-  AgentsIcon,
-  CheckIcon,
-  ExampleIcon,
-  NewProjectIcon,
-  OpenProjectIcon,
-  RenameIcon,
-  SaveCopyIcon,
-  SaveVersionIcon,
-  UpdateIcon,
-  VersionsIcon,
-} from '../icons.js';
-import { ListMenu, type MenuEntry } from '../list-menu.js';
+import { DEFAULT_TITLE } from '@applied/contracts/title';
+import type { ProjectCommand, ProjectInfo } from '../../api/project.js';
+import { loadedOnce } from '../loaded.js';
+import type { ProjectLines } from './project-menu-list.js';
 import { TreeMenuIcon } from './tree-icons.js';
 
 // The versions' dialogs, loaded as one is opened: the first script does not carry them
@@ -34,18 +23,17 @@ const VersionsDialog = lazy(() =>
   import('./versions.js').then((module) => ({ default: module.VersionsDialog })),
 );
 
-/** What About says of the update, after the version (as File's About said it). */
-export const UPDATE_WORDS: Record<AppUpdate['state'], string> = {
-  unknown: 'Check for updates',
-  checking: 'Checking for updates…',
-  current: 'Up to date',
-  downloading: 'Downloading the update…',
-  ready: 'Update ready',
-  failed: 'Could not check for updates: try again',
-};
+const menuList = loadedOnce(() =>
+  import('./project-menu-list.js').then((module) => module.ProjectMenuList),
+);
+const nameField = loadedOnce(() =>
+  import('./project-menu-list.js').then((module) => module.ProjectNameField),
+);
 
-// How many recent projects the menu lists
-const RECENT_SHOWN = 3;
+/** The menu's lines and its name's field fetched, once the board is shown: both are then drawn at once. */
+export async function loadProjectMenu(): Promise<void> {
+  await Promise.all([menuList.load(), nameField.load()]);
+}
 
 /**
  * ProjectMenuProps
@@ -94,7 +82,7 @@ export function ProjectMenu({
   if (renaming && onRename) {
     return (
       <div className="page-tree-project">
-        <ProjectNameField
+        <nameField.Slot
           value={project}
           onDone={(next) => {
             setRenaming(false);
@@ -109,7 +97,7 @@ export function ProjectMenu({
     );
   }
 
-  const entries = projectEntries({
+  const lines: ProjectLines = {
     desktop,
     agentsOpen,
     run: (what) => {
@@ -125,7 +113,7 @@ export function ProjectMenu({
     onCommand,
     onAgents,
     onVersions: viewedVersion() === undefined ? setVersions : undefined,
-  });
+  };
 
   return (
     // The agents' panel stays open while its item is reached through this menu
@@ -145,7 +133,7 @@ export function ProjectMenu({
         <span className="page-tree-project-name">{name}</span>
         <TreeMenuIcon />
       </button>
-      {menu && <ListMenu x={menu.x} y={menu.y} label="Project" entries={entries} onClose={close} />}
+      {menu && <menuList.Slot x={menu.x} y={menu.y} lines={lines} onClose={close} />}
       <Suspense fallback={null}>
         {versions === 'save' && (
           <SaveVersionDialog
@@ -166,200 +154,5 @@ export function ProjectMenu({
         )}
       </Suspense>
     </div>
-  );
-}
-
-// The menu's lines; `run` closes the menu, then does what the line says
-function projectEntries({
-  desktop,
-  agentsOpen,
-  run,
-  onRename,
-  onCommand,
-  onAgents,
-  onVersions,
-}: {
-  desktop: ProjectInfo | undefined;
-  agentsOpen: boolean;
-  run: (what: () => void) => void;
-  onRename: (() => void) | undefined;
-  onCommand: ((command: ProjectCommand, path?: string) => void) | undefined;
-  onAgents: (() => void) | undefined;
-  onVersions: ((dialog: 'save' | 'list') => void) | undefined;
-}): MenuEntry[] {
-  const app = desktop?.desktop === true && onCommand !== undefined ? desktop : undefined;
-  const command = (what: ProjectCommand, path?: string) => (): void => {
-    run(() => {
-      onCommand?.(what, path);
-    });
-  };
-  const separator: MenuEntry = { kind: 'separator' };
-  const recent = (desktop?.recent ?? []).slice(0, RECENT_SHOWN);
-  const entries: MenuEntry[] = [
-    {
-      kind: 'item',
-      label: 'Rename project',
-      icon: <RenameIcon />,
-      disabled: onRename === undefined,
-      onPick: () => {
-        run(() => {
-          onRename?.();
-        });
-      },
-    },
-    separator,
-    {
-      kind: 'item',
-      label: 'New project…',
-      icon: <NewProjectIcon />,
-      disabled: app === undefined,
-      onPick: command('new'),
-    },
-    {
-      kind: 'item',
-      label: 'Open…',
-      icon: <OpenProjectIcon />,
-      disabled: app === undefined,
-      onPick: command('open'),
-    },
-    {
-      kind: 'item',
-      label: 'Save a copy…',
-      icon: <SaveCopyIcon />,
-      disabled: app === undefined,
-      onPick: command('copy'),
-    },
-    {
-      kind: 'item',
-      label: 'Recent',
-      disabled: app === undefined || recent.length === 0,
-      submenu: recent.map((entry) => ({
-        kind: 'item',
-        label: entry.name,
-        // The project open is marked, and opening it again does nothing
-        ...(entry.open === true ? { shortcut: 'Open', disabled: true } : {}),
-        onPick: command('recent', entry.path),
-      })),
-    },
-    {
-      kind: 'item',
-      label: 'Open the example',
-      icon: <ExampleIcon />,
-      disabled: app === undefined,
-      onPick: command('example'),
-    },
-    separator,
-    {
-      kind: 'item',
-      label: 'Save a version…',
-      icon: <SaveVersionIcon />,
-      disabled: onVersions === undefined,
-      onPick: () => {
-        run(() => {
-          onVersions?.('save');
-        });
-      },
-    },
-    {
-      kind: 'item',
-      label: 'Versions…',
-      icon: <VersionsIcon />,
-      disabled: onVersions === undefined,
-      onPick: () => {
-        run(() => {
-          onVersions?.('list');
-        });
-      },
-    },
-    separator,
-    {
-      kind: 'item',
-      label: 'Agents',
-      icon: <AgentsIcon />,
-      ...(agentsOpen ? { shortcut: '✓' } : {}),
-      disabled: onAgents === undefined,
-      onPick: () => {
-        run(() => {
-          onAgents?.();
-        });
-      },
-    },
-  ];
-
-  // About: the desktop app's version, a check for updates, and the update once downloaded
-  if (app?.version !== undefined) {
-    const update = app.update;
-    const state = update?.state ?? 'unknown';
-    entries.push(separator, {
-      kind: 'item',
-      label: `Applied ${app.version}: ${UPDATE_WORDS[state]}`,
-      icon: <UpdateIcon />,
-      disabled: state === 'checking' || state === 'downloading',
-      onPick: command('check'),
-    });
-
-    if (state === 'ready' && update?.version !== undefined) {
-      entries.push({
-        kind: 'item',
-        label: `Restart to update to ${update.version}`,
-        icon: <CheckIcon />,
-        onPick: command('update'),
-      });
-    }
-  }
-
-  return entries;
-}
-
-// The project's name edited in place: Enter or leaving keeps it (trimmed; empty or unchanged,
-// nothing), Escape gives back the one before
-function ProjectNameField({
-  value,
-  onDone,
-}: {
-  value: string;
-  onDone: (value: string | undefined) => void;
-}): ReactElement {
-  const [draft, setDraft] = useState(value);
-  // Escape or Enter ends it once: the blur that follows changes nothing
-  const [done, setDone] = useState(false);
-  const finish = (keep: boolean): void => {
-    if (done) {
-      return;
-    }
-
-    setDone(true);
-    const next = draft.trim();
-    onDone(keep && next !== '' && next !== value ? next : undefined);
-  };
-  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => {
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      finish(true);
-    } else if (event.key === 'Escape') {
-      event.preventDefault();
-      finish(false);
-    }
-  };
-
-  return (
-    <input
-      className="page-tree-rename page-tree-project-field"
-      aria-label="Project name"
-      value={draft}
-      maxLength={MAX_TITLE_LENGTH}
-      // The field replaces the name the person asked to rename: it takes the keyboard
-      autoFocus
-      onFocus={(event) => {
-        event.currentTarget.select();
-      }}
-      onChange={(event) => {
-        setDraft(event.currentTarget.value);
-      }}
-      onKeyDown={onKeyDown}
-      onBlur={() => {
-        finish(true);
-      }}
-    />
   );
 }

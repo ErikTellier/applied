@@ -35,28 +35,21 @@ import { PlayBar } from '../ui/shell/play-bar.js';
 import { PlayContext } from '../ui/inspector/play-context.js';
 import { Dock } from '../ui/shell/dock.js';
 import { ToolBar } from '../ui/shell/tool-bar.js';
-import type { PaletteCommand } from '../ui/shell/palette-match.js';
 import { STROKE_HIGHLIGHTER, STROKE_PEN } from '@applied/contracts/stroke';
-import {
-  FIXED,
-  RIBBON_COMMANDS,
-  recentCommands,
-  type RibbonAction,
-  type RibbonCommand,
-} from '../ui/shell/commands.js';
+import type { RibbonAction, RibbonCommand } from '../ui/shell/commands.js';
 import type { Pick as Found } from '../ui/found-text.js';
 import { loadedOnce } from '../ui/loaded.js';
 import { toggleMode, useSimplified } from '../ui/shell/mode.js';
 import { ZoomMenu } from '../ui/zoom-menu.js';
 import { CARD_SIZE, startBoard, ZOOM_STEP, type BoardEngine } from './board-engine.js';
-import { type PageKind, settingsOf, type Notebook } from '../api/notebook.js';
+import { settingsOf, type Notebook } from '../api/notebook.js';
 import { PageDesignContext, type PageDesign } from '../ui/page-design.js';
-import { PAGE_TYPES, tileColours } from './card-tile.js';
+import { loadProjectMenu } from '../ui/shell/project-menu.js';
+import type { CardDrop } from './card-drop.js';
 import { isDark } from './page-look.js';
 import type { VariableSection } from '../api/lines.js';
 import type { NotebookPage } from '../api/notebook.js';
 import { draggedPage, PAGE_DRAG_TYPE } from './notebook.js';
-import { PageIcon } from '../ui/page-icon.js';
 import type { ShownInspector } from './inspector-state.js';
 import type { PrefabState } from './prefab-actions.js';
 import type { ShellState, Tool } from './shell-store.js';
@@ -84,6 +77,10 @@ const InspectorPanel = lazy(() =>
 const variablesCode = loadedOnce(() =>
   import('../ui/variables-page/variables-page.js').then((module) => module.VariablesPage),
 );
+// The tile of a page being dragged over the board
+const cardDropTile = loadedOnce(() =>
+  import('./card-drop.js').then((module) => module.CardDropTile),
+);
 // The blocks that calculate (docs/specs/formulas.md, step 3): their editor and their marks come with the
 // first one, or as a text opens; a board without a formula fetches nothing more
 const blocksCode = loadedOnce(() =>
@@ -107,7 +104,7 @@ const PageSettingsSections = lazy(() =>
   })),
 );
 const palette = loadedOnce(() =>
-  import('../ui/shell/command-palette.js').then((module) => module.CommandPalette),
+  import('../ui/shell/command-list.js').then((module) => module.CommandList),
 );
 // The page's layers, shown in Advanced (docs/specs/layers-and-modes.md, item 20)
 const layers = loadedOnce(() =>
@@ -296,19 +293,6 @@ function usePrefabs(engine: BoardEngine | undefined): PrefabState | undefined {
   return useSyncExternalStore(engine?.prefabs.subscribe ?? nothing, () => engine?.prefabs.state);
 }
 
-// A page's card as it would land, in pixels of the board's area: its box, the zoom it is drawn
-// at, and the page it shows (none for a drag that names no page: a box alone)
-interface CardDrop {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-  scale: number;
-  name: string | undefined;
-  kind: PageKind;
-  fill: number;
-}
-
 // The card a drag over the board would make, centred on the pointer, sized at the zoom, as the
 // page's tile (docs/specs/page-cards-tile.md); none for a drag that is not a page of the lists
 // (docs/specs/ribbon-unified.md, item 12), nor for the page shown or the project's first page,
@@ -387,38 +371,6 @@ const hasBlocks = (): boolean =>
 // Whether the project has a number, a formula or a test, which an object may show or follow
 const hasNumbers = (): boolean =>
   boardVariables.all().some(({ kind }) => kind === 'number' || kind === 'test');
-
-// A colour of the palette, 0xRRGGBB, as CSS
-const css = (color: number): string => `#${color.toString(16).padStart(6, '0')}`;
-
-// The tile a page dropped on the board will make, drawn as the board draws a card (card-tile.ts),
-// at the board's zoom
-function CardDropTile({ drop }: { drop: CardDrop }): ReactElement {
-  const colours = tileColours(drop.fill);
-
-  return (
-    <div aria-hidden="true" className="card-drop" style={{ left: drop.left, top: drop.top }}>
-      <div
-        className="card-drop-tile"
-        style={{
-          width: CARD_SIZE.width,
-          height: CARD_SIZE.height,
-          transform: `scale(${String(drop.scale)})`,
-          background: css(colours.fill),
-          borderColor: css(colours.border),
-        }}
-      >
-        <span className="card-drop-name">{drop.name ?? 'Drop: a card of the page here'}</span>
-        <span className="card-drop-type" style={{ color: css(colours.word) }}>
-          <span style={{ color: css(colours.icon) }}>
-            <PageIcon size={18} kind={drop.kind} />
-          </span>
-          {PAGE_TYPES[drop.kind].word}
-        </span>
-      </div>
-    </div>
-  );
-}
 
 // The page's frame (docs/specs/notebook.md, Key functionality 6): the title bar, the ribbon (its
 // fixed tabs, and the selection's tab while something is selected), the notebook's lists, then
@@ -667,6 +619,8 @@ function Shell({
       void import('../ui/shell/inspector-panel.js');
       void import('../ui/shell/context-menu.js');
       void treeSearch.load();
+      void loadProjectMenu();
+      void cardDropTile.load();
     }
   }, [engine]);
 
@@ -972,28 +926,14 @@ function Shell({
       setInspectorShown(!inspectorShown);
     }
   };
-  // Ctrl+K's commands: every command of a whiteboard, the tools and the actions of the table
-  // the ribbon was drawn from, and the project's (docs/specs/whiteboard-shell.md, item 8)
-  const paletteCommands = (on: BoardEngine): PaletteCommand[] =>
-    [...FIXED, ...RIBBON_COMMANDS, ...recentCommands(project?.recent ?? [])]
-      .filter((one) => one.needs !== 'desktop' || project?.desktop === true)
-      .map((one) => {
-        const named = /^(.*?) \(([^)]+)\)$/u.exec(one.label);
-
-        return {
-          id: one.id,
-          label: named?.[1] ?? one.label,
-          ...(named?.[2] === undefined ? {} : { keys: named[2] }),
-          enabled: one.needs !== 'selection' || on.shell.get().hasSelection,
-          run: () => {
-            if (one.tool) {
-              chooseTool(one.tool);
-            } else if (one.action) {
-              run(one.action, one);
-            }
-          },
-        };
-      });
+  // A command picked in Ctrl+K's palette
+  const runCommand = (one: RibbonCommand): void => {
+    if (one.tool) {
+      chooseTool(one.tool);
+    } else if (one.action) {
+      run(one.action, one);
+    }
+  };
   // The inspector's presses (the same as the ribbon's selection tab had)
   const inspectorActions = (on: BoardEngine): InspectorActions => ({
     onEdit: (property, value) => {
@@ -1255,7 +1195,7 @@ function Shell({
               />
             )}
             {/* A page of the lists over the board: its card's tile where it would land */}
-            {cardDrop && <CardDropTile drop={cardDrop} />}
+            {cardDrop && <cardDropTile.Slot drop={cardDrop} />}
             {/* Play's bar (docs/specs/variables-and-prefabs.md, item 34) */}
             {engine && <PlayBar play={engine.play} />}
             {/* The remarks' marks and cards (docs/specs/variables-and-prefabs.md, step 7): none over a
@@ -1499,7 +1439,10 @@ function Shell({
         <palette.Slot
           notebook={shell.notebook}
           page={shell.page}
-          commands={paletteCommands(engine)}
+          recent={project?.recent ?? []}
+          desktop={project?.desktop === true}
+          selected={shell.hasSelection}
+          onCommand={runCommand}
           pageTitle={(id) =>
             shell.notebook.pages.find((candidate) => candidate.id === id)?.title ?? ''
           }
