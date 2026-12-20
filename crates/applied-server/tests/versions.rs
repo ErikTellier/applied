@@ -50,11 +50,11 @@ async fn make(app: &Arc<App>, text: &str) -> i64 {
     answer.json()["ids"]["b"].as_i64().expect("an id")
 }
 
-// The prefabs' and the remarks' revisions
+// The prefabs' revision
 fn revisions(board: &TempBoard) -> Vec<i64> {
     board
         .connect()
-        .prepare("SELECT value FROM meta WHERE key IN ('prefab_rev', 'remark_rev') ORDER BY key")
+        .prepare("SELECT value FROM meta WHERE key = 'prefab_rev'")
         .expect("a query")
         .query_map([], |row| row.get(0))
         .expect("rows")
@@ -213,11 +213,11 @@ fn goes_back_to_a_version_after_saving_today_s_state() {
         make(&app, "Redrawn screen").await;
         let version = describe(&app).await["version"].clone();
         assert_eq!(texts(&board), ["Old screen", "Redrawn screen"]);
-        // Prefabs and remarks changed since, as their revisions say
+        // Prefabs changed since, as their revision says
         board
             .connect()
             .execute(
-                "UPDATE meta SET value = value + 5 WHERE key IN ('prefab_rev', 'remark_rev')",
+                "UPDATE meta SET value = value + 5 WHERE key = 'prefab_rev'",
                 [],
             )
             .expect("revised");

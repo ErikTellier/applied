@@ -1,14 +1,12 @@
-// A prefab's copies taken and copied by hand (docs/specs/variables-and-prefabs.md, items 1, 3, 5, 23
-// and 44), with the real mouse and keyboard, each read again after a reload:
+// A prefab's copies taken and copied by hand (docs/specs/variables-and-prefabs.md, items 1, 3, 5, 23), with the real mouse and keyboard, each read again after a reload:
 // - a click on what a copy holds, or on its empty inside, takes the copy, and a drag moves it
 //   whole; a double click goes in, Ctrl and a click take the deepest;
-// - Alt and a drag of a copy that has remarks gives a copy of the same original, its remarks with it;
+// - Alt and a drag of a copy gives a copy of the same original;
 // - a brick created on the page is selected by its id on that page, without a reload;
 // - a brick just created, pressed before its first bake and moved after it, follows the pointer.
 // Each test works left of the board, where it is empty, and deletes what it made.
 import { SHAPE_FRAME } from '@applied/contracts/brick';
 import { expect, test, type Page } from '@playwright/test';
-import { E2E } from '../servers.js';
 import { query, savedChanges, viewAt } from '../support/board-view.js';
 import {
   brick,
@@ -225,35 +223,19 @@ test('a copy is taken by a click on what it holds, and dragged whole', async ({ 
   }
 });
 
-test('Alt and a drag of a copy gives a copy that follows the original, with its remarks', async ({
-  page,
-}) => {
+test('Alt and a drag of a copy gives a copy that follows the original', async ({ page }) => {
   const corner = await emptyCorner();
   let card: Card | undefined;
 
   try {
-    card = await drawPrefab(page, corner, 'Remark card');
+    card = await drawPrefab(page, corner, 'Copied card');
     const copied = card;
     const screen = await viewAt(page, corner.x + 400, corner.y + 200);
     const label = { x: corner.x + ON_LABEL.x, y: corner.y + ON_LABEL.y };
     await drag(page, screen, label, { x: ACROSS, y: 0 }, { alt: true });
     await expect.poll(async () => (await partsOf(copied.label)).length).toBe(1);
 
-    // A remark on the copy, one on what it holds, read by the page at its next poll
-    const roots = await partsOf(card.frame);
-    const labels = await partsOf(card.label);
-    const remarked = [roots[0]?.brick ?? 0, labels[0]?.brick ?? 0];
-
-    for (const id of remarked) {
-      const response = await page.request.post(`${E2E.apiUrl}/v1/pages/1/remarks`, {
-        data: { brick: id, text: 'Opens the basket' },
-      });
-      expect(response.ok()).toBe(true);
-    }
-
-    await expect(page.locator('.remark-mark')).toHaveCount(2);
-
-    // Alt and a drag of that copy: another copy of the same original, its remarks with it
+    // Alt and a drag of that copy: another copy of the same original
     const onCopy = { x: label.x + ACROSS, y: label.y };
     await drag(page, screen, onCopy, { x: 0, y: DOWN }, { alt: true });
     await expect.poll(async () => (await partsOf(copied.frame)).length).toBe(2);
@@ -261,15 +243,6 @@ test('Alt and a drag of a copy gives a copy that follows the original, with its 
     const second = (await partsOf(card.frame))[1]?.brick ?? 0;
     const within = (await partsOf(card.label))[1];
     expect(within?.root).toBe(second);
-    const remarks = (): Promise<{ brick: number; text: string }[]> =>
-      query('SELECT brick, text FROM remark WHERE brick IN (?1, ?2) ORDER BY brick', [
-        second,
-        within?.brick ?? 0,
-      ]);
-    const wanted = [second, within?.brick ?? 0]
-      .sort((a, b) => a - b)
-      .map((id) => ({ brick: id, text: 'Opens the basket' }));
-    await expect.poll(remarks).toEqual(wanted);
 
     // The original changed: both follow
     await page.evaluate((id) => {
@@ -283,16 +256,8 @@ test('Alt and a drag of a copy gives a copy that follows the original, with its 
     // Read again after a reload
     await viewAt(page, corner.x + 400, corner.y + 200);
     expect(await colours()).toEqual([6, 6]);
-    expect(await remarks()).toEqual(wanted);
-    await expect(page.locator('.remark-mark')).toHaveCount(4);
     await expect.poll(async () => (await fieldsOn(page, within?.brick ?? 0))?.color).toBe(6);
   } finally {
-    const rows = await query<{ id: number }>('SELECT id FROM remark WHERE answers IS NULL', []);
-
-    for (const row of rows) {
-      await page.request.delete(`${E2E.apiUrl}/v1/remarks/${String(row.id)}`);
-    }
-
     await cleanUp(page, card);
   }
 });

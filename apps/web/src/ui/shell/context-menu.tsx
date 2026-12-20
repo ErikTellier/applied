@@ -3,9 +3,9 @@
 // shell's `contextMenu`) or by the selection bar's "More". On a selection: Cut, Copy, Paste,
 // Duplicate · Select layer (what lay under the right-click, docs/specs/variables-and-prefabs.md,
 // item 4) · Bring to front, Send to back and the Order submenu · Group or Ungroup, Lock or
-// Unlock, Hide or Show, and Rename from a row of the layers, Add remark · Copy look, Paste look ·
+// Unlock, Hide or Show, and Rename from a row of the layers · Copy look, Paste look ·
 // Move to a new page · Delete, in red. On the empty board: Paste, Select all, Zoom to fit, Show
-// or Hide rulers · Add remark (item 43). Each with its key on the right, as the engine's keys
+// or Hide rulers. Each with its key on the right, as the engine's keys
 // have it. Drawn by the lists' menu
 // (list-menu.tsx): its keyboard, its submenus, kept inside the window, the browser's own menu
 // never shown over it.
@@ -19,7 +19,6 @@ import { ORDER_ENTRIES } from '../inspector/index.js';
 import { HideIcon, RenameIcon, ShowIcon } from '../icons.js';
 import { ListMenu, type MenuEntry } from '../list-menu.js';
 import { kindOfObject } from './layers-row.js';
-import { RemarkIcon } from '../remark-icons.js';
 import {
   ConstantIcon,
   CopyLookIcon,
@@ -72,7 +71,6 @@ export type ContextMenuEngine = Pick<
   | 'toggleRulers'
   | 'closeContextMenu'
   | 'focus'
-  | 'addRemark'
   | 'blocks'
 >;
 
@@ -157,7 +155,6 @@ export function ContextMenu({
           item('Select all', <SelectAllIcon />, 'Ctrl+A', engine.selectAll),
           item('Zoom to fit', <ZoomFitIcon />, 'Shift+1', engine.fitAll),
           { kind: 'separator' },
-          item('Add remark', <RemarkIcon />, 'Ctrl+Alt+M', engine.addRemark),
           item(
             rulers ? 'Hide rulers' : 'Show rulers',
             <RulersIcon />,
@@ -271,7 +268,6 @@ function selectionEntries(
       ? item('Show', <ShowIcon />, 'Ctrl+Shift+H', engine.toggleHide)
       : item('Hide', <HideIcon />, 'Ctrl+Shift+H', engine.toggleHide),
     ...(onRename ? [item('Rename', <RenameIcon />, 'F2', onRename)] : []),
-    item('Add remark', <RemarkIcon />, 'Ctrl+Alt+M', engine.addRemark),
     { kind: 'separator' },
     // A look copied from one object alone, pasted on all (docs/specs/variables-and-prefabs.md, item 7)
     item(

@@ -4,7 +4,9 @@
 // pages by title and bricks by text, each brick with its page; the tree's search, the arrows too,
 // parted by the page shown (docs/specs/layers-and-modes.md). A new project opens on its welcome
 // page. The app's version and its update's state come with the project, and a check and the
-// update's install are handed to it as the other commands (docs/specs/releases.md).
+// update's install are handed to it as the other commands (docs/specs/releases.md). A project of an older app
+// is kept among its versions before it is brought up to date, once, and that version can be looked at and gone
+// back to without its file changing.
 
 mod common;
 
@@ -12,10 +14,12 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use applied_contracts::brick::{SHAPE_FRAME, inside_origin};
+use applied_server::db::{MIGRATIONS, migrate_with};
 use applied_server::http::App;
 use applied_server::project::{
     Desktop, ProjectAction, RecentProject, UpdateState, example_project, write_new_project,
 };
+use applied_server::versions::folder_of;
 use axum::http::StatusCode;
 use common::{TempBoard, describe, get, post_changes, send_json, serve, serve_with};
 use serde_json::json;
@@ -422,5 +426,71 @@ fn makes_the_example_once_opens_it_again_as_left_and_never_writes_over_a_file() 
     assert_eq!(welcome(&first), "Mine");
     assert_ne!(welcome(&second), "Mine");
 
+    std::fs::remove_dir_all(&folder).expect("removed");
+}
+
+#[test]
+fn keeps_a_project_of_an_older_app_among_its_versions_before_its_update() {
+    let board = TempBoard::new();
+    let released = MIGRATIONS
+        .iter()
+        .position(|(name, _)| *name == "20270107000000_section_parent.sql")
+        .expect("the first migration after 0.3.0");
+
+    {
+        let mut connection = board.connect();
+        migrate_with(&mut connection, &MIGRATIONS[..released]).expect("migrated as 0.3.0 does");
+        connection
+            .execute_batch(
+                "INSERT INTO board (id, version, count, min_x, min_y, max_x, max_y) VALUES (1, 1, 1, 0, 0, 100, 100);
+                 INSERT INTO brick (x, y, width, height, fill, border, dashed, text, text_size, shape, ord, cell_x, cell_y)
+                   VALUES (0, 0, 100, 100, 0, 1, 0, 'Kept', 1, 0, 1, 0, 0);",
+            )
+            .expect("a board");
+    }
+
+    let desktop = || -> Option<Arc<dyn Desktop>> { Some(Arc::new(Asked::default())) };
+    let folder = folder_of(&board.path);
+    let copy = || -> PathBuf {
+        std::fs::read_dir(&folder)
+            .expect("the versions' folder")
+            .map(|entry| entry.expect("an entry").path())
+            .find(|path| path.extension().is_some_and(|end| end == "sqlite"))
+            .expect("a copy")
+    };
+    let mut before = Vec::new();
+
+    serve_with(&board, desktop(), async |app| {
+        before = std::fs::read(copy()).expect("read");
+        let versions = get(&app, "/v1/versions", &[]).await.json()["versions"].clone();
+        assert_eq!(versions.as_array().map(Vec::len), Some(1));
+        assert_eq!(
+            versions[0]["name"],
+            json!(format!(
+                "Before the update to {}",
+                env!("CARGO_PKG_VERSION")
+            ))
+        );
+
+        // Looked at, then gone back to
+        let id = &versions[0]["id"];
+        let view = get(&app, &format!("/v1/versions/{id}/view/search?q=Kept"), &[]).await;
+        assert_eq!(view.status, StatusCode::OK, "{}", view.json());
+        let back = send_json(&app, "POST", &format!("/v1/versions/{id}/back"), &json!({})).await;
+        assert_eq!(back.status, StatusCode::OK, "{}", back.json());
+    });
+
+    assert_eq!(std::fs::read(copy()).expect("read"), before);
+    let text: String = board
+        .connect()
+        .query_row("SELECT text FROM brick", [], |row| row.get(0))
+        .expect("the brick");
+    assert_eq!(text, "Kept");
+
+    // Up to date, it is not kept again
+    serve_with(&board, desktop(), async |app| {
+        let versions = get(&app, "/v1/versions", &[]).await.json()["versions"].clone();
+        assert_eq!(versions.as_array().map(Vec::len), Some(2));
+    });
     std::fs::remove_dir_all(&folder).expect("removed");
 }

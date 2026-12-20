@@ -228,6 +228,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "20270222000000_text_formulas.sql",
         include_str!("../migrations/20270222000000_text_formulas.sql"),
     ),
+    (
+        "20270223000000_no_remarks.sql",
+        include_str!("../migrations/20270223000000_no_remarks.sql"),
+    ),
 ];
 
 // How long a statement waits for another connection's lock, in ms: a seed of a million bricks
@@ -400,6 +404,33 @@ pub fn migrate_with(
     transaction.commit()?;
 
     Ok(())
+}
+
+/// to_migrate
+///
+/// Args:    connection: on a project's file, which may be read only
+/// Returns: whether it was written by an older app and has migrations to come; false for a new file
+pub fn to_migrate(connection: &Connection) -> Result<bool, DbError> {
+    let known: bool = connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'schema_migrations')",
+        [],
+        |row| row.get(0),
+    )?;
+
+    if !known {
+        return Ok(false);
+    }
+
+    let last: i64 = connection.query_row(
+        "SELECT coalesce(max(version), 0) FROM schema_migrations",
+        [],
+        |row| row.get(0),
+    )?;
+    let newest = MIGRATIONS
+        .last()
+        .map_or(Ok(0), |(name, _)| version_of(name))?;
+
+    Ok(last > 0 && last < newest)
 }
 
 /// next_value

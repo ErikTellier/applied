@@ -85,7 +85,7 @@ to do, two short lines: **Try** and **You should see**.
   groups, guides, variants) uses the server's functions, as today's steps do.
 - Pictures are painted by the code (`gallery_photos.rs`), none is downloaded: turbines at dawn, a blade, a map, the drone.
 - The fingerprint, `seed --kind diagrams` and `applied-server gallery` stay: an older gallery is replaced at the next start.
-- No remarks: they are being removed (`fix/remove-remarks`).
+- No remarks: they were removed (`variables-and-prefabs.md`, step 7).
 
 ## Acceptance criteria
 

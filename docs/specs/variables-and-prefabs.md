@@ -2,7 +2,8 @@
 
 - **Status:** Approved on 2026-12-17, with every recommended answer to the open questions. Built: the
   seven steps in parallel lanes, then their joins (links on prefabs, "change a variant", the pipette's
-  variables, the copies' remarks), the gallery and the bench's faults. What differs is in "As built".
+  variables), the gallery and the bench's faults. What differs is in "As built"; the
+  remarks (step 7) were removed on 2026-12-19.
 - **Depends on:** the layers (`layers-and-modes.md`), the looks (`inspector-looks.md`), the board's colours
   (`free-values.md`), the page's colours and text styles (`page-settings.md`), the containers
   (`layouts-without-limits.md`), Insert (`icon-sets.md`), the agents' tools (`mcp-visual-settings.md`). All
@@ -25,7 +26,7 @@ This step gives a project two things that are kept in one place:
 - a **prefab**: a piece of a board with a name, placed as many times as wanted, each copy following it.
 
 And it lets what is drawn be tried: a button leads to a screen, a list scrolls, so that an idea is shown by
-using it. With versions to go back to and remarks on the elements, a POC is made, tried and discussed in
+using it. With versions to go back to, a POC is made, tried and discussed in
 one place.
 
 It also makes nested things easier to take by hand, without which a placed prefab would come apart at the
@@ -58,7 +59,6 @@ first click.
     anything is built.
 12. **Before the redesign:** a version is saved, an agent redraws twenty screens, two of the old ones are
     taken back from it.
-13. **A review:** ten remarks left on a screen are read and dealt with by an agent, each marked done.
 
 ## Key functionality
 
@@ -187,18 +187,10 @@ Today the page's "Colours" are a list to pick from: changing one changes nothing
 42. **An agent may save one** before a large change, and its guidance asks it to. It may not go back to one
     nor delete one.
 
-### Step 7: remarks
+### Step 7: remarks (removed)
 
-43. **A remark on an element:** what it should do, or what is wrong with it ("opens the basket, disabled
-    when empty"). Added from the menu or Ctrl+Alt+M, on an object, an arrow, or a place of the page.
-44. **It is not a drawing:** a small round mark on its object, of one size at every zoom, that follows it,
-    and goes with it when it is deleted or copied. A press opens its text. The marks are shown or hidden in
-    one press, and are in no preview, thumbnail nor in Play.
-45. **The list of the page's remarks** is in the page's inspector: a press goes to one; "Done" puts it away
-    without deleting it.
-46. **For a person and for an agent:** each says who wrote it. An agent reads them with the object they are
-    on, answers under them and marks them done: a person leaves ten remarks on a screen, then asks the
-    agent to go through them.
+43. to 46. Built, then removed on 2026-12-19 at the user's request: a note on the board says the same thing.
+    See "As built".
 
 ### For the agents
 
@@ -209,7 +201,7 @@ Today the page's "Colours" are a list to pick from: changing one changes nothing
     object, with its changes, unless it is asked to open it.
 49. Their guidance: read the variables and prefabs first, and make a kit before several screens.
 50. `edit_whiteboard` and `draw_diagram` take `"link"`, `"scroll"` and `"fixed"`; `read_whiteboard` gives
-    them with the remarks. `add_remark`, `answer_remark`, `finish_remark`, `save_version`.
+    them. `save_version`.
 
 ## Technical requirements and design
 
@@ -265,11 +257,6 @@ Today the page's "Colours" are a list to pick from: changing one changes nothing
   on an address of its own.
 - **Going back** copies the version over the project in one transaction, and the pages open load again.
 
-### Remarks
-
-- **`remark`** (id, page, its brick or arrow or place, text, author, day, done, the remark it answers).
-  The marks are drawn by the overlay, for those in view alone; they cost nothing to a page without any.
-
 ### Performance
 
 - A colour variable changed at 1 000 000 bricks, all linked: seen at the next frame while dragged in the
@@ -311,7 +298,6 @@ Today the page's "Colours" are a list to pick from: changing one changes nothing
 - **In Play:** typing in fields, conditions ("if the basket is empty"), sounds, objects that morph from one
   screen to the next. Conditions come with the formulas.
 - **Versions** saved by themselves at fixed times, and the differences between two of them.
-- **Remarks** sent to someone, or by several people at once: with collaboration.
 
 ## Open questions
 
@@ -331,7 +317,7 @@ Today the page's "Colours" are a list to pick from: changing one changes nothing
 7. **Versions beside the project's file, or in it?** In it, the project stays one file but grows by its whole
    size at each version. Recommended: beside, as the project's file is the one copied to another PC.
 8. **In what order?** Recommended: as numbered, each step merged when it is done: the gestures, the
-   variables, the prefabs, the variants, Play, the versions, the remarks.
+   variables, the prefabs, the variants, Play, the versions.
 
 ## As built
 
@@ -344,7 +330,7 @@ Built as written, but for what follows.
 - **A prefab's copy or original on the page is taken whole** by a click, as a frame in a frame is: it would
   come apart otherwise, and a label of an original dragged by mistake would move in every copy. Its empty
   inside takes it too, so a marquee starts there only once it is entered.
-- **Alt and a drag** is Ctrl+D's code: it gives a copy of a prefab, with its links and its remarks. Objects
+- **Alt and a drag** is Ctrl+D's code: it gives a copy of a prefab, with its links. Objects
   in a copy dragged so without it are refused, as Ctrl+D refuses them.
 - **The pipette is our own,** in every browser and in the desktop app: the system's does not say which
   object was pressed. It takes colours inside the window alone, shows by the pointer what a click would
@@ -388,15 +374,16 @@ Built as written, but for what follows.
 - An agent's change of a link is undone by the agents' undo, unless the link was changed since; a
   deletion's links come back.
 
-### Versions and remarks
+### Versions
 
 - A version is served on the same port, under `/v1/versions/{id}/view/…`, its page at `/?version=<id>`. A
   person can delete one. There is no "copy this page": Ctrl+A then Ctrl+C.
 - Going back copies every table, and moves every counter and revision forward, so that nothing the
   browser kept is served again. For the same reason a new board file draws its first version at random.
-- The remarks' marks are HTML over the canvas, updated only while the page has some; Shift+M shows or hides
-  them, and both their keys do nothing in Play. Their changes are not steps of the agents' journal, those
-  of deleted objects are kept hidden, and a paste copies them within the same window only.
+- **The remarks** (step 7) were built, then removed on 2026-12-19: next to the notes they were a second way to
+  say the same thing. Their marks, their list in the inspector, Ctrl+Alt+M, Shift+M, their routes and the
+  agents' three tools are gone. The table `remark` stays in the files, read by nothing, so that an update
+  destroys nothing written before.
 
 ### Seen at the first trial
 
