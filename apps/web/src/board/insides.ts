@@ -41,6 +41,7 @@ export const THUMB_MIN_PX = 24;
  *   - fill:                 the frame's fill, an index in BRICK_FILLS
  *   - parent:               the inside holding the frame, 0 for the board
  *   - count:                the objects it holds, all levels below counted (0 until baked)
+ *   - own:                  the objects of the page alone, 0 until baked
  *   - bounds:               its contents' bounds in its region, undefined when empty or not baked
  *   - thumb:                its thumbnail's revision and size, undefined until baked
  */
@@ -56,6 +57,7 @@ export interface InsideEntry {
   fill: number;
   parent: number;
   count: number;
+  own: number;
   bounds: Rect | undefined;
   thumb: { rev: number; width: number; height: number } | undefined;
 }
@@ -138,6 +140,7 @@ export class InsideTable {
         fill: frame?.fill ?? portal.fill,
         parent: frame ? insideAt(frame.x, frame.y) : portal.parent,
         count: portal.count,
+        own: portal.own ?? 0,
         bounds: portal.bounds ?? undefined,
         thumb: portal.thumb ?? undefined,
       });
@@ -161,6 +164,7 @@ export class InsideTable {
         fill: frame.fill,
         parent: insideAt(frame.x, frame.y),
         count: picture?.count ?? 0,
+        own: picture?.own ?? 0,
         bounds: picture?.bounds ?? undefined,
         thumb: picture?.thumb ?? undefined,
       });
@@ -647,6 +651,7 @@ export function entryOfCard(place: CardPlace, bounds: Rect | undefined): InsideE
     fill: 0,
     parent: 0,
     count: 0,
+    own: 0,
     bounds: bounds ?? place.bounds ?? undefined,
     thumb: undefined,
   };

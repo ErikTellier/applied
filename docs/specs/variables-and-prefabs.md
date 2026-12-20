@@ -66,6 +66,7 @@ first click.
 
 1. **A click takes the outer object first (B).** On what a frame holds, a click selects the frame at the
    level the person is at; a double click goes one level in, and the next clicks stay at that level.
+   (Since `page-cards-names.md`, item 8, a double click goes straight to the object under the pointer.)
    Ctrl and a click take the deepest at once. A click on the empty board goes back out.
    A frame that lies straight on the page is not itself taken by a click on what it holds: its children
    are, as today, so that a large frame used as a screen does not get in the way.

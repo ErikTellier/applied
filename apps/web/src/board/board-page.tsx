@@ -49,7 +49,7 @@ import { loadedOnce } from '../ui/loaded.js';
 import { toggleMode, useSimplified } from '../ui/shell/mode.js';
 import { ZoomMenu } from '../ui/zoom-menu.js';
 import { CARD_SIZE, startBoard, ZOOM_STEP, type BoardEngine } from './board-engine.js';
-import { settingsOf, type Notebook } from '../api/notebook.js';
+import { type PageKind, settingsOf, type Notebook } from '../api/notebook.js';
 import { PageDesignContext, type PageDesign } from '../ui/page-design.js';
 import { PAGE_TYPES, tileColours } from './card-tile.js';
 import { isDark } from './page-look.js';
@@ -305,6 +305,7 @@ interface CardDrop {
   height: number;
   scale: number;
   name: string | undefined;
+  kind: PageKind;
   fill: number;
 }
 
@@ -343,6 +344,7 @@ function cardDropOf(
     height: Math.round(height),
     scale,
     name: page?.title,
+    kind: page?.kind ?? 'whiteboard',
     fill: notebook?.sections.find((section) => section.id === page?.section)?.colour ?? 0,
   };
 }
@@ -406,12 +408,12 @@ function CardDropTile({ drop }: { drop: CardDrop }): ReactElement {
           borderColor: css(colours.border),
         }}
       >
-        <span className="card-drop-icon" style={{ color: css(colours.icon) }}>
-          <PageIcon size={28} />
-        </span>
         <span className="card-drop-name">{drop.name ?? 'Drop: a card of the page here'}</span>
         <span className="card-drop-type" style={{ color: css(colours.word) }}>
-          {PAGE_TYPES.whiteboard.word}
+          <span style={{ color: css(colours.icon) }}>
+            <PageIcon size={18} kind={drop.kind} />
+          </span>
+          {PAGE_TYPES[drop.kind].word}
         </span>
       </div>
     </div>

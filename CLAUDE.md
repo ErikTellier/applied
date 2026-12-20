@@ -128,10 +128,3 @@ file written with Prettier (`scripts/claude-format.mjs`), so formatting never fa
   "dropped" is more lenient than the spec meant.
 - `board-history.spec.ts` (~48 s) sets the e2e suite's duration. Splitting it would shorten the
   run.
-- **A page card's name disappears** once the view is zoomed out (under 6 px on the screen: about 33 % for
-  a card of 320 × 200, sooner for a low card, whose name is written smaller), and its last letters
-  may be cut just before. Found on the gallery's Welcome, 2026-12-20; the cards are being redesigned.
-- A variables page's card shows the whiteboard's icon and says "Whiteboard" (`PAGE_TYPES`,
-  `apps/web/src/board/card-tile.ts`).
-- A double click on a box that shows a value may open its title rather than its value.
-- An object held two frames deep takes two double clicks before it can be dragged.

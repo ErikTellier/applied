@@ -88,7 +88,6 @@ import {
   zoomCrossing,
   type InsideEntry,
 } from './insides.js';
-import { TILE_LINE, tileLayout } from './card-tile.js';
 import {
   arrowInspectorEdits,
   duplicateArrowPairs,
@@ -4501,19 +4500,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       );
   };
 
-  // Whether a point lies on a card's name, near the bottom of its tile
-  // (docs/specs/page-cards-tile.md): a double click there renames it, anywhere else opens its page
+  // Whether a point lies on the words of a card's name (docs/specs/page-cards-names.md, item 7): a double click there renames it, anywhere else opens its page
   const onCardName = (entry: InsideEntry, point: Point): boolean => {
     const at = screenToBoard(view, renderer.viewport, point);
-    const name = tileLayout(entry.width, entry.height, view.scale).name;
-
-    if (name === undefined) {
-      return false;
-    }
-
-    // The name's lines alone: its type word and the tile's edge below open the page
-    const top = entry.y + name.y;
-    return at.y >= top && at.y <= top + name.lines * name.size * TILE_LINE;
+    return renderer.portals.onName(entry, at.x, at.y);
   };
 
   showLooks();
@@ -4621,8 +4611,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
     },
     doubleClick: (point) => {
-      // A double click on a card opens its page (docs/specs/portals.md, item 5); on its name, at
-      // the bottom of its tile, it edits the name (docs/specs/page-cards-tile.md)
+      // A double click on a card opens its page (docs/specs/portals.md, item 5); on its name it edits
+      // the name (docs/specs/page-cards-names.md, item 7)
       const into = shell.get().tool === 'select' ? portalAt(point) : undefined;
 
       if (into && onCardName(into, point)) {

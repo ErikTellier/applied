@@ -120,7 +120,8 @@ import { TextEditor } from './text-editor.js';
 import type { Measure } from './text-layout.js';
 import { unturned } from './rotation.js';
 import { ENTER_FADE_MS, InsideTable, spaceOf } from './insides.js';
-import { BoardPortals } from './board-portals.js';
+import { BoardPortals, type CardPage } from './board-portals.js';
+import { boardVariables } from './variables.js';
 import { FrameGate } from './frame-gate.js';
 
 /** How often an open page asks for the board's description again, in ms. */
@@ -243,6 +244,11 @@ export class BoardRenderer {
   private background = BOARD_BACKGROUND;
   // The pages' looks by their region, those that have settings (docs/specs/page-settings.md)
   private readonly looks = new Map<number, PageLook>();
+  // The notebook's pages, and what their cards say of them, by their region
+  // (docs/specs/page-cards-names.md)
+  private pages: readonly NotebookPage[] = [];
+  private readonly cardPages = new Map<number, CardPage>();
+  private readonly stopCounting: () => void;
   private readonly tileLayer = new Container();
   private readonly squareLayer = new Container();
   private readonly texts = new BoardTexts();
@@ -442,7 +448,14 @@ export class BoardRenderer {
     this.portals = new BoardPortals(
       () => gl.resolution,
       (region) => this.looks.get(region)?.background,
+      (region) => this.cardPages.get(region),
+      () => {
+        this.requestFrame();
+      },
     );
+    this.stopCounting = boardVariables.subscribe(() => {
+      this.countPages();
+    });
     this.uploads = new UploadsLayer(host, () => {
       this.requestFrame();
     });
@@ -726,6 +739,7 @@ export class BoardRenderer {
    * Purpose: stops the loads and the worker, removes the canvas, frees the GPU's resources
    */
   destroy(): void {
+    this.stopCounting();
     this.textEditor?.destroy();
     this.htmlTexts?.destroy();
     this.stopLoads();
@@ -1741,11 +1755,32 @@ export class BoardRenderer {
    */
   setPages(pages: readonly NotebookPage[]): void {
     this.looks.clear();
+    this.pages = pages;
+    this.countPages();
 
     for (const page of pages) {
       if (page.background || page.grid || page.gridStep || page.snap) {
         this.looks.set(page.region, pageLook(page));
       }
+    }
+
+    this.requestFrame();
+  }
+
+  // What each page's cards say of it: its type, and the values a page of variables holds
+  private countPages(): void {
+    const values = new Map<number, number>();
+
+    for (const { home } of boardVariables.all()) {
+      if (home !== undefined) {
+        values.set(home, (values.get(home) ?? 0) + 1);
+      }
+    }
+
+    this.cardPages.clear();
+
+    for (const { id, region, kind = 'whiteboard' } of this.pages) {
+      this.cardPages.set(region, { kind, values: values.get(id) ?? 0 });
     }
 
     this.requestFrame();

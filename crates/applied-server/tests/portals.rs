@@ -153,6 +153,9 @@ fn describes_the_portals_and_serves_their_thumbnails_at_their_revision() {
         let body = describe(&app).await;
         let connection = board.connect();
         assert_eq!(body["portals"].as_array().map(Vec::len), Some(3));
+        // What each page holds itself, not the pages it leads to (docs/specs/page-cards-names.md)
+        let own = |inside| portal_of(&body, inside)["own"].clone();
+        assert_eq!([own(1), own(2), own(3)], [json!(2), json!(1), json!(0)]);
 
         let api = portal_of(&body, 1);
         let (rev, width, height): (i64, i64, i64) = connection

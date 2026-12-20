@@ -1,6 +1,6 @@
-// Page cards drawn as tiles (docs/specs/page-cards-tile.md): a tile's colours from its fill (a
-// white one in Grey), its parts laid out in a card's box and left out once too small on the
-// screen, a page's name fitted to two lines with "…", and the dragged page named in the drag's
+// Page cards drawn as tiles (docs/specs/page-cards-names.md): a tile's colours from its fill (a
+// white one in Grey), its name kept at a readable size as the card gets small on the screen, the rest
+// left out one part after the other, what a page holds in words, a page's name fitted to two lines with "…", and the dragged page named in the drag's
 // types so the board can draw its card under the pointer.
 import { BRICK_COLORS, BRICK_FILLS } from '@applied/contracts/brick';
 import { describe, expect, it } from 'vitest';
@@ -8,9 +8,11 @@ import {
   fitName,
   TILE_ICON,
   TILE_PAD,
-  TILE_TYPE_SIZE,
+  TILE_NAME_SIZE,
   tileColours,
   tileLayout,
+  tileStep,
+  typeLine,
 } from '../../src/board/card-tile.js';
 import { draggedPage, PAGE_DRAG_TYPE, pageDragType } from '../../src/board/notebook.js';
 
@@ -35,33 +37,78 @@ describe('tileColours', () => {
   });
 });
 
+// So many lines, or fewer when so many are not let
+const words =
+  (count: number) =>
+  (_room: number, lines: number): string[] =>
+    Array.from({ length: Math.min(count, lines) }, () => 'word');
+
 describe('tileLayout', () => {
-  it('lays the icon at the top left and the word at the bottom left of a card', () => {
-    const layout = tileLayout(320, 200, 1);
+  it('lays the name at the top left, the icon and the type at the bottom left', () => {
+    const { name, icon, type } = tileLayout(320, 200, 1);
 
-    expect(layout.icon).toEqual({ x: TILE_PAD, y: TILE_PAD, size: TILE_ICON });
-    expect(layout.type?.x).toBe(TILE_PAD);
-    expect((layout.type?.y ?? 0) + TILE_TYPE_SIZE * 1.25).toBeCloseTo(200 - TILE_PAD);
-    expect(layout.name?.lines).toBe(2);
-    expect(layout.name?.width).toBe(320 - 2 * TILE_PAD);
-    expect(layout.name?.y ?? 0).toBeLessThan(layout.type?.y ?? 0);
+    expect(name).toMatchObject({ x: TILE_PAD, y: TILE_PAD, size: TILE_NAME_SIZE, least: false });
+    expect(name?.width).toBe(320 - 2 * TILE_PAD);
+    expect(icon).toEqual({ x: TILE_PAD, y: 200 - TILE_PAD - TILE_ICON, size: TILE_ICON });
+    expect(type?.x).toBeGreaterThan(TILE_PAD + TILE_ICON);
   });
 
-  it('keeps one line for the name in a low card, and shrinks all in a small one', () => {
-    expect(tileLayout(320, 110, 1).name?.lines).toBe(1);
+  it('shrinks all in a small card, seen from near', () => {
     // Half as wide as the room the parts were laid out for (156): all at half their size
-    expect(tileLayout(78, 400, 1).icon?.size).toBeCloseTo(TILE_ICON / 2);
+    expect(tileLayout(78, 400, 4).icon?.size).toBeCloseTo(TILE_ICON / 2);
   });
 
-  it('leaves the word out, then the name, then the icon, as the card gets small on the screen', () => {
-    const half = tileLayout(320, 200, 0.45);
-    const far = tileLayout(320, 200, 0.3);
+  it('keeps the name readable at every zoom, or leaves it out on a tiny card', () => {
+    for (let scale = 1; scale > 0.02; scale *= 0.93) {
+      for (const [width, height] of [
+        [320, 200],
+        [290, 116],
+        [250, 60],
+      ] as const) {
+        const { name, icon } = tileLayout(width, height, scale, words(2));
+        const pixels = { width: width * scale, height: height * scale };
 
-    expect(half.name).toBeDefined();
+        if (pixels.width < 40 || pixels.height < 14) {
+          expect(name).toBeUndefined();
+          continue;
+        }
+
+        expect((name?.size ?? 0) * scale).toBeGreaterThanOrEqual(10 - 1e-9);
+        // Inside the card, and over its icon
+        const bottom =
+          ((name?.y ?? 0) + 1.2 * (name?.size ?? 0) * (name?.lines.length ?? 0)) * scale;
+        expect(name?.y).toBeGreaterThanOrEqual(0);
+        expect(bottom).toBeLessThanOrEqual((icon ? icon.y * scale : pixels.height) + 1e-6);
+      }
+    }
+  });
+
+  it('leaves out the line at the bottom, then the icon, then all but the colour', () => {
+    const half = tileLayout(320, 200, 0.5, words(1));
     expect(half.type).toBeUndefined();
-    expect(far.icon).toBeDefined();
-    expect(far.name).toBeUndefined();
-    expect(tileLayout(320, 200, 0.2).icon).toBeUndefined();
+    expect(half.icon).toBeDefined();
+    expect(tileLayout(320, 200, 0.25, words(2)).icon).toBeUndefined();
+    expect(tileLayout(320, 200, 0.25, words(2)).name?.lines).toHaveLength(2);
+    expect(tileLayout(320, 200, 0.1).name).toBeUndefined();
+  });
+});
+
+describe('tileStep', () => {
+  it('is the last step at or under the zoom, so a tile is seldom laid out again', () => {
+    expect(tileStep(1)).toBe(1);
+    expect(tileStep(0.5)).toBe(0.5);
+    expect(tileStep(0.99)).toBe(tileStep(0.93));
+    expect(tileStep(0.41)).toBeLessThanOrEqual(0.41);
+    expect(tileStep(0.41) * 2 ** (1 / 8)).toBeGreaterThan(0.41);
+  });
+});
+
+describe('typeLine', () => {
+  it('says what a page holds, in its own words', () => {
+    expect(typeLine('whiteboard', 1_212)).toBe('Whiteboard · 1,212 objects');
+    expect(typeLine('whiteboard', 1)).toBe('Whiteboard · 1 object');
+    expect(typeLine('variables', 24)).toBe('Variables · 24 values');
+    expect(typeLine('variables', 0)).toBe('Variables');
   });
 });
 

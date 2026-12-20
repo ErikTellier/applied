@@ -690,6 +690,33 @@ fn region_corner(inside: u32) -> (f64, f64) {
     (x - INSIDE_PAD, y - INSIDE_PAD)
 }
 
+/// region_chunks
+///
+/// Args:    connection: the board's; inside: a page's region
+/// Returns: its chunks as last baked: how many, the last change baked in them, and their bricks, those
+///          of that page alone (docs/specs/page-cards-names.md, item 5)
+/// Purpose: the signature of its thumbnail, and what its cards say the page holds
+pub fn region_chunks(connection: &Connection, inside: u32) -> Result<(i64, i64, i64), DbError> {
+    let (left, top) = region_corner(inside);
+    let (cx0, cy0) = (
+        (left / CHUNK_SIZE).floor() as i64,
+        (top / CHUNK_SIZE).floor() as i64,
+    );
+    let (cx1, cy1) = (
+        ((left + INSIDE_SIDE) / CHUNK_SIZE).floor() as i64 - 1,
+        ((top + INSIDE_SIDE) / CHUNK_SIZE).floor() as i64 - 1,
+    );
+
+    Ok(connection
+        .prepare_cached(
+            "SELECT count(*), coalesce(max(rev), 0), coalesce(sum(count), 0) FROM board_chunk
+             WHERE cy BETWEEN ?1 AND ?2 AND cx BETWEEN ?3 AND ?4",
+        )?
+        .query_row(params![cy0, cy1, cx0, cx1], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?)
+}
+
 // What an inside is painted from: its region's chunks (how many, the last change baked in them,
 // their bricks), a hash of its arrows, its frame's fill, and its children's thumbnails' revisions.
 // A change of a brick of the region gives its chunk the latest change's number, a chunk emptied
@@ -702,21 +729,7 @@ fn signature(
     children: &[u32],
     levels: &HashMap<u32, Level>,
 ) -> Result<String, DbError> {
-    let (left, top) = region_corner(inside);
-    let (cx0, cy0) = (
-        (left / CHUNK_SIZE).floor() as i64,
-        (top / CHUNK_SIZE).floor() as i64,
-    );
-    let (cx1, cy1) = (
-        ((left + INSIDE_SIDE) / CHUNK_SIZE).floor() as i64 - 1,
-        ((top + INSIDE_SIDE) / CHUNK_SIZE).floor() as i64 - 1,
-    );
-    let (chunks, rev, bricks): (i64, i64, i64) = connection.query_row(
-        "SELECT count(*), coalesce(max(rev), 0), coalesce(sum(count), 0) FROM board_chunk
-         WHERE cy BETWEEN ?1 AND ?2 AND cx BETWEEN ?3 AND ?4",
-        params![cy0, cy1, cx0, cx1],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-    )?;
+    let (chunks, rev, bricks) = region_chunks(connection, inside)?;
     let hash = arrows.iter().fold(FNV_OFFSET, |hash, (id, arrow)| {
         format!("{id}{arrow:?}").bytes().fold(hash, |hash, byte| {
             (hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME)

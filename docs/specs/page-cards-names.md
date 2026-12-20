@@ -2,7 +2,7 @@
 
 ## Status
 
-Waiting for approval (2026-12-20). Design chosen the same day: A, "The name first", with the count of B
+Built (2026-12-20), approved the same day. Design chosen the same day: A, "The name first", with the count of B
 (design canvas "Page cards, redesigned").
 
 ## Depends on
@@ -91,3 +91,17 @@ None. Proposed here and worth a look: item 8, one double click instead of one pe
 - E2E: names at two zooms, a variables page's card, a nested object dragged after one double click, a value
   opened by a double click.
 - In the app: the gallery at 100 %, 41 % and 25 %, on light and dark pages.
+
+## As built
+
+- **The last letters lost came from the font.** At the first display a name was measured before Inter had
+  arrived, in a narrower font, and PixiJS keeps a measure for good: "The idea" was "The ide" at every zoom. The names
+  now wait for their font.
+- **The zoom goes by steps,** eight to a doubling: a card is laid out again at a step, and only drawn larger until the
+  next. At its least size a name is so between 11.5 and 12.5 px, or 10 and 11 on a low card.
+- **A name on two lines in a low card** (under 126 high) takes all its parts a little smaller, so as to keep
+  some room over the icon.
+- **Renaming by a double click** is on the name's words alone, and only while they are at their own size: at the
+  least size the name takes most of its card, and a double click there opens the page.
+- **The count** is of the boxes, texts, pictures and drawings as last baked, a few seconds after a change; the arrows are
+  not counted.

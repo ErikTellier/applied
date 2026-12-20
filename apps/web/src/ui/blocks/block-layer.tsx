@@ -40,7 +40,7 @@ import { inked, nameColour, namesOn, writtenName } from '../../board/formula-nam
 import { asSeen } from '../../board/formula-pieces.js';
 import { boardSections, fieldOf, nameOf } from '../../board/lines.js';
 import { keyOf } from '../../board/live-layer.js';
-import { lineRatio, textSizeOf } from '../../board/text-layout.js';
+import { titleHolds } from '../../board/title-place.js';
 import { boardVariables } from '../../board/variables.js';
 import { FormulaField, type FieldHandle, type Way } from '../variables-page/formula-field.js';
 import { choicesOf, type Choice } from '../variables-page/proposals.js';
@@ -733,34 +733,37 @@ function useArriving(
   }, [blocks, found, product, several, start, sum, tried]);
 }
 
-// Where the last press on the board was, down the window: a double click on a title opens the title
-let pressedY = 0;
+// Where the last press on the board was, in the window: a double click on a title opens the title
+let pressed: { x: number; y: number } | undefined;
 
 if (typeof window !== 'undefined') {
   window.addEventListener(
     'pointerdown',
-    ({ target, clientY }) => {
-      pressedY = target instanceof HTMLCanvasElement ? clientY : 0;
+    ({ target, clientX, clientY }) => {
+      pressed = target instanceof HTMLCanvasElement ? { x: clientX, y: clientY } : undefined;
     },
     { capture: true },
   );
 }
 
-// Whether that press was on the first line a block shows, its lines standing in its middle
+// Whether that press was on the title a block shows, as its lines are drawn
 function onTitle({ editor, view, viewport }: BlockEngine, key: string): boolean {
   const fields = editor.fieldsOf(key);
   const board = document.querySelector('canvas')?.getBoundingClientRect();
+  const measure = editor.measure();
 
-  if (!fields || !board || pressedY === 0) {
+  if (!fields || !board || !pressed || !measure) {
     return false;
   }
 
-  const at = view.centerY + (pressedY - board.top - viewport.height / 2) / view.scale;
-  const line = (fields.textPx ?? textSizeOf(fields.textSize)) * lineRatio(fields.lineHeight ?? 0);
-  const lines = fields.text.split('\n').length;
-  const top = fields.y + fields.height / 2 - (lines * line) / 2;
-
-  return lines > 1 && at < top + line;
+  return titleHolds(
+    fields,
+    {
+      x: view.centerX + (pressed.x - board.left - viewport.width / 2) / view.scale,
+      y: view.centerY + (pressed.y - board.top - viewport.height / 2) / view.scale,
+    },
+    measure,
+  );
 }
 
 // The title, the formula or the value with its unit, and what it gives, over the block being typed

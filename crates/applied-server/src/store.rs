@@ -23,7 +23,7 @@ use crate::containers::contained;
 use crate::db::{DbError, next_board_version};
 use crate::listed::{Lines, Listed};
 use crate::notebook::{notebook_json, reset_notebook};
-use crate::thumbs::{bake_thumbs_on, read_portals};
+use crate::thumbs::{bake_thumbs_on, read_portals, region_chunks};
 
 /// BoardState
 ///
@@ -494,7 +494,8 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
 
 // The portals (docs/specs/portals.md): each frame with an inside, its box and title, the inside
 // it lies in, and its inside's thumbnail as last baked (its revision and size, the bounds it shows
-// in the region's units, the count of objects inside, every level below included); `thumb` null
+// in the region's units, the count of objects inside, every level below included); `own`, the bricks of that page alone, for its cards
+// (docs/specs/page-cards-names.md); `thumb` null
 // while the inside holds nothing or is not baked yet, `bounds` null while it holds nothing
 fn portals_json(connection: &Connection) -> Result<Vec<Value>, DbError> {
     let mut thumbs = connection.prepare_cached(
@@ -524,6 +525,7 @@ fn portals_json(connection: &Connection) -> Result<Vec<Value>, DbError> {
             })
             .optional()?;
         let (thumb, bounds, count) = thumb.unwrap_or((Value::Null, Value::Null, 0));
+        let (_, _, own) = region_chunks(connection, portal.inside)?;
         portals.push(json!({
             "inside": portal.inside,
             "frame": portal.frame,
@@ -535,6 +537,7 @@ fn portals_json(connection: &Connection) -> Result<Vec<Value>, DbError> {
             "fill": portal.fill,
             "parent": portal.parent,
             "count": count,
+            "own": own,
             "bounds": bounds,
             "thumb": thumb,
         }));

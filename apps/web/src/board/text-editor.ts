@@ -24,7 +24,7 @@ import type { BrickFields } from '@applied/contracts/change';
 import { isArrowKey, labelLineRatio, type ArrowStore } from './arrows.js';
 import type { BlockDesk } from './blocks.js';
 import { boardToScreen, type View, type Viewport } from './camera.js';
-import { TILE_GAP, TILE_LINE, TILE_NAME_SIZE, TILE_PAD, tileLayout } from './card-tile.js';
+import { TILE_LINE, TILE_NAME_SIZE, TILE_PAD, tileLayout, tileStep } from './card-tile.js';
 import {
   coveredStyles,
   enterInList,
@@ -514,22 +514,21 @@ export class TextEditor {
     field.style.top = `${String(screen.y - height / 2)}px`;
   }
 
-  // The field on a page card's name (docs/specs/page-cards-tile.md): one line where the tile
-  // writes the name's last line, just above its type word, in the name's size
+  // The field on a page card's name (docs/specs/page-cards-names.md): one line where the tile
+  // writes the name's first, in the name's size
   private placeCardName(
     field: TextField,
     fields: { x: number; y: number; width: number; height: number },
     view: View,
     viewport: Viewport,
   ): void {
-    const layout = tileLayout(fields.width, fields.height, view.scale);
+    const layout = tileLayout(fields.width, fields.height, tileStep(view.scale));
     const size = layout.name?.size ?? TILE_NAME_SIZE;
     const left = layout.name?.x ?? TILE_PAD;
-    const bottom = layout.type?.y ?? fields.height - TILE_PAD;
     const line = size * TILE_LINE;
     const corner = boardToScreen(view, viewport, {
       x: fields.x + left,
-      y: fields.y + bottom - TILE_GAP * (size / TILE_NAME_SIZE) - line,
+      y: fields.y + (layout.name?.y ?? TILE_PAD),
     });
     const width = Math.max(fields.width - 2 * left, 1) * view.scale;
     const fontSize = size * view.scale;

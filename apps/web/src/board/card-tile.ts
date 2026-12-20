@@ -1,28 +1,26 @@
-// A page card drawn as a tile (docs/specs/page-cards-tile.md): its page type's icon at the top
-// left, its name at the bottom left, the type's word under it, in the card's colour. This file
-// holds the pure part: the type table, the tile's colours by fill, where the icon and the texts lie
-// in a box of a given size, and what is left out once the tile is too small on the screen. The
-// drawing is board-portals.ts's.
+// A page card drawn as a tile (docs/specs/page-cards-names.md): its page's name at the top left, large,
+// and at the bottom its type's icon, the type's word and what the page holds, in the card's colour. This
+// file holds the pure part: the type table, the tile's colours by fill, and where its parts lie in a box
+// of a given size at a given zoom. The name follows the zoom down to a readable size and stays there,
+// the rest giving way to it. The drawing is board-portals.ts's.
 import { BRICK_COLORS, BRICK_FILLS, BRICK_TEXT_COLORS } from '@applied/contracts/brick';
+import type { PageKind } from '../api/notebook.js';
 import { isDark, mix } from './page-look.js';
 
 /** The tile's space from its edges to its icon and texts, in board units. */
 export const TILE_PAD = 18;
 
-/** The icon's side, in board units (the page icon's 28-unit grid at 1). */
-export const TILE_ICON = 28;
+/** The icon's side, in board units. */
+export const TILE_ICON = 18;
 
 /** The name's size, in board units. */
-export const TILE_NAME_SIZE = 18;
+export const TILE_NAME_SIZE = 25;
 
-/** The type word's size, in board units. */
-export const TILE_TYPE_SIZE = 12;
+/** The size of the line at the bottom, in board units. */
+export const TILE_TYPE_SIZE = 13;
 
 /** The line height, a share of the font size. */
-export const TILE_LINE = 1.25;
-
-/** The space between the name and the type word, in board units. */
-export const TILE_GAP = 4;
+export const TILE_LINE = 1.2;
 
 /** The tile's corners' radius, in board units: a rectangle's (board-bricks.ts, RADIUS). */
 export const TILE_RADIUS = 8;
@@ -30,17 +28,41 @@ export const TILE_RADIUS = 8;
 /** The tile's border, in board units. */
 export const TILE_BORDER = 1.5;
 
-/** Below this many pixels on the screen, the name and the type word are left out. */
-export const TILE_TEXT_MIN_PX = 6;
+/** The name's least size in pixels on the screen, and on a card too low for two parts. */
+export const NAME_MIN_PX = 11.5;
+export const NAME_SMALL_PX = 10;
 
-/** Below this many pixels on the screen, the icon is left out too. */
-export const TILE_ICON_MIN_PX = 8;
+// The least size of the line at the bottom, and of its icon once alone, in pixels
+const TYPE_MIN_PX = 8;
+const ICON_MIN_PX = 12;
 
-// The box the icon and the texts were laid out for, at 1: under it, the whole tile shrinks
-const ROOM = {
-  width: 2 * TILE_PAD + 120,
-  height: 2 * TILE_PAD + TILE_ICON + 12 + TILE_NAME_SIZE * TILE_LINE + TILE_GAP + TILE_TYPE_SIZE,
-};
+// The least margins, in pixels, of a card and of one too low for two parts; its height under which it is
+// one; the box under which a card is its colour alone
+const PAD_MIN_PX = 6;
+const PAD_SMALL_PX = 3;
+const LOW_PX = 40;
+const LEAST_PX = { width: 40, height: 14 };
+
+// The box the parts were laid out for, at 1: under it, the whole tile shrinks
+const ROOM = { width: 2 * TILE_PAD + 120, height: 2 * TILE_PAD + TILE_NAME_SIZE + 12 + TILE_ICON };
+
+// The height a name on two lines was laid out for
+const ROOM_TWO = 2 * TILE_PAD + 2 * TILE_NAME_SIZE * TILE_LINE + 12 + TILE_ICON;
+
+// A zoom's step: eight to a doubling. A tile is laid out at the one under the zoom, and only drawn larger
+// until the next
+const STEPS = 8;
+
+/**
+ * tileStep
+ *
+ * Args:    scale: the screen pixels a board unit takes
+ * Returns: the zoom a tile is laid out for: the last step at or under it
+ */
+export function tileStep(scale: number): number {
+  // A hair over, for a zoom that is a step itself
+  return 2 ** (Math.floor(Math.log2(scale) * STEPS + 1e-6) / STEPS);
+}
 
 // The grey a white tile's icon, word and border take
 const GREY = 1;
@@ -48,18 +70,34 @@ const GREY = 1;
 /**
  * PageType
  *
- * Usage:  what a tile shows of its page's type: the word under its name. Its icon is drawn by
- *         board-portals.ts from the same key.
+ * Usage:  what a tile says of its page's type: its word, and what such a page holds, one and several.
+ *         Its icon is drawn by board-portals.ts from the same key.
  */
 export interface PageType {
-  key: 'whiteboard';
   word: string;
+  one: string;
+  many: string;
 }
 
-/** The page types, by key: every page is a whiteboard today (docs/specs/whiteboard-1-0.md). */
-export const PAGE_TYPES: Readonly<Record<PageType['key'], PageType>> = {
-  whiteboard: { key: 'whiteboard', word: 'Whiteboard' },
+/** The page types, by kind (docs/specs/variables-pages.md). */
+export const PAGE_TYPES: Readonly<Record<PageKind, PageType>> = {
+  whiteboard: { word: 'Whiteboard', one: 'object', many: 'objects' },
+  variables: { word: 'Variables', one: 'value', many: 'values' },
 };
+
+/**
+ * typeLine
+ *
+ * Args:    kind: a page's type; count: what it holds
+ * Returns: the line at the bottom of its tile: "Whiteboard · 212 objects", the word alone for none
+ */
+export function typeLine(kind: PageKind, count: number): string {
+  const { word, one, many } = PAGE_TYPES[kind];
+
+  return count <= 0
+    ? word
+    : `${word} · ${count.toLocaleString('en-US')} ${count === 1 ? one : many}`;
+}
 
 /**
  * TileColours
@@ -114,53 +152,101 @@ export function tileColours(fill: number, background?: number): TileColours {
  * TileLayout
  *
  * Usage:  where a tile's parts lie, in board units from its top-left corner; a part left out is
- *         undefined. `lines` is how many lines the name may take.
+ *         undefined. The name has its lines, and whether it is at its least size on the screen.
  */
 export interface TileLayout {
+  name:
+    | { x: number; y: number; size: number; width: number; lines: string[]; least: boolean }
+    | undefined;
   icon: { x: number; y: number; size: number } | undefined;
-  name: { x: number; y: number; size: number; width: number; lines: number } | undefined;
-  type: { x: number; y: number; size: number } | undefined;
+  type: { x: number; y: number; size: number; width: number } | undefined;
 }
+
+// One line, for what needs the name's place and not its words
+const ONE_LINE = (): string[] => [''];
 
 /**
  * tileLayout
  *
- * Args:    width, height: the tile's box, in board units; scale: the screen pixels a board unit
- *          takes
- * Returns: where its icon, name and type word lie: the icon at the top left, the word at the
- *          bottom left and the name over it, on two lines when the tile has the room for them;
- *          all smaller in a box under the room they were laid out for, and the type word, the
- *          name, then the icon left out once too small on the screen
+ * Args:    width, height: the tile's box, in board units; scale: the screen pixels a board unit takes;
+ *          wrap: the name's lines in a room, in shares of its size, on so many lines at most
+ * Returns: where its name, icon and line at the bottom lie (docs/specs/page-cards-names.md, items 1 to 3):
+ *          as on paper while the name is readable; then the name at its least size on the screen, the line
+ *          left out first, then the icon once the name's lines take its place; on a low card the name
+ *          alone, in its middle; nothing on a tiny one
  */
-export function tileLayout(width: number, height: number, scale: number): TileLayout {
-  const k = Math.min(1, width / ROOM.width, height / ROOM.height);
-  const pad = TILE_PAD * k;
-  const icon = TILE_ICON * k;
-  const nameSize = TILE_NAME_SIZE * k;
-  const typeSize = TILE_TYPE_SIZE * k;
-  const typeY = height - pad - typeSize * TILE_LINE;
-  // Each text left out on its own once too small to read: the word first, then the name
-  const shown = {
-    icon: icon * scale >= TILE_ICON_MIN_PX,
-    name: nameSize * scale >= TILE_TEXT_MIN_PX,
-    type: typeSize * scale >= TILE_TEXT_MIN_PX,
-  };
+export function tileLayout(
+  width: number,
+  height: number,
+  scale: number,
+  wrap: (room: number, lines: number) => string[] = ONE_LINE,
+): TileLayout {
+  const across = width * scale;
+  const down = height * scale;
 
-  if (!shown.icon) {
-    return { icon: undefined, name: undefined, type: undefined };
+  if (across < LEAST_PX.width || down < LEAST_PX.height) {
+    return { name: undefined, icon: undefined, type: undefined };
   }
 
-  // A second line when it fits between the icon and the word, with the room under the icon kept
-  const free = typeY - TILE_GAP * k - (pad + icon + 12 * k);
-  const lines = free >= 2 * nameSize * TILE_LINE ? 2 : 1;
-  const nameY = typeY - TILE_GAP * k - lines * nameSize * TILE_LINE;
+  const share = Math.min(1, width / ROOM.width, height / ROOM.height);
+  const layout = laid(across, down, scale, share * scale, wrap);
+
+  // Two lines over the icon want more height: all a little smaller in a card without it
+  return share > height / ROOM_TWO && layout.name?.lines.length === 2 && !layout.name.least
+    ? laid(across, down, scale, (height / ROOM_TWO) * scale, wrap)
+    : layout;
+}
+
+// The parts laid out in a box of `across` by `down` pixels, at `k` pixels for a unit of their own: all in
+// pixels, and given back in board units
+function laid(
+  across: number,
+  down: number,
+  scale: number,
+  k: number,
+  wrap: (room: number, lines: number) => string[],
+): TileLayout {
+  const low = down < LOW_PX;
+  const natural = TILE_NAME_SIZE * k;
+  const least = low || natural < NAME_MIN_PX;
+  const size = low ? NAME_SMALL_PX : Math.max(natural, NAME_MIN_PX);
+  const pad = low ? PAD_SMALL_PX : Math.max(TILE_PAD * k, PAD_MIN_PX);
+  const line = size * TILE_LINE;
+  const room = across - 2 * pad;
+  const most = Math.max(1, Math.min(2, Math.floor((down - (low ? 2 : 2 * pad)) / line)));
+  const lines = wrap(room / size, most);
+  const top = low ? (down - lines.length * line) / 2 : pad;
+  const name = {
+    x: pad / scale,
+    y: top / scale,
+    size: size / scale,
+    width: room / scale,
+    lines,
+    least,
+  };
+
+  const icon = Math.max(TILE_ICON * k, ICON_MIN_PX);
+  const iconTop = down - pad - icon;
+
+  if (low || top + lines.length * line > iconTop) {
+    return { name, icon: undefined, type: undefined };
+  }
+
+  const typeSize = TILE_TYPE_SIZE * k;
+  const gap = 8 * k;
 
   return {
-    icon: { x: pad, y: pad, size: icon },
-    name: shown.name
-      ? { x: pad, y: nameY, size: nameSize, width: Math.max(width - 2 * pad, 0), lines }
-      : undefined,
-    type: shown.type ? { x: pad, y: typeY, size: typeSize } : undefined,
+    name,
+    icon: { x: pad / scale, y: iconTop / scale, size: icon / scale },
+    type:
+      typeSize >= TYPE_MIN_PX
+        ? {
+            x: (pad + icon + gap) / scale,
+            y: (iconTop + (icon - typeSize * TILE_LINE) / 2) / scale,
+            size: typeSize / scale,
+            width: Math.max(room - icon - gap, 0) / scale,
+          }
+        : undefined,
   };
 }
 

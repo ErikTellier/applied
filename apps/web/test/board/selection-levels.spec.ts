@@ -109,6 +109,35 @@ describe('a click', () => {
     expect(click(250, 325)).toEqual(['card']);
   });
 
+  it('reaches an object two frames deep by one double click, and drags it at once', () => {
+    const { editor, history, selection, at, click } = setup();
+    history.apply([
+      {
+        op: 'create',
+        ref: 'row',
+        brick: brick({ shape: SHAPE_FRAME, x: 150, y: 180, width: 300, height: 190, order: 250 }),
+      },
+    ]);
+    expect(editor.frameOf('button')).toBe('row');
+    expect(click(250, 325)).toEqual(['card']);
+
+    selection.doubleClick(at(250, 325));
+    expect([...selection.selected]).toEqual(['button']);
+    expect(selection.inside).toBe('row');
+    expect(selection.editing).toBeUndefined();
+
+    selection.press(at(250, 325));
+    selection.move(at(270, 325));
+    selection.move(at(290, 325));
+    selection.release(at(290, 325));
+    expect(editor.fieldsOf('button')).toMatchObject({ x: 240, y: 300 });
+    expect(editor.fieldsOf('card')).toMatchObject({ x: 100 });
+
+    // The next one opens its text
+    selection.doubleClick(at(290, 325));
+    expect(selection.editing).toBe('button');
+  });
+
   it('leaves the frame entered for a click on what it does not hold', () => {
     const { selection, at, click } = setup();
     click(250, 225);

@@ -7,10 +7,15 @@
 //   the inspector's switch makes a formula so, and its letters nobody filled go with it;
 // - the formula set over the line follows each key, a press on a part puts the caret there, Shift+Enter
 //   goes to a new line, and the signs are proposed, drawn;
+// - a double click on a value opens it, and on its title the title, wherever they stand in the box
+//   (docs/specs/page-cards-names.md, item 9);
 // - on a variables page the letters are lines over the formula.
 // Each test deletes the page it made, and its lines with it.
 import { expect, test, type Page } from '@playwright/test';
 import { E2E } from '../servers.js';
+import { boardFrame, query, savedChanges } from '../support/board-view.js';
+import { readStats } from '../support/stats.js';
+import { onScreen, type Hooks } from '../support/test-bricks.js';
 
 test.setTimeout(60_000);
 
@@ -307,4 +312,57 @@ test('on a variables page, the letters are lines over the formula, filled in tur
   }
 
   await expect.poll(() => linesOf(id)).toEqual([]);
+});
+
+test('a double click opens the value under the pointer, or its title, wherever they stand', async ({
+  page,
+}) => {
+  await openOwn(page);
+  await box(page, await at(page, 140, 60));
+  await start(page);
+  await page.keyboard.type(MANNING);
+  await page.keyboard.press('Enter');
+  await fill(page);
+  await savedChanges(page);
+
+  // The lowest of the four, with nothing under it
+  const [brick] = await query<{ id: number; x: number; y: number; width: number; height: number }>(
+    "SELECT id, x, y, width, height FROM brick WHERE text LIKE '%0.001325%'",
+    [],
+  );
+
+  if (!brick) {
+    throw new Error('no box');
+  }
+
+  const title = editor(page).getByRole('textbox', { name: 'Title' });
+
+  for (const place of ['top', 'middle', 'bottom'] as const) {
+    // Higher than its two lines, so that they stand somewhere in it
+    await page.evaluate(
+      ({ id, styleMore }) => {
+        (window as unknown as Hooks).__board?.apply([
+          { op: 'update', id, fields: { height: 160, styleMore } },
+        ]);
+      },
+      { id: brick.id, styleMore: place === 'middle' ? '' : `valign:${place}` },
+    );
+    await savedChanges(page);
+    const screen = { view: await readStats(page), size: await boardFrame(page) };
+    const first = { top: 12, middle: 60, bottom: 108 }[place];
+    const press = async (down: number): Promise<void> => {
+      const point = onScreen(screen, brick.x + brick.width / 2, brick.y + down);
+      await page.mouse.dblclick(point.x, point.y);
+      await expect(editor(page)).toBeVisible();
+    };
+
+    await press(first + 8);
+    await expect(title).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(editor(page)).toBeHidden();
+    await press(first + 32);
+    await expect(formula(page)).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(editor(page)).toBeHidden();
+  }
 });
