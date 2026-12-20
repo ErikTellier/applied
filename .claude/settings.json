@@ -18,7 +18,14 @@
       "Bash(npx turbo run *)",
       "Bash(npx tsc *)",
       "Bash(npx eslint *)",
-      "Bash(node scripts/*)",
+      "Bash(pnpm quick*)",
+      "Bash(pnpm stands*)",
+      "Bash(node scripts/bootstrap.mjs*)",
+      "Bash(node scripts/quick.mjs*)",
+      "Bash(node scripts/stands.mjs*)",
+      "Bash(node scripts/dev-server.mjs*)",
+      "Bash(node scripts/pre-push.mjs*)",
+      "Bash(node --test scripts/*)",
       "Bash(node apps/e2e/scripts/*)",
       "Bash(docker info*)",
       "Bash(docker ps*)",
@@ -30,9 +37,68 @@
       "Bash(git log*)",
       "Bash(git show*)",
       "Bash(git branch)"
+    ],
+    "deny": [
+      "Bash(git push --force*)",
+      "Bash(git push -f*)",
+      "Bash(git push * --force*)",
+      "Bash(git push * -f*)",
+      "Bash(git push * +*)",
+      "Bash(git reset --hard*)",
+      "Bash(git reset * --hard*)",
+      "Bash(git clean -*f*)",
+      "Bash(git stash drop*)",
+      "Bash(git stash clear*)",
+      "Bash(git checkout -- *)",
+      "Bash(git checkout .)",
+      "Bash(git restore .)",
+      "Bash(git commit --no-verify*)",
+      "Bash(git commit * --no-verify*)",
+      "Bash(git push --no-verify*)",
+      "Bash(git push * --no-verify*)",
+      "Bash(pnpm desktop:dev*)",
+      "Bash(pnpm tauri dev*)",
+      "Bash(npx tauri dev*)",
+      "Bash(cargo tauri dev*)",
+      "PowerShell(git push --force*)",
+      "PowerShell(git push -f*)",
+      "PowerShell(git push * --force*)",
+      "PowerShell(git push * -f*)",
+      "PowerShell(git push * +*)",
+      "PowerShell(git reset --hard*)",
+      "PowerShell(git reset * --hard*)",
+      "PowerShell(git clean -*f*)",
+      "PowerShell(git stash drop*)",
+      "PowerShell(git stash clear*)",
+      "PowerShell(git checkout -- *)",
+      "PowerShell(git checkout .)",
+      "PowerShell(git restore .)",
+      "PowerShell(git commit --no-verify*)",
+      "PowerShell(git commit * --no-verify*)",
+      "PowerShell(git push --no-verify*)",
+      "PowerShell(git push * --no-verify*)",
+      "PowerShell(pnpm desktop:dev*)",
+      "PowerShell(pnpm tauri dev*)",
+      "PowerShell(npx tauri dev*)",
+      "PowerShell(cargo tauri dev*)",
+      "Read(~/.tauri/**)",
+      "Edit(~/.tauri/**)"
     ]
   },
   "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|NotebookEdit|Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/scripts/claude-guard.mjs\"",
+            "timeout": 15,
+            "statusMessage": "Guard"
+          }
+        ]
+      }
+    ],
     "PostToolUse": [
       {
         "matcher": "Edit|Write",
