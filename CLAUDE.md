@@ -57,7 +57,9 @@ database server, no Docker. The development board is `boards/dev.db`.
   code changed (`applied-server gallery`, `src/gallery.rs`). The page reloads on the new board, so
   the gallery shown is always the latest; edits made on it last until its code changes.
 - The server's integration tests are `cargo test` (`crates/applied-server/tests/`), each on a
-  temporary SQLite file: `pnpm check` runs them.
+  temporary SQLite file: `pnpm check` runs them. They are one program, `tests/main.rs`, where each
+  file is a module (a new file is declared there); one file's tests: `cargo test -p
+applied-server site::`.
 - The e2e suite runs on `E2E_WORKERS` workers (default 6). Each worker has its own stand: the
   Rust server (`crates/applied-server`) on port `E2E_FIRST_PORT` + i (4340 by default; a worktree
   running its suite at the same time sets another range in its `.env`), serving the built front and the API,

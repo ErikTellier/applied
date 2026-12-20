@@ -3,7 +3,7 @@
 // chunk; '' gives today's look back; a text that is not a look's, and a colour that is not the
 // board's, are refused and nothing is kept.
 
-mod common;
+use crate::common;
 
 use applied_contracts::chunk::decode_chunk;
 use applied_server::db::{MIGRATIONS, migrate, migrate_with};

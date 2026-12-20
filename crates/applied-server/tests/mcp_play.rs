@@ -3,7 +3,7 @@
 // sticky title, links to frames added in the same call, all read back by read_whiteboard and by
 // /v1/play; the refusals that name the field; a diagram's nodes linked to each other.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 

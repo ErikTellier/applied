@@ -5,7 +5,7 @@
 // the description; a seed makes a new project. Folders nest in folders and pages under pages
 // without limit (docs/specs/page-tree-nesting.md).
 
-mod common;
+use crate::common;
 
 use applied_contracts::brick::{Brick, Bricks, inside_origin};
 use applied_server::store::{BoardState, read_state};

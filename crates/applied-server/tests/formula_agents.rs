@@ -2,7 +2,7 @@
 // would: a factory drawn from a calculation and its copies, an arrow with an input of its own, the errors
 // answered and corrected, a value found, all of it undone as the steps it was.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 

@@ -9,7 +9,7 @@
 // An original deleted, then made again by the page's undo or the agents', is its prefab's original
 // again, its copies following it.
 
-mod common;
+use crate::common;
 
 use std::collections::HashMap;
 use std::sync::Arc;

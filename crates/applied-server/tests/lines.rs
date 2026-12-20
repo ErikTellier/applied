@@ -3,7 +3,7 @@
 // their formulas calculated and written on the bricks that follow them, the trials and the curve
 // that write nothing, and a page deleted then given back with its links.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 

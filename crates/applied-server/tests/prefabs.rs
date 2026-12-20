@@ -5,7 +5,7 @@
 // inspector's counts and actions (give back, give to the original and its undo, detach), an
 // original deleted leaving plain objects, a prefab that would hold itself refused, and variants.
 
-mod common;
+use crate::common;
 
 use std::collections::HashMap;
 use std::sync::Arc;

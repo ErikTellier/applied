@@ -2,7 +2,7 @@
 // other settings, carried by the description in their order, read again by a server started anew
 // on the same file, checked, and given back with a deleted page by its undo.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::{TempBoard, describe, send_json, serve};

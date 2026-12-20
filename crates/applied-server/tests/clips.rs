@@ -2,7 +2,7 @@
 // into the chunks and described; the preview and the thumbnails, painted within the frame that
 // clips, again whenever it clips or not; and the agents' tools, which set it and say what it hides.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 

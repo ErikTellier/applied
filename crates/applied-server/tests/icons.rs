@@ -2,7 +2,7 @@
 // name's form, its square sides, its lack of fill and border are checked; it never becomes another
 // shape; it is baked in its chunk as it is, and painted in the preview as a light square.
 
-mod common;
+use crate::common;
 
 use applied_contracts::brick::SHAPE_ICON;
 use applied_contracts::chunk::decode_chunk;

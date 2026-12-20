@@ -3,7 +3,7 @@
 // behind; a board that grows past 8 chunks, then fits in them again, changes its tiles' side both
 // ways; and a preview the version before gave up is baked by itself once the server starts.
 
-mod common;
+use crate::common;
 
 use std::time::{Duration, Instant};
 

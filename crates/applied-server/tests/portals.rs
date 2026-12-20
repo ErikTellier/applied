@@ -5,7 +5,7 @@
 // portals with their thumbnails, and the route serves a thumbnail, immutable, at its revision only,
 // and its sharp version painted on demand (docs/specs/portal-zoom.md).
 
-mod common;
+use crate::common;
 
 use applied_contracts::arrow::{
     ARROW_TEXT_SIZE, ArrowEnd, ArrowFields, HEAD_ARROW, HEAD_NONE, LABEL_MIDDLE, ROUTE_STRAIGHT,

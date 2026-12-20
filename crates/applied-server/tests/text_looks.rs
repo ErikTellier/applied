@@ -4,7 +4,7 @@
 // pinned in a frame an agent or a layout resizes, at any depth, in one step, and a page's thumbnail
 // drawn with them.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 

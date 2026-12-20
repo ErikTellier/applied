@@ -1,7 +1,7 @@
 // Finding a value, the tolerances and the cases side by side through the HTTP API (docs/specs/formulas.md,
 // step 5; docs/specs/variables-pages.md, items 20 and 21): a filter's capacitor, then three tubes.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 

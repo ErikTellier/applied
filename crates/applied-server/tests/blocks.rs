@@ -2,7 +2,7 @@
 // calculate, what its text shows, its line deleted, given back and copied with it, a value shown from
 // elsewhere, an object watched by a test, and a width drawn at its page's scale.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 

@@ -2,7 +2,7 @@
 // page before it (a frame with an inside) become cards when the server starts, a white one in its
 // page's folder colour; a plain frame stays a frame, and a second start changes nothing.
 
-mod common;
+use crate::common;
 
 use applied_contracts::brick::{Brick, Bricks, SHAPE_CARD, SHAPE_FRAME};
 use common::{TempBoard, read_all_bricks, serve};

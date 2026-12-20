@@ -1,7 +1,7 @@
 // The formulas among the words of a text (docs/specs/formulas-for-people.md, step 5): made apart from any text, calculated
 // once a text holds them, followed through a deletion, an undo and a copy, and drawn as their lines change.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 

@@ -4,7 +4,7 @@
 // brick's chunk; a portal's thumbnail lays a rich text out a line at a time, a divider drawn as a
 // rule across the box, and the preview paints a rich free text as its lines' bars.
 
-mod common;
+use crate::common;
 
 use applied_contracts::brick::{Brick, Bricks, SHAPE_CARD, SHAPE_TEXT, inside_origin};
 use applied_contracts::chunk::decode_chunk;

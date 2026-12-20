@@ -4,7 +4,7 @@
 // after its bake, so a reseed leaves changes in the log: here a seed, then a batch, written by
 // another connection as another process writes them.
 
-mod common;
+use crate::common;
 
 use std::time::{Duration, Instant};
 

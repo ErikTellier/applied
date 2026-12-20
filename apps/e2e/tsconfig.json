@@ -7,7 +7,10 @@
     "module": "nodenext",
     "moduleResolution": "nodenext",
     "noEmit": true,
-    "types": ["node"]
+    "types": ["node"],
+    // The contracts read from their sources, as the front does: a fresh worktree has no built
+    // packages/contracts/dist yet
+    "customConditions": ["@applied/source"]
   },
   "include": ["tests", "bench", "support", "*.ts"]
 }

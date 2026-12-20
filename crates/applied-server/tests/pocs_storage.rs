@@ -5,7 +5,7 @@
 // baked into the chunk (version 21) and the arrows' snapshot (version 11) (acceptance 2); a change
 // giving the dashes alone undoes the dots, one giving the dots alone keeps the rest.
 
-mod common;
+use crate::common;
 
 use applied_contracts::arrow::{ARROWS_VERSION, decode_arrows};
 use applied_contracts::brick::{

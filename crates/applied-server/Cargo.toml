@@ -6,6 +6,10 @@ name = "applied-server"
 edition.workspace = true
 version.workspace = true
 publish.workspace = true
+# The integration tests are one program, tests/main.rs, which declares each file of tests/ as a
+# module: linked once and run side by side rather than 54 programs in turn
+# (docs/specs/faster-safer-development.md, item 6)
+autotests = false
 
 [lib]
 path = "src/lib.rs"
@@ -13,6 +17,10 @@ path = "src/lib.rs"
 [[bin]]
 name = "applied-server"
 path = "src/main.rs"
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"
 
 [dependencies]
 applied-contracts = { path = "../applied-contracts" }

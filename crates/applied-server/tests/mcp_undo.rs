@@ -3,7 +3,7 @@
 // own width, a text's own size, corners, effects, opacity, the layers' names). Each column of the
 // tables is compared, so one added later that the journal does not write fails here.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
