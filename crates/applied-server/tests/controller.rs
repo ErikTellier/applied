@@ -125,7 +125,8 @@ fn describes_the_board_version_count_bounds_its_chunks_row_by_row() {
         assert_eq!(body["arrows"], json!({ "rev": 0, "count": 0 }));
         assert_eq!(body["liveArrows"], json!([]));
 
-        // The keys in the NestJS API's order: the page reads the same bytes
+        // The variables come last, after their stamp: they are written apart from the rest
+        // (crate::listed), since a page that has them is sent those that differ alone
         let keys: Vec<&str> = body
             .as_object()
             .expect("an object")
@@ -152,10 +153,11 @@ fn describes_the_board_version_count_bounds_its_chunks_row_by_row() {
                 "pageThumbs",
                 "notebook",
                 "colours",
-                "variables",
                 "variableSections",
                 "remarksRev",
-                "prefabRev"
+                "prefabRev",
+                "variablesStamp",
+                "variables"
             ]
         );
         // No frame has an inside: no portal (docs/specs/portals.md); no page past the board: no

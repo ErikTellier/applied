@@ -34,6 +34,7 @@ use crate::changes::{BatchError, save_changes_with};
 use crate::colours::{names_colours, register_colour, resolve_colours};
 use crate::db::{DbError, migrate, open};
 use crate::layers::{ArrowHolders, Within, hidden_json, layer_path, layers, page_bricks};
+use crate::listed::{KNOWN_HEADER, Remembered};
 use crate::notebook::{
     Outcome, create_page, create_section, delete_page, delete_section, update_page, update_section,
     write_order,
@@ -62,6 +63,8 @@ pub struct App {
     described: Mutex<Option<KnownBoard>>,
     // The project's lines calculated, and what they were calculated from (`App::engine`)
     lines: Mutex<Option<KeptLines>>,
+    /// The lists of variables sent last, by which a page is sent what differs from its own.
+    pub(crate) listed: Mutex<Remembered>,
     // Where the arrows are listed in the layers, as of the last change asked about
     holders: Mutex<Option<Arc<ArrowHolders>>>,
     // How many bricks in no frame the pages asked about have, as of the version and change given
@@ -218,6 +221,7 @@ impl App {
             reader: Mutex::new(open(path)?),
             described: Mutex::new(None),
             lines: Mutex::new(None),
+            listed: Mutex::default(),
             holders: Mutex::new(None),
             page_bricks: Mutex::default(),
             page_colours: Mutex::default(),
@@ -635,14 +639,31 @@ async fn describe(State(app): State<Arc<App>>, headers: HeaderMap) -> Answer {
         .get(header::IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok())
         == Some(etag.as_str());
+    let mut keep = "no-cache";
     let mut response = if fresh {
         StatusCode::NOT_MODIFIED.into_response()
     } else {
-        json_response(StatusCode::OK, described.body)
+        let stamp = headers
+            .get(KNOWN_HEADER)
+            .and_then(|value| value.to_str().ok());
+        let known = {
+            let mut listed = lock(&app.listed)?;
+            let known = listed.find(stamp);
+            listed.keep(&described.lines.listed);
+            known
+        };
+
+        // What differs from one page's list is for that page alone: under the same ETag, the
+        // browser would give it to the next page loaded, which would show none of its lines
+        if known.is_some() {
+            keep = "no-store";
+        }
+
+        json_response(StatusCode::OK, described.body(known.as_deref()))
     };
     response
         .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static(keep));
     response.headers_mut().insert(
         header::ETAG,
         HeaderValue::from_str(&etag).map_err(|e| DbError::from(e.to_string()))?,

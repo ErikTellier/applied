@@ -25,7 +25,10 @@ export function withPoints(text: string, decimal = comma): string {
  * Returns: it as this PC writes numbers, as long as it was: withPoints gives it back
  */
 export function withLocal(text: string, decimal = comma): string {
-  return decimal ? text.replace(/(?<![\p{L}\p{N}_.,])(\d+)\.(?=\d)/gu, '$1,') : text;
+  // Most texts have no point: a project's lines are thousands of them, read at once
+  return decimal && text.includes('.')
+    ? text.replace(/(?<![\p{L}\p{N}_.,])(\d+)\.(?=\d)/gu, '$1,')
+    : text;
 }
 
 /** Whether a comma separates the values of a function on this PC, beside ";". */

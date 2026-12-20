@@ -447,6 +447,7 @@ whole was approved the same day ("Oui, commence"), step 1 first.
 - **A box is read once something reads it** (item 13). It becomes a line then, its text still its own: `boxes.rs` reads the number
   from the text at each change. So "12" in a diagram costs nothing until it is pressed. What reads a box is asked for again as soon as
   it is saved, not at the next look at the board, 2 s later.
+  What is tried as the box is pressed waits for that reading, which the press asks for after it wrote the formula (2026-12-20).
 - **The arrow keys** (items 10 and 14): when arrows bring values, ↑ and ↓ choose in the list, and ← and → point. Elsewhere the
   four point. They move the caret again once something is typed after what they wrote.
 - **`Area = 12 * 3`** typed as a text (item 15) is tried when the text is closed: it becomes a formula if it can be

@@ -87,8 +87,9 @@ export class VariablesList {
 
   private take(variables: readonly Variable[]): void {
     const same =
-      variables.length === this.list.length &&
-      variables.every((variable, at) => sameVariable(variable, this.list[at]));
+      variables === this.list ||
+      (variables.length === this.list.length &&
+        variables.every((variable, at) => sameVariable(variable, this.list[at])));
 
     if (same) {
       return;
@@ -150,7 +151,7 @@ export class VariablesList {
 }
 
 const sameVariable = (a: Variable, b: Variable | undefined): boolean =>
-  b !== undefined && JSON.stringify(a) === JSON.stringify(b);
+  a === b || (b !== undefined && JSON.stringify(a) === JSON.stringify(b));
 
 /** The page's variables: one board is open at a time. */
 export const boardVariables = new VariablesList();

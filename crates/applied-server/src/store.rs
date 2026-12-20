@@ -21,6 +21,7 @@ use crate::arrows::{read_arrows, write_seed_arrows};
 use crate::bake::bake_board;
 use crate::containers::contained;
 use crate::db::{DbError, next_board_version};
+use crate::listed::{Lines, Listed};
 use crate::notebook::{notebook_json, reset_notebook};
 use crate::thumbs::{bake_thumbs_on, read_portals};
 
@@ -111,11 +112,23 @@ pub fn read_state(connection: &Connection) -> Result<Option<BoardState>, DbError
 
 /// KnownBoard
 ///
-/// Usage:  a description (the body of GET /v1/board) and the state it was read at.
+/// Usage:  a description (the body of GET /v1/board, its variables apart: crate::listed) and the state it
+///         was read at.
 #[derive(Clone)]
 pub struct KnownBoard {
     pub state: BoardState,
-    pub body: Vec<u8>,
+    rest: Vec<u8>,
+    pub lines: std::sync::Arc<Lines>,
+}
+
+impl KnownBoard {
+    /// body
+    ///
+    /// Args:    known: the list of variables the page has, if it is remembered
+    /// Returns: the description as it is sent, with the variables that differ from those known alone
+    pub fn body(self, known: Option<&Listed>) -> Vec<u8> {
+        self.lines.within(self.rest, known)
+    }
 }
 
 /// read_board_since
@@ -430,7 +443,7 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
     );
     // The project's variables (docs/specs/variables-and-prefabs.md)
     let mut lines = crate::variables::lines_json(&transaction)?;
-    body.insert("variables".into(), lines["variables"].take());
+    let variables = Lines::of(&lines["variables"].take())?;
     // The variables pages' sections (docs/specs/variables-pages.md)
     body.insert("variableSections".into(), lines["sections"].take());
 
@@ -474,7 +487,8 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
             colours,
             prefab_rev,
         ),
-        body: serde_json::to_vec(&Value::Object(body))?,
+        rest: serde_json::to_vec(&Value::Object(body))?,
+        lines: std::sync::Arc::new(variables),
     }))
 }
 

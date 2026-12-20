@@ -33,39 +33,89 @@ const READ_MOST = 2000;
 // A letter's width where nothing measures (a test's document)
 const LETTER = 7.2;
 
-let pen: CanvasRenderingContext2D | null | undefined;
+// A pen a weight, each keeping its font: one changed at each text took longer than the measure itself
+type Pen = CanvasRenderingContext2D | null;
+let pens: { plain: Pen; bold: Pen } | undefined;
 
-// A text's width as the page writes it
-function wide(text: string, bold: boolean): number {
-  pen ??=
+function penOf(font: string): Pen {
+  const pen =
     typeof CanvasRenderingContext2D === 'undefined'
       ? null
       : document.createElement('canvas').getContext('2d');
 
-  if (!pen) {
-    return text.length * LETTER;
+  if (pen) {
+    pen.font = font;
   }
 
-  pen.font = `${bold ? '600 ' : ''}13px Inter, system-ui, sans-serif`;
-  return pen.measureText(text).width;
+  return pen;
+}
+
+// A text's width as the page writes it
+function wide(text: string, bold: boolean): number {
+  pens ??= {
+    plain: penOf('13px Inter, system-ui, sans-serif'),
+    bold: penOf('600 13px Inter, system-ui, sans-serif'),
+  };
+  const pen = bold ? pens.bold : pens.plain;
+
+  return pen ? pen.measureText(text).width : text.length * LETTER;
+}
+
+// Each character's width alone, by weight: what is added up to tell which texts are worth a measure
+const letters = { plain: new Map<string, number>(), bold: new Map<string, number>() };
+// A text whose width tells the font's: the page's own comes after the first lines, which another wrote
+const WITNESS = 'Width of 0.125 mm';
+let witnessed = 0;
+// What a text may take past its characters added up: the pairs a font sets further apart
+const SPREAD = 1.05;
+
+// A text's width added up from its characters', a little more than it takes: a page has a thousand lines
+// to measure again when a value that all of them follow changes, and the few widest alone matter
+function atMost(text: string, bold: boolean): number {
+  const known = bold ? letters.bold : letters.plain;
+  let width = 0;
+
+  for (const letter of text) {
+    let own = known.get(letter);
+
+    if (own === undefined) {
+      own = wide(letter, bold);
+      known.set(letter, own);
+    }
+
+    width += own;
+  }
+
+  return width * SPREAD;
+}
+
+// The characters' widths forgotten once the font they were measured in is another
+function sameFont(): void {
+  const now = wide(WITNESS, false) + wide(WITNESS, true);
+
+  if (now !== witnessed) {
+    witnessed = now;
+    letters.plain.clear();
+    letters.bold.clear();
+  }
 }
 
 // What a line's value takes on one line: a box and its unit, the swatches and codes of a colour, a formula
 // and its result
-function valueWidth(line: Variable): number {
+function valueWidth(line: Variable, width: typeof wide): number {
   if (line.kind === 'colour') {
     const codes = [line.rgba, line.dark].flatMap((code) =>
       code === undefined ? [] : [hexOf(code)],
     );
-    return 52 + codes.reduce((sum, code) => sum + 6 + wide(code, false), 0);
+    return 52 + codes.reduce((sum, code) => sum + 6 + width(code, false), 0);
   }
 
   if (line.formula !== undefined) {
-    return wide(`= ${formulaOf(line)}`, false) + 14 + wide(line.result?.text ?? '', true);
+    return width(`= ${formulaOf(line)}`, false) + 14 + width(line.result?.text ?? '', true);
   }
 
   const [number = '', ...unit] = inputOf(line).split(' ');
-  return Math.max(72, wide(number, false) + 18) + 8 + wide(unit.join(' '), false);
+  return Math.max(72, width(number, false) + 18) + 8 + width(unit.join(' '), false);
 }
 
 /**
@@ -77,10 +127,19 @@ function valueWidth(line: Variable): number {
 export function fittedWidths(lines: readonly Variable[]): Required<HandWidths> {
   let name = NAME_LEAST;
   let value = VALUE_LEAST;
+  sameFont();
 
   for (const line of lines.slice(0, READ_MOST)) {
-    name = Math.max(name, wide(nameOf(line), true) + NAME_PAD);
-    value = Math.max(value, valueWidth(line) + VALUE_PAD);
+    const named = nameOf(line);
+
+    // Measured when it may be the widest so far alone
+    if (atMost(named, true) + NAME_PAD > name) {
+      name = Math.max(name, wide(named, true) + NAME_PAD);
+    }
+
+    if (valueWidth(line, atMost) + VALUE_PAD > value) {
+      value = Math.max(value, valueWidth(line, wide) + VALUE_PAD);
+    }
   }
 
   return { name: Math.ceil(name), value: Math.ceil(value) };

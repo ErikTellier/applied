@@ -227,6 +227,28 @@ Approved by the user on 2026-12-17, with the recommended answers.
   2026-12-19: a page of 1 000 lines opens in 21 ms, and the first script is 407 B larger than before
   (`formulas.md`, "Measured").
 
+### The lines sent by what differs (2026-12-19)
+
+- **The defect:** the slider dropped a frame every 2 s. The page made the description's ETag itself, of 5
+  parts, and the server's had grown to 9: no poll was ever answered 304, and every open page read the whole
+  description every 2 s, 3 MB on a project of 11 000 lines. The page now sends back the ETag it was given.
+- **A 304 confirms the description** the page has, as of the time it was asked for: what waited for the next
+  one (a list set aside for a change under way, the arrows' snapshot that failed) is settled by it.
+- **The lines that differ:** a list of variables has a stamp, made of what it holds (`listed.rs`). A page
+  names the one it has, with `X-Variables-Known` on the poll and `known` in a change, and is answered
+  `variablesChanged` in place of `variables`. A line made, deleted or moved in the list, or a stamp the
+  server does not remember, has the list sent whole.
+- **An answer by what differs is never kept by the browser** (`no-store`): it has the whole description's ETag,
+  and a page reloaded found it in the cache, with none of its lines.
+- **A trial's results** are read when a row asks for them: a drag answers for 1 000 lines at each frame, of
+  which the page shows a few dozen.
+- **The columns' widths** measure only the texts that may widen them, by the sum of their letters' widths; and
+  a save's lines are read in one task and shown in the next, so that a frame passes between the two.
+- **The figures** are in `docs/bench/2026-12-20.md`, beside a blank page's: on the PC that measured them, with a
+  game open, a page that only moves a square has frames over 33 ms about as often.
+- **The names a formula may read** are listed when a formula is typed or pointed at (`once.ts`), no longer at
+  each change of a line.
+
 ### Steps 2 and 3 (items 10, 14, 20 to 23)
 
 - **The prefabs' section** is turned on from a section's head. A press on a prefab goes to its original;

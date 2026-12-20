@@ -6,12 +6,12 @@
 import type {
   ArrowLine,
   CasesChange,
-  LineResult,
   PageCase,
   SectionChange,
   TriedLine,
   VariableSection,
 } from '../api/lines.js';
+import type { TrialResults } from '../api/line-lookups.js';
 import type { Variable, VariableChange } from '../api/variables.js';
 import type { Undoable } from './history.js';
 import { boardVariables } from './variables.js';
@@ -176,7 +176,7 @@ export interface LineActions {
    * rejects with its refusal. */
   save: (change: LinesChange) => Promise<readonly number[]>;
   /** Values or formulas tried, in a case of their page, nothing written: the results they change. */
-  trial: (lines: readonly TriedLine[], within?: number) => Promise<Map<number, LineResult>>;
+  trial: (lines: readonly TriedLine[], within?: number) => Promise<TrialResults>;
 }
 
 /**

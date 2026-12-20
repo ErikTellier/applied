@@ -737,3 +737,67 @@ fn a_page_without_any_section_has_those_it_is_offered_made_with_its_first_line()
         assert_eq!(refused.status, StatusCode::BAD_REQUEST);
     });
 }
+
+#[test]
+fn a_page_that_names_its_lines_is_sent_those_that_differ() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let page = variables_page(&app, "LED and filter").await;
+        led(&app, page).await;
+        let first = describe(&app).await;
+        let stamp = first["variablesStamp"].clone();
+        let (supply, count) = (
+            line(&first, "Vs")["id"].clone(),
+            first["variables"].as_array().expect("variables").len(),
+        );
+
+        // The supply changed: it, the resistor that reads it and the test, if its result moved, alone
+        let saved = set(
+            &app,
+            json!({ "known": stamp, "variables": [{ "id": supply, "input": "8 V" }] }),
+        )
+        .await;
+        assert!(saved["variables"].is_null());
+        let changed = saved["variablesChanged"].as_array().expect("changed");
+        assert!(changed.len() < count);
+        let named = |name: &str| changed.iter().find(|one| one["line"] == json!(name));
+        assert_eq!(named("Vs").expect("Vs")["input"], json!("8 V"));
+        assert_eq!(named("R").expect("R")["result"]["text"], json!("300 Ω"));
+        assert!(named("Vf").is_none());
+
+        // The description that follows has the same list: nothing of it is sent again
+        let known = saved["variablesStamp"].as_str().expect("a stamp");
+        let next = request(
+            &app,
+            "GET",
+            "/v1/board",
+            &[("x-variables-known", known)],
+            Vec::new(),
+        )
+        .await;
+        // Never kept by the browser, where a page loaded later would find it under the same ETag
+        assert_eq!(next.header("cache-control"), Some("no-store"));
+        let next = next.json();
+        assert_eq!(next["variablesStamp"], json!(known));
+        assert_eq!(next["variablesChanged"], json!([]));
+        assert!(next["variables"].is_null());
+
+        // Whole for a page that names none, or one not remembered, and once a line is added
+        assert_eq!(
+            describe(&app).await["variables"].as_array().map(Vec::len),
+            Some(count)
+        );
+        let added = set(
+            &app,
+            json!({ "known": known, "variables": [{ "home": page, "name": "LED/n", "input": "3" }] }),
+        )
+        .await;
+        assert_eq!(added["variables"].as_array().map(Vec::len), Some(count + 1));
+        let unknown = set(&app, json!({ "known": "0", "variables": [] })).await;
+        assert_eq!(
+            unknown["variables"].as_array().map(Vec::len),
+            Some(count + 1)
+        );
+    });
+}

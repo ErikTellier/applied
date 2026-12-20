@@ -41,6 +41,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { hexOf } from '@applied/contracts/brick';
+import type { TrialResults } from '../../api/line-lookups.js';
 import { waiting, type LineResult, type PageCase, type VariableSection } from '../../api/lines.js';
 import type { NotebookPage } from '../../api/notebook.js';
 import type { Prefab, PrefabList } from '../../api/prefabs.js';
@@ -81,6 +82,7 @@ import {
   type Cursor,
 } from './cells.js';
 import { FormulaField } from './formula-field.js';
+import { once } from './once.js';
 import { SetView } from './set-formula.js';
 import { useDrawn, useSets } from './use-sets.js';
 import { usePagePointing, type PagePointing } from './page-pointing.js';
@@ -256,22 +258,23 @@ export function VariablesPage({
     () => sections.flatMap((section) => bySection.get(section.id) ?? []),
     [bySection, sections],
   );
-  // Every name a formula may read, and the totals of the arrows where a calculation is written
+  // Asked for by what types or points at a formula alone (once.ts): every name a formula may read, and the totals of the arrows where a calculation is written
   const names = useMemo(
-    () => namesOn(page.id, lines, pages, allSections),
+    () => once(() => namesOn(page.id, lines, pages, allSections)),
     [allSections, lines, page.id, pages],
   );
   const totals = sections.some(({ calculation }) => calculation);
-  const choices = useMemo<readonly Choice[]>(
-    () => [
-      ...choicesOf(names, page.id, pages),
-      ...(totals
-        ? [
-            { name: 'arriving', note: 'The total of its arrows in' },
-            { name: 'leaving', note: 'The total of its arrows out' },
-          ]
-        : []),
-    ],
+  const choices = useMemo(
+    () =>
+      once((): readonly Choice[] => [
+        ...choicesOf(names(), page.id, pages),
+        ...(totals
+          ? [
+              { name: 'arriving', note: 'The total of its arrows in' },
+              { name: 'leaving', note: 'The total of its arrows out' },
+            ]
+          : []),
+      ]),
     [names, page.id, pages, totals],
   );
 
@@ -288,7 +291,12 @@ export function VariablesPage({
   // All but the line being changed: a formula that reads itself never ends
   const editedId = editing?.id;
   const cellChoices = useMemo(
-    () => choices.filter(({ name }) => editedId === undefined || names.get(name)?.id !== editedId),
+    () =>
+      once(() =>
+        choices().filter(
+          ({ name }) => editedId === undefined || names().get(name)?.id !== editedId,
+        ),
+      ),
     [choices, editedId, names],
   );
   // Whether a formula is being typed, in place of a value or not: what it gives is shown as it is typed
@@ -299,7 +307,7 @@ export function VariablesPage({
   const colours = useMemo(
     () =>
       new Map(
-        (read?.includes('=') ? inked(read, names) : []).flatMap(({ line, rank }) =>
+        (read?.includes('=') ? inked(read, names()) : []).flatMap(({ line, rank }) =>
           line === undefined ? [] : [[line.id, nameColour(rank ?? 0)] as const],
         ),
       ),
@@ -307,7 +315,7 @@ export function VariablesPage({
   );
   const pointing = usePagePointing(rows, names, editedId);
   const sets = useSets(page.id, lines);
-  const [trial, setTrial] = useState<Map<number, LineResult>>(new Map());
+  const [trial, setTrial] = useState<TrialResults>(new Map());
   // What the trial is of, so that a fault is only that of what is typed now; and whether one may be said
   const [trialOf, setTrialOf] = useState<string | undefined>(undefined);
   const [settled, setSettled] = useState(true);
@@ -1568,7 +1576,7 @@ export function VariablesPage({
                                       onPoint={pointing.onPoint(row)}
                                       {...(calculates
                                         ? {
-                                            pieces: inked(edit.text, names).map(
+                                            pieces: inked(edit.text, names()).map(
                                               ({ text, rank }) => ({
                                                 text,
                                                 colour:
@@ -1869,7 +1877,7 @@ function resultIn(
   line: Variable,
   column: Column,
   cases: readonly PageCase[],
-  trial: ReadonlyMap<number, LineResult>,
+  trial: TrialResults,
   trialIn: number | undefined,
 ): LineResult | undefined {
   const id = caseOf(column);
@@ -1911,8 +1919,8 @@ function AddLine({
 }: {
   trial: LineActions['trial'];
   page: number;
-  choices: readonly Choice[];
-  names: ReadonlyMap<string, Variable>;
+  choices: () => readonly Choice[];
+  names: () => ReadonlyMap<string, Variable>;
   pointing: PagePointing;
   row: number;
   onTyping: (text: string | undefined) => void;
@@ -1941,7 +1949,7 @@ function AddLine({
       drawn={drawn}
       {...(value.includes('=')
         ? {
-            pieces: inked(value, names).map(({ text, rank }) => ({
+            pieces: inked(value, names()).map(({ text, rank }) => ({
               text,
               colour: rank === undefined ? undefined : nameColour(rank),
             })),

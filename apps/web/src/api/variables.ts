@@ -355,6 +355,67 @@ export function parseVariables(value: unknown): Variable[] | undefined {
   return variables;
 }
 
+// The list of variables the API last gave, and its stamp: what it is asked to send the differences from
+let listed: { stamp: string; list: readonly Variable[] } | undefined;
+
+/**
+ * ListedVariables
+ *
+ * Usage:  a list of variables the page has, by the stamp the API gave it with: sent with a request
+ *         (`known`), whose answer may then hold the lines that differ from it alone.
+ */
+export type ListedVariables = NonNullable<typeof listed>;
+
+/**
+ * listedVariables
+ *
+ * Returns: the last list the API gave, undefined before any or from an API that stamps none
+ */
+export const listedVariables = (): ListedVariables | undefined => listed;
+
+// More lines than this are read in a task of their own, before that which shows them
+const READ_AT_ONCE = 200;
+
+// The lines an answer gives: those that differ from the list known, else all of them
+const givenLines = (
+  { variables, variablesChanged: differing }: Record<string, unknown>,
+  known: ListedVariables | undefined,
+): unknown => (known && Array.isArray(differing) ? differing : variables);
+
+/**
+ * readVariables
+ *
+ * Args:    answer: a description, or the answer to a change; known: the list the request named, taken
+ *          when it was sent; read: its lines (givenLines), when they are read already
+ * Returns: its variables, whole: its `variables`, or the list known with its `variablesChanged` in
+ *          their places, every other line being the same object as before; undefined from an API
+ *          without them
+ * Purpose: a project of 10 000 lines weighs 3 MB, a frame or two to read; a value changed, or nothing,
+ *          is read in a millisecond
+ */
+export function readVariables(
+  answer: Record<string, unknown>,
+  known: ListedVariables | undefined,
+  read = parseVariables(givenLines(answer, known)),
+): Variable[] | undefined {
+  const stamp = answer['variablesStamp'];
+  const given = givenLines(answer, known);
+  let list = read;
+
+  if (known && read && given === answer['variablesChanged']) {
+    const changed = new Map(read.map((variable) => [variable.id, variable]));
+    list = known.list.map((variable) => changed.get(variable.id) ?? variable);
+  }
+
+  // One line this front cannot read, and the list is not the one the API stamped: it is asked whole
+  listed =
+    typeof stamp === 'string' && list && Array.isArray(given) && read?.length === given.length
+      ? { stamp, list }
+      : undefined;
+
+  return list;
+}
+
 // A request answered with JSON, its refusal's message thrown
 async function call(method: string, url: string, body?: unknown): Promise<unknown> {
   const text = body === undefined ? null : JSON.stringify(body);
@@ -461,7 +522,9 @@ export async function saveVariables(
   cases: readonly CasesChange[] = [],
   fill = false,
 ): Promise<VariablesSaved> {
+  const known = listedVariables();
   const answer = await call('POST', '/v1/variables', {
+    ...(known ? { known: known.stamp } : {}),
     variables: variables.map((variable) => ({
       ...variable,
       ...(variable.input === undefined ? {} : { input: withPoints(variable.input) }),
@@ -494,8 +557,16 @@ export async function saveVariables(
     throw new Error('POST /v1/variables answered a body of another shape.');
   }
 
+  // Read, then shown in a task of its own: a thousand lines that follow the one changed take several
+  // milliseconds each way, and a frame passes between the two
+  const read = parseVariables(givenLines(answer, known));
+
+  if (read && read.length > READ_AT_ONCE) {
+    await new Promise((resolve) => setTimeout(resolve));
+  }
+
   return {
-    variables: parseVariables(answer['variables']) ?? [],
+    variables: readVariables(answer, known, read) ?? [],
     created: Array.isArray(answer['created']) ? answer['created'].filter(isInteger) : [],
     filled: Array.isArray(answer['filled']) ? answer['filled'].filter(isInteger) : [],
     seq: isInteger(answer['seq']) ? answer['seq'] : 0,
