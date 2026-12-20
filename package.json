@@ -10,6 +10,7 @@
     "check": "prettier --cache --check . && node --test \"scripts/*.test.mjs\" && turbo run typecheck lint test",
     "check:full": "node scripts/bootstrap.mjs && prettier --cache --check . && node --test \"scripts/*.test.mjs\" && turbo run typecheck lint test test:e2e",
     "quick": "node scripts/quick.mjs",
+    "stands": "node scripts/stands.mjs",
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
     "lint": "turbo run lint",
