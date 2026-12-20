@@ -67,7 +67,8 @@ that each subject has its own.
 14. **A section may show prefabs:** their pictures, by group. Their originals stay on their whiteboards: a
     press goes there. "Place" puts a copy in the hand for the next whiteboard.
 15. **The Variables panel goes:** its two entries open the variables page last used, or offer to make one. The
-    inspector's "Colours" section stays as it is.
+    inspector's "Colours" section stays as it is. (Since 2026-12-20 one entry is left, the inspector's "All
+    variables…": the project menu's went, the pages being in the tree.)
 
 ### A home for each variable
 

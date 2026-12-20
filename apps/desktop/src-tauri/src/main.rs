@@ -5,7 +5,7 @@
 // server answers that window alone: a random token, given to the window's first address, then
 // kept as a cookie (site.rs).
 //
-// The window's project commands (New, Open, a recent one, Save a copy) reach the app through the
+// The window's project commands (New, Open, a recent one, Save a copy, the example) reach the app through the
 // server's /v1/project routes: the server hands them to `Projects`, which shows Tauri's dialogs on
 // a thread of its own, and for another project starts a server on its file, points the window at
 // it and stops the old one. The last ten projects are kept in %APPDATA%\applied\recent.json; the
@@ -41,8 +41,8 @@ use std::time::Duration;
 use applied_server::agents::{AgentLink, AgentMode};
 use applied_server::db::{migrate, open};
 use applied_server::project::{
-    Desktop, ProjectAction, RecentProject, UpdateState, check_project_file, project_name,
-    write_new_project,
+    Desktop, ProjectAction, RecentProject, UpdateState, bake_project, check_project_file,
+    example_project, project_name, write_new_project,
 };
 use applied_server::site::{OPEN_PATH, Server, ServerOptions, new_token, start};
 use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
@@ -64,6 +64,9 @@ const RECENT_KEPT: usize = 10;
 /// The first project's name, made at the first start.
 const FIRST_PROJECT: &str = "My notebook";
 
+/// The folder of Documents where the first project and the example are made.
+const PROJECTS_FOLDER: &str = "Applied";
+
 /// How long after the start the first check waits, so the window opens first.
 const FIRST_CHECK: Duration = Duration::from_secs(10);
 
@@ -84,6 +87,8 @@ struct Projects {
     remembers: bool,
     state: Mutex<Open>,
     updates: Updates,
+    // Held while the example is made: a second press meanwhile does nothing
+    making_example: Mutex<()>,
 }
 
 // The app's update: where it stands, the one downloaded waiting to be installed, and whether a
@@ -242,6 +247,18 @@ impl Projects {
                 open(&current)?.execute("VACUUM INTO ?1", [path.to_string_lossy()])?;
                 Ok(())
             }
+            ProjectAction::Example => {
+                let Ok(_making) = self.making_example.try_lock() else {
+                    return Ok(());
+                };
+                let path = example_project(&self.projects_folder())?;
+
+                if same_file(&path, &self.current()) {
+                    return self.reload();
+                }
+
+                self.switch(&path)
+            }
             ProjectAction::Forget(path) => {
                 forget_recent(&path);
                 Ok(())
@@ -359,6 +376,30 @@ impl Projects {
         Ok(picked
             .and_then(|file| file.into_path().ok())
             .map(|path| path.with_extension(EXTENSION)))
+    }
+
+    // Where the example goes, beside the first project; a file opened for the bench or a test keeps
+    // everything in its own folder, away from the user's
+    fn projects_folder(&self) -> PathBuf {
+        let current = self.current();
+
+        match current.parent() {
+            Some(folder) if !self.remembers => folder.to_path_buf(),
+            _ => documents_folder().join(PROJECTS_FOLDER),
+        }
+    }
+
+    // The project open shown again from its start: the example asked for while it is the one open
+    fn reload(&self) -> Result<(), Failure> {
+        if let Some(window) = self.app.get_webview_window(MAIN) {
+            let mut url = window.url()?;
+            url.set_path("/");
+            url.set_query(None);
+            url.set_fragment(None);
+            window.navigate(url)?;
+        }
+
+        Ok(())
     }
 
     fn current(&self) -> PathBuf {
@@ -488,6 +529,7 @@ fn run() -> Result<(), Failure> {
                     server: None,
                 }),
                 updates: Updates::default(),
+                making_example: Mutex::new(()),
             });
             let (server, url) = projects.serve(&file).map_err(|error| error.to_string())?;
 
@@ -570,7 +612,7 @@ fn first_project() -> Result<PathBuf, Failure> {
     }
 
     let path = documents_folder()
-        .join("Applied")
+        .join(PROJECTS_FOLDER)
         .join(format!("{FIRST_PROJECT}.{EXTENSION}"));
 
     if !path.is_file() {
@@ -586,8 +628,9 @@ fn make_project(path: &Path) -> Result<(), Failure> {
     let mut connection = open(path)?;
     migrate(&mut connection)?;
     write_new_project(&mut connection, &project_name(path))?;
+    drop(connection);
 
-    Ok(())
+    bake_project(path)
 }
 
 // A project's file and its log removed, before one is made in its place (the save dialog asked

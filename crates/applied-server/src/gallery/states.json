@@ -1,0 +1,309 @@
+{
+  "style": { "background": "#F5F7FA", "grid": "dots" },
+  "steps": [
+    {
+      "tool": "edit_whiteboard",
+      "name": "page",
+      "changes": [
+        {
+          "op": "add",
+          "kind": "text",
+          "x": 0,
+          "y": -150,
+          "width": 1500,
+          "height": 56,
+          "text": "In flight",
+          "textSize": 42,
+          "color": "#111827",
+          "align": "left",
+          "font": { "weight": 700 }
+        },
+        {
+          "op": "add",
+          "kind": "text",
+          "x": 0,
+          "y": -90,
+          "width": 1500,
+          "height": 30,
+          "text": "What the drone does by itself, and what makes it change its mind. The frame arranges it: drag nothing.",
+          "textSize": 18,
+          "color": "#5B6472",
+          "align": "left"
+        },
+        {
+          "op": "add",
+          "key": "fl",
+          "kind": "frame",
+          "x": 0,
+          "y": 0,
+          "width": 1500,
+          "height": 700,
+          "text": "",
+          "layout": { "mode": "layers", "direction": "right", "gap": 110, "padding": 40 },
+          "fill": "#FFFFFF",
+          "corners": 20,
+          "stroke": { "color": "#DDE1E8", "width": 1 }
+        },
+        {
+          "op": "add",
+          "key": "f0",
+          "frame": "fl",
+          "width": 120,
+          "height": 56,
+          "shape": "pill",
+          "text": "On the ground",
+          "fill": "#0F172A",
+          "stroke": "none",
+          "color": "#FFFFFF",
+          "textSize": 14,
+          "font": { "weight": 600 }
+        },
+        {
+          "op": "add",
+          "key": "f1",
+          "frame": "fl",
+          "width": 190,
+          "height": 110,
+          "text": "All checked?",
+          "shape": "diamond",
+          "fill": "#FEF3C7",
+          "stroke": { "color": "#D97706", "width": 2 },
+          "color": "#111827",
+          "textSize": 15
+        },
+        {
+          "op": "add",
+          "key": "f2",
+          "frame": "fl",
+          "width": 150,
+          "height": 64,
+          "text": "Climbs",
+          "corners": 26,
+          "fill": "#CFFAFE",
+          "stroke": { "color": "#0E7490", "width": 2 },
+          "color": "#111827",
+          "font": { "weight": 600 },
+          "textSize": 16
+        },
+        {
+          "op": "add",
+          "key": "f3",
+          "frame": "fl",
+          "width": 170,
+          "height": 64,
+          "text": "Goes around a blade",
+          "corners": 26,
+          "fill": "#CFFAFE",
+          "stroke": { "color": "#0E7490", "width": 2 },
+          "color": "#111827",
+          "font": { "weight": 600 },
+          "textSize": 16
+        },
+        {
+          "op": "add",
+          "key": "f4",
+          "frame": "fl",
+          "width": 190,
+          "height": 110,
+          "text": "Wind over\n12 m/s?",
+          "shape": "diamond",
+          "fill": "#FEF3C7",
+          "stroke": { "color": "#D97706", "width": 2 },
+          "color": "#111827",
+          "textSize": 15
+        },
+        {
+          "op": "add",
+          "key": "f5",
+          "frame": "fl",
+          "width": 190,
+          "height": 110,
+          "text": "Blades left?",
+          "shape": "diamond",
+          "fill": "#FEF3C7",
+          "stroke": { "color": "#D97706", "width": 2 },
+          "color": "#111827",
+          "textSize": 15
+        },
+        {
+          "op": "add",
+          "key": "f6",
+          "frame": "fl",
+          "width": 150,
+          "height": 64,
+          "text": "Comes home",
+          "corners": 26,
+          "fill": "#FFEDD5",
+          "stroke": { "color": "#C2410C", "width": 2 },
+          "color": "#111827",
+          "font": { "weight": 600 },
+          "textSize": 16
+        },
+        {
+          "op": "add",
+          "key": "f7",
+          "frame": "fl",
+          "width": 150,
+          "height": 70,
+          "shape": "document",
+          "text": "The report",
+          "fill": "#DCFCE7",
+          "stroke": { "color": "#16A34A", "width": 2 },
+          "color": "#111827",
+          "font": { "weight": 600 }
+        },
+        {
+          "op": "add_arrow",
+          "from": "f0",
+          "to": "f1",
+          "endHead": "arrow",
+          "color": "#475569",
+          "width": 2
+        },
+        {
+          "op": "add_arrow",
+          "from": "f1",
+          "to": "f2",
+          "text": "yes",
+          "endHead": "arrow",
+          "color": "#475569",
+          "width": 2
+        },
+        {
+          "op": "add_arrow",
+          "from": "f2",
+          "to": "f3",
+          "endHead": "arrow",
+          "color": "#475569",
+          "width": 2
+        },
+        {
+          "op": "add_arrow",
+          "from": "f3",
+          "to": "f4",
+          "text": "every second",
+          "endHead": "arrow",
+          "color": "#475569",
+          "width": 2
+        },
+        {
+          "op": "add_arrow",
+          "from": "f4",
+          "to": "f6",
+          "text": "yes",
+          "color": "#C2410C",
+          "width": 2.5,
+          "endHead": "arrow"
+        },
+        {
+          "op": "add_arrow",
+          "from": "f4",
+          "to": "f5",
+          "text": "no",
+          "endHead": "arrow",
+          "color": "#475569",
+          "width": 2
+        },
+        {
+          "op": "add_arrow",
+          "from": "f5",
+          "to": "f6",
+          "text": "no",
+          "endHead": "arrow",
+          "color": "#475569",
+          "width": 2
+        },
+        {
+          "op": "add_arrow",
+          "from": "f6",
+          "to": "f7",
+          "endHead": "arrow",
+          "color": "#475569",
+          "width": 2
+        },
+        {
+          "op": "add_arrow",
+          "from": "f5",
+          "to": "f3",
+          "text": "yes, the next one",
+          "route": "curved",
+          "color": "#0E7490",
+          "width": 2,
+          "endHead": "arrow",
+          "style": "dashed"
+        }
+      ]
+    },
+    {
+      "tool": "edit_whiteboard",
+      "name": "legend",
+      "changes": [
+        {
+          "op": "add",
+          "kind": "text",
+          "x": 0,
+          "y": 330,
+          "width": 500,
+          "height": 30,
+          "text": "How to read it",
+          "textSize": 20,
+          "color": "#111827",
+          "align": "left",
+          "font": { "weight": 600 }
+        },
+        {
+          "op": "add",
+          "x": 0,
+          "y": 374,
+          "width": 120,
+          "height": 50,
+          "fill": "#CFFAFE",
+          "text": "does",
+          "corners": 26,
+          "stroke": { "color": "#0E7490", "width": 2 },
+          "color": "#111827",
+          "font": { "weight": 600 },
+          "textSize": 16
+        },
+        {
+          "op": "add",
+          "x": 150,
+          "y": 364,
+          "width": 130,
+          "height": 70,
+          "text": "asks itself",
+          "shape": "diamond",
+          "fill": "#FEF3C7",
+          "stroke": { "color": "#D97706", "width": 2 },
+          "color": "#111827",
+          "textSize": 15
+        },
+        {
+          "op": "add",
+          "x": 310,
+          "y": 374,
+          "width": 130,
+          "height": 50,
+          "fill": "#FFEDD5",
+          "text": "is going home",
+          "corners": 26,
+          "stroke": { "color": "#C2410C", "width": 2 },
+          "color": "#111827",
+          "textSize": 14
+        },
+        {
+          "op": "add",
+          "x": 470,
+          "y": 370,
+          "width": 120,
+          "height": 58,
+          "shape": "document",
+          "text": "gives",
+          "fill": "#DCFCE7",
+          "stroke": { "color": "#16A34A", "width": 2 },
+          "color": "#111827"
+        }
+      ]
+    }
+  ]
+}

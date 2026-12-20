@@ -1,0 +1,412 @@
+{
+  "style": { "background": "#F5F7FA", "grid": "lines" },
+  "steps": [
+    {
+      "tool": "edit_whiteboard",
+      "name": "page",
+      "changes": [
+        {
+          "op": "add",
+          "kind": "text",
+          "x": 0,
+          "y": -150,
+          "width": 1500,
+          "height": 56,
+          "text": "The airframe",
+          "textSize": 42,
+          "color": "#111827",
+          "align": "left",
+          "font": { "weight": 700 }
+        },
+        {
+          "op": "add",
+          "kind": "text",
+          "x": 0,
+          "y": -90,
+          "width": 1500,
+          "height": 30,
+          "text": "Seen from above. Its arms are tied to \"Arm length\", on the page Numbers: change it there, the drone is drawn again.",
+          "textSize": 18,
+          "color": "#5B6472",
+          "align": "left"
+        },
+        {
+          "op": "add",
+          "key": "drone",
+          "kind": "frame",
+          "x": 0,
+          "y": 0,
+          "width": 1400,
+          "height": 1400,
+          "text": "",
+          "layout": { "mode": "column", "gap": 0, "padding": 60, "align": "center" },
+          "sizing": { "width": "hug", "height": "hug" },
+          "fill": "#FFFFFF",
+          "stroke": { "color": "#DDE1E8", "width": 1 },
+          "corners": 20
+        },
+        {
+          "op": "add",
+          "key": "front",
+          "frame": "drone",
+          "name": "Propeller front",
+          "shape": "ellipse",
+          "width": 220,
+          "height": 220,
+          "fills": [
+            {
+              "gradient": "radial",
+              "stops": [
+                { "at": 0, "color": "#0E749055" },
+                { "at": 100, "color": "#0E749011" }
+              ]
+            }
+          ],
+          "stroke": { "color": "#0E7490", "width": 1.5, "style": "dashed" },
+          "text": "10 in",
+          "color": "#0E7490",
+          "textSize": 15
+        },
+        {
+          "op": "add",
+          "key": "arm-front",
+          "frame": "drone",
+          "name": "Front arm",
+          "width": 24,
+          "height": "$Arm/Arm length",
+          "fill": "#334155",
+          "stroke": "none",
+          "corners": 6
+        },
+        {
+          "op": "add",
+          "key": "across",
+          "kind": "frame",
+          "frame": "drone",
+          "text": "",
+          "width": 1000,
+          "height": 240,
+          "layout": { "mode": "row", "gap": 0, "padding": 0, "align": "center" },
+          "sizing": { "width": "hug", "height": "hug" },
+          "fill": "#FFFFFF00",
+          "stroke": "none"
+        },
+        {
+          "op": "add",
+          "key": "left",
+          "frame": "across",
+          "name": "Propeller left",
+          "shape": "ellipse",
+          "width": 220,
+          "height": 220,
+          "fills": [
+            {
+              "gradient": "radial",
+              "stops": [
+                { "at": 0, "color": "#0E749055" },
+                { "at": 100, "color": "#0E749011" }
+              ]
+            }
+          ],
+          "stroke": { "color": "#0E7490", "width": 1.5, "style": "dashed" },
+          "text": "10 in",
+          "color": "#0E7490",
+          "textSize": 15
+        },
+        {
+          "op": "add",
+          "key": "arm-left",
+          "frame": "across",
+          "name": "Left arm",
+          "height": 24,
+          "width": "$Arm/Arm length",
+          "fill": "#334155",
+          "stroke": "none",
+          "corners": 6
+        },
+        {
+          "op": "add",
+          "key": "body",
+          "frame": "across",
+          "width": 240,
+          "height": 240,
+          "corners": 56,
+          "fills": [
+            {
+              "gradient": "linear",
+              "angle": 135,
+              "stops": [
+                { "at": 0, "color": "#FFFFFF" },
+                { "at": 100, "color": "#CBD5E1" }
+              ]
+            }
+          ],
+          "stroke": { "color": "#334155", "width": 3 },
+          "text": "Battery\nand computer",
+          "color": "#111827",
+          "textSize": 18,
+          "font": { "weight": 600 },
+          "effects": [{ "kind": "dropShadow", "y": 10, "blur": 26, "color": "#0F172A33" }]
+        },
+        {
+          "op": "add",
+          "key": "right-side",
+          "kind": "frame",
+          "frame": "across",
+          "text": "",
+          "width": 260,
+          "height": 124,
+          "layout": { "mode": "column", "gap": 0, "padding": 0 },
+          "sizing": { "width": "hug", "height": "hug" },
+          "fill": "#FFFFFF00",
+          "stroke": "none"
+        },
+        {
+          "op": "add",
+          "frame": "right-side",
+          "width": "$Arm/Arm length",
+          "height": 50,
+          "fill": "#FFFFFF00",
+          "stroke": "none",
+          "text": ""
+        },
+        {
+          "op": "add",
+          "key": "arm-right",
+          "frame": "right-side",
+          "name": "Right arm",
+          "height": 24,
+          "width": "$Arm/Arm length",
+          "fill": "#334155",
+          "stroke": "none",
+          "corners": 6
+        },
+        {
+          "op": "add",
+          "key": "ends",
+          "kind": "frame",
+          "frame": "right-side",
+          "text": "",
+          "width": "$Arm/Arm length",
+          "height": 50,
+          "layout": { "mode": "row", "padding": 0, "justify": "between", "align": "end" },
+          "sizing": { "width": "fixed", "height": "fixed" },
+          "fill": "#FFFFFF00",
+          "stroke": "none"
+        },
+        {
+          "op": "add",
+          "key": "end1",
+          "frame": "ends",
+          "width": 2,
+          "height": 34,
+          "fill": "#C2410C",
+          "stroke": "none",
+          "corners": 0,
+          "text": ""
+        },
+        {
+          "op": "add",
+          "key": "end2",
+          "frame": "ends",
+          "width": 2,
+          "height": 34,
+          "fill": "#C2410C",
+          "stroke": "none",
+          "corners": 0,
+          "text": ""
+        },
+        {
+          "op": "add",
+          "key": "right",
+          "frame": "across",
+          "name": "Propeller right",
+          "shape": "ellipse",
+          "width": 220,
+          "height": 220,
+          "fills": [
+            {
+              "gradient": "radial",
+              "stops": [
+                { "at": 0, "color": "#0E749055" },
+                { "at": 100, "color": "#0E749011" }
+              ]
+            }
+          ],
+          "stroke": { "color": "#0E7490", "width": 1.5, "style": "dashed" },
+          "text": "10 in",
+          "color": "#0E7490",
+          "textSize": 15
+        },
+        {
+          "op": "add",
+          "key": "arm-back",
+          "frame": "drone",
+          "name": "Back arm",
+          "width": 24,
+          "height": "$Arm/Arm length",
+          "fill": "#334155",
+          "stroke": "none",
+          "corners": 6
+        },
+        {
+          "op": "add",
+          "key": "back",
+          "frame": "drone",
+          "name": "Propeller back",
+          "shape": "ellipse",
+          "width": 220,
+          "height": 220,
+          "fills": [
+            {
+              "gradient": "radial",
+              "stops": [
+                { "at": 0, "color": "#0E749055" },
+                { "at": 100, "color": "#0E749011" }
+              ]
+            }
+          ],
+          "stroke": { "color": "#0E7490", "width": 1.5, "style": "dashed" },
+          "text": "10 in",
+          "color": "#0E7490",
+          "textSize": 15
+        },
+        {
+          "op": "add_arrow",
+          "from": "end1",
+          "to": "end2",
+          "formula": "Arm length",
+          "fromSide": "right",
+          "toSide": "left",
+          "startHead": "arrow",
+          "endHead": "arrow",
+          "color": "#C2410C",
+          "width": 2,
+          "route": "straight",
+          "textSize": 16
+        },
+        {
+          "op": "add",
+          "x": 1530,
+          "y": 0,
+          "width": 430,
+          "height": 230,
+          "fill": "#FFFFFF",
+          "text": "",
+          "corners": 20,
+          "stroke": { "color": "#DDE1E8", "width": 1 }
+        },
+        {
+          "op": "add",
+          "kind": "text",
+          "x": 1560,
+          "y": 24,
+          "width": 380,
+          "height": 34,
+          "text": "Read from Numbers",
+          "textSize": 22,
+          "color": "#111827",
+          "align": "left",
+          "font": { "weight": 700 }
+        },
+        {
+          "op": "add",
+          "kind": "text",
+          "x": 1560,
+          "y": 66,
+          "width": 370,
+          "height": 140,
+          "text": "The arms and the dimension are the line \"Arm length\". The weight and the bend beside are calculated there too, with the tube in use.",
+          "textSize": 16,
+          "color": "#5B6472",
+          "align": "left"
+        },
+        {
+          "op": "add",
+          "x": 1530,
+          "y": 260,
+          "width": 205,
+          "height": 84,
+          "fill": "#FFFFFF",
+          "corners": 12,
+          "stroke": { "color": "#94A3B8", "width": 1.5 },
+          "color": "#111827",
+          "name": "Arm",
+          "formula": "Arm length"
+        },
+        {
+          "op": "add",
+          "x": 1755,
+          "y": 260,
+          "width": 205,
+          "height": 84,
+          "fill": "#FFFFFF",
+          "corners": 12,
+          "stroke": { "color": "#94A3B8", "width": 1.5 },
+          "color": "#111827",
+          "name": "Mass",
+          "formula": "Takeoff mass"
+        },
+        {
+          "op": "add",
+          "x": 1530,
+          "y": 364,
+          "width": 205,
+          "height": 84,
+          "fill": "#FFFFFF",
+          "corners": 12,
+          "stroke": { "color": "#94A3B8", "width": 1.5 },
+          "color": "#111827",
+          "name": "It bends by",
+          "formula": "Bend"
+        },
+        {
+          "op": "add",
+          "x": 1755,
+          "y": 364,
+          "width": 205,
+          "height": 84,
+          "fill": "#FFFFFF",
+          "corners": 12,
+          "stroke": { "color": "#94A3B8", "width": 1.5 },
+          "color": "#111827",
+          "name": "One tube",
+          "formula": "Tube weight"
+        },
+        {
+          "op": "add",
+          "kind": "picture",
+          "image": "{drone}",
+          "x": 1530,
+          "y": 480,
+          "width": 430,
+          "height": 287
+        },
+        {
+          "op": "add",
+          "kind": "note",
+          "x": 1530,
+          "y": 800,
+          "width": 205,
+          "height": 160,
+          "text": "Arms fold back along the body: the case is 62 cm long.",
+          "fill": "yellow",
+          "angle": -2,
+          "textSize": 15
+        },
+        {
+          "op": "add",
+          "kind": "note",
+          "x": 1755,
+          "y": 800,
+          "width": 205,
+          "height": 160,
+          "text": "Propellers turn two by two, the other way round.",
+          "fill": "blue",
+          "angle": 2,
+          "textSize": 15
+        }
+      ]
+    }
+  ]
+}

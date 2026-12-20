@@ -19,6 +19,9 @@ export default defineConfig({
   ssr: { resolve: { conditions: ['@applied/source', ...defaultServerConditions] } },
   test: {
     globals: true,
+    // A busy PC is the normal condition: a panel's test takes 1 s alone, and went past the 5 s
+    // given by default while the rest was built beside it
+    testTimeout: 20_000,
     include: ['test/**/*.spec.{ts,tsx}'],
     coverage: {
       provider: 'v8',

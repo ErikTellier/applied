@@ -39,6 +39,17 @@ async function newPage(title: string, kind?: 'variables'): Promise<number> {
 }
 
 test.afterEach(async () => {
+  // The copies placed go with their boxes, which the app deletes itself with their page: left, the
+  // next test would read their lines by the same names
+  const boxes = (await all()).sections.flatMap(({ brick }) => (brick === undefined ? [] : [brick]));
+
+  if (boxes.length > 0) {
+    const { version } = await api<{ version: number }>('GET', '/v1/board');
+    await api('POST', `/v1/board/${String(version)}/changes`, {
+      changes: boxes.map((id) => ({ op: 'delete', id })),
+    });
+  }
+
   for (const id of made.reverse()) {
     await api('DELETE', `/v1/pages/${String(id)}`);
   }
@@ -238,6 +249,8 @@ test('a calculation is made, placed twice, and its arrow carries what one asks o
   await page.waitForFunction(
     () => document.querySelector('[data-testid="variables-page"]') === null,
   );
+  // The inspector takes its room back, which moves the middle of the board
+  await expect(page.getByRole('complementary', { name: 'Inspector' })).toBeVisible();
 
   for (const dx of [-220, 160]) {
     const { x, y } = await at(page, dx, 0);
@@ -304,7 +317,10 @@ test('a calculation is made, placed twice, and its arrow carries what one asks o
     .poll(async () => (await all()).arrows?.map(({ result }) => result.text))
     .toEqual(['540 /min']);
 
-  // Both copied with their arrow, which keeps its own input; taken back
+  // Both copied with their arrow, which keeps its own input, once it is there (given back, it has
+  // another id); taken back
+  const again = (await all()).arrows?.[0]?.arrow ?? 0;
+  await expect.poll(drawn(page, `a#${String(again)}`)).toContain('540');
   const { x, y } = await at(page, 0, 250);
   await page.mouse.click(x, y);
   await page.keyboard.press('Control+a');

@@ -1,0 +1,212 @@
+{
+  "style": { "background": "#F4F5F8", "grid": "none" },
+  "steps": [
+    {
+      "tool": "check_sheet",
+      "name": "sheet",
+      "title": "Texts",
+      "lead": "Press T and click to write anywhere; Enter or a double click writes in any object.",
+      "groups": [
+        {
+          "title": "Four families",
+          "column": 0,
+          "columns": 4,
+          "cell": [230, 56],
+          "with": { "kind": "text", "align": "left", "color": "#111827", "textSize": 18 },
+          "samples": [
+            {
+              "name": "Inter",
+              "draw": { "text": "Wind and steel", "textSize": 28, "font": { "family": "Inter" } }
+            },
+            {
+              "name": "Source Serif 4",
+              "draw": {
+                "text": "Wind and steel",
+                "textSize": 28,
+                "font": { "family": "Source Serif 4" }
+              }
+            },
+            {
+              "name": "JetBrains Mono",
+              "draw": {
+                "text": "wind == steel",
+                "textSize": 24,
+                "font": { "family": "JetBrains Mono" }
+              }
+            },
+            {
+              "name": "Caveat",
+              "draw": { "text": "Wind and steel", "textSize": 34, "font": { "family": "Caveat" } }
+            }
+          ]
+        },
+        {
+          "title": "Weight, size, spacing, capitals",
+          "column": 0,
+          "columns": 4,
+          "cell": [230, 50],
+          "with": { "kind": "text", "align": "left", "color": "#111827", "textSize": 18 },
+          "samples": [
+            {
+              "name": "Regular 400",
+              "draw": { "text": "Regular", "textSize": 26, "font": { "weight": 400 } }
+            },
+            {
+              "name": "Medium 500",
+              "draw": { "text": "Medium", "textSize": 26, "font": { "weight": 500 } }
+            },
+            {
+              "name": "Semibold 600",
+              "draw": { "text": "Semibold", "textSize": 26, "font": { "weight": 600 } }
+            },
+            {
+              "name": "Bold 700",
+              "draw": { "text": "Bold", "textSize": 26, "font": { "weight": 700 } }
+            },
+            {
+              "name": "Wide letters",
+              "draw": {
+                "text": "spaced",
+                "textSize": 18,
+                "case": "upper",
+                "letterSpacing": 14,
+                "color": "#4F46E5",
+                "font": { "weight": 600 }
+              }
+            },
+            {
+              "name": "Tight letters",
+              "draw": {
+                "text": "Tightened",
+                "textSize": 26,
+                "letterSpacing": -6,
+                "font": { "weight": 700 }
+              }
+            },
+            {
+              "name": "Title case",
+              "draw": { "text": "a capital a word", "textSize": 18, "case": "title" }
+            },
+            {
+              "name": "Lower case",
+              "try": "Open it with Enter.",
+              "see": "The words as they were typed: only the drawing changes.",
+              "draw": { "text": "NO MORE SHOUTING", "textSize": 18, "case": "lower" }
+            }
+          ]
+        },
+        {
+          "title": "In its box",
+          "column": 0,
+          "columns": 4,
+          "cell": [230, 120],
+          "with": {
+            "fill": "#FFFFFF",
+            "stroke": { "color": "#DDE1E8", "width": 1.5 },
+            "color": "#111827",
+            "corners": 12,
+            "textSize": 14
+          },
+          "samples": [
+            {
+              "name": "Left, top",
+              "draw": { "text": "Left\nand at the top", "align": "left", "verticalAlign": "top" }
+            },
+            { "name": "Centre, middle", "draw": { "text": "Centre\nand in the middle" } },
+            {
+              "name": "Right, bottom",
+              "draw": {
+                "text": "Right\nand at the bottom",
+                "align": "right",
+                "verticalAlign": "bottom"
+              }
+            },
+            {
+              "name": "Two lines at most",
+              "try": "Change \"Lines at most\" to 3.",
+              "see": "One more line before the dots.",
+              "draw": {
+                "text": "A text as long as a person writes one, kept to the lines it is given and cut there with three dots at its end.",
+                "align": "left",
+                "maxLines": 2
+              }
+            },
+            {
+              "name": "Close lines",
+              "draw": {
+                "text": "A text as long as a person writes one, kept to the lines it is given and cut there with three dots at its end.",
+                "align": "left",
+                "lineHeight": 100
+              }
+            },
+            {
+              "name": "Open lines",
+              "draw": {
+                "text": "A text as long as a person writes one, kept to the lines it is given and cut there with three dots at its end.",
+                "align": "left",
+                "lineHeight": 180,
+                "maxLines": 3
+              }
+            },
+            {
+              "name": "A style of the page",
+              "try": "On the page Design tokens, change Callout.",
+              "see": "This text changes with it.",
+              "draw": { "text": "Follows \"Callout\"", "style": "Texts/Callout" }
+            },
+            {
+              "name": "A note",
+              "try": "Press N and click beside it.",
+              "see": "A new note, ready to write in.",
+              "draw": {
+                "kind": "note",
+                "width": 200,
+                "height": 120,
+                "text": "Press N, click and write. Notes have colours of their own.",
+                "fill": "yellow",
+                "stroke": null,
+                "corners": null
+              }
+            }
+          ]
+        },
+        {
+          "title": "Rich text, a style a line",
+          "column": 1,
+          "columns": 1,
+          "cell": [430, 520],
+          "with": {
+            "fill": "#FFFFFF",
+            "stroke": { "color": "#DDE1E8", "width": 1.5 },
+            "color": "#111827",
+            "corners": 12,
+            "textSize": 14
+          },
+          "samples": [
+            {
+              "name": "Typed as Markdown",
+              "try": "Enter, then type \"- \" at the start of a line, and Ctrl+B on another.",
+              "see": "A bullet, then a bold line.",
+              "draw": {
+                "key": "rich",
+                "text": ".",
+                "align": "left",
+                "verticalAlign": "top",
+                "textSize": 15
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "tool": "set_fields",
+      "name": "rich",
+      "ids": ["rich"],
+      "fields": {
+        "rich": true,
+        "text": "# Before each flight\n- Propellers tight, none chipped\n- Battery above 90 %\n- Wind under 12 m/s\n---\n**Bold, for what matters**\n_Italic, for what is said aside_\n__Underlined__\n~~Struck through, for what is done~~\n`mono, for what is typed`\n---\n# The keys\n- Ctrl+B bold, Ctrl+I italic, Ctrl+U underlined\n- Ctrl+Shift+X struck through, Ctrl+E mono\n- Ctrl+Shift+8 a bullet"
+      }
+    }
+  ]
+}

@@ -152,13 +152,20 @@ async function at(page: Page, x: number, y: number): Promise<Place> {
   return onScreen({ view: await readStats(page), size: await boardFrame(page) }, x, y);
 }
 
-// Whether the view is held on this frame, its middle in the middle of the window
+// The stats are read again every 250 ms: longer than that apart, two readings alike are a view at rest
+const AT_REST_MS = 300;
+
+// Whether the view is held on this frame, its middle in the middle of the window, and at rest: as Play
+// starts the panels go, and the frame is fitted again in the room they leave
 async function showing(
   page: Page,
   frame: Place & { width: number; height: number },
 ): Promise<boolean> {
+  const before = await readStats(page);
+  await page.waitForTimeout(AT_REST_MS);
   const view = await readStats(page);
   return (
+    view.scale === before.scale &&
     Math.abs(view.centerX - (frame.x + frame.width / 2)) < 2 &&
     Math.abs(view.centerY - (frame.y + frame.height / 2)) < 2
   );

@@ -1,0 +1,172 @@
+{
+  "style": { "background": "#F5F7FA", "grid": "none" },
+  "steps": [
+    {
+      "tool": "edit_whiteboard",
+      "name": "page",
+      "changes": [
+        {
+          "op": "add",
+          "kind": "text",
+          "x": 0,
+          "y": -150,
+          "width": 1500,
+          "height": 56,
+          "text": "The handbook",
+          "textSize": 42,
+          "color": "#111827",
+          "align": "left",
+          "font": { "weight": 700 }
+        },
+        {
+          "op": "add",
+          "kind": "text",
+          "x": 0,
+          "y": -90,
+          "width": 1500,
+          "height": 30,
+          "text": "Written as a document, among the drawings. Its numbers are read from the project: they are never out of date.",
+          "textSize": 18,
+          "color": "#5B6472",
+          "align": "left"
+        },
+        {
+          "op": "add",
+          "key": "h1",
+          "x": 0,
+          "y": 0,
+          "width": 640,
+          "height": 700,
+          "text": ".",
+          "fill": "#FFFFFF",
+          "stroke": { "color": "#DDE1E8", "width": 1 },
+          "corners": 18,
+          "align": "left",
+          "verticalAlign": "top",
+          "textSize": 17,
+          "color": "#1F2937",
+          "lineHeight": 150
+        },
+        {
+          "op": "add",
+          "key": "h2",
+          "x": 680,
+          "y": 0,
+          "width": 560,
+          "height": 250,
+          "text": ".",
+          "fill": "#FEF3C7",
+          "stroke": { "color": "#DDE1E8", "width": 1 },
+          "corners": 18,
+          "align": "left",
+          "verticalAlign": "top",
+          "textSize": 17,
+          "color": "#1F2937",
+          "lineHeight": 150
+        },
+        {
+          "op": "add",
+          "kind": "picture",
+          "image": "{map}",
+          "x": 680,
+          "y": 290,
+          "width": 560,
+          "height": 373
+        },
+        {
+          "op": "add",
+          "kind": "text",
+          "x": 680,
+          "y": 672,
+          "width": 560,
+          "height": 28,
+          "text": "Saint-Brin: the order in which six turbines are seen in a day",
+          "textSize": 15,
+          "color": "#5B6472",
+          "align": "left"
+        },
+        {
+          "op": "add",
+          "key": "h3",
+          "x": 1280,
+          "y": 0,
+          "width": 480,
+          "height": 420,
+          "text": ".",
+          "fill": "#FFFFFF",
+          "stroke": { "color": "#DDE1E8", "width": 1 },
+          "corners": 18,
+          "align": "left",
+          "verticalAlign": "top",
+          "textSize": 17,
+          "color": "#1F2937",
+          "lineHeight": 150
+        },
+        {
+          "op": "add",
+          "key": "numbers",
+          "x": 1280,
+          "y": 460,
+          "width": 480,
+          "height": 240,
+          "text": " ",
+          "fill": "#0F172A",
+          "stroke": "none",
+          "corners": 18,
+          "align": "left",
+          "textSize": 18,
+          "color": "#FFFFFF",
+          "lineHeight": 160
+        }
+      ]
+    },
+    {
+      "tool": "set_fields",
+      "name": "h1",
+      "ids": ["h1"],
+      "fields": {
+        "rich": true,
+        "text": "# One flight, from the case to the report\nKestrel looks at one turbine at a time. The turbine is stopped, its blades set in a Y, for about twenty minutes.\n---\n**Before**\n- Nobody within 60 m of the mast\n- Propellers tight, none chipped\n- Battery above 90 %, and a second one in the case\n---\n**During**\n- It climbs alone, then goes around each blade, 4 m away\n- Press Come home at any time: it lands in 90 seconds\n_Keep it in sight: this is the law, and it is also wiser_\n---\n**After**\n- The photos leave by themselves, over 4G\n- The report comes within the hour\n~~Fill the paper form~~"
+      }
+    },
+    {
+      "tool": "set_fields",
+      "name": "h2",
+      "ids": ["h2"],
+      "fields": {
+        "rich": true,
+        "text": "# If something goes wrong\nWhen it no longer hears the app for 10 seconds, it stops where it is, then comes home.\n__Never catch it by hand__\nIts propellers turn for 3 seconds after landing."
+      }
+    },
+    {
+      "tool": "set_fields",
+      "name": "h3",
+      "ids": ["h3"],
+      "fields": {
+        "rich": true,
+        "text": "# Words used here\n**Hub**\nThe centre, where the blades meet\n**Root**\nThe end of a blade near the hub\n**Edge**\nThe side that meets the wind: the rain wears it\n**Fault**\nWhat has to be repaired; dirt is not one\n---\n`KST-07, on the battery: give it when you call`"
+      }
+    },
+    {
+      "tool": "write_texts",
+      "name": "live",
+      "texts": [
+        {
+          "id": "numbers",
+          "parts": [
+            "Today, the drone weighs ",
+            { "input": "= Takeoff mass", "shown": 4 },
+            " and its arms are ",
+            { "input": "= Arm length", "shown": 4 },
+            " long. A blade takes ",
+            { "input": "= Time for a blade / (1 min)", "shown": 4 },
+            " minutes",
+            ": three of them take ",
+            { "input": "= 3 * Time for a blade / (1 min)", "shown": 4 },
+            "."
+          ]
+        }
+      ]
+    }
+  ]
+}

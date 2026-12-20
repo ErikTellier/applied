@@ -154,6 +154,10 @@ type PageState =
 // How often the desktop app's project (its update's state) is read again, in ms
 const PROJECT_POLL_MS = 30_000;
 
+// How long "Opening the example…" stays when no window comes to replace it: the app could not make
+// it, and has said why in its own dialog
+const OPENING_EXAMPLE_MS = 30_000;
+
 const defaultDependencies: BoardPageDependencies = {
   loadBoard: fetchDescription,
   startBoard,
@@ -472,6 +476,20 @@ function Shell({
   const [agentsOpen, setAgentsOpen] = useState(false);
   // No variables page to open: making one offered (docs/specs/variables-pages.md, item 15)
   const [offerVariables, setOfferVariables] = useState(false);
+  const [openingExample, setOpeningExample] = useState(false);
+
+  useEffect(() => {
+    if (!openingExample) {
+      return undefined;
+    }
+
+    const timer = window.setTimeout(() => {
+      setOpeningExample(false);
+    }, OPENING_EXAMPLE_MS);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [openingExample]);
   const closeAgents = useCallback(() => {
     setAgentsOpen(false);
   }, []);
@@ -519,6 +537,11 @@ function Shell({
 
   // A command handed to the app; a recent project taken off the list, the list read again
   const command = (name: ProjectCommand, path?: string): void => {
+    // Made the first time, which takes a few seconds: said until the window loads it
+    if (name === 'example') {
+      setOpeningExample(true);
+    }
+
     void sendCommand?.(name, path)
       .then(async () => {
         if (name === 'forget' && loadProject) {
@@ -575,7 +598,7 @@ function Shell({
     };
   }, [hasVariables]);
 
-  // The Variables entries: the variables page last used opened, or making one offered
+  // The inspector's "All variables…": the variables page last used opened, or making one offered
   const openVariables = useCallback(() => {
     if (lastVariables) {
       engine?.notebook.openPage(lastVariables.id);
@@ -1096,7 +1119,6 @@ function Shell({
             onAgents={() => {
               setAgentsOpen(!agentsOpen);
             }}
-            onVariables={openVariables}
             onHide={toggleTree}
             searching={searching}
             onSearch={openSearch}
@@ -1327,6 +1349,11 @@ function Shell({
             {inHandWords !== undefined && !variablesPage && !inserting && (
               <p className="board-notice" role="status">
                 {inHandWords} in hand: press where it goes. Escape puts it down.
+              </p>
+            )}
+            {openingExample && (
+              <p className="board-notice" role="status">
+                Opening the example…
               </p>
             )}
             {prefabs?.notice !== undefined && (

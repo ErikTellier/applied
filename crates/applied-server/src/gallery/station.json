@@ -1,0 +1,33 @@
+{
+  "calculations": ["Station"],
+  "variables": [
+    { "name": "Station/time", "value": "3 min", "note": "Of one piece", "part": "input" },
+    { "name": "Station/makes", "value": 1, "note": "Pieces at once", "part": "input" },
+    {
+      "name": "Station/takes",
+      "value": 1,
+      "note": "For one piece: each arrow its own",
+      "part": "input",
+      "perArrow": true
+    },
+    {
+      "name": "Station/wanted",
+      "formula": "leaving",
+      "note": "What the arrows ask of it",
+      "part": "step"
+    },
+    {
+      "name": "Station/posts",
+      "formula": "ceil(wanted * time / makes)",
+      "note": "Written once, right in each station",
+      "part": "result"
+    },
+    {
+      "name": "Station/needs",
+      "formula": "wanted * takes",
+      "note": "What each arrow brings",
+      "part": "step",
+      "given": "arriving"
+    }
+  ]
+}

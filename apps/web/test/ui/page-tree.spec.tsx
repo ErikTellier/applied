@@ -387,6 +387,12 @@ describe('the project’s menu', () => {
       'disabled',
       true,
     );
+    expect(within(menu).getByRole('menuitem', { name: 'Open the example' })).toHaveProperty(
+      'disabled',
+      true,
+    );
+    // The variables are pages of the tree: the menu has no entry for them
+    expect(within(menu).queryByRole('menuitem', { name: 'Variables' })).toBeNull();
     fireEvent.click(within(menu).getByRole('menuitem', { name: 'Agents' }));
     expect(onAgents).toHaveBeenCalledTimes(1);
 
@@ -422,6 +428,10 @@ describe('the project’s menu', () => {
     expect(within(recent).getByRole('menuitem', { name: 'Shop' })).toHaveProperty('disabled', true);
     fireEvent.click(within(recent).getByRole('menuitem', { name: 'Studies' }));
     expect(onCommand).toHaveBeenCalledWith('recent', 'b.applied');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Project Shop' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Open the example' }));
+    expect(onCommand).toHaveBeenCalledWith('example', undefined);
 
     fireEvent.click(screen.getByRole('button', { name: 'Project Shop' }));
     expect(screen.getByRole('menuitem', { name: 'Applied 0.3.0: Update ready' })).toBeTruthy();

@@ -1,0 +1,54 @@
+{
+  "steps": [
+    {
+      "tool": "edit_whiteboard",
+      "name": "welcome",
+      "changes": [
+        {
+          "op": "add",
+          "key": "text",
+          "kind": "text",
+          "x": 80,
+          "y": 200,
+          "width": 820,
+          "height": 260,
+          "textSize": 18,
+          "align": "left",
+          "text": "How it works"
+        },
+        {
+          "op": "add",
+          "key": "tip",
+          "kind": "note",
+          "x": 1040,
+          "y": 220,
+          "width": 280,
+          "height": 220,
+          "angle": 3,
+          "text": "Click a page's title to rename it."
+        },
+        {
+          "op": "add",
+          "key": "file",
+          "kind": "note",
+          "x": 1040,
+          "y": 500,
+          "width": 280,
+          "height": 220,
+          "angle": -2,
+          "fill": "green",
+          "text": "One file a project: File, then Save a copy."
+        }
+      ]
+    },
+    {
+      "tool": "set_fields",
+      "name": "rich",
+      "ids": ["text"],
+      "fields": {
+        "rich": true,
+        "text": "# How it works\n- Sections on the left, their pages beside them\n- Drag a page under another to make it a subpage\n- A page card shows a page: zoom into it to open it\n- Back, or Alt+Left, returns to the page you left\n---\n**Search from the title bar**\n_It finds the pages' titles and every brick's text._"
+      }
+    }
+  ]
+}

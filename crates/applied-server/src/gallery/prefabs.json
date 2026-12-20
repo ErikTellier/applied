@@ -1,0 +1,326 @@
+{
+  "style": { "background": "#F4F5F8", "grid": "none" },
+  "steps": [
+    {
+      "tool": "check_sheet",
+      "name": "sheet",
+      "title": "Prefabs",
+      "lead": "Select an object and press Ctrl+Alt+K: it becomes an original. Its copies follow it, but for what is their own. In Advanced (Ctrl+Shift+A).",
+      "groups": [
+        {
+          "title": "The originals",
+          "column": 0,
+          "columns": 1,
+          "cell": [470, 112],
+          "samples": [
+            {
+              "name": "A part",
+              "try": "Change its colour, or its corners.",
+              "see": "Every copy on the right changes with it.",
+              "draw": [
+                {
+                  "op": "add",
+                  "key": "part",
+                  "kind": "frame",
+                  "x": 0,
+                  "y": 20,
+                  "width": 230,
+                  "height": 76,
+                  "fill": "#FFFFFF",
+                  "stroke": { "color": "#DDE1E8", "width": 1.5 },
+                  "corners": 14,
+                  "layout": { "mode": "row", "gap": 12, "padding": 14, "align": "center" },
+                  "sizing": { "width": "fixed", "height": "fixed" }
+                },
+                {
+                  "op": "add",
+                  "key": "part-icon",
+                  "kind": "icon",
+                  "icon": "fan",
+                  "frame": "part",
+                  "name": "Icon",
+                  "width": 36,
+                  "height": 36,
+                  "color": "#4F46E5"
+                },
+                {
+                  "op": "add",
+                  "key": "part-words",
+                  "kind": "frame",
+                  "frame": "part",
+                  "text": "",
+                  "width": 140,
+                  "height": 48,
+                  "fill": "#FFFFFF00",
+                  "stroke": "none",
+                  "layout": { "mode": "column", "gap": 2, "padding": 0 },
+                  "sizing": { "width": "fill", "height": "hug" }
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "frame": "part-words",
+                  "name": "Name",
+                  "text": "Motor",
+                  "textSize": 16,
+                  "color": "#111827",
+                  "align": "left",
+                  "font": { "weight": 600 },
+                  "width": 140,
+                  "height": 22,
+                  "sizing": { "width": "fill" }
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "frame": "part-words",
+                  "name": "Detail",
+                  "text": "920 rpm per volt",
+                  "textSize": 12,
+                  "color": "#5B6472",
+                  "align": "left",
+                  "font": { "weight": 400 },
+                  "width": 140,
+                  "height": 18,
+                  "sizing": { "width": "fill" }
+                }
+              ]
+            },
+            {
+              "name": "A state, in three variants",
+              "try": "Select one: its values are in the inspector, under Prefab.",
+              "see": "State is the property; Ready, In flight and Late its values.",
+              "height": 160,
+              "draw": [
+                {
+                  "op": "add",
+                  "key": "state",
+                  "kind": "frame",
+                  "x": 40,
+                  "y": 44,
+                  "width": 110,
+                  "height": 32,
+                  "fill": "#DCFCE7",
+                  "stroke": "none",
+                  "corners": 16,
+                  "layout": {
+                    "mode": "row",
+                    "gap": 6,
+                    "padding": 8,
+                    "align": "center",
+                    "justify": "center"
+                  },
+                  "sizing": { "width": "fixed", "height": "fixed" }
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "frame": "state",
+                  "name": "Label",
+                  "text": "Ready",
+                  "textSize": 13,
+                  "color": "#166534",
+                  "align": "left",
+                  "font": { "weight": 600 },
+                  "width": 70,
+                  "height": 18,
+                  "sizing": { "width": "hug" }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    { "tool": "make_prefab", "ids": ["part"], "name": "Part", "group": "Examples" },
+    { "tool": "make_prefab", "ids": ["state"], "name": "State", "group": "Examples" },
+    {
+      "tool": "add_variants",
+      "name": "variants",
+      "prefab": "State",
+      "original": "state",
+      "frame": "states",
+      "properties": ["State"],
+      "values": ["Ready"],
+      "variants": [
+        { "key": "state-flight", "values": ["In flight"] },
+        { "key": "state-late", "values": ["Late"] }
+      ]
+    },
+    {
+      "tool": "edit_whiteboard",
+      "name": "their looks",
+      "changes": [
+        { "op": "update", "id": "state-flight", "fill": "#DBEAFE" },
+        { "op": "update", "id": "state-flight/Label", "text": "In flight", "color": "#1E40AF" },
+        { "op": "update", "id": "state-late", "fill": "#FEE2E2" },
+        { "op": "update", "id": "state-late/Label", "text": "Late", "color": "#991B1B" }
+      ]
+    },
+    {
+      "tool": "check_sheet",
+      "name": "copies",
+      "left": 590,
+      "groups": [
+        {
+          "title": "Copies, each with its own",
+          "column": 0,
+          "columns": 3,
+          "cell": [240, 112],
+          "samples": [
+            {
+              "name": "As it is",
+              "try": "Change the original on the left.",
+              "see": "This one changes too.",
+              "draw": { "op": "add", "prefab": "Part", "key": "c1", "x": 0, "y": 20 }
+            },
+            {
+              "name": "Its own words",
+              "try": "Double-click the name until it opens, then type.",
+              "see": "Only this copy says it.",
+              "draw": {
+                "op": "add",
+                "prefab": "Part",
+                "key": "c2",
+                "x": 0,
+                "y": 20,
+                "texts": { "Name": "Propeller", "Detail": "10 inches, carbon" }
+              }
+            },
+            {
+              "name": "A part hidden",
+              "try": "In the inspector, show \"Detail\" again.",
+              "see": "Its line comes back.",
+              "draw": {
+                "op": "add",
+                "prefab": "Part",
+                "key": "c3",
+                "x": 0,
+                "y": 20,
+                "texts": { "Name": "Battery" },
+                "hidden": ["Detail"]
+              }
+            },
+            {
+              "name": "Another variant",
+              "try": "In the inspector, change State to Late.",
+              "see": "It turns red, and says so.",
+              "draw": {
+                "op": "add",
+                "prefab": "State",
+                "key": "c4",
+                "x": 0,
+                "y": 20,
+                "variant": { "State": "In flight" }
+              }
+            },
+            {
+              "name": "Undone",
+              "try": "In the inspector, under Changes, give the text back.",
+              "see": "The words of the original.",
+              "draw": {
+                "op": "add",
+                "prefab": "Part",
+                "key": "c5",
+                "x": 0,
+                "y": 20,
+                "texts": { "Name": "Camera", "Detail": "4K, turns by itself" }
+              }
+            },
+            {
+              "name": "To detach",
+              "try": "Press \"Detach\" in the inspector, then change the original.",
+              "see": "This one no longer follows: it is an object like any other.",
+              "draw": {
+                "op": "add",
+                "prefab": "Part",
+                "key": "c6",
+                "x": 0,
+                "y": 20,
+                "texts": { "Name": "Arm", "Detail": "Carbon tube" }
+              }
+            }
+          ]
+        },
+        {
+          "title": "A list made of copies",
+          "column": 0,
+          "columns": 1,
+          "cell": [776, 200],
+          "samples": [
+            {
+              "name": "Copies in a layout",
+              "try": "Change the original, then drag a copy before another.",
+              "see": "Six parts drawn once. Insert, then Prefabs, adds a seventh.",
+              "draw": [
+                {
+                  "op": "add",
+                  "key": "list",
+                  "kind": "frame",
+                  "x": 0,
+                  "y": 0,
+                  "width": 776,
+                  "height": 200,
+                  "text": "",
+                  "fill": "#F8FAFC",
+                  "stroke": { "color": "#DDE1E8", "width": 1 },
+                  "corners": 14,
+                  "layout": {
+                    "mode": "row",
+                    "wrap": true,
+                    "gap": 12,
+                    "lineGap": 12,
+                    "padding": 16
+                  },
+                  "sizing": { "width": "fixed", "height": "hug" }
+                },
+                {
+                  "op": "add",
+                  "prefab": "Part",
+                  "key": "l0",
+                  "frame": "list",
+                  "texts": { "Name": "Motor", "Detail": "920 rpm per volt" }
+                },
+                {
+                  "op": "add",
+                  "prefab": "Part",
+                  "key": "l1",
+                  "frame": "list",
+                  "texts": { "Name": "Propeller", "Detail": "10 inches, carbon" }
+                },
+                {
+                  "op": "add",
+                  "prefab": "Part",
+                  "key": "l2",
+                  "frame": "list",
+                  "texts": { "Name": "Battery", "Detail": "6 cells, 9 Ah" }
+                },
+                {
+                  "op": "add",
+                  "prefab": "Part",
+                  "key": "l3",
+                  "frame": "list",
+                  "texts": { "Name": "Camera", "Detail": "4K, turns by itself" }
+                },
+                {
+                  "op": "add",
+                  "prefab": "Part",
+                  "key": "l4",
+                  "frame": "list",
+                  "texts": { "Name": "Radio", "Detail": "Reaches 4 km" }
+                },
+                {
+                  "op": "add",
+                  "prefab": "Part",
+                  "key": "l5",
+                  "frame": "list",
+                  "texts": { "Name": "Landing gear", "Detail": "Folds in flight" }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

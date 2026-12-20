@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use applied_contracts::brick::{SHAPE_FRAME, inside_origin};
 use applied_server::http::App;
 use applied_server::project::{
-    Desktop, ProjectAction, RecentProject, UpdateState, write_new_project,
+    Desktop, ProjectAction, RecentProject, UpdateState, example_project, write_new_project,
 };
 use axum::http::StatusCode;
 use common::{TempBoard, describe, get, post_changes, send_json, serve, serve_with};
@@ -84,6 +84,7 @@ fn hands_each_command_to_the_desktop_app() {
             ("new", json!({})),
             ("open", json!({})),
             ("copy", json!({})),
+            ("example", json!({})),
             (
                 "recent",
                 json!({ "path": "C:/Projects/Bike frame.applied" }),
@@ -109,6 +110,7 @@ fn hands_each_command_to_the_desktop_app() {
             ProjectAction::New,
             ProjectAction::Open,
             ProjectAction::SaveCopy,
+            ProjectAction::Example,
             ProjectAction::Recent(PathBuf::from("C:/Projects/Bike frame.applied")),
             ProjectAction::Forget(PathBuf::from("C:/Projects/Bike frame.applied")),
             ProjectAction::CheckUpdates,
@@ -366,4 +368,59 @@ fn writes_a_new_project_named_after_its_file_its_first_page_the_welcome_page() {
     assert_eq!(pages, [("Welcome".to_owned(), 0)]);
     assert_eq!(texts.len(), 3);
     assert!(texts[0].starts_with("# How it works"), "{}", texts[0]);
+}
+
+#[test]
+fn makes_the_example_once_opens_it_again_as_left_and_never_writes_over_a_file() {
+    let home = TempBoard::new();
+    let folder = home.path.with_extension("projects");
+    let first = example_project(&folder).expect("made");
+    assert_eq!(
+        first.file_name().and_then(|name| name.to_str()),
+        Some("Applied, the tour.applied")
+    );
+    // Nothing else is left beside it
+    assert_eq!(std::fs::read_dir(&folder).expect("listed").count(), 1);
+
+    let rename = |path: &PathBuf, sql: &str| {
+        let connection = rusqlite::Connection::open(path).expect("opened");
+        connection.execute_batch(sql).expect("changed");
+    };
+    let welcome = |path: &PathBuf| -> String {
+        rusqlite::Connection::open(path)
+            .expect("opened")
+            .query_row("SELECT title FROM page ORDER BY id LIMIT 1", [], |row| {
+                row.get(0)
+            })
+            .expect("a page")
+    };
+
+    // Baked already: its first page's bounds are known, so that it opens framed
+    let (count, width): (i64, f64) = rusqlite::Connection::open(&first)
+        .expect("opened")
+        .query_row("SELECT count, max_x - min_x FROM board", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .expect("a board");
+    assert!(count > 0 && width > 1000.0, "{count} objects, {width} wide");
+
+    // Changed by the person, it is opened again as they left it
+    rename(
+        &first,
+        "UPDATE page SET title = 'Mine' WHERE id = (SELECT min(id) FROM page)",
+    );
+    assert_eq!(example_project(&folder).expect("found"), first);
+    assert_eq!(welcome(&first), "Mine");
+
+    // An older example is kept, the new one made beside it
+    rename(&first, "UPDATE meta SET value = 42 WHERE key = 'gallery'");
+    let second = example_project(&folder).expect("made");
+    assert_eq!(
+        second.file_name().and_then(|name| name.to_str()),
+        Some("Applied, the tour 2.applied")
+    );
+    assert_eq!(welcome(&first), "Mine");
+    assert_ne!(welcome(&second), "Mine");
+
+    std::fs::remove_dir_all(&folder).expect("removed");
 }

@@ -181,7 +181,7 @@ export function seedBoard(
 /**
  * seedGallery
  *
- * Args:    on: the stand whose board to fill with the diagrams' gallery (`--kind diagrams`)
+ * Args:    on: the stand whose board to fill with the gallery (`--kind diagrams`)
  * Returns: once the file holds it, its server still running
  * Purpose: the board a spec of the gallery plays on; the spec gives its worker's board back with
  * seedBoard(E2E_SQUARES)

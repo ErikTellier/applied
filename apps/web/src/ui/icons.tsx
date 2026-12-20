@@ -276,6 +276,17 @@ export const NewProjectIcon = (): ReactElement => (
   </Icon>
 );
 
+// A drone, the product of the example project: Open the example
+export const ExampleIcon = (): ReactElement => (
+  <Icon>
+    <path d="M8 8h4v4H8zM8 8L5 5M12 8l3-3M8 12l-3 3M12 12l3 3" />
+    <circle cx="5" cy="5" r="2" />
+    <circle cx="15" cy="5" r="2" />
+    <circle cx="5" cy="15" r="2" />
+    <circle cx="15" cy="15" r="2" />
+  </Icon>
+);
+
 // An open folder: Open project
 export const OpenProjectIcon = (): ReactElement => (
   <Icon>

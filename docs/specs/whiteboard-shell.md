@@ -60,7 +60,7 @@ only (today's Ctrl+Shift+H, which also clashed with a note's Highlight).
 - Each row: a chevron (folds, `page-tree.md`), the kind's icon, the title. On hover, "⋯" (the
   row's menu) and "+" (a new page inside).
 - The project's name at the top opens the project's menu: New project, Open, Save a copy,
-  Recent, Agents (MCP), About and updates (today's File tab).
+  Recent, Open the example (`gallery.md`), Agents (MCP), About and updates (today's File tab).
 - At the top right of the tree: a search icon (Ctrl+K) and + (New page, N when the tree has
   the focus). + opens: Whiteboard (N), Note page and Database, both greyed "Later", then
   Folder (since the 1.0, Whiteboard and Folder only: §10).

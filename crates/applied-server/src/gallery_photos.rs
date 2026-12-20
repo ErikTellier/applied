@@ -1,5 +1,5 @@
-// The photos of the gallery's visual proofs of concept (gallery.rs): landscapes painted by the code, from
-// the sky to the nearest ridge, so the gallery needs no file nor anyone's picture. The same bytes
+// The gallery's photos (gallery.rs): landscapes painted by the code, from the sky to the nearest ridge, and
+// what its drone sees, a blade, the map of a park, itself, so it needs no file nor anyone's picture. The same bytes
 // every time, as a picture is named by its hash.
 
 use std::f64::consts::TAU;
@@ -35,19 +35,17 @@ struct Scene {
 #[derive(PartialEq)]
 enum Extra {
     None,
-    Ripples,
-    Trees,
-    Aurora,
     Snow,
+    Turbines,
 }
 
 /// The photos' names, as the gallery's calls give them between braces.
-pub const PHOTOS: [&str; 6] = ["dunes", "fjord", "coast", "forest", "aurora", "peaks"];
+pub const PHOTOS: [&str; 6] = ["turbines", "blade", "map", "drone", "coast", "peaks"];
 
 /// photo
 ///
 /// Args:    name: one of PHOTOS
-/// Returns: the landscape, a PNG's bytes
+/// Returns: the photo, a PNG's bytes
 /// Purpose: painted at its first use and kept: a third of a second each, and the tests seed several
 ///          galleries.
 pub fn photo(name: &str) -> &'static [u8] {
@@ -63,7 +61,13 @@ pub fn photo(name: &str) -> &'static [u8] {
 fn paint(name: &str) -> Vec<u8> {
     let scene = scene_of(name);
     let picture = image::RgbImage::from_fn(WIDTH, HEIGHT, |column, row| {
-        let colour = colour_at(&scene, f64::from(column), f64::from(row));
+        let (x, y) = (f64::from(column), f64::from(row));
+        let colour = match name {
+            "blade" => blade(x, y),
+            "map" => map(x, y),
+            "drone" => drone(colour_at(&scene, x, y), x, y),
+            _ => colour_at(&scene, x, y),
+        };
         image::Rgb(colour.map(|value| value.round().clamp(0.0, 255.0) as u8))
     });
     let mut file = Cursor::new(Vec::new());
@@ -124,10 +128,6 @@ fn land_at(scene: &Scene, x: f64, y: f64) -> Colour {
         mix(scene.sky[1], scene.sky[2], down * 2.0 - 1.0)
     };
 
-    if scene.extra == Extra::Aurora {
-        colour = aurora(colour, x, y);
-    }
-
     if let Some((cx, cy, radius, light)) = scene.disc {
         let away = (x - cx).hypot(y - cy);
         colour = mix(
@@ -139,13 +139,12 @@ fn land_at(scene: &Scene, x: f64, y: f64) -> Colour {
     }
 
     for (index, ridge) in scene.ridges.iter().enumerate() {
-        let mut top = ridge.top - ridge.rise * relief(x, ridge);
-        let nearest = index + 2 >= scene.ridges.len();
-
-        if scene.extra == Extra::Trees {
-            top -= tree(x, 9.0 + 9.0 * index as f64, index as f64);
+        // Behind the nearest hills
+        if scene.extra == Extra::Turbines && index + 2 == scene.ridges.len() {
+            colour = turbines(colour, x, y);
         }
 
+        let top = ridge.top - ridge.rise * relief(x, ridge);
         let covered = (y - top + 0.5).clamp(0.0, 1.0);
 
         if covered <= 0.0 {
@@ -154,11 +153,6 @@ fn land_at(scene: &Scene, x: f64, y: f64) -> Colour {
 
         let depth = y - top;
         let mut ground = mix(ridge.crest, ridge.foot, depth / (ridge.rise * 1.6 + 60.0));
-
-        if scene.extra == Extra::Ripples && nearest {
-            let ripple = (depth / 8.0 + (x / 60.0).sin() * 2.0).sin() * 0.5 + 0.5;
-            ground = mix(ground, [255.0, 196.0, 140.0], ripple * 0.22);
-        }
 
         if ridge.broken > 0.6 {
             // The side of the rock the light does not reach, its folds running down aslant
@@ -184,83 +178,274 @@ fn land_at(scene: &Scene, x: f64, y: f64) -> Colour {
     colour
 }
 
-// How far a line of firs rises over its hill at a column
-fn tree(x: f64, width: f64, line: f64) -> f64 {
-    let place = x / width + line * 0.5;
-    let tall = 0.45 + 0.55 * noise(place.floor(), line);
-    (1.0 - 2.0 * (place - place.floor() - 0.5).abs()) * width * 3.1 * tall
-}
+// Wind turbines on the far hills, the nearest the tallest: a mast, a hub and three blades
+fn turbines(behind: Colour, x: f64, y: f64) -> Colour {
+    let mut colour = behind;
 
-// Curtains of light over a night sky with its stars
-fn aurora(sky: Colour, x: f64, y: f64) -> Colour {
-    let mut colour = sky;
-    let (column, row) = ((x / 3.0).floor(), (y / 3.0).floor());
-
-    if noise(column, row) > 0.9975 {
-        colour = mix(
-            colour,
-            [255.0, 255.0, 255.0],
-            0.3 + 0.6 * noise(row, column),
-        );
-    }
-
-    for (middle, sway, light) in [
-        (300.0, 60.0, [64.0, 240.0, 170.0]),
-        (210.0, 80.0, [96.0, 190.0, 255.0]),
-        (380.0, 44.0, [190.0, 110.0, 250.0]),
+    for (foot, hub, height, turned) in [
+        (150.0, 356.0, 190.0, 0.5),
+        (330.0, 330.0, 220.0, 1.3),
+        (905.0, 300.0, 260.0, 0.2),
+        (1090.0, 340.0, 200.0, 0.9),
+        (640.0, 190.0, 420.0, 0.35),
     ] {
-        let foot = middle + sway * ((x / 260.0 + middle).sin() + 0.5 * (x / 97.0 + middle).sin());
-        let above = foot - y;
-        let glow = if above > 0.0 {
-            (-above / 130.0).exp()
+        let thick = height / 60.0;
+        let down = (y - hub) / height;
+        let mast = thick * (0.6 + 0.8 * down.clamp(0.0, 1.2));
+        let mut cover = if down > 0.0 {
+            mast - (x - foot).abs() + 0.5
         } else {
-            (above / 14.0).exp()
+            0.0
         };
-        let rays = 0.62 + 0.38 * (x / 9.0 + 3.0 * (x / 61.0).sin()).sin();
-        colour = mix(colour, light, glow * rays * 0.62);
+
+        for blade in 0..3 {
+            let angle = turned + f64::from(blade) * TAU / 3.0;
+            let (along, aside) = (
+                (x - foot) * angle.sin() - (y - hub) * angle.cos(),
+                (x - foot) * angle.cos() + (y - hub) * angle.sin(),
+            );
+            let reach = along / (height * 0.52);
+
+            if (0.0..1.0).contains(&reach) {
+                // Wide near the hub, to a point at its end
+                let wide =
+                    thick * 1.15 * (1.0 - reach) * (0.5 + (reach * 9.0).min(1.0) * 0.6) + 0.5;
+                cover = cover.max(wide - aside.abs() + 0.5);
+            }
+        }
+
+        cover = cover.max(thick * 1.3 - (x - foot).hypot(y - hub) + 0.5);
+        let light = mix([255.0, 250.0, 244.0], [196.0, 190.0, 206.0], down.max(0.0));
+        colour = mix(colour, light, cover.clamp(0.0, 1.0));
     }
 
     colour
 }
 
+// How far a point is from a segment, and how far along it is, from 0 to 1
+fn beside(
+    (x, y): (f64, f64),
+    (from_x, from_y): (f64, f64),
+    (to_x, to_y): (f64, f64),
+) -> (f64, f64) {
+    let (dx, dy) = (to_x - from_x, to_y - from_y);
+    let along = (((x - from_x) * dx + (y - from_y) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+
+    (
+        (x - from_x - dx * along).hypot(y - from_y - dy * along),
+        along,
+    )
+}
+
+// A blade seen from near, its edge worn by the rain and a crack across it
+fn blade(x: f64, y: f64) -> Colour {
+    let sky = mix([88.0, 142.0, 200.0], [206.0, 224.0, 236.0], y / 800.0);
+    let middle = 560.0 - 0.34 * (x - 100.0) + 0.000_08 * (x - 100.0).powi(2);
+    let half = 190.0 - 0.085 * x;
+    // From -1, its upper edge, to 1, its lower one
+    let across = (y - middle) / half;
+
+    if across.abs() > 1.0 + 1.0 / half {
+        return sky;
+    }
+
+    let light = (1.0 - (across + 0.35).powi(2) * 0.55).clamp(0.0, 1.0);
+    let mut colour = mix([128.0, 140.0, 158.0], [250.0, 250.0, 247.0], light);
+
+    // Two joints of its shell
+    for joint in [250.0, 980.0] {
+        let aside = (x - joint - across * 30.0).abs();
+        colour = mix(
+            colour,
+            [150.0, 160.0, 174.0],
+            (1.6 - aside).clamp(0.0, 1.0) * 0.6,
+        );
+    }
+
+    // The worn edge: the more so the nearer the edge
+    let (column, row) = ((x / 5.0).floor(), (y / 5.0).floor());
+    let worn =
+        (-(across + 0.86) * 9.0).exp().min(1.0) * (1.0 - ((x - 600.0) / 330.0).powi(2)).max(0.0);
+
+    if noise(column, row) < worn * 0.8 {
+        colour = mix(colour, [98.0, 92.0, 92.0], 0.5 + 0.4 * noise(row, column));
+    }
+
+    // The crack
+    let mut at = (640.0, 372.0);
+
+    for (index, to) in [
+        (668.0, 404.0),
+        (660.0, 440.0),
+        (694.0, 474.0),
+        (690.0, 512.0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (away, _) = beside((x, y), at, to);
+        colour = mix(
+            colour,
+            [44.0, 40.0, 48.0],
+            (3.4 - 0.6 * index as f64 - away).clamp(0.0, 1.0),
+        );
+        at = to;
+    }
+
+    mix(
+        sky,
+        colour,
+        ((1.0 - across.abs()) * half + 0.5).clamp(0.0, 1.0),
+    )
+}
+
+// A park seen from above: fields, a river, a road, its turbines and the way between them
+fn map(x: f64, y: f64) -> Colour {
+    const PLACES: [(f64, f64); 6] = [
+        (220.0, 560.0),
+        (390.0, 400.0),
+        (560.0, 250.0),
+        (760.0, 330.0),
+        (930.0, 480.0),
+        (1040.0, 250.0),
+    ];
+    let (mut nearest, mut field) = (f64::MAX, 0.0);
+    let mut second = f64::MAX;
+
+    for row in -1..8 {
+        for column in -1..11 {
+            let (row, column) = (f64::from(row), f64::from(column));
+            let cx = (column + 0.2 + 0.7 * noise(column, row)) * 125.0;
+            let cy = (row + 0.2 + 0.7 * noise(row + 9.0, column)) * 125.0;
+            let away = (x - cx).abs() * 0.8 + (y - cy).abs();
+
+            if away < nearest {
+                (second, nearest, field) = (nearest, away, noise(cx, cy));
+            } else {
+                second = second.min(away);
+            }
+        }
+    }
+
+    let mut colour = mix([224.0, 234.0, 208.0], [196.0, 218.0, 180.0], field);
+
+    if field > 0.82 {
+        colour = [168.0, 200.0, 158.0];
+    } else if field < 0.14 {
+        colour = [240.0, 230.0, 200.0];
+    }
+
+    colour = mix(
+        colour,
+        [246.0, 248.0, 240.0],
+        (1.0 - (second - nearest) / 6.0).clamp(0.0, 0.8),
+    );
+
+    let river = (y - 640.0 - 60.0 * (x / 190.0).sin() - 24.0 * (x / 71.0).sin()).abs();
+    colour = mix(
+        colour,
+        [150.0, 196.0, 226.0],
+        (24.0 - river).clamp(0.0, 1.0),
+    );
+    let road = (y - 130.0 - 0.28 * x - 34.0 * (x / 230.0).cos()).abs();
+    colour = mix(colour, [196.0, 190.0, 180.0], (10.0 - road).clamp(0.0, 1.0));
+    colour = mix(colour, [255.0, 252.0, 244.0], (7.0 - road).clamp(0.0, 1.0));
+
+    for pair in PLACES.windows(2) {
+        let (away, along) = beside((x, y), pair[0], pair[1]);
+        let dash = (along * 9.0).fract() < 0.6;
+        colour = mix(
+            colour,
+            [14.0, 116.0, 144.0],
+            if dash {
+                (3.5 - away).clamp(0.0, 1.0)
+            } else {
+                0.0
+            },
+        );
+    }
+
+    for (cx, cy) in PLACES {
+        let away = (x - cx).hypot(y - cy);
+        colour = mix(colour, [255.0, 255.0, 255.0], (21.0 - away).clamp(0.0, 1.0));
+        colour = mix(colour, [14.0, 116.0, 144.0], (16.0 - away).clamp(0.0, 1.0));
+        colour = mix(colour, [255.0, 255.0, 255.0], (5.0 - away).clamp(0.0, 1.0));
+    }
+
+    colour
+}
+
+// The drone before the turbines, from the side and a little above: its arms, its propellers turning, its
+// camera
+fn drone(behind: Colour, x: f64, y: f64) -> Colour {
+    const DARK: Colour = [28.0, 36.0, 48.0];
+    let mut colour = mix(behind, [236.0, 236.0, 240.0], 0.22);
+    let body = (560.0, 420.0);
+
+    for (end_x, end_y, near) in [
+        (300.0, 352.0, 0.82),
+        (820.0, 352.0, 0.82),
+        (196.0, 462.0, 1.0),
+        (924.0, 462.0, 1.0),
+    ] {
+        let (away, _) = beside((x, y), body, (end_x, end_y));
+        colour = mix(colour, DARK, (11.0 * near - away).clamp(0.0, 1.0));
+        let (motor, _) = beside((x, y), (end_x, end_y - 34.0 * near), (end_x, end_y + 14.0));
+        colour = mix(
+            colour,
+            [52.0, 62.0, 78.0],
+            (17.0 * near - motor).clamp(0.0, 1.0),
+        );
+        // Turning: a disc seen nearly from its side
+        let disc = ((x - end_x) / (168.0 * near)).hypot((y - end_y + 42.0 * near) / (17.0 * near));
+        colour = mix(
+            colour,
+            [40.0, 50.0, 66.0],
+            (1.0 - disc).clamp(0.0, 0.05) * 6.4,
+        );
+    }
+
+    // Its feet
+    for side in [-1.0, 1.0] {
+        let (leg, _) = beside(
+            (x, y),
+            (560.0 + side * 70.0, 450.0),
+            (560.0 + side * 118.0, 590.0),
+        );
+        let (foot, _) = beside(
+            (x, y),
+            (560.0 + side * 70.0, 592.0),
+            (560.0 + side * 170.0, 592.0),
+        );
+        colour = mix(colour, DARK, (7.0 - leg.min(foot)).clamp(0.0, 1.0));
+    }
+
+    // Its body, lighter above, an orange line around it
+    let shell = ((x - body.0) / 168.0).abs().powi(3) + ((y - body.1) / 62.0).abs().powi(3);
+    let inside = ((1.0 - shell) * 60.0).clamp(0.0, 1.0);
+    let mut paint = mix(
+        [246.0, 247.0, 249.0],
+        [150.0, 160.0, 176.0],
+        (y - 358.0) / 124.0,
+    );
+    paint = mix(
+        paint,
+        [234.0, 88.0, 12.0],
+        (6.0 - (y - 436.0).abs()).clamp(0.0, 1.0),
+    );
+    colour = mix(colour, paint, inside);
+
+    // Its camera, looking at us
+    let eye = (x - 560.0).hypot(y - 508.0);
+    colour = mix(colour, DARK, (44.0 - eye).clamp(0.0, 1.0));
+    colour = mix(colour, [14.0, 116.0, 144.0], (27.0 - eye).clamp(0.0, 1.0));
+    let glint = (x - 550.0).hypot(y - 498.0);
+
+    mix(colour, [214.0, 244.0, 252.0], (8.0 - glint).clamp(0.0, 1.0))
+}
+
 fn scene_of(name: &str) -> Scene {
     match name {
-        "fjord" => Scene {
-            sky: [
-                [58.0, 112.0, 168.0],
-                [128.0, 178.0, 208.0],
-                [236.0, 226.0, 206.0],
-            ],
-            disc: None,
-            ridges: &[
-                Ridge {
-                    top: 330.0,
-                    rise: 120.0,
-                    wave: 620.0,
-                    broken: 0.7,
-                    crest: [142.0, 172.0, 196.0],
-                    foot: [186.0, 204.0, 212.0],
-                },
-                Ridge {
-                    top: 392.0,
-                    rise: 150.0,
-                    wave: 470.0,
-                    broken: 0.85,
-                    crest: [74.0, 112.0, 140.0],
-                    foot: [120.0, 154.0, 168.0],
-                },
-                Ridge {
-                    top: 478.0,
-                    rise: 110.0,
-                    wave: 820.0,
-                    broken: 0.75,
-                    crest: [28.0, 66.0, 78.0],
-                    foot: [44.0, 92.0, 92.0],
-                },
-            ],
-            water: Some(520.0),
-            extra: Extra::None,
-        },
         "coast" => Scene {
             sky: [
                 [62.0, 52.0, 122.0],
@@ -288,74 +473,6 @@ fn scene_of(name: &str) -> Scene {
             ],
             water: Some(480.0),
             extra: Extra::None,
-        },
-        "forest" => Scene {
-            sky: [
-                [176.0, 204.0, 200.0],
-                [214.0, 226.0, 214.0],
-                [246.0, 238.0, 214.0],
-            ],
-            disc: Some((330.0, 190.0, 40.0, [255.0, 252.0, 236.0])),
-            ridges: &[
-                Ridge {
-                    top: 330.0,
-                    rise: 70.0,
-                    wave: 900.0,
-                    broken: 0.2,
-                    crest: [146.0, 180.0, 172.0],
-                    foot: [206.0, 220.0, 206.0],
-                },
-                Ridge {
-                    top: 440.0,
-                    rise: 70.0,
-                    wave: 700.0,
-                    broken: 0.2,
-                    crest: [92.0, 138.0, 128.0],
-                    foot: [172.0, 200.0, 184.0],
-                },
-                Ridge {
-                    top: 560.0,
-                    rise: 64.0,
-                    wave: 820.0,
-                    broken: 0.2,
-                    crest: [44.0, 92.0, 84.0],
-                    foot: [116.0, 156.0, 138.0],
-                },
-                Ridge {
-                    top: 700.0,
-                    rise: 50.0,
-                    wave: 960.0,
-                    broken: 0.2,
-                    crest: [14.0, 48.0, 46.0],
-                    foot: [26.0, 66.0, 58.0],
-                },
-            ],
-            water: None,
-            extra: Extra::Trees,
-        },
-        "aurora" => Scene {
-            sky: [[8.0, 14.0, 44.0], [14.0, 34.0, 74.0], [30.0, 74.0, 104.0]],
-            disc: None,
-            ridges: &[
-                Ridge {
-                    top: 506.0,
-                    rise: 80.0,
-                    wave: 560.0,
-                    broken: 0.8,
-                    crest: [58.0, 92.0, 124.0],
-                    foot: [40.0, 72.0, 104.0],
-                },
-                Ridge {
-                    top: 556.0,
-                    rise: 50.0,
-                    wave: 900.0,
-                    broken: 0.7,
-                    crest: [12.0, 26.0, 48.0],
-                    foot: [16.0, 34.0, 58.0],
-                },
-            ],
-            water: Some(580.0),
-            extra: Extra::Aurora,
         },
         "peaks" => Scene {
             sky: [
@@ -393,41 +510,50 @@ fn scene_of(name: &str) -> Scene {
             water: None,
             extra: Extra::Snow,
         },
+        // The turbines, and the sky the drone flies in
         _ => Scene {
             sky: [
-                [66.0, 88.0, 164.0],
-                [196.0, 136.0, 160.0],
-                [255.0, 192.0, 140.0],
+                [58.0, 96.0, 168.0],
+                [150.0, 172.0, 210.0],
+                [255.0, 214.0, 178.0],
             ],
-            disc: Some((860.0, 250.0, 58.0, [255.0, 244.0, 214.0])),
+            disc: Some((1010.0, 452.0, 40.0, [255.0, 246.0, 220.0])),
             ridges: &[
                 Ridge {
-                    top: 450.0,
+                    top: 520.0,
                     rise: 34.0,
-                    wave: 1250.0,
-                    broken: 0.0,
-                    crest: [226.0, 138.0, 104.0],
-                    foot: [206.0, 112.0, 92.0],
+                    wave: 1300.0,
+                    broken: 0.2,
+                    crest: [150.0, 160.0, 190.0],
+                    foot: [178.0, 178.0, 196.0],
                 },
                 Ridge {
-                    top: 530.0,
-                    rise: 52.0,
-                    wave: 1500.0,
-                    broken: 0.0,
-                    crest: [204.0, 104.0, 76.0],
-                    foot: [150.0, 70.0, 70.0],
+                    top: 578.0,
+                    rise: 30.0,
+                    wave: 900.0,
+                    broken: 0.1,
+                    crest: [96.0, 126.0, 138.0],
+                    foot: [128.0, 148.0, 146.0],
                 },
                 Ridge {
                     top: 640.0,
-                    rise: 64.0,
-                    wave: 1900.0,
+                    rise: 46.0,
+                    wave: 1500.0,
                     broken: 0.0,
-                    crest: [150.0, 70.0, 66.0],
-                    foot: [78.0, 36.0, 58.0],
+                    crest: [64.0, 106.0, 84.0],
+                    foot: [34.0, 70.0, 58.0],
+                },
+                Ridge {
+                    top: 724.0,
+                    rise: 34.0,
+                    wave: 1100.0,
+                    broken: 0.0,
+                    crest: [30.0, 66.0, 50.0],
+                    foot: [16.0, 40.0, 34.0],
                 },
             ],
             water: None,
-            extra: Extra::Ripples,
+            extra: Extra::Turbines,
         },
     }
 }
