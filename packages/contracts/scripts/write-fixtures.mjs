@@ -10,7 +10,9 @@ import { Buffer } from 'node:buffer';
 import { writeFileSync } from 'node:fs';
 import process from 'node:process';
 import { fileURLToPath, pathToFileURL, URL } from 'node:url';
+import * as fc from 'fast-check';
 import * as prettier from 'prettier';
+import { chunkArbitrary } from './chunk-arbitrary.mjs';
 import { encodeArrows } from '../dist/board.arrow.js';
 import {
   allocateBricks,
@@ -310,6 +312,14 @@ function chunkCase(
       row.styleMore = [LONGEST_STYLE, 'opacity:40', 'sides:b spacing:6 case:upper'][(i >> 1) % 3];
     }
   });
+  return chunkOf(name, cx, cy, rows);
+}
+
+// A chunk's case from its rows: the bricks in drawing order, the ids, the bytes the contracts give
+// (typed in write-fixtures.d.mts)
+// eslint-disable-next-line @typescript-eslint/explicit-module-boundary-types -- typed in the .d.mts
+export function chunkOf(name, cx, cy, rows) {
+  const count = rows.length;
   // In drawing order: by order, then by id
   rows.sort((a, b) => a.order - b.order || a.id - b.id);
   const bricks = allocateBricks(count);
@@ -530,6 +540,11 @@ const chunks = [
     true,
     true,
     true,
+  ),
+  // Chunks drawn at random, from a fixed seed so the file stays the same: Rust writes the same
+  // bytes for each (docs/specs/faster-safer-development.md, item 7)
+  ...(await fc.sample(chunkArbitrary(), { seed: 20_261_220, numRuns: 80 })).map(
+    ({ cx, cy, rows }, i) => chunkOf(`generated ${String(i)}`, cx, cy, rows),
   ),
 ];
 

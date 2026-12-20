@@ -8,3 +8,7 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+# Property tests (tests/properties.rs): inputs made at random, a failing one shrunk to the smallest
+[dev-dependencies]
+proptest = "1"
