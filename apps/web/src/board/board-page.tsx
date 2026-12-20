@@ -56,7 +56,6 @@ import type { ShellState, Tool } from './shell-store.js';
 import { boardSections } from './lines.js';
 import { keyOf } from './live-layer.js';
 import { boardVariables } from './variables.js';
-import { RemarkLayer, RemarkList } from '../ui/remarks.js';
 import {
   isVariablesPage,
   keepVariablesPage,
@@ -1198,7 +1197,7 @@ function Shell({
             {cardDrop && <cardDropTile.Slot drop={cardDrop} />}
             {/* Play's bar (docs/specs/variables-and-prefabs.md, item 34) */}
             {engine && <PlayBar play={engine.play} />}
-            {/* The remarks' marks and cards (docs/specs/variables-and-prefabs.md, step 7): none over a
+            {/* The blocks that calculate (docs/specs/formulas.md, step 3): none over a
                 variables page, whose engine sleeps, so that no loop follows the board's view there */}
             {engine && (
               <BlockSlot
@@ -1208,7 +1207,6 @@ function Shell({
                 pages={shell?.notebook.pages}
               />
             )}
-            {engine && <RemarkLayer engine={engine} hidden={hidden || variablesPage} />}
             {engine && shell && (
               <ZoomMenu
                 zoom={shell.zoom}
@@ -1396,7 +1394,6 @@ function Shell({
                       : undefined
                   }
                   onHide={toggleInspector}
-                  remarks={<RemarkList engine={engine} />}
                   hiddenCount={shell.hidden}
                   onShowHidden={() => {
                     engine.showHidden();

@@ -20,7 +20,6 @@ const PLAY_STATE = { playing: false, size: 'fit', canBack: false };
 import { History } from '../../src/board/history.js';
 import { BlockDesk } from '../../src/board/blocks.js';
 import { InspectorStore } from '../../src/board/inspector-state.js';
-import { RemarkStore } from '../../src/board/remarks.js';
 import { LiveLayer } from '../../src/board/live-layer.js';
 import { Pencil } from '../../src/board/pencil.js';
 import { Selection } from '../../src/board/selection.js';
@@ -235,13 +234,6 @@ function fakeEngine(): BoardEngine {
       setLink: vi.fn(),
       setFirst: vi.fn(),
     } as unknown as BoardPlay,
-    remarks: new RemarkStore({
-      page: () => 1,
-      boxOf: () => undefined,
-      arrowMiddle: () => undefined,
-      idOf: () => undefined,
-      resolve: (key) => key,
-    }),
     blocks: new BlockDesk({
       page: () => 1,
       fieldsOf: () => undefined,
@@ -279,8 +271,6 @@ function fakeEngine(): BoardEngine {
       remake: () => undefined,
       lastStep: () => undefined,
     }),
-    addRemark: vi.fn(),
-    showRemark: vi.fn(),
     focus: vi.fn(),
     level: 0,
     stop: vi.fn(),

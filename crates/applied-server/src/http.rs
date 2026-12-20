@@ -181,10 +181,22 @@ impl App {
     pub fn open_with(path: &Path, desktop: Option<Arc<dyn Desktop>>) -> Result<Arc<App>, DbError> {
         check_project_file(path)?;
         let mut writer = open(path)?;
-        // A board of before the containers is kept as it was, beside it
+        // A person's project is kept as it was before an update, among its versions
+        // (docs/specs/releases.md); another board, of before the containers, beside it
         // (docs/specs/layouts-without-limits.md)
-        crate::containers::keep_before(path, &writer)?;
+        let kept = if desktop.is_some() {
+            crate::versions::keep_before_update(path, &writer)?
+        } else {
+            crate::containers::keep_before(path, &writer)?;
+            None
+        };
         migrate(&mut writer)?;
+
+        // Listed as soon as the list is there: whatever fails next, the copy can be found
+        if let Some(kept) = &kept {
+            crate::versions::list_update(&writer, kept)?;
+        }
+
         ensure_board(&mut writer)?;
         // The cards of before made cards of their own (docs/specs/page-cards-tile.md)
         {
@@ -311,16 +323,6 @@ pub fn api_routes() -> Router<Arc<App>> {
         .route("/v1/pages/{id}", patch(page_update).delete(page_delete))
         .route("/v1/pages/{id}/layers", get(layer_rows))
         .route("/v1/pages/{id}/layers/{what}", get(layer_facts))
-        // The remarks (docs/specs/variables-and-prefabs.md, step 7)
-        .route(
-            "/v1/pages/{id}/remarks",
-            get(crate::remarks::remarks_get).post(crate::remarks::remarks_post),
-        )
-        .route(
-            "/v1/remarks/{id}",
-            patch(crate::remarks::remark_patch).delete(crate::remarks::remark_delete),
-        )
-        .route("/v1/remarks/carry", post(crate::remarks::remarks_carry))
         .route("/v1/notebook/order", put(order))
         .route("/v1/project", get(project))
         .route("/v1/project/{action}", post(project_action))

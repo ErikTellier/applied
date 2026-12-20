@@ -1,7 +1,8 @@
 // Playwright for the benchmark (docs/specs/engine-optimisation.md, criteria 11 to 16): the scripted
 // explorations played headed, on this machine's GPU, in Edge alone: Chrome is not installed and
 // Playwright's headed Chromium does not start here; Firefox was left out (spec, Out of scope).
-// The window must stay visible: a hidden page gets fewer animation frames.
+// The window must stay visible: a hidden page gets fewer animation frames. It opens on another screen than
+// the main one (bench/window.ts), or at BENCH_WINDOW=x,y.
 import { defineConfig, devices } from '@playwright/test';
 import {
   BENCH_10K,
@@ -20,10 +21,11 @@ import {
   BENCH_STYLES,
   serversOf,
 } from './servers.js';
-import { VIEWPORT } from './bench/window.js';
+import { VIEWPORT, windowPosition } from './bench/window.js';
 
 // A test seeds up to a million bricks with their texts, loads them, then plays 10 s, four times
 const TEST_TIMEOUT_MS = 600_000;
+const position = windowPosition();
 
 export default defineConfig({
   testDir: './bench',
@@ -37,6 +39,7 @@ export default defineConfig({
   use: {
     headless: false,
     viewport: VIEWPORT,
+    launchOptions: { args: position === '' ? [] : [`--window-position=${position}`] },
   },
   // edge: the full measure (`pnpm bench`); edge-quick: shorter plays and fewer openings, for
   // iterating (`pnpm bench:quick`); edge-merge: the scenarios tagged @merge alone, shorter still, before a

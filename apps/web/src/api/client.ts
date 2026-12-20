@@ -136,9 +136,6 @@ export interface BoardDescription {
   // The prefabs' revision (docs/specs/variables-and-prefabs.md, step 3): the page reads its
   // copies' links again when it moves; none from an older API
   prefabRev?: number;
-  // The remarks' revision (docs/specs/variables-and-prefabs.md, step 7): a page reads its remarks
-  // again when it grows; none from an older API
-  remarksRev?: number;
 }
 
 /**

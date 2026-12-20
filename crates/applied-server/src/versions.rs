@@ -9,15 +9,19 @@
 // `/v1/versions/{id}/view/…`; every write there is refused. Going back first saves today's state as
 // a version, so nothing is lost, then copies the version's tables over the project's in one
 // transaction; the board's version moves on, so every open page loads again.
+//
+// A project written by an older app is saved as a version before it is brought up to date
+// (docs/specs/releases.md), so an update loses nothing. A version's own file is never brought up to date: one
+// of an older app is read through a copy of it (`<file>.view`).
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use axum::Router;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde_json::{Value, json};
 
-use crate::db::{DbError, migrate, next_board_version, open};
+use crate::db::{DbError, migrate, next_board_version, open, to_migrate};
 use crate::http::{App, lock};
 
 /// The longest name a version may have, in characters.
@@ -233,6 +237,66 @@ pub fn save(app: &App, name: &str, by: SavedBy) -> Result<Value, DbError> {
     record(&writer, &name, &file, size, by)
 }
 
+/// keep_before_update
+///
+/// Args:    project: the project's file; connection: open on it, its migrations not applied yet
+/// Returns: the copy's file name and size when the project is an older app's, to be listed once its
+///          tables are up to date (`list_update`); None for one up to date, or new
+pub fn keep_before_update(
+    project: &Path,
+    connection: &Connection,
+) -> Result<Option<(String, u64)>, DbError> {
+    if !to_migrate(connection)? {
+        return Ok(None);
+    }
+
+    copy_project(project, connection)
+        .map(Some)
+        .map_err(|error| {
+            format!("No copy of the project could be kept before its update, so it was left as it was: {error}")
+                .into()
+        })
+}
+
+/// list_update
+///
+/// Args:    connection: the writer, up to date; kept: keep_before_update's
+/// Returns: the version listed, named after the app that brought the project up to date
+pub fn list_update(connection: &Connection, kept: &(String, u64)) -> Result<Value, DbError> {
+    let name = format!("Before the update to {}", env!("CARGO_PKG_VERSION"));
+
+    record(connection, &name, &kept.0, kept.1, SavedBy::Person)
+}
+
+// The file a version is read through: its own, or for an older app's a copy of it, which may be
+// brought up to date while the version stays as it was saved
+fn readable(path: &Path) -> Result<PathBuf, DbError> {
+    let older = to_migrate(&Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?)?;
+
+    if !older {
+        return Ok(path.to_path_buf());
+    }
+
+    let view = view_of(path);
+
+    if !view.exists() {
+        let part = view.with_extension("part");
+        std::fs::copy(path, &part)?;
+        std::fs::rename(&part, &view)?;
+    }
+
+    Ok(view)
+}
+
+fn view_of(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(".view");
+    PathBuf::from(name)
+}
+
 /// delete
 ///
 /// Args:    app; id: a version's
@@ -247,7 +311,9 @@ pub fn delete(app: &App, id: i64) -> Result<Value, DbError> {
         row
     };
     app.versions.close(id);
-    remove_file(&folder_of(&app.path).join(&row.file));
+    let path = folder_of(&app.path).join(&row.file);
+    remove_file(&path);
+    remove_file(&view_of(&path));
 
     Ok(json!({ "deleted": id }))
 }
@@ -289,6 +355,7 @@ pub fn go_back(app: &App, id: i64) -> Result<Value, DbError> {
 
     // Let go while it is copied, then given today's tables, so its own bakes never race the copy
     app.versions.close(id);
+    let path = readable(&path)?;
     {
         let mut version = open(&path)?;
         migrate(&mut version)?;
@@ -442,7 +509,7 @@ impl Opened {
             return Err(refused(404, "This version’s file is missing."));
         }
 
-        let app = App::open_with(&path, None)?;
+        let app = App::open_with(&readable(&path)?, None)?;
         let router = crate::http::version_router(app.clone());
         let mut open = lock(&self.open)?;
         open.retain(|(one, _, _)| *one != id);

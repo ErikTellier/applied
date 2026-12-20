@@ -30,7 +30,8 @@
 //
 // The window's size and place are kept between launches; a second launch shows the first window;
 // the server stops with the app. APPLIED_BOARD opens another file, for the bench: then the window
-// opens at its first size, keeps nothing (no recent project), and runs beside the user's app.
+// opens at its first size, keeps nothing (no recent project), and runs beside the user's app;
+// APPLIED_WINDOW then says where, and leaves the keyboard to the app in use.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::path::{Path, PathBuf};
@@ -54,6 +55,9 @@ const MAIN: &str = "main";
 
 /// The variable naming another file than the user's projects.
 const BOARD_VARIABLE: &str = "APPLIED_BOARD";
+
+/// The variable saying where the bench's window opens, "x,y"; read with BOARD_VARIABLE alone.
+const WINDOW_VARIABLE: &str = "APPLIED_WINDOW";
 
 /// A project's extension.
 const EXTENSION: &str = "applied";
@@ -556,18 +560,29 @@ fn run() -> Result<(), Failure> {
 
             app.manage(projects);
 
-            WebviewWindowBuilder::new(app, MAIN, WebviewUrl::External(url.parse()?))
-                .title("applied")
-                .inner_size(1280.0, 800.0)
-                .min_inner_size(640.0, 480.0)
-                // On Windows the window would take every drag for itself, the page's own included: the
-                // tree's, the layers' and the icons' rows could not be dragged
-                .disable_drag_drop_handler()
-                // The page's and the project's names, as the page names itself
-                .on_document_title_changed(|window, title| {
-                    let _ = window.set_title(&title);
-                })
-                .build()?;
+            let mut window =
+                WebviewWindowBuilder::new(app, MAIN, WebviewUrl::External(url.parse()?))
+                    .title("applied")
+                    .inner_size(1280.0, 800.0)
+                    .min_inner_size(640.0, 480.0)
+                    // On Windows the window would take every drag for itself, the page's own included: the
+                    // tree's, the layers' and the icons' rows could not be dragged
+                    .disable_drag_drop_handler()
+                    // The page's and the project's names, as the page names itself
+                    .on_document_title_changed(|window, title| {
+                        let _ = window.set_title(&title);
+                    });
+
+            // The bench's window: where it was asked, the keyboard left to the app in use
+            let asked = std::env::var(WINDOW_VARIABLE)
+                .ok()
+                .filter(|_| std::env::var_os(BOARD_VARIABLE).is_some());
+
+            if let Some((x, y)) = asked.as_deref().and_then(place) {
+                window = window.position(x, y).focused(false);
+            }
+
+            window.build()?;
 
             Ok(())
         })
@@ -594,6 +609,13 @@ fn run() -> Result<(), Failure> {
     });
 
     Ok(())
+}
+
+// "x,y" read as a place on the desktop
+fn place(text: &str) -> Option<(f64, f64)> {
+    let (x, y) = text.split_once(',')?;
+
+    Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
 }
 
 // The project's file among the arguments: the first one naming a file

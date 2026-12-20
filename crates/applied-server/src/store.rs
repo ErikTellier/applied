@@ -461,12 +461,6 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
         }
     }
 
-    // The remarks' revision (docs/specs/variables-and-prefabs.md, step 7): a page reads its
-    // remarks again when it grows
-    body.insert(
-        "remarksRev".into(),
-        json!(crate::remarks::remark_rev(&transaction)?),
-    );
     let colours: i64 =
         transaction.query_row(&format!("SELECT {COLOURS_SQL}"), [], |row| row.get(0))?;
     let prefab_rev: i64 =

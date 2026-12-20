@@ -67,7 +67,9 @@ database server, no Docker. The development board is `boards/dev.db`.
   seeded once and kept between runs. Its desktop scenario drives `target/release/applied.exe`
   (built by `pnpm desktop:build`) over WebView2's debugging port 4339, and is skipped when the app
   is not built. The bench opens an Edge window (and the app's) that must stay visible, because a
-  hidden page gets fewer animation frames. Tell the user before running it.
+  hidden page gets fewer animation frames. The windows open on another screen than the main one when there is one
+  (`BENCH_WINDOW=x,y` picks the place) and never take the keyboard, so the PC can be used meanwhile, a game
+  included; the figures are those of the main screen's rate. Tell the user before running it.
 - `pnpm bench:merge` plays the scenarios tagged `@merge` (2 s each) and measures a failed one once more. It is
   held to the same baseline with wider margins (times twice + 50 ms, frames + 11.5 ms), as the PC is busy with other
   apps; it prints its figures and keeps none. A scenario for a new hot path takes the tag in place of one like it,
