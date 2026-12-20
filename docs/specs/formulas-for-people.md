@@ -1,7 +1,7 @@
 # Formulas for people: typed as in Excel, set as on paper
 
-- **Status:** Approved on 2026-12-19, with its recommended answers. Steps 1 to 4 built (see "As built"),
-  the user's corrections being gathered for the end; step 5 to do.
+- **Status:** Approved on 2026-12-19, with its recommended answers. Steps 1 to 5 built (see "As built"),
+  the user's corrections on the whole still to come.
 - **Depends on:** `formulas.md` and `variables-pages.md` (built), the rich text (`rich-text.md`), the texts
   drawn in HTML and on the GPU (`html-texts.md`, `typography.md`).
 - **Replaces:** in `formulas.md`, items 4, 6, 8, 11, 14, 18 to 21, and 39 for a text half typed; in `variables-pages.md`,
@@ -515,3 +515,26 @@ whole was approved the same day ("Oui, commence"), step 1 first.
   scenario of the bench).
 - **Left as it was before this step:** the slider at the end of 1 000 chained lines loses 2 to 6 frames of about 1 760, one after it was let go and
   one every two seconds. The front of step 3 does the same, on the same server.
+
+### Step 5 (2026-12-20)
+
+- **Where it is kept** (item 35): in the rich text itself, as a run that holds its number, the formula laid out and what was typed. Its line is an
+  ordinary line of the page, made when a text holds the run, taken away when none does, and given back by an undo (`text_formula`,
+  `text_formulas.rs`). It is not drawn apart: the text's own chunk carries it.
+- **Alt+=** opens the field of a box under the caret's line, without a title. What is typed before its code has come is kept. Pressed on a
+  formula, or with Alt+= beside it, the same formula is written again; Escape leaves it. Words selected are taken as the formula.
+- **What shows** (item 36): the formula and its result. A value alone shows as it was typed. The inspector has a section "In the text" with a
+  line for each formula: Formula, Result, Only written.
+- **No box to fill in a sentence:** letters nobody has made leave the formula only written, and nothing is said to be wrong. A name
+  another page has is given again there, where a box would make a test of it: "Q = V S" in a sentence is meant as Q.
+- **The field of a text that holds a formula** is an editable element, not a textarea, with its own undo (`run-field.ts`). The texts without one keep the
+  textarea, and load none of this.
+- **Copied** (item 38): pasted in a text of this app, it reads the same things; pasted in a formula's field, it is its typed line.
+- **Not done:** a frame's description and a page's note do not exist in the app, so only the texts of boxes, notes and free texts take one.
+  The agents read a text's formulas as they were typed, and have no way yet to write one.
+- **Tested** by `text_formulas.rs` and `formula-texts.spec.ts`; the gallery's page "Formulas, as on paper" has a sentence and a note.
+- **The first script** had grown to 6.4 kB more than before the variables pages. The stats panel, which only `?stats` shows, and the colour picker
+  now come when they are asked for: 1.8 kB more, under the 2 allowed.
+- **Measured** against `dev` without this step, the same scenarios twice each in turn on the same busy PC (2026-12-20): nothing slower. On a
+  calmer PC, half an hour later, every time is back at the bench's baseline: 1 000 000 bricks and 100 000 arrows open in 736 ms, 5.6 ms a frame
+  around them. The slower figures of the days before were the PC's load.

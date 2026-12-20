@@ -55,7 +55,7 @@ import {
   packFreeLook,
   packLook,
 } from '../dist/board.look.js';
-import { parseLines, richPlain, writeLines } from '../dist/board.rich-text.js';
+import { parseLines, richPlain, writeLines, writeRun } from '../dist/board.rich-text.js';
 import { encodeStroke } from '../dist/board.stroke.js';
 import { formatStyle, isStyleMore, parseStyle } from '../dist/board.style-more.js';
 import { parseTitle } from '../dist/board.title.js';
@@ -2239,6 +2239,7 @@ const plain = (text) => ({
   mono: false,
   text,
 });
+const aRun = { id: 4096 * 4096 * 3 + 5, set: '\u{E100}\u{E150}\u{E120}Q\u{E101}', text: 'a_b = 2' };
 const richTexts = [
   ['an empty text', ''],
   ['a plain line', 'Order service'],
@@ -2300,6 +2301,10 @@ const richTexts = [
     ['\u{E004}\u{E100}\u{E150}\u{E120}Q\u{E101}\u{E005}Q = 2', '\u{E003}2'].join(NL),
   ],
   ['a formula without its places', '\u{E004}Q = 2'],
+  // Formulas among the words (the same spec, item 35)
+  ['a formula among the words', `so ${writeRun(aRun)}, then ${writeRun({ ...aRun, id: 0 })}`],
+  ['a formula in a bold bullet', `- **${writeRun(aRun)}**`],
+  ['a formula that is not whole', `so ${writeRun(aRun).slice(0, -1)}`],
   ['a block named as a wrapper is', ['\u{E001}_x_', '\u{E003}'].join(NL)],
   ["a block's marker inside a line", 'a\u{E001}b'],
 ].map(([name, text]) => ({

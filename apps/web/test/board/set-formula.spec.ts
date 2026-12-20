@@ -3,8 +3,10 @@
 // 40): the browser's drawing and what a reader is told, its row in a text, its quads on the GPU, the caret a press puts,
 // and where the boxes of its letters go.
 import { readFileSync } from 'node:fs';
+import { withoutRuns, writeRun } from '@applied/contracts/rich-text';
 import { readSet } from '@applied/contracts/set-formula';
 import { letterPlaces } from '../../src/board/block-boxes.js';
+import { firstLine } from '../../src/board/first-line.js';
 import { FaceLoads } from '../../src/board/face-loads.js';
 import { setSvg, spoken } from '../../src/board/set-svg.js';
 import { MATH_FACE, MATH_FAMILY } from '../../src/board/text-faces.js';
@@ -85,6 +87,61 @@ describe('a set line in a text', () => {
     expect(written).toBe(set.letters.length + 1);
     expect(out).toHaveLength(written * GLYPH_FLOATS);
     expect([...faces]).toEqual([MATH_FACE]);
+  });
+});
+
+describe('a formula among the words', () => {
+  const run = writeRun({ id: 5, set: manning?.set ?? '', text });
+  const laid = (words: string, width: number, height = 300) =>
+    layoutText(words, 1, width, height, measure, 0, 0, true).rows ?? [];
+
+  it('sits on the line of its words, which grows for it', () => {
+    const [row] = laid(`so ${run}, then`, 900);
+    const [plain] = laid('so, then', 900);
+    const [before, formula, after] = row?.parts ?? [];
+    expect(before?.text).toBe('so ');
+    expect(formula?.set?.letters).toHaveLength(set.letters.length);
+    expect(formula?.x).toBeCloseTo(before?.width ?? 0);
+    expect(after?.x).toBeCloseTo((formula?.x ?? 0) + (formula?.width ?? 0));
+    expect(row?.band).toBe(plain?.height);
+    expect(row?.height).toBeGreaterThan(plain?.height ?? Infinity);
+    expect(row?.lead).toBeGreaterThan(0);
+  });
+
+  it('wraps whole, shrinks in a narrow box, and is cut whole', () => {
+    const wrapped = laid(`some words before it ${run}`, 260);
+    expect(wrapped.length).toBeGreaterThan(1);
+    expect(wrapped.filter((row) => row.parts)).toHaveLength(1);
+
+    const [narrow] = laid(run, 120);
+    const [wide] = laid(run, 900);
+    expect(narrow?.parts?.[0]?.size).toBeLessThan(wide?.parts?.[0]?.size ?? 0);
+
+    for (const row of laid(`${run} ${run} ${run} ${run} ${run}`, 200, 60)) {
+      expect(withoutRuns(row.text)).not.toContain('\u{E006}');
+    }
+  });
+
+  it('is drawn letter for letter on the GPU, its words beside it', () => {
+    const glyph = {
+      advance: 0.5,
+      x: 0,
+      y: -0.7,
+      width: 0.5,
+      height: 0.7,
+      u0: 0,
+      v0: 0,
+      u1: 1,
+      v1: 1,
+    };
+    const font: GlyphFont = { capHeight: 0.7, solid: glyph, glyphOf: () => glyph };
+    const out: number[] = [];
+    const layout = layoutText(`so ${run}`, 1, 900, 200, measure, 0, 0, true);
+    expect(writeGlyphs(out, layout, 0, 0, 1, font)).toBe(set.letters.length + 1 + 3);
+  });
+
+  it('names its object as it is typed', () => {
+    expect(firstLine(`Flow ${run}`)).toBe(`Flow ${text}`);
   });
 });
 

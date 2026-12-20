@@ -28,6 +28,11 @@
       "cache": false,
       "passThroughEnv": ["LOCALAPPDATA", "PROGRAMFILES*"]
     },
+    "bench:merge": {
+      "dependsOn": ["^build"],
+      "cache": false,
+      "passThroughEnv": ["LOCALAPPDATA", "PROGRAMFILES*"]
+    },
     "bench:quick": {
       "dependsOn": ["^build"],
       "cache": false,

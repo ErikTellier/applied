@@ -39,12 +39,23 @@ export default defineConfig({
     viewport: VIEWPORT,
   },
   // edge: the full measure (`pnpm bench`); edge-quick: shorter plays and fewer openings, for
-  // iterating (`pnpm bench:quick`), held to the same baseline. The scripts pick one.
+  // iterating (`pnpm bench:quick`); edge-merge: the scenarios tagged @merge alone, shorter still, before a
+  // merge (`pnpm bench:merge`). All are held to the same baseline. The scripts pick one.
   projects: [
     { name: 'edge', use: { ...devices['Desktop Edge'], channel: 'msedge', viewport: VIEWPORT } },
     {
       name: 'edge-quick',
       metadata: { quick: true },
+      use: { ...devices['Desktop Edge'], channel: 'msedge', viewport: VIEWPORT },
+    },
+    {
+      name: 'edge-merge',
+      metadata: { quick: true, merge: true },
+      grep: /@merge/,
+      // Another app busy for a few seconds is no regression: a slower figure is measured once more
+      retries: 1,
+      // One stuck costs two minutes, not ten
+      timeout: 120_000,
       use: { ...devices['Desktop Edge'], channel: 'msedge', viewport: VIEWPORT },
     },
   ],

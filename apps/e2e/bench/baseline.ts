@@ -99,11 +99,20 @@ export function machineId(): string {
 /**
  * limitOf
  *
- * Args:    base: the baseline's value; metric: the figure measured now
+ * Args:    base: the baseline's value; metric: the figure measured now; merge: whether it was before a merge
  * Returns: the worst value accepted for it: a ratio of the baseline plus a floor for what is too
- * small to measure, each kind its own
+ * small to measure, each kind its own. Before a merge (`merge`) the plays are short and the PC busy
+ * with other apps: twice the time, and two more frames of a 180 Hz display, are still let through
  */
-export function limitOf(base: number, metric: Metric): number {
+export function limitOf(base: number, metric: Metric, merge = false): number {
+  if (merge && metric.kind === 'time') {
+    return base * 2 + 50;
+  }
+
+  if (merge && metric.kind === 'frame') {
+    return base + 11.5;
+  }
+
   switch (metric.kind) {
     case 'time':
       return base * 1.25 + 25;
@@ -123,10 +132,14 @@ export function limitOf(base: number, metric: Metric): number {
  * compare
  *
  * Args:    base: the baseline's figures of one scenario (none when it has no baseline yet);
- *          metrics: the figures measured now
+ *          metrics: the figures measured now; merge: as limitOf
  * Returns: a verdict per figure that has a baseline
  */
-export function compare(base: Record<string, number> | undefined, metrics: Metrics): Verdict[] {
+export function compare(
+  base: Record<string, number> | undefined,
+  metrics: Metrics,
+  merge = false,
+): Verdict[] {
   if (base === undefined) {
     return [];
   }
@@ -138,7 +151,7 @@ export function compare(base: Record<string, number> | undefined, metrics: Metri
       return [];
     }
 
-    const limit = limitOf(was, metric);
+    const limit = limitOf(was, metric, merge);
 
     return [
       {

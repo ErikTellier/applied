@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 
-use applied_contracts::rich_text::{parse_lines, untoned};
+use applied_contracts::rich_text::{parse_lines, untoned, without_runs};
 use rusqlite::{Connection, params};
 use serde_json::{Map, Value, json};
 
@@ -633,6 +633,11 @@ pub fn told_of_lines(connection: &Connection, mut answer: Value) -> ToolResult {
         {
             said(line)
         } else {
+            // The formulas among its words, as they are typed
+            if let Some(text) = brick["text"].as_str() {
+                brick["text"] = json!(without_runs(text));
+            }
+
             continue;
         };
         brick["calculates"] = calculates;

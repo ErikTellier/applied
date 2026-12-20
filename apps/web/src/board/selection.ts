@@ -1737,7 +1737,13 @@ export class Selection {
     const key = this.editing;
     const characters = Array.from(text);
     const kept =
-      characters.length > MAX_TEXT_LENGTH ? characters.slice(0, MAX_TEXT_LENGTH).join('') : text;
+      characters.length > MAX_TEXT_LENGTH
+        ? // A formula among the words goes whole
+          characters
+            .slice(0, MAX_TEXT_LENGTH)
+            .join('')
+            .replace(/\u{E006}[^\u{E007}]*$/u, '')
+        : text;
 
     // An arrow's label: its text alone (docs/specs/arrow-text.md)
     if (key !== undefined && isArrowKey(key)) {

@@ -50,6 +50,7 @@ import {
   titleBox,
   titleGrowth,
   type Measure,
+  type RowPart,
   type TextRow,
   UNDERLINE_DROP,
 } from './text-layout.js';
@@ -680,7 +681,12 @@ function richRow(row: TextRow): HTMLElement {
   }
 
   element.style.font = faceFont(row.face, row.fontSize);
-  element.style.lineHeight = `${String(row.height)}px`;
+  element.style.lineHeight = `${String(row.band ?? row.height)}px`;
+
+  if (row.lead !== undefined && row.lead > 0) {
+    element.style.boxSizing = 'border-box';
+    element.style.paddingTop = `${String(row.lead)}px`;
+  }
 
   if (row.color !== undefined) {
     element.style.color = boardPaints.css(TEXT_ROW, row.color);
@@ -698,7 +704,7 @@ function richRow(row: TextRow): HTMLElement {
     // The rules under the line's text alone, not its bullet's mark (docs/specs/inspector-looks.md,
     // item 16)
     const ruled = document.createElement('span');
-    ruled.textContent = row.text;
+    ruled.append(...(row.parts ? runWords(row.parts) : [row.text]));
     ruled.style.textDecorationLine = [
       ...(row.underline ? ['underline'] : []),
       ...(row.strike ? ['line-through'] : []),
@@ -707,6 +713,11 @@ function richRow(row: TextRow): HTMLElement {
     ruled.style.textUnderlineOffset = `${String(UNDERLINE_DROP)}em`;
     ruled.style.textDecorationSkipInk = 'none';
     element.append(...(row.bullet ? [`${BULLET} `] : []), ruled);
+    return element;
+  }
+
+  if (row.parts) {
+    element.append(...(row.bullet ? [`${BULLET} `] : []), ...runWords(row.parts));
     return element;
   }
 
@@ -719,6 +730,26 @@ function richRow(row: TextRow): HTMLElement {
 
   element.textContent = text === '' ? '\u00a0' : text;
   return element;
+}
+
+// The words and the formulas of a row (docs/specs/formulas-for-people.md, item 35): a formula hangs from a box of no
+// height that stands on the words' line, so that the line stays where the layout put it
+function runWords(parts: readonly RowPart[]): (Node | string)[] {
+  return parts.map(({ text, width, size, set }) => {
+    const drawing = set && formulaDrawing()?.(set, size, text);
+
+    // Its font not there yet: the text is drawn again once it is
+    if (!set || !drawing) {
+      return set ? '' : text;
+    }
+
+    const place = document.createElement('span');
+    place.className = 'text-formula';
+    place.style.width = `${String(width)}px`;
+    drawing.style.top = `${String(-set.ascent * size)}px`;
+    place.appendChild(drawing);
+    return place;
+  });
 }
 
 // A row's words, those in a tone in its colour (docs/specs/formulas.md)

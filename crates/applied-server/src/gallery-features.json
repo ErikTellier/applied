@@ -3344,6 +3344,61 @@
               "corners": 8,
               "formula": "x = (-b +- sqrt(b^2 - 4 a c)) / (2 a)",
               "written": true
+            },
+            {
+              "op": "add",
+              "kind": "text",
+              "x": 0,
+              "y": 730,
+              "width": 700,
+              "text": "In a sentence: Alt+= where the caret is",
+              "textSize": 14
+            },
+            {
+              "op": "add",
+              "key": "sentence",
+              "x": 0,
+              "y": 780,
+              "width": 560,
+              "height": 120,
+              "corners": 8,
+              "text": " "
+            },
+            {
+              "op": "add",
+              "key": "note",
+              "kind": "note",
+              "x": 620,
+              "y": 780,
+              "width": 520,
+              "height": 120,
+              "text": " "
+            }
+          ]
+        },
+        {
+          "name": "sentences",
+          "tool": "write_texts",
+          "texts": [
+            {
+              "id": "sentence",
+              "parts": [
+                "The water runs at ",
+                { "input": "= v = Q / A" },
+                " in this channel: in an hour, ",
+                { "input": "= 3600 Q", "shown": 4 },
+                " of it goes by."
+              ]
+            },
+            {
+              "id": "note",
+              "parts": [
+                "To prove for Friday: ",
+                { "input": "= sum(1/k^2; k = 1..infinity) = pi^2 / 6", "written": true },
+                ", then why ",
+                { "input": "= e^(i pi) = -1", "written": true },
+                "."
+              ]
             }
           ]
         }

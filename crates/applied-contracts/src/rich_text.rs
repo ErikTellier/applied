@@ -16,6 +16,12 @@
 // A formula set as on paper (docs/specs/formulas-for-people.md, item 30) is one kind more: its letters and
 // rules placed (set_formula.rs), then, after a mark of their own, the line as it was typed, which is its text
 // for a search, a copy and a reader.
+//
+// A formula among the words of any line (the same spec, items 35 and 36) is one run of it: a mark, the number of
+// the formula on the server, its places, the mark before its text, the text, and a mark that ends it. It counts for
+// one letter: it is wrapped, cut, copied and deleted whole.
+
+use std::borrow::Cow;
 
 use crate::brick::SHAPE_FRAME;
 
@@ -55,6 +61,139 @@ pub const SET_MARK: char = '\u{E004}';
 // Between a formula's places and its text
 const SET_TEXT: char = '\u{E005}';
 
+/// What a formula among the words starts with, and what ends it.
+pub const RUN_MARK: char = '\u{E006}';
+const RUN_END: char = '\u{E007}';
+
+// The characters that write a run's number: the first of them, how many there are, and how many a run has
+const NUMBER: u32 = 0xE100;
+const NUMBERS: i64 = 4096;
+const DIGITS: usize = 3;
+
+/// How many formulas' numbers a text can write: a run's is under it.
+pub const RUN_IDS: i64 = NUMBERS * NUMBERS * NUMBERS;
+
+/// TextRun
+///
+/// Usage:  a formula among the words of a line: its number on the server, its letters and rules
+///         (set_formula.rs) and what it reads as, typed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextRun<'a> {
+    pub id: i64,
+    pub set: &'a str,
+    pub text: &'a str,
+}
+
+/// RunPart
+///
+/// Usage:  a part of a line: words, or a formula among them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RunPart<'a> {
+    Words(&'a str),
+    Run(TextRun<'a>),
+}
+
+// The run a text starts with, and where it ends
+fn read_run(text: &str) -> Option<(TextRun<'_>, usize)> {
+    let inside = text.strip_prefix(RUN_MARK)?;
+    let end = inside.find([RUN_END, RUN_MARK])?;
+
+    if !inside[end..].starts_with(RUN_END) {
+        return None;
+    }
+
+    let (places, typed) = inside[..end].split_once(SET_TEXT)?;
+    let mut id = 0;
+    let mut rest = places.chars();
+
+    for _ in 0..DIGITS {
+        let digit = i64::from(u32::from(rest.next()?)) - i64::from(NUMBER);
+
+        if !(0..NUMBERS).contains(&digit) {
+            return None;
+        }
+
+        id = id * NUMBERS + digit;
+    }
+
+    let run = TextRun {
+        id,
+        set: rest.as_str(),
+        text: typed,
+    };
+
+    Some((run, RUN_MARK.len_utf8() + end + RUN_END.len_utf8()))
+}
+
+/// split_runs
+///
+/// Args:    text: a line's, or several lines'
+/// Returns: its words and its formulas, in their order, no words empty
+pub fn split_runs(text: &str) -> Vec<RunPart<'_>> {
+    let mut parts = Vec::new();
+    let mut from = 0;
+    let mut at = 0;
+
+    while let Some(found) = text[at..].find(RUN_MARK) {
+        at += found;
+
+        match read_run(&text[at..]) {
+            Some((run, long)) => {
+                if at > from {
+                    parts.push(RunPart::Words(&text[from..at]));
+                }
+
+                parts.push(RunPart::Run(run));
+                at += long;
+                from = at;
+            }
+            None => at += RUN_MARK.len_utf8(),
+        }
+    }
+
+    if from < text.len() {
+        parts.push(RunPart::Words(&text[from..]));
+    }
+
+    parts
+}
+
+/// write_run
+///
+/// Args:    run: a formula among the words
+/// Returns: it as a text holds it, which split_runs reads back
+pub fn write_run(run: &TextRun<'_>) -> String {
+    let number: String = [NUMBERS * NUMBERS, NUMBERS, 1]
+        .iter()
+        .filter_map(|unit| char::from_u32(NUMBER + (run.id / unit % NUMBERS) as u32))
+        .collect();
+
+    format!(
+        "{RUN_MARK}{number}{}{SET_TEXT}{}{RUN_END}",
+        run.set, run.text
+    )
+}
+
+/// without_runs
+///
+/// Args:    text: a text
+/// Returns: it with each formula among its words as it is typed
+pub fn without_runs(text: &str) -> Cow<'_, str> {
+    if !text.contains(RUN_MARK) {
+        return Cow::Borrowed(text);
+    }
+
+    Cow::Owned(
+        split_runs(text)
+            .iter()
+            .map(|part| match part {
+                RunPart::Words(words) => *words,
+                RunPart::Run(run) => run.text,
+            })
+            .collect(),
+    )
+}
+
 // The tone that gives a line's own colour back; those after it are the theme's colours 1 to 7
 const TONE: u32 = 0xE010;
 
@@ -79,9 +218,12 @@ pub fn tone_of(c: char) -> Option<u8> {
 /// untoned
 ///
 /// Args:    text: a rich line's
-/// Returns: the characters it draws, its tones taken away
+/// Returns: the characters it draws, its tones taken away, a formula among them as it is typed
 pub fn untoned(text: &str) -> String {
-    text.chars().filter(|&c| tone_of(c).is_none()).collect()
+    without_runs(text)
+        .chars()
+        .filter(|&c| tone_of(c).is_none())
+        .collect()
 }
 
 /// has_rich_text

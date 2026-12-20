@@ -25,6 +25,7 @@ import { choicesOf, type Choice } from '../variables-page/proposals.js';
 import { More } from '../variables-page/more.js';
 import { TryRange } from '../variables-page/try-range.js';
 import { TypedField } from '../variables-page/typed-field.js';
+import { AmongSection } from './among-section.js';
 import { ArrowSection, CopySection } from './copy-section.js';
 import '../variables-page/line-inspector.css';
 import '../variables-page/variables-page.css';
@@ -126,6 +127,7 @@ export function FormulaSection(props: FormulaSectionProps): ReactElement | null 
   return (
     <div className="formula-section" aria-label="Formula" role="group">
       {titleField}
+      <AmongSection desk={desk} brick={key} lines={lines} />
       {watched && follows}
       {shown ? (
         <Shown

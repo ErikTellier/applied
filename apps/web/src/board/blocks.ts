@@ -65,6 +65,24 @@ export interface BlockDraft {
   loose: boolean;
   was: { text: string; rich: boolean };
   copy?: { section: VariableSection; inputs: Record<string, string> };
+  among?: Among;
+}
+
+/**
+ * Among
+ *
+ * Usage:  a formula typed among the words of a text (docs/specs/formulas-for-people.md, item 35): the one it takes
+ *         the place of (`of`), or the words selected (`typed`); `opened` as its editor is there: what was typed before that,
+ *         and whether Enter ended it, undefined when Escape gave it up; where the caret is, on the board's element, under its line and over it; what is told once the keyboard is
+ *         the text's again, and what puts it in the text, "" for none.
+ */
+export interface Among {
+  of?: number;
+  typed?: string;
+  opened: () => { typed: string; ended: boolean } | undefined;
+  place: () => { x: number; y: number; top: number } | undefined;
+  ended: () => void;
+  put: (text: string) => void;
 }
 
 /**
@@ -85,6 +103,8 @@ export interface BlocksHost {
   page: () => number;
   fieldsOf: (key: string) => BrickFields | undefined;
   idOf: (key: string) => number | undefined;
+  /** How many changes of the board are not saved yet. */
+  pending: () => number;
   resolve: (key: string) => string;
   show: (key: string, fields: Partial<BrickFields>, seq?: number) => void;
   record: (step: Undoable) => void;
@@ -580,6 +600,64 @@ export class BlockDesk {
     }
   }
 
+  /** The editor of a formula among the words of a text, open over it (text-trials.ts). */
+  async openAmong(key: string, among: Among): Promise<void> {
+    try {
+      await this.prepare();
+      const { amongDraft } = await import('./among-words.js');
+      const draft = await amongDraft(key, among);
+      // A formula just typed beside it, or a value just given, is read once it is kept
+      this.reads = this.inTurn(() => this.textsKept());
+      const ahead = among.opened();
+
+      // Given up before it opened
+      if (!ahead) {
+        among.ended();
+        return;
+      }
+
+      this.draft = { ...draft, input: draft.input + ahead.typed };
+      this.tell();
+
+      if (ahead.ended) {
+        this.finish();
+      }
+    } catch (error) {
+      among.ended();
+      this.refused(error);
+    }
+  }
+
+  /** The text closed while one of its formulas is typed: it is kept. */
+  closeAmong(): void {
+    if (this.draft?.among) {
+      this.endAmong(this.draft, this.draft.among);
+    }
+  }
+
+  // What was typed among the words put there, or given up
+  private endAmong(draft: BlockDraft, among: Among, kept = true): void {
+    this.draft = undefined;
+    this.tell();
+    among.ended();
+
+    if (kept) {
+      void this.inTurn(async () => {
+        const { amongText } = await import('./among-words.js');
+        await this.textsKept();
+        const text = await amongText(draft, among, this.host.page());
+
+        if (text !== undefined) {
+          among.put(text);
+        }
+      }).catch((error: unknown) => {
+        // Not lost: it stays as words
+        among.put(draft.input.replace(/^\s*=\s*/u, ''));
+        this.refused(error);
+      });
+    }
+  }
+
   /**
    * giveUp
    *
@@ -591,6 +669,11 @@ export class BlockDesk {
 
     if (!draft) {
       this.host.close();
+      return;
+    }
+
+    if (draft.among) {
+      this.endAmong(draft, draft.among, false);
       return;
     }
 
@@ -648,6 +731,11 @@ export class BlockDesk {
   finish(next?: string): void {
     const draft = this.draft;
 
+    if (draft?.among) {
+      this.closeAmong();
+      return;
+    }
+
     // "=" alone in a free text made for it: empty again, so that it goes as it closes
     if (draft && !isArrowKey(draft.key) && !draft.copy && !draft.line && emptied(draft)) {
       this.host.show(draft.key, draft.was);
@@ -672,6 +760,11 @@ export class BlockDesk {
       return;
     }
 
+    if (draft.among) {
+      this.closeAmong();
+      return;
+    }
+
     this.draft = undefined;
     this.tell();
     this.keep(this.answered(draft));
@@ -679,7 +772,7 @@ export class BlockDesk {
 
   // A draft opened again before its line was answered, with that line when it came since
   private answered(draft: BlockDraft): BlockDraft {
-    const shown = draft.line || draft.copy ? undefined : this.of(draft.key);
+    const shown = draft.line || draft.copy || draft.among ? undefined : this.of(draft.key);
     return shown && shown.block.plain !== true ? { ...draft, line: shown.line } : draft;
   }
 
@@ -988,6 +1081,17 @@ export class BlockDesk {
     }
 
     throw new Error('This block was not kept: the server does not answer.');
+  }
+
+  // The changes of the board being saved, waited for: the server has the lines of the texts that it has. Past the wait, what
+  // is asked of it answers for itself
+  private async textsKept(): Promise<void> {
+    for (let waited = 0; waited < SAVE_WAIT_MS && this.host.pending() > 0;) {
+      await new Promise((done) => {
+        setTimeout(done, SAVE_LOOK_MS);
+      });
+      waited += SAVE_LOOK_MS;
+    }
   }
 
   // What the server is asked, one at a time and in the order it was asked

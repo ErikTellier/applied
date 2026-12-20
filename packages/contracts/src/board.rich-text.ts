@@ -16,6 +16,10 @@
 // A formula set as on paper (docs/specs/formulas-for-people.md, item 30) is one kind more: its letters and
 // rules placed (board.set-formula.ts), then, after a mark of their own, the line as it was typed, which is
 // its text for a search, a copy and a reader.
+//
+// A formula among the words of any line (the same spec, items 35 and 36) is one run of it: a mark, the number of the
+// formula on the server, its places, the mark before its text, the text, and a mark that ends it. It counts for one
+// letter: it is wrapped, cut, copied and deleted whole.
 
 import { SHAPE_FRAME } from './board.brick.js';
 
@@ -58,6 +62,87 @@ const SET_TEXT = '\u{E005}';
 // The tone that gives a line's own colour back; those after it are the theme's colours 1 to 7
 const TONE = 0xe010;
 
+/** What a formula among the words starts with, and what ends it. */
+export const RUN_MARK = '\u{E006}';
+export const RUN_END = '\u{E007}';
+
+const RUNS =
+  /\u{E006}([\u{E100}-\u{F0FF}]{3})([^\u{E005}-\u{E007}]*)\u{E005}([^\u{E006}\u{E007}]*)\u{E007}/gu;
+
+// The characters that write a run's number, the first of them and how many there are
+const NUMBER = 0xe100;
+const NUMBERS = 4096;
+
+/**
+ * TextRun
+ *
+ * Usage:  a formula among the words of a line: its number on the server, its letters and rules
+ *         (board.set-formula.ts) and what it reads as, typed.
+ */
+export interface TextRun {
+  id: number;
+  set: string;
+  text: string;
+}
+
+/**
+ * splitRuns
+ *
+ * Args:    text: a line's, or several lines'
+ * Returns: its words and its formulas, in their order, no words empty
+ */
+export function splitRuns(text: string): (string | TextRun)[] {
+  if (!text.includes(RUN_MARK)) {
+    return text === '' ? [] : [text];
+  }
+
+  const parts: (string | TextRun)[] = [];
+  let at = 0;
+
+  for (const found of text.matchAll(RUNS)) {
+    if (found.index > at) {
+      parts.push(text.slice(at, found.index));
+    }
+
+    const [whole, number = '', set = '', typed = ''] = found;
+    const id = Array.from(number).reduce(
+      (sum, one) => sum * NUMBERS + (one.codePointAt(0) ?? NUMBER) - NUMBER,
+      0,
+    );
+    parts.push({ id, set, text: typed });
+    at = found.index + whole.length;
+  }
+
+  if (at < text.length) {
+    parts.push(text.slice(at));
+  }
+
+  return parts;
+}
+
+/**
+ * writeRun
+ *
+ * Args:    run: a formula among the words
+ * Returns: it as a text holds it, which splitRuns reads back
+ */
+export function writeRun({ id, set, text }: TextRun): string {
+  const number = [NUMBERS * NUMBERS, NUMBERS, 1]
+    .map((unit) => String.fromCodePoint(NUMBER + (Math.floor(id / unit) % NUMBERS)))
+    .join('');
+  return `${RUN_MARK}${number}${set}${SET_TEXT}${text}${RUN_END}`;
+}
+
+/**
+ * withoutRuns
+ *
+ * Args:    text: a text
+ * Returns: it with each formula among its words as it is typed
+ */
+export function withoutRuns(text: string): string {
+  return text.includes(RUN_MARK) ? text.replace(RUNS, '$3') : text;
+}
+
 const TONES = /[\u{E010}-\u{E017}]/gu;
 
 /**
@@ -76,10 +161,10 @@ export function toneOf(character: string): number | undefined {
  * untoned
  *
  * Args:    text: a rich line's
- * Returns: the characters it draws, its tones taken away
+ * Returns: the characters it draws, its tones taken away, a formula among them as it is typed
  */
 export function untoned(text: string): string {
-  return text.replace(TONES, '');
+  return withoutRuns(text).replace(TONES, '');
 }
 
 /**

@@ -13,6 +13,9 @@ import {
 import {
   hasRichText,
   isRichMarker,
+  splitRuns,
+  withoutRuns,
+  writeRun,
   LINE_BULLET,
   LINE_DIVIDER,
   LINE_PLAIN,
@@ -125,6 +128,22 @@ describe('isRichMarker and richPlain', () => {
     expect(richPlain(['# **Order**', '---', '- `id`', 'a * b'].join(NL))).toBe(
       ['Order', '', 'id', 'a * b'].join(NL),
     );
+  });
+});
+
+describe('splitRuns', () => {
+  it('gives the words and the formulas of a line, and writes each formula back', () => {
+    const run = { id: 4096 * 4096 * 3 + 4096 * 2 + 1, set: 'x', text: 'a = b' };
+    const text = `so ${writeRun(run)}, then ${writeRun({ ...run, id: 0 })}`;
+    expect(splitRuns(text)).toEqual(['so ', run, ', then ', { ...run, id: 0 }]);
+    expect(withoutRuns(text)).toBe('so a = b, then a = b');
+    expect(splitRuns('')).toEqual([]);
+    expect(splitRuns('a = b')).toEqual(['a = b']);
+  });
+
+  it('leaves as words a formula that is not whole', () => {
+    const cut = writeRun({ id: 1, set: 'x', text: 'a' }).slice(0, -1);
+    expect(splitRuns(cut)).toEqual([cut]);
   });
 });
 

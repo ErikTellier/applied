@@ -27,7 +27,8 @@ use applied_contracts::brick::{
 use applied_contracts::look::{figure_text_shares, free_look_of};
 use applied_contracts::rich_text::{
     FORMULA_COLOR, LINE_BULLET, LINE_DIVIDER, LINE_FORMULA, LINE_NAME, LINE_RESULT, LINE_SET,
-    LINE_TITLE, RichLine, parse_lines, tone_of,
+    LINE_TITLE, RUN_MARK, RichLine, RunPart, parse_lines, split_runs, tone_of, without_runs,
+    write_run,
 };
 use applied_contracts::set_formula::{SET_LEAST, SetFormula, fit_set, read_set};
 
@@ -66,6 +67,14 @@ pub const MATH_FACE: usize = 32;
 const MATH: &[u8] = include_bytes!("../fonts/StixTwoMath.ttf");
 pub const SET_SIZE: f64 = 1.2;
 const SET_SPACE: f64 = 0.5;
+
+// A formula's size among the words, as a share of theirs; the least space over and under it; the room kept for
+// what is glued to it, a comma or a "…"; and how far their baseline is under their line's middle, about
+// (text-layout.ts, RUN_SIZE to RUN_DROP)
+const RUN_SIZE: f64 = 1.1;
+const RUN_GAP: f64 = 0.12;
+const RUN_BESIDE: f64 = 1.0;
+const RUN_DROP: f64 = 0.35;
 
 /// How many faces there are, those drawn by another included: 4 families, 4 weights, 2 slopes.
 pub const FACE_COUNT: usize = 33;
@@ -228,17 +237,46 @@ pub fn measure_in(face: usize, text: &str) -> Option<f64> {
     )
 }
 
-// What writes a line: its face, and the space its look adds after each letter but the last, as a
-// share of its size
+// What writes a line: its face, the space its look adds after each letter but the last, as a share of its
+// size, and the room the formulas among its words are made to fit
 #[derive(Clone, Copy)]
 struct Hand {
     face: usize,
     spacing: f64,
+    room: f64,
 }
 
 impl Hand {
-    // A line's width at a size of 1
+    fn new(face: usize, spacing: f64) -> Self {
+        Self {
+            face,
+            spacing,
+            room: UNBOUNDED,
+        }
+    }
+
+    // A line's width at a size of 1. The space a look adds comes after no formula
     fn width(self, text: &str) -> Option<f64> {
+        if text.contains(RUN_MARK) {
+            let parts = split_runs(text);
+            let mut width = 0.0;
+
+            for part in &parts {
+                width += match part {
+                    RunPart::Words(words) => self.width(words)? + self.spacing,
+                    RunPart::Run(run) => {
+                        let (scale, set) = run_in(run.set, self.room);
+                        set.width * scale
+                    }
+                };
+            }
+
+            return Some(match parts.last() {
+                Some(RunPart::Words(_)) => width - self.spacing,
+                _ => width,
+            });
+        }
+
         let width = measure_in(self.face, text)?;
 
         Some(if self.spacing == 0.0 {
@@ -250,17 +288,23 @@ impl Hand {
     }
 }
 
+// A formula among the words as its room lets it be, and its size as a share of theirs
+fn run_in(places: &str, room: f64) -> (f64, SetFormula) {
+    let (scale, set) = fit_set(
+        read_set(places),
+        (room - RUN_BESIDE).max(RUN_BESIDE) / RUN_SIZE,
+    );
+    (scale * RUN_SIZE, set)
+}
+
 /// written_width
 ///
 /// Args:    font: how a plain text is lettered; line: one of its lines, as typed
 /// Returns: its width at a size of 1 as it is drawn: in its case, its letters spaced; None when the
 ///          face cannot be read
 pub fn written_width(font: TextFont, line: &str) -> Option<f64> {
-    Hand {
-        face: face_of(font.font, false, false, false),
-        spacing: font.looks.spaced(),
-    }
-    .width(&font.looks.drawn(line))
+    Hand::new(face_of(font.font, false, false, false), font.looks.spaced())
+        .width(&font.looks.drawn(line))
 }
 
 /// TextLayout
@@ -338,7 +382,7 @@ pub fn layout_text(
         } else if measure_in(face, line)? <= room {
             vec![line.to_owned()]
         } else {
-            vec![fit(Hand { face, spacing: 0.0 }, line, room)?]
+            vec![fit(Hand::new(face, 0.0), line, room)?]
         };
 
         return Some(TextLayout {
@@ -364,7 +408,7 @@ pub fn layout_text(
     let within = |padding: f64| {
         lines_within(
             text,
-            Hand { face, spacing },
+            Hand::new(face, spacing),
             font_size,
             line_height,
             (width * share, height * share),
@@ -578,9 +622,10 @@ pub fn hugged_width(lettered: &Lettered) -> Option<f64> {
                 face: row.face,
                 ..hand
             };
-            let wide = match &row.set {
-                Some(set) => set.width,
-                None => hand.width(&row.text)?,
+            let wide = match (&row.set, &row.runs) {
+                (Some(set), _) => set.width,
+                (None, Some(runs)) => runs.width / row.font_size,
+                (None, None) => hand.width(&row.text)?,
             };
             set |= row.set.is_some();
             longest = longest.max(row.indent + wide * row.font_size);
@@ -622,10 +667,10 @@ pub fn hugged_width(lettered: &Lettered) -> Option<f64> {
 
 // What writes a plain text's lines
 fn plain_hand(lettered: &Lettered) -> Hand {
-    Hand {
-        face: face_of(lettered.font.font, false, false, false),
-        spacing: lettered.font.looks.spaced(),
-    }
+    Hand::new(
+        face_of(lettered.font.font, false, false, false),
+        lettered.font.looks.spaced(),
+    )
 }
 
 // A rich text's rows, every one its look shows, in a text box `width` wide: a free text's, or a box's
@@ -670,6 +715,40 @@ fn text_shares(shape: u8, look: u32) -> (f64, f64) {
     }
 }
 
+// A line's words, a formula among them never broken
+fn words_of(line: &str) -> Vec<&str> {
+    if !line.contains(RUN_MARK) {
+        return line.split_whitespace().collect();
+    }
+
+    let mut words = Vec::new();
+    let mut from = None;
+    let mut at = 0;
+
+    for part in split_runs(line) {
+        match part {
+            RunPart::Words(text) => {
+                for (place, c) in text.char_indices() {
+                    if !c.is_whitespace() {
+                        from.get_or_insert(at + place);
+                    } else if let Some(start) = from.take() {
+                        words.push(&line[start..at + place]);
+                    }
+                }
+
+                at += text.len();
+            }
+            RunPart::Run(run) => {
+                from.get_or_insert(at);
+                at += write_run(&run).len();
+            }
+        }
+    }
+
+    words.extend(from.map(|start| &line[start..]));
+    words
+}
+
 // A text's paragraphs wrapped at their words in the room (at a size of 1, by the hand given), a
 // word wider than it cut with "…"; no more than limit lines
 fn wrap(hand: Hand, text: &str, room: f64, limit: usize) -> Option<Vec<String>> {
@@ -682,7 +761,7 @@ fn wrap(hand: Hand, text: &str, room: f64, limit: usize) -> Option<Vec<String>> 
     for paragraph in text.split('\n') {
         let mut line = String::new();
 
-        for word in paragraph.split_whitespace() {
+        for word in words_of(paragraph) {
             let joined = if line.is_empty() {
                 word.to_owned()
             } else {
@@ -721,10 +800,17 @@ fn wrap(hand: Hand, text: &str, room: f64, limit: usize) -> Option<Vec<String>> 
 
 // A line cut, a character at a time, until it and "…" fit the room (by the hand given)
 fn fit(hand: Hand, text: &str, room: f64) -> Option<String> {
-    let mut characters: Vec<char> = text.chars().collect();
+    // A formula goes whole
+    let mut characters: Vec<String> = split_runs(text)
+        .iter()
+        .flat_map(|part| match part {
+            RunPart::Words(words) => words.chars().map(String::from).collect(),
+            RunPart::Run(run) => vec![write_run(run)],
+        })
+        .collect();
 
     while characters.len() > 1 {
-        let cut: String = characters.iter().collect();
+        let cut = characters.concat();
 
         if hand.width(&format!("{cut}{ELLIPSIS}"))? <= room {
             break;
@@ -733,9 +819,7 @@ fn fit(hand: Hand, text: &str, room: f64) -> Option<String> {
         characters.pop();
     }
 
-    let cut: String = characters.iter().collect();
-
-    Some(format!("{}{ELLIPSIS}", cut.trim_end()))
+    Some(format!("{}{ELLIPSIS}", characters.concat().trim_end()))
 }
 
 /// paint_text
@@ -830,6 +914,74 @@ pub struct RichRow {
     pub color: u8,
     /// The letters and rules of a formula set as on paper, for a size of 1, cut to the room there is.
     pub set: Option<SetFormula>,
+    /// The words and the formulas of a row that has some among them.
+    pub runs: Option<RowRuns>,
+}
+
+/// RowRuns
+///
+/// Usage:  a row that holds formulas among its words (docs/specs/formulas-for-people.md, item 35), in board units: its
+///         parts, its width, how far down its words' own line starts and how tall that line is: a tall formula makes
+///         its row taller, above its words and under them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RowRuns {
+    pub parts: Vec<RowPart>,
+    pub width: f64,
+    pub lead: f64,
+    pub band: f64,
+}
+
+/// RowPart
+///
+/// Usage:  words, or a formula with the size it is drawn at, and where it starts from its row's own text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RowPart {
+    pub x: f64,
+    pub words: String,
+    pub set: Option<(SetFormula, f64)>,
+}
+
+// A row with formulas among its words: its parts, and its height, taller when one of them is
+fn run_row(text: &str, font_size: f64, band: f64, hand: Hand) -> Option<(f64, RowRuns)> {
+    let up = band / 2.0 + RUN_DROP * font_size;
+    let (mut over, mut under, mut x) = (up, band - up, 0.0);
+    let mut parts = Vec::new();
+
+    for part in split_runs(text) {
+        match part {
+            RunPart::Words(words) => {
+                parts.push(RowPart {
+                    x,
+                    words: words.to_owned(),
+                    set: None,
+                });
+                x += (hand.width(words)? + hand.spacing) * font_size;
+            }
+            RunPart::Run(run) => {
+                let (scale, set) = run_in(run.set, hand.room);
+                let size = scale * font_size;
+                over = over.max(set.ascent * size + RUN_GAP * font_size);
+                under = under.max(set.descent * size + RUN_GAP * font_size);
+                let start = x;
+                x += set.width * size;
+                parts.push(RowPart {
+                    x: start,
+                    words: String::new(),
+                    set: Some((set, size)),
+                });
+            }
+        }
+    }
+
+    Some((
+        over + under,
+        RowRuns {
+            parts,
+            width: hand.width(text)? * font_size,
+            lead: over - up,
+            band,
+        },
+    ))
 }
 
 /// RichLayout
@@ -900,6 +1052,13 @@ pub fn layout_rich(
     let mut lines = parse_lines(text);
 
     if shape == SHAPE_FRAME {
+        // A title, one line, writes a formula as it is typed
+        for line in &mut lines {
+            if line.text.contains(RUN_MARK) {
+                line.text = without_runs(&line.text).into_owned();
+            }
+        }
+
         let font = TextFont {
             font: font.font,
             ..TextFont::default()
@@ -918,14 +1077,7 @@ pub fn layout_rich(
             row.text = if measure_in(row.face, words)? <= column {
                 words.to_owned()
             } else {
-                fit(
-                    Hand {
-                        face: row.face,
-                        spacing: 0.0,
-                    },
-                    words,
-                    column,
-                )?
+                fit(Hand::new(row.face, 0.0), words, column)?
             };
             rows.push(row);
         }
@@ -944,7 +1096,14 @@ pub fn layout_rich(
 
     if font.looks.case.is_some() {
         for line in &mut lines {
-            line.text = font.looks.drawn(&line.text).into_owned();
+            // The letters of a formula are what they are
+            line.text = split_runs(&line.text)
+                .iter()
+                .map(|part| match part {
+                    RunPart::Words(words) => font.looks.drawn(words).into_owned(),
+                    RunPart::Run(run) => write_run(run),
+                })
+                .collect();
         }
     }
 
@@ -1005,28 +1164,36 @@ fn rows_within(
             rich_row(line, text_size, room, align, font)?
         };
         let column = ((room - first.indent) / first.font_size).max(0.0);
+        let hand = Hand {
+            room: column,
+            ..Hand::new(first.face, spacing)
+        };
         let words = if line.kind == LINE_SET {
             vec![line.text.clone()]
         } else if line.kind == LINE_DIVIDER || line.text.trim().is_empty() {
             vec![String::new()]
         } else {
-            let hand = Hand {
-                face: first.face,
-                spacing,
-            };
             wrap(hand, &line.text, column, usize::MAX)?
         };
 
         for (k, words) in words.into_iter().enumerate() {
+            let (height, runs) = match words.contains(RUN_MARK) && line.kind != LINE_SET {
+                true => run_row(&words, first.font_size, first.height, hand)
+                    .map(|(height, runs)| (height, Some(runs)))?,
+                false => (first.height, None),
+            };
+
             // The rows the box holds and its look shows, one at least
-            if !rows.is_empty() && (used + first.height > available + 0.001 || rows.len() >= most) {
+            if !rows.is_empty() && (used + height > available + 0.001 || rows.len() >= most) {
                 cut = true;
                 break 'lines;
             }
 
-            used += first.height;
+            used += height;
             rows.push(RichRow {
                 text: words,
+                height,
+                runs,
                 bullet: first.bullet && k == 0,
                 ..first.clone()
             });
@@ -1038,14 +1205,20 @@ fn rows_within(
             .last_mut()
             .filter(|row| !row.text.is_empty() && row.set.is_none())
     {
-        last.text = fit(
-            Hand {
-                face: last.face,
-                spacing,
-            },
-            &last.text,
-            ((room - last.indent) / last.font_size).max(0.0),
-        )?;
+        let column = ((room - last.indent) / last.font_size).max(0.0);
+        let hand = Hand {
+            room: column,
+            ..Hand::new(last.face, spacing)
+        };
+        last.text = fit(hand, &last.text, column)?;
+
+        if let Some(runs) = &mut last.runs {
+            let (lead, band) = (runs.lead, runs.band);
+            *runs = RowRuns {
+                lead,
+                ..run_row(&last.text, last.font_size, band, hand)?.1
+            };
+        }
     }
 
     Some(RichLayout {
@@ -1096,6 +1269,7 @@ fn rich_row(
             0
         },
         set: None,
+        runs: None,
     })
 }
 
@@ -1129,6 +1303,7 @@ fn set_row(
         strike: false,
         color: 0,
         set: Some(set),
+        runs: None,
     }
 }
 
@@ -1177,7 +1352,11 @@ pub fn paint_rich(
             let scaled = lettering
                 .font
                 .as_scaled(PxScale::from(size as f32 * lettering.height_per_em));
-            let baseline = top + (height + lettering.centring * size) / 2.0;
+            let (lead, band) = match &row.runs {
+                Some(runs) => (runs.lead * scale, runs.band * scale),
+                None => (0.0, height),
+            };
+            let baseline = top + lead + (band + lettering.centring * size) / 2.0;
             let indent = row.indent * scale;
             let column = room - indent;
             let spacing = layout.spacing * size;
@@ -1187,7 +1366,10 @@ pub fn paint_rich(
                 .filter(|&c| tone_of(c).is_none())
                 .map(|c| scaled.glyph_id(c))
                 .collect();
-            let width = line_width(&scaled, &ids, spacing);
+            let width = match &row.runs {
+                Some(runs) => runs.width * scale,
+                None => line_width(&scaled, &ids, spacing),
+            };
             let pen = left
                 + indent
                 + match row.align {
@@ -1209,7 +1391,20 @@ pub fn paint_rich(
                 );
             }
 
-            if ids.len() == row.text.chars().count() {
+            if let Some(runs) = &row.runs {
+                for part in &runs.parts {
+                    let at = pen + part.x * scale;
+
+                    if let Some((set, size)) = &part.set {
+                        draw_set(set, at, baseline, size * scale, &mut plot);
+                        continue;
+                    }
+
+                    let ids: Vec<GlyphId> =
+                        part.words.chars().map(|c| scaled.glyph_id(c)).collect();
+                    draw_glyphs(lettering, &scaled, &ids, at, baseline, spacing, &mut plot);
+                }
+            } else if ids.len() == row.text.chars().count() {
                 draw_glyphs(lettering, &scaled, &ids, pen, baseline, spacing, &mut plot);
             } else {
                 // Its words one tone after the other (docs/specs/formulas.md)
@@ -1775,6 +1970,39 @@ mod tests {
             assert_eq!(text_height(&lettered, width), Some(units("tall")), "{case}");
             assert_eq!(hugged_width(&lettered), Some(units("hug")), "{case}");
         }
+    }
+
+    #[test]
+    fn a_formula_among_the_words_sits_on_their_line_and_wraps_whole() {
+        let set = crate::formulas_set::set_text("Q = (a/b)/(c/d)", false);
+        let run = applied_contracts::rich_text::write_run(&applied_contracts::rich_text::TextRun {
+            id: 5,
+            set: &set,
+            text: "Q = (a/b)/(c/d)",
+        });
+        let laid = |text: &str, width: f64| {
+            layout_rich(
+                text,
+                1,
+                width,
+                400.0,
+                SHAPE_RECTANGLE,
+                ALIGN_LEFT,
+                TextFont::default(),
+            )
+            .expect("built in")
+            .rows
+        };
+        let plain = laid("so, then", 900.0)[0].height;
+        let rows = laid(&format!("so {run}, then"), 900.0);
+        let runs = rows[0].runs.as_ref().expect("a formula");
+        assert_eq!((rows.len(), runs.parts.len()), (1, 3));
+        assert_eq!(runs.band, plain);
+        assert!(runs.lead > 0.0 && rows[0].height > plain);
+
+        let wrapped = laid(&format!("some words before it {run}"), 180.0);
+        assert!(wrapped.len() > 1);
+        assert_eq!(wrapped.iter().filter(|row| row.runs.is_some()).count(), 1);
     }
 
     #[test]

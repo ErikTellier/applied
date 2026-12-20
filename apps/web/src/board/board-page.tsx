@@ -12,6 +12,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ComponentType,
   type ReactElement,
   type DragEvent,
   type ReactNode,
@@ -62,7 +63,6 @@ import type { ShellState, Tool } from './shell-store.js';
 import { boardSections } from './lines.js';
 import { keyOf } from './live-layer.js';
 import { boardVariables } from './variables.js';
-import { StatsOverlay } from './stats-overlay.js';
 import { RemarkLayer, RemarkList } from '../ui/remarks.js';
 import {
   isVariablesPage,
@@ -164,15 +164,15 @@ const defaultDependencies: BoardPageDependencies = {
 /**
  * BoardPage
  *
- * Args:    dependencies: what the page calls; showStats: whether to show the stats overlay
+ * Args:    dependencies: what the page calls; Stats: the stats overlay, to show it
  * Returns: the page
  */
 export function BoardPage({
   dependencies = defaultDependencies,
-  showStats = false,
+  Stats,
 }: {
   dependencies?: BoardPageDependencies;
-  showStats?: boolean;
+  Stats?: ComponentType<{ engine: BoardEngine }> | undefined;
 }): ReactElement {
   const host = useRef<HTMLDivElement>(null);
   const [attempt, setAttempt] = useState(0);
@@ -260,7 +260,7 @@ export function BoardPage({
           It needs WebGL 2: try a recent Chrome, Firefox or Edge.
         </Message>
       )}
-      {showStats && engine && <StatsOverlay engine={engine} />}
+      {Stats && engine && <Stats engine={engine} />}
     </Shell>
   );
 }

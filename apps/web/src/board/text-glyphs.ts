@@ -21,6 +21,7 @@ import {
   type TextRow,
   UNDERLINE_DROP,
 } from './text-layout.js';
+import { MATH_FACE } from './text-faces.js';
 
 /**
  * Glyph
@@ -258,12 +259,9 @@ function writeRows(
   };
 
   // A formula set as on paper: each letter at its place, its rules of the solid patch
-  const writeSet = (set: SetFormula, row: TextRow, start: number): void => {
-    const size = row.fontSize;
-    const baseline = top + row.top + (row.height + (set.ascent - set.descent) * size) / 2;
-
+  const writeSet = (set: SetFormula, size: number, start: number, baseline: number): void => {
     for (const letter of set.letters) {
-      const glyph = font.glyphOf(letter.code, row.face);
+      const glyph = font.glyphOf(letter.code, MATH_FACE);
 
       if (glyph && glyph.width > 0 && glyph.height > 0) {
         const at = size * letter.size;
@@ -306,12 +304,18 @@ function writeRows(
     }
 
     if (row.set) {
-      writeSet(row.set, row, rowStart(row, centreX, layout));
+      const { set, fontSize } = row;
+      const middle = top + row.top + (row.height + (set.ascent - set.descent) * fontSize) / 2;
+      writeSet(set, fontSize, rowStart(row, centreX, layout), middle);
       continue;
     }
 
     const size = row.fontSize;
-    const baseline = top + row.top + (row.height + centring(font, row.face) * size) / 2;
+    const baseline =
+      top +
+      row.top +
+      (row.lead ?? 0) +
+      ((row.band ?? row.height) + centring(font, row.face) * size) / 2;
     const start = rowStart(row, centreX, layout);
 
     const writeText = (text: string, from: number): void => {
@@ -349,7 +353,17 @@ function writeRows(
       writeText(BULLET, start);
     }
 
-    writeText(row.text, start + row.indent);
+    if (row.parts) {
+      for (const { text, x, set, size: own } of row.parts) {
+        if (set) {
+          writeSet(set, own, start + row.indent + x, baseline);
+        } else {
+          writeText(text, start + row.indent + x);
+        }
+      }
+    } else {
+      writeText(row.text, start + row.indent);
+    }
 
     if ((row.underline || row.strike) && font.solid && row.text !== '') {
       const rule = ruleThickness(size);

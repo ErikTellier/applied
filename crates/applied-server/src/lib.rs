@@ -46,6 +46,7 @@ pub mod remarks;
 pub mod seed;
 pub mod site;
 pub mod store;
+pub mod text_formulas;
 pub mod text_looks;
 pub mod thumbs;
 pub mod variable_routes;

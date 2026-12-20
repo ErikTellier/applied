@@ -708,6 +708,23 @@ impl Engine {
         results: &serde_json::Map<String, Value>,
         before: &str,
     ) -> Option<(Arc<str>, String)> {
+        let (pieces, typed) = self.pieces(id, results)?;
+
+        Some((
+            crate::formulas_set::set_text(&format!("{before}{pieces}"), self.comma),
+            format!("{}{typed}", if before.is_empty() { "= " } else { before }),
+        ))
+    }
+
+    /// pieces
+    ///
+    /// Args:    id, results: as set_line's
+    /// Returns: its formula to lay out, what it reads written as pieces, and as a person types it, on one line
+    pub fn pieces(
+        &self,
+        id: i64,
+        results: &serde_json::Map<String, Value>,
+    ) -> Option<(String, String)> {
         // What it reads goes whole, whatever its name is made of; on paper a name's page is left out
         let pieces = self.written(id, &|read, _| {
             applied_formulas::lex::piece(read, &self.called(read, results))
@@ -717,14 +734,7 @@ impl Engine {
             None => self.spell(read, place),
         })?;
 
-        Some((
-            crate::formulas_set::set_text(&format!("{before}{pieces}"), self.comma),
-            format!(
-                "{}{}",
-                if before.is_empty() { "= " } else { before },
-                typed.replace('\n', " ")
-            ),
-        ))
+        Some((pieces, typed.replace('\n', " ")))
     }
 
     /// Whether a line is a formula only written.
@@ -1100,15 +1110,27 @@ impl Engine {
     /// titled
     ///
     /// Args:    id: the line typed, one of none for a new one; input: what is typed in a block; place:
-    ///          where it is
+    ///          where it is; words: whether it is among the words of a text, where "Q = V * S" names
+    ///          it though another page has a Q
     /// Returns: the name "Area = 12 * 3" gives, and what comes after it; nothing when its left side is
     ///          another line, as it is then a test, or is more than a name
-    pub fn titled(&self, id: i64, input: &str, place: &Place) -> Option<(String, String)> {
+    pub fn titled(
+        &self,
+        id: i64,
+        input: &str,
+        place: &Place,
+        words: bool,
+    ) -> Option<(String, String)> {
         let typed = input.trim();
         let (name, rest) = read_line_text(typed.strip_prefix('=').unwrap_or(typed));
         let name = name?;
         let other = match bind_typed(&name, &self.names, place, true) {
-            Ok(formula) => formula.root != Node::Ref(Ref::Id(id)),
+            Ok(formula) => match formula.root {
+                Node::Ref(Ref::Id(read)) => {
+                    read != id && !(words && self.place_of(read).page != place.page)
+                }
+                _ => true,
+            },
             Err(_) => false,
         };
 
@@ -1120,7 +1142,8 @@ impl Engine {
     /// Args:    lines: `[{ id, input }]`, values or formulas being typed or dragged, with the `unit` of the
     ///          result and `loose` when they change too; `{ id, input, page }`
     ///          for one not made yet, under an id of the caller's that is no line's, read from the page
-    ///          of that title; `block: true` for one typed in a block, where "Area = 12 * 3" gives a name
+    ///          of that title; `block: true` for one typed in a block, where "Area = 12 * 3" gives a name, `words: true`
+    ///          for one among the words of a text;
     ///          shown: the lines some block shows; holds: the values of a section or a frame
     /// Returns: the results of the lines given and of those they change; nothing is written
     pub fn trial(
@@ -1161,7 +1184,7 @@ impl Engine {
             }
 
             let titled = (entry.get("block") == Some(&json!(true)))
-                .then(|| self.titled(id, input, &place))
+                .then(|| self.titled(id, input, &place, entry.get("words") == Some(&json!(true))))
                 .flatten();
             let read = titled.map_or_else(|| input.to_owned(), |(_, rest)| format!("= {rest}"));
             let typed = read.trim_start().strip_prefix('=').unwrap_or(&read);
@@ -1173,6 +1196,8 @@ impl Engine {
                     // One a person made only written stays so while it is changed
                     matches!(read_input(&read), Input::Formula(_))
                         && (only(typed)
+                            || (entry.get("words") == Some(&json!(true))
+                                && crate::text_formulas::unmade(typed, &self.names, &place))
                             || (self.only_written(id)
                                 && self.typed_text(id).is_some_and(|was| !only(&was))))
                 }

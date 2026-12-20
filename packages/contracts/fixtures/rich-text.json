@@ -885,6 +885,57 @@
     "plain": "Q = 2"
   },
   {
+    "name": "a formula among the words",
+    "text": "so Qa_b = 2, then Qa_b = 2",
+    "lines": [
+      {
+        "kind": 0,
+        "bold": false,
+        "underline": false,
+        "strike": false,
+        "italic": false,
+        "mono": false,
+        "text": "so Qa_b = 2, then Qa_b = 2"
+      }
+    ],
+    "written": "so Qa_b = 2, then Qa_b = 2",
+    "plain": "so a_b = 2, then a_b = 2"
+  },
+  {
+    "name": "a formula in a bold bullet",
+    "text": "- **Qa_b = 2**",
+    "lines": [
+      {
+        "kind": 2,
+        "bold": true,
+        "underline": false,
+        "strike": false,
+        "italic": false,
+        "mono": false,
+        "text": "Qa_b = 2"
+      }
+    ],
+    "written": "- **Qa_b = 2**",
+    "plain": "a_b = 2"
+  },
+  {
+    "name": "a formula that is not whole",
+    "text": "so Qa_b = 2",
+    "lines": [
+      {
+        "kind": 0,
+        "bold": false,
+        "underline": false,
+        "strike": false,
+        "italic": false,
+        "mono": false,
+        "text": "so Qa_b = 2"
+      }
+    ],
+    "written": "so Qa_b = 2",
+    "plain": "so Qa_b = 2"
+  },
+  {
     "name": "a block named as a wrapper is",
     "text": "_x_\n",
     "lines": [

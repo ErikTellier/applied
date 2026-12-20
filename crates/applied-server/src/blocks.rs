@@ -20,7 +20,7 @@ use applied_contracts::brick::{
 use applied_contracts::change::{BoardChange, BrickPatch};
 use applied_contracts::look::NO_LOOK;
 use applied_contracts::rich_text::{
-    LINE_FORMULA, LINE_NAME, LINE_RESULT, LINE_SET, RichLine, SET_MARK, tone, write_lines,
+    LINE_FORMULA, LINE_NAME, LINE_RESULT, LINE_SET, RUN_MARK, RichLine, SET_MARK, tone, write_lines,
 };
 use applied_formulas::parse::Ref;
 use applied_formulas::{Formula, Place};
@@ -81,7 +81,7 @@ pub fn any(connection: &Connection) -> Result<bool, DbError> {
     Ok(connection
         .prepare_cached(
             "SELECT EXISTS (SELECT 1 FROM brick_formula) OR EXISTS (SELECT 1 FROM brick_test)
-                 OR EXISTS (SELECT 1 FROM arrow_formula)",
+                 OR EXISTS (SELECT 1 FROM arrow_formula) OR EXISTS (SELECT 1 FROM text_formula)",
         )?
         .query_row([], |row| row.get(0))?)
 }
@@ -560,7 +560,7 @@ pub fn write_blocks(connection: &Connection, engine: &Engine) -> Result<i64, DbE
         seq = log_as_it_is(connection, brick)?;
     }
 
-    Ok(seq)
+    Ok(seq.max(crate::text_formulas::write_runs(connection, engine)?))
 }
 
 // The text of a box read as a person wrote it, once something else than its text changed its value
@@ -622,7 +622,7 @@ pub fn page_title(connection: &Connection, page: i64) -> Result<String, DbError>
 /// Returns: the lines some block shows, alone or in its copy of a calculation: a change of ten thousand
 ///          looks for the blocks of those alone
 pub fn shown_lines(connection: &Connection) -> Result<HashSet<i64>, DbError> {
-    Ok(connection
+    let mut lines: HashSet<i64> = connection
         .prepare_cached(
             "SELECT line FROM brick_formula WHERE section IS NULL AND line IS NOT NULL
              UNION ALL
@@ -631,7 +631,11 @@ pub fn shown_lines(connection: &Connection) -> Result<HashSet<i64>, DbError> {
                WHERE brick_formula.section IS NOT NULL",
         )?
         .query_map([], |row| row.get(0))?
-        .collect::<Result<_, _>>()?)
+        .collect::<Result<_, _>>()?;
+    let texts = crate::text_formulas::places(connection)?;
+    lines.extend(texts.iter().map(|(line, _)| *line));
+
+    Ok(lines)
 }
 
 /// faces
@@ -717,6 +721,9 @@ pub fn faces(
             }
         }
     }
+
+    // And the texts with one of them among their words
+    found.extend(crate::text_formulas::faces(connection, engine, results)?);
 
     Ok(found)
 }
@@ -1421,7 +1428,7 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
                     section: None,
                 };
                 let line = row.as_ref().map_or(0, |(line, _, _)| *line);
-                Engine::load(connection)?.titled(line, input, &place)
+                Engine::load(connection)?.titled(line, input, &place, false)
             }
             _ => None,
         };
@@ -1524,6 +1531,9 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
     // Writes what each block shows too
     set_variables(connection, &json!({ "variables": lines }))
         .map_err(|error| refused(plain_words(&error.to_string())))?;
+
+    // A text made a formula, or given back, may hold others among its words
+    crate::text_formulas::sync(connection)?;
 
     for brick in grown {
         fit(connection, brick)?;
@@ -1791,6 +1801,13 @@ pub fn after_batch(
         .filter_map(|(reference, id)| Some((*parts.arrows.get(reference)?, *id)))
         .collect();
     touched |= copy_blocks(connection, &pairs, &arrows)?;
+    // The formulas among the words follow their texts
+    let before = crate::agents::journal::change_counter(connection)?;
+
+    if crate::text_formulas::sync(connection)? && !touched {
+        let seq = crate::agents::journal::change_counter(connection)?;
+        return Ok((seq > before).then_some(seq));
+    }
 
     if touched {
         let (_, seq) = crate::lines::recalculate(connection)?;
@@ -1807,7 +1824,17 @@ pub fn after_batch(
         )?
         .query_row([], |row| row.get(0))?;
 
-    if !follows {
+    // A page saves the text it has, whose formulas may be older than their results
+    let runs = changes.iter().any(|change| {
+        let text = match change {
+            BoardChange::UpdateBrick { fields, .. } => fields.text.as_deref(),
+            BoardChange::CreateBrick { brick, .. } => Some(brick.text.as_str()),
+            _ => None,
+        };
+        text.is_some_and(|text| text.contains(RUN_MARK))
+    });
+
+    if !follows && !runs {
         return Ok(None);
     }
 
@@ -2051,7 +2078,8 @@ pub fn read_instead(stored: &str, lines: &HashMap<i64, i64>) -> Option<String> {
 /// add_places
 ///
 /// Args:    connection; variables: the lines as the description gives them
-/// Returns: once each line says the blocks that show it (`blocks: [{ brick, shown, own }]`) and the
+/// Returns: once each line says the blocks that show it (`blocks: [{ brick, shown, own }]`), the texts that
+///          hold it among their words (`texts: [{ brick, run, shown }]`) and the
 ///          objects a test watches (`watches: [ids]`); a line with none says nothing
 pub fn add_places(connection: &Connection, variables: &mut [Value]) -> Result<(), DbError> {
     if !any(connection)? {
@@ -2082,6 +2110,12 @@ pub fn add_places(connection: &Connection, variables: &mut [Value]) -> Result<()
                     "plain": row.get::<_, bool>(4)?,
                 }),
             );
+        }
+    }
+
+    for (line, place) in crate::text_formulas::places(connection)? {
+        if let Some(&at) = places.get(&line) {
+            push_to(&mut variables[at], "texts", place);
         }
     }
 
