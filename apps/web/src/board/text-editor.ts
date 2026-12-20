@@ -831,6 +831,7 @@ export class TextEditor {
 
     this.field = undefined;
     this.key = undefined;
+    this.early = undefined;
     const focused = document.activeElement === field;
     this.unlisten(field);
     this.among = false;
@@ -875,8 +876,8 @@ export class TextEditor {
     }
   };
 
-  // Whether Enter ended a formula typed before the blocks' code came
-  private ended = false;
+  // A formula typed before the blocks' code came: whether Enter ended it since, and F2 opened it again
+  private early: { ended: boolean; again: boolean } | undefined;
 
   // "=" typed first: the block's editor takes the text, the field gone; `'=` is a text's "="
   private calculates(field: TextField): boolean {
@@ -905,8 +906,13 @@ export class TextEditor {
     // Typed faster than the editor's code came: a text until then, taken as it stands at that time
     if (!blocks.ready) {
       const was = this.last;
-      this.ended = false;
+      const early = { ended: false, again: false };
+      this.early = early;
       void blocks.prepare().then(() => {
+        if (this.early === early) {
+          this.early = undefined;
+        }
+
         const typed = field.value.slice(titleLine(field.value).length);
 
         if (blocks.ready && this.field === field && typed.startsWith('=')) {
@@ -917,8 +923,12 @@ export class TextEditor {
 
           this.calculate(key, typed);
 
-          if (this.ended) {
+          if (early.ended) {
             blocks.finish();
+          }
+
+          if (early.again) {
+            this.selection.open(key);
           }
         }
       });
@@ -991,15 +1001,17 @@ export class TextEditor {
 
     const field = this.field;
 
-    // A formula typed faster than the blocks' code came: ended once it is there
+    // A formula typed faster than the blocks' code came: ended, then opened again, once it is there
+    const { early } = this;
+
     if (
-      event.key === 'Enter' &&
+      early &&
       field?.value.slice(titleLine(field.value).length).startsWith('=') === true &&
-      !this.last.slice(titleLine(this.last).length).startsWith('=') &&
-      this.blocks()?.ready === false
+      (event.key === 'Enter' || (early.ended && event.key === 'F2'))
     ) {
       event.preventDefault();
-      this.ended = true;
+      early.ended = true;
+      early.again = event.key === 'F2';
       return;
     }
 
