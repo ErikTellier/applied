@@ -1445,13 +1445,12 @@ export class Selection {
       return;
     }
 
-    // A frame taken at the level of the clicks that holds the brick deeper: one level in, the next
-    // object there selected (docs/specs/variables-and-prefabs.md, item 1)
-    const level = isArrowKey(key) ? key : this.levelOf(key);
+    // A frame taken at the level of the clicks that holds the brick deeper: in at once, however many
+    // frames hold it, the brick itself selected (docs/specs/page-cards-names.md, item 8)
+    const frame = isArrowKey(key) ? undefined : this.editor.frameOf?.(key);
 
-    if (level !== key) {
-      this.inside = level;
-      this.enter(level, [this.levelOf(key)]);
+    if (frame !== undefined && this.levelOf(key) !== key) {
+      this.enter(frame, [key]);
       return;
     }
 

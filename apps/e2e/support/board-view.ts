@@ -51,7 +51,7 @@ export async function pressBoardCorner(page: Page): Promise<void> {
 }
 
 // The zoom of a wheel with Ctrl: e^(0.002 × px), as board-controls.ts
-const WHEEL_ZOOM_PER_PIXEL = 0.002;
+export const WHEEL_ZOOM_PER_PIXEL = 0.002;
 
 /**
  * zoomWheel
@@ -213,7 +213,7 @@ export async function viewAt(
 }
 
 // The overlay's figures once a move has settled: the same on two reads past one refresh
-async function settledStats(page: Page, before: BoardStats): Promise<BoardStats> {
+export async function settledStats(page: Page, before: BoardStats): Promise<BoardStats> {
   let last = before;
 
   await expect

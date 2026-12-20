@@ -3,7 +3,7 @@
 import type { ReactElement, ReactNode } from 'react';
 
 // An icon of `view` units drawn at `size` pixels, its strokes in the current colour
-function Icon({
+export function Icon({
   size = 20,
   view = 20,
   width = 1.5,
@@ -276,17 +276,6 @@ export const NewProjectIcon = (): ReactElement => (
   </Icon>
 );
 
-// A drone, the product of the example project: Open the example
-export const ExampleIcon = (): ReactElement => (
-  <Icon>
-    <path d="M8 8h4v4H8zM8 8L5 5M12 8l3-3M8 12l-3 3M12 12l3 3" />
-    <circle cx="5" cy="5" r="2" />
-    <circle cx="15" cy="5" r="2" />
-    <circle cx="5" cy="15" r="2" />
-    <circle cx="15" cy="15" r="2" />
-  </Icon>
-);
-
 // An open folder: Open project
 export const OpenProjectIcon = (): ReactElement => (
   <Icon>
@@ -300,23 +289,6 @@ export const SaveCopyIcon = (): ReactElement => (
   <Icon>
     <path d="M7 5.5h8.5v12H7z" />
     <path d="M4.5 14.5v-12H13" />
-  </Icon>
-);
-
-// A flag on a pole: a version of the project saved (docs/specs/variables-and-prefabs.md, step 6)
-export const SaveVersionIcon = (): ReactElement => (
-  <Icon>
-    <path d="M5.5 17.5v-14" />
-    <path d="M5.5 4h9l-2 3 2 3h-9" />
-  </Icon>
-);
-
-// A clock turned back: the project's versions, gone back to
-export const VersionsIcon = (): ReactElement => (
-  <Icon>
-    <path d="M3.8 10a6.2 6.2 0 1 0 1.9-4.5" />
-    <path d="M3.5 3.5v3h3" />
-    <path d="M10 6.8V10l2.2 1.6" />
   </Icon>
 );
 

@@ -3,7 +3,8 @@
 // on the title takes the card, a double click goes in to the title, Shift+Enter goes back out, and
 // Ctrl and a click take the title at once; the menu's "Select layer" lists the three, the front
 // first; Alt and a drag copies a box, the original staying, one undo taking the copy back. The test
-// works left of the board, where it is empty, and deletes what it made.
+// works left of the board, where it is empty, and deletes what it made. An object held by a frame within
+// the card is reached by one double click and dragged at once (docs/specs/page-cards-names.md, item 8).
 import { SHAPE_FRAME } from '@applied/contracts/brick';
 import { expect, test } from '@playwright/test';
 import { query, savedChanges, viewAt } from '../support/board-view.js';
@@ -78,6 +79,39 @@ test('takes the outer object first, goes in and out, and copies by Alt and a dra
     await page.keyboard.press('Control+z');
     await savedChanges(page);
     await expect.poll(async () => (await copies()).length).toBe(1);
+  } finally {
+    await remove(page, made);
+  }
+});
+
+test('reaches an object two frames deep by one double click, then drags it', async ({ page }) => {
+  const corner = await emptyCorner();
+  const ids = await create(page, [
+    brick(corner.x, corner.y, 600, 500, 'Screen', SHAPE_FRAME),
+    brick(corner.x + 50, corner.y + 60, 400, 300, 'Card', SHAPE_FRAME),
+    brick(corner.x + 80, corner.y + 100, 340, 200, 'Row', SHAPE_FRAME),
+    brick(corner.x + 100, corner.y + 120, 160, 60, 'Deep'),
+  ]);
+  const made = [...ids.values()];
+
+  try {
+    const screen = await viewAt(page, corner.x + 300, corner.y + 250);
+    const deep = onScreen(screen, corner.x + 150, corner.y + 150);
+    await page.mouse.dblclick(deep.x, deep.y);
+    await expect(inspector(page).getByRole('heading', { name: 'Deep', exact: true })).toBeVisible();
+
+    await page.mouse.down();
+    await page.mouse.move(deep.x + 60, deep.y + 70, { steps: 8 });
+    await page.mouse.up();
+    await savedChanges(page);
+
+    const placeOf = async (text: string): Promise<{ x: number; y: number } | undefined> =>
+      (await query<{ x: number; y: number }>('SELECT x, y FROM brick WHERE text = ?1', [text]))[0];
+    await expect
+      .poll(async () => ((await placeOf('Deep'))?.x ?? 0) - corner.x)
+      .toBeGreaterThan(140);
+    expect(await placeOf('Row')).toEqual({ x: corner.x + 80, y: corner.y + 100 });
+    expect(await placeOf('Card')).toEqual({ x: corner.x + 50, y: corner.y + 60 });
   } finally {
     await remove(page, made);
   }

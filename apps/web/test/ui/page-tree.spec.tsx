@@ -5,7 +5,7 @@
 // whiteboard whose title is then ready to type, or a folder; the folder's menu; and the
 // project's menu (rename in place, the desktop's commands, Agents, About).
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Notebook, NotebookPage } from '../../src/api/notebook.js';
 import { movePage, withPage } from '../../src/board/notebook.js';
 import { PageTree, type PageTreeHandlers } from '../../src/ui/shell/page-tree.js';
@@ -20,7 +20,7 @@ import {
   treeRows,
   type TreeRow,
 } from '../../src/ui/shell/page-tree-rows.js';
-import { ProjectMenu } from '../../src/ui/shell/project-menu.js';
+import { loadProjectMenu, ProjectMenu } from '../../src/ui/shell/project-menu.js';
 
 afterEach(() => {
   cleanup();
@@ -372,6 +372,9 @@ describe('the page tree', () => {
 });
 
 describe('the project’s menu', () => {
+  // As the page does once the board is shown
+  beforeAll(loadProjectMenu);
+
   it('renames in place, and greys the desktop’s commands in a browser', () => {
     const onRename = vi.fn(() => Promise.resolve());
     const onAgents = vi.fn();

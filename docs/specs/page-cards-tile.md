@@ -4,7 +4,8 @@
 
 Built (2026-12-14). Approved the same day, as revised: a card becomes a brick type of its own and
 is added by dragging a page from the tree. Design chosen: A, "Tinted tile" (design canvas "Page
-cards without preview", `.design/cards/`). Its differences are in "As built".
+cards without preview", `.design/cards/`). Its differences are in "As built". The tile's layout and its page types are
+since 2026-12-20 those of `page-cards-names.md`.
 
 ## Depends on
 

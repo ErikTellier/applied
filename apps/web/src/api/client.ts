@@ -160,7 +160,7 @@ export interface PageThumb {
  * Usage:  a frame made into a diagram, as the description lists it (docs/specs/portals.md): its
  * inside's id, its frame's brick id and box (in the units of the level holding it), its title and
  * fill, the inside holding it (0, the board), how many objects it holds (all levels below
- * counted), its contents' bounds in its region (null when empty), and its thumbnail's revision
+ * counted) and how many the page itself holds (absent from an older API), its contents' bounds in its region (null when empty), and its thumbnail's revision
  * and size (null until baked).
  */
 export interface PortalPlace {
@@ -174,6 +174,7 @@ export interface PortalPlace {
   fill: number;
   parent: number;
   count: number;
+  own?: number;
   bounds: Rect | null;
   thumb: { rev: number; width: number; height: number } | null;
 }
@@ -630,6 +631,7 @@ function isPortal(value: unknown): boolean {
   return (
     ['inside', 'frame', 'fill', 'parent', 'count'].every((field) => isInteger(value[field])) &&
     ['x', 'y', 'width', 'height'].every((field) => Number.isFinite(value[field])) &&
+    (value['own'] === undefined || isInteger(value['own'])) &&
     typeof value['title'] === 'string' &&
     (bounds === null ||
       (isRecord(bounds) &&
