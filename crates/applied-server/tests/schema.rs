@@ -10,7 +10,7 @@
 // once more, every brick there centred (docs/specs/free-text.md). Then the server's start: a new file migrated
 // and given an empty board, a file opened again kept as it was.
 
-mod common;
+use crate::common;
 
 use applied_contracts::change::parse_changes;
 use applied_server::changes::save_changes;
@@ -18,7 +18,7 @@ use applied_server::db::{MIGRATIONS, board_version, migrate, migrate_with};
 use applied_server::http::App;
 use applied_server::seed::generate_bricks;
 use applied_server::store::{ensure_board, replace_bricks};
-use common::{TempBoard, describe, serve};
+use common::{TempBoard, describe, serve, serve_new_file};
 use rusqlite::Connection;
 use serde_json::json;
 
@@ -339,7 +339,8 @@ fn starts_on_a_new_file_migrated_with_an_empty_board_and_keeps_it_when_opened_ag
     let board = TempBoard::new();
     let mut first = None;
 
-    serve(&board, async |app| {
+    // On no file at all: the server makes it and migrates it itself
+    serve_new_file(&board, async |app| {
         let body = describe(&app).await;
         assert_eq!(body["count"], json!(0));
         assert_eq!(body["title"], json!("My notebook"));

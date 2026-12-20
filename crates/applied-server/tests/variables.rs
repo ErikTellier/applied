@@ -5,7 +5,7 @@
 // is Dark; the pages' colours and text styles of before become variables, the bricks drawn in them
 // linked and drawn the same; and the agents' `set_variables`, `read_variables` and "$Name" values.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

@@ -3,7 +3,7 @@
 // lists them in `pageThumbs`, served by the insides' route; a deleted page leaves the list at once
 // and its row at the next bake.
 
-mod common;
+use crate::common;
 
 use applied_contracts::brick::inside_origin;
 use axum::http::StatusCode;

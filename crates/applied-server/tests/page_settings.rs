@@ -3,7 +3,7 @@
 // description, and given back with a deleted page; its thumbnail is painted on its background; the
 // preview atlas is seen through where nothing lies, an opaque one of before baked whole again.
 
-mod common;
+use crate::common;
 
 use applied_contracts::brick::{Paints, inside_origin};
 use applied_contracts::chunk::BOARD_BACKGROUND;

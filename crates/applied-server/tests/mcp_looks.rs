@@ -3,7 +3,7 @@
 // back as it was read without a change, refused by its field and range, and undone to the byte; and
 // what a frame seen through gives the thumbnails.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 

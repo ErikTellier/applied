@@ -4,7 +4,7 @@
 // a float32 no longer holds it there; the board's bounds and its preview pass over it, and
 // deleting the card leaves it.
 
-mod common;
+use crate::common;
 
 use applied_contracts::brick::{SHAPE_CARD, inside_origin};
 use applied_contracts::chunk::{chunk_of, decode_chunk};

@@ -6,7 +6,7 @@
 // deleted leaves its guests' ends as they are, as a brick deleted does: the page frees them in
 // the same batch.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 

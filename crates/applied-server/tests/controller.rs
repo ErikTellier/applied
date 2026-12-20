@@ -7,7 +7,7 @@
 // themselves save and bake alone (common::Alone), and the batch posted
 // through the route is checked to be baked by the baker on its own.
 
-mod common;
+use crate::common;
 
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};

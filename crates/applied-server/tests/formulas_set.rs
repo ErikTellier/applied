@@ -1,7 +1,7 @@
 // Formulas set as on paper on a board (docs/specs/formulas-for-people.md, step 4): those only written, the
 // letters that become values to fill, the lines typed in a formula, and what a trial answers to draw one.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 

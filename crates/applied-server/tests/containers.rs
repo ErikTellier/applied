@@ -3,7 +3,7 @@
 // agents' tools, which put a brick in its frame as a person's gestures do, keep a child over its
 // frame, take one out of a layout (position: "absolute") and answer fast.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 

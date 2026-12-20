@@ -3,7 +3,7 @@
 // into the chunk apart from the text's, Ink (0) told apart from none (null); null gives the border
 // back; a brick with one colour refuses it, and a colour that is not the board's is refused.
 
-mod common;
+use crate::common;
 
 use applied_contracts::chunk::decode_chunk;
 use applied_server::db::{MIGRATIONS, migrate, migrate_with};

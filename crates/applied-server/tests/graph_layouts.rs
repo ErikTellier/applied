@@ -3,7 +3,7 @@
 // keeps it through the changes API, sends it live and bakes it in the frame's chunk; it refuses a
 // seventh mode and a sixteenth bit, as the page does.
 
-mod common;
+use crate::common;
 
 use applied_contracts::brick::SHAPE_FRAME;
 use applied_contracts::chunk::decode_chunk;

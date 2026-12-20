@@ -1,6 +1,6 @@
 // Twenty formulas set as on paper (docs/specs/formulas-for-people.md, item 30), as both sides of the board
 // read them: packages/contracts/fixtures/set-formulas.json, written from the engine's own layout by
-// `APPLIED_FIXTURES=1 cargo test -p applied-server --test set_formulas`. The page's reading is checked by
+// `APPLIED_FIXTURES=1 cargo test -p applied-server set_formulas`. The page's reading is checked by
 // packages/contracts/test/board.set-formula.spec.ts.
 
 use applied_contracts::set_formula::{fit_set, read_set};

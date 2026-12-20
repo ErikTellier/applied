@@ -2,7 +2,7 @@
 // store keeps it with the preset nearest, the live bricks and the baked chunk carry it, a preset's
 // width is stored as that preset, and a preset alone clears it.
 
-mod common;
+use crate::common;
 
 use applied_contracts::brick::Bricks;
 use applied_contracts::chunk::decode_chunk;

@@ -3,7 +3,7 @@
 // and one past the body limit are refused; the levels and the original are cached for good; a
 // brick names a picture the server keeps, or its change is refused, and its chunk carries it.
 
-mod common;
+use crate::common;
 
 use std::io::Cursor;
 use std::sync::Arc;
