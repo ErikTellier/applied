@@ -5,7 +5,7 @@
 // to load again; a version deleted; and an agent, which may save one but neither go back to one nor
 // delete one.
 
-mod common;
+use crate::common;
 
 use std::path::Path;
 use std::sync::Arc;

@@ -1,14 +1,14 @@
 // What the server's integration tests share (ported from apps/api/test/board/*.int-spec.ts): a
-// board file of its own for each test, removed once the test is done; the server on it, its
-// routes driven in memory through tower's `oneshot`, without a socket; and small readers of the
-// database the tests compare with. Each integration test file is its own crate and uses only a
-// part of this module, hence the `dead_code` allowance.
+// board file of its own for each test, removed once the test is done, and started from a copy of
+// one file migrated once per run; the server on it, its routes driven in memory through tower's
+// `oneshot`, without a socket; and small readers of the database the tests compare with. Some
+// helpers serve only tests yet to come, hence the `dead_code` allowance.
 #![allow(dead_code)]
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 
 use applied_contracts::arrow::ArrowFields;
 use applied_contracts::brick::{Bricks, angle_step, groups_from_blob};
@@ -29,6 +29,35 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+// The bytes of a board file just migrated, made once per run by the server's own `migrate`. Every
+// test used to migrate a new file of its own: about 180 ms each, mostly the file system's (its
+// writes and the antivirus's look at each new file), which side by side barely went faster than
+// in turn. A copy of these bytes is one write. What `migrate` makes of a new file is still checked
+// through `serve_new_file`.
+static MIGRATED: LazyLock<Vec<u8>> = LazyLock::new(|| {
+    let board = TempBoard::new();
+    let mut connection = board.connect();
+    migrate(&mut connection).expect("migrate");
+
+    file_bytes(&board, connection)
+});
+
+/// file_bytes
+///
+/// Args:    board: a test's file; connection: the last one open on it, closed here
+/// Returns: the file's bytes, the whole board in them
+/// Purpose: what a test made once (a file migrated, a gallery seeded) given to others as a copy,
+/// through `TempBoard::copy_of`
+pub fn file_bytes(board: &TempBoard, connection: Connection) -> Vec<u8> {
+    // Everything in the main file, the WAL emptied, so that the file alone is the board
+    connection
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+        .expect("checkpoint");
+    drop(connection);
+
+    std::fs::read(&board.path).expect("the board's file")
+}
 
 /// TempBoard
 ///
@@ -81,9 +110,31 @@ impl TempBoard {
     ///
     /// Returns: a connection with the server's settings, the file migrated
     pub fn migrated(&self) -> Connection {
+        self.place_migrated();
         let mut connection = self.connect();
         migrate(&mut connection).expect("migrate");
         connection
+    }
+
+    /// copy_of
+    ///
+    /// Args:    bytes: a board file's, from `file_bytes`
+    /// Returns: a file of the test's own holding them
+    pub fn copy_of(bytes: &[u8]) -> Self {
+        let board = Self::new();
+        std::fs::write(&board.path, bytes).expect("the copy");
+
+        board
+    }
+
+    /// place_migrated
+    ///
+    /// Purpose: a file not yet created starts as a copy of the run's migrated file (`MIGRATED`);
+    /// one already there, made by the test itself, is left as it is
+    pub fn place_migrated(&self) {
+        if !self.path.exists() {
+            std::fs::write(&self.path, MIGRATED.as_slice()).expect("the migrated copy");
+        }
     }
 }
 
@@ -109,11 +160,31 @@ pub fn serve(board: &TempBoard, test: impl AsyncFnOnce(Arc<App>)) {
     serve_with(board, None, test);
 }
 
+/// serve_new_file
+///
+/// Args:    board: a file not yet created; test: as `serve`
+/// Returns: as `serve`
+/// Purpose: the server started on no file at all, which it creates and migrates itself, rather
+/// than on a copy of the run's migrated file as `serve` does
+pub fn serve_new_file(board: &TempBoard, test: impl AsyncFnOnce(Arc<App>)) {
+    run_server(board, None, test);
+}
+
 /// serve_with
 ///
 /// Args:    board: the file; desktop: the app around the server, if any; test: as `serve`
 /// Returns: as `serve`
 pub fn serve_with(
+    board: &TempBoard,
+    desktop: Option<Arc<dyn applied_server::project::Desktop>>,
+    test: impl AsyncFnOnce(Arc<App>),
+) {
+    board.place_migrated();
+    run_server(board, desktop, test);
+}
+
+// The server on the file as it is, on a runtime of the test's own (see `serve`)
+fn run_server(
     board: &TempBoard,
     desktop: Option<Arc<dyn applied_server::project::Desktop>>,
     test: impl AsyncFnOnce(Arc<App>),

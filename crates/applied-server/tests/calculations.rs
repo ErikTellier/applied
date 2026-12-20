@@ -2,7 +2,7 @@
 // factory of the spec's use case, "Machine" written once and placed as blocks whose arrows carry the flows;
 // what a change of the calculation does to its copies, and what a deletion, a copy and their undo do.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 

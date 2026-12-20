@@ -2,7 +2,7 @@
 // formula, boxes without a title and two with the same, a frame and a section taken whole, what an arrow
 // brings, units that never stop a formula, and numbers written with the PC's comma.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 

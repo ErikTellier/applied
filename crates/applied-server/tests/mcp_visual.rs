@@ -4,7 +4,7 @@
 // architecture of icons, a palette and a background), the page's style and pictures, and each step
 // undone to the byte.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 

@@ -19,6 +19,10 @@ export default defineConfig({
   ssr: { resolve: { conditions: ['@applied/source', ...defaultServerConditions] } },
   test: {
     globals: true,
+    // One worker per file spent ~1.3 s starting 128 times (35 s against 8 s with workers reused).
+    // The files share no module state: all tests pass either way, and a leak between files would
+    // show here first. The tests that set a global restore it.
+    isolate: false,
     // A busy PC is the normal condition: a panel's test takes 1 s alone, and went past the 5 s
     // given by default while the rest was built beside it
     testTimeout: 20_000,

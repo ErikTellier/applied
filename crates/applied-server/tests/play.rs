@@ -2,7 +2,7 @@
 // written, read back with their target's box and page, refused when they lead nowhere, broken once
 // their target is deleted; the screen a page's Play starts from; a board with none pays nothing.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 

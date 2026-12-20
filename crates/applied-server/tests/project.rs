@@ -8,7 +8,7 @@
 // is kept among its versions before it is brought up to date, once, and that version can be looked at and gone
 // back to without its file changing.
 
-mod common;
+use crate::common;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};

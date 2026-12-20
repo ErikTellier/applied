@@ -3,7 +3,7 @@
 // placed by edit_whiteboard and draw_diagram with their texts, hidden bricks and variant, a change
 // of the original carried to them, and read_whiteboard giving a copy as one object unless opened.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 

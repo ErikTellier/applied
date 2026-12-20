@@ -5,7 +5,7 @@
 // log emptied, an arrow's label kept through it (docs/specs/arrow-text.md); a bad arrow refused,
 // nothing written; the seed's arrows stored and baked.
 
-mod common;
+use crate::common;
 
 use std::sync::{Arc, LazyLock};
 

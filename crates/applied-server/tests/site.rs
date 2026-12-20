@@ -2,7 +2,7 @@
 // hashed assets kept for good and a missing one a 404; and, in the desktop app, the guard that
 // answers the window alone: its token set as a cookie by /open, the Host checked.
 
-mod common;
+use crate::common;
 
 use std::path::PathBuf;
 

@@ -34,7 +34,8 @@ database server, no Docker. The development board is `boards/dev.db`.
 | Need                                            | Command                                              | Time                |
 | ----------------------------------------------- | ---------------------------------------------------- | ------------------- |
 | Run the app                                     | `pnpm dev` (front http://localhost:4311, API :4310)  | ~15 s               |
-| Fast feedback after a change                    | `pnpm check` (prettier, typecheck, lint, unit tests) | ~15 s, <1 s cached  |
+| Verdict after each edit, in one line            | `pnpm quick` (the sides of the last edit or commit)  | ~5 s front          |
+| Gate before a commit                            | `pnpm check` (prettier, typecheck, lint, unit tests) | ~15 s, <1 s cached  |
 | Everything before a commit                      | `pnpm check:full` (check + e2e)                      | ~75 s               |
 | E2E, all                                        | `pnpm test:e2e`                                      | ~70 s               |
 | E2E, only specs touched by uncommitted changes  | `pnpm test:e2e:changed`                              | less                |
@@ -56,7 +57,9 @@ database server, no Docker. The development board is `boards/dev.db`.
   code changed (`applied-server gallery`, `src/gallery.rs`). The page reloads on the new board, so
   the gallery shown is always the latest; edits made on it last until its code changes.
 - The server's integration tests are `cargo test` (`crates/applied-server/tests/`), each on a
-  temporary SQLite file: `pnpm check` runs them.
+  temporary SQLite file: `pnpm check` runs them. They are one program, `tests/main.rs`, where each
+  file is a module (a new file is declared there); one file's tests: `cargo test -p
+applied-server site::`.
 - The e2e suite runs on `E2E_WORKERS` workers (default 6). Each worker has its own stand: the
   Rust server (`crates/applied-server`) on port `E2E_FIRST_PORT` + i (4340 by default; a worktree
   running its suite at the same time sets another range in its `.env`), serving the built front and the API,
@@ -85,7 +88,11 @@ database server, no Docker. The development board is `boards/dev.db`.
 
 ## Verifying a change
 
-1. After each edit, run `pnpm check`.
+1. After each edit, run `pnpm quick`: it runs only the sides of the uncommitted changes, or of the last
+   commit when there are none (front: types, oxlint, related tests; server: fmt, clippy, tests), prints one line when it passes and the first
+   failures (file and line) when not, and says what it did not run. `pnpm quick --since dev`
+   verifies the whole branch. A hook also runs oxlint on each file written and shows
+   its errors. Before a commit, `pnpm check`.
 2. For an engine, UI or API change, look at it in the running app. The project skill `run`
    (`.claude/skills/run/SKILL.md`) says how to start it, drive it and read its stats.
 3. Before committing, run `pnpm check:full`. For a change on a hot path (rendering, selection,

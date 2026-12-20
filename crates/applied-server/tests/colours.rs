@@ -2,7 +2,7 @@
 // a batch may name a brick's fill or colour by its hex, and the description lists them. An id the
 // board does not hold is refused, and an arrow keeps the theme's colours.
 
-mod common;
+use crate::common;
 
 use applied_contracts::brick::Bricks;
 use common::{TempBoard, describe, plain, post_changes, send_json, serve};

@@ -3,11 +3,13 @@
 // again, any other is never touched. Complete: whatever the agents' tools know, a shape, an arrow
 // head, an effect, a layout, a transition of Play, a font, is on one of its check sheets, so that a
 // feature added later cannot be forgotten. Sound: no text cut by its box, no fault but those shown
-// on purpose, every page reached from Welcome by cards, nothing shown twice.
+// on purpose, every page reached from Welcome by cards, nothing shown twice. The gallery is seeded
+// once per run and each test reads a copy, but where seeding again is what is checked.
 
-mod common;
+use crate::common;
 
 use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
 
 use applied_contracts::brick::{FONT_FAMILIES, SHAPE_ICON, text_size_code};
 use applied_server::agents::board::{
@@ -26,9 +28,24 @@ use applied_server::play::{ACTIONS, EVENTS, TRANSITIONS, read_play};
 use applied_server::seed::generate_bricks;
 use applied_server::store::write_title;
 use applied_server::variables::lines_json;
-use common::{TempBoard, counts};
+use common::{TempBoard, counts, file_bytes};
 use rusqlite::Connection;
 use serde_json::{Value, json};
+
+// The file of a board seeded with the gallery by `seed_gallery`, once per run: a seed takes over a
+// second, and six tests read one
+static SEEDED: LazyLock<Vec<u8>> = LazyLock::new(|| {
+    let board = TempBoard::new();
+    let mut connection = board.migrated();
+    seed_gallery(&mut connection, &mut |_, _| {}).expect("seeded");
+
+    file_bytes(&board, connection)
+});
+
+// A board of the test's own holding the gallery as `seed_gallery` makes it
+fn seeded() -> TempBoard {
+    TempBoard::copy_of(&SEEDED)
+}
 
 // The fingerprint a board keeps, if any
 fn kept(connection: &Connection) -> Option<i64> {
@@ -50,9 +67,8 @@ fn title(connection: &Connection) -> String {
 
 #[test]
 fn leaves_the_latest_gallery_as_it_is_with_the_edits_made_on_it() {
-    let board = TempBoard::new();
+    let board = seeded();
     let mut connection = board.migrated();
-    seed_gallery(&mut connection, &mut |_, _| {}).expect("seed");
     assert_eq!(kept(&connection), Some(fingerprint()));
     assert_eq!(title(&connection), GALLERY_TITLE);
 
@@ -94,10 +110,8 @@ fn seeds_an_older_gallery_again() {
         })
         .collect()
     };
-    let fresh = TempBoard::new();
-    let mut fresh = fresh.migrated();
-    seed_gallery(&mut fresh, &mut |_, _| {}).expect("seeded");
-    let fresh = held(&fresh);
+    let fresh = seeded();
+    let fresh = held(&fresh.migrated());
 
     // Seeded by older code: another fingerprint
     let board = TempBoard::seeded(&generate_bricks(40, 1), &[]);
@@ -148,9 +162,8 @@ fn never_touches_a_board_that_is_not_the_gallery() {
     assert_eq!(counts(&connection).0, 40);
 
     // A random board seeded over the gallery is no longer the gallery
-    let board = TempBoard::new();
+    let board = seeded();
     let mut connection = board.migrated();
-    seed_gallery(&mut connection, &mut |_, _| {}).expect("seed");
     write_title(&connection, "Mine").expect("title");
     forget_gallery(&connection).expect("forget");
     assert!(matches!(
@@ -159,10 +172,9 @@ fn never_touches_a_board_that_is_not_the_gallery() {
     ));
 }
 
-// The gallery seeded on a board, with a view of which page each brick is on
+// A board holding the gallery opened, with a view of which page each brick is on
 fn gallery_on(board: &TempBoard) -> Connection {
-    let mut connection = board.migrated();
-    seed_gallery(&mut connection, &mut |_, _| {}).expect("seeded");
+    let connection = board.migrated();
     connection
         .execute_batch(
             "CREATE TEMP VIEW on_page AS SELECT b.*, p.id AS page FROM (SELECT *, (CASE WHEN x < 1073741824.0 OR y < 1073741824.0 THEN 0
@@ -234,7 +246,7 @@ fn count(connection: &Connection, sql: &str) -> i64 {
 
 #[test]
 fn shows_on_its_sheets_all_that_the_agents_tools_know() {
-    let board = TempBoard::new();
+    let board = seeded();
     let connection = gallery_on(&board);
     let sheets: Vec<Page> = pages(&connection)
         .into_iter()
@@ -336,7 +348,7 @@ const CUT_ON_PURPOSE: &str = "Texts";
 
 #[test]
 fn cuts_no_text_and_shows_no_fault_but_on_purpose() {
-    let board = TempBoard::new();
+    let board = seeded();
     let connection = gallery_on(&board);
     let pages = pages(&connection);
     let title = |id: i64| {
@@ -403,7 +415,7 @@ fn cuts_no_text_and_shows_no_fault_but_on_purpose() {
 
 #[test]
 fn goes_from_welcome_to_every_page_by_cards_and_shows_nothing_twice() {
-    let board = TempBoard::new();
+    let board = seeded();
     let connection = gallery_on(&board);
     let pages = pages(&connection);
     assert_eq!(pages[0].title, "Welcome");

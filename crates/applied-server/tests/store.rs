@@ -5,7 +5,7 @@
 // the same arguments; a failure leaves the previous board as it was. Then the description read
 // again only when the board's state changed, and the cache of the current version's assets.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 

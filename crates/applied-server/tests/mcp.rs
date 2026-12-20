@@ -4,7 +4,7 @@
 // and laid out by applied's own modes, whiteboards edited and their layout frames arranged again;
 // and the agent journal, whose last step the person undoes unless what it touched changed since.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 

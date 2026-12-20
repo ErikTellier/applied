@@ -2,7 +2,7 @@
 // only a frame may. The server keeps it, sends it live and bakes it in the frame's chunk; it never
 // lays the children out itself, the page sending their moves in the same batch.
 
-mod common;
+use crate::common;
 
 use applied_contracts::brick::SHAPE_FRAME;
 use applied_contracts::chunk::decode_chunk;

@@ -3,7 +3,7 @@
 // thumbnail, its slot of a layout kept; what a locked object still takes; the search by name; and
 // the agents' two fields.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 

@@ -3,7 +3,7 @@
 // it with the contracts' messages, sends it live and bakes it in the brick's chunk; a rectangle or
 // an ellipse may be as small as 8 a side; the portals' thumbnails draw a rectangle to its outline.
 
-mod common;
+use crate::common;
 
 use applied_contracts::brick::{Brick, Bricks, SHAPE_CARD, SHAPE_ELLIPSE, inside_origin};
 use applied_contracts::chunk::decode_chunk;
