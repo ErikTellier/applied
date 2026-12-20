@@ -48,6 +48,7 @@ database server, no Docker. The development board is `boards/dev.db`.
 | Benchmark, some scenarios                       | `pnpm bench -- -g selection`                         |                     |
 | Keep the last bench run as the baseline         | `pnpm bench:baseline`                                | <1 s                |
 | Format                                          | `pnpm format`                                        |                     |
+| Known flaws of the dependencies (npm and Rust)  | `pnpm audit:deps` (also run before each push)        | ~5 s                |
 | Desktop app's installer (NSIS)                  | `pnpm desktop:build`                                 | ~2 min              |
 | Release a version (on `main`, when asked)       | `pnpm release <patch\|minor\|major> [--dry-run]`     | <1 min + ~15 min CI |
 

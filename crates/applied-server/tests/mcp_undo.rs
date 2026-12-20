@@ -33,11 +33,7 @@ fn rows(board: &TempBoard, table: &str) -> BTreeMap<String, Row> {
     let mut statement = connection
         .prepare(&format!("SELECT * FROM {table}"))
         .expect("prepared");
-    let columns: Vec<String> = statement
-        .column_names()
-        .iter()
-        .map(|name| (*name).to_owned())
-        .collect();
+    let columns: Vec<String> = statement.column_names().map(str::to_owned).collect();
 
     statement
         .query_map([], |row| {

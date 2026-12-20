@@ -61,6 +61,7 @@ mod text_looks;
 mod text_sizes;
 mod variables;
 mod versions;
+mod wal_page_size;
 mod wide_preview;
 
 /// listed

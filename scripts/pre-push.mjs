@@ -3,7 +3,8 @@
 // (.githooks/pre-push) hands this script the refs pushed, one a line ("<local ref> <local sha>
 // <remote ref> <remote sha>"): a push to `main` or `dev` runs `pnpm check:full` (with the e2e
 // tests), a push of another branch `pnpm check`, and a push of tags alone or of a branch's
-// deletion nothing. A check failing stops the push. The checks run on the working tree: changes
+// deletion nothing. Either check is preceded by `pnpm audit:deps`, the dependencies' known flaws
+// (it does not block when offline). A check failing stops the push. The checks run on the working tree: changes
 // not committed are said, since what is pushed does not hold them.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -55,12 +56,13 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     console.warn('pre-push: changes not committed are checked too, but not pushed');
   }
 
-  const script = checks === 'full' ? 'check:full' : 'check';
-  console.log(`pre-push: pnpm ${script}`);
-  const run = spawnSync('pnpm', [script], { cwd: ROOT, stdio: 'inherit', shell: true });
+  for (const script of ['audit:deps', checks === 'full' ? 'check:full' : 'check']) {
+    console.log(`pre-push: pnpm ${script}`);
+    const run = spawnSync(`pnpm ${script}`, { cwd: ROOT, stdio: 'inherit', shell: true });
 
-  if (run.status !== 0) {
-    console.error(`pre-push: pnpm ${script} failed; nothing pushed`);
-    process.exit(1);
+    if (run.status !== 0) {
+      console.error(`pre-push: pnpm ${script} failed; nothing pushed`);
+      process.exit(1);
+    }
   }
 }

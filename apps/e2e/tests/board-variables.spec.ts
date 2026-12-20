@@ -15,7 +15,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { E2E } from '../servers.js';
 import { boardFrame, distance, pixelsOf, query, rgb, savedChanges } from '../support/board-view.js';
 import { inspector, section } from '../support/inspector.js';
-import { readStats } from '../support/stats.js';
+import { hideStats, readStats } from '../support/stats.js';
 import { onScreen, type Hooks, type Place } from '../support/test-bricks.js';
 
 test.setTimeout(60_000);
@@ -334,7 +334,7 @@ test('takes the variable of the object under the pipette, then follows it', asyn
   // Tall enough for the whole picker, whatever number of colours the board holds by now
   await page.setViewportSize({ width: 1680, height: 1400 });
   await open(page, id);
-  await page.addStyleTag({ content: '.stats { pointer-events: none; opacity: 0; }' });
+  await hideStats(page);
 
   // Accent's box pressed: Accent, though Brand is first and has the same value
   await pipette(page, region);
@@ -392,7 +392,7 @@ test('takes a variable with the pipette on a dark page, by what is seen there', 
   await boxes(region, [colours.get('Surface') ?? 0, 3, '#1E1B4B']);
   await api('PATCH', `/v1/pages/${String(id)}`, { dark: true });
   await open(page, id);
-  await page.addStyleTag({ content: '.stats { pointer-events: none; opacity: 0; }' });
+  await hideStats(page);
 
   // A plain box of the colour Surface is drawn in on this page: Surface, known by its dark value
   await pipette(page, region);
