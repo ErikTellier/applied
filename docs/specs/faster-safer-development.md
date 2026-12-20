@@ -177,15 +177,15 @@ Claude Code's sandbox does not exist on native Windows, so it is not counted on 
 **What an agent waits for today,** measured on 2026-12-20 on this PC (the front on a branch behind
 `dev`, to be measured again; the server on `dev`):
 
-| After a change                          | Today                                                                                                   | Within reach                                                                           |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| Front: the types                        | 7 to 11 s                                                                                               | **3 s**, incremental                                                                   |
-| Front: the lint                         | 47 s                                                                                                    | **under 2 s** with oxlint; ESLint stays before a push, for what oxlint lacks           |
-| Front: all 1 327 unit tests             | 28 s                                                                                                    | **6 to 8 s**, without isolation between files                                          |
-| Server: does it compile                 | 1.5 s                                                                                                   | as it is                                                                               |
-| Server: the tests of one file           | 7.5 s                                                                                                   | as it is, once the agent knows which file                                              |
-| Server: all the tests, one line changed | **about 2 min** (39 s to build, 87 s to run)                                                            | about 30 s, to be proved: the 54 test programs made one, linked once, run side by side |
-| A new worktree, before the first check  | **about 5 min and 16 GB** alone; 15 s of install and 2 min 30 of build when the build is shared (below) | a few seconds: a warm worktree, used again                                             |
+| After a change                          | Today                                        | Within reach                                                                           |
+| --------------------------------------- | -------------------------------------------- | -------------------------------------------------------------------------------------- |
+| Front: the types                        | 7 to 11 s                                    | **3 s**, incremental                                                                   |
+| Front: the lint                         | 47 s                                         | **under 2 s** with oxlint; ESLint stays before a push, for what oxlint lacks           |
+| Front: all 1 327 unit tests             | 28 s                                         | **6 to 8 s**, without isolation between files                                          |
+| Server: does it compile                 | 1.5 s                                        | as it is                                                                               |
+| Server: the tests of one file           | 7.5 s                                        | as it is, once the agent knows which file                                              |
+| Server: all the tests, one line changed | **about 2 min** (39 s to build, 87 s to run) | about 30 s, to be proved: the 54 test programs made one, linked once, run side by side |
+| A new worktree, before the first check  | **about 3 to 5 min, and up to 16 GB**        | a few seconds: a warm worktree, used again                                             |
 
 **One command, `pnpm quick`,** for the agent to run as often as it likes:
 
@@ -277,18 +277,20 @@ A rule or a step that caught nothing in a month is removed.
 - **The hook of item 1** runs on Edit, Write and NotebookEdit. It finds the checkout from the file's
   path: a worktree's `.git` is a file, the main checkout's is a folder. Outside the repository
   (memory, temporary files), it says nothing.
-- **One build for all the worktrees,** tried on 2026-12-20:
-  - **Rust:** a second worktree pointed at the first one's build folder took none of the external
-    crates again (about 550 of them), only the project's three, and added about 1 GB instead of 16.
-    Two worktrees with different code kept their own results side by side: after one changed, the
-    other rebuilt nothing. Built at the same time, both finished in 24 s. Cargo's `build-dir` keeps
-    that shared part apart from each worktree's own `target`, where the programs that are run
-    (`target/release`, `target/dev-server`) stay, so that a worktree never starts another's server.
-  - **Front:** turbo's cache is already shared between worktrees: in the second, the front's types
+- **What a worktree can share, and what it cannot:**
+  - **Front:** turbo's cache is already shared between worktrees: in a second one, the front's types
     and tests came from the cache in 0.1 s, against 16 s in the first.
   - **Dependencies:** pnpm already links them from one store; an install takes 15 s.
-  - **Not shared:** the running app. Each worktree has its own code, so its own server, ports and
-    board; the boards are copied from a seeded file rather than seeded again.
+  - **Not the Rust build.** A first trial (2026-12-20) seemed to share it safely; the builder of step
+    1 proved the opposite: with Cargo 1.100 the project's own crates get the same file names in
+    every worktree, and Cargo judges them up to date from file dates. A worktree then ran a test
+    program built from another worktree's code, holding a test it did not have. What looked like
+    "the other rebuilt nothing" was that fault. A shared cache that keys on content (sccache) may
+    work; warm worktrees, below, do without it.
+  - **Not the running app.** Each worktree has its own code, so its own server, ports and board;
+    the boards are copied from a seeded file rather than seeded again.
+- **Disk:** on 2026-12-20 the old worktrees took 293 GB and the main checkout's build 121 GB, with
+  214 GB left on the disk.
 - **Three warm worktrees, used again,** rather than a new one for each piece: installed, built, with
   their ports and board. Between two pieces, one goes back to `dev` on a new branch and builds in
   the background. Claude Code's own isolation makes a new worktree each time, from GitHub's default
@@ -307,14 +309,14 @@ A rule or a step that caught nothing in a month is removed.
 
 ## Order of work
 
-| Step | What                                                                                                                                                  | Why in this order                               |
-| ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| 1    | The loop: `pnpm quick` with its short output, tests without isolation, oxlint, types incremental, the server's tests in one program, the shared build | Everything after it runs it hundreds of times   |
-| 2    | Security: SQLite, the audit, the pinned actions, the `node scripts/*` rule                                                                            | Concerns a version already published            |
-| 3    | The conductor: the hook, `builder`, `scout`, `conduct`, the warm worktrees. Costs measured before and after, on real pieces                           | The heart of the request, on a loop now short   |
-| 4    | The guard and the checks at a builder's end, observing for a week, then blocking                                                                      | Needs real runs to see what it refuses wrongly  |
-| 5    | `verify`, `REVIEW.md`, property tests                                                                                                                 | Surer proof allows smaller models, more at once |
-| 6    | `CLAUDE.md` cut down, dead code, the content policy                                                                                                   | Cleaning, once the tools hold the rules         |
+| Step | What                                                                                                                                                              | Why in this order                               |
+| ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| 1    | The loop: `pnpm quick` with its short output, tests without isolation, oxlint, types incremental, the server's tests in one program, a fresh worktree that builds | Everything after it runs it hundreds of times   |
+| 2    | Security: SQLite, the audit, the pinned actions, the `node scripts/*` rule                                                                                        | Concerns a version already published            |
+| 3    | The conductor: the hook, `builder`, `scout`, `conduct`, the warm worktrees. Costs measured before and after, on real pieces                                       | The heart of the request, on a loop now short   |
+| 4    | The guard and the checks at a builder's end, observing for a week, then blocking                                                                                  | Needs real runs to see what it refuses wrongly  |
+| 5    | `verify`, `REVIEW.md`, property tests                                                                                                                             | Surer proof allows smaller models, more at once |
+| 6    | `CLAUDE.md` cut down, dead code, the content policy                                                                                                               | Cleaning, once the tools hold the rules         |
 
 Steps 1 and 2 hardly touch the same files and can run side by side.
 
