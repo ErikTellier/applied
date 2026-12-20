@@ -18,6 +18,7 @@ import {
   onScreen,
   remove,
 } from '../support/test-bricks.js';
+import { hideStats } from '../support/stats.js';
 
 const layers = (page: Page): Locator => page.getByRole('tree', { name: 'Layers of the page' });
 const rowOf = (page: Page, name: string): Locator =>
@@ -25,7 +26,7 @@ const rowOf = (page: Page, name: string): Locator =>
 
 // The stats overlay lies over the layers: out of the mouse's way, its figures still read
 async function clearLayers(page: Page): Promise<void> {
-  await page.addStyleTag({ content: '.stats { pointer-events: none; opacity: 0; }' });
+  await hideStats(page);
   await expect(layers(page)).toBeVisible();
 }
 

@@ -5,7 +5,10 @@
 // browser try. It answers only the window, which opens /open?token=… once and gets the token as
 // a cookie the browser sends with every request and never sends from another site
 // (SameSite=Strict); and only requests named for 127.0.0.1 and its port (a page of another site
-// reaching it under a name of its own, by DNS rebinding, is refused).
+// reaching it under a name of its own, by DNS rebinding, is refused). With the front, every answer
+// carries its content policy (`content_policy`), one more wall should a page ever run what it
+// should not: the desktop window loads this server's address, where Tauri's own `csp` setting,
+// which it adds to the files it serves itself, never applies.
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -16,6 +19,9 @@ use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{HeaderValue, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Redirect, Response};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use sha2::{Digest, Sha256};
 use tower_http::services::{ServeDir, ServeFile};
 
 use crate::agents::routes::MCP_PATH;
@@ -128,6 +134,13 @@ pub fn new_token() -> Result<String, DbError> {
 /// routing in the browser), the guard before both
 pub fn site(app: Arc<App>, front: Option<&Path>, guard: Option<Guard>) -> Router {
     let routes = api_routes();
+    // The page's inline scripts are hashed as built: a front built again is served by a server
+    // started again
+    let policy = front.and_then(|folder| {
+        let page = std::fs::read_to_string(folder.join("index.html")).unwrap_or_default();
+
+        HeaderValue::from_str(&content_policy(&page)).ok()
+    });
     let routes = match front {
         Some(folder) => {
             // A file of assets/ missing is a 404, never the page in its place
@@ -144,11 +157,60 @@ pub fn site(app: Arc<App>, front: Option<&Path>, guard: Option<Guard>) -> Router
     let routes = routes
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .with_state(app);
+    // On the API's answers too: a picture opened as a page (an SVG) runs no script of its own
+    let routes = match policy {
+        Some(policy) => routes.layer(middleware::map_response(move |mut response: Response| {
+            let policy = policy.clone();
+
+            async move {
+                response
+                    .headers_mut()
+                    .insert(header::CONTENT_SECURITY_POLICY, policy);
+
+                response
+            }
+        })),
+        None => routes,
+    };
 
     match guard {
         Some(guard) => routes.layer(middleware::from_fn_with_state(Arc::new(guard), guarded)),
         None => routes,
     }
+}
+
+/// content_policy
+///
+/// Args:    page: the built front's index.html
+/// Returns: the Content-Security-Policy its pages are served with: everything from this server
+///          alone, its inline scripts by their hash; pictures also from `data:` and `blob:` (a
+///          picture pasted, an SVG icon drawn, the thumbnails) and media from `data:` (PixiJS's
+///          check of the video formats); no plugin, frame, base or foreign form.
+/// Purpose: the strictest policy the front works with. `'unsafe-eval'` stays: PixiJS compiles
+///          its uniforms' upload with `new Function` and refuses to start without it, unless the
+///          front loads `pixi.js/unsafe-eval`, which swaps them for slower code on the renderer's
+///          path (a change for the bench to judge).
+pub fn content_policy(page: &str) -> String {
+    let hashes: String = inline_scripts(page)
+        .map(|script| format!(" 'sha256-{}'", STANDARD.encode(Sha256::digest(script))))
+        .collect();
+
+    format!(
+        "default-src 'self'; script-src 'self' 'unsafe-eval'{hashes}; style-src 'self'; \
+         img-src 'self' data: blob:; font-src 'self'; media-src 'self' data:; \
+         connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; \
+         form-action 'self'; frame-ancestors 'none'"
+    )
+}
+
+// The text of each <script> of a page that has no `src`, as the browser hashes it
+fn inline_scripts(page: &str) -> impl Iterator<Item = &str> {
+    page.split("<script").skip(1).filter_map(|rest| {
+        let (attributes, rest) = rest.split_once('>')?;
+        let (text, _) = rest.split_once("</script>")?;
+
+        (!attributes.contains("src=")).then_some(text)
+    })
 }
 
 // The front's files: those named by their content's hash (Vite's assets/) kept for good, the rest

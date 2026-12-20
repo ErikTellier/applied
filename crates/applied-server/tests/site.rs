@@ -1,12 +1,13 @@
 // The site a server answers (src/site.rs): the built front at every path but the API's, its
 // hashed assets kept for good and a missing one a 404; and, in the desktop app, the guard that
-// answers the window alone: its token set as a cookie by /open, the Host checked.
+// answers the window alone: its token set as a cookie by /open, the Host checked. Every answer
+// carries the front's content policy, its inline scripts allowed by their hash alone.
 
 use crate::common;
 
 use std::path::PathBuf;
 
-use applied_server::site::{Guard, TOKEN_HEADER, site};
+use applied_server::site::{Guard, TOKEN_HEADER, content_policy, site};
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use common::{TempBoard, serve};
@@ -97,6 +98,46 @@ fn serves_the_front_at_every_path_but_the_api() {
             body,
             r#"{"statusCode":404,"message":"Cannot GET /v1/nothing","error":"Not Found"}"#
         );
+    });
+}
+
+#[test]
+fn the_page_s_inline_scripts_alone_are_allowed_by_their_hash() {
+    let page = "<html><head><script>window.a = 1;</script>\
+                <script type=\"module\" src=\"/assets/index-abc.js\"></script></head></html>";
+    let policy = content_policy(page);
+
+    // sha256 of `window.a = 1;`, in base64
+    assert!(policy.contains(
+        "script-src 'self' 'unsafe-eval' 'sha256-ShPZs6SyOIfeOg7tsGkUC0BIIQiM/4HlSLumBwNEK6k=';"
+    ));
+    assert_eq!(policy.matches("'sha256-").count(), 1);
+    assert!(policy.starts_with("default-src 'self';"));
+    assert!(policy.contains("object-src 'none'") && policy.contains("frame-ancestors 'none'"));
+    assert!(!policy.contains("unsafe-inline"));
+}
+
+#[test]
+fn every_answer_carries_the_policy_when_the_front_is_served() {
+    let board = TempBoard::new();
+    let front = Front::new(&board);
+
+    serve(&board, async |app| {
+        let router = site(app.clone(), Some(&front.0), None);
+
+        for uri in ["/", "/assets/index-abc.js", "/v1/board"] {
+            let (_, headers, _) = ask(&router, uri, &[]).await;
+            assert_eq!(
+                headers[header::CONTENT_SECURITY_POLICY],
+                content_policy("<!doctype html><p>page</p>").as_str(),
+                "{uri}"
+            );
+        }
+
+        // The API alone (the front served by Vite in development) sets none
+        let router = site(app, None, None);
+        let (_, headers, _) = ask(&router, "/v1/board", &[]).await;
+        assert!(!headers.contains_key(header::CONTENT_SECURITY_POLICY));
     });
 }
 

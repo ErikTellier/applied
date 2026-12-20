@@ -53,3 +53,19 @@ export async function readStats(page: Page): Promise<BoardStats> {
     scale: await attribute('scale', 'data-scale'),
   };
 }
+
+/**
+ * hideStats
+ *
+ * Args:    page: a page opened with ?stats
+ * Returns: once the overlay is out of the mouse's way and unseen, its figures still read
+ * Purpose: the overlay lies over the layers and the pickers. A constructed style sheet, as the
+ *          page's content policy refuses a <style> added to it (crates/applied-server/src/site.rs)
+ */
+export async function hideStats(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync('.stats { pointer-events: none; opacity: 0; }');
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  });
+}
