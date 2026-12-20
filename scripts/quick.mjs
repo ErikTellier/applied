@@ -1,5 +1,6 @@
-// `pnpm quick`: the fast verdict after a change, in a few lines. It finds what changed against
-// `dev` (committed on the branch, uncommitted and untracked), runs only the sides concerned, side
+// `pnpm quick`: the fast verdict after a change, in a few lines. It finds what changed (by
+// default the uncommitted changes, staged or not, and untracked files; when there are none, the
+// last commit; `--since dev` for the whole branch), runs only the sides concerned, side
 // by side, and prints ONE line when all passes. On failure it prints only the first failures,
 // with file and line, in about 2 KB at most; the whole output of every step is in a log file
 // whose path it prints. It always says what it did not run (end-to-end tests, the bench), so a
@@ -221,21 +222,54 @@ function run(command, args, folder) {
 /**
  * changedFiles
  *
- * Args:    since: the ref the branch is compared to (`dev` by default, `--since <ref>`)
- * Returns: the files changed against it: committed since the branch left it, uncommitted and
- *          untracked, and not deleted
- * Purpose: what the change touches, wherever it is in git's states
+ * Args:    since: a ref to compare the whole branch to (`--since dev`), or undefined for the loop
+ *          between edits
+ *          git: runs git and returns the lines it printed (a parameter so a test can fake it)
+ * Returns: `{ files, base }`: the changed files that still exist, and a word saying what they were
+ *          compared to. By default the uncommitted changes (staged, unstaged, untracked), and
+ *          when there are none the last commit; with `since`, everything since the branch left it
+ * Purpose: an agent commits as it goes, so the usual change to verify is the last edit or the
+ *          last commit, not the whole branch
  */
-function changedFiles(since) {
-  const git = (...args) =>
-    spawnSync('git', args, { cwd: ROOT, encoding: 'utf8' }).stdout.split(/\r?\n/).filter(Boolean);
-  const base = git('merge-base', 'HEAD', since)[0] ?? 'HEAD';
-  const files = new Set([
-    ...git('diff', '--name-only', '--diff-filter=d', base),
+export function changedFiles(since, git) {
+  const exists = (file) => existsSync(join(ROOT, file));
+
+  if (since !== undefined) {
+    const base = git('merge-base', 'HEAD', since)[0] ?? since;
+    const files = new Set([
+      ...git('diff', '--name-only', '--diff-filter=d', base),
+      ...git('ls-files', '--others', '--exclude-standard'),
+    ]);
+
+    return { files: [...files].filter(exists), base: `since ${since}` };
+  }
+
+  const working = new Set([
+    ...git('diff', '--name-only', '--diff-filter=d', 'HEAD'),
     ...git('ls-files', '--others', '--exclude-standard'),
   ]);
 
-  return [...files].filter((file) => existsSync(join(ROOT, file)));
+  if (working.size > 0) {
+    return { files: [...working].filter(exists), base: 'uncommitted' };
+  }
+
+  return {
+    files: git('diff', '--name-only', '--diff-filter=d', 'HEAD~1', 'HEAD').filter(exists),
+    base: 'last commit',
+  };
+}
+
+/**
+ * gitLines
+ *
+ * Args:    args: the arguments of a git command
+ * Returns: the lines it printed, without the empty ones
+ * Purpose: the real `git` of changedFiles
+ */
+function gitLines(...args) {
+  return spawnSync('git', args, { cwd: ROOT, encoding: 'utf8' })
+    .stdout.split(/\r?\n/)
+    .filter(Boolean);
 }
 
 /**
@@ -459,14 +493,17 @@ function describe(result) {
 async function main() {
   const started = Date.now();
   const at = process.argv.indexOf('--since');
-  const files = changedFiles(at === -1 ? 'dev' : (process.argv[at + 1] ?? 'dev'));
+  const { files, base } = changedFiles(
+    at === -1 ? undefined : (process.argv[at + 1] ?? 'dev'),
+    gitLines,
+  );
   const sides = classify(files);
   const chains = steps(sides);
   const notRun = 'not run: e2e, bench (pnpm check:full, pnpm bench:quick)';
 
   if (chains.length === 0) {
     console.log(
-      `quick: nothing to run, ${files.length === 0 ? 'nothing changed' : `${files.length} changed files, none in the front or the server`} | ${notRun}`,
+      `quick [${base}]: nothing to run, ${files.length === 0 ? 'nothing changed' : `${files.length} changed files, none in the front or the server`} | ${notRun}`,
     );
 
     return 0;
@@ -489,7 +526,7 @@ async function main() {
 
   if (failed.length === 0) {
     console.log(
-      `quick ok ${seconds}s: ${described.map((entry) => entry.summary).join(', ')} | ${notRun}`,
+      `quick ok ${seconds}s [${base}]: ${described.map((entry) => entry.summary).join(', ')} | ${notRun}`,
     );
 
     return 0;
@@ -503,7 +540,7 @@ async function main() {
     .join('\n');
   const clipped = report.length > MAX_REPORT ? `${report.slice(0, MAX_REPORT)}\n  ...` : report;
 
-  console.log(`quick FAILED ${seconds}s\n${clipped}\nfull output: ${log}\n${notRun}`);
+  console.log(`quick FAILED ${seconds}s [${base}]\n${clipped}\nfull output: ${log}\n${notRun}`);
 
   return 1;
 }

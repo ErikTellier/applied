@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   cargoTestCounts,
+  changedFiles,
   classify,
   readCargo,
   readOxlint,
@@ -99,4 +100,31 @@ test('cargo errors, panics and test counts are read', () => {
 
   assert.equal(readCargo(out).length, 2);
   assert.equal(cargoTestCounts(out), 42);
+});
+
+// A fake git: answers by the arguments it is given
+const fakeGit =
+  (answers) =>
+  (...args) =>
+    answers[args.join(' ')] ?? [];
+
+test('by default the uncommitted changes are verified', () => {
+  const git = fakeGit({ 'diff --name-only --diff-filter=d HEAD': ['package.json'] });
+
+  assert.deepEqual(changedFiles(undefined, git), { files: ['package.json'], base: 'uncommitted' });
+});
+
+test('with nothing uncommitted the last commit is verified', () => {
+  const git = fakeGit({ 'diff --name-only --diff-filter=d HEAD~1 HEAD': ['package.json'] });
+
+  assert.deepEqual(changedFiles(undefined, git), { files: ['package.json'], base: 'last commit' });
+});
+
+test('--since compares the whole branch to the ref', () => {
+  const git = fakeGit({
+    'merge-base HEAD dev': ['abc'],
+    'diff --name-only --diff-filter=d abc': ['package.json'],
+  });
+
+  assert.deepEqual(changedFiles('dev', git), { files: ['package.json'], base: 'since dev' });
 });
