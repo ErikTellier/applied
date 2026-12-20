@@ -286,6 +286,12 @@ fn style_paints(style: Option<&str>) -> impl Iterator<Item = u64> + use<> {
 
 // Whether the board has numbered a colour so
 fn is_known(connection: &Connection, id: u64) -> Result<bool, DbError> {
+    // SQLite's integers are signed and rusqlite no longer binds a u64: an id past them is no
+    // colour the board numbered
+    let Ok(id) = i64::try_from(id) else {
+        return Ok(false);
+    };
+
     Ok(connection
         .query_row("SELECT 1 FROM colour WHERE id = ?1", [id], |_| Ok(()))
         .optional()?
