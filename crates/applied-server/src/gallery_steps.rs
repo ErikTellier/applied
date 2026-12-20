@@ -2,11 +2,13 @@
 // the MCP's own tools (set_variables, edit_whiteboard, make_prefab), read from gallery-poc.json with
 // the bricks named by keys instead of ids. A key given by a step is known to the steps after it,
 // and `"choose-dates/Label"` is the brick named Label within the copy (or the original) `choose-dates`,
-// found by reading that copy opened. Two things no tool does yet are asked of the server's own
-// functions: the variants of a prefab, and the screen a page's Play starts from.
+// found by reading that copy opened. Three things no tool does yet are asked of the server's own
+// functions: the variants of a prefab, the screen a page's Play starts from, and a formula among the
+// words of a text.
 
 use std::collections::{BTreeMap, HashMap};
 
+use applied_contracts::change::parse_changes;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
@@ -15,7 +17,7 @@ use crate::agents::board::{edit_whiteboard, read_whiteboard};
 use crate::agents::formulas::with_formulas;
 use crate::agents::prefab_tools::make_prefab_tool;
 use crate::agents::variables::{set_variables_tool, with_variables};
-use crate::changes::read_brick;
+use crate::changes::{apply_changes, read_brick};
 use crate::db::DbError;
 use crate::play::write_start;
 use crate::prefabs::{add_variant, prefab_named, set_properties};
@@ -76,6 +78,7 @@ impl<'a> Drawing<'a> {
                 make_prefab_tool(self.connection, &args)?;
             }
             Some("add_variants") => self.variants(step)?,
+            Some("write_texts") => self.texts(step)?,
             _ => return Err(ToolError(format!("no such step: {}", step["tool"]))),
         }
 
@@ -205,6 +208,34 @@ impl<'a> Drawing<'a> {
             .flatten()
             .filter_map(|brick| Some((brick["name"].as_str()?.to_owned(), brick["id"].as_i64()?)))
             .collect())
+    }
+
+    // Texts written piece by piece, the words as they are and each formula as a person types it: one may
+    // read those before it, so the text holds each before the next is made
+    fn texts(&mut self, step: &Value) -> Result<(), ToolError> {
+        for given in step["texts"].as_array().into_iter().flatten() {
+            let brick = self.id(given["id"].as_str().unwrap_or(""))?;
+            let mut text = String::new();
+
+            for part in given["parts"].as_array().into_iter().flatten() {
+                if let Some(words) = part.as_str() {
+                    text.push_str(words);
+                } else {
+                    let mut body = part.clone();
+                    body["page"] = json!(self.page);
+                    let made = crate::text_formulas::make(self.connection, &body)?;
+                    text.push_str(made["text"].as_str().unwrap_or(""));
+                }
+
+                let changes = parse_changes(&json!({ "changes": [
+                    { "op": "update", "id": brick, "fields": { "text": text, "rich": true } }
+                ] }))
+                .map_err(|error| ToolError(error.0))?;
+                apply_changes(self.connection, &changes)?;
+            }
+        }
+
+        Ok(())
     }
 
     // A prefab's variants, each made from its first original and given its values

@@ -578,6 +578,21 @@ fn shows_every_feature_in_a_folder_of_its_own() {
         assert!(lines.contains(result), "{result}");
     }
 
+    // The formulas among the words of a text: two calculated from a box, two only written
+    assert_eq!(count("SELECT count(*) FROM text_formula WHERE held = 1"), 4);
+    let sentence: String = connection
+        .query_row(
+            "SELECT text FROM brick WHERE text LIKE 'The water runs%'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("the sentence");
+    let sentence = applied_contracts::rich_text::without_runs(&sentence).into_owned();
+    assert_eq!(
+        sentence,
+        "The water runs at v = Q / A = 2.8 in this channel: in an hour, 80641 of it goes by."
+    );
+
     // The factory: its copies of one calculation, each arrow with what it carries; a page with its
     // cases, and values that are never exact
     let all = lines_json(&connection).expect("lines");

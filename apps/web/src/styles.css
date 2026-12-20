@@ -1755,6 +1755,35 @@ button.notebook-fold:hover {
   background: rgb(37 99 235 / 22%);
 }
 
+/* A formula among the words of a text (docs/specs/formulas-for-people.md, item 35), on their line */
+.text-formula {
+  position: relative;
+  display: inline-block;
+  height: 0;
+}
+
+.text-formula > svg {
+  position: absolute;
+  left: 0;
+}
+
+/* And in the field it is written in: one piece, which makes its line grow */
+.text-run {
+  position: relative;
+  display: inline-block;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.text-run:hover {
+  background: rgb(37 99 235 / 10%);
+}
+
+.text-run > svg {
+  position: absolute;
+  left: 0;
+}
+
 /* A row of segments of the selection's tab keeps its width on the line */
 .ribbon-items .inspector-segments {
   flex: none;

@@ -72,6 +72,9 @@ const MAX_OUTLINES = 300;
 // The editor's least width, and the space kept between it and the board's edges, in CSS pixels
 const EDITOR_PX = 260;
 const EDGE_PX = 8;
+// The width of the one opened among the words of a text, and how far from their line it is
+const AMONG_PX = 320;
+const UNDER_LINE_PX = 8;
 // The tool bar at the board's foot, which the editor stays above
 const TOOLS_PX = 76;
 // The least width of a value's slider, and how far what stands beside a box is from it
@@ -192,18 +195,30 @@ export function BlockLayer({ engine, hidden, page, pages }: BlockLayerProps): Re
         element.style.display = '';
 
         if (element.dataset['editor'] !== undefined) {
-          const wide = Math.max(across, EDITOR_PX);
+          const wide = blocks.draft?.among ? AMONG_PX : Math.max(across, EDITOR_PX);
           // Over the block, or centred on an arrow's label
           const [middleX, middleY] = isArrowKey(key)
             ? [wide / 2, element.offsetHeight / 2]
             : [0, 0];
-          const left = Math.max(EDGE_PX, Math.min(corner.x - middleX, width - wide - EDGE_PX));
-          const top = Math.max(
-            EDGE_PX,
-            Math.min(corner.y - middleY, height - element.offsetHeight - TOOLS_PX),
-          );
+          let left = corner.x - middleX;
+          let top = corner.y - middleY;
+          // Among the words of a text: under its line, over it where there is no room
+          const among = blocks.draft?.among?.place();
+
+          if (among) {
+            const tall = element.offsetHeight;
+            left = among.x - UNDER_LINE_PX;
+            top = among.y + UNDER_LINE_PX;
+
+            if (top + tall > height - TOOLS_PX && among.top - tall > UNDER_LINE_PX + EDGE_PX) {
+              top = among.top - tall - UNDER_LINE_PX;
+            }
+          }
+
+          left = Math.max(EDGE_PX, Math.min(left, width - wide - EDGE_PX));
+          top = Math.max(EDGE_PX, Math.min(top, height - element.offsetHeight - TOOLS_PX));
           element.style.width = `${String(wide)}px`;
-          element.style.minHeight = `${String(down)}px`;
+          element.style.minHeight = among ? '' : `${String(down)}px`;
           element.style.transform = `translate(${String(left)}px, ${String(top)}px)`;
         } else if (element.dataset['place'] !== undefined) {
           // Over the box at its left, or under it across its width
@@ -236,7 +251,7 @@ export function BlockLayer({ engine, hidden, page, pages }: BlockLayerProps): Re
     return () => {
       cancelAnimationFrame(frame);
     };
-  }, [busy, engine]);
+  }, [blocks, busy, engine]);
 
   if (!busy) {
     return null;
@@ -457,7 +472,7 @@ function EditorCard({
       }}
       onBlur={(event) => {
         // Left by the keyboard for another part of the page
-        if (event.relatedTarget && !card.current?.contains(event.relatedTarget)) {
+        if (blocks.draft && event.relatedTarget && !card.current?.contains(event.relatedTarget)) {
           blocks.finish();
         }
       }}
@@ -782,7 +797,8 @@ function BlockEditor({
   const bare = ['', '='].includes(input.trim()) || (arrow && !formula);
   const result = bare ? undefined : tried.result;
   const now = tried.input === input;
-  const brick = arrow ? undefined : blocks.idOf(key);
+  const among = draft.among !== undefined;
+  const brick = arrow || among ? undefined : blocks.idOf(key);
 
   // What it gives as it is typed: the server calculates, nothing is written
   useEffect(() => {
@@ -798,7 +814,7 @@ function BlockEditor({
           ...(id === NEW_LINE ? { home: page } : {}),
           ...(brick === undefined ? {} : { brick }),
           ...(formula ? { unit: unit === '' ? null : unit, loose } : {}),
-          ...(arrow ? {} : { fill: true }),
+          ...(arrow ? {} : among ? { words: true } : { fill: true }),
         },
       ],
       false,
@@ -806,7 +822,7 @@ function BlockEditor({
         setTried({ input, result: answer.results.get(id) });
       },
     );
-  }, [arrow, bare, blocks, brick, formula, id, input, loose, page, typed, unit]);
+  }, [among, arrow, bare, blocks, brick, formula, id, input, loose, page, typed, unit]);
 
   const last = usePress(blocks, names, card, handleRef);
   const onPoint = usePoint(blocks, names, last);
@@ -854,7 +870,9 @@ function BlockEditor({
 
   return (
     <EditorCard blocks={blocks} card={card} label={formula || arrow ? 'Formula' : 'Value'}>
-      {!arrow && <NameField blocks={blocks} name={draft.name} label="Title" autoFocus={titled} />}
+      {!arrow && !among && (
+        <NameField blocks={blocks} name={draft.name} label="Title" autoFocus={titled} />
+      )}
       <div className="block-typed">
         <FormulaField
           value={input}

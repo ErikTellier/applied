@@ -51,6 +51,8 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/v1/numbers", post(numbers_post))
         .route("/v1/links", get(links_get).post(links_post))
         .route("/v1/blocks", post(blocks_post))
+        .route("/v1/text-formulas", post(text_formula_post))
+        .route("/v1/text-formulas/{id}", get(text_formula_get))
         .route("/v1/pages/{id}/colours", get(colours_get))
         .route("/v1/pages/{id}/recolour", post(recolour_post))
 }
@@ -217,6 +219,31 @@ async fn blocks_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
     .await?;
 
     ok_with(&app, &done, &variables, known.as_deref())
+}
+
+// A formula to put among the words of a text (crate::text_formulas::make): `{ run, text }`, what the text is to
+// hold. Nothing else changes until a text with it is saved
+async fn text_formula_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
+    let body = json_body(&body)?;
+    let made = write(&app, move |connection| {
+        crate::text_formulas::make(connection, &body)
+    })
+    .await?;
+
+    ok(&made)
+}
+
+// A formula of a text as its field shows it: `{ run, input, shown, line? }`
+async fn text_formula_get(State(app): State<Arc<App>>, UrlPath(id): UrlPath<String>) -> Answer {
+    let id = integer(&id)?;
+    let found = blocking(move || {
+        let connection = lock(&app.reader)?;
+        crate::text_formulas::said(&connection, id)
+    })
+    .await?
+    .ok_or_else(|| HttpError::new(404, "No such formula."))?;
+
+    ok(&found)
 }
 
 // Lines calculated without writing (docs/specs/formulas.md, step 2): `{ lines: [{ id, input }] }`

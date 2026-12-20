@@ -81,6 +81,9 @@ export interface Variable {
   tolerance?: string;
   /** The blocks of whiteboards that show it: the brick, the parts shown, whether the line is its own. */
   blocks?: LineBlock[];
+  /** The texts with it among their words (docs/specs/formulas-for-people.md, item 35): the brick, the number of the formula
+   * there, the parts shown. */
+  texts?: { brick: number; run: number; shown: number }[];
   /** The objects a test watches, outlined in red while it is false. */
   watches?: number[];
   /** In a calculation or a copy of one: what it is there, told or read from the line
@@ -152,6 +155,19 @@ function blocksOf(value: unknown): LineBlock[] {
       )
     : [];
 }
+
+// The texts of a line's `texts`, those it can read
+const textsOf = (value: unknown): NonNullable<Variable['texts']> =>
+  Array.isArray(value)
+    ? value.flatMap((entry) =>
+        isRecord(entry) &&
+        isInteger(entry['brick']) &&
+        isInteger(entry['run']) &&
+        isInteger(entry['shown'])
+          ? [{ brick: entry['brick'], run: entry['run'], shown: entry['shown'] }]
+          : [],
+      )
+    : [];
 
 /** The fields a number variable is linked to, as the inspector names them. */
 export const NUMBER_FIELDS = [
@@ -274,6 +290,10 @@ export function parseVariables(value: unknown): Variable[] | undefined {
 
     if (entry['blocks'] !== undefined) {
       variable.blocks = blocksOf(entry['blocks']);
+    }
+
+    if (entry['texts'] !== undefined) {
+      variable.texts = textsOf(entry['texts']);
     }
 
     const part = entry['part'];

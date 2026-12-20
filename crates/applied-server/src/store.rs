@@ -807,7 +807,7 @@ pub fn replace_bricks(
          DELETE FROM board_preview_dirty; DELETE FROM board; DELETE FROM inside_thumb;
          DELETE FROM prefab_part; DELETE FROM prefab_original; DELETE FROM prefab;
          DELETE FROM prefab_gone;
-         DELETE FROM brick_formula; DELETE FROM brick_test;
+         DELETE FROM brick_formula; DELETE FROM brick_test; DELETE FROM text_formula;
          DELETE FROM arrow_formula; DELETE FROM arrow_input; DELETE FROM variable_case;
          DELETE FROM variable_case_value;
          DELETE FROM brick_link; DELETE FROM brick_action; DELETE FROM play_start;

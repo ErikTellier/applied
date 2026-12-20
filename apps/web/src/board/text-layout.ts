@@ -28,8 +28,12 @@ import {
   LINE_TITLE,
   parseLines,
   type RichLine,
+  RUN_MARK,
   SET_MARK,
+  splitRuns,
   untoned,
+  withoutRuns,
+  writeRun,
 } from '@applied/contracts/rich-text';
 import { fitSet, readSet, SET_LEAST, type SetFormula } from '@applied/contracts/set-formula';
 import {
@@ -93,6 +97,14 @@ export const SET_MAX_WIDTH = 1200;
 const SET_SIZE = 1.2;
 const SET_SPACE = 0.5;
 
+// A formula's size among the words, as a share of theirs; the least space over and under it; the room kept for
+// what is glued to it, a comma or a "…"; and how far their baseline is under their line's middle, about
+// (lettering.rs, RUN_SIZE to RUN_DROP)
+const RUN_SIZE = 1.1;
+const RUN_GAP = 0.12;
+const RUN_BESIDE = 1;
+const RUN_DROP = 0.35;
+
 /** The widest an arrow's label grows before it wraps, in board units (docs/specs/arrow-text.md). */
 export const LABEL_MAX_WIDTH = 200;
 
@@ -139,6 +151,21 @@ export const RULE_SHARE = 1 / 14;
 export const ruleThickness = (fontSize: number): number => Math.max(fontSize * RULE_SHARE, 1);
 
 /**
+ * RowPart
+ *
+ * Usage:  a part of a row that holds formulas (docs/specs/formulas-for-people.md, item 35): words, or a formula with its
+ *         letters and rules and the size they are drawn at (`text` as it was typed); where it starts from the
+ *         row's own text, in board units, and its width.
+ */
+export interface RowPart {
+  text: string;
+  x: number;
+  width: number;
+  size: number;
+  set?: SetFormula | undefined;
+}
+
+/**
  * TextRow
  *
  * Usage:  a rich text's displayed line (docs/specs/rich-text.md): its characters, face and font
@@ -165,6 +192,12 @@ export interface TextRow {
   color?: number | undefined;
   /** The letters and rules of a formula set as on paper, for a size of 1 (`text` as it was typed). */
   set?: SetFormula | undefined;
+  /** The words and the formulas of a row that has some among them, and how far down its words' own line starts:
+   * a tall formula makes its row taller, above its words and under them. */
+  parts?: RowPart[] | undefined;
+  lead?: number | undefined;
+  /** The height of its words' own line; the row's when it has no formula. */
+  band?: number | undefined;
 }
 
 /**
@@ -573,7 +606,8 @@ function layoutTitle(
   const faced = inFace(tonedMeasure(measure, text), face);
   // A title's line one size up, as in a box; a divider draws nothing
   const size = first?.kind === LINE_TITLE ? textSizeOf(textSizeUp(textSize)) : fontSize;
-  const line = (first ? first.text : text.split(LINE_BREAK).join(' ')).trim();
+  // A title, one line, writes a formula as it is typed
+  const line = withoutRuns(first ? first.text : text.split(LINE_BREAK).join(' ')).trim();
   const room = width / size;
   const lines = line === '' ? [] : [faced(line) <= room ? line : fit(line, room, faced, ELLIPSIS)];
 
@@ -884,7 +918,84 @@ function styledLines(text: string, style: StyleMore): RichLine[] {
 
   return style.case === undefined
     ? lines
-    : lines.map((line) => ({ ...line, text: drawnCase(line.text, style.case) }));
+    : lines.map((line) => ({
+        ...line,
+        // The letters of a formula are what they are
+        text: splitRuns(line.text)
+          .map((part) => (typeof part === 'string' ? drawnCase(part, style.case) : writeRun(part)))
+          .join(''),
+      }));
+}
+
+// The widths of a line's parts, its formulas' with them, each made to fit a room of its own (at a size of 1). The space
+// a look adds comes after each letter but the line's last, and after no formula
+function runMeasure(measure: Measure, room: number, spacing: number): Measure {
+  return (text, face) => {
+    if (!text.includes(RUN_MARK)) {
+      return measure(text, face);
+    }
+
+    const parts = splitRuns(text);
+    const width = parts.reduce((sum, part) => {
+      if (typeof part === 'string') {
+        return sum + measure(part, face) + spacing;
+      }
+
+      const { scale, set } = runIn(part.set, room);
+      return sum + set.width * scale;
+    }, 0);
+
+    return typeof parts[parts.length - 1] === 'string' ? width - spacing : width;
+  };
+}
+
+/**
+ * runIn
+ *
+ * Args:    places: a formula among the words; room: its line's, at a size of 1 of the words
+ * Returns: it as its room lets it be, and its size as a share of theirs
+ */
+export function runIn(places: string, room: number): { scale: number; set: SetFormula } {
+  const { scale, set } = fitSet(
+    readSet(places),
+    Math.max(room - RUN_BESIDE, RUN_BESIDE) / RUN_SIZE,
+  );
+  return { scale: scale * RUN_SIZE, set };
+}
+
+// What a row with formulas among its words takes: its parts, and its height, taller when one of them is
+function runRow(
+  text: string,
+  fontSize: number,
+  band: number,
+  room: number,
+  measure: (part: string) => number,
+  spacing: number,
+): Pick<TextRow, 'height' | 'parts' | 'lead' | 'band'> {
+  const parts: RowPart[] = [];
+  const up = band / 2 + RUN_DROP * fontSize;
+  let over = up;
+  let under = band - up;
+  let x = 0;
+
+  for (const part of splitRuns(text)) {
+    if (typeof part === 'string') {
+      const width = (measure(part) + spacing) * fontSize;
+      parts.push({ text: part, x, width, size: fontSize });
+      x += width;
+      continue;
+    }
+
+    const { scale, set } = runIn(part.set, room);
+    const size = scale * fontSize;
+    const width = set.width * size;
+    parts.push({ text: part.text, x, width, size, set });
+    over = Math.max(over, set.ascent * size + RUN_GAP * fontSize);
+    under = Math.max(under, set.descent * size + RUN_GAP * fontSize);
+    x += width;
+  }
+
+  return { height: over + under, parts, lead: over - up, band };
 }
 
 /**
@@ -914,7 +1025,14 @@ export function layoutRows(
   style: StyleMore = NO_STYLE,
 ): TextRow[] {
   const lines = styledLines(text, style);
-  const spaced = tonedMeasure(spacedMeasure(measure, style.spacing), text);
+  const running = text.includes(RUN_MARK);
+  const toned = tonedMeasure(spacedMeasure(measure, style.spacing), text);
+  const spacing = (style.spacing ?? 0) / 100;
+
+  if (running) {
+    // Asks for the formulas' font, which no width is measured in: the text waits for it
+    measure('x', MATH_FACE);
+  }
 
   if (lines.every((line) => line.kind !== LINE_DIVIDER && line.text.trim() === '')) {
     return [];
@@ -960,15 +1078,16 @@ export function layoutRows(
     const fontSize = larger ? textSizeOf(textSizeUp(textSize)) : baseSize;
     const height = fontSize * ratio;
     const face = lineFace(line, font);
-    const faced = (part: string): number => spaced(part, face);
+    const bare = (part: string): number => toned(part, face);
     const bullet = line.kind === LINE_BULLET;
     // The space after a letter comes after the mark's own space too
-    const indent = bullet ? (faced(`${BULLET} `) + (style.spacing ?? 0) / 100) * fontSize : 0;
+    const indent = bullet ? (bare(`${BULLET} `) + (style.spacing ?? 0) / 100) * fontSize : 0;
     const room = Math.max(roomWidth - indent, 0) / fontSize;
+    const faced = running ? runMeasure(bare, room, spacing) : bare;
     const wrapped = line.text.trim() === '' ? [''] : wrap(line.text, room, faced, Infinity);
 
     wrapped.forEach((part, i) => {
-      rows.push({
+      const row: TextRow = {
         text: part,
         face,
         fontSize,
@@ -982,8 +1101,10 @@ export function layoutRows(
         strike: line.strike,
         width: indent + faced(part) * fontSize,
         ...(line.kind === LINE_FORMULA ? { color: FORMULA_COLOR } : {}),
-      });
-      top += height;
+        ...(part.includes(RUN_MARK) ? runRow(part, fontSize, height, room, bare, spacing) : {}),
+      };
+      rows.push(row);
+      top += row.height;
     });
   }
 
@@ -997,9 +1118,16 @@ export function layoutRows(
     const last = kept[kept.length - 1];
 
     if (last && !last.divider && !last.set) {
-      const faced = (part: string): number => spaced(part, last.face);
-      last.text = fit(last.text, (roomWidth - last.indent) / last.fontSize, faced, ELLIPSIS);
+      const bare = (part: string): number => toned(part, last.face);
+      const room = (roomWidth - last.indent) / last.fontSize;
+      const faced = running ? runMeasure(bare, room, spacing) : bare;
+      last.text = fit(last.text, room, faced, ELLIPSIS);
       last.width = last.indent + faced(last.text) * last.fontSize;
+
+      if (last.parts) {
+        const { parts } = runRow(last.text, last.fontSize, last.band ?? 0, room, bare, spacing);
+        last.parts = parts;
+      }
     }
   }
 
@@ -1040,6 +1168,12 @@ function setRow(
   };
 }
 
+// A line's words, a formula among them never broken
+const wordsOf = (line: string): string[] =>
+  line.includes(RUN_MARK)
+    ? (line.match(/(?:\u{E006}[^\u{E007}]*\u{E007}|\S)+/gu) ?? [])
+    : line.split(/\s+/u).filter((word) => word.length > 0);
+
 // The text's lines in `room` (in font sizes): each paragraph wrapped at words, a word wider than
 // the room cut with an ellipsis, an empty paragraph an empty line; `limit` lines at most. None
 // for a text of spaces alone
@@ -1051,7 +1185,7 @@ function wrap(text: string, room: number, measure: Measure, limit: number): stri
   }
 
   for (const paragraph of text.split(LINE_BREAK)) {
-    const words = paragraph.split(/\s+/u).filter((word) => word.length > 0);
+    const words = wordsOf(paragraph);
     let line = '';
 
     for (const word of words) {
@@ -1085,7 +1219,10 @@ function wrap(text: string, room: number, measure: Measure, limit: number): stri
 
 // `text` and `end`, the text shortened (one character kept at least) until they fit in `room`
 function fit(text: string, room: number, measure: Measure, end: string): string {
-  const characters = Array.from(text);
+  // A formula goes whole
+  const characters = splitRuns(text).flatMap((part) =>
+    typeof part === 'string' ? Array.from(part) : [writeRun(part)],
+  );
 
   while (characters.length > 1 && measure(characters.join('') + end) > room) {
     characters.pop();

@@ -117,6 +117,14 @@
   font-weight: 400;
 }
 
+/* A formula of a text, as it is typed, in the inspector */
+.block-among {
+  margin: 0 0 4px;
+  font-size: 13px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
 /* A value with its unit beside it, a result with its own */
 .block-typed,
 .block-gives {
