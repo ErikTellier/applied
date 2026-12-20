@@ -385,7 +385,8 @@ test('selects an arrow clicked on its line, and deletes it', async ({ page }) =>
     await page.keyboard.press('Delete');
     await savedChanges(page);
     await expect.poll(async () => (await arrows()).length).toBe(0);
-    expect(await inked(page, line, true)).toBe(false);
+    // Gone at the next frames drawn, which a busy PC may give late
+    await expect.poll(() => inked(page, line, true)).toBe(false);
   } finally {
     await cleanUp(page, [a, b]);
   }

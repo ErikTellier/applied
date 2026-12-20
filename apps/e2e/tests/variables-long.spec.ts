@@ -191,9 +191,11 @@ test('the poll of a page nothing changes is answered 304, and a change is sent b
   const polled = (): Promise<number> =>
     page.waitForResponse('**/v1/board').then((response) => response.status());
 
-  // The thumbnails and the bakes of the pages made may still change the description at first
-  await expect.poll(polled, { timeout: 30_000 }).toBe(304);
-  expect([await polled(), await polled()]).toEqual([304, 304]);
+  // The thumbnails and the bakes of the pages made may still change the description at first, and one may
+  // come after a poll that found nothing: settled after three in a row
+  await expect
+    .poll(async () => [await polled(), await polled(), await polled()], { timeout: 30_000 })
+    .toEqual([304, 304, 304]);
 
   // Changed by another page: the two lines' worth of text, not the thousand
   const { variables } = await api<{ variables: { id: number; line: string }[] }>(
