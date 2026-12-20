@@ -1,6 +1,6 @@
 {
   "name": "@applied/desktop",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "description": "The desktop app (docs/specs/tauri-rust-sqlite.md): a Tauri 2 window on the board, its Rust server and its SQLite file inside, packaged as a Windows installer.",
   "type": "module",
