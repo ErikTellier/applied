@@ -4,7 +4,7 @@
 // bar only shows the settings and sends the choices. Each block is described as data (its name, its
 // buttons: name, icon, pressed, value), so a tool's bar is a list, not markup of its own. A block of
 // colours offers the page's own first, under its name (docs/specs/page-settings.md, item 4).
-import type { ReactElement, ReactNode } from 'react';
+import { lazy, Suspense, type ReactElement, type ReactNode } from 'react';
 import { ROUTE_CURVED, ROUTE_ELBOW, ROUTE_STRAIGHT } from '@applied/contracts/arrow';
 import {
   ALIGN_CENTER,
@@ -27,10 +27,14 @@ import {
   type ToolSettings,
 } from '../../board/tool-settings.js';
 import { COLOR_ROW, FILL_ROW, TEXT_ROW } from '../../board/palette-glsl.js';
-import { PageColours } from '../colour-picker.js';
 import { usePageDesign } from '../page-design.js';
 import { PATHS, PathIcon, SwatchDot, WidthLine } from './dock-icons.js';
 import './dock.css';
+
+// A tool's colours, with the picker's code: not in a whiteboard's first script
+const PageColours = lazy(() =>
+  import('../colour-picker.js').then((module) => ({ default: module.PageColours })),
+);
 
 /**
  * SetToolSetting
@@ -544,16 +548,18 @@ export function ToolBar({ tool, settings, onSetting, onDone }: ToolBarProps): Re
           >
             {paint ? (
               <>
-                <PageColours
-                  row={paint.row}
-                  field={paint.field}
-                  value={paint.value}
-                  nameOf={paint.nameOf}
-                  onPick={(picked) => {
-                    paint.choose(picked);
-                    onDone?.();
-                  }}
-                />
+                <Suspense fallback={null}>
+                  <PageColours
+                    row={paint.row}
+                    field={paint.field}
+                    value={paint.value}
+                    nameOf={paint.nameOf}
+                    onPick={(picked) => {
+                      paint.choose(picked);
+                      onDone?.();
+                    }}
+                  />
+                </Suspense>
                 <div className="shell-tool-theme">{choices}</div>
               </>
             ) : (

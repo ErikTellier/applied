@@ -533,3 +533,8 @@ whole was approved the same day ("Oui, commence"), step 1 first.
 - **Not done:** a frame's description and a page's note do not exist in the app, so only the texts of boxes, notes and free texts take one.
   The agents read a text's formulas as they were typed, and have no way yet to write one.
 - **Tested** by `text_formulas.rs` and `formula-texts.spec.ts`; the gallery's page "Formulas, as on paper" has a sentence and a note.
+- **The first script** had grown to 6.4 kB more than before the variables pages. The stats panel, which only `?stats` shows, and the colour picker
+  now come when they are asked for: 1.8 kB more, under the 2 allowed.
+- **Measured** against `dev` without this step, the same scenarios twice each in turn on the same busy PC (2026-12-20): nothing slower. On a
+  calmer PC, half an hour later, every time is back at the bench's baseline: 1 000 000 bricks and 100 000 arrows open in 736 ms, 5.6 ms a frame
+  around them. The slower figures of the days before were the PC's load.

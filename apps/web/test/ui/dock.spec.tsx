@@ -118,7 +118,9 @@ describe('ToolBar', () => {
     const BRAND = 0x123456ff;
     const BRAND_ID = 40;
 
-    const bar = (tool: Tool, settings = DEFAULT_TOOL_SETTINGS) => {
+    const bar = async (tool: Tool, settings = DEFAULT_TOOL_SETTINGS) => {
+      // The colours' code read before, then shown: it comes with a tool that has colours
+      await import('../../src/ui/colour-picker.js');
       const onSetting = vi.fn();
       boardPaints.setOwn([[BRAND_ID, BRAND]]);
       render(
@@ -136,6 +138,7 @@ describe('ToolBar', () => {
           <ToolBar tool={tool} settings={settings} onSetting={onSetting} />
         </PageDesignContext>,
       );
+      await screen.findAllByText('Checkout flow');
       return onSetting;
     };
 
@@ -164,17 +167,20 @@ describe('ToolBar', () => {
           ['draw', 'color', BRAND_ID],
         ],
       ],
-    ])('offers them first to the %s, under the page’s name (%s)', (tool, block, name, calls) => {
-      const onSetting = bar(tool);
-      const colours = screen.getByRole('toolbar', { name: block });
-      expect(colours.textContent.startsWith('Checkout flow')).toBe(true);
-      expect(within(colours).getAllByRole('button')[0]?.getAttribute('aria-label')).toBe(name);
-      fireEvent.click(within(colours).getByRole('button', { name }));
-      expect(onSetting.mock.calls).toEqual(calls);
-    });
+    ])(
+      'offers them first to the %s, under the page’s name (%s)',
+      async (tool, block, name, calls) => {
+        const onSetting = await bar(tool);
+        const colours = screen.getByRole('toolbar', { name: block });
+        expect(colours.textContent.startsWith('Checkout flow')).toBe(true);
+        expect(within(colours).getAllByRole('button')[0]?.getAttribute('aria-label')).toBe(name);
+        fireEvent.click(within(colours).getByRole('button', { name }));
+        expect(onSetting.mock.calls).toEqual(calls);
+      },
+    );
 
-    it('presses the one held, a pen’s not shown as a highlighter’s', () => {
-      bar('pencil', {
+    it('presses the one held, a pen’s not shown as a highlighter’s', async () => {
+      await bar('pencil', {
         ...DEFAULT_TOOL_SETTINGS,
         draw: { ...DEFAULT_TOOL_SETTINGS.draw, color: BRAND_ID },
       });
@@ -183,8 +189,8 @@ describe('ToolBar', () => {
       expect(pressed('Black pen')).toBe('false');
     });
 
-    it('stores the theme’s own colour when it is one', () => {
-      const onSetting = bar('rectangle');
+    it('stores the theme’s own colour when it is one', async () => {
+      const onSetting = await bar('rectangle');
       fireEvent.click(screen.getByRole('button', { name: 'Surface fill' }));
       expect(onSetting.mock.calls).toEqual([['shapes', 'fill', 0]]);
     });

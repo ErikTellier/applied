@@ -4720,6 +4720,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     page: () => page.id,
     fieldsOf: (key) => editor.fieldsOf(editor.keyNow(key)),
     idOf: (key) => (isArrowKey(key) ? editor.arrowIdOf(key) : editor.idOf(key)),
+    pending: () => editor.pending,
     resolve: (key) => history.resolve(key),
     show: (key, fields, seq) => {
       editor.show(key, fields, seq);

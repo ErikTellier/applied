@@ -103,6 +103,8 @@ export interface BlocksHost {
   page: () => number;
   fieldsOf: (key: string) => BrickFields | undefined;
   idOf: (key: string) => number | undefined;
+  /** How many changes of the board are not saved yet. */
+  pending: () => number;
   resolve: (key: string) => string;
   show: (key: string, fields: Partial<BrickFields>, seq?: number) => void;
   record: (step: Undoable) => void;
@@ -604,6 +606,8 @@ export class BlockDesk {
       await this.prepare();
       const { amongDraft } = await import('./among-words.js');
       const draft = await amongDraft(key, among);
+      // A formula just typed beside it, or a value just given, is read once it is kept
+      this.reads = this.inTurn(() => this.textsKept());
       const ahead = among.opened();
 
       // Given up before it opened
@@ -640,6 +644,7 @@ export class BlockDesk {
     if (kept) {
       void this.inTurn(async () => {
         const { amongText } = await import('./among-words.js');
+        await this.textsKept();
         const text = await amongText(draft, among, this.host.page());
 
         if (text !== undefined) {
@@ -1076,6 +1081,17 @@ export class BlockDesk {
     }
 
     throw new Error('This block was not kept: the server does not answer.');
+  }
+
+  // The changes of the board being saved, waited for: the server has the lines of the texts that it has. Past the wait, what
+  // is asked of it answers for itself
+  private async textsKept(): Promise<void> {
+    for (let waited = 0; waited < SAVE_WAIT_MS && this.host.pending() > 0;) {
+      await new Promise((done) => {
+        setTimeout(done, SAVE_LOOK_MS);
+      });
+      waited += SAVE_LOOK_MS;
+    }
   }
 
   // What the server is asked, one at a time and in the order it was asked

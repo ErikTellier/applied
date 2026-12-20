@@ -7,6 +7,7 @@
 // folders and pages, the top bar and its keys, the dock's tools, Ctrl+K's palette, the tool's bar,
 // the zoom menu, all driving the engine; an empty board's hint; the inspector panel, the page's or
 // the selection's, shown from the engine's stores.
+import { StatsOverlay } from '../../src/board/stats-overlay.js';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { STROKE_PEN } from '@applied/contracts/stroke';
 import type { BoardDescription } from '../../src/api/client.js';
@@ -245,6 +246,7 @@ function fakeEngine(): BoardEngine {
       page: () => 1,
       fieldsOf: () => undefined,
       idOf: () => undefined,
+      pending: () => 0,
       resolve: (key) => key,
       show: vi.fn(),
       record: vi.fn(),
@@ -390,7 +392,7 @@ describe('BoardPage (criterion 9)', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('shows the stats only with showStats', async () => {
+  it('shows the stats only when it is given them', async () => {
     const { unmount } = render(<BoardPage dependencies={dependencies()} />);
     await waitFor(() => {
       expect(screen.queryByRole('status')).toBeNull();
@@ -398,7 +400,7 @@ describe('BoardPage (criterion 9)', () => {
     expect(screen.queryByTestId('stats')).toBeNull();
     unmount();
 
-    render(<BoardPage dependencies={dependencies()} showStats />);
+    render(<BoardPage dependencies={dependencies()} Stats={StatsOverlay} />);
 
     expect(await screen.findByText('Bricks on the board')).toBeDefined();
     expect(screen.getByText('10, 20')).toBeDefined();
