@@ -466,7 +466,7 @@ async function main() {
 
   if (chains.length === 0) {
     console.log(
-      `quick: nothing to run, ${files.length} changed files concern neither side | ${notRun}`,
+      `quick: nothing to run, ${files.length === 0 ? 'nothing changed' : `${files.length} changed files, none in the front or the server`} | ${notRun}`,
     );
 
     return 0;
