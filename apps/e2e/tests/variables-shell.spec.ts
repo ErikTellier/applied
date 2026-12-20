@@ -1,7 +1,7 @@
 // The variables pages in the shell (docs/specs/variables-pages.md, items 1, 15, 16 and 18), as a
 // person reaches them, each read again after a reload:
 // - New page offers Variables: the page made shows the table's icon in the tree, undone by Ctrl+Z;
-// - the Variables entry opens the variables page last used, or offers to make one, at the top;
+// - the inspector's "All variables…" opens the variables page last used, or offers to make one, at the top;
 // - "Make it a variable" puts a colour in the page chosen, or in a new page "Variables", and says so;
 // - deleting a variables page whose lines are in use asks first: its lines moved to another page,
 //   or deleted all the same and given back with their links by Ctrl+Z.
@@ -116,15 +116,10 @@ async function newVariablesPage(page: Page, title: string): Promise<void> {
   await expect(field).toHaveCount(0);
 }
 
-// The project menu's Variables
+// The inspector's "All variables…", under the page's colours
 async function variablesEntry(page: Page): Promise<void> {
-  await tree(page)
-    .getByRole('button', { name: /^Project / })
-    .click();
-  await page
-    .getByRole('menu', { name: 'Project' })
-    .getByRole('menuitem', { name: 'Variables' })
-    .click();
+  const colours = await section(page, 'Colours');
+  await colours.getByRole('button', { name: 'All variables…' }).click();
 }
 
 test('makes a variables page from New page, its icon in the tree, undone by Ctrl+Z', async ({

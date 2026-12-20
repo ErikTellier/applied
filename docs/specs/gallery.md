@@ -105,7 +105,7 @@ to do, two short lines: **Try** and **You should see**.
 
 1. Northbound, the travel app, goes with the rest. Recommended: yes, the drone's control app takes its place, so that one
    project tells the whole story.
-2. Is it also offered inside the app ("Open the example project")? Recommended: later, once it is as wanted.
+2. Is it also offered inside the app? Yes, asked by the user on 2026-12-20 once they had seen it: "Open the example", below.
 
 ## Validation
 
@@ -122,5 +122,10 @@ Approved by the user on 2026-12-20 ("Oui, construis"), and its look once they ha
 - Faults shown on purpose: three lines of "Formulas on a page", and the letter not filled of "Formulas on a whiteboard".
 - `crates/applied-server/tests/gallery.rs` holds tests 26 and the cut texts and faults of 27, and that cards lead to every page
   and no sentence is written twice; `apps/e2e/tests/board-gallery.spec.ts` opens every page and plays test 28.
+- **"Open the example"**, in the project's menu of the desktop app (greyed in a browser): makes
+  `Documents\Applied\Applied, the tour.applied` the first time, then opens it as the person left it. No file is written
+  over: once a newer app draws another gallery, the new one is made beside, "Applied, the tour 2". It is made under another
+  name until it is whole, so that an app closed meanwhile leaves no half example. Baked before it opens, as a new project is too, so that its first page is framed. Asked for while it is the one open, it goes
+  back to its first page.
 - Found on the way, not corrected: a double click on a value's box may open its title rather than its value; the card of a
   variables page says "Whiteboard"; moving an object nested two frames deep takes two double clicks first.

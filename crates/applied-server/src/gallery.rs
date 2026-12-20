@@ -397,6 +397,21 @@ pub fn forget_gallery(connection: &Connection) -> Result<(), DbError> {
     Ok(())
 }
 
+/// holds_gallery
+///
+/// Args:    connection: any SQLite file's
+/// Returns: whether it holds the gallery as the code draws it now; false for an older one, for
+///          another board, and for a file that is no project
+pub fn holds_gallery(connection: &Connection) -> bool {
+    connection
+        .query_row(
+            "SELECT value FROM meta WHERE key = ?1",
+            [GALLERY_KEY],
+            |row| row.get::<_, i64>(0),
+        )
+        .is_ok_and(|kept| kept == fingerprint())
+}
+
 /// Gallery
 ///
 /// Usage:  what keep_gallery_current found: not the gallery, the latest gallery already, or a

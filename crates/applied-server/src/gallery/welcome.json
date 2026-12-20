@@ -1,5 +1,8 @@
 {
-  "style": { "background": "#F4F6F9", "grid": "none" },
+  "style": {
+    "background": "#F4F6F9",
+    "grid": "none"
+  },
   "steps": [
     {
       "tool": "edit_whiteboard",
@@ -13,14 +16,25 @@
           "height": 400,
           "corners": 28,
           "fills": [
-            { "image": "{drone}" },
+            {
+              "image": "{drone}"
+            },
             {
               "gradient": "linear",
               "angle": 90,
               "stops": [
-                { "at": 0, "color": "#0B1220" },
-                { "at": 52, "color": "#0B1220E6" },
-                { "at": 80, "color": "#0B122000" }
+                {
+                  "at": 0,
+                  "color": "#0B1220"
+                },
+                {
+                  "at": 52,
+                  "color": "#0B1220E6"
+                },
+                {
+                  "at": 80,
+                  "color": "#0B122000"
+                }
               ]
             }
           ],
@@ -37,7 +51,9 @@
           "textSize": 58,
           "color": "#FFFFFF",
           "align": "left",
-          "font": { "weight": 700 },
+          "font": {
+            "weight": 700
+          },
           "lineHeight": 110
         },
         {
@@ -64,7 +80,9 @@
           "textSize": 16,
           "color": "#22D3EE",
           "align": "left",
-          "font": { "weight": 600 }
+          "font": {
+            "weight": 600
+          }
         },
         {
           "op": "add",
@@ -77,7 +95,9 @@
           "textSize": 28,
           "color": "#111827",
           "align": "left",
-          "font": { "weight": 700 }
+          "font": {
+            "weight": 700
+          }
         },
         {
           "op": "add",
@@ -103,7 +123,9 @@
           "textSize": 28,
           "color": "#111827",
           "align": "left",
-          "font": { "weight": 700 }
+          "font": {
+            "weight": 700
+          }
         },
         {
           "op": "add",
@@ -129,7 +151,9 @@
           "textSize": 28,
           "color": "#111827",
           "align": "left",
-          "font": { "weight": 700 }
+          "font": {
+            "weight": 700
+          }
         },
         {
           "op": "add",
@@ -155,7 +179,9 @@
           "textSize": 18,
           "color": "#111827",
           "align": "left",
-          "font": { "weight": 600 }
+          "font": {
+            "weight": 600
+          }
         },
         {
           "op": "add",
@@ -166,10 +192,15 @@
           "fill": "#FFFFFF",
           "text": "Wheel",
           "corners": 8,
-          "stroke": { "color": "#CBD5E1", "width": 1 },
+          "stroke": {
+            "color": "#CBD5E1",
+            "width": 1
+          },
           "color": "#111827",
           "textSize": 13,
-          "font": { "weight": 600 }
+          "font": {
+            "weight": 600
+          }
         },
         {
           "op": "add",
@@ -192,10 +223,15 @@
           "fill": "#FFFFFF",
           "text": "Space",
           "corners": 8,
-          "stroke": { "color": "#CBD5E1", "width": 1 },
+          "stroke": {
+            "color": "#CBD5E1",
+            "width": 1
+          },
           "color": "#111827",
           "textSize": 13,
-          "font": { "weight": 600 }
+          "font": {
+            "weight": 600
+          }
         },
         {
           "op": "add",
@@ -218,10 +254,15 @@
           "fill": "#FFFFFF",
           "text": "Shift+1",
           "corners": 8,
-          "stroke": { "color": "#CBD5E1", "width": 1 },
+          "stroke": {
+            "color": "#CBD5E1",
+            "width": 1
+          },
           "color": "#111827",
           "textSize": 13,
-          "font": { "weight": 600 }
+          "font": {
+            "weight": 600
+          }
         },
         {
           "op": "add",
@@ -244,10 +285,15 @@
           "fill": "#FFFFFF",
           "text": "Ctrl+K",
           "corners": 8,
-          "stroke": { "color": "#CBD5E1", "width": 1 },
+          "stroke": {
+            "color": "#CBD5E1",
+            "width": 1
+          },
           "color": "#111827",
           "textSize": 13,
-          "font": { "weight": 600 }
+          "font": {
+            "weight": 600
+          }
         },
         {
           "op": "add",
@@ -270,10 +316,15 @@
           "fill": "#FFFFFF",
           "text": "Ctrl+Shift+A",
           "corners": 8,
-          "stroke": { "color": "#CBD5E1", "width": 1 },
+          "stroke": {
+            "color": "#CBD5E1",
+            "width": 1
+          },
           "color": "#111827",
           "textSize": 13,
-          "font": { "weight": 600 }
+          "font": {
+            "weight": 600
+          }
         },
         {
           "op": "add",
@@ -297,163 +348,244 @@
           "card": "{page:The presentation}",
           "x": 0,
           "y": 560,
-          "fields": { "width": 360, "height": 176 }
+          "fields": {
+            "width": 360,
+            "height": 176
+          }
         },
         {
           "card": "{page:The idea}",
           "x": 400.0,
           "y": 560,
-          "fields": { "width": 290.0, "height": 80 }
+          "fields": {
+            "width": 290.0,
+            "height": 116
+          }
         },
         {
           "card": "{page:The airframe}",
           "x": 710.0,
           "y": 560,
-          "fields": { "width": 290.0, "height": 80 }
+          "fields": {
+            "width": 290.0,
+            "height": 116
+          }
         },
         {
           "card": "{page:Numbers}",
           "x": 400.0,
-          "y": 656,
-          "fields": { "width": 290.0, "height": 80 }
+          "y": 688,
+          "fields": {
+            "width": 290.0,
+            "height": 116
+          }
         },
         {
           "card": "{page:How long does it fly?}",
           "x": 710.0,
-          "y": 656,
-          "fields": { "width": 290.0, "height": 80 }
+          "y": 688,
+          "fields": {
+            "width": 290.0,
+            "height": 116
+          }
         },
         {
           "card": "{page:The assembly line}",
           "x": 400.0,
-          "y": 752,
-          "fields": { "width": 290.0, "height": 80 }
+          "y": 816,
+          "fields": {
+            "width": 290.0,
+            "height": 116
+          }
         },
         {
           "card": "{page:The control app}",
           "x": 710.0,
-          "y": 752,
-          "fields": { "width": 290.0, "height": 80 }
+          "y": 816,
+          "fields": {
+            "width": 290.0,
+            "height": 116
+          }
         },
         {
           "card": "{page:The control app, at night}",
           "x": 400.0,
-          "y": 848,
-          "fields": { "width": 290.0, "height": 80 }
+          "y": 944,
+          "fields": {
+            "width": 290.0,
+            "height": 116
+          }
         },
         {
           "card": "{page:The system}",
           "x": 710.0,
-          "y": 848,
-          "fields": { "width": 290.0, "height": 80 }
+          "y": 944,
+          "fields": {
+            "width": 290.0,
+            "height": 116
+          }
         },
         {
           "card": "{page:Its data}",
           "x": 400.0,
-          "y": 944,
-          "fields": { "width": 290.0, "height": 80 }
+          "y": 1072,
+          "fields": {
+            "width": 290.0,
+            "height": 116
+          }
         },
         {
           "card": "{page:In flight}",
           "x": 710.0,
-          "y": 944,
-          "fields": { "width": 290.0, "height": 80 }
+          "y": 1072,
+          "fields": {
+            "width": 290.0,
+            "height": 116
+          }
         },
         {
           "card": "{page:The plan}",
           "x": 400.0,
-          "y": 1040,
-          "fields": { "width": 290.0, "height": 80 }
+          "y": 1200,
+          "fields": {
+            "width": 290.0,
+            "height": 116
+          }
         },
         {
           "card": "{page:The handbook}",
           "x": 710.0,
-          "y": 1040,
-          "fields": { "width": 290.0, "height": 80 }
+          "y": 1200,
+          "fields": {
+            "width": 290.0,
+            "height": 116
+          }
         },
         {
           "card": "{page:Design tokens}",
           "x": 400.0,
-          "y": 1136,
-          "fields": { "width": 290.0, "height": 80 }
+          "y": 1328,
+          "fields": {
+            "width": 290.0,
+            "height": 116
+          }
         },
         {
           "card": "{page:One station}",
           "x": 710.0,
-          "y": 1136,
-          "fields": { "width": 290.0, "height": 80 }
+          "y": 1328,
+          "fields": {
+            "width": 290.0,
+            "height": 116
+          }
         },
         {
           "card": "{page:Shapes}",
           "x": 1040.0,
           "y": 560,
-          "fields": { "width": 250.0, "height": 80 }
+          "fields": {
+            "width": 250.0,
+            "height": 116
+          }
         },
         {
           "card": "{page:Fills, strokes and effects}",
           "x": 1310.0,
           "y": 560,
-          "fields": { "width": 250.0, "height": 80 }
+          "fields": {
+            "width": 250.0,
+            "height": 116
+          }
         },
         {
           "card": "{page:Texts}",
           "x": 1040.0,
-          "y": 656,
-          "fields": { "width": 250.0, "height": 80 }
+          "y": 688,
+          "fields": {
+            "width": 250.0,
+            "height": 116
+          }
         },
         {
           "card": "{page:Arrows}",
           "x": 1310.0,
-          "y": 656,
-          "fields": { "width": 250.0, "height": 80 }
+          "y": 688,
+          "fields": {
+            "width": 250.0,
+            "height": 116
+          }
         },
         {
           "card": "{page:Layouts}",
           "x": 1040.0,
-          "y": 752,
-          "fields": { "width": 250.0, "height": 80 }
+          "y": 816,
+          "fields": {
+            "width": 250.0,
+            "height": 116
+          }
         },
         {
           "card": "{page:Pictures, icons and pencil}",
           "x": 1310.0,
-          "y": 752,
-          "fields": { "width": 250.0, "height": 80 }
+          "y": 816,
+          "fields": {
+            "width": 250.0,
+            "height": 116
+          }
         },
         {
           "card": "{page:Prefabs}",
           "x": 1040.0,
-          "y": 848,
-          "fields": { "width": 250.0, "height": 80 }
+          "y": 944,
+          "fields": {
+            "width": 250.0,
+            "height": 116
+          }
         },
         {
           "card": "{page:Play}",
           "x": 1310.0,
-          "y": 848,
-          "fields": { "width": 250.0, "height": 80 }
+          "y": 944,
+          "fields": {
+            "width": 250.0,
+            "height": 116
+          }
         },
         {
           "card": "{page:Formulas on a whiteboard}",
           "x": 1040.0,
-          "y": 944,
-          "fields": { "width": 250.0, "height": 80 }
+          "y": 1072,
+          "fields": {
+            "width": 250.0,
+            "height": 116
+          }
         },
         {
           "card": "{page:Formulas on a page}",
           "x": 1310.0,
-          "y": 944,
-          "fields": { "width": 250.0, "height": 80 }
+          "y": 1072,
+          "fields": {
+            "width": 250.0,
+            "height": 116
+          }
         },
         {
           "card": "{page:By hand}",
           "x": 1040.0,
-          "y": 1040,
-          "fields": { "width": 250.0, "height": 80 }
+          "y": 1200,
+          "fields": {
+            "width": 250.0,
+            "height": 116
+          }
         },
         {
           "card": "{page:Around the board}",
           "x": 1310.0,
-          "y": 1040,
-          "fields": { "width": 250.0, "height": 80 }
+          "y": 1200,
+          "fields": {
+            "width": 250.0,
+            "height": 116
+          }
         }
       ]
     }

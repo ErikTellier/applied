@@ -1,6 +1,6 @@
 // The project a server holds (docs/specs/notebook.md, Key functionality 1, step 4): one file, its
 // name (the board's title), and, in the desktop app, what the window asks of the app: a new
-// project, another opened, one of the recent ones, a copy saved. The window reaches the app
+// project, another opened, one of the recent ones, a copy saved, the example project. The window reaches the app
 // through HTTP only (docs/specs/tauri-rust-sqlite.md): the app gives the server a `Desktop`, and
 // the routes below hand it the action, answered at once; the app shows its dialogs and, for
 // another project, starts another server and reloads the window. A server without one (the
@@ -19,15 +19,16 @@ use rusqlite::functions::FunctionFlags;
 use serde_json::{Value, json};
 
 use crate::agents::{AgentLink, AgentMode};
-use crate::db::DbError;
-use crate::gallery::draw_new_project;
+use crate::db::{DbError, migrate, open};
+use crate::gallery::{GALLERY_TITLE, draw_new_project, holds_gallery, seed_gallery};
+use crate::rebake::bake_changes;
 use crate::store::{replace_bricks, write_title};
 
 /// ProjectAction
 ///
 /// Usage:  what the window asks the desktop app: a new project (where, asked by the app), another
-/// opened, a recent one by its file, a copy of this one saved, a recent one taken off the list
-/// (its file left as it is), a check for a newer version, the version downloaded installed (the
+/// opened, a recent one by its file, a copy of this one saved, the example project (made the first
+/// time), a recent one taken off the list (its file left as it is), a check for a newer version, the version downloaded installed (the
 /// app then starts again).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProjectAction {
@@ -35,6 +36,7 @@ pub enum ProjectAction {
     Open,
     Recent(PathBuf),
     SaveCopy,
+    Example,
     Forget(PathBuf),
     CheckUpdates,
     InstallUpdate,
@@ -131,6 +133,76 @@ pub fn write_new_project(connection: &mut Connection, name: &str) -> Result<(), 
     draw_new_project(connection)
 }
 
+/// bake_project
+///
+/// Args:    path: a project's file just written, that no server holds
+/// Returns: once its chunks and its bounds are baked, as the server's baker would do after the start
+/// Purpose: the page a project opens on is framed by its contents' bounds, which the bake writes: opened
+///          before, it would show at 100 % on the origin, its contents cut
+pub fn bake_project(path: &Path) -> Result<(), DbError> {
+    let mut reader = open(path)?;
+    let writer = std::sync::Mutex::new(open(path)?);
+    bake_changes(&mut reader, &writer)?;
+
+    Ok(())
+}
+
+// The end of the example's file while it is made: one left by an app closed meanwhile is not taken
+// for the example
+const MAKING: &str = "making";
+
+/// example_project
+///
+/// Args:    folder: where projects are kept, made when missing
+/// Returns: the example project's file (docs/specs/gallery.md), "Applied, the tour.applied": the one
+///          made before, with what the person changed in it, else a new one, which takes a few
+///          seconds. A file of that name holding an older gallery, or anything else, is left as it
+///          is, and the next name taken: "Applied, the tour 2.applied"
+pub fn example_project(folder: &Path) -> Result<PathBuf, DbError> {
+    std::fs::create_dir_all(folder)?;
+
+    for number in 1.. {
+        let name = if number == 1 {
+            GALLERY_TITLE.to_owned()
+        } else {
+            format!("{GALLERY_TITLE} {number}")
+        };
+        let path = folder.join(format!("{name}.applied"));
+
+        if path.is_file() {
+            if Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .is_ok_and(|connection| holds_gallery(&connection))
+            {
+                return Ok(path);
+            }
+
+            continue;
+        }
+
+        let making = folder.join(format!("{name}.{MAKING}"));
+
+        for suffix in ["", "-wal", "-shm"] {
+            let left = PathBuf::from(format!("{}{suffix}", making.display()));
+
+            if left.is_file() {
+                std::fs::remove_file(left)?;
+            }
+        }
+
+        let mut connection = open(&making)?;
+        migrate(&mut connection)?;
+        seed_gallery(&mut connection, &mut |_, _| {})?;
+        // Closed, so that its log is in the file before it takes its name
+        connection.close().map_err(|(_, error)| error)?;
+        bake_project(&making)?;
+        std::fs::rename(&making, &path)?;
+
+        return Ok(path);
+    }
+
+    unreachable!("there is always a next number")
+}
+
 /// check_project_file
 ///
 /// Args:    path: a file about to be opened as a project
@@ -172,6 +244,7 @@ pub fn action_named(name: &str, body: &Value) -> Option<ProjectAction> {
         "new" => Some(ProjectAction::New),
         "open" => Some(ProjectAction::Open),
         "copy" => Some(ProjectAction::SaveCopy),
+        "example" => Some(ProjectAction::Example),
         "check" => Some(ProjectAction::CheckUpdates),
         "update" => Some(ProjectAction::InstallUpdate),
         "recent" | "forget" => body
