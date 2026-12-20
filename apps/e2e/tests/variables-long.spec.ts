@@ -181,3 +181,35 @@ test('a page of 1 000 lines opens within 200 ms, with only the rows in view', as
   await expect(page.getByTestId('variables-page')).toBeVisible();
   expect(await page.locator('tr[data-line]').count()).toBeLessThan(120);
 });
+
+test('the poll of a page nothing changes is answered 304, and a change is sent by what differs', async ({
+  page,
+}) => {
+  const id = await makeLongPage('Lines kept');
+  await page.goto(`/?page=${String(id)}`);
+  await expect(page.locator('tr[data-id]').first()).toBeVisible();
+  const polled = (): Promise<number> =>
+    page.waitForResponse('**/v1/board').then((response) => response.status());
+
+  // The thumbnails and the bakes of the pages made may still change the description at first
+  await expect.poll(polled, { timeout: 30_000 }).toBe(304);
+  expect([await polled(), await polled()]).toEqual([304, 304]);
+
+  // Changed by another page: the two lines' worth of text, not the thousand
+  const { variables } = await api<{ variables: { id: number; line: string }[] }>(
+    'GET',
+    '/v1/variables',
+  );
+  const end = variables.find(({ line }) => line === 'p0_248')?.id;
+  const changed = page.waitForResponse(
+    (response) => response.url().endsWith('/v1/board') && response.status() === 200,
+  );
+  await api('POST', '/v1/variables', { variables: [{ id: end, input: '2 mm' }] });
+  const body = (await (await changed).json()) as {
+    variables?: unknown;
+    variablesChanged: { id: number }[];
+  };
+  expect(body.variables).toBeUndefined();
+  expect(body.variablesChanged.map((line) => line.id)).toContain(end);
+  expect(body.variablesChanged.length).toBeLessThan(5);
+});

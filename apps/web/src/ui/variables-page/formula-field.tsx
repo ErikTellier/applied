@@ -63,8 +63,8 @@ export interface FieldHandle {
 /**
  * FormulaFieldProps
  *
- * Usage:  value: what is typed; choices: the names that may be read, left out for a text that is no
- * formula; onChange: each key; onKey: Enter, Escape or Tab (with Shift) when the list does not take it;
+ * Usage:  value: what is typed; choices: the names that may be read, or what gives them once the field
+ * proposes some, left out for a text that is no formula; onChange: each key; onKey: Enter, Escape or Tab (with Shift) when the list does not take it;
  * onLeave: the keyboard gone elsewhere in the page (to what, if known), not to another window; label: what a reader names it;
  * placeholder: what it says empty; autoFocus: focused when shown, its text selected unless selectOnFocus is
  * false; pieces: what is typed with its names in colour; drawn: the last formula tried, set as on paper
@@ -76,7 +76,7 @@ export interface FieldHandle {
  */
 export interface FormulaFieldProps {
   value: string;
-  choices?: readonly Choice[] | undefined;
+  choices?: readonly Choice[] | (() => readonly Choice[]) | undefined;
   onChange: (value: string) => void;
   onKey: (key: 'Enter' | 'Escape' | 'Tab', back: boolean) => void;
   onLeave?: (to: Element | null) => void;
@@ -147,7 +147,9 @@ export function FormulaField({
   const list = useId();
   const formula = choices !== undefined;
   const asked = focused && !closed && formula;
-  const proposal = asked ? proposals(value, caret, choices) : NOTHING;
+  const proposal = asked
+    ? proposals(value, caret, typeof choices === 'function' ? choices() : choices)
+    : NOTHING;
   const listed = proposal.rows.length > 0;
   const settled = !listed && settledOn === value;
   const inside = asked ? callAt(value, caret) : undefined;

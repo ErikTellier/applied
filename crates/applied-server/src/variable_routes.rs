@@ -23,6 +23,7 @@ use crate::db::DbError;
 use crate::http::{
     Answer, App, HttpError, blocking, integer, json_body, json_response, lock, region_of,
 };
+use crate::listed::Lines;
 use crate::variables::{
     PaintKey, RecolourTo, STYLE_FIELD, link_counts, linked_bricks, links_of, page_colours,
     painted_on_page, recolour_page, set_links, set_variables,
@@ -93,12 +94,37 @@ async fn write<T: Send + 'static>(
 }
 
 // The lines as a write leaves them, at its end, for its answer: they are kept for the trials that follow
-fn answer_lines(app: &App, connection: &Connection) -> Result<Value, DbError> {
+fn answer_lines(app: &App, connection: &Connection) -> Result<(Value, Lines), DbError> {
     let engine = crate::lines::Engine::load(connection)?;
-    let lines = crate::variables::lines_json_with(connection, &engine)?;
+    let mut lines = crate::variables::lines_json_with(connection, &engine)?;
     app.keep_lines(crate::lines::digest(connection)?, engine)?;
+    let variables = Lines::of(&lines["variables"].take())?;
 
-    Ok(lines)
+    Ok((lines, variables))
+}
+
+// A write's answer, with the variables it left: those that differ from the list the page said it had
+// (`known`, the stamp it was given with it) when it is remembered, else all of them
+fn ok_with(app: &App, answer: &Value, variables: &Lines, known: Option<&str>) -> Answer {
+    let known = {
+        let mut listed = lock(&app.listed)?;
+        let known = listed.find(known);
+        listed.keep(&variables.listed);
+        known
+    };
+
+    Ok(json_response(
+        StatusCode::OK,
+        variables.within(
+            serde_json::to_vec(answer).map_err(|error| DbError::from(error.to_string()))?,
+            known.as_deref(),
+        ),
+    ))
+}
+
+// The stamp of the list of variables the page that asks has, if it gave one
+fn known_list(body: &Value) -> Option<String> {
+    body.get("known").and_then(Value::as_str).map(str::to_owned)
 }
 
 // The variables, and how many bricks follow each number or style: `{ variables, links }`
@@ -126,18 +152,17 @@ async fn variables_get(State(app): State<Arc<App>>) -> Answer {
 // away too), the last change logged and the links a deletion cut
 async fn variables_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
     let body = json_body(&body)?;
+    let known = known_list(&body);
     let kept = app.clone();
-    let done = write(&app, move |connection| {
+    let (done, variables) = write(&app, move |connection| {
         let before = variables_pages(connection)?;
         let done = set_variables(connection, &body)?;
         let made: Vec<i64> = variables_pages(connection)?
             .into_iter()
             .filter(|page| !before.contains(page))
             .collect();
-        let mut lines = answer_lines(&kept, connection)?;
-
-        Ok(json!({
-            "variables": lines["variables"].take(),
+        let (mut lines, variables) = answer_lines(&kept, connection)?;
+        let answer = json!({
             "sections": lines["sections"].take(),
             "arrows": lines["arrows"].take(),
             "cases": lines["cases"].take(),
@@ -147,11 +172,13 @@ async fn variables_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
             "createdSections": done.sections,
             "seq": done.seq,
             "links": done.links.iter().map(|(brick, field, variable)| json!({ "brick": brick, "field": field, "variable": variable })).collect::<Vec<_>>(),
-        }))
+        });
+
+        Ok((answer, variables))
     })
     .await?;
 
-    ok(&done)
+    ok_with(&app, &done, &variables, known.as_deref())
 }
 
 // The variables pages' ids, in the order they were made
@@ -169,28 +196,27 @@ fn variables_pages(connection: &Connection) -> Result<Vec<i64>, DbError> {
 // written with what a page draws of them, and the last change logged
 async fn blocks_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
     let body = json_body(&body)?;
+    let known = known_list(&body);
     let kept = app.clone();
-    let done = write(&app, move |connection| {
+    let (done, variables) = write(&app, move |connection| {
         let since = crate::agents::journal::change_counter(connection)?;
         let mut done = crate::blocks::set_blocks(connection, &body)?;
         done["changed"] = json!(crate::blocks::changed_since(connection, since)?);
         done["changedArrows"] = json!(crate::blocks::arrows_since(connection, since)?);
 
-        for (key, value) in answer_lines(&kept, connection)?
-            .as_object()
-            .into_iter()
-            .flatten()
-        {
-            done[key] = value.clone();
+        let (mut lines, variables) = answer_lines(&kept, connection)?;
+
+        for key in ["sections", "arrows", "comma", "cases"] {
+            done[key] = lines[key].take();
         }
 
         done["seq"] = json!(crate::agents::journal::change_counter(connection)?);
 
-        Ok(done)
+        Ok((done, variables))
     })
     .await?;
 
-    ok(&done)
+    ok_with(&app, &done, &variables, known.as_deref())
 }
 
 // Lines calculated without writing (docs/specs/formulas.md, step 2): `{ lines: [{ id, input }] }`

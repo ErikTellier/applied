@@ -2,7 +2,7 @@
 // 32): those of its lines, asked for again once they change, and the one being typed in the field that adds a
 // line.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { fetchSets } from '../../api/line-lookups.js';
+import { fetchSets, type TrialResults } from '../../api/line-lookups.js';
 import type { LineResult } from '../../api/lines.js';
 import type { Variable } from '../../api/variables.js';
 import { formulaOf } from '../../board/line-cells.js';
@@ -87,9 +87,7 @@ const ADDED = -1;
  */
 export function useDrawn(
   text: string,
-  trial: (
-    lines: { id: number; input: string; home: number }[],
-  ) => Promise<ReadonlyMap<number, LineResult>>,
+  trial: (lines: { id: number; input: string; home: number }[]) => Promise<TrialResults>,
   page: number,
 ): LineResult | undefined {
   const [drawn, setDrawn] = useState<LineResult | undefined>(undefined);

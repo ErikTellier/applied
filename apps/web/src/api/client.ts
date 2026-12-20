@@ -17,7 +17,12 @@ import {
   type PageCase,
   type VariableSection,
 } from './lines.js';
-import { parseVariables, type Variable } from './variables.js';
+import {
+  listedVariables,
+  readVariables,
+  type ListedVariables,
+  type Variable,
+} from './variables.js';
 
 declare global {
   interface Window {
@@ -96,6 +101,9 @@ export interface LiveArrowChange {
  * portals, pageThumbs (each whiteboard page's thumbnail, docs/specs/page-thumbs.md) and notebook
  */
 export interface BoardDescription {
+  /** The ETag the API gave it, sent back as it is to ask whether it changed: what it is made of is the
+   * API's alone. */
+  etag?: string;
   version: number;
   title: string;
   titleRev: number;
@@ -188,7 +196,13 @@ export async function fetchDescription(signal: AbortSignal): Promise<BoardDescri
     throw new Error(`GET /v1/board answered ${String(response.status)}`);
   }
 
-  return parseDescription(await response.json());
+  return tagged(response, parseDescription(await response.json()));
+}
+
+// A description with the ETag of the answer it came in
+function tagged(response: Response, board: BoardDescription | null): BoardDescription | null {
+  const etag = response.headers.get('ETag');
+  return board && etag !== null ? { ...board, etag } : board;
 }
 
 /**
@@ -198,15 +212,21 @@ export async function fetchDescription(signal: AbortSignal): Promise<BoardDescri
  * Returns: the board's description when it changed since `known` (null for no board),
  * undefined when it did not (304); throws as fetchDescription
  * Purpose: the poll of every open page (docs/specs/live-layer.md): one query on the API's side
- * and no body when nothing changed
+ * and no body when nothing changed; otherwise its variables by what differs from those the page has
  */
 export async function fetchDescriptionSince(
   known: BoardDescription,
   signal: AbortSignal,
 ): Promise<BoardDescription | null | undefined> {
+  const variables = known.etag === undefined ? undefined : listedVariables();
   const response = await fetch('/v1/board', {
     signal,
-    headers: { 'If-None-Match': etagOf(known) },
+    // Never kept by the browser: a page loaded later would be given what differs from this one's
+    cache: 'no-store',
+    headers: {
+      ...(known.etag === undefined ? {} : { 'If-None-Match': known.etag }),
+      ...(variables ? { 'X-Variables-Known': variables.stamp } : {}),
+    },
   });
 
   if (response.status === 304) {
@@ -217,18 +237,7 @@ export async function fetchDescriptionSince(
     throw new Error(`GET /v1/board answered ${String(response.status)}`);
   }
 
-  return parseDescription(await response.json());
-}
-
-/**
- * etagOf
- *
- * Args:    board: a description
- * Returns: the ETag the API gives it: its version, last change, last bake, preview's revision
- * and title's revision
- */
-export function etagOf(board: BoardDescription): string {
-  return `"${[board.version, board.seq, board.baked, board.preview.rev, board.titleRev].map(String).join('.')}"`;
+  return tagged(response, parseDescription(await response.json(), variables));
 }
 
 /**
@@ -456,11 +465,11 @@ export async function fetchPreview(
 /**
  * parseDescription
  *
- * Args:    body: the JSON of GET /v1/board
+ * Args:    body: the JSON of GET /v1/board; known: the list of variables its request named, if any
  * Returns: the description, an empty board's too (count 0, its version given); null for
  * `{ count: 0 }` alone (no board); throws for any other shape
  */
-export function parseDescription(body: unknown): BoardDescription | null {
+export function parseDescription(body: unknown, known?: ListedVariables): BoardDescription | null {
   if (!isRecord(body)) {
     throw new Error('GET /v1/board answered a body of another shape.');
   }
@@ -539,7 +548,7 @@ export function parseDescription(body: unknown): BoardDescription | null {
   const notebook = parseNotebook(body['notebook']);
   // An API older than the free colours sends none; a colour it cannot read is left out
   const colours = parseColours(body['colours']);
-  const variables = parseVariables(body['variables']);
+  const variables = readVariables(body, known);
   const variableSections =
     body['variableSections'] === undefined ? undefined : parseSections(body['variableSections']);
   const variableArrows =

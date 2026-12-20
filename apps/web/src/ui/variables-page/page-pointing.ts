@@ -34,13 +34,13 @@ const typing = (): boolean => document.activeElement?.closest('.vp-field') !== n
 /**
  * usePagePointing
  *
- * Args:    rows: the page's lines, in the order shown; names: those a formula may read on it; edited: the
- *          line being changed, which no formula of its own reads
+ * Args:    rows: the page's lines, in the order shown; names: gives those a formula may read on it;
+ *          edited: the line being changed, which no formula of its own reads
  * Returns: what the page gives its fields and its grid
  */
 export function usePagePointing(
   rows: readonly { line: Variable }[],
-  names: ReadonlyMap<string, Variable>,
+  names: () => ReadonlyMap<string, Variable>,
   edited: number | undefined,
 ): PagePointing {
   const handleRef = useRef<FieldHandle | undefined>(undefined);
@@ -53,7 +53,7 @@ export function usePagePointing(
   const put = (id: number, more: boolean): boolean => {
     const row = rows.findIndex(({ line }) => line.id === id);
     const line = rows[row]?.line;
-    const link = line && linkText(line, names);
+    const link = line && linkText(line, names());
 
     if (id === edited || link === undefined || handleRef.current?.write(link, more) !== true) {
       return false;
@@ -78,7 +78,7 @@ export function usePagePointing(
         row += step
       ) {
         const line = rows[row]?.line;
-        const link = line && line.id !== edited ? linkText(line, names) : undefined;
+        const link = line && line.id !== edited ? linkText(line, names()) : undefined;
 
         if (link !== undefined) {
           last.current = row;

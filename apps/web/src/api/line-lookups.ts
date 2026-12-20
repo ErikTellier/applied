@@ -231,6 +231,36 @@ export async function fetchLineUses(id: number): Promise<LineUses> {
 }
 
 /**
+ * TrialResults
+ *
+ * Usage:  the results of a trial, by line. Each is read when it is asked for: a slider's trial answers for
+ * every line that follows, at each frame, and the page shows a few dozen of them.
+ */
+export type TrialResults = Pick<ReadonlyMap<number, LineResult>, 'get' | 'has'>;
+
+/**
+ * trialResults
+ *
+ * Args:    given: a trial's `results`, by line
+ * Returns: them, each read once, when it is first asked for
+ */
+export function trialResults(given: unknown): TrialResults {
+  const raw = isRecord(given) ? given : {};
+  const read = new Map<number, LineResult | undefined>();
+
+  return {
+    has: (id) => isRecord(raw[id]),
+    get: (id) => {
+      if (!read.has(id)) {
+        read.set(id, parseResult(raw[id]));
+      }
+
+      return read.get(id);
+    },
+  };
+}
+
+/**
  * tryLines
  *
  * Args:    lines: a value or a formula for each line, as typed in its cell; within: the page's case they
@@ -241,7 +271,7 @@ export async function fetchLineUses(id: number): Promise<LineUses> {
 export async function tryLines(
   lines: readonly TriedLine[],
   within?: number,
-): Promise<Map<number, LineResult>> {
+): Promise<TrialResults> {
   const answer = await call('POST', '/v1/variables/trial', {
     lines: lines.map((line) => ({
       ...line,
@@ -252,20 +282,8 @@ export async function tryLines(
     })),
     ...(within === undefined ? {} : { case: within }),
   });
-  const results = new Map<number, LineResult>();
-  const given = isRecord(answer) ? answer['results'] : undefined;
 
-  if (isRecord(given)) {
-    for (const [id, value] of Object.entries(given)) {
-      const result = parseResult(value);
-
-      if (result) {
-        results.set(Number(id), result);
-      }
-    }
-  }
-
-  return results;
+  return trialResults(isRecord(answer) ? answer['results'] : undefined);
 }
 
 /**

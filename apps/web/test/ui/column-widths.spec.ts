@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The columns of a variables page (src/ui/variables-page/column-widths.ts): as wide as what they hold, the
 // notes under their lines when there is too little room, and the widths set by hand kept by page.
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Variable } from '../../src/api/variables.js';
 import {
   columnsIn,
@@ -33,6 +33,30 @@ describe('fittedWidths', () => {
     expect(named.name).toBeGreaterThan(short.name);
     expect(named.value).toBe(short.value);
     expect(written.value).toBeGreaterThan(short.value);
+  });
+
+  it('measures whole only the texts that may widen a column, in the font there is', async () => {
+    // A font that writes every character as wide as `letter` says, and what it was asked to measure
+    let letter = 8;
+    const measureText = vi.fn((text: string) => ({ width: text.length * letter }));
+    vi.stubGlobal('CanvasRenderingContext2D', vi.fn());
+    const pen = vi
+      .spyOn(HTMLCanvasElement.prototype, 'getContext')
+      .mockReturnValue({ measureText } as unknown as null);
+    vi.resetModules();
+    const { fittedWidths: fitted } = await import('../../src/ui/variables-page/column-widths.js');
+    const long = 'Length of the second beam';
+    const lines = [line(long, '2 m'), ...Array.from({ length: 50 }, () => line('short', '2 m'))];
+
+    expect(fitted(lines).name).toBe(long.length * 8 + 36);
+    expect(measureText).toHaveBeenCalledWith(long);
+    expect(measureText).not.toHaveBeenCalledWith('short');
+    // The page's font is there at last: what the first one measured is forgotten
+    letter = 12;
+    expect(fitted(lines).name).toBe(long.length * 12 + 36);
+
+    pen.mockRestore();
+    vi.unstubAllGlobals();
   });
 });
 

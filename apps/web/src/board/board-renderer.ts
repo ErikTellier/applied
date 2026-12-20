@@ -858,6 +858,12 @@ export class BoardRenderer {
       if (board && !this.abort.signal.aborted) {
         this.describedAt = asked;
         this.applyBoard(board);
+      } else if (board === undefined && !this.abort.signal.aborted) {
+        // Nothing changed: the description the page has is the board's as of now. What waited for
+        // one is done with it: the arrows that failed to load, a list set aside for a change under way
+        this.describedAt = asked;
+        this.askArrows();
+        this.onShell();
       }
     } catch {
       // Asked again at the next tick

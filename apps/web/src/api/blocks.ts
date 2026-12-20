@@ -10,7 +10,7 @@ import {
   type VariableSection,
 } from './lines.js';
 import { KEEPALIVE_MAX, withPoints } from './typed-numbers.js';
-import { parseVariables, type Variable } from './variables.js';
+import { listedVariables, readVariables, type Variable } from './variables.js';
 
 /** The parts a block shows, added: its name, its formula, its result. */
 export const SHOWN_NAME = 1;
@@ -238,14 +238,19 @@ export async function saveBlocks(
   blocks: readonly (BlockChange | BlockState)[],
   fill = false,
 ): Promise<SavedBlocks> {
+  const known = listedVariables();
   const answer = await post(
     '/v1/blocks',
-    { blocks: blocks.map(asSent), ...(fill ? { fill } : {}) },
+    {
+      blocks: blocks.map(asSent),
+      ...(fill ? { fill } : {}),
+      ...(known ? { known: known.stamp } : {}),
+    },
     true,
   );
 
   return {
-    variables: parseVariables(answer['variables']) ?? [],
+    variables: readVariables(answer, known) ?? [],
     sections: parseSections(answer['sections']),
     arrows: parseArrowLines(answer['arrows']),
     cases: parseCases(answer['cases']),
