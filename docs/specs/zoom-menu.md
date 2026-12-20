@@ -156,3 +156,15 @@ the interface's own look (`tokens.css`).
 1. **The cap of "Zoom sur la sélection".** Decided: 400 %, so one brick does not fill the screen
    with its border 8 px thick.
 2. **"Tout voir"'s margin.** Decided: unchanged (no margin), as the percent's press did.
+
+### A page opens whole (2026-12-16)
+
+- **Opening a page is a zoom to fit**, asked by the user: loaded, opened from the tree, from a search or
+  through its card, it shows all it holds. It no longer opens at the view kept from the last visit. A
+  page smaller than the window still opens at 100 % at most, not blown up.
+- **It stays whole as the window changes size** (the panels take their room after the opening, which cut
+  the sides of a wide page), until the view is moved or the board is pressed. After that the view keeps
+  its centre and its zoom, as before.
+- **Back and Forward** still show a page where it was left, and a zoom into a card goes on from where the
+  gesture is.
+- Tests: `apps/e2e/tests/board-opening.spec.ts`.

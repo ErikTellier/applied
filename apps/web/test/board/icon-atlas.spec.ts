@@ -1,15 +1,26 @@
 // The icons' atlas (docs/specs/icon-library.md, Tests: "the atlas's sizes and eviction"): the size
 // an icon on screen is drawn from; a cell asked for once, written in when drawn, its place in the
 // texture; another size of the icon standing in meanwhile; a full region making room with the cell
-// seen least recently, never one wanted this frame nor one being drawn.
-import { describe, expect, it } from 'vitest';
+// seen least recently, never one wanted this frame nor one being drawn. And the cells' kinds
+// (docs/specs/icon-sets.md): what the worker is asked for each kind, a logo's path filled in its
+// colour and never blurred, a cloud icon's SVG sized and drawn in the cell's box, which cells the
+// shader thresholds, and the tint flag written in an instance.
+import { describe, expect, it, vi } from 'vitest';
+import { writeCell } from '../../src/board/board-icons.js';
 import {
   ATLAS_SIDE,
   CELL_ICON_SHARE,
+  cellThresholded,
+  drawIconCell,
+  drawImageCell,
   IconAtlas,
+  iconDrawRequest,
   iconLevel,
   ICON_LEVELS,
+  sizedSvg,
+  type AtlasCell,
 } from '../../src/board/icon-atlas.js';
+import type { IconEntry } from '../../src/board/icon-set.js';
 
 // An atlas whose draws wait until the test lets them end
 function atlasOf() {
@@ -171,5 +182,94 @@ describe('IconAtlas', () => {
         .sort(),
     ).toEqual(['other@512', 'slow@512']);
     expect(atlas.cells).toBe(8);
+  });
+});
+
+describe('the cells by kind', () => {
+  const lucide: IconEntry = { n: 'database', t: [], c: [], d: ['M1 1', 'M2 2'], kind: 'stroke' };
+  const logo: IconEntry = {
+    n: 'logo-postgresql',
+    t: [],
+    c: [],
+    d: ['M0 0h24v24H0z'],
+    hex: '4169E1',
+    kind: 'fill',
+  };
+  const cloud: IconEntry = { n: 'aws-lambda', t: [], c: [], d: [], svg: '<svg/>', kind: 'image' };
+
+  it('asks the worker for strokes, a filled path in its colour, or "?" for an unknown name', () => {
+    expect(iconDrawRequest(1, lucide, 32)).toEqual({ id: 1, paths: ['M1 1', 'M2 2'], level: 32 });
+    expect(iconDrawRequest(2, logo, 128)).toEqual({
+      id: 2,
+      paths: ['M0 0h24v24H0z'],
+      level: 128,
+      fill: '#4169E1',
+    });
+    expect(iconDrawRequest(3, undefined, 32)).toEqual({ id: 3, paths: null, level: 32 });
+    expect(iconDrawRequest(4, cloud, 32).paths).toBeNull();
+  });
+
+  it("thresholds only Lucide's cells of 512", () => {
+    const big: AtlasCell = { u0: 0, v0: 0, u1: 1, v1: 1, sdf: true };
+    const small: AtlasCell = { ...big, sdf: false };
+    expect(cellThresholded(big, 'stroke')).toBe(true);
+    expect(cellThresholded(small, 'stroke')).toBe(false);
+    expect(cellThresholded(big, 'fill')).toBe(false);
+    expect(cellThresholded(big, 'image')).toBe(false);
+  });
+
+  it("fills a logo's path in its colour, in the 24 box, unblurred even at 512", () => {
+    vi.stubGlobal(
+      'Path2D',
+      class {
+        constructor(readonly d: string) {}
+      },
+    );
+    const calls: unknown[][] = [];
+    const context = {
+      setTransform: (...args: unknown[]) => calls.push(['setTransform', ...args]),
+      fill: (path: { d: string }) => calls.push(['fill', path.d, context.fillStyle]),
+      stroke: () => calls.push(['stroke']),
+      fillStyle: '',
+      filter: 'none',
+    };
+    const makeCanvas = vi.fn();
+    drawIconCell(
+      context as unknown as OffscreenCanvasRenderingContext2D,
+      logo.d,
+      512,
+      makeCanvas,
+      '#4169E1',
+    );
+    vi.unstubAllGlobals();
+
+    const scale = 512 / 28;
+    expect(calls).toEqual([
+      ['setTransform', scale, 0, 0, scale, 2 * scale, 2 * scale],
+      ['fill', 'M0 0h24v24H0z', '#4169E1'],
+    ]);
+    expect(makeCanvas).not.toHaveBeenCalled();
+    expect(context.filter).toBe('none');
+  });
+
+  it("sizes a cloud icon's SVG and draws it in the cell's box", () => {
+    expect(sizedSvg('<svg viewBox="0 0 18 18"><rect/></svg>', 110)).toBe(
+      '<svg width="110" height="110" viewBox="0 0 18 18"><rect/></svg>',
+    );
+    const drawImage = vi.fn();
+    const image = {} as CanvasImageSource;
+    drawImageCell({ drawImage } as unknown as OffscreenCanvasRenderingContext2D, image, 28);
+    expect(drawImage).toHaveBeenCalledWith(image, 2, 2, 24, 24);
+  });
+
+  it('writes the colour, the threshold and the tint flags in the style bytes', () => {
+    const floats = new Float32Array(12);
+    const bytes = new Uint8Array(floats.buffer);
+    const cell: AtlasCell = { u0: 0.25, v0: 0.5, u1: 0.375, v1: 0.625, sdf: true };
+    writeCell(floats, bytes, 0, cell, 3, true, false);
+    expect([...floats.subarray(6, 10)]).toEqual([0.25, 0.5, 0.375, 0.625]);
+    expect([...bytes.subarray(40, 44)]).toEqual([3, 255, 0, 0]);
+    writeCell(floats, bytes, 0, cell, 0, false, true);
+    expect([...bytes.subarray(40, 44)]).toEqual([0, 0, 255, 0]);
   });
 });

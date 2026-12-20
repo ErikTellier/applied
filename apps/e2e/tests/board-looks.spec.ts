@@ -2,14 +2,15 @@
 // at zoom 100 %: a rectangle turned into an input/output parallelogram by its preset and given a
 // fill opacity in the inspector, saved, drawn leaning (the board seen beside its slant) and met
 // only inside its outline, kept after a reload; an ellipse resized down to a 16 × 16 dot by its
-// corner handle and an arrow drawn from it with the A tool. The test works left of the board,
-// where it is empty, and deletes what it made.
+// corner handle and an arrow drawn from it with the A tool; a rectangle made a Dot and back from
+// Shape (docs/specs/inspector-per-element.md, item 3). The test works left of the board, where it
+// is empty, and deletes what it made.
 import { SHAPE_ELLIPSE, SHAPE_RECTANGLE } from '@applied/contracts/brick';
 import { DEFAULT_LOOK, packLook } from '@applied/contracts/look';
 import { expect, test, type Page } from '@playwright/test';
 import { isBoard, pixelsOf, query, savedChanges, viewAt } from '../support/board-view.js';
 import { brick, create, emptyCorner, onScreen, remove } from '../support/test-bricks.js';
-import { section } from '../support/ribbon.js';
+import { inspector, typeInto } from '../support/inspector.js';
 
 interface Hooks {
   __board?: { apply: (changes: unknown[]) => void };
@@ -77,20 +78,16 @@ test('leans a rectangle into an input/output, sees through its fill, and meets i
     const screen = await viewAt(page, corner.x + 100, corner.y + 50);
     const at = (x: number, y: number) => onScreen(screen, x, y);
 
-    // Selected, then the Input / output preset and an opacity of 50 %
+    // Selected, then Input / output in Shape and an opacity of 50 %
     const inside = at(corner.x + 100, corner.y + 50);
     await page.mouse.click(inside.x, inside.y);
-    await (
-      await section(page, 'Outline')
-    )
-      .getByRole('button', { name: 'Input / output', exact: true })
+    await inspector(page)
+      .getByRole('button', { name: /^Shape: /u })
       .click();
-    await (
-      await section(page, 'Opacity')
-    )
-      .getByRole('group', { name: 'Fill opacity' })
-      .getByRole('button', { name: '50', exact: true })
+    await inspector(page)
+      .getByRole('menuitemradio', { name: 'Input / output', exact: true })
       .click();
+    await typeInto(page, 'Fill opacity', '50');
     await savedChanges(page);
     expect((await saved(id))?.look).toBe(packLook({ ...DEFAULT_LOOK, slant: 1, opacity: 2 }));
 
@@ -111,19 +108,15 @@ test('leans a rectangle into an input/output, sees through its fill, and meets i
     // After a reload, the inspector shows its slant and its opacity
     await viewAt(page, corner.x + 100, corner.y + 50);
     await page.mouse.click(inside.x, inside.y);
+    await expect(inspector(page).getByRole('textbox', { name: 'Slant', exact: true })).toHaveValue(
+      '15 %',
+    );
     await expect(
-      (await section(page, 'Outline'))
-        .getByRole('group', { name: 'Slant' })
-        .getByRole('button', { name: '15', exact: true }),
-    ).toHaveAttribute('aria-pressed', 'true');
+      inspector(page).getByRole('button', { name: 'Shape: Input / output', exact: true }),
+    ).toBeVisible();
     await expect(
-      (await section(page, 'Outline')).getByRole('button', { name: 'Input / output', exact: true }),
-    ).toHaveAttribute('aria-pressed', 'true');
-    await expect(
-      (await section(page, 'Opacity'))
-        .getByRole('group', { name: 'Fill opacity' })
-        .getByRole('button', { name: '50', exact: true }),
-    ).toHaveAttribute('aria-pressed', 'true');
+      inspector(page).getByRole('textbox', { name: 'Fill opacity', exact: true }),
+    ).toHaveValue('50 %');
   } finally {
     await remove(page, [id]);
   }
@@ -174,5 +167,63 @@ test('resizes an ellipse down to a 16 × 16 dot and draws an arrow from it', asy
     expect(await arrowsFrom([dotId])).toHaveLength(1);
   } finally {
     await cleanUp(page, [...ids.values()]);
+  }
+});
+
+test('makes a rectangle a dot from Shape and gives it back a box, each one undo', async ({
+  page,
+}) => {
+  const corner = await emptyCorner();
+  const box = brick(corner.x, corner.y, 176, 72, 'A dot and back');
+  const ids = await create(page, [box]);
+  const id = ids.get(box.text) ?? 0;
+  // A shape chosen in the Shape menu; the menu's face names the one chosen
+  const choose = async (name: string) => {
+    await inspector(page)
+      .getByRole('button', { name: /^Shape: /u })
+      .click();
+    await inspector(page).getByRole('menuitemradio', { name, exact: true }).click();
+  };
+  const shown = (name: string) =>
+    inspector(page).getByRole('button', { name: `Shape: ${name}`, exact: true });
+
+  try {
+    const screen = await viewAt(page, corner.x + 88, corner.y + 36);
+    const centre = onScreen(screen, corner.x + 88, corner.y + 36);
+    await page.mouse.click(centre.x, centre.y);
+    await expect(shown('Rectangle')).toBeVisible();
+
+    // Dot: 16 × 16 about its centre, pressed, no corners to set
+    await choose('Dot');
+    await savedChanges(page);
+    expect(await saved(id)).toMatchObject({
+      x: corner.x + 80,
+      y: corner.y + 28,
+      width: 16,
+      height: 16,
+    });
+    await expect(shown('Dot')).toBeVisible();
+    await expect(inspector(page).getByRole('group', { name: 'Corners' })).toHaveCount(0);
+
+    // Rectangle again: a new box's size about the same centre, the default outline
+    await choose('Rectangle');
+    await savedChanges(page);
+    expect(await saved(id)).toMatchObject({
+      x: corner.x,
+      y: corner.y,
+      width: 176,
+      height: 72,
+      look: 0,
+    });
+
+    // Each choice is one step: one undo is the dot again, a second the box it started as
+    await page.keyboard.press('Control+z');
+    await savedChanges(page);
+    expect(await saved(id)).toMatchObject({ width: 16, height: 16 });
+    await page.keyboard.press('Control+z');
+    await savedChanges(page);
+    expect(await saved(id)).toMatchObject({ x: corner.x, y: corner.y, width: 176, height: 72 });
+  } finally {
+    await remove(page, [id]);
   }
 });

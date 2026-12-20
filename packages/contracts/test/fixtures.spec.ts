@@ -2,19 +2,32 @@
 // contracts still give what they recorded, as the Rust ones must (crates/applied-contracts/tests).
 // A failure here is a format changed: on purpose, write the fixtures again; else, a regression.
 import { readFileSync } from 'node:fs';
-import { encodeArrows, type ArrowFields } from '../src/board.arrow.js';
-import { allocateBricks, type Bricks } from '../src/board.brick.js';
+import { decodeArrows, encodeArrows, type ArrowFields } from '../src/board.arrow.js';
+import { allocateBricks, type Bricks, NO_STROKE_COLOR } from '../src/board.brick.js';
 import { parseChanges } from '../src/board.change.js';
-import { decodeChunk, encodeChunk } from '../src/board.chunk.js';
+import { chunkBricks, decodeChunk, encodeChunk } from '../src/board.chunk.js';
 import { arrangeGraph, type GraphLink, type GraphPlaced } from '../src/board.graph.js';
 import {
+  formatMore,
+  isLayoutMore,
+  parseMore,
+  type Pin,
+  pinSide,
+} from '../src/board.layout-more.js';
+import {
+  type Flow,
   type LayoutBox,
   type LayoutChild,
+  packLayout,
   type Placed,
   placeChildren,
   readingOrder,
+  sizesOf,
   slotAt,
+  hiddenPlaces,
+  hiddenSlots,
   unpackLayout,
+  withSpacing,
 } from '../src/board.layout.js';
 import {
   anchorOn,
@@ -26,6 +39,7 @@ import {
 } from '../src/board.look.js';
 import { foldText } from '../src/board.fold.js';
 import { parseLines, type RichLine, richPlain, writeLines } from '../src/board.rich-text.js';
+import { formatStyle, isStyleMore, parseStyle } from '../src/board.style-more.js';
 import { parseTitle } from '../src/board.title.js';
 
 type Row = Record<
@@ -57,6 +71,27 @@ type Row = Record<
   groups: number[];
   // Only in the case of rich texts (docs/specs/rich-text.md)
   rich?: number;
+  // Only in the case of looks (docs/specs/free-values.md)
+  borderWidth?: number;
+  textPx?: number;
+  // Only in the case of extras (docs/specs/figma-like-pocs.md)
+  font?: number;
+  lineHeight?: number;
+  shadow?: number;
+  sizing?: number;
+  imageFit?: number;
+  // Only in the case of borders' colours (docs/specs/stroke-colour.md)
+  strokeColor?: number;
+  // Only in the case of children (docs/specs/layouts-without-limits.md)
+  parent?: number;
+  absolute?: number;
+  clip?: number;
+  layoutMore?: string;
+  // Only in the case of layers (docs/specs/layers-and-modes.md)
+  hidden?: number;
+  name?: string;
+  // Only in the case of looks past the columns (docs/specs/inspector-looks.md)
+  styleMore?: string;
 };
 
 const read = <T>(name: string): T[] =>
@@ -114,6 +149,21 @@ describe('the shared fixtures', () => {
 
         bricks.image[i] = row.image;
         bricks.rich[i] = row.rich ?? 0;
+        bricks.borderWidth[i] = row.borderWidth ?? 0;
+        bricks.textPx[i] = row.textPx ?? 0;
+        bricks.font[i] = row.font ?? 0;
+        bricks.lineHeight[i] = row.lineHeight ?? 0;
+        bricks.shadow[i] = row.shadow ?? 0;
+        bricks.sizing[i] = row.sizing ?? 0;
+        bricks.imageFit[i] = row.imageFit ?? 0;
+        bricks.strokeColor[i] = row.strokeColor ?? NO_STROKE_COLOR;
+        bricks.parent[i] = row.parent ?? 0;
+        bricks.absolute[i] = row.absolute ?? 0;
+        bricks.clip[i] = row.clip ?? 0;
+        bricks.layoutMore[i] = row.layoutMore ?? '';
+        bricks.hidden[i] = row.hidden ?? 0;
+        bricks.name[i] = row.name ?? '';
+        bricks.styleMore[i] = row.styleMore ?? '';
         bricks.text[i] = row.text;
         bricks.points[i] = bytesOf(row.points);
         bricks.groups[i] = row.groups;
@@ -125,6 +175,32 @@ describe('the shared fixtures', () => {
       expect(Array.from(decodeChunk(bytes.buffer).order), fixture.name).toEqual(
         fixture.bricks.map((row) => row.order),
       );
+
+      // The values of the bricks read back as written, the POCs' too (docs/specs/figma-like-pocs.md)
+      const back = chunkBricks(decodeChunk(bytes.buffer));
+
+      for (const key of [
+        'dashed',
+        'font',
+        'lineHeight',
+        'shadow',
+        'sizing',
+        'imageFit',
+        'imageAverage',
+        'color',
+        'strokeColor',
+        'parent',
+        'absolute',
+        'clip',
+        'hidden',
+      ] as const) {
+        expect(Array.from(back[key]), `${fixture.name}: ${key}`).toEqual(Array.from(bricks[key]));
+      }
+
+      expect(back.image, fixture.name).toEqual(bricks.image);
+      expect(back.layoutMore, fixture.name).toEqual(bricks.layoutMore);
+      expect(back.name, fixture.name).toEqual(bricks.name);
+      expect(back.styleMore, fixture.name).toEqual(bricks.styleMore);
     }
   });
 
@@ -138,6 +214,22 @@ describe('the shared fixtures', () => {
       expect(encodeArrows(fixture.ids, fixture.arrows), fixture.name).toEqual(
         bytesOf(fixture.bytes),
       );
+      // The places among the bricks read back (docs/specs/layouts-without-limits.md)
+      expect(decodeArrows(bytesOf(fixture.bytes)).arrows.map((arrow) => arrow.order)).toEqual(
+        fixture.arrows.map((arrow) => arrow.order),
+      );
+      expect(
+        decodeArrows(bytesOf(fixture.bytes)).arrows.map(({ hidden, name }) => ({ hidden, name })),
+      ).toEqual(fixture.arrows.map(({ hidden, name }) => ({ hidden, name })));
+    }
+  });
+
+  it('reads each look past the columns as recorded', () => {
+    for (const { text, valid, written } of read<{ text: string; valid: boolean; written: string }>(
+      'styles',
+    )) {
+      expect(isStyleMore(text), text).toBe(valid);
+      expect(formatStyle(parseStyle(text)), text).toBe(written);
     }
   });
 
@@ -149,19 +241,106 @@ describe('the shared fixtures', () => {
         name: string;
         frame: LayoutBox;
         layout: number;
-        children: LayoutChild[];
+        sizing?: number;
+        handSized?: boolean;
+        more?: string;
+        children: (Omit<LayoutChild, 'more'> & {
+          sizing?: number;
+          handSized?: boolean;
+          more?: string;
+        })[];
         placed: Placed;
       }[];
-      orders: { mode: number; boxes: (LayoutBox & { id: number })[]; order: number[] }[];
+      orders: {
+        mode: number;
+        flow?: Flow;
+        boxes: (LayoutBox & { id: number })[];
+        order: number[];
+      }[];
       slots: { mode: number; x: number; y: number; children: LayoutBox[]; slot: number }[];
+      hiddens: {
+        mode: number;
+        shown: LayoutBox[];
+        hidden: { x: number; y: number }[];
+        frame: LayoutBox;
+        slots: [number, number][];
+        places?: number[];
+      }[];
+      mores: { text: string; valid: boolean }[];
+      pins: {
+        pin: Pin;
+        at: number;
+        side: number;
+        was: number;
+        now: number;
+        own?: number;
+        least: number;
+        most: number;
+        gives: [number, number];
+      }[];
+      spacings: {
+        layout: number;
+        more: string;
+        spacing: { gap?: number; padding?: [number, number, number, number]; columns?: number };
+        spaced: { layout: number; more: string };
+      }[];
     };
 
-    for (const { name, frame, layout, children, placed } of layouts.places) {
-      expect(placeChildren(frame, unpackLayout(layout), children), name).toEqual(placed);
+    // A brick's sizes as it stores them, none for a case without (docs/specs/frame-sizing.md)
+    const sizesIn = (of: { sizing?: number; handSized?: boolean }) =>
+      sizesOf(of.sizing, of.handSized === true);
+
+    for (const one of layouts.places) {
+      const children = one.children.map((child) => ({
+        ...child,
+        sizes: sizesIn(child),
+        more: parseMore(child.more),
+      }));
+      expect(
+        placeChildren(
+          one.frame,
+          unpackLayout(one.layout),
+          children,
+          sizesIn(one),
+          parseMore(one.more),
+        ),
+        one.name,
+      ).toEqual(one.placed);
     }
 
-    for (const { mode, boxes, order } of layouts.orders) {
-      expect(readingOrder(mode, boxes)).toEqual(order);
+    for (const { mode, flow, boxes, order } of layouts.orders) {
+      expect(readingOrder(mode, boxes, flow)).toEqual(order);
+    }
+
+    for (const { layout, more, spacing, spaced } of layouts.spacings) {
+      const [top, right, bottom, left] = spacing.padding ?? [0, 0, 0, 0];
+      const set = withSpacing(unpackLayout(layout), parseMore(more), {
+        ...spacing,
+        padding: spacing.padding && { top, right, bottom, left },
+      });
+      expect({ layout: packLayout(set.layout), more: formatMore(set.more) }).toEqual(spaced);
+      expect(isLayoutMore(spaced.more)).toBe(true);
+    }
+
+    for (const { pin, at, side, was, now, own, least, most, gives } of layouts.pins) {
+      const placed = pinSide(pin, at, side, was, now, { own, least, most });
+      expect([placed.at, placed.side]).toEqual(gives);
+    }
+
+    for (const { text, valid } of layouts.mores) {
+      expect(isLayoutMore(text), text).toBe(valid);
+    }
+
+    for (const { mode, shown, hidden, frame, slots, places } of layouts.hiddens) {
+      expect(hiddenSlots(mode, shown, hidden).map(({ index, slot }) => [index, slot])).toEqual(
+        slots,
+      );
+
+      if (places) {
+        expect(hiddenPlaces(mode, places, shown, frame)).toEqual(hidden);
+        // Each read back where it was kept
+        expect(slots).toEqual(places.map((slot, index) => [index, slot]));
+      }
     }
 
     for (const { mode, x, y, children, slot } of layouts.slots) {
@@ -176,13 +355,17 @@ describe('the shared fixtures', () => {
       layout: number;
       children: LayoutBox[];
       links: GraphLink[];
+      more?: string;
       placed: GraphPlaced;
     }>('graph-layouts');
 
     expect(graphs.length).toBeGreaterThan(5);
 
-    for (const { name, frame, layout, children, links, placed } of graphs) {
-      expect(arrangeGraph(frame, unpackLayout(layout), children, links), name).toEqual(placed);
+    for (const { name, frame, layout, children, links, more, placed } of graphs) {
+      expect(
+        arrangeGraph(frame, unpackLayout(layout), children, links, parseMore(more)),
+        name,
+      ).toEqual(placed);
     }
   });
 

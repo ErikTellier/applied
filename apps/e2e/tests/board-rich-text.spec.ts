@@ -2,7 +2,8 @@
 // and keyboard at zoom 100 %: "- " typed at a line's start makes a bullet and the brick rich,
 // Enter continues the list, the text saved as its Markdown and drawn with its marks after a
 // reload; Ctrl+B on a line makes it bold, its markers dimmed in the field; the inspector's Lines
-// row makes every line a title; the text copied from the field is its Markdown. Each test works on
+// row makes every line a bullet (a title is the Text style menu's H1, inspector-figma.md); the
+// text copied from the field is its Markdown. Each test works on
 // a brick of its own, created left of the board, deleted at its end.
 import { expect, test, type Page } from '@playwright/test';
 import { savedChanges, query, viewAt } from '../support/board-view.js';
@@ -64,7 +65,7 @@ test('makes a list from "- " typed, continues it on Enter, and keeps it after a 
   }
 });
 
-test('makes a line bold with Ctrl+B, every line a title from the inspector, and copies Markdown', async ({
+test('makes a line bold with Ctrl+B, every line a bullet from the inspector, and copies Markdown', async ({
   page,
   context,
 }) => {
@@ -96,17 +97,18 @@ test('makes a line bold with Ctrl+B, every line a title from the inspector, and 
     await savedChanges(page);
     expect(await saved(id)).toMatchObject({ text: '**Order**', rich: 1 });
 
-    // Selected, not written: the Lines row makes every line a title
+    // Selected, not written: the Lines row makes every line a bullet; no Title in it
     await page.mouse.click(middle.x, middle.y);
     const lines = await section(page, 'Lines');
     await expect(lines.getByRole('button', { name: 'Bold' })).toHaveAttribute(
       'aria-pressed',
       'true',
     );
-    await lines.getByRole('button', { name: 'Title' }).click();
+    await expect(lines.getByRole('button', { name: 'Title' })).toHaveCount(0);
+    await lines.getByRole('button', { name: 'Bullets' }).click();
     await savedChanges(page);
-    expect((await saved(id))?.text).toBe('# **Order**');
-    await expect(lines.getByRole('button', { name: 'Title' })).toHaveAttribute(
+    expect((await saved(id))?.text).toBe('- **Order**');
+    await expect(lines.getByRole('button', { name: 'Bullets' })).toHaveAttribute(
       'aria-pressed',
       'true',
     );

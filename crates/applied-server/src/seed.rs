@@ -23,8 +23,9 @@ use applied_contracts::arrow::{
 };
 use applied_contracts::brick::{
     ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT, BORDER_WIDTHS, BRICK_COLORS, BRICK_FILLS, Bricks,
-    MIN_BRICK_SIDE, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_NOTE,
-    SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, angle_step, numbered_order,
+    MAX_BRICK_SIDE, MIN_BRICK_SIDE, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_ICON,
+    SHAPE_IMAGE, SHAPE_NOTE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, Shadow, angle_step,
+    numbered_order, pack_shadow,
 };
 use applied_contracts::look::{CORNERS_PILL, DEFAULT_LOOK, Look, pack_look};
 use applied_contracts::stroke::{STROKE_FORMAT, STROKE_HIGHLIGHTER, STROKE_PEN, STROKE_WIDTHS};
@@ -235,6 +236,12 @@ pub fn generate_bricks(count: usize, seed: i64) -> Bricks {
         bricks.layout.push(0);
         bricks.look.push(0);
         bricks.rich.push(0);
+        bricks.border_width.push(0);
+        bricks.text_px.push(0);
+        bricks.push_extras(0, 0, 0, 0, 0, None);
+        bricks.push_parent(0, 0, 0, "");
+        bricks.push_layer(0, "");
+        bricks.push_style("");
     }
 
     bricks
@@ -312,6 +319,12 @@ pub fn add_strokes(bricks: &mut Bricks, spread: usize, count: usize, seed: i64) 
         bricks.layout.push(0);
         bricks.look.push(0);
         bricks.rich.push(0);
+        bricks.border_width.push(0);
+        bricks.text_px.push(0);
+        bricks.push_extras(0, 0, 0, 0, 0, None);
+        bricks.push_parent(0, 0, 0, "");
+        bricks.push_layer(0, "");
+        bricks.push_style("");
     }
 }
 
@@ -518,6 +531,146 @@ pub fn add_looks(bricks: &mut Bricks, count: usize) {
             SEED_SEE_THROUGH
         });
     }
+}
+
+/// The shadow the seed gives: the inspector's Medium one, its colour 0xRRGGBBAA
+pub const SEED_SHADOW_COLOR: u32 = 0x1d21_2626;
+const SEED_SHADOW_Y: i8 = 4;
+const SEED_SHADOW_BLUR: u8 = 12;
+
+/// add_shadows
+///
+/// Args:    bricks: the board's; count: the bricks to give a shadow; color: the board's id of
+///          SEED_SHADOW_COLOR
+/// Purpose: `count` of the boxes (rectangles, ellipses, diamonds), spread evenly over them, given
+/// a drop shadow (docs/specs/shadow-and-image-fill.md, the bench's board)
+pub fn add_shadows(bricks: &mut Bricks, count: usize, color: u8) {
+    let shadow = pack_shadow(Shadow {
+        x: 0,
+        y: SEED_SHADOW_Y,
+        blur: SEED_SHADOW_BLUR,
+        color,
+    });
+
+    for i in spread_boxes(bricks, count) {
+        bricks.shadow[i] = shadow;
+    }
+}
+
+/// add_border_colours
+///
+/// Args:    bricks: the board's; count: the bricks to give one
+/// Purpose: `count` of the boxes, spread evenly over them, given a thin border of a colour of its
+/// own, the theme's next after their text's (docs/specs/stroke-colour.md, the bench's board)
+pub fn add_border_colours(bricks: &mut Bricks, count: usize) {
+    for i in spread_boxes(bricks, count) {
+        bricks.border[i] = 1;
+        bricks.stroke_color[i] = Some((bricks.color[i] + 1) % BRICK_COLORS.len() as u8);
+    }
+}
+
+/// add_large
+///
+/// Args:    bricks: the board's; count: the boxes to make large
+/// Purpose: `count` of the boxes, spread evenly over them, made frames without a title of 5 000 to
+/// 32 000 units by a tenth of that, a column then a row in turn, under the bricks they span
+/// (docs/specs/layouts-without-limits.md, the bench's board)
+pub fn add_large(bricks: &mut Bricks, count: usize) {
+    for (n, i) in spread_boxes(bricks, count).into_iter().enumerate() {
+        // The lengths in turn, 27 steps of 1 000
+        let length = 5_000.0 + (n * 7 % 28) as f32 * 1_000.0;
+        let length = length.min(MAX_BRICK_SIDE as f32);
+        let (width, height) = if n % 2 == 0 {
+            (length / 10.0, length)
+        } else {
+            (length, length / 10.0)
+        };
+        bricks.shape[i] = SHAPE_FRAME;
+        bricks.text[i] = String::new();
+        bricks.align[i] = ALIGN_LEFT;
+        bricks.angle[i] = 0;
+        bricks.width[i] = width;
+        bricks.height[i] = height;
+    }
+}
+
+/// add_styles
+///
+/// Args:    bricks: the board's; count: the boxes to give a style
+/// Purpose: `count` of the rectangles, spread evenly over them, given in turn a gradient from their
+/// fill to the next, corners and sides of their own, or two shadows
+/// (docs/specs/inspector-looks.md, the bench's board)
+pub fn add_styles(bricks: &mut Bricks, count: usize) {
+    let boxes: Vec<usize> = (0..bricks.len())
+        .filter(|&i| bricks.shape[i] == SHAPE_RECTANGLE)
+        .collect();
+    let count = count.min(boxes.len());
+
+    for n in 0..count {
+        let i = boxes[n * boxes.len() / count];
+        let (from, to) = (
+            bricks.fill[i],
+            (bricks.fill[i] + 1) % BRICK_FILLS.len() as u8,
+        );
+        bricks.style_more[i] = match n % 3 {
+            0 => format!("fills:l,{},0,{from},100,100,{to},100", n % 4 * 45),
+            1 => "corners:24,24,4,4 sides:tb".to_owned(),
+            _ => format!("effects:d,0,2,4,0,{SEED_SHADE},20;d,0,12,28,-4,{SEED_SHADE},25"),
+        };
+    }
+}
+
+// The theme's colour of those shadows: Ink
+const SEED_SHADE: u8 = 0;
+
+/// add_blurs
+///
+/// Args:    bricks: the board's; count: the boxes to make blurred panes
+/// Purpose: `count` of the boxes, spread evenly over them, made panes of 1 600 × 800 units, their
+/// fill at 50 %, that blur what lies behind them (docs/specs/inspector-looks.md, the bench's board)
+pub fn add_blurs(bricks: &mut Bricks, count: usize) {
+    for i in spread_boxes(bricks, count) {
+        bricks.shape[i] = SHAPE_RECTANGLE;
+        bricks.angle[i] = 0;
+        bricks.width[i] = SEED_PANE.0;
+        bricks.height[i] = SEED_PANE.1;
+        bricks.look[i] = pack_look(SEED_SEE_THROUGH);
+        bricks.style_more[i] = "effects:b,48".to_owned();
+    }
+}
+
+const SEED_PANE: (f32, f32) = (1_600.0, 800.0);
+
+/// add_fills
+///
+/// Args:    bricks: the board's; count: the boxes to fill; pictures: (hash, average colour)
+/// Purpose: `count` of the boxes, spread evenly over them, filled with the pictures in turn, their
+/// shape, size and text kept (docs/specs/shadow-and-image-fill.md, the bench's board)
+pub fn add_fills(bricks: &mut Bricks, count: usize, pictures: &[(String, u32)]) {
+    if pictures.is_empty() {
+        return;
+    }
+
+    for (n, i) in spread_boxes(bricks, count).into_iter().enumerate() {
+        let (hash, average) = &pictures[n % pictures.len()];
+        bricks.image[i] = hash.clone();
+        bricks.image_average[i] = *average;
+    }
+}
+
+// `count` of the bricks that are boxes (rectangles, ellipses, diamonds), spread evenly over them
+fn spread_boxes(bricks: &Bricks, count: usize) -> Vec<usize> {
+    let boxes: Vec<usize> = (0..bricks.len())
+        .filter(|&i| {
+            matches!(
+                bricks.shape[i],
+                SHAPE_RECTANGLE | SHAPE_ELLIPSE | SHAPE_DIAMOND
+            )
+        })
+        .collect();
+    let count = count.min(boxes.len());
+
+    (0..count).map(|n| boxes[n * boxes.len() / count]).collect()
 }
 
 /// turn_bricks
@@ -741,6 +894,13 @@ fn arrow_between(bricks: &Bricks, a: usize, b: usize, random: &mut Mulberry32) -
         color: color_of(kind),
         groups: Vec::new(),
         locked: false,
+        line_width: 0,
+        text_px: 0,
+        line_height: 0,
+        dotted: false,
+        order: None,
+        hidden: false,
+        name: String::new(),
     }
 }
 

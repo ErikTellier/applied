@@ -11,22 +11,29 @@
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
-use super::{AgentMode, ToolError, ToolResult, board, diagram, tools};
+use super::layout_args;
+use super::looks;
+use super::text_looks::text_looks_schema;
+use super::{
+    AgentMode, ToolError, ToolResult, board, diagram, effects, formulas, page_style, pictures,
+    prefab_tools, tools, variables, visual,
+};
 use crate::http::{App, lock};
+use applied_contracts::brick::{FONT_FAMILIES, FONT_WEIGHTS, MAX_NAME_LENGTH};
 
 /// The protocol's revisions applied answers, the latest first.
 pub const PROTOCOL_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 /// What agents are told when applied is not open.
 pub const NOT_OPEN: &str =
-    "applied is not open: ask the person to open it and turn agents on (File › Agents).";
+    "applied is not open: ask the person to open it and turn agents on (File â€º Agents).";
 
 /// What agents are told when the person has not let them in.
 pub const AGENTS_OFF: &str =
-    "Agents are off in applied: ask the person to turn them on (File › Agents).";
+    "Agents are off in applied: ask the person to turn them on (File â€º Agents).";
 
 /// What agents are told when they may only read.
-pub const READ_ONLY: &str = "applied lets agents read only: ask the person to choose Read and write in File › Agents to let you write.";
+pub const READ_ONLY: &str = "applied lets agents read only: ask the person to choose Read and write in File â€º Agents to let you write.";
 
 /// The guidance sent at the start (the initialize answer's instructions).
 pub const INSTRUCTIONS: &str = "applied is the person's whiteboard notebook, open on their computer: a project of sections, each \
@@ -36,9 +43,32 @@ for diagrams, from the arrows between its bricks. Everything you write appears l
 them.\n\
 Good practice: call outline first to see the project. Search before writing, and update what exists rather than duplicate it. \
 Draw structure (architectures, flows, org charts, mind maps, data models) with draw_diagram, one diagram per idea, and let its \
-layout place the boxes rather than giving coordinates. Keep box texts short (a few words; 500 characters at most); put longer \
+layout place the boxes rather than giving coordinates. Keep box texts short (a few words; a brick holds 5 000 characters); put longer \
 explanations in sticky notes or free texts beside the diagram. Prefer edit_whiteboard to redrawing a page whole. Coordinates are a \
-page's own, in units (a box is about 120 × 56); a frame is at most 2 047 units a side, so split a large diagram into several.";
+page's own, in units (a box is about 120 Ã— 56); a brick is 1 to 32 000 units a side.\n\
+A visual proof of concept (a screen, a slide, a card) is drawn with edit_whiteboard as a designer would in Figma: set_page_style \
+first (background, colours, text styles), then a frame for the screen and frames with a column or row layout nested in it, each \
+brick added into its frame by the frame's key, sized fixed, hug or fill (one that only arranges takes stroke \"none\" and opacity 0), and given a name for what it is (Header, \
+Search field, Save button), which the person reads in the layers. color is a brick's text and, \
+unless stroke.color says another, its border: a button or an input field with a grey line and a dark text is one box with both. Then \
+read_whiteboard to check the boxes it gave.\n\
+Variables: call read_variables before drawing, and use what the project has. Before several screens, make a kit first: \
+set_variables for the colours (with their dark values), the sizes, gaps, radii and text styles, then draw with them as \
+\"$Name\" (\"fill\": \"$Brand/Main\", \"corners\": \"$Radius/Card\"), so that one change of a variable changes every screen.\n\
+Formulas: what is calculated (a factory, a circuit, a part, a budget) is written as formulas, not as numbers you worked out: \
+on a variables page with set_variables, or in the blocks themselves with \"name\" and \"formula\" or \"value\". Units are part of \
+the values (\"180 /min\", \"0.5 s\"), and are divided with per in a formula (\"180 per min\"). Values in a function are separated by ; and numbers have a point: \
+\"round(a / b; 2)\", \"sum(a; b; c)\", average, median, count, product, iferror, n!. A times sign may be \
+left out (\"1/n A R_h^(2/3)\"). An equation that has no value (\"vec(q) = -K grad(h)\", \"partial\", \"int\", \"lim\") is a formula with \
+\"written\": true. formulas gives each one back as it was read: check it, then read the errors answered and \
+correct them. A calculation that repeats is written once, in a section named in calculations, then placed with \
+\"calculation\" and its \"inputs\".\n\
+Prefabs: read list_prefabs first. Before drawing several screens or diagrams that repeat a piece (a button, a card, a \
+machine), make a kit: draw each piece once, make_prefab of it, then place copies with \"prefab\": its name in edit_whiteboard \
+or draw_diagram, giving each copy its texts, hidden bricks and variant by the names of the original's bricks. Change the \
+original to change every copy; read_whiteboard shows a copy as one object with what it changed, and opens it when asked.\n\
+Before a large change (several screens or pages redrawn, a page replaced whole, many objects deleted), call save_version with a \
+name saying what comes next, so the person can go back to the project as it was.";
 
 /// Tool
 ///
@@ -55,7 +85,7 @@ pub struct Tool {
 /// TOOLS
 ///
 /// Usage:  every tool, in the order the list gives them: those that read, then those that write.
-pub const TOOLS: [Tool; 10] = [
+pub const TOOLS: [Tool; 18] = [
     Tool {
         name: "outline",
         title: "Project outline",
@@ -80,18 +110,19 @@ pub const TOOLS: [Tool; 10] = [
     Tool {
         name: "read_whiteboard",
         title: "Read a whiteboard",
-        description: "A whiteboard's bricks (kind, shape, text, box, fill, the frame holding it, a frame's layout) and the arrows on them, in the page's coordinates. An arrow's path is the line applied draws for a straight arrow or an elbow with bends (a Layers lane, a route shaped by hand), its points from start to end, with crosses: the ids of the bricks read it passes through (empty when it crosses none); \"auto\" for a computed elbow or a curve, which applied routes itself around the bricks in its way as it draws it. 500 bricks at most per call: page with offset, or read one frame, or a box of the page.",
+        description: "A whiteboard's bricks (kind, shape, name, text, box, fill, the frame holding it, a frame's layout, and each visual setting that is not its default, named as edit_whiteboard takes it) and the arrows on them, in the page's coordinates, with the page's own style (background, grid, colours, text styles). An arrow's path is the line applied draws for a straight arrow or an elbow with bends (a Layers lane, a route shaped by hand), its points from start to end, with crosses: the ids of the bricks read it passes through (empty when it crosses none); \"auto\" for a computed elbow or a curve, which applied routes itself around the bricks in its way as it draws it. 500 bricks at most per call: page with offset, or read one frame, or a box of the page.",
         writes: false,
         schema: || {
             json!({
                 "type": "object",
                 "properties": {
                     "page": { "type": "integer", "description": "The whiteboard's page id." },
-                    "frame": { "type": "integer", "description": "Read only what this frame holds." },
+                    "frame": { "type": "integer", "description": "Read only what this frame holds, at any depth." },
                     "x": { "type": "number" }, "y": { "type": "number" },
                     "width": { "type": "number" }, "height": { "type": "number" },
                     "offset": { "type": "integer", "minimum": 0, "description": "Where to start, from nextOffset." },
                     "limit": { "type": "integer", "minimum": 1, "maximum": 500 },
+                    "open": { "type": ["boolean", "array"], "items": { "type": "integer" }, "description": "A prefab's copy is read as one object (copy: its prefab, variant, texts, hidden and other changes), its bricks left out: true opens every copy, or a list opens those copies' frames by id." },
                 },
                 "required": ["page"],
                 "additionalProperties": false,
@@ -99,14 +130,51 @@ pub const TOOLS: [Tool; 10] = [
         },
     },
     Tool {
+        name: "read_variables",
+        title: "Read the variables",
+        description: "The project's variables: named colours (each with its dark value, if it has one), numbers and text styles, grouped by \"/\" in their names (\"Brand/Main\"), and how many bricks follow each number or style. Read them before drawing, and use them rather than raw values.",
+        writes: false,
+        schema: || json!({ "type": "object", "properties": {}, "additionalProperties": false }),
+    },
+    Tool {
+        name: "find_value",
+        title: "Find a value",
+        description: "The values of one line that make another what is wanted: \"gain\" 0.7 by changing \"C\". Gives every value in the range searched, or none, and for a resistance, a capacitance or an inductance the nearest part sold with what it gives. Changes nothing: set_variables writes the one chosen.",
+        writes: false,
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "line": { "type": ["string", "integer"], "description": "The formula wanted, by its name (\"Filter.gain\") or its id." },
+                    "goal": { "type": ["string", "number"], "description": "What it is to be: 0.7, \"12 V\"; in its own unit when none is given." },
+                    "by": { "type": ["string", "integer"], "description": "The value changed, one the formula depends on." },
+                    "from": { "type": "number", "description": "The least value tried, in that value's unit: a thousandth of it by default." },
+                    "to": { "type": "number", "description": "The most: a thousand times it by default." },
+                },
+                "required": ["line", "goal", "by"],
+                "additionalProperties": false,
+            })
+        },
+    },
+    Tool {
+        name: "list_prefabs",
+        title: "List the prefabs",
+        description: "The project's prefabs: each one's id, name, group, original frame and page, size, copies' count, and its variants' properties with each variant's values. Read it before placing copies.",
+        writes: false,
+        schema: || json!({ "type": "object", "properties": {}, "additionalProperties": false }),
+    },
+    Tool {
         name: "create_section",
         title: "Make a section",
-        description: "A new section at the end of the notebook.",
+        description: "A new section at the end of the notebook, or a folder inside the section given as parent.",
         writes: true,
         schema: || {
             json!({
                 "type": "object",
-                "properties": { "name": { "type": "string", "maxLength": 100 } },
+                "properties": {
+                    "name": { "type": "string", "maxLength": 100 },
+                    "parent": { "type": "integer", "description": "The id of the section to make it in." },
+                },
                 "required": ["name"],
                 "additionalProperties": false,
             })
@@ -115,7 +183,7 @@ pub const TOOLS: [Tool; 10] = [
     Tool {
         name: "create_page",
         title: "Make a page",
-        description: "A new whiteboard page, at the end of a section (the first one by default) or under another page (after its subpages).",
+        description: "A new page, at the end of a section (the first one by default) or under another page (after its subpages): a whiteboard, or a page of variables (lines of values, formulas and tests, for set_variables).",
         writes: true,
         schema: || {
             json!({
@@ -124,6 +192,7 @@ pub const TOOLS: [Tool; 10] = [
                     "title": { "type": "string", "maxLength": 100 },
                     "section": { "type": "integer", "description": "The section's id." },
                     "parent": { "type": "integer", "description": "The page it goes under, as a subpage." },
+                    "kind": { "type": "string", "enum": ["whiteboard", "variables"], "description": "A whiteboard by default." },
                 },
                 "required": [],
                 "additionalProperties": false,
@@ -178,23 +247,35 @@ pub const TOOLS: [Tool; 10] = [
                     "page": { "type": "integer", "description": "The whiteboard's page id." },
                     "title": { "type": "string", "description": "The frame's title." },
                     "layout": layout_schema(),
+                    "clip": clip_schema(),
+                    "hidden": hidden_schema(),
+                    "scroll": super::play_args::play_schema()["scroll"],
                     "nodes": {
                         "type": "array",
                         "maxItems": 500,
                         "items": {
                             "type": "object",
-                            "properties": {
+                            "properties": with_visual(json!({
                                 "key": { "type": "string", "description": "Names the node for the edges." },
-                                "text": { "type": "string", "maxLength": 500 },
-                                "kind": { "type": "string", "enum": ["box", "note", "text"], "default": "box" },
+                                "text": { "type": "string", "maxLength": 5000 },
+                                "kind": { "type": "string", "enum": ["box", "note", "text", "icon", "picture"], "default": "box" },
                                 "shape": shape_schema(),
                                 "fill": fill_schema(),
                                 "color": color_schema(),
-                                "textSize": { "type": "number", "description": "In units: 12, 14 (default), 18, 24, 32, 48, 64 or 96." },
+                                "width": { "type": "number" }, "height": { "type": "number" },
                                 "x": { "type": "number", "description": "Only with layout none: within the diagram." },
                                 "y": { "type": "number" },
-                            },
-                            "required": ["key", "text"],
+                                "prefab": prefab_schema(),
+                                "texts": texts_schema(),
+                                "variant": variant_schema(),
+                                "formula": { "type": "string", "maxLength": 4000, "description": "A block that calculates: \"Circuits * 3\", \"180 per min\". Its name is what the others read it by. It shows its name, its formula and its result: give no text." },
+                                "value": { "type": ["string", "number"], "description": "A block that shows a value the others read by its name: \"180 /min\". \"\" leaves it for the person to fill." },
+                                "unit": { "type": ["string", "null"], "maxLength": 40, "description": "The unit a formula's result is shown in." },
+                                "written": { "type": "boolean", "description": "true: the formula is only written, set as maths, with no result nor error: \"vec(q) = -K grad(h)\"." },
+                                "calculation": { "type": ["string", "integer"], "description": "A copy of this calculation (its section's title), called by name; its results are read as \"Name.line\"." },
+                                "inputs": { "type": "object", "description": "That copy's own inputs, by name: { \"time\": \"0.5 s\" }." },
+                            }), &["sizing", "alignSelf", "scroll"]),
+                            "required": ["key"],
                         },
                     },
                     "edges": {
@@ -206,7 +287,14 @@ pub const TOOLS: [Tool; 10] = [
                                 "from": { "type": "string", "description": "A node's key." },
                                 "to": { "type": "string", "description": "A node's key." },
                                 "text": { "type": "string", "description": "The edge's label, on the arrow." },
+                                "formula": { "type": "string", "maxLength": 4000, "description": "A label that shows a formula's result: \"Cables * 2\"." },
+                                "inputs": { "type": "object", "description": "The inputs this arrow has for itself, by name, where a calculation gives it its value: { \"takes\": 3 }." },
                                 "dashed": { "type": "boolean" },
+                                "width": { "type": "number", "minimum": 0.5, "maximum": 12, "description": "The line's, in units: 1.5 by default." },
+                                "style": line_style_schema(),
+                                "name": name_schema(),
+                                "hidden": hidden_schema(),
+                                "textSize": text_size_schema(),
                                 "startHead": head_schema(),
                                 "endHead": head_schema(),
                                 "color": color_schema(),
@@ -215,6 +303,12 @@ pub const TOOLS: [Tool; 10] = [
                         },
                     },
                     "fill": fill_schema(),
+                    "stroke": stroke_schema(),
+                    "corners": corners_schema(),
+                    "shadow": shadow_schema(),
+                    "fills": looks::looks_schema(&fill_schema())["fills"],
+                    "layerOpacity": looks::looks_schema(&fill_schema())["layerOpacity"],
+                    "effects": effects::effects_schema(color_schema()),
                     "x": { "type": "number", "description": "The diagram's top-left corner on the page." },
                     "y": { "type": "number" },
                 },
@@ -226,7 +320,7 @@ pub const TOOLS: [Tool; 10] = [
     Tool {
         name: "edit_whiteboard",
         title: "Edit a whiteboard",
-        description: "Changes to a whiteboard, in one step: add, update or delete bricks (a brick added into a frame with a layout by naming the frame takes its place in it), and add, update or delete arrows. Bricks and arrows are named by id (read_whiteboard) or, when added in the same call, by the key given. A frame with a layout arranges itself again. Locked bricks are left alone.",
+        description: "Changes to a whiteboard, in one step: add, update or delete bricks (a brick added into a frame with a layout by naming the frame takes its place in it), and add, update or delete arrows. Bricks and arrows are named by id (read_whiteboard) or, when added in the same call, by the key given. A frame with a layout arranges itself again. Every setting of the app's inspector is a field, all optional: an update changes only what it gives. Locked bricks are left alone.",
         writes: true,
         schema: || {
             json!({
@@ -238,21 +332,29 @@ pub const TOOLS: [Tool; 10] = [
                         "maxItems": 2000,
                         "items": {
                             "type": "object",
-                            "properties": {
+                            "properties": with_visual(json!({
                                 "op": { "type": "string", "enum": ["add", "update", "delete", "add_arrow", "update_arrow", "delete_arrow"] },
                                 "id": { "type": "integer", "description": "update, delete, update_arrow, delete_arrow: what to change." },
                                 "key": { "type": "string", "description": "add, add_arrow: names what is added for later changes of the call." },
-                                "kind": { "type": "string", "enum": ["box", "note", "text", "frame"], "description": "add: box by default." },
+                                "kind": { "type": "string", "enum": ["box", "note", "text", "frame", "icon", "picture"], "description": "add: box by default." },
                                 "shape": shape_schema(),
-                                "text": { "type": "string", "maxLength": 500 },
+                                "text": { "type": "string", "maxLength": 5000 },
                                 "x": { "type": "number" }, "y": { "type": "number" },
-                                "width": { "type": "number" }, "height": { "type": "number" },
+                                "width": { "type": ["number", "string"], "description": "A brick's; add_arrow, update_arrow: the line's, 0.5 to 12 (1.5 by default). A number variable as \"$Name\" too." },
+                                "height": { "type": ["number", "string"] },
                                 "fill": fill_schema(),
                                 "color": color_schema(),
-                                "textSize": { "type": "number" },
                                 "dashed": { "type": "boolean" },
                                 "layout": layout_schema(),
-                                "frame": { "type": ["integer", "string"], "description": "add: the frame with a layout it joins (an id, or the key of a frame added before)." },
+                                "clip": clip_schema(),
+                                "frame": { "type": ["integer", "string"], "description": "add, update: the frame it goes in (an id, or the key of a frame added before). In a frame with a layout it takes the last place; in another, x and y say where. Left out, a brick is in the innermost frame holding it wholly." },
+                                "position": { "type": "string", "enum": ["auto", "absolute"], "description": "In a frame with a layout: absolute takes the brick out of the layout (a floating bar, a badge on a corner). It keeps its place, x and y counting from the frame's top-left corner, takes no room, and may go past the frame's edge. auto puts it back." },
+                                "formula": { "type": "string", "maxLength": 4000, "description": "A block that calculates: \"Circuits * 3\", \"180 per min\". Its name is what the others read it by. It shows its name, its formula and its result: give no text." },
+                                "value": { "type": ["string", "number"], "description": "A block that shows a value the others read by its name: \"180 /min\". \"\" leaves it for the person to fill." },
+                                "unit": { "type": ["string", "null"], "maxLength": 40, "description": "The unit a formula's result is shown in." },
+                                "written": { "type": "boolean", "description": "true: the formula is only written, set as maths, with no result nor error: \"vec(q) = -K grad(h)\"." },
+                                "calculation": { "type": ["string", "integer"], "description": "add, update: a copy of this calculation (its section's title), called by name; its results are read as \"Name.line\"." },
+                                "inputs": { "type": "object", "description": "With a copy: its own inputs, by name, { \"time\": \"0.5 s\" }. On an arrow: those it has for itself." },
                                 "from": { "description": "add_arrow: a brick's id, the key of a brick added before, or { x, y }." },
                                 "to": { "description": "add_arrow: as from." },
                                 "fromSide": { "type": "string", "enum": ["top", "right", "bottom", "left"] },
@@ -261,12 +363,139 @@ pub const TOOLS: [Tool; 10] = [
                                 "startHead": head_schema(),
                                 "endHead": head_schema(),
                                 "reverse": { "type": "boolean", "description": "update_arrow: swap its ends." },
-                            },
+                                "prefab": prefab_schema(),
+                                "texts": texts_schema(),
+                                "variant": variant_schema(),
+                            }), &[]),
                             "required": ["op"],
                         },
                     },
                 },
                 "required": ["page", "changes"],
+                "additionalProperties": false,
+            })
+        },
+    },
+    Tool {
+        name: "make_prefab",
+        title: "Make a prefab",
+        description: "Makes bricks a prefab: a piece drawn once (a button, a card, a machine) whose copies follow it. One frame becomes the original itself; several bricks are put in a frame first. Its copies are then placed with edit_whiteboard or draw_diagram (\"prefab\": its name), and change when the original changes, keeping what was changed in each.",
+        writes: true,
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "page": { "type": "integer" },
+                    "ids": { "type": "array", "items": { "type": "integer" }, "minItems": 1, "description": "The bricks, by id: one frame, or several bricks of one frame." },
+                    "name": { "type": "string", "maxLength": 80, "description": "Its name, unique in the project: the frame's title by default." },
+                    "group": { "type": "string", "maxLength": 80, "description": "Its group in the Insert panel's Prefabs tab." },
+                },
+                "required": ["page", "ids"],
+                "additionalProperties": false,
+            })
+        },
+    },
+    Tool {
+        name: "set_page_style",
+        title: "Set a page's style",
+        description: "A page's own look: its background, its grid, whether bricks snap to it, the colours its pickers offer and its text styles, which a brick then takes by name (style). Its colours and styles are the project's variables, in a group of the page's title (set_variables changes any of them). Only what is given changes; a list replaces the page's.",
+        writes: true,
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "page": { "type": "integer" },
+                    "background": { "type": "string", "description": "#RRGGBB, or \"default\"." },
+                    "grid": { "type": "string", "enum": page_style::GRID_NAMES },
+                    "gridStep": { "type": ["integer", "string"], "description": "In units, 4 to 128, or \"auto\"." },
+                    "snap": { "type": "boolean" },
+                    "colours": {
+                        "type": "array",
+                        "maxItems": 24,
+                        "items": {
+                            "type": "object",
+                            "properties": { "name": { "type": "string", "maxLength": 40 }, "color": color_schema() },
+                            "required": ["name", "color"],
+                            "additionalProperties": false,
+                        },
+                    },
+                    "textStyles": {
+                        "type": "array",
+                        "maxItems": 12,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": { "type": "string", "maxLength": 40 },
+                                "font": font_schema(),
+                                "textSize": text_size_schema(),
+                                "lineHeight": line_height_schema(),
+                            },
+                            "required": ["name", "textSize"],
+                            "additionalProperties": false,
+                        },
+                    },
+                },
+                "required": ["page"],
+                "additionalProperties": false,
+            })
+        },
+    },
+    Tool {
+        name: "set_variables",
+        title: "Set variables",
+        description: "Makes or changes the variables of one variables page, or deletes them by name. A colour (#RRGGBB, with an optional dark value for pages set to Dark), a number with its unit (\"10 nF\", 12), a formula that calculates one (\"(Vs - Vf) / If\", names of lines of any page), a test that ends in true or false (\"bend < L / 100\"), or a text style ({ font, textSize, lineHeight }). \"/\" puts a line in a section: \"Brand/Main\". Give one as \"$Name\" in edit_whiteboard and draw_diagram wherever a colour, a number or a style is taken: what uses it follows each change of it, on every page. Deleting one leaves its last value on what used it. read_variables lists the pages; create_page with kind variables makes one.",
+        writes: true,
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "page": { "type": "integer", "description": "The variables page the lines are in, by its id." },
+                    "variables": {
+                        "type": "array",
+                        "maxItems": 200,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": { "type": "string", "maxLength": 161, "description": "\"Section/Line\", or a line alone. A name the page holds changes that line." },
+                                "kind": { "type": "string", "enum": ["colour", "number", "textStyle", "test"], "description": "Read from the value when left out." },
+                                "value": { "description": "#RRGGBB[AA], a number, a number with its unit (\"10 nF\"), or { font, textSize, lineHeight }." },
+                                "formula": { "type": ["string", "null"], "maxLength": 4000, "description": "Calculates the line: \"Rf * C\". A test ends in true or false: \"Vf < Vs\". null makes it a value again (give value)." },
+                                "unit": { "type": ["string", "null"], "maxLength": 40, "description": "The unit a formula's result is shown in: \"ms\"." },
+                                "written": { "type": "boolean", "description": "true: the formula is only written, set as maths, with no result nor error: \"vec(q) = -K grad(h)\"." },
+                                "tolerance": { "type": ["string", "null"], "maxLength": 40, "description": "What a value may be off by, either way: \"2 %\", \"0.1 mm\". What reads it gives a range, and a test says whether it holds in every case." },
+                                "part": { "type": ["string", "null"], "enum": ["input", "step", "result", null], "description": "In a calculation: an input is each copy's own, a result is shown in its block. Read from the line when left out." },
+                                "given": { "type": ["string", "null"], "enum": ["arriving", "leaving", null], "description": "In a calculation: the value of each arrow that arrives at its blocks, or leaves them. Its formulas may read leaving and arriving, the totals of those arrows." },
+                                "perArrow": { "type": "boolean", "description": "In a calculation: an input each arrow may have a value of its own for." },
+                                "note": { "type": ["string", "null"], "maxLength": 200 },
+                                "dark": { "type": ["string", "null"], "description": "A colour's value on a Dark page, #RRGGBB[AA]; null for the same." },
+                                "rename": { "type": "string", "maxLength": 161 },
+                            },
+                            "required": ["name"],
+                            "additionalProperties": false,
+                        },
+                    },
+                    "calculations": { "type": "array", "items": { "type": "string" }, "description": "The page's sections, by title, that are calculations: written once, then placed as blocks with \"calculation\" in edit_whiteboard and draw_diagram." },
+                    "delete": { "type": "array", "items": { "type": "string" } },
+                },
+                "required": ["page"],
+                "additionalProperties": false,
+            })
+        },
+    },
+    Tool {
+        name: "upload_image",
+        title: "Keep a picture",
+        description: "A picture (PNG, JPEG, WebP, GIF or SVG, 20 MB at most) kept in the project, from a file of this computer or its bytes. Returns its hash, for image in edit_whiteboard: a picture brick, or a box's fill. Nothing shows until a brick names it.",
+        writes: true,
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "The file's whole path on this computer." },
+                    "data": { "type": "string", "description": "Instead of path: the file's bytes in base64." },
+                    "name": { "type": "string", "maxLength": 200 },
+                },
+                "required": [],
                 "additionalProperties": false,
             })
         },
@@ -289,11 +518,29 @@ pub const TOOLS: [Tool; 10] = [
             })
         },
     },
+    Tool {
+        name: "save_version",
+        title: "Save a version",
+        description: "A version of the whole project as it is now (its pages, pictures and styles), saved under a name the person reads in the project's versions (\"Before the redesign of the screens\"). Save one before a large change. The person alone may go back to a version or delete one.",
+        writes: true,
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string", "maxLength": 100, "description": "What the version is before, in a few words." },
+                },
+                "required": ["name"],
+                "additionalProperties": false,
+            })
+        },
+    },
 ];
 
 fn layout_schema() -> Value {
+    let spacing = json!({ "type": "number", "minimum": 0, "maximum": 2000 });
+
     json!({
-        "description": "A mode's name (none, column, row, grid, tree, layers, radial), or { mode, direction: down|right (tree, layers), gap, padding (units), columns (grid) }. Layers by default.",
+        "description": "A mode's name (none, column, row, grid, tree, layers, radial), or { mode, direction: down|right (tree, layers), gap, padding (units, 0 to 2000; padding may be { top, right, bottom, left }), align (the children across a column, row or grid), wrap (a row goes to the next line when it is full, a column to the next column; chips, tags, cards), lineGap (between these lines or a grid's rows; the gap by default), justify (where a row's or a column's children are when there is room left: between spreads them, the gap then the least), columns (a grid's: 1 to 100, or each one's width: \"share\" of the room left, \"hug\" its widest child, or units) }. A frame made to wrap or to justify keeps its length (fixed, or fill in a frame that stretches it) unless sizing says otherwise. An update may leave mode out to change the rest alone. Layers by default in draw_diagram.",
         "anyOf": [
             { "type": "string", "enum": board::LAYOUT_NAMES },
             {
@@ -301,11 +548,32 @@ fn layout_schema() -> Value {
                 "properties": {
                     "mode": { "type": "string", "enum": board::LAYOUT_NAMES },
                     "direction": { "type": "string", "enum": ["down", "right"] },
-                    "gap": { "type": "number" },
-                    "padding": { "type": "number" },
-                    "columns": { "type": "integer", "minimum": 2, "maximum": 12 },
+                    "gap": spacing,
+                    "lineGap": spacing,
+                    "padding": { "anyOf": [
+                        spacing,
+                        {
+                            "type": "object",
+                            "properties": { "top": spacing, "right": spacing, "bottom": spacing, "left": spacing },
+                            "additionalProperties": false,
+                        },
+                    ] },
+                    "wrap": { "type": "boolean" },
+                    "justify": { "type": "string", "enum": layout_args::JUSTIFY_NAMES },
+                    "columns": { "anyOf": [
+                        { "type": "integer", "minimum": 1, "maximum": 100 },
+                        {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 100,
+                            "items": { "anyOf": [
+                                { "type": "string", "enum": ["share", "hug"] },
+                                { "type": "number", "minimum": 1, "maximum": 32000 },
+                            ] },
+                        },
+                    ] },
+                    "align": { "type": "string", "enum": layout_args::CHILDREN_NAMES },
                 },
-                "required": ["mode"],
             },
         ],
     })
@@ -315,13 +583,188 @@ fn shape_schema() -> Value {
     json!({ "type": "string", "enum": board::BOX_SHAPES, "description": "A box's shape: rectangle by default." })
 }
 
+// A colour: one of the theme's by name, or any by its hex, which the board then holds
+// (docs/specs/free-values.md)
 fn fill_schema() -> Value {
-    json!({ "type": "string", "enum": board::FILL_NAMES })
+    json!({
+        "anyOf": [
+            { "type": "string", "enum": board::FILL_NAMES },
+            { "type": "string", "pattern": HEX_PATTERN },
+        ],
+        "description": "The fill: a name, or any colour as #RRGGBB or #RRGGBBAA (AA its opacity).",
+    })
 }
 
 fn color_schema() -> Value {
-    json!({ "type": "string", "enum": board::COLOR_NAMES, "description": "The line's and text's colour." })
+    json!({
+        "anyOf": [
+            { "type": "string", "enum": board::COLOR_NAMES },
+            { "type": "string", "pattern": HEX_PATTERN },
+            { "type": "string", "pattern": "^\\$.+" },
+        ],
+        "description": "A colour: a name, any as #RRGGBB or #RRGGBBAA, or a colour variable as \"$Name\", which it then follows. A brick's color is its text's, and its border's until stroke.color gives that one its own.",
+    })
 }
+
+// A brick's fields with the inspector's values after them (docs/specs/mcp-visual-settings.md), but
+// those of `without`
+fn with_visual(mut fields: Value, without: &[&str]) -> Value {
+    let visual = json!({
+        "name": name_schema(),
+        "hidden": hidden_schema(),
+        "textSize": text_size_schema(),
+        "font": font_schema(),
+        "lineHeight": line_height_schema(),
+        "align": { "type": "string", "enum": visual::ALIGN_NAMES, "description": "The text's." },
+        "style": { "type": "string", "description": "A text style of the page, by name (set_page_style); for an arrow, its line: solid, dashed or dotted." },
+        "corners": corners_schema(),
+        "slant": { "type": "number", "minimum": -40, "maximum": 40, "description": "A rectangle's, in percent of its height." },
+        "points": { "type": "number", "minimum": 0, "maximum": 50, "description": "A rectangle's pointed ends, in percent of its height." },
+        "opacity": { "type": "number", "minimum": 0, "maximum": 100, "description": "The fill's, in percent." },
+        "stroke": stroke_schema(),
+        "shadow": shadow_schema(),
+        "effects": effects::effects_schema(color_schema()),
+        "angle": { "type": "number", "minimum": -360, "maximum": 360, "description": "Degrees, clockwise." },
+        "image": { "type": "string", "description": "A picture's hash (upload_image): a picture brick's, or a box's fill. \"none\" removes a fill's." },
+        "imageFit": { "type": "string", "enum": visual::IMAGE_FIT_NAMES },
+        "icon": { "type": "string", "description": "kind icon: a Lucide name (\"database\"), or one of a pack: \"aws/lambda\", \"azure/...\", \"gcp/...\", \"k8s/pod\", \"logo/...\"." },
+        "sizing": {
+            "type": "object",
+            "properties": {
+                "width": { "type": "string", "enum": visual::SIZING_NAMES },
+                "height": { "type": "string", "enum": visual::SIZING_NAMES },
+            },
+            "additionalProperties": false,
+            "description": "For a frame with a layout or a brick in one: fixed, hug its content, or fill its frame.",
+        },
+        "minWidth": side_schema("The least width of a frame with a layout or of a brick in one (a column that fills but never under 200), 0 for none."),
+        "maxWidth": side_schema("The largest, 0 for none: past it a frame's children go on past its edge, and one that wraps goes to the next line."),
+        "minHeight": side_schema("As minWidth."),
+        "maxHeight": side_schema("As maxWidth."),
+        "alignSelf": { "type": "string", "enum": layout_args::ALIGN_SELF_NAMES, "description": "A brick's in a column, row or grid: where it lies across its frame, apart from the others; auto as the frame says." },
+        "columnSpan": { "type": "integer", "minimum": 1, "maximum": 100, "description": "In a grid: how many columns it takes." },
+        "rowSpan": { "type": "integer", "minimum": 1, "maximum": 100, "description": "In a grid: how many rows it takes." },
+    });
+
+    if let (Some(fields), Value::Object(visual)) = (fields.as_object_mut(), visual) {
+        fields.extend(
+            visual
+                .into_iter()
+                .chain(looks::looks_schema(&fill_schema()))
+                .filter(|(name, _)| !without.contains(&name.as_str())),
+        );
+
+        if let Value::Object(looks) = text_looks_schema() {
+            fields.extend(looks);
+        }
+
+        if let Value::Object(play) = super::play_args::play_schema() {
+            fields.extend(
+                play.into_iter()
+                    .filter(|(name, _)| !without.contains(&name.as_str())),
+            );
+        }
+    }
+
+    fields
+}
+
+// A least or a largest side
+fn side_schema(description: &str) -> Value {
+    json!({ "type": "number", "minimum": 0, "maximum": 32000, "description": description })
+}
+
+fn clip_schema() -> Value {
+    json!({ "type": "boolean", "description": "A frame's: true shows what it holds, at any depth, within its outline alone, rounded corners included (a screen, a card, a map). Off by default. read_whiteboard says clipped: true of a brick with a part hidden." })
+}
+
+fn name_schema() -> Value {
+    json!({ "type": "string", "maxLength": MAX_NAME_LENGTH, "description": "What the person reads in the layers: \"Header\", \"Sign-in button\". \"\" takes it away, the text then names it. A frame's is its title (text)." })
+}
+
+fn hidden_schema() -> Value {
+    json!({ "type": ["boolean", "object", "array"], "description": "true: drawn nowhere, with all a frame holds and the arrows on it, its place in a layout given up until it is shown again. For a prefab's copy: its bricks to hide, by name, as a list or { name: true }." })
+}
+
+fn prefab_schema() -> Value {
+    json!({ "type": ["string", "integer"], "description": "add, a node: a copy of this prefab (list_prefabs), by name or id, placed as a brick is; only x, y, frame, position, key, name, texts, hidden and variant apply to it." })
+}
+
+fn texts_schema() -> Value {
+    json!({ "type": "object", "additionalProperties": { "type": "string" }, "description": "With prefab: the copy's texts, by the name of the original's brick (its name, or its text)." })
+}
+
+fn variant_schema() -> Value {
+    json!({ "type": "object", "additionalProperties": { "type": "string" }, "description": "With prefab: its variant, { property: value }, as list_prefabs names them." })
+}
+
+fn text_size_schema() -> Value {
+    json!({ "type": ["number", "string"], "description": "In units, 8 to 512: 14 by default; past 128, rounded to 4. Or a number variable, \"$Name\"." })
+}
+
+fn line_height_schema() -> Value {
+    json!({
+        "type": ["number", "string"],
+        "description": "In percent of the size, 100 to 200, or \"auto\".",
+    })
+}
+
+fn font_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "family": { "type": "string", "enum": FONT_FAMILIES },
+            "weight": { "type": "integer", "enum": FONT_WEIGHTS },
+        },
+        "additionalProperties": false,
+    })
+}
+
+fn corners_schema() -> Value {
+    json!({
+        "type": ["number", "string", "array"],
+        "items": { "type": "number", "minimum": 0, "maximum": 2000 },
+        "description": "A rectangle's or a frame's radius: 0 to 64 units, \"pill\", or four radii one by one: top left, top right, bottom right, bottom left (a sheet: [24, 24, 0, 0]).",
+    })
+}
+
+fn line_style_schema() -> Value {
+    json!({ "type": "string", "enum": visual::LINE_STYLES })
+}
+
+fn stroke_schema() -> Value {
+    json!({
+        "type": ["object", "string"],
+        "properties": {
+            "color": color_schema(),
+            "width": { "type": "number", "minimum": 0, "maximum": 12 },
+            "style": line_style_schema(),
+            "sides": {
+                "type": ["array", "string"],
+                "items": { "type": "string", "enum": looks::SIDE_NAMES },
+                "description": "A rectangle's or a frame's: the sides drawn ([\"bottom\"] under a header), or \"all\".",
+            },
+        },
+        "additionalProperties": false,
+        "description": "The border, or an arrow's line; \"none\" removes a border. Its color is a border's alone, the text keeping the brick's; an arrow, a picture and a page card have one colour for all.",
+    })
+}
+
+fn shadow_schema() -> Value {
+    json!({
+        "type": ["object", "string"],
+        "properties": {
+            "x": { "type": "number", "minimum": -64, "maximum": 63 },
+            "y": { "type": "number", "minimum": -64, "maximum": 63 },
+            "blur": { "type": "number", "minimum": 0, "maximum": 64 },
+            "color": color_schema(),
+        },
+        "additionalProperties": false,
+        "description": "\"small\", \"medium\", \"large\", \"none\", or its values in units.",
+    })
+}
+
+const HEX_PATTERN: &str = "^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$";
 
 fn head_schema() -> Value {
     json!({ "type": "string", "enum": board::HEAD_NAMES })
@@ -509,14 +952,39 @@ pub fn call(app: &App, name: &str, args: &Value) -> ToolResult {
     }
 
     let project = app.agents.project().to_owned();
-    let mut value = if tool.writes {
+    let mut value = if name == "upload_image" {
+        // Decoded before the writer is taken, and kept in a transaction of its own
+        pictures::upload_image(app, args)?
+    } else if name == "save_version" {
+        // A copy of the project's file, made without the writer (docs/specs/variables-and-prefabs.md,
+        // item 42); no tool goes back to a version nor deletes one
+        let name = super::required_text(args, "name")?;
+        crate::versions::save(app, &name, crate::versions::SavedBy::Agent)
+            .map(|version| json!({ "version": version }))
+            .map_err(|error| match error.downcast::<crate::versions::Refused>() {
+                Ok(refused) => ToolError(refused.message),
+                Err(error) => ToolError::from(error),
+            })?
+    } else if tool.writes {
         let writer = lock(&app.writer)?;
         let transaction = writer.unchecked_transaction()?;
         let value = run(&transaction, name, args, &project)?;
         transaction.commit()?;
 
-        if matches!(name, "draw_diagram" | "edit_whiteboard" | "place_page_card") {
+        if matches!(
+            name,
+            "draw_diagram"
+                | "edit_whiteboard"
+                | "place_page_card"
+                | "set_variables"
+                | "make_prefab"
+        ) {
             app.baker.changed();
+        }
+
+        if matches!(name, "set_page_style" | "set_variables") {
+            // No chunk shows a page's background, but its thumbnail does
+            app.baker.page_painted();
         }
 
         value
@@ -537,14 +1005,28 @@ fn run(connection: &Connection, name: &str, args: &Value, project: &str) -> Tool
     match name {
         "outline" => tools::outline(connection, project),
         "search" => tools::search(connection, args),
-        "read_whiteboard" => board::read_whiteboard(connection, args),
+        "read_whiteboard" => {
+            formulas::told_of_lines(connection, board::read_whiteboard(connection, args)?)
+        }
         "create_section" => tools::create_section_tool(connection, args),
         "create_page" => tools::create_page_tool(connection, args),
         "rename_page" => tools::rename_page(connection, args),
         "move_page" => tools::move_page(connection, args),
-        "draw_diagram" => diagram::draw_diagram(connection, args),
-        "edit_whiteboard" => board::edit_whiteboard(connection, args),
+        "read_variables" => variables::read_variables_tool(connection),
+        "set_variables" => variables::set_variables_tool(connection, args),
+        // A "$Name" of a number or a style written and linked (docs/specs/variables-and-prefabs.md)
+        // and what calculates, set once they are drawn (docs/specs/formulas.md)
+        "draw_diagram" => formulas::with_formulas(connection, name, args, |connection, args| {
+            variables::with_variables(connection, name, args, diagram::draw_diagram)
+        }),
+        "edit_whiteboard" => formulas::with_formulas(connection, name, args, |connection, args| {
+            variables::with_variables(connection, name, args, board::edit_whiteboard)
+        }),
+        "find_value" => formulas::find_value_tool(connection, args),
         "place_page_card" => board::place_page_card(connection, args),
+        "set_page_style" => page_style::set_page_style(connection, args),
+        "make_prefab" => prefab_tools::make_prefab_tool(connection, args),
+        "list_prefabs" => prefab_tools::list_prefabs_tool(connection),
         _ => Err(ToolError(format!("Unknown tool: {name}"))),
     }
 }

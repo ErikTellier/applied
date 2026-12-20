@@ -14,14 +14,21 @@
 // dropped near the line between their neighbours; docs/specs/arrow-heads-and-curves.md, Key
 // functionality 3). The brick hovered or selected alone shows its quick-connect handles, a press
 // on one starting a quick connect that the engine carries out (docs/specs/quick-connect.md).
-import { minSideOf } from '@applied/contracts/look';
-import { LAYOUT_NONE, LAYOUT_ROW, unpackLayout } from '@applied/contracts/layout';
-import { LayoutOverflow } from './layouts.js';
-import { MIN_ICON_SIDE, SHAPE_ICON, SHAPE_IMAGE, SHAPE_STROKE } from '@applied/contracts/brick';
+import { firstLine } from './first-line.js';
+import { type LayoutParent, shownSizes } from './layouts.js';
+import {
+  SHAPE_ICON,
+  SHAPE_IMAGE,
+  SHAPE_STROKE,
+  SIZING_FIXED,
+  SIZING_HUG,
+  textSizeCode,
+} from '@applied/contracts/brick';
 import {
   MAX_BRICK_SIDE,
   MAX_TEXT_LENGTH,
-  MIN_BRICK_SIDE,
+  MIN_HAND_SIDE,
+  MIN_SIDE,
   MIN_TEXT_SIDE,
   SHAPE_FRAME,
   SHAPE_TEXT,
@@ -58,19 +65,25 @@ import {
 } from './arrows.js';
 import type { EditChange } from './board-editor.js';
 import type { Point } from './camera.js';
-import { frameContents, type FrameArrow } from './frame-contents.js';
+import { contentsIn, isFrame, type StepEntry } from './containers.js';
+import { frameArrows, type FrameArrow } from './frame-contents.js';
+import { seenRect } from './clips.js';
 import {
   brickAt,
+  frameInsideAt,
   bricksMeeting,
   bricksWithin,
   FRAME_REACH_PX,
   MAX_SELECTED,
+  seenAt,
+  type Found,
   type FrameReach,
   type HitSource,
   type Met,
   RankRange,
 } from './hit-test.js';
 import { SQUARES_MIN_SCALE } from './levels.js';
+import { distancesBetween, type Distance } from './measure.js';
 import { soleGroup, unitOf, within } from './groups.js';
 import type { Rect } from './rect.js';
 import {
@@ -87,13 +100,22 @@ import {
   NO_LINES,
   SNAP_PX,
   snapLines,
+  withGuides,
   snapMove,
   snapResize,
   type Guide,
   type SnapLines,
 } from './snap.js';
+import type { SnapGrid } from './page-look.js';
+import { parseStyle } from '@applied/contracts/style-more';
 import { fitBox, fitFreeText, textHeight, type Measure } from './text-layout.js';
 import { handleAt as connectHandleAt, keepsHandles, showsHandles } from './quick-connect.js';
+
+/** The most objects the menu's "Select layer" lists (docs/specs/variables-and-prefabs.md, item 4). */
+export const MAX_LAYERS_AT = 12;
+
+// The longest label an object has in that list, in characters
+const LAYER_LABEL_MAX = 40;
 
 /** How far the pointer moves, in screen pixels, before a press becomes a drag. */
 export const DRAG_THRESHOLD_PX = 3;
@@ -246,7 +268,11 @@ export const HANDLES: readonly Handle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw'
  *   - board:  where, on the board
  *   - scale:  the view's zoom, screen pixels per board unit
  *   - shift:  whether Shift is held
- *   - alt:    whether Alt is held: a move or a resize then snaps to nothing
+ *   - alt:    whether Alt is held: a drag then copies what it moves, and the hover shows the
+ *             distances to what is under the pointer (docs/specs/variables-and-prefabs.md, items
+ *             5 and 6)
+ *   - ctrl:   whether Ctrl is held: a click takes the deepest object at once, and a move or a
+ *             resize snaps to nothing (items 1 and 5)
  *   - view:   the board's rectangle the screen shows: the neighbours a gesture snaps to are
  *             there (none without it)
  */
@@ -256,6 +282,7 @@ export interface PointerInput {
   scale: number;
   shift: boolean;
   alt?: boolean;
+  ctrl?: boolean;
   view?: Rect;
 }
 
@@ -265,11 +292,18 @@ export interface PointerInput {
  * Usage:  the editing API as the selection uses it (BoardEditor implements it).
  */
 export interface SelectionEditor {
-  apply: (changes: EditChange[]) => void;
+  /** `settled`: the frames of the bricks changed are left as they are, the caller seeing to them. */
+  apply: (changes: EditChange[], settled?: boolean) => void;
   fieldsOf: (key: string) => BrickFields | undefined;
   hold: (key: string) => boolean;
   release: (key: string) => void;
   renamed?: (key: string) => string | undefined;
+  /** The key the page holds an object by now, from its reference or its `#id`. */
+  keyNow?: (key: string) => string;
+  /** Whether a frame is a prefab's copy or original (docs/specs/variables-and-prefabs.md). */
+  isPrefab?: (key: string) => boolean;
+  /** A brick deleted made again under a reference: a brick of a prefab's copy stays one. */
+  carryPart?: (from: string, to: string) => void;
   /** The arrows (docs/specs/arrows.md): one by key, the one whose line is within `reach` of a
    * point, those a rectangle holds whole, and a batch with the arrows its deletes free. */
   arrowOf?: (key: string) => PageArrow | undefined;
@@ -302,7 +336,19 @@ export interface SelectionEditor {
   float?: (keys: ReadonlySet<string>, x: number, y: number) => void;
   land?: () => EditChange[];
   /** The layout frame a brick is a child of, its mode and whether its children fill it. */
-  layoutParentOf?: (key: string) => { frame: string; mode: number; fill: boolean } | undefined;
+  layoutParentOf?: (key: string) => LayoutParent | undefined;
+  /** The frame a brick is in, and the bricks a frame holds (docs/specs/layouts-without-limits.md,
+   * step 2); the changes that put the bricks of a step in the frames they now lie in. */
+  frameOf?: (key: string) => string | undefined;
+  childrenOf?: (frame: string) => string[];
+  joins?: (entries: readonly StepEntry[]) => EditChange[];
+  /** Every key a brick is known by: an arrow may name it by its reference or by its id. */
+  keysOf?: (key: string) => string[];
+  /** Whether an object is hidden, on its own or by what holds it (docs/specs/layers-and-modes.md). */
+  hides?: (key: string) => boolean;
+  /** Whether an object is locked, and what keeps it so: itself, or the frames that hold it (docs/specs/lock.md). */
+  locks?: (key: string) => boolean | undefined;
+  lockHolders?: (key: string) => string[] | undefined;
 }
 
 // The gesture under way, from its press (on the screen) on
@@ -457,10 +503,18 @@ export interface TurnHandle {
 export class Selection {
   /** The keys of the bricks selected, in the order they were added. */
   readonly selected = new Set<string>();
+  /** Whether a delete may take these bricks: a prefab's copy keeps its contents
+   * (docs/specs/variables-and-prefabs.md, item 26); the engine tells and shows why not. */
+  guard: (keys: readonly string[]) => boolean = () => true;
   /** The brick hovered, unless selected, a gesture under way or below the bricks' level. */
   hovered: string | undefined;
   /** What the overlay draws changed this many times. */
   version = 0;
+  /** The grid the gestures land on, when the page snaps to it (docs/specs/page-settings.md). */
+  grid: SnapGrid | undefined;
+  /** The page's guides on the board's plane while the rulers show them, which moves and resizes
+   * snap to as to a neighbour's edge (docs/specs/variables-and-prefabs.md, item 8). */
+  rulerGuides: { x: number[]; y: number[] } | undefined;
   /** The version the last frame drew (the renderer sets it): drawn once it reaches `version`. */
   drawnVersion = 0;
   /** The cursor the pointer shows over the board. */
@@ -471,9 +525,6 @@ export class Selection {
   measure: () => Measure | undefined = () => undefined;
   /** The brick whose text is open, if any. */
   editing: string | undefined;
-  /** Shows why a change was refused (a layout grown past its bound); the engine sets it. */
-  refused: (message: string) => void = () => undefined;
-
   /** Where an end dragged is dropped, its anchors shown (the A tool's, set by the renderer). */
   arrowEnds: ArrowEnds | undefined;
 
@@ -485,6 +536,12 @@ export class Selection {
   connector: QuickConnector | undefined;
   /** Whether the handles may show: the Select tool is on (the engine sets it). */
   connectable = true;
+  /** Copies of the objects given, where they stand, on top, in the step open (the engine): the
+   * keys of the copies of those given, arrows included (Alt and a drag,
+   * docs/specs/variables-and-prefabs.md, item 5); none when nothing could be copied, the originals
+   * then dragged; 'refused' for what may not be copied (a prefab's copy's contents alone, item 26),
+   * the drag then dropped. Without it, Alt and a drag only move. */
+  copier: ((keys: readonly string[]) => string[] | 'refused' | undefined) | undefined;
   /** The free text and the arrow a quick connect just made: the text closed empty, both go. */
   connected: { brick: string; arrow: string } | undefined;
 
@@ -494,6 +551,14 @@ export class Selection {
   /** The members of the group under the pointer, whose dashed outline is drawn; none when the
    * brick hovered is in no group at the scope. */
   hoverGroup: readonly string[] = [];
+
+  /** The frame the clicks are inside (docs/specs/variables-and-prefabs.md, item 1): a click takes
+   * the object at the level just below it, the outermost below a frame lying on the page when it
+   * is none. Entered by a double click or Enter, left by Shift+Enter, a click elsewhere or on the
+   * empty board. */
+  inside: string | undefined;
+  /** The distances Alt shows from the selection to the object under the pointer (item 6). */
+  distances: readonly Distance[] = [];
 
   private gesture: Gesture = { kind: 'none' };
   // The sides the brick selected alone may be resized by, and what they were read for
@@ -519,6 +584,12 @@ export class Selection {
   /** Whether the selection is being moved by a drag. */
   get moving(): boolean {
     return this.gesture.kind === 'move' && this.gesture.moved;
+  }
+
+  /** The bricks a drag moves, those inside the frames among them: drawn whole until they are dropped
+   * (docs/specs/layouts-without-limits.md, step 3). The same set all along a drag. */
+  get carried(): ReadonlySet<string> | undefined {
+    return this.gesture.kind === 'move' ? this.gesture.floating : undefined;
   }
 
   /** Whether a press has moved past the threshold: a drag, a resize or a rectangle under way. */
@@ -562,7 +633,7 @@ export class Selection {
       scale < SQUARES_MIN_SCALE ||
       this.editing !== undefined ||
       (kind !== 'none' && kind !== 'rotate') ||
-      this.locked
+      this.fixed
     ) {
       return undefined;
     }
@@ -625,19 +696,100 @@ export class Selection {
    * isLocked
    *
    * Args:    key: a brick's or an arrow's
-   * Returns: whether it is locked (docs/specs/lock.md)
+   * Returns: whether it is locked (docs/specs/lock.md), on its own or by a frame that holds it
    */
   isLocked(key: string): boolean {
-    return isArrowKey(key)
+    return this.editor.locks?.(key) ?? this.lockHolders(key).length > 0;
+  }
+
+  // What keeps an object locked: itself, or the frames that hold it
+  private lockHolders(key: string): string[] {
+    const held = this.editor.lockHolders?.(key);
+
+    if (held) {
+      return held;
+    }
+
+    const own = isArrowKey(key)
       ? this.editor.arrowOf?.(key)?.locked === true
       : this.editor.fieldsOf(key)?.locked === true;
+    return own ? [key] : [];
+  }
+
+  /** Whether the selection takes no handle: it holds a locked object, or one that is not drawn
+   * (docs/specs/layers-and-modes.md, item 27). */
+  get fixed(): boolean {
+    return this.locked || [...this.selected].some((key) => this.isHidden(key));
+  }
+
+  /**
+   * isHidden
+   *
+   * Args:    key: a brick's or an arrow's
+   * Returns: whether it is hidden, on its own or by what holds it
+   */
+  isHidden(key: string): boolean {
+    return this.editor.hides?.(key) === true;
+  }
+
+  /** Whether all that is selected is hidden on its own. */
+  get hidden(): boolean {
+    return this.selected.size > 0 && [...this.selected].every((key) => this.hiddenAlone(key));
+  }
+
+  private hiddenAlone(key: string): boolean {
+    const fields = isArrowKey(key) ? this.editor.arrowOf?.(key) : this.editor.fieldsOf(key);
+    return fields?.hidden === true;
+  }
+
+  /**
+   * hoverRow
+   *
+   * Args:    key: the object whose row is under the pointer in the layers, undefined for none
+   * Purpose: it is outlined on the board, as one under the pointer there
+   */
+  hoverRow(key: string | undefined): void {
+    if (this.gesture.kind === 'none') {
+      this.setHovered(key);
+    }
+  }
+
+  /**
+   * toggleHide
+   *
+   * Returns: whether there was a selection to hide or show
+   * Purpose: the selection hidden, all of it, when some of it is not on its own; else shown again
+   *          (docs/specs/layers-and-modes.md, item 27): one step of the history
+   */
+  toggleHide(): boolean {
+    this.close();
+    this.prune();
+    const keys = [...this.selected];
+
+    if (keys.length === 0) {
+      return false;
+    }
+
+    const hidden = !this.hidden;
+    this.editor.apply(
+      keys
+        .filter((key) => this.hiddenAlone(key) !== hidden)
+        .map((key): EditChange =>
+          isArrowKey(key)
+            ? { op: 'update', kind: 'arrow', id: arrowTarget(key), fields: { hidden } }
+            : { op: 'update', id: target(key), fields: { hidden } },
+        ),
+    );
+    this.changed();
+    return true;
   }
 
   /**
    * toggleLock
    *
    * Returns: whether there was a selection to lock or unlock
-   * Purpose: the selection locked, all of it, when some of it is not; else unlocked
+   * Purpose: the selection locked, all of it, when some of it is not; else unlocked, with the frames
+   * that held it locked
    * (docs/specs/lock.md, Key functionality 1): one step of the history
    */
   toggleLock(): boolean {
@@ -650,14 +802,15 @@ export class Selection {
     }
 
     const lock = keys.some((key) => !this.isLocked(key));
+    const changing = lock
+      ? keys.filter((key) => !this.isLocked(key))
+      : [...new Set(keys.flatMap((key) => this.lockHolders(key)))];
     this.editor.apply(
-      keys
-        .filter((key) => this.isLocked(key) !== lock)
-        .map((key): EditChange =>
-          isArrowKey(key)
-            ? { op: 'update', kind: 'arrow', id: arrowTarget(key), fields: { locked: lock } }
-            : { op: 'update', id: target(key), fields: { locked: lock } },
-        ),
+      changing.map((key): EditChange =>
+        isArrowKey(key)
+          ? { op: 'update', kind: 'arrow', id: arrowTarget(key), fields: { locked: lock } }
+          : { op: 'update', id: target(key), fields: { locked: lock } },
+      ),
     );
     this.changed();
     return true;
@@ -680,6 +833,8 @@ export class Selection {
     if (input.scale < SQUARES_MIN_SCALE) {
       return;
     }
+
+    this.distances = [];
 
     if (this.editing !== undefined) {
       if (this.onEdited(input)) {
@@ -747,10 +902,8 @@ export class Selection {
       return;
     }
 
-    // An arrow's line first, then the brick under it
-    const hit =
-      this.editor.arrowAt?.(input.board.x, input.board.y, ARROW_REACH_PX / input.scale) ??
-      brickAt(this.source, input.board.x, input.board.y, this.reachOf(input))?.key;
+    // An arrow's line first, then the brick under it, taken at the level of the clicks
+    const hit = this.takenAt(input);
 
     // The label of an arrow selected: slid along its route
     if (hit !== undefined && this.selected.has(hit) && this.onLabel(hit, input)) {
@@ -760,10 +913,21 @@ export class Selection {
       return;
     }
 
+    // Inside a frame selected: a drag moves it with all it holds, from wherever it starts; a click
+    // selects what is there, as ever (docs/specs/frames.md, As built)
+    if (!input.shift && this.carriedAt(hit, input)) {
+      this.startMove(input, {
+        keys: hit === undefined ? [] : this.unitKeys(hit),
+        then: 'alone',
+      });
+      return;
+    }
+
     if (hit === undefined) {
-      // A press outside goes back out of the groups entered
+      // A press outside goes back out of the groups and the frames entered
       if (!input.shift) {
         this.scope = [];
+        this.inside = undefined;
       }
 
       this.gesture = {
@@ -808,6 +972,157 @@ export class Selection {
       this.add(keys);
     }
 
+    this.startMove(input, click);
+  }
+
+  // The object under a pointer, as a press takes it: an arrow's line first, else the brick seen
+  // there at the level of the clicks (or the deepest, with Ctrl)
+  private takenAt(input: PointerInput): string | undefined {
+    const arrow = this.editor.arrowAt?.(input.board.x, input.board.y, ARROW_REACH_PX / input.scale);
+
+    if (arrow !== undefined) {
+      return arrow;
+    }
+
+    return this.takenFrom(this.seenBy(input), input.ctrl === true, true);
+  }
+
+  // What is seen under a pointer, a frame's inside included
+  private seenBy(input: PointerInput): Found | undefined {
+    return seenAt(this.source, input.board.x, input.board.y, this.reachOf(input));
+  }
+
+  // The brick a click takes where `seen` is on top: itself with `deep` (Ctrl), else at the level of
+  // the clicks; on a frame's empty inside, the prefab's copy or original it belongs to, if any.
+  // `leave` as levelOf has it
+  private takenFrom(seen: Found | undefined, deep: boolean, leave: boolean): string | undefined {
+    if (!seen) {
+      return undefined;
+    }
+
+    if (seen.hollow) {
+      return deep || !this.inPrefab(seen.key) ? undefined : this.levelOf(seen.key, leave);
+    }
+
+    return deep ? seen.key : this.levelOf(seen.key, leave);
+  }
+
+  // Whether a frame is a prefab's copy or original, or is held by one, below the frame entered: the
+  // empty inside of one entered is the empty board's
+  private inPrefab(frame: string): boolean {
+    for (
+      let at: string | undefined = frame;
+      at !== undefined && at !== this.inside;
+      at = this.editor.frameOf?.(at)
+    ) {
+      if (this.editor.isPrefab?.(at) === true) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  /**
+   * levelOf
+   *
+   * Args:    deepest: the brick seen under the pointer
+   * Returns: the object a click there takes (docs/specs/variables-and-prefabs.md, item 1): the one
+   *          just below the frame the clicks are inside, when it holds the brick; else the outermost
+   *          frame holding it below a frame that lies on the page (whose children are taken, so that
+   *          a screen does not get in the way); else the brick itself. A prefab's copy or original on
+   *          the page is taken itself: it would come apart otherwise. A frame entered that no longer
+   *          holds the brick is left, unless `leave` is false (a hover changes nothing).
+   */
+  levelOf(deepest: string, leave = true): string {
+    const editor = this.editor;
+
+    if (!editor.frameOf) {
+      return deepest;
+    }
+
+    // The frame entered itself (its border, its title) is taken as it is
+    if (this.inside === deepest) {
+      return deepest;
+    }
+
+    // Out through the frames holding it: the last one met, and the one before it. Nothing is
+    // allocated, as a hover asks this at each move
+    let outermost = deepest;
+    let below = deepest;
+
+    for (let at = editor.frameOf(deepest); at !== undefined; at = editor.frameOf(at)) {
+      if (at === this.inside) {
+        return outermost;
+      }
+
+      below = outermost;
+      outermost = at;
+    }
+
+    if (leave) {
+      this.inside = undefined;
+    }
+
+    return outermost !== deepest && editor.isPrefab?.(outermost) === true ? outermost : below;
+  }
+
+  // Whether a press lands inside a frame selected: on what it holds, or where its own inside is seen
+  private carriedAt(hit: string | undefined, input: PointerInput): boolean {
+    if (this.selected.size === 0 || (hit !== undefined && this.selected.has(hit)) || this.fixed) {
+      return false;
+    }
+
+    if (hit !== undefined && isArrowKey(hit)) {
+      return this.contentsOf(this.selected).arrows.includes(hit);
+    }
+
+    const seen = hit ?? frameInsideAt(this.source, input.board.x, input.board.y);
+
+    // Seen itself, for an empty place; a brick met is carried by a frame around it
+    for (
+      let at = hit === undefined ? seen : seen && this.editor.frameOf?.(seen);
+      at !== undefined;
+      at = this.editor.frameOf?.(at)
+    ) {
+      if (this.selected.has(at)) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  // The drag under way carried on copies of what it moves: the originals put back where they
+  // were, their copies made there and selected, the move's starts read again from them. Nothing
+  // happens when the editor cannot copy or nothing could be copied. False when the copy is refused.
+  private copyForDrag(gesture: Extract<Gesture, { kind: 'move' }>): boolean {
+    const keys = [...this.selected].filter((key) => !this.isLocked(key));
+    const copies = keys.length > 0 ? this.copier?.(keys) : undefined;
+
+    if (copies === 'refused') {
+      return false;
+    }
+
+    if (!copies || copies.length === 0) {
+      return true;
+    }
+
+    gesture.click = undefined;
+    this.selected.clear();
+    this.add(copies);
+    const { starts, arrows } = this.moveStarts();
+    gesture.starts = starts;
+    gesture.arrows = arrows;
+    this.changed();
+    return true;
+  }
+
+  // The selection moved from this press on; a click without a move does what `click` says
+  private startMove(
+    input: PointerInput,
+    click: { keys: string[]; then: 'alone' | 'out' } | undefined,
+  ): void {
     const { starts, arrows } = this.moveStarts();
 
     this.gesture = {
@@ -849,6 +1164,15 @@ export class Selection {
 
       gesture.moved = true;
 
+      // Alt and a drag: copies left where the originals stand, the copies moved
+      // (docs/specs/variables-and-prefabs.md, item 5), in the drag's step
+      if (gesture.kind === 'move' && input.alt === true && !this.copyForDrag(gesture)) {
+        this.gesture = { kind: 'none' };
+        this.editor.end?.();
+        this.changed();
+        return;
+      }
+
       if (gesture.kind === 'move') {
         gesture.box = this.boxOf([...gesture.starts.keys()]);
         gesture.lines = this.neighbours(input.view, gesture.starts);
@@ -871,14 +1195,39 @@ export class Selection {
       const dx = (input.screen.x - gesture.press.x) / input.scale;
       const dy = (input.screen.y - gesture.press.y) / input.scale;
       this.cursor = `${gesture.handle}-resize`;
-      this.scaleGroup(gesture, resized(gesture.start, gesture.handle, dx, dy, input.shift));
+      const least = handLeast(SHAPE_FRAME, gesture.start);
+      let next = resized(gesture.start, gesture.handle, dx, dy, input.shift, least);
+
+      // The group's frame onto the page's grid, as a brick's sides
+      if (this.grid && input.ctrl !== true && !input.shift) {
+        const { rect } = snapResize(
+          {
+            minX: next.x,
+            minY: next.y,
+            maxX: next.x + next.width,
+            maxY: next.y + next.height,
+          },
+          gesture.handle,
+          NO_LINES,
+          0,
+          this.grid,
+        );
+        next = {
+          x: rect.minX,
+          y: rect.minY,
+          width: rect.maxX - rect.minX,
+          height: rect.maxY - rect.minY,
+        };
+      }
+
+      this.scaleGroup(gesture, next);
       return;
     }
 
     const dx = (input.screen.x - gesture.press.x) / input.scale;
     const dy = (input.screen.y - gesture.press.y) / input.scale;
-    // The reach in board units; none with Alt held
-    const reach = input.alt ? -1 : SNAP_PX / input.scale;
+    // The reach in board units; none with Ctrl held (docs/specs/variables-and-prefabs.md, item 5)
+    const reach = input.ctrl === true ? -1 : SNAP_PX / input.scale;
 
     if (gesture.kind === 'connect') {
       this.connector?.drag(gesture.key, gesture.side, input);
@@ -1096,6 +1445,15 @@ export class Selection {
       return;
     }
 
+    // A frame taken at the level of the clicks that holds the brick deeper: in at once, however many
+    // frames hold it, the brick itself selected (docs/specs/page-cards-names.md, item 8)
+    const frame = isArrowKey(key) ? undefined : this.editor.frameOf?.(key);
+
+    if (frame !== undefined && this.levelOf(key) !== key) {
+      this.enter(frame, [key]);
+      return;
+    }
+
     // A member of a group at the scope: inside that group, its member there selected
     // (docs/specs/groups.md, functionality 3); the text opens once the member is alone
     const groups = this.editor.groupsOf?.(key) ?? [];
@@ -1151,8 +1509,21 @@ export class Selection {
     }
 
     this.selected.clear();
-    this.add(keys);
+    // Each by the key the page holds it by, as a press gives it: `#id` finds a brick made here too
+    this.add(keys.map((key) => this.editor.keyNow?.(key) ?? key));
     this.changed();
+  }
+
+  /**
+   * selectRows
+   *
+   * Args:    keys: the objects whose rows are selected in the layers; scope: the groups their list is
+   *          in, from the outermost (docs/specs/groups.md)
+   * Purpose: they become the selection, alone, as if reached inside those groups on the board
+   */
+  selectRows(keys: string[], scope: readonly number[]): void {
+    this.scope = [...scope];
+    this.selectOnly(keys, true);
   }
 
   /**
@@ -1173,7 +1544,7 @@ export class Selection {
     for (const key of met) {
       if (!taken.has(key)) {
         for (const member of this.unitKeys(key)) {
-          if (!this.isLocked(member)) {
+          if (!this.isLocked(member) && !this.isHidden(member)) {
             taken.add(member);
           }
         }
@@ -1195,9 +1566,7 @@ export class Selection {
       return this.selected.size > 0;
     }
 
-    const hit =
-      this.editor.arrowAt?.(input.board.x, input.board.y, ARROW_REACH_PX / input.scale) ??
-      brickAt(this.source, input.board.x, input.board.y, this.reachOf(input))?.key;
+    const hit = this.takenAt(input);
 
     if (hit === undefined) {
       return false;
@@ -1238,7 +1607,7 @@ export class Selection {
     for (const [key, { dx, dy }] of bricks) {
       const fields = this.editor.fieldsOf(key);
 
-      if (fields && !fields.locked) {
+      if (fields && !this.isLocked(key)) {
         changes.push({
           op: 'update',
           id: target(key),
@@ -1252,7 +1621,7 @@ export class Selection {
     for (const [key, { dx, dy }] of arrows) {
       const arrow = this.editor.arrowRoute?.(key);
 
-      if (!arrow || arrow.fields.locked) {
+      if (!arrow || this.isLocked(key)) {
         continue;
       }
 
@@ -1294,6 +1663,10 @@ export class Selection {
     }
 
     const contents = this.contentsOf(free);
+
+    if (!this.guard([...free, ...contents.bricks])) {
+      return false;
+    }
 
     this.editor.apply(
       [...free, ...contents.bricks, ...contents.arrows]
@@ -1363,7 +1736,13 @@ export class Selection {
     const key = this.editing;
     const characters = Array.from(text);
     const kept =
-      characters.length > MAX_TEXT_LENGTH ? characters.slice(0, MAX_TEXT_LENGTH).join('') : text;
+      characters.length > MAX_TEXT_LENGTH
+        ? // A formula among the words goes whole
+          characters
+            .slice(0, MAX_TEXT_LENGTH)
+            .join('')
+            .replace(/\u{E006}[^\u{E007}]*$/u, '')
+        : text;
 
     // An arrow's label: its text alone (docs/specs/arrow-text.md)
     if (key !== undefined && isArrowKey(key)) {
@@ -1413,11 +1792,14 @@ export class Selection {
     if (measure && fields.shape === SHAPE_TEXT) {
       const box = fitFreeText(
         kept,
-        fields.textSize,
+        textSizeCode(fields.textSize, fields.textPx),
         fields.width,
         fields.handSized,
         measure,
         isRich,
+        fields.font ?? 0,
+        fields.lineHeight ?? 0,
+        parseStyle(fields.styleMore),
       );
 
       if (box.width !== fields.width) {
@@ -1430,12 +1812,16 @@ export class Selection {
     } else if (measure && !fields.handSized) {
       const box = fitBox(
         kept,
-        fields.textSize,
+        textSizeCode(fields.textSize, fields.textPx),
         fields.width,
         fields.height,
         measure,
         fields.shape,
         isRich,
+        fields.look ?? 0,
+        fields.font ?? 0,
+        fields.lineHeight ?? 0,
+        parseStyle(fields.styleMore),
       );
 
       if (box.width > fields.width) {
@@ -1453,19 +1839,7 @@ export class Selection {
       change.height !== undefined ||
       change.rich !== undefined
     ) {
-      try {
-        this.editor.apply([{ op: 'update', id: target(key), fields: change }]);
-      } catch (error) {
-        // A row grown by its text past its layout's bound (docs/specs/container-layout.md,
-        // question 5): the text typed refused, the message shown by the engine
-        if (error instanceof LayoutOverflow) {
-          this.refused(error.message);
-          return fields.text;
-        }
-
-        throw error;
-      }
-
+      this.editor.apply([{ op: 'update', id: target(key), fields: change }]);
       this.changed();
     }
 
@@ -1528,6 +1902,10 @@ export class Selection {
    */
   contentsOf(keys: Iterable<string>): { bricks: string[]; arrows: string[] } {
     const given = new Set(keys);
+    const world = {
+      fieldsOf: (key: string) => this.editor.fieldsOf(key),
+      childrenOf: (frame: string) => this.editor.childrenOf?.(frame) ?? [],
+    };
     const bricks = new Set<string>();
     const arrows = new Set<string>();
 
@@ -1536,27 +1914,24 @@ export class Selection {
 
       // A portal carries nothing on its board: what it holds is in its inside
       // (docs/specs/portals.md)
-      if (fields?.shape !== SHAPE_FRAME || (fields.inside ?? 0) > 0) {
+      if (!isFrame(fields)) {
         continue;
       }
 
-      const rect = {
-        minX: fields.x,
-        minY: fields.y,
-        maxX: fields.x + fields.width,
-        maxY: fields.y + fields.height,
-      };
-      const met = bricksMeeting(this.source, rect);
-      const frame = met.find((brick) => brick.key === key) ?? {
-        key,
-        rank: Infinity,
-        ...fields,
-      };
-      const inside = frameContents(frame, met, []).bricks;
+      const contents = contentsIn([key], world);
+      // Each under every name an arrow may know it by
+      const inside = new Set([key, ...contents].flatMap((one) => this.editor.keysOf?.(one) ?? one));
       // The arrows that may lie inside: anchored to the frame or a brick inside, or within it
-      const candidates = new Set(this.editor.arrowsWithin?.(rect) ?? []);
+      const candidates = new Set(
+        this.editor.arrowsWithin?.({
+          minX: fields.x,
+          minY: fields.y,
+          maxX: fields.x + fields.width,
+          maxY: fields.y + fields.height,
+        }) ?? [],
+      );
 
-      for (const brick of [key, ...inside]) {
+      for (const brick of [key, ...contents]) {
         for (const arrow of this.editor.arrowsAnchoredTo?.(brick) ?? []) {
           candidates.add(arrow);
         }
@@ -1565,16 +1940,15 @@ export class Selection {
       const ends: FrameArrow[] = [];
 
       for (const arrow of candidates) {
-        const fields = this.editor.arrowOf?.(arrow);
+        const own = this.editor.arrowOf?.(arrow);
 
-        if (fields) {
-          ends.push({ key: arrow, start: fields.start, end: fields.end });
+        if (own) {
+          ends.push({ key: arrow, start: own.start, end: own.end });
         }
       }
 
-      const contents = frameContents(frame, met, ends);
-      contents.bricks.forEach((brick) => bricks.add(brick));
-      contents.arrows.forEach((arrow) => arrows.add(arrow));
+      contents.forEach((brick) => bricks.add(brick));
+      frameArrows(fields, inside, ends).forEach((arrow) => arrows.add(arrow));
     }
 
     return {
@@ -1627,13 +2001,35 @@ export class Selection {
     }
 
     if (key === 'Enter') {
-      const alone = this.alone;
-
-      if (alone === undefined || this.gesture.kind !== 'none') {
+      if (this.gesture.kind !== 'none') {
         return false;
       }
 
+      // Shift+Enter: out to the frame that holds the selection
+      if (shift) {
+        return this.goOut();
+      }
+
+      const alone = this.alone;
+
+      if (alone === undefined) {
+        return false;
+      }
+
+      // A frame holding objects: in, all of them selected; else its text opened
+      const children = this.childrenInOrder(alone);
+
+      if (children.length > 0) {
+        this.enter(alone, children);
+        return true;
+      }
+
       return this.open(alone);
+    }
+
+    // Tab and Shift+Tab: the next and the previous object at the same level
+    if (key === 'Tab') {
+      return this.gesture.kind === 'none' && this.toSibling(shift ? -1 : 1);
     }
 
     if (key === 'Escape') {
@@ -1652,6 +2048,7 @@ export class Selection {
         return false;
       }
 
+      this.inside = undefined;
       this.selected.clear();
       this.changed();
       return true;
@@ -1686,6 +2083,7 @@ export class Selection {
   /** The pointer left the board: nothing hovered. */
   leave(): void {
     this.setHovered(undefined);
+    this.measureTo(undefined);
     this.setConnecting(this.connector ? this.alone : undefined, -1);
     this.cursor = 'default';
   }
@@ -1706,6 +2104,11 @@ export class Selection {
       (isArrowKey(editing) ? !this.editor.arrowOf?.(editing) : !this.editor.fieldsOf(editing))
     ) {
       this.close();
+    }
+
+    // The frame entered, made here and baked since: entered still, by its id
+    if (this.inside !== undefined) {
+      this.inside = this.editor.renamed?.(this.inside) ?? this.inside;
     }
 
     for (const key of [...this.selected]) {
@@ -1764,6 +2167,7 @@ export class Selection {
       key === undefined ||
       !fields ||
       fields.locked ||
+      this.isHidden(key) ||
       input.scale < SQUARES_MIN_SCALE ||
       this.editing !== undefined
     ) {
@@ -1793,36 +2197,25 @@ export class Selection {
   }
 
   // The sides of a brick a layout leaves to the hand (docs/specs/container-layout.md, items 4 and
-  // 9): a layout frame's length along its direction is its children's, a child that fills its
-  // frame is as wide (or tall) as it; read again when the selection or the brick changed
+  // 9): not the ones it hugs or fills (docs/specs/frame-sizing.md), a layout frame's length along
+  // its direction being its children's and a stretched child's side its frame's; a free text out
+  // of any setting keeps its own; read again when the selection or the brick changed
   private freeAxes(key: string, fields: BrickFields): { x: boolean; y: boolean } {
     const at = `${key} ${String(this.version)} ${String(fields.x)} ${String(fields.y)} ${String(
       fields.width,
-    )} ${String(fields.height)} ${String(fields.layout ?? 0)}`;
+    )} ${String(fields.height)} ${String(fields.layout ?? 0)} ${String(fields.sizing ?? 0)} ${String(
+      fields.handSized,
+    )}`;
 
     if (this.axesAt !== at) {
       this.axesAt = at;
-      let x = true;
-      let y = true;
-      const own = fields.shape === SHAPE_FRAME ? unpackLayout(fields.layout ?? 0).mode : 0;
-
-      if (own === LAYOUT_ROW) {
-        x = false;
-      } else if (own !== LAYOUT_NONE) {
-        y = false;
-      }
-
       const parent = this.editor.layoutParentOf?.(key);
+      const sizes = shownSizes(fields, parent);
+      const set = (fields.sizing ?? 0) !== 0 && parent !== undefined;
+      const left = (sizing: number): boolean =>
+        sizing === SIZING_FIXED || (sizing === SIZING_HUG && fields.shape !== SHAPE_FRAME && !set);
 
-      if (parent?.fill) {
-        if (parent.mode === LAYOUT_ROW) {
-          y = false;
-        } else {
-          x = false;
-        }
-      }
-
-      this.axes = { x, y };
+      this.axes = { x: left(sizes.width), y: left(sizes.height) };
     }
 
     return this.axes;
@@ -1885,12 +2278,14 @@ export class Selection {
       return;
     }
 
-    const hit = brickAt(this.source, input.board.x, input.board.y, this.reachOf(input));
-    let hovered = hit && !this.selected.has(hit.key) ? hit.key : undefined;
+    // What a click would take there, outlined (docs/specs/variables-and-prefabs.md, item 3)
+    const taken = this.takenFrom(this.seenBy(input), input.ctrl === true, false);
+    let hovered = taken !== undefined && !this.selected.has(taken) ? taken : undefined;
+    this.measureTo(input.alt === true ? taken : undefined);
 
     // No brick under the pointer: the brick hovered keeps its halo and its handles while the
     // pointer travels from it to one of them
-    if (!hit && this.hovered !== undefined && this.connector) {
+    if (taken === undefined && this.hovered !== undefined && this.connector && input.alt !== true) {
       const kept = this.editor.fieldsOf(this.hovered);
 
       if (
@@ -1905,6 +2300,22 @@ export class Selection {
     this.setHovered(hovered);
     this.setConnecting(this.connector ? (hovered ?? this.alone) : undefined, -1);
     this.setCursor('default');
+  }
+
+  // The distances Alt shows from the selection to an object (docs/specs/variables-and-prefabs.md,
+  // item 6): none when nothing is selected, or the object is part of the selection
+  private measureTo(key: string | undefined): void {
+    const target =
+      key === undefined || this.selected.size === 0 || this.selected.has(key)
+        ? undefined
+        : this.boxOf([key]);
+    const from = target ? this.boxOf([...this.selected]) : undefined;
+    const next = from && target ? distancesBetween(from, target) : [];
+
+    if (next.length !== 0 || this.distances.length !== 0) {
+      this.distances = next;
+      this.changed();
+    }
   }
 
   /**
@@ -1980,6 +2391,7 @@ export class Selection {
             { minX: box.minX + dx, minY: box.minY + dy, maxX: box.maxX + dx, maxY: box.maxY + dy },
             lines,
             reach,
+            this.grid,
           )
         : undefined;
     const mx = clamp(dx + (snap?.dx ?? 0), minDx, maxDx);
@@ -2032,7 +2444,13 @@ export class Selection {
     const key = this.alone;
     const arrow = key !== undefined && isArrowKey(key) ? this.editor.arrowRoute?.(key) : undefined;
 
-    if (key === undefined || !arrow || arrow.count < 2 || arrow.fields.locked) {
+    if (
+      key === undefined ||
+      !arrow ||
+      arrow.count < 2 ||
+      arrow.fields.locked ||
+      this.isHidden(key)
+    ) {
       return undefined;
     }
 
@@ -2193,7 +2611,7 @@ export class Selection {
     for (const key of [...this.selected, ...contents]) {
       const arrow = isArrowKey(key) ? this.editor.arrowRoute?.(key) : undefined;
 
-      if (arrow && !arrow.fields.locked) {
+      if (arrow && !this.isLocked(key)) {
         arrows.set(key, { fields: arrow.fields });
       }
     }
@@ -2213,7 +2631,7 @@ export class Selection {
     for (const key of [...this.selected, ...contents.bricks]) {
       const fields = this.editor.fieldsOf(key);
 
-      if (fields && !fields.locked) {
+      if (fields && !this.isLocked(key)) {
         starts.set(key, { x: fields.x, y: fields.y });
       }
     }
@@ -2287,19 +2705,12 @@ export class Selection {
     const free = fields.shape === SHAPE_TEXT;
     // A picture keeps its proportions on a corner, and Shift frees them (docs/specs/images.md)
     const ratio = fields.shape === SHAPE_IMAGE ? !keepRatio : keepRatio && !free;
-    // A rectangle or an ellipse may be a dot (docs/specs/shape-settings.md, item 5)
-    let next = resized(
-      start,
-      handle,
-      dx,
-      dy,
-      ratio,
-      free ? MIN_TEXT_SIDE : minSideOf(fields.shape),
-    );
+    const least = handLeast(fields.shape, start);
+    let next = resized(start, handle, dx, dy, ratio, least);
 
     // An icon stays square (docs/specs/icon-library.md): the side moved the most leads
     if (fields.shape === SHAPE_ICON) {
-      next = squared(start, handle, next);
+      next = squared(start, handle, next, least);
     }
 
     const corner = handle.length === 2;
@@ -2316,6 +2727,8 @@ export class Selection {
         handle,
         lines,
         reach,
+        this.grid,
+        least,
       );
       const r = snapped.rect;
       next = { x: r.minX, y: r.minY, width: r.maxX - r.minX, height: r.maxY - r.minY };
@@ -2333,11 +2746,15 @@ export class Selection {
         width: next.width,
         height: textHeight(
           fields.text,
-          fields.textSize,
+          textSizeCode(fields.textSize, fields.textPx),
           next.width,
           measure,
           SHAPE_TEXT,
           fields.rich === true,
+          0,
+          fields.font ?? 0,
+          fields.lineHeight ?? 0,
+          parseStyle(fields.styleMore),
         ),
       };
     }
@@ -2403,13 +2820,133 @@ export class Selection {
    * Returns: the handle of the group selected's frame within reach of the pointer, and the frame
    */
   groupHandleAt(input: PointerInput): { handle: Handle; start: Rect } | undefined {
-    if (input.scale < SQUARES_MIN_SCALE || this.editing !== undefined || this.locked) {
+    if (input.scale < SQUARES_MIN_SCALE || this.editing !== undefined || this.fixed) {
       return undefined;
     }
 
     const frame = this.groupFrame();
     const handle = frame ? handleOn(frame, input) : undefined;
     return frame && handle ? { handle, start: frame } : undefined;
+  }
+
+  // Into a frame: the clicks at the level below it, `keys` selected there
+  private enter(frame: string, keys: string[]): void {
+    this.close();
+    this.scope = [];
+    this.inside = frame;
+    this.selected.clear();
+    this.add(keys);
+    this.changed();
+  }
+
+  // Out of the level of the selection: the frame holding its first object selected, the clicks
+  // at that frame's level; false when it lies on the page
+  private goOut(): boolean {
+    const first = [...this.selected].find((key) => !isArrowKey(key));
+    const frame = first === undefined ? undefined : this.editor.frameOf?.(first);
+
+    if (frame === undefined) {
+      return false;
+    }
+
+    this.close();
+    this.scope = [];
+    this.inside = this.editor.frameOf?.(frame);
+    this.selected.clear();
+    this.add([frame]);
+    this.changed();
+    return true;
+  }
+
+  // A frame's children as the layers list them: the front first
+  private childrenInOrder(frame: string): string[] {
+    const children = this.editor.childrenOf?.(frame) ?? [];
+    const order = (key: string): number => this.editor.fieldsOf(key)?.order ?? 0;
+    return [...children].sort((a, b) => order(b) - order(a));
+  }
+
+  // The object selected alone replaced by the next (step 1) or the previous (-1) one of its frame,
+  // round; false for none, or for an object on the page
+  private toSibling(step: 1 | -1): boolean {
+    const alone = this.alone;
+    const frame =
+      alone === undefined || isArrowKey(alone) ? undefined : this.editor.frameOf?.(alone);
+
+    if (alone === undefined || frame === undefined) {
+      return false;
+    }
+
+    const siblings = this.childrenInOrder(frame);
+    const at = siblings.indexOf(alone);
+
+    if (at < 0 || siblings.length < 2) {
+      return at >= 0;
+    }
+
+    const next = siblings[(at + step + siblings.length) % siblings.length];
+
+    if (next === undefined) {
+      return false;
+    }
+
+    this.close();
+    this.inside = frame;
+    this.selected.clear();
+    this.selected.add(next);
+    this.changed();
+    return true;
+  }
+
+  /**
+   * layersAt
+   *
+   * Args:    input: where the board's menu was opened
+   * Returns: what lies under the pointer, the front first (docs/specs/variables-and-prefabs.md,
+   *          item 4): the arrow there, then every brick whose box holds the point, at most
+   *          MAX_LAYERS_AT; nothing below the bricks' level
+   */
+  layersAt(input: PointerInput): string[] {
+    if (input.scale < SQUARES_MIN_SCALE) {
+      return [];
+    }
+
+    const { x, y } = input.board;
+    const arrow = this.editor.arrowAt?.(x, y, ARROW_REACH_PX / input.scale);
+    const met = bricksMeeting(this.source, { minX: x, minY: y, maxX: x, maxY: y })
+      .filter((hit) => !this.isHidden(hit.key))
+      .sort((a, b) => b.rank - a.rank)
+      .map((hit) => hit.key);
+    const keys = [...new Set([...(arrow === undefined ? [] : [arrow]), ...met])];
+    return keys.slice(0, MAX_LAYERS_AT);
+  }
+
+  /**
+   * layerOf
+   *
+   * Args:    key: an object `layersAt` gave
+   * Returns: how the menu names it: its kind (a brick's shape, or 'arrow') and its label (its
+   *          name in the layers, else its text's first line, else '' for the kind's name)
+   */
+  layerOf(key: string): { kind: number | 'arrow'; label: string } {
+    if (isArrowKey(key)) {
+      return { kind: 'arrow', label: this.editor.arrowOf?.(key)?.text.split('\n')[0] ?? '' };
+    }
+
+    const fields = this.editor.fieldsOf(key);
+    const name = fields?.name ?? '';
+    const label = name !== '' ? name : firstLine(fields?.text ?? '');
+    return { kind: fields?.shape ?? 0, label: label.slice(0, LAYER_LABEL_MAX) };
+  }
+
+  /**
+   * selectLayer
+   *
+   * Args:    key: an object `layersAt` gave
+   * Purpose: it becomes the selection, alone, the clicks at its level
+   */
+  selectLayer(key: string): void {
+    this.selectOnly([key]);
+    this.inside = isArrowKey(key) ? undefined : this.editor.frameOf?.(key);
   }
 
   // The keys a press on a member takes: its group's members at the scope (the scope left when
@@ -2477,7 +3014,7 @@ export class Selection {
       // its centre scaled
       const icon = member?.shape === SHAPE_ICON;
       const side = icon
-        ? Math.min(MAX_BRICK_SIDE, Math.max(MIN_ICON_SIDE, (r.maxX - r.minX) * Math.sqrt(sx * sy)))
+        ? Math.min(MAX_BRICK_SIDE, Math.max(MIN_SIDE, (r.maxX - r.minX) * Math.sqrt(sx * sy)))
         : 0;
       const width = icon ? side : Math.max(1, (r.maxX - r.minX) * sx);
       const height = icon ? side : Math.max(1, (r.maxY - r.minY) * sy);
@@ -2624,9 +3161,14 @@ export class Selection {
     this.changed();
   }
 
+  // The lines of the bricks on the screen, those of the gesture left out, and the page's guides
+  private neighbours(view: Rect | undefined, moved: { has: (key: string) => boolean }): SnapLines {
+    return withGuides(this.brickLines(view, moved), this.rulerGuides);
+  }
+
   // The lines of the bricks on the screen, those of the gesture left out; none without the
   // screen's rectangle, or with more than MAX_SNAP_NEIGHBOURS there
-  private neighbours(view: Rect | undefined, moved: { has: (key: string) => boolean }): SnapLines {
+  private brickLines(view: Rect | undefined, moved: { has: (key: string) => boolean }): SnapLines {
     if (!view) {
       return NO_LINES;
     }
@@ -2637,8 +3179,9 @@ export class Selection {
       return NO_LINES;
     }
 
+    // One a frame hides whole has no line to show
     const rects = met
-      .filter((brick) => !moved.has(brick.key))
+      .filter((brick) => !moved.has(brick.key) && seenRect(brick.clips, brick) !== undefined)
       .map((brick) => ({
         minX: brick.x,
         minY: brick.y,
@@ -2735,15 +3278,17 @@ export function handleOn(frame: Rect, input: PointerInput): Handle | undefined {
  *   - start:  the icon's rectangle at the press
  *   - handle: the handle dragged
  *   - next:   its box as resized() gives it
+ *   - least:  its smallest side (handLeast)
  *
  * Returns: the box made square (docs/specs/icon-library.md): its side the one the handle moved,
- * the one moved the most on a corner, within MIN_ICON_SIDE and MAX_BRICK_SIDE; the side or corner
+ * the one moved the most on a corner, within `least` and MAX_BRICK_SIDE; the side or corner
  * opposite the handle in place, a side's middle on its axis
  */
 export function squared(
   start: Rect,
   handle: Handle,
   next: Pick<BrickFields, 'x' | 'y' | 'width' | 'height'>,
+  least = MIN_HAND_SIDE,
 ): Pick<BrickFields, 'x' | 'y' | 'width' | 'height'> {
   const west = handle.includes('w');
   const east = handle.includes('e');
@@ -2754,7 +3299,7 @@ export function squared(
   const width0 = start.maxX - start.minX;
   const height0 = start.maxY - start.minY;
   const side = Math.max(
-    MIN_ICON_SIDE,
+    least,
     Math.min(
       MAX_BRICK_SIDE,
       horizontal && vertical
@@ -2778,6 +3323,20 @@ export function squared(
 }
 
 /**
+ * handLeast
+ *
+ * Args:    shape: a brick's; start: its rectangle at the press
+ * Returns: the smallest side a handle gives it (docs/specs/layouts-without-limits.md): a free
+ *          text's own, or MIN_HAND_SIDE, so it can be caught again; one that is smaller already
+ *          keeps its side rather than jump
+ */
+export function handLeast(shape: number, start: Rect): number {
+  return shape === SHAPE_TEXT
+    ? MIN_TEXT_SIDE
+    : Math.max(MIN_SIDE, Math.min(MIN_HAND_SIDE, start.maxX - start.minX, start.maxY - start.minY));
+}
+
+/**
  * resized
  *
  * Args:
@@ -2785,10 +3344,10 @@ export function squared(
  *   - handle:    the handle dragged
  *   - dx, dy:    the pointer's move since the press, in board units
  *   - keepRatio: whether the width to height ratio is kept (a corner only)
- *   - least:     the smallest side (MIN_BRICK_SIDE when left out; a free text's is smaller)
+ *   - least:     the smallest side (handLeast; MIN_HAND_SIDE when left out)
  *
  * Returns: the brick's corner and size: the sides the handle moves follow the pointer, the
- * opposite ones stay, each side within MIN_BRICK_SIDE and MAX_BRICK_SIDE (and the corner within
+ * opposite ones stay, each side within `least` and MAX_BRICK_SIDE (and the corner within
  * the board's extent), never flipped
  */
 export function resized(
@@ -2797,7 +3356,7 @@ export function resized(
   dx: number,
   dy: number,
   keepRatio: boolean,
-  least = MIN_BRICK_SIDE,
+  least = MIN_HAND_SIDE,
 ): Pick<BrickFields, 'x' | 'y' | 'width' | 'height'> {
   const west = handle.includes('w');
   const east = handle.includes('e');

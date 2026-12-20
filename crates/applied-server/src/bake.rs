@@ -2,20 +2,23 @@
 // baked it: the bricks sorted into chunks of 16 × 16 cells in drawing order (chunks row by row,
 // id order within one), each chunk encoded then gzipped; and the preview atlas, every chunk's
 // preview tile (its 256 level-0 tiles reduced three times, then joined) laid in one image encoded
-// as one indexed PNG.
+// as one indexed PNG. A board past 8 chunks on an axis has tiles of half the side, so that the
+// image never passes MAX_ATLAS_PX whatever the board (docs/specs/wide-preview.md).
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 
-use applied_contracts::brick::{Bricks, in_inside};
+use applied_contracts::brick::{Bricks, MAX_USUAL_SIDE, Paints, angle_of, in_inside, turned_box};
+use applied_contracts::change::BOARD_EXTENT;
 use applied_contracts::chunk::{
-    BOARD_BACKGROUND, CELL_SIZE, CHUNK_CELLS, PREVIEW_TILE_PX, cell_of, chunk_of, encode_chunk,
+    CELL_SIZE, CHUNK_CELLS, CHUNK_SIZE, PREVIEW_TILE_PX, cell_of, chunk_of, encode_chunk,
 };
 use flate2::Compression;
 use flate2::write::GzEncoder;
 
+use crate::clips::Clips;
 use crate::db::DbError;
-use crate::palette::{to_given_palette, to_palette_image};
+use crate::palette::{to_given_palette, to_preview_image};
 use crate::png::{FAST, SMALLEST, decode_png, encode_png};
 use crate::raster::{TILE_PX, TilePixels, paint_tile, reduce_tiles};
 
@@ -24,8 +27,21 @@ const CHANNELS: usize = 4;
 /// The side of the preview atlas at most, in pixels.
 pub const MAX_ATLAS_PX: usize = 4096;
 
-// The level-0 tiles a side a chunk's preview is made of, once reduced
-const TILES_A_PREVIEW: usize = PREVIEW_TILE_PX / TILE_PX;
+// The side of a chunk's tile on a board too wide for PREVIEW_TILE_PX: the 16 chunks a side a board
+// may have, the most there can be, fill MAX_ATLAS_PX
+const WIDE_TILE_PX: usize = PREVIEW_TILE_PX / 2;
+
+/// preview_tile_px
+///
+/// Args:    columns, rows: the chunks a preview spans
+/// Returns: its tiles' side in pixels, halved once the atlas would exceed MAX_ATLAS_PX
+pub fn preview_tile_px(columns: i64, rows: i64) -> usize {
+    if columns.max(rows) as usize * PREVIEW_TILE_PX <= MAX_ATLAS_PX {
+        PREVIEW_TILE_PX
+    } else {
+        WIDE_TILE_PX
+    }
+}
 
 /// BakedChunk
 ///
@@ -40,8 +56,8 @@ pub struct BakedChunk {
 
 /// BakedPreview
 ///
-/// Usage:  the row of board_preview: columns × rows tiles of PREVIEW_TILE_PX, the one at its
-/// top-left that of chunk (cx, cy), as one PNG.
+/// Usage:  the row of board_preview: columns × rows tiles, the one at its top-left that of chunk
+/// (cx, cy), as one PNG. A tile's side is the image's width over its columns.
 #[derive(Clone, Debug)]
 pub struct BakedPreview {
     pub cx: i64,
@@ -86,7 +102,7 @@ pub fn sort_into_chunks(bricks: &Bricks) -> Vec<ChunkOfBricks> {
 ///
 /// Args:    bricks: the board, in id order (the seed gives them ids 1, 2, 3…)
 /// Returns: its chunks and its preview atlas (for no brick, chunk (0, 0)'s tile, the background
-/// alone); an error when the atlas would exceed MAX_ATLAS_PX a side
+/// alone)
 pub fn bake_board(bricks: &Bricks) -> Result<(Vec<BakedChunk>, BakedPreview), DbError> {
     let chunks = sort_into_chunks(bricks);
     let cells = cells_in_drawing_order(bricks, &chunks);
@@ -109,7 +125,10 @@ pub fn bake_board(bricks: &Bricks) -> Result<(Vec<BakedChunk>, BakedPreview), Db
         places.push((0, 0));
     }
 
-    let preview = preview_atlas(bricks, &cells, &places)?.ok_or("The bake gave no preview.")?;
+    let clips = Clips::of_board(bricks);
+    // A board baked whole is a new one, painted in the theme's colours: it holds none of its own
+    let preview = preview_atlas(bricks, &clips, &Paints::default(), &cells, &places)?
+        .ok_or("The bake gave no preview.")?;
 
     Ok((baked, preview))
 }
@@ -140,12 +159,17 @@ pub fn gzip(bytes: &[u8], level: u32) -> Result<Vec<u8>, DbError> {
 
 /// bake_preview
 ///
-/// Args:    bricks: the board, in id order (their places, sizes and fills read)
+/// Args:    bricks: the board, in id order (their places, sizes and fills read); clips: theirs
+/// (clips.rs); paints: its colours (docs/specs/free-values.md)
 /// Returns: its preview atlas, None for no brick
-pub fn bake_preview(bricks: &Bricks) -> Result<Option<BakedPreview>, DbError> {
+pub fn bake_preview(
+    bricks: &Bricks,
+    clips: &Clips,
+    paints: &Paints,
+) -> Result<Option<BakedPreview>, DbError> {
     let cells = cells_in_drawing_order(bricks, &sort_into_chunks(bricks));
 
-    preview_atlas(bricks, &cells, &preview_chunks(bricks))
+    preview_atlas(bricks, clips, paints, &cells, &preview_chunks(bricks))
 }
 
 /// patch_preview
@@ -154,23 +178,39 @@ pub fn bake_preview(bricks: &Bricks) -> Result<Option<BakedPreview>, DbError> {
 ///   - preview: the atlas as baked last
 ///   - bricks:  in id order, the bricks of the chunks given and of those left, above and
 ///     above-left of them
+///   - clips:   theirs (clips.rs)
+///   - paints:  the board's colours (docs/specs/free-values.md)
 ///   - places:  the chunks whose tile to paint again
 ///
 /// Returns: the atlas with those tiles painted again, the colours it lacks added while there is
-/// room; None when a tile with something on it falls outside the atlas (the board grew)
+/// room; None when a tile with something on it falls outside the atlas (the board grew), or when the
+/// atlas is an opaque one of before (docs/specs/page-settings.md)
 pub fn patch_preview(
     preview: &BakedPreview,
     bricks: &Bricks,
+    clips: &Clips,
+    paints: &Paints,
     places: &[(i64, i64)],
 ) -> Result<Option<BakedPreview>, DbError> {
     let cells = cells_in_drawing_order(bricks, &sort_into_chunks(bricks));
-    let (image, width, height) = decode_png(&preview.png)?;
-    let mut palette = image.palette;
-    let mut indices = image.indices;
-    let empty = vec![0u8; PREVIEW_TILE_PX * PREVIEW_TILE_PX * CHANNELS];
+    let (mut image, width, height) = decode_png(&preview.png)?;
+
+    if image.alphas.is_empty() {
+        return Ok(None);
+    }
+
+    // The side the tiles were baked at
+    let side = width / preview.columns as usize;
+    let empty = vec![0u8; side * side * CHANNELS];
+    let edge = (BOARD_EXTENT / CHUNK_SIZE) as i64;
 
     for &(cx, cy) in places {
-        let tile = preview_tile(bricks, &cells, cx, cy);
+        // Past the board's edge, where a large brick may reach: the atlas has no tile there
+        if cx >= edge || cy >= edge {
+            continue;
+        }
+
+        let tile = preview_tile(bricks, clips, paints, &cells, cx, cy, side);
         let column = cx - preview.cx;
         let row = cy - preview.cy;
 
@@ -182,23 +222,18 @@ pub fn patch_preview(
             continue;
         }
 
-        let painted = to_given_palette(tile.as_ref().unwrap_or(&empty), BOARD_BACKGROUND, &palette);
-        palette = painted.palette;
+        let painted = to_given_palette(tile.as_ref().unwrap_or(&empty), &image);
+        image.palette = painted.palette;
+        image.alphas = painted.alphas;
 
-        for y in 0..PREVIEW_TILE_PX {
-            let to =
-                (row as usize * PREVIEW_TILE_PX + y) * width + column as usize * PREVIEW_TILE_PX;
-            indices[to..to + PREVIEW_TILE_PX]
-                .copy_from_slice(&painted.indices[y * PREVIEW_TILE_PX..(y + 1) * PREVIEW_TILE_PX]);
+        for y in 0..side {
+            let to = (row as usize * side + y) * width + column as usize * side;
+            image.indices[to..to + side]
+                .copy_from_slice(&painted.indices[y * side..(y + 1) * side]);
         }
     }
 
-    let png = encode_png(
-        &crate::palette::PaletteImage { palette, indices },
-        width,
-        height,
-        FAST,
-    )?;
+    let png = encode_png(&image, width, height, FAST)?;
 
     Ok(Some(BakedPreview {
         png,
@@ -207,9 +242,11 @@ pub fn patch_preview(
 }
 
 // The atlas: the rectangle of chunks spanning the places, each one's tile at its place, the rest
-// the background; None when there is no place
+// seen through (the page's background shows under it); None when there is no place
 fn preview_atlas(
     bricks: &Bricks,
+    clips: &Clips,
+    paints: &Paints,
     cells: &Cells,
     places: &[(i64, i64)],
 ) -> Result<Option<BakedPreview>, DbError> {
@@ -221,39 +258,26 @@ fn preview_atlas(
     };
     let columns = places.iter().map(|p| p.0).max().unwrap_or(cx) - cx + 1;
     let rows = places.iter().map(|p| p.1).max().unwrap_or(cy) - cy + 1;
-    let width = columns as usize * PREVIEW_TILE_PX;
-    let height = rows as usize * PREVIEW_TILE_PX;
-
-    if width.max(height) > MAX_ATLAS_PX {
-        return Err(format!(
-            "bake_board: a preview atlas of {width}×{height} px exceeds {MAX_ATLAS_PX}"
-        )
-        .into());
-    }
+    let side = preview_tile_px(columns, rows);
+    let width = columns as usize * side;
+    let height = rows as usize * side;
 
     let mut atlas = vec![0u8; width * height * CHANNELS];
 
     for &(px, py) in places {
-        let Some(tile) = preview_tile(bricks, cells, px, py) else {
+        let Some(tile) = preview_tile(bricks, clips, paints, cells, px, py, side) else {
             continue;
         };
 
-        for row in 0..PREVIEW_TILE_PX {
-            let to = (((py - cy) as usize * PREVIEW_TILE_PX + row) * width
-                + (px - cx) as usize * PREVIEW_TILE_PX)
-                * CHANNELS;
-            atlas[to..to + PREVIEW_TILE_PX * CHANNELS].copy_from_slice(
-                &tile[row * PREVIEW_TILE_PX * CHANNELS..(row + 1) * PREVIEW_TILE_PX * CHANNELS],
-            );
+        for row in 0..side {
+            let to =
+                (((py - cy) as usize * side + row) * width + (px - cx) as usize * side) * CHANNELS;
+            atlas[to..to + side * CHANNELS]
+                .copy_from_slice(&tile[row * side * CHANNELS..(row + 1) * side * CHANNELS]);
         }
     }
 
-    let png = encode_png(
-        &to_palette_image(&atlas, BOARD_BACKGROUND),
-        width,
-        height,
-        SMALLEST,
-    )?;
+    let png = encode_png(&to_preview_image(&atlas), width, height, SMALLEST)?;
 
     Ok(Some(BakedPreview {
         cx,
@@ -283,8 +307,11 @@ fn preview_chunks(bricks: &Bricks) -> Vec<(i64, i64)> {
             y + f64::from(bricks.height[i]),
         );
 
-        for cy in first.1..=last.1 {
-            for cx in first.0..=last.0 {
+        // A large brick may reach past the board's edge: the atlas stops there
+        let edge = (BOARD_EXTENT / CHUNK_SIZE) as i64 - 1;
+
+        for cy in first.1..=last.1.min(edge) {
+            for cx in first.0..=last.0.min(edge) {
                 places.insert((cy, cx), ());
             }
         }
@@ -294,9 +321,17 @@ fn preview_chunks(bricks: &Bricks) -> Vec<(i64, i64)> {
 }
 
 // A chunk's preview tile: each of its 256 cells painted at level 0 with the bricks that may reach
-// it (its own and those of the cells left and above), in drawing order, reduced until
-// TILES_A_PREVIEW tiles a side are left, then joined; None when nothing lies on it
-fn preview_tile(bricks: &Bricks, cells: &Cells, cx: i64, cy: i64) -> Option<TilePixels> {
+// it (its own, those of the cells left and above, and the large ones over it), in drawing order,
+// reduced until the tiles left make `side_px` a side, then joined; None when nothing lies on it
+fn preview_tile(
+    bricks: &Bricks,
+    clips: &Clips,
+    paints: &Paints,
+    cells: &Cells,
+    cx: i64,
+    cy: i64,
+    side_px: usize,
+) -> Option<TilePixels> {
     let side = CHUNK_CELLS as usize;
     let mut level: Vec<Option<TilePixels>> = Vec::with_capacity(side * side);
 
@@ -304,7 +339,8 @@ fn preview_tile(bricks: &Bricks, cells: &Cells, cx: i64, cy: i64) -> Option<Tile
         for column in 0..CHUNK_CELLS {
             let gx = cx * CHUNK_CELLS + column;
             let gy = cy * CHUNK_CELLS + row;
-            let mut reaching: Vec<u32> = Vec::new();
+            // Every large brick that meets the cell, wherever it starts
+            let mut reaching = cells.large.get(&(gx, gy)).cloned().unwrap_or_default();
 
             for key in [(gx - 1, gy - 1), (gx, gy - 1), (gx - 1, gy), (gx, gy)] {
                 if let Some(list) = cells.by_key.get(&key) {
@@ -320,6 +356,8 @@ fn preview_tile(bricks: &Bricks, cells: &Cells, cx: i64, cy: i64) -> Option<Tile
             reaching.sort_by_key(|&i| cells.rank[i as usize]);
             level.push(paint_tile(
                 &bricks.subset_shapes(&reaching),
+                &clips.picked(&reaching),
+                paints,
                 gx as f64 * CELL_SIZE,
                 gy as f64 * CELL_SIZE,
             ));
@@ -328,7 +366,7 @@ fn preview_tile(bricks: &Bricks, cells: &Cells, cx: i64, cy: i64) -> Option<Tile
 
     let mut size = side;
 
-    while size > TILES_A_PREVIEW {
+    while size > side_px / TILE_PX {
         let half = size / 2;
         let mut above = Vec::with_capacity(half * half);
 
@@ -376,14 +414,18 @@ fn join_tiles(tiles: &[Option<TilePixels>], size: usize) -> Option<TilePixels> {
     Some(joined)
 }
 
-// The board's bricks by cell, each list in drawing order, and each brick's rank in that order
+// The board's bricks by cell, each list in drawing order, and each brick's rank in that order. A
+// brick is listed in its corner's cell; a large one, which reaches past the next cell, is listed
+// apart in every cell its box meets (docs/specs/layouts-without-limits.md)
 struct Cells {
     by_key: HashMap<(i64, i64), Vec<u32>>,
+    large: HashMap<(i64, i64), Vec<u32>>,
     rank: Vec<u32>,
 }
 
 fn cells_in_drawing_order(bricks: &Bricks, chunks: &[ChunkOfBricks]) -> Cells {
     let mut by_key: HashMap<(i64, i64), Vec<u32>> = HashMap::new();
+    let mut large: HashMap<(i64, i64), Vec<u32>> = HashMap::new();
     let mut rank = vec![0u32; bricks.len()];
     let mut next = 0u32;
     // The whole board by order, then id: the preview paints a brick over those below it
@@ -395,21 +437,40 @@ fn cells_in_drawing_order(bricks: &Bricks, chunks: &[ChunkOfBricks]) -> Cells {
 
     {
         for &i in &drawn {
-            let key = (cell_of(bricks.x[i as usize]), cell_of(bricks.y[i as usize]));
-            by_key.entry(key).or_default().push(i);
+            let at = i as usize;
+            let (x, y) = (bricks.x[at], bricks.y[at]);
+            let (width, height) = (f64::from(bricks.width[at]), f64::from(bricks.height[at]));
+
+            if width.max(height) > MAX_USUAL_SIDE {
+                let angle = angle_of(bricks.angle.get(at).copied().unwrap_or(0));
+                let (left, top, right, bottom) = turned_box(x, y, width, height, angle);
+
+                for cell_y in cell_of(top)..=cell_of(bottom) {
+                    for cell_x in cell_of(left)..=cell_of(right) {
+                        large.entry((cell_x, cell_y)).or_default().push(i);
+                    }
+                }
+            } else {
+                by_key.entry((cell_of(x), cell_of(y))).or_default().push(i);
+            }
+
             rank[i as usize] = next;
             next += 1;
         }
     }
 
-    Cells { by_key, rank }
+    Cells {
+        by_key,
+        large,
+        rank,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use applied_contracts::brick::Brick;
-    use applied_contracts::chunk::decode_chunk;
+    use applied_contracts::chunk::{BOARD_BACKGROUND, decode_chunk};
     use std::io::Read;
 
     fn brick(x: f64, y: f64, fill: u8) -> Brick {
@@ -461,19 +522,38 @@ mod tests {
         let (_, preview) = bake_board(&bricks).unwrap();
         let mut moved = bricks.clone();
         moved.x[0] = 5_000.0;
-        let patched = patch_preview(&preview, &moved, &[(0, 0)]).unwrap().unwrap();
-        let whole = bake_preview(&moved).unwrap().unwrap();
+        let paints = Paints::default();
+        let patched = patch_preview(&preview, &moved, &Clips::default(), &paints, &[(0, 0)])
+            .unwrap()
+            .unwrap();
+        let whole = bake_preview(&moved, &Clips::default(), &paints)
+            .unwrap()
+            .unwrap();
         let (a, _, _) = decode_png(&patched.png).unwrap();
         let (b, _, _) = decode_png(&whole.png).unwrap();
-        let colour = |image: &crate::palette::PaletteImage, i: usize| {
-            let k = image.indices[i] as usize * 3;
-            image.palette[k..k + 3].to_vec()
+        let (a_looks, b_looks) = (a.over(BOARD_BACKGROUND), b.over(BOARD_BACKGROUND));
+        let colour = |looks: &[u8], index: u8| {
+            let k = usize::from(index) * 3;
+            looks[k..k + 3].to_vec()
         };
         for i in (0..a.indices.len()).step_by(997) {
-            assert_eq!(colour(&a, i), colour(&b, i));
+            assert_eq!(
+                colour(&a_looks, a.indices[i]),
+                colour(&b_looks, b.indices[i])
+            );
         }
         let mut far = bricks.clone();
         far.x[0] = 200_000.0;
-        assert!(patch_preview(&preview, &far, &[(6, 0)]).unwrap().is_none());
+        assert!(
+            patch_preview(
+                &preview,
+                &far,
+                &Clips::default(),
+                &Paints::default(),
+                &[(6, 0)]
+            )
+            .unwrap()
+            .is_none()
+        );
     }
 }

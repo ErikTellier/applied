@@ -4,12 +4,20 @@
 // whole, so that undo gives it back with its id and its region.
 import type { Rect } from '../board/rect.js';
 
-/** A section: its id, name, colour (the bricks' palette, 0 to 7) and place. */
+/**
+ * NotebookSection
+ *
+ * Usage:  a section (a folder of the tree): its id, name, colour (the bricks' palette, 0 to 7),
+ * place in the project's one order of sections, and the folder it lies in (0 or absent, the first
+ * level: docs/specs/page-tree-nesting.md). A folder is listed after its parent and that parent's
+ * folders before it.
+ */
 export interface NotebookSection {
   id: number;
   name: string;
   colour: number;
   ord: number;
+  parent?: number;
 }
 
 /** The view last had on a page: its centre, in the plane's units, and its zoom. */
@@ -19,6 +27,98 @@ export interface PageView {
   zoom: number;
 }
 
+/** A colour of a page's own: its name and its value, 0xRRGGBBAA (docs/specs/page-settings.md). */
+export interface PageColour {
+  name: string;
+  rgba: number;
+}
+
+/**
+ * PageTextStyle
+ *
+ * Usage:  a text style of a page (docs/specs/page-settings.md): its name, font (a brick's `font`:
+ *         its family and weight), size in units and line height (0 for the default, else percent).
+ */
+export interface PageTextStyle {
+  name: string;
+  font: number;
+  size: number;
+  lineHeight: number;
+}
+
+/**
+ * PageGuide
+ *
+ * Usage:  a guide of a page (docs/specs/variables-and-prefabs.md, item 8): down ('x') or across
+ *         ('y'), at a place in units from the page's origin, as the inspector's X and Y count.
+ */
+export interface PageGuide {
+  axis: 'x' | 'y';
+  at: number;
+}
+
+/** The most guides a page holds. */
+export const MAX_PAGE_GUIDES = 200;
+
+/**
+ * PageSettings
+ *
+ * Usage:  a page's settings (docs/specs/page-settings.md): its background (0xRRGGBBFF, 0 for none),
+ * grid (0 dots, 1 none, 2 lines), grid's step (0 for the default, 20), whether gestures snap to the
+ * grid, whether it is drawn in its colour variables' dark values (docs/specs/variables-and-prefabs.md,
+ * item 14), its colours and its text styles in their order, and its guides (item 8).
+ */
+export interface PageSettings {
+  background: number;
+  grid: number;
+  gridStep: number;
+  snap: boolean;
+  dark: boolean;
+  colours: PageColour[];
+  textStyles: PageTextStyle[];
+  guides: PageGuide[];
+  /** How many board units a millimetre is on the page (docs/specs/formulas.md, item 25). */
+  mm: number;
+}
+
+/** The settings of a page that has none, as every page made before them. */
+export const NO_SETTINGS: PageSettings = {
+  background: 0,
+  grid: 0,
+  gridStep: 0,
+  snap: false,
+  dark: false,
+  colours: [],
+  textStyles: [],
+  guides: [],
+  mm: 1,
+};
+
+/** The most colours and text styles a page holds, and the longest name of either. */
+export const MAX_PAGE_COLOURS = 24;
+export const MAX_PAGE_STYLES = 12;
+export const MAX_SETTING_NAME = 40;
+
+/**
+ * settingsOf
+ *
+ * Args:    page: a page, its settings absent from an older API
+ * Returns: its settings, each there
+ */
+export function settingsOf(page: Partial<PageSettings>): PageSettings {
+  return {
+    background: page.background ?? NO_SETTINGS.background,
+    grid: page.grid ?? NO_SETTINGS.grid,
+    gridStep: page.gridStep ?? NO_SETTINGS.gridStep,
+    snap: page.snap ?? NO_SETTINGS.snap,
+    dark: page.dark ?? NO_SETTINGS.dark,
+    colours: page.colours ?? NO_SETTINGS.colours,
+    textStyles: page.textStyles ?? NO_SETTINGS.textStyles,
+    guides: page.guides ?? NO_SETTINGS.guides,
+    mm: page.mm ?? NO_SETTINGS.mm,
+  };
+}
+
 /**
  * NotebookPage
  *
@@ -26,9 +126,10 @@ export interface PageView {
  * none), its place in its section, title, creation date, the region of the plane its bricks
  * live in (0, the board), the view last kept on it, for a region past the board its bricks'
  * bounds (null when it holds none), and whether its subpages are folded in the pages list
- * (docs/specs/page-tree.md). Every page is a whiteboard (docs/specs/whiteboard-1-0.md).
+ * (docs/specs/page-tree.md), and its settings. Every page is a whiteboard
+ * (docs/specs/whiteboard-1-0.md).
  */
-export interface NotebookPage {
+export interface NotebookPage extends Partial<PageSettings> {
   id: number;
   section: number;
   parent: number;
@@ -39,7 +140,12 @@ export interface NotebookPage {
   view: PageView | null;
   bounds?: Rect | null;
   folded?: boolean;
+  /** A whiteboard, or a page of variables (docs/specs/variables-pages.md); a whiteboard when absent. */
+  kind?: PageKind;
 }
+
+/** What a page is. */
+export type PageKind = 'whiteboard' | 'variables';
 
 /** The sections in their order, the pages in theirs (section by section). */
 export interface Notebook {
@@ -53,12 +159,25 @@ export type DeletedPage = NotebookPage & {
   cards?: number[];
 };
 
-/** A deleted section as the API answers it: the section, with its pages and their cards. */
-export type DeletedSection = NotebookSection & { pages: (NotebookPage & { cards?: number[] })[] };
+/**
+ * DeletedSection
+ *
+ * Usage:  a deleted section as the API answers it: the section, with its pages and their cards,
+ * and the folders it held, each the same way.
+ */
+export type DeletedSection = NotebookSection & {
+  pages: (NotebookPage & { cards?: number[] })[];
+  sections?: DeletedSection[];
+};
 
-/** An arrangement: every section in order, every page in order with its section and parent. */
+/**
+ * NotebookOrder
+ *
+ * Usage:  an arrangement: every section in order with the folder it lies in, every page in order
+ * with its section and parent.
+ */
 export interface NotebookOrder {
-  sections: number[];
+  sections: { id: number; parent: number }[];
   pages: { id: number; section: number; parent: number }[];
 }
 
@@ -103,12 +222,12 @@ async function send<T>(method: string, url: string, body?: unknown): Promise<T> 
 /**
  * createSection, updateSection, deleteSection
  *
- * Args:    a new section's name and colour, or a deleted section given back whole; a section's id
- *          and what changes
- * Returns: the section as the API wrote it; the deleted section with its pages
+ * Args:    a new section's name, colour and the folder it goes in (0 or none, the first level), or
+ *          a deleted section given back whole; a section's id and what changes
+ * Returns: the section as the API wrote it; the deleted section with its pages and its folders
  */
 export function createSection(
-  body: { name: string; colour?: number } | DeletedSection,
+  body: { name: string; colour?: number; parent?: number } | DeletedSection,
 ): Promise<NotebookSection> {
   return send('POST', '/v1/sections', body);
 }
@@ -128,7 +247,7 @@ export function deleteSection(id: number): Promise<DeletedSection> {
  * createPage, updatePage, deletePage
  *
  * Args:    a new page's section, title and parent, or a deleted page given back whole; a page's
- *          id and its new title or view
+ *          id and its new title, view or settings
  * Returns: the page as the API wrote it; the deleted page with the subpages it held
  */
 export function createPage(
@@ -137,6 +256,8 @@ export function createPage(
         section: number;
         title?: string;
         parent?: number;
+        kind?: PageKind;
+        first?: boolean;
       }
     | NotebookPage,
 ): Promise<NotebookPage> {
@@ -145,7 +266,7 @@ export function createPage(
 
 export function updatePage(
   id: number,
-  body: { title?: string; view?: PageView; folded?: boolean },
+  body: { title?: string; view?: PageView; folded?: boolean } & Partial<PageSettings>,
 ): Promise<NotebookPage> {
   return send('PATCH', `/v1/pages/${String(id)}`, body);
 }

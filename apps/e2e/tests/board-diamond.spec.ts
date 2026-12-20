@@ -6,7 +6,8 @@
 //   going through to the brick under it;
 // - an arrow drawn with A from its top corner starts on it;
 // - the inspector's Colour section colours the diamond and the arrow selected with it, its Shape
-//   row turns the diamond into a rectangle, Ctrl+Z gives the diamond back, a reload keeps all.
+//   row turns the diamond into a rectangle, Ctrl+Z gives the diamond back, a reload keeps all;
+// - dragged out, it is drawn as a diamond all the drag, not as a rectangle, and stays so.
 // Each test works left of the board, where it is empty, and deletes what it made.
 import { SIDE_E, SIDE_N } from '@applied/contracts/arrow';
 import { BRICK_FILLS, SHAPE_DIAMOND, SHAPE_RECTANGLE } from '@applied/contracts/brick';
@@ -29,6 +30,7 @@ import {
   fieldsOn,
   onScreen,
   remove,
+  topEdgeOf,
   type Hooks,
 } from '../support/test-bricks.js';
 import { dockTool } from '../support/commands.js';
@@ -182,8 +184,10 @@ test('anchors an arrow to its corner; the inspector colours both and changes its
     await page.mouse.click(line.x, line.y + 3);
     await page.keyboard.up('Shift');
     await expect.poll(async () => (await selected(page)).length).toBe(2);
-    // The text colour's "A" drop-down (selection-tab.md, revision 3, item 1)
-    await inspector(page).getByRole('button', { name: 'Text colour: Ink' }).click();
+    // The text colour's row, its picker opened by its swatch (inspector-figma.md)
+    await inspector(page)
+      .getByRole('button', { name: /^Text colour: [0-9A-F]{6}, choose a colour$/u })
+      .click();
     const colours = inspector(page).getByRole('group', { name: 'Colours' });
     await expect(colours.getByRole('button', { name: 'Colour Ink' })).toHaveAttribute(
       'aria-pressed',
@@ -198,7 +202,8 @@ test('anchors an arrow to its corner; the inspector colours both and changes its
 
     // The diamond alone: the Shape row turns it into a rectangle, Ctrl+Z gives it back
     await page.mouse.click(centre.x, centre.y);
-    await inspector(page).getByRole('button', { name: 'Rectangle', exact: true }).click();
+    await inspector(page).getByRole('button', { name: 'Shape: Diamond' }).click();
+    await inspector(page).getByRole('menuitemradio', { name: 'Rectangle', exact: true }).click();
     await savedChanges(page);
     expect((await savedOf(diamond.text))[0]?.shape).toBe(SHAPE_RECTANGLE);
     await page.keyboard.press('Control+z');
@@ -210,5 +215,41 @@ test('anchors an arrow to its corner; the inspector colours both and changes its
     expect(await fieldsOn(page, id)).toMatchObject({ shape: SHAPE_DIAMOND, color: RED });
   } finally {
     await cleanUp(page, [...ids.values()]);
+  }
+});
+
+test('shows a diamond, not a rectangle, all the drag that draws it, and the same once made', async ({
+  page,
+}) => {
+  const corner = await emptyCorner();
+  const text = 'Losange';
+  const screen = await viewAt(page, corner.x, corner.y, { texts: false });
+  const box = { x: corner.x - 300, y: corner.y - 80, width: 240, height: 160 };
+  const from = onScreen(screen, box.x, box.y);
+  const to = onScreen(screen, box.x + box.width, box.y + box.height);
+
+  try {
+    await page.keyboard.press('d');
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 8 });
+
+    // The button still held: the box's corner shows the board, its top corner the border
+    await expect.poll(() => topEdgeOf(page, screen, box)).toEqual({ corner: true, middle: true });
+
+    // Released, written and left: the diamond made is the one shown, nothing swapped
+    await page.mouse.up();
+    await expect(page.locator('textarea.brick-text-field')).toBeFocused();
+    await page.keyboard.type(text);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await expect.poll(() => topEdgeOf(page, screen, box)).toEqual({ corner: true, middle: true });
+    await savedChanges(page);
+    expect(await savedOf(text)).toMatchObject([{ shape: SHAPE_DIAMOND }]);
+  } finally {
+    await remove(
+      page,
+      (await savedOf(text)).map((row) => row.id),
+    );
   }
 });

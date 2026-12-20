@@ -1,20 +1,25 @@
 // The project's commands and the search (docs/specs/notebook.md, step 4): without the desktop app
 // the commands answer 404 and the project says so; with it, each is handed to the app at once,
 // a recent one with its file; a file of another program is refused untouched; the search finds
-// pages by title and bricks by text, each brick with its page. A new project opens on its welcome
+// pages by title and bricks by text, each brick with its page; the tree's search, the arrows too,
+// parted by the page shown (docs/specs/layers-and-modes.md). A new project opens on its welcome
 // page. The app's version and its update's state come with the project, and a check and the
-// update's install are handed to it as the other commands (docs/specs/releases.md).
+// update's install are handed to it as the other commands (docs/specs/releases.md). A project of an older app
+// is kept among its versions before it is brought up to date, once, and that version can be looked at and gone
+// back to without its file changing.
 
 mod common;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use applied_contracts::brick::inside_origin;
+use applied_contracts::brick::{SHAPE_FRAME, inside_origin};
+use applied_server::db::{MIGRATIONS, migrate_with};
 use applied_server::http::App;
 use applied_server::project::{
-    Desktop, ProjectAction, RecentProject, UpdateState, write_new_project,
+    Desktop, ProjectAction, RecentProject, UpdateState, example_project, write_new_project,
 };
+use applied_server::versions::folder_of;
 use axum::http::StatusCode;
 use common::{TempBoard, describe, get, post_changes, send_json, serve, serve_with};
 use serde_json::json;
@@ -83,6 +88,7 @@ fn hands_each_command_to_the_desktop_app() {
             ("new", json!({})),
             ("open", json!({})),
             ("copy", json!({})),
+            ("example", json!({})),
             (
                 "recent",
                 json!({ "path": "C:/Projects/Bike frame.applied" }),
@@ -108,6 +114,7 @@ fn hands_each_command_to_the_desktop_app() {
             ProjectAction::New,
             ProjectAction::Open,
             ProjectAction::SaveCopy,
+            ProjectAction::Example,
             ProjectAction::Recent(PathBuf::from("C:/Projects/Bike frame.applied")),
             ProjectAction::Forget(PathBuf::from("C:/Projects/Bike frame.applied")),
             ProjectAction::CheckUpdates,
@@ -206,6 +213,108 @@ fn finds_pages_by_title_and_bricks_by_text_with_their_page() {
 }
 
 #[test]
+fn parts_the_tree_s_search_into_the_pages_the_page_shown_and_the_others() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let page = send_json(
+            &app,
+            "POST",
+            "/v1/pages",
+            &json!({ "section": 1, "title": "Arrows everywhere" }),
+        )
+        .await
+        .json();
+        let region = page["region"].as_i64().unwrap_or(0) as u32;
+        let (x, y) = inside_origin(region);
+        let version = describe(&app).await["version"].to_string();
+        let texted = |x: f64, y: f64, text: &str| {
+            let mut brick = common::plain(0, 0);
+            brick["x"] = json!(x);
+            brick["y"] = json!(y);
+            brick["width"] = json!(100);
+            brick["height"] = json!(50);
+            brick["text"] = json!(text);
+            brick
+        };
+        let mut frame = texted(0.0, 0.0, "To do");
+        frame["shape"] = json!(SHAPE_FRAME);
+        frame["width"] = json!(400);
+        frame["height"] = json!(400);
+        let mut child = texted(20.0, 20.0, "Flèches to the grid: arrow");
+        child["parent"] = json!("frame");
+        // A rich text, found as it reads
+        let mut alone = texted(600.0, 300.0, "# **ARROW heads**");
+        alone["rich"] = json!(true);
+        let end = |brick: &str| json!({ "brick": brick, "side": 0, "at": 0.5, "x": 9, "y": 9 });
+        let mut changes = vec![
+            json!({ "op": "create", "ref": "frame", "brick": frame }),
+            json!({ "op": "create", "ref": "child", "brick": child }),
+            json!({ "op": "create", "ref": "alone", "brick": alone }),
+            json!({ "op": "create", "kind": "arrow", "ref": "link", "arrow": {
+                "start": end("child"), "end": end("alone"),
+                "width": 1, "dashed": false, "bends": [], "text": "an arrow's label" } }),
+        ];
+        changes.extend((0..25).map(|k| {
+            let there = texted(x + 10.0, y + 100.0 * f64::from(k), "Arrow there");
+            json!({ "op": "create", "ref": format!("far{k}"), "brick": there })
+        }));
+        let saved = post_changes(&app, &version, json!(changes)).await;
+        assert_eq!(saved.status, StatusCode::OK, "{}", saved.json());
+
+        let found = get(&app, "/v1/search?q=arrow&page=1", &[]).await.json();
+        assert_eq!(
+            found["pages"],
+            json!({ "found": [{ "id": page["id"], "title": "Arrows everywhere" }], "more": false })
+        );
+        // The page shown: the bricks, one with its frame's title, then the arrow, its box from one
+        // brick's middle to the other's
+        let here = found["here"]["found"].as_array().expect("here");
+        let texts: Vec<_> = here
+            .iter()
+            .map(|one| {
+                (
+                    one["kind"].clone(),
+                    one["text"].clone(),
+                    one["frame"].clone(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                (
+                    json!("brick"),
+                    json!("Flèches to the grid: arrow"),
+                    json!("To do")
+                ),
+                (json!("brick"), json!("ARROW heads"), json!(null)),
+                (json!("arrow"), json!("an arrow's label"), json!(null)),
+            ]
+        );
+        assert_eq!(
+            [
+                &here[2]["x"],
+                &here[2]["y"],
+                &here[2]["width"],
+                &here[2]["height"]
+            ],
+            [&json!(70.0), &json!(45.0), &json!(580.0), &json!(280.0)]
+        );
+        assert_eq!(found["here"]["more"], json!(false));
+        // The others: twenty, and that there are more
+        let elsewhere = &found["elsewhere"];
+        assert_eq!(elsewhere["found"].as_array().map(Vec::len), Some(20));
+        assert_eq!(elsewhere["found"][0]["page"], page["id"]);
+        assert_eq!(elsewhere["more"], json!(true));
+
+        // Nothing typed finds nothing
+        let none = get(&app, "/v1/search?q=%20&page=1", &[]).await.json();
+        assert_eq!(none["here"], json!({ "found": [], "more": false }));
+    });
+}
+
+#[test]
 fn lets_go_of_its_file_once_its_app_is_dropped() {
     let board = TempBoard::new();
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -263,4 +372,125 @@ fn writes_a_new_project_named_after_its_file_its_first_page_the_welcome_page() {
     assert_eq!(pages, [("Welcome".to_owned(), 0)]);
     assert_eq!(texts.len(), 3);
     assert!(texts[0].starts_with("# How it works"), "{}", texts[0]);
+}
+
+#[test]
+fn makes_the_example_once_opens_it_again_as_left_and_never_writes_over_a_file() {
+    let home = TempBoard::new();
+    let folder = home.path.with_extension("projects");
+    let first = example_project(&folder).expect("made");
+    assert_eq!(
+        first.file_name().and_then(|name| name.to_str()),
+        Some("Applied, the tour.applied")
+    );
+    // Nothing else is left beside it
+    assert_eq!(std::fs::read_dir(&folder).expect("listed").count(), 1);
+
+    let rename = |path: &PathBuf, sql: &str| {
+        let connection = rusqlite::Connection::open(path).expect("opened");
+        connection.execute_batch(sql).expect("changed");
+    };
+    let welcome = |path: &PathBuf| -> String {
+        rusqlite::Connection::open(path)
+            .expect("opened")
+            .query_row("SELECT title FROM page ORDER BY id LIMIT 1", [], |row| {
+                row.get(0)
+            })
+            .expect("a page")
+    };
+
+    // Baked already: its first page's bounds are known, so that it opens framed
+    let (count, width): (i64, f64) = rusqlite::Connection::open(&first)
+        .expect("opened")
+        .query_row("SELECT count, max_x - min_x FROM board", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .expect("a board");
+    assert!(count > 0 && width > 1000.0, "{count} objects, {width} wide");
+
+    // Changed by the person, it is opened again as they left it
+    rename(
+        &first,
+        "UPDATE page SET title = 'Mine' WHERE id = (SELECT min(id) FROM page)",
+    );
+    assert_eq!(example_project(&folder).expect("found"), first);
+    assert_eq!(welcome(&first), "Mine");
+
+    // An older example is kept, the new one made beside it
+    rename(&first, "UPDATE meta SET value = 42 WHERE key = 'gallery'");
+    let second = example_project(&folder).expect("made");
+    assert_eq!(
+        second.file_name().and_then(|name| name.to_str()),
+        Some("Applied, the tour 2.applied")
+    );
+    assert_eq!(welcome(&first), "Mine");
+    assert_ne!(welcome(&second), "Mine");
+
+    std::fs::remove_dir_all(&folder).expect("removed");
+}
+
+#[test]
+fn keeps_a_project_of_an_older_app_among_its_versions_before_its_update() {
+    let board = TempBoard::new();
+    let released = MIGRATIONS
+        .iter()
+        .position(|(name, _)| *name == "20270107000000_section_parent.sql")
+        .expect("the first migration after 0.3.0");
+
+    {
+        let mut connection = board.connect();
+        migrate_with(&mut connection, &MIGRATIONS[..released]).expect("migrated as 0.3.0 does");
+        connection
+            .execute_batch(
+                "INSERT INTO board (id, version, count, min_x, min_y, max_x, max_y) VALUES (1, 1, 1, 0, 0, 100, 100);
+                 INSERT INTO brick (x, y, width, height, fill, border, dashed, text, text_size, shape, ord, cell_x, cell_y)
+                   VALUES (0, 0, 100, 100, 0, 1, 0, 'Kept', 1, 0, 1, 0, 0);",
+            )
+            .expect("a board");
+    }
+
+    let desktop = || -> Option<Arc<dyn Desktop>> { Some(Arc::new(Asked::default())) };
+    let folder = folder_of(&board.path);
+    let copy = || -> PathBuf {
+        std::fs::read_dir(&folder)
+            .expect("the versions' folder")
+            .map(|entry| entry.expect("an entry").path())
+            .find(|path| path.extension().is_some_and(|end| end == "sqlite"))
+            .expect("a copy")
+    };
+    let mut before = Vec::new();
+
+    serve_with(&board, desktop(), async |app| {
+        before = std::fs::read(copy()).expect("read");
+        let versions = get(&app, "/v1/versions", &[]).await.json()["versions"].clone();
+        assert_eq!(versions.as_array().map(Vec::len), Some(1));
+        assert_eq!(
+            versions[0]["name"],
+            json!(format!(
+                "Before the update to {}",
+                env!("CARGO_PKG_VERSION")
+            ))
+        );
+
+        // Looked at, then gone back to
+        let id = &versions[0]["id"];
+        let view = get(&app, &format!("/v1/versions/{id}/view/search?q=Kept"), &[]).await;
+        assert_eq!(view.status, StatusCode::OK, "{}", view.json());
+        let back = send_json(&app, "POST", &format!("/v1/versions/{id}/back"), &json!({})).await;
+        assert_eq!(back.status, StatusCode::OK, "{}", back.json());
+    });
+
+    assert_eq!(std::fs::read(copy()).expect("read"), before);
+    let text: String = board
+        .connect()
+        .query_row("SELECT text FROM brick", [], |row| row.get(0))
+        .expect("the brick");
+    assert_eq!(text, "Kept");
+
+    // Up to date, it is not kept again
+    serve_with(&board, desktop(), async |app| {
+        let versions = get(&app, "/v1/versions", &[]).await.json()["versions"].clone();
+        assert_eq!(versions.as_array().map(Vec::len), Some(2));
+    });
+    std::fs::remove_dir_all(&folder).expect("removed");
 }

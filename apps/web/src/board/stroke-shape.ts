@@ -1,12 +1,12 @@
 // A stroke's shape (docs/specs/pencil.md, Front), apart from PixiJS so it is unit tested without a
 // GPU. Three parts: what the Pencil keeps of a line drawn (smoothed by Catmull-Rom, its points
 // thinned by Ramer–Douglas–Peucker, its pressure worked out from the speed for a mouse, cut into
-// strokes of MAX_STROKE_POINTS points and MAX_BRICK_SIDE a side at most, each normalised to its box
+// strokes of MAX_STROKE_POINTS points and MAX_USUAL_SIDE a side at most, each normalised to its box
 // on the chunks' 1/32 grid); the triangle strip the GPU draws a stroke as (two vertices a point,
 // either side of the line, the strokes of a buffer stitched by repeated vertices, so a chunk's are
 // one draw call); and how far a board point lies from a stroke, for the hit test. A turned stroke
 // (docs/specs/rotation.md) has its points turned about its box's centre as its strip is written.
-import { MAX_BRICK_SIDE, MIN_STROKE_SIDE } from '@applied/contracts/brick';
+import { MIN_STROKE_SIDE, MAX_USUAL_SIDE } from '@applied/contracts/brick';
 import { CHUNK_STEP } from '@applied/contracts/chunk';
 import {
   decodeStroke,
@@ -20,15 +20,18 @@ import {
   STROKE_STEPS,
   STROKE_WIDTHS,
 } from '@applied/contracts/stroke';
-import { ANGLE_FLOAT, COLOR_OFFSET, INSTANCE_BYTES } from './gpu-layout.js';
+import { angleAt, COLOR_OFFSET, INSTANCE_BYTES } from './gpu-layout.js';
 
-/** The bytes of one vertex of the strip: centre (float32 × 2), normal (snorm16 × 2), info, rank. */
-export const STROKE_VERTEX_BYTES = 20;
+/** The bytes of one vertex of the strip: centre (float32 × 2), normal (snorm16 × 2), info, rank, the
+ * slot of its frame. */
+export const STROKE_VERTEX_BYTES = 24;
 
-/** Where a vertex's normal, info (unorm8 × 4) and rank (float32) lie. */
+/** Where a vertex's normal, info (unorm8 × 4), rank (float32) and the slot of the frame its stroke is
+ * drawn within (float32, clips.ts) lie. */
 export const NORMAL_OFFSET = 8;
 export const INFO_OFFSET = 12;
 export const RANK_OFFSET = 16;
+export const CLIP_OFFSET = 20;
 
 /** The info's kind byte of a vertex hidden (its stroke is drawn by the live layer). */
 export const KIND_HIDDEN = 255;
@@ -271,12 +274,13 @@ function simplify(points: Point[], tolerance: number): Point[] {
 }
 
 // Where the piece starting at `start` ends (exclusive): MAX_STROKE_POINTS points at most, its box
-// within MAX_BRICK_SIDE a side
+// within MAX_USUAL_SIDE a side (its points, normalised to its box, would lose their place in a
+// larger one)
 function pieceEnd(points: Point[], start: number): number {
   const first = points[start];
   let [minX, maxX, minY, maxY] = [first?.x ?? 0, first?.x ?? 0, first?.y ?? 0, first?.y ?? 0];
   // A unit spare for the box's rounding onto the grid
-  const reach = MAX_BRICK_SIDE - 1;
+  const reach = MAX_USUAL_SIDE - 1;
 
   for (let i = start + 1; i < points.length; i++) {
     const point = points[i];
@@ -309,7 +313,7 @@ function boxed(points: Point[], width: number, kind: number): KeptStroke {
     const size = Math.max(MIN_STROKE_SIDE, Math.ceil((high - low) / CHUNK_STEP) * CHUNK_STEP);
     const at = Math.floor(((low + high) / 2 - size / 2) / CHUNK_STEP) * CHUNK_STEP;
 
-    return { at, size: Math.min(MAX_BRICK_SIDE, size + CHUNK_STEP) };
+    return { at, size: Math.min(MAX_USUAL_SIDE, size + CHUNK_STEP) };
   };
   const across = side(xs);
   const down = side(ys);
@@ -360,6 +364,7 @@ export function strokeVertexCount(bytes: Uint8Array): number {
  *   - box:    the stroke's box from the buffer's origin
  *   - bytes:  its points
  *   - color:  its colour's index; rank: its rank (in its chunk, or the board's for a live one)
+ *   - clip:   the slot of the frame it is drawn within (clips.ts), 0 for none
  *
  * Returns: the vertex after the last written
  * Purpose: the stroke's strip, its width along it from its pressure and, for a pen, tapered at its
@@ -373,6 +378,7 @@ export function writeStroke(
   bytes: Uint8Array,
   color: number,
   rank: number,
+  clip = 0,
 ): number {
   const { kind, x, y, pressure } = decodeStroke(bytes);
   const highlighter = kind === STROKE_HIGHLIGHTER;
@@ -440,6 +446,7 @@ export function writeStroke(
 
       for (let copy = 0; copy < copies; copy++) {
         putVertex(view, vertex, cx, cy, nx * miter, ny * miter, color, kind, width, side, rank);
+        view.setFloat32(vertex * STROKE_VERTEX_BYTES + CLIP_OFFSET, clip, true);
         vertex += 1;
       }
     }
@@ -691,6 +698,7 @@ export function chunkStrokes(
   order: Uint32Array,
 ): ChunkStrokes | undefined {
   const floats = new Float32Array(instances);
+  const shorts = new Uint16Array(instances);
   const colors = new Uint8Array(instances);
   const count = offsets.length - 1;
   let pens = 0;
@@ -734,7 +742,7 @@ export function chunkStrokes(
       y: floats[at + 1] ?? 0,
       width: floats[at + 2] ?? 0,
       height: floats[at + 3] ?? 0,
-      angle: floats[at + ANGLE_FLOAT] ?? 0,
+      angle: angleAt(shorts, at / (INSTANCE_BYTES / 4)),
     };
     const first = next[kind] ?? 0;
     const view = views[kind];
@@ -758,6 +766,32 @@ export function chunkStrokes(
 }
 
 /**
+ * holdStrokes
+ *
+ * Args:    strokes: a chunk's strips, as its worker built them; points: its points, as the chunk
+ *          holds them; frames: the slots of its bricks' frames (ClipTable.chunkSlots)
+ * Purpose: each stroke's vertices given the frame it is drawn within, which only the page knows
+ */
+export function holdStrokes(
+  strokes: ChunkStrokes,
+  points: { readonly offsets: Uint32Array; readonly bytes: Uint8Array },
+  frames: Float32Array,
+): void {
+  const pen = new DataView(strokes.pen);
+  const highlighter = new DataView(strokes.highlighter);
+
+  frames.forEach((slot, i) => {
+    const to = strokes.ranges[i * 2 + 1] ?? 0;
+    const view =
+      points.bytes[(points.offsets[i] ?? 0) + 2] === STROKE_HIGHLIGHTER ? highlighter : pen;
+
+    for (let v = strokes.ranges[i * 2] ?? 0; v < to; v++) {
+      view.setFloat32(v * STROKE_VERTEX_BYTES + CLIP_OFFSET, slot, true);
+    }
+  });
+}
+
+/**
  * StrokeStrip
  *
  * Usage:  a strip written again whole when its strokes change (the live layer's, the line under
@@ -778,9 +812,10 @@ export class StrokeStrip {
    * add
    *
    * Args:    box: the stroke's box from the strip's origin; points: its points; color: its
-   *          colour's index; rank: its rank in the board's drawing order
+   *          colour's index; rank: its rank in the board's drawing order; clip: the slot of the
+   *          frame it is drawn within (clips.ts), 0 for none
    */
-  add(box: StrokeBox, points: Uint8Array, color: number, rank: number): void {
+  add(box: StrokeBox, points: Uint8Array, color: number, rank: number, clip = 0): void {
     const needed = (this.used + strokeVertexCount(points)) * STROKE_VERTEX_BYTES;
 
     if (needed > this.buffer.byteLength) {
@@ -790,7 +825,7 @@ export class StrokeStrip {
       this.view = new DataView(grown);
     }
 
-    this.used = writeStroke(this.view, this.used, box, points, color, rank);
+    this.used = writeStroke(this.view, this.used, box, points, color, rank, clip);
   }
 
   /** The vertices written, as the GPU reads them. */

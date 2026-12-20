@@ -17,15 +17,17 @@ import {
   SIDE_S,
   SIDE_W,
 } from './board.arrow.js';
+import { MIN_SIDE } from './board.brick.js';
 import {
   DIRECTION_RIGHT,
-  GRAPH_GAPS,
   LAYOUT_LAYERS,
-  LAYOUT_PADDINGS,
   LAYOUT_RADIAL,
+  gapOf,
+  paddingsOf,
   type Layout,
   type LayoutBox,
 } from './board.layout.js';
+import { bounded, type LayoutMore, NO_MORE } from './board.layout-more.js';
 
 /**
  * GraphLink
@@ -58,7 +60,7 @@ interface Point {
 }
 
 // The smallest side a layout gives its frame, in board units: a brick's
-const MIN_FRAME_SIDE = 40;
+const MIN_FRAME_SIDE = MIN_SIDE;
 
 // How far apart a Tree's levels and the Layers' layers are, in gaps
 const LEVEL_GAPS = 1.5;
@@ -84,8 +86,9 @@ export function graphRoute(mode: number): number {
  *   - layout:   its layout, a graph mode
  *   - children: the children's boxes, in their reading order
  *   - links:    the arrows between them; a link to itself or out of range is ignored
+ *   - more:     what its layout says past its number: its gap, its paddings, its bounds
  *
- * Returns: the frame's box, its corner kept and fitted to its children both ways (MIN_BRICK_SIDE
+ * Returns: the frame's box, its corner kept and fitted to its children both ways (MIN_SIDE
  *          at least), each child's box, each link's sides and its bends; every value rounded to
  *          1/32 unit
  * Purpose: the one rule of the graph layouts (docs/specs/auto-layout.md, items 2 to 8, and
@@ -96,10 +99,11 @@ export function arrangeGraph(
   layout: Layout,
   children: readonly LayoutBox[],
   links: readonly GraphLink[],
+  more: LayoutMore = NO_MORE,
 ): GraphPlaced {
   const count = children.length;
-  const gap = GRAPH_GAPS[layout.gap] ?? GRAPH_GAPS[0];
-  const padding = LAYOUT_PADDINGS[layout.padding] ?? 0;
+  const gap = gapOf(layout, more);
+  const pads = paddingsOf(layout, more);
   const valid = links.filter(
     (link) =>
       link.from !== link.to &&
@@ -180,8 +184,8 @@ export function arrangeGraph(
   }
 
   // Moved to the frame's inside, its corner kept
-  const dx = frame.x + padding - minX;
-  const dy = frame.y + padding - minY;
+  const dx = frame.x + pads.left - minX;
+  const dy = frame.y + pads.top - minY;
   const boxes = children.map((child, i) => {
     const box = boxAt(child, at(centres, i));
     return roundBox({ ...box, x: box.x + dx, y: box.y + dy });
@@ -191,8 +195,16 @@ export function arrangeGraph(
     frame: roundBox({
       x: frame.x,
       y: frame.y,
-      width: Math.max(MIN_FRAME_SIDE, maxX - minX + padding * 2),
-      height: Math.max(MIN_FRAME_SIDE, maxY - minY + padding * 2),
+      width: bounded(
+        Math.max(MIN_FRAME_SIDE, maxX - minX + (pads.left + pads.right)),
+        more,
+        'width',
+      ),
+      height: bounded(
+        Math.max(MIN_FRAME_SIDE, maxY - minY + (pads.top + pads.bottom)),
+        more,
+        'height',
+      ),
     }),
     children: boxes,
     sides: links.map((link) => sidesOf(layout.mode, down, link, centres, rank, children)),

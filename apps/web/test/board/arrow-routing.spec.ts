@@ -82,6 +82,7 @@ const liveBrick = (key: string, id: number | undefined, f: BrickFields | null): 
   seq: 0,
   rank: 0,
   slot: 0,
+  clip: 0,
   hidden: undefined,
 });
 
@@ -181,6 +182,16 @@ describe('Obstacles', () => {
 
 describe('ArrowStore around the bricks', () => {
   // Two bricks facing each other, a third between them or away, live
+  // The clock still, so that a busy machine never spends the routing's budget; the tests of the
+  // budget make it run
+  beforeEach(() => {
+    vi.spyOn(performance, 'now').mockReturnValue(0);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   function setup() {
     const boxes = new Map<string, BrickBox>([
       ['#1', { x: 0, y: 0, width: 100, height: 60 }],
@@ -228,7 +239,7 @@ describe('ArrowStore around the bricks', () => {
     };
     store.put('a#1', 1, arrow, 1);
 
-    return { store, move };
+    return { store, move, bricks };
   }
 
   const pointsOf = (store: ArrowStore): number => store.get('a#1')?.count ?? 0;
@@ -265,6 +276,34 @@ describe('ArrowStore around the bricks', () => {
     expect(pointsOf(store)).toBeGreaterThan(2);
   });
 
+  it('routes it again when the brick in its way arrives after those it links', () => {
+    const { store, bricks } = setup();
+    const others = bricks.live;
+    bricks.live = others.slice(0, 2);
+    store.setArea(view);
+    store.update();
+    expect(pointsOf(store)).toBe(2);
+
+    // Its chunk, above the one of the bricks it links, with a brick anchored to nothing
+    const late = chunk(0, -1, [[250, CHUNK_SIZE - 10, 80, 80]]);
+    late.ids[0] = 3;
+    bricks.chunkAt = (cx, cy) => (cx === 0 && cy === -1 ? late : undefined);
+    store.bricksArrived(0, -1, late.ids, late.instances);
+    store.update();
+    expect(pointsOf(store)).toBeGreaterThan(2);
+  });
+
+  it('leaves an arrow as it is when the bricks that arrive are far from it', () => {
+    const { store } = setup();
+    store.setArea(view);
+    store.update();
+
+    const far = chunk(1, 1, [[0, 0, 100, 60]]);
+    far.ids[0] = 9;
+    store.bricksArrived(1, 1, far.ids, far.instances);
+    expect(store.working).toBe(false);
+  });
+
   it('routes the arrows anchored to a brick moved at once, around the others', () => {
     const { store, move } = setup();
     store.setArea(view);
@@ -297,7 +336,7 @@ describe('ArrowStore around the bricks', () => {
       expect(pointsOf(store)).toBe(around);
       expect(store.working).toBe(true);
     } finally {
-      spy.mockRestore();
+      spy.mockReturnValue(0);
     }
 
     store.update();
@@ -321,7 +360,7 @@ describe('ArrowStore around the bricks', () => {
       expect(pointsOf(store)).toBe(2);
       expect(store.working).toBe(true);
     } finally {
-      spy.mockRestore();
+      spy.mockReturnValue(0);
     }
 
     // Its ends still: around the brick in its way

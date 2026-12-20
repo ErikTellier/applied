@@ -1,0 +1,122 @@
+/* The tree's search (docs/specs/layers-and-modes.md, items 16 to 18): a field as high as the "Pages"
+   title it takes the place of, then the results in groups, each result its line and, in grey under
+   it, its frame or its page. The tree's own colours (page-tree.css). */
+
+.tree-search {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  box-sizing: border-box;
+  height: 40px;
+  padding: 0 8px;
+}
+
+.tree-search svg {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.tree-search-field {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px var(--tree-line);
+  color: var(--tree-icon);
+}
+
+.tree-search-field:focus-within {
+  box-shadow: inset 0 0 0 1.5px var(--color-accent);
+}
+
+.tree-search-field input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--tree-text);
+  font: inherit;
+}
+
+.tree-search-results {
+  flex: 1;
+  min-height: 0;
+  padding: 0 8px 8px;
+  overflow: hidden auto;
+  scrollbar-width: none;
+}
+
+.tree-search-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 32px;
+  padding: 0 8px;
+  color: var(--tree-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.tree-search-count {
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.tree-search-row {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  box-sizing: border-box;
+  min-height: 28px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.tree-search-row:hover {
+  background: var(--tree-hover);
+}
+
+.tree-search-row[aria-selected='true'] {
+  background: var(--tree-open);
+}
+
+.tree-search-label,
+.tree-search-under {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-search-label .found-mark {
+  background: none;
+  color: var(--color-accent);
+  font-weight: 600;
+}
+
+.tree-search-under,
+.tree-search-none,
+.tree-search-more {
+  color: var(--tree-muted);
+  font-size: 11px;
+}
+
+.tree-search-none,
+.tree-search-more {
+  margin: 0;
+  padding: 8px;
+}

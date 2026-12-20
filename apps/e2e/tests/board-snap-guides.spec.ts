@@ -1,7 +1,8 @@
 // Alignment guides as a person uses them (criteria 5 and 6 of docs/specs/snap-guides.md), with
 // the real mouse and keyboard, on the board of E2E_SQUARES bricks at zoom 100 %:
 // - a brick dragged with its top 4 px below a neighbour's: a guide drawn while the button is
-//   down, the brick saved at the same top, seen by a second page within 3 s; with Alt held,
+//   down, the brick saved at the same top, seen by a second page within 3 s; with Ctrl held (Alt
+//   copies, docs/specs/variables-and-prefabs.md, item 5),
 //   saved where the pointer put it;
 // - a brick resized by its east handle near a neighbour's right edge: saved at that width.
 // Each test works left of the board, where it is empty, and deletes the bricks it made.
@@ -51,7 +52,7 @@ async function guideAt(page: Page, screen: Screen, x: number, y: number): Promis
   return false;
 }
 
-test('snaps a brick dragged near a neighbour’s top, showing a guide; free with Alt', async ({
+test('snaps a brick dragged near a neighbour’s top, showing a guide; free with Ctrl', async ({
   page,
   browser,
 }) => {
@@ -89,16 +90,16 @@ test('snaps a brick dragged near a neighbour’s top, showing a guide; free with
       .poll(async () => (await fieldsOn(other, movedId))?.y, { timeout: OTHER_PAGE_MS })
       .toBe(above.y);
 
-    // Back down 50, then up 54 with Alt held: 4 below, not snapped
+    // Back down 50, then up 54 with Ctrl held: 4 below, not snapped
     const again = onScreen(screen, moved.x + 400 + 60, above.y + 30);
     await page.mouse.move(again.x, again.y);
     await page.mouse.down();
     await page.mouse.move(again.x, again.y + 50 * scale, { steps: 5 });
-    await page.keyboard.down('Alt');
+    await page.keyboard.down('Control');
     await page.mouse.move(again.x, again.y + 4 * scale, { steps: 5 });
     expect(await guidesOn(page)).toEqual([]);
     await page.mouse.up();
-    await page.keyboard.up('Alt');
+    await page.keyboard.up('Control');
     const free = (await fieldsOn(page, movedId))?.y ?? 0;
     expect(Math.abs(free - (above.y + 4))).toBeLessThan(1.5);
     await savedChanges(page);

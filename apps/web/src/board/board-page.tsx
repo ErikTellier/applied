@@ -8,16 +8,17 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
+  type ComponentType,
   type ReactElement,
   type DragEvent,
   type ReactNode,
   type RefObject,
 } from 'react';
 import { fetchDescription, type BoardDescription } from '../api/client.js';
-import { IconLibrary } from '../ui/icon-library.js';
 import {
   fetchProject,
   projectCommand,
@@ -25,43 +26,91 @@ import {
   type ProjectInfo,
 } from '../api/project.js';
 import { fetchAgents, type AgentsState } from '../api/agents.js';
-import { AgentsPanel } from '../ui/agents-panel.js';
-import { selectionTab, type InspectorActions } from '../ui/inspector.js';
-import { PageTree } from '../ui/shell/page-tree.js';
+import type { InspectorActions } from '../ui/inspector/index.js';
+import { selectionTab } from '../ui/inspector/selection-tab.js';
+import { PageTree, treeSearch } from '../ui/shell/page-tree.js';
+import { pagePath } from '../ui/shell/page-tree-rows.js';
 import { TopBar } from '../ui/shell/top-bar.js';
+import { PlayBar } from '../ui/shell/play-bar.js';
+import { PlayContext } from '../ui/inspector/play-context.js';
 import { Dock } from '../ui/shell/dock.js';
 import { ToolBar } from '../ui/shell/tool-bar.js';
-import type { PaletteCommand } from '../ui/shell/palette-match.js';
-import { PageHeader } from '../ui/page-header.js';
 import { STROKE_HIGHLIGHTER, STROKE_PEN } from '@applied/contracts/stroke';
-import {
-  FIXED,
-  RIBBON_COMMANDS,
-  recentCommands,
-  type RibbonAction,
-  type RibbonCommand,
-} from '../ui/shell/commands.js';
-import type { Pick as Found } from '../ui/search-box.js';
+import type { RibbonAction, RibbonCommand } from '../ui/shell/commands.js';
+import type { Pick as Found } from '../ui/found-text.js';
+import { loadedOnce } from '../ui/loaded.js';
+import { toggleMode, useSimplified } from '../ui/shell/mode.js';
 import { ZoomMenu } from '../ui/zoom-menu.js';
 import { CARD_SIZE, startBoard, ZOOM_STEP, type BoardEngine } from './board-engine.js';
-import { PAGE_DRAG_TYPE } from './notebook.js';
+import { settingsOf, type Notebook } from '../api/notebook.js';
+import { PageDesignContext, type PageDesign } from '../ui/page-design.js';
+import { loadProjectMenu } from '../ui/shell/project-menu.js';
+import type { CardDrop } from './card-drop.js';
+import { isDark } from './page-look.js';
+import type { VariableSection } from '../api/lines.js';
+import type { NotebookPage } from '../api/notebook.js';
+import { draggedPage, PAGE_DRAG_TYPE } from './notebook.js';
 import type { ShownInspector } from './inspector-state.js';
+import type { PrefabState } from './prefab-actions.js';
 import type { ShellState, Tool } from './shell-store.js';
-import { StatsOverlay } from './stats-overlay.js';
+import { boardSections } from './lines.js';
+import { keyOf } from './live-layer.js';
+import { boardVariables } from './variables.js';
+import {
+  isVariablesPage,
+  keepVariablesPage,
+  keptVariablesPage,
+  lastVariablesPage,
+  variablesPages,
+} from './variables-home.js';
 
 // The shell's inspector and Ctrl+K's palette, loaded on first use, so the first script does not
 // grow (docs/specs/whiteboard-shell.md, Technical requirements)
 const InspectorPanel = lazy(() =>
   import('../ui/shell/inspector-panel.js').then((module) => ({ default: module.InspectorPanel })),
 );
-const CommandPalette = lazy(() =>
-  import('../ui/shell/command-palette.js').then((module) => ({ default: module.CommandPalette })),
+// A variables page (docs/specs/variables-pages.md): a whiteboard's first script does not carry it.
+// A project that has one fetches it once the board is idle, and it is drawn in the very render
+// that opens it (loaded.ts): a page of 1 000 lines within 200 ms, not about 400 ms behind
+// React.lazy's fallback, which it keeps 300 ms even when the code is there
+const variablesCode = loadedOnce(() =>
+  import('../ui/variables-page/variables-page.js').then((module) => module.VariablesPage),
 );
-// The selection's bar and the context menu, fetched once the board is shown, outside the first
-// script: the first selection or right-click comes later
-const SelectionBar = lazy(() =>
-  import('../ui/shell/selection-bar.js').then((module) => ({ default: module.SelectionBar })),
+// The tile of a page being dragged over the board
+const cardDropTile = loadedOnce(() =>
+  import('./card-drop.js').then((module) => module.CardDropTile),
 );
+// The blocks that calculate (docs/specs/formulas.md, step 3): their editor and their marks come with the
+// first one, or as a text opens; a board without a formula fetches nothing more
+const blocksCode = loadedOnce(() =>
+  import('../ui/blocks/block-layer.js').then((module) => module.BlockLayer),
+);
+const FormulaSection = lazy(() =>
+  import('../ui/blocks/formula-section.js').then((module) => ({ default: module.FormulaSection })),
+);
+// The agents' panel, loaded as it is opened
+const AgentsPanel = lazy(() =>
+  import('../ui/agents-panel.js').then((module) => ({ default: module.AgentsPanel })),
+);
+const ColoursSection = lazy(() =>
+  import('../ui/inspector/colours-section.js').then((module) => ({
+    default: module.ColoursSection,
+  })),
+);
+const PageSettingsSections = lazy(() =>
+  import('../ui/inspector/page-settings.js').then((module) => ({
+    default: module.PageSettingsSections,
+  })),
+);
+const palette = loadedOnce(() =>
+  import('../ui/shell/command-list.js').then((module) => module.CommandList),
+);
+// The page's layers, shown in Advanced (docs/specs/layers-and-modes.md, item 20)
+const layers = loadedOnce(() =>
+  import('../ui/shell/layers.js').then((module) => module.LayersPanel),
+);
+// The context menu, fetched once the board is shown, outside the first script: the first
+// right-click comes later
 const ContextMenu = lazy(() =>
   import('../ui/shell/context-menu.js').then((module) => ({ default: module.ContextMenu })),
 );
@@ -101,6 +150,10 @@ type PageState =
 // How often the desktop app's project (its update's state) is read again, in ms
 const PROJECT_POLL_MS = 30_000;
 
+// How long "Opening the example…" stays when no window comes to replace it: the app could not make
+// it, and has said why in its own dialog
+const OPENING_EXAMPLE_MS = 30_000;
+
 const defaultDependencies: BoardPageDependencies = {
   loadBoard: fetchDescription,
   startBoard,
@@ -111,15 +164,15 @@ const defaultDependencies: BoardPageDependencies = {
 /**
  * BoardPage
  *
- * Args:    dependencies: what the page calls; showStats: whether to show the stats overlay
+ * Args:    dependencies: what the page calls; Stats: the stats overlay, to show it
  * Returns: the page
  */
 export function BoardPage({
   dependencies = defaultDependencies,
-  showStats = false,
+  Stats,
 }: {
   dependencies?: BoardPageDependencies;
-  showStats?: boolean;
+  Stats?: ComponentType<{ engine: BoardEngine }> | undefined;
 }): ReactElement {
   const host = useRef<HTMLDivElement>(null);
   const [attempt, setAttempt] = useState(0);
@@ -207,7 +260,7 @@ export function BoardPage({
           It needs WebGL 2: try a recent Chrome, Firefox or Edge.
         </Message>
       )}
-      {showStats && engine && <StatsOverlay engine={engine} />}
+      {Stats && engine && <Stats engine={engine} />}
     </Shell>
   );
 }
@@ -228,18 +281,37 @@ function useInspector(engine: BoardEngine | undefined): ShownInspector | null {
   );
 }
 
-// A page's card as it would land, in pixels of the board's area
-interface CardDrop {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
+// The calculation in hand, placed by a press on a whiteboard (docs/specs/formulas.md, item 28)
+function useInHand(engine: BoardEngine | undefined): VariableSection | undefined {
+  return useSyncExternalStore(engine?.blocks.subscribe ?? nothing, () => engine?.blocks.inHand());
 }
 
-// The card a drag over the board would make, centred on the pointer, sized at the zoom; none
-// for a drag that is not a page of the lists (docs/specs/ribbon-unified.md, item 12)
-function cardDropOf(event: DragEvent<HTMLElement>, zoom: number | undefined): CardDrop | undefined {
-  if (!event.dataTransfer.types.includes(PAGE_DRAG_TYPE)) {
+// The prefabs' list, the selection's part and the notice, from the engine's store
+// (docs/specs/variables-and-prefabs.md)
+function usePrefabs(engine: BoardEngine | undefined): PrefabState | undefined {
+  return useSyncExternalStore(engine?.prefabs.subscribe ?? nothing, () => engine?.prefabs.state);
+}
+
+// The card a drag over the board would make, centred on the pointer, sized at the zoom, as the
+// page's tile (docs/specs/page-cards-tile.md); none for a drag that is not a page of the lists
+// (docs/specs/ribbon-unified.md, item 12), nor for the page shown or the project's first page,
+// which make no card
+function cardDropOf(
+  event: DragEvent<HTMLElement>,
+  zoom: number | undefined,
+  notebook: Notebook | undefined,
+  shown: number | undefined,
+): CardDrop | undefined {
+  const types = [...event.dataTransfer.types];
+
+  if (!types.includes(PAGE_DRAG_TYPE)) {
+    return undefined;
+  }
+
+  const id = draggedPage(types);
+  const page = id === undefined ? undefined : notebook?.pages.find((one) => one.id === id);
+
+  if (page && (page.id === shown || page.region <= 0)) {
     return undefined;
   }
 
@@ -253,12 +325,55 @@ function cardDropOf(event: DragEvent<HTMLElement>, zoom: number | undefined): Ca
     top: Math.round(event.clientY - box.top - height / 2),
     width: Math.round(width),
     height: Math.round(height),
+    scale,
+    name: page?.title,
+    kind: page?.kind ?? 'whiteboard',
+    fill: notebook?.sections.find((section) => section.id === page?.section)?.colour ?? 0,
   };
 }
 
+// The layer of the blocks that calculate, drawn while one is typed or the project has some
+function BlockSlot({
+  engine,
+  hidden,
+  page = 0,
+  pages = [],
+}: {
+  engine: BoardEngine;
+  hidden: boolean;
+  page: number | undefined;
+  pages: readonly NotebookPage[] | undefined;
+}): ReactElement | null {
+  const { blocks } = engine;
+  const draft = useSyncExternalStore(blocks.subscribe, blocks.get);
+  const some = useSyncExternalStore(subscribeVariables, hasBlocks);
+  // A box selected alone may be given a title (docs/specs/formulas-for-people.md, item 47)
+  const box = useSyncExternalStore(engine.inspector.subscribe, () => {
+    const key = blocks.selected();
+    return key !== undefined && blocks.titleIn(key) !== undefined;
+  });
+
+  useEffect(() => {
+    blocks.loadedBy(blocksCode.load);
+  }, [blocks]);
+
+  return draft || some || box ? (
+    <blocksCode.Slot engine={engine} hidden={hidden} page={page} pages={pages} />
+  ) : null;
+}
+
+const subscribeVariables = (listener: () => void): (() => void) =>
+  boardVariables.subscribe(listener);
+const hasBlocks = (): boolean =>
+  boardVariables.all().some((line) => line.blocks !== undefined || line.watches !== undefined);
+
+// Whether the project has a number, a formula or a test, which an object may show or follow
+const hasNumbers = (): boolean =>
+  boardVariables.all().some(({ kind }) => kind === 'number' || kind === 'test');
+
 // The page's frame (docs/specs/notebook.md, Key functionality 6): the title bar, the ribbon (its
 // fixed tabs, and the selection's tab while something is selected), the notebook's lists, then
-// the page: the board, its header, the zoom menu, the hint of an empty board. The interface
+// the page: the board, the zoom menu, the hint of an empty board. The interface
 // hidden (docs/specs/zoom-menu.md) leaves the board and the zoom menu alone. The page's title
 // follows the board's. A control pressed gives the keyboard back to the board
 function Shell({
@@ -274,6 +389,16 @@ function Shell({
 }): ReactElement {
   const shell = useShell(engine);
   const inspector = useInspector(engine);
+  const prefabs = usePrefabs(engine);
+  const inHand = useInHand(engine);
+  const calculates = useSyncExternalStore(subscribeVariables, hasNumbers);
+  const sections = useSyncExternalStore(boardSections.subscribe, boardSections.get);
+  const calculations = useMemo(() => sections.filter(({ calculation }) => calculation), [sections]);
+  const linesInHand = useSyncExternalStore(engine?.blocks.subscribe ?? nothing, () =>
+    engine?.blocks.inHandWords(),
+  );
+  const inHandWords =
+    linesInHand ?? prefabs?.list?.prefabs.find(({ id }) => id === prefabs.placing)?.name;
   // The inspector shown beside the board, remembered (docs/specs/whiteboard-shell.md, item 1)
   const [inspectorShown, setInspectorShown] = useState(
     () => window.localStorage.getItem(INSPECTOR_KEY) !== 'hidden',
@@ -289,6 +414,10 @@ function Shell({
   );
   // The notebook's lists hidden to give the page the window (docs/specs/notebook.md, item 6)
   const [listsHidden, setListsHidden] = useState(false);
+  const simplified = useSimplified();
+  // The tree's search (docs/specs/layers-and-modes.md, item 16): how many times it was asked for
+  // since it was closed, so asking again selects its words; 0 while it is closed
+  const [searching, setSearching] = useState(0);
   // Insert's Image's file picker (docs/specs/ribbon-tools.md)
   // Its element is kept in state, not a ref: Ctrl+K's commands, made during the render, open it
   // once run, and React's rules forbid a ref anywhere a render's function may reach
@@ -298,6 +427,22 @@ function Shell({
   // What agents may do, and File › Agents' panel open (docs/specs/mcp.md)
   const [agents, setAgents] = useState<AgentsState | undefined>(undefined);
   const [agentsOpen, setAgentsOpen] = useState(false);
+  // No variables page to open: making one offered (docs/specs/variables-pages.md, item 15)
+  const [offerVariables, setOfferVariables] = useState(false);
+  const [openingExample, setOpeningExample] = useState(false);
+
+  useEffect(() => {
+    if (!openingExample) {
+      return undefined;
+    }
+
+    const timer = window.setTimeout(() => {
+      setOpeningExample(false);
+    }, OPENING_EXAMPLE_MS);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [openingExample]);
   const closeAgents = useCallback(() => {
     setAgentsOpen(false);
   }, []);
@@ -345,6 +490,11 @@ function Shell({
 
   // A command handed to the app; a recent project taken off the list, the list read again
   const command = (name: ProjectCommand, path?: string): void => {
+    // Made the first time, which takes a few seconds: said until the window loads it
+    if (name === 'example') {
+      setOpeningExample(true);
+    }
+
     void sendCommand?.(name, path)
       .then(async () => {
         if (name === 'forget' && loadProject) {
@@ -362,10 +512,94 @@ function Shell({
       .catch(() => undefined);
   };
   const page = shell?.notebook.pages.find((candidate) => candidate.id === shell.page);
+  // A variables page covers the board's area with its lines, its inspector in the inspector's place
+  const variablesPage = page?.kind === 'variables';
+  const projectKey = shell?.title ?? '';
+  // The variables page last used (docs/specs/variables-pages.md, items 15 and 16)
+  const lastVariables = shell
+    ? lastVariablesPage(shell.notebook, keptVariablesPage(projectKey))
+    : undefined;
+
+  // The whiteboard shown last, where the lines of a variables page are put
+  const lastBoard = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    if (page && isVariablesPage(page)) {
+      keepVariablesPage(projectKey, page.id);
+    } else if (page) {
+      lastBoard.current = page.id;
+    }
+  }, [page, projectKey]);
+
+  // The variables page's code loaded while the board is idle, when the project has one
+  const hasVariables = lastVariables !== undefined;
+
+  useEffect(() => {
+    // Not in a test's document without idle callbacks
+    if (!hasVariables || typeof requestIdleCallback !== 'function') {
+      return undefined;
+    }
+
+    const idle = requestIdleCallback(
+      () => {
+        void variablesCode.load();
+      },
+      { timeout: 4000 },
+    );
+    return () => {
+      cancelIdleCallback(idle);
+    };
+  }, [hasVariables]);
+
+  // The inspector's "All variables…": the variables page last used opened, or making one offered
+  const openVariables = useCallback(() => {
+    if (lastVariables) {
+      engine?.notebook.openPage(lastVariables.id);
+    } else {
+      setOfferVariables(true);
+    }
+  }, [engine, lastVariables]);
+  const makeVariablesPage = (): void => {
+    setOfferVariables(false);
+    const first = shell?.notebook.sections[0];
+
+    if (first) {
+      engine?.notebook.addPage(first.id, undefined, {
+        kind: 'variables',
+        title: 'Variables',
+        first: true,
+      });
+    }
+  };
+  // The page's own colours and text styles, for the inspector's pickers and Text section
+  // (docs/specs/page-settings.md)
+  const design = useMemo<PageDesign>(
+    () => ({
+      title: page?.title ?? '',
+      colours: page?.colours ?? [],
+      textStyles: page?.textStyles ?? [],
+      applyTextStyle: (style) => {
+        engine?.applyTextStyle(style);
+      },
+      page: page?.id,
+      variables: engine?.variables,
+      watch: engine?.onObjects,
+      openVariables,
+      variablesPages: shell ? variablesPages(shell.notebook) : [],
+      lastVariables: lastVariables?.id,
+    }),
+    [page, engine, openVariables, shell, lastVariables],
+  );
+  // What floats on a dark page without a ground of its own is written in white
+  const dark = page?.background ? isDark(page.background >>> 8) : false;
   const hidden = shell?.uiHidden ?? false;
   // The Pencil has no selection's tab: its pens are in Home (docs/specs/ribbon-unified.md, item 7)
   const tabOfSelection = inspector ? selectionTab(inspector) : undefined;
   const contextual = tabOfSelection === 'Pen' ? undefined : tabOfSelection;
+  // Insert (docs/specs/icon-sets.md) shows the inspector while it is open, even one hidden, which
+  // is hidden again on its close: the panel's being shown is not remembered for it
+  const inserting = shell !== undefined && shell.library !== 'closed';
+  const panelShown = inspectorShown || inserting;
 
   useEffect(() => {
     if (shell) {
@@ -376,36 +610,62 @@ function Shell({
     }
   }, [shell, page]);
 
-  // The inspector's and the palette's code fetched once the board is shown, so Ctrl+K's first
-  // letters reach its field rather than the board's tool keys
+  // The inspector's, the palette's and the search's code fetched once the board is shown, so the
+  // first letters after Ctrl+K or Ctrl+F reach their field rather than the board's tool keys
   useEffect(() => {
     if (engine) {
-      void import('../ui/shell/command-palette.js');
+      void palette.load();
       void import('../ui/shell/inspector-panel.js');
-      void import('../ui/shell/selection-bar.js');
       void import('../ui/shell/context-menu.js');
+      void treeSearch.load();
+      void loadProjectMenu();
+      void cardDropTile.load();
     }
   }, [engine]);
 
-  // Ctrl+K and Ctrl+F open the palette, Ctrl+I shows the inspector, Ctrl+Shift+\\ the tree; Alt+Left and
-  // Alt+Right go Back and Forward, Ctrl+Alt+N adds a subpage under the page shown
+  // Ctrl+K opens the palette, Ctrl+F the tree's search, Ctrl+I shows the inspector, Ctrl+Shift+\\
+  // the tree; Ctrl+Shift+A goes from Simplified to Advanced and back; Alt+Left and Alt+Right go Back
+  // and Forward, Ctrl+Alt+N adds a subpage under the page shown
+  const openSearch = useCallback(() => {
+    setListsHidden(false);
+    setSearching((times) => times + 1);
+  }, []);
+  // The tree hidden or shown: its search does not outlive it
+  const toggleTree = useCallback(() => {
+    setSearching(0);
+    setListsHidden((was) => !was);
+  }, []);
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
       const key = event.key.toLowerCase();
 
-      if (event.ctrlKey && !event.altKey && !event.shiftKey && (key === 'k' || key === 'f')) {
+      if (event.ctrlKey && !event.altKey && !event.shiftKey && key === 'k') {
         event.preventDefault();
         setPaletteOpen(true);
+      } else if (event.ctrlKey && !event.altKey && !event.shiftKey && key === 'f') {
+        event.preventDefault();
+        openSearch();
+      } else if (event.ctrlKey && event.shiftKey && !event.altKey && key === 'a') {
+        event.preventDefault();
+        toggleMode();
       } else if (event.ctrlKey && !event.altKey && !event.shiftKey && key === 'i') {
         if (isTyping(event.target)) {
           return;
         }
 
         event.preventDefault();
-        setInspectorShown((was) => !was);
+
+        // The panel shown only for Insert: hidden again with it
+        if (engine && engine.shell.get().library !== 'closed') {
+          engine.closeLibrary();
+          setInspectorShown(false);
+        } else {
+          setInspectorShown((was) => !was);
+        }
       } else if (event.ctrlKey && event.shiftKey && !event.altKey && event.code === 'Backslash') {
         event.preventDefault();
-        setListsHidden((was) => !was);
+        toggleTree();
       } else if (event.altKey && !event.ctrlKey && event.key === 'ArrowLeft') {
         event.preventDefault();
         engine?.notebook.back();
@@ -427,6 +687,75 @@ function Shell({
 
     return () => {
       window.removeEventListener('keydown', onKey);
+    };
+  }, [engine, openSearch, toggleTree]);
+
+  // Ctrl+Z and Ctrl+Y while the keyboard is in a panel (a picker, a menu, a field just applied): the
+  // board's, as over the board itself. A text being typed keeps the browser's own undo: a field is
+  // being typed in from its first letter to Enter or to its being left. Heard before the fields, which
+  // keep their keys from the board
+  useEffect(() => {
+    if (!engine) {
+      return undefined;
+    }
+
+    let typedIn: EventTarget | null = null;
+    const onInput = (event: Event): void => {
+      // A slider or a box ticked writes no text: the browser has nothing of it to undo
+      const { target } = event;
+      const ticked =
+        target instanceof HTMLInputElement &&
+        ['range', 'checkbox', 'radio', 'color'].includes(target.type);
+      typedIn = ticked ? null : target;
+    };
+    const onLeave = (): void => {
+      typedIn = null;
+    };
+    const onUndo = (event: KeyboardEvent): void => {
+      if (event.key === 'Enter') {
+        typedIn = null;
+        return;
+      }
+
+      const key = event.key.toLowerCase();
+
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || (key !== 'z' && key !== 'y')) {
+        return;
+      }
+
+      const { target } = event;
+
+      if (
+        !(target instanceof HTMLElement) ||
+        target instanceof HTMLCanvasElement ||
+        target instanceof HTMLTextAreaElement ||
+        target.isContentEditable ||
+        target === typedIn ||
+        // A variables page's grid asks for it itself, after what Escape just gave up
+        target.dataset['ownUndo'] !== undefined ||
+        engine.play.get().playing
+      ) {
+        return;
+      }
+
+      event.preventDefault();
+      event.stopPropagation();
+
+      if (key === 'z' && !event.shiftKey) {
+        engine.undo();
+      } else {
+        engine.redo();
+      }
+    };
+
+    window.addEventListener('input', onInput, true);
+    window.addEventListener('focusout', onLeave, true);
+    window.addEventListener('keydown', onUndo, true);
+
+    return () => {
+      window.removeEventListener('input', onInput, true);
+      window.removeEventListener('focusout', onLeave, true);
+      window.removeEventListener('keydown', onUndo, true);
     };
   }, [engine]);
 
@@ -517,7 +846,10 @@ function Shell({
 
         return;
       case 'toggleLists':
-        setListsHidden(!listsHidden);
+        toggleTree();
+        break;
+      case 'toggleMode':
+        toggleMode();
         break;
       case 'back':
         engine.notebook.back();
@@ -580,36 +912,47 @@ function Shell({
     engine.focus();
   };
 
-  // A text found by Ctrl+K: its page opened on it
+  // What Ctrl+K or the tree's search found: its page opened on it
   const pickFound = (pick: Found): void => {
-    engine?.notebook.find(pick.page, pick.box, pick.brick);
+    engine?.notebook.find(pick.page, pick.box, pick.object);
   };
-  // Ctrl+K's commands: every command of a whiteboard, the tools and the actions of the table
-  // the ribbon was drawn from, and the project's (docs/specs/whiteboard-shell.md, item 8)
-  const paletteCommands = (on: BoardEngine): PaletteCommand[] =>
-    [...FIXED, ...RIBBON_COMMANDS, ...recentCommands(project?.recent ?? [])]
-      .filter((one) => one.needs !== 'desktop' || project?.desktop === true)
-      .map((one) => {
-        const named = /^(.*?) \(([^)]+)\)$/u.exec(one.label);
-
-        return {
-          id: one.id,
-          label: named?.[1] ?? one.label,
-          ...(named?.[2] === undefined ? {} : { keys: named[2] }),
-          enabled: one.needs !== 'selection' || on.shell.get().hasSelection,
-          run: () => {
-            if (one.tool) {
-              chooseTool(one.tool);
-            } else if (one.action) {
-              run(one.action, one);
-            }
-          },
-        };
-      });
+  // The inspector hidden or shown, from its header or from the top bar
+  const toggleInspector = (): void => {
+    if (engine && inserting) {
+      engine.closeLibrary();
+      setInspectorShown(false);
+    } else {
+      setInspectorShown(!inspectorShown);
+    }
+  };
+  // A command picked in Ctrl+K's palette
+  const runCommand = (one: RibbonCommand): void => {
+    if (one.tool) {
+      chooseTool(one.tool);
+    } else if (one.action) {
+      run(one.action, one);
+    }
+  };
   // The inspector's presses (the same as the ribbon's selection tab had)
   const inspectorActions = (on: BoardEngine): InspectorActions => ({
     onEdit: (property, value) => {
       on.edit(property, value);
+      keyboardBack();
+    },
+    onEditEach: (property, of) => {
+      on.editEach(property, of);
+      keyboardBack();
+    },
+    onStyle: (change) => {
+      on.restyle(change);
+
+      // A gradient's stop or a list's grip moved by the arrows keeps them
+      if (!(document.activeElement instanceof HTMLButtonElement)) {
+        keyboardBack();
+      }
+    },
+    onPainted: (edit) => {
+      on.editPainted(edit);
       keyboardBack();
     },
     onMoveToPage: () => {
@@ -624,8 +967,23 @@ function Shell({
       on.originalProportions();
       keyboardBack();
     },
+    onPictureFill: (file) => {
+      on.fillWithPicture(file);
+      keyboardBack();
+    },
+    onCrop: () => {
+      on.cropPicture();
+    },
     onReplaceIcon: () => {
       on.openLibrary('replace');
+    },
+    onAlign: (edge) => {
+      on.align(edge);
+      keyboardBack();
+    },
+    onDistribute: (axis) => {
+      on.distribute(axis);
+      keyboardBack();
     },
     onPortal: (action) => {
       on.portalAction(action);
@@ -702,25 +1060,33 @@ function Shell({
             onAgents={() => {
               setAgentsOpen(!agentsOpen);
             }}
-            onSearch={() => {
-              setPaletteOpen(true);
+            onHide={toggleTree}
+            searching={searching}
+            onSearch={openSearch}
+            onSearchClose={() => {
+              setSearching(0);
+              engine.focus();
             }}
+            onPick={pickFound}
+            layers={
+              simplified ? undefined : (
+                <layers.Slot engine={engine} page={shell.page} saves={shell.saves} />
+              )
+            }
           />
         )}
         <div className="shell-main">
           {!hidden && engine && shell && (
             <TopBar
-              folder={
-                shell.notebook.sections.find((section) => section.id === page?.section)?.name ?? ''
-              }
-              title={page?.title ?? ''}
+              {...pagePath(shell.notebook, shell.page)}
+              onOpenPage={(id) => {
+                engine.notebook.openPage(id);
+              }}
               treeShown={!listsHidden}
-              inspectorShown={inspectorShown}
+              inspectorShown={panelShown}
               canBack={shell.canBack}
               canForward={shell.canForward}
-              onTree={() => {
-                setListsHidden(!listsHidden);
-              }}
+              onTree={toggleTree}
               onBack={() => {
                 run('back');
               }}
@@ -733,160 +1099,323 @@ function Shell({
               onRedo={() => {
                 run('redo');
               }}
-              onInspector={() => {
-                setInspectorShown(!inspectorShown);
-              }}
+              onInspector={toggleInspector}
+              onPlay={
+                simplified || panelShown
+                  ? undefined
+                  : () => {
+                      engine.play.start();
+                    }
+              }
             />
           )}
-          <div className="shell-row">
-            <div className="board-area">
-              {!hidden && agentsOpen && (
+          <div className="board-area" data-dark={dark || undefined}>
+            {!hidden && agentsOpen && (
+              <Suspense fallback={null}>
                 <AgentsPanel state={agents} onState={setAgents} onClose={closeAgents} />
-              )}
-              <div
-                ref={host}
-                className="board-host"
-                data-testid="board-host"
-                onDragOver={(event) => {
-                  setCardDrop(cardDropOf(event, shell?.zoom));
-                }}
-                onDragLeave={(event) => {
-                  if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-                    setCardDrop(undefined);
-                  }
-                }}
-                onDrop={() => {
+              </Suspense>
+            )}
+            {!hidden && offerVariables && (
+              <div className="board-notice board-offer" role="alertdialog" aria-label="Variables">
+                <span>This project has no variables page yet.</span>
+                <button type="button" onClick={makeVariablesPage}>
+                  Make one
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOfferVariables(false);
+                    engine?.focus();
+                  }}
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+            <div
+              ref={host}
+              className="board-host"
+              data-testid="board-host"
+              onDragOver={(event) => {
+                setCardDrop(cardDropOf(event, shell?.zoom, shell?.notebook, shell?.page));
+              }}
+              onDragLeave={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
                   setCardDrop(undefined);
+                }
+              }}
+              onDrop={() => {
+                setCardDrop(undefined);
+              }}
+            />
+            {engine && shell && page && variablesPage && !hidden && (
+              <variablesCode.Slot
+                key={page.id}
+                page={page}
+                pages={shell.notebook.pages}
+                actions={engine.lines}
+                onUndo={engine.undo}
+                onRedo={engine.redo}
+                onGoLine={(id) => {
+                  engine.blocks.go(id);
+                }}
+                hand={{
+                  section: inHand,
+                  take: (section) => {
+                    engine.prefabs.startPlacing(undefined);
+                    engine.blocks.startPlacing(section);
+                  },
+                  takeLines: (lines, move) => {
+                    const boards = shell.notebook.pages.filter((one) => !isVariablesPage(one));
+                    const board = boards.find(({ id }) => id === lastBoard.current) ?? boards[0];
+
+                    if (board) {
+                      engine.prefabs.startPlacing(undefined);
+                      engine.blocks.startTaking(lines, move);
+                      engine.notebook.openPage(board.id);
+                    }
+                  },
+                }}
+                prefabs={{
+                  list: prefabs?.list,
+                  placing: prefabs?.placing,
+                  onGo: (prefab) => {
+                    engine.prefabs.goTo(prefab);
+                  },
+                  onPlace: (prefab) => {
+                    engine.blocks.startPlacing(undefined);
+                    engine.prefabs.startPlacing(prefab);
+                  },
+                }}
+                onSelectUses={(uses) => {
+                  // Their page opened, the view flown to them and they selected there
+                  engine.notebook.find(uses.page, uses.box, uses.bricks.map(keyOf));
                 }}
               />
-              {/* A page of the lists over the board: its card, dashed, where it would land */}
-              {cardDrop && (
-                <div aria-hidden="true" className="card-drop" style={cardDrop}>
-                  <span>Drop: a card of the page here</span>
-                </div>
-              )}
-              {engine && shell && !hidden && (
-                <PageHeader
-                  title={page?.title ?? ''}
-                  created={page?.created ?? ''}
-                  onRename={(title) => {
-                    // The title kept: the keyboard back to the board, its tools' letters with it
-                    const renamed = engine.notebook.renamePage(shell.page, title);
-                    engine.focus();
-                    return renamed;
+            )}
+            {/* A page of the lists over the board: its card's tile where it would land */}
+            {cardDrop && <cardDropTile.Slot drop={cardDrop} />}
+            {/* Play's bar (docs/specs/variables-and-prefabs.md, item 34) */}
+            {engine && <PlayBar play={engine.play} />}
+            {/* The blocks that calculate (docs/specs/formulas.md, step 3): none over a
+                variables page, whose engine sleeps, so that no loop follows the board's view there */}
+            {engine && (
+              <BlockSlot
+                engine={engine}
+                hidden={hidden || variablesPage}
+                page={shell?.page}
+                pages={shell?.notebook.pages}
+              />
+            )}
+            {engine && shell && (
+              <ZoomMenu
+                zoom={shell.zoom}
+                hand={shell.tool === 'hand'}
+                hasSelection={shell.hasSelection}
+                uiHidden={shell.uiHidden}
+                onStep={(direction) => {
+                  engine.zoomBy(direction > 0 ? ZOOM_STEP : 1 / ZOOM_STEP);
+                }}
+                onZoomTo={engine.zoomTo}
+                onHand={() => {
+                  engine.setTool(shell.tool === 'hand' ? 'select' : 'hand');
+                }}
+                onFitAll={engine.fitAll}
+                onFitSelection={engine.zoomToSelection}
+                onToggleUi={() => {
+                  engine.setUiHidden(!shell.uiHidden);
+                }}
+                onDone={engine.focus}
+              />
+            )}
+            {/* Part of the board the page cannot read: said, rather than left blurred */}
+            {shell?.unreadable && (
+              <div className="board-banner" role="alert">
+                <span>
+                  Part of the board could not be read. Reload the page; if it stays, the app and the
+                  server are not the same version.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    window.location.reload();
                   }}
-                />
-              )}
-              {/* The icon library (docs/specs/icon-library.md; selection-tab.md, revision 3, item 7):
-              a pick placed at the view's centre, or replacing the icon selected, the panel left
-              open for the next */}
-              {engine && shell && !hidden && shell.library !== 'closed' && (
-                <IconLibrary
-                  title={shell.library === 'replace' ? 'Replace icon' : 'Icon library'}
-                  verb={shell.library === 'replace' ? 'Replace' : 'Place'}
-                  onPick={(name) => {
-                    if (shell.library === 'replace') {
-                      engine.replaceIcon(name);
-                    } else {
-                      engine.placeIcon(name);
-                    }
-                  }}
-                  onClose={() => {
-                    engine.closeLibrary();
-                    engine.focus();
-                  }}
-                />
-              )}
-              {engine && shell && (
-                <ZoomMenu
-                  zoom={shell.zoom}
-                  hand={shell.tool === 'hand'}
-                  hasSelection={shell.hasSelection}
-                  uiHidden={shell.uiHidden}
-                  onStep={(direction) => {
-                    engine.zoomBy(direction > 0 ? ZOOM_STEP : 1 / ZOOM_STEP);
-                  }}
-                  onZoomTo={engine.zoomTo}
-                  onHand={() => {
-                    engine.setTool(shell.tool === 'hand' ? 'select' : 'hand');
-                  }}
-                  onFitAll={engine.fitAll}
-                  onFitSelection={engine.zoomToSelection}
-                  onToggleUi={() => {
-                    engine.setUiHidden(!shell.uiHidden);
-                  }}
-                  onDone={engine.focus}
-                />
-              )}
-              {/* Part of the board the page cannot read: said, rather than left blurred */}
-              {shell?.unreadable && (
-                <div className="board-banner" role="alert">
-                  <span>
-                    Part of the board could not be read. Reload the page; if it stays, the app and
-                    the server are not the same version.
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      window.location.reload();
-                    }}
-                  >
-                    Reload
-                  </button>
-                </div>
-              )}
-              {shell?.empty && !hidden && (
-                <p className="empty-hint">
-                  An empty whiteboard. Draw with the tools below, paste an image or a text, or press
-                  + to insert a picture, an icon or a page card.
-                </p>
-              )}
-              {engine && shell && !hidden && (
-                <>
+                >
+                  Reload
+                </button>
+              </div>
+            )}
+            {shell?.empty && !hidden && !variablesPage && (
+              <p className="empty-hint">
+                An empty whiteboard. Draw with the tools below, paste an image or a text, or press +
+                to insert a picture, an icon or a page card.
+              </p>
+            )}
+            {engine && shell && !hidden && !variablesPage && (
+              <>
+                <PageDesignContext value={design}>
                   <ToolBar
                     tool={shell.tool}
                     settings={toolSettings ?? engine.toolSettings.get()}
                     onSetting={engine.setToolSetting}
                     onDone={engine.focus}
                   />
-                  <Dock
-                    tool={shell.tool}
-                    shape={(toolSettings ?? engine.toolSettings.get()).shapes.shape}
-                    onTool={chooseTool}
-                    onImage={() => {
-                      run('image');
-                    }}
-                    onIcons={() => {
-                      run('library');
-                    }}
-                    onDone={engine.focus}
-                  />
-                  <Suspense fallback={null}>
-                    <SelectionBar
-                      engine={engine}
-                      state={inspector ?? undefined}
-                      textEditing={shell.textEditing ?? false}
-                    />
-                  </Suspense>
-                </>
-              )}
-              {engine && shell?.contextMenu && !hidden && (
-                <Suspense fallback={null}>
-                  <ContextMenu
-                    engine={engine}
-                    at={shell.contextMenu}
-                    state={inspector ?? undefined}
-                  />
-                </Suspense>
-              )}
-              {children}
-            </div>
-            {/* The inspector (docs/specs/whiteboard-shell.md, item 5), loaded on first use */}
-            {engine && shell && !hidden && inspectorShown && (
+                </PageDesignContext>
+                <Dock
+                  tool={shell.tool}
+                  shape={(toolSettings ?? engine.toolSettings.get()).shapes.shape}
+                  onTool={chooseTool}
+                  onImage={() => {
+                    run('image');
+                  }}
+                  onIcons={() => {
+                    engine.openLibrary('add');
+                  }}
+                  onDone={engine.focus}
+                />
+              </>
+            )}
+            {engine && shell?.contextMenu && !hidden && (
               <Suspense fallback={null}>
+                <ContextMenu
+                  engine={engine}
+                  at={shell.contextMenu}
+                  state={inspector ?? undefined}
+                  rulers={shell.rulers}
+                />
+              </Suspense>
+            )}
+            {/* What a press places, taken in hand on a variables page */}
+            {inHandWords !== undefined && !variablesPage && !inserting && (
+              <p className="board-notice" role="status">
+                {inHandWords} in hand: press where it goes. Escape puts it down.
+              </p>
+            )}
+            {openingExample && (
+              <p className="board-notice" role="status">
+                Opening the example…
+              </p>
+            )}
+            {prefabs?.notice !== undefined && (
+              <p className="board-notice" role="status">
+                {prefabs.notice}
+              </p>
+            )}
+            {children}
+          </div>
+        </div>
+        {/* The inspector (docs/specs/whiteboard-shell.md, item 5), loaded on first use; Insert
+            (docs/specs/icon-sets.md) shown in it while icons are inserted, kept as they are placed
+            and selected, so its tab and search stay */}
+        {engine && shell && !hidden && panelShown && !variablesPage && (
+          <Suspense fallback={null}>
+            <PageDesignContext value={design}>
+              <PlayContext value={engine.play}>
                 <InspectorPanel
-                  key={contextual}
+                  key={inserting ? 'insert' : contextual}
+                  pageSettings={
+                    page && (
+                      <PageSettingsSections
+                        key={page.id}
+                        settings={settingsOf(page)}
+                        set={(settings) => {
+                          engine.notebook.setSettings(page.id, settings);
+                        }}
+                        agents={agents?.mode}
+                        onAgents={() => {
+                          setAgentsOpen(!agentsOpen);
+                        }}
+                        colours={<ColoursSection />}
+                      />
+                    )
+                  }
+                  insert={
+                    inserting
+                      ? {
+                          mode: shell.library === 'replace' ? 'replace' : 'add',
+                          onPick: (name) => {
+                            if (shell.library === 'replace') {
+                              engine.replaceIcon(name);
+                            } else {
+                              engine.placeIcon(name);
+                            }
+                          },
+                          onBack: () => {
+                            engine.prefabs.startPlacing(undefined);
+                            engine.blocks.startPlacing(undefined);
+                            engine.closeLibrary();
+                            engine.focus();
+                          },
+                          prefabs: {
+                            list: prefabs?.list,
+                            placing: prefabs?.placing,
+                            onPick: (prefab) => {
+                              engine.blocks.startPlacing(undefined);
+                              engine.prefabs.startPlacing(prefab);
+                            },
+                            calculations: {
+                              list: calculations,
+                              placing: inHand?.id,
+                              onPick: (section) => {
+                                engine.prefabs.startPlacing(undefined);
+                                engine.blocks.startPlacing(section);
+                              },
+                            },
+                          },
+                        }
+                      : undefined
+                  }
+                  prefab={
+                    prefabs?.info && prefabs.info.role !== 'none'
+                      ? {
+                          info: prefabs.info,
+                          onGoToOriginal: () => {
+                            engine.prefabs.goToOriginal();
+                          },
+                          onGiveBack: (field) => {
+                            engine.prefabs.giveBack(field);
+                          },
+                          onPush: () => {
+                            void engine.prefabs.push();
+                          },
+                          onDetach: () => {
+                            void engine.prefabs.detach();
+                          },
+                          onVariant: (property, value) => {
+                            void engine.prefabs.chooseVariant(property, value);
+                          },
+                          onChange: (prefab, change) => {
+                            void engine.prefabs.change(prefab, change);
+                          },
+                          onAddVariant: () => {
+                            void engine.prefabs.addVariant();
+                          },
+                        }
+                      : undefined
+                  }
+                  onHide={toggleInspector}
+                  hiddenCount={shell.hidden}
+                  onShowHidden={() => {
+                    engine.showHidden();
+                    engine.focus();
+                  }}
                   selection={inspector}
+                  selectionColours={<ColoursSection selection />}
+                  formula={
+                    // Waited for alone: the inspector stays, and the board beside it with it
+                    (calculates || engine.blocks.selected() !== undefined) && (
+                      <Suspense fallback={null}>
+                        <FormulaSection
+                          desk={engine.blocks}
+                          pages={shell.notebook.pages}
+                          page={shell.page}
+                          onUses={(uses) => {
+                            engine.notebook.find(uses.page, uses.box, uses.bricks.map(keyOf));
+                          }}
+                        />
+                      </Suspense>
+                    )
+                  }
                   page={page}
                   notebook={shell.notebook}
                   onFrame={(frame) => {
@@ -897,31 +1426,32 @@ function Shell({
                   }}
                   {...inspectorActions(engine)}
                 />
-              </Suspense>
-            )}
-          </div>
-        </div>
+              </PlayContext>
+            </PageDesignContext>
+          </Suspense>
+        )}
       </div>
       {/* Ctrl+K (docs/specs/whiteboard-shell.md, item 8), loaded on first use */}
       {engine && shell && paletteOpen && (
-        <Suspense fallback={null}>
-          <CommandPalette
-            notebook={shell.notebook}
-            page={shell.page}
-            commands={paletteCommands(engine)}
-            pageTitle={(id) =>
-              shell.notebook.pages.find((candidate) => candidate.id === id)?.title ?? ''
-            }
-            onOpenPage={(id) => {
-              engine.notebook.openPage(id);
-            }}
-            onPick={pickFound}
-            onClose={() => {
-              setPaletteOpen(false);
-              engine.focus();
-            }}
-          />
-        </Suspense>
+        <palette.Slot
+          notebook={shell.notebook}
+          page={shell.page}
+          recent={project?.recent ?? []}
+          desktop={project?.desktop === true}
+          selected={shell.hasSelection}
+          onCommand={runCommand}
+          pageTitle={(id) =>
+            shell.notebook.pages.find((candidate) => candidate.id === id)?.title ?? ''
+          }
+          onOpenPage={(id) => {
+            engine.notebook.openPage(id);
+          }}
+          onPick={pickFound}
+          onClose={() => {
+            setPaletteOpen(false);
+            engine.focus();
+          }}
+        />
       )}
     </main>
   );

@@ -7,6 +7,8 @@
 // - a brick moved: the label stays at the middle of the new route;
 // - the label dragged slides along the route, the route kept; an undo puts it back;
 // - the inspector's XL sizes the label; an undo gives it back its size;
+// - a width, dots and a label's size of its own typed in the inspector
+//   (docs/specs/arrow-free-values.md): drawn, picked on its whole width, kept after a reload;
 // - the arrow duplicated with its bricks keeps its label.
 // Each test makes its own bricks and arrow, and deletes them at its end.
 import { expect, test, type Locator, type Page } from '@playwright/test';
@@ -21,7 +23,7 @@ import {
   type Place,
   type Screen,
 } from '../support/test-bricks.js';
-import { section } from '../support/ribbon.js';
+import { pickPreset, section, typeInto } from '../support/ribbon.js';
 
 // The arrows' ink (BRICK_BORDER_COLOR)
 const INK = rgb(0x3b4250);
@@ -39,6 +41,10 @@ interface LabelRow {
   id: number;
   text: string;
   text_size: number;
+  text_px: number;
+  line_width: number;
+  // The column `dashed` under another name, as `query` reads that one as a boolean: 2 is dotted
+  dash: number;
   label_at: number;
   end_x: number;
   end_y: number;
@@ -46,7 +52,10 @@ interface LabelRow {
 
 // The arrows saved, in their order, with their labels
 const arrows = (): Promise<LabelRow[]> =>
-  query<LabelRow>('SELECT id, text, text_size, label_at, end_x, end_y FROM arrow ORDER BY id', []);
+  query<LabelRow>(
+    'SELECT id, text, text_size, text_px, line_width, dashed AS dash, label_at, end_x, end_y FROM arrow ORDER BY id',
+    [],
+  );
 
 // The labels the browser draws
 const labels = (page: Page): Locator => page.locator('.arrow-label');
@@ -292,7 +301,7 @@ test('sizes the label from the inspector, and an undo gives its size back', asyn
     const small = (await label.boundingBox())?.width ?? 0;
     const centre = await centreOf(label);
     await page.mouse.click(centre.x, centre.y);
-    await (await section(page, 'Text')).getByRole('button', { name: 'XL' }).click();
+    await pickPreset(page, 'Label size', 'XL');
     await savedChanges(page);
 
     await expect.poll(async () => (await arrows())[0]?.text_size).toBe(3);
@@ -303,6 +312,54 @@ test('sizes the label from the inspector, and an undo gives its size back', asyn
     await page.keyboard.press('Control+z');
     await savedChanges(page);
     await expect.poll(async () => (await arrows())[0]?.text_size).toBe(1);
+  } finally {
+    await cleanUp(page, ids);
+  }
+});
+
+test('sets any width, dots and any label size from the inspector, kept after a reload', async ({
+  page,
+}) => {
+  const { corner, ids, at } = await linked(page, 'Libre', 'HTTPS');
+
+  try {
+    const label = labels(page).filter({ hasText: 'HTTPS' });
+    await expect(label).toHaveCount(1);
+    // The label's font size in board units (the layer scaled by the view)
+    const fontSize = () => label.evaluate((element) => element.style.fontSize);
+    const centre = await centreOf(label);
+    await page.mouse.click(centre.x, centre.y);
+    await typeInto(page, 'Stroke width', '12');
+    await typeInto(page, 'Label size', '10');
+    await savedChanges(page);
+
+    // docs/specs/arrow-free-values.md: saved as typed, the label at its own size
+    await expect
+      .poll(async () => (await arrows())[0])
+      .toMatchObject({ line_width: 24, text_px: 10, dash: 0 });
+    await expect.poll(fontSize).toBe('10px');
+    // Unselected: ink 5 units off the line's middle, none 12 off it
+    const empty = at(MIDDLE.x, -120);
+    await page.mouse.click(empty.x, empty.y);
+    await expect.poll(() => inked(page, at(A.width + 40, MIDDLE.y + 5))).toBe(true);
+    expect(await inked(page, at(A.width + 40, MIDDLE.y + 12))).toBe(false);
+
+    // Picked on its width, away from its middle, then dotted
+    const edge = at(A.width + 40, MIDDLE.y + 5);
+    await page.mouse.click(edge.x, edge.y);
+    await (await section(page, 'Stroke style')).getByRole('button', { name: 'Dotted' }).click();
+    await savedChanges(page);
+    await expect.poll(async () => (await arrows())[0]?.dash).toBe(2);
+
+    await centreOn(page, corner.x + MIDDLE.x, corner.y + MIDDLE.y);
+    await arrowsLoaded(page);
+    await expect(label).toHaveCount(1);
+    expect(await fontSize()).toBe('10px');
+    const again = await centreOf(label);
+    await page.mouse.click(again.x, again.y);
+    await expect(
+      (await section(page, 'Stroke style')).getByRole('button', { name: 'Dotted' }),
+    ).toHaveAttribute('aria-pressed', 'true');
   } finally {
     await cleanUp(page, ids);
   }

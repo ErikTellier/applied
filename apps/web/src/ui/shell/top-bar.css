@@ -1,11 +1,13 @@
-/* The shell's top bar (docs/specs/whiteboard-shell.md, Key functionality 1): 44 px, white, a thin
-   line under it, grey icon buttons, the page's path in the middle. */
+/* The shell's top bar (docs/specs/whiteboard-shell.md, Key functionality 1): 52 px, as high
+   as the two panels' headers beside it (docs/specs/layers-and-modes.md, item 8), white, a thin line
+   under it, grey icon buttons, the page's path in the middle. When the path is too long, the pages
+   between its ends fold into "…" (docs/specs/top-bar-path.md). */
 .top-bar {
   display: flex;
-  flex: 0 0 44px;
+  flex: 0 0 52px;
   align-items: center;
   gap: 2px;
-  height: 44px;
+  height: 52px;
   padding: 0 10px;
   box-sizing: border-box;
   border-bottom: 1px solid #eceef1;
@@ -50,19 +52,81 @@
   background: #e3e5e8;
 }
 
+/* The path: each name kept whole while pages above are left to fold into "…", so the path's own
+   box overflows and says it does not fit (top-bar.tsx, PagePath); once all that can fold is
+   folded ("tight"), the names shrink to an ellipsis, the page shown last of all */
 .top-bar-path {
   display: flex;
   align-items: center;
   min-width: 0;
   margin-left: 8px;
+  overflow: hidden;
   white-space: nowrap;
 }
 
+.top-bar-path > * {
+  flex: 0 0 auto;
+}
+
 .top-bar-folder {
+  min-width: 24px;
+  overflow: hidden;
   color: #5b6270;
+  text-overflow: ellipsis;
+}
+
+.top-bar-crumb {
+  display: flex;
+  align-items: center;
+  min-width: 36px;
+}
+
+.top-bar-path-tight > .top-bar-folder,
+.top-bar-path-tight > .top-bar-crumb {
+  flex-shrink: 1;
+}
+
+.top-bar-path-tight > .top-bar-title {
+  flex-shrink: 0.2;
+  min-width: 40px;
+}
+
+.top-bar-ancestor,
+.top-bar-more {
+  min-width: 0;
+  max-width: 180px;
+  padding: 2px 4px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: #5b6270;
+  font: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* "…": the pages folded, a grey key on light grey that lists them */
+.top-bar-more {
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: #f1f3f5;
+}
+
+.top-bar-crumb-folded {
+  min-width: auto;
+}
+
+.top-bar-ancestor:hover,
+.top-bar-more:hover,
+.top-bar-more[aria-expanded='true'] {
+  background: #e8eaee;
+  color: #1d2128;
 }
 
 .top-bar-slash {
+  flex: 0 0 auto;
   margin: 0 6px;
   color: #b6bbc4;
 }

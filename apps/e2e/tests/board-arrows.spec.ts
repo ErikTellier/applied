@@ -385,7 +385,8 @@ test('selects an arrow clicked on its line, and deletes it', async ({ page }) =>
     await page.keyboard.press('Delete');
     await savedChanges(page);
     await expect.poll(async () => (await arrows()).length).toBe(0);
-    expect(await inked(page, line, true)).toBe(false);
+    // Gone at the next frames drawn, which a busy PC may give late
+    await expect.poll(() => inked(page, line, true)).toBe(false);
   } finally {
     await cleanUp(page, [a, b]);
   }
@@ -490,7 +491,7 @@ test('shapes an arrow by the pill of its end segment, kept as its brick moves, u
     await page.mouse.up();
     await savedChanges(page);
     await expect.poll(bends).toEqual(shaped);
-    expect(await inked(page, at(230, -60), false, SELECTED)).toBe(true);
+    await expect.poll(() => inked(page, at(230, -60), false, SELECTED)).toBe(true);
 
     // Kept after a reload, drawn in the ink once unselected
     const reloaded = await centreOn(page, corner.x + 280, corner.y + 140);

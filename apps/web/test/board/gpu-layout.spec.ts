@@ -2,9 +2,12 @@
 // origin, its size, fill, colour and style as encoded, 20 bytes an instance, in the chunk's order;
 // a point inside each shape (docs/specs/diamond-and-colours.md).
 import {
+  borderHalves,
   allocateBricks,
+  packShadow,
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
+  SHAPE_NOTE,
   SHAPE_RECTANGLE,
   type Bricks,
 } from '@applied/contracts/brick';
@@ -18,12 +21,19 @@ import {
   styleOf,
 } from '@applied/contracts/chunk';
 import {
-  colorAt,
+  BORDER_OFFSET,
+  lineColorAt,
+  lineColorOf,
   FILL_OFFSET,
   holds,
   INSTANCE_BYTES,
   lookAt,
+  OWN_SHADOW_FLAG,
+  PICTURE_FLAG,
+  shadowAt,
   toGpuLayout,
+  angleAt,
+  borderHalvesAt,
 } from '../../src/board/gpu-layout.js';
 import { CORNERS_PILL, DEFAULT_LOOK, packLook } from '@applied/contracts/look';
 
@@ -65,12 +75,15 @@ const FLOATS = INSTANCE_BYTES / 4;
 function instances(buffer: ArrayBuffer): number[][] {
   const floats = new Float32Array(buffer);
   const bytes = new Uint8Array(buffer);
+  const shorts = new Uint16Array(buffer);
 
   return Array.from({ length: buffer.byteLength / INSTANCE_BYTES }, (_, i) => [
     ...floats.subarray(i * FLOATS, i * FLOATS + 4),
     ...bytes.subarray(i * INSTANCE_BYTES + FILL_OFFSET, i * INSTANCE_BYTES + FILL_OFFSET + 4),
-    // The angle, in turns (docs/specs/rotation.md)
-    floats[i * FLOATS + 5] ?? 0,
+    // The angle, in turns (docs/specs/rotation.md), then the border's width in half units
+    // (docs/specs/free-values.md)
+    angleAt(shorts, i),
+    borderHalvesAt(bytes, i),
   ]);
 }
 
@@ -108,10 +121,11 @@ describe('toGpuLayout', () => {
         letteringOf(1, 0, 0),
         styleOf(1, 0, 0),
         0,
+        3,
       ],
-      [0, 0, 40.03125, 2047, 7, 6, letteringOf(3, 0, 0), styleOf(2, 1, 0), 0],
+      [0, 0, 40.03125, 2047, 7, 6, letteringOf(3, 0, 0), styleOf(2, 1, 0), 0, 6],
     ]);
-    expect(colorAt(new Uint8Array(layout), 1)).toBe(6);
+    expect(lineColorAt(new Uint8Array(layout), 1)).toBe(6);
   });
 
   it('gives the values the chunk decodes to, for a whole chunk', () => {
@@ -144,6 +158,7 @@ describe('toGpuLayout', () => {
         letteringOf(decoded.textSize[i] ?? 0, 0, 0),
         styleOf(decoded.border[i] ?? 0, decoded.dashed[i] ?? 0, 0),
         (decoded.angle[i] ?? 0) / 65_536,
+        borderHalves(decoded.border[i] ?? 0, decoded.borderWidth[i] ?? 0),
       ]),
     );
   });
@@ -178,6 +193,54 @@ describe('toGpuLayout', () => {
     const shorts = new Uint16Array(toGpuLayout(decodeChunk(encode(0, 0, bricks))));
 
     expect([0, 1, 2].map((i) => lookAt(shorts, i))).toEqual([0, slanted, 0]);
+  });
+
+  it('carries each brick’s shadow in its last four bytes, 0 for none (docs/specs/figma-like-pocs.md)', () => {
+    const bricks = bricksOf([
+      [0, 0, 100, 60, 0, 0, 0, 0, 0],
+      [200, 0, 100, 60, 0, 0, 0, 0, 0],
+    ]);
+    const shadow = packShadow({ x: -4, y: 6, blur: 12, color: 200 });
+    bricks.shadow[1] = shadow;
+
+    const words = new Uint32Array(toGpuLayout(decodeChunk(encode(0, 0, bricks))));
+
+    expect([0, 1].map((i) => shadowAt(words, i))).toEqual([0, shadow]);
+    expect(INSTANCE_BYTES).toBe(32);
+  });
+
+  it('holds the line’s colour, a border’s own where it has one (docs/specs/stroke-colour.md)', () => {
+    const bricks = bricksOf([
+      [0, 0, 100, 60, 0, 1, 0, 0, 5],
+      [200, 0, 100, 60, 0, 1, 0, 0, 5],
+    ]);
+    bricks.strokeColor[1] = 0;
+    const bytes = new Uint8Array(toGpuLayout(decodeChunk(encode(0, 0, bricks))));
+
+    expect([0, 1].map((i) => lineColorAt(bytes, i))).toEqual([5, 0]);
+    expect(lineColorOf({ color: 5 })).toBe(5);
+    expect(lineColorOf({ color: 5, strokeColor: null })).toBe(5);
+    expect(lineColorOf({ color: 5, strokeColor: 0 })).toBe(0);
+  });
+
+  it('marks a box filled with a picture and a note with its own shadow in the border’s byte (docs/specs/shadow-and-image-fill.md)', () => {
+    const bricks = bricksOf([
+      [0, 0, 100, 60, 0, 1, 0, 0, 0],
+      [200, 0, 100, 60, 0, 1, 0, 0, 0],
+      [400, 0, 100, 60, 0, 1, 0, 0, 0],
+    ]);
+    bricks.shape.set([SHAPE_DIAMOND, SHAPE_NOTE, SHAPE_NOTE]);
+    bricks.image[0] = 'ab'.repeat(32);
+    bricks.shadow[1] = packShadow({ x: 0, y: 4, blur: 12, color: 9 });
+
+    const bytes = new Uint8Array(toGpuLayout(decodeChunk(encode(0, 0, bricks))));
+    const flags = [0, 1, 2].map(
+      (i) => (bytes[i * INSTANCE_BYTES + BORDER_OFFSET] ?? 0) & (PICTURE_FLAG | OWN_SHADOW_FLAG),
+    );
+
+    expect(flags).toEqual([PICTURE_FLAG, OWN_SHADOW_FLAG, 0]);
+    // The width's bits are read without them
+    expect(borderHalvesAt(bytes, 0)).toBe(borderHalvesAt(bytes, 2));
   });
 
   it('holds a point within a rectangle’s outline only, when its look sets one', () => {

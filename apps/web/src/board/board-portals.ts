@@ -1,57 +1,93 @@
-// The portals' thumbnails on the screen (docs/specs/portals.md): each portal of the level the view
-// is in shows the picture of its inside the server baked, fitted in its box (insides.ts,
-// thumbRect), with a badge counting what it holds; an empty one says how to open it, and one whose
-// thumbnail is not there yet (still baked, or on its way) says so in its middle. The
-// thumbnails are loaded for the portals large enough on the screen, the largest first, and at
-// most THUMB_TEXTURES are held on the GPU, the least recently drawn released first. Inside a
-// portal, its own thumbnail is drawn where its contents lie while their chunks are still on their
-// way, so the swap from the level above never shows an empty board. A thumbnail grown on the
-// screen past its pixels is drawn sharp, painted again by the server on demand
-// (docs/specs/portal-zoom.md), a few held at once.
-import { Container, Sprite, Text, type Texture } from 'pixi.js';
-import { sharpUrl, thumbUrl } from '../api/client.js';
-import { textureOf } from './board-images.js';
+// The page cards on the screen as tiles (docs/specs/page-cards-names.md): over the box the GPU
+// draws for each card of the level the view is in, a box in its colour's light fill, its page's name,
+// its type's icon and what it holds (card-tile.ts lays them out). No picture of the page is loaded. A
+// tile lies in board units, in a container the view places and scales, so a pan or a zoom moves it with
+// little work; it is made again only when its size, colour, words or the zoom's step change. After a swap
+// into a page by the zoom, the card it was entered through is drawn over the page's contents where it
+// lay, and fades out (docs/specs/portal-zoom.md).
+import { CanvasTextMetrics, Container, Graphics, Text, TextStyle } from 'pixi.js';
+import type { PageKind } from '../api/notebook.js';
 import type { View, Viewport } from './camera.js';
 import {
-  contentsOf,
-  thumbRect,
-  THUMB_MIN_PX,
-  type InsideEntry,
-  type InsideTable,
-} from './insides.js';
-import type { Rect } from './rect.js';
+  fitName,
+  PAGE_TYPES,
+  TILE_BORDER,
+  TILE_LINE,
+  TILE_NAME_SIZE,
+  TILE_RADIUS,
+  TILE_TYPE_SIZE,
+  tileColours,
+  tileLayout,
+  tileStep,
+  typeLine,
+} from './card-tile.js';
+import { clipPolygon, cutBy, type ClipBox } from './clips.js';
+import { corners } from './rotation.js';
+import { cardInInside, THUMB_MIN_PX, type InsideEntry, type InsideTable } from './insides.js';
 
-/** The most thumbnails held on the GPU at once (384 px a side: about 38 MB). */
-export const THUMB_TEXTURES = 64;
+// The texts' faces, at their size at 1 (a tile's texts are scaled with it)
+const NAME_STYLE = {
+  fontFamily: 'Inter, system-ui, sans-serif',
+  fontSize: TILE_NAME_SIZE,
+  fontWeight: '600',
+  lineHeight: TILE_NAME_SIZE * TILE_LINE,
+} as const;
+const TYPE_STYLE = {
+  fontFamily: 'Inter, system-ui, sans-serif',
+  fontSize: TILE_TYPE_SIZE,
+  fontWeight: '500',
+  lineHeight: TILE_TYPE_SIZE * TILE_LINE,
+} as const;
+
+// The measures of the texts' widths at 1, for fitting them
+const NAME_MEASURE = new TextStyle(NAME_STYLE);
+const TYPE_MEASURE = new TextStyle(TYPE_STYLE);
+const widthOf = (text: string, style: TextStyle): number =>
+  CanvasTextMetrics.measureText(text, style).width;
+
+// The most a text's resolution grows, past which it is drawn soft rather than held in memory
+const MAX_TEXT_RESOLUTION = 16;
+
+// How much larger a tile is drawn just before the zoom's next step (tileStep)
+const NEXT_STEP = 2 ** (1 / 8);
+
+// What is drawn for one card, and what it was last drawn from
+interface Tile {
+  root: Container;
+  box: Graphics;
+  icon: Graphics;
+  name: Text;
+  type: Text;
+  // What the box, icon and texts were made for
+  width: number;
+  height: number;
+  fill: number;
+  background: number | undefined;
+  title: string;
+  kind: PageKind;
+  count: number;
+  step: number;
+  // Where its name is written, for a press on it; undefined when it cannot be edited there
+  words: { x: number; y: number; width: number; height: number } | undefined;
+  // Whether its name is laid out (hidden while it is edited)
+  named: boolean;
+  // The outline it is cut to, while a frame that clips what it holds cuts it
+  outline?: Graphics | undefined;
+}
 
 /**
- * The most sharp thumbnails held at once (1 536 px a side, about 9 MB each): the portal zoomed
- * into and the few around it (docs/specs/portal-zoom.md).
+ * CardPage
+ *
+ * Usage:  what a card says of its page: its type, and how many values a page of variables holds (a
+ *         whiteboard's objects come with the description).
  */
-export const SHARP_TEXTURES = 3;
-
-// Past this many times its pixels on the screen, a thumbnail is asked for sharp
-const SHARP_PAST = 1.25;
-
-// The most thumbnails asked for at once
-const MAX_LOADING = 4;
-
-// The badge's and the hint's look
-const BADGE_FONT = { fontFamily: 'Inter, system-ui, sans-serif', fontSize: 12, fill: 0x5c6370 };
-
-// A thumbnail held: its revision, its texture once loaded, and the frame it was last drawn at
-interface Held {
-  rev: number;
-  texture: Texture | undefined;
-  bytes: number;
-  usedAt: number;
+export interface CardPage {
+  kind: PageKind;
+  values: number;
 }
 
-// What is drawn for one portal: its thumbnail and its badge
-interface Drawn {
-  sprite: Sprite;
-  badge: Text;
-}
+// A page the notebook does not know yet
+const PLAIN_PAGE: CardPage = { kind: 'whiteboard', values: 0 };
 
 /**
  * BoardPortals
@@ -61,161 +97,141 @@ interface Drawn {
  */
 export class BoardPortals {
   readonly layer = new Container();
-  /** The GPU bytes the thumbnails hold. */
-  textureBytes = 0;
-  /** Called when a thumbnail arrives, to draw it. */
-  onLoaded: () => void = () => undefined;
-  private readonly held = new Map<number, Held>();
-  private readonly sharp = new Map<number, Held>();
-  // Each card's sprite and badge, by its key: several cards of one page share its texture
-  private readonly drawn = new Map<string, Drawn>();
-  private readonly backdrop = new Sprite();
-  private loading = 0;
-  private frameCount = 0;
-  private destroyed = false;
+  // Each card's tile, by its key
+  private readonly tiles = new Map<string, Tile>();
+  // The card a page was entered through, over its contents while it fades out
+  private readonly backdrop: Tile;
+  // Whether the texts' font is there
+  private lettered = false;
 
-  // The canvas's resolution, read when a badge is first made: PixiJS knows it once started
-  constructor(private readonly resolution: () => number) {
-    this.backdrop.visible = false;
-    this.layer.addChild(this.backdrop);
+  // The canvas's resolution, read when a tile's texts are painted: PixiJS knows it once started;
+  // a page's own background (docs/specs/page-settings.md) and its type, by its region; and what asks for
+  // a frame
+  constructor(
+    private readonly resolution: () => number,
+    private readonly backgroundOf: (region: number) => number | undefined = () => undefined,
+    private readonly pageOf: (region: number) => CardPage | undefined = () => undefined,
+    private readonly changed: () => void = () => undefined,
+  ) {
+    this.backdrop = this.made();
+    this.waitForFaces();
+  }
+
+  // The names wait for their font: measured in another, narrower one, they would lose their last letters,
+  // and PixiJS keeps a measure for good. Without it after all, they are written in the browser's
+  private waitForFaces(): void {
+    const shown = (): void => {
+      this.lettered = true;
+
+      for (const tile of [this.backdrop, ...this.tiles.values()]) {
+        tile.step = 0;
+      }
+
+      this.changed();
+    };
+    void Promise.all(
+      [NAME_STYLE, TYPE_STYLE].map(({ fontWeight, fontSize }) =>
+        document.fonts.load(`${fontWeight} ${String(fontSize)}px Inter`),
+      ),
+    ).then(shown, shown);
   }
 
   /**
    * update
    *
    * Args:
-   *   - table:     the portals the page knows
+   *   - table:     the cards the page knows
    *   - level:     the level the view is in (0, the board)
    *   - view, viewport: the view
-   *   - version:   the board's, which names the thumbnails
    *   - waiting:   whether chunks of the view are still on their way
-   *   - fade:      the alpha of the level's own thumbnail over its contents after a swap in by
-   *                the zoom, 0 for none (docs/specs/portal-zoom.md, item 5)
-   * Returns: the draw calls made
-   * Purpose: places a thumbnail and a badge over each portal of the level on the screen, asks
-   *          for the thumbnails missing, and draws the level's own thumbnail under its contents
-   *          while they load
+   *   - fade:      the alpha of the card entered through over the page's contents after a swap in
+   *                by the zoom, 0 for none (docs/specs/portal-zoom.md, item 5)
+   *   - editing:   the brick whose text is open: a card's name is not drawn under its field
+   *   - clipsOf:   the outlines a card is seen through, by its key
+   *                (docs/specs/layouts-without-limits.md, step 3)
+   *   - fadeOf:    the opacity a card is drawn at, by its key (docs/specs/inspector-looks.md)
+   * Returns: the cards drawn
+   * Purpose: places a tile over each card of the level on the screen, and the card the page was
+   *          entered through over its contents while they load or fade in
    */
   update(
     table: InsideTable,
     level: number,
     view: View,
     viewport: Viewport,
-    version: number,
     waiting: boolean,
     fade = 0,
+    editing?: string,
+    clipsOf: (card: string) => readonly ClipBox[] = () => [],
+    fadeOf: (card: string) => number = () => 1,
   ): number {
-    this.frameCount += 1;
     let calls = 0;
     const seen = new Set<string>();
-    const wanted: { entry: InsideEntry; width: number }[] = [];
 
     for (const entry of table.within(level)) {
-      const box = screenOf(
-        { minX: entry.x, minY: entry.y, maxX: entry.x + entry.width, maxY: entry.y + entry.height },
-        view,
-        viewport,
-      );
+      const x = (entry.x - view.centerX) * view.scale + viewport.width / 2;
+      const y = (entry.y - view.centerY) * view.scale + viewport.height / 2;
+      const width = entry.width * view.scale;
+      const height = entry.height * view.scale;
 
       if (
-        box.width < THUMB_MIN_PX ||
-        box.x > viewport.width ||
-        box.y > viewport.height ||
-        box.x + box.width < 0 ||
-        box.y + box.height < 0
+        width < THUMB_MIN_PX ||
+        x > viewport.width ||
+        y > viewport.height ||
+        x + width < 0 ||
+        y + height < 0
       ) {
         continue;
       }
 
       seen.add(entry.card);
-      const drawn = this.drawnOf(entry.card);
-      const texture = this.textureOf(entry);
+      let tile = this.tiles.get(entry.card);
 
-      if (this.stale(entry)) {
-        wanted.push({ entry, width: box.width });
+      if (!tile) {
+        tile = this.made();
+        this.tiles.set(entry.card, tile);
       }
 
-      if (texture && entry.bounds) {
-        const rect = screenOf(thumbRect(entry, contentsOf(entry)), view, viewport);
-        drawn.sprite.texture = this.sharpened(entry, rect.width, version) ?? texture;
-        drawn.sprite.position.set(rect.x, rect.y);
-        drawn.sprite.width = rect.width;
-        drawn.sprite.height = rect.height;
-        drawn.sprite.visible = true;
-        calls += 1;
-      } else {
-        drawn.sprite.visible = false;
-      }
-
-      // The badge in the box's bottom-right corner; a hint in the middle of an empty portal, and
-      // of one whose thumbnail has not come yet, so that a card never shows a blank box
-      const empty = entry.count === 0 && !entry.bounds;
-      const coming = !empty && !drawn.sprite.visible;
-      const label = empty
-        ? 'Double-click to open'
-        : coming
-          ? 'Preparing the preview…'
-          : `⊕ ${String(entry.count)}`;
-      const size = Math.min(12, box.height * 0.12, box.width * 0.08);
-
-      if (size >= 7) {
-        if (drawn.badge.text !== label) {
-          drawn.badge.text = label;
-        }
-
-        drawn.badge.scale.set(size / 12);
-
-        if (empty || coming) {
-          drawn.badge.anchor.set(0.5);
-          drawn.badge.position.set(box.x + box.width / 2, box.y + box.height / 2);
-        } else {
-          drawn.badge.anchor.set(1, 1);
-          drawn.badge.position.set(box.x + box.width - size * 0.6, box.y + box.height - size * 0.4);
-        }
-
-        drawn.badge.visible = true;
-        calls += 1;
-      } else {
-        drawn.badge.visible = false;
-      }
+      const key = entry.key === '' ? entry.card : entry.key;
+      this.place(tile, entry, entry.width, entry.height, x, y, view.scale, fadeOf(key));
+      this.cut(tile, clipsOf(key), entry, view, viewport);
+      tile.name.visible = tile.named && editing !== entry.card && editing !== entry.key;
+      calls += 1;
     }
 
-    for (const [card, drawn] of this.drawn) {
+    for (const [card, tile] of this.tiles) {
       if (!seen.has(card)) {
-        drawn.sprite.visible = false;
-        drawn.badge.visible = false;
+        // Gone from the page: its tile freed; off the screen: hidden
+        if (!table.isCard(card)) {
+          tile.root.mask = null;
+          tile.root.destroy({ children: true });
+          tile.outline?.destroy();
+          this.tiles.delete(card);
+        } else {
+          tile.root.visible = false;
+        }
       }
     }
 
-    // Inside a portal, its thumbnail under its contents while they load
+    // Inside a page entered by the zoom, the card it was entered through over its contents
     const own = level === 0 ? undefined : table.get(level);
-    const ownTexture = own ? this.textureOf(own) : undefined;
 
-    if (own && this.stale(own)) {
-      wanted.push({ entry: own, width: Number.MAX_SAFE_INTEGER });
-    }
-
-    if (own?.bounds && ownTexture && (waiting || fade > 0)) {
-      this.backdrop.alpha = waiting ? 1 : fade;
-      const rect = screenOf(contentsOf(own), view, viewport);
-      this.backdrop.texture = this.sharpened(own, rect.width, version) ?? ownTexture;
-      this.backdrop.position.set(rect.x, rect.y);
-      this.backdrop.width = rect.width;
-      this.backdrop.height = rect.height;
-      this.backdrop.visible = true;
+    if (own && (waiting || fade > 0)) {
+      const box = cardInInside(own);
+      const scale = view.scale * ((box.maxX - box.minX) / own.width);
+      this.place(
+        this.backdrop,
+        own,
+        own.width,
+        own.height,
+        (box.minX - view.centerX) * view.scale + viewport.width / 2,
+        (box.minY - view.centerY) * view.scale + viewport.height / 2,
+        scale,
+        waiting ? 1 : fade,
+      );
       calls += 1;
     } else {
-      this.backdrop.visible = false;
-    }
-
-    wanted.sort((a, b) => b.width - a.width);
-
-    for (const { entry } of wanted) {
-      if (this.loading >= MAX_LOADING) {
-        break;
-      }
-
-      this.load(entry, version);
+      this.backdrop.root.visible = false;
     }
 
     this.layer.visible = calls > 0;
@@ -223,182 +239,232 @@ export class BoardPortals {
   }
 
   /**
-   * prefetch
+   * onName
    *
-   * Args:    entry: a portal about to be opened; version: the board's
-   * Purpose: its thumbnail asked for at once, so the swap into it can show it
+   * Args:    entry: a card; x, y: a point of the board
+   * Returns: whether the point is on the words of its name, while they are at their own size: at the
+   *          least size a name takes most of its card, and is too small to write over
    */
-  prefetch(entry: InsideEntry, version: number): void {
-    if (this.stale(entry)) {
-      this.load(entry, version);
-    }
+  onName(entry: InsideEntry, x: number, y: number): boolean {
+    const words = this.tiles.get(entry.card)?.words;
+    const [left, top] = [x - entry.x, y - entry.y];
+
+    return (
+      words !== undefined &&
+      left >= words.x &&
+      left <= words.x + words.width &&
+      top >= words.y &&
+      top <= words.y + words.height
+    );
   }
 
-  /** Frees every texture and display object. */
+  /** Frees every display object. */
   destroy(): void {
-    this.destroyed = true;
-
-    for (const held of [...this.held.values(), ...this.sharp.values()]) {
-      held.texture?.destroy(true);
-    }
-
-    this.held.clear();
-    this.sharp.clear();
+    this.tiles.clear();
     this.layer.destroy({ children: true });
   }
 
-  // Whether a portal's thumbnail is not held at its current revision
-  private stale(entry: InsideEntry): boolean {
-    return entry.thumb !== undefined && this.held.get(entry.id)?.rev !== entry.thumb.rev;
-  }
+  // A tile cut to the frames that clip its card, by a mask drawn on the screen. Once it has one it
+  // keeps it, drawn round the whole tile when nothing cuts it any more: PixiJS draws a tile whose mask
+  // is taken off and put on again without it
+  private cut(
+    tile: Tile,
+    clips: readonly ClipBox[],
+    box: { x: number; y: number; width: number; height: number },
+    view: View,
+    viewport: Viewport,
+  ): void {
+    const cut = cutBy(clips, { ...box, angle: 0 });
 
-  // The thumbnail of a portal's current revision, undefined until loaded; marks it used
-  private textureOf(entry: InsideEntry): Texture | undefined {
-    const held = this.held.get(entry.id);
-
-    if (!held || !entry.thumb) {
-      return undefined;
-    }
-
-    held.usedAt = this.frameCount;
-    // An older revision is drawn until the new one arrives
-    return held.texture;
-  }
-
-  // Asks for a portal's thumbnail; an older revision stays drawn until it arrives
-  private load(entry: InsideEntry, version: number, sharp = false): void {
-    const thumb = entry.thumb;
-    const store = sharp ? this.sharp : this.held;
-    const held = store.get(entry.id);
-
-    if (!thumb || held?.rev === thumb.rev) {
+    if (!cut && !tile.outline) {
       return;
     }
 
-    const id = entry.id;
-    const rev = thumb.rev;
-
-    if (held) {
-      held.rev = rev;
-    } else {
-      store.set(id, { rev, texture: undefined, bytes: 0, usedAt: this.frameCount });
+    if (!tile.outline) {
+      tile.outline = new Graphics();
+      this.layer.addChild(tile.outline);
+      tile.root.mask = tile.outline;
     }
 
-    const url = (sharp ? sharpUrl : thumbUrl)(version, id, rev);
+    const points = (cut ? clipPolygon(clips) : corners({ ...box, angle: 0 })).map(({ x, y }) => ({
+      x: (x - view.centerX) * view.scale + viewport.width / 2,
+      y: (y - view.centerY) * view.scale + viewport.height / 2,
+    }));
+    tile.outline.clear();
 
-    this.loading += 1;
-    void fetch(url)
-      .then(async (response) => {
-        if (!response.ok) {
-          throw new Error(`GET ${url} answered ${String(response.status)}`);
-        }
-
-        return textureOf(
-          await createImageBitmap(await response.blob(), { premultiplyAlpha: 'premultiply' }),
-        );
-      })
-      .then(
-        (loaded) => {
-          this.loading -= 1;
-          const now = store.get(id);
-
-          if (this.destroyed || now?.rev !== rev) {
-            loaded.texture.destroy(true);
-            return;
-          }
-
-          now.texture?.destroy(true);
-          this.textureBytes += loaded.bytes - now.bytes;
-          now.texture = loaded.texture;
-          now.bytes = loaded.bytes;
-          this.evict(store, sharp ? SHARP_TEXTURES : THUMB_TEXTURES);
-          this.onLoaded();
-        },
-        () => {
-          this.loading -= 1;
-          // Asked again at a later revision; this one is left without a picture
-        },
-      );
-  }
-
-  // The least recently drawn thumbnails released past THUMB_TEXTURES
-  private evict(store: Map<number, Held>, most: number): void {
-    const loaded = [...store.entries()].filter(([, held]) => held.texture);
-
-    if (loaded.length <= most) {
-      return;
-    }
-
-    loaded.sort((a, b) => a[1].usedAt - b[1].usedAt);
-
-    for (const [id, held] of loaded.slice(0, loaded.length - most)) {
-      // Its cards hidden until the next frame draws them again, with what is left
-      for (const drawn of this.drawn.values()) {
-        if (drawn.sprite.texture === held.texture) {
-          drawn.sprite.visible = false;
-        }
-      }
-
-      if (this.backdrop.texture === held.texture) {
-        this.backdrop.visible = false;
-      }
-
-      held.texture?.destroy(true);
-      this.textureBytes -= held.bytes;
-      store.delete(id);
+    if (points.length > 0) {
+      tile.outline.poly(points).fill(0xffffff);
     }
   }
 
-  // The sharp thumbnail of a portal drawn `width` pixels wide, past SHARP_PAST times its
-  // thumbnail's own width (docs/specs/portal-zoom.md): asked for when missing, undefined until it
-  // arrives (the thumbnail drawn meanwhile); marks it used
-  private sharpened(entry: InsideEntry, width: number, version: number): Texture | undefined {
-    if (!entry.thumb || width <= entry.thumb.width * SHARP_PAST) {
-      return undefined;
-    }
-
-    const held = this.sharp.get(entry.id);
-
-    if (held?.rev !== entry.thumb.rev) {
-      if (this.loading < MAX_LOADING) {
-        this.load(entry, version, true);
-      }
-
-      return held?.texture;
-    }
-
-    held.usedAt = this.frameCount;
-    return held.texture;
+  // A tile's parts, made empty and hidden, in the layer
+  private made(): Tile {
+    const root = new Container();
+    const box = new Graphics();
+    const icon = new Graphics();
+    const name = new Text({ text: '', style: NAME_STYLE });
+    const type = new Text({ text: '', style: TYPE_STYLE });
+    root.addChild(box, icon, name, type);
+    root.visible = false;
+    this.layer.addChild(root);
+    return {
+      root,
+      box,
+      icon,
+      name,
+      type,
+      width: 0,
+      height: 0,
+      fill: 0,
+      background: undefined,
+      title: '',
+      kind: 'whiteboard',
+      count: 0,
+      step: 0,
+      words: undefined,
+      named: false,
+    };
   }
 
-  // A portal's sprite and badge, made at its first drawing
-  private drawnOf(card: string): Drawn {
-    let drawn = this.drawn.get(card);
+  // A tile drawn for a card of `width` by `height` board units, its corner at (x, y) on the
+  // screen, at `scale` pixels a unit
+  private place(
+    tile: Tile,
+    entry: InsideEntry,
+    width: number,
+    height: number,
+    x: number,
+    y: number,
+    scale: number,
+    alpha: number,
+  ): void {
+    const background = this.backgroundOf(entry.id);
+    const { kind, values } = this.pageOf(entry.id) ?? PLAIN_PAGE;
+    const count = kind === 'variables' ? values : entry.own;
+    const step = tileStep(scale);
 
-    if (!drawn) {
-      const sprite = new Sprite();
-      sprite.visible = false;
-      const badge = new Text({ text: '', style: BADGE_FONT, resolution: this.resolution() * 2 });
-      badge.visible = false;
-      this.layer.addChild(sprite, badge);
-      drawn = { sprite, badge };
-      this.drawn.set(card, drawn);
+    if (
+      step !== tile.step ||
+      width !== tile.width ||
+      height !== tile.height ||
+      entry.fill !== tile.fill ||
+      background !== tile.background ||
+      entry.title !== tile.title ||
+      kind !== tile.kind ||
+      count !== tile.count
+    ) {
+      tile.step = step;
+      tile.width = width;
+      tile.height = height;
+      tile.fill = entry.fill;
+      tile.background = background;
+      tile.title = entry.title;
+      tile.kind = kind;
+      tile.count = count;
+      this.drawn(tile);
     }
 
-    return drawn;
+    tile.root.position.set(x, y);
+    tile.root.scale.set(scale);
+    tile.root.alpha = alpha;
+    tile.root.visible = true;
+  }
+
+  // The pixels a text at 1 is painted with for a unit of its own, drawn at `size` of `base`: at the
+  // least size exactly what the screen shows up to the next step, as it stays so; past it, the next
+  // power of two, so that a zoom seldom paints it again
+  private sharpness(size: number, base: number, step: number, least: boolean): number {
+    const needed = (size / base) * step * this.resolution();
+
+    return Math.min(
+      MAX_TEXT_RESOLUTION,
+      least ? needed * NEXT_STEP : 2 ** Math.ceil(Math.log2(needed * NEXT_STEP)),
+    );
+  }
+
+  // A tile's box, icon and texts made for what it now holds
+  private drawn(tile: Tile): void {
+    const { width, height, step } = tile;
+    const title = tile.title.trim() === '' ? 'Untitled page' : tile.title;
+    const layout = tileLayout(width, height, step, (room, lines) =>
+      this.lettered
+        ? fitName(title, room * TILE_NAME_SIZE, lines, (text) => widthOf(text, NAME_MEASURE))
+        : [title],
+    );
+    const colours = tileColours(tile.fill, tile.background);
+    // Over the box the GPU draws (a rectangle's, its corners rounded by TILE_RADIUS), its border
+    // included, so that its edge does not show around the tile
+    const out = TILE_BORDER / 2;
+
+    tile.box
+      .clear()
+      .roundRect(-out, -out, width + 2 * out, height + 2 * out, TILE_RADIUS + out)
+      .fill(colours.fill)
+      .stroke({ width: TILE_BORDER, color: colours.border, alignment: 1 });
+
+    tile.icon.clear();
+
+    if (layout.icon) {
+      drawPageIcon(tile.icon, tile.kind, colours.icon);
+      tile.icon.position.set(layout.icon.x, layout.icon.y);
+      tile.icon.scale.set(layout.icon.size / 28);
+    }
+
+    const name = this.lettered ? layout.name : undefined;
+    tile.named = name !== undefined;
+    tile.name.visible = tile.named;
+    tile.words = undefined;
+
+    if (name) {
+      const k = name.size / TILE_NAME_SIZE;
+      tile.name.text = name.lines.join('\n');
+      tile.name.style.fill = colours.name;
+      tile.name.scale.set(k);
+      tile.name.resolution = this.sharpness(name.size, TILE_NAME_SIZE, step, name.least);
+      tile.name.position.set(name.x, name.y);
+
+      if (!name.least) {
+        tile.words = {
+          x: name.x,
+          y: name.y,
+          width: k * Math.max(...name.lines.map((line) => widthOf(line, NAME_MEASURE))),
+          height: name.lines.length * name.size * TILE_LINE,
+        };
+      }
+    }
+
+    // What the page holds, or its type alone where that is too wide
+    const k = (layout.type?.size ?? 0) / TILE_TYPE_SIZE;
+    const line = [typeLine(tile.kind, tile.count), PAGE_TYPES[tile.kind].word].find(
+      (text) =>
+        this.lettered && layout.type && widthOf(text, TYPE_MEASURE) * k <= layout.type.width,
+    );
+    tile.type.visible = line !== undefined;
+
+    if (layout.type && line !== undefined) {
+      tile.type.text = line;
+      tile.type.style.fill = colours.word;
+      tile.type.scale.set(k);
+      tile.type.resolution = this.sharpness(layout.type.size, TILE_TYPE_SIZE, step, false);
+      tile.type.position.set(layout.type.x, layout.type.y);
+    }
   }
 }
 
-// A rectangle of the level, on the screen
-function screenOf(
-  rect: Rect,
-  view: View,
-  viewport: Viewport,
-): { x: number; y: number; width: number; height: number } {
-  return {
-    x: (rect.minX - view.centerX) * view.scale + viewport.width / 2,
-    y: (rect.minY - view.centerY) * view.scale + viewport.height / 2,
-    width: (rect.maxX - rect.minX) * view.scale,
-    height: (rect.maxY - rect.minY) * view.scale,
-  };
+// A page's icon as the page tree has it (page-icon.tsx), on a 28-unit grid
+function drawPageIcon(icon: Graphics, kind: PageKind, color: number): void {
+  if (kind === 'variables') {
+    icon
+      .roundRect(4, 4.7, 20, 18.6, 2.9)
+      .moveTo(4, 11.1)
+      .lineTo(24, 11.1)
+      .moveTo(4, 17.3)
+      .lineTo(24, 17.3)
+      .moveTo(11.1, 11.1)
+      .lineTo(11.1, 23.3);
+  } else {
+    icon.roundRect(3, 4, 10, 8, 1.5).circle(20, 18, 5).moveTo(8, 12).lineTo(8, 18).lineTo(15, 18);
+  }
+
+  icon.stroke({ width: 2.1, color, cap: 'round', join: 'round' });
 }

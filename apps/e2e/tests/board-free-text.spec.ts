@@ -205,12 +205,10 @@ test('grows a free text set to H1 to its text, 64 units high', async ({ page }) 
     const [small] = await savedOf([text]);
 
     // Only its size, alignment and colour are offered
-    await expect(inspector(page).getByRole('button', { name: 'Fill', exact: true })).toHaveCount(0);
-    await expect(page.getByRole('group', { name: 'Shape' })).toHaveCount(0);
-    await inspector(page)
-      .getByRole('group', { name: 'Headings', exact: true })
-      .getByRole('button', { name: 'H1' })
-      .click();
+    await expect(inspector(page).getByRole('region', { name: 'Fill' })).toHaveCount(0);
+    await expect(inspector(page).getByRole('region', { name: 'Shape' })).toHaveCount(0);
+    await inspector(page).getByRole('button', { name: 'Text style: Body' }).click();
+    await inspector(page).getByRole('menuitemradio', { name: 'Heading H1' }).click();
     await savedChanges(page);
 
     const [title] = await savedOf([text]);

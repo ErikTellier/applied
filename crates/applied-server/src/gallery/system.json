@@ -1,0 +1,606 @@
+{
+  "style": { "background": "#F5F7FA", "grid": "dots" },
+  "steps": [
+    {
+      "tool": "edit_whiteboard",
+      "name": "page",
+      "changes": [
+        {
+          "op": "add",
+          "kind": "text",
+          "x": 0,
+          "y": -150,
+          "width": 1500,
+          "height": 56,
+          "text": "The system",
+          "textSize": 42,
+          "color": "#111827",
+          "align": "left",
+          "font": { "weight": 700 }
+        },
+        {
+          "op": "add",
+          "kind": "text",
+          "x": 0,
+          "y": -90,
+          "width": 1500,
+          "height": 30,
+          "text": "From the drone to the workshop. Double-click the card at the bottom: one part, opened.",
+          "textSize": 18,
+          "color": "#5B6472",
+          "align": "left"
+        },
+        {
+          "op": "add",
+          "x": 420,
+          "y": -30,
+          "width": 1010,
+          "height": 520,
+          "fill": "#FFFFFF66",
+          "text": "",
+          "corners": 24,
+          "stroke": { "color": "#F59E0B", "width": 2, "style": "dashed" }
+        },
+        {
+          "op": "add",
+          "kind": "text",
+          "x": 450,
+          "y": -14,
+          "width": 300,
+          "height": 28,
+          "text": "In the cloud",
+          "textSize": 17,
+          "color": "#D97706",
+          "align": "left",
+          "font": { "weight": 600 }
+        },
+        {
+          "op": "add",
+          "key": "drone",
+          "kind": "frame",
+          "x": 0,
+          "y": 30,
+          "width": 190,
+          "height": 150,
+          "text": "",
+          "fill": "#FFFFFF",
+          "stroke": { "color": "#DDE1E8", "width": 1.5 },
+          "corners": 16,
+          "layout": {
+            "mode": "column",
+            "gap": 6,
+            "padding": 14,
+            "align": "center",
+            "justify": "center"
+          },
+          "sizing": { "width": "fixed", "height": "fixed" }
+        },
+        {
+          "op": "add",
+          "kind": "icon",
+          "icon": "plane",
+          "x": 0,
+          "y": 0,
+          "width": 52,
+          "height": 52,
+          "frame": "drone",
+          "color": "#0E7490"
+        },
+        {
+          "op": "add",
+          "kind": "text",
+          "frame": "drone",
+          "width": 160,
+          "height": 24,
+          "text": "Kestrel",
+          "textSize": 16,
+          "color": "#111827",
+          "font": { "weight": 600 },
+          "align": "center",
+          "sizing": { "width": "fill" }
+        },
+        {
+          "op": "add",
+          "kind": "text",
+          "frame": "drone",
+          "width": 160,
+          "height": 20,
+          "text": "in the park, over 4G",
+          "textSize": 13,
+          "color": "#5B6472",
+          "align": "center",
+          "sizing": { "width": "fill" }
+        },
+        {
+          "op": "add",
+          "key": "phone",
+          "kind": "frame",
+          "x": 0,
+          "y": 290,
+          "width": 190,
+          "height": 150,
+          "text": "",
+          "fill": "#FFFFFF",
+          "stroke": { "color": "#DDE1E8", "width": 1.5 },
+          "corners": 16,
+          "layout": {
+            "mode": "column",
+            "gap": 6,
+            "padding": 14,
+            "align": "center",
+            "justify": "center"
+          },
+          "sizing": { "width": "fixed", "height": "fixed" }
+        },
+        {
+          "op": "add",
+          "kind": "icon",
+          "icon": "radio",
+          "x": 0,
+          "y": 0,
+          "width": 52,
+          "height": 52,
+          "frame": "phone",
+          "color": "#0E7490"
+        },
+        {
+          "op": "add",
+          "kind": "text",
+          "frame": "phone",
+          "width": 160,
+          "height": 24,
+          "text": "The control app",
+          "textSize": 16,
+          "color": "#111827",
+          "font": { "weight": 600 },
+          "align": "center",
+          "sizing": { "width": "fill" }
+        },
+        {
+          "op": "add",
+          "kind": "text",
+          "frame": "phone",
+          "width": 160,
+          "height": 20,
+          "text": "on the pilot's phone",
+          "textSize": 13,
+          "color": "#5B6472",
+          "align": "center",
+          "sizing": { "width": "fill" }
+        },
+        {
+          "op": "add",
+          "key": "iot",
+          "kind": "frame",
+          "x": 480,
+          "y": 30,
+          "width": 190,
+          "height": 150,
+          "text": "",
+          "fill": "#FFFFFF",
+          "stroke": { "color": "#DDE1E8", "width": 1.5 },
+          "corners": 16,
+          "layout": {
+            "mode": "column",
+            "gap": 6,
+            "padding": 14,
+            "align": "center",
+            "justify": "center"
+          },
+          "sizing": { "width": "fixed", "height": "fixed" }
+        },
+        {
+          "op": "add",
+          "kind": "icon",
+          "icon": "aws-iot-core",
+          "x": 0,
+          "y": 0,
+          "width": 52,
+          "height": 52,
+          "frame": "iot"
+        },
+        {
+          "op": "add",
+          "kind": "text",
+          "frame": "iot",
+          "width": 160,
+          "height": 24,
+          "text": "Messages",
+          "textSize": 16,
+          "color": "#111827",
+          "font": { "weight": 600 },
+          "align": "center",
+          "sizing": { "width": "fill" }
+        },
+        {
+          "op": "add",
+          "kind": "text",
+          "frame": "iot",
+          "width": 160,
+          "height": 20,
+          "text": "where it is, each second",
+          "textSize": 13,
+          "color": "#5B6472",
+          "align": "center",
+          "sizing": { "width": "fill" }
+        },
+        {
+          "op": "add",
+          "key": "photos",
+          "kind": "frame",
+          "x": 480,
+          "y": 290,
+          "width": 190,
+          "height": 150,
+          "text": "",
+          "fill": "#FFFFFF",
+          "stroke": { "color": "#DDE1E8", "width": 1.5 },
+          "corners": 16,
+          "layout": {
+            "mode": "column",
+            "gap": 6,
+            "padding": 14,
+            "align": "center",
+            "justify": "center"
+          },
+          "sizing": { "width": "fixed", "height": "fixed" }
+        },
+        {
+          "op": "add",
+          "kind": "icon",
+          "icon": "aws-simple-storage-service",
+          "x": 0,
+          "y": 0,
+          "width": 52,
+          "height": 52,
+          "frame": "photos"
+        },
+        {
+          "op": "add",
+          "kind": "text",
+          "frame": "photos",
+          "width": 160,
+          "height": 24,
+          "text": "Photos",
+          "textSize": 16,
+          "color": "#111827",
+          "font": { "weight": 600 },
+          "align": "center",
+          "sizing": { "width": "fill" }
+        },
+        {
+          "op": "add",
+          "kind": "text",
+          "frame": "photos",
+          "width": 160,
+          "height": 20,
+          "text": "214 a turbine",
+          "textSize": 13,
+          "color": "#5B6472",
+          "align": "center",
+          "sizing": { "width": "fill" }
+        },
+        {
+          "op": "add",
+          "key": "sort",
+          "kind": "frame",
+          "x": 820,
+          "y": 290,
+          "width": 190,
+          "height": 150,
+          "text": "",
+          "fill": "#FFFFFF",
+          "stroke": { "color": "#DDE1E8", "width": 1.5 },
+          "corners": 16,
+          "layout": {
+            "mode": "column",
+            "gap": 6,
+            "padding": 14,
+            "align": "center",
+            "justify": "center"
+          },
+          "sizing": { "width": "fixed", "height": "fixed" }
+        },
+        {
+          "op": "add",
+          "kind": "icon",
+          "icon": "aws-lambda",
+          "x": 0,
+          "y": 0,
+          "width": 52,
+          "height": 52,
+          "frame": "sort"
+        },
+        {
+          "op": "add",
+          "kind": "text",
+          "frame": "sort",
+          "width": 160,
+          "height": 24,
+          "text": "Sorting",
+          "textSize": 16,
+          "color": "#111827",
+          "font": { "weight": 600 },
+          "align": "center",
+          "sizing": { "width": "fill" }
+        },
+        {
+          "op": "add",
+          "kind": "text",
+          "frame": "sort",
+          "width": 160,
+          "height": 20,
+          "text": "a photo in 2 s",
+          "textSize": 13,
+          "color": "#5B6472",
+          "align": "center",
+          "sizing": { "width": "fill" }
+        },
+        {
+          "op": "add",
+          "key": "db",
+          "kind": "frame",
+          "x": 820,
+          "y": 30,
+          "width": 190,
+          "height": 150,
+          "text": "",
+          "fill": "#FFFFFF",
+          "stroke": { "color": "#DDE1E8", "width": 1.5 },
+          "corners": 16,
+          "layout": {
+            "mode": "column",
+            "gap": 6,
+            "padding": 14,
+            "align": "center",
+            "justify": "center"
+          },
+          "sizing": { "width": "fixed", "height": "fixed" }
+        },
+        {
+          "op": "add",
+          "kind": "icon",
+          "icon": "aws-dynamodb",
+          "x": 0,
+          "y": 0,
+          "width": 52,
+          "height": 52,
+          "frame": "db"
+        },
+        {
+          "op": "add",
+          "kind": "text",
+          "frame": "db",
+          "width": 160,
+          "height": 24,
+          "text": "Flights",
+          "textSize": 16,
+          "color": "#111827",
+          "font": { "weight": 600 },
+          "align": "center",
+          "sizing": { "width": "fill" }
+        },
+        {
+          "op": "add",
+          "kind": "text",
+          "frame": "db",
+          "width": 160,
+          "height": 20,
+          "text": "and their faults",
+          "textSize": 13,
+          "color": "#5B6472",
+          "align": "center",
+          "sizing": { "width": "fill" }
+        },
+        {
+          "op": "add",
+          "key": "api",
+          "kind": "frame",
+          "x": 1180,
+          "y": 160,
+          "width": 190,
+          "height": 150,
+          "text": "",
+          "fill": "#FFFFFF",
+          "stroke": { "color": "#DDE1E8", "width": 1.5 },
+          "corners": 16,
+          "layout": {
+            "mode": "column",
+            "gap": 6,
+            "padding": 14,
+            "align": "center",
+            "justify": "center"
+          },
+          "sizing": { "width": "fixed", "height": "fixed" }
+        },
+        {
+          "op": "add",
+          "kind": "icon",
+          "icon": "aws-api-gateway",
+          "x": 0,
+          "y": 0,
+          "width": 52,
+          "height": 52,
+          "frame": "api"
+        },
+        {
+          "op": "add",
+          "kind": "text",
+          "frame": "api",
+          "width": 160,
+          "height": 24,
+          "text": "One door",
+          "textSize": 16,
+          "color": "#111827",
+          "font": { "weight": 600 },
+          "align": "center",
+          "sizing": { "width": "fill" }
+        },
+        {
+          "op": "add",
+          "kind": "text",
+          "frame": "api",
+          "width": 160,
+          "height": 20,
+          "text": "for all the apps",
+          "textSize": 13,
+          "color": "#5B6472",
+          "align": "center",
+          "sizing": { "width": "fill" }
+        },
+        {
+          "op": "add",
+          "key": "shop",
+          "kind": "frame",
+          "x": 1520,
+          "y": 160,
+          "width": 190,
+          "height": 150,
+          "text": "",
+          "fill": "#FFFFFF",
+          "stroke": { "color": "#DDE1E8", "width": 1.5 },
+          "corners": 16,
+          "layout": {
+            "mode": "column",
+            "gap": 6,
+            "padding": 14,
+            "align": "center",
+            "justify": "center"
+          },
+          "sizing": { "width": "fixed", "height": "fixed" }
+        },
+        {
+          "op": "add",
+          "kind": "icon",
+          "icon": "wrench",
+          "x": 0,
+          "y": 0,
+          "width": 52,
+          "height": 52,
+          "frame": "shop",
+          "color": "#0E7490"
+        },
+        {
+          "op": "add",
+          "kind": "text",
+          "frame": "shop",
+          "width": 160,
+          "height": 24,
+          "text": "The workshop",
+          "textSize": 16,
+          "color": "#111827",
+          "font": { "weight": 600 },
+          "align": "center",
+          "sizing": { "width": "fill" }
+        },
+        {
+          "op": "add",
+          "kind": "text",
+          "frame": "shop",
+          "width": 160,
+          "height": 20,
+          "text": "repairs and dates",
+          "textSize": 13,
+          "color": "#5B6472",
+          "align": "center",
+          "sizing": { "width": "fill" }
+        },
+        {
+          "op": "add_arrow",
+          "from": "drone",
+          "to": "iot",
+          "endHead": "arrow",
+          "color": "#475569",
+          "width": 2
+        },
+        {
+          "op": "add_arrow",
+          "from": "drone",
+          "to": "photos",
+          "text": "after landing",
+          "fromSide": "right",
+          "toSide": "left",
+          "endHead": "arrow",
+          "color": "#475569",
+          "width": 2
+        },
+        {
+          "op": "add_arrow",
+          "from": "phone",
+          "to": "drone",
+          "text": "orders",
+          "startHead": "arrow",
+          "endHead": "arrow",
+          "color": "#475569",
+          "width": 2
+        },
+        {
+          "op": "add_arrow",
+          "from": "photos",
+          "to": "sort",
+          "endHead": "arrow",
+          "color": "#475569",
+          "width": 2
+        },
+        {
+          "op": "add_arrow",
+          "from": "iot",
+          "to": "db",
+          "endHead": "arrow",
+          "color": "#475569",
+          "width": 2
+        },
+        {
+          "op": "add_arrow",
+          "from": "sort",
+          "to": "db",
+          "text": "a fault",
+          "color": "#C2410C",
+          "width": 2.5,
+          "endHead": "arrow"
+        },
+        {
+          "op": "add_arrow",
+          "from": "db",
+          "to": "api",
+          "fromSide": "right",
+          "toSide": "left",
+          "endHead": "arrow",
+          "color": "#475569",
+          "width": 2
+        },
+        {
+          "op": "add_arrow",
+          "from": "api",
+          "to": "shop",
+          "endHead": "arrow",
+          "color": "#475569",
+          "width": 2
+        }
+      ]
+    },
+    {
+      "tool": "place_cards",
+      "name": "cards",
+      "cards": [{ "key": "card", "card": "{page:From a photo to a fault}", "x": 780, "y": 540 }]
+    },
+    {
+      "tool": "edit_whiteboard",
+      "name": "opened",
+      "changes": [
+        {
+          "op": "add_arrow",
+          "from": "sort",
+          "to": "card",
+          "endHead": "arrow",
+          "style": "dotted",
+          "color": "#C2410C",
+          "width": 2,
+          "fromSide": "bottom",
+          "toSide": "top",
+          "route": "straight"
+        }
+      ]
+    }
+  ]
+}

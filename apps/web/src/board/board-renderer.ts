@@ -14,7 +14,7 @@
 // changes and the chunks baked again, swapped in as they arrive. One level is drawn at a time
 // (docs/specs/portals.md): the board, or the inside of the portal the view is in; each portal of
 // the level shows its inside's thumbnail (board-portals.ts).
-import { BRICK_FILLS, SHAPE_FRAME, SHAPE_STROKE, TEXT_SIZES } from '@applied/contracts/brick';
+import { MAX_ORDER, SHAPE_FRAME, SHAPE_STROKE } from '@applied/contracts/brick';
 import { STROKE_HIGHLIGHTER } from '@applied/contracts/stroke';
 import type { BrickFields } from '@applied/contracts/change';
 import { BOARD_BACKGROUND, CHUNK_SIZE } from '@applied/contracts/chunk';
@@ -40,14 +40,23 @@ import {
 import {
   createBricksKit,
   createChunkMesh,
+  destroyChunkMesh,
   createLiveMesh,
+  LIVE_INSTANCE_BYTES,
   setLiveInstances,
   updateChunkInstances,
+  pictureFillProgram,
+  styledProgram,
   type BricksKit,
 } from './board-bricks.js';
+import { boardPaints, FILL_ROW } from './palette-glsl.js';
 import { ArrowCreation, type BricksNear } from './arrow-creation.js';
 import { ArrowLabels } from './arrow-labels.js';
 import { createArrowsMesh, setArrowInstances, setArrowsOrigin } from './board-arrows.js';
+import type { BoardBackdrop, PageParts } from './board-backdrop.js';
+import type { BoardEffects } from './board-effects.js';
+import { showsEffects } from './effect-kinds.js';
+import type { EffectsSource } from './effects.js';
 import { BoardIcons } from './board-icons.js';
 import { BoardImages } from './board-images.js';
 import { UploadsLayer } from './uploads-layer.js';
@@ -61,6 +70,7 @@ import {
 } from './board-strokes.js';
 import { Pencil } from './pencil.js';
 import {
+  holdStrokes,
   keepStroke,
   pointsOf,
   StrokeStrip,
@@ -68,14 +78,15 @@ import {
   type ChunkStrokes,
 } from './stroke-shape.js';
 import { createGlyphsKit } from './board-glyphs.js';
-import { ARROW_INSTANCE_FLOATS, KIND_NONE } from './arrows.js';
+import { ARROW_INSTANCE_FLOATS, KIND_NONE, smallestLabel } from './arrows.js';
 import { BoardEditor } from './board-editor.js';
 import { BoardGrid } from './board-grid.js';
+import type { NotebookPage } from '../api/notebook.js';
+import { DEFAULT_LOOK, mix, pageLook, type PageLook } from './page-look.js';
 import { BoardTexts } from './board-texts.js';
-import { cutPreview, loadPreview, TILE_PX } from './board-tiles.js';
+import { cutPreview, loadPreview } from './board-tiles.js';
 import { installBrickFont, type BrickFont } from './brick-font.js';
-import { FRAME_BAND } from './depth.js';
-import { openingView, visibleRect, type View, type Viewport } from './camera.js';
+import { openingView, visibleRect, type Point, type View, type Viewport } from './camera.js';
 import {
   createChunkLoader,
   UnreadableChunk,
@@ -85,8 +96,13 @@ import {
 import { nextChunks } from './chunk-queue.js';
 import { chunkKey, INSTANCE_BYTES } from './gpu-layout.js';
 import { frameWork, SQUARES_MIN_SCALE, type Place } from './levels.js';
-import { brickAt, bricksMeeting, bricksWithin, type Hit } from './hit-test.js';
-import { LiveLayer } from './live-layer.js';
+import { boardClips } from './clips-glsl.js';
+import { StyledLayer } from './board-styled.js';
+import { boardPrograms } from './board-programs.js';
+import { boardStyles } from './styles-glsl.js';
+import { brickAt, bricksMeeting, bricksWithin, type Hit, type HitSource } from './hit-test.js';
+import type { ClipTable } from './clips.js';
+import { LiveLayer, writeLiveInstance } from './live-layer.js';
 import type { Rect } from './rect.js';
 import { Creation } from './creation.js';
 import { Selection } from './selection.js';
@@ -99,14 +115,20 @@ import {
 import { SelectionOverlay } from './selection-overlay.js';
 import { History } from './history.js';
 import { HtmlTexts, type TextsMode } from './html-texts.js';
+import type { BlockDesk } from './blocks.js';
 import { TextEditor } from './text-editor.js';
-import { readable, type Measure } from './text-layout.js';
+import type { Measure } from './text-layout.js';
 import { unturned } from './rotation.js';
 import { ENTER_FADE_MS, InsideTable, spaceOf } from './insides.js';
-import { BoardPortals } from './board-portals.js';
+import { BoardPortals, type CardPage } from './board-portals.js';
+import { boardVariables } from './variables.js';
+import { FrameGate } from './frame-gate.js';
 
 /** How often an open page asks for the board's description again, in ms. */
 export const SYNC_EVERY_MS = 2_000;
+
+// How long after the board's start the programs of the bricks with a style are compiled, in ms
+const WARM_STYLES_MS = 1_500;
 
 /**
  * The User Timing marks the renderer leaves, once each, for the benchmark: at the frame where every
@@ -119,9 +141,6 @@ export const ARROWS_MARK = 'board:arrows';
 
 // The time a frame may spend uploading chunks: well within its 16.7 ms
 const UPLOAD_BUDGET_MS = 4;
-
-// The GPU memory of a preview tile with its mipmaps (a third more)
-const TILE_GPU_BYTES = (TILE_PX * TILE_PX * 4 * 4) / 3;
 
 /**
  * RenderStats
@@ -150,6 +169,8 @@ const TILE_GPU_BYTES = (TILE_PX * TILE_PX * 4 * 4) / 3;
  *   - previewAt, squaresAt:         the times of the two marks since the navigation, once left
  *   - liveBricks, pendingChanges:   the bricks of the live layer, and those whose change is not
  *                                   saved yet
+ *   - frames, asleep:               the frames drawn since the start, and whether the engine
+ *                                   sleeps under a variables page (docs/specs/variables-pages.md)
  */
 export interface RenderStats {
   mode: 'tiles' | 'squares';
@@ -176,6 +197,8 @@ export interface RenderStats {
   drawAt: number;
   previewAt: number | undefined;
   squaresAt: number | undefined;
+  frames: number;
+  asleep: boolean;
 }
 
 /**
@@ -188,7 +211,14 @@ export interface RenderStats {
 export class BoardRenderer {
   readonly stats: RenderStats;
   private view: View;
-  private frame: number | undefined;
+  // The frames asked for, none while the engine sleeps (frame-gate.ts)
+  private readonly frames = new FrameGate(() => {
+    this.draw();
+  });
+  // The first frame after a sleep uploads every chunk arrived meanwhile, whatever its budget
+  private uploadAll = false;
+  // Whether bricks baked during a gesture wait for its end to leave the live layer
+  private settleLater = false;
   // Once PixiJS is initialised: frames are drawn, the host's size followed
   private ready = false;
   private observer: ResizeObserver | undefined;
@@ -212,6 +242,13 @@ export class BoardRenderer {
   private fadeStart = Number.NEGATIVE_INFINITY;
   // The background's colour now (tintBackground)
   private background = BOARD_BACKGROUND;
+  // The pages' looks by their region, those that have settings (docs/specs/page-settings.md)
+  private readonly looks = new Map<number, PageLook>();
+  // The notebook's pages, and what their cards say of them, by their region
+  // (docs/specs/page-cards-names.md)
+  private pages: readonly NotebookPage[] = [];
+  private readonly cardPages = new Map<number, CardPage>();
+  private readonly stopCounting: () => void;
   private readonly tileLayer = new Container();
   private readonly squareLayer = new Container();
   private readonly texts = new BoardTexts();
@@ -231,8 +268,8 @@ export class BoardRenderer {
   private readonly arrived: { key: string; place: ChunkPlace; chunk: LoadedChunk }[] = [];
   private readonly loaded = new Set<string>();
   private readonly loadedRevs = new Map<string, number>();
-  // The chunks loading or arrived, not yet on the GPU
-  private readonly loading = new Set<string>();
+  // The chunks loading or arrived, not yet on the GPU, at the last revision asked for
+  private readonly loading = new Map<string, number>();
   // Each chunk on the GPU: its bricks' mesh and its strokes' (pens, then highlighters, those it
   // holds; docs/specs/pencil.md)
   private readonly meshes = new Map<
@@ -248,6 +285,37 @@ export class BoardRenderer {
   // The live layer, its mesh, and the editing API over it
   private readonly live: LiveLayer;
   private liveMesh: Mesh<Geometry, Shader> | undefined;
+  // The bricks drawn with a style past their columns (docs/specs/inspector-looks.md)
+  private readonly styled: StyledLayer;
+  // The shadows and the blurs (docs/specs/inspector-looks.md, step 2): a mesh a chunk that has some,
+  // and the live bricks', drawn only while one of them has one; their code loaded at the first one,
+  // the chunks read meanwhile waiting for it
+  private effects: BoardEffects | undefined;
+  private effectsAsked = false;
+  // Whether the frame blurs what lies behind some boxes
+  private blurred = false;
+  private stylesTimer: number | undefined;
+  private readonly effectLayers = { bodies: new Container(), shadows: new Container() };
+  private readonly effectsWaiting = new Map<
+    string,
+    {
+      cx: number;
+      cy: number;
+      chunk: EffectsSource;
+      frames: Float32Array | undefined;
+      styles: ReadonlyMap<number, number> | undefined;
+    }
+  >();
+  // The blur of what lies behind a box, its code loaded at the first one, and the page as it draws it
+  private backdrop: BoardBackdrop | undefined;
+  private backdropAsked = false;
+  private pageParts: PageParts | undefined;
+  // The brick being drawn with a shape's tool (creation.ts): one instance drawn by the bricks' own
+  // shader, so it shows during the drag the shape, look, fill and border the brick takes at the
+  // release; written again only when the drag moved it
+  private readonly drawingInstance = new Float32Array(LIVE_INSTANCE_BYTES / 4);
+  private drawingMesh: Mesh<Geometry, Shader> | undefined;
+  private drawingShown: BrickFields | undefined;
   // The live strokes and the line under way: their strips (pens, highlighters), their meshes, and
   // the Pencil's version they show
   private readonly liveStrips = [new StrokeStrip(), new StrokeStrip()] as const;
@@ -290,6 +358,10 @@ export class BoardRenderer {
   private unreadableArrows = 0;
   /** When the description was last read (performance.now()), undefined before. */
   lastSyncAt: number | undefined;
+  /** When the description held was asked for (performance.now()); 0 for the one opened with. */
+  describedAt = 0;
+  /** Whether a brick is a box that formulas read by its own text, given by the engine. */
+  isRead: (brick: number) => boolean = () => false;
   /** Called when what the shell shows may have changed: the description, the saving's state. */
   onShell: () => void = () => undefined;
   /** Called when the selection changes (the inspector follows it). */
@@ -298,16 +370,25 @@ export class BoardRenderer {
   // The field a brick's text is written in (docs/specs/text-editing.md), once the canvas is in
   // the page; the font that measures the texts, once loaded
   private textEditor: TextEditor | undefined;
+  /** The blocks that calculate (docs/specs/formulas.md), given by the engine. */
+  blocks: BlockDesk | undefined;
 
   // The texts the browser draws while they can be read, and a count of the chunks' changes
   private htmlTexts: HtmlTexts | undefined;
+  // While a snapshot is drawn the GPU draws the texts, which the browser's are not part of
+  private gpuTexts = false;
   private chunksVersion = 0;
   // The dots under the board (docs/specs/interface-shell.md), made once PixiJS is initialised
   private grid: BoardGrid | undefined;
   private brickFont: BrickFont | undefined;
+  // Whether every face of the font was asked for, once the texts in view had asked for theirs
+  private facesAsked = false;
   // The description's poll: its timer, and whether a request is out
   private syncTimer: number | undefined;
   private syncing = false;
+  /** Called once chunks held were baked again, by another page or an agent: their bricks may have
+   * moved under the pointer. */
+  onBaked: () => void = () => undefined;
   private previewRev: number;
   // The preview tiles, cut from the atlas once it arrives; whether it came, or failed
   private readonly tiles = new Map<string, Sprite>();
@@ -329,6 +410,7 @@ export class BoardRenderer {
     private readonly onResize: (viewport: Viewport) => void,
   ) {
     this.kit = createBricksKit();
+    this.styled = new StyledLayer(this.kit);
     this.strokesKit = createStrokesKit();
     this.pencil.onChange = () => {
       this.requestFrame();
@@ -337,15 +419,25 @@ export class BoardRenderer {
     this.pending = [...board.chunks];
     this.previewRev = board.preview.rev;
     this.live = new LiveLayer();
-    this.editor = new BoardEditor(this.live, (changes) =>
-      postChanges(this.board.version, changes).catch((error: unknown) => {
-        // The board was seeded again: the page starts over with the new one
-        if (error instanceof ChangesRefused && error.status === 409) {
-          window.location.reload();
-        }
+    this.editor = new BoardEditor(this.live, (changes, parts, links, arrows) =>
+      postChanges(this.board.version, changes, parts, links, arrows).then(
+        (answer) => {
+          // A box read by a formula: what it gives is asked for now, not at the next tick
+          if (changes.some((change) => 'id' in change && this.isRead(change.id))) {
+            window.setTimeout(() => void this.syncBoard(), 0);
+          }
 
-        throw error;
-      }),
+          return answer;
+        },
+        (error: unknown) => {
+          // The board was seeded again: the page starts over with the new one
+          if (error instanceof ChangesRefused && error.status === 409) {
+            window.location.reload();
+          }
+
+          throw error;
+        },
+      ),
     );
     this.images = new BoardImages(() => {
       this.requestFrame();
@@ -353,16 +445,24 @@ export class BoardRenderer {
     this.icons = new BoardIcons(() => {
       this.requestFrame();
     });
-    this.portals = new BoardPortals(() => gl.resolution);
-    this.portals.onLoaded = () => {
-      this.requestFrame();
-    };
+    this.portals = new BoardPortals(
+      () => gl.resolution,
+      (region) => this.looks.get(region)?.background,
+      (region) => this.cardPages.get(region),
+      () => {
+        this.requestFrame();
+      },
+    );
+    this.stopCounting = boardVariables.subscribe(() => {
+      this.countPages();
+    });
     this.uploads = new UploadsLayer(host, () => {
       this.requestFrame();
     });
     this.history = new History(this.editor);
     this.selection = new Selection(this.live, this.history);
-    this.selection.measure = () => this.brickFont?.measure;
+    this.selection.measure = () => this.measure;
+    this.editor.measure = () => this.measure;
     this.selection.onChange = () => {
       // A text opened takes the keyboard at once, not at the next frame: the keys typed between
       // would go to the board
@@ -420,6 +520,8 @@ export class BoardRenderer {
       drawAt: 0,
       previewAt: undefined,
       squaresAt: undefined,
+      frames: 0,
+      asleep: false,
     };
     this.askPreview();
     this.askChunks();
@@ -483,14 +585,133 @@ export class BoardRenderer {
     return this.textEditor;
   }
 
-  /** The font's widths, once loaded: a larger text size grows its brick (the inspector). */
+  /** The font's widths, once every face is loaded: they size bricks, which are saved (a larger text
+   * size grows its brick), so none is given while one could be a missing face's. */
   get measure(): Measure | undefined {
-    return this.brickFont?.measure;
+    return this.brickFont?.faces.complete === true ? this.brickFont.measure : undefined;
   }
 
   /** The canvas, for the controls to listen to. */
   get canvas(): HTMLCanvasElement {
     return this.gl.canvas;
+  }
+
+  /** The table of the frames that clip, fade and scroll (clips.ts): Play scrolls through it
+   * (docs/specs/variables-and-prefabs.md, item 37). */
+  get clips(): ClipTable {
+    return this.live.clips;
+  }
+
+  /** The bricks as the hit tests read them: Play meets its links through them. */
+  get hitSource(): HitSource {
+    return this.live;
+  }
+
+  /**
+   * snapshot
+   *
+   * Args:    rect: a part of the canvas, in CSS pixels
+   * Returns: that part as it is drawn now, the frame drawn first, in a canvas of its own at the
+   *          device's pixels; undefined before the board is shown
+   * Purpose: what Play keeps of a screen while the next comes (docs/specs/variables-and-prefabs.md,
+   *          item 33): the drawing buffer is read in the task it is drawn in, before it is shown
+   */
+  snapshot(rect: Rect): HTMLCanvasElement | undefined {
+    if (!this.ready) {
+      return undefined;
+    }
+
+    this.gpuTexts = true;
+
+    try {
+      this.draw();
+    } finally {
+      this.gpuTexts = false;
+      // The next frame is the browser's texts again
+      this.requestFrame();
+    }
+
+    const ratio = this.gl.resolution;
+    const copy = document.createElement('canvas');
+    const width = Math.max(1, Math.round((rect.maxX - rect.minX) * ratio));
+    const height = Math.max(1, Math.round((rect.maxY - rect.minY) * ratio));
+    copy.width = width;
+    copy.height = height;
+    copy
+      .getContext('2d')
+      ?.drawImage(
+        this.gl.canvas,
+        Math.round(rect.minX * ratio),
+        Math.round(rect.minY * ratio),
+        width,
+        height,
+        0,
+        0,
+        width,
+        height,
+      );
+
+    return copy;
+  }
+
+  /**
+   * pixelAt
+   *
+   * Args:    point: a point of the board, in CSS pixels from its top-left corner; text: whether
+   *          what is there has a text, which the canvas lacks while the browser draws the texts
+   * Returns: the colour drawn there, 0xRRGGBBFF, the board's own background where nothing is;
+   *          undefined before the first frame or outside the canvas
+   * Purpose: the pipette (docs/specs/variables-and-prefabs.md, item 8): the stage drawn and read in
+   *          the same task, as the drawing buffer is not kept. Over a text the browser draws, the
+   *          GPU draws it for the read, then the frame without it, the one shown
+   */
+  pixelAt(point: Point, text: boolean): number | undefined {
+    const viewport = this.viewport;
+
+    if (
+      !this.ready ||
+      point.x < 0 ||
+      point.y < 0 ||
+      point.x >= viewport.width ||
+      point.y >= viewport.height
+    ) {
+      return undefined;
+    }
+
+    const lettered = text && this.htmlTexts?.mode === 'html';
+
+    if (lettered) {
+      this.gpuTexts = true;
+
+      try {
+        this.draw();
+      } finally {
+        this.gpuTexts = false;
+      }
+    } else {
+      this.renderStage(viewport);
+    }
+
+    const context = this.gl.gl;
+    const ratio = this.gl.resolution;
+    const x = Math.floor(point.x * ratio);
+    const y = context.drawingBufferHeight - 1 - Math.floor(point.y * ratio);
+    const read = new Uint8Array(4);
+    context.readPixels(x, y, 1, 1, context.RGBA, context.UNSIGNED_BYTE, read);
+    const [r = 0, g = 0, b = 0, a = 0] = read;
+
+    if (lettered) {
+      this.draw();
+    }
+
+    if (a === 0) {
+      return ((this.background << 8) | 0xff) >>> 0;
+    }
+
+    // Undo the premultiplied alpha, the colour seen over the board's background
+    const over = (channel: number, shift: number): number =>
+      Math.round(channel + ((this.background >>> shift) & 0xff) * (1 - a / 255));
+    return ((over(r, 16) << 24) | (over(g, 8) << 16) | (over(b, 0) << 8) | 0xff) >>> 0;
   }
 
   /** The size of the drawing surface, in CSS pixels. */
@@ -518,6 +739,7 @@ export class BoardRenderer {
    * Purpose: stops the loads and the worker, removes the canvas, frees the GPU's resources
    */
   destroy(): void {
+    this.stopCounting();
     this.textEditor?.destroy();
     this.htmlTexts?.destroy();
     this.stopLoads();
@@ -526,31 +748,61 @@ export class BoardRenderer {
     this.observer?.disconnect();
     this.stopDensity?.();
 
-    if (this.frame !== undefined) {
-      cancelAnimationFrame(this.frame);
-    }
-
+    this.frames.stop();
     this.images.destroy();
     this.icons.destroy();
+    this.backdrop?.destroy();
     this.uploads.destroy();
     this.stage.destroy({ children: true, texture: true, textureSource: true });
     this.portals.destroy();
+    window.clearTimeout(this.stylesTimer);
+    boardPrograms.detach();
     this.gl.destroy({ removeView: true });
   }
 
   // PixiJS initialised: the canvas in the host, its size followed, the first frame asked for
   private start(): void {
     this.warmShaders();
+    boardPrograms.attach(this.gl.gl, () => {
+      this.requestFrame();
+    });
+    // Compiled once the board is open, so that a brick given its first style does not leave the screen
+    // while they are
+    this.stylesTimer = window.setTimeout(() => {
+      for (const program of [
+        styledProgram(true),
+        styledProgram(false),
+        pictureFillProgram(true),
+        pictureFillProgram(false),
+      ]) {
+        boardPrograms.ready(program);
+      }
+    }, WARM_STYLES_MS);
     this.host.appendChild(this.gl.canvas);
     this.squareLayer.sortableChildren = true;
+    // What hides what is under it of the styled bricks, before every brick (board-styled.ts)
+    this.styled.solid.zIndex = -1;
+    this.squareLayer.addChild(this.styled.solid);
     this.liveMesh = createLiveMesh(this.kit, this.live.instances, 0);
     this.liveMesh.zIndex = Number.MAX_SAFE_INTEGER;
     this.squareLayer.addChild(this.liveMesh);
+    this.drawingMesh = createLiveMesh(this.kit, this.drawingInstance, 0);
+    this.drawingMesh.zIndex = Number.MAX_SAFE_INTEGER;
+    this.drawingMesh.renderable = false;
+    this.squareLayer.addChild(this.drawingMesh);
     // The pictures after every brick, so one seen through shows the bricks under it
     this.images.layer.zIndex = Number.MAX_SAFE_INTEGER;
     this.squareLayer.addChild(this.images.layer);
+    this.styled.clear.zIndex = Number.MAX_SAFE_INTEGER;
+    this.squareLayer.addChild(this.styled.clear);
     this.icons.layer.zIndex = Number.MAX_SAFE_INTEGER;
     this.squareLayer.addChild(this.icons.layer);
+    // The softened bodies and the inner shadows over those, then the shadows after every box,
+    // picture and icon: each falls on those under its brick
+    const { bodies, shadows } = this.effectLayers;
+    bodies.zIndex = Number.MAX_SAFE_INTEGER;
+    shadows.zIndex = Number.MAX_SAFE_INTEGER;
+    this.squareLayer.addChild(bodies, shadows);
     // The live strokes after the live bricks, the pens' then the highlighters'
     this.liveStrokes = [false, true].map((highlighter) => {
       const mesh = createStrokeMesh(this.strokesKit, new Float32Array(0), highlighter, true);
@@ -579,7 +831,8 @@ export class BoardRenderer {
       this.selection,
       this.editor,
       this.editor.arrows,
-      () => this.brickFont?.measure,
+      () => this.measure,
+      () => this.blocks,
     );
     // The Lines row follows the caret in the text written (docs/specs/rich-text.md, item 5)
     this.textEditor.onCaret = () => {
@@ -609,6 +862,7 @@ export class BoardRenderer {
     }
 
     this.syncing = true;
+    const asked = performance.now();
 
     try {
       const board = await fetchDescriptionSince(this.board, this.abort.signal);
@@ -616,7 +870,14 @@ export class BoardRenderer {
       this.lastSyncAt = performance.now();
 
       if (board && !this.abort.signal.aborted) {
+        this.describedAt = asked;
         this.applyBoard(board);
+      } else if (board === undefined && !this.abort.signal.aborted) {
+        // Nothing changed: the description the page has is the board's as of now. What waited for
+        // one is done with it: the arrows that failed to load, a list set aside for a change under way
+        this.describedAt = asked;
+        this.askArrows();
+        this.onShell();
       }
     } catch {
       // Asked again at the next tick
@@ -683,15 +944,23 @@ export class BoardRenderer {
       ...board.chunks.filter((chunk) => {
         const key = chunkKey(chunk.cx, chunk.cy);
         const rev = this.loadedRevs.get(key);
-        return rev !== undefined && rev !== chunk.rev && !this.isPending(chunk);
+        // Not one already loading or arrived at this revision: while asleep none reaches the GPU,
+        // and each poll would ask for it again
+        return (
+          rev !== undefined &&
+          rev !== chunk.rev &&
+          !this.isPending(chunk) &&
+          !this.isLoadingNow(chunk)
+        );
       }),
-      // A chunk new to the board, unless it could not be read at this revision
+      // A chunk new to the page, unless it could not be read at this revision; one that arrived at
+      // an older revision while asleep is asked for again, so the wake draws it as it is now
       ...board.chunks.filter(
         (chunk) =>
           !this.loadedRevs.has(chunkKey(chunk.cx, chunk.cy)) &&
           !this.unreadableChunks.has(chunkKey(chunk.cx, chunk.cy)) &&
           !this.isPending(chunk) &&
-          !this.isLoading(chunk),
+          !this.isLoadingNow(chunk),
       ),
     ];
     this.chunksVersion += 1;
@@ -705,7 +974,16 @@ export class BoardRenderer {
     this.askArrows();
     this.settle();
     this.requestFrame();
+    this.loadAsleep();
     this.onShell();
+  }
+
+  // While asleep, the chunks baked again in view loaded (by the worker, not the GPU), as the
+  // frames would ask for them: at the wake they are uploaded at once
+  private loadAsleep(): void {
+    if (this.frames.asleep && this.ready) {
+      this.askChunks();
+    }
   }
 
   // The arrows' snapshot the description names asked for, when newer than the one asked last;
@@ -854,8 +1132,16 @@ export class BoardRenderer {
     return this.pending.some((other) => other.cx === chunk.cx && other.cy === chunk.cy);
   }
 
-  private isLoading(chunk: ChunkPlace): boolean {
-    return this.loading.has(chunkKey(chunk.cx, chunk.cy));
+  // Whether a chunk is loading, or arrived, at the revision the board gives it
+  private isLoadingNow(chunk: BoardDescription['chunks'][number]): boolean {
+    return this.loading.get(chunkKey(chunk.cx, chunk.cy)) === chunk.rev;
+  }
+
+  // A chunk uploaded, dropped or failed at a revision: a newer one may still be loading
+  private loadingOver(key: string, rev: number): void {
+    if (this.loading.get(key) === rev) {
+      this.loading.delete(key);
+    }
   }
 
   // A chunk gone from the GPU: its mesh, its texts, the live bricks hidden in it
@@ -872,12 +1158,15 @@ export class BoardRenderer {
     this.texts.remove(key);
     this.chunksVersion += 1;
     this.live.removeChunk(key);
-    chunk.mesh.geometry.getBuffer('aRect').destroy();
-    chunk.mesh.destroy();
+    destroyChunkMesh(this.kit, chunk.mesh);
+    this.styled.drop(key);
 
     for (const strokes of chunk.strokes) {
       destroyStrokeMesh(strokes);
     }
+
+    this.effects?.removeChunk(key);
+    this.effectsWaiting.delete(key);
 
     this.stats.gpuBytes -= chunk.bytes;
     this.stats.loadedChunks = this.loaded.size;
@@ -886,6 +1175,14 @@ export class BoardRenderer {
   // The live bricks whose change is baked leave the live layer, once every chunk is on the GPU
   // at the revision the description gives it
   private settle(): void {
+    // A gesture holds the bricks it moves by their keys, and a brick made here changes key as it
+    // leaves the layer: they all stay in it until the gesture ends (the next frame drawn then)
+    this.settleLater = this.selection.busy;
+
+    if (this.settleLater) {
+      return;
+    }
+
     const swapped = this.board.chunks.every(
       (chunk) => this.loadedRevs.get(chunkKey(chunk.cx, chunk.cy)) === chunk.rev,
     );
@@ -901,25 +1198,30 @@ export class BoardRenderer {
     // One brick of size 0: covering nothing, drawn transparent
     const mesh = createChunkMesh(this.kit, new ArrayBuffer(INSTANCE_BYTES), new Uint32Array(1));
     // A strip of four vertices at one point, of no width: no area
-    const strokes = createStrokeMesh(this.strokesKit, new Float32Array(4 * 5), false);
+    const strokes = createStrokeMesh(this.strokesKit, new Float32Array(STROKE_VERTEX_BYTES), false);
     sprite.position.set(-10, -10);
     warm.addChild(sprite, mesh, strokes);
     this.gl.render(warm);
-    mesh.geometry.getBuffer('aRect').destroy();
-    mesh.geometry.getBuffer('aRank').destroy();
+    destroyChunkMesh(this.kit, mesh);
     strokes.geometry.getBuffer('aCentre').destroy();
     warm.destroy({ children: true });
   }
 
-  // Loads Inter and turns it into the distance-field font, at the first frame a text may be read (none
-  // can at the opening's view, which keeps it off the opening's path); the texts show once it is
-  // ready, the board drawn meanwhile. A font that fails leaves the bricks without their texts
+  // Loads Inter 400 and turns it into the distance-field font, at the first frame a text may be
+  // read (none can at the opening's view, which keeps it off the opening's path); the texts show
+  // once it is ready, the board drawn meanwhile, and those in another face once theirs is. A font
+  // that fails leaves the bricks without their texts
   private askFont(): Promise<BrickFont | undefined> {
     this.fontAsked = true;
     this.fontLoad ??= installBrickFont().then(
       (font) => {
         if (!this.abort.signal.aborted) {
           this.brickFont = font;
+          font.faces.onLoaded = () => {
+            if (!this.abort.signal.aborted) {
+              this.requestFrame();
+            }
+          };
           this.texts.setFont(font);
           this.arrowLabels?.setFont(font);
           this.editor.arrows.setMeasure(font.measure);
@@ -936,12 +1238,15 @@ export class BoardRenderer {
   /**
    * whenMeasure
    *
-   * Returns: the font's widths once it is loaded, asked now if no text asked for it yet (a table
-   *          fitted to its columns at 100 %, where the browser draws the texts); undefined if the
-   *          font fails
+   * Returns: the font's widths once every face is loaded, asked now if no text asked for it yet (a
+   *          table fitted to its columns at 100 %, where the browser draws the texts); undefined if a
+   *          face fails
    */
   async whenMeasure(): Promise<Measure | undefined> {
-    return this.brickFont?.measure ?? (await this.askFont())?.measure;
+    const font = await this.askFont();
+    await font?.faces.askAll().catch(() => undefined);
+
+    return this.measure;
   }
 
   private stopLoads(): void {
@@ -952,8 +1257,8 @@ export class BoardRenderer {
   /**
    * fadeIn
    *
-   * Purpose: the inside's own thumbnail drawn over its contents and faded out in ENTER_FADE_MS,
-   *          after a swap into it by the zoom (docs/specs/portal-zoom.md, item 5)
+   * Purpose: the card a page was entered through drawn over its contents and faded out in
+   *          ENTER_FADE_MS, after a swap into it by the zoom (docs/specs/portal-zoom.md, item 5)
    */
   fadeIn(): void {
     this.fadeStart = performance.now();
@@ -994,15 +1299,44 @@ export class BoardRenderer {
 
   // One frame at the next animation frame, whatever the number of changes before it; none before
   // PixiJS is ready (what arrives waits, start() asks for the first frame)
-  private requestFrame(): void {
+  requestFrame(): void {
     if (!this.ready) {
       return;
     }
 
-    this.frame ??= requestAnimationFrame(() => {
-      this.frame = undefined;
-      this.draw();
-    });
+    this.frames.request();
+  }
+
+  /**
+   * sleep
+   *
+   * Purpose: the board out of sight under a variables page (docs/specs/variables-pages.md, "No
+   * engine on this page"): no frame drawn, nothing sent to the GPU. The poll goes on, and with it
+   * the live layer and the chunks baked again, loaded but not uploaded, so that the board is right
+   * at the wake
+   */
+  sleep(): void {
+    this.frames.sleep();
+    this.stats.asleep = true;
+  }
+
+  /**
+   * wake
+   *
+   * Purpose: the board shown again: one frame at once, which uploads every chunk arrived while
+   * asleep, so that what changed meanwhile is drawn at the first frame
+   */
+  wake(): void {
+    this.stats.asleep = false;
+
+    if (this.frames.wake()) {
+      this.uploadAll = true;
+    }
+  }
+
+  /** Whether the engine sleeps under a variables page. */
+  get asleep(): boolean {
+    return this.frames.asleep;
   }
 
   // Uploads the arrived chunks the budget allows, draws each pass the insides ask for (the view's
@@ -1016,10 +1350,18 @@ export class BoardRenderer {
       this.requestFrame();
     }
 
+    // A gesture over: the bricks it kept in the live layer may leave it
+    if (this.settleLater && !this.selection.busy) {
+      this.settle();
+    }
+
     this.uploadArrived();
+    this.uploadAll = false;
     // The text being written is the field's, not drawn
     this.live.edited = this.selection.editing;
     this.refreshInsides();
+    // What a drag moves is seen whole, out of the frames it came from
+    this.live.hold(this.selection.carried);
     const main = this.view;
     this.overlay.update(
       this.selection,
@@ -1033,10 +1375,23 @@ export class BoardRenderer {
     );
     this.selection.drawnVersion = this.selection.version;
     this.textEditor?.update(main, viewport);
+    this.brickFont?.pages.nextFrame();
+    this.brickFont?.pages.makeRoom();
     const drawn = this.placePass(viewport);
+    // The glyphs the pass asked for, sent at once (docs/specs/typography.md)
+    this.brickFont?.atlas.flush();
+
+    // The texts in view have asked for their faces: the others after them
+    if (this.brickFont && !this.facesAsked) {
+      this.facesAsked = true;
+      this.brickFont.faces.askAll().catch(() => undefined);
+    }
+
     const more = drawn.more;
     const drawCalls = drawn.calls;
-    this.gl.render({ container: this.stage, clear: true });
+    this.styled.holdBack();
+    this.effects?.holdBack();
+    this.renderStage(viewport);
     this.stats.drawCalls = drawCalls;
     this.stats.liveBricks = this.editor.live;
     this.stats.pendingChanges = this.editor.pending;
@@ -1047,12 +1402,113 @@ export class BoardRenderer {
     this.markProgress();
     this.stats.drawAt = performance.now();
     this.stats.drawMs = this.stats.drawAt - start;
+    this.stats.frames = this.frames.drawn;
 
     // Arrows left to route (a chunk arrived after this frame's routing, or around the bricks
     // beyond this frame's budget) drawn at the next one
     if (this.arrived.length > 0 || more || this.editor.arrows.working) {
       this.requestFrame();
     }
+  }
+
+  // The stage drawn on the canvas, in parts when a box blurs what lies behind it
+  // (docs/specs/inspector-looks.md, item 12)
+  private renderStage(viewport: Viewport): void {
+    const { backdrop, grid } = this;
+    const glass = this.effects?.glass;
+
+    if (this.blurred && backdrop && grid && glass) {
+      this.pageParts ??= {
+        stage: this.stage,
+        ground: [grid.mesh, this.tileLayer],
+        over: [this.portals.layer, this.overlay.layer],
+      };
+      backdrop.draw(this.pageParts, glass, this.view, viewport);
+      return;
+    }
+
+    backdrop?.rest();
+    this.gl.render({ container: this.stage, clear: true });
+  }
+
+  // A chunk's effects on the GPU, and the bytes they take there; those of a chunk read before what
+  // draws them is here wait for it
+  private addEffects(
+    key: string,
+    cx: number,
+    cy: number,
+    chunk: EffectsSource,
+    frames: Float32Array | undefined,
+    styles: ReadonlyMap<number, number> | undefined,
+  ): number {
+    if (this.effects) {
+      return this.effects.addChunk(key, cx, cy, chunk, frames, styles);
+    }
+
+    if (
+      chunk.extras?.shadow.some((shadow) => showsEffects(shadow, undefined)) === true ||
+      chunk.parents?.style.some((style) => showsEffects(undefined, style)) === true
+    ) {
+      this.effectsWaiting.set(key, { cx, cy, chunk, frames, styles });
+      this.askEffects();
+    }
+
+    return 0;
+  }
+
+  // What draws the shadows and the blurs, loaded at the first brick with one, out of the first
+  // script; one that cannot be is asked for again at the next such brick
+  private askEffects(): void {
+    if (this.effectsAsked) {
+      return;
+    }
+
+    this.effectsAsked = true;
+    import('./board-effects.js').then(
+      ({ BoardEffects }) => {
+        if (this.abort.signal.aborted) {
+          return;
+        }
+
+        this.effects = new BoardEffects(this.effectLayers, this.kit, (buffer) => {
+          this.gl.buffer.updateBuffer(buffer);
+        });
+
+        for (const [key, { cx, cy, chunk, frames, styles }] of this.effectsWaiting) {
+          const bytes = this.effects.addChunk(key, cx, cy, chunk, frames, styles);
+          const held = this.meshes.get(key);
+          this.stats.gpuBytes += bytes;
+
+          if (held) {
+            held.bytes += bytes;
+          }
+        }
+
+        this.effectsWaiting.clear();
+        this.live.dirty = true;
+        this.requestFrame();
+      },
+      () => {
+        this.effectsAsked = false;
+      },
+    );
+  }
+
+  // What blurs the boxes' backgrounds, loaded at the first one in view: until then, and for good
+  // when it cannot be, they are drawn with their fills alone
+  private askBackdrop(): void {
+    this.backdropAsked = true;
+    import('./board-backdrop.js').then(
+      ({ BoardBackdrop }) => {
+        if (!this.abort.signal.aborted) {
+          this.backdrop = new BoardBackdrop(this.gl, this.kit);
+          this.requestFrame();
+        }
+      },
+      () => {
+        this.backdropAsked = false;
+      },
+    );
   }
 
   // The level placed with this.view: the tiles and chunks its level of detail asks for, the live
@@ -1066,7 +1522,14 @@ export class BoardRenderer {
     this.tintBackground(level);
     // An inside's chunks are drawn at any zoom: it has no tiles
     const scale = inside ? Math.max(this.view.scale, SQUARES_MIN_SCALE) : this.view.scale;
-    const work = frameWork(rect, scale, this.board.bounds, this.board.chunks, this.loaded);
+    const work = frameWork(
+      rect,
+      scale,
+      this.board.bounds,
+      this.board.chunks,
+      this.loaded,
+      this.live.largeReaches,
+    );
 
     for (const sprite of this.tiles.values()) {
       sprite.visible = false;
@@ -1080,22 +1543,27 @@ export class BoardRenderer {
       }
     }
 
+    this.styled.hide();
+    this.effects?.hide();
     let drawnTiles = 0;
 
     for (const { cx, cy } of work.tiles) {
       const sprite = this.tiles.get(chunkKey(cx, cy));
 
       if (sprite) {
-        this.place(sprite, cx, cy, viewport, CHUNK_SIZE / TILE_PX);
+        this.place(sprite, cx, cy, viewport, CHUNK_SIZE / sprite.texture.width);
         drawnTiles += 1;
       }
     }
 
     let drawnSquares = 0;
     let strokeDraws = 0;
+    let styledDraws = 0;
+    let effectDraws = 0;
 
     for (const { cx, cy } of work.squares) {
-      const chunk = this.meshes.get(chunkKey(cx, cy));
+      const key = chunkKey(cx, cy);
+      const chunk = this.meshes.get(key);
 
       if (chunk) {
         this.place(chunk.mesh, cx, cy, viewport, 1);
@@ -1105,13 +1573,34 @@ export class BoardRenderer {
           this.place(stroke, cx, cy, viewport, 1);
           strokeDraws += 1;
         }
+
+        for (const mesh of this.effects?.meshesOf(key) ?? []) {
+          this.place(mesh, cx, cy, viewport, 1);
+          effectDraws += 1;
+        }
+
+        styledDraws += this.styled.show(chunkKey(cx, cy), (mesh) => {
+          this.place(mesh, cx, cy, viewport, 1);
+        });
       }
     }
 
-    const gridShown = this.grid?.update(this.view, viewport) ?? false;
+    // What the frames cut (docs/specs/layouts-without-limits.md, step 3), read by every program below
+    boardClips.setView(this.view, viewport, this.gl.resolution);
+    const gridShown =
+      this.grid?.update(this.view, viewport, this.looks.get(level) ?? DEFAULT_LOOK) ?? false;
     const liveShown = this.drawLive(viewport);
+    styledDraws += this.styled.showLive((mesh) => {
+      this.placeAt(mesh, this.live.origin.x, this.live.origin.y, viewport, 1);
+    });
+    effectDraws +=
+      this.effects?.placeLive((mesh) => {
+        this.placeAt(mesh, this.live.origin.x, this.live.origin.y, viewport, 1);
+      }) ?? 0;
+    const drawingShown = this.drawDrawing(viewport);
     const liveStrokesShown = this.drawLiveStrokes(viewport);
-    const squares = scale >= SQUARES_MIN_SCALE ? work.squares : [];
+    const detailed = scale >= SQUARES_MIN_SCALE;
+    const squares = detailed ? work.squares : [];
     const imageDraws = this.images.update(
       squares,
       this.live,
@@ -1134,8 +1623,10 @@ export class BoardRenderer {
     this.stats.iconsDrawn = this.icons.drawn;
     this.stats.iconCells = this.icons.cells;
     const arrowsShown = this.drawArrows(viewport);
-    // The portals' thumbnails, and inside a portal its own while its chunks load, or fading out
-    // after a swap in by the zoom
+    boardClips.setTable(this.live.clips);
+    boardStyles.send();
+    // The page cards' tiles, and inside a page the card it was entered through while its chunks
+    // load, or fading out after a swap in by the zoom (docs/specs/page-cards-tile.md)
     const fade = Math.max(0, 1 - (performance.now() - this.fadeStart) / ENTER_FADE_MS);
 
     if (fade > 0) {
@@ -1147,29 +1638,53 @@ export class BoardRenderer {
       level,
       this.view,
       viewport,
-      this.board.version,
       work.squares.some((place) => !this.meshes.has(chunkKey(place.cx, place.cy))),
       fade,
+      this.selection.editing,
+      this.live.clips.clipping === 0
+        ? undefined
+        : (card) => this.live.clipsAt(card, this.editor.fieldsOf(card) ?? {}),
+      this.live.clips.fading === 0
+        ? undefined
+        : (card) =>
+            this.live.clips.fadeOf(this.live.clips.slotFor(card, this.editor.fieldsOf(card) ?? {})),
     );
 
-    if (!this.fontAsked && (this.texts.wanted(this.view.scale) || this.selection.editing)) {
+    // The boxes whose background is blurred: the texts under them are then the GPU's, which alone can
+    // blur them
+    const glass =
+      (this.effects?.pickGlass(detailed ? squares : undefined, this.live, this.view, viewport) ??
+        0) > 0;
+
+    if (glass && !this.backdropAsked) {
+      this.askBackdrop();
+    }
+
+    const blurred = glass && this.backdrop?.ready === true;
+    this.blurred = blurred;
+
+    if (
+      !this.fontAsked &&
+      (this.texts.wanted(this.view.scale, this.live) || this.selection.editing)
+    ) {
       void this.askFont();
     }
 
     // The browser draws the view's texts while they can be read (docs/specs/html-texts.md); the
     // GPU's are then neither built nor shown, a drag of 1 000 bricks laying none out
-    const textsMode: TextsMode =
-      this.htmlTexts?.update({
-        view: this.view,
-        viewport,
-        source: this.live,
-        edited: this.selection.editing,
-        measure: this.brickFont?.measure,
-        version: `${String(this.live.edits)}|${String(this.chunksVersion)}|${String(
-          this.editor.arrows.labelEdits,
-        )}`,
-        labels: this.view.scale >= SQUARES_MIN_SCALE ? this.editor.arrows : undefined,
-      }) ?? 'gpu';
+    const textsMode: TextsMode = this.gpuTexts
+      ? 'gpu'
+      : (this.htmlTexts?.update({
+          view: this.view,
+          viewport,
+          source: this.live,
+          edited: this.selection.editing,
+          font: blurred ? undefined : this.brickFont,
+          version: `${blurred ? 'blurred|' : ''}${String(this.live.edits)}|${String(this.chunksVersion)}|${String(
+            this.editor.arrows.labelEdits,
+          )}`,
+          labels: this.view.scale >= SQUARES_MIN_SCALE ? this.editor.arrows : undefined,
+        }) ?? 'gpu');
     const gpuTexts = textsMode === 'gpu';
 
     if (this.uploads.count > 0) {
@@ -1211,30 +1726,77 @@ export class BoardRenderer {
     this.stats.drawnTexts = texts.drawn + liveTexts;
 
     return {
-      more: texts.pending,
+      // A glyph that found no room has some made as the next frame begins
+      more: texts.pending || this.brickFont?.pages.short === true,
       calls:
         (gridShown ? 1 : 0) +
         (drawnTiles > 0 ? 1 : 0) +
         work.squares.length +
         strokeDraws +
+        styledDraws +
+        effectDraws +
         liveStrokesShown +
         imageDraws +
         iconDraws +
         portalDraws +
         (liveShown ? 1 : 0) +
+        (drawingShown ? 1 : 0) +
         (arrowsShown ? 1 : 0) +
         (labelsShown > 0 ? 1 : 0),
     };
   }
 
-  // Inside a portal, the board's background tinted with a quarter of its fill, so that one
-  // knows one is inside (docs/specs/portals.md, item 6); set only when it changes
+  /**
+   * setPages
+   *
+   * Args:    pages: the notebook's, with their settings
+   * Purpose: the background and the grid of each page, and its cards' colour, as its settings say
+   *          (docs/specs/page-settings.md), at the next frame
+   */
+  setPages(pages: readonly NotebookPage[]): void {
+    this.looks.clear();
+    this.pages = pages;
+    this.countPages();
+
+    for (const page of pages) {
+      if (page.background || page.grid || page.gridStep || page.snap) {
+        this.looks.set(page.region, pageLook(page));
+      }
+    }
+
+    this.requestFrame();
+  }
+
+  // What each page's cards say of it: its type, and the values a page of variables holds
+  private countPages(): void {
+    const values = new Map<number, number>();
+
+    for (const { home } of boardVariables.all()) {
+      if (home !== undefined) {
+        values.set(home, (values.get(home) ?? 0) + 1);
+      }
+    }
+
+    this.cardPages.clear();
+
+    for (const { id, region, kind = 'whiteboard' } of this.pages) {
+      this.cardPages.set(region, { kind, values: values.get(id) ?? 0 });
+    }
+
+    this.requestFrame();
+  }
+
+  // The page's own background (docs/specs/page-settings.md); without one, inside a portal, the
+  // board's background tinted with a quarter of its fill, so that one knows one is inside
+  // (docs/specs/portals.md, item 6); set only when it changes
   private tintBackground(level: number): void {
+    const own = this.looks.get(level)?.background;
     const fill = level === 0 ? undefined : this.insides.get(level)?.fill;
     const color =
-      fill === undefined
+      own ??
+      (fill === undefined
         ? BOARD_BACKGROUND
-        : mix(BOARD_BACKGROUND, BRICK_FILLS[fill] ?? 0xffffff, 0.5);
+        : mix(BOARD_BACKGROUND, boardPaints.rgba(FILL_ROW, fill) >>> 8, 0.5));
 
     if (color !== this.background) {
       this.background = color;
@@ -1274,8 +1836,11 @@ export class BoardRenderer {
         for (const strokes of chunk.strokes) {
           updateStrokeVertices(strokes);
         }
+
+        this.effects?.chunkChanged(key);
       }
 
+      this.styled.refresh(key);
       this.texts.invalidate(key);
       this.chunksVersion += 1;
     }
@@ -1287,12 +1852,83 @@ export class BoardRenderer {
     if (this.live.dirty) {
       this.live.dirty = false;
       setLiveInstances(this.liveMesh, this.live.instances, this.live.count);
+      this.styled.setLive(this.live.drawn, this.live.instances);
+
+      if (this.effects) {
+        this.effects.gatherLive(this.live);
+      } else if (
+        this.live.drawn.some(({ fields }) => showsEffects(fields?.shadow, fields?.styleMore))
+      ) {
+        this.askEffects();
+      }
     }
 
     this.placeAt(this.liveMesh, this.live.origin.x, this.live.origin.y, viewport, 1);
+
     this.live.markSent();
 
     return this.live.count > 0;
+  }
+
+  // The order a brick being drawn is shown at: over every brick; a frame, just under the lowest
+  // brick it would hold, as it will be (docs/specs/layouts-without-limits.md, item 9)
+  private drawingRank(drawing: BrickFields): number {
+    if (drawing.shape !== SHAPE_FRAME) {
+      return MAX_ORDER;
+    }
+
+    const rect = {
+      minX: drawing.x,
+      minY: drawing.y,
+      maxX: drawing.x + drawing.width,
+      maxY: drawing.y + drawing.height,
+    };
+    let lowest = MAX_ORDER;
+
+    for (const met of bricksMeeting(this.live, rect)) {
+      if (
+        met.rank < lowest &&
+        met.x >= rect.minX &&
+        met.y >= rect.minY &&
+        met.x + met.width <= rect.maxX &&
+        met.y + met.height <= rect.maxY
+      ) {
+        lowest = met.rank;
+      }
+    }
+
+    return lowest === MAX_ORDER ? lowest : lowest - 0.5;
+  }
+
+  // The brick being drawn with a shape's tool, in its place among the bricks: its instance written when the drag changed it, placed from its own corner so its floats
+  // stay small; whether it is drawn
+  private drawDrawing(viewport: Viewport): boolean {
+    const mesh = this.drawingMesh;
+    const drawing = this.creation.drawing;
+
+    if (!mesh) {
+      return false;
+    }
+
+    if (drawing !== this.drawingShown) {
+      this.drawingShown = drawing;
+
+      if (drawing) {
+        // Drawn sharp whatever its look: its blurs show at the release (board-effects.ts)
+        const sharp = drawing.styleMore ? { ...drawing, styleMore: '' } : drawing;
+        writeLiveInstance(this.drawingInstance, 0, sharp, drawing, this.drawingRank(drawing));
+      }
+
+      setLiveInstances(mesh, this.drawingInstance, drawing ? 1 : 0);
+    }
+
+    if (!drawing) {
+      return false;
+    }
+
+    this.placeAt(mesh, drawing.x, drawing.y, viewport, 1);
+
+    return true;
   }
 
   // The live strokes and the Pencil's line under way (docs/specs/pencil.md): their strips written
@@ -1344,7 +1980,7 @@ export class BoardRenderer {
         height: fields.height,
         angle: fields.angle,
       };
-      strip.add(box, points, fields.color, brick.rank);
+      strip.add(box, points, fields.color, brick.rank, brick.clip);
     }
 
     const drawing = this.pencil.drawing;
@@ -1355,8 +1991,8 @@ export class BoardRenderer {
 
       for (const kept of keepStroke(drawing, width, kind, this.view.scale)) {
         const box = { ...kept, x: kept.x - origin.x, y: kept.y - origin.y };
-        // In front of every brick but the frames' band's end
-        strip.add(box, kept.points, color, FRAME_BAND - 1);
+        // In front of every brick
+        strip.add(box, kept.points, color, MAX_ORDER);
       }
     }
 
@@ -1376,8 +2012,8 @@ export class BoardRenderer {
     }
 
     arrows.setOrigin(this.view.centerX, this.view.centerY);
-    // The labels' sizes drawn at this zoom: a line is cut around a label only while it is drawn
-    arrows.setDrawnSizes(this.labelSizes());
+    // The smallest label drawn at this zoom, none before the font is loaded: a line is cut around a label only while it is drawn
+    arrows.setDrawnSizes(this.brickFont ? smallestLabel(this.view.scale) : Infinity);
     // Their colour follows the selection, read again only when it changed
     if (this.selection.version !== this.arrowsSelection) {
       this.arrowsSelection = this.selection.version;
@@ -1388,6 +2024,7 @@ export class BoardRenderer {
     arrows.setArea(
       this.view.scale >= SQUARES_MIN_SCALE ? visibleRect(this.view, viewport) : undefined,
     );
+    this.editor.clipArrows();
     arrows.update();
 
     if (arrows.dirty) {
@@ -1401,18 +2038,6 @@ export class BoardRenderer {
     mesh.visible = shown;
 
     return shown;
-  }
-
-  // The text sizes a label is drawn in at the view's zoom, a bit a size: those readable, none
-  // before the font is loaded
-  private labelSizes(): number {
-    let sizes = 0;
-
-    for (let size = 0; size < TEXT_SIZES.length && this.brickFont; size += 1) {
-      sizes |= readable(size, this.view.scale) ? 1 << size : 0;
-    }
-
-    return sizes;
   }
 
   // Leaves each mark at the first frame drawn with all it waits for
@@ -1508,8 +2133,7 @@ export class BoardRenderer {
 
     // The previous atlas's tiles, if any, and the texture they share
     const old = [...this.tiles.values()];
-    this.stats.gpuBytes -= old.length * TILE_GPU_BYTES;
-    this.stats.tileBytes = 0;
+    this.stats.gpuBytes -= this.stats.tileBytes;
     this.tiles.clear();
     old[0]?.texture.source.destroy();
 
@@ -1524,8 +2148,10 @@ export class BoardRenderer {
       this.tiles.set(chunkKey(cx, cy), sprite);
     }
 
-    this.stats.gpuBytes += this.tiles.size * TILE_GPU_BYTES;
-    this.stats.tileBytes = this.tiles.size * TILE_GPU_BYTES;
+    // The atlas's GPU memory, with its mipmaps (a third more)
+    const { pixelWidth, pixelHeight } = atlas.source;
+    this.stats.tileBytes = (pixelWidth * pixelHeight * 4 * 4) / 3;
+    this.stats.gpuBytes += this.stats.tileBytes;
     this.previewSettled = true;
     this.requestFrame();
   }
@@ -1548,19 +2174,20 @@ export class BoardRenderer {
     for (const chunk of next) {
       this.inFlight += 1;
       const key = chunkKey(chunk.cx, chunk.cy);
-      this.loading.add(key);
+      this.loading.set(key, chunk.rev);
       void this.loader.load(chunkUrl(this.board.version, chunk.cx, chunk.cy, chunk.rev)).then(
         (loaded) => {
           this.inFlight -= 1;
           this.arrived.push({ key, place: chunk, chunk: loaded });
           this.requestFrame();
+          this.loadAsleep();
         },
         (error: unknown) => {
           // A chunk that fails (or a revision baked over meanwhile) is asked for again later, at
           // the revision the board gives it then: its tile, or its older bytes, show meanwhile.
           // One this front cannot read is not asked for again at that revision, and said.
           this.inFlight -= 1;
-          this.loading.delete(key);
+          this.loadingOver(key, chunk.rev);
 
           if (error instanceof UnreadableChunk) {
             this.noteUnreadable(() => this.unreadableChunks.set(key, chunk.rev));
@@ -1584,23 +2211,33 @@ export class BoardRenderer {
   // The arrived chunks to the GPU, as a game streams its world: as many as fit in UPLOAD_BUDGET_MS
   // of this frame, one at least; each buffer uploaded here, timed, rather than at the render
   private uploadArrived(): void {
+    if (this.arrived.length > 0 && this.uploadSome()) {
+      // The frames and the halo of the bricks another page moved, drawn where they are now
+      this.overlay.again();
+      this.onBaked();
+    }
+  }
+
+  // Those uploaded within the frame's budget; gives whether one replaced a chunk held
+  private uploadSome(): boolean {
     const start = performance.now();
+    let replaced = false;
 
     do {
       const next = this.arrived.shift();
 
       if (!next) {
-        return;
+        return replaced;
       }
 
-      this.loading.delete(next.key);
+      this.loadingOver(next.key, next.place.rev);
       const current = this.board.chunks.find(
         (chunk) => chunk.cx === next.place.cx && chunk.cy === next.place.cy,
       );
 
       // Baked over, or emptied, while it loaded: its newer revision asked for, if any
       if (current?.rev !== next.place.rev) {
-        if (current && !this.isPending(current)) {
+        if (current && !this.isPending(current) && !this.isLoadingNow(current)) {
           this.pending.push(current);
         }
 
@@ -1608,6 +2245,7 @@ export class BoardRenderer {
       }
 
       // A chunk baked again replaces its older bytes
+      replaced ||= this.meshes.has(next.key);
       this.dropChunk(next.key);
       const { instances, ids, texts, order, byId } = next.chunk;
 
@@ -1617,27 +2255,46 @@ export class BoardRenderer {
           this.editor.imageAverages.set(hash, next.chunk.images?.averages[i] ?? 0);
         });
       }
-      const mesh = createChunkMesh(this.kit, instances, order);
+      // The frames its bricks are drawn within: which slots only the page knows
+      const frames = this.live.clips.chunkSlots(next.chunk.parents, ids.length, {
+        ...next.place,
+        instances,
+        ids,
+      });
+
+      if (frames && next.chunk.strokes) {
+        holdStrokes(next.chunk.strokes, next.chunk.points, frames);
+      }
+
+      const mesh = createChunkMesh(this.kit, instances, order, frames);
       // The bricks drawn first, in any order: the depth test ranks them by their orders
       // (docs/specs/stacking-order.md)
       mesh.zIndex = 0;
       this.gl.buffer.updateBuffer(mesh.geometry.getBuffer('aRect'));
       this.gl.buffer.updateBuffer(mesh.geometry.getBuffer('aRank'));
+      this.gl.buffer.updateBuffer(mesh.geometry.getBuffer('aClip'));
       mesh.visible = false;
       this.squareLayer.addChild(mesh);
       const strokes = this.addStrokes(next.chunk.strokes);
       const strokeBytes = next.chunk.strokes
         ? next.chunk.strokes.pen.byteLength + next.chunk.strokes.highlighter.byteLength
         : 0;
+      const { cx, cy } = next.place;
+      // The styles first: the effects follow them
+      const styles = this.styled.add(next.key, next.chunk, frames);
+      const effectBytes =
+        this.styled.bytesOf(next.key) +
+        this.addEffects(next.key, cx, cy, next.chunk, frames, styles);
+      const frameBytes = frames?.byteLength ?? 0;
       this.meshes.set(next.key, {
         place: next.place,
         mesh,
         strokes,
         count: instances.byteLength / INSTANCE_BYTES,
-        // Its instances, its ranks (float32, one a brick) and its strokes
-        bytes: instances.byteLength + order.byteLength + strokeBytes,
+        // Its instances, its ranks and its frames (float32, one a brick), its strokes and its effects
+        bytes: instances.byteLength + order.byteLength + frameBytes + strokeBytes + effectBytes,
       });
-      this.texts.add(next.place, instances, texts, order);
+      this.texts.add(next.place, next.chunk, frames);
       this.chunksVersion += 1;
       // The live bricks it holds hidden in it, before its first frame
       this.live.addChunk({
@@ -1656,15 +2313,24 @@ export class BoardRenderer {
         icons: next.chunk.icons,
         insides: next.chunk.insides,
         layouts: next.chunk.layouts,
+        parents: next.chunk.parents,
+        frames,
+        styles,
+        extras: next.chunk.extras,
+        textColors: next.chunk.textColors,
+        large: next.chunk.large,
       });
       // The arrows anchored to its bricks routed from them
       this.editor.arrows.bricksArrived(next.place.cx, next.place.cy, ids, instances);
       this.loaded.add(next.key);
       this.loadedRevs.set(next.key, next.place.rev);
       this.stats.loadedChunks = this.loaded.size;
-      this.stats.gpuBytes += instances.byteLength + order.byteLength + strokeBytes;
+      this.stats.gpuBytes +=
+        instances.byteLength + order.byteLength + frameBytes + strokeBytes + effectBytes;
       this.settle();
-    } while (performance.now() - start < UPLOAD_BUDGET_MS);
+    } while (this.uploadAll || performance.now() - start < UPLOAD_BUDGET_MS);
+
+    return replaced;
   }
 
   // A chunk's strokes' meshes, their buffers uploaded now: the pens' after the bricks, the
@@ -1728,14 +2394,6 @@ export class BoardRenderer {
 }
 
 const NO_RECTS: readonly Rect[] = [];
-
-// Two colours mixed, `share` of the second
-function mix(a: number, b: number, share: number): number {
-  const channel = (shift: number): number =>
-    Math.round(((a >> shift) & 0xff) * (1 - share) + ((b >> shift) & 0xff) * share) << shift;
-
-  return channel(16) | channel(8) | channel(0);
-}
 
 /**
  * boundsOf

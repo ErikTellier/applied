@@ -2,7 +2,7 @@
 // the chunks the changes after the last bake touched, read back and encoded as the seed encodes
 // them, written with the number of the last change they hold; then, less often, the preview's
 // tiles those changes covered painted again into the atlas (the whole atlas when none is
-// recorded, or the board outgrew it).
+// recorded, the board outgrew it, or fits again in one of finer tiles).
 //
 // SQLite has one writer, and a batch must never wait for a bake: so a bake reads in a snapshot (a
 // read transaction, which a batch does not block), computes off any lock, then writes what it
@@ -13,14 +13,18 @@
 use std::collections::{BTreeSet, HashMap};
 
 use applied_contracts::brick::{
-    Bricks, INSIDE_ORIGIN, angle_step, groups_from_blob, in_inside, turned_box,
+    Bricks, INSIDE_ORIGIN, MAX_BRICK_SIDE, angle_step, groups_from_blob, in_inside, turned_box,
 };
+use applied_contracts::change::BOARD_EXTENT;
 use applied_contracts::chunk::{CHUNK_CELLS, CHUNK_SIZE, chunk_of};
 use applied_contracts::numbers::f32_stored;
 use rusqlite::{Connection, TransactionBehavior, params};
 
 use crate::arrows::bake_arrows;
-use crate::bake::{BakedChunk, BakedPreview, bake_chunk, bake_preview, patch_preview};
+use crate::bake::{
+    BakedChunk, BakedPreview, bake_chunk, bake_preview, patch_preview, preview_tile_px,
+};
+use crate::clips::Clips;
 use crate::db::DbError;
 
 /// ChunksBaked
@@ -205,6 +209,36 @@ fn read_chunk_bake(reader: &mut Connection) -> Result<Option<ChunkBake>, DbError
         }
     }
 
+    // What a frame that changed holds, at any depth, may be seen more or less for it: it clips or
+    // not, or is in another frame that does (docs/specs/layouts-without-limits.md, step 3)
+    {
+        let mut statement = snapshot.prepare(
+            "WITH RECURSIVE held(id) AS (
+               SELECT brick_id FROM brick_change WHERE seq > ?1 AND op = 0 AND shape = 5
+               UNION SELECT brick.id FROM brick JOIN held ON brick.parent = held.id)
+             SELECT x, y, width, height, angle FROM brick WHERE parent IN (SELECT id FROM held)",
+        )?;
+        let mut rows = statement.query([state.baked])?;
+
+        while let Some(row) = rows.next()? {
+            let (left, top, right, bottom) = turned_box(
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            );
+            let (bx, by) = chunk_of(left, top);
+            let (cx2, cy2) = chunk_of(right, bottom);
+
+            for gy in by..=cy2 {
+                for gx in bx..=cx2 {
+                    bake.dirty.insert((gx, gy));
+                }
+            }
+        }
+    }
+
     for &(cx, cy) in &places {
         let (ids, bricks) = bricks_in_chunk(&snapshot, cx, cy)?;
         let chunk = if bricks.is_empty() {
@@ -248,7 +282,8 @@ fn bricks_in_chunk(
 ) -> Result<(Vec<u64>, Bricks), DbError> {
     let mut statement = connection.prepare_cached(
         "SELECT id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image,
-         (SELECT average FROM image WHERE image.hash = brick.image), inside, inside_scale, layout, look, rich FROM brick
+         (SELECT average FROM image WHERE image.hash = brick.image), inside, inside_scale, layout, look, rich, border_width, text_px,
+         font, line_height, shadow, sizing, image_fit, stroke_color, parent, absolute, clip, layout_more, hidden, name, style_more FROM brick
          WHERE cell_y BETWEEN ?2 AND ?2 + ?3 - 1 AND cell_x BETWEEN ?1 AND ?1 + ?3 - 1 ORDER BY ord, id",
     )?;
     let mut rows = statement.query(params![cx * CHUNK_CELLS, cy * CHUNK_CELLS, CHUNK_CELLS])?;
@@ -293,6 +328,31 @@ fn bricks_in_chunk(
         bricks.look.push(row.get(24)?);
         // Whether its text is rich (docs/specs/rich-text.md)
         bricks.rich.push(row.get(25)?);
+        // Its border's own width (docs/specs/free-values.md)
+        bricks.border_width.push(row.get(26)?);
+        // Its text's own size (docs/specs/free-values.md)
+        bricks.text_px.push(row.get(27)?);
+        // Its POCs' values, a dotted border in `dashed` (docs/specs/figma-like-pocs.md), and its
+        // border's own colour (docs/specs/stroke-colour.md)
+        bricks.push_extras(
+            row.get(28)?,
+            row.get(29)?,
+            row.get(30)?,
+            row.get(31)?,
+            row.get(32)?,
+            row.get(33)?,
+        );
+        // Its frame, 0 for none (docs/specs/layouts-without-limits.md)
+        bricks.push_parent(
+            row.get::<_, Option<i64>>(34)?.unwrap_or(0) as u32,
+            row.get(35)?,
+            row.get(36)?,
+            row.get_ref(37)?.as_str()?,
+        );
+        // Whether it is hidden, and its name (docs/specs/layers-and-modes.md)
+        bricks.push_layer(row.get(38)?, row.get_ref(39)?.as_str()?);
+        // What its look says past its columns (docs/specs/inspector-looks.md)
+        bricks.push_style(row.get_ref(40)?.as_str()?);
     }
 
     Ok((ids, bricks))
@@ -333,14 +393,23 @@ pub fn bake_preview_again(
             })
         },
     )?;
-    let patched = if dirty.is_empty() {
+    let paints = crate::colours::board_paints(&snapshot)?;
+    let patched = if dirty.is_empty() || fits_finer_tiles(&snapshot, &stored)? {
         None
     } else {
-        patch_preview(&stored, &preview_bricks_around(&snapshot, &dirty)?, &dirty)?
+        let bricks = preview_bricks_around(&snapshot, &dirty)?;
+        let clips = Clips::read(&snapshot, &bricks.parent)?;
+
+        patch_preview(&stored, &bricks, &clips, &paints, &dirty)?
     };
     let preview = match patched {
         Some(preview) => Some(preview),
-        None => bake_preview(&all_preview_bricks(&snapshot)?)?,
+        None => {
+            let bricks = all_preview_bricks(&snapshot)?;
+            let clips = Clips::read(&snapshot, &bricks.parent)?;
+
+            bake_preview(&bricks, &clips, &paints)?
+        }
     };
     snapshot.commit()?;
 
@@ -380,26 +449,70 @@ pub fn bake_preview_again(
     Ok(true)
 }
 
+// Whether the preview stored has the smaller tiles of a wide board while the bricks left span few
+// enough chunks for the usual ones (docs/specs/wide-preview.md). The bricks are only read for such
+// a preview. False for a board with no brick left, which a whole bake has nothing to show of: its
+// tiles are patched empty
+fn fits_finer_tiles(connection: &Connection, stored: &BakedPreview) -> Result<bool, DbError> {
+    let finest = preview_tile_px(1, 1);
+
+    if preview_tile_px(stored.columns, stored.rows) == finest {
+        return Ok(false);
+    }
+
+    let bounds: Option<[f64; 4]> = connection.query_row(
+        "SELECT min(x), min(y), max(x + width), max(y + height) FROM brick WHERE x < ?1 AND y < ?1",
+        [INSIDE_ORIGIN],
+        |row| {
+            row.get::<_, Option<f64>>(0)?
+                .map(|left| Ok([left, row.get(1)?, row.get(2)?, row.get(3)?]))
+                .transpose()
+        },
+    )?;
+    let Some([left, top, right, bottom]) = bounds else {
+        return Ok(false);
+    };
+    // As the atlas spans them: a large brick's part past the board's edge has no tile
+    let last = (BOARD_EXTENT / CHUNK_SIZE) as i64 - 1;
+    let (cx, cy) = chunk_of(left, top);
+    let (cx2, cy2) = chunk_of(right, bottom);
+
+    Ok(preview_tile_px(cx2.min(last) - cx + 1, cy2.min(last) - cy + 1) == finest)
+}
+
 // The bricks of the chunks given, of the two cells left of and above them and of the cell right of
 // and below them (a turned brick reaches at most MAX_REACH from its corner, into the second cell
-// on, and overhangs at most half a cell before it; docs/specs/rotation.md), in drawing order
-// (by order, then id), their places, sizes, fills, shapes and angles
+// on, and overhangs at most half a cell before it; docs/specs/rotation.md), and the large bricks,
+// found by their own index, that may reach them from further (docs/specs/layouts-without-limits.md),
+// in drawing order (by order, then id), their places, sizes, fills, shapes and angles; a hidden one
+// left out
 fn preview_bricks_around(
     connection: &Connection,
     places: &[(i64, i64)],
 ) -> Result<Bricks, DbError> {
-    let mut statement = connection.prepare_cached(
-        "SELECT id, x, y, width, height, fill, shape, color, text_size,
+    const COLUMNS: &str = "SELECT id, x, y, width, height, fill, shape, color, text_size,
          CASE WHEN shape = 5 OR (shape = 4 AND rich = 1) THEN text ELSE '' END, points, ord, angle,
-         look, align, rich FROM brick
-         WHERE cell_y BETWEEN ?2 * ?3 - 2 AND ?2 * ?3 + ?3 AND cell_x BETWEEN ?1 * ?3 - 2 AND ?1 * ?3 + ?3",
-    )?;
+         look, align, rich, parent, style_more, image,
+         (SELECT average FROM image WHERE image.hash = brick.image) FROM brick";
+    let mut usual = connection.prepare_cached(&format!(
+        "{COLUMNS} WHERE hidden = 0 AND cell_y BETWEEN ?2 * ?3 - 2 AND ?2 * ?3 + ?3 AND cell_x BETWEEN ?1 * ?3 - 2 AND ?1 * ?3 + ?3"
+    ))?;
+    // A large brick turned reaches as far as its two sides together, right and down, and half the
+    // longest left and up
+    let mut large = connection.prepare_cached(&format!(
+        "{COLUMNS} WHERE hidden = 0 AND (width > 2047 OR height > 2047)
+         AND y BETWEEN ?2 * ?3 - 2 * ?4 AND (?2 + 1) * ?3 + ?4 AND x BETWEEN ?1 * ?3 - 2 * ?4 AND (?1 + 1) * ?3 + ?4"
+    ))?;
     let mut found: HashMap<i64, PreviewRow> = HashMap::new();
 
     for &(cx, cy) in places {
-        let mut rows = statement.query(params![cx, cy, CHUNK_CELLS])?;
+        let mut rows = usual.query(params![cx, cy, CHUNK_CELLS])?;
+        let mut more = large.query(params![cx, cy, CHUNK_SIZE, MAX_BRICK_SIDE])?;
 
-        while let Some(row) = rows.next()? {
+        while let Some(row) = match rows.next()? {
+            Some(row) => Some(row),
+            None => more.next()?,
+        } {
             found.insert(
                 row.get(0)?,
                 (
@@ -418,6 +531,9 @@ fn preview_bricks_around(
                     row.get(13)?,
                     row.get(14)?,
                     row.get(15)?,
+                    row.get::<_, Option<u32>>(16)?.unwrap_or(0),
+                    row.get(17)?,
+                    picture_of(row, 18)?,
                 ),
             );
         }
@@ -444,12 +560,18 @@ fn preview_bricks_around(
             look,
             align,
             rich,
+            parent,
+            style,
+            picture,
         ) = found[id].clone();
         push_shape(
             &mut bricks,
             (x, y, width, height, angle),
             (fill, shape, color, look),
             (text_size, title, points, align, rich),
+            parent,
+            &style,
+            picture,
         );
         bricks.order.push(order);
         // The preview draws no group
@@ -462,13 +584,14 @@ fn preview_bricks_around(
 // Every brick's place, size, fill, shape and colour (a free text's bar is painted in it), and a
 // frame's title and its size (its bar is painted above it), a rich free text's text, alignment
 // and flag (its lines' bars are painted in it, docs/specs/rich-text.md), in drawing order; the board's alone,
-// an inside's region aside (docs/specs/insides.md)
+// an inside's region and the hidden ones aside (docs/specs/insides.md)
 fn all_preview_bricks(connection: &Connection) -> Result<Bricks, DbError> {
     let mut statement = connection.prepare(
         "SELECT x, y, width, height, fill, shape, color, text_size,
          CASE WHEN shape = 5 OR (shape = 4 AND rich = 1) THEN text ELSE '' END, points, ord, angle,
-         look, align, rich FROM brick
-         WHERE x < ?1 AND y < ?1 ORDER BY ord, id",
+         look, align, rich, parent, style_more, image,
+         (SELECT average FROM image WHERE image.hash = brick.image) FROM brick
+         WHERE x < ?1 AND y < ?1 AND hidden = 0 ORDER BY ord, id",
     )?;
     let mut rows = statement.query([INSIDE_ORIGIN])?;
     let mut bricks = Bricks::default();
@@ -491,6 +614,9 @@ fn all_preview_bricks(connection: &Connection) -> Result<Bricks, DbError> {
                 row.get(13)?,
                 row.get(14)?,
             ),
+            row.get::<_, Option<u32>>(15)?.unwrap_or(0),
+            &row.get::<_, String>(16)?,
+            picture_of(row, 17)?,
         );
         bricks.order.push(row.get(10)?);
         bricks.groups.push(Vec::new());
@@ -502,7 +628,8 @@ fn all_preview_bricks(connection: &Connection) -> Result<Bricks, DbError> {
 // A brick read for the preview: its place, size, fill, shape and colour, its text's size, a
 // frame's title or a rich free text's text (empty for another brick), a stroke's points (empty for
 // another brick), its order and its angle, in turns, its look (docs/specs/shape-settings.md), and
-// its alignment and rich flag (docs/specs/rich-text.md)
+// its alignment and rich flag (docs/specs/rich-text.md), the frame it is in, 0 for none, its
+// look past its columns (docs/specs/inspector-looks.md), and its picture with its average colour
 type PreviewRow = (
     f64,
     f64,
@@ -516,16 +643,30 @@ type PreviewRow = (
     Vec<u8>,
     u32,
     f64,
-    u16,
+    u32,
     u8,
     u8,
+    u32,
+    String,
+    (String, u32),
 );
+
+// A brick's picture and its average colour, from two columns: none for most
+fn picture_of(row: &rusqlite::Row, at: usize) -> Result<(String, u32), rusqlite::Error> {
+    Ok((
+        row.get::<_, Option<String>>(at)?.unwrap_or_default(),
+        row.get::<_, Option<i64>>(at + 1)?.unwrap_or(0) as u32,
+    ))
+}
 
 fn push_shape(
     bricks: &mut Bricks,
     place: (f64, f64, f64, f64, f64),
-    paint: (u8, u8, u8, u16),
+    paint: (u8, u8, u8, u32),
     title: (u8, String, Vec<u8>, u8, u8),
+    parent: u32,
+    style: &str,
+    (image, average): (String, u32),
 ) {
     let (x, y, width, height, angle) = place;
     let (fill, shape, color, look) = paint;
@@ -547,8 +688,8 @@ fn push_shape(
     bricks.angle.push(angle_step(angle));
     // The preview draws no padlock
     bricks.locked.push(0);
-    bricks.image.push(String::new());
-    bricks.image_average.push(0);
+    bricks.image.push(image);
+    bricks.image_average.push(average);
     bricks.inside.push(0);
     bricks.inside_scale.push(1.0);
     bricks.layout.push(0);
@@ -557,4 +698,12 @@ fn push_shape(
     // A rich free text's lines and a rich frame's title, painted as their bars
     // (docs/specs/rich-text.md)
     bricks.rich.push(rich);
+    bricks.border_width.push(0);
+    bricks.text_px.push(0);
+    bricks.push_extras(0, 0, 0, 0, 0, None);
+    // The frame it is in, whose clips it is seen through (clips.rs)
+    bricks.push_parent(parent, 0, 0, "");
+    // One hidden is not read for the preview
+    bricks.push_layer(0, "");
+    bricks.push_style(style);
 }

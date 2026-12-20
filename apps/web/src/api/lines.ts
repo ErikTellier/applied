@@ -1,0 +1,378 @@
+// The variables pages' lines as the API gives them (docs/specs/variables-pages.md, step 1, and
+// docs/specs/formulas.md, step 2): a line's place (its page and section), what its cell of "Value or
+// formula" shows, its result as the server's engine calculated it, and the sections of the
+// pages. What the panels ask for is in line-lookups.ts, so that a whiteboard's first script does not carry it.
+import { withLocal } from './typed-numbers.js';
+
+/**
+ * LineResult
+ *
+ * Usage:  a line's result as the engine gives it: its text ("150 Ω"), the number in the unit
+ * shown and that unit; for a test, whether it holds and, over a range, how many cases, the first
+ * value of the range, the first case that fails and those that fail (the first thousand); else the words of what went wrong, the line it waits for, the loop it is in, or where in
+ * the formula it could not be read ([start, end], in characters).
+ */
+export interface LineResult {
+  text?: string;
+  number?: string;
+  unit?: string;
+  value?: number;
+  test?: boolean;
+  cases?: number;
+  letter?: string;
+  from?: number;
+  first?: number;
+  fails?: number[];
+  error?: string;
+  waits?: number;
+  loop?: number[];
+  at?: [number, number];
+  /** An error that is a formula not ended yet: it waits, and is no fault. */
+  unfinished?: boolean;
+  /** A name found nowhere, and the one it looks like. */
+  near?: [string, string];
+  /** A fault of two units that do not go together: it may be calculated without units. */
+  units?: boolean;
+  /** What a formula tried calculates that a person may not expect, with what to write instead. */
+  note?: string;
+  /** What it may be, the values it depends on off by their tolerances: from, to, in its unit. */
+  range?: [string, string];
+  /** A test that depends on a tolerance: whether it holds in every case, and the case that fails. */
+  verdict?: 'holds' | 'fails' | 'unsure';
+  worst?: string[];
+  /** A formula tried, as on paper (board.set-formula.ts), and where its parts are: left, top from its first
+   * baseline, width and height for a size of 1, then from where to where in what is typed. */
+  set?: string;
+  spots?: Spot[];
+  /** Only written: it has no result, and no fault. */
+  written?: boolean;
+  /** The names nobody has made, which become values to fill once the formula is ended. */
+  letters?: string[];
+  /** A value nobody has filled yet; and those a formula waits for, by their lines. */
+  empty?: boolean;
+  fill?: number[];
+}
+
+/** A part of a formula set, and where it is in what is typed (LineResult.spots). */
+export type Spot = [
+  left: number,
+  top: number,
+  width: number,
+  height: number,
+  start: number,
+  end: number,
+];
+
+/**
+ * waiting
+ *
+ * Args:    result: a line's
+ * Returns: whether what it says is no fault: a formula half typed, or one whose values are to fill
+ */
+export const waiting = (result: LineResult): boolean =>
+  result.unfinished === true ||
+  result.empty === true ||
+  result.letters !== undefined ||
+  result.fill !== undefined;
+
+/**
+ * ArrowLine
+ *
+ * Usage:  what an arrow carries (docs/specs/formulas.md, items 30 to 33): its id and the value; the line
+ * that gives it, its label's own formula's line, whether a person wrote its label; and the inputs it may
+ * have for itself: the block's line, the calculation's, and its own value when it has one.
+ */
+export interface ArrowLine {
+  arrow: number;
+  result: LineResult;
+  giver?: number;
+  line?: number;
+  hand?: boolean;
+  inputs: { line: number; source: number; input?: string }[];
+}
+
+/**
+ * PageCase
+ *
+ * Usage:  a case of a variables page (docs/specs/variables-pages.md, items 20 and 21): its name, whether
+ * it is the one in use, whose values the lines hold, and the values that are not the same in all, by line.
+ */
+export interface PageCase {
+  id: number;
+  page: number;
+  name: string;
+  inUse: boolean;
+  values: Record<string, string>;
+}
+
+/**
+ * CasesChange
+ *
+ * Usage:  a page's cases set whole: none, or two to eight; a case made has no id yet.
+ */
+export interface CasesChange {
+  page: number;
+  cases: { id?: number; name: string; inUse: boolean; values: Record<string, string> }[];
+}
+
+/**
+ * VariableSection
+ *
+ * Usage:  a section of a variables page: its page, title ("" for the untitled first one), order,
+ * and whether it is a calculation or shows prefabs (steps 2 and later).
+ */
+export interface VariableSection {
+  id: number;
+  page: number;
+  title: string;
+  ord: number;
+  calculation: boolean;
+  prefabs: boolean;
+  /** The calculation it is a copy of, and the block of a whiteboard that shows that copy. */
+  copyOf?: number;
+  brick?: number;
+}
+
+/**
+ * SectionChange
+ *
+ * Usage:  a section made (its page and title), or changed (its id and what changes): a title
+ * changed renames its lines' whole names; made with an id it does not have yet, an undo.
+ */
+export interface SectionChange {
+  id?: number;
+  page?: number;
+  title?: string;
+  ord?: number;
+  calculation?: boolean;
+  prefabs?: boolean;
+  /** Made as a copy of a calculation. */
+  copyOf?: number;
+}
+
+export const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+export const isInteger = (value: unknown): value is number => Number.isInteger(value);
+
+/**
+ * parseResult
+ *
+ * Args:    value: a line's `result`, or a trial's
+ * Returns: the result; undefined for a line that is not calculated (a colour, a style)
+ */
+export function parseResult(value: unknown): LineResult | undefined {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+
+  const result: LineResult = {};
+
+  for (const key of ['text', 'number', 'unit', 'error', 'letter', 'note'] as const) {
+    const given = value[key];
+
+    if (typeof given === 'string') {
+      result[key] = withLocal(given);
+    }
+  }
+
+  for (const key of ['value', 'cases', 'from', 'first', 'waits'] as const) {
+    const given = value[key];
+
+    if (typeof given === 'number') {
+      result[key] = given;
+    }
+  }
+
+  if (typeof value['test'] === 'boolean') {
+    result.test = value['test'];
+  }
+
+  for (const key of ['fails', 'loop', 'fill'] as const) {
+    const given = value[key];
+
+    if (Array.isArray(given)) {
+      result[key] = given.filter(isInteger);
+    }
+  }
+
+  const range = value['range'];
+
+  if (Array.isArray(range) && typeof range[0] === 'string' && typeof range[1] === 'string') {
+    result.range = [withLocal(range[0]), withLocal(range[1])];
+  }
+
+  const verdict = value['verdict'];
+
+  if (verdict === 'holds' || verdict === 'fails' || verdict === 'unsure') {
+    result.verdict = verdict;
+  }
+
+  if (Array.isArray(value['worst'])) {
+    result.worst = value['worst'].flatMap((one) =>
+      typeof one === 'string' ? [withLocal(one)] : [],
+    );
+  }
+
+  for (const key of ['units', 'unfinished', 'written', 'empty'] as const) {
+    if (value[key] === true) {
+      result[key] = true;
+    }
+  }
+
+  if (typeof value['set'] === 'string') {
+    result.set = value['set'];
+    result.spots = Array.isArray(value['spots']) ? (value['spots'] as Spot[]) : [];
+  }
+
+  if (Array.isArray(value['letters'])) {
+    result.letters = value['letters'].filter((name) => typeof name === 'string');
+  }
+
+  const near = value['near'];
+
+  if (Array.isArray(near) && typeof near[0] === 'string' && typeof near[1] === 'string') {
+    result.near = [near[0], near[1]];
+  }
+
+  const at = value['at'];
+
+  if (Array.isArray(at) && at.length === 2 && isInteger(at[0]) && isInteger(at[1])) {
+    result.at = [at[0], at[1]];
+  }
+
+  return result;
+}
+
+/**
+ * parseSections
+ *
+ * Args:    value: the description's `variableSections`, or an answer's `sections`
+ * Returns: the sections, by page then order; one it cannot read left out
+ */
+export function parseSections(value: unknown): VariableSection[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  return value.flatMap((entry) =>
+    isRecord(entry) &&
+    isInteger(entry['id']) &&
+    isInteger(entry['page']) &&
+    typeof entry['title'] === 'string'
+      ? [
+          {
+            id: entry['id'],
+            page: entry['page'],
+            title: entry['title'],
+            ord: isInteger(entry['ord']) ? entry['ord'] : 0,
+            calculation: entry['calculation'] === true,
+            prefabs: entry['prefabs'] === true,
+            ...(isInteger(entry['copyOf']) ? { copyOf: entry['copyOf'] } : {}),
+            ...(isInteger(entry['brick']) ? { brick: entry['brick'] } : {}),
+          },
+        ]
+      : [],
+  );
+}
+
+/**
+ * parseArrowLines
+ *
+ * Args:    value: the description's `variableArrows`, or an answer's `arrows`
+ * Returns: the arrows that carry a value; none when none does
+ */
+export function parseArrowLines(value: unknown): ArrowLine[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  return value.flatMap((entry): ArrowLine[] => {
+    if (!isRecord(entry) || !isInteger(entry['arrow'])) {
+      return [];
+    }
+
+    const inputs = Array.isArray(entry['inputs']) ? entry['inputs'] : [];
+
+    return [
+      {
+        arrow: entry['arrow'],
+        result: parseResult(entry['result']) ?? {},
+        ...(isInteger(entry['giver']) ? { giver: entry['giver'] } : {}),
+        ...(isInteger(entry['line']) ? { line: entry['line'] } : {}),
+        ...(entry['hand'] === true ? { hand: true } : {}),
+        inputs: inputs.flatMap((input) =>
+          isRecord(input) && isInteger(input['line']) && isInteger(input['source'])
+            ? [
+                {
+                  line: input['line'],
+                  source: input['source'],
+                  ...(typeof input['input'] === 'string'
+                    ? { input: withLocal(input['input']) }
+                    : {}),
+                },
+              ]
+            : [],
+        ),
+      },
+    ];
+  });
+}
+
+/**
+ * parseCases
+ *
+ * Args:    value: the description's `variableCases`, or an answer's `cases`
+ * Returns: the pages' cases, in their order
+ */
+export function parseCases(value: unknown): PageCase[] {
+  return Array.isArray(value)
+    ? value.flatMap((entry) =>
+        isRecord(entry) &&
+        isInteger(entry['id']) &&
+        isInteger(entry['page']) &&
+        typeof entry['name'] === 'string'
+          ? [
+              {
+                id: entry['id'],
+                page: entry['page'],
+                name: entry['name'],
+                inUse: entry['inUse'] === true,
+                values: isRecord(entry['values'])
+                  ? Object.fromEntries(
+                      Object.entries(entry['values']).flatMap(([id, value]) =>
+                        typeof value === 'string' ? [[id, withLocal(value)]] : [],
+                      ),
+                    )
+                  : {},
+              },
+            ]
+          : [],
+      )
+    : [];
+}
+
+// A request answered with JSON, its refusal's message thrown
+export async function call(method: string, url: string, body?: unknown): Promise<unknown> {
+  const response = await fetch(url, {
+    method,
+    headers: body === undefined ? {} : { 'content-type': 'application/json' },
+    body: body === undefined ? null : JSON.stringify(body),
+  });
+  const answer: unknown = await response.json().catch(() => null);
+
+  if (!response.ok) {
+    const message =
+      isRecord(answer) && typeof answer['message'] === 'string' ? answer['message'] : '';
+    throw new Error(message || `${method} ${url} answered ${String(response.status)}.`);
+  }
+
+  return answer;
+}
+
+/** A line tried on a variables page; one not made yet under an id below 0, with its page (`home`). */
+export interface TriedLine {
+  id: number;
+  input: string;
+  home?: number;
+}

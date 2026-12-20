@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   MAX_BRICK_SIDE,
+  MAX_USUAL_SIDE,
   MIN_BRICK_SIDE,
   SHAPE_IMAGE,
   SHAPE_RECTANGLE,
@@ -46,10 +47,10 @@ describe('boardSize', () => {
     expect(boardSize(3840, 2160)).toEqual({ width: IMAGE_MAX_WIDTH, height: 450 });
   });
 
-  it('brings a tall picture within MAX_BRICK_SIDE', () => {
+  it('brings a tall picture within MAX_USUAL_SIDE', () => {
     const size = boardSize(500, 5000);
-    expect(size.height).toBe(MAX_BRICK_SIDE);
-    expect(size.width).toBe(Math.round((500 * MAX_BRICK_SIDE) / 5000));
+    expect(size.height).toBe(MAX_USUAL_SIDE);
+    expect(size.width).toBe(Math.round((500 * MAX_USUAL_SIDE) / 5000));
   });
 
   it('grows a tiny icon to MIN_BRICK_SIDE on its short side', () => {
@@ -90,7 +91,7 @@ describe('proportioned', () => {
   });
 
   it('follows the height when the width would make it pass the limit', () => {
-    expect(proportioned(1000, 100, 1000)).toEqual({
+    expect(proportioned(5000, 100, 1000)).toEqual({
       width: Math.round(MAX_BRICK_SIDE / 10),
       height: MAX_BRICK_SIDE,
     });
@@ -127,5 +128,17 @@ describe('imageBrick and unavailableImage', () => {
       height: 200,
     });
     expect(box.fill).toBeGreaterThan(0);
+  });
+
+  it('leaves a box filled with one its own colour and text (docs/specs/shadow-and-image-fill.md)', () => {
+    const filled = {
+      ...imageBrick(HASH, { x: 10, y: 20 }, { width: 300, height: 200 }),
+      shape: SHAPE_RECTANGLE,
+      fill: 3,
+      text: 'Card',
+      imageFit: 1,
+    };
+
+    expect(unavailableImage(filled)).toEqual({ ...filled, image: '', imageFit: 0 });
   });
 });

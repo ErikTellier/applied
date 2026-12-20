@@ -1,0 +1,163 @@
+/* The lists of looks, the gradient's editor (docs/specs/inspector-looks.md) */
+.look-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.look-row {
+  position: relative;
+  display: flex;
+  gap: 2px;
+  align-items: center;
+  min-width: 0;
+}
+
+.look-row[data-dragged] {
+  opacity: 0.5;
+}
+
+/* Where the row dragged would go */
+.look-row[data-drop]::after {
+  position: absolute;
+  right: 0;
+  left: 0;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--color-accent);
+  content: '';
+}
+
+.look-row[data-drop='above']::after {
+  top: -3px;
+}
+
+.look-row[data-drop='below']::after {
+  bottom: -3px;
+}
+
+.look-shown {
+  display: flex;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+  margin-right: 2px;
+}
+
+.look-shown[data-hidden] {
+  opacity: 0.45;
+}
+
+/* In the panel's margin, seen when the row or the keyboard is on it */
+.look-grip {
+  position: absolute;
+  left: -13px;
+  display: grid;
+  place-items: center;
+  width: 12px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  color: #9ca3af;
+  cursor: grab;
+  opacity: 0;
+  touch-action: none;
+}
+
+.look-row:hover .look-grip,
+.look-grip:focus-visible {
+  opacity: 1;
+}
+
+.insp-swatch,
+.gradient-bar {
+  --checks: repeating-conic-gradient(#d5d9df 0% 25%, #fff 0% 50%) 0 0 / 8px 8px;
+}
+
+.look-kinds {
+  display: flex;
+}
+
+.gradient {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gradient-bar {
+  --checks: repeating-conic-gradient(#d5d9df 0% 25%, #fff 0% 50%);
+
+  position: relative;
+  height: 28px;
+  margin: 0 7px 2px;
+  border-radius: 6px;
+  background-size:
+    auto,
+    8px 8px;
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 12%);
+  cursor: copy;
+}
+
+.insp-popover .gradient-stop {
+  position: absolute;
+  top: 3px;
+  width: 14px;
+  height: 22px;
+  margin-left: -7px;
+  padding: 0;
+  border: 2px solid #fff;
+  border-radius: 4px;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 35%);
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.insp-popover .gradient-stop[aria-current] {
+  box-shadow: 0 0 0 2px var(--color-accent);
+}
+
+.gradient-stop[data-off] {
+  opacity: 0.25;
+}
+
+.gradient-place {
+  display: flex;
+  flex: 0 0 62px;
+}
+
+.gradient .insp-row {
+  gap: 4px;
+}
+
+.gradient .insp-colour[data-chosen] {
+  box-shadow: inset 0 0 0 1px var(--color-accent);
+}
+
+/* Lists that differ, and a picture's opacity beside its fit */
+.look-mixed {
+  margin: 0;
+  line-height: 28px;
+}
+
+.look-shown .look-opacity {
+  flex: 0 0 48px;
+  padding: 0 6px;
+}
+
+.shell-inspector .look-shown .look-opacity .insp-opacity {
+  flex: 1;
+  width: 100%;
+}
+
+/* The popover is outside the panel, whose fields size their opacity themselves */
+.gradient .insp-opacity {
+  flex: none;
+  width: 36px;
+  color: #6b7280;
+  text-align: right;
+}

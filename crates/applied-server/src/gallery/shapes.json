@@ -1,0 +1,92 @@
+{
+  "style": { "background": "#F4F5F8", "grid": "none" },
+  "steps": [
+    {
+      "tool": "check_sheet",
+      "name": "sheet",
+      "title": "Shapes",
+      "lead": "Press R, O or D and drag, or Insert for the others. Every setting shows in Advanced (Ctrl+Shift+A).",
+      "groups": [
+        {
+          "title": "Fifteen figures",
+          "column": 0,
+          "columns": 5,
+          "cell": [180, 104],
+          "with": { "stroke": { "color": "#111827", "width": 1.5 }, "color": "#111827" },
+          "samples": [
+            { "name": "Rectangle", "draw": { "shape": "rectangle", "fill": "#DBEAFE" } },
+            { "name": "Rounded", "draw": { "shape": "rounded", "fill": "#DCFCE7" } },
+            { "name": "Pill", "draw": { "shape": "pill", "fill": "#FEF3C7" } },
+            { "name": "Parallelogram", "draw": { "shape": "parallelogram", "fill": "#FCE7F3" } },
+            { "name": "Hexagon", "draw": { "shape": "hexagon", "fill": "#EDE9FE" } },
+            { "name": "Ellipse", "draw": { "shape": "ellipse", "fill": "#FFE8D6" } },
+            { "name": "Diamond", "draw": { "shape": "diamond", "fill": "#DBEAFE" } },
+            { "name": "Triangle", "draw": { "shape": "triangle", "fill": "#DCFCE7" } },
+            { "name": "Star", "draw": { "shape": "star", "fill": "#FEF3C7" } },
+            { "name": "Cross", "draw": { "shape": "cross", "fill": "#FCE7F3" } },
+            { "name": "Arrow", "draw": { "shape": "arrow", "fill": "#EDE9FE" } },
+            { "name": "Callout", "draw": { "shape": "callout", "fill": "#FFE8D6" } },
+            { "name": "Document", "draw": { "shape": "document", "fill": "#DBEAFE" } },
+            { "name": "Cylinder", "draw": { "shape": "cylinder", "fill": "#DCFCE7" } },
+            { "name": "Cloud", "draw": { "shape": "cloud", "fill": "#FEF3C7" } }
+          ]
+        },
+        {
+          "title": "Freer than a list of figures",
+          "column": 0,
+          "columns": 4,
+          "cell": [232, 110],
+          "with": { "stroke": { "color": "#111827", "width": 1.5 }, "color": "#111827" },
+          "samples": [
+            {
+              "name": "Corners",
+              "try": "In the inspector, type 4 in Corners, then 50.",
+              "see": "Nearly square, then very round.",
+              "draw": { "corners": 28, "fill": "#DBEAFE" }
+            },
+            {
+              "name": "Corners one by one",
+              "try": "Press \"Corners one by one\" beside Corners.",
+              "see": "Four fields: this leaf has 44, 0, 44, 0.",
+              "draw": { "corners": [44, 0, 44, 0], "fill": "#DCFCE7" }
+            },
+            { "name": "Slant", "draw": { "slant": 24, "fill": "#FEF3C7" } },
+            { "name": "Pointed ends", "draw": { "points": 36, "fill": "#FCE7F3" } },
+            {
+              "name": "Turned",
+              "try": "Drag the handle above it, then again with Shift.",
+              "see": "It turns with its text, by steps of 15° with Shift.",
+              "draw": {
+                "angle": -6,
+                "fill": "#EDE9FE",
+                "text": "-6°",
+                "x": 16,
+                "y": 12,
+                "width": 200,
+                "height": 80
+              }
+            },
+            {
+              "name": "Flipped",
+              "try": "Press the two flip icons of the inspector.",
+              "see": "The shape turns over, its text stays readable.",
+              "draw": { "shape": "arrow", "flip": "horizontal", "fill": "#FFE8D6", "text": "Back" }
+            },
+            {
+              "name": "Change the figure",
+              "try": "Select it and choose another shape in the inspector.",
+              "see": "Text, colours and arrows stay.",
+              "draw": { "shape": "hexagon", "fill": "#DBEAFE", "text": "Any figure" }
+            },
+            {
+              "name": "Keep the proportions",
+              "try": "Turn on \"Lock proportions\", then change the width.",
+              "see": "The height follows.",
+              "draw": { "shape": "star", "fill": "#FEF3C7", "x": 60, "width": 110 }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

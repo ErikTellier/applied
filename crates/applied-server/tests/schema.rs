@@ -2,7 +2,7 @@
 // apps/api's board.schema.int-spec.ts to SQLite: a brick's cell follows its top-left corner (the
 // server writes it, where PostgreSQL generated it), a cell's bricks are read through the index in
 // id order, a brick keeps within its limits, the board holds one row at most, its versions never
-// repeat, and the preview atlas is one row at most. The note's migration rebuilds the brick table
+// repeat, nor those of a file made again in its place, and the preview atlas is one row at most. The note's migration rebuilds the brick table
 // keeping its rows, its index and its ids (docs/specs/note.md); the label's migration gives every
 // arrow there an empty label at the middle and holds a label within its limits
 // (docs/specs/arrow-text.md). The colours' migration rebuilds it again for the diamond, every
@@ -139,11 +139,11 @@ fn keeps_within_a_bricks_limits() {
             ("x", "0"),
             ("y", "0"),
             ("width", "40"),
-            ("height", "2047"),
+            ("height", "32000"),
             ("fill", "7"),
             ("border", "2"),
-            ("dashed", "1"),
-            ("text", "(SELECT replace(printf('%.500c', 'x'), 'x', 'é'))"),
+            ("dashed", "2"),
+            ("text", "(SELECT replace(printf('%.5000c', 'x'), 'x', 'é'))"),
             ("text_size", "7"),
             ("shape", "5"),
             ("hand_sized", "1"),
@@ -152,6 +152,13 @@ fn keeps_within_a_bricks_limits() {
             ("points", "zeroblob(5124)"),
             ("cell_x", "0"),
             ("cell_y", "0"),
+            // The POCs' values at their limits (docs/specs/figma-like-pocs.md)
+            ("font", "15"),
+            ("line_height", "200"),
+            ("shadow", "4294967295"),
+            ("sizing", "10"),
+            ("image_fit", "1"),
+            ("stroke_color", "254"),
         ];
         for pair in &mut values {
             if pair.0 == column {
@@ -174,21 +181,28 @@ fn keeps_within_a_bricks_limits() {
     let text: String = connection
         .query_row("SELECT text FROM brick", [], |row| row.get(0))
         .expect("text");
-    assert_eq!(text.chars().count(), 500);
+    assert_eq!(text.chars().count(), 5000);
 
     for (column, value, check) in [
-        ("width", "0.9", "width BETWEEN 1 AND 2047"),
-        ("height", "2048", "height BETWEEN 1 AND 2047"),
-        ("fill", "8", "fill BETWEEN 0 AND 7"),
+        ("width", "0.9", "width BETWEEN 1 AND 32000"),
+        ("height", "32001", "height BETWEEN 1 AND 32000"),
+        ("fill", "255", "fill BETWEEN 0 AND 254"),
         ("border", "3", "border BETWEEN 0 AND 2"),
-        ("dashed", "2", "dashed IN (0, 1)"),
-        ("text", "printf('%.501c', 'a')", "length(text) <= 500"),
+        ("dashed", "3", "dashed BETWEEN 0 AND 2"),
+        ("text", "printf('%.5001c', 'a')", "length(text) <= 5000"),
         ("text_size", "8", "text_size BETWEEN 0 AND 7"),
-        ("shape", "9", "shape BETWEEN 0 AND 8"),
+        ("shape", "10", "shape BETWEEN 0 AND 9"),
         ("points", "zeroblob(5125)", "length(points) <= 5124"),
         ("hand_sized", "2", "hand_sized IN (0, 1)"),
-        ("color", "8", "color BETWEEN 0 AND 7"),
+        ("color", "255", "color BETWEEN 0 AND 254"),
         ("align", "3", "align BETWEEN 0 AND 2"),
+        ("font", "16", "font BETWEEN 0 AND 15"),
+        ("line_height", "99", "line_height = 0 OR"),
+        ("shadow", "4294967296", "shadow BETWEEN 0 AND"),
+        ("sizing", "3", "(sizing & 3) < 3"),
+        ("sizing", "11", "sizing BETWEEN 0 AND 10"),
+        ("image_fit", "2", "image_fit IN (0, 1)"),
+        ("stroke_color", "255", "stroke_color BETWEEN 0 AND 254"),
     ] {
         let message = refused(&connection, &insert(column, value));
         assert!(message.contains(check), "{column}: {message}");
@@ -238,6 +252,58 @@ fn never_gives_a_version_twice_even_once_emptied() {
     let second = board_version(&connection).expect("read").expect("a board");
 
     assert!(second > first);
+}
+
+// What a page reads under a version is kept by its browser for good, by its address
+#[test]
+fn a_file_made_again_in_anothers_place_takes_other_versions() {
+    let board = TempBoard::new();
+    let seeded = || {
+        let mut connection = board.migrated();
+        replace_bricks(&mut connection, &generate_bricks(5, 1), &[], &mut |_, _| {})
+            .expect("seed")
+            .version
+    };
+    let first = seeded();
+    // The same file seeded again goes on from its last version
+    assert_eq!(seeded(), first + 1);
+
+    for suffix in ["", "-wal", "-shm"] {
+        let mut name = board.path.as_os_str().to_os_string();
+        name.push(suffix);
+        let _ = std::fs::remove_file(name);
+    }
+
+    assert!(!board.path.exists());
+    let again = seeded();
+    assert!(![first, first + 1].contains(&again), "{first}, {again}");
+}
+
+// The new bricks take the ids of the old ones: they are not linked to what those were
+#[test]
+fn a_seed_leaves_no_link_nor_action_of_the_board_before() {
+    let board = TempBoard::new();
+    let mut connection = board.migrated();
+    let bricks = generate_bricks(5, 1);
+    replace_bricks(&mut connection, &bricks, &[], &mut |_, _| {}).expect("seed");
+    connection
+        .execute_batch(
+            "INSERT INTO brick_link (brick, field, variable) VALUES (1, 'fill', 1);
+             INSERT INTO brick_action (brick, event, action) VALUES (1, 0, 'back');
+             INSERT INTO play_start (page, brick) VALUES (1, 1);",
+        )
+        .expect("linked");
+
+    replace_bricks(&mut connection, &bricks, &[], &mut |_, _| {}).expect("seed");
+
+    for table in ["brick_link", "brick_action", "play_start"] {
+        let left: i64 = connection
+            .query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+                row.get(0)
+            })
+            .expect("a count");
+        assert_eq!(left, 0, "{table}");
+    }
 }
 
 #[test]
@@ -485,7 +551,7 @@ fn gives_the_arrows_there_an_empty_label_at_the_middle_and_keeps_a_label_within_
         "UPDATE arrow SET text_size = 4 WHERE id = 1",
         "UPDATE arrow SET label_at = 1.5 WHERE id = 1",
         "UPDATE arrow SET label_at = -0.1 WHERE id = 1",
-        "UPDATE arrow SET text = printf('%.501c', 'a') WHERE id = 1",
+        "UPDATE arrow SET text = printf('%.5001c', 'a') WHERE id = 1",
     ] {
         assert!(refused(&connection, sql).contains("CHECK"), "{sql}");
     }
@@ -566,7 +632,7 @@ fn rebuilds_the_brick_table_for_the_diamond_every_brick_and_arrow_there_in_ink()
         )
         .expect("a diamond");
     assert_eq!(id, 3);
-    assert!(refused(&connection, "UPDATE arrow SET color = 8 WHERE id = 1").contains("CHECK"));
+    assert!(refused(&connection, "UPDATE arrow SET color = 255 WHERE id = 1").contains("CHECK"));
 }
 
 #[test]

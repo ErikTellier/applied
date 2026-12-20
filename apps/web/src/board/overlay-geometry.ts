@@ -4,7 +4,9 @@
 // a line is a whole number of device pixels; the edges of a sharp shape lie on the device's
 // pixel grid; the frame is square cornered (docs/specs/selection-frame.md); a handle is a disc
 // centred on the frame's corner.
+import { FLIP_ACROSS, FLIP_DOWN } from '@applied/contracts/style-more';
 import { SHAPE_NOTE, SHAPE_RECTANGLE } from '@applied/contracts/brick';
+import { outline, type LookBox } from '@applied/contracts/look';
 
 /** The frame's line, the guides' and the selection rectangle's, in CSS pixels (the design's). */
 export const FRAME_LINE_PX = 1.5;
@@ -237,4 +239,144 @@ export function crossSegments(x: number, y: number, ratio: number): [number[], n
     [x - half, y - half, x + half, y + half],
     [x - half, y + half, x + half, y - half],
   ];
+}
+
+// How many segments a figure's rounded corner is drawn in, around its halo
+const ARC_STEPS = 6;
+
+/**
+ * figureHalo
+ *
+ * Args:    box: a figure's brick's box, in board units; look: its packed look (a figure,
+ *          docs/specs/more-shapes.md); rect: the same box on the screen, in CSS pixels; ratio: device
+ *          pixels per CSS pixel; angle: how far it is turned, in turns; flip: its FLIP_ bits
+ *          (docs/specs/inspector-looks.md, item 6), flipped in its box before it is turned
+ * Returns: the halo's segments, [x0, y0, x1, y1] in device pixels, turned: the line HALO_PX wide
+ *          around the figure's own outline, its centre HALO_PX / 2 outside it, its corners
+ *          rounded about the figure's (the outline's shrunk polygon grown by its radius and that),
+ *          a star's valleys where its edges moved out meet
+ * Purpose: a triangle's halo follows the triangle rather than its box
+ */
+export function figureHalo(
+  box: LookBox,
+  look: number,
+  rect: CssRect,
+  ratio: number,
+  angle = 0,
+  flip = 0,
+): number[][] {
+  const scale = box.width > 0 ? (rect.width * ratio) / box.width : ratio;
+  const { inner, radius } = outline(box, look);
+  const grow = radius * scale + (HALO_PX * ratio) / 2;
+  const centre = {
+    x: (rect.x + rect.width / 2) * ratio,
+    y: (rect.y + rect.height / 2) * ratio,
+  };
+  const turn = angle * Math.PI * 2;
+  const c = Math.cos(turn);
+  const s = Math.sin(turn);
+  // The shrunk polygon in device pixels, its repeated vertices (a vanished edge) dropped
+  const points: { x: number; y: number }[] = [];
+
+  for (const v of inner) {
+    const p = {
+      x: (v.x - box.x) * scale + rect.x * ratio,
+      y: (v.y - box.y) * scale + rect.y * ratio,
+    };
+    const last = points[points.length - 1];
+
+    if (!last || Math.hypot(p.x - last.x, p.y - last.y) > 1e-6) {
+      points.push(p);
+    }
+  }
+
+  while (points.length > 1) {
+    const first = points[0];
+    const last = points[points.length - 1];
+
+    if (!first || !last || Math.hypot(first.x - last.x, first.y - last.y) > 1e-6) {
+      break;
+    }
+
+    points.pop();
+  }
+
+  const turned = (x: number, y: number): [number, number] => {
+    const dx = (x - centre.x) * ((flip & FLIP_ACROSS) === 0 ? 1 : -1);
+    const dy = (y - centre.y) * ((flip & FLIP_DOWN) === 0 ? 1 : -1);
+    return [centre.x + dx * c - dy * s, centre.y + dx * s + dy * c];
+  };
+  // The polygon's outward normal of the edge from a to b: clockwise on the screen (y down)
+  const normal = (a: { x: number; y: number }, b: { x: number; y: number }): [number, number] => {
+    const l = Math.hypot(b.x - a.x, b.y - a.y);
+    return [(b.y - a.y) / l, -(b.x - a.x) / l];
+  };
+  const out: number[][] = [];
+  const n = points.length;
+
+  if (n < 2) {
+    // Shrunk to a point: a circle of segments about it
+    const p = points[0] ?? centre;
+
+    for (let k = 0; k < ARC_STEPS * 4; k += 1) {
+      const t0 = (k / (ARC_STEPS * 4)) * Math.PI * 2;
+      const t1 = ((k + 1) / (ARC_STEPS * 4)) * Math.PI * 2;
+      out.push([
+        ...turned(p.x + Math.cos(t0) * grow, p.y + Math.sin(t0) * grow),
+        ...turned(p.x + Math.cos(t1) * grow, p.y + Math.sin(t1) * grow),
+      ]);
+    }
+
+    return out;
+  }
+
+  // A vertex turned inward (a star's valley, docs/specs/more-shapes.md) is where its two edges'
+  // lines moved out meet: no arc there, the edges ending at that point
+  const corner = (k: number): { inward: boolean; join: [number, number] } => {
+    const a = points[(k + n - 1) % n] ?? centre;
+    const b = points[k] ?? centre;
+    const c = points[(k + 1) % n] ?? centre;
+    const inward = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x) < 0;
+    const [nx, ny] = normal(a, b);
+    const [mx, my] = normal(b, c);
+    const scale = grow / (1 + nx * mx + ny * my);
+    return { inward, join: [b.x + (nx + mx) * scale, b.y + (ny + my) * scale] };
+  };
+
+  for (let i = 0; i < n; i += 1) {
+    const a = points[i] ?? centre;
+    const b = points[(i + 1) % n] ?? centre;
+    const after = points[(i + 2) % n] ?? centre;
+    const [nx, ny] = normal(a, b);
+    const start = corner(i);
+    const end = corner((i + 1) % n);
+    // The edge moved out, then the corner at b rounded from this edge's normal to the next's
+    out.push([
+      ...(start.inward ? turned(...start.join) : turned(a.x + nx * grow, a.y + ny * grow)),
+      ...(end.inward ? turned(...end.join) : turned(b.x + nx * grow, b.y + ny * grow)),
+    ]);
+
+    if (end.inward) {
+      continue;
+    }
+
+    const [mx, my] = normal(b, after);
+    const from = Math.atan2(ny, nx);
+    let sweep = Math.atan2(my, mx) - from;
+
+    while (sweep < 0) {
+      sweep += Math.PI * 2;
+    }
+
+    for (let k = 0; k < ARC_STEPS; k += 1) {
+      const t0 = from + (sweep * k) / ARC_STEPS;
+      const t1 = from + (sweep * (k + 1)) / ARC_STEPS;
+      out.push([
+        ...turned(b.x + Math.cos(t0) * grow, b.y + Math.sin(t0) * grow),
+        ...turned(b.x + Math.cos(t1) * grow, b.y + Math.sin(t1) * grow),
+      ]);
+    }
+  }
+
+  return out;
 }

@@ -7,7 +7,8 @@ use std::collections::HashMap;
 
 use applied_contracts::arrow::ArrowFields;
 use applied_contracts::brick::{
-    Bricks, MAX_GROUP_ID, ORDER_START, angle_of, groups_from_blob, groups_to_blob, in_inside,
+    Bricks, DASH_DOTTED, INSIDE_ORIGIN, MAX_GROUP_ID, ORDER_START, angle_of, groups_from_blob,
+    groups_to_blob, in_inside,
 };
 use applied_contracts::chunk::cell_of;
 use applied_contracts::numbers::{f32_stored, f32_value, json_f32, json_number};
@@ -18,14 +19,17 @@ use serde_json::{Map, Value, json};
 
 use crate::arrows::{read_arrows, write_seed_arrows};
 use crate::bake::bake_board;
-use crate::db::{DbError, next_value};
+use crate::containers::contained;
+use crate::db::{DbError, next_board_version};
+use crate::listed::{Lines, Listed};
 use crate::notebook::{notebook_json, reset_notebook};
-use crate::thumbs::{bake_thumbs_on, read_portals};
+use crate::thumbs::{bake_thumbs_on, read_portals, region_chunks};
 
 /// BoardState
 ///
 /// Usage:  what changes the description: the version, the last change saved, the last baked,
-/// the preview's revision, the title's, the last thumbnail's (docs/specs/portals.md); `tag` names
+/// the preview's revision, the title's, the last thumbnail's (docs/specs/portals.md), the notebook's
+/// revision and the count of the board's own colours (docs/specs/free-values.md); `tag` names
 /// them together (the description's ETag).
 #[derive(Clone, Debug, PartialEq)]
 pub struct BoardState {
@@ -36,10 +40,15 @@ pub struct BoardState {
     pub title_rev: i64,
     pub thumb_rev: i64,
     pub notebook_rev: i64,
+    pub colours: i64,
+    /// The prefabs' revision (docs/specs/variables-and-prefabs.md, step 3).
+    pub prefab_rev: i64,
     pub tag: String,
 }
 
 impl BoardState {
+    // One argument a part of the tag, each read by the same query
+    #[allow(clippy::too_many_arguments)]
     fn new(
         version: i64,
         seq: i64,
@@ -48,6 +57,8 @@ impl BoardState {
         title_rev: i64,
         thumb_rev: i64,
         notebook_rev: i64,
+        colours: i64,
+        prefab_rev: i64,
     ) -> Self {
         Self {
             version,
@@ -57,8 +68,10 @@ impl BoardState {
             title_rev,
             thumb_rev,
             notebook_rev,
+            colours,
+            prefab_rev,
             tag: format!(
-                "{version}.{seq}.{baked}.{preview_rev}.{title_rev}.{thumb_rev}.{notebook_rev}"
+                "{version}.{seq}.{baked}.{preview_rev}.{title_rev}.{thumb_rev}.{notebook_rev}.{colours}.{prefab_rev}"
             ),
         }
     }
@@ -66,6 +79,16 @@ impl BoardState {
 
 // The last thumbnail's revision: a thumbnail baked again changes the description (its portals)
 const THUMB_REV_SQL: &str = "coalesce((SELECT max(rev) FROM inside_thumb), 0)";
+
+// The count of the board's own colours, and the revision of its variables: a colour added, or a
+// variable's value changed, changes the description (docs/specs/free-values.md,
+// docs/specs/variables-and-prefabs.md). A board holds fewer than 256 colours, so the two never
+// meet in one number.
+const COLOURS_SQL: &str =
+    "((SELECT count(*) FROM colour) + 256 * (SELECT variables_rev FROM board))";
+
+// The prefabs' revision: a prefab made, renamed, or a copy's link changed, changes the description
+const PREFAB_REV_SQL: &str = "coalesce((SELECT value FROM meta WHERE key = 'prefab_rev'), 0)";
 
 // The last change saved, counted from the logs: the last baked once they are emptied
 const SEQ_SQL: &str = "max(board.baked, coalesce((SELECT max(seq) FROM brick_change), 0),
@@ -79,21 +102,33 @@ pub fn read_state(connection: &Connection) -> Result<Option<BoardState>, DbError
     Ok(connection
         .query_row(
             &format!(
-                "SELECT version, {SEQ_SQL}, baked, coalesce((SELECT rev FROM board_preview), 0), title_rev, {THUMB_REV_SQL}, notebook_rev FROM board"
+                "SELECT version, {SEQ_SQL}, baked, coalesce((SELECT rev FROM board_preview), 0), title_rev, {THUMB_REV_SQL}, notebook_rev, {COLOURS_SQL}, {PREFAB_REV_SQL} FROM board"
             ),
             [],
-            |row| Ok(BoardState::new(row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?)),
+            |row| Ok(BoardState::new(row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?, row.get(7)?, row.get(8)?)),
         )
         .optional()?)
 }
 
 /// KnownBoard
 ///
-/// Usage:  a description (the body of GET /v1/board) and the state it was read at.
+/// Usage:  a description (the body of GET /v1/board, its variables apart: crate::listed) and the state it
+///         was read at.
 #[derive(Clone)]
 pub struct KnownBoard {
     pub state: BoardState,
-    pub body: Vec<u8>,
+    rest: Vec<u8>,
+    pub lines: std::sync::Arc<Lines>,
+}
+
+impl KnownBoard {
+    /// body
+    ///
+    /// Args:    known: the list of variables the page has, if it is remembered
+    /// Returns: the description as it is sent, with the variables that differ from those known alone
+    pub fn body(self, known: Option<&Listed>) -> Vec<u8> {
+        self.lines.within(self.rest, known)
+    }
 }
 
 /// read_board_since
@@ -189,7 +224,16 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
              coalesce(inside_scale, 1),
              coalesce(layout, 0), -- and one before the layouts has none
              look, -- 0, today's look, for one before the looks
-             rich -- 0, a text drawn as typed, for one before the rich texts
+             rich, -- 0, a text drawn as typed, for one before the rich texts
+             border_width, -- 0, its preset's, for one before the free widths
+             text_px, -- 0, its preset's, for one before the free text sizes
+             font, line_height, shadow, sizing, image_fit, -- 0, none, for one before the POCs
+             stroke_color, -- null, its colour's, for one before the borders' own colours
+             parent, absolute, -- null and 0, in no frame, for one before the containers
+             clip, -- 0, a frame that hides nothing, for one before the clips
+             layout_more, -- '', none, for one before the layouts' further settings
+             hidden, name, -- 0 and '', shown with no name, for one before the layers
+             style_more -- '', none, for one before the looks past the columns
              FROM brick_change WHERE seq > ?1 GROUP BY brick_id ORDER BY brick_id",
         )?
         .query_map([baked], |row| {
@@ -249,6 +293,87 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
                 fields.insert("rich".into(), json!(true));
             }
 
+            // A border's own width, only when it has one (docs/specs/free-values.md)
+            if let Some(fields) = brick.as_object_mut()
+                && row.get::<_, i64>(28)? != 0
+            {
+                fields.insert("borderWidth".into(), json!(row.get::<_, i64>(28)?));
+            }
+
+            // A text's own size, only when it has one (docs/specs/free-values.md)
+            if let Some(fields) = brick.as_object_mut()
+                && row.get::<_, i64>(29)? != 0
+            {
+                fields.insert("textPx".into(), json!(row.get::<_, i64>(29)?));
+            }
+
+            // The POCs' values, each only when it is not today's; a dotted border is stored as
+            // dashed 2 (docs/specs/figma-like-pocs.md)
+            if let Some(fields) = brick.as_object_mut() {
+                for (k, name) in [
+                    (30, "font"),
+                    (31, "lineHeight"),
+                    (32, "shadow"),
+                    (33, "sizing"),
+                    (34, "imageFit"),
+                ] {
+                    let value = row.get::<_, i64>(k)?;
+
+                    if value != 0 {
+                        fields.insert(name.into(), json!(value));
+                    }
+                }
+
+                if row.get::<_, i64>(9)? == i64::from(DASH_DOTTED) {
+                    fields.insert("dotted".into(), json!(true));
+                }
+
+                // A border's own colour, only when it has one (docs/specs/stroke-colour.md)
+                if let Some(color) = row.get::<_, Option<i64>>(35)? {
+                    fields.insert("strokeColor".into(), json!(color));
+                }
+
+                // The frame it is in, and whether it keeps its place in its layout, only when so
+                // (docs/specs/layouts-without-limits.md)
+                if let Some(parent) = row.get::<_, Option<i64>>(36)? {
+                    fields.insert("parent".into(), json!(parent));
+                }
+
+                if row.get::<_, i64>(37)? != 0 {
+                    fields.insert("absolute".into(), json!(true));
+                }
+
+                // A frame that clips what it holds (step 3)
+                if row.get::<_, i64>(38)? != 0 {
+                    fields.insert("clip".into(), json!(true));
+                }
+
+                // What its layout says past its number (step 4)
+                let more: String = row.get(39)?;
+
+                if !more.is_empty() {
+                    fields.insert("layoutMore".into(), json!(more));
+                }
+
+                // One hidden, and the name it was given (docs/specs/layers-and-modes.md)
+                if row.get::<_, i64>(40)? != 0 {
+                    fields.insert("hidden".into(), json!(true));
+                }
+
+                let name: String = row.get(41)?;
+
+                if !name.is_empty() {
+                    fields.insert("name".into(), json!(name));
+                }
+
+                // What its look says past its columns (docs/specs/inspector-looks.md)
+                let style: String = row.get(42)?;
+
+                if !style.is_empty() {
+                    fields.insert("styleMore".into(), json!(style));
+                }
+            }
+
             // An image's average colour beside it, drawn while its picture loads
             // (docs/specs/images.md)
             let mut live = json!({ "id": row.get::<_, i64>(0)?, "seq": row.get::<_, i64>(1)?, "brick": brick });
@@ -270,11 +395,13 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
     body.insert("baked".into(), json!(baked));
     body.insert("count".into(), json!(count));
     // The orders' ends, where a brick brought to the front or sent to the back goes
-    // (docs/specs/stacking-order.md)
-    let (top, bottom): (Option<i64>, Option<i64>) =
-        transaction.query_row("SELECT max(ord), min(ord) FROM brick", [], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })?;
+    // (docs/specs/stacking-order.md): asked one by one, each an end of the index, as both in one
+    // SELECT read it whole, 60 ms at a million bricks at every description
+    let (top, bottom): (Option<i64>, Option<i64>) = transaction.query_row(
+        "SELECT (SELECT max(ord) FROM brick), (SELECT min(ord) FROM brick)",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
     body.insert(
         "orders".into(),
         json!({ "top": top.unwrap_or(i64::from(ORDER_START)), "bottom": bottom.unwrap_or(i64::from(ORDER_START)) }),
@@ -309,6 +436,37 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
     );
     // The project's sections and pages (docs/specs/notebook.md)
     body.insert("notebook".into(), notebook_json(&transaction)?);
+    // The board's own colours (docs/specs/free-values.md)
+    body.insert(
+        "colours".into(),
+        crate::colours::colours_json(&transaction)?,
+    );
+    // The project's variables (docs/specs/variables-and-prefabs.md)
+    let mut lines = crate::variables::lines_json(&transaction)?;
+    let variables = Lines::of(&lines["variables"].take())?;
+    // The variables pages' sections (docs/specs/variables-pages.md)
+    body.insert("variableSections".into(), lines["sections"].take());
+
+    // The sign the blocks write their numbers with: a page on another kind of PC changes it
+    // (docs/specs/formulas-for-people.md, item 18)
+    if lines["comma"] == json!(true) {
+        body.insert("variableComma".into(), json!(true));
+    }
+
+    // The values the arrows carry and the pages' cases (docs/specs/formulas.md, steps 4 and 5): a board
+    // without any is sent nothing more
+    for (key, name) in [("arrows", "variableArrows"), ("cases", "variableCases")] {
+        if lines[key][0].is_object() {
+            body.insert(name.into(), lines[key].take());
+        }
+    }
+
+    let colours: i64 =
+        transaction.query_row(&format!("SELECT {COLOURS_SQL}"), [], |row| row.get(0))?;
+    let prefab_rev: i64 =
+        transaction.query_row(&format!("SELECT {PREFAB_REV_SQL}"), [], |row| row.get(0))?;
+    // The prefabs' revision: the page reads its copies' links again when it moves
+    body.insert("prefabRev".into(), json!(prefab_rev));
     transaction.commit()?;
 
     Ok(Some(KnownBoard {
@@ -320,14 +478,18 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
             title_rev,
             thumb_rev,
             notebook_rev,
+            colours,
+            prefab_rev,
         ),
-        body: serde_json::to_vec(&Value::Object(body))?,
+        rest: serde_json::to_vec(&Value::Object(body))?,
+        lines: std::sync::Arc::new(variables),
     }))
 }
 
 // The portals (docs/specs/portals.md): each frame with an inside, its box and title, the inside
 // it lies in, and its inside's thumbnail as last baked (its revision and size, the bounds it shows
-// in the region's units, the count of objects inside, every level below included); `thumb` null
+// in the region's units, the count of objects inside, every level below included); `own`, the bricks of that page alone, for its cards
+// (docs/specs/page-cards-names.md); `thumb` null
 // while the inside holds nothing or is not baked yet, `bounds` null while it holds nothing
 fn portals_json(connection: &Connection) -> Result<Vec<Value>, DbError> {
     let mut thumbs = connection.prepare_cached(
@@ -357,6 +519,7 @@ fn portals_json(connection: &Connection) -> Result<Vec<Value>, DbError> {
             })
             .optional()?;
         let (thumb, bounds, count) = thumb.unwrap_or((Value::Null, Value::Null, 0));
+        let (_, _, own) = region_chunks(connection, portal.inside)?;
         portals.push(json!({
             "inside": portal.inside,
             "frame": portal.frame,
@@ -368,6 +531,7 @@ fn portals_json(connection: &Connection) -> Result<Vec<Value>, DbError> {
             "fill": portal.fill,
             "parent": portal.parent,
             "count": count,
+            "own": own,
             "bounds": bounds,
             "thumb": thumb,
         }));
@@ -441,7 +605,7 @@ pub fn arrow_json(arrow: &ArrowFields) -> Value {
         value
     };
 
-    json!({
+    let mut value = json!({
         "start": end(&arrow.start),
         "end": end(&arrow.end),
         "width": arrow.width,
@@ -456,7 +620,41 @@ pub fn arrow_json(arrow: &ArrowFields) -> Value {
         "color": arrow.color,
         "groups": arrow.groups,
         "locked": arrow.locked,
-    })
+    });
+
+    // The POCs' values only when they are not today's, as the snapshot's decoder gives them
+    // (docs/specs/figma-like-pocs.md)
+    if let Some(fields) = value.as_object_mut() {
+        for (name, given) in [
+            ("lineWidth", arrow.line_width),
+            ("textPx", arrow.text_px),
+            ("lineHeight", arrow.line_height),
+        ] {
+            if given != 0 {
+                fields.insert(name.into(), json!(given));
+            }
+        }
+
+        if arrow.dotted {
+            fields.insert("dotted".into(), json!(true));
+        }
+
+        // Its place among the bricks, only when it has one (docs/specs/layouts-without-limits.md)
+        if let Some(order) = arrow.order {
+            fields.insert("order".into(), json!(order));
+        }
+
+        // Its row in the layers (docs/specs/layers-and-modes.md)
+        if arrow.hidden {
+            fields.insert("hidden".into(), json!(true));
+        }
+
+        if !arrow.name.is_empty() {
+            fields.insert("name".into(), json!(arrow.name));
+        }
+    }
+
+    value
 }
 
 /// write_title
@@ -582,8 +780,8 @@ pub struct BoardSummary {
 /// Purpose: `seed`, in one transaction, so a failure leaves the previous board as it was: a new
 /// project (docs/specs/notebook.md), its name the default one and its notebook one section and
 /// one page; the bricks, the logs, the arrows and the baked assets emptied; the bricks written
-/// (ids from 1), the cell index rebuilt, the board baked, then the board's row written last with
-/// a new version
+/// (ids from 1, so what the old ones were linked to goes with them), the cell index rebuilt, the
+/// board baked, then the board's row written last with a new version
 pub fn replace_bricks(
     connection: &mut Connection,
     bricks: &Bricks,
@@ -595,21 +793,33 @@ pub fn replace_bricks(
         step(name, started.elapsed().as_secs_f64() * 1000.0);
         started = std::time::Instant::now();
     };
+    // What lies in a frame is in it, as in a board made before the containers
+    // (docs/specs/layouts-without-limits.md)
+    let contained = contained(bricks);
+    let bricks = contained.as_ref().unwrap_or(bricks);
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     transaction.execute_batch(
         "DELETE FROM brick; DELETE FROM brick_change; DELETE FROM arrow; DELETE FROM arrow_change;
          DELETE FROM board_arrows; DELETE FROM board_chunk; DELETE FROM board_preview;
          DELETE FROM board_preview_dirty; DELETE FROM board; DELETE FROM inside_thumb;
+         DELETE FROM prefab_part; DELETE FROM prefab_original; DELETE FROM prefab;
+         DELETE FROM prefab_gone;
+         DELETE FROM brick_formula; DELETE FROM brick_test; DELETE FROM text_formula;
+         DELETE FROM arrow_formula; DELETE FROM arrow_input; DELETE FROM variable_case;
+         DELETE FROM variable_case_value;
+         DELETE FROM brick_link; DELETE FROM brick_action; DELETE FROM play_start;
+         DELETE FROM colour WHERE named = 1; DELETE FROM variable;
+         DELETE FROM variable_section;
          DELETE FROM sqlite_sequence WHERE name IN ('brick', 'arrow');
-         UPDATE meta SET value = 0 WHERE key = 'change_seq';
+         UPDATE meta SET value = 0 WHERE key IN ('change_seq', 'containers_due');
          DROP INDEX brick_cell_idx; DROP INDEX brick_ord_idx;",
     )?;
     done("emptied");
 
     {
         let mut insert = transaction.prepare(
-            "INSERT INTO brick (id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image, inside, inside_scale, layout, look, rich, cell_x, cell_y)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)",
+            "INSERT INTO brick (id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image, inside, inside_scale, layout, look, rich, border_width, text_px, font, line_height, shadow, sizing, image_fit, stroke_color, parent, absolute, clip, layout_more, hidden, name, style_more, cell_x, cell_y)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42)",
         )?;
 
         for i in 0..bricks.len() {
@@ -641,6 +851,21 @@ pub fn replace_bricks(
                 bricks.layout[i],
                 bricks.look[i],
                 bricks.rich[i],
+                bricks.border_width[i],
+                bricks.text_px[i],
+                bricks.font[i],
+                bricks.line_height[i],
+                bricks.shadow[i],
+                bricks.sizing[i],
+                bricks.image_fit[i],
+                bricks.stroke_color[i],
+                (bricks.parent[i] != 0).then_some(bricks.parent[i]),
+                bricks.absolute[i],
+                bricks.clip[i],
+                bricks.layout_more[i],
+                bricks.hidden[i],
+                bricks.name[i],
+                bricks.style_more[i],
                 cell_of(x),
                 cell_of(y),
             ])?;
@@ -692,7 +917,7 @@ pub fn replace_bricks(
     done("arrows stored");
 
     let bounds = bounds_of(bricks);
-    let version = next_value(&transaction, "board_version")?;
+    let version = next_board_version(&transaction)?;
     transaction.execute(
         "INSERT INTO board (id, version, count, min_x, min_y, max_x, max_y, title) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
@@ -761,9 +986,10 @@ fn bounds_of(bricks: &Bricks) -> [f64; 4] {
 /// Args:    value: a brick's corner, as stored
 /// Returns: it as JSON: as the NestJS API answered a `real` when a float32 holds it (every place
 /// of the board), else whole: a place of an inside's region, past 2^30, keeps its 1/32 step
-/// (docs/specs/insides.md)
+/// (docs/specs/insides.md), also when a float32 happens to hold it: its shortest decimal there is
+/// another place (1 074 003 968, a page's top, would read as 1 074 004 000)
 pub fn json_place(value: f64) -> Value {
-    if f64::from(value as f32) == value {
+    if value < INSIDE_ORIGIN && f64::from(value as f32) == value {
         json_f32(value)
     } else {
         json_number(value)

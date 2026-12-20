@@ -175,6 +175,8 @@ pub async fn agents_undo(State(app): State<Arc<App>>) -> Answer {
         Ok(undone) => {
             if undone.board {
                 app.baker.changed();
+                // A page's style may be what was undone, which its thumbnail shows
+                app.baker.page_painted();
             }
 
             let state = agents_value(&app).await?;

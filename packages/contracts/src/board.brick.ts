@@ -37,11 +37,133 @@ export const BRICK_BORDER_COLOR = BRICK_COLORS[COLOR_INK];
 /** The colour of a text in Ink, 0xRRGGBB. */
 export const BRICK_TEXT_COLOR = BRICK_TEXT_COLORS[COLOR_INK];
 
+/**
+ * The first id of a board's own colours (docs/specs/free-values.md): 0 to 7 are the theme's fills
+ * or colours, as the field says; FIRST_BOARD_COLOR to MAX_PAINT one of the board's colours.
+ */
+export const FIRST_BOARD_COLOR = 8;
+
+/** The highest fill or colour a brick or an arrow may have; PREVIEW_PAINT is never stored. */
+export const MAX_PAINT = 254;
+
+/** The paint the page draws a colour being picked in, before it is the board's (never stored). */
+export const PREVIEW_PAINT = 255;
+
+/** The colours a board may hold of its own. */
+export const MAX_BOARD_COLORS = MAX_PAINT - FIRST_BOARD_COLOR + 1;
+
+/**
+ * parseHex
+ *
+ * Args:    text: a colour as `#RRGGBB` or `#RRGGBBAA`, either case
+ * Returns: it as 0xRRGGBBAA (opaque when no alpha is given), undefined when it is not one
+ * Purpose: the colours a person types and agents send by their hex (docs/specs/free-values.md).
+ */
+export function parseHex(text: string): number | undefined {
+  const match = /^#([0-9a-f]{6}|[0-9a-f]{8})$/i.exec(text.trim());
+
+  if (match === null) {
+    return undefined;
+  }
+
+  const digits = match[1] ?? '';
+  const value = Number.parseInt(digits, 16);
+
+  return digits.length === 6 ? (value * 256 + 0xff) >>> 0 : value >>> 0;
+}
+
+/**
+ * hexOf
+ *
+ * Args:    rgba: a colour, 0xRRGGBBAA
+ * Returns: it as `#RRGGBB` when opaque, else `#RRGGBBAA`, in capitals
+ */
+export function hexOf(rgba: number): string {
+  const opaque = (rgba & 0xff) === 0xff;
+  const digits = opaque
+    ? (rgba >>> 8).toString(16).padStart(6, '0')
+    : (rgba >>> 0).toString(16).padStart(8, '0');
+
+  return `#${digits.toUpperCase()}`;
+}
+
+/**
+ * paintRgba
+ *
+ * Args:    index: a fill or a colour (0 to 255); theme: the theme's list for the field
+ *          (BRICK_FILLS, BRICK_COLORS or BRICK_TEXT_COLORS); own: the board's colours by id,
+ *          0xRRGGBBAA
+ * Returns: the colour it paints, 0xRRGGBBAA: the theme's for 0 to 7, the board's above, opaque
+ *          black for an id the board does not hold
+ */
+export function paintRgba(
+  index: number,
+  theme: readonly number[],
+  own: ReadonlyMap<number, number>,
+): number {
+  const themed = theme[index];
+
+  return themed === undefined ? (own.get(index) ?? 0xff) : (themed * 256 + 0xff) >>> 0;
+}
+
 /** The borders, by value: none, thin, thick; their widths, in board units. */
 export const BORDER_NONE = 0;
 export const BORDER_THIN = 1;
 export const BORDER_THICK = 2;
 export const BORDER_WIDTHS = [0, 1.5, 3] as const;
+
+/** The widest border, in half units (docs/specs/free-values.md): 12 units. */
+export const MAX_BORDER_HALVES = 24;
+
+/** The presets' widths in half units (none, thin, thick), as BORDER_WIDTHS holds them in units. */
+export const BORDER_HALVES = [0, 3, 6] as const;
+
+/**
+ * borderOfWidth
+ *
+ * Args:    halves: a border's width in half units, held to 0 to MAX_BORDER_HALVES
+ * Returns: the brick's border and border width for it: a preset's width as that preset and a
+ *          border width of 0, as a brick made before holds it; any other as the preset it is
+ *          nearest (so the border shows, and a reader of the presets alone draws one near it) and
+ *          its width (docs/specs/free-values.md)
+ */
+export function borderOfWidth(halves: number): { border: number; borderWidth: number } {
+  const held = Math.min(MAX_BORDER_HALVES, Math.max(0, Math.round(halves)));
+  const preset = (BORDER_HALVES as readonly number[]).indexOf(held);
+
+  return preset >= 0
+    ? { border: preset, borderWidth: 0 }
+    : { border: held < 5 ? BORDER_THIN : BORDER_THICK, borderWidth: held };
+}
+
+/**
+ * borderHalves
+ *
+ * Args:    border: a brick's border, a preset; borderWidth: its own width in half units, 0 or
+ *          undefined for the preset's
+ * Returns: the border's width in half units
+ */
+export function borderHalves(border: number, borderWidth = 0): number {
+  return borderWidth !== 0 ? borderWidth : ((BORDER_HALVES as readonly number[])[border] ?? 0);
+}
+
+/**
+ * isBorderWidth
+ *
+ * Args:    border: a brick's border; borderWidth: its own width in half units
+ * Returns: whether the pair is one borderOfWidth gives: no width of its own, or one within
+ *          MAX_BORDER_HALVES that is no preset's, on a brick with a border
+ */
+export function isBorderWidth(border: number, borderWidth: number): boolean {
+  return (
+    borderWidth === 0 ||
+    (Number.isInteger(borderWidth) &&
+      borderWidth > 0 &&
+      borderWidth <= MAX_BORDER_HALVES &&
+      border !== BORDER_NONE &&
+      !(BORDER_HALVES as readonly number[]).includes(borderWidth))
+  );
+}
 
 /**
  * The shapes a brick may have, by value: a rectangle, or the ellipse inscribed in the brick's box.
@@ -86,14 +208,17 @@ export const SHAPE_IMAGE = 7;
  */
 export const SHAPE_ICON = 8;
 
+/**
+ * A page card (docs/specs/page-cards-tile.md): a link to a page, its `inside` the page's region and
+ * its text the page's title, drawn as a tile in its fill with the page's icon, name and type.
+ */
+export const SHAPE_CARD = 9;
+
 /** The longest name an icon may have, in characters. */
 export const MAX_ICON_NAME = 64;
 
 /** An icon's side, in board units, when it is placed. */
 export const ICON_SIDE = 64;
-
-/** The smallest side an icon may have, in board units. */
-export const MIN_ICON_SIDE = 16;
 
 /**
  * isIconName
@@ -107,7 +232,7 @@ export function isIconName(name: string): boolean {
 }
 
 /** The highest shape a brick may have. */
-export const MAX_SHAPE = SHAPE_ICON;
+export const MAX_SHAPE = SHAPE_CARD;
 
 /** No image: the hash of a brick that is not one. */
 export const NO_IMAGE = '';
@@ -128,6 +253,352 @@ export function isImageHash(value: string): boolean {
  */
 export const TEXT_SIZES = [12, 14, 18, 24, 32, 48, 64, 96] as const;
 
+/** The smallest text size of its own, in board units (docs/specs/free-values.md). */
+export const MIN_TEXT_PX = 8;
+
+/** The largest text size of its own, in board units (docs/specs/layouts-without-limits.md). */
+export const MAX_TEXT_UNITS = 512;
+
+// Up to here a text's own size is its code, a unit a step; past it, a code is a step of 4 units, so
+// the largest size still fits the byte a chunk and the GPU hold it in
+const UNIT_TEXT_PX = 128;
+const LARGE_TEXT_STEP = 4;
+
+/** The highest code of a text's own size: MAX_TEXT_UNITS's. */
+export const MAX_TEXT_PX = UNIT_TEXT_PX + (MAX_TEXT_UNITS - UNIT_TEXT_PX) / LARGE_TEXT_STEP;
+
+/**
+ * textSizeCode
+ *
+ * Args:    textSize: a brick's text size, an index in TEXT_SIZES; textPx: its own size's
+ *          code (textOfSize), 0 for its preset's
+ * Returns: its size code: an index in TEXT_SIZES (0 to 7), or its own size's (8 to MAX_TEXT_PX).
+ *          The two ranges never meet, so a function that took an index takes the code
+ *          (docs/specs/free-values.md)
+ */
+export function textSizeCode(textSize: number, textPx = 0): number {
+  return textPx !== 0 ? textPx : textSize;
+}
+
+/**
+ * textUnits
+ *
+ * Args:    code: a text's size code (textSizeCode)
+ * Returns: its font size, in board units: its preset's (M for no such preset), or its own
+ */
+export function textUnits(code: number): number {
+  if (code > UNIT_TEXT_PX) {
+    return UNIT_TEXT_PX + (code - UNIT_TEXT_PX) * LARGE_TEXT_STEP;
+  }
+
+  return code >= TEXT_SIZES.length ? code : (TEXT_SIZES[code] ?? TEXT_SIZES[1]);
+}
+
+/**
+ * textBand
+ *
+ * Args:    code: a text's size code (textSizeCode)
+ * Returns: the preset it is drawn with on the screen, an index in TEXT_SIZES: its own, or for a
+ *          size of its own the largest preset at or below it (S below S)
+ * Purpose: the texts are drawn in a layer a preset, shown once its size is readable
+ */
+export function textBand(code: number): number {
+  if (code < TEXT_SIZES.length) {
+    return code;
+  }
+
+  let band = 0;
+
+  for (let i = 1; i < TEXT_SIZES.length; i++) {
+    band = (TEXT_SIZES[i] ?? 0) <= code ? i : band;
+  }
+
+  return band;
+}
+
+/**
+ * textSizeUp
+ *
+ * Args:    code: a text's size code (textSizeCode)
+ * Returns: the code a size up, for a rich text's title line (docs/specs/rich-text.md): the next
+ *          preset, or the first preset above a size of its own; the largest stays the largest
+ */
+export function textSizeUp(code: number): number {
+  if (code < TEXT_SIZES.length) {
+    return Math.min(code + 1, TEXT_SIZES.length - 1);
+  }
+
+  return TEXT_SIZES.find((size) => size > code) ?? code;
+}
+
+/**
+ * textOfSize
+ *
+ * Args:    px: a text size in board units, held to MIN_TEXT_PX to MAX_TEXT_UNITS, past 128 to a
+ *          multiple of 4
+ * Returns: the pair a brick stores: a preset's size as that preset, another as its own size's code
+ *          with the preset of its band (docs/specs/free-values.md)
+ */
+export function textOfSize(px: number): { textSize: number; textPx: number } {
+  const units = Math.min(MAX_TEXT_UNITS, Math.max(MIN_TEXT_PX, Math.round(px)));
+  const held =
+    units > UNIT_TEXT_PX
+      ? UNIT_TEXT_PX + Math.round((units - UNIT_TEXT_PX) / LARGE_TEXT_STEP)
+      : units;
+  const preset = (TEXT_SIZES as readonly number[]).indexOf(held);
+
+  return preset >= 0 ? { textSize: preset, textPx: 0 } : { textSize: textBand(held), textPx: held };
+}
+
+/**
+ * heldTextUnits
+ *
+ * Args:    px: a text size asked for, in board units
+ * Returns: the size a text given it has: within its limits, past 128 a multiple of 4
+ */
+export function heldTextUnits(px: number): number {
+  const { textSize, textPx } = textOfSize(px);
+
+  return textUnits(textSizeCode(textSize, textPx));
+}
+
+/**
+ * isTextPx
+ *
+ * Args:    textPx: a brick's own text size's code
+ * Returns: whether it may be stored: 0, or a whole code from MIN_TEXT_PX to MAX_TEXT_PX that is
+ *          no preset's
+ */
+export function isTextPx(textPx: number): boolean {
+  return (
+    textPx === 0 ||
+    (Number.isInteger(textPx) &&
+      textPx >= MIN_TEXT_PX &&
+      textPx <= MAX_TEXT_PX &&
+      !(TEXT_SIZES as readonly number[]).includes(textPx))
+  );
+}
+
+/**
+ * The families a text may be set in (docs/specs/figma-like-pocs.md, the Storage), by value: a
+ * brick's `font` holds one in its bits 0-1. Inter, 0, is the face every text had before.
+ */
+export const FONT_FAMILIES = ['Inter', 'Source Serif 4', 'JetBrains Mono', 'Caveat'] as const;
+
+/** The weights a text may have, by value: a brick's `font` holds one in its bits 2-3. */
+export const FONT_WEIGHTS = [400, 500, 600, 700] as const;
+
+/** The font of every text before: Inter 400. */
+export const DEFAULT_FONT = 0;
+
+/** The highest `font`: its bits 4-7 are free, so they are 0. */
+export const MAX_FONT = 15;
+
+/**
+ * fontOf, fontFamily, fontWeight
+ *
+ * Usage:  a text's font packed in one byte from its family and weight (indexes in FONT_FAMILIES
+ *         and FONT_WEIGHTS), and back.
+ */
+export function fontOf(family: number, weight: number): number {
+  return (family & 3) | ((weight & 3) << 2);
+}
+
+export function fontFamily(font: number): number {
+  return font & 3;
+}
+
+export function fontWeight(font: number): number {
+  return (font >>> 2) & 3;
+}
+
+/**
+ * The line heights a text may have of its own, in percent of its size (docs/specs/figma-like-pocs.md):
+ * 0 is the default (20/14 of the size), else MIN_LINE_HEIGHT to MAX_LINE_HEIGHT.
+ */
+export const DEFAULT_LINE_HEIGHT = 0;
+export const MIN_LINE_HEIGHT = 100;
+export const MAX_LINE_HEIGHT = 200;
+
+/**
+ * isLineHeight
+ *
+ * Args:    value: a brick's or an arrow's line height
+ * Returns: whether it may be stored: 0, or a whole percent from MIN_LINE_HEIGHT to MAX_LINE_HEIGHT
+ */
+export function isLineHeight(value: number): boolean {
+  return (
+    value === DEFAULT_LINE_HEIGHT ||
+    (Number.isInteger(value) && value >= MIN_LINE_HEIGHT && value <= MAX_LINE_HEIGHT)
+  );
+}
+
+/**
+ * A brick's drop shadow (docs/specs/figma-like-pocs.md), packed in 32 bits: its x offset (bits
+ * 0-7) and y offset (8-15) as int8 in board units, MIN_SHADOW_OFFSET to MAX_SHADOW_OFFSET, its
+ * blur (16-23) in board units, 0 to MAX_SHADOW_BLUR, and its colour (24-31), a paint id (0 to
+ * MAX_PAINT: the theme's colours, then the board's own, its alpha in the colour). 0 is none.
+ */
+export const NO_SHADOW = 0;
+export const MIN_SHADOW_OFFSET = -64;
+export const MAX_SHADOW_OFFSET = 63;
+export const MAX_SHADOW_BLUR = 64;
+
+/**
+ * Shadow
+ *
+ * Usage:  a drop shadow, unpacked: its offsets and blur in board units, its colour a paint id.
+ */
+export interface Shadow {
+  readonly x: number;
+  readonly y: number;
+  readonly blur: number;
+  readonly color: number;
+}
+
+/**
+ * packShadow, unpackShadow
+ *
+ * Usage:  a shadow packed in the brick's 32 bits, its fields in their ranges, and back.
+ */
+export function packShadow(shadow: Shadow): number {
+  return (
+    ((shadow.x & 0xff) |
+      ((shadow.y & 0xff) << 8) |
+      ((shadow.blur & 0xff) << 16) |
+      ((shadow.color & 0xff) << 24)) >>>
+    0
+  );
+}
+
+export function unpackShadow(value: number): Shadow {
+  return {
+    x: (value << 24) >> 24,
+    y: (value << 16) >> 24,
+    blur: (value >>> 16) & 0xff,
+    color: value >>> 24,
+  };
+}
+
+/**
+ * isShadow
+ *
+ * Args:    value: anything
+ * Returns: whether it is a packed shadow: an integer of 32 bits whose offsets, blur and colour are
+ *          in their ranges (0, none, is one)
+ */
+export function isShadow(value: unknown): value is number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 0xffffffff) {
+    return false;
+  }
+
+  const shadow = unpackShadow(value);
+  return (
+    shadow.x >= MIN_SHADOW_OFFSET &&
+    shadow.x <= MAX_SHADOW_OFFSET &&
+    shadow.y >= MIN_SHADOW_OFFSET &&
+    shadow.y <= MAX_SHADOW_OFFSET &&
+    shadow.blur <= MAX_SHADOW_BLUR &&
+    shadow.color <= MAX_PAINT
+  );
+}
+
+/**
+ * How a brick is sized along an axis (docs/specs/figma-like-pocs.md): its own size (fixed), its
+ * content's (hug), or its frame's room (fill). A brick's `sizing` holds the width's in bits 0-1
+ * and the height's in bits 2-3; 0 is fixed both ways, as every brick before.
+ */
+export const SIZING_FIXED = 0;
+export const SIZING_HUG = 1;
+export const SIZING_FILL = 2;
+
+/** The highest `sizing`: fill both ways. */
+export const MAX_SIZING = SIZING_FILL | (SIZING_FILL << 2);
+
+/**
+ * sizingOf, sizingWidth, sizingHeight
+ *
+ * Usage:  a brick's sizing packed from its width's and height's (SIZING_FIXED to SIZING_FILL),
+ *         and back.
+ */
+export function sizingOf(width: number, height: number): number {
+  return (width & 3) | ((height & 3) << 2);
+}
+
+export function sizingWidth(sizing: number): number {
+  return sizing & 3;
+}
+
+export function sizingHeight(sizing: number): number {
+  return (sizing >>> 2) & 3;
+}
+
+/**
+ * isSizing
+ *
+ * Args:    value: a brick's sizing
+ * Returns: whether it may be stored: each axis SIZING_FIXED to SIZING_FILL, bits 4-7 clear
+ */
+export function isSizing(value: number): boolean {
+  return (
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value <= MAX_SIZING &&
+    sizingWidth(value) <= SIZING_FILL &&
+    sizingHeight(value) <= SIZING_FILL
+  );
+}
+
+/**
+ * How a picture fills a box (docs/specs/figma-like-pocs.md): cropped to cover it (0, the
+ * default), or whole inside it (1).
+ */
+export const IMAGE_FIT_COVER = 0;
+export const IMAGE_FIT_CONTAIN = 1;
+export const MAX_IMAGE_FIT = IMAGE_FIT_CONTAIN;
+
+/**
+ * The lines a border or an arrow may be drawn with, as the `dashed` column holds them: solid,
+ * dashed, dotted (docs/specs/figma-like-pocs.md). A change carries them as `dashed` (a boolean)
+ * and `dotted` (a boolean, a dashed line's dots).
+ */
+export const DASH_SOLID = 0;
+export const DASH_DASHED = 1;
+export const DASH_DOTTED = 2;
+
+/**
+ * hasImageFill
+ *
+ * Args:    shape: a brick's
+ * Returns: whether a picture may fill it (docs/specs/shadow-and-image-fill.md): a box's shape, a
+ *          rectangle, its figures (a rectangle's look) included, an ellipse or a diamond
+ */
+export function hasImageFill(shape: number): boolean {
+  return shape === SHAPE_RECTANGLE || shape === SHAPE_ELLIPSE || shape === SHAPE_DIAMOND;
+}
+
+/** A border with no colour of its own (docs/specs/stroke-colour.md), in the columns: it follows the
+ * brick's colour. 255, never a colour stored; a change and the API say null. */
+export const NO_STROKE_COLOR = 255;
+
+/**
+ * hasStrokeColor
+ *
+ * Args:    shape: a brick's
+ * Returns: whether its border may have a colour apart from its text's
+ *          (docs/specs/stroke-colour.md): a brick with both, a box's shape, a note or a frame; the
+ *          others have one colour, `color`
+ */
+export function hasStrokeColor(shape: number): boolean {
+  return (
+    shape === SHAPE_RECTANGLE ||
+    shape === SHAPE_ELLIPSE ||
+    shape === SHAPE_DIAMOND ||
+    shape === SHAPE_NOTE ||
+    shape === SHAPE_FRAME
+  );
+}
+
 /** The largest size of an arrow's label: XL, as its two bits hold (docs/specs/free-text.md). */
 export const MAX_LABEL_TEXT_SIZE = 3;
 
@@ -139,9 +610,29 @@ export const ALIGN_RIGHT = 2;
 /** The highest alignment. */
 export const MAX_ALIGN = ALIGN_RIGHT;
 
-/** The smallest and the largest side of a brick, in board units. */
+/** The side a box's text grows it to at least, in board units, and a picture lands at. */
 export const MIN_BRICK_SIDE = 40;
-export const MAX_BRICK_SIDE = 2047;
+
+/**
+ * The smallest side a brick may have, in board units (docs/specs/layouts-without-limits.md): given
+ * by an agent or typed; a free text's is MIN_TEXT_SIDE.
+ */
+export const MIN_SIDE = 1;
+
+/** The smallest side a handle or a drag gives a brick: under it, it could not be caught again. */
+export const MIN_HAND_SIDE = 8;
+
+/**
+ * The largest side of a brick, in board units (docs/specs/layouts-without-limits.md): under a
+ * chunk's, so a brick reaches no further than the chunk after its own.
+ */
+export const MAX_BRICK_SIDE = 32_000;
+
+/**
+ * The largest side of most bricks, in board units: the one a chunk holds in a uint16, by 1/32 of a
+ * unit. A larger brick is listed apart, and the places looked around for the others stay small.
+ */
+export const MAX_USUAL_SIDE = 2047;
 
 /**
  * The smallest side of a free text, in board units: under a line of size S and its padding, so a
@@ -195,14 +686,14 @@ export function angleOf(step: number): number {
 }
 
 /**
- * How far a brick may reach from its top-left corner, turned (docs/specs/rotation.md): the
- * diagonal of the largest brick, ceil(MAX_BRICK_SIDE × √2). It reaches right and down this far at
- * most, and left and up TURNED_OVERHANG.
+ * How far a brick of MAX_USUAL_SIDE at most may reach from its top-left corner, turned
+ * (docs/specs/rotation.md): its diagonal, ceil(MAX_USUAL_SIDE × √2). It reaches right and down this
+ * far at most, and left and up TURNED_OVERHANG. A larger brick's reach is its chunk's own to know.
  */
 export const MAX_REACH = 2895;
 
 /**
- * How far a turned brick may reach left of or above its top-left corner: half its longest side,
+ * How far a turned brick of MAX_USUAL_SIDE at most may reach left of or above its top-left corner: half its longest side,
  * as a long thin brick turned a quarter of a turn does (docs/specs/rotation.md).
  */
 export const TURNED_OVERHANG = 1024;
@@ -289,7 +780,10 @@ export function insideAt(x: number, y: number): number {
 }
 
 /** The longest text of a brick, in characters (code points). */
-export const MAX_TEXT_LENGTH = 500;
+export const MAX_TEXT_LENGTH = 5000;
+
+/** The longest name of a brick or of an arrow, in characters (docs/specs/layers-and-modes.md). */
+export const MAX_NAME_LENGTH = 200;
 
 /**
  * Bricks
@@ -297,11 +791,14 @@ export const MAX_TEXT_LENGTH = 500;
  * Usage:  the bricks of a board or a chunk, as columns of the same length, in drawing order.
  * Fields:
  *   - x, y:          the top-left corner, in board units
- *   - width, height: the size, in board units (MIN_BRICK_SIDE to MAX_BRICK_SIDE)
+ *   - width, height: the size, in board units (MIN_SIDE to MAX_BRICK_SIDE)
  *   - fill:          the index of the fill in BRICK_FILLS
- *   - color:         the index of the colour in BRICK_COLORS (its border and its text)
+ *   - color:         the index of the colour in BRICK_COLORS (its text, and its border unless it
+ *                    has a colour of its own)
+ *   - strokeColor:   its border's own colour, NO_STROKE_COLOR for one that follows `color`
+ *                    (docs/specs/stroke-colour.md)
  *   - border:        BORDER_NONE, BORDER_THIN or BORDER_THICK
- *   - dashed:        1 for a dashed border, 0 for a solid one
+ *   - dashed:        DASH_SOLID, DASH_DASHED or DASH_DOTTED: its border's line
  *   - textSize:      the index of the text's size in TEXT_SIZES
  *   - align:         ALIGN_CENTER, ALIGN_LEFT or ALIGN_RIGHT
  *   - shape:         SHAPE_RECTANGLE, SHAPE_ELLIPSE, SHAPE_NOTE, SHAPE_DIAMOND, SHAPE_TEXT or
@@ -327,6 +824,24 @@ export const MAX_TEXT_LENGTH = 500;
  *                    filled shape's fill opacity; 0 for today's look (docs/specs/shape-settings.md)
  *   - rich:          1 for a brick whose text is read as rich text (board.rich-text.ts,
  *                    docs/specs/rich-text.md), 0 for a text drawn as typed
+ *   - borderWidth:   its border's own width in half units, 0 for its preset's
+ *                    (docs/specs/free-values.md)
+ *   - textPx:        its text's own size in board units, 0 for its preset's
+ *                    (docs/specs/free-values.md)
+ *   - font:          its text's family and weight (fontOf), 0 for Inter 400
+ *   - lineHeight:    its text's line height in percent of its size, 0 for the default
+ *   - shadow:        its drop shadow, packed (packShadow), 0 for none
+ *   - sizing:        its sizing along each axis (sizingOf), 0 for fixed both ways
+ *   - imageFit:      how its picture fills it, IMAGE_FIT_COVER or IMAGE_FIT_CONTAIN
+ *                    (the last five: docs/specs/figma-like-pocs.md, the Storage)
+ *   - parent:        the id of the frame holding it, 0 for none (docs/specs/layouts-without-limits.md)
+ *   - absolute:      1 for a child that takes no place in its frame's layout, 0 otherwise
+ *   - clip:          1 for a frame that clips what it holds, 0 otherwise
+ *   - layoutMore:    what its layout says past its number, and what it asks of its frame's
+ *                    (board.layout-more.ts), '' for none
+ *   - hidden:        1 for a brick hidden, 0 otherwise (docs/specs/layers-and-modes.md)
+ *   - name:          the name it was given in the layers, '' for none
+ *   - styleMore:     what its look says past these columns (board.style-more.ts), '' for nothing
  *
  * x and y are float64: a brick in an inside lies past INSIDE_ORIGIN, where a float32 no longer
  * holds a 1/32 unit.
@@ -338,6 +853,7 @@ export interface Bricks {
   readonly height: Float32Array<ArrayBuffer>;
   readonly fill: Uint8Array<ArrayBuffer>;
   readonly color: Uint8Array<ArrayBuffer>;
+  readonly strokeColor: Uint8Array<ArrayBuffer>;
   readonly border: Uint8Array<ArrayBuffer>;
   readonly dashed: Uint8Array<ArrayBuffer>;
   readonly textSize: Uint8Array<ArrayBuffer>;
@@ -356,8 +872,22 @@ export interface Bricks {
   readonly inside: Uint32Array<ArrayBuffer>;
   readonly insideScale: Float32Array<ArrayBuffer>;
   readonly layout: Uint32Array<ArrayBuffer>;
-  readonly look: Uint16Array<ArrayBuffer>;
+  readonly look: Uint32Array<ArrayBuffer>;
   readonly rich: Uint8Array<ArrayBuffer>;
+  readonly borderWidth: Uint8Array<ArrayBuffer>;
+  readonly textPx: Uint8Array<ArrayBuffer>;
+  readonly font: Uint8Array<ArrayBuffer>;
+  readonly lineHeight: Uint8Array<ArrayBuffer>;
+  readonly shadow: Uint32Array<ArrayBuffer>;
+  readonly sizing: Uint8Array<ArrayBuffer>;
+  readonly imageFit: Uint8Array<ArrayBuffer>;
+  readonly parent: Uint32Array<ArrayBuffer>;
+  readonly absolute: Uint8Array<ArrayBuffer>;
+  readonly clip: Uint8Array<ArrayBuffer>;
+  readonly layoutMore: string[];
+  readonly hidden: Uint8Array<ArrayBuffer>;
+  readonly name: string[];
+  readonly styleMore: string[];
 }
 
 // The points of a brick that is not a stroke, shared
@@ -385,6 +915,7 @@ export function allocateBricks(count: number): Bricks {
     height: new Float32Array(count),
     fill: new Uint8Array(count),
     color: new Uint8Array(count),
+    strokeColor: new Uint8Array(count).fill(NO_STROKE_COLOR),
     border: new Uint8Array(count),
     dashed: new Uint8Array(count),
     textSize: new Uint8Array(count),
@@ -402,7 +933,21 @@ export function allocateBricks(count: number): Bricks {
     inside: new Uint32Array(count),
     insideScale: new Float32Array(count).fill(1),
     layout: new Uint32Array(count),
-    look: new Uint16Array(count),
+    look: new Uint32Array(count),
     rich: new Uint8Array(count),
+    borderWidth: new Uint8Array(count),
+    textPx: new Uint8Array(count),
+    font: new Uint8Array(count),
+    lineHeight: new Uint8Array(count),
+    shadow: new Uint32Array(count),
+    sizing: new Uint8Array(count),
+    imageFit: new Uint8Array(count),
+    parent: new Uint32Array(count),
+    absolute: new Uint8Array(count),
+    clip: new Uint8Array(count),
+    layoutMore: new Array<string>(count).fill(''),
+    hidden: new Uint8Array(count),
+    name: new Array<string>(count).fill(''),
+    styleMore: new Array<string>(count).fill(''),
   };
 }

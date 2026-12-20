@@ -1,0 +1,54 @@
+{
+  "variables": [
+    { "name": "Weight/Body", "value": "1.1 kg" },
+    { "name": "Weight/Motor", "value": "140 g", "note": "There are four of them" },
+    { "name": "Weight/Camera", "value": "350 g" },
+    { "name": "Weight/Battery", "value": "1.3 kg", "note": "22 V, 12 Ah" },
+    {
+      "name": "Weight/Takeoff mass",
+      "formula": "Body + 4 * Motor + Camera + Battery",
+      "note": "Read by \"How long does it fly?\""
+    },
+    {
+      "name": "Weight/Under the 4 kg rule",
+      "formula": "Takeoff mass < 4 kg",
+      "note": "Above, the pilot needs another licence",
+      "kind": "test"
+    },
+    { "name": "Arm/Arm length", "value": "260 mm", "note": "The airframe is drawn from it" },
+    { "name": "Arm/Outside", "value": "16 mm", "note": "Its own in each case" },
+    { "name": "Arm/Inside", "value": "14 mm", "note": "Its own in each case" },
+    { "name": "Arm/Lift", "formula": "2 * Takeoff mass * g / 4", "note": "One arm, at full power" },
+    { "name": "Arm/Stiffness", "formula": "pi * (Outside^4 - Inside^4) / 64", "unit": "mm^4" },
+    {
+      "name": "Arm/Bend",
+      "formula": "Lift * Arm length^3 / (3 * 70 GPa * Stiffness)",
+      "note": "Carbon: 70 GPa",
+      "unit": "mm"
+    },
+    {
+      "name": "Arm/Tube weight",
+      "formula": "pi * (Outside^2 - Inside^2) / 4 * Arm length * 1600 kg/m^3",
+      "unit": "g"
+    },
+    { "name": "Arm/Stiff enough", "formula": "Bend < Arm length / 200", "kind": "test" },
+    {
+      "name": "Arm/Light enough",
+      "formula": "Tube weight < 25 g",
+      "note": "Only the middle tube is both",
+      "kind": "test"
+    },
+    { "name": "Blade time/Photos of a blade", "value": 40 },
+    { "name": "Blade time/Pause", "value": "9 s", "note": "To stop, aim, and go on" },
+    { "name": "Blade time/Time for a blade", "formula": "Photos of a blade * Pause", "unit": "min" }
+  ],
+  "cases": [
+    { "name": "Light", "values": { "Arm/Outside": "14 mm", "Arm/Inside": "12.5 mm" } },
+    {
+      "name": "Middle",
+      "inUse": true,
+      "values": { "Arm/Outside": "16 mm", "Arm/Inside": "14 mm" }
+    },
+    { "name": "Strong", "values": { "Arm/Outside": "18 mm", "Arm/Inside": "15 mm" } }
+  ]
+}

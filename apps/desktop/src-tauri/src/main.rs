@@ -5,7 +5,7 @@
 // server answers that window alone: a random token, given to the window's first address, then
 // kept as a cookie (site.rs).
 //
-// The window's project commands (New, Open, a recent one, Save a copy) reach the app through the
+// The window's project commands (New, Open, a recent one, Save a copy, the example) reach the app through the
 // server's /v1/project routes: the server hands them to `Projects`, which shows Tauri's dialogs on
 // a thread of its own, and for another project starts a server on its file, points the window at
 // it and stops the old one. The last ten projects are kept in %APPDATA%\applied\recent.json; the
@@ -30,7 +30,8 @@
 //
 // The window's size and place are kept between launches; a second launch shows the first window;
 // the server stops with the app. APPLIED_BOARD opens another file, for the bench: then the window
-// opens at its first size, keeps nothing (no recent project), and runs beside the user's app.
+// opens at its first size, keeps nothing (no recent project), and runs beside the user's app;
+// APPLIED_WINDOW then says where, and leaves the keyboard to the app in use.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::path::{Path, PathBuf};
@@ -41,8 +42,8 @@ use std::time::Duration;
 use applied_server::agents::{AgentLink, AgentMode};
 use applied_server::db::{migrate, open};
 use applied_server::project::{
-    Desktop, ProjectAction, RecentProject, UpdateState, check_project_file, project_name,
-    write_new_project,
+    Desktop, ProjectAction, RecentProject, UpdateState, bake_project, check_project_file,
+    example_project, project_name, write_new_project,
 };
 use applied_server::site::{OPEN_PATH, Server, ServerOptions, new_token, start};
 use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
@@ -55,6 +56,9 @@ const MAIN: &str = "main";
 /// The variable naming another file than the user's projects.
 const BOARD_VARIABLE: &str = "APPLIED_BOARD";
 
+/// The variable saying where the bench's window opens, "x,y"; read with BOARD_VARIABLE alone.
+const WINDOW_VARIABLE: &str = "APPLIED_WINDOW";
+
 /// A project's extension.
 const EXTENSION: &str = "applied";
 
@@ -63,6 +67,9 @@ const RECENT_KEPT: usize = 10;
 
 /// The first project's name, made at the first start.
 const FIRST_PROJECT: &str = "My notebook";
+
+/// The folder of Documents where the first project and the example are made.
+const PROJECTS_FOLDER: &str = "Applied";
 
 /// How long after the start the first check waits, so the window opens first.
 const FIRST_CHECK: Duration = Duration::from_secs(10);
@@ -84,6 +91,8 @@ struct Projects {
     remembers: bool,
     state: Mutex<Open>,
     updates: Updates,
+    // Held while the example is made: a second press meanwhile does nothing
+    making_example: Mutex<()>,
 }
 
 // The app's update: where it stands, the one downloaded waiting to be installed, and whether a
@@ -242,6 +251,18 @@ impl Projects {
                 open(&current)?.execute("VACUUM INTO ?1", [path.to_string_lossy()])?;
                 Ok(())
             }
+            ProjectAction::Example => {
+                let Ok(_making) = self.making_example.try_lock() else {
+                    return Ok(());
+                };
+                let path = example_project(&self.projects_folder())?;
+
+                if same_file(&path, &self.current()) {
+                    return self.reload();
+                }
+
+                self.switch(&path)
+            }
             ProjectAction::Forget(path) => {
                 forget_recent(&path);
                 Ok(())
@@ -359,6 +380,30 @@ impl Projects {
         Ok(picked
             .and_then(|file| file.into_path().ok())
             .map(|path| path.with_extension(EXTENSION)))
+    }
+
+    // Where the example goes, beside the first project; a file opened for the bench or a test keeps
+    // everything in its own folder, away from the user's
+    fn projects_folder(&self) -> PathBuf {
+        let current = self.current();
+
+        match current.parent() {
+            Some(folder) if !self.remembers => folder.to_path_buf(),
+            _ => documents_folder().join(PROJECTS_FOLDER),
+        }
+    }
+
+    // The project open shown again from its start: the example asked for while it is the one open
+    fn reload(&self) -> Result<(), Failure> {
+        if let Some(window) = self.app.get_webview_window(MAIN) {
+            let mut url = window.url()?;
+            url.set_path("/");
+            url.set_query(None);
+            url.set_fragment(None);
+            window.navigate(url)?;
+        }
+
+        Ok(())
     }
 
     fn current(&self) -> PathBuf {
@@ -488,6 +533,7 @@ fn run() -> Result<(), Failure> {
                     server: None,
                 }),
                 updates: Updates::default(),
+                making_example: Mutex::new(()),
             });
             let (server, url) = projects.serve(&file).map_err(|error| error.to_string())?;
 
@@ -514,15 +560,29 @@ fn run() -> Result<(), Failure> {
 
             app.manage(projects);
 
-            WebviewWindowBuilder::new(app, MAIN, WebviewUrl::External(url.parse()?))
-                .title("applied")
-                .inner_size(1280.0, 800.0)
-                .min_inner_size(640.0, 480.0)
-                // The page's and the project's names, as the page names itself
-                .on_document_title_changed(|window, title| {
-                    let _ = window.set_title(&title);
-                })
-                .build()?;
+            let mut window =
+                WebviewWindowBuilder::new(app, MAIN, WebviewUrl::External(url.parse()?))
+                    .title("applied")
+                    .inner_size(1280.0, 800.0)
+                    .min_inner_size(640.0, 480.0)
+                    // On Windows the window would take every drag for itself, the page's own included: the
+                    // tree's, the layers' and the icons' rows could not be dragged
+                    .disable_drag_drop_handler()
+                    // The page's and the project's names, as the page names itself
+                    .on_document_title_changed(|window, title| {
+                        let _ = window.set_title(&title);
+                    });
+
+            // The bench's window: where it was asked, the keyboard left to the app in use
+            let asked = std::env::var(WINDOW_VARIABLE)
+                .ok()
+                .filter(|_| std::env::var_os(BOARD_VARIABLE).is_some());
+
+            if let Some((x, y)) = asked.as_deref().and_then(place) {
+                window = window.position(x, y).focused(false);
+            }
+
+            window.build()?;
 
             Ok(())
         })
@@ -551,6 +611,13 @@ fn run() -> Result<(), Failure> {
     Ok(())
 }
 
+// "x,y" read as a place on the desktop
+fn place(text: &str) -> Option<(f64, f64)> {
+    let (x, y) = text.split_once(',')?;
+
+    Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
+}
+
 // The project's file among the arguments: the first one naming a file
 fn file_argument(arguments: impl Iterator<Item = String>) -> Option<PathBuf> {
     arguments
@@ -567,7 +634,7 @@ fn first_project() -> Result<PathBuf, Failure> {
     }
 
     let path = documents_folder()
-        .join("Applied")
+        .join(PROJECTS_FOLDER)
         .join(format!("{FIRST_PROJECT}.{EXTENSION}"));
 
     if !path.is_file() {
@@ -583,8 +650,9 @@ fn make_project(path: &Path) -> Result<(), Failure> {
     let mut connection = open(path)?;
     migrate(&mut connection)?;
     write_new_project(&mut connection, &project_name(path))?;
+    drop(connection);
 
-    Ok(())
+    bake_project(path)
 }
 
 // A project's file and its log removed, before one is made in its place (the save dialog asked

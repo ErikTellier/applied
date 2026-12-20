@@ -12,23 +12,31 @@
 // docs/specs/interface-shell.md); the pointer going from brick to brick and onto their quick-connect
 // handles at 100 %, the handles and the copy's ghost drawn (criterion 9 of
 // docs/specs/quick-connect.md); a line drawn with the Pencil, a move a frame, and a pan, among
-// 100 000 strokes (docs/specs/pencil.md).
+// 100 000 strokes (docs/specs/pencil.md); on the variables pages, a page of 1 000 lines opened, the
+// inspector's slider dragged with its curve, a whiteboard's first script against the front before
+// them, and a change reaching 10 000 lines (docs/specs/variables-pages.md and formulas.md).
 // Each opening is measured SAMPLES times, its median held to the threshold. Its figures are
 // appended to docs/bench/<date>.md, and held to the baseline (baseline.ts): a scenario fails when
 // it is clearly worse than the engine was, even within the spec. Each board has its own stand
 // (servers.ts), seeded only when its database holds another one. The project edge-quick
 // (`pnpm bench:quick`) plays every scenario shorter and samples the openings fewer times.
 import { spawn } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { ARROWS_VERSION } from '@applied/contracts/arrow';
 import { CHUNK_SIZE, CHUNK_VERSION } from '@applied/contracts/chunk';
-import { DEFAULT_LAYOUT, LAYOUT_TREE, packLayout } from '@applied/contracts/layout';
+import {
+  CHILDREN_START,
+  DEFAULT_LAYOUT,
+  LAYOUT_ROW,
+  LAYOUT_TREE,
+  packLayout,
+} from '@applied/contracts/layout';
 import {
   chromium,
   expect,
-  test,
+  test as base,
   type Browser,
   type Page,
   type Request,
@@ -41,13 +49,20 @@ import {
   BENCH_ICONS,
   BENCH_IMAGES,
   BENCH_LOOKS,
+  BENCH_BORDERS,
+  BENCH_BLURS,
+  BENCH_LARGE,
+  BENCH_FORMULAS,
+  BENCH_LINES,
+  BENCH_STYLES,
+  BENCH_SHADOWS,
   BENCH_STROKES,
   seedBoard,
   type Stand,
 } from '../servers.js';
 import { query } from '../support/board-view.js';
 import { readStats } from '../support/stats.js';
-import { BOARD_CENTRE, BOARD_SHRINK } from './window.js';
+import { BOARD_CENTRE, BOARD_SHRINK, quietPage, windowPosition } from './window.js';
 import {
   BASELINE_FILE,
   compare,
@@ -56,6 +71,13 @@ import {
   recordLatest,
   type Metrics,
 } from './baseline.js';
+
+// Each test's window opens without taking the keyboard from the app in use
+const test = base.extend({
+  page: async ({ browser, context }, use) => {
+    await use(await quietPage(browser, context));
+  },
+});
 
 // The bricks nearest the centre left out of the drag of snap-guides.md 7, to snap to
 const SNAP_NEIGHBOURS_LEFT = 200;
@@ -78,16 +100,33 @@ const BENCH_IMAGE_COUNT = 10_000;
 const BENCH_ICON_COUNT = 10_000;
 // The bricks given a look on the looks' board, one in four (docs/specs/shape-settings.md)
 const BENCH_LOOK_COUNT = 250_000;
+// The boxes with a shadow, and those filled with a picture: about 400 of the 3 000 bricks on screen
+// at the pan's zoom (docs/specs/shadow-and-image-fill.md, criterion 3)
+const BENCH_SHADOW_COUNT = 100_000;
+const BENCH_BORDER_COUNT = 100_000;
+
+// The bricks made long frames on their board (docs/specs/layouts-without-limits.md)
+const BENCH_LARGE_COUNT = 10_000;
+const BENCH_FILL_COUNT = 130_000;
+// The boxes with a style, and the panes that blur what is behind them, some 15 on the screen at the
+// pan's zoom, of which the 8 largest are blurred (docs/specs/inspector-looks.md, Performance)
+const BENCH_STYLE_COUNT = 100_000;
+const BENCH_BLUR_COUNT = 5_000;
 const ICON_QUERY = 'database';
 const TEXTURE_BUDGET_BYTES = 256 * 1024 * 1024;
 const DRAWN_POINTS = 600;
 
 // The openings measured, cold and warm, their median kept; how long a scenario plays. Fewer and
-// shorter in the project edge-quick (its metadata's `quick`), set before every test.
+// shorter in the projects edge-quick and edge-merge (their metadata's `quick` and `merge`), set before
+// every test.
 const FULL_SAMPLES = 5;
 const QUICK_SAMPLES = 3;
 const FULL_PLAY_MS = 10_000;
 const QUICK_PLAY_MS = 3_000;
+const MERGE_PLAY_MS = 2_000;
+// What `pnpm bench:merge` plays before a merge: a scenario for each hot path (opening, panning, arrows,
+// dragging, undoing, texts, formulas, the first script), about a minute and a half in all
+const MERGE = '@merge';
 let SAMPLES = FULL_SAMPLES;
 let PLAY_MS = FULL_PLAY_MS;
 
@@ -95,8 +134,9 @@ let PLAY_MS = FULL_PLAY_MS;
 // eslint-disable-next-line no-empty-pattern
 test.beforeEach(({}, testInfo) => {
   const quick = testInfo.project.metadata['quick'] === true;
+  const merge = testInfo.project.metadata['merge'] === true;
   SAMPLES = quick ? QUICK_SAMPLES : FULL_SAMPLES;
-  PLAY_MS = quick ? QUICK_PLAY_MS : FULL_PLAY_MS;
+  PLAY_MS = merge ? MERGE_PLAY_MS : quick ? QUICK_PLAY_MS : FULL_PLAY_MS;
 });
 
 // A frame is dropped when the interval between two animation frames exceeds this
@@ -197,6 +237,12 @@ async function ensureBoard(
   images = 0,
   icons = 0,
   looks = 0,
+  shadows = 0,
+  fills = 0,
+  borders = 0,
+  large = 0,
+  styles = 0,
+  blurs = 0,
 ): Promise<void> {
   const response = await fetch(`${on.apiUrl}/v1/board`);
   // A board the API cannot describe (baked by an older seed) is seeded again too
@@ -216,9 +262,28 @@ async function ensureBoard(
     (arrows > 0 && !(await currentArrows(on, board))) ||
     (images > 0 && (await imagesOf(on)) !== images) ||
     (icons > 0 && (await shapesOf(on, 8)) !== icons) ||
-    (looks > 0 && (await looksOf(on)) !== looks)
+    (looks > 0 && (await looksOf(on)) !== looks) ||
+    (shadows > 0 && (await shadowsOf(on)) !== shadows) ||
+    (fills > 0 && (await fillsOf(on)) !== fills) ||
+    (borders > 0 && (await bordersOf(on)) !== borders) ||
+    (large > 0 && (await shapesOf(on, 5)) !== large) ||
+    (styles + blurs > 0 && (await stylesOf(on)) !== styles + blurs)
   ) {
-    seedBoard(count, on, arrows, strokes, images, icons, looks);
+    seedBoard(
+      count,
+      on,
+      arrows,
+      strokes,
+      images,
+      icons,
+      looks,
+      shadows,
+      fills,
+      borders,
+      large,
+      styles,
+      blurs,
+    );
   }
 }
 
@@ -236,6 +301,46 @@ async function shapesOf(on: Stand, shape: number): Promise<number> {
 async function looksOf(on: Stand): Promise<number> {
   const [row] = await query<{ count: number }>(
     'SELECT count(*) AS count FROM brick WHERE look != 0',
+    [],
+    on.database,
+  );
+  return row?.count ?? 0;
+}
+
+// The bricks with a shadow, and the boxes filled with a picture, on the stand's board
+// (docs/specs/shadow-and-image-fill.md)
+async function shadowsOf(on: Stand): Promise<number> {
+  const [row] = await query<{ count: number }>(
+    'SELECT count(*) AS count FROM brick WHERE shadow != 0',
+    [],
+    on.database,
+  );
+  return row?.count ?? 0;
+}
+
+async function fillsOf(on: Stand): Promise<number> {
+  const [row] = await query<{ count: number }>(
+    "SELECT count(*) AS count FROM brick WHERE shape != 7 AND coalesce(image, '') != ''",
+    [],
+    on.database,
+  );
+  return row?.count ?? 0;
+}
+
+// The borders with a colour of their own on the stand's board (docs/specs/stroke-colour.md)
+async function bordersOf(on: Stand): Promise<number> {
+  const [row] = await query<{ count: number }>(
+    'SELECT count(*) AS count FROM brick WHERE stroke_color IS NOT NULL',
+    [],
+    on.database,
+  );
+  return row?.count ?? 0;
+}
+
+// The bricks with a style on the stand's board (docs/specs/inspector-looks.md)
+async function stylesOf(on: Stand): Promise<number> {
+  const [row] = await query<{ count: number }>(
+    "SELECT count(*) AS count FROM brick WHERE style_more != ''",
     [],
     on.database,
   );
@@ -546,11 +651,19 @@ function countBytes(page: Page): () => Promise<number> {
  */
 async function heapUsed(page: Page): Promise<number> {
   const session = await page.context().newCDPSession(page);
-  await session.send('HeapProfiler.collectGarbage');
-  const { usedSize } = await session.send('Runtime.getHeapUsage');
+  let least = Infinity;
+
+  // What a first collection lets go of is freed by the next: the least of three is what the page holds
+  for (let turn = 0; turn < 3; turn += 1) {
+    await session.send('HeapProfiler.collectGarbage');
+    const { usedSize } = await session.send('Runtime.getHeapUsage');
+    least = Math.min(least, usedSize);
+    await page.waitForTimeout(200);
+  }
+
   await session.detach();
 
-  return usedSize;
+  return least;
 }
 
 /**
@@ -560,12 +673,22 @@ async function heapUsed(page: Page): Promise<number> {
  * the modules it preloads, the worker left out (loaded with the board)
  */
 function firstScriptBytes(): number {
-  const html = readFileSync(`${WEB_DIST}index.html`, 'utf8');
-  const sources = [...html.matchAll(/(?:src|href)="\/(assets\/[^"]+\.js)"/g)].map(
-    (match) => match[1] ?? '',
+  return firstScripts().reduce(
+    (sum, source) => sum + gzipSync(readFileSync(WEB_DIST + source)).length,
+    0,
   );
+}
 
-  return sources.reduce((sum, source) => sum + gzipSync(readFileSync(WEB_DIST + source)).length, 0);
+/**
+ * firstScripts
+ *
+ * Returns: the JavaScript files the built page loads first, from the front's dist: its entry
+ * module and the modules it preloads, as `assets/<name>.js`
+ */
+function firstScripts(): string[] {
+  const html = readFileSync(`${WEB_DIST}index.html`, 'utf8');
+
+  return [...html.matchAll(/(?:src|href)="\/(assets\/[^"]+\.js)"/g)].map((match) => match[1] ?? '');
 }
 
 // The baseline, read once per worker
@@ -580,7 +703,7 @@ const REFRESH_FRAMES = 60;
 const REFRESH_STEP_HZ = 5;
 
 test.beforeAll(async ({ browser }) => {
-  const page = await browser.newPage();
+  const page = await quietPage(browser, await browser.newContext());
   const interval = await page.evaluate(
     (frames) =>
       new Promise<number>((resolve) => {
@@ -601,7 +724,7 @@ test.beforeAll(async ({ browser }) => {
       }),
     REFRESH_FRAMES,
   );
-  await page.close();
+  await page.context().close();
   REFRESH_HZ = Math.round(1000 / interval / REFRESH_STEP_HZ) * REFRESH_STEP_HZ;
 
   if (BASELINE !== null && !comparable(BASELINE, REFRESH_HZ)) {
@@ -633,10 +756,15 @@ interface Measured {
  * numbers written to the latest run's file and held, softly, to the baseline's
  */
 function record(testInfo: TestInfo, scenario: string, figures: string, measured: Measured): void {
-  recordLatest(measured.key, measured.metrics, REFRESH_HZ);
+  const merge = testInfo.project.metadata['merge'] === true;
+
+  // Its short plays are no baseline
+  if (!merge) {
+    recordLatest(measured.key, measured.metrics, REFRESH_HZ);
+  }
 
   if (BASELINE !== null && comparable(BASELINE, REFRESH_HZ)) {
-    for (const verdict of compare(BASELINE.figures[measured.key], measured.metrics)) {
+    for (const verdict of compare(BASELINE.figures[measured.key], measured.metrics, merge)) {
       const shown = `${measured.key} ${verdict.name}: ${verdict.value.toFixed(3)}, baseline ${verdict.base.toFixed(3)}`;
 
       expect
@@ -656,9 +784,16 @@ function record(testInfo: TestInfo, scenario: string, figures: string, measured:
  * appendRow
  *
  * Args:    testInfo: the test, for its browser; scenario: what was measured; figures: the results
- * Returns: nothing; one row appended to docs/bench/<date>.md (a header first when new)
+ * Returns: nothing; one row appended to docs/bench/<date>.md (a header first when new), or printed
+ *          before a merge
  */
 function appendRow(testInfo: TestInfo, scenario: string, figures: string): void {
+  // Run at every merge: its figures are read, not kept
+  if (testInfo.project.metadata['merge'] === true) {
+    process.stdout.write(`bench: ${scenario}: ${figures}\n`);
+    return;
+  }
+
   const file = `${BENCH_FOLDER}${new Date().toISOString().slice(0, 10)}.md`;
   mkdirSync(BENCH_FOLDER, { recursive: true });
 
@@ -724,7 +859,7 @@ function expectSmooth(frames: Frames): void {
 
 const megabytes = (bytes: number): string => `${(bytes / BYTES_PER_MB).toFixed(1)} MB`;
 
-test('criterion 11: 10 000 bricks, cold', async ({ page }, testInfo) => {
+test('criterion 11: 10 000 bricks, cold', { tag: MERGE }, async ({ page }, testInfo) => {
   await ensureBoard(BENCH_10K, 10_000);
   await warmUp(page, BENCH_10K);
   const { squares } = await sampleOpenings(page, BENCH_10K);
@@ -738,168 +873,179 @@ test('criterion 11: 10 000 bricks, cold', async ({ page }, testInfo) => {
   expect.soft(median(squares)).toBeLessThanOrEqual(SMALL_SQUARES_MAX_MS);
 });
 
-test('criteria 12 to 15, and 9 of brick.md: 1 000 000 bricks', async ({ page }, testInfo) => {
-  await ensureBoard(BENCH_1M, 1_000_000);
-  await warmUp(page, BENCH_1M);
+test(
+  'criteria 12 to 15, and 9 of brick.md: 1 000 000 bricks',
+  { tag: MERGE },
+  async ({ page }, testInfo) => {
+    await ensureBoard(BENCH_1M, 1_000_000);
+    await warmUp(page, BENCH_1M);
 
-  // 12, cold then warm
-  const { preview, squares, warm } = await sampleOpenings(page, BENCH_1M);
-  record(
-    testInfo,
-    '12. 1 000 000, cold: preview',
-    describeTimes(preview),
-    timesOf('open-1m-cold-preview', preview),
-  );
-  record(
-    testInfo,
-    '12. 1 000 000, cold: every brick',
-    describeTimes(squares),
-    timesOf('open-1m-cold', squares),
-  );
-  record(
-    testInfo,
-    '12. 1 000 000, warm: every brick',
-    describeTimes(warm),
-    timesOf('open-1m-warm', warm),
-  );
-  expect.soft(median(preview)).toBeLessThanOrEqual(PREVIEW_MAX_MS);
-  expect.soft(median(squares)).toBeLessThanOrEqual(COLD_SQUARES_MAX_MS);
-  expect.soft(median(warm)).toBeLessThanOrEqual(WARM_SQUARES_MAX_MS);
+    // 12, cold then warm
+    const { preview, squares, warm } = await sampleOpenings(page, BENCH_1M);
+    record(
+      testInfo,
+      '12. 1 000 000, cold: preview',
+      describeTimes(preview),
+      timesOf('open-1m-cold-preview', preview),
+    );
+    record(
+      testInfo,
+      '12. 1 000 000, cold: every brick',
+      describeTimes(squares),
+      timesOf('open-1m-cold', squares),
+    );
+    record(
+      testInfo,
+      '12. 1 000 000, warm: every brick',
+      describeTimes(warm),
+      timesOf('open-1m-warm', warm),
+    );
+    expect.soft(median(preview)).toBeLessThanOrEqual(PREVIEW_MAX_MS);
+    expect.soft(median(squares)).toBeLessThanOrEqual(COLD_SQUARES_MAX_MS);
+    expect.soft(median(warm)).toBeLessThanOrEqual(WARM_SQUARES_MAX_MS);
 
-  // 13 and 15's bytes: moving from the first frame while the chunks arrive, cold
-  const bytesSoFar = countBytes(page);
-  await openCold(page, BENCH_1M);
-  const loading = await play(page, 0, true);
-  await markTime(page, PREVIEW_MARK);
-  const bytes = await bytesSoFar();
-  record(
-    testInfo,
-    '13. 1 000 000, moving while loading',
-    describeFrames(loading),
-    framesOf('1m-moving-while-loading', loading),
-  );
-  expectSmooth(loading);
+    // 13 and 15's bytes: moving from the first frame while the chunks arrive, cold
+    const bytesSoFar = countBytes(page);
+    await openCold(page, BENCH_1M);
+    const loading = await play(page, 0, true);
+    await markTime(page, PREVIEW_MARK);
+    const bytes = await bytesSoFar();
+    record(
+      testInfo,
+      '13. 1 000 000, moving while loading',
+      describeFrames(loading),
+      framesOf('1m-moving-while-loading', loading),
+    );
+    expectSmooth(loading);
 
-  // 14, loaded: the full view, then zoomed ten times
-  const fullView = await play(page, 0);
-  record(
-    testInfo,
-    '14. 1 000 000 loaded, full view',
-    describeFrames(fullView),
-    framesOf('1m-full-view', fullView),
-  );
-  expectSmooth(fullView);
-  const zoomed = await play(page, -ZOOM_TEN_TIMES_PX);
-  record(
-    testInfo,
-    '14. 1 000 000 loaded, about 10 000 on screen',
-    describeFrames(zoomed),
-    framesOf('1m-zoomed-10k-on-screen', zoomed),
-  );
-  expectSmooth(zoomed);
+    // 14, loaded: the full view, then zoomed ten times
+    const fullView = await play(page, 0);
+    record(
+      testInfo,
+      '14. 1 000 000 loaded, full view',
+      describeFrames(fullView),
+      framesOf('1m-full-view', fullView),
+    );
+    expectSmooth(fullView);
+    const zoomed = await play(page, -ZOOM_TEN_TIMES_PX);
+    record(
+      testInfo,
+      '14. 1 000 000 loaded, about 10 000 on screen',
+      describeFrames(zoomed),
+      framesOf('1m-zoomed-10k-on-screen', zoomed),
+    );
+    expectSmooth(zoomed);
 
-  // brick.md 9: around zoom 100 %, the texts drawn (from the zoom reached, back to the full view
-  // first)
-  await openCold(page, BENCH_1M);
-  await markTime(page, SQUARES_MARK);
-  const fit = Number(await page.locator('[data-stat="scale"]').getAttribute('data-scale'));
-  const close = await play(page, Math.round(Math.log(fit) / WHEEL_ZOOM_PER_PIXEL));
-  // By the GPU, or by the browser (docs/specs/html-texts.md)
-  const gpuTexts = Number(await page.locator('[data-stat="texts"]').getAttribute('data-value'));
-  const htmlTexts = Number(
-    await page.locator('[data-stat="htmlTexts"]').getAttribute('data-value'),
-  );
-  const texts = gpuTexts + htmlTexts;
-  record(
-    testInfo,
-    'brick.md 9. 1 000 000 loaded, around zoom 100 %',
-    `${describeFrames(close)}, ${String(texts)} texts drawn at the end (${String(htmlTexts)} in HTML)`,
-    framesOf('1m-around-100', close),
-  );
-  expectSmooth(close);
-  expect.soft(texts).toBeGreaterThan(0);
+    // brick.md 9: around zoom 100 %, the texts drawn (from the zoom reached, back to the full view
+    // first)
+    await openCold(page, BENCH_1M);
+    await markTime(page, SQUARES_MARK);
+    const fit = Number(await page.locator('[data-stat="scale"]').getAttribute('data-scale'));
+    const close = await play(page, Math.round(Math.log(fit) / WHEEL_ZOOM_PER_PIXEL));
+    // By the GPU, or by the browser (docs/specs/html-texts.md)
+    const gpuTexts = Number(await page.locator('[data-stat="texts"]').getAttribute('data-value'));
+    const htmlTexts = Number(
+      await page.locator('[data-stat="htmlTexts"]').getAttribute('data-value'),
+    );
+    const texts = gpuTexts + htmlTexts;
+    record(
+      testInfo,
+      'brick.md 9. 1 000 000 loaded, around zoom 100 %',
+      `${describeFrames(close)}, ${String(texts)} texts drawn at the end (${String(htmlTexts)} in HTML)`,
+      framesOf('1m-around-100', close),
+    );
+    expectSmooth(close);
+    expect.soft(texts).toBeGreaterThan(0);
 
-  // 15, the memory and the bytes
-  const gpu = Number(await page.locator('[data-stat="gpu"]').getAttribute('data-value'));
-  const heap = await heapUsed(page);
-  record(
-    testInfo,
-    '15. 1 000 000 loaded: transferred, GPU (bricks, all), JS heap',
-    [megabytes(bytes), megabytes(1_000_000 * INSTANCE_BYTES), megabytes(gpu), megabytes(heap)].join(
-      ', ',
-    ),
-    {
-      key: '1m-memory',
-      metrics: {
-        transferred: { value: bytes, kind: 'bytes' },
-        gpu: { value: gpu, kind: 'bytes' },
-        heap: { value: heap, kind: 'memory' },
+    // 15, the memory and the bytes
+    const gpu = Number(await page.locator('[data-stat="gpu"]').getAttribute('data-value'));
+    const heap = await heapUsed(page);
+    record(
+      testInfo,
+      '15. 1 000 000 loaded: transferred, GPU (bricks, all), JS heap',
+      [
+        megabytes(bytes),
+        megabytes(1_000_000 * INSTANCE_BYTES),
+        megabytes(gpu),
+        megabytes(heap),
+      ].join(', '),
+      {
+        key: '1m-memory',
+        metrics: {
+          transferred: { value: bytes, kind: 'bytes' },
+          gpu: { value: gpu, kind: 'bytes' },
+          heap: { value: heap, kind: 'memory' },
+        },
       },
-    },
-  );
-  expect.soft(heap).toBeLessThan(HEAP_MAX_BYTES);
-});
+    );
+    expect.soft(heap).toBeLessThan(HEAP_MAX_BYTES);
+  },
+);
 
-test('arrows.md 8: 100 000 arrows among 1 000 000 bricks', async ({ page }, testInfo) => {
-  await ensureBoard(BENCH_ARROWS, 1_000_000, BENCH_ARROW_COUNT);
-  await warmUp(page, BENCH_ARROWS);
-  await markTime(page, ARROWS_MARK);
+test(
+  'arrows.md 8: 100 000 arrows among 1 000 000 bricks',
+  { tag: MERGE },
+  async ({ page }, testInfo) => {
+    await ensureBoard(BENCH_ARROWS, 1_000_000, BENCH_ARROW_COUNT);
+    await warmUp(page, BENCH_ARROWS);
+    await markTime(page, ARROWS_MARK);
 
-  // The opening, cold, until every brick and then the arrows are drawn
-  const squares: number[] = [];
-  const arrows: number[] = [];
+    // The opening, cold, until every brick and then the arrows are drawn
+    const squares: number[] = [];
+    const arrows: number[] = [];
 
-  for (let sample = 0; sample < SAMPLES; sample++) {
+    for (let sample = 0; sample < SAMPLES; sample++) {
+      await openCold(page, BENCH_ARROWS);
+      squares.push(await markTime(page, SQUARES_MARK));
+      arrows.push(await markTime(page, ARROWS_MARK));
+    }
+
+    const opened = arrows.map((at, i) => Math.max(at, squares[i] ?? 0));
+    record(
+      testInfo,
+      'arrows 8. 1 000 000 and 100 000 arrows, cold: every brick and arrow',
+      describeTimes(opened),
+      timesOf('arrows-open-cold', opened),
+    );
+    expect.soft(median(opened)).toBeLessThanOrEqual(COLD_SQUARES_MAX_MS + ARROWS_ADDED_MAX_MS);
+
+    // Panned and zoomed: the full view (arrows hidden), zoomed ten times, around 100 %
+    const fullView = await play(page, 0);
+    record(
+      testInfo,
+      'arrows 8. 1 000 000 and 100 000 arrows, full view',
+      describeFrames(fullView),
+      framesOf('arrows-full-view', fullView),
+    );
+    expectSmooth(fullView);
+    const zoomed = await play(page, -ZOOM_TEN_TIMES_PX);
+    record(
+      testInfo,
+      'arrows 8. 1 000 000 and 100 000 arrows, about 10 000 bricks on screen',
+      describeFrames(zoomed),
+      framesOf('arrows-zoomed-10k-on-screen', zoomed),
+    );
+    expectSmooth(zoomed);
+
     await openCold(page, BENCH_ARROWS);
-    squares.push(await markTime(page, SQUARES_MARK));
-    arrows.push(await markTime(page, ARROWS_MARK));
-  }
+    await markTime(page, ARROWS_MARK);
+    const fit = Number(await page.locator('[data-stat="scale"]').getAttribute('data-scale'));
+    const close = await play(page, Math.round(Math.log(fit) / WHEEL_ZOOM_PER_PIXEL));
+    record(
+      testInfo,
+      'arrows 8. 1 000 000 and 100 000 arrows, around zoom 100 %',
+      describeFrames(close),
+      framesOf('arrows-around-100', close),
+    );
+    expectSmooth(close);
 
-  const opened = arrows.map((at, i) => Math.max(at, squares[i] ?? 0));
-  record(
-    testInfo,
-    'arrows 8. 1 000 000 and 100 000 arrows, cold: every brick and arrow',
-    describeTimes(opened),
-    timesOf('arrows-open-cold', opened),
-  );
-  expect.soft(median(opened)).toBeLessThanOrEqual(COLD_SQUARES_MAX_MS + ARROWS_ADDED_MAX_MS);
-
-  // Panned and zoomed: the full view (arrows hidden), zoomed ten times, around 100 %
-  const fullView = await play(page, 0);
-  record(
-    testInfo,
-    'arrows 8. 1 000 000 and 100 000 arrows, full view',
-    describeFrames(fullView),
-    framesOf('arrows-full-view', fullView),
-  );
-  expectSmooth(fullView);
-  const zoomed = await play(page, -ZOOM_TEN_TIMES_PX);
-  record(
-    testInfo,
-    'arrows 8. 1 000 000 and 100 000 arrows, about 10 000 bricks on screen',
-    describeFrames(zoomed),
-    framesOf('arrows-zoomed-10k-on-screen', zoomed),
-  );
-  expectSmooth(zoomed);
-
-  await openCold(page, BENCH_ARROWS);
-  await markTime(page, ARROWS_MARK);
-  const fit = Number(await page.locator('[data-stat="scale"]').getAttribute('data-scale'));
-  const close = await play(page, Math.round(Math.log(fit) / WHEEL_ZOOM_PER_PIXEL));
-  record(
-    testInfo,
-    'arrows 8. 1 000 000 and 100 000 arrows, around zoom 100 %',
-    describeFrames(close),
-    framesOf('arrows-around-100', close),
-  );
-  expectSmooth(close);
-
-  const heap = await heapUsed(page);
-  record(testInfo, 'arrows 8. 1 000 000 and 100 000 arrows: JS heap', megabytes(heap), {
-    key: 'arrows-memory',
-    metrics: { heap: { value: heap, kind: 'memory' } },
-  });
-});
+    const heap = await heapUsed(page);
+    record(testInfo, 'arrows 8. 1 000 000 and 100 000 arrows: JS heap', megabytes(heap), {
+      key: 'arrows-memory',
+      metrics: { heap: { value: heap, kind: 'memory' } },
+    });
+  },
+);
 
 test('arrows.md 8: dragging 1 000 selected with their arrows, among 100 000', async ({
   page,
@@ -966,6 +1112,7 @@ async function openDesktop(on: Stand): Promise<{ page: Page; close: () => Promis
     env: {
       ...process.env,
       APPLIED_BOARD: on.database,
+      APPLIED_WINDOW: windowPosition(),
       WEBVIEW2_USER_DATA_FOLDER: DESKTOP_PROFILE,
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${String(DESKTOP_DEBUG_PORT)}`,
     },
@@ -1030,7 +1177,7 @@ test('tauri-rust-sqlite.md: the desktop window, 1 000 000 loaded, full view', as
 
 // Playwright needs the fixtures' destructuring, even empty
 // eslint-disable-next-line no-empty-pattern
-test('criterion 16: the JavaScript loaded first', ({}, testInfo) => {
+test('criterion 16: the JavaScript loaded first', { tag: MERGE }, ({}, testInfo) => {
   const bytes = firstScriptBytes();
 
   record(
@@ -1673,48 +1820,50 @@ async function selectionFrames(page: Page, group = false, turn = false): Promise
   );
 }
 
-test('selection.md 10: hovering and dragging 1 000 selected on 1 000 000', async ({
-  page,
-}, testInfo) => {
-  await ensureBoard(BENCH_1M, 1_000_000);
-  await page.goto(`${BENCH_1M.baseUrl}/?stats`);
-  await markTime(page, SQUARES_MARK);
+test(
+  'selection.md 10: hovering and dragging 1 000 selected on 1 000 000',
+  { tag: MERGE },
+  async ({ page }, testInfo) => {
+    await ensureBoard(BENCH_1M, 1_000_000);
+    await page.goto(`${BENCH_1M.baseUrl}/?stats`);
+    await markTime(page, SQUARES_MARK);
 
-  // Zoomed ten times on the centre, about 10 000 bricks on screen
-  await page.mouse.move(BOARD_CENTRE.x, BOARD_CENTRE.y);
-  await page.keyboard.down('Control');
-  await page.mouse.wheel(0, -ZOOM_TEN_TIMES_PX);
-  await page.keyboard.up('Control');
-  // The pointer off the canvas: the sweep is the page's own
-  await page.mouse.move(0, 0);
+    // Zoomed ten times on the centre, about 10 000 bricks on screen
+    await page.mouse.move(BOARD_CENTRE.x, BOARD_CENTRE.y);
+    await page.keyboard.down('Control');
+    await page.mouse.wheel(0, -ZOOM_TEN_TIMES_PX);
+    await page.keyboard.up('Control');
+    // The pointer off the canvas: the sweep is the page's own
+    await page.mouse.move(0, 0);
 
-  const measured = await selectionFrames(page);
+    const measured = await selectionFrames(page);
 
-  try {
-    const hover = summarize(measured.hover);
-    const drag = summarize(measured.drag);
-    record(
-      testInfo,
-      'selection 10. 1 000 000: the pointer sweeping, a hover a frame',
-      `${describeFrames(hover)}, ${String(measured.hovered)} frames over a brick, ${String(measured.hoverMissed)} hovers not drawn at the next frame`,
-      framesOf('selection-hover', hover),
-    );
-    record(
-      testInfo,
-      `selection 10. 1 000 000: ${String(measured.selected)} selected, dragged`,
-      `${describeFrames(drag)}, ${String(measured.dragMissed)} moves not drawn at the next frame`,
-      framesOf('selection-drag', drag),
-    );
-    expectSmooth(hover);
-    expectSmooth(drag);
-    expect.soft(measured.hovered).toBeGreaterThan(0);
-    expect.soft(measured.selected).toBe(LIVE_BATCH);
-    expect.soft(measured.hoverMissed).toBe(0);
-    expect.soft(measured.dragMissed).toBe(0);
-  } finally {
-    await putBack(page, BENCH_1M, measured.places);
-  }
-});
+    try {
+      const hover = summarize(measured.hover);
+      const drag = summarize(measured.drag);
+      record(
+        testInfo,
+        'selection 10. 1 000 000: the pointer sweeping, a hover a frame',
+        `${describeFrames(hover)}, ${String(measured.hovered)} frames over a brick, ${String(measured.hoverMissed)} hovers not drawn at the next frame`,
+        framesOf('selection-hover', hover),
+      );
+      record(
+        testInfo,
+        `selection 10. 1 000 000: ${String(measured.selected)} selected, dragged`,
+        `${describeFrames(drag)}, ${String(measured.dragMissed)} moves not drawn at the next frame`,
+        framesOf('selection-drag', drag),
+      );
+      expectSmooth(hover);
+      expectSmooth(drag);
+      expect.soft(measured.hovered).toBeGreaterThan(0);
+      expect.soft(measured.selected).toBe(LIVE_BATCH);
+      expect.soft(measured.hoverMissed).toBe(0);
+      expect.soft(measured.dragMissed).toBe(0);
+    } finally {
+      await putBack(page, BENCH_1M, measured.places);
+    }
+  },
+);
 
 test('groups.md: a group of 1 000 pressed and dragged on 1 000 000', async ({ page }, testInfo) => {
   await ensureBoard(BENCH_1M, 1_000_000);
@@ -2476,11 +2625,13 @@ test('inspector.md 10: a fill pressed every frame on 1 000 selected of 1 000 000
   await restyleBench(page, testInfo, 'fill');
 });
 
-test('undo-redo.md 9: undo and redo every frame on 1 000 selected of 1 000 000', async ({
-  page,
-}, testInfo) => {
-  await restyleBench(page, testInfo, 'undo');
-});
+test(
+  'undo-redo.md 9: undo and redo every frame on 1 000 selected of 1 000 000',
+  { tag: MERGE },
+  async ({ page }, testInfo) => {
+    await restyleBench(page, testInfo, 'undo');
+  },
+);
 
 test('stacking-order.md: to the front and to the back every frame on 1 000 selected of 1 000 000', async ({
   page,
@@ -2561,10 +2712,10 @@ async function htmlDragFrames(
         };
 
         if (
-          point.x < rect.left + 150 ||
-          point.x > rect.right - 150 ||
-          point.y < rect.top + 150 ||
-          point.y > rect.bottom - 250
+          point.x < rect.left + 60 ||
+          point.x > rect.right - 60 ||
+          point.y < rect.top + 60 ||
+          point.y > rect.bottom - 60
         ) {
           continue;
         }
@@ -2634,77 +2785,79 @@ async function htmlDragFrames(
   );
 }
 
-test('html-texts.md 8: the texts in HTML at zoom 100 % on 1 000 000', async ({
-  page,
-}, testInfo) => {
-  await ensureBoard(BENCH_1M, 1_000_000);
-  await page.goto(`${BENCH_1M.baseUrl}/?stats`);
-  await markTime(page, SQUARES_MARK);
-  const stat = async (name: string, attribute = 'data-value'): Promise<number> =>
-    Number(await page.locator(`[data-stat="${name}"]`).getAttribute(attribute));
+test(
+  'html-texts.md 8: the texts in HTML at zoom 100 % on 1 000 000',
+  { tag: MERGE },
+  async ({ page }, testInfo) => {
+    await ensureBoard(BENCH_1M, 1_000_000);
+    await page.goto(`${BENCH_1M.baseUrl}/?stats`);
+    await markTime(page, SQUARES_MARK);
+    const stat = async (name: string, attribute = 'data-value'): Promise<number> =>
+      Number(await page.locator(`[data-stat="${name}"]`).getAttribute(attribute));
 
-  // Zoom 100 % on the board's centre
-  await page.mouse.move(BOARD_CENTRE.x, BOARD_CENTRE.y);
-  await page.keyboard.down('Control');
-  await page.mouse.wheel(
-    0,
-    Math.round(Math.log(await stat('scale', 'data-scale')) / WHEEL_ZOOM_PER_PIXEL),
-  );
-  await page.keyboard.up('Control');
-  await page.mouse.move(0, 0);
-  await expect
-    .soft(page.locator('[data-stat="htmlTexts"]'))
-    .toHaveAttribute('data-mode', 'html', { timeout: 5_000 });
-  const shown = await stat('htmlTexts');
+    // Zoom 100 % on the board's centre
+    await page.mouse.move(BOARD_CENTRE.x, BOARD_CENTRE.y);
+    await page.keyboard.down('Control');
+    await page.mouse.wheel(
+      0,
+      Math.round(Math.log(await stat('scale', 'data-scale')) / WHEEL_ZOOM_PER_PIXEL),
+    );
+    await page.keyboard.up('Control');
+    await page.mouse.move(0, 0);
+    await expect
+      .soft(page.locator('[data-stat="htmlTexts"]'))
+      .toHaveAttribute('data-mode', 'html', { timeout: 5_000 });
+    const shown = await stat('htmlTexts');
 
-  // Panned every frame, then panned and zoomed every frame
-  const panned = await play(page, 0, false, 0);
-  record(
-    testInfo,
-    `html-texts 8. 1 000 000 at 100 %: panned, ${String(shown)} texts in HTML`,
-    describeFrames(panned),
-    framesOf('html-panned', panned),
-  );
-  expectSmooth(panned);
-  const zoomed = await play(page, 0);
-  record(
-    testInfo,
-    'html-texts 8. 1 000 000 at 100 %: panned and zoomed',
-    describeFrames(zoomed),
-    framesOf('html-panned-zoomed', zoomed),
-  );
-  expectSmooth(zoomed);
-  expect.soft(shown).toBeGreaterThan(0);
-
-  // 1 000 selected around the centre, one on the screen dragged
-  await page.waitForTimeout(500);
-  const near = await nearestBricks(
-    BENCH_1M,
-    await stat('center', 'data-x'),
-    await stat('center', 'data-y'),
-    LIVE_BATCH,
-  );
-  const measured = await htmlDragFrames(
-    page,
-    near.map((placed) => `#${String(placed.id)}`),
-  );
-
-  try {
-    const frames = summarize(measured.frames);
+    // Panned every frame, then panned and zoomed every frame
+    const panned = await play(page, 0, false, 0);
     record(
       testInfo,
-      `html-texts 8. 1 000 000 at 100 %: ${String(measured.selected)} selected, dragged`,
-      `${describeFrames(frames)}, ${String(measured.missed)} moves not drawn at the next frame, ${String(measured.htmlTexts)} texts in HTML, draw ${measured.drawMean.toFixed(1)} ms a frame`,
-      framesOf('html-drag', frames),
+      `html-texts 8. 1 000 000 at 100 %: panned, ${String(shown)} texts in HTML`,
+      describeFrames(panned),
+      framesOf('html-panned', panned),
     );
-    expectSmooth(frames);
-    expect.soft(measured.selected).toBe(LIVE_BATCH);
-    expect.soft(measured.missed).toBe(0);
-    expect.soft(measured.htmlTexts).toBeGreaterThan(0);
-  } finally {
-    await putBack(page, BENCH_1M, near);
-  }
-});
+    expectSmooth(panned);
+    const zoomed = await play(page, 0);
+    record(
+      testInfo,
+      'html-texts 8. 1 000 000 at 100 %: panned and zoomed',
+      describeFrames(zoomed),
+      framesOf('html-panned-zoomed', zoomed),
+    );
+    expectSmooth(zoomed);
+    expect.soft(shown).toBeGreaterThan(0);
+
+    // 1 000 selected around the centre, one on the screen dragged
+    await page.waitForTimeout(500);
+    const near = await nearestBricks(
+      BENCH_1M,
+      await stat('center', 'data-x'),
+      await stat('center', 'data-y'),
+      LIVE_BATCH,
+    );
+    const measured = await htmlDragFrames(
+      page,
+      near.map((placed) => `#${String(placed.id)}`),
+    );
+
+    try {
+      const frames = summarize(measured.frames);
+      record(
+        testInfo,
+        `html-texts 8. 1 000 000 at 100 %: ${String(measured.selected)} selected, dragged`,
+        `${describeFrames(frames)}, ${String(measured.missed)} moves not drawn at the next frame, ${String(measured.htmlTexts)} texts in HTML, draw ${measured.drawMean.toFixed(1)} ms a frame`,
+        framesOf('html-drag', frames),
+      );
+      expectSmooth(frames);
+      expect.soft(measured.selected).toBe(LIVE_BATCH);
+      expect.soft(measured.missed).toBe(0);
+      expect.soft(measured.htmlTexts).toBeGreaterThan(0);
+    } finally {
+      await putBack(page, BENCH_1M, near);
+    }
+  },
+);
 
 /**
  * pasteFrames
@@ -3146,13 +3299,18 @@ test('frames.md: a frame with 1 000 bricks dragged by its title on 1 000 000', a
     `WITH RECURSIVE ds(d) AS (SELECT -?3 UNION ALL SELECT d + ?4 FROM ds WHERE d < ?3),
           near AS (SELECT id FROM brick
                     ORDER BY (x - ?1) * (x - ?1) + (y - ?2) * (y - ?2) LIMIT ?5),
+          -- The few bricks a strip may meet, read once: looked for at each spot, they took 3 minutes
+          around AS MATERIALIZED (
+            SELECT x, y, width, height FROM brick
+             WHERE id NOT IN (SELECT id FROM near)
+               AND x < ?1 - ?6 / 2 + ?3 + ?7 AND x + width > ?1 - ?6 / 2 - ?3 - 5
+               AND y < ?2 - ?6 / 2 + ?3 AND y + height > ?2 - ?6 / 2 - ?3 - ?8),
           spots AS (SELECT ?1 - ?6 / 2 + dx.d AS x, ?2 - ?6 / 2 + dy.d AS y,
                            abs(dx.d) + abs(dy.d) AS far FROM ds dx, ds dy)
      SELECT s.x, s.y FROM spots s
       WHERE NOT EXISTS (
-        SELECT 1 FROM brick b
-         WHERE b.id NOT IN (SELECT id FROM near)
-           AND b.x < s.x + ?7 AND b.x + b.width > s.x - 5
+        SELECT 1 FROM around b
+         WHERE b.x < s.x + ?7 AND b.x + b.width > s.x - 5
            AND b.y < s.y AND b.y + b.height > s.y - ?8)
       ORDER BY s.far LIMIT 1`,
     [
@@ -3265,6 +3423,37 @@ const LAYOUT_CELL = { width: 160, height: 40 };
 // Grid (3), gap 0, padding 0, columns − 2 at bit 7, children Fill (board.layout.ts)
 const LAYOUT_GRID = 3 | ((LAYOUT_COLUMNS - 2) << 7);
 const LAYOUT_TEXT = 'Bench layout';
+
+// What a layout scenario makes: count bricks in columns cells, in a frame of that layout
+interface LayoutMade {
+  count: number;
+  columns: number;
+  cell: { width: number; height: number };
+  layout: number;
+  layoutMore: string;
+  // The frame keeps the width it is given
+  handSized: boolean;
+}
+
+const CELLS_GRID: LayoutMade = {
+  count: LAYOUT_CELLS,
+  columns: LAYOUT_COLUMNS,
+  cell: LAYOUT_CELL,
+  layout: LAYOUT_GRID,
+  layoutMore: '',
+  handSized: false,
+};
+
+// The wrapping scenario (docs/specs/layouts-without-limits.md, step 4): 1 000 chips in a row that
+// wraps, gap 8 and padding 16, the children at the start
+const CHIPS_ROW: LayoutMade = {
+  count: 1_000,
+  columns: 30,
+  cell: { width: 90, height: 28 },
+  layout: packLayout({ ...DEFAULT_LAYOUT, mode: LAYOUT_ROW, gap: 1, children: CHILDREN_START }),
+  layoutMore: 'wrap:1',
+  handSized: true,
+};
 // The Ctrl+Right presses timed, each undone before the next
 const SIBLING_PRESSES = 10;
 
@@ -3276,7 +3465,9 @@ interface Sized extends Placed {
 interface LayoutHooks {
   __board: Editor & {
     apply: (changes: unknown[]) => void;
-    fieldsOf: (key: string) => { x: number; y: number; shape: number } | undefined;
+    fieldsOf: (
+      key: string,
+    ) => { x: number; y: number; width: number; height: number; shape: number } | undefined;
     edits: number;
     drawnEdits: number;
   };
@@ -3286,10 +3477,10 @@ interface LayoutHooks {
   };
 }
 
-// The grid made: LAYOUT_CELLS bricks near the view's centre sized as cells and moved left of the
+// The frame made (a grid of cells, else a row of chips): its bricks, taken near the view's centre sized as cells and moved left of the
 // board, where nothing lies, the frame created around them (laid out by the page), the view zoomed
 // on it; returns the bricks as they were, to put back
-async function makeLayoutGrid(page: Page): Promise<Sized[]> {
+async function makeLayoutGrid(page: Page, made = CELLS_GRID): Promise<Sized[]> {
   await ensureBoard(BENCH_1M, 1_000_000);
   await page.goto(`${BENCH_1M.baseUrl}/?stats`);
   await markTime(page, SQUARES_MARK);
@@ -3322,7 +3513,7 @@ async function makeLayoutGrid(page: Page): Promise<Sized[]> {
   const near = await query<Sized>(
     `SELECT id, x, y, width, height FROM brick
       ORDER BY (x - ?1) * (x - ?1) + (y - ?2) * (y - ?2) LIMIT ?3`,
-    [centre.x, centre.y, LAYOUT_CELLS],
+    [centre.x, centre.y, made.count],
     BENCH_1M.database,
   );
   const [bounds] = await query<{ x: number; y: number }>(
@@ -3333,7 +3524,7 @@ async function makeLayoutGrid(page: Page): Promise<Sized[]> {
   const corner = { x: Math.round((bounds?.x ?? 0) - 3_000), y: Math.round(bounds?.y ?? 0) };
 
   await page.evaluate(
-    ({ ids, corner, cell, columns, layout, text }) => {
+    ({ ids, corner, cell, columns, layout, layoutMore, handSized, text }) => {
       const hooks = window as unknown as LayoutHooks;
       hooks.__board.apply(
         ids.map((id, i) => ({
@@ -3365,8 +3556,9 @@ async function makeLayoutGrid(page: Page): Promise<Sized[]> {
             textSize: 1,
             align: 1,
             shape: 5,
-            handSized: false,
+            handSized,
             layout,
+            layoutMore,
           },
         },
       ]);
@@ -3375,9 +3567,7 @@ async function makeLayoutGrid(page: Page): Promise<Sized[]> {
     {
       ids: near.map(({ id }) => id),
       corner,
-      cell: LAYOUT_CELL,
-      columns: LAYOUT_COLUMNS,
-      layout: LAYOUT_GRID,
+      ...made,
       text: LAYOUT_TEXT,
     },
   );
@@ -3444,6 +3634,8 @@ test('container-layout.md: a cell dragged across a grid of 500 on 1 000 000', as
             }),
           );
         };
+        // The grid left unselected: a drag from inside a frame selected moves it whole
+        hooks.__selection.selectOnly([]);
         // A cell at the grid's middle, the screen's centre once zoomed on it
         const pressed = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
         pointer('pointermove', pressed.x, pressed.y);
@@ -3556,6 +3748,108 @@ test('container-layout.md: Ctrl+Right on the last cell of a grid of 500 on 1 000
       describeTimes(times),
       timesOf('layout-sibling', times),
     );
+  } finally {
+    await removeLayoutGrid(page, bricks);
+  }
+});
+
+test('layouts-without-limits.md: a row of 1 000 chips that wraps resized at every frame on 1 000 000', async ({
+  page,
+}, testInfo) => {
+  const bricks = await makeLayoutGrid(page, CHIPS_ROW);
+
+  try {
+    const stat = async (name: string, attribute: string): Promise<number> =>
+      Number(await page.locator(`[data-stat="${name}"]`).getAttribute(attribute));
+    const view = {
+      scale: await stat('scale', 'data-scale'),
+      x: await stat('center', 'data-x'),
+      y: await stat('center', 'data-y'),
+    };
+    const measured = await page.evaluate(
+      async ({ view, duration }) => {
+        const hooks = window as unknown as LayoutHooks;
+        const editor = hooks.__board;
+        const canvas = document.querySelector('canvas');
+        const [key] = [...hooks.__selection.selected];
+        const before = key === undefined ? undefined : editor.fieldsOf(key);
+
+        if (!canvas || key === undefined || !before) {
+          throw new Error('No canvas, or no frame selected');
+        }
+
+        const rect = canvas.getBoundingClientRect();
+        const pointer = (type: string, x: number, y: number): void => {
+          canvas.dispatchEvent(
+            new PointerEvent(type, {
+              pointerId: 1,
+              button: 0,
+              clientX: x,
+              clientY: y,
+              bubbles: true,
+            }),
+          );
+        };
+        // The frame's right side, at its middle
+        const pressed = {
+          x: rect.left + rect.width / 2 + (before.x + before.width - view.x) * view.scale,
+          y: rect.top + rect.height / 2 + (before.y + before.height / 2 - view.y) * view.scale,
+        };
+        const reach = before.width * view.scale * 0.35;
+        pointer('pointermove', pressed.x, pressed.y);
+        pointer('pointerdown', pressed.x, pressed.y);
+        let missed = 0;
+        let narrowest = before.width;
+        let moved: number | undefined;
+        const frames = await new Promise<number[]>((resolve) => {
+          const recorded: number[] = [];
+          requestAnimationFrame((first) => {
+            let last = first;
+            let step = 0;
+            const tick = (now: number): void => {
+              recorded.push(now - last);
+              last = now;
+
+              if (moved !== undefined && editor.drawnEdits < moved) {
+                missed += 1;
+              }
+
+              // Narrower then as wide again: the lines break elsewhere at every frame
+              step += 1;
+              pointer(
+                'pointermove',
+                pressed.x - ((1 - Math.cos(step * 0.02)) / 2) * reach * 2,
+                pressed.y,
+              );
+              moved = editor.edits;
+              narrowest = Math.min(narrowest, editor.fieldsOf(key)?.width ?? narrowest);
+
+              if (now - first >= duration) {
+                resolve(recorded);
+              } else {
+                requestAnimationFrame(tick);
+              }
+            };
+            requestAnimationFrame(tick);
+          });
+        });
+        pointer('pointerup', pressed.x, pressed.y);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        return { frames, missed, narrowed: narrowest / before.width };
+      },
+      { view, duration: PLAY_MS },
+    );
+    // The side was the one held: the frame went down to a third of its width
+    expect(measured.narrowed).toBeLessThan(0.5);
+    const frames = summarize(measured.frames);
+    record(
+      testInfo,
+      'layouts: 1 000 000, a row of 1 000 chips that wraps resized at every frame',
+      `${describeFrames(frames)}, ${String(measured.missed)} moves not drawn at the next frame`,
+      framesOf('layout-wrap', frames),
+    );
+    expectSmooth(frames);
+    expect.soft(measured.missed).toBe(0);
   } finally {
     await removeLayoutGrid(page, bricks);
   }
@@ -4136,6 +4430,156 @@ test('free-anchors.md: a participant dragged across 10 lifelines and 200 message
   }
 });
 
+// The clipping scenario (docs/specs/layouts-without-limits.md, step 3): CLIP_FRAMES rounded frames
+// that clip, left of the board, CLIP_COLUMNS a row, each holding CLIP_BRICKS bricks a side, those
+// round its edge running past it: 10 000 clipped bricks, all on screen once fitted
+const CLIP_FRAMES = 100;
+const CLIP_COLUMNS = 10;
+const CLIP_BRICKS = 10;
+const CLIP_STEP = 27;
+const CLIP_SIDE = CLIP_BRICKS * CLIP_STEP - 14;
+const CLIP_TEXT = 'Bench clip';
+
+// Every brick of a run of the scenario deleted, what the frames hold first
+async function removeClipped(page: Page): Promise<void> {
+  const made = await query<{ id: number }>(
+    `SELECT id FROM brick WHERE parent IN (SELECT id FROM brick WHERE text = ?1)
+      UNION ALL SELECT id FROM brick WHERE text = ?1`,
+    [CLIP_TEXT],
+    BENCH_1M.database,
+  );
+
+  if (made.length > 0) {
+    await page.evaluate((ids) => {
+      (window as unknown as LayoutHooks).__board.apply(ids.map(({ id }) => ({ op: 'delete', id })));
+    }, made);
+    await putBack(page, BENCH_1M, []);
+  }
+}
+
+test('layouts-without-limits.md: panning and zooming over 10 000 clipped bricks on 1 000 000', async ({
+  page,
+}, testInfo) => {
+  await ensureBoard(BENCH_1M, 1_000_000);
+  await page.goto(`${BENCH_1M.baseUrl}/?stats`);
+  await markTime(page, SQUARES_MARK);
+  await removeClipped(page);
+  const [bounds] = await query<{ x: number; y: number }>(
+    'SELECT min(x) AS x, min(y) AS y FROM brick',
+    [],
+    BENCH_1M.database,
+  );
+  // As far left of the board as the other scenarios go
+  const corner = { x: Math.round((bounds?.x ?? 0) - 3_000), y: Math.round(bounds?.y ?? 0) };
+  const saved = async (): Promise<void> => {
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as LayoutHooks).__board.pending), {
+        timeout: 60_000,
+      })
+      .toBe(0);
+  };
+
+  try {
+    const look = {
+      color: 0,
+      border: 1,
+      dashed: false,
+      textSize: 1,
+      align: 1,
+      handSized: false,
+    };
+    await page.evaluate(
+      ({ corner, count, columns, side, text, look }) => {
+        (window as unknown as LayoutHooks).__board.apply(
+          Array.from({ length: count }, (_, i) => ({
+            op: 'create',
+            ref: `bench-clip${String(i)}`,
+            brick: {
+              ...look,
+              x: corner.x + (i % columns) * (side + 24),
+              y: corner.y + Math.floor(i / columns) * (side + 24),
+              width: side,
+              height: side,
+              fill: 0,
+              text,
+              shape: 5,
+              clip: true,
+            },
+          })),
+        );
+      },
+      { corner, count: CLIP_FRAMES, columns: CLIP_COLUMNS, side: CLIP_SIDE, text: CLIP_TEXT, look },
+    );
+    await saved();
+    const frames = await query<{ id: number; x: number; y: number }>(
+      'SELECT id, x, y FROM brick WHERE text = ?1',
+      [CLIP_TEXT],
+      BENCH_1M.database,
+    );
+    expect(frames).toHaveLength(CLIP_FRAMES);
+    await page.evaluate(
+      ({ frames, bricks, step, look }) => {
+        (window as unknown as LayoutHooks).__board.apply(
+          frames.flatMap(({ id, x, y }) =>
+            Array.from({ length: bricks * bricks }, (_, i) => ({
+              op: 'create',
+              ref: `bench-clip${String(id)}-${String(i)}`,
+              brick: {
+                ...look,
+                x: x - 7 + (i % bricks) * step,
+                y: y - 7 + Math.floor(i / bricks) * step,
+                width: step - 2,
+                height: step - 2,
+                fill: 1 + (i % 7),
+                text: '',
+                shape: 0,
+                parent: id,
+              },
+            })),
+          ),
+        );
+      },
+      { frames, bricks: CLIP_BRICKS, step: CLIP_STEP, look },
+    );
+    await saved();
+    await putBack(page, BENCH_1M, []);
+
+    // Opened again, as baked, the view on the frames
+    await page.goto(`${BENCH_1M.baseUrl}/?stats`);
+    await markTime(page, SQUARES_MARK);
+    await page.evaluate(
+      (keys) => {
+        (window as unknown as LayoutHooks).__selection.selectOnly(keys);
+      },
+      frames.map(({ id }) => `#${String(id)}`),
+    );
+    await page.keyboard.press('Shift+2');
+    await page.waitForTimeout(1_500);
+    await page.keyboard.press('Escape');
+    const moved = await play(page, 0, false, 0);
+    const drawn = Number(await page.locator('[data-stat="drawn"]').getAttribute('data-value'));
+    record(
+      testInfo,
+      'clipping: panning, 10 000 clipped bricks on screen among 1 000 000',
+      `${describeFrames(moved)}, ${String(drawn)} bricks drawn`,
+      framesOf('clip-pan', moved),
+    );
+    expectSmooth(moved);
+    expect.soft(drawn).toBeGreaterThanOrEqual(CLIP_FRAMES * CLIP_BRICKS * CLIP_BRICKS);
+    const zoomed = await play(page, 0);
+    record(
+      testInfo,
+      'clipping: zooming out and in over them',
+      describeFrames(zoomed),
+      framesOf('clip-zoom', zoomed),
+    );
+    expectSmooth(zoomed);
+  } finally {
+    await saved();
+    await removeClipped(page);
+  }
+});
+
 test('pencil.md: a stroke of 600 points drawn on 1 000 000 bricks and 100 000 strokes', async ({
   page,
 }, testInfo) => {
@@ -4318,3 +4762,1703 @@ test('shape-settings.md: panning and zooming over 1 000 000 bricks, one in four 
   );
   expectSmooth(zoomed);
 });
+
+test('shadow-and-image-fill.md 3: panning and zooming over 100 000 shadows and 130 000 picture fills among 1 000 000', async ({
+  page,
+}, testInfo) => {
+  await ensureBoard(BENCH_SHADOWS, 1_000_000, 0, 0, 0, 0, 0, BENCH_SHADOW_COUNT, BENCH_FILL_COUNT);
+  await warmUp(page, BENCH_SHADOWS);
+
+  // About 3 000 bricks on screen, some 300 of them with a shadow and 400 filled with a picture
+  // drawn with its texture: a pan, then the zoom out and in over them
+  const shrunk = Math.log(BOARD_SHRINK) / WHEEL_ZOOM_PER_PIXEL;
+  const panned = await play(page, -Math.round(ZOOM_TEN_TIMES_PX * 1.25 + shrunk), false, 0);
+  const textured = Number(await page.locator('[data-stat="images"]').getAttribute('data-textured'));
+  record(
+    testInfo,
+    'shadows: panning, about 3 000 on screen, 10 % with a shadow and 13 % filled with a picture',
+    `${describeFrames(panned)}, ${String(textured)} textured`,
+    framesOf('shadows-pan', panned),
+  );
+  expectSmooth(panned);
+  expect.soft(textured).toBeGreaterThan(0);
+  const zoomed = await play(page, 0);
+  record(
+    testInfo,
+    'shadows: zooming out and in over them',
+    describeFrames(zoomed),
+    framesOf('shadows-zoom', zoomed),
+  );
+  expectSmooth(zoomed);
+});
+
+test('stroke-colour.md 7: panning and zooming over 100 000 borders of their own colour among 1 000 000', async ({
+  page,
+}, testInfo) => {
+  await ensureBoard(BENCH_BORDERS, 1_000_000, 0, 0, 0, 0, 0, 0, 0, BENCH_BORDER_COUNT);
+  await warmUp(page, BENCH_BORDERS);
+
+  // About 3 000 bricks on screen, one in ten with a border apart from its text: a pan, whose
+  // texts' colours are read from the chunks' lists, then the zoom out and in over them
+  const shrunk = Math.log(BOARD_SHRINK) / WHEEL_ZOOM_PER_PIXEL;
+  const panned = await play(page, -Math.round(ZOOM_TEN_TIMES_PX * 1.25 + shrunk), false, 0);
+  record(
+    testInfo,
+    'borders: panning, about 3 000 on screen, one in ten with a border of its own colour',
+    describeFrames(panned),
+    framesOf('borders-pan', panned),
+  );
+  expectSmooth(panned);
+  const zoomed = await play(page, 0);
+  record(
+    testInfo,
+    'borders: zooming out and in over them',
+    describeFrames(zoomed),
+    framesOf('borders-zoom', zoomed),
+  );
+  expectSmooth(zoomed);
+});
+
+test('layouts-without-limits.md: panning and zooming over 10 000 frames of 5 000 to 32 000 units among 1 000 000', async ({
+  page,
+}, testInfo) => {
+  await ensureBoard(BENCH_LARGE, 1_000_000, 0, 0, 0, 0, 0, 0, 0, 0, BENCH_LARGE_COUNT);
+  await warmUp(page, BENCH_LARGE);
+
+  // About 3 000 bricks on screen over some ten long frames, most of them from chunks whose corner
+  // is off the screen: a pan, then the zoom out and in over them
+  const shrunk = Math.log(BOARD_SHRINK) / WHEEL_ZOOM_PER_PIXEL;
+  const panned = await play(page, -Math.round(ZOOM_TEN_TIMES_PX * 1.25 + shrunk), false, 0);
+  record(
+    testInfo,
+    'large: panning, about 3 000 on screen, 10 000 frames of 5 000 to 32 000 units',
+    describeFrames(panned),
+    framesOf('large-pan', panned),
+  );
+  expectSmooth(panned);
+  const zoomed = await play(page, 0);
+  record(
+    testInfo,
+    'large: zooming out and in over them',
+    describeFrames(zoomed),
+    framesOf('large-zoom', zoomed),
+  );
+  expectSmooth(zoomed);
+});
+
+test('inspector-looks.md: panning and zooming over 100 000 styles among 1 000 000', async ({
+  page,
+}, testInfo) => {
+  await ensureBoard(BENCH_STYLES, 1_000_000, 0, 0, 0, 0, 0, 0, 0, 0, 0, BENCH_STYLE_COUNT);
+  await warmUp(page, BENCH_STYLES);
+
+  // About 3 000 bricks on screen, some 100 with a gradient, 100 with corners and sides of their own
+  // and 100 with two shadows: a pan, then the zoom out and in over them
+  const shrunk = Math.log(BOARD_SHRINK) / WHEEL_ZOOM_PER_PIXEL;
+  const panned = await play(page, -Math.round(ZOOM_TEN_TIMES_PX * 1.25 + shrunk), false, 0);
+  record(
+    testInfo,
+    'styles: panning, about 3 000 on screen, one in ten with a style',
+    describeFrames(panned),
+    framesOf('styles-pan', panned),
+  );
+  expectSmooth(panned);
+  const zoomed = await play(page, 0);
+  record(
+    testInfo,
+    'styles: zooming out and in over them',
+    describeFrames(zoomed),
+    framesOf('styles-zoom', zoomed),
+  );
+  expectSmooth(zoomed);
+});
+
+test('inspector-looks.md: panning over 8 blurred backgrounds on 1 000 000', async ({
+  page,
+}, testInfo) => {
+  await ensureBoard(BENCH_BLURS, 1_000_000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, BENCH_BLUR_COUNT);
+  await warmUp(page, BENCH_BLURS);
+
+  // The page is drawn in parts, each copied and blurred for the pane over it, at every frame
+  const shrunk = Math.log(BOARD_SHRINK) / WHEEL_ZOOM_PER_PIXEL;
+  const panned = await play(page, -Math.round(ZOOM_TEN_TIMES_PX * 1.25 + shrunk), false, 0);
+  record(
+    testInfo,
+    'blurs: panning, about 3 000 on screen, the 8 largest panes blurred',
+    describeFrames(panned),
+    framesOf('blurs-pan', panned),
+  );
+  expectSmooth(panned);
+});
+
+// The layers' scenarios (docs/specs/layers-and-modes.md, Performance): the browser in Advanced, where the
+// layers are shown, before the page opens
+async function inAdvanced(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    localStorage.setItem('applied.mode', 'advanced');
+  });
+}
+
+// A block of layers is aimed at under this (the spec's Performance)
+const LAYERS_BLOCK_MAX_MS = 50;
+
+test('layers-and-modes.md: the layers of a page of 1 000 000 scrolled from top to bottom', async ({
+  page,
+}, testInfo) => {
+  await ensureBoard(BENCH_1M, 1_000_000);
+  await inAdvanced(page);
+  await warmUp(page, BENCH_1M);
+
+  // Opened as fast as in Simplified, which the first scenarios measure
+  const { squares } = await sampleOpenings(page, BENCH_1M);
+  record(
+    testInfo,
+    'layers. 1 000 000, cold, in Advanced: every brick',
+    describeTimes(squares),
+    timesOf('layers-open-cold', squares),
+  );
+  expect.soft(median(squares)).toBeLessThanOrEqual(COLD_SQUARES_MAX_MS);
+
+  await page.goto(`${BENCH_1M.baseUrl}/?stats`);
+  await markTime(page, SQUARES_MARK);
+  const tree = page.getByRole('tree', { name: 'Layers of the page' });
+  await expect(tree.getByRole('treeitem').first()).toBeVisible();
+
+  const measured = await page.evaluate(async (duration) => {
+    const list = document.querySelector('[aria-label="Layers of the page"]');
+
+    if (!list) {
+      throw new Error('No layers');
+    }
+
+    performance.clearResourceTimings();
+    performance.setResourceTimingBufferSize(10_000);
+    const bottom = list.scrollHeight - list.clientHeight;
+    const frames = await new Promise<number[]>((resolve) => {
+      const recorded: number[] = [];
+      requestAnimationFrame((first) => {
+        let last = first;
+        const tick = (now: number): void => {
+          recorded.push(now - last);
+          last = now;
+          list.scrollTop = bottom * Math.min(1, (now - first) / duration);
+
+          if (now - first >= duration) {
+            resolve(recorded);
+          } else {
+            requestAnimationFrame(tick);
+          }
+        };
+        requestAnimationFrame(tick);
+      });
+    });
+    // At rest at the bottom: how long until its rows are there
+    const still = performance.now();
+
+    while (list.querySelector('.layers-waiting') || !list.querySelector('[role="treeitem"]')) {
+      if (performance.now() - still > 10_000) {
+        throw new Error('The last rows never came');
+      }
+
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+
+    const filled = performance.now() - still;
+    // Single blocks then, one at a time, across the page
+    const blocks: number[] = [];
+    const [asked] = performance
+      .getEntriesByType('resource')
+      .filter(({ name }) => name.includes('/layers?'));
+
+    if (!asked) {
+      throw new Error('No block read');
+    }
+
+    for (let at = 0; at < 20; at += 1) {
+      const url = new URL(asked.name);
+      url.searchParams.set('from', String(at * 50_000));
+      const start = performance.now();
+      await (await fetch(url)).json();
+      blocks.push(performance.now() - start);
+    }
+
+    return { frames, filled, blocks, rows: list.scrollHeight };
+  }, PLAY_MS);
+
+  const frames = summarize(measured.frames);
+  record(
+    testInfo,
+    'layers. 1 000 000: the layers scrolled from top to bottom',
+    `${describeFrames(frames)}, the last rows ${measured.filled.toFixed(0)} ms after the scroll stopped`,
+    framesOf('layers-scroll', frames),
+  );
+  record(
+    testInfo,
+    'layers. 1 000 000: one block of 200 rows read, anywhere on the page',
+    describeTimes(measured.blocks),
+    timesOf('layers-block', measured.blocks),
+  );
+  expectSmooth(frames);
+  expect.soft(median(measured.blocks)).toBeLessThanOrEqual(LAYERS_BLOCK_MAX_MS);
+});
+
+// A frame with no layout, 1 000 bricks in it
+const HIDDEN_FRAME: LayoutMade = {
+  count: LIVE_BATCH,
+  columns: 25,
+  cell: { width: 80, height: 40 },
+  layout: 0,
+  layoutMore: '',
+  handSized: true,
+};
+
+test('layers-and-modes.md: a frame of 1 000 hidden and shown at every frame on 1 000 000', async ({
+  page,
+}, testInfo) => {
+  await inAdvanced(page);
+  const bricks = await makeLayoutGrid(page, HIDDEN_FRAME);
+
+  try {
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as LayoutHooks).__board.pending), {
+        timeout: 30_000,
+      })
+      .toBe(0);
+    const measured = await page.evaluate(async (duration) => {
+      const hooks = window as unknown as LayoutHooks & {
+        __board: { childrenOf: (key: string) => string[]; idOf: (key: string) => number };
+      };
+      const editor = hooks.__board;
+      const [key = ''] = hooks.__selection.selected;
+      const id = editor.idOf(key);
+      const held = editor.childrenOf(key).length;
+      let missed = 0;
+      let hidden = false;
+      let pressed: number | undefined;
+      const frames = await new Promise<number[]>((resolve) => {
+        const recorded: number[] = [];
+        requestAnimationFrame((first) => {
+          let last = first;
+          const tick = (now: number): void => {
+            recorded.push(now - last);
+            last = now;
+
+            if (pressed !== undefined && editor.drawnEdits < pressed) {
+              missed += 1;
+            }
+
+            if (now - first >= duration) {
+              resolve(recorded);
+              return;
+            }
+
+            hidden = !hidden;
+            editor.apply([{ op: 'update', id, fields: { hidden } }]);
+            pressed = editor.edits;
+            requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        });
+      });
+
+      return { frames, missed, held };
+    }, PLAY_MS);
+
+    const frames = summarize(measured.frames);
+    record(
+      testInfo,
+      `layers. 1 000 000: a frame of ${String(measured.held)} bricks hidden and shown every frame`,
+      `${describeFrames(frames)}, ${String(measured.missed)} not drawn at the next frame`,
+      framesOf('layers-hide', frames),
+    );
+    expectSmooth(frames);
+    expect.soft(measured.held).toBe(LIVE_BATCH);
+    expect.soft(measured.missed).toBe(0);
+  } finally {
+    await removeLayoutGrid(page, bricks);
+  }
+});
+
+// The theme's fills the bench's bricks are drawn in (BRICK_FILLS), each recoloured to one colour
+// of the board's own, so that a colour variable made of it is followed by every filled brick
+const THEME_FILLS = [0, 1, 2, 3, 4, 5, 6, 7];
+const VARIABLE_HEX = '#7C3AED';
+// The page's colours listed within 100 ms (docs/specs/variables-and-prefabs.md, Performance)
+const COLOURS_LISTED_MAX_MS = 100;
+
+// The API's answer to a request of the bench's, refused when it is not OK
+async function benchApi<T>(on: Stand, method: string, path: string, body?: unknown): Promise<T> {
+  const response = await fetch(`${on.apiUrl}${path}`, {
+    method,
+    ...(body === undefined
+      ? {}
+      : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+  });
+  // What the server refused, in the failure's message
+  const refused = response.ok ? '' : (await response.text()).slice(0, 300);
+  expect(response.ok, `${method} ${path} ${refused}`).toBe(true);
+  return (await response.json()) as T;
+}
+
+// The page holding the bench's bricks: the board's own, region 0
+async function benchPage(on: Stand): Promise<number> {
+  const { notebook } = await benchApi<{ notebook: { pages: { id: number; region: number }[] } }>(
+    on,
+    'GET',
+    '/v1/board',
+  );
+  return notebook.pages.find((page) => page.region === 0)?.id ?? 1;
+}
+
+/**
+ * colourDragFrames
+ *
+ * Args:    page: a page opened with ?stats, the view still; target: the Colours section's colour
+ *          changed (a variable, or a theme's fill of the page); duration: how long
+ * Returns: the frames while that colour is given another value at every frame, as its picker
+ *          dragged gives it (docs/specs/variables-and-prefabs.md, item 17), then let go on its last
+ */
+async function colourDragFrames(
+  page: Page,
+  target: unknown,
+  duration: number,
+): Promise<{ frames: number[]; moves: number }> {
+  return page.evaluate(
+    async ({ target, duration }) => {
+      const actions = (
+        window as unknown as {
+          __variables: {
+            live: (target: unknown, rgba: number) => void;
+            apply: (target: unknown, rgba: number) => void;
+          };
+        }
+      ).__variables;
+      let moves = 0;
+      let rgba = 0x7c3aedff;
+      const frames = await new Promise<number[]>((resolve) => {
+        const recorded: number[] = [];
+        requestAnimationFrame((first) => {
+          let last = first;
+          const tick = (now: number): void => {
+            recorded.push(now - last);
+            last = now;
+
+            if (now - first >= duration) {
+              resolve(recorded);
+              return;
+            }
+
+            // A hue a frame further, as a drag along the picker's square gives
+            rgba = (((rgba >>> 8) + 0x010305) & 0xffffff) * 256 + 0xff;
+            actions.live(target, rgba >>> 0);
+            moves += 1;
+            requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        });
+      });
+      actions.apply(target, rgba >>> 0);
+
+      return { frames, moves };
+    },
+    { target, duration },
+  );
+}
+
+test('variables-and-prefabs.md: a colour variable changed at 1 000 000 linked bricks', async ({
+  page,
+}, testInfo) => {
+  await ensureBoard(BENCH_1M, 1_000_000);
+  const pageId = await benchPage(BENCH_1M);
+  // Every filled brick drawn in one colour of the board's own, then that colour made a variable:
+  // all of them follow it, linked without a brick written again
+  let paint: number | undefined;
+
+  try {
+    for (const fill of THEME_FILLS) {
+      const done = await benchApi<{ paint: number }>(
+        BENCH_1M,
+        'POST',
+        `/v1/pages/${String(pageId)}/recolour`,
+        { paint: fill, row: 'fill', to: VARIABLE_HEX },
+      );
+      paint = done.paint;
+    }
+
+    const made = await benchApi<{ variables: { id: number; name: string; colour?: number }[] }>(
+      BENCH_1M,
+      'POST',
+      '/v1/variables',
+      { variables: [{ name: 'Bench/Brand', kind: 'colour', value: VARIABLE_HEX, colour: paint }] },
+    );
+    const variable = made.variables.find((one) => one.name === 'Bench/Brand');
+    expect(variable?.colour).toBe(paint);
+    const [linked] = await query<{ count: number }>(
+      'SELECT count(*) AS count FROM brick WHERE fill = ?1',
+      [paint],
+      BENCH_1M.database,
+    );
+
+    // The bricks' page asked for: the variable made a variables page, which comes first in the tree
+    await page.goto(`${BENCH_1M.baseUrl}/?stats&page=${String(pageId)}`);
+    await markTime(page, SQUARES_MARK);
+    const measured = await colourDragFrames(page, { kind: 'variable', variable }, PLAY_MS);
+
+    // Let go: one row of the board's colours written, timed apart
+    const started = performance.now();
+    await benchApi(BENCH_1M, 'POST', '/v1/variables', {
+      variables: [{ id: variable?.id, value: '#16A34A' }],
+    });
+    const kept = performance.now() - started;
+
+    const frames = summarize(measured.frames);
+    record(
+      testInfo,
+      `variables. 1 000 000: a colour variable followed by ${String(linked?.count ?? 0)} bricks changed at every frame`,
+      `${describeFrames(frames)}, ${String(measured.moves)} values shown, kept in ${kept.toFixed(0)} ms`,
+      framesOf('variable-colour', frames),
+    );
+    expectSmooth(frames);
+    expect.soft(linked?.count ?? 0).toBeGreaterThan(900_000);
+    expect.soft(kept).toBeLessThanOrEqual(ARROWS_ADDED_MAX_MS);
+  } finally {
+    // The variable deleted, its bricks given back their theme's fills by the seed's own values
+    const { variables = [] } = await benchApi<{ variables?: { id: number; name: string }[] }>(
+      BENCH_1M,
+      'GET',
+      '/v1/variables',
+    );
+    const ours = variables.filter((one) => one.name.startsWith('Bench/'));
+
+    if (ours.length > 0) {
+      await benchApi(BENCH_1M, 'POST', '/v1/variables', { delete: ours.map((one) => one.id) });
+    }
+
+    // Seeded again: the bench's board is the seed's, whatever the scenario left
+    seedBoard(1_000_000, BENCH_1M);
+  }
+});
+
+test('variables-and-prefabs.md: the colours of a page of 1 000 000 bricks listed and dragged', async ({
+  page,
+}, testInfo) => {
+  await ensureBoard(BENCH_1M, 1_000_000);
+  const pageId = await benchPage(BENCH_1M);
+  await page.goto(`${BENCH_1M.baseUrl}/?stats`);
+  await markTime(page, SQUARES_MARK);
+
+  // Listed: the first reading counts them, the next ones as the inspector reads them again
+  const listings: number[] = [];
+  let listed: { paint: number; row: string; count: number }[] = [];
+
+  for (let at = 0; at < FULL_SAMPLES; at += 1) {
+    const started = performance.now();
+    listed = (
+      await benchApi<{ colours: { paint: number; row: string; count: number }[] }>(
+        BENCH_1M,
+        'GET',
+        `/v1/pages/${String(pageId)}/colours`,
+      )
+    ).colours;
+    listings.push(performance.now() - started);
+  }
+
+  const first = listed[0];
+  expect(first).toBeDefined();
+  // The most used colour dragged on the whole page: its texel at every frame, then written
+  const colour = { paint: first?.paint ?? 3, row: first?.row ?? 'fill' };
+
+  try {
+    const measured = await colourDragFrames(
+      page,
+      { kind: 'page', colour, rgba: 0x7c3aedff },
+      PLAY_MS,
+    );
+    const frames = summarize(measured.frames);
+    record(
+      testInfo,
+      `variables. 1 000 000: the page's ${String(listed.length)} colours listed, its most used (${String(first?.count ?? 0)} bricks) dragged`,
+      `listed in ${listings.map((ms) => ms.toFixed(0)).join(', ')} ms; ${describeFrames(frames)}, ${String(measured.moves)} values shown`,
+      framesOf('page-colours-drag', frames),
+    );
+    recordLatest(
+      'page-colours-listed',
+      timesOf('page-colours-listed', listings).metrics,
+      REFRESH_HZ,
+    );
+    expectSmooth(frames);
+    expect.soft(listings[0] ?? Infinity).toBeLessThanOrEqual(COLOURS_LISTED_MAX_MS);
+  } finally {
+    // The colour written on the page let settle, then the board seeded again as the seed made it
+    await page.waitForTimeout(2_000);
+    seedBoard(1_000_000, BENCH_1M);
+  }
+});
+
+// An original's change carried to its copies (docs/specs/variables-and-prefabs.md, Performance):
+// 1 000 copies of a prefab of 20 objects, made far left of the million bricks
+const PREFAB_COPIES = 1_000;
+const PREFAB_OBJECTS = 20;
+// The copies' grid, in units: a copy is 280 × 180, set 320 × 220 apart, 40 to a row
+const PREFAB_STEP = { x: 320, y: 220 };
+const PREFAB_COLUMNS = 40;
+// The copies whole in one batch: 25 of 20 objects
+const PREFAB_BATCH = 500;
+// Saved within 2 s, every copy's brick with the original's new value
+const PREFAB_SAVED_MAX_MS = 2_000;
+
+interface Template {
+  original: number;
+  bricks: { source: number; fields: Record<string, unknown> & { parent?: number } }[];
+}
+
+// The stand's API, as the page calls it, answered in JSON
+async function standCall<T>(on: Stand, path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${on.apiUrl}${path}`, {
+    ...init,
+    headers: { 'Content-Type': 'application/json' },
+  });
+
+  if (!response.ok) {
+    throw new Error(`${path} answered ${String(response.status)}: ${await response.text()}`);
+  }
+
+  return (await response.json()) as T;
+}
+
+// A batch of changes saved on the stand, with the copies' parts; the ids made, by reference
+async function standChanges(
+  on: Stand,
+  changes: unknown[],
+  parts?: Record<string, number>,
+): Promise<Record<string, number>> {
+  const { version } = await standCall<{ version: number }>(on, '/v1/board');
+  const saved = await standCall<{ ids: Record<string, number> }>(
+    on,
+    `/v1/board/${String(version)}/changes`,
+    { method: 'POST', body: JSON.stringify(parts ? { changes, parts } : { changes }) },
+  );
+  return saved.ids;
+}
+
+/**
+ * makePrefabCopies
+ *
+ * Args:    on: the stand; corner: where the original goes, the copies to its right
+ * Returns: the prefab, its original's frame, label and bricks, and every copy's brick, made through the
+ * stand's API as the page makes them: the original drawn, made a prefab, then placed
+ * PREFAB_COPIES times
+ */
+async function makePrefabCopies(
+  on: Stand,
+  corner: { x: number; y: number },
+): Promise<{
+  prefab: number;
+  frame: number;
+  label: number;
+  original: number[];
+  made: number[];
+}> {
+  const box = (i: number, x: number, y: number, w: number, h: number, text = '') => ({
+    op: 'create',
+    ref: `o${String(i)}`,
+    brick: {
+      x,
+      y,
+      width: w,
+      height: h,
+      fill: i === 0 ? 0 : 2,
+      border: 1,
+      dashed: false,
+      text,
+      textSize: 1,
+      align: 0,
+      shape: i === 0 ? 5 : 0,
+      handSized: false,
+      color: 0,
+      points: '',
+      groups: [],
+      angle: 0,
+      locked: false,
+      image: '',
+      ...(i === 0 ? {} : { parent: 'o0' }),
+      ...(i === 1 ? { name: 'Label' } : {}),
+    },
+  });
+  const original = [
+    box(0, corner.x, corner.y, 280, 180, 'Bench prefab'),
+    box(1, corner.x + 10, corner.y + 10, 260, 30, 'Label'),
+    ...Array.from({ length: PREFAB_OBJECTS - 2 }, (_, k) =>
+      box(k + 2, corner.x + 10 + (k % 6) * 44, corner.y + 50 + Math.floor(k / 6) * 40, 36, 30),
+    ),
+  ];
+  const ids = await standChanges(on, original);
+  const frame = ids['o0'] ?? 0;
+  const label = ids['o1'] ?? 0;
+  const { prefab } = await standCall<{ prefab: number }>(on, '/v1/prefabs', {
+    method: 'POST',
+    body: JSON.stringify({ bricks: [frame], name: 'Bench prefab' }),
+  });
+  const template = await standCall<Template>(on, `/v1/prefabs/${String(prefab)}/template`);
+  const made: number[] = [];
+  let changes: unknown[] = [];
+  let parts: Record<string, number> = {};
+
+  for (let copy = 0; copy < PREFAB_COPIES; copy += 1) {
+    const dx = (1 + (copy % PREFAB_COLUMNS)) * PREFAB_STEP.x;
+    const dy = Math.floor(copy / PREFAB_COLUMNS) * PREFAB_STEP.y;
+    const refOf = (source: number): string => `c${String(copy)}-${String(source)}`;
+
+    for (const { source, fields } of template.bricks) {
+      const { parent, ...rest } = fields;
+      changes.push({
+        op: 'create',
+        ref: refOf(source),
+        brick: {
+          ...rest,
+          x: Number(rest['x']) + dx,
+          y: Number(rest['y']) + dy,
+          // No order, as an agent creates one: the server puts it over the board's top
+          order: undefined,
+          groups: [],
+          ...(parent === undefined || source === template.original
+            ? {}
+            : { parent: refOf(parent) }),
+        },
+      });
+      parts[refOf(source)] = source;
+    }
+
+    if (changes.length >= PREFAB_BATCH || copy === PREFAB_COPIES - 1) {
+      made.push(...Object.values(await standChanges(on, changes, parts)));
+      changes = [];
+      parts = {};
+    }
+  }
+
+  return { prefab, frame, label, original: Object.values(ids), made };
+}
+
+test('variables-and-prefabs.md: an original changed with 1 000 copies of 20 objects on 1 000 000', async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(300_000);
+  await ensureBoard(BENCH_1M, 1_000_000);
+  const [bounds] = await query<{ x: number; y: number }>(
+    'SELECT min(x) AS x, min(y) AS y FROM brick',
+    [],
+    BENCH_1M.database,
+  );
+  const corner = {
+    x: Math.round((bounds?.x ?? 0) - (PREFAB_COLUMNS + 2) * PREFAB_STEP.x),
+    y: Math.round(bounds?.y ?? 0),
+  };
+  const kit = await makePrefabCopies(BENCH_1M, corner);
+
+  try {
+    await page.goto(`${BENCH_1M.baseUrl}/?stats`);
+    await markTime(page, SQUARES_MARK);
+    // The original in view, the copies beside it on screen
+    await page.evaluate((frame) => {
+      (
+        window as unknown as { __selection: { selectOnly: (keys: string[]) => void } }
+      ).__selection.selectOnly([`#${String(frame)}`]);
+    }, kit.frame);
+    await page.locator('canvas').focus();
+    await page.keyboard.press('Shift+Digit2');
+    await page.mouse.move(BOARD_CENTRE.x, BOARD_CENTRE.y);
+    await page.keyboard.down('Control');
+    await page.mouse.wheel(0, 600);
+    await page.keyboard.up('Control');
+    await page.waitForTimeout(1_000);
+
+    // The original's label recoloured: the frames measured meanwhile, the copies the page holds
+    // read at the next frame, and the server asked all along until every copy's brick holds it, so
+    // that the time counted is from the change itself (the page and this process share a clock)
+    const colour = 6;
+    const played = page.evaluate(
+      async ({ label, colour, duration }) => {
+        const editor = (
+          window as unknown as {
+            __board: {
+              apply: (changes: unknown[]) => void;
+              fieldsOf: (key: string) => { color: number } | undefined;
+              prefabs: { copiesOf: (source: number) => readonly number[] };
+            };
+          }
+        ).__board;
+        const copies = editor.prefabs.copiesOf(label);
+        let appliedAt = 0;
+        const frames = await new Promise<number[]>((resolve) => {
+          const recorded: number[] = [];
+          requestAnimationFrame((first) => {
+            let last = first;
+            const tick = (now: number): void => {
+              recorded.push(now - last);
+              last = now;
+
+              if (now - first >= duration) {
+                resolve(recorded);
+                return;
+              }
+
+              requestAnimationFrame(tick);
+            };
+            requestAnimationFrame(tick);
+          });
+          appliedAt = Date.now();
+          editor.apply([{ op: 'update', id: label, fields: { color: colour } }]);
+        });
+        const shown = copies.filter((id) => editor.fieldsOf(`#${String(id)}`)?.color === colour);
+
+        return { frames, appliedAt, copies: copies.length, shown: shown.length };
+      },
+      { label: kit.label, colour, duration: Math.max(PLAY_MS, PREFAB_SAVED_MAX_MS + 1_000) },
+    );
+    let savedAt = 0;
+    await expect
+      .poll(
+        async () => {
+          const [row] = await query<{ left: number }>(
+            `SELECT count(*) AS left FROM prefab_part part JOIN brick ON brick.id = part.brick
+              WHERE part.source = ?1 AND brick.color <> ?2`,
+            [kit.label, colour],
+            BENCH_1M.database,
+          );
+          savedAt = Date.now();
+          return row?.left ?? -1;
+        },
+        { timeout: 30_000, intervals: [50] },
+      )
+      .toBe(0);
+    const measured = await played;
+    const savedMs = savedAt - measured.appliedAt;
+    const frames = summarize(measured.frames);
+    record(
+      testInfo,
+      `prefabs. 1 000 000: an original changed with ${String(PREFAB_COPIES)} copies of ${String(PREFAB_OBJECTS)}`,
+      `${describeFrames(frames)}, ${String(measured.shown)} of ${String(measured.copies)} copies on the page at the next frame, all saved ${String(savedMs)} ms after`,
+      {
+        key: 'prefab-carried',
+        metrics: {
+          ...framesOf('prefab-carried', frames).metrics,
+          saved: { value: savedMs, kind: 'time' },
+        },
+      },
+    );
+    expect.soft(frames.dropped).toBe(0);
+    expect.soft(measured.shown).toBe(measured.copies);
+    expect.soft(savedMs).toBeLessThanOrEqual(PREFAB_SAVED_MAX_MS);
+  } finally {
+    // The prefab undone and its bricks deleted, the stand as it was for the other scenarios
+    await standCall(BENCH_1M, `/v1/prefabs/${String(kit.prefab)}`, { method: 'DELETE' }).catch(
+      () => undefined,
+    );
+
+    for (let start = 0; start < kit.made.length; start += PREFAB_BATCH) {
+      await standChanges(
+        BENCH_1M,
+        kit.made.slice(start, start + PREFAB_BATCH).map((id) => ({ op: 'delete', id })),
+      ).catch(() => undefined);
+    }
+
+    await standChanges(
+      BENCH_1M,
+      kit.original.map((id) => ({ op: 'delete', id })),
+    ).catch(() => undefined);
+  }
+});
+
+// The scrolling scenario (docs/specs/variables-and-prefabs.md, Performance): a phone-sized frame
+// that clips and scrolls up and down, left of the board, holding SCROLL_COLUMNS × SCROLL_ROWS
+// bricks, played and scrolled by the wheel at every frame. A scroll writes one shift in the clip
+// table: nothing is uploaded but that texel, whatever the frame holds.
+const SCROLL_COLUMNS = 20;
+const SCROLL_ROWS = 500;
+const SCROLL_STEP = 19;
+const SCROLL_TEXT = 'Bench scroll';
+const SCROLL_WHEEL_PX = 40;
+
+// Every brick of a run of the scenario deleted, what the frame holds first
+async function removeScrolled(page: Page): Promise<void> {
+  const made = await query<{ id: number }>(
+    `SELECT id FROM brick WHERE parent IN (SELECT id FROM brick WHERE text = ?1)
+      UNION ALL SELECT id FROM brick WHERE text = ?1`,
+    [SCROLL_TEXT],
+    BENCH_1M.database,
+  );
+
+  if (made.length > 0) {
+    await page.evaluate((ids) => {
+      (window as unknown as LayoutHooks).__board.apply(ids.map(({ id }) => ({ op: 'delete', id })));
+    }, made);
+    await putBack(page, BENCH_1M, []);
+  }
+}
+
+test('variables-and-prefabs.md: a frame holding 10 000 bricks scrolls in Play on 1 000 000', async ({
+  page,
+}, testInfo) => {
+  await ensureBoard(BENCH_1M, 1_000_000);
+  await page.goto(`${BENCH_1M.baseUrl}/?stats`);
+  await markTime(page, SQUARES_MARK);
+  await removeScrolled(page);
+  const [bounds] = await query<{ x: number; y: number }>(
+    'SELECT min(x) AS x, min(y) AS y FROM brick',
+    [],
+    BENCH_1M.database,
+  );
+  const corner = { x: Math.round((bounds?.x ?? 0) - 6_000), y: Math.round(bounds?.y ?? 0) };
+  const saved = async (): Promise<void> => {
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as LayoutHooks).__board.pending), {
+        timeout: 60_000,
+      })
+      .toBe(0);
+  };
+  const look = { color: 0, border: 1, dashed: false, textSize: 1, align: 1, handSized: true };
+
+  try {
+    await page.evaluate(
+      ({ corner, text, look, width }) => {
+        (window as unknown as LayoutHooks).__board.apply([
+          {
+            op: 'create',
+            ref: 'bench-scroll',
+            brick: {
+              ...look,
+              ...corner,
+              width,
+              height: 800,
+              fill: 0,
+              text,
+              shape: 5,
+              clip: true,
+              layoutMore: 'scroll:y',
+            },
+          },
+        ]);
+      },
+      { corner, text: SCROLL_TEXT, look, width: SCROLL_COLUMNS * SCROLL_STEP + 10 },
+    );
+    await saved();
+    const [frame] = await query<{ id: number; x: number; y: number }>(
+      'SELECT id, x, y FROM brick WHERE text = ?1',
+      [SCROLL_TEXT],
+      BENCH_1M.database,
+    );
+
+    if (!frame) {
+      throw new Error('The scrolling frame was not saved');
+    }
+
+    const id = frame.id;
+    await page.evaluate(
+      ({ frame, columns, rows, step, look }) => {
+        (window as unknown as LayoutHooks).__board.apply(
+          Array.from({ length: columns * rows }, (_, i) => ({
+            op: 'create',
+            ref: `bench-scroll-${String(i)}`,
+            brick: {
+              ...look,
+              x: frame.x + 5 + (i % columns) * step,
+              y: frame.y + 40 + Math.floor(i / columns) * step,
+              width: step - 3,
+              height: step - 3,
+              fill: 1 + (i % 7),
+              text: '',
+              shape: 0,
+              parent: frame.id,
+            },
+          })),
+        );
+      },
+      { frame, columns: SCROLL_COLUMNS, rows: SCROLL_ROWS, step: SCROLL_STEP, look },
+    );
+    await saved();
+    await putBack(page, BENCH_1M, []);
+
+    // Opened again, as baked, and played from the frame
+    await inAdvanced(page);
+    await page.goto(`${BENCH_1M.baseUrl}/?stats`);
+    await markTime(page, SQUARES_MARK);
+    await page.evaluate(
+      (key) => {
+        (window as unknown as LayoutHooks).__selection.selectOnly([key]);
+      },
+      `#${String(id)}`,
+    );
+    await page.keyboard.press('Control+Alt+P');
+    await expect(page.locator('canvas.play-layer')).toBeVisible();
+    await page.waitForTimeout(1_000);
+
+    const measured = await page.evaluate(
+      async ({ duration, wheel }) => {
+        const layer = document.querySelector<HTMLCanvasElement>('canvas.play-layer');
+
+        if (!layer) {
+          return { frames: [], turns: 0 };
+        }
+
+        const box = layer.getBoundingClientRect();
+        const at = { clientX: box.left + box.width / 2, clientY: box.top + box.height / 2 };
+        let turns = 0;
+        let down = true;
+        const frames = await new Promise<number[]>((resolve) => {
+          const recorded: number[] = [];
+          requestAnimationFrame((first) => {
+            let last = first;
+            const tick = (now: number): void => {
+              recorded.push(now - last);
+              last = now;
+
+              if (now - first >= duration) {
+                resolve(recorded);
+                return;
+              }
+
+              // Down to the end and back up, a wheel turn at every frame
+              turns += 1;
+
+              if (turns % 200 === 0) {
+                down = !down;
+              }
+
+              layer.dispatchEvent(
+                new WheelEvent('wheel', {
+                  ...at,
+                  deltaY: down ? wheel : -wheel,
+                  bubbles: true,
+                  cancelable: true,
+                }),
+              );
+              requestAnimationFrame(tick);
+            };
+            requestAnimationFrame(tick);
+          });
+        });
+
+        return { frames, turns };
+      },
+      { duration: PLAY_MS, wheel: SCROLL_WHEEL_PX },
+    );
+
+    const frames = summarize(measured.frames);
+    record(
+      testInfo,
+      `play. 1 000 000: a frame holding ${String(SCROLL_COLUMNS * SCROLL_ROWS)} bricks scrolled every frame`,
+      `${describeFrames(frames)}, ${String(measured.turns)} wheel turns`,
+      framesOf('play-scroll', frames),
+    );
+    expectSmooth(frames);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('canvas.play-layer')).toHaveCount(0);
+  } finally {
+    await saved();
+    await removeScrolled(page);
+  }
+});
+
+// A version of the project of 1 000 000 bricks saved while the view pans
+// (docs/specs/variables-and-prefabs.md, Performance): the copy is made by SQLite in the
+// background, on a connection of the server's own, so the page keeps its frames; the version is
+// deleted after, its file with it
+test('variables-and-prefabs.md: a version of 1 000 000 saved while panning', async ({
+  page,
+}, testInfo) => {
+  await ensureBoard(BENCH_1M, 1_000_000);
+  await warmUp(page, BENCH_1M);
+  const started = performance.now();
+  let savedMs = 0;
+  const saving = fetch(`${BENCH_1M.apiUrl}/v1/versions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'Bench: saved while panning' }),
+  }).then(async (response) => {
+    savedMs = performance.now() - started;
+    expect(response.ok).toBe(true);
+    return ((await response.json()) as { id: number; size: number }).id;
+  });
+
+  try {
+    const panned = await play(page, 0, false, 0);
+    const id = await saving;
+    record(
+      testInfo,
+      'versions. 1 000 000: panning while a version is saved',
+      `${describeFrames(panned)}, saved in ${savedMs.toFixed(0)} ms`,
+      {
+        key: 'version-save-pan',
+        metrics: {
+          ...framesOf('version-save-pan', panned).metrics,
+          saved: { value: savedMs, kind: 'time' },
+        },
+      },
+    );
+    expectSmooth(panned);
+    expect.soft(panned.dropped).toBe(0);
+    await fetch(`${BENCH_1M.apiUrl}/v1/versions/${String(id)}`, { method: 'DELETE' });
+  } finally {
+    await saving.catch(() => undefined);
+  }
+});
+
+// The variables pages (docs/specs/variables-pages.md and formulas.md, Performance), on a stand of
+// their own: 10 000 bricks and two variables pages. "Bench chain" holds 1 000 lines, each the one
+// before plus one, the chain's end placed first on the page so that the inspector opens on it, its
+// curve drawn against the chain's start. "Bench reach" holds 10 000 lines, each the one before
+// times 1.0001, the width of 1 000 bricks following its last 1 000.
+const CHAIN_TITLE = 'Bench chain';
+const REACH_TITLE = 'Bench reach';
+const CHAIN_LINES = 1_000;
+const REACH_LINES = 10_000;
+const REACH_BRICKS = 1_000;
+const LINES_BRICKS = 10_000;
+const REACH_START = 100;
+const REACH_FACTOR = 1.0001;
+
+// The figures the two specs ask for: a page of 1 000 lines opened within 200 ms; the slider
+// dragged on it with its curve, no frame over 33 ms (DROPPED_MS); a trial over 1 000 lines answered
+// within 8 ms; a change reaching 10 000 lines calculated within 50 ms, its bricks saved within 2 s
+const VARIABLES_OPEN_MAX_MS = 200;
+const LINES_TRIAL_MAX_MS = 8;
+// The drag played before the one measured
+const WARM_UP_MS = 500;
+const REACH_CALCULATED_MAX_MS = 50;
+const REACH_SAVED_MAX_MS = 2_000;
+// Enough of them that a program busy beside the bench moves no median
+const REACH_SAMPLES = 15;
+
+// A whiteboard's first script not larger by more than 2 kB (variables-pages.md, Performance) than
+// it was before the variables pages: the gzipped size firstScriptBytes() gives for the front built
+// at 79146bf ("Formulas and variables pages: the specs approved"), the last commit before them,
+// measured on 2026-12-18 with the same lockfile's Vite
+const FIRST_JS_BEFORE_VARIABLES_PAGES = 450_548;
+const FIRST_JS_GROWTH_MAX_BYTES = 2 * BYTES_PER_KB;
+// Words only the variables page's module holds (its classes): found in a lazy chunk, never in
+// the scripts loaded first
+const VARIABLES_PAGE_MARKERS = ['vp-add-section', 'try-range-curve'];
+
+/**
+ * BenchLines
+ *
+ * Usage:  the variables pages of the lines' stand, as ensureLines finds them.
+ * Fields: whiteboard (the page of the bricks); chain, reach (the two variables pages); chainStart
+ * (the line the chain's other lines follow); reachStart, reachEnd (the first and last lines of the
+ * reach); linked (a brick following the reach's last line)
+ */
+interface BenchLines {
+  whiteboard: number;
+  chain: number;
+  reach: number;
+  chainStart: number;
+  reachStart: number;
+  reachEnd: number;
+  linked: number;
+}
+
+// A line as GET /v1/variables gives it
+interface BenchLine {
+  id: number;
+  name: string;
+  line?: string;
+  home?: number;
+}
+
+/**
+ * linesOf
+ *
+ * Args:    on: the lines' stand
+ * Returns: its variables pages when both are whole (their lines all there, the reach's last 1 000
+ *          each followed by one brick), else undefined
+ */
+async function linesOf(on: Stand): Promise<BenchLines | undefined> {
+  const { notebook } = await benchApi<{
+    notebook: { pages: { id: number; region: number; title: string; kind?: string }[] };
+  }>(on, 'GET', '/v1/board');
+  const titled = (title: string): number | undefined =>
+    notebook.pages.find((one) => one.kind === 'variables' && one.title === title)?.id;
+  const chain = titled(CHAIN_TITLE);
+  const reach = titled(REACH_TITLE);
+
+  if (chain === undefined || reach === undefined) {
+    return undefined;
+  }
+
+  const { variables, links } = await benchApi<{
+    variables: BenchLine[];
+    links: Record<string, number>;
+  }>(on, 'GET', '/v1/variables');
+  const homed = (page: number): Map<string, number> =>
+    new Map(
+      variables
+        .filter((one) => one.home === page)
+        .map((one) => [one.line ?? one.name, one.id] as const),
+    );
+  const chainLines = homed(chain);
+  const reachLines = homed(reach);
+  const followed = [...reachLines.values()].reduce((sum, id) => sum + (links[String(id)] ?? 0), 0);
+  const chainStart = chainLines.get('x0');
+  const reachStart = reachLines.get('y0');
+  const reachEnd = reachLines.get(`y${String(REACH_LINES - 1)}`);
+
+  if (
+    chainLines.size !== CHAIN_LINES ||
+    reachLines.size !== REACH_LINES ||
+    followed !== REACH_BRICKS ||
+    chainStart === undefined ||
+    reachStart === undefined ||
+    reachEnd === undefined
+  ) {
+    return undefined;
+  }
+
+  const [brick] = await benchApi<{ bricks: number[] }>(
+    on,
+    'GET',
+    `/v1/variables/${String(reachEnd)}/bricks`,
+  ).then((answer) => answer.bricks);
+
+  return {
+    whiteboard: await benchPage(on),
+    chain,
+    reach,
+    chainStart,
+    reachStart,
+    reachEnd,
+    linked: brick ?? 0,
+  };
+}
+
+/**
+ * ensureLines
+ *
+ * Args:    on: the lines' stand
+ * Returns: once its board holds LINES_BRICKS bricks and its two variables pages are whole: kept as
+ *          they are when they are, made again (any half-made one deleted first) when they are not
+ * Purpose: the variables pages' scenarios start from the same pages at every run, made through the
+ *          API as a person's paste would make them
+ */
+async function ensureLines(on: Stand): Promise<BenchLines> {
+  await ensureBoard(on, LINES_BRICKS);
+  const found = await linesOf(on);
+
+  if (found) {
+    return found;
+  }
+
+  const { notebook } = await benchApi<{
+    notebook: { pages: { id: number; region: number; title: string; section: number }[] };
+  }>(on, 'GET', '/v1/board');
+
+  for (const old of notebook.pages.filter(
+    (one) => one.title === CHAIN_TITLE || one.title === REACH_TITLE,
+  )) {
+    await benchApi(on, 'DELETE', `/v1/pages/${String(old.id)}`);
+  }
+
+  const section = notebook.pages.find((one) => one.region === 0)?.section ?? 1;
+  const made = async (title: string): Promise<number> =>
+    (await benchApi<{ id: number }>(on, 'POST', '/v1/pages', { section, title, kind: 'variables' }))
+      .id;
+  const chain = await made(CHAIN_TITLE);
+  const reach = await made(REACH_TITLE);
+
+  // The chain's end first on its page: the inspector opens on the first line
+  await benchApi(on, 'POST', '/v1/variables', {
+    variables: Array.from({ length: CHAIN_LINES }, (_, n) => ({
+      home: chain,
+      text: n === 0 ? 'x0 = 1' : `x${String(n)} = x${String(n - 1)} + 1`,
+      ord: CHAIN_LINES - n,
+    })),
+  });
+  const { variables } = await benchApi<{ variables: BenchLine[] }>(on, 'POST', '/v1/variables', {
+    variables: Array.from({ length: REACH_LINES }, (_, n) => ({
+      home: reach,
+      text:
+        n === 0
+          ? `y0 = ${String(REACH_START)}`
+          : `y${String(n)} = y${String(n - 1)} * ${String(REACH_FACTOR)}`,
+    })),
+  });
+
+  // The width of the board's first 1 000 bricks following the reach's last 1 000 lines
+  const ids = new Map(
+    variables.filter((one) => one.home === reach).map((one) => [one.line ?? one.name, one.id]),
+  );
+  const bricks = await query<{ id: number }>(
+    'SELECT id FROM brick ORDER BY id LIMIT ?1',
+    [REACH_BRICKS],
+    on.database,
+  );
+  await benchApi(on, 'POST', '/v1/links', {
+    set: bricks.map((brick, at) => ({
+      brick: brick.id,
+      field: 'width',
+      variable: ids.get(`y${String(REACH_LINES - REACH_BRICKS + at)}`),
+    })),
+  });
+
+  const lines = await linesOf(on);
+
+  if (!lines) {
+    throw new Error('The variables pages of the lines stand were not made whole');
+  }
+
+  return lines;
+}
+
+/**
+ * openFromTree
+ *
+ * Args:    page: a whiteboard opened, its bricks loaded; title: a variables page's, in the tree
+ * Returns: the time from its name pressed in the tree to the frame after its first rows are in the
+ *          document (drawn), in ms, and how many rows the document then holds
+ */
+async function openFromTree(page: Page, title: string): Promise<{ ms: number; rows: number }> {
+  return page.evaluate(async (title) => {
+    const rows = (): NodeListOf<Element> =>
+      document.querySelectorAll('[data-testid="variables-page"] [data-line]');
+    const name = [
+      ...document.querySelectorAll<HTMLButtonElement>('nav[aria-label="Notebook"] button'),
+    ].find((button) => button.textContent.trim() === title);
+
+    if (!name) {
+      throw new Error(`No page "${title}" in the tree`);
+    }
+
+    const frame = (): Promise<number> => new Promise((resolve) => requestAnimationFrame(resolve));
+    const started = performance.now();
+    name.click();
+
+    while (rows().length === 0) {
+      await frame();
+
+      if (performance.now() - started > 10_000) {
+        throw new Error(`"${title}" showed no row in 10 s`);
+      }
+    }
+
+    // The frame that holds them drawn: the next one starts once it is painted
+    await frame();
+
+    return { ms: performance.now() - started, rows: rows().length };
+  }, title);
+}
+
+/**
+ * sliderFrames
+ *
+ * Args:    page: a variables page opened, the inspector's Try a range shown; duration: in ms
+ * Returns: the frames while its slider is moved at every frame, from one end to the other and
+ *          back in 120 frames each way, as a drag moves it (each move a trial of the page's), then
+ *          let go (one change kept); and the moves made
+ */
+async function sliderFrames(
+  page: Page,
+  duration: number,
+): Promise<{ frames: number[]; moves: number }> {
+  return page.evaluate(async (duration) => {
+    const slider = document.querySelector<HTMLInputElement>(
+      'aside[aria-label="Line"] input[type="range"]',
+    );
+    // React keeps its own copy of an input's value: only the prototype's setter is seen as typed
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+
+    if (!slider || !set) {
+      throw new Error('No slider in the inspector');
+    }
+
+    const sweep = 120;
+    const min = Number(slider.min);
+    const max = Number(slider.max);
+    let moves = 0;
+    slider.focus();
+    slider.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1, bubbles: true }));
+    const frames = await new Promise<number[]>((resolve) => {
+      const recorded: number[] = [];
+      requestAnimationFrame((first) => {
+        let last = first;
+        const tick = (now: number): void => {
+          recorded.push(now - last);
+          last = now;
+
+          if (now - first >= duration) {
+            resolve(recorded);
+            return;
+          }
+
+          // The value React reads as typed: set through the element's own setter, then told
+          const phase = moves % (2 * sweep);
+          const share = phase < sweep ? phase / sweep : 2 - phase / sweep;
+          set.call(slider, String(min + (max - min) * share));
+          slider.dispatchEvent(new Event('input', { bubbles: true }));
+          moves += 1;
+          requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      });
+    });
+    slider.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, bubbles: true }));
+
+    return { frames, moves };
+  }, duration);
+}
+
+/**
+ * timed
+ *
+ * Args:    asked: a request of the bench's, sent when called
+ * Returns: the time its answer took, read whole, in ms, and the answer
+ */
+async function timed<T>(asked: () => Promise<T>): Promise<{ ms: number; answer: T }> {
+  const started = performance.now();
+  const answer = await asked();
+  return { ms: performance.now() - started, answer };
+}
+
+test('variables-pages.md: the slider dragged with its curve, at the end of 1 000 chained lines', async ({
+  page,
+}, testInfo) => {
+  const lines = await ensureLines(BENCH_LINES);
+
+  try {
+    // formulas.md: a trial over 1 000 lines, as the slider asks for one, answered within 8 ms
+    const trials: number[] = [];
+
+    for (let at = 0; at < 4 * FULL_SAMPLES; at += 1) {
+      const tried = await timed(() =>
+        benchApi<{ results: Record<string, unknown> }>(BENCH_LINES, 'POST', '/v1/variables/trial', {
+          lines: [{ id: lines.chainStart, input: String(2 + at) }],
+        }),
+      );
+      expect(Object.keys(tried.answer.results).length).toBeGreaterThanOrEqual(CHAIN_LINES);
+      trials.push(tried.ms);
+    }
+
+    // "Try a range" is under the inspector's line "More", left open
+    await page.addInitScript(() => {
+      localStorage.setItem('applied.formula-more', 'open');
+    });
+    await page.goto(`${BENCH_LINES.baseUrl}/?page=${String(lines.chain)}&stats`);
+    const inspector = page.locator('aside[aria-label="Line"]');
+    // The page reads every line of the project first: 11 000 on this stand
+    await expect(inspector).toContainText(`x${String(CHAIN_LINES - 1)}`, { timeout: 30_000 });
+    await expect(inspector.locator('svg.try-range-curve polyline.try-range-line')).toHaveCount(1);
+    await expect(inspector.locator('input[type="range"]')).toHaveCount(1);
+
+    // A short drag first, not measured: the bench's browser starts with no shader kept, and Edge takes
+    // about 95 ms of its GPU process to compile those of a panel it never drew (a trace of 2026-12-19);
+    // a person's browser keeps them on its disk
+    await sliderFrames(page, WARM_UP_MS);
+    let answered = 0;
+    const onTrial = (request: Request): void => {
+      if (request.url().endsWith('/v1/variables/trial')) {
+        answered += 1;
+      }
+    };
+    page.on('requestfinished', onTrial);
+    const measured = await sliderFrames(page, PLAY_MS);
+    page.off('requestfinished', onTrial);
+    const frames = summarize(measured.frames);
+    const longest = Math.max(...measured.frames);
+
+    record(
+      testInfo,
+      `variables pages. The slider of a line at the end of ${String(CHAIN_LINES)} chained lines, its curve shown`,
+      `${describeFrames(frames)}, longest ${longest.toFixed(1)} ms, ${String(measured.moves)} moves, ${String(answered)} trials answered; a trial over 1 000 lines from the bench: ${describeTimes(trials)}`,
+      {
+        key: 'variables-slider',
+        metrics: {
+          ...framesOf('variables-slider', frames).metrics,
+          trial: { value: median(trials), kind: 'time' },
+        },
+      },
+    );
+    expectSmooth(frames);
+    // No frame over 33 ms (variables-pages.md, Performance)
+    expect.soft(frames.dropped).toBe(0);
+    expect.soft(answered).toBeGreaterThan(0);
+    expect.soft(median(trials)).toBeLessThanOrEqual(LINES_TRIAL_MAX_MS);
+  } finally {
+    // The chain's start given back its value: the release kept the slider's last one
+    await benchApi(BENCH_LINES, 'POST', '/v1/variables', {
+      variables: [{ id: lines.chainStart, input: '1' }],
+    });
+  }
+});
+
+test('variables-pages.md: a page of 1 000 lines opened from the tree', async ({
+  page,
+}, testInfo) => {
+  const lines = await ensureLines(BENCH_LINES);
+  const opened: number[] = [];
+  let rows = 0;
+
+  // The first opening with the HTTP cache emptied: the page's module fetched and read; the next
+  // ones from the cache, each in a page loaded afresh, as the first variables page of a session
+  for (let sample = 0; sample < SAMPLES; sample += 1) {
+    if (sample === 0) {
+      const session = await page.context().newCDPSession(page);
+      await session.send('Network.clearBrowserCache');
+      await session.detach();
+    }
+
+    await page.goto(`${BENCH_LINES.baseUrl}/?page=${String(lines.whiteboard)}&stats`);
+    await markTime(page, SQUARES_MARK);
+    const open = await openFromTree(page, CHAIN_TITLE);
+    opened.push(open.ms);
+    rows = open.rows;
+  }
+
+  record(
+    testInfo,
+    `variables pages. A page of ${String(CHAIN_LINES)} lines opened from the tree, to its first rows drawn`,
+    `cache emptied ${(opened[0] ?? 0).toFixed(0)} ms; ${describeTimes(opened)}; ${String(rows)} rows in the document`,
+    {
+      key: 'variables-open',
+      metrics: {
+        median: { value: median(opened), kind: 'time' },
+        cold: { value: opened[0] ?? 0, kind: 'time' },
+      },
+    },
+  );
+  expect.soft(median(opened)).toBeLessThanOrEqual(VARIABLES_OPEN_MAX_MS);
+});
+
+// The formulas set on the million bricks, around where the view looks (docs/specs/formulas-for-people.md, Performance), and
+// how far the view zooms out of 100 % to have about a hundred of them on the screen
+const SET_FORMULAS = 10_000;
+const FORMULA_BATCH = 500;
+const HUNDRED_ZOOM = 3.2;
+const SET_FIXTURE = new URL(
+  '../../../packages/contracts/fixtures/set-formulas.json',
+  import.meta.url,
+);
+
+/**
+ * ensureFormulas
+ *
+ * Args:    on: the formulas' stand; x, y: the board point the view looks at
+ * Returns: once the 10 000 boxes of its million nearest that point show a formula set as on paper, the fixtures'
+ *          twenty in turn, kept between the runs; whether they were made now
+ */
+async function ensureFormulas(on: Stand, x: number, y: number): Promise<boolean> {
+  const [held] = await query<{ count: number }>(
+    'SELECT count(*) AS count FROM brick WHERE rich = 1 AND text LIKE ?1',
+    ['\u{E004}%'],
+    on.database,
+  );
+
+  if (held?.count === SET_FORMULAS) {
+    return false;
+  }
+
+  const formulas = JSON.parse(readFileSync(SET_FIXTURE, 'utf8')) as { text: string; set: string }[];
+  const boxes = await nearestBricks(on, x, y, SET_FORMULAS);
+  const { version } = await benchApi<{ version: number }>(on, 'GET', '/v1/board');
+
+  for (let from = 0; from < boxes.length; from += FORMULA_BATCH) {
+    await benchApi(on, 'POST', `/v1/board/${String(version)}/changes`, {
+      changes: boxes.slice(from, from + FORMULA_BATCH).map(({ id }, at) => {
+        const formula = formulas[(from + at) % formulas.length];
+        const text = `\u{E004}${formula?.set ?? ''}\u{E005}${formula?.text ?? ''}`;
+        return { op: 'update', id, fields: { text, rich: true } };
+      }),
+    });
+  }
+
+  return true;
+}
+
+test(
+  'formulas-for-people.md: panning, zooming and dragging over 10 000 formulas set among 1 000 000',
+  { tag: MERGE },
+  async ({ page }, testInfo) => {
+    await ensureBoard(BENCH_FORMULAS, 1_000_000);
+    const stat = async (name: string, attribute: string): Promise<number> =>
+      Number(await page.locator(`[data-stat="${name}"]`).getAttribute(attribute));
+    // About a hundred on the screen, around its middle
+    const open = async (): Promise<{ x: number; y: number }> => {
+      await warmUp(page, BENCH_FORMULAS);
+      // The figures shown are up to a quarter of a second late: the scale read would be the one before the view was fitted
+      await page.waitForTimeout(400);
+      await page.mouse.move(BOARD_CENTRE.x, BOARD_CENTRE.y);
+      await page.keyboard.down('Control');
+      await page.mouse.wheel(
+        0,
+        Math.round(
+          Math.log((await stat('scale', 'data-scale')) * HUNDRED_ZOOM) / WHEEL_ZOOM_PER_PIXEL,
+        ),
+      );
+      await page.keyboard.up('Control');
+      await page.mouse.move(0, 0);
+      await page.waitForTimeout(1_000);
+      return { x: await stat('center', 'data-x'), y: await stat('center', 'data-y') };
+    };
+    let middle = await open();
+
+    if (await ensureFormulas(BENCH_FORMULAS, middle.x, middle.y)) {
+      middle = await open();
+    }
+
+    // Those the screen holds, counted where they are: the bench is worth nothing over other texts
+    const scale = await stat('scale', 'data-scale');
+    const canvas = await page.locator('canvas').boundingBox();
+    const [seen] = await query<{ count: number }>(
+      `SELECT count(*) AS count FROM brick
+      WHERE rich = 1 AND text LIKE ?1 AND abs(x - ?2) < ?4 AND abs(y - ?3) < ?5`,
+      [
+        '\u{E004}%',
+        middle.x,
+        middle.y,
+        (canvas?.width ?? 0) / scale / 2,
+        (canvas?.height ?? 0) / scale / 2,
+      ],
+      BENCH_FORMULAS.database,
+    );
+    const shown = seen?.count ?? 0;
+    await testInfo.attach('formulas', { body: await page.screenshot(), contentType: 'image/png' });
+    const panned = await play(page, 0, false, 0);
+    record(
+      testInfo,
+      `formulas set: panning, ${String(shown)} on the screen`,
+      describeFrames(panned),
+      framesOf('formulas-set-pan', panned),
+    );
+    expectSmooth(panned);
+    expect.soft(shown).toBeGreaterThanOrEqual(80);
+
+    const zoomed = await play(page, 0);
+    record(
+      testInfo,
+      'formulas set: zooming out and in over them',
+      describeFrames(zoomed),
+      framesOf('formulas-set-zoom', zoomed),
+    );
+    expectSmooth(zoomed);
+
+    // A hundred of them dragged
+    await page.waitForTimeout(500);
+    const near = await nearestBricks(
+      BENCH_FORMULAS,
+      await stat('center', 'data-x'),
+      await stat('center', 'data-y'),
+      100,
+    );
+
+    try {
+      const dragged = await htmlDragFrames(
+        page,
+        near.map(({ id }) => `#${String(id)}`),
+      );
+      const frames = summarize(dragged.frames);
+      record(
+        testInfo,
+        `formulas set: ${String(dragged.selected)} dragged`,
+        describeFrames(frames),
+        framesOf('formulas-set-drag', frames),
+      );
+      expectSmooth(frames);
+    } finally {
+      await putBack(page, BENCH_FORMULAS, near);
+    }
+  },
+);
+
+// Playwright needs the fixtures' destructuring, even empty
+test(
+  "variables-pages.md: a whiteboard's first script, the variables page left out of it",
+  { tag: MERGE },
+  // eslint-disable-next-line no-empty-pattern
+  ({}, testInfo) => {
+    const bytes = firstScriptBytes();
+    const first = firstScripts();
+    const holds = (source: string): boolean => {
+      const text = readFileSync(WEB_DIST + source, 'utf8');
+      return VARIABLES_PAGE_MARKERS.some((marker) => text.includes(marker));
+    };
+    const lazy = readdirSync(`${WEB_DIST}assets`)
+      .filter((name) => name.endsWith('.js'))
+      .map((name) => `assets/${name}`)
+      .filter((source) => !first.includes(source) && holds(source));
+    const growth = bytes - FIRST_JS_BEFORE_VARIABLES_PAGES;
+
+    appendRow(
+      testInfo,
+      "variables pages. A whiteboard's first script, gzipped, against the front before them",
+      `${(bytes / BYTES_PER_KB).toFixed(1)} KB, ${(growth / BYTES_PER_KB).toFixed(1)} KB more than before (${(FIRST_JS_BEFORE_VARIABLES_PAGES / BYTES_PER_KB).toFixed(1)} KB); the page in ${lazy.join(', ') || 'no chunk'}`,
+    );
+    // The markers name the page's module: found in a chunk of its own, in none loaded first
+    expect(lazy.length, 'a lazy chunk holds the variables page').toBeGreaterThan(0);
+    expect(first.filter(holds), 'the first scripts hold no part of the variables page').toEqual([]);
+    expect.soft(growth).toBeLessThanOrEqual(FIRST_JS_GROWTH_MAX_BYTES);
+  },
+);
+
+// Playwright needs the fixtures' destructuring, even empty
+test(
+  'formulas.md: a change reaching 10 000 lines, 1 000 bricks following them',
+  { tag: MERGE },
+  // eslint-disable-next-line no-empty-pattern
+  async ({}, testInfo) => {
+    const lines = await ensureLines(BENCH_LINES);
+    const calculated: number[] = [];
+    const saved: number[] = [];
+    const widths: number[] = [];
+
+    try {
+      for (let sample = 0; sample < REACH_SAMPLES; sample += 1) {
+        const input = String(REACH_START + 1 + (sample % 2));
+        // Calculated: a trial reaches every line, and writes nothing
+        const tried = await timed(() =>
+          benchApi<{ results: Record<string, unknown> }>(
+            BENCH_LINES,
+            'POST',
+            '/v1/variables/trial',
+            {
+              lines: [{ id: lines.reachStart, input }],
+            },
+          ),
+        );
+        expect(tried.answer.results[String(lines.reachEnd)]).toBeDefined();
+        calculated.push(tried.ms);
+        // Saved: the same change kept, the bricks following the last lines written with it
+        const kept = await timed(() =>
+          benchApi(BENCH_LINES, 'POST', '/v1/variables', {
+            variables: [{ id: lines.reachStart, input }],
+          }),
+        );
+        saved.push(kept.ms);
+        const [brick] = await query<{ width: number }>(
+          'SELECT width FROM brick WHERE id = ?1',
+          [lines.linked],
+          BENCH_LINES.database,
+        );
+        widths.push(brick?.width ?? 0);
+      }
+
+      record(
+        testInfo,
+        `formulas. A change reaching ${String(REACH_LINES)} lines, ${String(REACH_BRICKS)} bricks following the last ones`,
+        `calculated (a trial) ${describeTimes(calculated)}; saved with the bricks ${describeTimes(saved)}`,
+        {
+          key: 'lines-reach',
+          metrics: {
+            calculated: { value: median(calculated), kind: 'time' },
+            saved: { value: median(saved), kind: 'time' },
+          },
+        },
+      );
+      // The brick followed the change: its width differs between two values of the start
+      expect.soft(new Set(widths).size).toBeGreaterThan(1);
+      expect.soft(median(calculated)).toBeLessThanOrEqual(REACH_CALCULATED_MAX_MS);
+      expect.soft(median(saved)).toBeLessThanOrEqual(REACH_SAVED_MAX_MS);
+    } finally {
+      await benchApi(BENCH_LINES, 'POST', '/v1/variables', {
+        variables: [{ id: lines.reachStart, input: String(REACH_START) }],
+      });
+    }
+  },
+);

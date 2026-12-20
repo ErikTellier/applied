@@ -57,13 +57,15 @@ export interface ShellState {
   page: number;
   canBack: boolean;
   canForward: boolean;
-  /**
-   * Whether a text is being written on the board (docs/specs/whiteboard-shell.md, item 5): the
-   * selection's bar then offers the text's own settings.
-   */
-  textEditing?: boolean | undefined;
+  /** How many objects of the page are hidden on their own (docs/specs/layers-and-modes.md). */
+  hidden: number;
+  /** Grows with each change saved or read from another page: the layers are read again. */
+  saves: number;
   /** The context menu open (docs/specs/whiteboard-shell.md, item 6); undefined when closed. */
   contextMenu?: ContextMenuAt | undefined;
+  /** Whether the rulers and the page's guides are shown (docs/specs/variables-and-prefabs.md,
+   * item 8); off, or absent, at first. */
+  rulers?: boolean | undefined;
 }
 
 /**
@@ -77,6 +79,23 @@ export interface ContextMenuAt {
   x: number;
   y: number;
   on: 'selection' | 'board';
+  /** The menu of a row of the layers: its Rename (docs/specs/layers-and-modes.md, item 30). */
+  onRename?: () => void;
+  /** What lay under the right-click, the front first, for "Select layer"
+   * (docs/specs/variables-and-prefabs.md, item 4): each object's key, kind and label. */
+  layers?: readonly MenuLayer[];
+}
+
+/**
+ * MenuLayer
+ *
+ * Usage:  an object of the context menu's "Select layer": its key, its kind (a brick's shape, or
+ *         'arrow') and its label ('' for its kind's name).
+ */
+export interface MenuLayer {
+  key: string;
+  kind: number | 'arrow';
+  label: string;
 }
 
 /**

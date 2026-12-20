@@ -1,12 +1,22 @@
 // What the inspector shows (docs/specs/inspector.md, Key functionality 1 to 5): from the bricks
 // selected, their count and name, and for each property the value they all have, or `mixed`. A
-// pure function, compared by value: a move or a resize of the bricks changes nothing of it. The
+// pure function, compared by value: a move or a resize of the bricks changes its Layout values
+// alone (docs/specs/inspector-figma.md, item 2: W, H, X and Y). The
 // strokes selected show their width and kind (docs/specs/pencil.md), and the Pencil's own card its
 // settings while the tool is on.
+import { firstLine } from './first-line.js';
+import { lookStateOf, type LookState } from './look-state.js';
 import { HEAD_NONE, ROUTE_CURVED, ROUTE_ELBOW } from '@applied/contracts/arrow';
 import {
+  borderHalves,
+  fontFamily,
+  fontWeight,
+  hasStrokeColor,
+  textSizeCode,
+  textUnits,
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
+  SHAPE_CARD,
   SHAPE_FRAME,
   SHAPE_ICON,
   SHAPE_IMAGE,
@@ -14,13 +24,31 @@ import {
   SHAPE_RECTANGLE,
   SHAPE_STROKE,
   SHAPE_TEXT,
+  SIZING_FILL,
+  SIZING_FIXED,
+  SIZING_HUG,
 } from '@applied/contracts/brick';
-import { NO_LOOK, packLook, unpackLook } from '@applied/contracts/look';
+import { isGraphMode, LAYOUT_GRID, type Sizes } from '@applied/contracts/layout';
+import { formatMore, parseMore, type Pin } from '@applied/contracts/layout-more';
+import { frameRadius, freeLookOf, NO_LOOK } from '@applied/contracts/look';
 import type { BrickFields } from '@applied/contracts/change';
+import { parseStyle, type TextCase, type VerticalAlign } from '@applied/contracts/style-more';
 import { STROKE_MEDIUM, STROKE_PEN, strokeLook } from '@applied/contracts/stroke';
 import { pointsOf } from './stroke-shape.js';
 import { linesOf, stylesOf, type LineStyle } from './rich-edits.js';
-import type { PageArrow } from './arrows.js';
+import { arrowDashOf, arrowTextPxOf, arrowWidthOf, type PageArrow } from './arrows.js';
+import { lineColorOf } from './gpu-layout.js';
+import { effectsStateOf, type EffectsState } from './effect-state.js';
+import { formOf } from './inspector-edits.js';
+import { frameMore, shownAlign } from './layout-edits.js';
+import { pinnable } from './pin-edits.js';
+import { inLayout, type LayoutParent, offersSize, shownSizes } from './layouts.js';
+import {
+  pictureStateOf,
+  shadowStateOf,
+  type PictureState,
+  type ShadowState,
+} from './shadow-edits.js';
 
 /** What the Page row asks for (docs/specs/notebook.md, item 4): Move to new page, Open. */
 export type PortalAction = 'make' | 'open';
@@ -34,10 +62,13 @@ export type Common<T> = T | 'mixed';
  * Usage:  what the inspector card shows; undefined when nothing is selected.
  * Fields:
  *   - count:     the bricks selected
- *   - name:      the first line of the text of the one brick, "" for none; undefined for several
+ *   - name:      the name given to the one brick, else the first line of its text, "" for none; undefined for several
  *   - fill, border, dashed, textSize, align: each property's common value, or 'mixed'
  *   - color:     the colour every brick and arrow selected has, or 'mixed'
  *                (docs/specs/diamond-and-colours.md)
+ *   - strokeColor: the colour the borders are drawn in, their own or their bricks', or 'mixed'
+ *                (docs/specs/stroke-colour.md)
+ *   - textColor: the texts' (and the arrows'), the pictures, which have none, left out
  *   - shape:     their common shape (SHAPE_RECTANGLE to SHAPE_DIAMOND), or 'mixed' (docs/specs/ellipse.md)
  *   - notes:     whether some brick is a note, which keeps its shape (the Shape row then hidden)
  *   - texts:     whether every brick is a free text, which has no fill, border nor shape
@@ -53,6 +84,8 @@ export type Common<T> = T | 'mixed';
  *   - image:     the picture's hash when one picture alone is selected
  *   - icons:     whether every brick is an icon, which has a colour alone; its name is `name`
  *                (docs/specs/icon-library.md: its own sections then)
+ *   - cards:     whether every brick is a page card, which has a fill alone (its colour) and
+ *                opens its page (docs/specs/page-cards-tile.md)
  *   - angle:     the common angle of the bricks other than frames, in turns, or 'mixed'
  *                (docs/specs/rotation.md: the Angle row hidden when every brick is a frame)
  *   - portal:    the page (its region) of the one card selected alone, 0 otherwise: Open in
@@ -63,9 +96,21 @@ export interface InspectorState {
   name: string | undefined;
   fill: Common<number>;
   color: Common<number>;
+  strokeColor: Common<number>;
+  textColor: Common<number>;
   border: Common<number>;
+  /** The borders' common width, in units (docs/specs/free-values.md). */
+  borderWidth: Common<number>;
   dashed: Common<boolean>;
+  /** The texts' common size code (textSizeCode): a preset's index, or a size of its own. */
   textSize: Common<number>;
+  /** The texts' common size, in units (docs/specs/free-values.md). */
+  textPx: Common<number>;
+  /** The texts' common family and weight, indexes in FONT_FAMILIES and FONT_WEIGHTS, and their line
+   * height in percent of their size, 0 for Auto (docs/specs/typography.md). */
+  fontFamily: Common<number>;
+  fontWeight: Common<number>;
+  lineHeight: Common<number>;
   align: Common<number>;
   shape: Common<number>;
   notes: boolean;
@@ -79,21 +124,259 @@ export interface InspectorState {
   images: boolean;
   image: string | undefined;
   icons: boolean;
+  cards: boolean;
   portal: number;
   /** The frames' layout, packed (docs/specs/container-layout.md, item 9): 0 for none, or for
    * anything but frames. */
   layout: Common<number>;
-  /** The rectangles' outline, packed without its opacity (docs/specs/shape-settings.md, item 8):
-   * shown when every brick is a rectangle, 0 otherwise. */
-  outline: Common<number>;
+  /** What the frames' layout says past it (docs/specs/layouts-without-limits.md, step 4), without
+   * what they ask of the frame they are in themselves; '' for none. */
+  layoutMore: Common<string>;
+  /** What the looks say past the columns (docs/specs/inspector-looks.md), '' for nothing. */
+  styleMore: Common<string>;
+  /** The same, as the sections show it. */
+  looks?: LookState | undefined;
+  /** The rectangles' corners' radius in units (PILL_RADIUS for a pill), slant and points in
+   * percents of the height (docs/specs/shape-settings.md, item 8; free-values.md): shown when
+   * every brick is a rectangle (the radius, for frames too), today's values otherwise. */
+  radius: Common<number>;
+  slant: Common<number>;
+  points: Common<number>;
   /** Whether every brick is a rectangle, which takes corners, a slant and points. */
   rectangles: boolean;
-  /** The fills' common opacity, an index in OPACITIES; undefined when some brick takes none. */
+  /** Whether every brick has corners to round: all rectangles, or all frames. */
+  rounded: boolean;
+  /** The Shape place's choice they all have (docs/specs/inspector-per-element.md, item 2): an
+   * index in SHAPE_FORMS, -1 for an outline of its own, or 'mixed'; `boxes` whether every brick
+   * is a rectangle, an ellipse or a diamond, the only ones it turns into one another. */
+  form: Common<number>;
+  boxes: boolean;
+  /** The fills' common opacity, in percents; undefined when some brick takes none. */
   opacity: Common<number> | undefined;
+  /** The Layout section (docs/specs/inspector-figma.md, item 2): the bricks' top-left corner
+   * before their turn and their size, in units, each common or 'mixed'; a stroke's left out (it
+   * has no Layout section), 0 when every brick is one. */
+  x: Common<number>;
+  y: Common<number>;
+  width: Common<number>;
+  height: Common<number>;
+  /** How the sides are sized (docs/specs/frame-sizing.md, items 2 and 3), for a layout's children
+   * and the frames with a layout: each side SIZING_FIXED to SIZING_FILL or 'mixed', and which of
+   * them every brick may take, a bit each (1 << sizing). Undefined when some brick is neither. */
+  sizing?: SizingState | undefined;
+  /** What they ask of their layout (docs/specs/layouts-without-limits.md, step 4): for the same
+   * bricks as `sizing`. */
+  child?: ChildState | undefined;
+  /** Whether the bricks are absolute in their layout frames (docs/specs/layouts-without-limits.md,
+   * item 8), X and Y then counted from their frame's corner; undefined unless each is in one. */
+  absolute?: Common<boolean> | undefined;
+  /** What the bricks follow of their frames, across and down (docs/specs/inspector-looks.md, item
+   * 18); undefined unless each is a child no layout places. */
+  pinAcross?: Common<Pin> | undefined;
+  pinDown?: Common<Pin> | undefined;
+  /** Whether the frames cut what they hold to their outline (docs/specs/layouts-without-limits.md,
+   * item 12); undefined unless each is a frame. */
+  clip?: Common<boolean> | undefined;
+  /** Whether W and H keep their ratio by default: a picture's and an icon's do. */
+  ratio: boolean;
+  /** Whether the free texts' width follows their text (Auto) rather than being set by hand;
+   * false for anything but free texts. */
+  autoWidth: Common<boolean>;
   /** The Lines row's state (docs/specs/rich-text.md, item 5): each style pressed when every line
    * has it; undefined when some brick has no text to style. While a text is written, its lines
    * under the caret. */
   lineStyles?: Record<LineStyle, boolean> | undefined;
+  /** What the texts have past their font (docs/specs/inspector-looks.md, items 13 to 17); undefined
+   * when some brick takes none of it: a frame's title, a card's name, a brick without a text. */
+  lettering?: LetteringState | undefined;
+  /** The shadows (docs/specs/shadow-and-image-fill.md): undefined when no brick takes one. */
+  shadow?: ShadowState | undefined;
+  /** Their effects, that shadow the first (docs/specs/inspector-looks.md, item 9): undefined when
+   * no brick takes one. */
+  effects?: EffectsState | undefined;
+  /** The picture filling the boxes (docs/specs/shadow-and-image-fill.md): undefined when none is
+   * filled with one. */
+  picture?: PictureState | undefined;
+}
+
+/** A text's letter spacing in percent (0 for none), its case, its place (the middle unless it is
+ * given another) and its lines at most (0 for all). */
+export interface LetteringState {
+  spacing: Common<number>;
+  case: Common<TextCase | 'typed'>;
+  vertical: Common<VerticalAlign>;
+  lines: Common<number>;
+}
+
+/** The W and H fields' menus, see InspectorState.sizing. */
+export interface SizingState {
+  width: Common<number>;
+  height: Common<number>;
+  widthOffers: number;
+  heightOffers: number;
+}
+
+/**
+ * ChildState
+ *
+ * Usage:  what a layout's children and the frames with a layout ask of it.
+ * Fields:
+ *   - minWidth to maxHeight: the sides they stay within, 0 for none
+ *   - align:                 ALIGN_FRAME to ALIGN_FILL; left out unless each is in a Column, a Row
+ *                            or a Grid
+ *   - spanColumns, spanRows: the cells they take; left out unless each is in a Grid
+ */
+export interface ChildState {
+  minWidth: Common<number>;
+  maxWidth: Common<number>;
+  minHeight: Common<number>;
+  maxHeight: Common<number>;
+  align?: Common<number>;
+  spanColumns?: Common<number>;
+  spanRows?: Common<number>;
+}
+
+// The most bricks whose layout frames are looked for at a selection: each is a search
+const MOST_SIZED = 100;
+
+/**
+ * sizingStateOf
+ *
+ * Args:    bricks: the bricks selected; parentOf: the layout frame a brick is a child of
+ * Returns: their sides' sizings and those they may all take; undefined when one is neither a
+ *          layout's child nor a frame with a layout, or past MOST_SIZED
+ */
+export function sizingStateOf(
+  bricks: readonly { key: string; fields: BrickFields }[],
+  parentOf: (key: string) => LayoutParent | undefined,
+): SizingState | undefined {
+  if (bricks.length === 0 || bricks.length > MOST_SIZED) {
+    return undefined;
+  }
+
+  const sizes: Sizes[] = [];
+  const offers = { width: 7, height: 7 };
+
+  for (const { key, fields } of bricks) {
+    const parent = fields.shape === SHAPE_STROKE ? undefined : parentOf(key);
+
+    if (!inLayout(fields, parent)) {
+      return undefined;
+    }
+
+    sizes.push(shownSizes(fields, parent));
+
+    for (const axis of ['width', 'height'] as const) {
+      for (const sizing of [SIZING_FIXED, SIZING_HUG, SIZING_FILL]) {
+        if (!offersSize(fields, parent, axis, sizing)) {
+          offers[axis] &= ~(1 << sizing);
+        }
+      }
+    }
+  }
+
+  return {
+    width: common(sizes.map((size) => size.width)),
+    height: common(sizes.map((size) => size.height)),
+    widthOffers: offers.width,
+    heightOffers: offers.height,
+  };
+}
+
+/**
+ * childStateOf
+ *
+ * Args:    bricks: the bricks selected; parentOf: the layout frame a brick is a child of
+ * Returns: what they ask of their layout; undefined when sizingStateOf is
+ */
+export function childStateOf(
+  bricks: readonly { key: string; fields: BrickFields }[],
+  parentOf: (key: string) => LayoutParent | undefined,
+): ChildState | undefined {
+  if (bricks.length === 0 || bricks.length > MOST_SIZED) {
+    return undefined;
+  }
+
+  const read = bricks.map(({ key, fields }) => ({
+    fields,
+    more: parseMore(fields.layoutMore),
+    parent: fields.shape === SHAPE_STROKE ? undefined : parentOf(key),
+  }));
+
+  if (!read.every(({ fields, parent }) => inLayout(fields, parent))) {
+    return undefined;
+  }
+
+  const aligns = read.flatMap(({ fields, parent }) =>
+    parent && !isGraphMode(parent.mode) ? [shownAlign(fields, parent)] : [],
+  );
+
+  return {
+    minWidth: common(read.map(({ more }) => more.minWidth ?? 0)),
+    maxWidth: common(read.map(({ more }) => more.maxWidth ?? 0)),
+    minHeight: common(read.map(({ more }) => more.minHeight ?? 0)),
+    maxHeight: common(read.map(({ more }) => more.maxHeight ?? 0)),
+    ...(aligns.length === read.length ? { align: common(aligns) } : {}),
+    ...(read.every(({ parent }) => parent?.mode === LAYOUT_GRID)
+      ? {
+          spanColumns: common(read.map(({ more }) => more.spanColumns ?? 1)),
+          spanRows: common(read.map(({ more }) => more.spanRows ?? 1)),
+        }
+      : {}),
+  };
+}
+
+/**
+ * placeStateOf
+ *
+ * Args:    bricks: the bricks selected; frameOf: the fields of the frame a brick is in; origin: the
+ *          page's, where its X and Y count from
+ * Returns: whether they are absolute in their layout frames (`absolute`, left out unless each is a
+ *          child a layout may place), their common place, from the frame's corner for one that is, and
+ *          their pins, left out unless each is a child no layout places
+ */
+export function placeStateOf(
+  bricks: readonly { key: string; fields: BrickFields }[],
+  frameOf: (key: string) => BrickFields | undefined,
+  origin: { x: number; y: number },
+): Pick<InspectorState, 'absolute' | 'pinAcross' | 'pinDown'> &
+  Partial<Record<'x' | 'y', Common<number>>> {
+  const placed = bricks.filter(({ fields }) => fields.shape !== SHAPE_STROKE);
+
+  if (placed.length === 0) {
+    return {};
+  }
+
+  const frames = placed.length > MOST_SIZED ? [] : placed.map(({ key }) => frameOf(key));
+  const laid =
+    frames.length === placed.length &&
+    placed.length === bricks.length &&
+    frames.every((frame) => (frame?.layout ?? 0) !== 0) &&
+    placed.every(({ fields }) => !fields.locked);
+  const pinned =
+    frames.length === bricks.length &&
+    placed.every(({ fields }, i) => !fields.locked && pinnable(fields, frames[i]))
+      ? placed.map(({ fields }) => parseMore(fields.layoutMore).pins)
+      : undefined;
+  const from = (axis: 'x' | 'y'): Common<number> =>
+    common(
+      placed.map(
+        ({ fields }, i) =>
+          fields[axis] - ((fields.absolute === true ? frames[i] : undefined) ?? origin)[axis],
+      ),
+    );
+
+  return {
+    x: from('x'),
+    y: from('y'),
+    ...(laid ? { absolute: common(placed.map(({ fields }) => fields.absolute === true)) } : {}),
+    ...(pinned
+      ? {
+          pinAcross: common(pinned.map((pins) => pins?.[0] ?? 'start')),
+          pinDown: common(pinned.map((pins) => pins?.[1] ?? 'start')),
+        }
+      : {}),
+  };
 }
 
 // The value every one has, or 'mixed'
@@ -119,14 +402,28 @@ export function inspectorStateOf(
 
   return {
     count: bricks.length,
-    name: bricks.length === 1 ? (bricks[0]?.text.split('\n', 1)[0] ?? '').trim() : undefined,
+    name:
+      bricks.length === 1
+        ? ([bricks[0]?.name, firstLine(bricks[0]?.text ?? '').trim()].find(Boolean) ?? '')
+        : undefined,
     fill: common(bricks.map((brick) => brick.fill)),
     color: common([...bricks.map((brick) => brick.color), ...arrows.map((arrow) => arrow.color)]),
+    ...coloursOf(bricks, arrows),
     border: common(bricks.map((brick) => brick.border)),
+    // In units, a half unit apart (docs/specs/free-values.md)
+    borderWidth: common(bricks.map((brick) => borderHalves(brick.border, brick.borderWidth) / 2)),
     dashed: common(bricks.map((brick) => brick.dashed)),
-    textSize: common(bricks.map((brick) => brick.textSize)),
+    // The size code: a preset's index, or a size of its own, which presses no preset; and the
+    // size in units (docs/specs/free-values.md)
+    textSize: common(bricks.map((brick) => textSizeCode(brick.textSize, brick.textPx))),
+    textPx: common(bricks.map((brick) => textUnits(textSizeCode(brick.textSize, brick.textPx)))),
+    fontFamily: common(bricks.map((brick) => fontFamily(brick.font ?? 0))),
+    fontWeight: common(bricks.map((brick) => fontWeight(brick.font ?? 0))),
+    lineHeight: common(bricks.map((brick) => brick.lineHeight ?? 0)),
     align: common(bricks.map((brick) => brick.align)),
     shape: common(bricks.map((brick) => brick.shape)),
+    form: common(bricks.map(formOf)),
+    boxes: bricks.every((brick) => formOf({ ...brick, look: NO_LOOK }) >= 0),
     notes: bricks.some((brick) => brick.shape === SHAPE_NOTE),
     texts: bricks.every((brick) => brick.shape === SHAPE_TEXT),
     frames: bricks.every((brick) => brick.shape === SHAPE_FRAME),
@@ -139,19 +436,89 @@ export function inspectorStateOf(
     images: bricks.every((brick) => brick.shape === SHAPE_IMAGE),
     image: bricks.length === 1 && bricks[0]?.shape === SHAPE_IMAGE ? bricks[0].image : undefined,
     icons: bricks.every((brick) => brick.shape === SHAPE_ICON),
+    cards: bricks.every((brick) => brick.shape === SHAPE_CARD),
     layout: bricks.every((brick) => brick.shape === SHAPE_FRAME && (brick.inside ?? 0) === 0)
       ? common(bricks.map((brick) => brick.layout ?? 0))
       : 0,
-    portal: bricks.length === 1 && bricks[0]?.shape === SHAPE_FRAME ? (bricks[0].inside ?? 0) : 0,
+    layoutMore: common(bricks.map((brick) => formatMore(frameMore(parseMore(brick.layoutMore))))),
+    styleMore: common(bricks.map((brick) => brick.styleMore ?? '')),
+    looks: lookStateOf(bricks),
+    portal: bricks.length === 1 && bricks[0]?.shape === SHAPE_CARD ? (bricks[0].inside ?? 0) : 0,
     ...looksOf(bricks),
+    ...boxesOf(bricks),
     lineStyles: bricks.some((brick) => TEXTLESS.has(brick.shape))
       ? undefined
       : stylesOf(bricks.flatMap((brick) => linesOf(brick))),
+    lettering: letteringOf(bricks),
+    shadow: shadowStateOf(bricks),
+    effects: effectsStateOf(bricks),
+    picture: pictureStateOf(bricks),
+  };
+}
+
+// The Stroke's and the Text's colours (docs/specs/stroke-colour.md): the borders drawn, or those
+// that would be when none is, and the texts'; a selection without any of them has its bricks' colour
+function coloursOf(
+  bricks: readonly BrickFields[],
+  arrows: readonly PageArrow[],
+): { strokeColor: Common<number>; textColor: Common<number> } {
+  const able = bricks.filter((brick) => hasStrokeColor(brick.shape) || brick.shape === SHAPE_IMAGE);
+  const drawn = able.filter((brick) => brick.border > 0);
+  const lined = [drawn, able, bricks].find((some) => some.length > 0) ?? bricks;
+  const written = [...bricks.filter((brick) => brick.shape !== SHAPE_IMAGE), ...arrows];
+
+  return {
+    strokeColor: common(lined.map(lineColorOf)),
+    textColor: common((written.length > 0 ? written : bricks).map(({ color }) => color)),
+  };
+}
+
+// The Layout section's values: the bricks' boxes, the strokes' left out
+function boxesOf(bricks: readonly BrickFields[]): {
+  x: Common<number>;
+  y: Common<number>;
+  width: Common<number>;
+  height: Common<number>;
+  ratio: boolean;
+  autoWidth: Common<boolean>;
+} {
+  const boxed = bricks.filter((brick) => brick.shape !== SHAPE_STROKE);
+  const of = (read: (brick: BrickFields) => number): Common<number> =>
+    boxed.length === 0 ? 0 : common(boxed.map(read));
+
+  return {
+    x: of((brick) => brick.x),
+    y: of((brick) => brick.y),
+    width: of((brick) => brick.width),
+    height: of((brick) => brick.height),
+    ratio: bricks.every((brick) => brick.shape === SHAPE_IMAGE || brick.shape === SHAPE_ICON),
+    autoWidth: bricks.every((brick) => brick.shape === SHAPE_TEXT)
+      ? common(bricks.map((brick) => !brick.handSized))
+      : false,
   };
 }
 
 // The shapes with no text to style
 const TEXTLESS: ReadonlySet<number> = new Set([SHAPE_STROKE, SHAPE_IMAGE, SHAPE_ICON]);
+
+// What the texts have past their font, none when some brick has none of it
+function letteringOf(bricks: readonly BrickFields[]): LetteringState | undefined {
+  if (
+    bricks.some(({ shape }) => TEXTLESS.has(shape) || shape === SHAPE_FRAME || shape === SHAPE_CARD)
+  ) {
+    return undefined;
+  }
+
+  // Each distinct style once: most selections have one, or none
+  const styles = [...new Set(bricks.map((brick) => brick.styleMore))].map(parseStyle);
+
+  return {
+    spacing: common(styles.map((style) => style.spacing ?? 0)),
+    case: common(styles.map((style) => style.case ?? 'typed')),
+    vertical: common(styles.map((style) => style.vertical ?? 'middle')),
+    lines: common(styles.map((style) => style.lines ?? 0)),
+  };
+}
 
 // The shapes whose fill may be seen through (lookRule)
 const FILLED: ReadonlySet<number> = new Set([
@@ -162,18 +529,31 @@ const FILLED: ReadonlySet<number> = new Set([
   SHAPE_FRAME,
 ]);
 
-// The bricks' common outline and opacity (docs/specs/shape-settings.md, item 8)
+// The bricks' common outline (a frame's corners) and opacity (docs/specs/shape-settings.md, item 8)
 function looksOf(bricks: readonly BrickFields[]): {
-  outline: Common<number>;
+  radius: Common<number>;
+  slant: Common<number>;
+  points: Common<number>;
   rectangles: boolean;
+  rounded: boolean;
   opacity: Common<number> | undefined;
+  clip?: Common<boolean>;
 } {
   const rectangles = bricks.every((brick) => brick.shape === SHAPE_RECTANGLE);
-  const looks = bricks.map((brick) => unpackLook(brick.look ?? NO_LOOK));
+  const frames = bricks.every((brick) => brick.shape === SHAPE_FRAME);
+  const looks = bricks.map((brick) => freeLookOf(brick.look ?? NO_LOOK));
 
   return {
     rectangles,
-    outline: rectangles ? common(looks.map((look) => packLook({ ...look, opacity: 0 }))) : 0,
+    rounded: rectangles || frames,
+    ...(frames ? { clip: common(bricks.map((brick) => brick.clip === true)) } : {}),
+    radius: rectangles
+      ? common(looks.map((look) => look.radius))
+      : frames
+        ? common(looks.map((look) => frameRadius(look.radius)))
+        : 8,
+    slant: rectangles ? common(looks.map((look) => look.slant)) : 0,
+    points: rectangles ? common(looks.map((look) => look.points)) : 0,
     opacity: bricks.every((brick) => FILLED.has(brick.shape))
       ? common(looks.map((look) => look.opacity))
       : undefined,
@@ -219,11 +599,13 @@ export interface PencilInspectorState {
  *   - kind:   'arrows'
  *   - count:  the arrows selected
  *   - lines:  whether every one is a line (no head)
- *   - width, dashed, start, end, route: each one's common value, or 'mixed' (start, end: that
+ *   - width, dashed, start, end, route: each one's common value, or 'mixed' (width: their lines',
+ *             in board units; dashed: LINE_SOLID, LINE_DASHED or LINE_DOTTED; start, end: that
  *             end's head, HEAD_NONE to HEAD_ZERO_OR_MANY; route: ROUTE_ELBOW to ROUTE_CURVED,
  *             docs/specs/arrow-heads-and-curves.md)
  *   - shaped: whether one at least has a route shaped by hand (docs/specs/arrow-shaping.md)
- *   - textSize: their labels' common size, or 'mixed' (docs/specs/arrow-text.md)
+ *   - textPx: their labels' common size in board units, or 'mixed' (docs/specs/arrow-text.md,
+ *             docs/specs/arrow-free-values.md)
  *   - color:  their common colour, or 'mixed' (docs/specs/diamond-and-colours.md)
  */
 export interface ArrowInspectorState {
@@ -231,12 +613,12 @@ export interface ArrowInspectorState {
   count: number;
   lines: boolean;
   width: Common<number>;
-  dashed: Common<boolean>;
+  dashed: Common<number>;
   start: Common<number>;
   end: Common<number>;
   route: Common<number>;
   shaped: boolean;
-  textSize: Common<number>;
+  textPx: Common<number>;
   color: Common<number>;
   /** Whether the free end follows the anchored one (docs/specs/free-anchors.md, item 3); left
    * out unless every arrow has exactly one end anchored. */
@@ -255,6 +637,9 @@ export interface GroupingState {
   /** Whether the selection holds a locked object (docs/specs/lock.md): the look rows hidden,
    * Unlock shown. */
   locked?: boolean | undefined;
+  /** Whether all of the selection is hidden on its own (docs/specs/layers-and-modes.md): its menu
+   * then offers Show. */
+  hidden?: boolean | undefined;
 }
 
 /** What the inspector card shows: for bricks, for arrows alone, or the Pencil's settings. */
@@ -297,8 +682,8 @@ export function arrowInspectorStateOf(
     kind: 'arrows',
     count: arrows.length,
     lines: arrows.every((arrow) => arrow.startHead === HEAD_NONE && arrow.endHead === HEAD_NONE),
-    width: common(arrows.map((arrow) => arrow.width)),
-    dashed: common(arrows.map((arrow) => arrow.dashed)),
+    width: common(arrows.map(arrowWidthOf)),
+    dashed: common(arrows.map(arrowDashOf)),
     start: common(arrows.map((arrow) => arrow.startHead)),
     end: common(arrows.map((arrow) => arrow.endHead)),
     route: common(arrows.map((arrow) => arrow.route)),
@@ -307,7 +692,7 @@ export function arrowInspectorStateOf(
       (arrow) =>
         arrow.bends.length > 0 && (arrow.route === ROUTE_ELBOW || arrow.route === ROUTE_CURVED),
     ),
-    textSize: common(arrows.map((arrow) => arrow.textSize)),
+    textPx: common(arrows.map(arrowTextPxOf)),
     color: common(arrows.map((arrow) => arrow.color)),
     ...followsOf(arrows),
   };
@@ -342,21 +727,16 @@ export function sameInspectorState(
     return a === b;
   }
 
-  // Every state is flat but for the Lines row's record of booleans: the same keys with the same
-  // values show the same
+  // Plain values, records and lists, the fills' stops the deepest: the same keys with the same values
+  // show the same
   return sameRecord(
     a as unknown as Record<string, unknown>,
     b as unknown as Record<string, unknown>,
-    1,
   );
 }
 
-// Two records with the same keys and values; a record inside compared alike, `depth` levels down
-function sameRecord(
-  a: Record<string, unknown>,
-  b: Record<string, unknown>,
-  depth: number,
-): boolean {
+// Two records, or lists, with the same keys and values; those inside compared alike
+function sameRecord(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
   const keys = Object.keys(a);
 
   return (
@@ -366,17 +746,13 @@ function sameRecord(
       const right = b[key];
 
       if (
-        depth > 0 &&
+        left !== right &&
         typeof left === 'object' &&
         left !== null &&
         typeof right === 'object' &&
         right !== null
       ) {
-        return sameRecord(
-          left as Record<string, unknown>,
-          right as Record<string, unknown>,
-          depth - 1,
-        );
+        return sameRecord(left as Record<string, unknown>, right as Record<string, unknown>);
       }
 
       return left === right;

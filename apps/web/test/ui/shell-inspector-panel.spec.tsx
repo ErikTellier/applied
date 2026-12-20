@@ -1,9 +1,8 @@
 // @vitest-environment jsdom
 // The shell's inspector panel (docs/specs/whiteboard-shell.md, item 5): with nothing selected, the
-// page's facts, its frames (a press flying to one) and the hint; with a selection, the ribbon
-// tab's settings one a row, every group named as on the line and open in place (the palettes'
-// "All fills" too), the long ones (the text's colour) still drop-downs, "Mixed" said where the
-// bricks differ, and Arrange last.
+// page's facts, its frames (a press flying to one), the page settings' slot and the hint; with a
+// selection, its head and the inspector of its kind (docs/specs/inspector-figma.md; its panels
+// are tested in inspector.spec.tsx).
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { BORDER_THIN } from '@applied/contracts/brick';
 import type { Notebook, NotebookPage } from '../../src/api/notebook.js';
@@ -13,6 +12,11 @@ import {
   selectionHead,
   type InspectorPanelProps,
 } from '../../src/ui/shell/inspector-panel.js';
+import { setMode } from '../../src/ui/shell/mode.js';
+
+beforeEach(() => {
+  setMode('advanced');
+});
 
 afterEach(() => {
   cleanup();
@@ -23,11 +27,18 @@ const ONE: InspectorState = {
   name: 'Pay',
   fill: 2,
   border: BORDER_THIN,
+  borderWidth: 1.5,
   dashed: false,
   textSize: 1,
+  textPx: 14,
+  fontFamily: 0,
+  fontWeight: 0,
+  lineHeight: 0,
   align: 0,
   shape: 0,
   color: 0,
+  strokeColor: 0,
+  textColor: 0,
   notes: false,
   texts: false,
   frames: false,
@@ -39,11 +50,25 @@ const ONE: InspectorState = {
   images: false,
   image: undefined,
   icons: false,
+  cards: false,
   portal: 0,
   layout: 0,
-  outline: 0,
+  layoutMore: '',
+  styleMore: '',
+  radius: 8,
+  slant: 0,
+  points: 0,
   rectangles: true,
-  opacity: 0,
+  rounded: true,
+  form: 0,
+  boxes: true,
+  opacity: 100,
+  x: 1240,
+  y: 380,
+  width: 176,
+  height: 72,
+  ratio: false,
+  autoWidth: false,
 };
 
 const PAGE: NotebookPage = {
@@ -127,6 +152,16 @@ describe('InspectorPanel, nothing selected', () => {
     expect(aside().textContent).toContain('Select something to see its properties here.');
   });
 
+  it("draws the page settings' sections after its facts", () => {
+    shown({ pageSettings: <section aria-label="Background" /> });
+
+    expect(
+      within(aside())
+        .getAllByRole('region')
+        .map((section) => section.getAttribute('aria-label')),
+    ).toEqual(['Page', 'Background']);
+  });
+
   it('says an empty page has nothing yet, and leaves out what is not known', () => {
     shown({ facts: { objects: 0 } });
 
@@ -139,7 +174,7 @@ describe('InspectorPanel, nothing selected', () => {
 
 describe('InspectorPanel, a selection', () => {
   it("heads with the brick's name and kind, several by their count", () => {
-    expect(selectionHead(ONE)).toEqual({ name: 'Pay', kind: 'Shape' });
+    expect(selectionHead(ONE)).toEqual({ name: 'Pay', kind: 'Rectangle' });
     expect(selectionHead({ ...ONE, count: 3 })).toEqual({ name: '3 objects', kind: 'Selection' });
     expect(selectionHead({ ...ONE, name: undefined, notes: true })).toEqual({
       name: 'Note',
@@ -151,71 +186,40 @@ describe('InspectorPanel, a selection', () => {
     });
   });
 
-  it('shows every setting open, by the names the ribbon gives them, and calls back', () => {
+  it('says how many objects are hidden, in both modes, and shows them all', () => {
+    for (const mode of ['advanced', 'simplified'] as const) {
+      setMode(mode);
+      const onShowHidden = vi.fn();
+      shown({ hiddenCount: 3, onShowHidden });
+      expect(within(aside()).getByText('3 hidden objects')).toBeTruthy();
+      fireEvent.click(within(aside()).getByRole('button', { name: 'Show all' }));
+      expect(onShowHidden).toHaveBeenCalledTimes(1);
+      cleanup();
+    }
+
+    shown({});
+    expect(within(aside()).queryByText(/hidden object/u)).toBeNull();
+  });
+
+  it('draws the inspector of the kind under its head, Arrange last, and calls back', () => {
     const calls = shown({ selection: ONE });
     const panel = within(aside());
 
-    // The palette open, every colour, found under "Fill" and "All fills" both
-    const fill = panel.getByRole('group', { name: 'Fill' });
-    expect(within(fill).getAllByRole('button')).toHaveLength(8);
-    fireEvent.click(
-      within(panel.getByRole('group', { name: 'All fills' })).getByRole('button', {
-        name: 'Fill purple',
-      }),
-    );
-    expect(calls.onEdit).toHaveBeenCalledWith('fill', 7);
-
-    // A row's group, an extra's, and a drop-down's open in place
-    fireEvent.click(
-      within(panel.getByRole('group', { name: 'Border' })).getByRole('button', { name: 'Thick' }),
-    );
-    expect(calls.onEdit).toHaveBeenCalledWith('border', 2);
-    within(panel.getByRole('group', { name: 'Opacity' })).getByRole('button', { name: '50' });
-    within(panel.getByRole('group', { name: 'Outline' })).getByRole('group', {
-      name: 'Corners',
-    });
-    fireEvent.click(
-      within(panel.getByRole('group', { name: 'Headings' })).getByRole('button', { name: 'H1' }),
-    );
-    expect(calls.onEdit).toHaveBeenCalledWith('textSize', 6);
-    fireEvent.click(
-      within(panel.getByRole('group', { name: 'Angle' })).getByRole('button', {
-        name: 'Turn 90° right',
-      }),
-    );
-    expect(calls.onEdit).toHaveBeenCalledWith('turnBy', 0.25);
-
-    // The text's colour stays a drop-down
-    fireEvent.click(panel.getByRole('button', { name: 'Text colour: Ink' }));
-    fireEvent.click(
-      within(panel.getByRole('group', { name: 'Colours' })).getByRole('button', {
-        name: 'Colour Red',
-      }),
-    );
-    expect(calls.onEdit).toHaveBeenCalledWith('color', 6);
-
-    // Arrange, in the panel rather than a ribbon's slot
+    expect(panel.getByRole('heading', { level: 2 }).textContent).toBe('Pay');
+    expect(
+      panel.getAllByRole('region').map((section) => section.getAttribute('aria-label')),
+    ).toEqual(['Shape', 'Layout', 'Fill', 'Stroke', 'Text', 'Arrange']);
     fireEvent.click(
       within(panel.getByRole('group', { name: 'Arrange' })).getByRole('button', {
         name: 'Delete (Del)',
       }),
     );
     expect(calls.onDelete).toHaveBeenCalled();
-    fireEvent.click(panel.getByRole('button', { name: 'Order' }));
-    expect(screen.getByRole('menu', { name: 'Order' })).toBeTruthy();
-  });
-
-  it('says Mixed where the bricks differ, the group named as on the line', () => {
-    shown({ selection: { ...ONE, count: 2, fill: 'mixed' } });
-    const fill = within(aside()).getByRole('group', { name: 'Fill (mixed)' });
-
-    expect(fill.textContent).toContain('Mixed');
-    expect(within(fill).queryAllByRole('button', { pressed: true })).toHaveLength(0);
   });
 
   it('gives the keyboard back on Escape', () => {
     const calls = shown({ selection: ONE });
-    fireEvent.keyDown(within(aside()).getByRole('button', { name: 'Thick' }), { key: 'Escape' });
+    fireEvent.keyDown(within(aside()).getByRole('button', { name: 'Order' }), { key: 'Escape' });
     expect(calls.onDone).toHaveBeenCalled();
   });
 });

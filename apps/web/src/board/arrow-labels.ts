@@ -8,7 +8,7 @@
 // the rectangle they were built for, or a size becomes readable or not.
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { Container, type Geometry, type Mesh, type Shader } from 'pixi.js';
-import type { ArrowStore, ShownLabel } from './arrows.js';
+import { smallestLabel, type ArrowStore, type ShownLabel } from './arrows.js';
 import {
   createGlyphMesh,
   setGlyphs,
@@ -16,16 +16,13 @@ import {
   withLineColours,
   type GlyphsKit,
 } from './board-glyphs.js';
+import { OVER_ALL } from './depth.js';
 import type { BrickFont } from './brick-font.js';
 import type { Rect } from './rect.js';
 import { writeGlyphs } from './text-glyphs.js';
-import { readable } from './text-layout.js';
 
 /** The selection's colour, #2563EB, a selected arrow's label drawn in it. */
 export const SELECTED_LABEL_COLOR = 0x2563eb;
-
-// The text sizes a label may have (TEXT_SIZES' indices)
-const SIZES = 4;
 
 /**
  * ArrowLabels
@@ -43,11 +40,17 @@ export class ArrowLabels {
   private font: BrickFont | undefined;
   private ink: Mesh<Geometry, Shader> | undefined;
   private selected: Mesh<Geometry, Shader> | undefined;
-  // What the glyphs were built for: the labels' edits, the sizes readable, the rectangle
+  // What the glyphs were built for: the labels' edits, the rectangle, and between which smallest
+  // sizes they stay the same (over the largest label left out, up to the smallest drawn)
   private builtEdits = -1;
-  private builtSizes = -1;
+  private builtOver = 0;
+  private builtUpTo = 0;
   private builtHidden: string | undefined;
   private built: Rect | undefined;
+  // The atlas pages the glyphs lie on, a bit a page, and how many pages had been emptied then
+  // (docs/specs/typography.md, glyph-pages.ts)
+  private pages = 0;
+  private emptied = 0;
   private origin = { x: 0, y: 0 };
   // The labels met, kept from one build to the next
   private readonly shown: ShownLabel[] = [];
@@ -94,12 +97,7 @@ export class ArrowLabels {
       return 0;
     }
 
-    let sizes = 0;
-
-    for (let size = 0; size < SIZES; size += 1) {
-      sizes |= readable(size, scale) ? 1 << size : 0;
-    }
-
+    const from = smallestLabel(scale);
     const built = this.built;
     const inside =
       built !== undefined &&
@@ -111,13 +109,16 @@ export class ArrowLabels {
     if (
       !inside ||
       arrows.labelEdits !== this.builtEdits ||
-      sizes !== this.builtSizes ||
-      hidden !== this.builtHidden
+      from <= this.builtOver ||
+      from > this.builtUpTo ||
+      hidden !== this.builtHidden ||
+      font.pages.stale(this.pages, this.emptied)
     ) {
       this.builtHidden = hidden;
-      this.build(arrows, rect, sizes, font);
+      this.build(arrows, rect, from, font);
     }
 
+    font.pages.touch(this.pages);
     this.layer.visible = this.drawn > 0;
     place(this.layer, this.origin.x, this.origin.y);
     return this.drawn;
@@ -128,9 +129,9 @@ export class ArrowLabels {
     this.layer.destroy({ children: true });
   }
 
-  // The glyphs of the labels readable within the rectangle and half its size around it, from the
+  // The glyphs of the labels readable (`from` units and over) within the rectangle and half its size around it, from the
   // corner of the chunk of its centre
-  private build(arrows: ArrowStore, rect: Rect, sizes: number, font: BrickFont): void {
+  private build(arrows: ArrowStore, rect: Rect, from: number, font: BrickFont): void {
     const width = rect.maxX - rect.minX;
     const height = rect.maxY - rect.minY;
     const around = {
@@ -141,7 +142,6 @@ export class ArrowLabels {
     };
     this.built = around;
     this.builtEdits = arrows.labelEdits;
-    this.builtSizes = sizes;
     this.origin = {
       x: Math.floor((rect.minX + width / 2) / CHUNK_SIZE) * CHUNK_SIZE,
       y: Math.floor((rect.minY + height / 2) / CHUNK_SIZE) * CHUNK_SIZE,
@@ -150,13 +150,20 @@ export class ArrowLabels {
     const selected: number[] = [];
     this.shown.length = 0;
     this.drawn = 0;
+    this.builtOver = arrows.largestLabel;
+    this.builtUpTo = Infinity;
 
-    if (sizes !== 0) {
-      arrows.labelsIn(around, this.shown);
+    if (from <= arrows.largestLabel) {
+      arrows.labelsIn(around, this.shown, from);
+      this.builtOver = arrows.largestHidden;
     }
 
-    for (const { key, label, selected: chosen } of this.shown) {
-      if ((sizes & (1 << label.textSize)) === 0 || key === this.builtHidden) {
+    font.pages.met = 0;
+
+    for (const { key, label, selected: chosen, clip } of this.shown) {
+      this.builtUpTo = Math.min(this.builtUpTo, label.layout.fontSize);
+
+      if (key === this.builtHidden) {
         continue;
       }
 
@@ -165,13 +172,19 @@ export class ArrowLabels {
         label.layout,
         label.x - this.origin.x,
         label.y - this.origin.y,
-        0,
+        // Over the bricks its arrow is over, as its line (arrowDepth)
+        label.order === undefined ? OVER_ALL : label.order + 0.25,
         font,
         label.color,
+        0,
+        undefined,
+        clip,
       );
       this.drawn += 1;
     }
 
+    this.pages = font.pages.met;
+    this.emptied = font.pages.emptied;
     this.ink = this.set(this.ink, this.inkKit, ink, font);
     this.selected = this.set(this.selected, this.selectedKit, selected, font);
   }
@@ -190,7 +203,7 @@ export class ArrowLabels {
     const data = new Float32Array(glyphs);
 
     if (!mesh) {
-      const made = createGlyphMesh(kit, font.atlas, data, false);
+      const made = createGlyphMesh(kit, font.atlas, data);
       this.layer.addChild(made);
       return made;
     }

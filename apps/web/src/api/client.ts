@@ -1,6 +1,6 @@
 // The client of the API: the only place of the front that calls it, or names its URLs.
 import { decodeArrowColumns, type ArrowColumns, type ArrowFields } from '@applied/contracts/arrow';
-import { ORDER_START } from '@applied/contracts/brick';
+import { hexOf, ORDER_START, parseHex } from '@applied/contracts/brick';
 import {
   parseArrowFields,
   parseFields,
@@ -9,6 +9,20 @@ import {
 } from '@applied/contracts/change';
 import type { Rect } from '../board/rect.js';
 import { parseNotebook, type Notebook } from './notebook.js';
+import {
+  parseArrowLines,
+  parseCases,
+  parseSections,
+  type ArrowLine,
+  type PageCase,
+  type VariableSection,
+} from './lines.js';
+import {
+  listedVariables,
+  readVariables,
+  type ListedVariables,
+  type Variable,
+} from './variables.js';
 
 declare global {
   interface Window {
@@ -87,6 +101,9 @@ export interface LiveArrowChange {
  * portals, pageThumbs (each whiteboard page's thumbnail, docs/specs/page-thumbs.md) and notebook
  */
 export interface BoardDescription {
+  /** The ETag the API gave it, sent back as it is to ask whether it changed: what it is made of is the
+   * API's alone. */
+  etag?: string;
   version: number;
   title: string;
   titleRev: number;
@@ -104,6 +121,21 @@ export interface BoardDescription {
   pageThumbs: PageThumb[];
   // The project's sections and pages (docs/specs/notebook.md); none from an older API
   notebook?: Notebook;
+  // The board's own colours, (id, 0xRRGGBBAA) (docs/specs/free-values.md); none from an older API
+  colours?: [number, number][];
+  // The project's variables (docs/specs/variables-and-prefabs.md); none from an older API
+  variables?: Variable[];
+  // The variables pages' sections (docs/specs/variables-pages.md); none from an older API
+  variableSections?: VariableSection[];
+  /** The arrows that carry a value and the variables pages' cases (docs/specs/formulas.md), none sent by
+   * a board without any. */
+  variableArrows?: ArrowLine[];
+  variableCases?: PageCase[];
+  /** Whether the blocks write their numbers with a comma (docs/specs/formulas-for-people.md, item 18). */
+  variableComma?: boolean;
+  // The prefabs' revision (docs/specs/variables-and-prefabs.md, step 3): the page reads its
+  // copies' links again when it moves; none from an older API
+  prefabRev?: number;
 }
 
 /**
@@ -125,7 +157,7 @@ export interface PageThumb {
  * Usage:  a frame made into a diagram, as the description lists it (docs/specs/portals.md): its
  * inside's id, its frame's brick id and box (in the units of the level holding it), its title and
  * fill, the inside holding it (0, the board), how many objects it holds (all levels below
- * counted), its contents' bounds in its region (null when empty), and its thumbnail's revision
+ * counted) and how many the page itself holds (absent from an older API), its contents' bounds in its region (null when empty), and its thumbnail's revision
  * and size (null until baked).
  */
 export interface PortalPlace {
@@ -139,6 +171,7 @@ export interface PortalPlace {
   fill: number;
   parent: number;
   count: number;
+  own?: number;
   bounds: Rect | null;
   thumb: { rev: number; width: number; height: number } | null;
 }
@@ -161,7 +194,13 @@ export async function fetchDescription(signal: AbortSignal): Promise<BoardDescri
     throw new Error(`GET /v1/board answered ${String(response.status)}`);
   }
 
-  return parseDescription(await response.json());
+  return tagged(response, parseDescription(await response.json()));
+}
+
+// A description with the ETag of the answer it came in
+function tagged(response: Response, board: BoardDescription | null): BoardDescription | null {
+  const etag = response.headers.get('ETag');
+  return board && etag !== null ? { ...board, etag } : board;
 }
 
 /**
@@ -171,15 +210,21 @@ export async function fetchDescription(signal: AbortSignal): Promise<BoardDescri
  * Returns: the board's description when it changed since `known` (null for no board),
  * undefined when it did not (304); throws as fetchDescription
  * Purpose: the poll of every open page (docs/specs/live-layer.md): one query on the API's side
- * and no body when nothing changed
+ * and no body when nothing changed; otherwise its variables by what differs from those the page has
  */
 export async function fetchDescriptionSince(
   known: BoardDescription,
   signal: AbortSignal,
 ): Promise<BoardDescription | null | undefined> {
+  const variables = known.etag === undefined ? undefined : listedVariables();
   const response = await fetch('/v1/board', {
     signal,
-    headers: { 'If-None-Match': etagOf(known) },
+    // Never kept by the browser: a page loaded later would be given what differs from this one's
+    cache: 'no-store',
+    headers: {
+      ...(known.etag === undefined ? {} : { 'If-None-Match': known.etag }),
+      ...(variables ? { 'X-Variables-Known': variables.stamp } : {}),
+    },
   });
 
   if (response.status === 304) {
@@ -190,18 +235,7 @@ export async function fetchDescriptionSince(
     throw new Error(`GET /v1/board answered ${String(response.status)}`);
   }
 
-  return parseDescription(await response.json());
-}
-
-/**
- * etagOf
- *
- * Args:    board: a description
- * Returns: the ETag the API gives it: its version, last change, last bake, preview's revision
- * and title's revision
- */
-export function etagOf(board: BoardDescription): string {
-  return `"${[board.version, board.seq, board.baked, board.preview.rev, board.titleRev].map(String).join('.')}"`;
+  return tagged(response, parseDescription(await response.json(), variables));
 }
 
 /**
@@ -263,18 +297,30 @@ export class ChangesRefused extends Error {
 /**
  * postChanges
  *
- * Args:    version: the board's the page changed; changes: the batch
+ * Args:    version: the board's the page changed; changes: the batch; parts: the parts of a prefab's
+ *          copies it creates, by reference, each with the original's brick it follows; links: the
+ *          bricks it creates that take another's links, each with that other
  * Returns: the batch's last change number and the created bricks' ids by reference; throws a
  * ChangesRefused when the API refuses it, another error when it cannot be reached
  */
 export async function postChanges(
   version: number,
   changes: BoardChange[],
+  parts?: Record<string, number>,
+  links?: Record<string, number>,
+  arrows?: Record<string, number>,
 ): Promise<{ seq: number; ids: Record<string, number> }> {
   const response = await fetch(`/v1/board/${String(version)}/changes`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ changes }),
+    // The bricks created as parts of a prefab's copies beside the changes, when there are some
+    // (docs/specs/variables-and-prefabs.md, step 3)
+    body: JSON.stringify({
+      changes,
+      ...(parts && { parts }),
+      ...(links && { links }),
+      ...(arrows && { arrows }),
+    }),
   });
 
   if (response.status >= 400 && response.status < 500) {
@@ -371,8 +417,13 @@ export function sharpUrl(version: number, inside: number, rev: number): string {
   return `/v1/board/${String(version)}/inside/${String(inside)}/${String(rev)}-sharp.png`;
 }
 
+/**
+ * previewUrl's `?v=2` sets the atlases seen through (docs/specs/page-settings.md) apart from the
+ * opaque ones of before, that a browser may hold for good under the same revision. index.html's
+ * bootstrap writes the same URL.
+ */
 export function previewUrl(version: number, rev: number): string {
-  return `/v1/board/${String(version)}/preview/${String(rev)}.png`;
+  return `/v1/board/${String(version)}/preview/${String(rev)}.png?v=2`;
 }
 
 /**
@@ -406,17 +457,17 @@ export async function fetchPreview(
     throw new Error(`GET ${url} answered ${String(response.status)}`);
   }
 
-  return createImageBitmap(await response.blob());
+  return createImageBitmap(await response.blob(), { premultiplyAlpha: 'premultiply' });
 }
 
 /**
  * parseDescription
  *
- * Args:    body: the JSON of GET /v1/board
+ * Args:    body: the JSON of GET /v1/board; known: the list of variables its request named, if any
  * Returns: the description, an empty board's too (count 0, its version given); null for
  * `{ count: 0 }` alone (no board); throws for any other shape
  */
-export function parseDescription(body: unknown): BoardDescription | null {
+export function parseDescription(body: unknown, known?: ListedVariables): BoardDescription | null {
   if (!isRecord(body)) {
     throw new Error('GET /v1/board answered a body of another shape.');
   }
@@ -493,6 +544,15 @@ export function parseDescription(body: unknown): BoardDescription | null {
 
   // An API older than the notebook sends none: the board is then its one page
   const notebook = parseNotebook(body['notebook']);
+  // An API older than the free colours sends none; a colour it cannot read is left out
+  const colours = parseColours(body['colours']);
+  const variables = readVariables(body, known);
+  const variableSections =
+    body['variableSections'] === undefined ? undefined : parseSections(body['variableSections']);
+  const variableArrows =
+    body['variableArrows'] === undefined ? undefined : parseArrowLines(body['variableArrows']);
+  const variableCases =
+    body['variableCases'] === undefined ? undefined : parseCases(body['variableCases']);
 
   return {
     ...body,
@@ -502,7 +562,59 @@ export function parseDescription(body: unknown): BoardDescription | null {
     portals,
     pageThumbs,
     notebook,
+    colours,
+    variables,
+    variableSections,
+    variableArrows,
+    variableCases,
   } as unknown as BoardDescription;
+}
+
+// The board's own colours as the description lists them: `[{ id, rgba: "#…" }]`
+function parseColours(value: unknown): [number, number][] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+
+  const colours: [number, number][] = [];
+
+  for (const entry of value) {
+    const rgba =
+      isRecord(entry) && typeof entry['rgba'] === 'string' ? parseHex(entry['rgba']) : undefined;
+
+    if (isRecord(entry) && isInteger(entry['id']) && rgba !== undefined) {
+      colours.push([entry['id'], rgba]);
+    }
+  }
+
+  return colours;
+}
+
+/**
+ * registerColour
+ *
+ * Args:    rgba: a colour, 0xRRGGBBAA
+ * Returns: the board's id for it, numbered by the server when it is new (POST /v1/board/colours)
+ * Purpose: a colour is the board's before a brick is painted with it (docs/specs/free-values.md)
+ */
+export async function registerColour(rgba: number): Promise<number> {
+  const response = await fetch('/v1/board/colours', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ rgba: hexOf(rgba) }),
+  });
+  const body: unknown = await response.json().catch(() => null);
+
+  if (!response.ok) {
+    const message = isRecord(body) && typeof body['message'] === 'string' ? body['message'] : '';
+    throw new Error(message || `POST /v1/board/colours answered ${String(response.status)}.`);
+  }
+
+  if (!isRecord(body) || !isInteger(body['id'])) {
+    throw new Error('POST /v1/board/colours answered a body of another shape.');
+  }
+
+  return body['id'];
 }
 
 // Whether a value is a portal as the description lists it (docs/specs/portals.md)
@@ -516,6 +628,7 @@ function isPortal(value: unknown): boolean {
   return (
     ['inside', 'frame', 'fill', 'parent', 'count'].every((field) => isInteger(value[field])) &&
     ['x', 'y', 'width', 'height'].every((field) => Number.isFinite(value[field])) &&
+    (value['own'] === undefined || isInteger(value['own'])) &&
     typeof value['title'] === 'string' &&
     (bounds === null ||
       (isRecord(bounds) &&

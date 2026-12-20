@@ -9,12 +9,17 @@ use applied_contracts::chunk::{decode_chunk, encode_chunk};
 use applied_contracts::fold::fold;
 use applied_contracts::graph::{GraphLink, arrange_graph};
 use applied_contracts::layout::{
-    LayoutBox, LayoutChild, place_children, read_order, slot_at, unpack_layout,
+    Flow, LayoutBox, LayoutChild, SizedChild, Spacing, hidden_places, hidden_slots, pack_layout,
+    place_children, place_sized, read_order, sizes_of, slot_at, unpack_layout, with_spacing,
+};
+use applied_contracts::layout_more::{
+    LayoutMore, Pin, PinnedSide, format_more, is_layout_more, parse_more, pin_side,
 };
 use applied_contracts::look::{LookBox, LookPoint, anchor_on, look_distance, outline};
 use applied_contracts::numbers::json_number;
 use applied_contracts::rich_text::{RichLine, parse_lines, rich_plain, write_lines};
 use applied_contracts::stroke::to_base64;
+use applied_contracts::style_more::{format_style, is_style_more, parse_style};
 use applied_contracts::title::parse_title;
 use serde_json::{Map, Value, json};
 
@@ -78,6 +83,24 @@ fn small(value: &Value) -> u8 {
 }
 
 #[test]
+fn reads_each_look_past_the_columns_as_recorded() {
+    for case in read("styles") {
+        let text = case["text"].as_str().unwrap();
+        assert_eq!(
+            is_style_more(text),
+            case["valid"].as_bool().unwrap(),
+            "{text}"
+        );
+        // A text refused says nothing; one of another order is written again in the one order
+        assert_eq!(
+            format_style(&parse_style(text)),
+            case["written"].as_str().unwrap(),
+            "{text}"
+        );
+    }
+}
+
+#[test]
 fn encodes_each_chunk_to_the_bytes_recorded() {
     for fixture in read("chunks") {
         let mut bricks = Bricks::default();
@@ -90,6 +113,8 @@ fn encodes_each_chunk_to_the_bytes_recorded() {
                 height: number(&row["height"]) as f32,
                 fill: small(&row["fill"]),
                 border: small(&row["border"]),
+                border_width: row["borderWidth"].as_f64().unwrap_or_default() as u8,
+                text_px: row["textPx"].as_f64().unwrap_or_default() as u8,
                 dashed: small(&row["dashed"]),
                 text_size: small(&row["textSize"]),
                 align: small(&row["align"]),
@@ -107,8 +132,24 @@ fn encodes_each_chunk_to_the_bytes_recorded() {
                 inside: number(&row["inside"]) as u32,
                 inside_scale: number(&row["insideScale"]) as f32,
                 layout: number(&row["layout"]) as u32,
-                look: row["look"].as_f64().unwrap_or_default() as u16,
+                look: row["look"].as_f64().unwrap_or_default() as u32,
                 rich: row["rich"].as_f64().unwrap_or_default() as u8,
+                // Only in the case of extras (docs/specs/figma-like-pocs.md)
+                font: row["font"].as_f64().unwrap_or_default() as u8,
+                line_height: row["lineHeight"].as_f64().unwrap_or_default() as u8,
+                shadow: row["shadow"].as_f64().unwrap_or_default() as u32,
+                sizing: row["sizing"].as_f64().unwrap_or_default() as u8,
+                image_fit: row["imageFit"].as_f64().unwrap_or_default() as u8,
+                // Only in the case of borders' colours (docs/specs/stroke-colour.md)
+                stroke_color: row["strokeColor"].as_u64().map(|color| color as u8),
+                // Only in the case of children (docs/specs/layouts-without-limits.md)
+                parent: row["parent"].as_u64().unwrap_or_default() as u32,
+                absolute: row["absolute"].as_u64().unwrap_or_default() as u8,
+                clip: row["clip"].as_u64().unwrap_or_default() as u8,
+                layout_more: row["layoutMore"].as_str().unwrap_or_default().to_owned(),
+                hidden: row["hidden"].as_u64().unwrap_or_default() as u8,
+                name: row["name"].as_str().unwrap_or_default().to_owned(),
+                style_more: row["styleMore"].as_str().unwrap_or_default().to_owned(),
             });
         }
 
@@ -128,12 +169,39 @@ fn encodes_each_chunk_to_the_bytes_recorded() {
             "{}",
             fixture["name"]
         );
+        let decoded = decode_chunk(&bytes).unwrap();
+        assert_eq!(decoded.ids, ids, "{}", fixture["name"]);
+        // The borders' own widths read back (docs/specs/free-values.md)
         assert_eq!(
-            decode_chunk(&bytes).unwrap().ids,
-            ids,
+            decoded.bricks.border_width, bricks.border_width,
             "{}",
             fixture["name"]
         );
+        // The texts' own sizes read back (docs/specs/free-values.md)
+        assert_eq!(
+            decoded.bricks.text_px, bricks.text_px,
+            "{}",
+            fixture["name"]
+        );
+        // The POCs' values, the dots and the pictures filling boxes read back
+        // (docs/specs/figma-like-pocs.md)
+        let name = &fixture["name"];
+        assert_eq!(decoded.bricks.dashed, bricks.dashed, "{name}");
+        assert_eq!(decoded.bricks.font, bricks.font, "{name}");
+        assert_eq!(decoded.bricks.line_height, bricks.line_height, "{name}");
+        assert_eq!(decoded.bricks.shadow, bricks.shadow, "{name}");
+        assert_eq!(decoded.bricks.sizing, bricks.sizing, "{name}");
+        assert_eq!(decoded.bricks.image_fit, bricks.image_fit, "{name}");
+        assert_eq!(decoded.bricks.stroke_color, bricks.stroke_color, "{name}");
+        assert_eq!(decoded.bricks.parent, bricks.parent, "{name}");
+        assert_eq!(decoded.bricks.absolute, bricks.absolute, "{name}");
+        assert_eq!(decoded.bricks.clip, bricks.clip, "{name}");
+        assert_eq!(decoded.bricks.layout_more, bricks.layout_more, "{name}");
+        assert_eq!(decoded.bricks.style_more, bricks.style_more, "{name}");
+        assert_eq!(decoded.bricks.hidden, bricks.hidden, "{name}");
+        assert_eq!(decoded.bricks.name, bricks.name, "{name}");
+        assert_eq!(decoded.bricks.color, bricks.color, "{name}");
+        assert_eq!(decoded.bricks.image, bricks.image, "{name}");
     }
 }
 
@@ -183,6 +251,15 @@ fn encodes_each_arrows_snapshot_to_the_bytes_recorded() {
                 color: small(&arrow["color"]),
                 groups: ids_of(&arrow["groups"]),
                 locked: arrow["locked"].as_bool().unwrap(),
+                // Left out for today's look (docs/specs/figma-like-pocs.md)
+                line_width: arrow["lineWidth"].as_f64().unwrap_or_default() as u8,
+                text_px: arrow["textPx"].as_f64().unwrap_or_default() as u8,
+                line_height: arrow["lineHeight"].as_f64().unwrap_or_default() as u8,
+                dotted: arrow["dotted"].as_bool().unwrap_or(false),
+                // Left out for an arrow over every brick (docs/specs/layouts-without-limits.md)
+                order: arrow["order"].as_u64().map(|order| order as u32),
+                hidden: arrow["hidden"].as_bool().unwrap_or_default(),
+                name: arrow["name"].as_str().unwrap_or_default().to_owned(),
             })
             .collect();
 
@@ -262,6 +339,54 @@ fn change_json(change: &BoardChange) -> Value {
             if let Some(rich) = brick.rich {
                 fields.insert("rich".into(), json!(rich));
             }
+            // A border's own width only when it has one (docs/specs/free-values.md)
+            if brick.border_width != 0 {
+                fields.insert("borderWidth".into(), json!(brick.border_width));
+            }
+            // A text's own size only when it has one
+            if brick.text_px != 0 {
+                fields.insert("textPx".into(), json!(brick.text_px));
+            }
+            // The POCs' values only when they are not today's (docs/specs/figma-like-pocs.md)
+            for (name, value) in [
+                ("font", u32::from(brick.font)),
+                ("lineHeight", u32::from(brick.line_height)),
+                ("shadow", brick.shadow),
+                ("sizing", u32::from(brick.sizing)),
+                ("imageFit", u32::from(brick.image_fit)),
+            ] {
+                if value != 0 {
+                    fields.insert(name.into(), json!(value));
+                }
+            }
+            if brick.dotted {
+                fields.insert("dotted".into(), json!(true));
+            }
+            if let Some(color) = brick.stroke_color {
+                fields.insert("strokeColor".into(), json!(color));
+            }
+            // The parent and the absolute flag only for a child (docs/specs/layouts-without-limits.md)
+            if brick.parent != BrickRef::None {
+                fields.insert("parent".into(), brick_json(&brick.parent));
+            }
+            if brick.absolute {
+                fields.insert("absolute".into(), json!(true));
+            }
+            if brick.clip {
+                fields.insert("clip".into(), json!(true));
+            }
+            if !brick.layout_more.is_empty() {
+                fields.insert("layoutMore".into(), json!(brick.layout_more));
+            }
+            if brick.hidden {
+                fields.insert("hidden".into(), json!(true));
+            }
+            if !brick.name.is_empty() {
+                fields.insert("name".into(), json!(brick.name));
+            }
+            if !brick.style_more.is_empty() {
+                fields.insert("styleMore".into(), json!(brick.style_more));
+            }
             Value::Object(change)
         })
         .unwrap(),
@@ -290,6 +415,8 @@ fn change_json(change: &BoardChange) -> Value {
                 fields.points.as_deref().map(|v| json!(to_base64(v))),
             );
             put("order", fields.order.map(|v| json!(v)));
+            put("hidden", fields.hidden.map(|v| json!(v)));
+            put("name", fields.name.as_ref().map(|v| json!(v)));
             put("groups", fields.groups.as_ref().map(|v| json!(v)));
             put("angle", fields.angle.map(json_number));
             put("locked", fields.locked.map(|v| json!(v)));
@@ -302,6 +429,22 @@ fn change_json(change: &BoardChange) -> Value {
             put("layout", fields.layout.map(|v| json!(v)));
             put("look", fields.look.map(|v| json!(v)));
             put("rich", fields.rich.map(|v| json!(v)));
+            put("borderWidth", fields.border_width.map(|v| json!(v)));
+            put("textPx", fields.text_px.map(|v| json!(v)));
+            put("font", fields.font.map(|v| json!(v)));
+            put("lineHeight", fields.line_height.map(|v| json!(v)));
+            put("shadow", fields.shadow.map(|v| json!(v)));
+            put("sizing", fields.sizing.map(|v| json!(v)));
+            put("imageFit", fields.image_fit.map(|v| json!(v)));
+            put("dotted", fields.dotted.map(|v| json!(v)));
+            put("strokeColor", fields.stroke_color.map(|v| json!(v)));
+            put("parent", fields.parent.as_ref().map(brick_json));
+            put("absolute", fields.absolute.map(|v| json!(v)));
+            put("clip", fields.clip.map(|v| json!(v)));
+            put("layoutMore", fields.layout_more.as_ref().map(|v| json!(v)));
+            put("hidden", fields.hidden.map(|v| json!(v)));
+            put("name", fields.name.as_ref().map(|v| json!(v)));
+            put("styleMore", fields.style_more.as_ref().map(|v| json!(v)));
 
             json!({ "op": "update", "id": id, "fields": patch })
         }
@@ -319,7 +462,36 @@ fn change_json(change: &BoardChange) -> Value {
                 "groups": arrow.groups,
                 "locked": arrow.locked,
             },
-        }),
+        })
+        .as_object()
+        .cloned()
+        .map(|mut change| {
+            // The POCs' values only when they are not today's (docs/specs/figma-like-pocs.md)
+            let fields = change["arrow"].as_object_mut().unwrap();
+            for (name, value) in [
+                ("lineWidth", arrow.line_width),
+                ("textPx", arrow.text_px),
+                ("lineHeight", arrow.line_height),
+            ] {
+                if value != 0 {
+                    fields.insert(name.into(), json!(value));
+                }
+            }
+            if arrow.dotted {
+                fields.insert("dotted".into(), json!(true));
+            }
+            if let Some(order) = arrow.order {
+                fields.insert("order".into(), json!(order));
+            }
+            if arrow.hidden {
+                fields.insert("hidden".into(), json!(true));
+            }
+            if !arrow.name.is_empty() {
+                fields.insert("name".into(), json!(arrow.name));
+            }
+            Value::Object(change)
+        })
+        .unwrap(),
         BoardChange::UpdateArrow { id, fields } => {
             let mut patch = Map::new();
             let mut put = |name: &str, value: Option<Value>| {
@@ -341,6 +513,13 @@ fn change_json(change: &BoardChange) -> Value {
             put("color", fields.color.map(|v| json!(v)));
             put("groups", fields.groups.as_ref().map(|v| json!(v)));
             put("locked", fields.locked.map(|v| json!(v)));
+            put("lineWidth", fields.line_width.map(|v| json!(v)));
+            put("textPx", fields.text_px.map(|v| json!(v)));
+            put("lineHeight", fields.line_height.map(|v| json!(v)));
+            put("dotted", fields.dotted.map(|v| json!(v)));
+            put("order", fields.order.map(|v| json!(v)));
+            put("hidden", fields.hidden.map(|v| json!(v)));
+            put("name", fields.name.as_ref().map(|v| json!(v)));
 
             json!({ "op": "update", "kind": "arrow", "id": id, "fields": patch })
         }
@@ -385,6 +564,11 @@ fn box_of(value: &Value) -> LayoutBox {
     }
 }
 
+// What a layout or a child says past its number, none for a case without
+fn more_of(value: &Value) -> LayoutMore {
+    parse_more(value["more"].as_str().unwrap_or(""))
+}
+
 fn boxes_of(value: &Value) -> Vec<LayoutBox> {
     value.as_array().unwrap().iter().map(box_of).collect()
 }
@@ -410,11 +594,37 @@ fn places_each_layout_reads_each_order_and_finds_each_slot_as_recorded() {
                 border: number(&child["border"]),
             })
             .collect();
-        let placed = place_children(
-            box_of(&case["frame"]),
-            unpack_layout(number(&case["layout"]) as u32),
-            &children,
-        );
+        // A brick's sizes as it stores them, none for a case without (docs/specs/frame-sizing.md)
+        let sizes = |of: &Value| {
+            sizes_of(
+                of["sizing"].as_u64().unwrap_or(0) as u8,
+                of["handSized"].as_bool().unwrap_or(false),
+            )
+        };
+        let sized: Vec<SizedChild> = case["children"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(&children)
+            .map(|(value, &child)| SizedChild {
+                child,
+                sizes: sizes(value),
+                least: value["least"]
+                    .as_object()
+                    .map(|least| (number(&least["width"]), number(&least["height"]))),
+                more: more_of(value),
+            })
+            .collect();
+        let frame = box_of(&case["frame"]);
+        let layout = unpack_layout(number(&case["layout"]) as u32);
+        let placed = place_sized(frame, sizes(case), layout, &more_of(case), &sized);
+
+        if sizes(case).is_none()
+            && case["more"].is_null()
+            && sized.iter().all(|one| one.sizes.is_none())
+        {
+            assert_eq!(place_children(frame, layout, &children), placed);
+        }
 
         assert_eq!(
             placed.frame,
@@ -444,7 +654,90 @@ fn places_each_layout_reads_each_order_and_finds_each_slot_as_recorded() {
             .map(|i| number(i) as usize)
             .collect();
 
-        assert_eq!(read_order(number(&case["mode"]) as u32, &boxes), order);
+        let flow = case["flow"]
+            .as_object()
+            .map(|flow| Flow {
+                wraps: flow["wraps"].as_bool().unwrap(),
+                spans: flow["spans"].as_bool().unwrap(),
+                overlap: number(&flow["overlap"]),
+            })
+            .unwrap_or_default();
+
+        assert_eq!(
+            read_order(number(&case["mode"]) as u32, &boxes, flow),
+            order
+        );
+    }
+
+    for case in layouts["spacings"].as_array().unwrap() {
+        let spacing = &case["spacing"];
+        let (layout, more) = with_spacing(
+            unpack_layout(number(&case["layout"]) as u32),
+            more_of(case),
+            Spacing {
+                gap: spacing["gap"].as_f64(),
+                padding: spacing["padding"]
+                    .as_array()
+                    .map(|sides| std::array::from_fn(|i| number(&sides[i]))),
+                columns: spacing["columns"].as_f64(),
+            },
+        );
+
+        assert_eq!(
+            (f64::from(pack_layout(layout)), json!(format_more(&more))),
+            (
+                number(&case["spaced"]["layout"]),
+                case["spaced"]["more"].clone()
+            ),
+            "{case}"
+        );
+    }
+
+    for case in layouts["mores"].as_array().unwrap() {
+        let text = case["text"].as_str().unwrap();
+        assert_eq!(
+            is_layout_more(text),
+            case["valid"].as_bool().unwrap(),
+            "{text}"
+        );
+    }
+
+    for case in layouts["hiddens"].as_array().unwrap() {
+        let mode = number(&case["mode"]) as u32;
+        let shown = boxes_of(&case["shown"]);
+        let hidden: Vec<(f64, f64)> = case["hidden"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|place| (number(&place["x"]), number(&place["y"])))
+            .collect();
+
+        assert_eq!(json!(hidden_slots(mode, &shown, &hidden)), case["slots"]);
+
+        if let Some(places) = case["places"].as_array() {
+            let slots: Vec<usize> = places.iter().map(|slot| number(slot) as usize).collect();
+            assert_eq!(
+                hidden_places(mode, &slots, &shown, &box_of(&case["frame"])),
+                hidden
+            );
+        }
+    }
+
+    for case in layouts["pins"].as_array().unwrap() {
+        let placed = pin_side(
+            Pin::named(case["pin"].as_str().unwrap()).unwrap(),
+            number(&case["at"]),
+            number(&case["side"]),
+            number(&case["was"]),
+            number(&case["now"]),
+            PinnedSide {
+                own: case["own"].as_f64(),
+                least: number(&case["least"]),
+                most: number(&case["most"]),
+            },
+        );
+        let gives = (number(&case["gives"][0]), number(&case["gives"][1]));
+        assert_eq!(placed, gives, "{case}");
     }
 
     for case in layouts["slots"].as_array().unwrap() {
@@ -481,6 +774,7 @@ fn arranges_each_graph_as_recorded() {
             unpack_layout(number(&case["layout"]) as u32),
             &boxes_of(&case["children"]),
             &links,
+            &more_of(&case),
         );
         let sides: Vec<(u8, u8)> = case["placed"]["sides"]
             .as_array()
@@ -554,7 +848,7 @@ fn gives_each_looks_outline_distances_and_anchors_as_recorded() {
             width: number(&case["box"]["width"]),
             height: number(&case["box"]["height"]),
         };
-        let look = number(&case["look"]) as u16;
+        let look = number(&case["look"]) as u32;
         let shape = outline(look_box, look);
         assert_points(&shape.points, &case["outline"]["points"], name);
         assert_points(&shape.inner, &case["outline"]["inner"], name);
@@ -590,9 +884,12 @@ fn rich_lines(value: &Value) -> Vec<RichLine> {
         .map(|line| RichLine {
             kind: small(&line["kind"]),
             bold: line["bold"].as_bool().unwrap(),
+            underline: line["underline"].as_bool().unwrap(),
+            strike: line["strike"].as_bool().unwrap(),
             italic: line["italic"].as_bool().unwrap(),
             mono: line["mono"].as_bool().unwrap(),
             text: line["text"].as_str().unwrap().to_owned(),
+            set: line["set"].as_str().unwrap_or_default().to_owned(),
         })
         .collect()
 }

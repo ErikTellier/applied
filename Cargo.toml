@@ -1,10 +1,11 @@
 # The Rust workspace (docs/specs/tauri-rust-sqlite.md): the formats the server writes
-# (crates/applied-contracts), the server itself on SQLite (crates/applied-server), and the desktop
-# app that carries it (apps/desktop/src-tauri).
+# (crates/applied-contracts), the formulas' engine (crates/applied-formulas), the server itself on
+# SQLite (crates/applied-server), and the desktop app that carries it (apps/desktop/src-tauri).
 [workspace]
 resolver = "3"
 members = [
   "crates/applied-contracts",
+  "crates/applied-formulas",
   "crates/applied-server",
   "apps/desktop/src-tauri",
 ]

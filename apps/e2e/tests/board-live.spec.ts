@@ -40,6 +40,9 @@ const OTHER_PAGE_MS = 3_000;
 // The text the moved brick takes
 const NEW_TEXT = 'Déplacée';
 
+// The selection's frame (apps/web/src/board/selection-overlay.ts)
+const SELECTED_COLOR = 0x2563eb;
+
 interface Brick {
   id: number;
   x: number;
@@ -254,6 +257,9 @@ test('draws a brick moved, restyled and retexted at the next frame, on every pag
   });
 
   try {
+    // Its pointer on the brick: the halo must not stay where the brick was
+    const over = onScreen(otherScreen, brick.x + brick.width / 2, brick.y + brick.height / 2);
+    await other.mouse.move(over.x, over.y);
     const arrivedAt = await watchArrival(other);
     const changedAt = Date.now();
     const live = await applyChanges(page, [
@@ -293,6 +299,62 @@ test('draws a brick moved, restyled and retexted at the next frame, on every pag
         fields: { x: brick.x, y: brick.y, fill: brick.fill, text: brick.text },
       },
     ]);
+    await savedChanges(page);
+    await context.close();
+  }
+});
+
+test('keeps the frame of a brick selected on it when another page moves it', async ({
+  page,
+  browser,
+}) => {
+  const { brick, to } = await brickToMove();
+  const middle = {
+    x: (Math.min(brick.x, to.x) + Math.max(brick.x, to.x) + brick.width) / 2,
+    y: (Math.min(brick.y, to.y) + Math.max(brick.y, to.y) + brick.height) / 2,
+  };
+  const context = await browser.newContext({
+    baseURL: E2E.baseUrl,
+    viewport: page.viewportSize(),
+  });
+  const other = await context.newPage();
+  const screen = await viewAt(other, middle.x, middle.y);
+  await viewAt(page, middle.x, middle.y);
+
+  // Whether the selection's blue is drawn along the left side of a brick at this place
+  const framed = async (place: Place): Promise<boolean> => {
+    const corner = onScreen(screen, place.x, place.y);
+    const height = Math.round(brick.height * screen.view.scale);
+    const clip = {
+      x: Math.round(corner.x) - MARGIN_PX,
+      y: Math.round(corner.y),
+      width: 12,
+      height,
+    };
+    const pixel = await pixelsOf(other, clip);
+    let rows = 0;
+
+    for (let y = 20; y < height - 20; y++) {
+      rows += Array.from({ length: 12 }, (_, x) => x).some(
+        (x) => distance(pixel(x, y), rgb(SELECTED_COLOR)) <= 2 * TOLERANCE,
+      )
+        ? 1
+        : 0;
+    }
+
+    return rows > (height - 40) / 2;
+  };
+
+  try {
+    const at = onScreen(screen, brick.x + brick.width / 2, brick.y + brick.height / 2);
+    await other.mouse.click(at.x, at.y);
+    await expect.poll(() => framed(brick)).toBe(true);
+    await other.mouse.move(screen.size.x + 5, screen.size.y + 5);
+    await applyChanges(page, [{ op: 'update', id: brick.id, fields: { x: to.x, y: to.y } }]);
+    await expect.poll(() => framed(to)).toBe(true);
+    expect(await framed(brick)).toBe(false);
+  } finally {
+    await applyChanges(page, [{ op: 'update', id: brick.id, fields: { x: brick.x, y: brick.y } }]);
     await savedChanges(page);
     await context.close();
   }

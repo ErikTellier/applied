@@ -8,9 +8,11 @@
 // pixel from the distance across it, the strip being widened by a pixel each side for it; a vertex
 // whose kind is KIND_HIDDEN (its stroke drawn by the live layer) is put out of the clip space.
 import { Buffer, BufferUsage, Geometry, GlProgram, Mesh, Shader, State } from 'pixi.js';
+import { clippedFragment, clippedVertex, clipResources } from './clips-glsl.js';
 import { DEPTH_GLSL } from './depth.js';
-import { PALETTES_GLSL } from './palette-glsl.js';
+import { boardPaints, PALETTES_GLSL } from './palette-glsl.js';
 import {
+  CLIP_OFFSET,
   HALF_STEPS,
   INFO_OFFSET,
   KIND_HIDDEN,
@@ -21,7 +23,7 @@ import {
 
 // The vertex shader: the strip's vertex moved off its line's centre by its half width and a pixel,
 // along its normal (stored halved, so a miter fits), on its side
-const VERTEX = /* glsl */ `#version 300 es
+const VERTEX = clippedVertex(/* glsl */ `#version 300 es
 in vec2 aCentre;
 in vec2 aNormal;
 in vec4 aInfo;
@@ -52,7 +54,7 @@ void main() {
   vec2 corner = aCentre + aNormal * 2.0 * side * (halfWidth + pixel);
   gl_Position = vec4(
     (uProjectionMatrix * model * vec3(corner, 1.0)).xy,
-    brickDepth(depthRank(aRank, false)),
+    brickDepth(aRank),
     1.0
   );
 
@@ -65,15 +67,15 @@ void main() {
   vAcross = side * (halfWidth + pixel);
   vHalf = halfWidth;
   vScale = scale;
-  vec3 ink = COLORS[int(aInfo.r * 255.0 + 0.5) & 7];
+  vec3 ink = paintAt(COLOR_ROW, int(aInfo.r * 255.0 + 0.5)).rgb;
   float alpha = kind == 1 ? HIGHLIGHTER_ALPHA : 1.0;
   vInk = vec4(ink * alpha, alpha);
 }
-`;
+`);
 
 // The fragment shader: the share of the pixel within the line, its colour premultiplied; outside
 // it, nothing (no depth written either)
-const FRAGMENT = /* glsl */ `#version 300 es
+const FRAGMENT = clippedFragment(/* glsl */ `#version 300 es
 in float vAcross;
 flat in float vHalf;
 flat in float vScale;
@@ -93,7 +95,7 @@ void main() {
 
   finalColor = vInk * coverage;
 }
-`;
+`);
 
 /**
  * StrokesKit
@@ -149,10 +151,14 @@ export function createStrokeMesh(
       aNormal: attribute('snorm16x2', NORMAL_OFFSET),
       aInfo: attribute('unorm8x4', INFO_OFFSET),
       aRank: attribute('float32', RANK_OFFSET),
+      aClip: attribute('float32', CLIP_OFFSET),
     },
     topology: 'triangle-strip',
   });
-  const shader = new Shader({ glProgram: kit.program });
+  const shader = new Shader({
+    glProgram: kit.program,
+    resources: { uPalette: boardPaints.source, ...clipResources() },
+  });
   // A pen's line hides what lies behind it, as a brick does; a highlighter's is seen through
   const state = State.for2d();
   state.depthTest = true;

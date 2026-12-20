@@ -5,7 +5,7 @@
 
 mod common;
 
-use applied_contracts::brick::{Brick, Bricks, SHAPE_ELLIPSE, SHAPE_FRAME, inside_origin};
+use applied_contracts::brick::{Brick, Bricks, SHAPE_CARD, SHAPE_ELLIPSE, inside_origin};
 use applied_contracts::chunk::decode_chunk;
 use applied_contracts::look::{CORNERS_PILL, CORNERS_SQUARE, Look, pack_look};
 use applied_server::png::decode_png;
@@ -30,7 +30,7 @@ fn stored_look(board: &TempBoard, id: i64) -> i64 {
         .expect("a look")
 }
 
-fn look(corners: u16, slant: u16, points: u16, opacity: u16) -> u16 {
+fn look(corners: u16, slant: u16, points: u16, opacity: u16) -> u32 {
     pack_look(Look {
         corners,
         slant,
@@ -40,7 +40,7 @@ fn look(corners: u16, slant: u16, points: u16, opacity: u16) -> u16 {
 }
 
 // A brick of the shape given with the look given, as a batch carries it
-fn shaped(shape: u8, settings: u16) -> Value {
+fn shaped(shape: u8, settings: u32) -> Value {
     let mut brick = plain(100, 200);
     brick["shape"] = json!(shape);
     brick["look"] = json!(settings);
@@ -59,17 +59,12 @@ fn keeps_a_look_sends_it_live_bakes_it_and_refuses_one_a_shape_cannot_have() {
         let version = version_of(&board).to_string();
 
         // Refused with the contracts' messages: corners on an ellipse, an opacity on a free text,
-        // a value past 9 bits, a sixth slant, a rectangle under 8 a side, a diamond under 40
+        // a value past 9 bits, a sixth slant
         let mut free = plain(100, 200);
         free["shape"] = json!(4);
         free["fill"] = json!(0);
         free["border"] = json!(0);
         free["look"] = json!(look(0, 0, 0, 1));
-        let mut narrow = plain(100, 200);
-        narrow["width"] = json!(7);
-        let mut diamond = plain(100, 200);
-        diamond["shape"] = json!(3);
-        diamond["width"] = json!(8);
 
         for (brick, message) in [
             (
@@ -79,8 +74,6 @@ fn keeps_a_look_sends_it_live_bakes_it_and_refuses_one_a_shape_cannot_have() {
             (free, "this shape has no fill opacity"),
             (shaped(0, 1 << 9), "not a look"),
             (shaped(0, 5 << 2), "not a look"),
-            (narrow, "a rectangle or an ellipse is 8 a side at least"),
-            (diamond, "a side under 16 is for a stroke alone"),
         ] {
             let refused = post_changes(
                 &app,
@@ -245,7 +238,7 @@ fn draws_a_parallelogram_to_its_outline_in_a_portals_thumbnail() {
         y: 0.0,
         width: 800.0,
         height: 600.0,
-        shape: SHAPE_FRAME,
+        shape: SHAPE_CARD,
         text: "Input".into(),
         text_size: 1,
         inside: 1,

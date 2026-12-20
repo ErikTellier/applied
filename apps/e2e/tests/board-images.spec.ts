@@ -103,12 +103,13 @@ test('pastes, resizes in proportion, names, downloads and keeps a picture; drops
     await expect.poll(async () => distance(await colourAt(page, left), RED)).toBeLessThan(40);
     expect(distance(await colourAt(page, right), BLUE)).toBeLessThan(40);
 
-    // Named in Original proportions' tooltip, with its size in pixels (selection-tab.md, item 4)
+    // Named in its File section, with its size in pixels; Original proportions in its Layout
+    // (inspector-figma.md)
     const inspector = page.getByRole('complementary', { name: 'Inspector' });
-    await expect(inspector.getByRole('button', { name: 'Original proportions' })).toHaveAttribute(
-      'title',
+    await expect(inspector.getByRole('region', { name: 'File' })).toHaveText(
       /halves\.png · 400 × 200 px/,
     );
+    await expect(inspector.getByRole('button', { name: 'Original proportions' })).toBeVisible();
 
     // Download: the file as it was added, under its name
     const downloading = page.waitForEvent('download');

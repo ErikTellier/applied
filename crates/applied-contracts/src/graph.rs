@@ -13,9 +13,11 @@
 use std::f64::consts::PI;
 
 use crate::arrow::{MAX_BENDS, ROUTE_ELBOW, ROUTE_STRAIGHT, SIDE_E, SIDE_N, SIDE_S, SIDE_W};
+use crate::brick::MIN_SIDE;
 use crate::layout::{
-    DIRECTION_RIGHT, GRAPH_GAPS, LAYOUT_LAYERS, LAYOUT_PADDINGS, LAYOUT_RADIAL, Layout, LayoutBox,
+    DIRECTION_RIGHT, LAYOUT_LAYERS, LAYOUT_RADIAL, Layout, LayoutBox, gap_of, paddings_of,
 };
+use crate::layout_more::LayoutMore;
 
 /// GraphLink
 ///
@@ -40,7 +42,7 @@ pub struct GraphPlaced {
 }
 
 // The smallest side a layout gives its frame, in board units: a brick's
-const MIN_FRAME_SIDE: f64 = 40.0;
+const MIN_FRAME_SIDE: f64 = MIN_SIDE;
 
 // How far apart a Tree's levels and the Layers' layers are, in gaps
 const LEVEL_GAPS: f64 = 1.5;
@@ -73,8 +75,9 @@ struct Point {
 ///
 /// Args:    frame: the frame's box; layout: its layout, a graph mode; children: the children's
 ///          boxes, in their reading order; links: the arrows between them, a link to itself or out
-///          of range ignored
-/// Returns: the frame's box, its corner kept and fitted to its children both ways (MIN_BRICK_SIDE
+///          of range ignored; more: what its layout says past its number: its gap, its paddings,
+///          its bounds
+/// Returns: the frame's box, its corner kept and fitted to its children both ways (MIN_SIDE
 /// at least), each child's box, each link's sides and its bends; every value rounded to 1/32 unit
 /// Purpose: the one rule of the graph layouts (docs/specs/auto-layout.md, items 2 to 8, and
 /// docs/specs/layers-long-edges.md)
@@ -83,16 +86,11 @@ pub fn arrange_graph(
     layout: Layout,
     children: &[LayoutBox],
     links: &[GraphLink],
+    more: &LayoutMore,
 ) -> GraphPlaced {
     let count = children.len();
-    let gap = GRAPH_GAPS
-        .get(layout.gap as usize)
-        .copied()
-        .unwrap_or(GRAPH_GAPS[0]);
-    let padding = LAYOUT_PADDINGS
-        .get(layout.padding as usize)
-        .copied()
-        .unwrap_or(0.0);
+    let gap = gap_of(layout, more);
+    let pads = paddings_of(layout, more);
     let valid: Vec<GraphLink> = links
         .iter()
         .copied()
@@ -172,8 +170,8 @@ pub fn arrange_graph(
     }
 
     // Moved to the frame's inside, its corner kept
-    let dx = frame.x + padding - min_x;
-    let dy = frame.y + padding - min_y;
+    let dx = frame.x + pads.left - min_x;
+    let dy = frame.y + pads.top - min_y;
     let boxes = children
         .iter()
         .zip(&centres)
@@ -191,8 +189,8 @@ pub fn arrange_graph(
         frame: round_box(LayoutBox {
             x: frame.x,
             y: frame.y,
-            width: MIN_FRAME_SIDE.max(max_x - min_x + padding * 2.0),
-            height: MIN_FRAME_SIDE.max(max_y - min_y + padding * 2.0),
+            width: more.bound_width(MIN_FRAME_SIDE.max(max_x - min_x + (pads.left + pads.right))),
+            height: more.bound_height(MIN_FRAME_SIDE.max(max_y - min_y + (pads.top + pads.bottom))),
         }),
         children: boxes,
         sides: links
@@ -997,6 +995,7 @@ mod tests {
             layout(LAYOUT_TREE, 0),
             &boxes(4),
             &links(&[(0, 1), (0, 2), (1, 3)]),
+            &LayoutMore::default(),
         );
         let c = centres(&placed);
         let (root, left, right, leaf) = (c[0], c[1], c[2], c[3]);
@@ -1027,6 +1026,7 @@ mod tests {
             layout(LAYOUT_TREE, DIRECTION_RIGHT),
             &boxes(5),
             &links(&[(0, 1), (2, 3)]),
+            &LayoutMore::default(),
         );
         let c = centres(&placed);
         let (a, b, cc, d, lone) = (c[0], c[1], c[2], c[3], c[4]);
@@ -1048,6 +1048,7 @@ mod tests {
             layout(LAYOUT_TREE, 0),
             &boxes(3),
             &links(&[(0, 1), (1, 2), (2, 0)]),
+            &LayoutMore::default(),
         );
         let ys: Vec<f64> = centres(&placed).iter().map(|c| c.1).collect();
 
@@ -1063,6 +1064,7 @@ mod tests {
             layout(LAYOUT_LAYERS, DIRECTION_RIGHT),
             &boxes(3),
             &links(&[(0, 1), (1, 2), (0, 2), (2, 1)]),
+            &LayoutMore::default(),
         );
         let xs: Vec<f64> = centres(&placed).iter().map(|c| c.0).collect();
 
@@ -1078,6 +1080,7 @@ mod tests {
             layout(LAYOUT_LAYERS, 0),
             &boxes(4),
             &links(&[(0, 3), (1, 2)]),
+            &LayoutMore::default(),
         );
         let c = centres(&placed);
 
@@ -1092,6 +1095,7 @@ mod tests {
             layout(LAYOUT_RADIAL, 0),
             &boxes(5),
             &links(&[(0, 1), (0, 2), (0, 3), (0, 4)]),
+            &LayoutMore::default(),
         );
         let c = centres(&placed);
         let radii: Vec<f64> = c[1..]
@@ -1113,7 +1117,13 @@ mod tests {
     #[test]
     fn radial_leaves_a_graph_it_placed_where_it_is_whatever_the_order_its_children_are_read_in() {
         let pairs = [(0, 1), (0, 2), (0, 3), (0, 4), (1, 5), (1, 6)];
-        let first = arrange_graph(FRAME, layout(LAYOUT_RADIAL, 0), &boxes(7), &links(&pairs));
+        let first = arrange_graph(
+            FRAME,
+            layout(LAYOUT_RADIAL, 0),
+            &boxes(7),
+            &links(&pairs),
+            &LayoutMore::default(),
+        );
         // Read again in another order, as the page reads the placed bricks top to bottom
         let order = [3, 0, 6, 2, 5, 1, 4];
         let place = |i: usize| order.iter().position(|&k| k == i).unwrap_or(0);
@@ -1122,6 +1132,7 @@ mod tests {
             layout(LAYOUT_RADIAL, 0),
             &order.map(|i| first.children[i]),
             &links(&pairs.map(|(from, to)| (place(from), place(to)))),
+            &LayoutMore::default(),
         );
 
         for (k, &i) in order.iter().enumerate() {
@@ -1132,7 +1143,13 @@ mod tests {
     #[test]
     fn no_children_keep_the_frame() {
         assert_eq!(
-            arrange_graph(FRAME, layout(LAYOUT_TREE, 0), &[], &[]),
+            arrange_graph(
+                FRAME,
+                layout(LAYOUT_TREE, 0),
+                &[],
+                &[],
+                &LayoutMore::default()
+            ),
             GraphPlaced {
                 frame: FRAME,
                 children: Vec::new(),
@@ -1210,7 +1227,13 @@ mod tests {
         ]);
 
         for direction in [0, DIRECTION_RIGHT] {
-            let placed = arrange_graph(FRAME, layout(LAYOUT_LAYERS, direction), &system, &pairs);
+            let placed = arrange_graph(
+                FRAME,
+                layout(LAYOUT_LAYERS, direction),
+                &system,
+                &pairs,
+                &LayoutMore::default(),
+            );
 
             // Along a lane a gap (16) from its neighbours; across, in the middle of a gap and a half
             assert!(clearance(&placed, pairs[7], 7) >= 12.0);
@@ -1223,7 +1246,13 @@ mod tests {
     #[test]
     fn layers_run_a_link_closing_a_loop_back_up_its_own_lane() {
         let pairs = links(&[(0, 1), (1, 2), (2, 3), (2, 0)]);
-        let placed = arrange_graph(FRAME, layout(LAYOUT_LAYERS, 0), &boxes(4), &pairs);
+        let placed = arrange_graph(
+            FRAME,
+            layout(LAYOUT_LAYERS, 0),
+            &boxes(4),
+            &pairs,
+            &LayoutMore::default(),
+        );
 
         assert_eq!(placed.sides[3], (SIDE_N, SIDE_S));
         assert_eq!(placed.bends[3].len(), 8);
@@ -1236,11 +1265,23 @@ mod tests {
         let pairs = links(&[(0, 1), (1, 2), (0, 2)]);
 
         for mode in [LAYOUT_TREE, LAYOUT_RADIAL] {
-            let placed = arrange_graph(FRAME, layout(mode, 0), &boxes(3), &pairs);
+            let placed = arrange_graph(
+                FRAME,
+                layout(mode, 0),
+                &boxes(3),
+                &pairs,
+                &LayoutMore::default(),
+            );
             assert!(placed.bends.iter().all(Vec::is_empty));
         }
 
-        let placed = arrange_graph(FRAME, layout(LAYOUT_LAYERS, 0), &boxes(3), &pairs);
+        let placed = arrange_graph(
+            FRAME,
+            layout(LAYOUT_LAYERS, 0),
+            &boxes(3),
+            &pairs,
+            &LayoutMore::default(),
+        );
         assert!(placed.bends[0].is_empty());
         assert!(!placed.bends[2].is_empty());
     }

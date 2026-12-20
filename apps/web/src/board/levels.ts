@@ -7,15 +7,17 @@ import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { chunkBounds } from './chunk-queue.js';
 import { chunkKey } from './gpu-layout.js';
 import { intersects, type Rect } from './rect.js';
+import { SHADOW_REACH } from './shadows.js';
 
 /** Below this zoom (screen pixels per board unit), the board is drawn from its tiles only. */
 export const SQUARES_MIN_SCALE = 1 / 64;
 
 /**
- * How far a chunk's bricks may reach past its right and bottom edges: the diagonal of the largest
- * brick, turned (docs/specs/rotation.md).
+ * How far a chunk's usual bricks may reach past its right and bottom edges: the diagonal of the
+ * largest of them, turned (docs/specs/rotation.md), and its shadow past it
+ * (docs/specs/shadow-and-image-fill.md). Its large ones' reach is its own (large-bricks.ts).
  */
-export const OVERHANG = MAX_REACH;
+export const OVERHANG = MAX_REACH + SHADOW_REACH;
 
 /**
  * Place
@@ -46,6 +48,8 @@ export interface FrameWork {
  *   - board:  the board's bounds (its squares' extents), where tiles may exist
  *   - chunks: the board's non-empty chunks
  *   - loaded: the keys of the chunks whose squares are on the GPU
+ *   - large:  how far the large bricks of the chunks on the GPU reach, from each one's origin, by
+ *             key (docs/specs/layouts-without-limits.md)
  *
  * Returns: the tiles and chunks to draw. Below SQUARES_MIN_SCALE, every tile the view touches.
  * Above, the loaded chunks the view touches (their squares may overhang by OVERHANG), and the
@@ -58,6 +62,7 @@ export function frameWork(
   board: Rect,
   chunks: readonly Place[],
   loaded: ReadonlySet<string>,
+  large: ReadonlyMap<string, Rect> = NO_LARGE,
 ): FrameWork {
   const places = tilePlaces(view, board);
 
@@ -75,10 +80,32 @@ export function frameWork(
         !loaded.has(chunkKey(cx, cy)) &&
         (waiting(cx, cy) || waiting(cx - 1, cy) || waiting(cx, cy - 1) || waiting(cx - 1, cy - 1)),
     ),
-    squares: chunks.filter(
-      ({ cx, cy }) => loaded.has(chunkKey(cx, cy)) && intersects(reach(cx, cy), view),
-    ),
+    squares: chunks.filter(({ cx, cy }) => {
+      const key = chunkKey(cx, cy);
+
+      return (
+        loaded.has(key) &&
+        (intersects(reach(cx, cy), view) ||
+          (large.size > 0 && reaches(large.get(key), cx, cy, view)))
+      );
+    }),
   };
+}
+
+const NO_LARGE: ReadonlyMap<string, Rect> = new Map();
+
+// Whether a chunk's large bricks, whose reach is from its origin, may lie in view
+function reaches(large: Rect | undefined, cx: number, cy: number, view: Rect): boolean {
+  const x = cx * CHUNK_SIZE;
+  const y = cy * CHUNK_SIZE;
+
+  return (
+    large !== undefined &&
+    x + large.minX <= view.maxX &&
+    x + large.maxX >= view.minX &&
+    y + large.minY <= view.maxY &&
+    y + large.maxY >= view.minY
+  );
 }
 
 // The tiles the view touches within the board's bounds, row by row
@@ -117,9 +144,10 @@ function reach(cx: number, cy: number): Rect {
   const bounds = chunkBounds(cx, cy);
 
   return {
-    // A turned brick may overhang its chunk left and up too (docs/specs/rotation.md)
-    minX: bounds.minX - TURNED_OVERHANG,
-    minY: bounds.minY - TURNED_OVERHANG,
+    // A turned brick may overhang its chunk left and up too (docs/specs/rotation.md), as any
+    // brick's shadow
+    minX: bounds.minX - TURNED_OVERHANG - SHADOW_REACH,
+    minY: bounds.minY - TURNED_OVERHANG - SHADOW_REACH,
     maxX: bounds.maxX + OVERHANG,
     maxY: bounds.maxY + OVERHANG,
   };

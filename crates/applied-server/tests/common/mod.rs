@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use applied_contracts::arrow::ArrowFields;
 use applied_contracts::brick::{Bricks, angle_step, groups_from_blob};
 use applied_contracts::change::parse_changes;
+use applied_contracts::chunk::BOARD_BACKGROUND;
 use applied_server::changes::{SavedBatch, save_changes};
 use applied_server::db::{migrate, open};
 use applied_server::http::{App, router};
@@ -351,7 +352,7 @@ pub fn read_all_bricks(connection: &Connection) -> Bricks {
     let mut bricks = Bricks::default();
     let mut statement = connection
         .prepare(
-            "SELECT x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image, inside, inside_scale, layout, look, rich FROM brick ORDER BY id",
+            "SELECT x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image, inside, inside_scale, layout, look, rich, border_width, text_px, font, line_height, shadow, sizing, image_fit, stroke_color, parent, absolute, clip, layout_more, hidden, name, style_more FROM brick ORDER BY id",
         )
         .expect("prepare");
     let mut rows = statement.query([]).expect("query");
@@ -394,6 +395,27 @@ pub fn read_all_bricks(connection: &Connection) -> Bricks {
         bricks.layout.push(row.get(21).expect("layout"));
         bricks.look.push(row.get(22).expect("look"));
         bricks.rich.push(row.get(23).expect("rich"));
+        bricks.border_width.push(row.get(24).expect("border_width"));
+        bricks.text_px.push(row.get(25).expect("text_px"));
+        bricks.push_extras(
+            row.get(26).expect("font"),
+            row.get(27).expect("line_height"),
+            row.get(28).expect("shadow"),
+            row.get(29).expect("sizing"),
+            row.get(30).expect("image_fit"),
+            row.get(31).expect("stroke_color"),
+        );
+        bricks.push_parent(
+            row.get::<_, Option<u32>>(32).expect("parent").unwrap_or(0),
+            row.get(33).expect("absolute"),
+            row.get(34).expect("clip"),
+            &row.get::<_, String>(35).expect("layout_more"),
+        );
+        bricks.push_layer(
+            row.get(36).expect("hidden"),
+            &row.get::<_, String>(37).expect("name"),
+        );
+        bricks.push_style(&row.get::<_, String>(38).expect("style_more"));
     }
 
     bricks
@@ -446,12 +468,14 @@ pub fn same_pixels(a: &[u8], b: &[u8]) -> bool {
 /// pixels_within
 ///
 /// Args:    a, b: two PNGs; tolerance: the largest difference allowed on a channel
-/// Returns: whether they have the same size and every pixel's colour is within the tolerance
+/// Returns: whether they have the same size and every pixel's colour, seen on the board's own
+///          background, is within the tolerance
 /// Purpose: a preview patched once its palette is full paints a colour it lacks with the nearest
 /// one it holds (palette.rs, to_given_palette), so it may differ a little from a whole bake
 pub fn pixels_within(a: &[u8], b: &[u8], tolerance: u8) -> bool {
     let (a, a_width, a_height) = decode_png(a).expect("a PNG");
     let (b, b_width, b_height) = decode_png(b).expect("a PNG");
+    let (a_looks, b_looks) = (a.over(BOARD_BACKGROUND), b.over(BOARD_BACKGROUND));
     let rgb = |palette: &[u8], index: u8| {
         let at = usize::from(index) * 3;
         [palette[at], palette[at + 1], palette[at + 2]]
@@ -460,7 +484,7 @@ pub fn pixels_within(a: &[u8], b: &[u8], tolerance: u8) -> bool {
     a_width == b_width
         && a_height == b_height
         && a.indices.iter().zip(&b.indices).all(|(&i, &j)| {
-            let (p, q) = (rgb(&a.palette, i), rgb(&b.palette, j));
+            let (p, q) = (rgb(&a_looks, i), rgb(&b_looks, j));
             (0..3).all(|k| p[k].abs_diff(q[k]) <= tolerance)
         })
 }

@@ -40,6 +40,7 @@ import {
   RedoIcon,
   SaveCopyIcon,
   SelectIcon,
+  SlidersIcon,
   SwatchIcon,
   TextIcon,
   TitleIcon,
@@ -96,6 +97,7 @@ export type RibbonAction =
   | 'fitAll'
   | 'fitSelection'
   | 'toggleLists'
+  | 'toggleMode'
   | 'hideInterface'
   | 'checkUpdates'
   | 'installUpdate';
@@ -219,6 +221,7 @@ export const WIDTH_NAMES = ['Fine', 'Medium', 'Bold'] as const;
  */
 export const FIXED: readonly RibbonCommand[] = [
   fixed('Pages', 'toggleLists', 'Hide the tree (Ctrl+Shift+\\)', ListsIcon),
+  fixed('Pages', 'toggleMode', 'Advanced mode (Ctrl+Shift+A)', SlidersIcon),
   fixed('Go', 'back', 'Back (Alt+Left)', BackIcon),
   fixed('Go', 'forward', 'Forward (Alt+Right)', ForwardIcon),
   fixed('History', 'undo', 'Undo (Ctrl+Z)', UndoIcon),

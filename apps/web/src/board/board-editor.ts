@@ -30,10 +30,16 @@ import {
 } from './arrows.js';
 import { Obstacles } from './arrow-obstacles.js';
 import { ChangeQueue, type Send, type Timers } from './change-queue.js';
-import { bricksMeeting } from './hit-test.js';
+import { dropFrame, isFrame, settled, type ContainerWorld, type StepEntry } from './containers.js';
+import { parentAtIndex } from './chunk-load.js';
+import { MAX_DEPTH } from './clips.js';
+import { bricksMeeting, framesMeeting, topRankAt, type Met } from './hit-test.js';
 import type { LayoutBox } from '@applied/contracts/layout';
-import { Layouts, type LayoutWorld } from './layouts.js';
+import { type LayoutParent, Layouts, type LayoutWorld } from './layouts.js';
+import { boardArrows } from './lines.js';
 import { keyOf, type LiveLayer } from './live-layer.js';
+import { followed, PrefabParts, touchedMask } from './prefab-parts.js';
+import type { Measure } from './text-layout.js';
 import type { Rect } from './rect.js';
 
 /**
@@ -103,6 +109,35 @@ interface Glide {
 // nothing (a brick created), or its live state
 type Base = { kind: 'baked' } | { kind: 'none' } | { kind: 'live'; fields: BrickFields | null };
 
+// What an arrow's fields leave out when it has none of its own: said in an update, or the server
+// would keep the one it had (a dotted line made dashed, an arrow brought back over every brick)
+const PLAIN_ARROW = {
+  lineWidth: 0,
+  textPx: 0,
+  lineHeight: 0,
+  dotted: false,
+  order: null,
+  hidden: false,
+  name: '',
+};
+
+// A brick's state under what Play lays over it: its live state, or its baked copy alone, or nothing
+type Under = { kind: 'live'; fields: BrickFields | null } | { kind: 'baked' } | { kind: 'none' };
+
+/**
+ * HiddenIds
+ *
+ * Usage:  what is hidden on a page (docs/specs/layers-and-modes.md, item 27), as the server lists it:
+ *         the bricks and the arrows hidden on their own, and the arrows hidden by what they are on.
+ */
+export interface HiddenIds {
+  bricks: readonly number[];
+  arrows: readonly number[];
+  ends: readonly number[];
+}
+
+const NONE_HIDDEN: HiddenIds = { bricks: [], arrows: [], ends: [] };
+
 /**
  * BoardEditor
  *
@@ -116,35 +151,56 @@ export class BoardEditor {
   private readonly held = new Set<string>();
   // The bricks held, whose text is open: they stay in the live layer, even once baked
   private readonly pinned = new Set<string>();
+  // The bricks Play draws otherwise than the board has them (lay), with what is under
+  private readonly laid = new Map<string, Under>();
   // The ids the API gave the bricks created here, by their references
   private readonly identified = new Map<string, number>();
+  // The arrows' by the reference each was created by, kept once the live layer dropped it
+  private readonly arrowIds = new Map<string, number>();
+  // And the references they were created by, by their ids
+  private readonly references = new Map<number, string>();
   // The arrows' states before their first change not saved yet (none: created here)
   private readonly arrowBases = new Map<string, PageArrow | null | 'none'>();
   /** The arrows the page holds, routed (docs/specs/arrows.md). */
   readonly arrows: ArrowStore;
   /** The frames' layouts (docs/specs/container-layout.md): every batch laid out as it is applied. */
   readonly layouts = new Layouts();
+  /** The page's copies of prefabs and their originals (docs/specs/variables-and-prefabs.md). */
+  readonly prefabs = new PrefabParts();
   // The bricks gliding to the places a graph layout gave them, while it lasts
   private glide: Glide | undefined;
-  // The frames with a layout the loaded chunks hold, and the chunks' version they were read at
-  private chunkFrames: string[] = [];
-  private chunkFramesAt = -1;
   // The page as the layouts read it
   private readonly layoutWorld: LayoutWorld = {
     fieldsOf: (key) => this.fieldsOf(key),
-    meeting: (rect) => bricksMeeting(this.layer, rect),
-    layoutFrames: () => this.layoutFrames(),
+    childrenOf: (frame) => this.childrenOf(frame),
+    frameKeyOf: (parent) => this.frameKeyOf(parent),
+    nameOf: (frame) => this.idOf(frame) ?? frame,
+    // A locked frame takes nothing in (docs/specs/lock.md, As built)
+    framesMeeting: (rect) => framesMeeting(this.layer, rect).filter(({ key }) => !this.locks(key)),
     anyLayoutFrame: () => this.layer.chunkLayouts > 0 || this.layer.layoutKeys.size > 0,
+    anyPinned: () => this.layer.anyPinned,
     // A graph's links (docs/specs/auto-layout.md)
     arrowsOf: (brick) => this.brickKeys(brick).flatMap((one) => this.arrows.anchoredTo(one)),
     keysOf: (brick) => this.brickKeys(brick),
     arrowOf: (key) => this.arrowOf(key),
+    measure: () => this.measure(),
   };
+  /** The font's widths, once loaded: the engine's, for the bricks that hug their text in a layout
+   * (docs/specs/frame-sizing.md). */
+  measure: () => Measure | undefined = () => undefined;
+  /** The last change of the board known here: saved by this page, or read from another. */
+  seq = 0;
   /**
    * The pictures' average colours known, 0xRRGGBB by hash (docs/specs/images.md): the chunks',
    * the live bricks', the uploads'; drawn while a picture loads.
    */
   readonly imageAverages = new Map<string, number>();
+  // What the arrows were last clipped by (clipArrows)
+  private clippedAt = -1;
+  private arrowsClipped = false;
+  // What the server last said is hidden (docs/specs/layers-and-modes.md): the bricks and arrows
+  // hidden on their own, and the arrows an end of theirs hides
+  private hiddenRead: HiddenIds = NONE_HIDDEN;
   // Called when the live layer changed, for a frame to be drawn
   onChange: () => void = () => undefined;
   /** Called when the saving's state may have changed (docs/specs/interface-shell.md). */
@@ -167,16 +223,29 @@ export class BoardEditor {
       // The bricks the elbow arrows go around (docs/specs/routing-around-bricks.md)
       new Obstacles(layer),
     );
+    this.arrows.reclip(new Map(), layer.clips);
     this.queue = new ChangeQueue(
       send,
       {
         stateOf: (key) => {
           const brick = this.layer.get(key);
+          const under = this.laid.get(key);
+
+          // What Play lays over a brick is never sent
+          if (brick && under?.kind === 'live') {
+            return { id: brick.id, fields: this.sentFields(under.fields) };
+          }
+
           // A brick gliding is saved at its place, not where it is drawn
           const final = this.glide?.items.get(key);
-          return brick ? { id: brick.id, fields: final ?? brick.fields } : undefined;
+          return brick
+            ? { id: brick.id, fields: this.sentFields(final ?? brick.fields) }
+            : undefined;
         },
         arrowChangeOf: (key) => this.arrowChangeOf(key),
+        partOf: (key) => this.prefabs.pendingOf(key),
+        linksOf: (key) => this.prefabs.linksOf(key),
+        arrowFrom: (key) => this.arrowsFrom.get(key),
         saved: (keys, seq, ids) => {
           this.lost = false;
           this.saved(keys, seq, ids);
@@ -257,7 +326,15 @@ export class BoardEditor {
       return brick.fields ?? undefined;
     }
 
-    return key.startsWith('#') ? this.layer.bakedFields(Number(key.slice(1))) : undefined;
+    if (!key.startsWith('#')) {
+      return undefined;
+    }
+
+    // A brick created here keeps its reference in the live layer until it is baked: its id finds
+    // it there too
+    const id = Number(key.slice(1));
+    const live = this.layer.byIdOf(id);
+    return live ? (live.fields ?? undefined) : this.layer.bakedFields(id);
   }
 
   /**
@@ -337,7 +414,7 @@ export class BoardEditor {
    */
   arrowAt(x: number, y: number, reach: number): string | undefined {
     this.arrows.update();
-    return this.arrows.arrowAt(x, y, reach);
+    return this.arrows.arrowAt(x, y, reach, () => topRankAt(this.layer, x, y));
   }
 
   arrowsWithin(rect: Rect): string[] {
@@ -355,6 +432,12 @@ export class BoardEditor {
   labelOf(key: string): Label | undefined {
     this.arrows.update();
     return this.arrows.labelOf(key);
+  }
+
+  /** The point of an arrow's route at a place along it, 0 to 1, where its label goes. */
+  routePoint(key: string, at: number): { x: number; y: number } | undefined {
+    this.arrows.update();
+    return this.arrows.routePoint(key, at);
   }
 
   labelPlace(key: string, x: number, y: number): number | undefined {
@@ -547,54 +630,131 @@ export class BoardEditor {
     return this.layouts.land(this.layoutWorld);
   }
 
+  /**
+   * begin / end
+   *
+   * Purpose: a step's changes between them, so that a frame resized back and forth in a drag gives
+   *          its pinned children back as they were (pins.ts)
+   */
+  begin(): void {
+    this.layouts.begin();
+  }
+
+  end(): void {
+    this.layouts.end();
+  }
+
   /** The slot a drag would land in, as the last batch found it (the overlay's line). */
   layoutTarget(): { box: LayoutBox; mode: number } | undefined {
     return this.layouts.target;
   }
 
   /**
-   * layoutParentOf / adoptInLayout
+   * layoutParentOf
    *
-   * Args:    key: a brick's; frame: a layout frame's
-   * Returns: (layoutParentOf) the layout frame the brick is a child of and its mode, if any
-   * Purpose: (adoptInLayout) the brick the next batch creates joins that frame wherever it is put,
-   *          a sibling added by Ctrl+Arrow (docs/specs/container-layout.md, item 7)
+   * Args:    key: a brick's
+   * Returns: the layout frame that places the brick and its mode, if any
    */
-  layoutParentOf(key: string): { frame: string; mode: number; fill: boolean } | undefined {
+  layoutParentOf(key: string): LayoutParent | undefined {
     return this.layouts.parentOf(key, this.layoutWorld);
   }
 
-  adoptInLayout(key: string, frame: string): void {
-    this.layouts.adopt(key, frame);
+  /**
+   * frameOf
+   *
+   * Args:    key: a brick's
+   * Returns: the key of the frame it is in (docs/specs/layouts-without-limits.md, step 2); none
+   *          when it is in none, or in one the page does not hold
+   */
+  frameOf(key: string): string | undefined {
+    const frame = this.frameKeyOf(this.fieldsOf(key)?.parent);
+    return frame !== undefined && isFrame(this.fieldsOf(frame)) ? frame : undefined;
   }
 
-  // The keys of the frames with a layout the page holds: the chunks' short lists, and the live
-  // bricks (a frame changed here has its state there)
-  private layoutFrames(): string[] {
-    // The chunks' frames, read again only when the chunks changed: a drag asks at every move
-    if (this.chunkFramesAt !== this.layer.chunkVersion) {
-      this.chunkFramesAt = this.layer.chunkVersion;
-      this.chunkFrames = this.chunkLayoutFrames();
+  /**
+   * frameOfMet
+   *
+   * Args:    met: a brick a search met
+   * Returns: frameOf for it, read from where it was met rather than searched for again
+   */
+  frameOfMet(met: Met): string | undefined {
+    const parents = met.chunk?.parents;
+    const baked = parents?.id[parentAtIndex(parents, met.index)] ?? 0;
+    const frame = this.frameKeyOf(
+      // 0: a frame listed because it clips, in none itself
+      met.chunk ? (baked === 0 ? undefined : baked) : met.fields?.parent,
+    );
+    return frame !== undefined && isFrame(this.fieldsOf(frame)) ? frame : undefined;
+  }
+
+  /**
+   * childrenOf
+   *
+   * Args:    frame: a frame's key
+   * Returns: the keys of the bricks the page holds that are in it, not those of its own frames
+   */
+  childrenOf(frame: string): string[] {
+    const id = this.layer.get(frame)?.id ?? this.idOf(frame);
+    const reference = id === undefined ? undefined : this.references.get(id);
+    const keys = new Set([frame]);
+
+    if (id !== undefined) {
+      keys.add(keyOf(id));
     }
 
-    return [...this.chunkFrames, ...this.layer.layoutKeys];
+    if (reference !== undefined) {
+      keys.add(reference);
+    }
+
+    return this.layer.childrenOf([...keys], id);
   }
 
-  // The frames with a layout the loaded chunks hold
-  private chunkLayoutFrames(): string[] {
-    const keys: string[] = [];
+  // The key the page knows a frame by, from a brick's parent: its key in the live layer while it is
+  // there, `#id` once it is saved and baked
+  private frameKeyOf(parent: BrickFields['parent']): string | undefined {
+    if (parent === undefined || parent === null) {
+      return undefined;
+    }
 
-    this.layer.forEachChunk((chunk) => {
-      const layouts = chunk.layouts;
+    const id = typeof parent === 'number' ? parent : this.identified.get(parent);
+    return id === undefined ? String(parent) : (this.layer.byIdOf(id)?.key ?? keyOf(id));
+  }
 
-      if (layouts) {
-        for (const index of layouts.index) {
-          keys.push(keyOf(chunk.ids[index] ?? 0));
-        }
-      }
-    });
+  // A brick's fields as they are saved: its frame by its id, once it has one
+  private sentFields(fields: BrickFields | null): BrickFields | null {
+    const id = typeof fields?.parent === 'string' ? this.identified.get(fields.parent) : undefined;
+    return fields && id !== undefined ? { ...fields, parent: id } : fields;
+  }
 
-    return keys;
+  /**
+   * joins
+   *
+   * Args:    entries: the bricks a person changed in a step, which is applied
+   * Returns: the changes that give each the frame it now lies in (containers.ts)
+   */
+  joins(entries: readonly StepEntry[]): EditChange[] {
+    const released = this.layouts.released;
+    this.layouts.released = new Set();
+
+    return settled(entries, released, this.containerWorld());
+  }
+
+  /**
+   * dropFrame
+   *
+   * Args:    keys: the bricks a drag moves, where they now are
+   * Returns: the key of the frame it would put them in, if that is another than theirs
+   */
+  dropFrame(keys: ReadonlySet<string>): string | undefined {
+    return this.layouts.target?.frame ?? dropFrame(keys, this.containerWorld());
+  }
+
+  private containerWorld(): ContainerWorld {
+    return {
+      ...this.layoutWorld,
+      meeting: (rect) => bricksMeeting(this.layer, rect),
+      top: () => this.orders().top,
+    };
   }
 
   /**
@@ -620,13 +780,15 @@ export class BoardEditor {
   /**
    * hold
    *
-   * Args:    key: a brick's key in the live layer
+   * Args:    name: a brick's key, its reference or keyOf(its id)
    * Returns: whether the page holds the brick
    * Purpose: the brick drawn from the live layer (its baked copy hidden) without a change to
    * save, so its drawn text may be left out while it is edited (docs/specs/text-editing.md); it
    * stays there until released, even once its changes are baked
    */
-  hold(key: string): boolean {
+  hold(name: string): boolean {
+    const key = this.keyNow(name);
+
     if (this.layer.get(key)) {
       const held = this.fieldsOf(key) !== undefined;
 
@@ -651,13 +813,37 @@ export class BoardEditor {
   }
 
   /**
+   * show
+   *
+   * Args:    name: a brick's key; patch: fields shown otherwise; seq: the change that saved them, 0
+   *          when they are only tried
+   * Purpose: what the server wrote in a block that calculates, or would (docs/specs/formulas.md),
+   *          drawn at once: nothing is sent
+   */
+  show(name: string, patch: Partial<BrickFields>, seq = 0): void {
+    const key = this.keyNow(name);
+    const fields = this.fieldsOf(key);
+
+    if (!fields) {
+      return;
+    }
+
+    const live = key.startsWith('#') ? this.layer.byIdOf(Number(key.slice(1))) : undefined;
+    const at = live?.key ?? key;
+    this.layer.put(at, this.idOf(at), { ...fields, ...patch }, seq);
+    this.touch(key);
+    this.onChange();
+  }
+
+  /**
    * release
    *
-   * Args:    key: a brick held
+   * Args:    name: a brick held, as it was given to hold()
    * Purpose: a brick held and never changed leaves the live layer, its baked copy shown again; a
    * changed one stays until its change is baked, as any
    */
-  release(key: string): void {
+  release(name: string): void {
+    const key = this.keyNow(name);
     this.pinned.delete(key);
 
     if (!this.held.delete(key)) {
@@ -683,9 +869,43 @@ export class BoardEditor {
    * Args:    changes: the page's, in order
    * Purpose: each drawn at the next frame and queued to be saved; throws, applying none, for a
    * field out of the brick's limits, a brick the page does not know (its chunk not loaded), or a
-   * reference used twice
+   * reference used twice. The frames of the bricks changed are worked out from their places then
+   * (joins), unless `settled`: the history does it itself at the end of its step, and an undo
+   * puts the frames back as they were
    */
-  apply(changes: EditChange[]): void {
+  apply(changes: EditChange[], settled = false): void {
+    if (settled) {
+      this.applyAll(changes);
+      return;
+    }
+
+    const before = new Map<string, BrickFields | null>();
+
+    for (const change of changes) {
+      if (!isArrowEdit(change) && change.op !== 'delete') {
+        const key =
+          change.op === 'create'
+            ? change.ref
+            : typeof change.id === 'number'
+              ? keyOf(change.id)
+              : change.id;
+
+        if (!before.has(key)) {
+          before.set(key, change.op === 'create' ? null : (this.fieldsOf(key) ?? null));
+        }
+      }
+    }
+
+    this.applyAll(changes);
+    const joins = this.joins([...before].map(([key, was]) => ({ key, before: was })));
+
+    if (joins.length > 0) {
+      this.applyAll(joins);
+    }
+  }
+
+  // The changes drawn at the next frame and queued to be saved, with what they call for
+  private applyAll(changes: EditChange[]): void {
     // Resolved in order, each seeing those before it, before any is applied
     const staged = new Map<string, Resolved>();
     const stagedArrows = new Map<string, ResolvedArrow>();
@@ -726,14 +946,247 @@ export class BoardEditor {
         );
       }
 
+      const was = this.fieldsOf(key);
       this.layer.put(key, id, fields, 0);
       this.noteOrder(fields?.order);
       this.touch(key);
+      this.passed(key, was, fields);
       this.queue.mark(key);
+
+      if (id !== undefined && was && fields && this.prefabs.size > 0) {
+        this.prefabs.mark(id, this.copyTouched(id, was, fields));
+        this.follow(id);
+      }
     }
 
     this.startGlide();
     this.onChange();
+  }
+
+  // The fields a change of the page touched in a brick of a copy (none for any other brick)
+  private copyTouched(id: number, was: BrickFields, now: BrickFields): number {
+    const link = this.prefabs.linkOf(id);
+
+    if (!link) {
+      return 0;
+    }
+
+    const root = link.root === id ? now : this.fieldsOf(keyOf(link.root));
+    return root ? touchedMask(was, now, link.root === id, root, root) : 0;
+  }
+
+  // The arrows created from one that carried a value, by their reference
+  private readonly arrowsFrom = new Map<string, number>();
+
+  /** An arrow created from another: what that one carried of its own is taken with it. */
+  carryArrow(from: number | undefined, to: string): void {
+    if (from !== undefined && boardArrows.knew(from)) {
+      this.arrowsFrom.set(to, from);
+    }
+  }
+
+  /**
+   * label
+   *
+   * Args:    key: an arrow's; text: the label the server wrote, or tries; seq: the change's number
+   * Purpose: shown at once, before the page's next reading of the board
+   */
+  label(key: string, text: string, seq = 0): void {
+    const entry = this.arrows.get(key);
+
+    if (entry?.fields && entry.fields.text !== text) {
+      this.arrows.put(key, entry.id, { ...entry.fields, text }, seq);
+      this.touch(key);
+      this.onChange();
+    }
+  }
+
+  /**
+   * carryPart
+   *
+   * Args:    from: the key of a brick deleted; to: the reference it is made again under
+   * Purpose: a brick of a copy made again by an undo is a brick of that copy again, and any brick has
+   *          its links again
+   */
+  carryPart(from: string, to: string): void {
+    if (isArrowKey(from)) {
+      this.carryArrow(this.arrowIdOf(from), to);
+      return;
+    }
+
+    const id = this.idOf(from);
+
+    const source =
+      this.prefabs.sourceOf(from, id) ??
+      (id === undefined ? undefined : this.prefabs.formerLinkOf(id)?.source);
+
+    if (source !== undefined) {
+      this.prefabs.expect(to, source);
+    }
+
+    if (id !== undefined) {
+      this.prefabs.expectLinks(to, id);
+    }
+  }
+
+  /**
+   * lay
+   *
+   * Args:    bricks: what Play shows otherwise than the board has it (docs/specs/variables-and-prefabs.md,
+   *          item 35), by key: `#id`, or a key of Play's own for a brick the board has not; null for one
+   *          not shown
+   * Purpose: drawn at the next frame, and nothing queued, recorded nor sent; what an earlier call laid
+   *          and this one does not is as the board has it again, so an empty map takes all of it away
+   */
+  lay(bricks: ReadonlyMap<string, BrickFields | null>): void {
+    const next = new Map<string, BrickFields | null>();
+
+    for (const [key, fields] of bricks) {
+      const live = key.startsWith('#') ? this.layer.byIdOf(Number(key.slice(1))) : undefined;
+      next.set(live?.key ?? key, fields);
+    }
+
+    for (const [key, under] of this.laid) {
+      if (next.has(key)) {
+        continue;
+      }
+
+      const was = this.fieldsOf(key);
+      this.laid.delete(key);
+
+      if (under.kind === 'live') {
+        this.layer.put(key, this.layer.get(key)?.id, under.fields, 0);
+      } else {
+        this.layer.remove(key);
+      }
+
+      this.touch(key);
+      this.passed(key, was, this.fieldsOf(key) ?? null);
+    }
+
+    for (const [key, fields] of next) {
+      const brick = this.layer.get(key);
+      const id = brick ? brick.id : key.startsWith('#') ? Number(key.slice(1)) : undefined;
+
+      if (!this.laid.has(key)) {
+        this.laid.set(
+          key,
+          brick
+            ? { kind: 'live', fields: brick.fields }
+            : { kind: id === undefined ? 'none' : 'baked' },
+        );
+      }
+
+      const was = this.fieldsOf(key);
+      this.layer.put(key, id, fields, 0);
+      this.touch(key);
+      this.passed(key, was, fields);
+    }
+
+    this.onChange();
+  }
+
+  /**
+   * isPrefab
+   *
+   * Args:    key: a frame's key
+   * Returns: whether it is a prefab's on the board, taken whole by a click
+   *          (docs/specs/variables-and-prefabs.md, Objective): the frame of a copy, one just made
+   *          here included, or of an original
+   */
+  isPrefab(key: string): boolean {
+    const id = this.idOf(key);
+
+    if (id !== undefined) {
+      if (this.prefabs.isCopyRoot(id) || this.prefabs.prefabOf(id) !== undefined) {
+        return true;
+      }
+
+      if (this.prefabs.linkOf(id)) {
+        return false;
+      }
+    }
+
+    if (this.prefabs.sourceOf(key, id) === undefined) {
+      return false;
+    }
+
+    // A part the server has not listed yet: the copy's frame is the one no other part holds
+    const frame = this.frameOf(key);
+    return frame === undefined || this.prefabs.sourceOf(frame, this.idOf(frame)) === undefined;
+  }
+
+  /**
+   * prefabMark
+   *
+   * Args:    key: a brick's key
+   * Returns: what it is of a prefab: its original's frame, a copy's frame, or a part of a copy;
+   *          undefined for any other brick
+   * Purpose: the overlay's violet and its label, which tell a copy from an original
+   */
+  prefabMark(key: string): 'original' | 'copy' | 'part' | undefined {
+    const id = this.idOf(key);
+
+    if (id !== undefined && this.prefabs.prefabOf(id) !== undefined) {
+      return 'original';
+    }
+
+    if (this.isPrefab(key)) {
+      return 'copy';
+    }
+
+    return this.prefabs.sourceOf(key, id) === undefined ? undefined : 'part';
+  }
+
+  /** The name of the prefab a copy's or an original's frame is of, undefined before it is known. */
+  prefabName(key: string): string | undefined {
+    const id = this.idOf(key);
+    const original =
+      id !== undefined && this.prefabs.prefabOf(id) !== undefined
+        ? id
+        : this.prefabs.sourceOf(key, id);
+    return original === undefined ? undefined : this.prefabs.nameOf(original);
+  }
+
+  // An original's brick changed by the page: the copies the page holds drawn following it at once,
+  // as the server will make them (prefab-parts.ts); not sent, the server carries it itself
+  private follow(source: number): void {
+    const copies = this.prefabs.copiesOf(source);
+
+    if (copies.length === 0) {
+      return;
+    }
+
+    const original = this.fieldsOf(keyOf(source));
+
+    if (!original) {
+      return;
+    }
+
+    for (const copy of copies) {
+      const link = this.prefabs.linkOf(copy);
+      // A copy made here and not baked yet is in the live layer under its reference
+      const key = this.keyNow(keyOf(copy));
+      const now = this.fieldsOf(key);
+
+      if (!link || !now || this.queue.has(key)) {
+        continue;
+      }
+
+      const rootLink = this.prefabs.linkOf(link.root);
+      const copyRoot = link.root === copy ? now : this.fieldsOf(keyOf(link.root));
+      const sourceRoot = rootLink === undefined ? undefined : this.fieldsOf(keyOf(rootLink.source));
+
+      if (!copyRoot || !sourceRoot) {
+        continue;
+      }
+
+      const want = followed(now, original, link.changed, link.root === copy, copyRoot, sourceRoot);
+      this.layer.put(key, copy, want, 0);
+      this.noteOrder(want.order);
+      this.touch(key);
+      this.passed(key, now, want);
+    }
   }
 
   /**
@@ -845,6 +1298,7 @@ export class BoardEditor {
   sync(board: BoardDescription): void {
     this.noteOrder(board.orders.top);
     this.noteOrder(board.orders.bottom);
+    this.seq = Math.max(this.seq, board.seq);
 
     for (const change of board.live) {
       const brick = this.layer.byIdOf(change.id);
@@ -857,9 +1311,20 @@ export class BoardEditor {
         continue;
       }
 
-      this.layer.put(brick?.key ?? keyOf(change.id), change.id, change.brick, change.seq);
+      const key = brick?.key ?? keyOf(change.id);
+
+      // Under what Play lays over it: seen once Play closes
+      if (brick && this.laid.has(key)) {
+        this.laid.set(key, { kind: 'live', fields: change.brick });
+        this.layer.put(key, change.id, brick.fields, change.seq);
+        continue;
+      }
+
+      const was = this.fieldsOf(key);
+      this.layer.put(key, change.id, change.brick, change.seq);
       this.noteOrder(change.brick?.order);
       this.touch(keyOf(change.id));
+      this.passed(key, was, change.brick);
     }
 
     for (const change of board.liveArrows) {
@@ -900,7 +1365,8 @@ export class BoardEditor {
         brick.seq > 0 &&
         brick.seq <= baked &&
         !this.queue.has(brick.key) &&
-        !this.pinned.has(brick.key)
+        !this.pinned.has(brick.key) &&
+        !this.laid.has(brick.key)
       ) {
         this.layer.remove(brick.key);
         this.bases.delete(brick.key);
@@ -927,6 +1393,23 @@ export class BoardEditor {
   }
 
   /**
+   * keyNow
+   *
+   * Args:    key: an object's key: the reference it was created by, or `#id` (`a#id` for an arrow)
+   * Returns: the key the page holds it by now, the one a hit test gives: its key in the live layer
+   *          while it is there, `#id` once baked; the key given when the page has no other
+   */
+  keyNow(key: string): string {
+    if (key.startsWith('a#')) {
+      return this.arrows.byIdOf(Number(key.slice(2)))?.key ?? key;
+    }
+
+    return key.startsWith('#')
+      ? (this.layer.byIdOf(Number(key.slice(1)))?.key ?? key)
+      : (this.renamed(key) ?? key);
+  }
+
+  /**
    * idOf
    *
    * Args:    key: a brick's key (`#id`, or the reference it was created by)
@@ -934,6 +1417,17 @@ export class BoardEditor {
    */
   idOf(key: string): number | undefined {
     return key.startsWith('#') ? Number(key.slice(1)) : this.identified.get(key);
+  }
+
+  /** An arrow's saved id, by any of its keys; undefined before it is saved, or for a brick's key. */
+  arrowIdOf(key: string): number | undefined {
+    if (!isArrowKey(key)) {
+      return undefined;
+    }
+
+    return key.startsWith('a#')
+      ? Number(key.slice(2))
+      : (this.arrows.get(key)?.id ?? this.arrowIds.get(key));
   }
 
   /** Sends nothing more (the page goes). */
@@ -981,6 +1475,229 @@ export class BoardEditor {
    */
   keysOf(key: string): string[] {
     return this.brickKeys(key);
+  }
+
+  /**
+   * clipArrows
+   *
+   * Purpose: the arrows told which bricks lie in a frame that clips, when that changed since the
+   *          last call (docs/specs/layouts-without-limits.md, step 3): before the arrows are updated
+   *          for a frame
+   */
+  clipArrows(): void {
+    const { clips, holding } = this.layer;
+
+    if (holding === this.clippedAt) {
+      return;
+    }
+
+    this.clippedAt = holding;
+
+    if (
+      clips.clipping + clips.fading === 0 &&
+      !this.arrowsClipped &&
+      this.hiddenRead.ends.length === 0
+    ) {
+      return;
+    }
+
+    const within = new Map<string, number>();
+
+    // A hidden brick hides the arrows at it, whatever holds it (docs/specs/layers-and-modes.md)
+    for (const hidden of this.layer.hiddenBricks()) {
+      for (const key of this.brickKeys(hidden)) {
+        within.set(key, clips.hiddenSlot);
+      }
+    }
+
+    const frames = [...clips.clippingFrames()];
+
+    for (let frame = frames.pop(); frame !== undefined; frame = frames.pop()) {
+      for (const child of this.childrenOf(frame)) {
+        if (within.has(child)) {
+          continue;
+        }
+
+        const slot = clips.slotFor(child, { parent: frame });
+
+        for (const key of this.brickKeys(child)) {
+          within.set(key, slot);
+        }
+
+        // A frame that holds nothing costs one look
+        frames.push(child);
+      }
+    }
+
+    const away = this.hiddenRead.ends.filter((id) => !this.endsHeld(id));
+    this.arrowsClipped = within.size > 0 || away.length > 0;
+    this.arrows.reclip(within, clips, new Set(away));
+  }
+
+  // Whether the page holds the bricks at an arrow's ends, and so knows by itself whether it is hidden
+  private endsHeld(arrow: number): boolean {
+    const fields = this.arrows.byIdOf(arrow)?.fields;
+
+    return (
+      fields !== undefined &&
+      fields !== null &&
+      [fields.start, fields.end].every(
+        ({ brick, arrow: host }) =>
+          (host ?? null) === null && (brick === null || this.fieldsOf(brick) !== undefined),
+      )
+    );
+  }
+
+  /**
+   * locks
+   *
+   * Args:    key: a brick's or an arrow's
+   * Returns: whether it is locked (docs/specs/lock.md), on its own or by a frame that holds it; an arrow
+   *          also when both its ends are on bricks locked so
+   */
+  locks(key: string): boolean {
+    if (isArrowKey(key)) {
+      return this.lockHolders(key).length > 0;
+    }
+
+    let fields = this.fieldsOf(key);
+
+    // Asked of every object selected: a brick in no frame costs one read
+    for (let depth = 0; fields !== undefined && depth < MAX_DEPTH; depth += 1) {
+      if (fields.locked) {
+        return true;
+      }
+
+      const frame = this.frameKeyOf(fields.parent);
+      fields = frame === undefined ? undefined : this.fieldsOf(frame);
+    }
+
+    return false;
+  }
+
+  /**
+   * lockHolders
+   *
+   * Args:    key: a brick's or an arrow's
+   * Returns: what keeps it locked: itself, the frames around it, or those around both ends of an arrow;
+   *          what Unlock frees
+   */
+  lockHolders(key: string): string[] {
+    if (isArrowKey(key)) {
+      const arrow = this.arrowOf(key);
+
+      if (!arrow || arrow.locked) {
+        return arrow ? [key] : [];
+      }
+
+      // A brick locked alone leaves its arrows free
+      const around = (brick: string | null): string[] =>
+        brick === null ? [] : this.lockHolders(brick).filter((holder) => holder !== brick);
+      const start = around(arrow.start.brick);
+      const end = start.length > 0 ? around(arrow.end.brick) : [];
+      return end.length > 0 ? [...new Set([...start, ...end])] : [];
+    }
+
+    const found: string[] = [];
+    let at: string | undefined = key;
+
+    for (let depth = 0; at !== undefined && depth < MAX_DEPTH; depth += 1) {
+      if (this.fieldsOf(at)?.locked === true) {
+        found.push(at);
+      }
+
+      at = this.frameOf(at);
+    }
+
+    return found;
+  }
+
+  /**
+   * hides
+   *
+   * Args:    key: a brick's or an arrow's
+   * Returns: whether it is hidden (docs/specs/layers-and-modes.md), on its own or by what holds it
+   */
+  hides(key: string): boolean {
+    if (isArrowKey(key)) {
+      return this.arrows.hidden(key);
+    }
+
+    const fields = this.fieldsOf(key);
+
+    for (
+      let at: string | undefined = key;
+      fields !== undefined && at !== undefined;
+      at = this.frameOf(at)
+    ) {
+      if (this.fieldsOf(at)?.hidden === true) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  /**
+   * noteHidden
+   *
+   * Args:    hidden: what the server says is hidden on the page
+   * Purpose: the arrows hidden by a brick whose chunk is not loaded no longer drawn, and the count
+   *          of what is hidden kept (hiddenKeys)
+   */
+  noteHidden(hidden: HiddenIds): void {
+    this.hiddenRead = hidden;
+    this.clippedAt = -1;
+    this.onChange();
+  }
+
+  /**
+   * hiddenKeys
+   *
+   * Returns: the keys of the bricks and arrows hidden on their own, on the whole page: as the server
+   *          last said, and as the page changed them since
+   */
+  hiddenKeys(): { bricks: string[]; arrows: string[] } {
+    const bricks = new Set(
+      this.hiddenRead.bricks
+        .map((id) => this.layer.byIdOf(id)?.key ?? keyOf(id))
+        .filter((key) => {
+          const live = this.layer.get(key);
+          return !live || live.fields?.hidden === true;
+        }),
+    );
+    const arrows = new Set(
+      this.hiddenRead.arrows
+        .map((id) => this.arrows.byIdOf(id))
+        .flatMap((entry) => (entry?.fields?.hidden === true ? [entry.key] : [])),
+    );
+
+    for (const key of this.layer.hiddenBricks()) {
+      bricks.add(key);
+    }
+
+    for (const key of this.arrows.hiddenKeys()) {
+      arrows.add(key);
+    }
+
+    return { bricks: [...bricks], arrows: [...arrows] };
+  }
+
+  // A brick hidden or shown: the elbow arrows near it go around it or no longer do, and near all
+  // that a frame holds
+  private passed(key: string, was: BrickFields | null | undefined, is: BrickFields | null): void {
+    if ((was?.hidden === true) === (is?.hidden === true) || !isFrame(is ?? undefined)) {
+      return;
+    }
+
+    const frames = [key];
+
+    for (let frame = frames.pop(); frame !== undefined; frame = frames.pop()) {
+      for (const child of this.childrenOf(frame)) {
+        this.arrows.passBrick(child);
+        frames.push(child);
+      }
+    }
   }
 
   private brickKeys(key: string): string[] {
@@ -1137,7 +1854,7 @@ export class BoardEditor {
 
     return id === undefined
       ? { op: 'create', kind: 'arrow', ref: key, arrow }
-      : { op: 'update', kind: 'arrow', id, fields: arrow };
+      : { op: 'update', kind: 'arrow', id, fields: { ...PLAIN_ARROW, ...arrow } };
   }
 
   // A change as the live layer takes it: the brick's key, id and whole state after it, the
@@ -1220,6 +1937,7 @@ export class BoardEditor {
   // Saved: each brick's change number, the created bricks' ids; their base forgotten once
   // nothing of theirs is left to save
   private saved(keys: string[], seq: number, ids: Record<string, number>): void {
+    this.seq = Math.max(this.seq, seq);
     for (const key of keys) {
       const created = ids[key];
       const arrow = this.arrows.get(key);
@@ -1227,6 +1945,7 @@ export class BoardEditor {
       if (arrow) {
         if (created !== undefined) {
           this.arrows.identify(key, created);
+          this.arrowIds.set(key, created);
         }
 
         arrow.seq = Math.max(arrow.seq, seq);
@@ -1239,8 +1958,10 @@ export class BoardEditor {
       }
 
       if (created !== undefined) {
+        this.prefabs.sent(key, created);
         this.layer.identify(key, created);
         this.identified.set(key, created);
+        this.references.set(created, key);
         // The arrows anchored to it name it by its id from now on
         this.arrows.renameBrick(key, keyOf(created));
       }
@@ -1283,6 +2004,11 @@ export class BoardEditor {
       this.touch(key);
 
       if (!base || !brick) {
+        continue;
+      }
+
+      if (this.laid.has(key)) {
+        this.laid.set(key, base);
         continue;
       }
 

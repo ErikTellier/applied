@@ -12,11 +12,12 @@ mod common;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
-use applied_contracts::brick::{Bricks, ORDER_STEP};
+use applied_contracts::brick::{Bricks, ORDER_STEP, Paints};
 use applied_contracts::chunk::{CHUNK_SIZE, PREVIEW_TILE_PX, decode_chunk};
 use applied_contracts::numbers::json_f32;
 use applied_contracts::stroke::to_base64;
 use applied_server::bake::{bake_board, bake_preview, sort_into_chunks};
+use applied_server::clips::Clips;
 use applied_server::http::App;
 use applied_server::png::decode_png;
 use applied_server::rebake::ChunksBaked;
@@ -124,7 +125,8 @@ fn describes_the_board_version_count_bounds_its_chunks_row_by_row() {
         assert_eq!(body["arrows"], json!({ "rev": 0, "count": 0 }));
         assert_eq!(body["liveArrows"], json!([]));
 
-        // The keys in the NestJS API's order: the page reads the same bytes
+        // The variables come last, after their stamp: they are written apart from the rest
+        // (crate::listed), since a page that has them is sent those that differ alone
         let keys: Vec<&str> = body
             .as_object()
             .expect("an object")
@@ -149,7 +151,12 @@ fn describes_the_board_version_count_bounds_its_chunks_row_by_row() {
                 "liveArrows",
                 "portals",
                 "pageThumbs",
-                "notebook"
+                "notebook",
+                "colours",
+                "variableSections",
+                "prefabRev",
+                "variablesStamp",
+                "variables"
             ]
         );
         // No frame has an inside: no portal (docs/specs/portals.md); no page past the board: no
@@ -157,11 +164,13 @@ fn describes_the_board_version_count_bounds_its_chunks_row_by_row() {
         assert_eq!(body["portals"], json!([]));
         assert_eq!(body["pageThumbs"], json!([]));
 
-        // Its ETag names the state: version.seq.baked.preview.title.thumbnail.notebook (a new
-        // project's notebook written once)
+        // Its ETag names the state: version.seq.baked.preview.title.thumbnail.notebook.colours.prefabs (a
+        // new project's notebook written once, no colour of its own; the prefabs' revision starts at
+        // random in a new file, as its versions do)
+        let prefabs = &body["prefabRev"];
         assert_eq!(
             answer.header("etag"),
-            Some(format!("\"{version}.0.0.0.0.0.1\"").as_str())
+            Some(format!("\"{version}.0.0.0.0.0.1.0.{prefabs}\"").as_str())
         );
     });
 }
@@ -640,7 +649,7 @@ fn writes_nothing_of_a_batch_with_one_bad_change() {
         let too_narrow = post_changes(
             &app,
             &at,
-            json!([good, { "op": "update", "id": 1, "fields": { "width": 10 } }]),
+            json!([good, { "op": "update", "id": 1, "fields": { "width": 0.5 } }]),
         )
         .await;
         assert_eq!(too_narrow.status, StatusCode::BAD_REQUEST);
@@ -758,9 +767,13 @@ fn paints_the_tiles_of_the_chunks_baked_into_the_preview_with_the_last_bakes_rev
 
         let after = describe(&app).await;
         let connection = board.connect();
-        let whole = bake_preview(&read_all_bricks(&connection))
-            .expect("baked")
-            .expect("a preview");
+        let whole = bake_preview(
+            &read_all_bricks(&connection),
+            &Clips::default(),
+            &Paints::default(),
+        )
+        .expect("baked")
+        .expect("a preview");
 
         assert_eq!(after["preview"]["rev"], json!(1));
         assert!(same_pixels(&stored_preview(&connection), &whole.png));
@@ -893,16 +906,6 @@ fn keeps_a_free_text_baked_and_refuses_what_breaks_its_rules() {
                 boxed,
                 json!({ "shape": 4, "border": 0 }),
                 "a free text cannot become a shape, nor a shape a free text",
-            ),
-            (
-                boxed,
-                json!({ "shape": 3, "height": 20 }),
-                "a side under 40 is for a free text alone",
-            ),
-            (
-                boxed,
-                json!({ "height": 7 }),
-                "a rectangle or an ellipse is 8 a side at least",
             ),
         ] {
             assert_error(
@@ -1116,11 +1119,6 @@ fn keeps_a_stroke_and_its_points_live_and_baked_and_refuses_what_breaks_its_rule
                 boxed,
                 json!({ "points": points }),
                 "only a stroke has points",
-            ),
-            (
-                boxed,
-                json!({ "shape": 3, "height": 10 }),
-                "a side under 16 is for a stroke alone",
             ),
         ] {
             assert_error(
@@ -1433,12 +1431,17 @@ fn paints_again_every_tile_a_brick_covered_and_covers_moved_across_a_chunks_edge
             assert!(dirty.contains(&place), "{place:?} not in {dirty:?}");
         }
         assert!(alone.bake_preview());
-        let whole = bake_preview(&read_all_bricks(&connection))
-            .expect("baked")
-            .expect("a preview");
+        let whole = bake_preview(
+            &read_all_bricks(&connection),
+            &Clips::default(),
+            &Paints::default(),
+        )
+        .expect("baked")
+        .expect("a preview");
         // The seed's ellipses fill the palette with their edges' shades: a colour the patch lacks
-        // is painted with the nearest one the palette holds (13 levels apart at most, measured)
-        assert!(pixels_within(&stored_preview(&connection), &whole.png, 16));
+        // is painted with the nearest one the palette holds, and a whole bake fits its colours anew (20
+        // levels apart at most on 3 pixels of a million, measured; docs/specs/page-settings.md)
+        assert!(pixels_within(&stored_preview(&connection), &whole.png, 20));
     });
 }
 
@@ -1492,10 +1495,14 @@ fn keeps_a_brick_turned_and_paints_again_every_tile_its_turned_box_covered() {
 
         // The patched preview is the whole one, the turned box painted where it overhangs
         assert!(alone.bake_preview());
-        let whole = bake_preview(&read_all_bricks(&connection))
-            .expect("baked")
-            .expect("a preview");
-        assert!(pixels_within(&stored_preview(&connection), &whole.png, 16));
+        let whole = bake_preview(
+            &read_all_bricks(&connection),
+            &Clips::default(),
+            &Paints::default(),
+        )
+        .expect("baked")
+        .expect("a preview");
+        assert!(pixels_within(&stored_preview(&connection), &whole.png, 20));
 
         // Moved far away, the tiles its turned box covered are painted again
         alone.save(
@@ -1506,9 +1513,13 @@ fn keeps_a_brick_turned_and_paints_again_every_tile_its_turned_box_covered() {
         let marked = dirty(&connection);
         assert!(marked.contains(&(0, 0)), "(0, 0) not in {marked:?}");
         assert!(alone.bake_preview());
-        let whole = bake_preview(&read_all_bricks(&connection))
-            .expect("baked")
-            .expect("a preview");
+        let whole = bake_preview(
+            &read_all_bricks(&connection),
+            &Clips::default(),
+            &Paints::default(),
+        )
+        .expect("baked")
+        .expect("a preview");
         assert!(pixels_within(&stored_preview(&connection), &whole.png, 16));
 
         // A frame is not turned
@@ -1537,6 +1548,70 @@ fn keeps_a_brick_turned_and_paints_again_every_tile_its_turned_box_covered() {
 }
 
 #[test]
+fn bakes_a_brick_of_30_000_units_and_paints_again_every_tile_it_covers() {
+    with_board(async |app, version, board| {
+        // Its own chunk holds it, and the preview of the ones it covers finds it from there,
+        // unturned then turned (docs/specs/layouts-without-limits.md)
+        let large = id_in(0, 0);
+        let mut alone = Alone::new(&app, board);
+        let connection = board.connect();
+
+        for (fields, next) in [
+            (
+                json!({ "x": 1000, "y": 1000, "width": 30_000, "height": 12_000.5 }),
+                id_in(1, 0),
+            ),
+            (json!({ "angle": 0.125 }), id_in(0, 1)),
+        ] {
+            alone.save(
+                version,
+                json!([{ "op": "update", "id": large, "fields": fields }]),
+            );
+            alone.bake();
+            let chunk = decode_chunk(&gunzip(
+                &stored_chunk(&connection, 0, 0).expect("the chunk"),
+            ))
+            .expect("a chunk");
+            let i = chunk
+                .ids
+                .iter()
+                .position(|&brick| brick == large as u64)
+                .expect("baked");
+            assert_eq!(
+                (chunk.bricks.width[i], chunk.bricks.height[i]),
+                (30_000.0, 12_000.5)
+            );
+
+            // Another brick of a chunk it covers changed alone: that chunk's tile still shows it
+            alone.save(
+                version,
+                json!([{ "op": "update", "id": next, "fields": { "fill": 5 } }]),
+            );
+            alone.bake();
+            assert!(alone.bake_preview());
+            let whole = bake_preview(
+                &read_all_bricks(&connection),
+                &Clips::default(),
+                &Paints::default(),
+            )
+            .expect("baked")
+            .expect("a preview");
+            assert!(pixels_within(&stored_preview(&connection), &whole.png, 40));
+        }
+
+        let plan: String = connection
+            .prepare(
+                "EXPLAIN QUERY PLAN SELECT id FROM brick WHERE (width > 2047 OR height > 2047)
+                 AND y BETWEEN 0 AND 1 AND x BETWEEN 0 AND 1",
+            )
+            .expect("prepare")
+            .query_row([], |row| row.get(3))
+            .expect("a plan");
+        assert!(plan.contains("brick_large_idx"), "{plan}");
+    });
+}
+
+#[test]
 fn bakes_the_whole_preview_when_no_chunk_baked_is_recorded() {
     with_board(async |app, version, board| {
         let mut alone = Alone::new(&app, board);
@@ -1552,9 +1627,13 @@ fn bakes_the_whole_preview_when_no_chunk_baked_is_recorded() {
 
         assert!(alone.bake_preview());
 
-        let whole = bake_preview(&read_all_bricks(&connection))
-            .expect("baked")
-            .expect("a preview");
+        let whole = bake_preview(
+            &read_all_bricks(&connection),
+            &Clips::default(),
+            &Paints::default(),
+        )
+        .expect("baked")
+        .expect("a preview");
         assert_eq!(stored_preview(&connection), whole.png);
     });
 }

@@ -1,6 +1,6 @@
 // The field a brick's text is written in (docs/specs/text-editing.md, Front): one <textarea> over
-// the canvas while a text is open, on the brick's text box at the view's zoom, in Inter at the
-// brick's size, centred or aligned as the board places a text; the browser does the caret, the selection,
+// the canvas while a text is open, on the brick's text box at the view's zoom, in the brick's font
+// and line height (docs/specs/typography.md) at its size, centred or aligned as the board places a text; the browser does the caret, the selection,
 // the clipboard and the input methods. Each change of its text goes to the selection, which
 // applies it; Escape, Ctrl+Enter or leaving the field close it. It follows the brick and the view
 // at every frame, its styles written only when they change. On an arrow (docs/specs/arrow-text.md)
@@ -11,16 +11,20 @@
 // text with its markers dimmed, the field's own letters transparent over it, so the caret, the
 // selection, the input methods and the undo stay the browser's. Its keys toggle a style on the
 // lines the caret covers, and Enter continues a list; a style applied or a marker typed makes the
-// brick rich.
-import { isRichMarker } from '@applied/contracts/rich-text';
-import {
-  BRICK_COLORS,
-  BRICK_TEXT_COLOR,
-  BRICK_TEXT_COLORS,
-  SHAPE_FRAME,
-} from '@applied/contracts/brick';
-import { isArrowKey, type ArrowStore } from './arrows.js';
+// brick rich. Its look's letter spacing, capitals and place are the browser's over the text as typed
+// (docs/specs/inspector-looks.md, items 13 to 17), which shows whole whatever its lines at most.
+// A block that calculates, or a text where "=" is typed first, is not written here: the field gives way
+// to the block's own editor (docs/specs/formulas.md, items 18 to 20); `'=` writes a text that starts so.
+// Alt+= puts a formula where the caret is (docs/specs/formulas-for-people.md, item 35): the text is then written in a
+// field that can hold one (run-field.ts), as one that has some already is.
+import { isRichMarker, RUN_END, RUN_MARK, splitRuns } from '@applied/contracts/rich-text';
+import { parseStyle } from '@applied/contracts/style-more';
+import { SHAPE_CARD, SHAPE_FRAME, textSizeCode } from '@applied/contracts/brick';
+import type { BrickFields } from '@applied/contracts/change';
+import { isArrowKey, labelLineRatio, type ArrowStore } from './arrows.js';
+import type { BlockDesk } from './blocks.js';
 import { boardToScreen, type View, type Viewport } from './camera.js';
+import { TILE_LINE, TILE_NAME_SIZE, TILE_PAD, tileLayout, tileStep } from './card-tile.js';
 import {
   coveredStyles,
   enterInList,
@@ -29,27 +33,73 @@ import {
   type LineStyle,
   type TextSelection,
 } from './rich-edits.js';
+import { boardPaints, COLOR_ROW, TEXT_ROW } from './palette-glsl.js';
+import type { RunField, TextField } from './run-field.js';
 import type { Selection, SelectionEditor } from './selection.js';
 
+import { faceFont, faceOf } from './text-faces.js';
 import {
   LINE_HEIGHT_RATIO,
+  lineRatio,
+  layoutText,
   paddingOf,
-  textBoxScale,
+  textSharesOf,
   textSizeOf,
   titleBox,
   type Measure,
 } from './text-layout.js';
+import { placedDown } from './text-looks.js';
+
+// The title a box's text starts with, its line whole; "" for none
+const titleLine = (text: string): string => /^\u{E001}[^\n]*\n/u.exec(text)?.[0] ?? '';
+
+// The code of the texts with formulas, fetched as the first text opens
+type RunCode = typeof import('./run-field.js');
+let runCode: RunCode | undefined;
+
+async function loadRuns(): Promise<RunCode> {
+  if (!runCode) {
+    // With what a formula's editor opens with, so that Alt+= waits for nothing
+    const [code] = await Promise.all([import('./run-field.js'), import('./among-words.js')]);
+    runCode = code;
+  }
+
+  return runCode;
+}
+
+// Whether a field may hold formulas
+const holdsRuns = (field: TextField): field is RunField => 'rectAt' in field;
+
+// Alt+=, whatever the key "=" is with: AltGr is a letter's
+const formulaKey = (event: KeyboardEvent): boolean =>
+  event.altKey && !event.ctrlKey && !event.metaKey && (event.key === '=' || event.code === 'Equal');
 
 // The CSS text-align of each alignment, ALIGN_CENTER to ALIGN_RIGHT (docs/specs/free-text.md)
 const CSS_ALIGN = ['center', 'left', 'right'];
+
+// The CSS text-transform of each case: what is typed stays as typed
+const CSS_CASES = { upper: 'uppercase', lower: 'lowercase', title: 'capitalize' } as const;
+
+// What the layer of a rich text takes from the field
+const MIRRORED = [
+  'font',
+  'textAlign',
+  'left',
+  'top',
+  'width',
+  'height',
+  'whiteSpace',
+  'letterSpacing',
+  'textTransform',
+];
 
 /**
  * styleKey
  *
  * Args:    event: a key pressed in the field
  * Returns: the line style it toggles (docs/specs/rich-text.md, Key functionality 4): Ctrl+B bold,
- *          Ctrl+I italic, Ctrl+E mono, Ctrl+Alt+1 title, Ctrl+Shift+8 bullet; undefined for
- *          another key. The digits are read by their place on the keyboard, so a layout whose
+ *          Ctrl+I italic, Ctrl+U underlined, Ctrl+E mono, Ctrl+Alt+1 title, Ctrl+Shift+8 bullet,
+ *          Ctrl+Shift+X struck through; undefined for another key. The digits are read by their place on the keyboard, so a layout whose
  *          digits need Shift still has them
  */
 export function styleKey(
@@ -67,13 +117,25 @@ export function styleKey(
     return 'bullet';
   }
 
-  if (event.altKey || event.shiftKey) {
-    return undefined;
+  const key = event.key.toLowerCase();
+
+  if (event.shiftKey && !event.altKey && key === 'x') {
+    return 'strike';
   }
 
-  const key = event.key.toLowerCase();
-  return key === 'b' ? 'bold' : key === 'i' ? 'italic' : key === 'e' ? 'mono' : undefined;
+  return event.altKey || event.shiftKey ? undefined : STYLE_KEYS[key];
 }
+
+// The letters that toggle a line's style with Ctrl
+const STYLE_KEYS: Readonly<Partial<Record<string, LineStyle>>> = {
+  b: 'bold',
+  i: 'italic',
+  u: 'underline',
+  e: 'mono',
+};
+
+// How long a formula that starts there is, in the text
+const runLength = (text: string, at: number): number => text.indexOf(RUN_END, at) + 1 - at;
 
 // How many lines start with a marker (a title, a bullet, a divider)
 const markedLines = (text: string): number =>
@@ -87,7 +149,7 @@ const markedLines = (text: string): number =>
  */
 export class TextEditor {
   /** The field, while a text is open. */
-  field: HTMLTextAreaElement | undefined;
+  field: TextField | undefined;
   private key: string | undefined;
   private placed = '';
   // A rich text's layer under the field, its markers dimmed; the text it shows
@@ -95,11 +157,21 @@ export class TextEditor {
   private mirrored = '';
   // The text as last written, to tell a marker typed from one already there
   private last = '';
+  // What an arrow's label was as it opened
+  private opened = '';
   // The next write makes the brick rich: a style was applied
   private styling = false;
+  // A formula of the text is being typed over it: the keyboard is there, and the text stays open
+  private among = false;
+  // What is typed between Alt+= and the formula's editor, whose code may be on its way
+  private ahead: { typed: string; ended: boolean } | undefined;
 
   /** Told when the caret or the selection moves in the field: the Lines row follows it. */
   onCaret: (() => void) | undefined;
+
+  // The text's padding in its box, and the text and the box it was worked out for
+  private padding = 0;
+  private paddedFor = '';
 
   constructor(
     private readonly host: HTMLElement,
@@ -108,6 +180,7 @@ export class TextEditor {
     private readonly bricks: Pick<SelectionEditor, 'fieldsOf' | 'arrowOf'>,
     private readonly labels: Pick<ArrowStore, 'labelOf' | 'routePoint'>,
     private readonly measure: () => Measure | undefined,
+    private readonly blocks: () => BlockDesk | undefined = () => undefined,
   ) {}
 
   /**
@@ -140,34 +213,50 @@ export class TextEditor {
       return;
     }
 
-    const fontSize = textSizeOf(fields.textSize) * view.scale;
-    const lineHeight = fontSize * LINE_HEIGHT_RATIO;
+    const fontSize = textSizeOf(textSizeCode(fields.textSize, fields.textPx)) * view.scale;
+    const face = faceOf(false, false, false, fields.font ?? 0);
+    const titled = fields.shape === SHAPE_FRAME;
+    // A frame's title, one line, takes no line height of its own
+    const lineHeight = fontSize * (titled ? LINE_HEIGHT_RATIO : lineRatio(fields.lineHeight ?? 0));
 
-    if (fields.shape === SHAPE_FRAME) {
-      this.placeTitle(field, fields, view, viewport, fontSize, lineHeight);
+    if (fields.shape === SHAPE_CARD) {
+      this.placeCardName(field, fields, view, viewport);
+    } else if (titled) {
+      this.placeTitle(field, fields, view, viewport, fontSize, lineHeight, face);
       return;
     }
 
     const corner = boardToScreen(view, viewport, fields);
-    const padding = paddingOf(fields.shape) * view.scale;
-    // The text's box, the same centre as the brick's: the brick for a rectangle, the rectangle
-    // inscribed in an ellipse; the padding within
-    const scale = textBoxScale(fields.shape);
+    const padding = this.paddingIn(fields, field.value) * view.scale;
+    // The text's box: the brick for a rectangle, the rectangle inscribed in an ellipse, the same
+    // centre; a figure's own (docs/specs/more-shapes.md); the padding within
+    const { across, down, lower } = textSharesOf(fields.shape, fields.look ?? 0);
     const inset = {
-      x: (fields.width * view.scale * (1 - scale)) / 2 + padding,
-      y: (fields.height * view.scale * (1 - scale)) / 2 + padding,
+      x: (fields.width * view.scale * (1 - across)) / 2 + padding,
+      y: (fields.height * view.scale * (1 - down)) / 2 + padding,
     };
     const box = {
       x: corner.x + inset.x,
-      y: corner.y + inset.y,
+      y: corner.y + inset.y + lower * fields.height * view.scale,
       width: Math.max(fields.width * view.scale - 2 * inset.x, 0),
       height: Math.max(fields.height * view.scale - 2 * inset.y, 0),
     };
     const align = CSS_ALIGN[fields.align] ?? 'center';
     const rich = fields.rich === true;
-    const state = [box.x, box.y, box.width, box.height, fontSize, align, rich, field.value].join(
-      ' ',
-    );
+    const style = parseStyle(fields.styleMore);
+    const state = [
+      fields.styleMore ?? '',
+      box.x,
+      box.y,
+      box.width,
+      box.height,
+      fontSize,
+      lineHeight,
+      face,
+      align,
+      rich,
+      field.value,
+    ].join(' ');
 
     if (state === this.placed) {
       this.follow(field);
@@ -176,20 +265,67 @@ export class TextEditor {
 
     this.placed = state;
     field.style.textAlign = align;
-    field.style.font = `${String(fontSize)}px / ${String(lineHeight)}px Inter, sans-serif`;
+    field.style.font = `${faceFont(face, fontSize, lineHeight)}, sans-serif`;
     field.style.left = `${String(box.x)}px`;
-    field.style.width = `${String(box.width)}px`;
-    // Its lines' height, centred in the box as the board centres a text
+    // The space the browser adds after a line's last letter too: room for it, as the board leaves it
+    // out, so that the lines wrap and stand where they will be drawn
+    const spacing = ((style.spacing ?? 0) / 100) * fontSize;
+    field.style.letterSpacing = spacing === 0 ? '' : `${String(spacing)}px`;
+    field.style.textTransform = style.case === undefined ? '' : CSS_CASES[style.case];
+    field.style.width = `${String(Math.max(box.width + spacing, 0))}px`;
+
+    if (holdsRuns(field)) {
+      field.fit(fontSize, box.width);
+    }
+
+    // Its lines' height, placed in the box as the board places a text; one the board cuts at its lines
+    // at most is written whole, from the box's top down past its edge
     field.style.height = '0px';
-    const height = Math.min(Math.max(field.scrollHeight, lineHeight), box.height);
+    const whole = Math.max(field.scrollHeight, lineHeight);
+    const height = style.lines === undefined ? Math.min(whole, box.height) : whole;
     field.style.height = `${String(height)}px`;
-    field.style.top = `${String(box.y + (box.height - height) / 2)}px`;
+    const left = Math.max(box.height - height, 0);
+    field.style.top = `${String(
+      box.y + left / 2 + placedDown(style.vertical, box.height, height),
+    )}px`;
     this.mirrorField(field, rich);
+
+    if (this.mirror && holdsRuns(field)) {
+      runCode?.sizeRuns(this.mirror, fontSize, box.width, false);
+    }
+  }
+
+  // The space the board keeps around the text as it is written, less where it would be cut
+  // (docs/specs/layouts-without-limits.md, item 4); laid out again only when it may have changed
+  private paddingIn(fields: BrickFields, text: string): number {
+    const measure = this.measure();
+
+    if (!measure) {
+      return paddingOf(fields.shape);
+    }
+
+    const size = textSizeCode(fields.textSize, fields.textPx);
+    const rich = fields.rich === true;
+    const look = fields.look ?? 0;
+    const font = fields.font ?? 0;
+    const line = fields.lineHeight ?? 0;
+    const { width, height, shape, align, styleMore = '' } = fields;
+    const style = parseStyle(styleMore);
+    const of = [width, height, shape, size, rich, look, font, line, styleMore, text].join(' ');
+
+    if (of !== this.paddedFor) {
+      this.paddedFor = of;
+      this.padding =
+        layoutText(text, size, width, height, measure, shape, align, rich, look, font, line, style)
+          .padding ?? paddingOf(shape);
+    }
+
+    return this.padding;
   }
 
   // The rich text's layer set on the field: the same box, font and text, its markers dimmed, the
   // field's letters transparent over it; gone for a plain text
-  private mirrorField(field: HTMLTextAreaElement, rich: boolean): void {
+  private mirrorField(field: TextField, rich: boolean): void {
     if (!rich) {
       if (this.mirror) {
         this.mirror.remove();
@@ -216,7 +352,7 @@ export class TextEditor {
       field.classList.add('brick-text-rich');
     }
 
-    for (const property of ['font', 'textAlign', 'left', 'top', 'width', 'height', 'whiteSpace']) {
+    for (const property of MIRRORED) {
       mirror.style.setProperty(
         property.replace(/[A-Z]/gu, (c) => `-${c.toLowerCase()}`),
         field.style.getPropertyValue(property.replace(/[A-Z]/gu, (c) => `-${c.toLowerCase()}`)),
@@ -226,6 +362,10 @@ export class TextEditor {
     if (this.mirrored !== field.value) {
       this.mirrored = field.value;
       const parts: Node[] = [];
+      const words = (text: string): Node[] =>
+        text.includes(RUN_MARK) && runCode
+          ? runCode.runNodes(text)
+          : [document.createTextNode(text)];
 
       field.value.split('\n').forEach((line, i) => {
         if (i > 0) {
@@ -236,7 +376,7 @@ export class TextEditor {
 
         for (const [start, end] of markerSpans(line)) {
           if (start > at) {
-            parts.push(document.createTextNode(line.slice(at, start)));
+            parts.push(...words(line.slice(at, start)));
           }
 
           const marker = document.createElement('span');
@@ -246,7 +386,7 @@ export class TextEditor {
           at = end;
         }
 
-        parts.push(document.createTextNode(line.slice(at)));
+        parts.push(...words(line.slice(at)));
       });
 
       // A last empty line still takes its height, as the field gives it one
@@ -258,7 +398,7 @@ export class TextEditor {
   }
 
   // The layer scrolled as the field is
-  private follow(field: HTMLTextAreaElement): void {
+  private follow(field: TextField): void {
     if (this.mirror && this.mirror.scrollTop !== field.scrollTop) {
       this.mirror.scrollTop = field.scrollTop;
     }
@@ -312,9 +452,18 @@ export class TextEditor {
 
   // The field's text replaced as one edit the browser can undo, the selection set, and the text
   // written with the brick made rich
-  private replace(field: HTMLTextAreaElement, next: TextSelection): void {
+  private replace(field: TextField, next: TextSelection): void {
     field.focus({ preventScroll: true });
     this.styling = true;
+
+    if (holdsRuns(field)) {
+      field.value = next.text;
+      this.onInput();
+      this.styling = false;
+      field.setSelectionRange(next.start, next.end);
+      return;
+    }
+
     field.setSelectionRange(0, field.value.length);
     // An edit the field's own undo takes back; set by hand where the browser has no such command
     // execCommand is deprecated, yet the only way to edit a field the browser's own undo takes back
@@ -335,12 +484,7 @@ export class TextEditor {
 
   // The field on an arrow's label: centred on its place on the route, as wide as its lines (and
   // at least a character, for the caret of an empty one), as tall as its lines
-  private placeLabel(
-    field: HTMLTextAreaElement,
-    key: string,
-    view: View,
-    viewport: Viewport,
-  ): void {
+  private placeLabel(field: TextField, key: string, view: View, viewport: Viewport): void {
     const arrow = this.bricks.arrowOf?.(key);
     const label = this.labels.labelOf(key);
     const centre = label ?? (arrow ? this.labels.routePoint(key, arrow.labelAt) : undefined);
@@ -349,12 +493,12 @@ export class TextEditor {
       return;
     }
 
-    const fontSize = textSizeOf(arrow.textSize) * view.scale;
-    const lineHeight = fontSize * LINE_HEIGHT_RATIO;
+    const fontSize = textSizeOf(textSizeCode(arrow.textSize, arrow.textPx)) * view.scale;
+    const lineHeight = fontSize * labelLineRatio(arrow.lineHeight);
     const screen = boardToScreen(view, viewport, centre);
     // Two pixels over the lines measured, so the field wraps where the label does
     const width = Math.max((label?.layout.width ?? 0) * view.scale + 2, fontSize);
-    const state = [screen.x, screen.y, width, fontSize, field.value].join(' ');
+    const state = [screen.x, screen.y, width, fontSize, lineHeight, field.value].join(' ');
 
     if (state === this.placed) {
       return;
@@ -370,19 +514,26 @@ export class TextEditor {
     field.style.top = `${String(screen.y - height / 2)}px`;
   }
 
-  // The field on a frame's title: its line above the frame, as wide as the frame, left-aligned
-  private placeTitle(
-    field: HTMLTextAreaElement,
-    fields: { x: number; y: number; width: number; textSize: number },
+  // The field on a page card's name (docs/specs/page-cards-names.md): one line where the tile
+  // writes the name's first, in the name's size
+  private placeCardName(
+    field: TextField,
+    fields: { x: number; y: number; width: number; height: number },
     view: View,
     viewport: Viewport,
-    fontSize: number,
-    lineHeight: number,
   ): void {
-    const title = titleBox(fields.x, fields.y, fields.width, fields.textSize);
-    const corner = boardToScreen(view, viewport, title);
-    const width = title.width * view.scale;
-    const state = [corner.x, corner.y, width, fontSize, 'title', field.value].join(' ');
+    const layout = tileLayout(fields.width, fields.height, tileStep(view.scale));
+    const size = layout.name?.size ?? TILE_NAME_SIZE;
+    const left = layout.name?.x ?? TILE_PAD;
+    const line = size * TILE_LINE;
+    const corner = boardToScreen(view, viewport, {
+      x: fields.x + left,
+      y: fields.y + (layout.name?.y ?? TILE_PAD),
+    });
+    const width = Math.max(fields.width - 2 * left, 1) * view.scale;
+    const fontSize = size * view.scale;
+    const lineHeight = line * view.scale;
+    const state = [corner.x, corner.y, width, fontSize, 'card', field.value].join(' ');
 
     if (state === this.placed) {
       return;
@@ -391,7 +542,41 @@ export class TextEditor {
     this.placed = state;
     field.style.textAlign = 'left';
     field.style.whiteSpace = 'pre';
-    field.style.font = `${String(fontSize)}px / ${String(lineHeight)}px Inter, sans-serif`;
+    field.style.font = `600 ${String(fontSize)}px / ${String(lineHeight)}px Inter, sans-serif`;
+    field.style.left = `${String(corner.x)}px`;
+    field.style.top = `${String(corner.y)}px`;
+    field.style.width = `${String(width)}px`;
+    field.style.height = `${String(lineHeight)}px`;
+  }
+
+  // The field on a frame's title: its line above the frame, as wide as the frame, left-aligned
+  private placeTitle(
+    field: TextField,
+    fields: { x: number; y: number; width: number; textSize: number; textPx?: number },
+    view: View,
+    viewport: Viewport,
+    fontSize: number,
+    lineHeight: number,
+    face: number,
+  ): void {
+    const title = titleBox(
+      fields.x,
+      fields.y,
+      fields.width,
+      textSizeCode(fields.textSize, fields.textPx),
+    );
+    const corner = boardToScreen(view, viewport, title);
+    const width = title.width * view.scale;
+    const state = [corner.x, corner.y, width, fontSize, face, 'title', field.value].join(' ');
+
+    if (state === this.placed) {
+      return;
+    }
+
+    this.placed = state;
+    field.style.textAlign = 'left';
+    field.style.whiteSpace = 'pre';
+    field.style.font = `${faceFont(face, fontSize, lineHeight)}, sans-serif`;
     field.style.left = `${String(corner.x)}px`;
     field.style.top = `${String(corner.y)}px`;
     field.style.width = `${String(width)}px`;
@@ -412,26 +597,204 @@ export class TextEditor {
       return;
     }
 
-    const field = document.createElement('textarea');
+    const blocks = this.blocks();
+
+    if (blocks?.open(key)) {
+      this.key = key;
+      return;
+    }
+
+    void blocks?.prepare();
+    const runs = !arrow && fields.text.includes(RUN_MARK);
+
+    if (runs && !runCode) {
+      // Asked again at the frame that follows its code
+      void loadRuns().then(() => blocks?.host.refresh());
+      return;
+    }
+
+    if (!arrow) {
+      void loadRuns();
+    }
+
+    const field =
+      (runs ? runCode?.makeRunField() : undefined) ?? document.createElement('textarea');
+    // An arrow that shows a formula is changed by it, not by what it gives
+    field.value = (arrow ? this.blocks()?.labelInput(key) : undefined) ?? fields.text;
+    this.opened = field.value;
+    // A label in its line's colour, a brick's text in its colour's text shade
+    // (docs/specs/diamond-and-colours.md), a colour of the board's own as it is (free-values.md)
+    field.style.color = boardPaints.css(arrow ? COLOR_ROW : TEXT_ROW, fields.color);
+    this.key = key;
+    this.last = field.value;
+    this.listen(field);
+    field.focus({ preventScroll: true });
+    // The content alone: its title stays (docs/specs/formulas-for-people.md, item 47)
+    const title = titleLine(field.value);
+    field.setSelectionRange(title.length, field.value.length);
+    // "=" pressed on the object selected: as if it was typed here
+    const starts = blocks?.startsWith(key);
+
+    if (starts !== undefined) {
+      field.value = title + starts;
+      field.setSelectionRange(field.value.length, field.value.length);
+      this.onInput();
+    }
+  }
+
+  // A field put on the page as the one the text is written in
+  private listen(field: TextField): void {
     field.className = 'brick-text-field';
     field.spellcheck = false;
-    field.value = fields.text;
-    // A label in its line's colour, a brick's text in its colour's text shade
-    // (docs/specs/diamond-and-colours.md)
-    const color = (arrow ? BRICK_COLORS : BRICK_TEXT_COLORS)[fields.color] ?? BRICK_TEXT_COLOR;
-    field.style.color = `#${color.toString(16).padStart(6, '0')}`;
     field.addEventListener('input', this.onInput);
     field.addEventListener('keydown', this.onKeyDown);
     field.addEventListener('blur', this.onBlur);
     field.addEventListener('wheel', this.onWheel, { passive: false });
+
+    if (holdsRuns(field)) {
+      field.onRun = (start, end) => {
+        this.ahead = { typed: '', ended: false };
+        this.formula(field, start, end);
+      };
+    } else {
+      field.addEventListener('paste', this.onPaste);
+    }
+
     document.addEventListener('selectionchange', this.onSelectionChange);
     this.host.appendChild(field);
     this.field = field;
-    this.key = key;
     this.placed = '';
-    this.last = fields.text;
-    field.focus({ preventScroll: true });
-    field.select();
+  }
+
+  // The field listened to no more, and gone with its layer
+  private unlisten(field: TextField): void {
+    field.removeEventListener('input', this.onInput);
+    field.removeEventListener('keydown', this.onKeyDown);
+    field.removeEventListener('blur', this.onBlur);
+    field.removeEventListener('wheel', this.onWheel);
+    document.removeEventListener('selectionchange', this.onSelectionChange);
+    field.remove();
+    this.mirror?.remove();
+    this.mirror = undefined;
+    this.mirrored = '';
+  }
+
+  // The text written from now on in a field that can hold formulas, as it was and where its caret was
+  private async holdRuns(): Promise<RunField | undefined> {
+    const was = this.field;
+    const code = runCode ?? (await loadRuns());
+    const field = this.field;
+
+    // Closed, or another text opened, since it was asked
+    if (!field || field !== was) {
+      return undefined;
+    }
+
+    if (holdsRuns(field)) {
+      return field;
+    }
+
+    const next = code.makeRunField();
+    const { value, selectionStart, selectionEnd } = field;
+    next.value = value;
+    next.style.color = field.style.color;
+    this.unlisten(field);
+    this.listen(next);
+    next.focus({ preventScroll: true });
+    next.setSelectionRange(selectionStart, selectionEnd);
+    return next;
+  }
+
+  // Alt+=: the formula the caret is on or beside opened again, or a new one in place of what is selected
+  private async formulaAtCaret(): Promise<void> {
+    this.ahead = { typed: '', ended: false };
+    const field = await this.holdRuns().catch(() => undefined);
+
+    if (!field) {
+      this.ahead = undefined;
+      return;
+    }
+
+    const { selectionStart: start, selectionEnd: end } = field;
+    let at = 0;
+
+    for (const part of splitRuns(field.value)) {
+      const next = at + (typeof part === 'string' ? part.length : runLength(field.value, at));
+
+      if (typeof part !== 'string' && at <= start && end <= next) {
+        this.formula(field, at, next);
+        return;
+      }
+
+      at = next;
+    }
+
+    this.formula(field, start, end);
+  }
+
+  // The editor of a formula open over the text, which it is put in once it is ended
+  private formula(field: RunField, start: number, end: number): void {
+    const blocks = this.blocks();
+    const key = this.key;
+
+    if (!blocks || key === undefined || this.among) {
+      this.ahead = undefined;
+      return;
+    }
+
+    const { ahead } = this;
+    const whole = field.value;
+    const [run] = splitRuns(whole.slice(start, end));
+    const known = run !== undefined && typeof run !== 'string';
+    this.among = true;
+    void blocks.openAmong(key, {
+      ...(known ? { of: run.id } : { typed: whole.slice(start, end) }),
+      opened: () => {
+        // The text closed since: what was typed is ended
+        if (this.field !== field) {
+          return ahead && { ...ahead, ended: true };
+        }
+
+        const kept = this.ahead;
+        this.ahead = undefined;
+        return kept;
+      },
+      place: () => {
+        const box = this.host.getBoundingClientRect();
+        const at = field.isConnected ? field.rectAt(start) : undefined;
+        return at && { x: at.left - box.left, y: at.bottom - box.top, top: at.top - box.top };
+      },
+      ended: () => {
+        this.among = false;
+        this.ahead = undefined;
+
+        if (this.field === field) {
+          field.focus({ preventScroll: true });
+          field.setSelectionRange(known ? end : start, end);
+        }
+      },
+      put: (text) => {
+        const at = start + text.length;
+
+        if (this.field === field && field.value === whole) {
+          this.replace(field, {
+            text: whole.slice(0, start) + text + whole.slice(end),
+            start: at,
+            end: at,
+          });
+          return;
+        }
+
+        // The text closed since: written as it is now, where the caret was
+        const now = blocks.host.fieldsOf(key)?.text;
+
+        if (now !== undefined) {
+          const there = now === whole ? end : Math.min(start, now.length);
+          const first = now === whole ? start : there;
+          blocks.host.write(key, now.slice(0, first) + text + now.slice(there), true);
+        }
+      },
+    });
   }
 
   private close(): void {
@@ -439,21 +802,41 @@ export class TextEditor {
 
     if (!field) {
       this.key = undefined;
+      this.blocks()?.close();
       return;
+    }
+
+    this.drop();
+  }
+
+  // The field taken off the page; kept: whether a formula typed in an arrow's label is, as it is not when
+  // the blocks' editor goes on with it
+  private drop(kept = true): void {
+    const field = this.field;
+
+    if (!field) {
+      return;
+    }
+
+    // An arrow's value, or the formula typed in its label: the blocks' to keep
+    const key = this.key;
+    const blocks = this.blocks();
+
+    if (kept && key !== undefined && isArrowKey(key) && blocks?.carries(key, field.value)) {
+      blocks.label(key, field.value, this.opened);
+    } else if (kept && key !== undefined && field.value !== this.opened) {
+      void blocks?.readTitle(key, field.value);
     }
 
     this.field = undefined;
     this.key = undefined;
-    field.removeEventListener('input', this.onInput);
-    field.removeEventListener('keydown', this.onKeyDown);
-    field.removeEventListener('blur', this.onBlur);
-    field.removeEventListener('wheel', this.onWheel);
-    document.removeEventListener('selectionchange', this.onSelectionChange);
+    this.early = undefined;
     const focused = document.activeElement === field;
-    field.remove();
-    this.mirror?.remove();
-    this.mirror = undefined;
-    this.mirrored = '';
+    this.unlisten(field);
+    this.among = false;
+    this.ahead = undefined;
+    // A formula still typed over it is kept
+    blocks?.closeAmong();
 
     if (focused) {
       this.canvas.focus({ preventScroll: true });
@@ -464,6 +847,19 @@ export class TextEditor {
     const field = this.field;
 
     if (!field) {
+      return;
+    }
+
+    if (!holdsRuns(field) && this.calculates(field)) {
+      return;
+    }
+
+    // Kept once it is closed (drop): the server writes what the arrow shows
+    if (
+      this.key !== undefined &&
+      isArrowKey(this.key) &&
+      this.blocks()?.carries(this.key, field.value)
+    ) {
       return;
     }
 
@@ -479,7 +875,117 @@ export class TextEditor {
     }
   };
 
+  // A formula typed before the blocks' code came: whether Enter ended it since, and F2 opened it again
+  private early: { ended: boolean; again: boolean } | undefined;
+
+  // "=" typed first: the block's editor takes the text, the field gone; `'=` is a text's "="
+  private calculates(field: TextField): boolean {
+    const key = this.key;
+
+    if (key === undefined) {
+      return false;
+    }
+
+    const title = titleLine(field.value);
+    const content = field.value.slice(title.length);
+    const before = this.last.slice(titleLine(this.last).length);
+
+    if (!isArrowKey(key) && content.startsWith("'=") && !before.startsWith("'=")) {
+      field.value = title + content.slice(1);
+      field.setSelectionRange(title.length + 1, title.length + 1);
+      return false;
+    }
+
+    const blocks = this.blocks();
+
+    if (!blocks || !content.startsWith('=') || before.startsWith('=')) {
+      return false;
+    }
+
+    // Typed faster than the editor's code came: a text until then, taken as it stands at that time
+    if (!blocks.ready) {
+      // Waited for already: an arrow's label comes here at each letter, and the one waiting takes
+      // what is typed by then
+      if (this.early) {
+        return isArrowKey(key);
+      }
+
+      const was = this.last;
+      const early = { ended: false, again: false };
+      this.early = early;
+      void blocks.prepare().then(() => {
+        if (this.early === early) {
+          this.early = undefined;
+        }
+
+        const typed = field.value.slice(titleLine(field.value).length);
+
+        if (blocks.ready && this.field === field && typed.startsWith('=')) {
+          // An arrow's label is not written while a formula is typed in it
+          if (!isArrowKey(key)) {
+            this.selection.write(was, this.measure());
+          }
+
+          this.calculate(key, typed);
+
+          if (early.ended) {
+            blocks.finish();
+          }
+
+          if (early.again) {
+            this.selection.open(key);
+          }
+        }
+      });
+      return isArrowKey(key);
+    }
+
+    return this.calculate(key, content);
+  }
+
+  // The block's editor opened on what is typed, in place of the field
+  private calculate(key: string, typed: string): boolean {
+    if (!this.blocks()?.open(key, typed)) {
+      return false;
+    }
+
+    // The text stays open for the selection, so that the brick is held and a press elsewhere closes it
+    this.drop(false);
+    this.key = key;
+    return true;
+  }
+
+  // A key typed before the formula's editor is there is the formula's
+  private typedAhead(event: KeyboardEvent): boolean {
+    const { ahead } = this;
+
+    // AltGr, which types "{" or "|" on many keyboards, says Ctrl and Alt too
+    const types = event.getModifierState('AltGraph');
+
+    if (!ahead || (!types && (event.ctrlKey || event.metaKey || event.altKey))) {
+      return false;
+    }
+
+    if (event.key === 'Escape') {
+      this.ahead = undefined;
+    } else if (event.key === 'Enter') {
+      ahead.ended = true;
+    } else if (event.key === 'Backspace') {
+      ahead.typed = ahead.typed.slice(0, -1);
+    } else if (event.key.length === 1 && !ahead.ended) {
+      ahead.typed += event.key;
+    }
+
+    event.preventDefault();
+    event.stopPropagation();
+    return true;
+  }
+
   private readonly onKeyDown = (event: KeyboardEvent): void => {
+    if (this.typedAhead(event)) {
+      return;
+    }
+
     // A frame's title is one line: Enter closes it
     const title =
       event.key === 'Enter' &&
@@ -500,7 +1006,27 @@ export class TextEditor {
 
     const field = this.field;
 
+    // A formula typed faster than the blocks' code came: ended, then opened again, once it is there
+    const { early } = this;
+
+    if (
+      early &&
+      field?.value.slice(titleLine(field.value).length).startsWith('=') === true &&
+      (event.key === 'Enter' || (early.ended && event.key === 'F2'))
+    ) {
+      event.preventDefault();
+      early.ended = true;
+      early.again = event.key === 'F2';
+      return;
+    }
+
     if (!field || this.key === undefined || isArrowKey(this.key)) {
+      return;
+    }
+
+    if (formulaKey(event) && this.mayHold(this.key)) {
+      event.preventDefault();
+      void this.formulaAtCaret();
       return;
     }
 
@@ -532,6 +1058,34 @@ export class TextEditor {
     }
   };
 
+  // Whether formulas may be put among the words of an object: not in a title nor a name of one line
+  private mayHold(key: string): boolean {
+    const shape = this.bricks.fieldsOf(key)?.shape;
+    return shape !== undefined && shape !== SHAPE_FRAME && shape !== SHAPE_CARD;
+  }
+
+  // A text copied with its formulas: they are put with it
+  private readonly onPaste = (event: ClipboardEvent): void => {
+    const text = runCode?.pasted(event.clipboardData) ?? '';
+
+    if (!text.includes(RUN_MARK) || this.key === undefined || !this.mayHold(this.key)) {
+      return;
+    }
+
+    event.preventDefault();
+    void this.holdRuns().then((field) => {
+      if (field) {
+        const { value, selectionStart: start, selectionEnd: end } = field;
+        const at = start + text.length;
+        this.replace(field, {
+          text: value.slice(0, start) + text + value.slice(end),
+          start: at,
+          end: at,
+        });
+      }
+    });
+  };
+
   // The caret moved in the field: whoever follows it told
   private readonly onSelectionChange = (): void => {
     if (this.field && document.activeElement === this.field) {
@@ -541,7 +1095,7 @@ export class TextEditor {
 
   // The window or the page took the keyboard: the text is closed
   private readonly onBlur = (): void => {
-    if (this.field) {
+    if (this.field && !this.among) {
       this.selection.close();
     }
   };

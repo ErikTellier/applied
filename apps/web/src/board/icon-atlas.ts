@@ -7,7 +7,10 @@
 // of the same icon already there stands in, so a zoom never shows a hole. The cells of 512 are
 // blurred and thresholded by the shader, so an icon larger than them on the screen stays sharp.
 // This part keeps the cells, apart from the GPU, so it is unit tested alone; board-icons.ts
-// writes them into the texture.
+// writes them into the texture. A cell is drawn by its icon's kind (docs/specs/icon-sets.md):
+// Lucide's strokes in white, a logo's path filled in its brand colour (the worker, both), a cloud
+// icon's SVG decoded as an image on the main thread; only the strokes' cells of 512 are blurred.
+import type { IconEntry, IconKind } from './icon-set.js';
 
 /** The atlas's side, in pixels. */
 export const ATLAS_SIDE = 2048;
@@ -289,13 +292,15 @@ function cellAt(level: number, index: number): AtlasCell {
 /**
  * IconDrawRequest, IconDrawAnswer
  *
- * Usage:  what the atlas's worker is asked (an icon's path data, none for an unknown name, and a
- *         size) and answers (the cell's picture, or why it could not be drawn).
+ * Usage:  what the atlas's worker is asked (an icon's path data, none for an unknown name, a
+ *         size, and for a logo the colour its path is filled with, else it is stroked in white)
+ *         and answers (the cell's picture, or why it could not be drawn).
  */
 export interface IconDrawRequest {
   id: number;
   paths: string[] | null;
   level: number;
+  fill?: string;
 }
 
 export interface IconDrawAnswer {
@@ -309,17 +314,31 @@ export interface IconDrawAnswer {
  *
  * Args:    context: a 2D context of level × level pixels, cleared; paths: the icon's path data,
  *          null for an unknown name; level: the cell's size; makeCanvas: a canvas of a size, for
- *          the blur of the cells of 512
- * Purpose: the icon drawn in white in its cell, Lucide's 24 box in the middle and 2 around it,
- *          stroked 2 wide with round caps and joins; an unknown name as a dashed square holding
- *          "?"; the cells of 512 blurred, for the shader's threshold
+ *          the blur of the cells of 512; fill: a logo's colour (CSS), none for Lucide's strokes
+ * Purpose: the icon drawn in its cell, the 24 box in the middle and 2 around it: Lucide's paths
+ *          stroked in white, 2 wide with round caps and joins, the cells of 512 blurred for the
+ *          shader's threshold; a logo's path filled in its colour, never blurred (its colours are
+ *          shown as they are, see cellThresholded); an unknown name as a dashed square holding "?"
  */
 export function drawIconCell(
   context: OffscreenCanvasRenderingContext2D,
   paths: string[] | null,
   level: number,
   makeCanvas: (side: number) => OffscreenCanvas,
+  fill?: string,
 ): void {
+  if (paths && fill !== undefined) {
+    const scale = level / 28;
+    context.setTransform(scale, 0, 0, scale, 2 * scale, 2 * scale);
+    context.fillStyle = fill;
+
+    for (const d of paths) {
+      context.fill(new Path2D(d));
+    }
+
+    return;
+  }
+
   const sdf = level === 512;
   const sharp = sdf ? makeCanvas(level).getContext('2d') : context;
 
@@ -355,4 +374,65 @@ export function drawIconCell(
     context.drawImage(sharp.canvas, 0, 0);
     context.filter = 'none';
   }
+}
+
+/**
+ * iconDrawRequest
+ *
+ * Args:    id: the request's; icon: the icon, undefined for a name no set holds; level: the size
+ * Returns: what the worker is asked for a stroked or filled cell: Lucide's paths, or a logo's path
+ *          and its brand colour, or nothing for an unknown name ("?"); a cloud icon is no worker's
+ *          (its SVG is decoded on the main thread, drawImageCell)
+ */
+export function iconDrawRequest(
+  id: number,
+  icon: IconEntry | undefined,
+  level: number,
+): IconDrawRequest {
+  if (!icon || icon.d.length === 0) {
+    return { id, paths: null, level };
+  }
+
+  return icon.kind === 'fill'
+    ? { id, paths: icon.d, level, fill: `#${icon.hex ?? '000000'}` }
+    : { id, paths: icon.d, level };
+}
+
+/**
+ * cellThresholded
+ *
+ * Args:    cell: an icon's cell; kind: the icon's
+ * Returns: whether the shader thresholds the cell's coverage: a cell of 512 of Lucide's strokes,
+ *          blurred for it; a logo's or a cloud icon's cell is drawn sharp, its colours as they are
+ */
+export function cellThresholded(cell: AtlasCell, kind: IconKind): boolean {
+  return cell.sdf && kind === 'stroke';
+}
+
+/**
+ * sizedSvg
+ *
+ * Args:    svg: a cloud icon's SVG (packages/icons gives its root a viewBox, no size); side: pixels
+ * Returns: the SVG with that width and height, so an image decodes it at the size it is drawn
+ */
+export function sizedSvg(svg: string, side: number): string {
+  return svg.replace('<svg', `<svg width="${String(side)}" height="${String(side)}"`);
+}
+
+/**
+ * drawImageCell
+ *
+ * Args:    context: a 2D context of level × level pixels, cleared; image: a cloud icon's SVG
+ *          decoded at the inner side (level × CELL_ICON_SHARE); level: the cell's size
+ * Purpose: the image drawn in the cell's 24 box, 2 left around it as for the other kinds, in its
+ *          own colours
+ */
+export function drawImageCell(
+  context: OffscreenCanvasRenderingContext2D,
+  image: CanvasImageSource,
+  level: number,
+): void {
+  const margin = (level * 2) / 28;
+  const side = level * CELL_ICON_SHARE;
+  context.drawImage(image, margin, margin, side, side);
 }

@@ -182,3 +182,35 @@ export async function empty(page: Page, screen: Screen, fields: BrickFields): Pr
   const centre = onScreen(screen, fields.x + fields.width / 2, fields.y + fields.height / 2);
   return isBoard(await colourAt(page, centre));
 }
+
+/**
+ * topEdgeOf
+ *
+ * Args:    page; screen: the view; box: a brick's box on the board (or the box being dragged out)
+ * Returns: what its top edge shows, a strip of 10 px just inside it: `corner`, whether the board
+ *          shows 16 units in from its left corner (true for an ellipse or a diamond, false for a
+ *          rectangle, whose border runs there); `middle`, whether its border shows at its middle
+ *          (true for all three)
+ * Purpose: tell a shape from a rectangle on the screen, while a drag draws it and once it is made
+ */
+export async function topEdgeOf(
+  page: Page,
+  screen: Screen,
+  box: { x: number; y: number; width: number },
+): Promise<{ corner: boolean; middle: boolean }> {
+  const strip = async (x: number): Promise<number[][]> => {
+    const at = onScreen(screen, x, box.y);
+    const pixel = await pixelsOf(page, {
+      x: Math.floor(at.x),
+      y: Math.floor(at.y) + 1,
+      width: 1,
+      height: 10,
+    });
+    return Array.from({ length: 10 }, (_, i) => pixel(0, i));
+  };
+
+  return {
+    corner: (await strip(box.x + 16)).every(isBoard),
+    middle: (await strip(box.x + box.width / 2)).some((colour) => !isBoard(colour)),
+  };
+}

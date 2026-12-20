@@ -4,7 +4,9 @@
 // so the lists follow at once and the next description confirms them. A page's parent is the
 // nearest page before it one level up: depths and parents say the same thing, and moving works
 // on depths. The page tree's folds, and Indent, Outdent and Move to section, are here too
-// (docs/specs/page-tree.md).
+// (docs/specs/page-tree.md). Folders nest in folders and pages under pages without limit
+// (docs/specs/page-tree-nesting.md): the sections keep one order, each folder after its parent,
+// and every walk up a chain of parents stops at one already met, so a broken chain cannot loop.
 import type {
   DeletedPage,
   DeletedSection,
@@ -15,16 +17,45 @@ import type {
 } from '../api/notebook.js';
 import { DEFAULT_SECTION_NAME } from '@applied/contracts/title';
 
-/** The deepest a page is indented: under a page under a page, three levels as OneNote's. */
-export const MAX_PAGE_DEPTH = 2;
-
 /**
  * The drag's data type of a page of the lists, its id the value: dropped on a whiteboard it makes
  * the page's card there (docs/specs/ribbon-unified.md, item 12).
  */
 export const PAGE_DRAG_TYPE = 'application/x-applied-page';
 
-/** A page as a section lists it: the page and how deep it is indented (0 to MAX_PAGE_DEPTH). */
+// The type that names the dragged page in the drag's types, which a drag over the board can read
+// (its data it can read only at the drop): PAGE_DRAG_TYPE, a dash and the page's id
+const PAGE_ID_TYPE = `${PAGE_DRAG_TYPE}-`;
+
+/**
+ * pageDragType
+ *
+ * Args:    id: a page's
+ * Returns: the drag's type that names it, set beside PAGE_DRAG_TYPE, so the board can draw the
+ *          page's card under the pointer while it is dragged (docs/specs/page-cards-tile.md)
+ */
+export function pageDragType(id: number): string {
+  return `${PAGE_ID_TYPE}${String(id)}`;
+}
+
+/**
+ * draggedPage
+ *
+ * Args:    types: a drag's types
+ * Returns: the page it carries, named by pageDragType; undefined for a drag of no page
+ */
+export function draggedPage(types: readonly string[]): number | undefined {
+  for (const type of types) {
+    if (type.startsWith(PAGE_ID_TYPE)) {
+      const id = Number(type.slice(PAGE_ID_TYPE.length));
+      return Number.isInteger(id) && id > 0 ? id : undefined;
+    }
+  }
+
+  return undefined;
+}
+
+/** A page as a section lists it: the page and how deep it is indented (0, at the top). */
 export interface ListedPage {
   page: NotebookPage;
   depth: number;
@@ -47,7 +78,7 @@ export function sectionPages(notebook: Notebook, section: number): ListedPage[] 
     }
 
     const above = depths.get(page.parent);
-    const depth = above === undefined ? 0 : Math.min(above + 1, MAX_PAGE_DEPTH);
+    const depth = above === undefined ? 0 : above + 1;
     depths.set(page.id, depth);
     listed.push({ page, depth });
   }
@@ -63,7 +94,7 @@ export function sectionPages(notebook: Notebook, section: number): ListedPage[] 
  */
 export function orderOf(notebook: Notebook): NotebookOrder {
   return {
-    sections: notebook.sections.map((section) => section.id),
+    sections: notebook.sections.map((section) => ({ id: section.id, parent: parentOf(section) })),
     pages: notebook.sections.flatMap((section) =>
       sectionPages(notebook, section.id).map(({ page, depth }) => ({
         id: page.id,
@@ -82,7 +113,7 @@ function parented(
   const last: number[] = [];
 
   return listed.map(({ id, depth }) => {
-    const level = Math.min(depth, last.length, MAX_PAGE_DEPTH);
+    const level = Math.min(depth, last.length);
     last.length = level;
     last.push(id);
     return { id, section, parent: level === 0 ? 0 : (last[level - 1] ?? 0) };
@@ -151,10 +182,10 @@ export function movePage(
   const rest = sectionPages(notebook, target.section).filter((entry) => !moved.has(entry.page.id));
   const index = Math.max(0, Math.min(target.index, rest.length));
   const before = rest[index - 1];
-  const depth = Math.max(0, Math.min(target.depth, before ? before.depth + 1 : 0, MAX_PAGE_DEPTH));
+  const depth = Math.max(0, Math.min(target.depth, before ? before.depth + 1 : 0));
   const shifted = from.map((entry) => ({
     id: entry.page.id,
-    depth: Math.min(entry.depth - baseDepth + depth, MAX_PAGE_DEPTH),
+    depth: entry.depth - baseDepth + depth,
   }));
   const placed = [
     ...rest.slice(0, index).map((entry) => ({ id: entry.page.id, depth: entry.depth })),
@@ -180,29 +211,184 @@ export function movePage(
 }
 
 /**
+ * parentOf
+ *
+ * Args:    section
+ * Returns: the folder it lies in: 0 for the first level (an older description gives none)
+ */
+export function parentOf(section: NotebookSection): number {
+  return section.parent ?? 0;
+}
+
+/**
+ * sectionChildren
+ *
+ * Args:    notebook; parent: a folder's id, 0 for the first level
+ * Returns: the folders lying right in it, in their order
+ */
+export function sectionChildren(notebook: Notebook, parent: number): NotebookSection[] {
+  return notebook.sections.filter(
+    (section) => parentOf(section) === parent && section.id !== parent,
+  );
+}
+
+/**
+ * sectionSubtree
+ *
+ * Args:    notebook; id: a folder's
+ * Returns: the folder and every folder inside it, at any depth, in the sections' order (none when
+ *          it is unknown)
+ */
+export function sectionSubtree(notebook: Notebook, id: number): number[] {
+  if (!notebook.sections.some((section) => section.id === id)) {
+    return [];
+  }
+
+  const inside = new Set([id]);
+  let grew = true;
+
+  while (grew) {
+    grew = false;
+
+    for (const section of notebook.sections) {
+      if (!inside.has(section.id) && inside.has(parentOf(section))) {
+        inside.add(section.id);
+        grew = true;
+      }
+    }
+  }
+
+  return notebook.sections.filter((section) => inside.has(section.id)).map((section) => section.id);
+}
+
+/**
+ * sectionAncestors
+ *
+ * Args:    notebook; id: a folder's
+ * Returns: the folders it lies in, the first level first
+ */
+export function sectionAncestors(notebook: Notebook, id: number): NotebookSection[] {
+  const byId = new Map(notebook.sections.map((section) => [section.id, section]));
+  const found: NotebookSection[] = [];
+  const met = new Set([id]);
+  const own = byId.get(id);
+  let parent = own ? parentOf(own) : 0;
+
+  while (parent !== 0 && !met.has(parent)) {
+    const section = byId.get(parent);
+
+    if (!section) {
+      break;
+    }
+
+    met.add(parent);
+    found.unshift(section);
+    parent = parentOf(section);
+  }
+
+  return found;
+}
+
+/**
+ * canDeleteSection
+ *
+ * Args:    notebook; id: a folder's
+ * Returns: whether it may be deleted: a folder inside another always, one of the first level
+ *          unless it is the last
+ */
+export function canDeleteSection(notebook: Notebook, id: number): boolean {
+  const section = notebook.sections.find((candidate) => candidate.id === id);
+
+  return (
+    section !== undefined && (parentOf(section) !== 0 || sectionChildren(notebook, 0).length > 1)
+  );
+}
+
+// The sections in the one order the project keeps: each folder followed by the folders inside it,
+// at any depth, folders of the same parent in the order given. A folder no chain reaches (a loop)
+// goes last, at the first level.
+function preorder(sections: { id: number; parent: number }[]): { id: number; parent: number }[] {
+  const known = new Set(sections.map((section) => section.id));
+  const out: { id: number; parent: number }[] = [];
+  const placed = new Set<number>();
+  const visit = (parent: number): void => {
+    for (const section of sections) {
+      if (section.parent === parent && !placed.has(section.id)) {
+        placed.add(section.id);
+        out.push(section);
+        visit(section.id);
+      }
+    }
+  };
+  const root = (section: { id: number; parent: number }): void => {
+    placed.add(section.id);
+    out.push({ id: section.id, parent: 0 });
+    visit(section.id);
+  };
+
+  for (const section of sections) {
+    if ((section.parent === 0 || !known.has(section.parent)) && !placed.has(section.id)) {
+      root(section);
+    }
+  }
+
+  for (const section of sections) {
+    if (!placed.has(section.id)) {
+      root(section);
+    }
+  }
+
+  return out;
+}
+
+/**
+ * SectionTarget
+ *
+ * Usage:  where a folder is dropped: the folder it goes in (0, the first level) and its place
+ * among that folder's folders counted without it (0, first).
+ */
+export interface SectionTarget {
+  parent: number;
+  index: number;
+}
+
+/**
  * moveSection
  *
- * Args:    notebook; id: the section dragged; index: its place among the others (0, first)
- * Returns: the arrangement with the section there; undefined when nothing changes
+ * Args:    notebook; id: the folder dragged; target: where it goes
+ * Returns: the arrangement with the folder there, its folders and pages with it; undefined when
+ *          nothing changes, or when it would go into itself or one of its own folders
  */
 export function moveSection(
   notebook: Notebook,
   id: number,
-  index: number,
+  target: SectionTarget,
 ): NotebookOrder | undefined {
   const order = orderOf(notebook);
-  const rest = order.sections.filter((section) => section !== id);
+  const parent = target.parent;
 
-  if (rest.length === order.sections.length) {
+  if (
+    !order.sections.some((section) => section.id === id) ||
+    sectionSubtree(notebook, id).includes(parent) ||
+    (parent !== 0 && !order.sections.some((section) => section.id === parent))
+  ) {
     return undefined;
   }
 
-  const at = Math.max(0, Math.min(index, rest.length));
-  const sections = [...rest.slice(0, at), id, ...rest.slice(at)];
+  const rest = order.sections.filter((section) => section.id !== id);
+  const siblings = rest.filter((section) => section.parent === parent);
+  const before = siblings[Math.max(0, Math.min(target.index, siblings.length))];
+  const at = before ? rest.indexOf(before) : rest.length;
+  const sections = preorder([...rest.slice(0, at), { id, parent }, ...rest.slice(at)]);
+  const same = sections.every(
+    (section, i) =>
+      section.id === order.sections[i]?.id && section.parent === order.sections[i].parent,
+  );
 
-  return sections.every((section, i) => section === order.sections[i])
+  // The pages follow their folders' new order
+  return same
     ? undefined
-    : { sections, pages: order.pages };
+    : { sections, pages: orderOf(arranged(notebook, { sections, pages: order.pages })).pages };
 }
 
 /**
@@ -216,9 +402,9 @@ export function arranged(notebook: Notebook, order: NotebookOrder): Notebook {
   const pages = new Map(notebook.pages.map((page) => [page.id, page]));
 
   return {
-    sections: order.sections.flatMap((id, ord) => {
+    sections: order.sections.flatMap(({ id, parent }, ord) => {
       const section = sections.get(id);
-      return section ? [{ ...section, ord }] : [];
+      return section ? [{ ...section, parent, ord }] : [];
     }),
     pages: order.pages.flatMap(({ id, section, parent }, ord) => {
       const page = pages.get(id);
@@ -262,7 +448,7 @@ export function withSection(
   const known = notebook.sections.some((candidate) => candidate.id === section.id);
   const sections = known
     ? notebook.sections.map((candidate) => (candidate.id === section.id ? section : candidate))
-    : [...notebook.sections, section].sort((a, b) => a.ord - b.ord);
+    : placedSection(notebook, section);
   const given = new Set(pages.map((page) => page.id));
 
   return {
@@ -272,9 +458,74 @@ export function withSection(
 }
 
 export function withoutSection(notebook: Notebook, section: DeletedSection): Notebook {
+  const gone = new Set([section.id, ...sectionSubtree(notebook, section.id)]);
+
   return {
-    sections: notebook.sections.filter((candidate) => candidate.id !== section.id),
-    pages: notebook.pages.filter((page) => page.section !== section.id),
+    sections: notebook.sections.filter((candidate) => !gone.has(candidate.id)),
+    pages: notebook.pages.filter((page) => !gone.has(page.section)),
+  };
+}
+
+// A new section put where the API puts it: after its parent's last folder (at the end for the
+// first level), every section numbered again
+function placedSection(notebook: Notebook, section: NotebookSection): NotebookSection[] {
+  const parent = parentOf(section);
+  const inside = new Set(parent === 0 ? [] : sectionSubtree(notebook, parent));
+  let at = notebook.sections.length;
+
+  if (inside.size > 0) {
+    let last = -1;
+    notebook.sections.forEach((candidate, index) => {
+      if (inside.has(candidate.id)) {
+        last = index;
+      }
+    });
+    at = last + 1;
+  }
+
+  return [...notebook.sections.slice(0, at), section, ...notebook.sections.slice(at)].map(
+    (candidate, ord) => ({ ...candidate, ord }),
+  );
+}
+
+/**
+ * deletedSectionOf
+ *
+ * Args:    notebook; id: a folder's; met: the folders already taken (a broken chain's loop)
+ * Returns: the folder as its deletion takes it away: its pages, and the folders inside it, each
+ *          the same way; undefined when it is unknown
+ */
+export function deletedSectionOf(
+  notebook: Notebook,
+  id: number,
+  met = new Set<number>(),
+): DeletedSection | undefined {
+  const section = notebook.sections.find((candidate) => candidate.id === id);
+
+  if (!section || met.has(id)) {
+    return undefined;
+  }
+
+  met.add(id);
+  const sections = sectionChildren(notebook, id).flatMap((child) => {
+    const inner = deletedSectionOf(notebook, child.id, met);
+    return inner ? [inner] : [];
+  });
+
+  return { ...section, pages: notebook.pages.filter((page) => page.section === id), sections };
+}
+
+// A deleted folder's folders and pages, flat: the folder first, then the folders inside it
+function flattened(section: DeletedSection): {
+  sections: NotebookSection[];
+  pages: NotebookPage[];
+} {
+  const { pages, sections = [], ...row } = section;
+  const inner = sections.map(flattened);
+
+  return {
+    sections: [row, ...inner.flatMap((each) => each.sections)],
+    pages: [...pages, ...inner.flatMap((each) => each.pages)],
   };
 }
 
@@ -400,17 +651,18 @@ export function restoredPage(notebook: Notebook, page: DeletedPage, place: numbe
 /**
  * restoredSection
  *
- * Args:    notebook; section: a section deleted, with its pages; place: where it was
- * Returns: the notebook with it and its pages back there
+ * Args:    notebook; section: a section deleted, with its pages and its folders; place: where it
+ *          was in the sections' one order
+ * Returns: the notebook with it, its folders and their pages back there
  */
 export function restoredSection(
   notebook: Notebook,
   section: DeletedSection,
   place: number,
 ): Notebook {
-  const { pages, ...row } = section;
+  const { sections: rows, pages } = flattened(section);
   const at = Math.max(0, Math.min(place, notebook.sections.length));
-  const sections = [...notebook.sections.slice(0, at), row, ...notebook.sections.slice(at)].map(
+  const sections = [...notebook.sections.slice(0, at), ...rows, ...notebook.sections.slice(at)].map(
     (candidate, ord) => ({ ...candidate, ord }),
   );
 
@@ -465,14 +717,17 @@ export function ancestorsOf(notebook: Notebook, id: number): NotebookPage[] {
   const found: NotebookPage[] = [];
   let parent = byId.get(id)?.parent ?? 0;
 
-  // At most MAX_PAGE_DEPTH levels; the bound also stops a loop in a broken notebook
-  while (parent !== 0 && found.length <= MAX_PAGE_DEPTH) {
+  const met = new Set([id]);
+
+  // A page already met ends the walk: a broken notebook's loop
+  while (parent !== 0 && !met.has(parent)) {
     const page = byId.get(parent);
 
     if (!page) {
       break;
     }
 
+    met.add(parent);
     found.push(page);
     parent = page.parent;
   }

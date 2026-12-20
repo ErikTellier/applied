@@ -1,5 +1,5 @@
 // Mounts the app in #root.
-import { StrictMode } from 'react';
+import { StrictMode, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './app.js';
 // Inter, the bricks' font and the interface's, Latin characters: regular, medium, semibold
@@ -14,7 +14,24 @@ import '@fontsource/jetbrains-mono/latin-400.css';
 import '@fontsource/jetbrains-mono/latin-400-italic.css';
 import '@fontsource/jetbrains-mono/latin-700.css';
 import '@fontsource/jetbrains-mono/latin-700-italic.css';
+// The texts' other families and weights (docs/specs/typography.md): Source Serif 4, JetBrains Mono's
+// 500 and 600, and Caveat, which has no italic; each font's licence, the OFL, is in
+// public/licenses/, so it goes with the built front
+import '@fontsource/jetbrains-mono/latin-500.css';
+import '@fontsource/jetbrains-mono/latin-600.css';
+import '@fontsource/source-serif-4/latin-400.css';
+import '@fontsource/source-serif-4/latin-400-italic.css';
+import '@fontsource/source-serif-4/latin-500.css';
+import '@fontsource/source-serif-4/latin-600.css';
+import '@fontsource/source-serif-4/latin-700.css';
+import '@fontsource/source-serif-4/latin-700-italic.css';
+import '@fontsource/caveat/latin-400.css';
+import '@fontsource/caveat/latin-700.css';
 import './styles.css';
+import { readVersionOnly } from './api/versions.js';
+
+// A version's page reads the version, read only (docs/specs/variables-and-prefabs.md, step 6)
+readVersionOnly();
 
 const root = document.getElementById('root');
 
@@ -22,8 +39,21 @@ if (!root) {
   throw new Error('#root is missing from index.html');
 }
 
-createRoot(root).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-);
+const app = createRoot(root);
+const show = (Stats?: ComponentProps<typeof App>['Stats']): void => {
+  app.render(
+    <StrictMode>
+      <App Stats={Stats} />
+    </StrictMode>,
+  );
+};
+
+// The stats overlay, with `?stats` alone: out of the first script, and there before the board is, as the tests and the
+// bench reach the engine through it. Not awaited at the top level, which would cut the first script in pieces
+if (new URLSearchParams(window.location.search).has('stats')) {
+  void import('./board/stats-overlay.js').then(({ StatsOverlay }) => {
+    show(StatsOverlay);
+  });
+} else {
+  show();
+}

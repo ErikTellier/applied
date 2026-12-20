@@ -1,7 +1,7 @@
 // The bricks' texts drawn by the browser while they can be read (docs/specs/html-texts.md): at a
 // zoom where size S stands HTML_TEXT_MIN_PX high on the screen, with MAX_HTML_TEXTS texts on the
 // screen at most, each text on the screen is an element with the lines the GPU would draw
-// (layoutText), in Inter at the brick's size; further out the GPU draws them (board-texts.ts).
+// (layoutText), in its font (docs/specs/typography.md) at the brick's size; further out the GPU draws them (board-texts.ts).
 // The elements lie in one layer placed in board units, from an origin near the view's centre:
 // a pan or a zoom writes the layer's transform alone, and the browser draws the texts again at
 // the new scale. A text a later brick covers is clipped to what the bricks over it leave. The
@@ -14,36 +14,49 @@
 // what covers it is cut out by a mask drawn in the text's own frame, the covers' turned outlines
 // in black over its box in white, so overlapping covers cut as their union. A rich text
 // (docs/specs/rich-text.md) is its rows, each an element in its face and size, a divider a rule.
-import { BRICK_COLORS, SHAPE_FRAME, SHAPE_ICON, TEXT_SIZES } from '@applied/contracts/brick';
+import {
+  NO_IMAGE,
+  SHAPE_CARD,
+  SHAPE_FRAME,
+  SHAPE_ICON,
+  SHAPE_STROKE,
+  SHAPE_TEXT,
+  TEXT_SIZES,
+} from '@applied/contracts/brick';
+import { opacityOf } from '@applied/contracts/look';
+import { toneOf, untoned } from '@applied/contracts/rich-text';
 import type { ArrowStore, ShownLabel } from './arrows.js';
-import { CHUNK_SIZE } from '@applied/contracts/chunk';
+import { CHUNK_SIZE, NO_IMAGE_INDEX } from '@applied/contracts/chunk';
 import { visibleRect, type View, type Viewport } from './camera.js';
-import { hasText, textAt } from './chunk-load.js';
-import { depthRank } from './depth.js';
-import { colorAt, letteringAt, richAt } from './gpu-layout.js';
+import { extraIndexAt, hasText, parentAtIndex, textAt, textColorAt } from './chunk-load.js';
+import type { FaceLoads } from './face-loads.js';
+import { FILL_OFFSET, INSTANCE_BYTES, letteringAt, lookAt, richAt } from './gpu-layout.js';
+import { clipPolygon, cutBy, seenRect, type ClipBox } from './clips.js';
 import { bricksMeeting, type HitSource, type Met } from './hit-test.js';
 import type { Rect } from './rect.js';
-import { corners, turnedBox, unturned } from './rotation.js';
-import { faceFont } from './text-faces.js';
-import { TEXT_TONES } from './palette-glsl.js';
+import { corners, turnedBox, unturned, type Box } from './rotation.js';
+import { parseStyle } from '@applied/contracts/style-more';
+import { opacityOf as fillOpacity } from './fill-list.js';
+import { faceFamily, faceFont, faceOf, faceWeight } from './text-faces.js';
+import { formulaDrawing } from './math-font.js';
+import { boardPaints, COLOR_ROW, FILL_ROW, TEXT_ROW } from './palette-glsl.js';
 import {
   BULLET,
   DIVIDER_THICKNESS,
   layoutText,
+  RULE_SHARE,
+  type TextLayout,
   TITLE_REACH,
   titleBox,
   titleGrowth,
   type Measure,
+  type RowPart,
   type TextRow,
+  UNDERLINE_DROP,
 } from './text-layout.js';
 
-// A colour of a palette, as CSS
-const css = (color: number): string => `#${color.toString(16).padStart(6, '0')}`;
-
-// The labels' colours: the lines', and the selection's; the texts' shades
-const LINE_CSS = BRICK_COLORS.map(css);
+// The labels' colours: their lines' (the board's paints, palette-glsl.ts), and the selection's
 // The texts' shades (palette-glsl.ts)
-const TEXT_CSS = TEXT_TONES.map(css);
 const LABEL_SELECTED = '#2563eb';
 
 /** From this height of size S on the screen, in pixels, the texts are HTML (about zoom 67 %). */
@@ -141,7 +154,8 @@ export function visibleParts(box: Rect, covers: readonly Rect[]): Rect[] {
  *   - view, viewport: the view now
  *   - source:         the bricks the page holds (the live layer)
  *   - edited:         the brick whose text is open, the field showing it
- *   - measure:        the font's widths, once it is loaded
+ *   - font:           the font's widths, once its first face is loaded, and its faces' loading
+ *                     (face-loads.ts): a text whose face is not loaded yet is not shown
  *   - version:        changes whenever a brick, a chunk or a label of the page changes
  *   - labels:         the arrows' labels, when the arrows are drawn
  */
@@ -150,7 +164,7 @@ export interface TextsFrame {
   viewport: Viewport;
   source: HitSource;
   edited: string | undefined;
-  measure: Measure | undefined;
+  font: { measure: Measure; faces: Pick<FaceLoads, 'loaded' | 'missing'> } | undefined;
   version: string;
   labels?: Pick<ArrowStore, 'labelsIn'> | undefined;
 }
@@ -161,6 +175,8 @@ interface Shown {
   content: string;
   place: string;
   clip: string;
+  fade: number;
+  mask: string;
   seen: number;
 }
 
@@ -187,7 +203,7 @@ export class HtmlTexts {
   constructor(host: HTMLElement, before: Node | null) {
     this.layer = document.createElement('div');
     this.layer.className = 'brick-texts';
-    this.layer.style.color = TEXT_CSS[0] ?? '';
+    this.layer.style.color = boardPaints.css(TEXT_ROW, 0);
     host.insertBefore(this.layer, before);
   }
 
@@ -199,7 +215,7 @@ export class HtmlTexts {
    * written again only where it changed. Nothing done when nothing changed since the last frame.
    */
   update(frame: TextsFrame): TextsMode {
-    const { view, viewport, source, edited, measure, version, labels } = frame;
+    const { view, viewport, source, edited, font, version, labels } = frame;
     const signature = [
       view.centerX,
       view.centerY,
@@ -207,8 +223,11 @@ export class HtmlTexts {
       viewport.width,
       viewport.height,
       edited ?? '',
-      measure ? 1 : 0,
+      // A face loaded: the texts that waited for it are shown
+      font?.faces.loaded ?? 0,
       version,
+      // A frame scrolled in Play edits no brick and moves no view, yet its texts move
+      source.clips?.version ?? 0,
       labels ? 1 : 0,
     ].join('|');
 
@@ -218,7 +237,7 @@ export class HtmlTexts {
 
     this.signature = signature;
 
-    if (!measure || TEXT_SIZES[0] * view.scale < HTML_TEXT_OFF_PX) {
+    if (!font || TEXT_SIZES[0] * view.scale < HTML_TEXT_OFF_PX) {
       return this.leave();
     }
 
@@ -250,24 +269,43 @@ export class HtmlTexts {
     this.count = 0;
 
     for (const { brick, text } of texts) {
+      const textBox = { ...textBoxOf(brick), angle: brick.angle };
+
+      // Nothing of it seen through the frames that clip it (docs/specs/layouts-without-limits.md)
+      if (brick.clips.length > 0 && !seenRect(brick.clips, textBox)) {
+        continue;
+      }
+
+      const cut = cutBy(brick.clips, textBox);
       const covers = coversOf(brick, buckets);
-      // A turned text, or a turned brick over it: cut out by a mask (docs/specs/rotation.md)
-      const masked = brick.angle !== 0 || covers.some((cover) => cover.angle !== 0);
+      // A turned text, or a turned brick over it: cut out by a mask (docs/specs/rotation.md); so is
+      // a text its frames clip, whose clip-path is their outline, and one under a brick their
+      // corners round
+      const masked =
+        brick.angle !== 0 ||
+        (cut && covers.length > 0) ||
+        covers.some(
+          (cover) =>
+            cover.angle !== 0 ||
+            (cover.clips.some((clip) => clip.radius > 0) && cutBy(cover.clips, cover)),
+        );
       const parts = masked ? [] : visibleParts(textRectOf(brick), covers.map(rectOf));
 
       if (!masked && parts.length === 0) {
         continue;
       }
 
-      this.write(
+      const written = this.write(
         brick,
         text,
-        masked ? maskOf(brick, covers) : clipOf(brick, parts),
+        cut ? outlineFrom(brick.clips, textBox) : masked ? '' : clipOf(brick, parts),
+        masked && (covers.length > 0 || !cut) ? maskOf(brick, covers) : '',
         originX,
         originY,
-        measure,
+        source.fadeAt?.(brick) ?? 1,
+        font,
       );
-      this.count += 1;
+      this.count += written ? 1 : 0;
     }
 
     this.labels.length = 0;
@@ -275,7 +313,7 @@ export class HtmlTexts {
 
     for (const shownLabel of this.labels) {
       if (shownLabel.key !== edited) {
-        this.writeLabel(shownLabel, originX, originY);
+        this.writeLabel(shownLabel, originX, originY, source.clips?.fadeOf?.(shownLabel.clip) ?? 1);
         this.count += 1;
       }
     }
@@ -311,10 +349,23 @@ export class HtmlTexts {
     return this.mode;
   }
 
+  // An element drawn at its brick's opacity (docs/specs/inspector-looks.md, item 8)
+  private fade(shown: Shown, fade: number): void {
+    if (shown.fade !== fade) {
+      shown.fade = fade;
+      shown.element.style.opacity = fade === 1 ? '' : String(fade);
+    }
+  }
+
   // A label's element made or kept, its lines, place and colour written where they changed
-  private writeLabel({ key, label, selected }: ShownLabel, originX: number, originY: number): void {
+  private writeLabel(
+    { key, label, selected, clips }: ShownLabel,
+    originX: number,
+    originY: number,
+    fade: number,
+  ): void {
     const { layout } = label;
-    const content = `${String(label.textSize)}|${label.text}|${selected ? '1' : '0'}|${String(label.color)}`;
+    const content = `${String(label.textSize)}|${String(label.lineHeight)}|${label.text}|${selected ? '1' : '0'}|${String(label.color)}`;
     const place = `translate(${String(label.x - layout.width / 2 - originX)}px, ${String(
       label.y - layout.height / 2 - originY,
     )}px)`;
@@ -327,11 +378,12 @@ export class HtmlTexts {
       // Its arrow, for the tests
       element.dataset['arrow'] = key;
       this.layer.appendChild(element);
-      shown = { element, content: '', place: '', clip: '', seen: 0 };
+      shown = { element, content: '', place: '', clip: '', mask: '', fade: 1, seen: 0 };
       this.shown.set(id, shown);
     }
 
     shown.seen = this.frame;
+    this.fade(shown, fade);
     const { element } = shown;
 
     if (shown.content !== content) {
@@ -342,7 +394,7 @@ export class HtmlTexts {
       element.style.marginLeft = '-0.5px';
       element.style.fontSize = `${String(layout.fontSize)}px`;
       element.style.lineHeight = `${String(layout.lineHeight)}px`;
-      element.style.color = selected ? LABEL_SELECTED : (LINE_CSS[label.color] ?? '');
+      element.style.color = selected ? LABEL_SELECTED : boardPaints.css(COLOR_ROW, label.color);
       element.replaceChildren(
         ...layout.lines.map((line) => {
           const row = document.createElement('div');
@@ -356,22 +408,38 @@ export class HtmlTexts {
       shown.place = place;
       element.style.transform = place;
     }
+
+    const x = label.x - layout.width / 2;
+    const y = label.y - layout.height / 2;
+    const box = { x, y, width: layout.width, height: layout.height, angle: 0 };
+    const clip = cutBy(clips, box) ? outlineFrom(clips, box) : '';
+
+    if (shown.clip !== clip) {
+      shown.clip = clip;
+      element.style.clipPath = clip;
+    }
   }
 
-  // A text's element made or kept, its lines, place and cut-outs (a clip-path, or a mask after
-  // "mask:") written where they changed
+  // A text's element made or kept, its lines, place and cut-outs (a clip-path and a mask, '' for
+  // none) written where they changed; whether it is shown: not while a face of its is not
+  // loaded, its element then removed with those out of view
   private write(
     brick: Met,
     text: string,
     clip: string,
+    mask: string,
     originX: number,
     originY: number,
-    measure: Measure,
-  ): void {
+    fade: number,
+    { measure, faces }: NonNullable<TextsFrame['font']>,
+  ): boolean {
     const { textSize, align } = letteringOfBrick(brick);
     const rich = richOfBrick(brick);
     const color = colorOfBrick(brick);
-    const content = `${rich ? 'r' : ''}${String(textSize)}|${String(align)}|${String(brick.shape)}|${String(color)}|${String(brick.width)}|${String(brick.height)}|${text}`;
+    const look = lookOfBrick(brick);
+    const { font, lineHeight } = fontOfBrick(brick);
+    const style = styleOfBrick(brick);
+    const content = `${rich ? 'r' : ''}${String(textSize)}|${String(align)}|${String(brick.shape)}|${String(look)}|${String(color)}|${String(brick.width)}|${String(brick.height)}|${String(font)}|${String(lineHeight)}|${style}|${text}`;
     // The box the text lies in: its brick's, or a frame's title line above it
     const box = textRectOf(brick);
     // Turned about the box's centre, the element's transform origin (docs/specs/rotation.md)
@@ -383,23 +451,11 @@ export class HtmlTexts {
       brick.angle === 0 ? '' : ` rotate(${String(brick.angle)}turn)`
     }${growth === 1 ? '' : ` scale(${String(growth)})`}`;
     let shown = this.shown.get(brick.key);
+    let layout: TextLayout | undefined;
 
-    if (!shown) {
-      const element = document.createElement('div');
-      element.className = titled ? 'brick-text brick-title' : 'brick-text';
-      // Its brick, for the tests
-      element.dataset['key'] = brick.key;
-      this.layer.appendChild(element);
-      shown = { element, content: '', place: '', clip: '', seen: 0 };
-      this.shown.set(brick.key, shown);
-    }
-
-    shown.seen = this.frame;
-    const { element } = shown;
-
-    if (shown.content !== content) {
-      shown.content = content;
-      const layout = layoutText(
+    if (shown?.content !== content) {
+      faces.missing = 0;
+      layout = layoutText(
         text,
         textSize,
         brick.width,
@@ -408,15 +464,52 @@ export class HtmlTexts {
         brick.shape,
         align,
         rich,
+        look,
+        font,
+        lineHeight,
+        parseStyle(style),
       );
+
+      if (faces.missing !== 0) {
+        return false;
+      }
+    }
+
+    if (!shown) {
+      const element = document.createElement('div');
+      element.className = titled ? 'brick-text brick-title' : 'brick-text';
+      // Its brick, for the tests
+      element.dataset['key'] = brick.key;
+      this.layer.appendChild(element);
+      shown = { element, content: '', place: '', clip: '', mask: '', fade: 1, seen: 0 };
+      this.shown.set(brick.key, shown);
+    }
+
+    shown.seen = this.frame;
+    this.fade(shown, fade);
+    const { element } = shown;
+
+    if (layout) {
+      shown.content = content;
+      // Its font, the layer's own for Inter 400; a rich text's rows each set theirs
+      const face = layout.face ?? faceOf(false, false, false, font);
+      element.style.fontFamily = face === 0 ? '' : faceFamily(face);
+      element.style.fontWeight = face === 0 ? '' : String(faceWeight(face));
       element.style.width = `${String(box.maxX - box.minX)}px`;
       element.style.height = `${String(box.maxY - box.minY)}px`;
       // Its lines aligned in the room the layout gave, as the board aligns them
       element.style.paddingInline = `${String((box.maxX - box.minX - layout.room) / 2)}px`;
+      // A figure's text moved down to its own box (docs/specs/more-shapes.md): its centre
+      // offsetY below the box's, the element centring its lines in what the padding leaves; a text
+      // set at its box's top, above it (docs/specs/inspector-looks.md, item 15). A title's element is
+      // its line
+      const { offsetY, spacing } = layout;
+      element.style.paddingTop = offsetY > 0 ? `${String(2 * offsetY)}px` : '';
+      element.style.paddingBottom = offsetY < 0 && !titled ? `${String(-2 * offsetY)}px` : '';
       element.style.textAlign = CSS_ALIGN[layout.align] ?? 'center';
       element.style.fontSize = `${String(layout.fontSize)}px`;
       element.style.lineHeight = `${String(layout.lineHeight)}px`;
-      element.style.color = TEXT_CSS[color] ?? '';
+      element.style.color = boardPaints.css(TEXT_ROW, color);
       const rows = layout.rows;
       element.replaceChildren(
         ...(rows
@@ -429,6 +522,15 @@ export class HtmlTexts {
               return row;
             })),
       );
+
+      if (spacing !== undefined) {
+        for (const row of element.children) {
+          // A formula's letters are placed, not spaced
+          if (row.firstElementChild?.localName !== 'svg') {
+            spaceRow(row as HTMLElement, spacing);
+          }
+        }
+      }
     }
 
     if (shown.place !== place) {
@@ -438,20 +540,35 @@ export class HtmlTexts {
 
     if (shown.clip !== clip) {
       shown.clip = clip;
-      const mask = clip.startsWith('mask:') ? clip.slice(5) : '';
-      element.style.clipPath = mask === '' ? clip : '';
+      element.style.clipPath = clip;
+    }
+
+    if (shown.mask !== mask) {
+      shown.mask = mask;
       element.style.maskImage = mask;
+      // Its black hides: an image's mask is read by its opacity otherwise
+      element.style.maskMode = mask === '' ? '' : 'luminance';
       element.style.maskSize = mask === '' ? '' : '100% 100%';
       element.style.maskRepeat = mask === '' ? '' : 'no-repeat';
     }
+
+    return true;
   }
 }
+
+// Inter 400 at the default line height: every brick the extras do not list
+const NO_FONT = { font: 0, lineHeight: 0 };
 
 // The CSS text-align of each alignment, ALIGN_CENTER to ALIGN_RIGHT
 const CSS_ALIGN = ['center', 'left', 'right'];
 
-// A brick's text: from its chunk, or its live fields
+// A brick's text: from its chunk, or its live fields. A page card's name is drawn in its tile
+// (docs/specs/page-cards-tile.md), not here
 function textOf(brick: Met): string {
+  if (brick.shape === SHAPE_CARD) {
+    return '';
+  }
+
   if (brick.fields) {
     // An icon's text is its name, never drawn (docs/specs/icon-library.md)
     return brick.fields.text.trim() === '' || brick.fields.shape === SHAPE_ICON
@@ -476,6 +593,16 @@ function letteringOfBrick(brick: Met): { textSize: number; align: number } {
   return letteringAt(new Uint8Array(brick.chunk?.instances ?? new ArrayBuffer(0)), brick.index);
 }
 
+// A brick's look (docs/specs/more-shapes.md: a figure's text lies in its own box): from its
+// chunk's instance, or its live fields
+function lookOfBrick(brick: Met): number {
+  if (brick.fields) {
+    return brick.fields.look ?? 0;
+  }
+
+  return brick.chunk ? lookAt(new Uint16Array(brick.chunk.instances), brick.index) : 0;
+}
+
 // Whether a brick's text is rich: from its chunk's style byte, or its live fields
 function richOfBrick(brick: Met): boolean {
   if (brick.fields) {
@@ -483,6 +610,39 @@ function richOfBrick(brick: Met): boolean {
   }
 
   return richAt(new Uint8Array(brick.chunk?.instances ?? new ArrayBuffer(0)), brick.index);
+}
+
+// A brick's font and line height (docs/specs/typography.md): from its chunk's extras, or its live
+// fields
+function fontOfBrick(brick: Met): { font: number; lineHeight: number } {
+  if (brick.fields) {
+    return { font: brick.fields.font ?? 0, lineHeight: brick.fields.lineHeight ?? 0 };
+  }
+
+  const extras = brick.chunk?.extras;
+  const at = extraIndexAt(extras, brick.index);
+
+  return at < 0
+    ? NO_FONT
+    : { font: extras?.font[at] ?? 0, lineHeight: extras?.lineHeight[at] ?? 0 };
+}
+
+// A brick's look past its columns (docs/specs/inspector-looks.md): from its chunk's list, or its live
+// fields
+function styleOfBrick(brick: Met): string {
+  if (brick.fields) {
+    return brick.fields.styleMore ?? '';
+  }
+
+  const parents = brick.chunk?.parents;
+  return parents?.style[parentAtIndex(parents, brick.index)] ?? '';
+}
+
+// The space between a row's letters, a share of its size: the browser adds it after the last one too,
+// which the margin takes back, so the row is centred or set at the right by its letters alone
+function spaceRow(row: HTMLElement, spacing: number): void {
+  row.style.letterSpacing = `${String(spacing)}em`;
+  row.style.marginRight = `${String(-spacing)}em`;
 }
 
 // A rich text's row as an element (docs/specs/rich-text.md): its face, size and height; a bullet
@@ -503,8 +663,34 @@ function richRow(row: TextRow): HTMLElement {
     return element;
   }
 
+  if (row.set) {
+    // Its letters' middle on its row's, whichever is taller (docs/specs/formulas-for-people.md, item 31)
+    const drawing = formulaDrawing()?.(row.set, row.fontSize, row.text);
+
+    // Its font not there yet: the text is drawn again once it is
+    if (!drawing) {
+      return element;
+    }
+
+    element.style.lineHeight = '0';
+    drawing.style.verticalAlign = 'top';
+    const height = (row.set.ascent + row.set.descent) * row.fontSize;
+    drawing.style.marginTop = `${String((row.height - height) / 2)}px`;
+    element.appendChild(drawing);
+    return element;
+  }
+
   element.style.font = faceFont(row.face, row.fontSize);
-  element.style.lineHeight = `${String(row.height)}px`;
+  element.style.lineHeight = `${String(row.band ?? row.height)}px`;
+
+  if (row.lead !== undefined && row.lead > 0) {
+    element.style.boxSizing = 'border-box';
+    element.style.paddingTop = `${String(row.lead)}px`;
+  }
+
+  if (row.color !== undefined) {
+    element.style.color = boardPaints.css(TEXT_ROW, row.color);
+  }
 
   if (row.centred) {
     element.style.textAlign = 'center';
@@ -514,22 +700,123 @@ function richRow(row: TextRow): HTMLElement {
     element.style.paddingLeft = `${String(row.indent)}px`;
   }
 
+  if ((row.underline || row.strike) && row.text !== '') {
+    // The rules under the line's text alone, not its bullet's mark (docs/specs/inspector-looks.md,
+    // item 16)
+    const ruled = document.createElement('span');
+    ruled.append(...(row.parts ? runWords(row.parts) : [row.text]));
+    ruled.style.textDecorationLine = [
+      ...(row.underline ? ['underline'] : []),
+      ...(row.strike ? ['line-through'] : []),
+    ].join(' ');
+    ruled.style.textDecorationThickness = `${String(RULE_SHARE)}em`;
+    ruled.style.textUnderlineOffset = `${String(UNDERLINE_DROP)}em`;
+    ruled.style.textDecorationSkipInk = 'none';
+    element.append(...(row.bullet ? [`${BULLET} `] : []), ruled);
+    return element;
+  }
+
+  if (row.parts) {
+    element.append(...(row.bullet ? [`${BULLET} `] : []), ...runWords(row.parts));
+    return element;
+  }
+
   const text = row.bullet ? `${BULLET} ${row.text}` : row.text;
+
+  if (untoned(text) !== text) {
+    element.append(...tonedWords(text));
+    return element;
+  }
+
   element.textContent = text === '' ? '\u00a0' : text;
   return element;
 }
 
-// A brick's colour: from its chunk's instance, or its live fields
+// The words and the formulas of a row (docs/specs/formulas-for-people.md, item 35): a formula hangs from a box of no
+// height that stands on the words' line, so that the line stays where the layout put it
+function runWords(parts: readonly RowPart[]): (Node | string)[] {
+  return parts.map(({ text, width, size, set }) => {
+    const drawing = set && formulaDrawing()?.(set, size, text);
+
+    // Its font not there yet: the text is drawn again once it is
+    if (!set || !drawing) {
+      return set ? '' : text;
+    }
+
+    const place = document.createElement('span');
+    place.className = 'text-formula';
+    place.style.width = `${String(width)}px`;
+    drawing.style.top = `${String(-set.ascent * size)}px`;
+    place.appendChild(drawing);
+    return place;
+  });
+}
+
+// A row's words, those in a tone in its colour (docs/specs/formulas.md)
+function tonedWords(text: string): Node[] {
+  const parts: Node[] = [];
+  let tone = 0;
+  let words = '';
+
+  const write = (): void => {
+    if (words === '') {
+      return;
+    }
+
+    if (tone === 0) {
+      parts.push(document.createTextNode(words));
+    } else {
+      const span = document.createElement('span');
+      span.style.color = boardPaints.css(TEXT_ROW, tone);
+      span.textContent = words;
+      parts.push(span);
+    }
+
+    words = '';
+  };
+
+  for (const character of text) {
+    const next = toneOf(character);
+
+    if (next === undefined) {
+      words += character;
+    } else {
+      write();
+      tone = next;
+    }
+  }
+
+  write();
+  return parts;
+}
+
+// A brick's text's colour: from its chunk, or its live fields
 function colorOfBrick(brick: Met): number {
   if (brick.fields) {
     return brick.fields.color;
   }
 
-  return colorAt(new Uint8Array(brick.chunk?.instances ?? new ArrayBuffer(0)), brick.index);
+  return textColorAt(
+    new Uint8Array(brick.chunk?.instances ?? new ArrayBuffer(0)),
+    brick.index,
+    brick.chunk?.textColors,
+  );
 }
 
-// The rectangle that holds a brick, turned (docs/specs/rotation.md)
-const rectOf = (brick: Met): Rect => turnedBox(brick);
+// The rectangle that holds what is seen of a brick, turned (docs/specs/rotation.md); an empty one,
+// far from all, when its frames hide it whole
+const rectOf = (brick: Met): Rect => seenRect(brick.clips, brick) ?? NOWHERE;
+const NOWHERE: Rect = { minX: 0, minY: 0, maxX: -1, maxY: -1 };
+
+// A text's clip-path when the frames holding it cut it: their outline, in the text's own frame
+function outlineFrom(clips: readonly ClipBox[], box: Box): string {
+  return `polygon(${clipPolygon(clips)
+    .map(({ x, y }) => {
+      const local = unturned(x, y, box);
+      return `${(local.x - box.x).toFixed(2)}px ${(local.y - box.y).toFixed(2)}px`;
+    })
+    .join(', ')})`;
+}
 
 // A text's clip-path: the parts of its box left visible, from the box's corner; none when the box
 // is wholly visible
@@ -556,7 +843,7 @@ function clipOf(brick: Met, parts: readonly Rect[]): string {
 
 // A turned text's mask, or one under a turned brick (docs/specs/rotation.md): an SVG of its box,
 // white, each cover's outline over it in black, in the text's own frame (turned back about the
-// text box's centre, from its corner); after "mask:", so write() tells it from a clip-path
+// text box's centre, from its corner)
 function maskOf(brick: Met, covers: readonly Met[]): string {
   const box = textRectOf(brick);
   const width = box.maxX - box.minX;
@@ -565,7 +852,7 @@ function maskOf(brick: Met, covers: readonly Met[]): string {
   const frame = { x: box.minX, y: box.minY, width, height, angle: brick.angle };
   const paths = covers.map(
     (cover) =>
-      `M${corners(cover)
+      `M${clipPolygon(cover.clips, corners(cover))
         .map((corner) => {
           const local = unturned(corner.x, corner.y, frame);
           return `${(local.x - box.minX).toFixed(2)} ${(local.y - box.minY).toFixed(2)}`;
@@ -576,7 +863,7 @@ function maskOf(brick: Met, covers: readonly Met[]): string {
     paths.length > 0 ? `<path fill='black' d='${paths.join(' ')}'/>` : ''
   }</svg>`;
 
-  return `mask:url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
 }
 
 // The bricks sorted into square buckets by the board's grid, a brick in each bucket it meets
@@ -631,25 +918,62 @@ function textRectOf(brick: Met): Rect {
   };
 }
 
-// The order a brick is seen in: a frame behind every other brick (depth.ts)
-const seenRank = (brick: Met): number => depthRank(brick.rank, brick.shape === SHAPE_FRAME);
+// A brick's fill's paint: from its chunk's instance, or its live fields
+function fillOfBrick(brick: Met): number {
+  return (
+    brick.fields?.fill ??
+    new Uint8Array(brick.chunk?.instances ?? new ArrayBuffer(0))[
+      brick.index * INSTANCE_BYTES + FILL_OFFSET
+    ] ??
+    0
+  );
+}
+
+// Whether a brick is a picture, or filled with one
+function hasPicture(brick: Met): boolean {
+  if (brick.fields) {
+    return brick.fields.image !== NO_IMAGE;
+  }
+
+  return (brick.chunk?.images?.index[brick.index] ?? NO_IMAGE_INDEX) !== NO_IMAGE_INDEX;
+}
+
+// Whether a brick hides nothing of what its box lies over, as it writes no depth there for the GPU's
+// texts: a free text and a pencil's line have no body, and neither has a brick none of whose fills
+// shows (a frame that only arranges its bricks, the ring drawn over a phone's screen)
+function isClear(brick: Met): boolean {
+  if (brick.shape === SHAPE_TEXT || brick.shape === SHAPE_STROKE) {
+    return true;
+  }
+
+  const filled =
+    opacityOf(lookOfBrick(brick)) > 0 &&
+    (hasPicture(brick) || (boardPaints.rgba(FILL_ROW, fillOfBrick(brick)) & 0xff) > 0);
+
+  return (
+    !filled &&
+    parseStyle(styleOfBrick(brick)).fills?.some(
+      (fill) => fill.hidden !== true && fillOpacity(fill) > 0,
+    ) !== true
+  );
+}
 
 // The bricks seen over a brick's text and overlapping it (by their turned boxes)
 function coversOf(brick: Met, buckets: Map<string, Met[]>): Met[] {
   const box = turnedBox({ ...textBoxOf(brick), angle: brick.angle });
-  const seen = seenRank(brick);
   const covers = new Map<string, Met>();
 
   forBuckets(box, (key) => {
     for (const other of buckets.get(key) ?? []) {
-      if (seenRank(other) > seen && !covers.has(other.key)) {
+      if (other.rank > brick.rank && !covers.has(other.key)) {
         const rect = rectOf(other);
 
         if (
           rect.minX < box.maxX &&
           rect.maxX > box.minX &&
           rect.minY < box.maxY &&
-          rect.maxY > box.minY
+          rect.maxY > box.minY &&
+          !isClear(other)
         ) {
           covers.set(other.key, other);
         }

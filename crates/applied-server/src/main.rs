@@ -1,13 +1,13 @@
 // The server's command line (docs/specs/tauri-rust-sqlite.md):
 //   applied-server serve --db <file> [--port <n>] [--static <dir>]
-//   applied-server seed --db <file> --count <n> [--arrows <n>] [--strokes <n>] [--turned <percent>] [--seed <n>]
+//   applied-server seed --db <file> --count <n> [--arrows <n>] [--strokes <n>] [--turned <percent>] [--styles <n>] [--blurs <n>] [--seed <n>]
 //   applied-server seed --db <file> --kind diagrams
 //   applied-server gallery --db <file>
 // `serve` answers the board's API on 127.0.0.1, on API_PORT when no port is given (from the
 // environment, else the nearest .env, as the front's proxy reads it), and the built front in
 // <dir> at every other path when given; `seed` replaces the board
 // with a generated one, as `pnpm seed` did on PostgreSQL, with one arrow or line for ten bricks
-// unless `--arrows` says how many, or with the diagrams' gallery (diagrams.rs) when `--kind
+// unless `--arrows` says how many, or with the gallery (gallery.rs) when `--kind
 // diagrams` is given; `gallery` seeds the gallery again on a board that holds an older one
 // (gallery.rs), and leaves any other board alone: `pnpm dev` runs it before each start.
 
@@ -17,12 +17,14 @@ use std::process::ExitCode;
 
 use applied_contracts::arrow::ArrowFields;
 use applied_contracts::brick::Bricks;
+use applied_server::colours::colour_id;
 use applied_server::db::{DbError, migrate, open};
 use applied_server::gallery::{Gallery, forget_gallery, keep_gallery_current, seed_gallery};
 use applied_server::images::{decode_picture, keep_picture};
 use applied_server::seed::{
-    add_icons, add_images, add_looks, add_strokes, generate_arrows, generate_bricks, seed_pictures,
-    turn_bricks,
+    SEED_SHADOW_COLOR, add_blurs, add_border_colours, add_fills, add_icons, add_images, add_large,
+    add_looks, add_shadows, add_strokes, add_styles, generate_arrows, generate_bricks,
+    seed_pictures, turn_bricks,
 };
 use applied_server::site::{ServerOptions, start};
 use applied_server::store::{BoardSummary, replace_bricks};
@@ -34,7 +36,7 @@ fn main() -> ExitCode {
         Some("serve") => options(&args[1..]).and_then(serve),
         Some("seed") => options(&args[1..]).and_then(seed),
         Some("gallery") => options(&args[1..]).and_then(gallery),
-        _ => Err("Usage: applied-server serve --db <file> [--port <n>] [--static <dir>] | seed --db <file> (--count <n> [--arrows <n>] [--strokes <n>] [--turned <percent>] [--seed <n>] | --kind diagrams) | gallery --db <file>".into()),
+        _ => Err("Usage: applied-server serve --db <file> [--port <n>] [--static <dir>] | seed --db <file> (--count <n> [--arrows <n>] [--strokes <n>] [--turned <percent>] [--styles <n>] [--blurs <n>] [--seed <n>] | --kind diagrams) | gallery --db <file>".into()),
     };
 
     match result {
@@ -165,9 +167,11 @@ fn seed(options: HashMap<String, String>) -> Result<(), DbError> {
         // Pictures when asked for (docs/specs/images.md): a few generated, kept as an upload
         // keeps them, then shown by that many bricks
         let images = usize::try_from(number(&options, "images", Some(0))?)?;
+        // Boxes filled with them (docs/specs/shadow-and-image-fill.md), when asked for
+        let fills = usize::try_from(number(&options, "fills", Some(0))?)?;
         let mut pictures = Vec::new();
 
-        if images > 0 {
+        if images > 0 || fills > 0 {
             for (file, name) in seed_pictures() {
                 let picture = decode_picture(&file, "image/png")?;
                 keep_picture(&connection, &picture, &file, &name)?;
@@ -187,6 +191,37 @@ fn seed(options: HashMap<String, String>) -> Result<(), DbError> {
             &mut bricks,
             usize::try_from(number(&options, "looks", Some(0))?)?,
         );
+        add_fills(&mut bricks, fills, &pictures);
+        // Shadows when asked for (docs/specs/shadow-and-image-fill.md), their colour the board's
+        let shadows = usize::try_from(number(&options, "shadows", Some(0))?)?;
+
+        if shadows > 0 {
+            let color = colour_id(&connection, SEED_SHADOW_COLOR, &[])?;
+            add_shadows(&mut bricks, shadows, color);
+        }
+
+        // Borders of a colour of their own when asked for (docs/specs/stroke-colour.md)
+        add_border_colours(
+            &mut bricks,
+            usize::try_from(number(&options, "border-colours", Some(0))?)?,
+        );
+        // Long frames when asked for (docs/specs/layouts-without-limits.md)
+        add_large(
+            &mut bricks,
+            usize::try_from(number(&options, "large", Some(0))?)?,
+        );
+
+        // Styles, and panes that blur what is behind them, when asked for
+        // (docs/specs/inspector-looks.md)
+        add_styles(
+            &mut bricks,
+            usize::try_from(number(&options, "styles", Some(0))?)?,
+        );
+        add_blurs(
+            &mut bricks,
+            usize::try_from(number(&options, "blurs", Some(0))?)?,
+        );
+
         let summary = replace_bricks(&mut connection, &bricks, &arrows, &mut print_step)?;
         forget_gallery(&connection)?;
         print_summary(&summary);

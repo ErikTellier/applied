@@ -1,7 +1,8 @@
 // The notebook's arrangement (docs/specs/notebook.md, Key functionality 2 and 3): the pages of a
 // section with their depths, a page moved with its subpages (into another section, under another
-// page, three levels at most), a section moved, the notebook arranged as the API writes it, a
-// page or a section deleted and given back where it was, and the page shown instead of one gone.
+// page, at any depth), a section moved (into another, never into itself), the notebook arranged as
+// the API writes it, a page or a section deleted and given back where it was (a folder with its
+// folders: docs/specs/page-tree-nesting.md), and the page shown instead of one gone.
 // The page tree (docs/specs/page-tree.md): folds, a page's parents, Indent, Outdent and Move to
 // section.
 import type { Notebook, NotebookPage } from '../../src/api/notebook.js';
@@ -14,6 +15,7 @@ import {
   outdentPage,
   visiblePages,
   boardNotebook,
+  deletedSectionOf,
   movePage,
   moveSection,
   orderOf,
@@ -60,7 +62,10 @@ describe('the notebook', () => {
     expect(subtreeOf(NOTEBOOK, 2)).toEqual([2, 3]);
     expect(subtreeOf(NOTEBOOK, 1)).toEqual([1, 2, 3]);
     expect(orderOf(NOTEBOOK)).toEqual({
-      sections: [1, 2],
+      sections: [
+        { id: 1, parent: 0 },
+        { id: 2, parent: 0 },
+      ],
       pages: [
         { id: 1, section: 1, parent: 0 },
         { id: 2, section: 1, parent: 1 },
@@ -80,20 +85,40 @@ describe('the notebook', () => {
     const under = movePage(NOTEBOOK, 4, { section: 1, index: 0, depth: 2 });
     expect(under && listing(arranged(NOTEBOOK, under), 1)).toEqual(['4', '1', '-2', '--3']);
 
-    // Into another section: its subpages follow, the deepest kept at three levels
+    // Into another section: its subpages follow, one under the page before
     const moved = movePage(NOTEBOOK, 2, { section: 2, index: 1, depth: 2 });
     expect(moved && listing(arranged(NOTEBOOK, moved), 2)).toEqual(['5', '-2', '--3']);
     expect(moved && listing(arranged(NOTEBOOK, moved), 1)).toEqual(['1', '4']);
+
+    // As deep as wanted: four levels, under the page before
+    const deep = movePage(NOTEBOOK, 4, { section: 1, index: 3, depth: 3 });
+    expect(deep && listing(arranged(NOTEBOOK, deep), 1)).toEqual(['1', '-2', '--3', '---4']);
 
     // Where it is already: nothing
     expect(movePage(NOTEBOOK, 2, { section: 1, index: 1, depth: 1 })).toBeUndefined();
     expect(movePage(NOTEBOOK, 9, { section: 1, index: 0, depth: 0 })).toBeUndefined();
   });
 
-  it('moves a section, nothing when it stays', () => {
-    expect(moveSection(NOTEBOOK, 2, 0)?.sections).toEqual([2, 1]);
-    expect(moveSection(NOTEBOOK, 1, 0)).toBeUndefined();
-    expect(moveSection(NOTEBOOK, 9, 0)).toBeUndefined();
+  it('moves a section, into another too, never into itself; nothing when it stays', () => {
+    const top = { parent: 0, index: 0 };
+    expect(moveSection(NOTEBOOK, 2, top)?.sections).toEqual([
+      { id: 2, parent: 0 },
+      { id: 1, parent: 0 },
+    ]);
+    expect(moveSection(NOTEBOOK, 1, top)).toBeUndefined();
+    expect(moveSection(NOTEBOOK, 9, top)).toBeUndefined();
+
+    // B into A: listed right after it, its page after A's
+    const into = moveSection(NOTEBOOK, 2, { parent: 1, index: 0 });
+    expect(into?.sections).toEqual([
+      { id: 1, parent: 0 },
+      { id: 2, parent: 1 },
+    ]);
+
+    // A into B, once B lies in A: refused
+    const nested = arranged(NOTEBOOK, into ?? orderOf(NOTEBOOK));
+    expect(moveSection(nested, 1, { parent: 2, index: 0 })).toBeUndefined();
+    expect(moveSection(nested, 1, { parent: 1, index: 0 })).toBeUndefined();
   });
 
   it('deletes a page, its subpages moving up, and gives it back where it was', () => {
@@ -115,6 +140,33 @@ describe('the notebook', () => {
     const back = restoredSection(without, gone, 0);
     expect(back.sections.map((section) => section.id)).toEqual([1, 2]);
     expect(listing(back, 1)).toEqual(['1', '-2', '--3', '4']);
+  });
+
+  it('deletes a folder with the folders inside it and gives everything back', () => {
+    // C (3) inside A (1), with page 6
+    const nested: Notebook = {
+      sections: [
+        { id: 1, name: 'A', colour: 2, ord: 0, parent: 0 },
+        { id: 3, name: 'C', colour: 2, ord: 1, parent: 1 },
+        { id: 2, name: 'B', colour: 3, ord: 2, parent: 0 },
+      ],
+      pages: [...NOTEBOOK.pages, page(6, 3, 0, 0)],
+    };
+    const gone = deletedSectionOf(nested, 1);
+    expect(gone?.sections?.map((section) => section.id)).toEqual([3]);
+    expect(gone?.sections?.[0]?.pages.map((entry) => entry.id)).toEqual([6]);
+
+    const without = gone ? withoutSection(nested, gone) : nested;
+    expect(without.sections.map((section) => section.id)).toEqual([2]);
+    expect(without.pages.map((entry) => entry.id)).toEqual([5]);
+
+    const back = gone ? restoredSection(without, gone, 0) : without;
+    expect(back.sections.map((section) => [section.id, section.parent])).toEqual([
+      [1, 0],
+      [3, 1],
+      [2, 0],
+    ]);
+    expect(listing(back, 3)).toEqual(['6']);
   });
 
   it('shows the page before one gone, else the one after, else another section’s', () => {

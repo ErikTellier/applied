@@ -6,6 +6,7 @@
 import {
   LINE_BULLET,
   LINE_DIVIDER,
+  LINE_NAME,
   LINE_PLAIN,
   LINE_TITLE,
   parseLines,
@@ -14,10 +15,18 @@ import {
 } from '@applied/contracts/rich-text';
 
 /** A style the keys and the Lines row toggle. */
-export type LineStyle = 'title' | 'bold' | 'italic' | 'mono' | 'bullet';
+export type LineStyle = 'title' | 'bold' | 'italic' | 'underline' | 'strike' | 'mono' | 'bullet';
 
 /** The styles, in the Lines row's order. */
-export const LINE_STYLES: readonly LineStyle[] = ['title', 'bold', 'italic', 'mono', 'bullet'];
+export const LINE_STYLES: readonly LineStyle[] = [
+  'title',
+  'bold',
+  'italic',
+  'underline',
+  'strike',
+  'mono',
+  'bullet',
+];
 
 /**
  * TextSelection
@@ -47,14 +56,18 @@ export function hasStyle(line: RichLine, style: LineStyle): boolean {
       return line.bold;
     case 'italic':
       return line.italic;
+    case 'underline':
+      return line.underline;
+    case 'strike':
+      return line.strike;
     case 'mono':
       return line.mono;
   }
 }
 
-// The line with the style set or taken away; a divider unchanged
+// The line with the style set or taken away; a divider and a block's lines unchanged
 function withStyle(line: RichLine, style: LineStyle, on: boolean): RichLine {
-  if (line.kind === LINE_DIVIDER) {
+  if (line.kind === LINE_DIVIDER || line.kind >= LINE_NAME) {
     return line;
   }
 
@@ -71,6 +84,8 @@ function withStyle(line: RichLine, style: LineStyle, on: boolean): RichLine {
       };
     case 'bold':
     case 'italic':
+    case 'underline':
+    case 'strike':
     case 'mono':
       return { ...line, [style]: on };
   }
@@ -92,6 +107,8 @@ export function stylesOf(lines: readonly RichLine[]): Record<LineStyle, boolean>
     title: all('title'),
     bold: all('bold'),
     italic: all('italic'),
+    underline: all('underline'),
+    strike: all('strike'),
     mono: all('mono'),
     bullet: all('bullet'),
   };
@@ -135,16 +152,20 @@ function lineAt(starts: readonly number[], offset: number): number {
   return line;
 }
 
+// The wrappers on each side of a line's text, in UTF-16 units: two for each of the double markers
+const wrappers = (line: RichLine): number =>
+  [line.bold, line.underline, line.strike].filter(Boolean).length * 2 +
+  [line.italic, line.mono].filter(Boolean).length;
+
 // The markers before a line's text, in UTF-16 units, as writeLines writes them
 function prefixOf(line: RichLine): number {
   if (line.kind === LINE_DIVIDER) {
     return 0;
   }
 
-  const kind = line.kind === LINE_PLAIN ? 0 : 2;
-  const wrapped = line.text === '' ? 0 : (line.bold ? 2 : 0) + (line.italic ? 1 : 0);
+  const kind = line.kind === LINE_PLAIN ? 0 : line.kind >= LINE_NAME ? 1 : 2;
 
-  return kind + wrapped + (line.text !== '' && line.mono ? 1 : 0);
+  return kind + (line.text === '' ? 0 : wrappers(line));
 }
 
 // An offset in a line moved to the same place of its text in the line rewritten
@@ -275,11 +296,11 @@ export function markerSpans(raw: string): [number, number][] {
   let at = 0;
 
   if (line.kind !== LINE_PLAIN) {
-    spans.push([0, 2]);
-    at = 2;
+    at = line.kind >= LINE_NAME ? 1 : 2;
+    spans.push([0, at]);
   }
 
-  const wrap = (line.bold ? 2 : 0) + (line.italic ? 1 : 0) + (line.mono ? 1 : 0);
+  const wrap = wrappers(line);
 
   if (wrap > 0 && line.text !== '') {
     spans.push([at, at + wrap]);
@@ -298,7 +319,13 @@ export function markerSpans(raw: string): [number, number][] {
 export function linesOf(fields: { text: string; rich?: boolean | undefined }): RichLine[] {
   return fields.rich === true
     ? parseLines(fields.text)
-    : fields.text
-        .split('\n')
-        .map((text) => ({ kind: LINE_PLAIN, bold: false, italic: false, mono: false, text }));
+    : fields.text.split('\n').map((text) => ({
+        kind: LINE_PLAIN,
+        bold: false,
+        underline: false,
+        strike: false,
+        italic: false,
+        mono: false,
+        text,
+      }));
 }

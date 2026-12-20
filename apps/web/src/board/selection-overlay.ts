@@ -1,8 +1,7 @@
 // The selection drawn (docs/specs/selection.md, Key functionality 1 and 3, the design's "États"):
 // the hovered brick's halo, each selected brick's frame, the four corner handles and the size of a
 // brick selected alone, the common frame of several, the selection rectangle; the border of a
-// brick whose text is open (docs/specs/text-editing.md); the brick being drawn with the Rectangle
-// tool, as it will be (docs/specs/interface-shell.md); under them, the guides of a move or a
+// brick whose text is open (docs/specs/text-editing.md); under them, the guides of a move or a
 // resize snapped (docs/specs/snap-guides.md); a disc at each end of the arrows selected (filled
 // when anchored; the arrow itself drawn in blue by its mesh) and a thin box around their labels
 // (docs/specs/arrow-text.md), and the anchors the A and L tools show on the brick under
@@ -15,19 +14,16 @@
 // selection, the bricks or the view changed; the size label a Text in Inter.
 import { Container, Text } from 'pixi.js';
 import {
-  BORDER_WIDTHS,
-  BRICK_COLORS,
-  BRICK_FILLS,
+  borderHalves,
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
   SHAPE_FRAME,
+  SHAPE_RECTANGLE,
 } from '@applied/contracts/brick';
-import {
-  LAYOUT_COLUMN,
-  LAYOUT_GAPS,
-  unpackLayout,
-  type LayoutBox,
-} from '@applied/contracts/layout';
+import { FIGURE_NONE, figureOf } from '@applied/contracts/look';
+import { parseStyle } from '@applied/contracts/style-more';
+import { gapOf, LAYOUT_COLUMN, unpackLayout, type LayoutBox } from '@applied/contracts/layout';
+import { parseMore } from '@applied/contracts/layout-more';
 import type { BrickFields } from '@applied/contracts/change';
 import {
   ROUTE_CURVED,
@@ -37,6 +33,7 @@ import {
   SIDE_S,
   SIDE_W,
 } from '@applied/contracts/arrow';
+import { frameRadius, freeLookOf, NO_LOOK } from '@applied/contracts/look';
 import type { ToolTarget } from './arrow-creation.js';
 import {
   anchorEnd,
@@ -51,6 +48,7 @@ import {
 } from './arrow-route.js';
 import { isArrowKey, LABEL_GAP, labelBox, type Label, type PageArrow } from './arrows.js';
 import { boardToScreen, type View, type Viewport } from './camera.js';
+import { strays } from './containers.js';
 import { SQUARES_MIN_SCALE } from './levels.js';
 import {
   brickRadius,
@@ -60,6 +58,7 @@ import {
   frameOutline,
   guideBox,
   handleBoxes,
+  figureHalo,
   haloOutline,
   type Outline,
   lineWidth,
@@ -72,10 +71,15 @@ import { HANDLE_SIZE_PX, handleCentre, SIDES, showsHandles } from './quick-conne
 import { turnedBox, turnPoint } from './rotation.js';
 import { TURN_HANDLE_PX, type Selection } from './selection.js';
 import { GUIDE_COLOR, type Guide } from './snap.js';
+import type { Distance } from './measure.js';
 
 // The design's colours
 const SELECTED: Rgba = { color: 0x2563eb, alpha: 1 };
 const HALO: Rgba = { color: 0xbfd3fb, alpha: 1 };
+// A prefab's original or copy, and a copy's parts (docs/specs/variables-and-prefabs.md): violet, as
+// its mark in the layers, so that what follows something else is seen at once
+const PREFAB: Rgba = { color: 0x7c5cff, alpha: 1 };
+const PREFAB_HALO: Rgba = { color: 0xd3c9ff, alpha: 1 };
 // A locked object's frame and its padlock (docs/specs/lock.md): grey, as nothing can be done to it
 const LOCKED: Rgba = { color: 0x9ca3af, alpha: 1 };
 // The padlock shown at a locked object's top-right corner while the pointer is over it: its
@@ -110,8 +114,14 @@ const LABEL_FONT_PX = 11;
 const BADGE_GAP_PX = 6;
 const LAYOUT_NAMES = ['Free', 'Column', 'Row', 'Grid', 'Tree', 'Layers', 'Radial'];
 const SLOT_LINE_PX = 2;
+// How many bricks selected together show the frame they are in
+const MOST_STRAYS = 100;
 // The angle's label during a rotation: right of and under the pointer, in CSS pixels
 const TURN_LABEL_PX = 16;
+// A distance's length beside its line, in CSS pixels (docs/specs/variables-and-prefabs.md, item 6)
+const DISTANCE_LABEL_GAP_PX = 6;
+// The bar across each end of a distance, in CSS pixels
+const GUIDE_BAR_PX = 8;
 
 /**
  * OverlayBricks
@@ -127,10 +137,17 @@ export interface OverlayBricks {
   ) => { route: Float64Array; count: number; fields: PageArrow } | undefined;
   readonly arrowEdits?: number;
   labelOf?: (key: string) => Label | undefined;
+  /** What a brick is of a prefab, and its prefab's name, for its violet and its label. */
+  prefabMark?: (key: string) => 'original' | 'copy' | 'part' | undefined;
+  prefabName?: (key: string) => string | undefined;
   /** A group's members (docs/specs/groups.md), for its outline. */
   inGroup?: (group: number) => string[];
   /** The slot a drag would land in (docs/specs/container-layout.md, item 6), for its line. */
   layoutTarget?: () => { box: LayoutBox; mode: number } | undefined;
+  /** The frame a brick is in, and the one a drag would put the bricks moved in
+   * (docs/specs/layouts-without-limits.md, step 2), for their outlines. */
+  frameOf?: (key: string) => string | undefined;
+  dropFrame?: (keys: ReadonlySet<string>) => string | undefined;
 }
 
 // An anchor's disc, and an arrow's end's, in CSS pixels
@@ -165,6 +182,9 @@ export class SelectionOverlay {
     text: '',
     style: { fontFamily: 'Inter', fontSize: LABEL_FONT_PX, fill: SELECTED.color },
   });
+  private badgeInk = SELECTED.color;
+  // The lengths of the distances Alt shows, one per line, made when first needed
+  private readonly distanceTexts: Text[] = [];
   private drawn = '';
 
   /**
@@ -209,6 +229,15 @@ export class SelectionOverlay {
     this.shapes.setRatio(ratio);
     this.labelText.resolution = ratio;
     this.badgeText.resolution = ratio;
+
+    for (const text of this.distanceTexts) {
+      text.resolution = ratio;
+    }
+    this.drawn = '';
+  }
+
+  /** Drawn again at the next update: the bricks came anew from the server, where none was edited. */
+  again(): void {
     this.drawn = '';
   }
 
@@ -216,7 +245,8 @@ export class SelectionOverlay {
    * update
    *
    * Args:    selection, bricks: what to draw; view, viewport: where; drawing: the brick being
-   *          drawn with the Rectangle tool, if any
+   *          drawn with a shape's tool, if any (drawn by the bricks' shader, board-renderer.ts;
+   *          the handles hidden meanwhile)
    * Returns: whether it drew anything; written again only when one of them changed
    */
   update(
@@ -229,7 +259,20 @@ export class SelectionOverlay {
     ghost?: BrickFields,
     host?: { key: string; x: number; y: number },
   ): boolean {
+    // The prefab labelled: the one under the pointer, else the one selected alone
+    const marked = selection.busy
+      ? undefined
+      : [selection.hovered, selection.alone].find((key) => {
+          const mark = key === undefined ? undefined : bricks.prefabMark?.(key);
+          return mark === 'original' || mark === 'copy';
+        });
+    const mark = marked === undefined ? undefined : bricks.prefabMark?.(marked);
+    const name = marked === undefined ? undefined : (bricks.prefabName?.(marked) ?? 'Prefab');
+
     const state = [
+      marked ?? '',
+      mark ?? '',
+      name ?? '',
       host ? [host.key, host.x, host.y].join(',') : '',
       drawing ? [drawing.x, drawing.y, drawing.width, drawing.height].join(',') : '',
       selection.busy ? 'busy' : '',
@@ -271,8 +314,27 @@ export class SelectionOverlay {
       };
     };
 
-    // The guides, under the frames
-    this.drawGuides(selection.guides, view, viewport);
+    // The frame a drag would drop its bricks in, lit under the rest
+    const lit = detailed && selection.moving ? bricks.dropFrame?.(selection.selected) : undefined;
+    const receiving = lit === undefined ? undefined : bricks.fieldsOf(lit);
+
+    if (receiving) {
+      const rect = screenRect(receiving);
+      shapes.rounded(
+        exactBox(rect, ratio),
+        Math.min(
+          frameRadius(freeLookOf(receiving.look ?? NO_LOOK).radius) * view.scale,
+          rect.width / 2,
+          rect.height / 2,
+        ) * ratio,
+        lineWidth(SLOT_LINE_PX, ratio),
+        SELECTED,
+        RECT_FILL,
+      );
+    }
+
+    // The guides and the distances Alt shows, under the frames
+    this.drawGuides(selection.guides, view, viewport, detailed ? selection.distances : []);
 
     // The brick whose text is open (text-editing.md): its border in the selection's colour, at
     // least 1.5 px, over its own and where it is; no frame, handles nor size
@@ -280,7 +342,10 @@ export class SelectionOverlay {
 
     if (edited) {
       const rect = screenRect(edited);
-      const width = Math.max(FRAME_LINE_PX, (BORDER_WIDTHS[edited.border] ?? 0) * view.scale);
+      const width = Math.max(
+        FRAME_LINE_PX,
+        (borderHalves(edited.border, edited.borderWidth) / 2) * view.scale,
+      );
       shapes.rounded(
         exactBox(rect, ratio),
         brickRadius(rect, view.scale, edited.shape) * ratio,
@@ -291,7 +356,8 @@ export class SelectionOverlay {
       );
     }
 
-    // Each brick's frame, and the frame holding them all; grey for a locked selection
+    // Each brick's frame, and the frame holding them all; grey for a locked selection, and for one
+    // hidden, selected in the layers (docs/specs/layers-and-modes.md, item 27)
     const frames = this.frames;
     const frameColor = selection.locked ? LOCKED : SELECTED;
     frames.begin();
@@ -311,7 +377,9 @@ export class SelectionOverlay {
       // Its frame turned with it (docs/specs/rotation.md); the common one holds the turned boxes
       const rect = screenRect(fields);
       const frame = frameOutline(rect, ratio);
-      frames.rounded(frame.box, frame.radius, frame.line, frameColor, NONE, fields.angle);
+      const color =
+        selection.isHidden(key) || selection.locked ? LOCKED : toneOf(bricks, key, SELECTED);
+      frames.rounded(frame.box, frame.radius, frame.line, color, NONE, fields.angle);
       alone = rect;
       const turned = turnedBox(fields);
       const topLeft = boardToScreen(view, viewport, { x: turned.minX, y: turned.minY });
@@ -324,10 +392,11 @@ export class SelectionOverlay {
     if (frames.size > 1) {
       const rect = { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
       const frame = frameOutline(rect, ratio);
-      frames.rounded(frame.box, frame.radius, frame.line, frameColor, NONE);
+      const fixed = selection.fixed;
+      frames.rounded(frame.box, frame.radius, frame.line, fixed ? LOCKED : frameColor, NONE);
 
       // A group selected alone: the handles of its frame (docs/specs/groups.md, functionality 4)
-      if (detailed && selection.group !== undefined && !selection.busy && !selection.locked) {
+      if (detailed && selection.group !== undefined && !selection.busy && !fixed) {
         this.drawHandles(rect);
       }
     }
@@ -347,6 +416,15 @@ export class SelectionOverlay {
       }
     }
 
+    // The frame of a selected brick that does not show it: absolute, or past its edge
+    // (docs/specs/layouts-without-limits.md, step 2)
+    const held =
+      detailed && !selection.busy ? this.strayFrame(selection.selected, bricks) : undefined;
+
+    if (held !== undefined) {
+      this.groupOutline([held], bricks, view, viewport, SELECTED, FRAME_LINE_PX);
+    }
+
     // The halo: HALO_PX around the hovered brick, over its frame, under its handles
     const hovered =
       selection.hovered === undefined ? undefined : bricks.fieldsOf(selection.hovered);
@@ -354,10 +432,19 @@ export class SelectionOverlay {
     if (hovered && detailed && !selection.busy) {
       const rect = screenRect(hovered);
       const halo = haloOutline(rect, brickRadius(rect, view.scale, hovered.shape), ratio);
-      haloShape(shapes, halo, hovered.shape, hovered.angle);
+      haloShape(
+        shapes,
+        halo,
+        hovered,
+        rect,
+        ratio,
+        selection.hovered !== undefined && bricks.prefabMark?.(selection.hovered)
+          ? PREFAB_HALO
+          : HALO,
+      );
 
       // A locked brick: a padlock at its top-right corner (docs/specs/lock.md)
-      if (hovered.locked) {
+      if (selection.hovered !== undefined && selection.isLocked(selection.hovered)) {
         const turned = turnedBox(hovered);
         this.padlock(boardToScreen(view, viewport, { x: turned.maxX, y: turned.minY }));
       }
@@ -367,24 +454,42 @@ export class SelectionOverlay {
     const single = selection.alone === undefined ? undefined : bricks.fieldsOf(selection.alone);
 
     if (single && frames.size === 1 && alone && detailed) {
-      // A locked one has neither (docs/specs/lock.md)
-      if (!single.locked) {
-        this.drawHandles(alone, single.angle);
+      // A locked one has neither (docs/specs/lock.md), nor a hidden one
+      if (!selection.fixed) {
+        const tone =
+          selection.alone === undefined ? SELECTED : toneOf(bricks, selection.alone, SELECTED);
+        this.drawHandles(alone, single.angle, tone);
         const bottom = boardToScreen(view, viewport, { x: 0, y: turnedBox(single).maxY }).y;
-        this.sizeLabel(single, alone.x + alone.width / 2, bottom);
+        this.sizeLabel(single, alone.x + alone.width / 2, bottom, tone);
       }
 
       // A layout frame: its mode and gap at its top-right, above it (docs/specs/container-layout.md,
       // item 10)
-      if (single.shape === SHAPE_FRAME && (single.layout ?? 0) !== 0) {
+      if (marked === undefined && single.shape === SHAPE_FRAME && (single.layout ?? 0) !== 0) {
         const layout = unpackLayout(single.layout ?? 0);
         const name = LAYOUT_NAMES[layout.mode] ?? 'Layout';
         this.badge(
-          `${name} · ${String(LAYOUT_GAPS[layout.gap] ?? 0)}`,
+          `${name} · ${String(gapOf(layout, parseMore(single.layoutMore)))}`,
           alone.x + alone.width,
           alone.y - BADGE_GAP_PX,
         );
       }
+    }
+
+    // A prefab's name at its top-right, above it: an original's on violet with a full diamond, a
+    // copy's on white with a hollow one
+    const named = marked === undefined ? undefined : bricks.fieldsOf(marked);
+
+    if (named && detailed) {
+      const turned = turnedBox(named);
+      const corner = boardToScreen(view, viewport, { x: turned.maxX, y: turned.minY });
+      this.badge(
+        `${mark === 'original' ? '◆' : '◇'} ${name ?? ''}`,
+        corner.x,
+        corner.y - BADGE_GAP_PX,
+        PREFAB,
+        mark === 'original',
+      );
     }
 
     // The slot a drag would land in: an accent line across its middle (item 6)
@@ -513,32 +618,6 @@ export class SelectionOverlay {
       }
     }
 
-    // The brick being drawn, as it will be: its fill, its border in its colour, its corners (a
-    // diamond's outline its own)
-    if (drawing) {
-      const rect = screenRect(drawing);
-      const box = exactBox(rect, ratio);
-      const radius = brickRadius(rect, view.scale, drawing.shape) * ratio;
-      const line = (BORDER_WIDTHS[drawing.border] ?? 0) * view.scale * ratio;
-      const stroke = { color: BRICK_COLORS[drawing.color] ?? BRICK_COLORS[0], alpha: 1 };
-      const fill = { color: BRICK_FILLS[drawing.fill] ?? WHITE, alpha: 1 };
-
-      if (drawing.shape === SHAPE_DIAMOND) {
-        // Its border drawn inside its outline, as the bricks' shader does: a diamond that size
-        // with no line, under the line's diamond shrunk by it
-        shapes.diamond(box, radius, 0, stroke, stroke);
-        shapes.diamond(
-          { x0: box.x0 + line, y0: box.y0 + line, x1: box.x1 - line, y1: box.y1 - line },
-          radius,
-          0,
-          fill,
-          fill,
-        );
-      } else {
-        shapes.rounded(box, radius, line, stroke, fill);
-      }
-    }
-
     // The arrows selected (drawn in blue by their own mesh): a disc at each end
     if (detailed && bricks.arrowRoute) {
       for (const key of selection.selected) {
@@ -548,7 +627,7 @@ export class SelectionOverlay {
           const label = bricks.labelOf?.(key);
 
           // A locked arrow shows no grip (docs/specs/lock.md)
-          if (!arrow.fields.locked) {
+          if (!arrow.fields.locked && !selection.isHidden(key)) {
             this.drawArrow(arrow.route, arrow.count, arrow.fields, view, viewport, label);
           }
 
@@ -591,11 +670,17 @@ export class SelectionOverlay {
 
   // Each guide: a thin line on the pixel grid along the line shared, a cross at each end of
   // every brick on it
-  private drawGuides(guides: readonly Guide[], view: View, viewport: Viewport): void {
+  private drawGuides(
+    guides: readonly Guide[],
+    view: View,
+    viewport: Viewport,
+    distances: readonly Distance[],
+  ): void {
     const ratio = this.ratio;
     const g = this.guides;
     const line = lineWidth(THIN_LINE_PX, ratio);
     g.begin();
+    this.drawDistances(distances, view, viewport);
 
     for (const guide of guides) {
       const vertical = guide.axis === 'x';
@@ -631,6 +716,120 @@ export class SelectionOverlay {
     g.end();
   }
 
+  // Each distance (docs/specs/variables-and-prefabs.md, item 6): a thin line in the guides' colour
+  // between its ends, a short bar across each end, its length in board units on a label beside its
+  // middle. Called between the guides' begin() and end().
+  private drawDistances(distances: readonly Distance[], view: View, viewport: Viewport): void {
+    const ratio = this.ratio;
+    const g = this.guides;
+    const line = lineWidth(THIN_LINE_PX, ratio);
+    const onGrid = (css: number): number => Math.round(css * ratio) / ratio;
+
+    distances.forEach((distance, i) => {
+      const across = distance.axis === 'x';
+      const screen = (along: number) =>
+        boardToScreen(
+          view,
+          viewport,
+          across ? { x: along, y: distance.at } : { x: distance.at, y: along },
+        );
+      const from = screen(distance.from);
+      const to = screen(distance.to);
+      // A line across x is a guide along y in the guides' terms, and the other way round
+      const box = guideBox(
+        across ? 'y' : 'x',
+        across ? from.y : from.x,
+        across ? from.x : from.y,
+        across ? to.x : to.y,
+        ratio,
+      );
+      g.rounded(box, 0, 0, NONE, GUIDE);
+      const half = (GUIDE_BAR_PX * ratio) / 2;
+
+      for (const end of [from, to]) {
+        const [x, y] = [end.x * ratio, end.y * ratio];
+        g.segment(across ? [x, y - half, x, y + half] : [x - half, y, x + half, y], line, GUIDE);
+      }
+
+      const text = this.distanceText(i);
+      const value = String(Math.round(distance.to - distance.from));
+
+      if (text.text !== value) {
+        text.text = value;
+      }
+
+      const width = Math.ceil(text.width) + 2 * LABEL_PADDING_PX;
+      const middle = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
+      const left = onGrid(across ? middle.x - width / 2 : middle.x + DISTANCE_LABEL_GAP_PX);
+      const top = onGrid(
+        across ? middle.y + DISTANCE_LABEL_GAP_PX : middle.y - LABEL_HEIGHT_PX / 2,
+      );
+      g.rounded(
+        snappedBox({ x: left, y: top, width, height: LABEL_HEIGHT_PX }, ratio),
+        LABEL_RADIUS_PX * ratio,
+        0,
+        NONE,
+        GUIDE,
+      );
+      text.position.set(
+        onGrid(left + (width - text.width) / 2),
+        onGrid(top + (LABEL_HEIGHT_PX - text.height) / 2),
+      );
+      text.visible = true;
+    });
+
+    for (let i = distances.length; i < this.distanceTexts.length; i += 1) {
+      const text = this.distanceTexts[i];
+
+      if (text) {
+        text.visible = false;
+      }
+    }
+  }
+
+  // The label of the i-th distance, made and added over the overlay's shapes when first needed
+  private distanceText(i: number): Text {
+    let text = this.distanceTexts[i];
+
+    if (!text) {
+      text = new Text({
+        text: '',
+        style: { fontFamily: 'Inter', fontSize: LABEL_FONT_PX, fill: WHITE },
+      });
+      text.resolution = this.ratio;
+      this.distanceTexts.push(text);
+      this.layer.addChild(text);
+    }
+
+    return text;
+  }
+
+  // The frame of the bricks selected when one of them is absolute in it or overflows it, all of
+  // them being in that one
+  private strayFrame(keys: ReadonlySet<string>, bricks: OverlayBricks): string | undefined {
+    let found: string | undefined;
+    let stray = false;
+
+    if (!bricks.frameOf || keys.size > MOST_STRAYS) {
+      return undefined;
+    }
+
+    for (const key of keys) {
+      const fields = isArrowKey(key) ? undefined : bricks.fieldsOf(key);
+      const frame = fields && bricks.frameOf(key);
+      const own = frame === undefined ? undefined : bricks.fieldsOf(frame);
+
+      if (!fields || !own || (found !== undefined && found !== frame)) {
+        return undefined;
+      }
+
+      found = frame;
+      stray ||= strays(fields, own);
+    }
+
+    return stray ? found : undefined;
+  }
+
   // A group's outline: dashes along the frame around its bricks, GROUP_GAP_PX outside it
   private groupOutline(
     keys: readonly string[],
@@ -638,6 +837,7 @@ export class SelectionOverlay {
     view: View,
     viewport: Viewport,
     stroke: Rgba,
+    thickness = THIN_LINE_PX,
   ): void {
     let minX = Infinity;
     let minY = Infinity;
@@ -665,7 +865,7 @@ export class SelectionOverlay {
     const y0 = (topLeft.y - GROUP_GAP_PX) * ratio;
     const x1 = (topLeft.x + (maxX - minX) * view.scale + GROUP_GAP_PX) * ratio;
     const y1 = (topLeft.y + (maxY - minY) * view.scale + GROUP_GAP_PX) * ratio;
-    const line = lineWidth(THIN_LINE_PX, ratio);
+    const line = lineWidth(thickness, ratio);
     const dash = DASH_PX * ratio;
     const sides = [
       [x0, y0, x1, y0],
@@ -880,7 +1080,14 @@ export class SelectionOverlay {
     if (target.ending) {
       const rect = screenRect({ ...target.brick.box } as BrickFields);
       const halo = haloOutline(rect, brickRadius(rect, view.scale, shape), this.ratio);
-      haloShape(this.shapes, halo, shape ?? 0, angle);
+      haloShape(
+        this.shapes,
+        halo,
+        { x, y, width, height, shape, angle, look },
+        rect,
+        this.ratio,
+        HALO,
+      );
     }
 
     const end = routeEnd();
@@ -942,7 +1149,7 @@ export class SelectionOverlay {
 
   // The four handles, discs centred on the frame's corners, over it; turned with it about its
   // centre
-  private drawHandles(rect: CssRect, angle = 0): void {
+  private drawHandles(rect: CssRect, angle = 0, tone = SELECTED): void {
     const ratio = this.ratio;
     const frame = frameOutline(rect, ratio);
     const cx = (frame.box.x0 + frame.box.x1) / 2;
@@ -958,7 +1165,7 @@ export class SelectionOverlay {
         box.y1 = at.y + half;
       }
 
-      this.shapes.rounded(box, (box.x1 - box.x0) / 2, frame.line, SELECTED, {
+      this.shapes.rounded(box, (box.x1 - box.x0) / 2, frame.line, tone, {
         color: WHITE,
         alpha: 1,
       });
@@ -968,9 +1175,17 @@ export class SelectionOverlay {
   // A label in the selection's colour, centred on x, LABEL_GAP_PX under `bottom` (CSS pixels), on
   // whole device pixels: "160 × 64" under a brick (its own width and height), or the text given
   // with its top-left at (x, bottom)
-  // A layout frame's badge: its text in the selection's colour on a white pill ringed in it, its
-  // right side at `right`, its bottom at `bottom`, in CSS pixels
-  private badge(text: string, right: number, bottom: number): void {
+  // A frame's badge (its layout, its prefab's name): its text in `tone` on a white pill ringed in it,
+  // or in white on `tone` when `full`, its right side at `right`, its bottom at `bottom`, in CSS
+  // pixels
+  private badge(text: string, right: number, bottom: number, tone = SELECTED, full = false): void {
+    const ink = full ? WHITE : tone.color;
+
+    if (this.badgeInk !== ink) {
+      this.badgeInk = ink;
+      this.badgeText.style.fill = ink;
+    }
+
     if (this.badgeText.text !== text) {
       this.badgeText.text = text;
     }
@@ -984,8 +1199,8 @@ export class SelectionOverlay {
       snappedBox({ x: left, y: top, width, height: LABEL_HEIGHT_PX }, ratio),
       LABEL_RADIUS_PX * ratio,
       lineWidth(THIN_LINE_PX, ratio),
-      SELECTED,
-      WHITE_FILL,
+      tone,
+      full ? tone : WHITE_FILL,
     );
     this.badgeText.position.set(
       onGrid(left + (width - this.badgeText.width) / 2),
@@ -998,7 +1213,7 @@ export class SelectionOverlay {
     this.badgeText.visible = true;
   }
 
-  private sizeLabel(of: BrickFields | string, x: number, bottom: number): void {
+  private sizeLabel(of: BrickFields | string, x: number, bottom: number, tone = SELECTED): void {
     const text =
       typeof of === 'string'
         ? of
@@ -1022,7 +1237,7 @@ export class SelectionOverlay {
       LABEL_RADIUS_PX * ratio,
       0,
       NONE,
-      SELECTED,
+      tone,
     );
     this.labelText.position.set(
       onGrid(left + (width - this.labelText.width) / 2),
@@ -1031,6 +1246,10 @@ export class SelectionOverlay {
     this.labelText.visible = true;
   }
 }
+
+// The colour of a selected brick's frame and handles: violet for a prefab's, else the one given
+const toneOf = (bricks: OverlayBricks, key: string, other: Rgba): Rgba =>
+  bricks.prefabMark?.(key) === undefined ? other : PREFAB;
 
 // The brick whose quick-connect handles are shown: the one the selection names, while it is the
 // brick hovered or selected alone; otherwise the brick selected alone (an arrow shows none)
@@ -1053,14 +1272,41 @@ function connectingOf(selection: Selection): string | undefined {
   return alone !== undefined && !isArrowKey(alone) ? alone : undefined;
 }
 
+// The fields of a brick its halo follows
+interface HaloBrick {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  shape?: number | undefined;
+  angle?: number | undefined;
+  look?: number | undefined;
+  styleMore?: string | undefined;
+}
+
 // A halo drawn around its brick's outline: a rounded rectangle, or an ellipse around an ellipse, a
-// diamond around a diamond
-function haloShape(shapes: OverlayShapes, halo: Outline, shape: number, angle = 0): void {
-  if (shape === SHAPE_DIAMOND) {
-    shapes.diamond(halo.box, halo.radius, halo.line, HALO, NONE, angle);
+// diamond around a diamond, a figure's own outline around a figure (docs/specs/more-shapes.md)
+function haloShape(
+  shapes: OverlayShapes,
+  halo: Outline,
+  brick: HaloBrick,
+  rect: CssRect,
+  ratio: number,
+  color: Rgba,
+): void {
+  const { shape = SHAPE_RECTANGLE, angle = 0, look = 0 } = brick;
+
+  if (shape === SHAPE_RECTANGLE && figureOf(look) !== FIGURE_NONE) {
+    const { flip } = parseStyle(brick.styleMore);
+
+    for (const ends of figureHalo(brick, look, rect, ratio, angle, flip)) {
+      shapes.segment(ends, halo.line, color);
+    }
+  } else if (shape === SHAPE_DIAMOND) {
+    shapes.diamond(halo.box, halo.radius, halo.line, color, NONE, angle);
   } else if (shape === SHAPE_ELLIPSE) {
-    shapes.ellipse(halo.box, halo.line, HALO, NONE, angle);
+    shapes.ellipse(halo.box, halo.line, color, NONE, angle);
   } else {
-    shapes.rounded(halo.box, halo.radius, halo.line, HALO, NONE, angle);
+    shapes.rounded(halo.box, halo.radius, halo.line, color, NONE, angle);
   }
 }

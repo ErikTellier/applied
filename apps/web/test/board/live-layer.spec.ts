@@ -4,8 +4,21 @@
 import type { BrickFields } from '@applied/contracts/change';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { LIVE_INSTANCE_BYTES } from '../../src/board/board-bricks.js';
-import { INSTANCE_BYTES } from '../../src/board/gpu-layout.js';
-import { keyOf, LiveLayer, type BakedChunk } from '../../src/board/live-layer.js';
+import { SHAPE_DIAMOND, SHAPE_ELLIPSE } from '@applied/contracts/brick';
+import { DEFAULT_LOOK, packLook } from '@applied/contracts/look';
+import {
+  COLOR_OFFSET,
+  FILL_OFFSET,
+  INSTANCE_BYTES,
+  lookAt,
+  shapeAt,
+} from '../../src/board/gpu-layout.js';
+import {
+  keyOf,
+  LiveLayer,
+  writeLiveInstance,
+  type BakedChunk,
+} from '../../src/board/live-layer.js';
 
 const LIVE = LIVE_INSTANCE_BYTES / 4;
 const CHUNK = INSTANCE_BYTES / 4;
@@ -70,14 +83,14 @@ describe('LiveLayer', () => {
     layer.put(keyOf(9), 9, { ...fields(CHUNK_SIZE + 500, 700), order: 1_001 }, 0);
 
     expect(instance(new Float32Array(baked.instances), 1, CHUNK)).toEqual([
-      100, 200, 0, 0, 0, 0, 0,
+      100, 200, 0, 0, 0, 0, 0, 0,
     ]);
     expect(layer.takeChangedChunks()).toEqual(['1,0']);
     expect(layer.count).toBe(1);
     const live = instance(layer.instances, 0, LIVE);
     expect(live.slice(0, 4)).toEqual([CHUNK_SIZE + 500, 700, 120, 60]);
     // Its rank: its order, its baked copy's
-    expect(live[LIVE - 1]).toBe(1_001);
+    expect(live[LIVE - 2]).toBe(1_001);
 
     // Undone: the live brick leaves, its baked copy is back
     layer.remove(keyOf(9));
@@ -114,7 +127,7 @@ describe('LiveLayer', () => {
     layer.put(keyOf(12), 12, null, 3);
 
     expect(layer.count).toBe(1);
-    expect(instance(layer.instances, 0, LIVE)[LIVE - 1]).toBe(5_000);
+    expect(instance(layer.instances, 0, LIVE)[LIVE - 2]).toBe(5_000);
     expect(instance(new Float32Array(baked.instances), 2, CHUNK).slice(2, 4)).toEqual([0, 0]);
     expect(layer.get(keyOf(12))?.seq).toBe(3);
   });
@@ -123,14 +136,28 @@ describe('LiveLayer', () => {
     const layer = new LiveLayer();
     layer.put(keyOf(4), 4, fields(10, 10), 0);
 
-    expect(instance(layer.instances, 0, LIVE)[LIVE - 1]).toBe(5_000);
+    expect(instance(layer.instances, 0, LIVE)[LIVE - 2]).toBe(5_000);
 
     const baked = chunk();
     layer.addChunk(baked);
 
     // Its rank is its own order, whatever its baked copy's (docs/specs/stacking-order.md)
     expect(instance(new Float32Array(baked.instances), 0, CHUNK).slice(2, 4)).toEqual([0, 0]);
-    expect(instance(layer.instances, 0, LIVE)[LIVE - 1]).toBe(5_000);
+    expect(instance(layer.instances, 0, LIVE)[LIVE - 2]).toBe(5_000);
+  });
+
+  it('gives back a baked brick’s two colours, its border’s only when it has its own (docs/specs/stroke-colour.md)', () => {
+    const baked = chunk();
+    const bytes = new Uint8Array(baked.instances);
+    [0, 1, 2].forEach((i) => {
+      bytes[i * INSTANCE_BYTES + COLOR_OFFSET] = 6;
+    });
+    const layer = new LiveLayer();
+    layer.addChunk({ ...baked, textColors: { index: Uint32Array.of(1), color: Uint8Array.of(0) } });
+
+    expect(layer.bakedFields(9)).toMatchObject({ color: 0, strokeColor: 6 });
+    expect(layer.bakedFields(4)?.color).toBe(6);
+    expect(layer.bakedFields(4)).not.toHaveProperty('strokeColor');
   });
 
   it('names the brick whose text is edited, its texts to build again', () => {
@@ -159,5 +186,39 @@ describe('LiveLayer', () => {
 
     expect(layer.count).toBe(1);
     expect(instance(layer.instances, 0, LIVE).slice(0, 2)).toEqual([30, 40]);
+  });
+});
+
+// The brick being dragged out with a shape's tool is drawn from one instance written so
+// (board-renderer.ts): the shader must read its own shape and look, not a rectangle's
+describe('writeLiveInstance', () => {
+  it('writes the colour its border is drawn in (docs/specs/stroke-colour.md)', () => {
+    const instances = new Float32Array(LIVE);
+    const colorOf = (changes: Partial<BrickFields>): number | undefined => {
+      writeLiveInstance(instances, 0, { ...fields(0, 0), ...changes }, { x: 0, y: 0 }, 0);
+
+      return new Uint8Array(instances.buffer)[COLOR_OFFSET];
+    };
+
+    expect(colorOf({ color: 6 })).toBe(6);
+    expect(colorOf({ color: 6, strokeColor: 0 })).toBe(0);
+    expect(colorOf({ color: 6, strokeColor: null })).toBe(6);
+  });
+
+  it('writes a brick as the shader reads it: its place from the origin, shape, look and rank', () => {
+    const instances = new Float32Array(LIVE);
+    const look = packLook({ ...DEFAULT_LOOK, points: 2 });
+
+    for (const shape of [SHAPE_ELLIPSE, SHAPE_DIAMOND]) {
+      const brick = { ...fields(500, 300), width: 220, height: 160, shape, look, fill: 3 };
+      writeLiveInstance(instances, 0, brick, { x: 500, y: 300 }, 77);
+      const bytes = new Uint8Array(instances.buffer);
+
+      expect([...instances.subarray(0, 4)]).toEqual([0, 0, 220, 160]);
+      expect(shapeAt(bytes, 0)).toBe(shape);
+      expect(lookAt(new Uint16Array(instances.buffer), 0)).toBe(look);
+      expect(bytes[FILL_OFFSET]).toBe(3);
+      expect(instances[CHUNK]).toBe(77);
+    }
   });
 });

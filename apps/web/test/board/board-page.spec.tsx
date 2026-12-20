@@ -7,18 +7,22 @@
 // folders and pages, the top bar and its keys, the dock's tools, Ctrl+K's palette, the tool's bar,
 // the zoom menu, all driving the engine; an empty board's hint; the inspector panel, the page's or
 // the selection's, shown from the engine's stores.
+import { StatsOverlay } from '../../src/board/stats-overlay.js';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { STROKE_PEN } from '@applied/contracts/stroke';
 import type { BoardDescription } from '../../src/api/client.js';
 import type { Notebook } from '../../src/api/notebook.js';
 import { BoardEditor } from '../../src/board/board-editor.js';
 import type { BoardEngine } from '../../src/board/board-engine.js';
+import type { BoardPlay } from '../../src/board/board-play.js';
+
+const PLAY_STATE = { playing: false, size: 'fit', canBack: false };
 import { History } from '../../src/board/history.js';
+import { BlockDesk } from '../../src/board/blocks.js';
 import { InspectorStore } from '../../src/board/inspector-state.js';
 import { LiveLayer } from '../../src/board/live-layer.js';
 import { Pencil } from '../../src/board/pencil.js';
 import { Selection } from '../../src/board/selection.js';
-import { SelectionBoxStore } from '../../src/board/selection-box.js';
 import { ShellStore } from '../../src/board/shell-store.js';
 import { ToolSettingsStore } from '../../src/board/tool-settings.js';
 import { BoardPage, type BoardPageDependencies } from '../../src/board/board-page.js';
@@ -95,6 +99,8 @@ function fakeEngine(): BoardEngine {
       drawAt: 0,
       previewAt: 120,
       squaresAt: undefined,
+      frames: 0,
+      asleep: false,
     },
     editor,
     selection: new Selection(layer, editor),
@@ -115,6 +121,8 @@ function fakeEngine(): BoardEngine {
       page: 1,
       canBack: false,
       canForward: false,
+      hidden: 0,
+      saves: 0,
     }),
     inspector: new InspectorStore(),
     history: new History(editor),
@@ -131,14 +139,34 @@ function fakeEngine(): BoardEngine {
     setUiHidden: vi.fn(),
     rename: vi.fn(() => Promise.resolve()),
     edit: vi.fn(),
+    editEach: vi.fn(),
+    copyLook: vi.fn(() => false),
+    pasteLook: vi.fn(),
+    lookHeld: vi.fn(() => false),
+    toggleRulers: vi.fn(),
+    restyle: vi.fn(),
+    cropPicture: vi.fn(),
+    editPainted: vi.fn(),
     duplicate: vi.fn(),
     showBlock: vi.fn(),
+    prefabs: {
+      state: { list: undefined, info: undefined, placing: undefined, notice: undefined },
+      subscribe: vi.fn(() => () => undefined),
+      startPlacing: vi.fn(),
+      make: vi.fn(() => Promise.resolve()),
+    } as unknown as BoardEngine['prefabs'],
     stack: vi.fn(),
     stackable: vi.fn(() => ({ front: false, forward: false, backward: false, back: false })),
     group: vi.fn(),
     ungroup: vi.fn(),
     toggleLock: vi.fn(),
-    selectionBox: new SelectionBoxStore(),
+    toggleHide: vi.fn(),
+    selectLayer: vi.fn(),
+    showHidden: vi.fn(),
+    lockedOut: vi.fn(() => false),
+    reach: vi.fn(() => Promise.resolve(false)),
+    onObjects: vi.fn(() => () => undefined),
+    pageBounds: vi.fn(() => undefined),
     align: vi.fn(),
     distribute: vi.fn(),
     selectAll: vi.fn(),
@@ -151,7 +179,9 @@ function fakeEngine(): BoardEngine {
     cut: vi.fn(),
     paste: vi.fn(),
     addImages: vi.fn(),
+    fillWithPicture: vi.fn(),
     originalProportions: vi.fn(),
+    applyTextStyle: vi.fn(),
     openLibrary: vi.fn(),
     closeLibrary: vi.fn(),
     placeIcon: vi.fn(),
@@ -170,9 +200,77 @@ function fakeEngine(): BoardEngine {
       deleteSection: vi.fn(),
       renamePage: vi.fn(() => Promise.resolve()),
       foldPage: vi.fn(),
+      setSettings: vi.fn(),
       deletePage: vi.fn(),
+      moveLines: vi.fn(() => Promise.resolve(true)),
       arrange: vi.fn(),
     },
+    variables: {
+      selectionColours: vi.fn(() => []),
+      pageColours: vi.fn(() => Promise.resolve([])),
+      live: vi.fn(),
+      apply: vi.fn(),
+      replaceWith: vi.fn(),
+      makeVariable: vi.fn(),
+      makeStyle: vi.fn(),
+      selectUsing: vi.fn(),
+      save: vi.fn(() => Promise.resolve()),
+      link: vi.fn(),
+      links: vi.fn(() => Promise.resolve(new Map())),
+    },
+    lines: {
+      save: vi.fn(() => Promise.resolve([])),
+      trial: vi.fn(() => Promise.resolve(new Map())),
+    },
+    play: {
+      // The same state at every read, as the store's snapshot must be
+      get: () => PLAY_STATE,
+      subscribe: () => () => undefined,
+      start: vi.fn(),
+      stop: vi.fn(),
+      restart: vi.fn(),
+      back: vi.fn(),
+      setSize: vi.fn(),
+      setLink: vi.fn(),
+      setFirst: vi.fn(),
+    } as unknown as BoardPlay,
+    blocks: new BlockDesk({
+      page: () => 1,
+      fieldsOf: () => undefined,
+      idOf: () => undefined,
+      pending: () => 0,
+      resolve: (key) => key,
+      show: vi.fn(),
+      record: vi.fn(),
+      madeLast: () => false,
+      remove: vi.fn(),
+      write: vi.fn(),
+      labelOf: () => undefined,
+      label: vi.fn(),
+      draw: () => undefined,
+      drawAt: () => undefined,
+      drawBoxes: () => undefined,
+      erase: vi.fn(),
+      redraw: () => undefined,
+      constantsPage: () => Promise.resolve({ id: 1, title: 'Variables' }),
+      forget: vi.fn(),
+      select: vi.fn(),
+      endsOf: () => undefined,
+      arriving: () => [],
+      inView: () => [],
+      hold: vi.fn(),
+      release: vi.fn(),
+      refresh: vi.fn(),
+      at: () => undefined,
+      selected: () => [],
+      go: vi.fn(),
+      saveLine: () => Promise.resolve(),
+      notice: vi.fn(),
+      close: vi.fn(),
+      open: vi.fn(),
+      remake: () => undefined,
+      lastStep: () => undefined,
+    }),
     focus: vi.fn(),
     level: 0,
     stop: vi.fn(),
@@ -202,6 +300,17 @@ vi.stubGlobal(
 
 // jsdom scrolls nothing: the palette keeps its current entry in sight
 Element.prototype.scrollIntoView = () => undefined;
+
+// The parts the page loads on first use, loaded before the tests: on a busy PC the first import of
+// one takes longer than the second a `findBy` waits for it to be shown
+beforeAll(async () => {
+  await Promise.all([
+    import('../../src/ui/shell/inspector-panel.js'),
+    import('../../src/ui/inspector/page-settings.js'),
+    import('../../src/ui/shell/command-palette.js'),
+    import('../../src/ui/shell/context-menu.js'),
+  ]);
+}, 60_000);
 
 afterEach(() => {
   cleanup();
@@ -273,7 +382,7 @@ describe('BoardPage (criterion 9)', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('shows the stats only with showStats', async () => {
+  it('shows the stats only when it is given them', async () => {
     const { unmount } = render(<BoardPage dependencies={dependencies()} />);
     await waitFor(() => {
       expect(screen.queryByRole('status')).toBeNull();
@@ -281,7 +390,7 @@ describe('BoardPage (criterion 9)', () => {
     expect(screen.queryByTestId('stats')).toBeNull();
     unmount();
 
-    render(<BoardPage dependencies={dependencies()} showStats />);
+    render(<BoardPage dependencies={dependencies()} Stats={StatsOverlay} />);
 
     expect(await screen.findByText('Bricks on the board')).toBeDefined();
     expect(screen.getByText('10, 20')).toBeDefined();
@@ -318,12 +427,12 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
   const tree = () => within(screen.getByRole('navigation', { name: 'Notebook' }));
   const topBar = () => within(screen.getByRole('banner'));
 
-  it("shows the project in the tree's header, the page in its header and the path, and the saving's state", async () => {
+  it("shows the project in the tree's header, the page in the path and the window's title, and the saving's state", async () => {
     const engine = await shown();
 
     expect(tree().getByRole('button', { name: 'Project Architecture du paiement' })).toBeDefined();
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Geometry');
-    expect(screen.getByText('11 December 2026')).toBeDefined();
+    // No title over the board: the page is named by the path, the tree and the window's title
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
     expect(screen.getByRole('navigation', { name: 'Path' }).textContent).toBe('Notes/Geometry');
     expect(document.title).toBe('Geometry – Architecture du paiement');
     expect(tree().getByText('Saved')).toBeDefined();
@@ -333,12 +442,17 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
     });
 
     expect(await tree().findByText('Offline')).toBeDefined();
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Welds');
     expect(tree().getByRole('button', { name: 'Project Flux' })).toBeDefined();
     expect(document.title).toBe('Welds – Flux');
+
+    // A subpage's path names the page above it, which opens from its crumb
+    const path = screen.getByRole('navigation', { name: 'Path' });
+    expect(path.textContent).toBe('Notes/Geometry/Welds');
+    fireEvent.click(within(path).getByRole('button', { name: 'Geometry' }));
+    expect(engine.notebook.openPage).toHaveBeenCalledWith(1);
   });
 
-  it('renames the project from its menu and the page from its header', async () => {
+  it('renames the project from its menu and the page from its row in the tree', async () => {
     const engine = await shown();
 
     fireEvent.click(tree().getByRole('button', { name: 'Project Architecture du paiement' }));
@@ -348,19 +462,21 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
     fireEvent.keyDown(project, { key: 'Enter' });
     expect(engine.rename).toHaveBeenCalledWith('Flux');
 
-    fireEvent.click(within(screen.getByRole('heading', { level: 1 })).getByRole('button'));
+    fireEvent.doubleClick(
+      within(screen.getByRole('list', { name: 'Pages' })).getByRole('button', { name: 'Geometry' }),
+    );
     const title = screen.getByRole('textbox', { name: 'Page title' });
     fireEvent.change(title, { target: { value: 'Shapes' } });
     fireEvent.keyDown(title, { key: 'Enter' });
     expect(engine.notebook.renamePage).toHaveBeenCalledWith(1, 'Shapes');
-    expect(engine.focus).toHaveBeenCalled();
   });
 
   it('lists the folders and their pages in one tree, indented, and opens them', async () => {
     const engine = await shown();
     const pages = screen.getByRole('list', { name: 'Pages' });
     const levels = [...pages.querySelectorAll('li[aria-level]')].map(
-      (row) => `${row.getAttribute('aria-level') ?? ''} ${row.textContent}`,
+      (row) =>
+        `${row.getAttribute('aria-level') ?? ''} ${row.querySelector('.page-tree-name')?.textContent ?? ''}`,
     );
 
     // The sections are the folders, each with its pages under it, the subpage a level deeper
@@ -400,7 +516,7 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
     fireEvent.click(pages().getByRole('button', { name: 'More for folder Plans' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Delete folder…' }));
     expect(engine.notebook.deleteSection).not.toHaveBeenCalled();
-    expect(screen.getByText(/Delete “Plans” and its 1 pages/)).toBeDefined();
+    expect(screen.getByText(/Delete “Plans” and its 1 page\?/)).toBeDefined();
     fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }));
     expect(engine.notebook.deleteSection).toHaveBeenCalledWith(2);
 
@@ -442,14 +558,14 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
     fireEvent.keyDown(window, { key: 'n', code: 'KeyN', ctrlKey: true, altKey: true });
     expect(engine.notebook.addPage).toHaveBeenCalledWith(1, 1);
 
-    const treeButton = topBar().getByRole('button', { name: 'Hide the tree (Ctrl+Shift+\\)' });
-    expect(treeButton.getAttribute('aria-pressed')).toBe('true');
+    // The tree's button is in its own header, and in the top bar only while the tree is hidden
+    const show = { name: 'Show the tree (Ctrl+Shift+\\)' };
+    expect(topBar().queryByRole('button', show)).toBeNull();
     fireEvent.keyDown(window, { key: '|', code: 'Backslash', ctrlKey: true, shiftKey: true });
     expect(screen.queryByRole('navigation', { name: 'Notebook' })).toBeNull();
-    expect(treeButton.getAttribute('aria-pressed')).toBe('false');
-    fireEvent.click(treeButton);
+    fireEvent.click(topBar().getByRole('button', show));
     expect(screen.getByRole('navigation', { name: 'Notebook' })).toBeDefined();
-    fireEvent.click(treeButton);
+    fireEvent.click(tree().getByRole('button', { name: 'Hide the tree (Ctrl+Shift+\\)' }));
     expect(screen.queryByRole('navigation', { name: 'Notebook' })).toBeNull();
   });
 
@@ -478,7 +594,7 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
     ).toBe('true');
   });
 
-  it('opens the palette on Ctrl+K, Ctrl+F and the search, and runs a command through the engine', async () => {
+  it('opens the palette on Ctrl+K, and runs a command through the engine', async () => {
     const engine = await shown();
 
     expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull();
@@ -490,14 +606,26 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
     expect(engine.fitAll).toHaveBeenCalledOnce();
     expect(engine.focus).toHaveBeenCalled();
     expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull();
+  });
 
+  it("opens the tree's search on Ctrl+F and its button, the tree shown first", async () => {
+    const engine = await shown();
+    const field = { name: 'Search the pages and their objects' };
+
+    fireEvent.keyDown(window, { key: '|', code: 'Backslash', ctrlKey: true, shiftKey: true });
+    expect(screen.queryByRole('navigation', { name: 'Notebook' })).toBeNull();
     fireEvent.keyDown(window, { key: 'f', code: 'KeyF', ctrlKey: true });
-    expect(await screen.findByRole('dialog', { name: 'Command palette' })).toBeDefined();
-    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' });
+    const input = await tree().findByRole('combobox', field);
+    expect(document.activeElement).toBe(input);
     expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull();
 
+    // Escape gives the pages and the keyboard back
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(tree().queryByRole('combobox', field)).toBeNull();
+    expect(engine.focus).toHaveBeenCalled();
+
     fireEvent.click(tree().getByRole('button', { name: 'Search' }));
-    expect(await screen.findByRole('dialog', { name: 'Command palette' })).toBeDefined();
+    expect(await tree().findByRole('combobox', field)).toBeDefined();
   });
 
   it("shows the Pencil's pens in the tool's bar while it is on, a pen kept through the engine", async () => {
@@ -645,11 +773,18 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
         name: undefined,
         fill: 0,
         border: 1,
+        borderWidth: 1.5,
         dashed: false,
         textSize: 1,
+        textPx: 14,
+        fontFamily: 0,
+        fontWeight: 0,
+        lineHeight: 0,
         align: 0,
         shape: 0,
         color: 0,
+        strokeColor: 0,
+        textColor: 0,
         notes: false,
         texts: false,
         frames: false,
@@ -661,11 +796,25 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
         images: false,
         image: undefined,
         icons: false,
+        cards: false,
         portal: 0,
         layout: 0,
-        outline: 0,
+        layoutMore: '',
+        styleMore: '',
+        radius: 8,
+        slant: 0,
+        points: 0,
         rectangles: true,
-        opacity: 0,
+        rounded: true,
+        form: 0,
+        boxes: true,
+        opacity: 100,
+        x: 0,
+        y: 0,
+        width: 120,
+        height: 60,
+        ratio: false,
+        autoWidth: false,
       });
       engine.shell.set({ hasSelection: true });
     });
@@ -677,7 +826,7 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
     });
     const panel = await aside();
     fireEvent.click(
-      within(panel.getByRole('group', { name: 'Fill' })).getByRole('button', {
+      within(panel.getByRole('region', { name: 'Fill' })).getByRole('button', {
         name: 'Fill yellow',
       }),
     );
@@ -695,13 +844,63 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
     fireEvent.keyDown(window, { key: 'i', code: 'KeyI', ctrlKey: true });
     expect(screen.queryByRole('complementary', { name: 'Inspector' })).toBeNull();
     expect(window.localStorage.getItem('applied.inspector')).toBe('hidden');
-    fireEvent.click(screen.getByRole('button', { name: 'Inspector (Ctrl+I)' }));
+    fireEvent.click(topBar().getByRole('button', { name: 'Show the inspector (Ctrl+I)' }));
     expect(await screen.findByRole('complementary', { name: 'Inspector' })).toBeDefined();
 
     act(() => {
       engine.inspector.set(undefined);
     });
 
+    await waitFor(() => {
+      expect(
+        within(screen.getByRole('complementary', { name: 'Inspector' })).getByRole('heading', {
+          level: 2,
+        }).textContent,
+      ).toBe('Geometry');
+    });
+  });
+
+  it('opens Insert in the inspector from + › Icon, a hidden inspector shown for it and hidden again on back', async () => {
+    // The inspector hidden, as the person left it
+    window.localStorage.setItem('applied.inspector', 'hidden');
+    const engine = await shown();
+    engine.openLibrary = vi.fn(() => {
+      engine.shell.set({ library: 'add' });
+    });
+    engine.closeLibrary = vi.fn(() => {
+      engine.shell.set({ library: 'closed' });
+    });
+    expect(screen.queryByRole('complementary', { name: 'Inspector' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Insert' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /Icon/u }));
+    expect(engine.openLibrary).toHaveBeenCalledWith('add');
+    const aside = await screen.findByRole('complementary', { name: 'Inspector' });
+    expect(within(aside).getByRole('region', { name: 'Insert' })).toBeDefined();
+    expect(within(aside).getByRole('tab', { name: 'Icons' })).toBeDefined();
+
+    // ← back: Insert closed, the inspector hidden again, its being hidden still remembered
+    fireEvent.click(within(aside).getByRole('button', { name: 'Back to the selection' }));
+    expect(engine.closeLibrary).toHaveBeenCalledOnce();
+    expect(engine.focus).toHaveBeenCalled();
+    await waitFor(() => {
+      expect(screen.queryByRole('complementary', { name: 'Inspector' })).toBeNull();
+    });
+    expect(window.localStorage.getItem('applied.inspector')).toBe('hidden');
+  });
+
+  it('shows Insert in a shown inspector, then the page again once it closes', async () => {
+    const engine = await shown();
+    act(() => {
+      engine.shell.set({ library: 'replace' });
+    });
+    // The aside is drawn again for Insert: looked for once it is there
+    const insert = await screen.findByRole('region', { name: 'Replace icon' });
+    expect(insert.closest('aside')?.getAttribute('aria-label')).toBe('Inspector');
+
+    act(() => {
+      engine.shell.set({ library: 'closed' });
+    });
     await waitFor(() => {
       expect(
         within(screen.getByRole('complementary', { name: 'Inspector' })).getByRole('heading', {

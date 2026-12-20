@@ -63,11 +63,12 @@ when not given), a quarter of them lines and a tenth with a label. The same n an
 board, including anything the user drew, so ask first unless the user asked for it. Reload the
 page afterwards.
 
-`pnpm seed --kind diagrams` replaces it instead with the diagram gallery
-(`crates/applied-server/src/diagrams.rs`): panels of real diagrams laid out by hand (a
-flowchart, an architecture, a state machine, an organisation chart, a mind map, a sprint board, a
-legend of every shape and link), titled "Diagram gallery", whiteboards only. It is the board to look
-at a feature on; when a feature adds a shape or a look, the panels that want it take it. Same
+`pnpm seed --kind diagrams` replaces it instead with the gallery (`docs/specs/gallery.md`,
+`crates/applied-server/src/gallery.rs`, a JSON file a page in `src/gallery/`): "Applied, the tour",
+with a Welcome page, a presentation to play (Ctrl+Alt+P), a whole project (a drone) and twelve check
+sheets, each sample with what to try and what should be seen. It is the board to look at a feature
+on. A feature adds its sample to its sheet: `tests/gallery.rs` fails when a shape, an arrow head, an
+effect, a layout, a font or anything of Play is on none. Same
 warning: it erases the dev board. Once the dev board is the gallery, `pnpm dev` keeps it current: each change
 to the Rust code rebuilds the server, and a change to the gallery's code seeds it again (edits
 made on the gallery are lost then); the page reloads by itself.

@@ -20,7 +20,10 @@ import {
   type Place,
   type Screen,
 } from '../support/test-bricks.js';
-import { expectTool, inspector, section } from '../support/inspector.js';
+import { expectTool, inspector, pickPreset, section } from '../support/inspector.js';
+
+// How far outside its brick a selection's frame is drawn, in CSS pixels (selection.ts)
+const FRAME_OFFSET_PX = 4;
 
 interface Row {
   id: number;
@@ -146,7 +149,7 @@ test('selects a stroke on its line, turns it Thick and Highlighter, moves it, un
     await page.mouse.click(onLine.x, onLine.y);
     await expect(inspector(page).locator('.shell-insp-kind')).toHaveText('Stroke');
 
-    await (await section(page, 'Stroke')).getByRole('button', { name: 'Thick' }).click();
+    await pickPreset(page, 'Stroke width', 'Thick');
     await (await section(page, 'Stroke kind')).getByRole('button', { name: 'Highlighter' }).click();
     await savedChanges(page);
     expect((await strokesAt(corner))[0]?.header).toBe('01020100');
@@ -162,12 +165,15 @@ test('selects a stroke on its line, turns it Thick and Highlighter, moves it, un
     await savedChanges(page);
     expect((await strokesAt(corner))[0]?.x).toBeCloseTo(drawn?.x ?? 0, 0);
 
-    // Resized by its bottom-right corner, 100 right and down: its points follow its box
-    const handle = onScreen(
+    // Resized by its bottom-right corner, 100 right and down: its points follow its box. The handle
+    // is centred on the frame's corner, off the box's: the box's own corner is just at the limit of
+    // its reach, where a rounding in the view gives the side instead
+    const boxCorner = onScreen(
       screen,
       (drawn?.x ?? 0) + (drawn?.width ?? 0),
       (drawn?.y ?? 0) + (drawn?.height ?? 0),
     );
+    const handle = { x: boxCorner.x + FRAME_OFFSET_PX, y: boxCorner.y + FRAME_OFFSET_PX };
     await page.mouse.move(handle.x, handle.y);
     await page.mouse.down();
     await page.mouse.move(handle.x + 100 * screen.view.scale, handle.y + 100 * screen.view.scale, {

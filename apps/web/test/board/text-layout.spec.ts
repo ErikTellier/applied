@@ -6,6 +6,7 @@ import {
   ALIGN_CENTER,
   ALIGN_LEFT,
   ALIGN_RIGHT,
+  fontOf,
   FRAME_TITLE_GAP,
   MAX_BRICK_SIDE,
   MIN_BRICK_SIDE,
@@ -20,6 +21,7 @@ import {
   FIT_MAX_WIDTH,
   fitBox,
   fitFreeText,
+  layoutLabel,
   FREE_TEXT_PADDING,
   layoutText,
   lineStart,
@@ -31,6 +33,7 @@ import {
   TITLE_MAX_GROWTH,
   TITLE_MIN_PX,
 } from '../../src/board/text-layout.js';
+import { FIGURE_TRIANGLE, packFreeLook } from '@applied/contracts/look';
 
 // A monospaced font: every character half the font size wide
 const measure = (text: string): number => Array.from(text).length * 0.5;
@@ -51,6 +54,8 @@ describe('layoutText', () => {
       align: ALIGN_CENTER,
       room: 140,
       offsetY: 0,
+      face: 0,
+      padding: TEXT_PADDING,
     });
   });
 
@@ -62,10 +67,38 @@ describe('layoutText', () => {
 
   it('cuts the lines that do not fit, the last shown ending in an ellipsis', () => {
     expect(
-      layoutText('Service de paiement en ligne', M, width(12), height(2), measure).lines,
+      layoutText('Service de paiement en ligne, sur reçu', M, width(12), height(2), measure).lines,
     ).toEqual(['Service de', 'paiement en…']);
     // Cut at the character, as a browser's ellipsis does
-    expect(layoutText('un deux trois', M, width(7), height(1), measure).lines).toEqual(['un deu…']);
+    expect(layoutText('un deux trois quatre', M, width(7), height(1), measure).lines).toEqual([
+      'un deu…',
+    ]);
+  });
+
+  it('takes less padding where the usual one would cut the text, and the most that shows it', () => {
+    // A circle of 24, its text's box 17 units wide: 13 between paddings of 2 for a text of 12…
+    const inCircle = (size: number) => layoutText('MR', 10, 24, 24, () => size / 10, SHAPE_ELLIPSE);
+    expect(inCircle(12).lines).toEqual(['MR']);
+    expect(inCircle(12).padding).toBe(2);
+    // …and, for one of 17, the 21 the circle is wide at its line's top and bottom
+    expect(inCircle(17).lines).toEqual(['MR']);
+    expect(inCircle(17).room).toBeCloseTo(24 * Math.sqrt(1 - (10 / 24) ** 2) - 4);
+    expect(inCircle(18).lines).toEqual(['M…']);
+    expect(inCircle(18).padding).toBe(12);
+    // A word one unit too wide for the usual padding takes the next one
+    expect(layoutText('mot', M, 21 + 23, 100, measure).padding).toBe(8);
+    expect(layoutText('mot', M, 21 + 24, 100, measure).padding).toBe(12);
+    // Cut whatever the padding: as it always was
+    const cut = layoutText('quatre', M, 40, 100, measure);
+    expect(cut.lines).toEqual(['q…']);
+    expect(cut.padding).toBe(12);
+    // A text's own "…" is not a cut
+    expect(layoutText('Loading…', M, width(8), height(1), measure).padding).toBe(12);
+    // A rich text's too
+    expect(layoutText('a\n# b', M, 100, 2 * 24 + 30, measure, 0, ALIGN_LEFT, true).lines).toEqual([
+      'a',
+      'b',
+    ]);
   });
 
   it('stops wrapping once the lines no longer fit', () => {
@@ -91,8 +124,9 @@ describe('layoutText', () => {
     expect([0, 1, 2, 3].map((size) => layoutText('a', size, 400, 400, measure).fontSize)).toEqual([
       12, 14, 18, 24,
     ]);
-    // An unknown size is drawn at M
-    expect(layoutText('a', 9, 400, 400, measure).fontSize).toBe(14);
+    // A code past the presets is a size of its own, in units (docs/specs/free-values.md)
+    expect(layoutText('a', 9, 400, 400, measure).fontSize).toBe(9);
+    expect(layoutText('a', 20, 400, 400, measure).fontSize).toBe(20);
   });
 });
 
@@ -106,11 +140,14 @@ describe('layoutText with line breaks (text-editing.md, criterion 1)', () => {
   });
 
   it('cuts the lines past the brick’s height, the last shown ending in an ellipsis', () => {
-    expect(layoutText('un\ndeux\ntrois', M, width(12), height(2), measure).lines).toEqual([
+    expect(layoutText('un\ndeux\ntrois\nquatre', M, width(12), height(2), measure).lines).toEqual([
       'un',
       'deux…',
     ]);
-    expect(layoutText('un\n\ntrois', M, width(12), height(2), measure).lines).toEqual(['un', '…']);
+    expect(layoutText('un\n\ntrois\nquatre', M, width(12), height(2), measure).lines).toEqual([
+      'un',
+      '…',
+    ]);
   });
 
   it('gives no line for line breaks and spaces alone', () => {
@@ -127,7 +164,7 @@ describe('textHeight (text-editing.md, criterion 2)', () => {
   it('stays within the brick’s least and largest side', () => {
     expect(textHeight('', M, width(12), measure)).toBe(MIN_BRICK_SIDE);
     expect(textHeight('a', M, width(12), measure)).toBe(Math.max(height(1), MIN_BRICK_SIDE));
-    expect(textHeight('a\n'.repeat(200), M, width(12), measure)).toBe(MAX_BRICK_SIDE);
+    expect(textHeight('a\n'.repeat(2000), M, width(12), measure)).toBe(MAX_BRICK_SIDE);
   });
 });
 
@@ -142,7 +179,7 @@ describe('an ellipse’s text (docs/specs/ellipse.md)', () => {
     const [w, h] = ellipse(12, 2);
 
     expect(
-      layoutText('Service de paiement en ligne', M, w, h, measure, SHAPE_ELLIPSE).lines,
+      layoutText('Service de paiement en ligne, sur reçu', M, w, h, measure, SHAPE_ELLIPSE).lines,
     ).toEqual(['Service de', 'paiement en…']);
     // The same box as a rectangle holds more
     expect(layoutText('Service de paiement en ligne', M, w, h, measure).lines).toEqual([
@@ -347,5 +384,113 @@ describe('fitFreeText (docs/specs/free-text.md)', () => {
     expect(fitBox('Une note', M, 37, 28, measure, SHAPE_TEXT)).toEqual(
       fitFreeText('Une note', M, 37, false, measure),
     );
+  });
+});
+
+describe("a figure's text (docs/specs/more-shapes.md)", () => {
+  const triangle = packFreeLook({
+    radius: 8,
+    slant: 0,
+    points: 0,
+    opacity: 100,
+    figure: FIGURE_TRIANGLE,
+  });
+
+  it("lays a triangle's text on its base: half its width, its centre a quarter lower", () => {
+    const plain = layoutText('Go', M, 200, 120, measure);
+    const laid = layoutText('Go', M, 200, 120, measure, 0, undefined, false, triangle);
+
+    expect(laid.offsetY).toBe(30);
+    expect(laid.room).toBeCloseTo(plain.room - 100, 6);
+  });
+
+  it('grows a box that follows its text twice as tall for a triangle', () => {
+    const plain = textHeight('Go', M, 200, measure);
+    expect(textHeight('Go', M, 200, measure, 0, false, triangle)).toBeGreaterThan(plain);
+  });
+});
+
+// docs/specs/typography.md: the family and weight a text is measured in, and its line height
+describe('a font and a line height', () => {
+  // Inter's characters half the size wide, JetBrains Mono's 0.6, the hand's 0.4, bold 0.1 more
+  const faced = (text: string, face = 0): number =>
+    Array.from(text).length *
+    ((([0.5, 0.5, 0.6, 0.4][face & 3] ?? 0) * 10 + ((face >> 2) & 3 ? 1 : 0)) / 10);
+  const SERIF = fontOf(1, 0);
+  const MONO = fontOf(2, 0);
+  const HAND = fontOf(3, 0);
+
+  it('wraps a text at its font’s widths, and draws it in its face', () => {
+    const text = 'un deux trois quatre';
+    const lines = (font: number) =>
+      layoutText(text, M, width(20), height(4), faced, 0, 0, false, 0, font);
+
+    expect(lines(0).lines).toEqual([text]);
+    expect(lines(MONO).lines).toEqual(['un deux trois', 'quatre']);
+    expect(lines(MONO).face).toBe(MONO);
+    // Caveat has no 600: its 700 draws it
+    expect(lines(fontOf(3, 2)).face).toBe(fontOf(3, 3));
+  });
+
+  it('takes a line height in percent of the size, the default for 0', () => {
+    const lettered = (line: number) =>
+      layoutText('a b c d', M, width(1), 200, faced, 0, 0, false, 0, SERIF, line);
+
+    expect(lettered(0).lineHeight).toBe(20);
+    expect(lettered(150).lineHeight).toBe(21);
+    // 100 %: 14 units a line, so more of them in the same box
+    expect(
+      layoutText('a\nb\nc\nd\ne', M, 100, height(2), faced, 0, 0, false, 0, 0, 100).lines,
+    ).toHaveLength(2);
+    expect(
+      layoutText('a\nb\nc\nd', M, 100, height(3), faced, 0, 0, false, 0, 0, 100).lines,
+    ).toHaveLength(4);
+  });
+
+  it('fits a box and a free text to both', () => {
+    expect(textHeight('a\nb\nc', M, 100, faced, 0, false, 0, 0, 200)).toBe(
+      3 * 28 + 2 * TEXT_PADDING,
+    );
+    expect(textHeight('a\nb\nc', M, 100, faced)).toBe(3 * 20 + 2 * TEXT_PADDING);
+    expect(fitBox('a'.repeat(20), M, 100, 40, faced, 0, false, 0, MONO).width).toBe(
+      Math.ceil(20 * 0.6 * 14 + 2 * TEXT_PADDING + 0.01),
+    );
+    expect(fitFreeText('a'.repeat(10), M, 10, false, faced, false, HAND, 100)).toEqual({
+      width: Math.ceil(10 * 0.4 * 14 + 2 * FREE_TEXT_PADDING + 0.01),
+      height: 14 + 2 * FREE_TEXT_PADDING,
+    });
+    expect(layoutLabel('a\nb', M, faced, 120).height).toBeCloseTo(2 * 14 * 1.2);
+  });
+
+  it('gives a rich text’s rows their height, its bold in 700 of its family', () => {
+    const layout = layoutText(
+      '# Titre\n**gras**\n`mono`\n---',
+      M,
+      300,
+      300,
+      faced,
+      0,
+      0,
+      true,
+      0,
+      fontOf(1, 2),
+      200,
+    );
+
+    expect(layout.rows?.map((row) => row.height)).toEqual([36, 28, 28, 14]);
+    expect(layout.rows?.map((row) => row.face)).toEqual([
+      fontOf(1, 3),
+      fontOf(1, 3),
+      fontOf(2, 2),
+      0,
+    ]);
+  });
+
+  it('gives a frame’s title its font, one line with no line height of its own', () => {
+    const title = layoutText('Titre', M, 300, 200, faced, SHAPE_FRAME, 0, false, 0, MONO, 200);
+
+    expect(title.face).toBe(MONO);
+    expect(title.lineHeight).toBe(20);
+    expect(title.offsetY).toBe(layoutText('Titre', M, 300, 200, faced, SHAPE_FRAME).offsetY);
   });
 });

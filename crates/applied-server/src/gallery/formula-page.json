@@ -1,0 +1,97 @@
+{
+  "variables": [
+    { "name": "Units/Speed", "value": "54 km/h", "note": "Type 15 m/s: the same speed" },
+    { "name": "Units/Blade", "value": "62 m" },
+    {
+      "name": "Units/Time along the blade",
+      "formula": "Blade / Speed",
+      "note": "m over km/h gives seconds, by itself"
+    },
+    {
+      "name": "Units/Energy",
+      "formula": "22 V * 12 A * 1 h",
+      "note": "Its unit is chosen beside the number",
+      "unit": "Wh"
+    },
+    {
+      "name": "Never exact/Voltage",
+      "value": "5 V",
+      "note": "What it may be off by, under \"More\"",
+      "tolerance": "2 %"
+    },
+    {
+      "name": "Never exact/Resistor",
+      "value": "100 Ω",
+      "note": "As it is sold",
+      "tolerance": "5 %"
+    },
+    {
+      "name": "Never exact/Heat",
+      "formula": "Voltage^2 / Resistor",
+      "note": "Its range is beside it"
+    },
+    {
+      "name": "Never exact/Never too hot",
+      "formula": "Heat < 300 mW",
+      "note": "True in the worst case",
+      "kind": "test"
+    },
+    {
+      "name": "Never exact/Under a quarter watt",
+      "formula": "Heat < 260 mW",
+      "note": "Not always: the worst case is said",
+      "kind": "test"
+    },
+    {
+      "name": "Look for a value/Tube",
+      "value": "220 mm",
+      "note": "Try: \"Try a range\" under \"More\", up to 300 mm"
+    },
+    { "name": "Look for a value/Force", "value": "9.7 N" },
+    {
+      "name": "Look for a value/Pull",
+      "formula": "Force * Tube",
+      "note": "Try: \"Find a value\", 3 N·m by changing Tube",
+      "unit": "N·m"
+    },
+    {
+      "name": "Functions/Costs",
+      "formula": "sum(120; 45.5; 12)",
+      "note": "Excel's names are read, in French too: SOMME(120;45,5;12)"
+    },
+    { "name": "Functions/Middle", "formula": "average(3; 8; 13)" },
+    { "name": "Functions/Rounded", "formula": "round(Costs / 7; 2)" },
+    { "name": "Functions/Choice", "formula": "if(Costs > 150; 20; 10)" },
+    { "name": "Theorems/a", "value": 3 },
+    { "name": "Theorems/b", "value": 4 },
+    { "name": "Theorems/c", "formula": "sqrt(a^2 + b^2)" },
+    { "name": "Theorems/Pythagoras", "formula": "a^2 + b^2 = c^2", "kind": "test" },
+    { "name": "Theorems/N", "value": 50 },
+    {
+      "name": "Theorems/Odd numbers add to squares",
+      "formula": "sum(2*k - 1, k = 1..n) = n^2, n = 1..N",
+      "note": "Checked for each n up to N",
+      "kind": "test"
+    },
+    {
+      "name": "Theorems/Euler's primes",
+      "formula": "isprime(n^2 + n + 41), n = 0..N",
+      "note": "False on purpose: the first that fails is said",
+      "kind": "test"
+    },
+    { "name": "Faults, in words/U", "value": "5 V" },
+    { "name": "Faults, in words/Z", "value": "0 Ω" },
+    { "name": "Faults, in words/W", "value": "100 Ω" },
+    {
+      "name": "Faults, in words/Units apart",
+      "formula": "U - W",
+      "note": "Wrong on purpose, as the two under it"
+    },
+    { "name": "Faults, in words/By zero", "formula": "U / Z" },
+    {
+      "name": "Faults, in words/Follows a fault",
+      "formula": "'By zero' * 2",
+      "note": "Says the first fault of its chain"
+    }
+  ]
+}

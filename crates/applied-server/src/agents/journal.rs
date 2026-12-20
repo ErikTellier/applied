@@ -4,22 +4,29 @@
 // an agent writes in the person's documents, and the person's own Ctrl+Z stays theirs.
 //
 // A step's undo is JSON: the board's bricks and arrows as they were (changes in the page's own
-// format, checked again when they are applied), and the notebook's sections and pages to delete, rename or put back in their places.
+// format, checked again when they are applied), the links of Play the step changed, as they were and
+// as it left them (no field of a brick: written apart, play.rs), and the notebook's sections and pages
+// to delete, rename or put back in their places.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use applied_contracts::arrow::ArrowFields;
-use applied_contracts::change::BrickFields;
+use applied_contracts::change::{BrickFields, BrickRef};
 use applied_contracts::stroke::to_base64;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Map, Value, json};
 
-use super::board::save_changes_json;
+use super::board::save_changes_json_with;
 use super::{ToolError, refuse};
 use crate::arrows::{ARROW_COLUMNS, fields_of};
 use crate::changes::read_brick;
 use crate::db::{DbError, board_version};
-use crate::notebook::{delete_page, delete_section, notebook_json, update_page, write_order};
+use crate::notebook::{
+    delete_page, delete_section, notebook_json, read_page_settings, update_page, write_order,
+};
+use crate::play::{EVENTS, Link, Links, link_json, parse_link, put_link, read_links};
+use crate::prefab_links::link_changed;
+use crate::prefabs::{Parts, copy_root_of, link_again, part_rows};
 use crate::store::arrow_json;
 
 /// How many steps the journal keeps: the older ones are forgotten.
@@ -31,11 +38,15 @@ pub const STEPS_SHOWN: i64 = 20;
 /// Recorder
 ///
 /// Usage:  what a step does to the board, gathered while it runs: each brick and arrow it touches,
-/// as it was before (None for one it created).
+/// as it was before (None for one it created), the prefabs' copies among them: each brick's row
+/// (brick, root, source, changed), which a deletion takes away; and the links of Play of each brick
+/// it gives one, as they were.
 #[derive(Default)]
 pub struct Recorder {
+    parts: BTreeMap<i64, [i64; 4]>,
     bricks: BTreeMap<i64, Option<BrickFields>>,
     arrows: BTreeMap<i64, Option<ArrowFields>>,
+    links: BTreeMap<i64, Links>,
     from: i64,
 }
 
@@ -60,6 +71,23 @@ impl Recorder {
             && let Some(brick) = read_brick(connection, id)?
         {
             self.bricks.insert(id, Some(brick));
+
+            for row in part_rows(connection, id)? {
+                self.parts.entry(row[0]).or_insert(row);
+            }
+        }
+
+        Ok(())
+    }
+
+    /// touch_links
+    ///
+    /// Args:    connection; id: a brick whose links the step is about to write
+    /// Returns: once its links before the step are kept (the first time only); none for a brick the
+    ///          step made, which its undo deletes
+    pub fn touch_links(&mut self, connection: &Connection, id: i64) -> Result<(), DbError> {
+        if !self.links.contains_key(&id) && !matches!(self.bricks.get(&id), Some(None)) {
+            self.links.insert(id, read_links(connection, id)?);
         }
 
         Ok(())
@@ -95,11 +123,19 @@ impl Recorder {
         self.arrows.entry(id).or_insert(None);
     }
 
+    /// before
+    ///
+    /// Args:    id: a brick's
+    /// Returns: it as it was before the step, when the step touched it: none inside for one it made
+    pub fn before(&self, id: i64) -> Option<Option<&BrickFields>> {
+        self.bricks.get(&id).map(Option::as_ref)
+    }
+
     /// is_empty
     ///
     /// Returns: whether the step touched no brick and no arrow
     pub fn is_empty(&self) -> bool {
-        self.bricks.is_empty() && self.arrows.is_empty()
+        self.bricks.is_empty() && self.arrows.is_empty() && self.links.is_empty()
     }
 
     /// counts
@@ -113,7 +149,9 @@ impl Recorder {
     ///
     /// Args:    connection: in the step's transaction, once its changes are written
     /// Returns: what puts the board back: the board's version, the last change's number, the
-    ///          bricks' and arrows' ids, and the changes to apply (only the fields that differ)
+    ///          bricks' and arrows' ids, the changes to apply (only the fields that differ), the
+    ///          rows of the prefabs' copies it unlinked, and each link it changed: `{ brick, event,
+    ///          was, left }`
     pub fn undo(&self, connection: &Connection) -> Result<Value, DbError> {
         let mut changes: Vec<Value> = Vec::new();
         // A brick the step deleted comes back under a reference its arrows name
@@ -147,6 +185,18 @@ impl Recorder {
             value
         };
 
+        // A frame the step deleted comes back under a reference: what it held names it so
+        let held = |mut fields: Value, brick: &BrickFields| -> Value {
+            if let Some(parent) = brick.parent_id()
+                && recreated.contains(&(parent as i64))
+                && let Some(record) = fields.as_object_mut()
+            {
+                record.insert("parent".into(), json!(format!("b{parent}")));
+            }
+
+            fields
+        };
+
         // The arrows the step made go first, so no brick goes with an arrow on it
         for (id, before) in &self.arrows {
             if before.is_none() && read_arrow(connection, *id)?.is_some() {
@@ -160,14 +210,14 @@ impl Recorder {
                     changes.push(json!({
                         "op": "create",
                         "ref": format!("b{id}"),
-                        "brick": brick_json(brick),
+                        "brick": held(brick_json(brick), brick),
                     }));
                 }
                 Some(brick) => {
                     if let Some(now) = read_brick(connection, *id)? {
-                        let fields = brick_difference(&now, brick);
+                        let fields = held(Value::Object(brick_difference(&now, brick)), brick);
 
-                        if !fields.is_empty() {
+                        if fields.as_object().is_some_and(|fields| !fields.is_empty()) {
                             changes.push(json!({ "op": "update", "id": id, "fields": fields }));
                         }
                     }
@@ -188,6 +238,16 @@ impl Recorder {
 
                         if let Some(record) = fields.as_object_mut() {
                             record.remove("groups");
+
+                            // What it had not and may have now: back to its value for none
+                            for name in ["lineWidth", "textPx", "lineHeight"] {
+                                record.entry(name).or_insert(json!(0));
+                            }
+
+                            record.entry("dotted").or_insert(json!(false));
+                            record.entry("order").or_insert(Value::Null);
+                            record.entry("hidden").or_insert(json!(false));
+                            record.entry("name").or_insert(json!(""));
                         }
 
                         changes.push(json!({
@@ -208,6 +268,33 @@ impl Recorder {
             }
         }
 
+        // The copies' bricks that are none any more
+        let mut parts: Vec<[i64; 4]> = Vec::new();
+
+        for (id, row) in &self.parts {
+            if copy_root_of(connection, *id)?.is_none() {
+                parts.push(*row);
+            }
+        }
+
+        // The links it changed, as they were and as it left them
+        let mut links: Vec<Value> = Vec::new();
+
+        for (id, was) in &self.links {
+            let left = read_links(connection, *id)?;
+
+            for (event, name) in EVENTS.iter().enumerate() {
+                if was[event] != left[event] {
+                    links.push(json!({
+                        "brick": id,
+                        "event": name,
+                        "was": was[event].as_ref().map_or(Value::Null, link_json),
+                        "left": left[event].as_ref().map_or(Value::Null, link_json),
+                    }));
+                }
+            }
+        }
+
         Ok(json!({
             "version": board_version(connection)?,
             "from": self.from,
@@ -215,6 +302,8 @@ impl Recorder {
             "bricks": self.bricks.keys().collect::<Vec<_>>(),
             "arrows": self.arrows.keys().collect::<Vec<_>>(),
             "changes": changes,
+            "parts": parts,
+            "links": links,
         }))
     }
 }
@@ -313,13 +402,77 @@ pub fn brick_json(brick: &BrickFields) -> Value {
         if brick.rich == Some(true) {
             record.insert("rich".into(), json!(true));
         }
+
+        // The POCs' values only when they are not today's (docs/specs/figma-like-pocs.md), as the
+        // width and the size of its own (docs/specs/free-values.md)
+        for (name, given) in [
+            ("borderWidth", u32::from(brick.border_width)),
+            ("textPx", u32::from(brick.text_px)),
+            ("font", u32::from(brick.font)),
+            ("lineHeight", u32::from(brick.line_height)),
+            ("shadow", brick.shadow),
+            ("sizing", u32::from(brick.sizing)),
+            ("imageFit", u32::from(brick.image_fit)),
+        ] {
+            if given != 0 {
+                record.insert(name.into(), json!(given));
+            }
+        }
+
+        if brick.dotted {
+            record.insert("dotted".into(), json!(true));
+        }
+
+        // Its border's own colour (docs/specs/stroke-colour.md)
+        if let Some(color) = brick.stroke_color {
+            record.insert("strokeColor".into(), json!(color));
+        }
+
+        // The frame it is in (docs/specs/layouts-without-limits.md)
+        match &brick.parent {
+            BrickRef::None => {}
+            BrickRef::Id(parent) => {
+                record.insert("parent".into(), json!(parent));
+            }
+            BrickRef::Ref(parent) => {
+                record.insert("parent".into(), json!(parent));
+            }
+        }
+
+        if brick.absolute {
+            record.insert("absolute".into(), json!(true));
+        }
+
+        if brick.clip {
+            record.insert("clip".into(), json!(true));
+        }
+
+        if brick.hidden {
+            record.insert("hidden".into(), json!(true));
+        }
+
+        if !brick.name.is_empty() {
+            record.insert("name".into(), json!(brick.name));
+        }
+
+        if !brick.layout_more.is_empty() {
+            record.insert("layoutMore".into(), json!(brick.layout_more));
+        }
+
+        if !brick.style_more.is_empty() {
+            record.insert("styleMore".into(), json!(brick.style_more));
+        }
     }
 
     value
 }
 
-// The fields of `before` that differ from `now`, as an update carries them
-fn brick_difference(now: &BrickFields, before: &BrickFields) -> Map<String, Value> {
+/// brick_difference
+///
+/// Args:    now, before: two states of a brick
+/// Returns: the fields of `before` that differ from `now`, as an update carries them: what turns
+///          the first into the second
+pub fn brick_difference(now: &BrickFields, before: &BrickFields) -> Map<String, Value> {
     let full = brick_json(before);
     let current = brick_json(now);
     let mut fields = Map::new();
@@ -336,9 +489,12 @@ fn brick_difference(now: &BrickFields, before: &BrickFields) -> Map<String, Valu
             if !full.contains_key(name) {
                 let none = match name.as_str() {
                     "points" | "image" => json!(""),
-                    "inside" | "layout" | "look" => json!(0),
+                    "inside" | "layout" | "look" | "borderWidth" | "textPx" | "font"
+                    | "lineHeight" | "shadow" | "sizing" | "imageFit" => json!(0),
                     "insideScale" => json!(1),
-                    "rich" => json!(false),
+                    "layoutMore" | "name" | "styleMore" => json!(""),
+                    "rich" | "dotted" | "absolute" | "clip" | "hidden" => json!(false),
+                    "strokeColor" | "parent" => Value::Null,
                     _ => continue,
                 };
                 fields.insert(name.clone(), none);
@@ -425,11 +581,14 @@ pub fn undo_last(connection: &Connection) -> Result<Undone, ToolError> {
     let undo: Value = serde_json::from_str(&undo).unwrap_or(Value::Null);
     let mut board = false;
     let undo_from = change_counter(&transaction)?;
+    super::formulas::blocks_left(&transaction, &undo)?;
 
     if let Some(state) = undo.get("board").filter(|state| !state.is_null()) {
         undo_board(&transaction, id, state)?;
         board = true;
     }
+
+    board |= super::formulas::undo_blocks(&transaction, &undo)?;
 
     for page in undo
         .get("pages")
@@ -484,11 +643,13 @@ fn undo_board(connection: &Connection, step: i64, state: &Value) -> Result<(), T
         let (undo, undo_from, undo_to) = row?;
         let undo: Value = serde_json::from_str(&undo).unwrap_or(Value::Null);
 
-        if let (Some(from), Some(to)) = (
-            undo.pointer("/board/from").and_then(Value::as_i64),
-            undo.pointer("/board/after").and_then(Value::as_i64),
-        ) {
-            agents.push((from, to));
+        for (from, to) in [("/board/from", "/board/after"), ("/wrote/0", "/wrote/1")] {
+            if let (Some(from), Some(to)) = (
+                undo.pointer(from).and_then(Value::as_i64),
+                undo.pointer(to).and_then(Value::as_i64),
+            ) {
+                agents.push((from, to));
+            }
         }
 
         if let (Some(from), Some(to)) = (undo_from, undo_to) {
@@ -521,17 +682,118 @@ fn undo_board(connection: &Connection, step: i64, state: &Value) -> Result<(), T
         }
     }
 
+    // The links it changed: each as the step left it, or a later step since undone left it
+    let step_links: Vec<StepLink> = state
+        .get("links")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(StepLink::of)
+        .collect();
+
+    for link in &step_links {
+        if read_links(connection, link.brick)?[link.event] != link.left {
+            return refuse(
+                "A link of Play this agent change set was changed since: undo or change it by hand.",
+            );
+        }
+    }
+
     let changes: Vec<Value> = state
         .get("changes")
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+    // The bricks the undo makes again, by the ids they had
+    let mut made: BTreeMap<i64, i64> = BTreeMap::new();
+
+    // A brick the step deleted is made again under the reference that says its id (Recorder::undo):
+    // its links of Play are still there to take, and what led to it leads to it again
+    let links = changes
+        .iter()
+        .filter(|change| change.get("op").and_then(Value::as_str) == Some("create"))
+        .filter(|change| change.get("kind").and_then(Value::as_str) != Some("arrow"))
+        .filter_map(|change| {
+            let reference = change.get("ref")?.as_str()?;
+            Some((
+                reference.to_owned(),
+                reference.strip_prefix('b')?.parse().ok()?,
+            ))
+        })
+        .collect();
 
     if !changes.is_empty() {
-        save_changes_json(connection, None, changes)?;
+        let parts = Parts {
+            links,
+            ..Parts::default()
+        };
+        let saved = save_changes_json_with(connection, None, changes, &parts)?;
+
+        // A copy deleted is a copy again, its bricks under their new ids
+        made = saved
+            .ids
+            .iter()
+            .filter_map(|(reference, id)| Some((reference.strip_prefix('b')?.parse().ok()?, *id)))
+            .collect();
+        let now = |id: i64| made.get(&id).copied().unwrap_or(id);
+        let rows: Vec<[i64; 4]> = state
+            .get("parts")
+            .and_then(|rows| serde_json::from_value::<Vec<[i64; 4]>>(rows.clone()).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|[brick, root, source, changed]| [now(brick), now(root), now(source), changed])
+            .collect();
+        link_again(connection, &rows)?;
+    }
+
+    // Each link as it was, written as a person's is (an original's carried to its copies, a copy's
+    // marked or no longer), on the brick and to the frame as they are now
+    let now = |id: i64| made.get(&id).copied().unwrap_or(id);
+
+    for link in step_links {
+        let brick = now(link.brick);
+
+        if !brick_exists(connection, brick) {
+            continue;
+        }
+
+        let was = link.was.map(|mut was| {
+            if was.action == "screen" || was.action == "overlay" {
+                was.target = was.target.map(now);
+            }
+
+            was
+        });
+        put_link(connection, brick, link.event as i64, was.as_ref())?;
+        link_changed(connection, brick, link.event as i64)?;
     }
 
     Ok(())
+}
+
+// A link a step changed: its brick, its event (an index of EVENTS), as it was and as the step left it
+struct StepLink {
+    brick: i64,
+    event: usize,
+    was: Option<Link>,
+    left: Option<Link>,
+}
+
+impl StepLink {
+    // Read from the step's undo; None for one that does not read
+    fn of(value: &Value) -> Option<Self> {
+        let event = EVENTS
+            .iter()
+            .position(|name| value.get("event").and_then(Value::as_str) == Some(name))?;
+        let link = |name: &str| parse_link(value.get(name).unwrap_or(&Value::Null)).ok();
+
+        Some(Self {
+            brick: value.get("brick")?.as_i64()?,
+            event,
+            was: link("was")?,
+            left: link("left")?,
+        })
+    }
 }
 
 // A section or a page put back: deleted when the step made it (and it holds nothing since),
@@ -582,6 +844,19 @@ fn undo_page(connection: &Connection, page: &Value) -> Result<(), ToolError> {
                 &json!({ "title": page.get("title").cloned().unwrap_or(Value::Null) }),
             )?
         }
+        "page_style" => {
+            let settings = read_page_settings(connection, id)?;
+            let set = page.get("now").and_then(Value::as_object);
+
+            if set.is_some_and(|set| {
+                set.iter()
+                    .any(|(name, value)| settings.get(name) != Some(value))
+            }) {
+                return refuse(format!("Page {id}'s style was changed since."));
+            }
+
+            update_page(connection, id, page.get("settings").unwrap_or(&Value::Null))?
+        }
         "order" => {
             if order_of(connection)? != page.get("now").cloned().unwrap_or(Value::Null) {
                 return refuse("The notebook's pages were moved since.");
@@ -622,8 +897,9 @@ fn page_holds_work(connection: &Connection, id: i64) -> Result<bool, DbError> {
 /// order_of
 ///
 /// Args:    connection
-/// Returns: the notebook's arrangement as write_order takes it: the sections' ids, and each page's
-///          id, section and parent, in their order
+/// Returns: the notebook's arrangement as write_order takes it: each section's id and parent (the
+///          folder it lies in, docs/specs/page-tree-nesting.md), and each page's id, section and
+///          parent, in their order
 pub fn order_of(connection: &Connection) -> Result<Value, DbError> {
     let notebook = notebook_json(connection)?;
     let sections: Vec<Value> = notebook
@@ -631,7 +907,7 @@ pub fn order_of(connection: &Connection) -> Result<Value, DbError> {
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(|section| section.get("id").cloned())
+        .map(|section| json!({ "id": section.get("id"), "parent": section.get("parent") }))
         .collect();
     let pages: Vec<Value> = notebook
         .get("pages")

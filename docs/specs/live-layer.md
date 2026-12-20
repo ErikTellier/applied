@@ -91,8 +91,8 @@ through a development hook.
 - **`GET /v1/board`** adds `seq`, `baked`, each chunk's `rev` and the preview's `rev`, and
   **`live`**: the changes after `baked`, folded to each brick's last state (the bricks put, the
   ids deleted), each with its `seq`. It answers 304 to an `If-None-Match` naming its current
-  state (an ETag: `"<version>.<seq>.<baked>.<preview rev>"`), on one query, as the version is
-  checked now.
+  state (an ETag, whose parts are the API's alone: the page sends back the one it was given, and
+  never makes it), on one query, as the version is checked now.
 - **Chunks and preview by revision:** `/v1/board/:version/chunks/:cx/:cy/:rev` and
   `/v1/board/:version/preview/:rev.png`, immutable as now; a revision that is no longer the
   chunk's answers 404, and the page reads the description again. The in-memory cache keeps the

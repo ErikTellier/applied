@@ -13,3 +13,8 @@ apps/desktop/src-tauri/gen
 
 # Made by pnpm icons from lucide-static, kept as written
 packages/icons/icons.json
+packages/icons/logos.json
+packages/icons/cloud-*.json
+
+# The cloud providers' packs, kept as fetched
+packages/icons/cloud

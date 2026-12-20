@@ -23,6 +23,8 @@ const initial = {
   page: 1,
   canBack: false,
   canForward: false,
+  hidden: 0,
+  saves: 0,
 };
 
 describe('ShellStore', () => {

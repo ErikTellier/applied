@@ -46,7 +46,28 @@
 // From version 17 (docs/specs/shape-settings.md) the layouts are followed by the bricks' looks:
 // their count (uint32), the index in the chunk of each brick whose look is not 0 (uint32), then its
 // look, packed (uint16, board.look.ts), then zero or two bytes so the chunk ends on a multiple of 4;
-// a brick with today's look is not listed. The style's bit 3, written 0 from version 7 to the first
+// a brick with today's look is not listed. From version 18 (docs/specs/free-values.md) the looks are
+// followed by the bricks painted in a board's own colours: their count (uint32), the index in the
+// chunk of each brick whose fill or colour is FIRST_BOARD_COLOR or more (uint32), then its fill and
+// its colour (uint8 each), then zero or two bytes so the chunk ends on a multiple of 4; such a
+// brick's paint byte holds 0 in their place. From version 19 a look is a uint32. From version 20
+// the paints are followed by the bricks of free sizes, laid out as the paints: the index of each
+// brick whose border has a width of its own or whose text a size of its own, then that width in
+// half units and that size's code (uint8 each, 0 for the preset's); such a brick's style
+// holds the preset nearest its width, its lettering the preset of its size's band. From version 21
+// (docs/specs/figma-like-pocs.md, the Storage) the sizes are followed by the bricks' extras: their
+// count (uint32), the index of each brick with a font, a line height, a sizing, an image fit, a
+// shadow or a dotted border (uint32), then four uint8 columns, its font, its line height, its
+// sizing and its fit (bit 0 the image's fit, bit 1 a dotted border, whose style then says dashed),
+// then its shadow (uint32); a brick with none is not listed. From version 21 an image index applies
+// to any shape: a rectangle, an ellipse or a diamond filled with a picture has one too. From version
+// 22 (docs/specs/stroke-colour.md) the extras are followed by the borders' own colours: their count
+// (uint32), the index of each brick whose border has one (uint32), then that colour (uint8), then
+// zero to three bytes so the chunk ends on a multiple of 4; its paint keeps its text's colour. From
+// version 23 (docs/specs/layouts-without-limits.md) those colours are followed by the bricks with a
+// side past MAX_USUAL_SIDE: their count (uint32), the index of each (uint32), their widths, then their
+// heights (float32); such a brick's uint16 sides hold what they can, 65535 at most. The
+// style's bit 3, written 0 from version 7 to the first
 // chunks of version 17, marks a rich text (docs/specs/rich-text.md): a chunk written before reads
 // as plain texts, so the version did not change. Before version 7 that bit was the text size's,
 // and the style is read with bits 3–4 cleared.
@@ -54,11 +75,23 @@ import {
   ALIGN_CENTER,
   allocateBricks,
   BORDER_WIDTHS,
+  isBorderWidth,
+  isTextPx,
+  DASH_DOTTED,
+  hasImageFill,
+  hasStrokeColor,
+  NO_STROKE_COLOR,
+  isLineHeight,
+  isShadow,
+  isSizing,
+  MAX_FONT,
+  MAX_IMAGE_FIT,
   MAX_ALIGN,
-  BRICK_COLORS,
-  BRICK_FILLS,
+  FIRST_BOARD_COLOR,
+  MAX_PAINT,
   type Bricks,
   MAX_BRICK_SIDE,
+  MAX_USUAL_SIDE,
   MAX_GROUP_DEPTH,
   MAX_GROUP_ID,
   MAX_INSIDE_ID,
@@ -71,6 +104,7 @@ import {
   MAX_TEXT_LENGTH,
   MIN_STROKE_SIDE,
   NO_IMAGE,
+  SHAPE_CARD,
   SHAPE_FRAME,
   SHAPE_IMAGE,
   SHAPE_STROKE,
@@ -85,7 +119,49 @@ import { hasRichText } from './board.rich-text.js';
 export const CHUNK_MAGIC = 'BRK1';
 
 /** The version of the format this codec reads and writes. */
-export const CHUNK_VERSION = 17;
+export const CHUNK_VERSION = 24;
+
+/**
+ * The version before the stored parents (docs/specs/layouts-without-limits.md, step 2): none after
+ * the large bricks, read as bricks in no frame.
+ */
+export const CHUNK_VERSION_BEFORE_PARENTS = 23;
+
+/**
+ * The version before the large bricks (docs/specs/layouts-without-limits.md): none after the
+ * borders' colours, read as bricks of MAX_USUAL_SIDE at most.
+ */
+export const CHUNK_VERSION_BEFORE_LARGE = 22;
+
+/**
+ * The version before the borders' own colours (docs/specs/stroke-colour.md): none after the extras,
+ * read as borders that follow their bricks' colour.
+ */
+export const CHUNK_VERSION_BEFORE_STROKE_COLORS = 21;
+
+/**
+ * The version before the extras (docs/specs/figma-like-pocs.md): no extras after the sizes, read
+ * as bricks of today's font, line height, sizing, fit and shadow, none dotted.
+ */
+export const CHUNK_VERSION_BEFORE_EXTRAS = 20;
+
+/**
+ * The version before the free sizes (docs/specs/free-values.md): no sizes after the paints, read
+ * as bricks of the presets' border widths.
+ */
+export const CHUNK_VERSION_BEFORE_SIZES = 19;
+
+/**
+ * The version before the looks of 32 bits (docs/specs/free-values.md): its looks uint16, read
+ * widened; from version 19 a look is a uint32, a look of free values needing its bit 31.
+ */
+export const CHUNK_VERSION_BEFORE_WIDE_LOOKS = 18;
+
+/**
+ * The version before the board's own colours (docs/specs/free-values.md): no paints after the
+ * looks, read as bricks of the theme's fills and colours.
+ */
+export const CHUNK_VERSION_BEFORE_PAINTS = 17;
 
 /**
  * The version before the looks (docs/specs/shape-settings.md): no looks after the layouts, read as
@@ -197,12 +273,6 @@ export const CHUNK_CELLS = 16;
 /** The side of a chunk, in board units. */
 export const CHUNK_SIZE = CELL_SIZE * CHUNK_CELLS;
 
-/**
- * The side of a chunk's preview tile, in pixels: 64 board units a pixel, so the preview and the
- * bricks meet at 1/64 px per unit.
- */
-export const PREVIEW_TILE_PX = 512;
-
 /** The step of the positions and sizes, in board units. */
 export const CHUNK_STEP = 1 / 32;
 
@@ -304,6 +374,118 @@ export interface Chunk {
    * and its look, packed, one entry each, empty for a chunk with none.
    */
   readonly looks: ChunkLooks;
+  /**
+   * The bricks painted in a board's own colours (docs/specs/free-values.md): the brick's index in
+   * the chunk, and its fill and colour (two bytes a brick), empty for a chunk with none.
+   */
+  readonly paints: ChunkPaints;
+  /**
+   * The bricks of free sizes (docs/specs/free-values.md): the brick's index in the chunk, and its
+   * border's own width in half units and its text's own size's code, each 0 for its
+   * preset's (two bytes a brick), empty for a chunk with none. Laid out as the paints.
+   */
+  readonly sizes: ChunkPaints;
+  /**
+   * The bricks with extras (docs/specs/figma-like-pocs.md): the brick's index in the chunk, its
+   * font, line height, sizing, fit (bit 0 the image's, bit 1 a dotted border) and shadow, empty
+   * for a chunk with none.
+   */
+  readonly extras: ChunkExtras;
+  /**
+   * The bricks whose border has a colour of its own (docs/specs/stroke-colour.md): the brick's
+   * index in the chunk and that colour, empty for a chunk with none.
+   */
+  readonly strokeColors: ChunkStrokeColors;
+  /**
+   * The bricks with a side past MAX_USUAL_SIDE (docs/specs/layouts-without-limits.md): the brick's
+   * index in the chunk, and its width and height in board units, empty for a chunk with none.
+   */
+  readonly large: ChunkLarge;
+  /**
+   * The bricks with a parent, the frames that clip, the bricks with layout settings past the packed
+   * ones (docs/specs/layouts-without-limits.md, steps 2 to 4), those hidden and those named
+   * (docs/specs/layers-and-modes.md): the brick's index in the chunk, its frame's id (0 for none),
+   * the PLACING bits, the settings, the name and the look's settings (docs/specs/inspector-looks.md),
+   * '' for none, empty for a chunk with none.
+   */
+  readonly parents: ChunkParents;
+}
+
+/**
+ * ChunkParents
+ *
+ * Usage:  the frames holding a chunk's bricks, as columns of the same length, by increasing index.
+ */
+export interface ChunkParents {
+  readonly index: Uint32Array<ArrayBuffer>;
+  readonly id: Uint32Array<ArrayBuffer>;
+  readonly placing: Uint8Array<ArrayBuffer>;
+  readonly more: readonly string[];
+  readonly name: readonly string[];
+  readonly style: readonly string[];
+}
+
+/**
+ * ChunkParents' placing bits: a child its frame's layout leaves where it is; a frame that clips; a
+ * brick with layout settings past the packed ones, kept after the parents (board.layout-more.ts); a
+ * brick hidden; one with a name, kept after its settings; one whose look says more than its columns,
+ * kept after its name (board.style-more.ts).
+ */
+export const PLACING_ABSOLUTE = 1;
+export const PLACING_CLIP = 2;
+export const PLACING_MORE = 4;
+export const PLACING_HIDDEN = 8;
+export const PLACING_NAMED = 16;
+export const PLACING_STYLED = 32;
+
+/**
+ * ChunkLarge
+ *
+ * Usage:  the sizes of a chunk's large bricks, as three columns of the same length.
+ */
+export interface ChunkLarge {
+  readonly index: Uint32Array<ArrayBuffer>;
+  readonly width: Float32Array<ArrayBuffer>;
+  readonly height: Float32Array<ArrayBuffer>;
+}
+
+/**
+ * ChunkStrokeColors
+ *
+ * Usage:  the borders' own colours of a chunk's bricks, as two columns of the same length.
+ */
+export interface ChunkStrokeColors {
+  readonly index: Uint32Array<ArrayBuffer>;
+  readonly color: Uint8Array<ArrayBuffer>;
+}
+
+/**
+ * ChunkExtras
+ *
+ * Usage:  the extras of a chunk's bricks (version 21): their indexes, then one value each a
+ *         column, in the same order.
+ */
+export interface ChunkExtras {
+  readonly index: Uint32Array<ArrayBuffer>;
+  readonly font: Uint8Array<ArrayBuffer>;
+  readonly lineHeight: Uint8Array<ArrayBuffer>;
+  readonly sizing: Uint8Array<ArrayBuffer>;
+  readonly fit: Uint8Array<ArrayBuffer>;
+  readonly shadow: Uint32Array<ArrayBuffer>;
+}
+
+/** The bit of an extra's fit that marks a dotted border, its bit 0 the image's fit. */
+export const DOTTED_FIT_BIT = 1;
+
+/**
+ * ChunkPaints
+ *
+ * Usage:  the fills and colours of a chunk's bricks painted in a board's own colours: the bricks'
+ *         indexes, and their fill and colour, two bytes each, in the same order.
+ */
+export interface ChunkPaints {
+  readonly index: Uint32Array<ArrayBuffer>;
+  readonly pair: Uint8Array<ArrayBuffer>;
 }
 
 /**
@@ -313,7 +495,7 @@ export interface Chunk {
  */
 export interface ChunkLooks {
   readonly index: Uint32Array<ArrayBuffer>;
-  readonly look: Uint16Array<ArrayBuffer>;
+  readonly look: Uint32Array<ArrayBuffer>;
 }
 
 /**
@@ -548,13 +730,20 @@ export function encodeChunk(
   const images = new Map<string, number>();
 
   bricks.image.forEach((hash, i) => {
-    const image = at(bricks.shape, i) === SHAPE_IMAGE;
+    const shape = at(bricks.shape, i);
+    const image = shape === SHAPE_IMAGE;
+    const held = hash !== NO_IMAGE;
 
-    if (image !== (hash !== NO_IMAGE) || (image && !/^[0-9a-f]{64}$/.test(hash))) {
+    // An image has a picture; a box's shape may (docs/specs/shadow-and-image-fill.md)
+    if (
+      (image && !held) ||
+      (held && !image && !hasImageFill(shape)) ||
+      (held && !/^[0-9a-f]{64}$/.test(hash))
+    ) {
       throw new RangeError(`Brick ${String(i)}: no such image ${hash}.`);
     }
 
-    if (image && !images.has(hash)) {
+    if (held && !images.has(hash)) {
       images.set(hash, at(bricks.imageAverage, i));
     }
   });
@@ -563,7 +752,8 @@ export function encodeChunk(
     throw new RangeError(`A chunk of ${String(images.size)} images.`);
   }
 
-  // The frames with an inside, in the chunk's order
+  // The cards with an inside, their page's region, in the chunk's order
+  // (docs/specs/page-cards-tile.md)
   const insides: number[] = [];
 
   for (let i = 0; i < count; i++) {
@@ -576,7 +766,7 @@ export function encodeChunk(
     const scale = at(bricks.insideScale, i);
 
     if (
-      at(bricks.shape, i) !== SHAPE_FRAME ||
+      at(bricks.shape, i) !== SHAPE_CARD ||
       !Number.isInteger(inside) ||
       inside < 0 ||
       inside > MAX_INSIDE_ID ||
@@ -622,11 +812,140 @@ export function encodeChunk(
     looks.push(i);
   }
 
+  // The bricks painted in a board's own colours, in the chunk's order
+  const paints: number[] = [];
+
+  for (let i = 0; i < count; i++) {
+    if (at(bricks.fill, i) >= FIRST_BOARD_COLOR || at(bricks.color, i) >= FIRST_BOARD_COLOR) {
+      paints.push(i);
+    }
+  }
+
+  // The bricks of free sizes, in the chunk's order (docs/specs/free-values.md)
+  const sizes: number[] = [];
+
+  for (let i = 0; i < count; i++) {
+    const width = at(bricks.borderWidth, i);
+    const px = at(bricks.textPx, i);
+
+    if (!isBorderWidth(at(bricks.border, i), width)) {
+      throw new RangeError(`Brick ${String(i)}: no such border width.`);
+    }
+
+    if (!isTextPx(px)) {
+      throw new RangeError(`Brick ${String(i)}: no such text size.`);
+    }
+
+    if (width !== 0 || px !== 0) {
+      sizes.push(i);
+    }
+  }
+
+  // The bricks with extras, in the chunk's order (docs/specs/figma-like-pocs.md)
+  const extras: number[] = [];
+
+  for (let i = 0; i < count; i++) {
+    const font = at(bricks.font, i);
+    const lineHeight = at(bricks.lineHeight, i);
+    const sizing = at(bricks.sizing, i);
+    const fit = at(bricks.imageFit, i);
+    const shadow = at(bricks.shadow, i);
+
+    if (
+      font > MAX_FONT ||
+      !isLineHeight(lineHeight) ||
+      !isSizing(sizing) ||
+      fit > MAX_IMAGE_FIT ||
+      (fit !== 0 && !hasImageFill(at(bricks.shape, i))) ||
+      !isShadow(shadow)
+    ) {
+      throw new RangeError(`Brick ${String(i)}: no such font, line height, sizing, fit or shadow.`);
+    }
+
+    if (
+      font !== 0 ||
+      lineHeight !== 0 ||
+      sizing !== 0 ||
+      fit !== 0 ||
+      shadow !== 0 ||
+      at(bricks.dashed, i) === DASH_DOTTED
+    ) {
+      extras.push(i);
+    }
+  }
+
+  // The bricks whose border has a colour of its own, in the chunk's order
+  // (docs/specs/stroke-colour.md)
+  const strokeColors: number[] = [];
+
+  for (let i = 0; i < count; i++) {
+    const color = at(bricks.strokeColor, i);
+
+    if (color === NO_STROKE_COLOR) {
+      continue;
+    }
+
+    if (!hasStrokeColor(at(bricks.shape, i))) {
+      throw new RangeError(`Brick ${String(i)}: no colour of its own for its border.`);
+    }
+
+    strokeColors.push(i);
+  }
+
+  // The bricks too large for their uint16 sides, in the chunk's order
+  // (docs/specs/layouts-without-limits.md)
+  const large: number[] = [];
+
+  for (let i = 0; i < count; i++) {
+    if (Math.max(at(bricks.width, i), at(bricks.height, i)) > MAX_USUAL_SIDE) {
+      large.push(i);
+    }
+  }
+
+  // The bricks a frame holds, the frames that clip, the layouts' settings past the packed ones
+  // (docs/specs/layouts-without-limits.md), the bricks hidden and the named ones
+  // (docs/specs/layers-and-modes.md), in the chunk's order
+  const parents: number[] = [];
+  const mores: Uint8Array[] = [];
+  let moreLength = 0;
+
+  for (let i = 0; i < count; i++) {
+    const more = bricks.layoutMore[i] ?? '';
+    const name = bricks.name[i] ?? '';
+    const style = bricks.styleMore[i] ?? '';
+
+    if (
+      at(bricks.parent, i) !== 0 ||
+      at(bricks.clip, i) !== 0 ||
+      at(bricks.hidden, i) !== 0 ||
+      more !== '' ||
+      name !== '' ||
+      style !== ''
+    ) {
+      parents.push(i);
+    }
+
+    for (const text of [more, name, style]) {
+      if (text !== '') {
+        const bytes = new TextEncoder().encode(text);
+        mores.push(bytes);
+        moreLength += 2 + bytes.length;
+      }
+    }
+  }
+
   const tableAt = imageTableAt(orderAt, count, groupLength);
   const insidesAt = insideTableAt(imagesEnd(tableAt, count, images.size));
   const layoutsAt = insidesEnd(insidesAt, insides.length);
   const looksAt = layoutsEnd(layoutsAt, layouts.length);
-  const buffer = new ArrayBuffer(looksEnd(looksAt, looks.length));
+  const paintsAt = looksEnd(looksAt, looks.length, true);
+  const sizesAt = paintsEnd(paintsAt, paints.length);
+  const extrasAt = paintsEnd(sizesAt, sizes.length);
+  const strokeColorsAt = extrasEnd(extrasAt, extras.length);
+  const largeAt = strokeColorsEnd(strokeColorsAt, strokeColors.length);
+  const parentsAt = largeEnd(largeAt, large.length);
+  const moresAt = parentsEnd(parentsAt, parents.length);
+  const buffer = new ArrayBuffer(Math.ceil((moresAt + moreLength) / 4) * 4);
   const header = new DataView(buffer);
 
   for (let i = 0; i < CHUNK_MAGIC.length; i++) {
@@ -642,6 +961,12 @@ export function encodeChunk(
   header.setUint32(insidesAt, insides.length, true);
   header.setUint32(layoutsAt, layouts.length, true);
   header.setUint32(looksAt, looks.length, true);
+  header.setUint32(paintsAt, paints.length, true);
+  header.setUint32(sizesAt, sizes.length, true);
+  header.setUint32(extrasAt, extras.length, true);
+  header.setUint32(strokeColorsAt, strokeColors.length, true);
+  header.setUint32(largeAt, large.length, true);
+  header.setUint32(parentsAt, parents.length, true);
 
   const chunk = columns(buffer, cx, cy, count, textLength, CHUNK_VERSION, pointLength, groupLength);
   const idColumn = new Uint32Array(buffer, CHUNK_HEADER_BYTES, count);
@@ -692,10 +1017,10 @@ export function encodeChunk(
     const rich = at(bricks.rich, i);
 
     if (
-      fill >= BRICK_FILLS.length ||
-      color >= BRICK_COLORS.length ||
+      fill > MAX_PAINT ||
+      color > MAX_PAINT ||
       border >= BORDER_WIDTHS.length ||
-      dashed > 1
+      dashed > DASH_DOTTED
     ) {
       throw new RangeError(`Brick ${String(i)}: no such fill, colour, border or dash.`);
     }
@@ -718,11 +1043,15 @@ export function encodeChunk(
     chunk.cell[i] = (y >>> CELL_BITS) * CHUNK_CELLS + (x >>> CELL_BITS);
     chunk.width[i] = side(at(bricks.width, i), i);
     chunk.height[i] = side(at(bricks.height, i), i);
-    chunk.fill[i] = paintOf(fill, color, locked);
+    chunk.fill[i] =
+      fill >= FIRST_BOARD_COLOR || color >= FIRST_BOARD_COLOR
+        ? paintOf(0, 0, locked)
+        : paintOf(fill, color, locked);
     // A free text's or a frame's style holds a rectangle (the shape's two bits are full): its
     // lettering says what it is; a stroke's says it is drawn apart
     const { free, frame, apart, bits } = shapeBytes(shape);
-    chunk.style[i] = styleOf(border, dashed, 0, bits, handSized, rich);
+    // A dotted border is dashed in the style, its dots in the extras
+    chunk.style[i] = styleOf(border, dashed === 0 ? 0 : 1, 0, bits, handSized, rich);
     chunk.lettering[i] = letteringOf(textSize, align, free, frame, apart);
     chunk.textOffsets[i] = offset;
     // i is within the texts (the loop's bound): the fallback is never taken
@@ -778,6 +1107,52 @@ export function encodeChunk(
     chunk.looks.index[n] = i;
     chunk.looks.look[n] = at(bricks.look, i);
   });
+  paints.forEach((i, n) => {
+    chunk.paints.index[n] = i;
+    chunk.paints.pair[n * 2] = at(bricks.fill, i);
+    chunk.paints.pair[n * 2 + 1] = at(bricks.color, i);
+  });
+  sizes.forEach((i, n) => {
+    chunk.sizes.index[n] = i;
+    chunk.sizes.pair[n * 2] = at(bricks.borderWidth, i);
+    chunk.sizes.pair[n * 2 + 1] = at(bricks.textPx, i);
+  });
+  extras.forEach((i, n) => {
+    chunk.extras.index[n] = i;
+    chunk.extras.font[n] = at(bricks.font, i);
+    chunk.extras.lineHeight[n] = at(bricks.lineHeight, i);
+    chunk.extras.sizing[n] = at(bricks.sizing, i);
+    chunk.extras.fit[n] =
+      at(bricks.imageFit, i) | (at(bricks.dashed, i) === DASH_DOTTED ? 1 << DOTTED_FIT_BIT : 0);
+    chunk.extras.shadow[n] = at(bricks.shadow, i);
+  });
+  strokeColors.forEach((i, n) => {
+    chunk.strokeColors.index[n] = i;
+    chunk.strokeColors.color[n] = at(bricks.strokeColor, i);
+  });
+  large.forEach((i, n) => {
+    chunk.large.index[n] = i;
+    chunk.large.width[n] = Math.round(at(bricks.width, i) / CHUNK_STEP) * CHUNK_STEP;
+    chunk.large.height[n] = Math.round(at(bricks.height, i) / CHUNK_STEP) * CHUNK_STEP;
+  });
+  parents.forEach((i, n) => {
+    chunk.parents.index[n] = i;
+    chunk.parents.id[n] = at(bricks.parent, i);
+    chunk.parents.placing[n] =
+      (at(bricks.parent, i) !== 0 && at(bricks.absolute, i) !== 0 ? PLACING_ABSOLUTE : 0) |
+      (at(bricks.clip, i) !== 0 ? PLACING_CLIP : 0) |
+      (bricks.layoutMore[i] ? PLACING_MORE : 0) |
+      (at(bricks.hidden, i) !== 0 ? PLACING_HIDDEN : 0) |
+      (bricks.name[i] ? PLACING_NAMED : 0) |
+      (bricks.styleMore[i] ? PLACING_STYLED : 0);
+  });
+  let moreAt = moresAt;
+
+  for (const bytes of mores) {
+    header.setUint16(moreAt, bytes.length, true);
+    new Uint8Array(buffer, moreAt + 2, bytes.length).set(bytes);
+    moreAt += 2 + bytes.length;
+  }
 
   return buffer;
 }
@@ -805,7 +1180,14 @@ export function decodeChunk(buffer: ArrayBuffer): Chunk {
 
   const version = header.getUint32(VERSION_OFFSET, true);
 
-  const looked = version === CHUNK_VERSION;
+  const parented = version === CHUNK_VERSION;
+  const enlarged = parented || version === CHUNK_VERSION_BEFORE_PARENTS;
+  const outlined = enlarged || version === CHUNK_VERSION_BEFORE_LARGE;
+  const extended = outlined || version === CHUNK_VERSION_BEFORE_STROKE_COLORS;
+  const sized = extended || version === CHUNK_VERSION_BEFORE_EXTRAS;
+  const wideLooks = sized || version === CHUNK_VERSION_BEFORE_SIZES;
+  const painted = wideLooks || version === CHUNK_VERSION_BEFORE_WIDE_LOOKS;
+  const looked = painted || version === CHUNK_VERSION_BEFORE_PAINTS;
   const layouted = looked || version === CHUNK_VERSION_BEFORE_LOOKS;
   const insided = layouted || version === CHUNK_VERSION_BEFORE_LAYOUTS;
   const imaged = insided || version === CHUNK_VERSION_BEFORE_INSIDES;
@@ -902,7 +1284,61 @@ export function decodeChunk(buffer: ArrayBuffer): Chunk {
         throw new RangeError(`A chunk of ${String(count)} bricks lacks its looks.`);
       }
 
-      length = looksEnd(length, header.getUint32(length, true));
+      length = looksEnd(length, header.getUint32(length, true), wideLooks);
+    }
+
+    if (painted) {
+      if (buffer.byteLength < length + 4) {
+        throw new RangeError(`A chunk of ${String(count)} bricks lacks its paints.`);
+      }
+
+      length = paintsEnd(length, header.getUint32(length, true));
+    }
+
+    if (sized) {
+      if (buffer.byteLength < length + 4) {
+        throw new RangeError(`A chunk of ${String(count)} bricks lacks its sizes.`);
+      }
+
+      length = paintsEnd(length, header.getUint32(length, true));
+    }
+
+    if (extended) {
+      if (buffer.byteLength < length + 4) {
+        throw new RangeError(`A chunk of ${String(count)} bricks lacks its extras.`);
+      }
+
+      length = extrasEnd(length, header.getUint32(length, true));
+    }
+
+    if (outlined) {
+      if (buffer.byteLength < length + 4) {
+        throw new RangeError(`A chunk of ${String(count)} bricks lacks its borders' colours.`);
+      }
+
+      length = strokeColorsEnd(length, header.getUint32(length, true));
+    }
+
+    if (enlarged) {
+      if (buffer.byteLength < length + 4) {
+        throw new RangeError(`A chunk of ${String(count)} bricks lacks its large bricks.`);
+      }
+
+      length = largeEnd(length, header.getUint32(length, true));
+    }
+
+    if (parented) {
+      if (buffer.byteLength < length + 4) {
+        throw new RangeError(`A chunk of ${String(count)} bricks lacks its parents.`);
+      }
+
+      const parentsAt = length;
+      const parents = header.getUint32(parentsAt, true);
+      length = parentsEnd(parentsAt, parents);
+
+      if (buffer.byteLength > length) {
+        length = moresEnd(header, parentsAt, parents);
+      }
     }
   }
 
@@ -980,6 +1416,53 @@ export function chunkBricks(chunk: Chunk): Bricks {
 
   for (let n = 0; n < chunk.looks.index.length; n++) {
     bricks.look[at(chunk.looks.index, n)] = at(chunk.looks.look, n);
+  }
+
+  for (let n = 0; n < chunk.paints.index.length; n++) {
+    const i = at(chunk.paints.index, n);
+    bricks.fill[i] = at(chunk.paints.pair, n * 2);
+    bricks.color[i] = at(chunk.paints.pair, n * 2 + 1);
+  }
+
+  for (let n = 0; n < chunk.sizes.index.length; n++) {
+    bricks.borderWidth[at(chunk.sizes.index, n)] = at(chunk.sizes.pair, n * 2);
+    bricks.textPx[at(chunk.sizes.index, n)] = at(chunk.sizes.pair, n * 2 + 1);
+  }
+
+  for (let n = 0; n < chunk.extras.index.length; n++) {
+    const i = at(chunk.extras.index, n);
+    const fit = at(chunk.extras.fit, n);
+    bricks.font[i] = at(chunk.extras.font, n);
+    bricks.lineHeight[i] = at(chunk.extras.lineHeight, n);
+    bricks.sizing[i] = at(chunk.extras.sizing, n);
+    bricks.imageFit[i] = fit & 1;
+    bricks.shadow[i] = at(chunk.extras.shadow, n);
+
+    if ((fit >>> DOTTED_FIT_BIT) & 1) {
+      bricks.dashed[i] = DASH_DOTTED;
+    }
+  }
+
+  for (let n = 0; n < chunk.strokeColors.index.length; n++) {
+    bricks.strokeColor[at(chunk.strokeColors.index, n)] = at(chunk.strokeColors.color, n);
+  }
+
+  for (let n = 0; n < chunk.large.index.length; n++) {
+    const i = at(chunk.large.index, n);
+    bricks.width[i] = at(chunk.large.width, n);
+    bricks.height[i] = at(chunk.large.height, n);
+  }
+
+  for (let n = 0; n < chunk.parents.index.length; n++) {
+    const i = at(chunk.parents.index, n);
+    bricks.parent[i] = at(chunk.parents.id, n);
+    const placing = at(chunk.parents.placing, n);
+    bricks.absolute[i] = (placing & PLACING_ABSOLUTE) !== 0 ? 1 : 0;
+    bricks.clip[i] = (placing & PLACING_CLIP) !== 0 ? 1 : 0;
+    bricks.layoutMore[i] = chunk.parents.more[n] ?? '';
+    bricks.hidden[i] = (placing & PLACING_HIDDEN) !== 0 ? 1 : 0;
+    bricks.name[i] = chunk.parents.name[n] ?? '';
+    bricks.styleMore[i] = chunk.parents.style[n] ?? '';
   }
 
   chunkTexts(chunk).forEach((text, i) => {
@@ -1061,14 +1544,15 @@ function steps(value: number, origin: number, index: number): number {
   return Math.min(Math.round(exact), CHUNK_STEPS - 1);
 }
 
-// A width or a height in steps, rounded; throws when not within a brick's limits (a stroke's
-// smallest: the changes hold a box and a free text to their own)
+// A width or a height in steps, rounded, held to a uint16 for a large brick, whose own sizes are
+// listed apart; throws when not within a brick's limits (a stroke's smallest: the changes hold a
+// free text to its own)
 function side(value: number, index: number): number {
   if (!(value >= MIN_STROKE_SIDE && value <= MAX_BRICK_SIDE)) {
     throw new RangeError(`Brick ${String(index)}: a side of ${String(value)} is out of range.`);
   }
 
-  return Math.round(value / CHUNK_STEP);
+  return Math.min(Math.round(value / CHUNK_STEP), CELL_MASK);
 }
 
 // Where the texts' offsets start: after the header, the ids and the four uint16 columns,
@@ -1109,11 +1593,70 @@ function layoutsEnd(layoutsAt: number, layouts: number): number {
   return layoutsAt + 4 + layouts * 8;
 }
 
-// Where a chunk of version 17 ends: its looks' count, their indexes (uint32), their looks (uint16),
-// then two bytes when the looks are odd in number, so the chunk ends on a multiple of 4; they start
-// where the layouts end, already on a multiple of 4
-function looksEnd(looksAt: number, looks: number): number {
-  return Math.ceil((looksAt + 4 + looks * 6) / 4) * 4;
+// Where the looks end: their count, their indexes (uint32), their looks (uint32 from version 19;
+// before, uint16 then two bytes when the looks are odd in number), so they end on a multiple of 4;
+// they start where the layouts end, already on a multiple of 4
+function looksEnd(looksAt: number, looks: number, wide: boolean): number {
+  return wide ? looksAt + 4 + looks * 8 : Math.ceil((looksAt + 4 + looks * 6) / 4) * 4;
+}
+
+// Where a chunk of version 18 ends: its paints' count, their indexes (uint32), their fills and
+// colours (uint8 each), then two bytes when the paints are odd in number, so the chunk ends on a
+// multiple of 4; they start where the looks end, already on a multiple of 4
+function paintsEnd(paintsAt: number, paints: number): number {
+  return Math.ceil((paintsAt + 4 + paints * 6) / 4) * 4;
+}
+
+// Where a chunk of version 21 ends: its extras' count, their indexes (uint32), four uint8 columns
+// and their shadows (uint32), twelve bytes a brick, so it ends on a multiple of 4; they start
+// where the sizes end, already on a multiple of 4
+function extrasEnd(extrasAt: number, extras: number): number {
+  return extrasAt + 4 + extras * 12;
+}
+
+// Where a chunk of version 22 ends: its borders' own colours' count, their indexes (uint32), their
+// colours (uint8), then up to three bytes, so it ends on a multiple of 4; they start where the
+// extras end, already on one
+function strokeColorsEnd(strokeColorsAt: number, strokeColors: number): number {
+  return Math.ceil((strokeColorsAt + 4 + strokeColors * 5) / 4) * 4;
+}
+
+// Where a chunk of version 23 ends: its large bricks' count, then their indexes (uint32), widths and
+// heights (float32); they start where the borders' colours end, already on a multiple of 4
+function largeEnd(largeAt: number, large: number): number {
+  return largeAt + 4 + large * 12;
+}
+
+// Where a chunk of version 24 ends: its children's count, their indexes and their parents' ids
+// (uint32), whether each is absolute (uint8), then up to three bytes, so it ends on a multiple of 4
+function parentsEnd(parentsAt: number, parents: number): number {
+  return Math.ceil((parentsAt + 4 + parents * 9) / 4) * 4;
+}
+
+// Where a chunk of version 24 with layout settings past the packed ones or names ends: after the
+// parents, for each flagged PLACING_MORE, PLACING_NAMED then PLACING_STYLED in their order, the text's length
+// (uint16) and its bytes, then up to three bytes, so it ends on a multiple of 4; the buffer's end and
+// one when it lacks some
+function moresEnd(view: DataView, parentsAt: number, parents: number): number {
+  let end = parentsEnd(parentsAt, parents);
+
+  for (let n = 0; n < parents; n++) {
+    const placing = view.getUint8(parentsAt + 4 + parents * 8 + n);
+
+    for (const bit of [PLACING_MORE, PLACING_NAMED, PLACING_STYLED]) {
+      if ((placing & bit) === 0) {
+        continue;
+      }
+
+      if (end + 2 > view.byteLength) {
+        return view.byteLength + 1;
+      }
+
+      end += 2 + view.getUint16(end, true);
+    }
+  }
+
+  return Math.ceil(end / 4) * 4;
 }
 
 // Where the orders start (version 10): after the points, on the next multiple of 4
@@ -1209,6 +1752,12 @@ function columns(
     insides: insideColumns(buffer, version, orderAt, count, groupLength),
     layouts: layoutColumns(buffer, version, orderAt, count, groupLength),
     looks: lookColumns(buffer, version, orderAt, count, groupLength),
+    paints: paintColumns(buffer, version, orderAt, count, groupLength),
+    sizes: sizeColumns(buffer, version, orderAt, count, groupLength),
+    extras: extraColumns(buffer, version, orderAt, count, groupLength),
+    strokeColors: strokeColorColumns(buffer, version, orderAt, count, groupLength),
+    large: largeColumns(buffer, version, orderAt, count, groupLength),
+    parents: parentColumns(buffer, version, orderAt, count, groupLength),
   };
 }
 
@@ -1268,8 +1817,8 @@ function lookColumns(
   count: number,
   groupLength: number,
 ): ChunkLooks {
-  if (version < CHUNK_VERSION) {
-    return { index: new Uint32Array(0), look: new Uint16Array(0) };
+  if (version < CHUNK_VERSION_BEFORE_PAINTS) {
+    return { index: new Uint32Array(0), look: new Uint32Array(0) };
   }
 
   const tableAt = imageTableAt(orderAt, count, groupLength);
@@ -1281,7 +1830,196 @@ function lookColumns(
 
   return {
     index: new Uint32Array(buffer, looksAt + 4, looks),
-    look: new Uint16Array(buffer, looksAt + 4 + looks * 4, looks),
+    look:
+      version >= CHUNK_VERSION_BEFORE_SIZES
+        ? new Uint32Array(buffer, looksAt + 4 + looks * 4, looks)
+        : Uint32Array.from(new Uint16Array(buffer, looksAt + 4 + looks * 4, looks)),
+  };
+}
+
+// The paints of a chunk of version 18, views on its buffer; none before
+function paintColumns(
+  buffer: ArrayBuffer,
+  version: number,
+  orderAt: number,
+  count: number,
+  groupLength: number,
+): ChunkPaints {
+  if (version < CHUNK_VERSION_BEFORE_WIDE_LOOKS) {
+    return { index: new Uint32Array(0), pair: new Uint8Array(0) };
+  }
+
+  const tableAt = imageTableAt(orderAt, count, groupLength);
+  const view = new DataView(buffer);
+  const insidesAt = insideTableAt(imagesEnd(tableAt, count, view.getUint32(tableAt, true)));
+  const layoutsAt = insidesEnd(insidesAt, view.getUint32(insidesAt, true));
+  const looksAt = layoutsEnd(layoutsAt, view.getUint32(layoutsAt, true));
+  const paintsAt = looksEnd(
+    looksAt,
+    view.getUint32(looksAt, true),
+    version !== CHUNK_VERSION_BEFORE_WIDE_LOOKS,
+  );
+  const paints = view.getUint32(paintsAt, true);
+
+  return {
+    index: new Uint32Array(buffer, paintsAt + 4, paints),
+    pair: new Uint8Array(buffer, paintsAt + 4 + paints * 4, paints * 2),
+  };
+}
+
+// The free sizes of a chunk of version 20, views on its buffer; none before
+function sizeColumns(
+  buffer: ArrayBuffer,
+  version: number,
+  orderAt: number,
+  count: number,
+  groupLength: number,
+): ChunkPaints {
+  if (version < CHUNK_VERSION_BEFORE_EXTRAS) {
+    return { index: new Uint32Array(0), pair: new Uint8Array(0) };
+  }
+
+  const paints = paintColumns(buffer, version, orderAt, count, groupLength);
+  const paintsAt = paints.index.byteOffset - 4;
+  const sizesAt = paintsEnd(paintsAt, paints.index.length);
+  const sizes = new DataView(buffer).getUint32(sizesAt, true);
+
+  return {
+    index: new Uint32Array(buffer, sizesAt + 4, sizes),
+    pair: new Uint8Array(buffer, sizesAt + 4 + sizes * 4, sizes * 2),
+  };
+}
+
+// The extras of a chunk of version 21, views on its buffer; none before
+function extraColumns(
+  buffer: ArrayBuffer,
+  version: number,
+  orderAt: number,
+  count: number,
+  groupLength: number,
+): ChunkExtras {
+  if (version < CHUNK_VERSION_BEFORE_STROKE_COLORS) {
+    return {
+      index: new Uint32Array(0),
+      font: new Uint8Array(0),
+      lineHeight: new Uint8Array(0),
+      sizing: new Uint8Array(0),
+      fit: new Uint8Array(0),
+      shadow: new Uint32Array(0),
+    };
+  }
+
+  const sizes = sizeColumns(buffer, version, orderAt, count, groupLength);
+  const extrasAt = paintsEnd(sizes.index.byteOffset - 4, sizes.index.length);
+  const extras = new DataView(buffer).getUint32(extrasAt, true);
+  const columnAt = extrasAt + 4 + extras * 4;
+
+  return {
+    index: new Uint32Array(buffer, extrasAt + 4, extras),
+    font: new Uint8Array(buffer, columnAt, extras),
+    lineHeight: new Uint8Array(buffer, columnAt + extras, extras),
+    sizing: new Uint8Array(buffer, columnAt + extras * 2, extras),
+    fit: new Uint8Array(buffer, columnAt + extras * 3, extras),
+    shadow: new Uint32Array(buffer, columnAt + extras * 4, extras),
+  };
+}
+
+// The borders' own colours of a chunk of version 22, views on its buffer; none before
+function strokeColorColumns(
+  buffer: ArrayBuffer,
+  version: number,
+  orderAt: number,
+  count: number,
+  groupLength: number,
+): ChunkStrokeColors {
+  if (version < CHUNK_VERSION_BEFORE_LARGE) {
+    return { index: new Uint32Array(0), color: new Uint8Array(0) };
+  }
+
+  const extras = extraColumns(buffer, version, orderAt, count, groupLength);
+  const colorsAt = extrasEnd(extras.index.byteOffset - 4, extras.index.length);
+  const colors = new DataView(buffer).getUint32(colorsAt, true);
+
+  return {
+    index: new Uint32Array(buffer, colorsAt + 4, colors),
+    color: new Uint8Array(buffer, colorsAt + 4 + colors * 4, colors),
+  };
+}
+
+// The large bricks' sizes of a chunk of version 23, views on its buffer; none before
+function largeColumns(
+  buffer: ArrayBuffer,
+  version: number,
+  orderAt: number,
+  count: number,
+  groupLength: number,
+): ChunkLarge {
+  if (version < CHUNK_VERSION_BEFORE_PARENTS) {
+    return { index: new Uint32Array(0), width: new Float32Array(0), height: new Float32Array(0) };
+  }
+
+  const colors = strokeColorColumns(buffer, version, orderAt, count, groupLength);
+  const largeAt = strokeColorsEnd(colors.index.byteOffset - 4, colors.index.length);
+  const large = new DataView(buffer).getUint32(largeAt, true);
+
+  return {
+    index: new Uint32Array(buffer, largeAt + 4, large),
+    width: new Float32Array(buffer, largeAt + 4 + large * 4, large),
+    height: new Float32Array(buffer, largeAt + 4 + large * 8, large),
+  };
+}
+
+// The parents of a chunk of version 24, views on its buffer; none before
+function parentColumns(
+  buffer: ArrayBuffer,
+  version: number,
+  orderAt: number,
+  count: number,
+  groupLength: number,
+): ChunkParents {
+  if (version < CHUNK_VERSION) {
+    return {
+      index: new Uint32Array(0),
+      id: new Uint32Array(0),
+      placing: new Uint8Array(0),
+      more: [],
+      name: [],
+      style: [],
+    };
+  }
+
+  const large = largeColumns(buffer, version, orderAt, count, groupLength);
+  const parentsAt = largeEnd(large.index.byteOffset - 4, large.index.length);
+  const view = new DataView(buffer);
+  const parents = view.getUint32(parentsAt, true);
+  const placing = new Uint8Array(buffer, parentsAt + 4 + parents * 8, parents);
+  const more = new Array<string>(parents).fill('');
+  const name = new Array<string>(parents).fill('');
+  const style = new Array<string>(parents).fill('');
+  let textAt = parentsEnd(parentsAt, parents);
+
+  // Nothing yet while a chunk is being written: its flags are still 0
+  placing.forEach((bits, n) => {
+    for (const [bit, texts] of [
+      [PLACING_MORE, more],
+      [PLACING_NAMED, name],
+      [PLACING_STYLED, style],
+    ] as const) {
+      if ((bits & bit) !== 0) {
+        const from = textAt + 2;
+        textAt = from + view.getUint16(textAt, true);
+        texts[n] = new TextDecoder().decode(new Uint8Array(buffer, from, textAt - from));
+      }
+    }
+  });
+
+  return {
+    index: new Uint32Array(buffer, parentsAt + 4, parents),
+    id: new Uint32Array(buffer, parentsAt + 4 + parents * 4, parents),
+    placing,
+    more,
+    name,
+    style,
   };
 }
 

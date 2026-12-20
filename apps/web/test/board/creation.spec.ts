@@ -9,14 +9,25 @@ import {
   BORDER_NONE,
   BORDER_THIN,
   MAX_BRICK_SIDE,
-  MIN_BRICK_SIDE,
+  MIN_HAND_SIDE,
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
   ORDER_TOP,
   SHAPE_NOTE,
+  SHAPE_RECTANGLE,
   SHAPE_TEXT,
 } from '@applied/contracts/brick';
 import { Creation, newBrick } from '../../src/board/creation.js';
+import {
+  brickStyleOf,
+  DEFAULT_TOOL_SETTINGS,
+  SHAPE_KINDS,
+  shapeToolOf,
+  withSetting,
+} from '../../src/board/tool-settings.js';
+
+// The shape each Shapes tool draws (board-engine.ts)
+const TOOL_SHAPE = { rectangle: SHAPE_RECTANGLE, ellipse: SHAPE_ELLIPSE, diamond: SHAPE_DIAMOND };
 
 const STYLE = {
   fill: 0,
@@ -129,14 +140,14 @@ describe('newBrick', () => {
     });
   });
 
-  it('keeps the sides from 40 to 2 047, grown away from the press', () => {
-    expect(newBrick({ x: 0, y: 0 }, { x: -10, y: 5 }, true)).toMatchObject({
-      x: -MIN_BRICK_SIDE,
+  it('keeps the sides from 8 to 32 000, grown away from the press', () => {
+    expect(newBrick({ x: 0, y: 0 }, { x: -6, y: 5 }, true)).toMatchObject({
+      x: -MIN_HAND_SIDE,
       y: 0,
-      width: MIN_BRICK_SIDE,
-      height: MIN_BRICK_SIDE,
+      width: MIN_HAND_SIDE,
+      height: MIN_HAND_SIDE,
     });
-    expect(newBrick({ x: 0, y: 0 }, { x: 9_000, y: 9_000 }, true)).toMatchObject({
+    expect(newBrick({ x: 0, y: 0 }, { x: 40_000, y: 40_000 }, true)).toMatchObject({
       width: MAX_BRICK_SIDE,
       height: MAX_BRICK_SIDE,
     });
@@ -189,5 +200,84 @@ describe('Creation', () => {
 
     expect(creation.drawing).toBeUndefined();
     expect(creation.release(at(90, 90))).toBeUndefined();
+  });
+});
+
+// The bug where a shape dragged out showed a rectangle until the release: the brick shown during
+// the drag is the one the release creates, for every kind the Shapes bar offers, its fill and line
+describe('the brick shown while dragging', () => {
+  for (const kind of SHAPE_KINDS) {
+    for (const shift of [false, true]) {
+      it(`is the ${kind} the release creates${shift ? ', Shift held' : ''}`, () => {
+        const tool = shapeToolOf(kind);
+        let settings = withSetting(DEFAULT_TOOL_SETTINGS, 'shapes', 'shape', kind);
+        settings = withSetting(settings, 'shapes', 'fill', 3);
+        settings = withSetting(settings, 'shapes', 'line', 'dashed');
+        const creation = new Creation();
+        const to = { ...at(320, 210), shift };
+
+        creation.press({ ...at(100, 50), shift }, TOOL_SHAPE[tool], brickStyleOf(tool, settings));
+        creation.move({ ...at(200, 120), shift });
+        creation.move(to);
+        const shown = creation.drawing;
+
+        expect(shown).toMatchObject({
+          shape: TOOL_SHAPE[tool],
+          fill: 3,
+          border: BORDER_THIN,
+          dashed: true,
+          x: 100,
+          y: 50,
+          width: 220,
+          height: 160,
+        });
+        expect(shown?.look).toBe(brickStyleOf(tool, settings).look);
+        expect(creation.release(to)).toEqual(shown);
+      });
+    }
+  }
+
+  it('is an ellipse with the Ellipse tool, a diamond with the Diamond tool', () => {
+    const creation = new Creation();
+
+    creation.press(at(0, 0), SHAPE_ELLIPSE);
+    creation.move(at(200, 100));
+    expect(creation.drawing?.shape).toBe(SHAPE_ELLIPSE);
+    creation.cancel();
+
+    creation.press(at(0, 0), SHAPE_DIAMOND);
+    creation.move(at(200, 100));
+    expect(creation.drawing?.shape).toBe(SHAPE_DIAMOND);
+  });
+});
+
+describe('a page that snaps to its grid (docs/specs/page-settings.md)', () => {
+  const onGrid = (): Creation => {
+    const creation = new Creation();
+    creation.grid = { step: 16, x: 0, y: 0 };
+    return creation;
+  };
+
+  it('draws from and to its lines, its sides whole steps that are large enough', () => {
+    const creation = onGrid();
+    creation.press(at(101, 99));
+    creation.move(at(205, 110));
+    expect(creation.drawing).toMatchObject({ x: 96, y: 96, width: 112, height: 16 });
+    expect(creation.release(at(3, 20))).toMatchObject({ x: 0, y: 16, width: 96, height: 80 });
+  });
+
+  it('puts a clicked brick’s corner on it', () => {
+    const creation = onGrid();
+    creation.press(at(101, 99));
+    expect(creation.release(at(101, 99))).toMatchObject({ x: 16, y: 64, width: 176, height: 72 });
+  });
+
+  it('is freed by Ctrl, while dragging and at the release (docs/specs/variables-and-prefabs.md, item 5)', () => {
+    const creation = onGrid();
+    const alt = { ctrl: true };
+    creation.press(at(101, 99));
+    creation.move({ ...at(205, 199), ...alt });
+    expect(creation.drawing).toMatchObject({ x: 101, y: 99, width: 104, height: 100 });
+    expect(creation.release({ ...at(205, 199), ...alt })).toMatchObject({ x: 101, width: 104 });
   });
 });

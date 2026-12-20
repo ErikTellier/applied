@@ -3,12 +3,23 @@
 // alone, at any size. Lucide's shapes (path, rect, circle, ellipse, line, polyline) are all turned
 // into paths here, once, rather than on the page. lucide-static carries no categories, so the
 // library's chips are made here from the icons' names and tags, by the words below. Its licence
-// is copied beside the file, which ships with the front. Run by `pnpm icons` after the pinned
-// version changes; the file is committed.
-import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
+// is copied beside the file, which ships with the front. It also makes the other sets
+// (docs/specs/icon-sets.md, icon-sets.mjs): logos.json from the pinned simple-icons, its chips from
+// logo-categories.json, and cloud-<provider>.json from each provider's pack in cloud/<provider>/,
+// the provider's SVGs as fetched. Run by `pnpm icons` after a pinned version or a pack changes;
+// the files are committed.
+import {
+  copyFileSync,
+  existsSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { cloudPackOf, logosOf } from './icon-sets.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -202,3 +213,52 @@ writeFileSync(
 );
 copyFileSync(join(lucide, 'LICENSE'), join(here, '..', 'LICENSE'));
 console.log(`icons.json: ${String(icons.length)} icons of lucide-static ${version}`);
+
+// The logos: every mark of Simple Icons (its module holds their paths, its data file does not),
+// their chips from the map kept in the repo
+const simple = join(dirname(require.resolve('simple-icons/icons.json')), '..');
+const logos = logosOf(
+  Object.values(await import('simple-icons')),
+  JSON.parse(readFileSync(join(here, '..', 'logo-categories.json'), 'utf8')),
+  JSON.parse(readFileSync(join(simple, 'package.json'), 'utf8')).version,
+  readFileSync(join(simple, 'LICENSE.md'), 'utf8'),
+);
+writeFileSync(join(here, '..', 'logos.json'), JSON.stringify(logos));
+console.log(`logos.json: ${String(logos.icons.length)} logos of simple-icons ${logos.version}`);
+
+// The cloud packs: one file a provider whose folder is there, and none for one taken away
+const PROVIDERS = { aws: 'aws', azure: 'azure', gcp: 'gcp', k8s: 'k8s' };
+const cloud = join(here, '..', 'cloud');
+
+for (const [provider, prefix] of Object.entries(PROVIDERS)) {
+  const folder = join(cloud, provider);
+  const out = join(here, '..', `cloud-${provider}.json`);
+
+  if (!existsSync(join(folder, 'meta.json'))) {
+    rmSync(out, { force: true });
+    continue;
+  }
+
+  const pack = cloudPackOf(folder, prefix);
+  writeFileSync(out, JSON.stringify(pack));
+  console.log(`cloud-${provider}.json: ${String(pack.icons.length)} icons, ${pack.version}`);
+}
+
+// A folder of cloud/ that is no provider is a mistake worth saying
+for (const entry of existsSync(cloud) ? readdirSync(cloud) : []) {
+  if (!Object.hasOwn(PROVIDERS, entry)) {
+    console.warn(`cloud/${entry}: not a provider (${Object.keys(PROVIDERS).join(', ')}), left out`);
+  }
+}
+
+// Every icon's name, one a line: the server checks the names the agents give against them
+// (docs/specs/mcp-visual-settings.md) without carrying the sets themselves
+const NAMED = ['icons', 'logos', ...Object.keys(PROVIDERS).map((provider) => `cloud-${provider}`)];
+const names = NAMED.map((set) => join(here, '..', `${set}.json`))
+  .filter((file) => existsSync(file))
+  .flatMap((file) => JSON.parse(readFileSync(file, 'utf8')).icons.map(({ n }) => n));
+writeFileSync(
+  join(here, '..', '..', '..', 'crates', 'applied-server', 'src', 'agents', 'icon-names.txt'),
+  `${[...new Set(names)].sort().join('\n')}\n`,
+);
+console.log(`icon-names.txt: ${String(names.length)} names`);

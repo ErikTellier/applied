@@ -3,9 +3,12 @@
 // margin; a text box minus the bricks over it; the bricks meeting a rectangle; the layer's
 // elements, one a text on the screen with the layout's lines, none for the text open, clipped
 // where a later brick covers them, the layer's transform the view's.
+import { fontOf, SHAPE_FRAME, SHAPE_STROKE, SHAPE_TEXT } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import { CHUNK_SIZE, letteringOf, styleOf } from '@applied/contracts/chunk';
-import { INSTANCE_BYTES, FILL_OFFSET } from '../../src/board/gpu-layout.js';
+import { freeLookOf, NO_LOOK, packFreeLook } from '@applied/contracts/look';
+import { formatStyle } from '@applied/contracts/style-more';
+import { COLOR_OFFSET, INSTANCE_BYTES, FILL_OFFSET } from '../../src/board/gpu-layout.js';
 import { bricksMeeting } from '../../src/board/hit-test.js';
 import {
   HTML_TEXTS_OFF,
@@ -16,6 +19,7 @@ import {
   type TextsFrame,
 } from '../../src/board/html-texts.js';
 import { keyOf, LiveLayer, type BakedChunk } from '../../src/board/live-layer.js';
+import { boardPaints } from '../../src/board/palette-glsl.js';
 import type { Rect } from '../../src/board/rect.js';
 import { layoutText, type Measure } from '../../src/board/text-layout.js';
 
@@ -185,7 +189,7 @@ describe('HtmlTexts', () => {
       viewport: { width: 800, height: 600 },
       source: layer,
       edited: undefined,
-      measure,
+      font: { measure, faces: { loaded: 1, missing: 0 } },
       version: '0',
     };
     const element = (key: string): HTMLDivElement | null =>
@@ -245,6 +249,41 @@ describe('HtmlTexts', () => {
     expect(element(keyOf(3))).not.toBeNull();
   });
 
+  // The ring drawn over a phone's screen, an agent's see-through box, a label, a pencil's circle:
+  // the text under them is seen, as the GPU draws it
+  it('is hidden by no brick over it that shows nothing there, live or baked', () => {
+    const { layer, texts, frame, element } = setUp([[1, 100, 100, 200, 100, 'Dessous']]);
+    const look = packFreeLook({ ...freeLookOf(NO_LOOK), opacity: 0 });
+    const unfilled = { ...fields(90, 90, '', 400, 400), look };
+    const cut = (): boolean => {
+      const text = element(keyOf(1));
+      // Wholly covered, it has no element
+      return text?.style.clipPath !== '' || text.style.maskImage !== '';
+    };
+    const under = (fields: BrickFields, version: string): boolean => {
+      layer.put('n-1', undefined, fields, 0);
+      texts.update({ ...frame, version });
+      return cut();
+    };
+    const shown = { kind: 'colour', color: 3, opacity: 40 } as const;
+    boardPaints.add(200, 0xffffff00);
+
+    expect(under({ ...unfilled, look: NO_LOOK }, '1')).toBe(true);
+    expect(under(unfilled, '2')).toBe(false);
+    expect(under({ ...unfilled, look: NO_LOOK, fill: 200 }, '3')).toBe(false);
+    expect(under({ ...unfilled, look: NO_LOOK, shape: SHAPE_TEXT, text: 'Dessus' }, '4')).toBe(
+      false,
+    );
+    expect(under({ ...unfilled, look: NO_LOOK, shape: SHAPE_STROKE }, '5')).toBe(false);
+    // A picture over that see-through colour hides what is under it
+    expect(under({ ...unfilled, look: NO_LOOK, fill: 200, image: 'a1' }, '8')).toBe(true);
+    // Another of its fills shows: it hides again, unless that one is switched off
+    expect(under({ ...unfilled, styleMore: formatStyle({ fills: [shown] }) }, '6')).toBe(true);
+    expect(
+      under({ ...unfilled, styleMore: formatStyle({ fills: [{ ...shown, hidden: true }] }) }, '7'),
+    ).toBe(false);
+  });
+
   it('follows the view, removes what leaves the screen, and goes back to the GPU', () => {
     const { texts, frame, element } = setUp([[1, 100, 100, 200, 100, 'Un']]);
 
@@ -282,11 +321,118 @@ describe('HtmlTexts', () => {
     expect(element(keyOf(1))?.textContent).toBe('Après');
   });
 
+  // docs/specs/variables-and-prefabs.md, item 37: a scroll edits no brick and moves no view
+  it('follows a frame scrolled in Play, with no brick edited', () => {
+    const { layer, texts, frame, element } = setUp([]);
+    layer.put(
+      keyOf(1),
+      1,
+      { ...fields(0, 0, '', 400, 600), shape: SHAPE_FRAME, clip: true, layoutMore: 'scroll:y' },
+      0,
+    );
+    layer.put(keyOf(2), 2, { ...fields(0, 300, 'Row'), parent: 1 }, 0);
+    texts.update(frame);
+    expect(element(keyOf(2))?.style.transform).toBe('translate(0px, 300px)');
+
+    layer.clips.scroll(keyOf(1), 0, 100);
+    texts.update(frame);
+    expect(element(keyOf(2))?.style.transform).toBe('translate(0px, 200px)');
+
+    layer.clips.unscroll();
+    texts.update(frame);
+    expect(element(keyOf(2))?.style.transform).toBe('translate(0px, 300px)');
+  });
+
+  // docs/specs/typography.md
+  it('writes a text in its font and line height, a baked brick’s from its chunk’s extras', () => {
+    const { layer, texts, frame, element } = setUp([]);
+    layer.addChunk({
+      ...chunk(0, 0, 0, [
+        [1, 100, 100, 200, 100, 'Inter'],
+        [2, 400, 100, 200, 100, 'Serif'],
+      ]),
+      extras: {
+        index: Uint32Array.of(1),
+        font: Uint8Array.of(fontOf(1, 2)),
+        lineHeight: Uint8Array.of(150),
+        sizing: Uint8Array.of(0),
+        fit: Uint8Array.of(0),
+        shadow: Uint32Array.of(0),
+      },
+    });
+    const styleOfKey = (id: number) => element(keyOf(id))?.style;
+
+    texts.update(frame);
+    expect(styleOfKey(1)?.fontFamily).toBe('');
+    expect(styleOfKey(1)?.lineHeight).toBe('20px');
+    expect(styleOfKey(2)?.fontFamily).toContain('Source Serif 4');
+    expect(styleOfKey(2)?.fontWeight).toBe('600');
+    expect(styleOfKey(2)?.lineHeight).toBe('21px');
+
+    // The font alone changed: written again; a live brick's from its fields
+    layer.put(keyOf(1), 1, { ...fields(100, 100, 'Inter'), font: fontOf(3, 1) }, 0);
+    texts.update({ ...frame, version: '1' });
+    expect(styleOfKey(1)?.fontFamily).toContain('Caveat');
+    expect(styleOfKey(1)?.fontWeight).toBe('400');
+  });
+
+  // docs/specs/stroke-colour.md
+  it('writes a text in its own colour, not its border’s, baked or live', () => {
+    const { layer, texts, frame, element } = setUp([]);
+    const baked = chunk(0, 0, 0, [
+      [1, 100, 100, 200, 100, 'Suit'],
+      [2, 400, 100, 200, 100, 'Bordure'],
+    ]);
+    const bytes = new Uint8Array(baked.instances);
+    bytes[COLOR_OFFSET] = 6;
+    bytes[INSTANCE_BYTES + COLOR_OFFSET] = 6;
+    layer.addChunk({ ...baked, textColors: { index: Uint32Array.of(1), color: Uint8Array.of(2) } });
+    const colour = (id: number) => element(keyOf(id))?.style.color;
+
+    texts.update(frame);
+    const red = colour(1);
+    const blue = colour(2);
+    expect(red).not.toBe(blue);
+
+    layer.put(keyOf(1), 1, { ...fields(100, 100, 'Suit'), color: 2, strokeColor: 6 }, 0);
+    texts.update({ ...frame, version: '1' });
+    expect(colour(1)).toBe(blue);
+  });
+
   it('waits for the font, and is removed with the board', () => {
     const { host, texts, frame } = setUp([[1, 100, 100, 200, 100, 'Un']]);
 
-    expect(texts.update({ ...frame, measure: undefined })).toBe('gpu');
+    expect(texts.update({ ...frame, font: undefined })).toBe('gpu');
     texts.destroy();
     expect(host.contains(texts.layer)).toBe(false);
+  });
+
+  it('shows the texts whose face is loaded, the others once theirs is', () => {
+    const { layer, texts, frame, element } = setUp([[1, 100, 100, 200, 100, 'Inter']]);
+    layer.put('c1', undefined, { ...fields(400, 100, 'Serif'), font: fontOf(1, 0) }, 0);
+    const faces = { loaded: 1, missing: 0 };
+    // As the board's font measures: 0 and the face noted while it is not loaded
+    const font = {
+      faces,
+      measure: (text: string, face = 0): number => {
+        if ((faces.loaded & (1 << face)) === 0) {
+          faces.missing |= 1 << face;
+          return 0;
+        }
+
+        return measure(text, face);
+      },
+    };
+
+    texts.update({ ...frame, font });
+    expect(element(keyOf(1))?.textContent).toBe('Inter');
+    expect(element('c1')).toBeNull();
+    expect(texts.count).toBe(1);
+
+    faces.loaded |= 1 << fontOf(1, 0);
+    texts.update({ ...frame, font });
+    expect(element('c1')?.textContent).toBe('Serif');
+    expect(element('c1')?.style.fontFamily).toContain('Source Serif 4');
+    expect(texts.count).toBe(2);
   });
 });

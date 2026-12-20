@@ -195,3 +195,8 @@ Installed once, the app stays current with what `main` releases.
 - No unit test runs `release.mjs` or `pre-push.mjs` (they are outside the packages' tests); their
   functions (`nextVersion`, `writeVersion`, `checksFor`) were tried by hand, and the release's
   dry run on a feature branch refuses as it should.
+- **A project before its update (2026-12-20):** the app converts a project's file as it opens it. A file written by an
+  older app is first copied among the project's versions, listed as "Before the update to x" in Versions…,
+  where it can be looked at, gone back to or deleted. Without room for the copy the project is neither
+  opened nor changed. The copy stays as the older app wrote it: it is read through a copy of its own, so
+  that app can still open it. The migrations run in one transaction: one that fails changes nothing.

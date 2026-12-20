@@ -105,6 +105,25 @@ function setUp(bricks: Record<string, BrickFields>) {
 }
 
 describe('History', () => {
+  // docs/specs/stroke-colour.md
+  it('gives both colours back in one undo, a border that followed following again', () => {
+    const { editor, history, ref } = setUp({
+      '#1': brick({ color: 2 }),
+      '#2': brick({ color: 2, strokeColor: 0 }),
+    });
+
+    history.apply([
+      { op: 'update', id: 1, fields: { color: 6, strokeColor: 2 } },
+      { op: 'update', id: 2, fields: { color: 6, strokeColor: null } },
+    ]);
+    editor.apply(history.undo(ref)?.changes ?? []);
+    expect(editor.bricks.get('#1')).toMatchObject({ color: 2, strokeColor: null });
+    expect(editor.bricks.get('#2')).toMatchObject({ color: 2, strokeColor: 0 });
+    editor.apply(history.redo(ref)?.changes ?? []);
+    expect(editor.bricks.get('#1')).toMatchObject({ color: 6, strokeColor: 2 });
+    expect(editor.bricks.get('#2')).toMatchObject({ color: 6, strokeColor: null });
+  });
+
   it('keeps a step from its first change to its last, and drops one that changed nothing', () => {
     const { editor, history, ref } = setUp({ '#1': brick(), '#2': brick({ x: 200 }) });
 
@@ -292,5 +311,33 @@ describe('History, per page', () => {
     expect(history.redo(ref)).toEqual({ changes: [], keys: [] });
     expect(done).toEqual(['undo', 'redo']);
     expect(history.undoCount).toBe(1);
+  });
+
+  it('keeps a step that leaves the page in the history of the page it shows', () => {
+    // A page made from page 1 is undone on it: its undo shows page 1 again, where Ctrl+Y must find
+    // the step; redone, it shows the page made again, where Ctrl+Z undoes it once more
+    const { history, ref } = setUp({});
+    history.usePage('1');
+    history.usePage('2');
+    history.record({
+      undo: () => {
+        history.usePage('1');
+      },
+      redo: () => {
+        history.usePage('2');
+      },
+    });
+
+    history.undo(ref);
+    expect(history.redoCount).toBe(1);
+    expect(history.undoCount).toBe(0);
+    history.redo(ref);
+    expect(history.undoCount).toBe(1);
+    expect(history.redoCount).toBe(0);
+
+    // Page 1 keeps nothing of it once redone
+    history.usePage('1');
+    expect(history.redoCount).toBe(0);
+    expect(history.undoCount).toBe(0);
   });
 });

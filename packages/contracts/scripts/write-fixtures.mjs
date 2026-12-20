@@ -2,22 +2,64 @@
 // case, the input and what the TypeScript contracts give for it (a chunk's or an arrows
 // snapshot's bytes, a batch of changes or a title checked, or the error's message). The
 // TypeScript tests (test/fixtures.spec.ts) and the Rust ones (crates/applied-contracts/tests)
-// check both sides against them, so neither drifts. Run after `pnpm build` of this package, when a
-// format changes on purpose: `pnpm --filter @applied/contracts fixtures`.
+// check both sides against them, so neither drifts. Run when a format changes on purpose:
+// `pnpm --filter @applied/contracts fixtures`, which builds the package first, as this reads its
+// dist. A case is added here, never in the files: test/write-fixtures.spec.ts fails when they hold
+// one this script would drop.
 import { Buffer } from 'node:buffer';
 import { writeFileSync } from 'node:fs';
-import { URL } from 'node:url';
+import process from 'node:process';
+import { fileURLToPath, pathToFileURL, URL } from 'node:url';
+import * as prettier from 'prettier';
 import { encodeArrows } from '../dist/board.arrow.js';
-import { allocateBricks } from '../dist/board.brick.js';
+import {
+  allocateBricks,
+  borderOfWidth,
+  fontOf,
+  hasStrokeColor,
+  NO_STROKE_COLOR,
+  packShadow,
+  sizingOf,
+  textOfSize,
+} from '../dist/board.brick.js';
 import { parseChanges } from '../dist/board.change.js';
 import { encodeChunk } from '../dist/board.chunk.js';
 import { foldText } from '../dist/board.fold.js';
 import { arrangeGraph } from '../dist/board.graph.js';
-import { packLayout, placeChildren, readingOrder, slotAt } from '../dist/board.layout.js';
-import { anchorOn, lookDistance, outline, packLook } from '../dist/board.look.js';
-import { parseLines, richPlain, writeLines } from '../dist/board.rich-text.js';
+import { formatMore, isLayoutMore, parseMore, PINS, pinSide } from '../dist/board.layout-more.js';
+import {
+  flowOf,
+  packLayout,
+  placeChildren,
+  readingOrder,
+  hiddenPlaces,
+  hiddenSlots,
+  sizesOf,
+  slotAt,
+  storedSizes,
+  unpackLayout,
+  withSpacing,
+} from '../dist/board.layout.js';
+import {
+  anchorOn,
+  FIGURE_ARROW,
+  FIGURE_CALLOUT,
+  FIGURE_CLOUD,
+  FIGURE_CROSS,
+  FIGURE_CYLINDER,
+  FIGURE_DOCUMENT,
+  FIGURE_STAR,
+  FIGURE_TRIANGLE,
+  lookDistance,
+  outline,
+  packFreeLook,
+  packLook,
+} from '../dist/board.look.js';
+import { parseLines, richPlain, writeLines, writeRun } from '../dist/board.rich-text.js';
 import { encodeStroke } from '../dist/board.stroke.js';
+import { formatStyle, isStyleMore, parseStyle } from '../dist/board.style-more.js';
 import { parseTitle } from '../dist/board.title.js';
+import { FACES } from './faces.mjs';
 
 const FIXTURES = new URL('../fixtures/', import.meta.url);
 const base64 = (bytes) => Buffer.from(bytes).toString('base64');
@@ -35,6 +77,12 @@ function random(seed) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
+
+// A look with every setting (docs/specs/inspector-looks.md)
+const LONGEST_STYLE =
+  'fills:l,90,0,12,100,40,254,60,100,13,0;-r,0,1,100,100,2,100;p,80;c,3,50 corners:24,0,2000,8 ' +
+  'sides:tb flip:hv crop:0,1000,800 opacity:0 effects:d,-64,63,64,-32,12,35;-i,0,1,0,64,1,45;l,8;b,64 ' +
+  'spacing:-10 case:title valign:bottom lines:20';
 
 const TEXTS = ['', 'Requête', 'Clé 🔑 à part', 'a'.repeat(500), 'é'.repeat(500), 'Deux\nlignes'];
 
@@ -68,6 +116,14 @@ function chunkCase(
   layouts = false,
   looks = false,
   rich = false,
+  paints = false,
+  extras = false,
+  outlined = false,
+  large = false,
+  held = false,
+  more = false,
+  layered = false,
+  styled = false,
 ) {
   const next = random(seed);
   const size = 32768;
@@ -96,6 +152,17 @@ function chunkCase(
     id: 1 + i * 7,
   }));
 
+  // One brick in three in a board's colour, as its fill, its colour or both
+  // (docs/specs/free-values.md)
+  rows.forEach((row, i) => {
+    if (paints && i % 3 === 0) {
+      row.fill = 8 + ((i * 37) % 247);
+    }
+
+    if (paints && i % 6 === 3) {
+      row.color = 254 - (i % 5);
+    }
+  });
   rows.forEach((row, i) => {
     if (strokes > 0 && i % strokes === 0) {
       Object.assign(row, {
@@ -128,13 +195,19 @@ function chunkCase(
       });
     }
   });
-  // One brick in three turned, never a frame (docs/specs/rotation.md)
+  // With `insides`, every frame a page card (docs/specs/page-cards-tile.md)
+  rows.forEach((row) => {
+    if (insides && row.shape === 5) {
+      row.shape = 9;
+    }
+  });
+  // One brick in three turned, never a frame nor a card (docs/specs/rotation.md)
   rows.forEach((row, i) => {
-    row.angle = row.shape !== 5 && i % 3 === 2 ? (i * 977) % 65_536 : 0;
+    row.angle = row.shape !== 5 && row.shape !== 9 && i % 3 === 2 ? (i * 977) % 65_536 : 0;
     // One brick in five locked (docs/specs/lock.md)
     row.locked = i % 5 === 4 ? 1 : 0;
-    // Its inside, a float32's scale (docs/specs/insides.md)
-    row.inside = insides && row.shape === 5 ? 1 + ((i * 7919) % 2_000_000_000) : 0;
+    // A card's inside, a float32's scale (docs/specs/insides.md)
+    row.inside = row.shape === 9 ? 1 + ((i * 7919) % 2_000_000_000) : 0;
     row.insideScale = row.inside === 0 ? 1 : Math.fround(1 / (1 + (i % 9)));
     row.layout =
       layouts && row.shape === 5 && i % 2 === 0
@@ -149,9 +222,92 @@ function chunkCase(
     // Its look, drawn from its place rather than the generator, so the other cases keep theirs
     row.look = !looks || i % 2 === 1 ? 0 : lookOf(row.shape, i);
 
+    // A border of its own width on a brick in four of those that have one (docs/specs/free-values.md),
+    // in the case of looks alone so the other cases keep their rows
+    if (looks && row.border !== 0 && i % 4 === 1) {
+      Object.assign(row, borderOfWidth(1 + ((i * 7) % 24)));
+    }
+
+    // A text of its own size on a brick in three, likewise (docs/specs/free-values.md)
+    if (looks && i % 3 === 2) {
+      Object.assign(row, textOfSize(8 + ((i * 13) % 121)));
+    }
+
     // The rich flag, written only in the case of rich texts so the other cases keep their rows
     if (rich) {
       row.rich = row.shape <= 5 && i % 2 === 0 ? 1 : 0;
+    }
+
+    // The POCs' values (docs/specs/figma-like-pocs.md), in their case alone: a font, a line
+    // height, a shadow and a sizing on some bricks, a dotted border, a picture filling a
+    // rectangle or an ellipse, contained in one of two
+    if (extras) {
+      row.font = i % 3 === 0 ? fontOf(i % 4, (i >> 2) % 4) : 0;
+      row.lineHeight = i % 4 === 1 ? 100 + ((i * 7) % 101) : 0;
+      row.shadow =
+        i % 5 === 2
+          ? packShadow({
+              x: (i % 128) - 64,
+              y: 63 - (i % 128),
+              blur: i % 65,
+              color: (i * 11) % 255,
+            })
+          : 0;
+      row.sizing = i % 6 === 3 ? sizingOf(i % 3, (i >> 1) % 3) : 0;
+      row.dashed = i % 7 === 4 ? 2 : row.dashed;
+
+      if ((row.shape === 0 || row.shape === 1) && i % 4 === 3) {
+        row.image = 'f'.repeat(62) + ['01', '02'][i % 2];
+        row.imageAverage = 0x445566;
+        row.imageFit = (i >> 2) % 2;
+      }
+    }
+
+    // A border's colour of its own (docs/specs/stroke-colour.md), in its case alone: Ink, a
+    // theme's or a board's colour, on two in three of the bricks that may have one
+    if (outlined && i % 3 !== 1 && hasStrokeColor(row.shape)) {
+      row.strokeColor = [0, 5, 8, 254][i % 4];
+    }
+
+    // Sides past the uint16's 2 047 units, to the largest, some thin the other way, and texts of
+    // sizes past 128 (docs/specs/layouts-without-limits.md), in their case alone
+    if (large && i % 2 === 0) {
+      row.width = [32_000, 2047.5, 1, 9000.03125][(i / 2) % 4];
+      row.height = [1, 12_345.678, 32_000, 2048][(i / 2) % 4];
+      row.textSize = 7;
+      row.textPx = [129, 224, 160, 0][(i / 2) % 4];
+    }
+
+    // Children of a frame, in their case alone, one in three absolute
+    // (docs/specs/layouts-without-limits.md, step 2)
+    if (held && i % 2 === 1) {
+      row.parent = [8, 4_000_000_000][(i >> 1) % 2];
+      row.absolute = i % 3 === 0 ? 1 : 0;
+    }
+
+    // Frames that clip, held by another or not (step 3)
+    if (held && i % 5 === 0) {
+      row.clip = 1;
+    }
+
+    // Layouts' settings past the packed ones (step 4), in their case alone
+    if (more && i % 3 !== 0) {
+      row.layoutMore = ['wrap:1 gap:600', 'align:2', 'pad:1,2,3,4 tracks:240,s,h'][(i >> 1) % 3];
+    }
+
+    // Bricks hidden and bricks named (docs/specs/layers-and-modes.md), in their case alone, some in
+    // a frame and some not
+    if (layered && i % 3 === 0) {
+      row.hidden = 1;
+    }
+
+    if (layered && i % 4 !== 1) {
+      row.name = ['Buy button', 'Écran d’accueil', '🚀 Launch', 'x'.repeat(200)][(i >> 2) % 4];
+    }
+
+    // Looks that say more than their columns (docs/specs/inspector-looks.md), in their case alone
+    if (styled && i % 3 !== 2) {
+      row.styleMore = [LONGEST_STYLE, 'opacity:40', 'sides:b spacing:6 case:upper'][(i >> 1) % 3];
     }
   });
   // In drawing order: by order, then by id
@@ -180,12 +336,32 @@ function chunkCase(
       'insideScale',
       'layout',
       'look',
+      'borderWidth',
+      'textPx',
     ]) {
       bricks[key][i] = row[key];
     }
 
+    for (const key of [
+      'font',
+      'lineHeight',
+      'shadow',
+      'sizing',
+      'imageFit',
+      'parent',
+      'absolute',
+      'clip',
+      'hidden',
+    ]) {
+      bricks[key][i] = row[key] ?? 0;
+    }
+
+    bricks.strokeColor[i] = row.strokeColor ?? NO_STROKE_COLOR;
     bricks.image[i] = row.image;
     bricks.rich[i] = row.rich ?? 0;
+    bricks.layoutMore[i] = row.layoutMore ?? '';
+    bricks.name[i] = row.name ?? '';
+    bricks.styleMore[i] = row.styleMore ?? '';
 
     bricks.text[i] = row.text;
     bricks.points[i] = Buffer.from(row.points, 'base64');
@@ -207,6 +383,16 @@ function chunkCase(
 // A look the shape may have, from a brick's place (docs/specs/shape-settings.md): a rectangle's
 // corners, slant, points and opacity; another filled shape's opacity; none for the others
 function lookOf(shape, i) {
+  if (shape === 0 && i % 3 === 2) {
+    // Free values (docs/specs/free-values.md)
+    return packFreeLook({
+      radius: (i * 7) % 65,
+      slant: ((i * 11) % 81) - 40,
+      points: (i * 13) % 51,
+      opacity: 20 + ((i * 17) % 81),
+    });
+  }
+
   if (shape === 0) {
     return packLook({ corners: i % 4, slant: (i >> 2) % 5, points: (i >> 1) % 4, opacity: i % 3 });
   }
@@ -222,7 +408,7 @@ const chunks = [
   chunkCase('many bricks far away', 7, 5, 200, 3),
   chunkCase('strokes among bricks', 2, -2, 30, 4, 3),
   // In an inside's region, past 2^30, where a float32 no longer holds the step
-  chunkCase('frames with insides in a region', 32_800, 65_600, 40, 5, 0, true),
+  chunkCase('cards with insides in a region', 32_800, 65_600, 40, 5, 0, true),
   // Frames with layouts among bricks (docs/specs/container-layout.md)
   chunkCase('frames with layouts', 1, 3, 60, 6, 0, false, true),
   // Rectangles with corners, slants and points, filled shapes seen through
@@ -230,6 +416,121 @@ const chunks = [
   chunkCase('bricks with looks', -2, 4, 50, 7, 0, false, false, true),
   // Rich texts among strokes and images: the style's bit 3 (docs/specs/rich-text.md)
   chunkCase('rich texts', 3, -4, 40, 8, 5, false, false, false, true),
+  // Bricks painted in a board's own colours among the theme's (docs/specs/free-values.md)
+  chunkCase('board colours', 1, 1, 30, 9, 0, false, false, false, false, true),
+  // Fonts, line heights, shadows, sizings, dotted borders and pictures filling boxes
+  // (docs/specs/figma-like-pocs.md)
+  chunkCase('bricks with extras', -1, 2, 60, 10, 0, false, false, false, false, false, true),
+  // Borders of a colour of their own (docs/specs/stroke-colour.md)
+  chunkCase(
+    'borders of their own colour',
+    2,
+    1,
+    40,
+    11,
+    0,
+    false,
+    false,
+    false,
+    false,
+    true,
+    false,
+    true,
+  ),
+  // Large bricks among usual ones (docs/specs/layouts-without-limits.md)
+  chunkCase(
+    'large bricks',
+    -1,
+    -2,
+    20,
+    12,
+    0,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+  ),
+  // Children of frames (docs/specs/layouts-without-limits.md, step 2)
+  chunkCase(
+    'children of frames',
+    2,
+    2,
+    25,
+    13,
+    0,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+  ),
+  chunkCase(
+    "layouts' settings past the packed ones",
+    2,
+    2,
+    25,
+    13,
+    0,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    true,
+  ),
+  // Bricks hidden and named, among children and layouts' settings (docs/specs/layers-and-modes.md)
+  chunkCase(
+    'layers',
+    2,
+    3,
+    25,
+    14,
+    0,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    true,
+    true,
+  ),
+  // Looks that say more than their columns, among the rest (docs/specs/inspector-looks.md)
+  chunkCase(
+    'looks past the columns',
+    3,
+    3,
+    25,
+    15,
+    0,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    true,
+    true,
+    true,
+  ),
 ];
 
 // The labels the arrows' cases draw from: none, short, accented, wrapped, beyond the BMP
@@ -258,11 +559,44 @@ function arrowsCase(name, count, seed, origin = 0) {
     text: LABELS[i % LABELS.length],
     textSize: i % 4,
     labelAt: Math.round(next() * 1000) / 1000,
-    color: (i * 3) % 8,
+    // The theme's colours, and every sixth arrow one of the board's own (docs/specs/free-values.md)
+    color: i % 6 === 5 ? 8 + ((i * 37) % 247) : (i * 3) % 8,
     groups: i % 3 === 1 ? [7 + i, 2_147_483_647 - i].slice(0, 1 + (i % 2)) : [],
     locked: i % 4 === 3,
   }));
   const ids = arrows.map((_, i) => 3 + i * 2);
+
+  // The POCs' values (docs/specs/figma-like-pocs.md): a line of its own width, a label of its
+  // own size and line height, dots, on some arrows
+  arrows.forEach((arrow, i) => {
+    if (i % 4 === 2) {
+      arrow.lineWidth = 1 + ((i * 5) % 24);
+      arrow.textPx = 8 + ((i * 9) % 121);
+    }
+
+    if (i % 6 === 1) {
+      arrow.lineHeight = 100 + ((i * 3) % 101);
+    }
+
+    if (i % 5 === 3) {
+      arrow.dashed = true;
+      arrow.dotted = true;
+    }
+
+    // A place among the bricks (docs/specs/layouts-without-limits.md, step 2)
+    if (i % 4 === 0) {
+      arrow.order = (i * 104_729) % 4_194_304;
+    }
+
+    // Hidden and named arrows (docs/specs/layers-and-modes.md)
+    if (i % 8 === 3) {
+      arrow.hidden = true;
+    }
+
+    if (i % 8 === 3 || i % 8 === 6) {
+      arrow.name = ['To the server', 'Réponse ✓'][(i >> 3) % 2];
+    }
+  });
 
   // Free anchors (docs/specs/free-anchors.md): some starts on the arrow before, some free ends
   // carried by an anchored start
@@ -321,7 +655,7 @@ const bodies = [
     changes: [
       { op: 'create', ref: 'a', brick },
       { op: 'create', ref: 'e', brick: { ...brick, shape: 1 } },
-      { op: 'update', id: 7, fields: { width: 2047, text: '' } },
+      { op: 'update', id: 7, fields: { width: 32_000, text: '' } },
       { op: 'update', id: 9, fields: { shape: 1 } },
       { op: 'create', ref: 'n', brick: { ...brick, shape: 2, handSized: true } },
       { op: 'update', id: 10, fields: { handSized: true, width: 300 } },
@@ -458,14 +792,16 @@ const bodies = [
     ],
   },
   update({ height: 2048 }),
+  update({ height: 32_001 }),
+  update({ height: 0.5 }),
   update({ fill: 8 }),
   update({ border: 1.5 }),
   update({ x: 2 ** 18 }),
   update({ x: -(2 ** 18) }),
   update({ x: '12' }),
-  update({ text: 'a'.repeat(501) }),
-  update({ text: 'é'.repeat(500) }),
-  update({ text: '🔑'.repeat(251) }),
+  update({ text: 'a'.repeat(5001) }),
+  update({ text: 'é'.repeat(5000) }),
+  update({ text: '🔑'.repeat(2501) }),
   update({ colour: 1 }),
   update({}),
   update({ dashed: 1 }),
@@ -521,11 +857,13 @@ const bodies = [
       {
         op: 'create',
         ref: 'a',
-        brick: { ...brick, shape: 5, fill: 0, inside: 3, insideScale: 0.1 },
+        brick: { ...brick, shape: 9, fill: 0, inside: 3, insideScale: 0.1 },
       },
     ],
   },
   { changes: [{ op: 'create', ref: 'a', brick: { ...brick, inside: 3 } }] },
+  { changes: [{ op: 'create', ref: 'a', brick: { ...brick, shape: 5, fill: 0, inside: 3 } }] },
+  { changes: [{ op: 'create', ref: 'a', brick: { ...brick, shape: 9, fill: 0 } }] },
   update({ inside: 2 ** 31 - 1, insideScale: 1 / 256 }),
   update({ inside: 2 ** 31 }),
   update({ inside: 1.5 }),
@@ -575,10 +913,201 @@ const bodies = [
     ],
   },
   update({ look: 1 << 9 }),
+  update({ look: packFreeLook({ radius: 20, slant: -25, points: 10, opacity: 70 }) }),
+  update({ look: (0x8000_0000 | 65) >>> 0 }),
+  update({ look: (0x8000_0000 | (81 << 7)) >>> 0 }),
+  update({ look: (0x8000_0000 | (51 << 14)) >>> 0 }),
+  update({ look: (0x8000_0000 | (1 << 27)) >>> 0 }),
   update({ look: 5 << 2 }),
   update({ look: 4 << 2 }),
   update({ look: -1 }),
   update({ look: 1.5 }),
+  // Free border widths (docs/specs/free-values.md): half units up to 24, a stroke still has none
+  update({ borderWidth: 4 }),
+  update({ borderWidth: 3 }),
+  update({ border: 2, borderWidth: 0 }),
+  update({ borderWidth: 25 }),
+  update({ borderWidth: 1.5 }),
+  update({ textPx: 20 }),
+  update({ textPx: 24 }),
+  update({ textSize: 3, textPx: 0 }),
+  update({ textSize: 2 }),
+  update({ textPx: 7 }),
+  update({ textPx: 129 }),
+  update({ textPx: 224 }),
+  update({ textPx: 225 }),
+  { changes: [{ op: 'create', ref: 'a', brick: { ...stroke, borderWidth: 4 } }] },
+  // The POCs' values (docs/specs/figma-like-pocs.md): stored as given, checked to their ranges
+  update({ font: 0b1110, lineHeight: 140, sizing: 0b1001, imageFit: 1 }),
+  update({ font: 16 }),
+  update({ lineHeight: 99 }),
+  update({ lineHeight: 201 }),
+  update({ lineHeight: 0 }),
+  update({ shadow: packShadow({ x: -64, y: 63, blur: 64, color: 254 }) }),
+  update({ shadow: packShadow({ x: 0, y: 0, blur: 65, color: 0 }) }),
+  update({ shadow: packShadow({ x: 0, y: 4, blur: 8, color: 255 }) }),
+  update({ shadow: -1 }),
+  update({ shadow: 2 ** 32 }),
+  update({ sizing: 3 }),
+  update({ sizing: 2 << 2 }),
+  update({ sizing: 16 }),
+  update({ imageFit: 2 }),
+  // A border's own colour (docs/specs/stroke-colour.md): Ink is one, null gives the border back to
+  // the brick's colour, the page's preview is none; a brick with one colour has none
+  update({ strokeColor: 0 }),
+  update({ strokeColor: 254 }),
+  update({ strokeColor: null }),
+  update({ strokeColor: 255 }),
+  update({ strokeColor: 1.5 }),
+  update({ strokeColor: '3' }),
+  update({ color: 3, strokeColor: null }),
+  {
+    changes: [
+      { op: 'create', ref: 'a', brick: { ...brick, color: 2, strokeColor: 0 } },
+      { op: 'create', ref: 'b', brick: { ...brick, strokeColor: null } },
+      { op: 'create', ref: 'n', brick: { ...brick, shape: 2, strokeColor: 9 } },
+      {
+        op: 'create',
+        ref: 'f',
+        brick: { ...brick, shape: 5, width: 800, height: 600, strokeColor: 7 },
+      },
+    ],
+  },
+  {
+    changes: [
+      {
+        op: 'create',
+        ref: 't',
+        brick: {
+          ...brick,
+          shape: 4,
+          fill: 0,
+          border: 0,
+          width: 160,
+          height: 25,
+          strokeColor: 1,
+        },
+      },
+    ],
+  },
+  { changes: [{ op: 'create', ref: 's', brick: { ...stroke, strokeColor: 1 } }] },
+  // A frame's children (docs/specs/layouts-without-limits.md, step 2): the frame by its id or by its
+  // reference in the batch, null for none, a flag for one its layout leaves where it is; an arrow's
+  // place among the bricks, null for over them all
+  update({ parent: 12 }),
+  update({ parent: 'f', absolute: true }),
+  update({ parent: null, absolute: false }),
+  update({ parent: 0 }),
+  update({ parent: '' }),
+  update({ absolute: 1 }),
+  update({ clip: true }),
+  update({ clip: 1 }),
+  // A layout's settings past its number (step 4)
+  update({ layoutMore: 'pad:8,0,8,0 wrap:1 tracks:240,s,h gap:600' }),
+  update({ layoutMore: '' }),
+  update({ layoutMore: 'gap:8 wrap:1' }),
+  update({ layoutMore: 8 }),
+  // An object hidden and one named (docs/specs/layers-and-modes.md)
+  update({ hidden: true, name: 'Buy button' }),
+  update({ hidden: false, name: '' }),
+  update({ hidden: 1 }),
+  // A look past the other fields (docs/specs/inspector-looks.md)
+  update({ styleMore: LONGEST_STYLE }),
+  update({ styleMore: '' }),
+  update({ styleMore: 'sides:b corners:8,8,0,0' }),
+  update({ styleMore: null }),
+  update({ name: 8 }),
+  update({ name: 'Two\nlines' }),
+  update({ name: 'é'.repeat(200) }),
+  update({ name: 'é'.repeat(201) }),
+  {
+    changes: [
+      {
+        op: 'create',
+        ref: 'f',
+        brick: { ...brick, shape: 5, width: 800, height: 600, name: 'Screen' },
+      },
+    ],
+  },
+  {
+    changes: [
+      { op: 'create', ref: 'a', brick: { ...brick, hidden: true, name: 'Button' } },
+      { op: 'create', ref: 'b', brick: { ...brick, hidden: false, name: '' } },
+      { op: 'create', kind: 'arrow', ref: 'r', arrow: { ...arrow, hidden: true, name: 'Reply' } },
+      { op: 'create', kind: 'arrow', ref: 's', arrow: { ...arrow, hidden: false, name: '' } },
+      { op: 'update', kind: 'arrow', id: 3, fields: { hidden: true, name: 'Reply' } },
+    ],
+  },
+  { changes: [{ op: 'update', kind: 'arrow', id: 3, fields: { name: null } }] },
+  { changes: [{ op: 'update', kind: 'arrow', id: 3, fields: { hidden: 'no' } }] },
+  {
+    changes: [
+      {
+        op: 'create',
+        ref: 'f',
+        brick: { ...brick, shape: 5, width: 800, height: 600, clip: true, layoutMore: 'wrap:1' },
+      },
+      {
+        op: 'create',
+        ref: 'a',
+        brick: { ...brick, clip: false, layoutMore: '', parent: 'f', absolute: true },
+      },
+      { op: 'create', ref: 'b', brick: { ...brick, parent: null, absolute: false } },
+      { op: 'create', kind: 'arrow', ref: 'r', arrow: { ...arrow, order: 7 } },
+      { op: 'create', kind: 'arrow', ref: 's', arrow: { ...arrow, order: null } },
+      { op: 'update', kind: 'arrow', id: 3, fields: { order: null } },
+      { op: 'update', kind: 'arrow', id: 3, fields: { order: 4_194_303 } },
+    ],
+  },
+  { changes: [{ op: 'update', kind: 'arrow', id: 3, fields: { order: 4_194_304 } }] },
+  update({ dotted: true }),
+  update({ dashed: false }),
+  update({ dotted: 1 }),
+  update({ layout: (0x8000_0000 | 1 | (12 << 15) | (20 << 23)) >>> 0 }),
+  update({ layout: (0x8000_0000 | 3 | (255 << 15) | (255 << 23) | (10 << 7)) >>> 0 }),
+  update({ layout: (0x8000_0000 | 1 | (1 << 2)) >>> 0 }),
+  update({ layout: (0x8000_0000 | 0) >>> 0 }),
+  {
+    changes: [
+      {
+        op: 'create',
+        ref: 'a',
+        brick: { ...brick, image: 'ab'.repeat(32), imageFit: 1, dashed: true, dotted: true },
+      },
+      { op: 'create', ref: 'e', brick: { ...brick, shape: 1, image: 'cd'.repeat(32) } },
+      {
+        op: 'create',
+        ref: 'f',
+        brick: { ...brick, shape: 5, width: 800, height: 600, sizing: 0b0101, font: 7 },
+      },
+      {
+        op: 'create',
+        kind: 'arrow',
+        ref: 'r',
+        arrow: { ...arrow, lineWidth: 5, textPx: 14, lineHeight: 150, dotted: true },
+      },
+      { op: 'update', kind: 'arrow', id: 3, fields: { lineWidth: 0, dashed: true } },
+      { op: 'update', kind: 'arrow', id: 3, fields: { textPx: 128, dotted: false } },
+    ],
+  },
+  { changes: [{ op: 'create', ref: 'd', brick: { ...brick, shape: 3, image: 'ab'.repeat(32) } }] },
+  { changes: [{ op: 'create', ref: 'd', brick: { ...brick, shape: 5, imageFit: 1 } }] },
+  // A picture fills a box's shapes alone (docs/specs/shadow-and-image-fill.md): not a note
+  {
+    changes: [
+      {
+        op: 'create',
+        ref: 'd',
+        brick: { ...brick, shape: 3, image: 'ab'.repeat(32), imageFit: 1 },
+      },
+    ],
+  },
+  { changes: [{ op: 'create', ref: 'n', brick: { ...brick, shape: 2, image: 'ab'.repeat(32) } }] },
+  { changes: [{ op: 'create', ref: 'n', brick: { ...brick, shape: 2, imageFit: 1 } }] },
+  { changes: [{ op: 'create', kind: 'arrow', ref: 'r', arrow: { ...arrow, lineWidth: 25 } }] },
+  { changes: [{ op: 'create', kind: 'arrow', ref: 'r', arrow: { ...arrow, textPx: 7 } }] },
+  { changes: [{ op: 'create', kind: 'arrow', ref: 'r', arrow: { ...arrow, lineHeight: 50 } }] },
+  { changes: [{ op: 'create', kind: 'arrow', ref: 'r', arrow: { ...arrow, dotted: 'yes' } }] },
   // Rich texts (docs/specs/rich-text.md): any brick with a text may be rich, a stroke may not;
   // the flag is a boolean
   {
@@ -782,6 +1311,422 @@ layoutCases.push(
     ]),
   },
 );
+
+// Free gaps and paddings, in board units (docs/specs/figma-like-pocs.md)
+for (const [name, layout] of [
+  [
+    'a free column, gap 12, padding 20',
+    { mode: 1, gap: 12, padding: 20, columns: 2, children: 0, free: true },
+  ],
+  [
+    'a free row, gap 5, padding 0, start',
+    { mode: 2, gap: 5, padding: 0, columns: 2, children: 1, free: true },
+  ],
+  [
+    'a free grid of 2, gap 255, padding 255',
+    { mode: 3, gap: 255, padding: 255, columns: 2, children: 2, free: true },
+  ],
+]) {
+  const frame = { x: -12.3, y: 7.7, width: 260.5, height: 180 };
+  layoutCases.push({
+    name,
+    frame,
+    layout: packLayout(layout),
+    children: rows,
+    placed: placeChildren(frame, layout, rows),
+  });
+}
+
+// Frames and children sized per axis (docs/specs/frame-sizing.md): each case's frame and children
+// hold the sizing and the handSized a brick stores for their sizes, none for one never set
+const [FIXED, HUG, FILL] = [0, 1, 2];
+const sizedAs = (box, width, height, least) => ({
+  ...box,
+  ...storedSizes({ width, height }),
+  ...(least === undefined ? {} : { least: { width: least, height: least } }),
+});
+const column = (gap, padding, children) => ({
+  mode: 1,
+  gap,
+  padding,
+  columns: 2,
+  children,
+  free: true,
+});
+const row = (gap, padding, children) => ({ ...column(gap, padding, children), mode: 2 });
+const grid = (gap, padding, children) => ({ ...column(gap, padding, children), mode: 3 });
+const card = [child(0, 0, 120, 28, 0), child(0, 40, 200, 60, 0), child(0, 110, 90, 40, 1)];
+const buttons = [
+  sizedAs(child(10, 10, 84, 40, 1), HUG, HUG),
+  sizedAs(child(100, 10, 60, 40, 1), FILL, HUG),
+];
+for (const [name, frame, layout, children] of [
+  [
+    'use case 1: a card, Column, gap 12, padding 20, width Fixed, height Hug',
+    sizedAs({ x: 40, y: 60, width: 320, height: 100 }, FIXED, HUG),
+    column(12, 20, 0),
+    card.map((one) => sizedAs(one, FILL, HUG)),
+  ],
+  [
+    'use case 2: a button row, width Fixed, Cancel hugs and Pay fills',
+    sizedAs({ x: 0, y: 0, width: 320, height: 60 }, FIXED, HUG),
+    row(8, 10, 2),
+    buttons,
+  ],
+  [
+    'use case 3: a column, a divider fills the width, the texts hug theirs at the start',
+    sizedAs({ x: 0, y: 0, width: 300, height: 90 }, FIXED, HUG),
+    column(8, 16, 1),
+    [
+      sizedAs(child(0, 0, 70, 20, 0), HUG, HUG),
+      sizedAs(child(0, 30, 40, 8, 0), FILL, FIXED),
+      sizedAs(child(0, 60, 130, 20, 0), HUG, HUG),
+    ],
+  ],
+  [
+    'use case 3 in a frame never sized, the divider alone set',
+    { x: 0, y: 0, width: 300, height: 90 },
+    column(8, 16, 1),
+    [
+      child(0, 0, 70, 20, 0),
+      sizedAs(child(0, 30, 40, 8, 0), FILL, FIXED),
+      child(0, 60, 130, 20, 0),
+    ],
+  ],
+  [
+    'a row shared between three that fill, gap 0 and borders',
+    sizedAs({ x: 0.5, y: 0, width: 333.3, height: 80 }, FIXED, FIXED),
+    row(0, 0, 0),
+    [
+      sizedAs(child(0, 0, 50, 40), FILL, FILL),
+      sizedAs(child(50, 0, 60, 40), FILL, FIXED),
+      sizedAs(child(110, 0, 70, 40, 3), FILL, FILL),
+    ],
+  ],
+  [
+    'a column of a fixed height shared between two that fill and one fixed',
+    sizedAs({ x: 0, y: 0, width: 200, height: 400 }, FIXED, FIXED),
+    column(10, 12, 3),
+    [
+      sizedAs(child(0, 0, 90, 50), HUG, FILL),
+      sizedAs(child(0, 60, 80, 70), FIXED, FIXED),
+      sizedAs(child(0, 140, 60, 50), FILL, FILL),
+    ],
+  ],
+  [
+    'least sides: the one under its own takes it, the others share the rest',
+    sizedAs({ x: 0, y: 0, width: 260, height: 60 }, FIXED, FIXED),
+    row(10, 10, 0),
+    [
+      sizedAs(child(0, 0, 50, 40), FILL, FILL, 120),
+      sizedAs(child(60, 0, 50, 40), FILL, FILL, 8),
+      sizedAs(child(120, 0, 50, 40), FILL, FILL, 40),
+    ],
+  ],
+  [
+    'a fixed frame shorter than its children grows to hold them',
+    sizedAs({ x: 0, y: 0, width: 200, height: 60 }, FIXED, FIXED),
+    column(8, 8, 1),
+    card,
+  ],
+  [
+    'a fixed frame longer than its children keeps its length',
+    sizedAs({ x: 0, y: 0, width: 200, height: 500 }, FIXED, FIXED),
+    column(8, 8, 0),
+    card,
+  ],
+  [
+    'hug across: as wide as the widest, one that fills as wide as it',
+    sizedAs({ x: 0, y: 0, width: 700, height: 60 }, HUG, HUG),
+    column(8, 20, 2),
+    [card[0], sizedAs(card[1], FIXED, FIXED), sizedAs(child(0, 110, 600, 40, 1), FILL, FIXED)],
+  ],
+  [
+    'hug across, every child filling: the widest of them',
+    sizedAs({ x: 0, y: 0, width: 90, height: 60 }, HUG, HUG),
+    row(8, 20, 0),
+    card.map((one) => sizedAs(one, FIXED, FILL)),
+  ],
+  [
+    'a child that fills along a frame that hugs keeps its length',
+    { x: 0, y: 0, width: 300, height: 60 },
+    row(8, 8, 0),
+    [card[0], sizedAs(card[1], FILL, FILL)],
+  ],
+  [
+    'a padding larger than the frame, a child that fills at its least side',
+    sizedAs({ x: 0, y: 0, width: 100, height: 60 }, FIXED, HUG),
+    column(0, 255, 0),
+    [sizedAs(card[0], FILL, FIXED, 8)],
+  ],
+  [
+    'a grid: its width Fixed whatever is set, one child across its cell and one down its row',
+    sizedAs({ x: 0, y: 0, width: 320, height: 60 }, HUG, HUG),
+    grid(12, 16, 1),
+    [sizedAs(card[0], FILL, FILL), card[1], sizedAs(card[2], FIXED, FILL)],
+  ],
+  [
+    'a grid of a fixed height',
+    sizedAs({ x: 0, y: 0, width: 320, height: 400 }, FIXED, FIXED),
+    grid(12, 16, 0),
+    card,
+  ],
+]) {
+  const placed = children.map((one) => ({ ...one, sizes: sizesOf(one.sizing, one.handSized) }));
+  const { x, y, width, height, ...sizing } = frame;
+  layoutCases.push({
+    name,
+    frame: { x, y, width, height },
+    layout: packLayout(layout),
+    ...sizing,
+    children,
+    placed: placeChildren(frame, layout, placed, sizesOf(frame.sizing, frame.handSized)),
+  });
+}
+// What a layout says past its number (docs/specs/layouts-without-limits.md, step 4): `more` is the
+// text a brick holds, '' for none
+const chips = Array.from({ length: 14 }, (_, i) => child(0, 0, 60 + ((i * 37) % 50), 28, 1));
+const withMore = (one, more) => ({ ...one, more });
+for (const [name, frame, layout, more, children] of [
+  [
+    'paddings by side and a gap past the packed ones',
+    { x: 10, y: 20, width: 400, height: 100 },
+    column(0, 0, 1),
+    { gap: 600, padding: [1200, 24, 0, 48] },
+    card,
+  ],
+  [
+    'use case 7: fourteen chips in a row that wraps, 320 wide',
+    sizedAs({ x: 0, y: 0, width: 320, height: 60 }, FIXED, HUG),
+    row(8, 16, 0),
+    { wrap: true },
+    chips,
+  ],
+  [
+    'a row that wraps, never sized, lines 24 apart, the lines packed in the middle',
+    { x: 0, y: 0, width: 320, height: 60 },
+    row(8, 16, 1),
+    { wrap: true, lineGap: 24, justify: 1 },
+    chips,
+  ],
+  [
+    'a row that wraps at gap 0: the borders overlap both ways',
+    sizedAs({ x: 0, y: 0, width: 320, height: 60 }, FIXED, HUG),
+    row(0, 16, 0),
+    { wrap: true },
+    chips,
+  ],
+  [
+    'a row that wraps in a frame taller than its lines, at the end, one filling its line',
+    sizedAs({ x: 0, y: 0, width: 320, height: 400 }, FIXED, FIXED),
+    row(8, 16, 2),
+    { wrap: true },
+    chips.map((one, i) => (i === 5 ? sizedAs(one, FILL, FILL, 40) : one)),
+  ],
+  [
+    'a row that wraps and hugs up to its largest width',
+    sizedAs({ x: 0, y: 0, width: 900, height: 60 }, HUG, HUG),
+    row(8, 16, 0),
+    { wrap: true, maxWidth: 400 },
+    chips,
+  ],
+  [
+    'a column that wraps: the next column',
+    sizedAs({ x: 0, y: 0, width: 60, height: 130 }, HUG, FIXED),
+    column(8, 16, 0),
+    { wrap: true, justify: 2 },
+    chips,
+  ],
+  [
+    'space between, a row wider than its children',
+    sizedAs({ x: 0, y: 0, width: 500.3, height: 60 }, FIXED, HUG),
+    row(8, 12, 1),
+    { justify: 3 },
+    card,
+  ],
+  [
+    'space between a child alone stays at the start',
+    sizedAs({ x: 0, y: 0, width: 500, height: 60 }, FIXED, HUG),
+    row(8, 12, 1),
+    { justify: 3 },
+    card.slice(0, 1),
+  ],
+  [
+    'packed at the end of a column held by its least height',
+    sizedAs({ x: 0, y: 0, width: 300, height: 60 }, FIXED, HUG),
+    column(8, 12, 1),
+    { justify: 2, minHeight: 600 },
+    card,
+  ],
+  [
+    'a frame narrower than its children at its largest width: they go past its edge',
+    sizedAs({ x: 0, y: 0, width: 300, height: 60 }, HUG, HUG),
+    row(8, 12, 0),
+    { maxWidth: 150, maxHeight: 40 },
+    card,
+  ],
+  [
+    'each child aligned apart',
+    sizedAs({ x: 0, y: 0, width: 300, height: 60 }, FIXED, HUG),
+    column(8, 12, 0),
+    {},
+    [
+      withMore(sizedAs(card[0], FIXED, FIXED), 'align:2'),
+      withMore(sizedAs(card[1], FIXED, FIXED), 'align:3'),
+      withMore(sizedAs(card[2], FILL, FIXED), 'align:4'),
+      withMore(card[0], 'align:3'),
+    ],
+  ],
+  [
+    'a child aligned apart in a frame that stretches its children',
+    { x: 0, y: 0, width: 300, height: 60 },
+    column(8, 12, 3),
+    {},
+    [card[0], withMore(card[1], 'align:2')],
+  ],
+  [
+    'shares held by their largest and their least, the others taking the rest',
+    sizedAs({ x: 0, y: 0, width: 600, height: 60 }, FIXED, FIXED),
+    row(10, 10, 0),
+    {},
+    [
+      withMore(sizedAs(card[0], FILL, FILL), 'maxw:50'),
+      withMore(sizedAs(card[1], FILL, FILL), 'minw:300'),
+      sizedAs(card[2], FILL, FILL),
+      withMore(sizedAs(card[0], FILL, FILL), 'maxw:400 maxh:20'),
+    ],
+  ],
+  [
+    'every share held by its largest',
+    sizedAs({ x: 0, y: 0, width: 600, height: 60 }, FIXED, FIXED),
+    row(10, 10, 0),
+    { justify: 2 },
+    card.map((one) => withMore(sizedAs(one, FILL, HUG), 'maxw:50')),
+  ],
+  [
+    'a least larger than the largest wins',
+    { x: 0, y: 0, width: 300, height: 60 },
+    column(8, 12, 0),
+    {},
+    [withMore(card[0], 'minw:200 maxw:100')],
+  ],
+  [
+    'a grid of twenty columns',
+    { x: 0, y: 0, width: 2000, height: 60 },
+    grid(4, 8, 3),
+    { columns: 20, lineGap: 30 },
+    Array.from({ length: 45 }, (_, i) => card[i % 3]),
+  ],
+  [
+    'a grid with a fixed column, a shared one and one that hugs',
+    { x: 0, y: 0, width: 600, height: 60 },
+    { ...grid(12, 16, 3), columns: 3 },
+    { tracks: [240, 0, -1] },
+    [...card, ...card],
+  ],
+  [
+    'a grid whose columns need more than its width',
+    { x: 0, y: 0, width: 300, height: 60 },
+    { ...grid(12, 16, 0), columns: 3 },
+    { tracks: [240, 0, 240] },
+    [...card, ...card],
+  ],
+  [
+    'a grid with children over several columns and rows',
+    { x: 0, y: 0, width: 600, height: 60 },
+    { ...grid(12, 16, 3), columns: 3 },
+    {},
+    [
+      withMore(card[0], 'spanc:2 spanr:2'),
+      card[1],
+      card[2],
+      withMore(card[1], 'spanc:3'),
+      withMore(sizedAs(card[2], FILL, FILL), 'spanr:3'),
+      withMore(card[0], 'spanc:2'),
+      withMore(card[0], 'spanc:9'),
+    ],
+  ],
+  [
+    'a grid with a lone tall child over two rows, gap 0',
+    { x: 0, y: 0, width: 600, height: 60 },
+    grid(0, 16, 0),
+    {},
+    [withMore(child(0, 0, 80, 300, 2), 'spanr:2'), child(0, 0, 80, 40, 2), child(0, 0, 80, 40, 2)],
+  ],
+]) {
+  const placed = children.map((one) => ({
+    ...one,
+    sizes: sizesOf(one.sizing, one.handSized),
+    more: parseMore(one.more),
+  }));
+  const { x, y, width, height, ...sizing } = frame;
+  layoutCases.push({
+    name,
+    frame: { x, y, width, height },
+    layout: packLayout(layout),
+    ...sizing,
+    more: formatMore(more),
+    children,
+    placed: placeChildren(
+      frame,
+      layout,
+      placed,
+      sizesOf(frame.sizing, frame.handSized),
+      parseMore(formatMore(more)),
+    ),
+  });
+}
+
+// Texts of settings, each with whether it is one
+const layoutMores = [
+  'spanr:2 pins:end,start',
+  'pins:start,scaled',
+  'pins:both,centre',
+  'pins:start,start',
+  'pins:end',
+  'pins:end,center',
+  'pins:end,end gap:600',
+  '',
+  'pad:24,24,12,24 wrap:1 tracks:240,s,h gap:600 lines:0 justify:3 cols:100',
+  'align:4 minw:1 maxw:32000 minh:20 maxh:40 spanc:2 spanr:100',
+  'tracks:s,h',
+  'tracks:h,s',
+  'tracks:s',
+  'wrap:0',
+  'gap:8 wrap:1',
+  'wrap:1 wrap:1',
+  'gap:08',
+  'gap:2001',
+  'gap:-1',
+  'gap:1.5',
+  'gap:',
+  'gap',
+  'pad:1,2,3',
+  'pad:1,2,3,2001',
+  'justify:0',
+  'justify:4',
+  'cols:101',
+  'align:5',
+  'minw:0',
+  'maxw:32001',
+  'spanc:1',
+  'color:3',
+  ' gap:8',
+  'gap:8 ',
+  'gap:8  lines:8',
+  // How a frame scrolls in Play, from where, and what stays (docs/specs/variables-and-prefabs.md)
+  'scroll:y',
+  'scroll:xy sx:40 sy:1200',
+  'pins:end,start scroll:x stay:fixed',
+  'stay:sticky',
+  'stay:sticky scroll:y',
+  'sy:0',
+  'sy:32001',
+  'scroll:z',
+  'stay:pinned',
+  'sy:20 sx:10',
+].map((text) => ({ text, valid: isLayoutMore(text) }));
+
 const boxes = [
   { id: 4, x: 200, y: 10, width: 80, height: 40 },
   { id: 2, x: 10, y: 12, width: 80, height: 40 },
@@ -798,7 +1743,100 @@ const slots = [1, 2, 3].flatMap((mode) =>
     [400, 400],
   ].map(([x, y]) => ({ mode, x, y, children: boxes, slot: slotAt(mode, boxes, x, y) })),
 );
-const layouts = { places: layoutCases, orders, slots };
+// The same on several lines: the orders read from where each case above placed its children, and the
+// slots in a row and a column that wrap
+for (const one of layoutCases.filter(({ more }) => more !== undefined)) {
+  const layout = unpackLayout(one.layout);
+  const flow = flowOf(
+    layout,
+    parseMore(one.more),
+    one.children.map(({ border, more }) => ({ border, more: parseMore(more) })),
+  );
+  const placed = one.placed.children.map((box, i) => ({ id: i + 1, ...box })).reverse();
+  orders.push({
+    mode: layout.mode,
+    flow,
+    boxes: placed,
+    order: readingOrder(layout.mode, placed, flow),
+  });
+}
+// Hidden children (docs/specs/layers-and-modes.md): where the layout keeps them among those shown,
+// and the slots read back from there; then one read where it lay before it was hidden
+const hiddenFrame = { x: 0, y: 0, width: 400, height: 400 };
+const inColumn = [0, 48, 96].map((y) => ({ x: 8, y, width: 100, height: 40 }));
+const inRow = [0, 110, 220].map((x, i) => ({ x, y: i * 4, width: 100, height: 40 - i * 8 }));
+const hiddens = [
+  ...[
+    [1, inColumn, [0, 0, 2, 3, 3]],
+    [2, inRow, [1, 1, 1, 2, 3]],
+    [3, [...inRow, ...inRow.map((box) => ({ ...box, y: box.y + 60 }))], [0, 3, 3, 4, 6]],
+    [1, [], [0, 0]],
+  ].map(([mode, shown, slots]) => ({
+    mode,
+    shown,
+    hidden: hiddenPlaces(mode, slots, shown, hiddenFrame),
+    places: slots,
+  })),
+  {
+    mode: 1,
+    shown: inColumn,
+    hidden: [
+      { x: 8, y: 300 },
+      { x: 8, y: 47 },
+      { x: 60, y: 90 },
+    ],
+  },
+  { mode: 2, shown: inRow, hidden: [{ x: 109, y: 0 }] },
+].map((one) => ({
+  ...one,
+  frame: hiddenFrame,
+  slots: hiddenSlots(one.mode, one.shown, one.hidden).map(({ index, slot }) => [index, slot]),
+}));
+// A layout's gap, padding and columns set, one after the other on the same layout
+let spaced = { layout: unpackLayout(packLayout(column(0, 0, 2))), more: parseMore('align:2') };
+const spacings = [
+  { gap: 8 },
+  { gap: 24, padding: 16 },
+  { padding: { top: 8, right: 16, bottom: 8, left: 16 } },
+  { gap: 600 },
+  { padding: { top: 300, right: 300, bottom: 300, left: 300 } },
+  { gap: 12.4, padding: 9_000 },
+  { padding: 24 },
+  { gap: 32 },
+  { columns: 40 },
+  { columns: 1 },
+  { columns: 7 },
+].map((spacing) => {
+  const from = { layout: packLayout(spaced.layout), more: formatMore(spaced.more) };
+  spaced = withSpacing(spaced.layout, spaced.more, spacing);
+  const { padding } = spacing;
+  const sides =
+    typeof padding === 'number'
+      ? [padding, padding, padding, padding]
+      : padding && [padding.top, padding.right, padding.bottom, padding.left];
+  return {
+    ...from,
+    spacing: { ...spacing, ...(sides ? { padding: sides } : {}) },
+    spaced: { layout: packLayout(spaced.layout), more: formatMore(spaced.more) },
+  };
+});
+
+// A child's place along one axis of its frame, made another size, for each pin
+// (docs/specs/inspector-looks.md, item 18)
+const pins = PINS.flatMap((pin) =>
+  [
+    { at: 40, side: 100, was: 400, now: 600 },
+    { at: 40, side: 100, was: 400, now: 100 },
+    { at: 40, side: 100, was: 400, now: 600, own: 80 },
+    { at: -20.5, side: 33, was: 321, now: 1024, most: 120 },
+    { at: 250, side: 150, was: 400, now: 300, least: 60 },
+  ].map((one) => {
+    const { at, side, was, now, own, least = 1, most = 32_000 } = one;
+    const placed = pinSide(pin, at, side, was, now, { own, least, most });
+    return { pin, at, side, was, now, own, least, most, gives: [placed.at, placed.side] };
+  }),
+);
+const layouts = { places: layoutCases, orders, slots, hiddens, mores: layoutMores, spacings, pins };
 
 // The graph layouts' cases (docs/specs/auto-layout.md): a frame, its layout, its children's boxes
 // in their reading order and the links between them, and what arrangeGraph gives
@@ -919,7 +1957,14 @@ const graphCases = [
     nodes.slice(0, 5),
     [graphLink(0, 1), graphLink(1, 2), graphLink(2, 3), graphLink(3, 4), graphLink(2, 0)],
   ],
-].map(([name, layout, children, links]) => {
+  [
+    'a tree with its own gap, its paddings by side and a least width',
+    graph(4, 0, 2, 0),
+    nodes,
+    tree,
+    'pad:300,40,0,20 gap:400 minw:3000',
+  ],
+].map(([name, layout, children, links, more]) => {
   const frame = { x: -40.4, y: 120.6, width: 300, height: 200 };
   return {
     name,
@@ -927,7 +1972,8 @@ const graphCases = [
     layout: packLayout(layout),
     children,
     links,
-    placed: arrangeGraph(frame, layout, children, links),
+    ...(more === undefined ? {} : { more }),
+    placed: arrangeGraph(frame, layout, children, links, parseMore(more)),
   };
 });
 
@@ -935,6 +1981,47 @@ const graphCases = [
 // signed distance to it from a handful of points, and each side's anchor moved onto it
 const look = (fields) => packLook({ corners: 0, slant: 0, points: 0, opacity: 0, ...fields });
 const unit = { x: 100, y: 200, width: 200, height: 100 };
+
+// A figure's look (docs/specs/more-shapes.md), and the points its distance is taken from: the
+// centre, then places each kind of outline turns at, from the box's corner
+const figure = (kind, radius) =>
+  packFreeLook({ radius, slant: 0, points: 0, opacity: 100, figure: kind });
+const triangleProbes = (w, h) => [
+  [w / 2, h / 2],
+  [w / 2, -5],
+  [2, 2],
+  [w / 2, h - 1],
+  [w * 0.9, h * 0.3],
+  [w + 3, h + 3],
+];
+const starProbes = (w, h) => [
+  [w / 2, h / 2],
+  [w / 2, 3],
+  [3, 3],
+  [w * 0.2, h * 0.3],
+  [w / 2, h - 2],
+  [w * 0.9, h * 0.35],
+  [w + 3, h + 3],
+];
+const crossProbes = (w, h) => [
+  [w / 2, h / 2],
+  [w / 2, 2],
+  [3, 3],
+  [w / 4, h / 4],
+  [2, h / 2],
+  [w / 3 + 1, h / 3 + 1],
+  [w + 3, h + 3],
+];
+const figureProbes = (w, h) => [
+  [w / 2, h / 2],
+  [w / 2, 2],
+  [2, 2],
+  [w - 2, h - 2],
+  [w * 0.15, h - 1],
+  [w / 2, h - 1],
+  [w + 3, h / 2],
+];
+
 const lookCases = [
   ['a plain rectangle', unit, look({})],
   ['square corners', unit, look({ corners: 1 })],
@@ -965,6 +2052,28 @@ const lookCases = [
     { x: 7.75, y: -300, width: 40, height: 1200 },
     look({ slant: 2, points: 1 }),
   ],
+  // Free values (docs/specs/free-values.md)
+  ['free: corners of 12', unit, packFreeLook({ radius: 12, slant: 0, points: 0, opacity: 100 })],
+  [
+    'free: square, a slant of −10 %',
+    unit,
+    packFreeLook({ radius: 0, slant: -10, points: 0, opacity: 100 }),
+  ],
+  [
+    'free: points of 20 %, corners of 3',
+    unit,
+    packFreeLook({ radius: 3, slant: 0, points: 20, opacity: 100 }),
+  ],
+  [
+    'free: a slant of 40 % and points of 50 %, a pill',
+    unit,
+    packFreeLook({ radius: 64, slant: 40, points: 50, opacity: 35 }),
+  ],
+  [
+    'free: a wide box, corners of 63, a slant of −37 %',
+    { x: -12.5, y: 4.25, width: 900, height: 60 },
+    packFreeLook({ radius: 63, slant: -37, points: 7, opacity: 100 }),
+  ],
   // A radius at the inradius shrinks the polygon to a segment, whose ends rounding once dropped:
   // the pill the page drew too narrow (200 × 56), its neighbours that were right, one the shader's
   // float32 lost whole (220 × 56), and a narrow parallelogram the float64 outline lost
@@ -977,9 +2086,119 @@ const lookCases = [
     { x: 100000.1, y: 7.7, width: 4, height: 56 },
     look({ slant: 1 }),
   ],
-].map(([name, box, packed]) => {
+  // The figures (docs/specs/more-shapes.md)
+  [
+    'a triangle, corners of 8',
+    { x: 100, y: 200, width: 200, height: 100 },
+    figure(FIGURE_TRIANGLE, 8),
+    triangleProbes,
+  ],
+  [
+    'a triangle, square corners',
+    { x: 0, y: 0, width: 120, height: 120 },
+    figure(FIGURE_TRIANGLE, 0),
+    triangleProbes,
+  ],
+  [
+    'a triangle, corners of 40, held to its inradius',
+    { x: -50, y: 10, width: 80, height: 160 },
+    figure(FIGURE_TRIANGLE, 40),
+    triangleProbes,
+  ],
+  [
+    'a star, corners of 8',
+    { x: 100, y: 200, width: 200, height: 190 },
+    figure(FIGURE_STAR, 8),
+    starProbes,
+  ],
+  [
+    'a star, square corners',
+    { x: 0, y: 0, width: 120, height: 120 },
+    figure(FIGURE_STAR, 0),
+    starProbes,
+  ],
+  [
+    'a wide star, a pill held to a quarter of its height',
+    { x: -50, y: 10, width: 300, height: 100 },
+    figure(FIGURE_STAR, 64),
+    starProbes,
+  ],
+  [
+    'a cross, corners of 8',
+    { x: 100, y: 200, width: 180, height: 180 },
+    figure(FIGURE_CROSS, 8),
+    crossProbes,
+  ],
+  [
+    'a cross, square corners',
+    { x: 0, y: 0, width: 240, height: 120 },
+    figure(FIGURE_CROSS, 0),
+    crossProbes,
+  ],
+  [
+    'a tall cross, a pill held to a sixth of its width',
+    { x: -50, y: 10, width: 90, height: 300 },
+    figure(FIGURE_CROSS, 64),
+    crossProbes,
+  ],
+  [
+    'an arrow, corners of 8',
+    { x: 100, y: 200, width: 240, height: 120 },
+    figure(FIGURE_ARROW, 8),
+    figureProbes,
+  ],
+  [
+    'a short arrow, its head held to 45 % of its width',
+    { x: 0, y: 0, width: 80, height: 160 },
+    figure(FIGURE_ARROW, 0),
+    figureProbes,
+  ],
+  [
+    'a callout, corners of 8',
+    { x: 100, y: 200, width: 200, height: 120 },
+    figure(FIGURE_CALLOUT, 8),
+    figureProbes,
+  ],
+  [
+    'a callout, a pill held to a sixth of its height',
+    { x: -40, y: 20, width: 300, height: 90 },
+    figure(FIGURE_CALLOUT, 64),
+    figureProbes,
+  ],
+  [
+    'a document, its corners never rounded',
+    { x: 100, y: 200, width: 200, height: 120 },
+    figure(FIGURE_DOCUMENT, 8),
+    figureProbes,
+  ],
+  [
+    'a tall document',
+    { x: 0, y: 0, width: 120, height: 240 },
+    figure(FIGURE_DOCUMENT, 0),
+    figureProbes,
+  ],
+  [
+    'a cylinder',
+    { x: 100, y: 200, width: 160, height: 200 },
+    figure(FIGURE_CYLINDER, 8),
+    figureProbes,
+  ],
+  [
+    'a wide cylinder, its ends a quarter of its width',
+    { x: 0, y: 0, width: 80, height: 400 },
+    figure(FIGURE_CYLINDER, 0),
+    figureProbes,
+  ],
+  ['a cloud', { x: 100, y: 200, width: 240, height: 160 }, figure(FIGURE_CLOUD, 8), figureProbes],
+  [
+    'a narrow cloud',
+    { x: -60, y: 30, width: 100, height: 200 },
+    figure(FIGURE_CLOUD, 0),
+    figureProbes,
+  ],
+].map(([name, box, packed, probesOf]) => {
   const { x, y, width: w, height: h } = box;
-  const probes = [
+  const probes = probesOf?.(w, h).map(([px, py]) => ({ x: x + px, y: y + py })) ?? [
     { x: x + w / 2, y: y + h / 2 },
     { x: x - 10, y: y + h / 2 },
     { x: x + w + 3, y: y - 3 },
@@ -1011,7 +2230,16 @@ const lookCases = [
 // that do not read back as themselves (a marker typed in a plain line's text, a style on an empty
 // text, a divider's text), with the text they write and the lines that text reads as
 const NL = String.fromCharCode(10);
-const plain = (text) => ({ kind: 0, bold: false, italic: false, mono: false, text });
+const plain = (text) => ({
+  kind: 0,
+  bold: false,
+  underline: false,
+  strike: false,
+  italic: false,
+  mono: false,
+  text,
+});
+const aRun = { id: 4096 * 4096 * 3 + 5, set: '\u{E100}\u{E150}\u{E120}Q\u{E101}', text: 'a_b = 2' };
 const richTexts = [
   ['an empty text', ''],
   ['a plain line', 'Order service'],
@@ -1026,6 +2254,14 @@ const richTexts = [
   ['bold', '**Total**'],
   ['italic', '_pay()_'],
   ['mono', '`total: Money`'],
+  ['underlined', '__Total__'],
+  ['struck through', '~~12 €~~'],
+  ['underlined and italic', '___x___'],
+  ['every style', '- **__~~_`all`_~~__**'],
+  ['underlined inside struck through is not read as underlined', '~~__x__~~'],
+  ['an italic line that starts with an underscore', '__x_'],
+  ['four and five underscores', `____${NL}_____`],
+  ['four tildes', '~~~~'],
   ['bold italic', '**_note_**'],
   ['italic mono', '_`pay()`_'],
   ['bold italic mono', '**_`all`_**'],
@@ -1050,6 +2286,27 @@ const richTexts = [
     ),
   ],
   ['a note with bullets', ['**Next steps**', '- `deploy`', '- ask _Ana_', '- 🔑 keys'].join(NL)],
+  // A block that calculates (docs/specs/formulas.md): its name, its formula, its result, and tones
+  [
+    'a block that calculates',
+    [
+      '\u{E001}Cable machines',
+      '\u{E002}= ceil(\u{E012}Cables\u{E010} / 180 per min)',
+      '\u{E003}3 \u{E011}machines\u{E010}',
+    ].join(NL),
+  ],
+  // A formula set as on paper (docs/specs/formulas-for-people.md): its places, then its text
+  [
+    'a formula set',
+    ['\u{E004}\u{E100}\u{E150}\u{E120}Q\u{E101}\u{E005}Q = 2', '\u{E003}2'].join(NL),
+  ],
+  ['a formula without its places', '\u{E004}Q = 2'],
+  // Formulas among the words (the same spec, item 35)
+  ['a formula among the words', `so ${writeRun(aRun)}, then ${writeRun({ ...aRun, id: 0 })}`],
+  ['a formula in a bold bullet', `- **${writeRun(aRun)}**`],
+  ['a formula that is not whole', `so ${writeRun(aRun).slice(0, -1)}`],
+  ['a block named as a wrapper is', ['\u{E001}_x_', '\u{E003}'].join(NL)],
+  ["a block's marker inside a line", 'a\u{E001}b'],
 ].map(([name, text]) => ({
   name,
   text,
@@ -1062,17 +2319,82 @@ const unstable = [
   ['a dash and a space in a plain line', [plain('- not a bullet')]],
   ['a plain line of three dashes', [plain('---')]],
   ['bold on an empty text', [{ ...plain(''), bold: true }]],
-  [
-    'a divider with a text and a face',
-    [{ kind: 3, bold: true, italic: false, mono: false, text: 'x' }],
-  ],
+  ['a divider with a text and a face', [{ ...plain('x'), kind: 3, bold: true }]],
   ['bold on a text wrapped in underscores', [{ ...plain('_x_'), bold: true }]],
 ].map(([name, lines]) => {
   const written = writeLines(lines);
   return { name, lines, written, reads: parseLines(written) };
 });
 
-for (const [name, cases] of Object.entries({
+// Texts of looks past the columns (docs/specs/inspector-looks.md), each with whether it is one, and
+// as it is written again once read ('' for one refused)
+const styleCases = [
+  '',
+  LONGEST_STYLE,
+  'fills:c,0,100',
+  'fills:r,50,0,0,50,254,100',
+  'fills:l,359,0,1,100,10,1,100,20,1,100,30,1,100,40,1,100,100,1,100',
+  'effects:l,0',
+  'corners:0,0,0,0',
+  'sides:trb',
+  'crop:500,500,101',
+  'lines:1',
+  // Refused: out of its range, out of order, twice, of no meaning, or not as it is written
+  'fills:',
+  'fills:c,255,100',
+  'fills:c,1,101',
+  'fills:c,1',
+  'fills:x,1,100',
+  'fills:l,360,0,1,100,100,2,100',
+  'fills:l,90,0,1,100',
+  'fills:l,90,60,1,100,40,2,100',
+  'fills:l,90,0,1,100,10,1,100,20,1,100,30,1,100,40,1,100,50,1,100,60,1,100',
+  'fills:l,90,0,1,100,100,2',
+  'fills:p,100;p,50',
+  'fills:c,1,1;c,1,1;c,1,1;c,1,1;c,1,1',
+  'fills:--c,1,100',
+  'corners:8',
+  'corners:8,8,8,2001',
+  'corners:8,8,8,-1',
+  'corners:8,8,8,-0',
+  'sides:trbl',
+  'sides:rt',
+  'sides:tt',
+  'sides:x',
+  'sides:',
+  'flip:vh',
+  'crop:500,500,100',
+  'crop:0,0,99',
+  'crop:0,1001,100',
+  'opacity:100',
+  'opacity:040',
+  'effects:d,-65,0,0,0,1,100',
+  'effects:d,0,0,0,65,1,100',
+  'effects:i,0,0,65,0,1,100',
+  'effects:l,4;l,5',
+  'effects:b,4;-b,5',
+  'spacing:0',
+  'spacing:-11',
+  'spacing:51',
+  'spacing:1.5',
+  'case:UPPER',
+  'valign:center',
+  'lines:0',
+  'lines:21',
+  'opacity:40 opacity:40',
+  'opacity:40 corners:8,8,0,0',
+  'opacity:40  lines:2',
+  ' opacity:40',
+  'toString:1',
+  'opacity',
+].map((text) => ({ text, valid: isStyleMore(text), written: formatStyle(parseStyle(text)) }));
+
+/**
+ * FIXTURE_CASES
+ *
+ * Usage:  the cases of each fixture, by its file's name, as the contracts give them now.
+ */
+export const FIXTURE_CASES = {
   chunks,
   arrows,
   changes,
@@ -1082,6 +2404,19 @@ for (const [name, cases] of Object.entries({
   'graph-layouts': graphCases,
   looks: lookCases,
   'rich-text': [...richTexts, ...unstable],
-})) {
-  writeFileSync(new URL(`${name}.json`, FIXTURES), `${JSON.stringify(cases, null, 2)}\n`);
+  faces: FACES,
+  styles: styleCases,
+};
+
+// Written when run as a script, not when the test reads the cases; formatted as the repository is,
+// so a run that changes no case changes no file
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  for (const [name, cases] of Object.entries(FIXTURE_CASES)) {
+    const file = fileURLToPath(new URL(`${name}.json`, FIXTURES));
+    const options = (await prettier.resolveConfig(file)) ?? {};
+    writeFileSync(
+      file,
+      await prettier.format(JSON.stringify(cases, null, 2), { ...options, filepath: file }),
+    );
+  }
 }

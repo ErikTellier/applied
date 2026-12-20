@@ -11,9 +11,13 @@ import {
   COLOR_INK,
   insideOrigin,
   isIconName,
+  BRICK_COLORS,
+  hasImageFill,
   MAX_BRICK_SIDE,
   MIN_BRICK_SIDE,
   ORDER_TOP,
+  BORDER_NONE,
+  SHAPE_CARD,
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
   SHAPE_ICON,
@@ -40,11 +44,14 @@ import {
 import { graphRoute } from '@applied/contracts/graph';
 import type { BrickFields } from '@applied/contracts/change';
 import { toBase64 } from '@applied/contracts/stroke';
-import { LayoutOverflow } from './layouts.js';
+import { boardPaints, COLOR_ROW } from './palette-glsl.js';
 import { attachControls, type Ink, type KeyInput } from './board-controls.js';
 import type { BoardEditor, EditChange } from './board-editor.js';
 import { iconBrick } from './icon-set.js';
 import { keyOf } from './live-layer.js';
+import { BlockDesk, lineOfBrick } from './blocks.js';
+import { boardArrows, boardCases, boardSections, lineActions, type LineActions } from './lines.js';
+import { boardVariables, variableActions, type VariableActions } from './variables.js';
 import { BoardRenderer, boundsOf, type RenderStats } from './board-renderer.js';
 import {
   fitRect,
@@ -83,23 +90,35 @@ import {
 } from './insides.js';
 import {
   arrowInspectorEdits,
-  duplicateArrows,
+  duplicateArrowPairs,
   duplicatePairs,
+  boxShifts,
+  fontEdits,
   inspectorEdits,
-  isLayoutProperty,
+  isBoxProperty,
+  isFontProperty,
+  isSizeProperty,
+  formEdits,
   isLookProperty,
   lineEdits,
   lineStyleOf,
-  layoutEdits,
+  layoutBoxEdits,
   lookEdits,
+  absoluteEdits,
+  clipEdits,
+  sizingEdits,
   type InspectorProperty,
+  type PaintedEdit,
   type Picked,
+  drawingOrder,
 } from './inspector-edits.js';
+import { fillPictureEdits, isPictureProperty, pictureEdits } from './shadow-edits.js';
 import { pickedArrowOf, type PickedArrow } from './arrow-copies.js';
 import { pastedText, pastedWith, readClipboard, toClipboard } from './clipboard.js';
 import {
   boardSize,
   fetchImageInfo,
+  originalUrl,
   IMAGE_MAX_WIDTH,
   imageBrick,
   isImageFile,
@@ -110,7 +129,8 @@ import {
   unavailableImage,
   uploadImage,
 } from './images.js';
-import { MAX_SELECTED } from './hit-test.js';
+import { arrowPaints, seenPaints } from './colour-usage.js';
+import { brickAt, frameInsideAt, MAX_SELECTED } from './hit-test.js';
 import { intersects, type Rect } from './rect.js';
 import type { History } from './history.js';
 import {
@@ -118,10 +138,31 @@ import {
   arrowInspectorStateOf,
   groupSummary,
   inspectorStateOf,
+  placeStateOf,
+  childStateOf,
+  sizingStateOf,
   type GroupingState,
   type PortalAction,
 } from './inspector-state.js';
+import { ownNumber } from './count.js';
+import { copyLook, pasteLookEdits, type CopiedLook } from './look-copy.js';
+import { RulerLayer } from './ruler-layer.js';
+import { guideLines } from './rulers.js';
+import { childEdits, isChildProperty, isLayoutProperty, layoutEdits } from './layout-edits.js';
+import { type Restyle, styleEdits } from './style-edits.js';
+import { isPinProperty, pinEdits } from './pin-edits.js';
+import { BoardPlay } from './board-play.js';
+import { lookStateOf } from './look-state.js';
+import { mode } from '../ui/shell/mode.js';
+import { newPageTarget } from '../ui/shell/page-tree-rows.js';
+import { setPipetteBoard } from '../ui/pipette.js';
 import { arrowKeyOf, arrowTarget, isArrowKey } from './arrows.js';
+import {
+  askLine,
+  isVariablesPage,
+  keptVariablesPage,
+  lastVariablesPage,
+} from './variables-home.js';
 import {
   connectArrow,
   copyOf,
@@ -132,7 +173,8 @@ import {
 } from './quick-connect.js';
 import { movedArrow, target, type PointerInput, type Selection } from './selection.js';
 import { newBrick } from './creation.js';
-import { stackOrders, type StackCommand, type Stacked } from './stacking.js';
+import { contentsIn } from './containers.js';
+import { arrowPlace, crosses, stackOrders, type StackCommand, type Stacked } from './stacking.js';
 import { saveStateOf, ShellStore, zoomPercent, type Tool } from './shell-store.js';
 import type { Pencil } from './pencil.js';
 import {
@@ -144,13 +186,15 @@ import {
   type ToolSettings,
 } from './tool-settings.js';
 import type { RawPoint } from './stroke-shape.js';
-import { reserveGroups, saveTitle, type BoardDescription } from '../api/client.js';
+import { fetchHidden } from '../api/layers.js';
+import { registerColour, reserveGroups, saveTitle, type BoardDescription } from '../api/client.js';
 import {
   createPage,
   createSection,
   deletePage,
   deleteSection,
   keepView,
+  settingsOf,
   updatePage,
   updateSection,
   writeOrder,
@@ -159,27 +203,37 @@ import {
   type Notebook,
   type NotebookOrder,
   type NotebookPage,
+  type PageKind,
+  type PageSettings,
+  type PageTextStyle,
 } from '../api/notebook.js';
 import {
   arranged,
   boardNotebook,
   boardPage,
-  MAX_PAGE_DEPTH,
+  canDeleteSection,
+  deletedSectionOf,
+  movePage,
   orderOf,
   pageNear,
   placeOf,
   restoredPage,
   restoredSection,
+  sectionChildren,
+  sectionSubtree,
   withoutPage,
   withoutSection,
   withPage,
   withSection,
 } from './notebook.js';
+import { pageLook } from './page-look.js';
+import { textStyleEdits } from './text-style-edits.js';
 import { GroupIds } from './group-ids.js';
 import { grouped, remapped, ungrouped, unitsOf } from './groups.js';
 import type { AlignEdge, DistributeAxis } from './align.js';
-import type { SelectionBoxStore } from './selection-box.js';
 import { selectionTools } from './selection-tools.js';
+import { PrefabActions } from './prefab-actions.js';
+import { copySources } from './prefab-parts.js';
 
 /** How much − and + zoom, a press. */
 export const ZOOM_STEP = 1.25;
@@ -187,6 +241,9 @@ export const ZOOM_STEP = 1.25;
 // "Zoom sur la sélection": the screen pixels kept around the selection, and the largest zoom
 const SELECTION_MARGIN_PX = 48;
 const SELECTION_MAX_SCALE = 4;
+
+// How near an arrow's line the pipette reads the arrow, in CSS pixels: on it, not near it
+const PIPETTE_REACH_PX = 1;
 
 // The room left around the selection by a frame drawn around it, in board units
 const FRAME_AROUND_MARGIN = 40;
@@ -197,10 +254,10 @@ const FRAME_AROUND_MARGIN = 40;
  */
 export const CARD_SIZE = { width: 320, height: 200 };
 
-// The screen the page's header (its title and date, at the top left), its buttons (top
-// right) and the zoom menu (bottom right) cover (styles.css, .page-header, .page-buttons,
-// .zoom-menu): a page opened or fitted shows its contents below and between them
-const PAGE_INSETS: Insets = { top: 104, right: 40, bottom: 80, left: 40 };
+// The screen the zoom menu (bottom right) covers (styles.css, .zoom-menu), and a margin on the
+// other sides: a page opened or fitted shows its contents between them. No title sits over the
+// board's top left any more, so the top needs no more room than the sides.
+const PAGE_INSETS: Insets = { top: 40, right: 40, bottom: 80, left: 40 };
 
 // Shift+A's layout (docs/specs/container-layout.md, item 8): gap 8 and padding 16, by their indexes
 // in LAYOUT_GAPS and LAYOUT_PADDINGS
@@ -215,9 +272,9 @@ const GRAPH_KEYS: Partial<Record<string, number>> = {
 
 // How long a flight into a portal or out of it takes, in ms (docs/specs/portals.md, item 5)
 const FLIGHT_MS = 250;
-
-// The badge's corner of a portal, in screen pixels: a click there opens it (docs/specs/portals.md)
-const BADGE_PX = { width: 48, height: 22 };
+// An object reached whose chunk is not read yet: how often it is looked for, and for how long, in ms
+const REACH_EVERY_MS = 30;
+const REACH_MS = 15_000;
 
 // The tools' shortcuts (letters, any case, without Ctrl)
 const TOOL_KEYS: Record<string, Tool> = {
@@ -324,6 +381,28 @@ export interface BoardEngine {
   setUiHidden: (hidden: boolean) => void;
   rename: (title: string) => Promise<void>;
   edit: (property: InspectorProperty, value: number | boolean) => void;
+  /** Ctrl+Alt+C: the look of the object selected alone copied, false when there is none;
+   * Ctrl+Alt+V: that look put on every brick selected, one step; whether a look is held
+   * (docs/specs/variables-and-prefabs.md, item 7). */
+  copyLook: () => boolean;
+  pasteLook: () => void;
+  lookHeld: () => boolean;
+  /** Ctrl+Alt+R: the rulers and the page's guides shown or hidden (the same spec, item 8). */
+  toggleRulers: () => void;
+  /** A number field's change set on each brick selected from its own value, one step of the
+   * history (docs/specs/variables-and-prefabs.md, item 8). */
+  editEach: (property: InspectorProperty, of: (own: number) => number) => void;
+  /** The looks past the columns of the bricks selected changed, one step of the history
+   * (docs/specs/inspector-looks.md). */
+  restyle: (change: Restyle) => void;
+  /** The crop of the picture selected, or of the one filling the box selected, opened on the board
+   * (docs/specs/inspector-looks.md, item 5). */
+  cropPicture: () => void;
+  /** The bricks selected changed in colours that may be new to the board, as their effects are
+   * (docs/specs/inspector-looks.md, item 9). */
+  editPainted: (edit: PaintedEdit) => void;
+  /** A text style of the page applied to the texts selected (docs/specs/page-settings.md). */
+  applyTextStyle: (style: PageTextStyle) => void;
   duplicate: () => void;
   /** A brick selected alone and the view flown to it (a frame of the inspector, a search's pick). */
   showBlock: (key: string) => void;
@@ -334,17 +413,38 @@ export interface BoardEngine {
   ungroup: () => void;
   /** Ctrl+Shift+L and the inspector's padlock (docs/specs/lock.md). */
   toggleLock: () => void;
+  /** Ctrl+Shift+H and the inspector's "Show all" (docs/specs/layers-and-modes.md, item 27). */
+  toggleHide: () => void;
+  /** The context menu's "Select layer": an object under the right-click selected alone
+   * (docs/specs/variables-and-prefabs.md, item 4). */
+  selectLayer: (key: string) => void;
+  showHidden: () => void;
+  /** Whether a change to a locked object is one the server refuses. */
+  lockedOut: (change: EditChange) => boolean;
+  /**
+   * An object the page may not hold yet, its chunk read next (docs/specs/layers-and-modes.md): true
+   * once it is held, false when it does not come.
+   */
+  reach: (key: string, box: Rect) => Promise<boolean>;
+  /** Told of each change of the selection, the hover and the objects; gives what stops it. */
+  onObjects: (listener: () => void) => () => void;
+  /** The box of what the page shown holds, undefined for an empty one. */
+  pageBounds: () => Rect | undefined;
   /**
    * The whiteboard shell's selection bar and context menu (docs/specs/whiteboard-shell.md, items
    * 5 and 6): the selection's box on the screen; the objects selected lined up or spaced, one
    * step each; Ctrl+A; the context menu opened at a point of the window (on the selection, or
    * on the board when nothing is selected), or closed (the shell's `contextMenu`).
    */
-  readonly selectionBox: SelectionBoxStore;
   align: (edge: AlignEdge) => void;
   distribute: (axis: DistributeAxis) => void;
   selectAll: () => void;
-  openContextMenu: (x: number, y: number, on?: 'selection' | 'board') => void;
+  openContextMenu: (
+    x: number,
+    y: number,
+    on?: 'selection' | 'board',
+    onRename?: () => void,
+  ) => void;
   closeContextMenu: () => void;
   removeSelected: () => void;
   undo: () => void;
@@ -354,6 +454,8 @@ export interface BoardEngine {
   paste: (text: string) => boolean;
   /** Pictures chosen in a file picker, placed at the view's centre as a drop places them. */
   addImages: (files: readonly File[]) => void;
+  /** The boxes selected filled with a picture (docs/specs/shadow-and-image-fill.md). */
+  fillWithPicture: (file: File) => void;
   /** The pictures selected given their file's proportions, their width kept (docs/specs/images.md). */
   originalProportions: () => void;
   /**
@@ -370,8 +472,34 @@ export interface BoardEngine {
   portalAction: (action: PortalAction) => void;
   /** The notebook's sections and pages, and the page shown (docs/specs/notebook.md). */
   readonly notebook: NotebookActions;
+  /** The project's variables and the colours of the page or the selection
+   * (docs/specs/variables-and-prefabs.md, step 2). */
+  readonly variables: VariableActions;
+  /** The variables pages' changes (docs/specs/variables-pages.md). */
+  readonly lines: LineActions;
+  /** The blocks that calculate (docs/specs/formulas.md, step 3). */
+  readonly blocks: BlockDesk;
+  /** The prefabs: made, placed, and the inspector's Prefab section
+   * (docs/specs/variables-and-prefabs.md, steps 3 and 4). */
+  readonly prefabs: PrefabActions;
+  /** Play and the links (docs/specs/variables-and-prefabs.md, step 5). */
+  readonly play: BoardPlay;
   focus: () => void;
   stop: () => void;
+}
+
+/**
+ * NewPageOptions
+ *
+ * Usage:  a new page's kind (a whiteboard when not given), its title ("Untitled page" when not
+ * given), and whether it goes first in its section rather than at its end, or right after the page
+ * `after` (and its subpages) when that one is in its section.
+ */
+export interface NewPageOptions {
+  kind?: PageKind;
+  title?: string;
+  first?: boolean;
+  after?: number;
 }
 
 /**
@@ -382,10 +510,12 @@ export interface BoardEngine {
  * of the page shown once it is done (adding a page opens it, so its step is the new page's;
  * deleting the page shown opens the one before it, whose step it becomes).
  *   - openPage: a page shown, its view as last left; `back`, `forward`: the window's history
- *   - addSection: a section at the end, with a first page, opened; addPage: a page at the end of
- *     a section, or under a page (after its subpages), opened
+ *   - addSection: a section at the end, or a folder inside the folder `parent`
+ *     (docs/specs/page-tree-nesting.md), with a first page, opened; addPage: a page at the end of
+ *     a section, or under a page (after its subpages), opened: a whiteboard, or a variables page
+ *     (docs/specs/variables-pages.md, item 1), titled or at the top of the tree when asked
  *   - renameSection, recolourSection, renamePage: their names; deleteSection, deletePage: gone
- *     (a section with its pages), the last one refused
+ *     (a section with its pages and its folders), the last one of the first level refused
  *   - arrange: the notebook arranged so (a drag in the lists)
  *   - foldPage: a page's subpages folded or unfolded in the lists, kept in the project; a view,
  *     not a step of the history (docs/specs/page-tree.md)
@@ -394,28 +524,39 @@ export interface NotebookActions {
   openPage: (id: number) => void;
   back: () => void;
   forward: () => void;
-  addSection: () => void;
-  addPage: (section: number, parent?: number) => void;
+  addSection: (parent?: number) => void;
+  addPage: (section: number, parent?: number, options?: NewPageOptions) => void;
   renameSection: (id: number, name: string) => void;
   recolourSection: (id: number, colour: number) => void;
   deleteSection: (id: number) => void;
   renamePage: (id: number, title: string) => Promise<void>;
   deletePage: (id: number) => void;
+  /**
+   * The lines of a variables page moved to another, with what follows them (docs/specs/
+   * variables-pages.md, item 18): one step of the history; refused (said so) when a name is taken.
+   */
+  moveLines: (from: number, to: number) => Promise<boolean>;
   arrange: (order: NotebookOrder) => void;
   foldPage: (id: number, folded: boolean) => void;
+  /**
+   * A page's settings set, those given alone (docs/specs/page-settings.md), as one step of the
+   * history; nothing when each is so already.
+   */
+  setSettings: (id: number, settings: Partial<PageSettings>) => void;
   /**
    * A card of a page, centred on a point of the window (where a page of the lists was dropped,
    * docs/specs/ribbon-unified.md, item 12), at the view's centre without one; selected.
    */
   addCard: (id: number, point?: Point) => void;
   /**
-   * A search's result: its page opened, the view flown to the brick found on it, if any, and that
-   * brick selected once there.
+   * A search's result: its page opened, the view flown to the object found on it, if any, and that
+   * object, a brick or an arrow by its key, selected once there. Several objects (the objects that
+   * use a line, docs/specs/variables-pages.md, item 11) are all selected, `box` holding them all.
    */
   find: (
     id: number,
     box?: { x: number; y: number; width: number; height: number },
-    brick?: number,
+    object?: string | readonly string[],
   ) => void;
 }
 
@@ -427,19 +568,75 @@ export interface NotebookActions {
  * rejects when the browser cannot draw it (no WebGL)
  */
 export async function startBoard(host: HTMLElement, board: BoardDescription): Promise<BoardEngine> {
+  boardPaints.setOwn(board.colours ?? []);
+  boardVariables.set(board.variables ?? []);
+  boardSections.set(board.variableSections ?? []);
+  boardArrows.set(board.variableArrows ?? []);
+  boardCases.set(board.variableCases ?? []);
   let limits = zoomLimits(boundsOf(board), { width: 1, height: 1 });
   let view: View = { centerX: 0, centerY: 0, scale: 1 };
   // The page's own references for the bricks it creates: unique within the page
   const prefix = `n${Math.random().toString(36).slice(2, 8)}-`;
   let created = 0;
 
+  // The view a page was opened on, while nobody has moved it nor pressed on the board: it follows
+  // the window's size (docs/specs/zoom-menu.md, A page opens whole)
+  let opened: View | undefined;
+
   const onResize = (viewport: Viewport): void => {
-    // The view keeps its centre and its zoom, within the limits of the new size
     limits = zoomLimits(levelBounds(), viewport);
+
+    // Still as opened: whole in the new size too (the panels take their room after the opening)
+    if (opened === view) {
+      openWhole();
+      return;
+    }
+
+    // The view keeps its centre and its zoom, within the limits of the new size
     setView({ ...view, scale: Math.min(Math.max(view.scale, limits.minScale), limits.maxScale) });
   };
 
   const renderer = await BoardRenderer.create(host, board, onResize);
+  // The pipette reads the board's canvas (docs/specs/variables-and-prefabs.md, item 8) and the
+  // object seen at a point, for the variable it is linked to
+  const pipettePoint = (clientX: number, clientY: number): Point => {
+    const box = host.getBoundingClientRect();
+    return { x: clientX - box.left, y: clientY - box.top };
+  };
+  const seenAt = (point: Point): { arrow?: string | undefined; brick?: string | undefined } => {
+    const { x, y } = screenToBoard(view, renderer.viewport, point);
+    const arrow = renderer.editor.arrowAt(x, y, PIPETTE_REACH_PX / view.scale);
+    const source = renderer.hitSource;
+
+    return arrow === undefined
+      ? { brick: frameInsideAt(source, x, y) ?? brickAt(source, x, y)?.key }
+      : { arrow };
+  };
+  setPipetteBoard({
+    host,
+    pixelAt: (clientX, clientY) => {
+      const point = pipettePoint(clientX, clientY);
+      const { arrow, brick } = seenAt(point);
+      const text =
+        arrow === undefined
+          ? brick === undefined
+            ? undefined
+            : renderer.editor.fieldsOf(brick)?.text
+          : renderer.editor.arrowOf(arrow)?.text;
+      return renderer.pixelAt(point, text !== undefined && text !== '');
+    },
+    paintsAt: (clientX, clientY) => {
+      const { arrow, brick } = seenAt(pipettePoint(clientX, clientY));
+      const color = arrow === undefined ? undefined : renderer.editor.arrowOf(arrow)?.color;
+
+      if (color !== undefined) {
+        return arrowPaints(color);
+      }
+
+      const fields = brick === undefined ? undefined : renderer.editor.fieldsOf(brick);
+      return fields && seenPaints(fields);
+    },
+  });
   const selection = renderer.selection;
   const creation = renderer.creation;
   const arrowCreation = renderer.arrowCreation;
@@ -461,6 +658,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     page: 0,
     canBack: false,
     canForward: false,
+    hidden: 0,
+    saves: 0,
   });
   // The title's revision last shown from the description, the title the API last gave, and
   // whether one is being saved (the description's title then waits for its new revision)
@@ -468,7 +667,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   let savedTitle = board.title;
   let renaming = false;
   const inspector = new InspectorStore();
-  // The selection's bar and context menu (docs/specs/whiteboard-shell.md, items 5 and 6)
+  // Align, distribute and the context menu (docs/specs/whiteboard-shell.md, item 6)
   const tools = selectionTools({
     selection,
     fieldsOf: (key) => editor.fieldsOf(key),
@@ -478,8 +677,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       history.apply(changes);
     },
     shell,
-    view: () => view,
-    viewport: () => renderer.viewport,
     level: () => level,
     input: (point) => input(point, false),
     canvas: renderer.canvas,
@@ -490,6 +687,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
   // The bricks selected, with their fields
   const picked = (keys: Iterable<string> = selection.selected): Picked[] => {
+    // One object at a time while a counted field sets each from its own value (editEach)
+    if (pickedAlone && keys === selection.selected) {
+      return pickedAlone;
+    }
+
     const bricks: Picked[] = [];
 
     for (const key of keys) {
@@ -554,14 +756,64 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         : arrowInspectorStateOf(pickedArrows().map((arrow) => arrow.fields));
     // While a text is written, the Lines row shows the lines under its caret
     const covered = renderer.textField?.covered();
+    // W and H's menus, for a layout's children and frames (docs/specs/frame-sizing.md)
+    const sizing = sizingStateOf(bricks, (key) => editor.layoutParentOf(key));
+    const child = childStateOf(bricks, (key) => editor.layoutParentOf(key));
     inspector.set(
       shown && {
         ...shown,
+        ...placeStateOf(bricks, frameFields, pageOrigin()),
+        ...(sizing ? { sizing } : {}),
+        ...(child ? { child } : {}),
         ...(covered && 'lineStyles' in shown && shown.lineStyles ? { lineStyles: covered } : {}),
         ...grouping(bricks),
         ...(selection.locked ? { locked: true } : {}),
+        ...(selection.hidden ? { hidden: true } : {}),
       },
     );
+  };
+
+  // A counted field's change set on each brick selected from its own value
+  // (docs/specs/variables-and-prefabs.md, item 8): the inspector's state of each alone read, then
+  // the same edit made to it alone, every brick in one step of the history
+  let pickedAlone: Picked[] | undefined;
+  const editEach = (property: InspectorProperty, of: (own: number) => number): void => {
+    const bricks = picked();
+    history.begin();
+
+    try {
+      for (const brick of bricks) {
+        const alone = [brick];
+        const own = ownNumber(
+          {
+            ...inspectorStateOf([brick.fields]),
+            ...placeStateOf(alone, frameFields, pageOrigin()),
+            child: childStateOf(alone, (key) => editor.layoutParentOf(key)),
+          },
+          property,
+        );
+        const value = own === undefined ? Number.NaN : of(own);
+
+        if (Number.isFinite(value)) {
+          pickedAlone = alone;
+          edit(property, value);
+        }
+      }
+    } finally {
+      pickedAlone = undefined;
+      history.end();
+      refreshInspector();
+    }
+  };
+
+  // The page's origin: X and Y in the inspector are the page's, as the agents read them
+  // (docs/specs/inspector-figma.md, open question 1), its region far out on the board's plane
+  const pageOrigin = (): { x: number; y: number } =>
+    page.region > 0 ? insideOrigin(page.region) : { x: 0, y: 0 };
+  // Where a brick's X and Y count from: its frame's corner for an absolute child
+  const frameFields = (key: string): BrickFields | undefined => {
+    const frame = editor.frameOf(key);
+    return frame === undefined ? undefined : editor.fieldsOf(frame);
   };
 
   // What the inspector shows of groups: Ungroup and the count of what it holds for a group,
@@ -710,7 +962,24 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   let notebook = shell.get().notebook;
   let page = pageAsked(notebook);
   let pageLevel = page.region;
+  // The whiteboard the engine sleeps on while a variables page is shown (docs/specs/variables-pages.md,
+  // "No engine on this page"): its page and its selection, given back when it is shown again. The
+  // view stays on it meanwhile, its chunks on the GPU, so that it is drawn whole at the first frame
+  let asleepOn: { page: NotebookPage; selected: string[] } | undefined;
+
+  // Opened on a variables page: nothing drawn until a whiteboard is shown
+  if (isVariablesPage(page)) {
+    renderer.sleep();
+  }
+  // The bricks and arrows copied last, in the clipboard's order: a paste of that text gives the copies
+  // what they calculate
+  let copiedLast: { text: string; keys: string[]; arrows: string[] } | undefined;
   let notebookPending = 0;
+  // When the API last took a change of it: a description asked for before may lack that change, and
+  // would put a setting just chosen back for the time of a poll
+  let notebookTakenAt = 0;
+  // The pages' settings sent last, the next ones waiting for their answer
+  let settingsSent: Promise<unknown> = Promise.resolve();
   let notebookSeen = board.notebook;
   // How many entries of the window's history this board pushed before the one shown: Back
   // leads somewhere of the board while there are some
@@ -725,17 +994,52 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   // The last view of each level left in this session, where coming back to it lands
   const lastViews = new Map<number, View>();
 
+  // The rulers and the page's guides (docs/specs/variables-and-prefabs.md, item 8), off at first:
+  // their layer made when they are shown and taken away when hidden, so that nothing of them is
+  // drawn nor computed while they are off. The guides snap the gestures only while they are shown
+  let rulerLayer: RulerLayer | undefined;
+  const showRulers = (): void => {
+    if (!rulerLayer) {
+      return;
+    }
+
+    const origin = pageOrigin();
+    const guides = page.guides ?? [];
+    rulerLayer.show({ view, viewport: renderer.viewport, origin, guides });
+    selection.rulerGuides = guideLines(guides, origin);
+  };
+  const toggleRulers = (): void => {
+    if (rulerLayer) {
+      rulerLayer.destroy();
+      rulerLayer = undefined;
+      selection.rulerGuides = undefined;
+    } else {
+      rulerLayer = new RulerLayer(host, (guides) => {
+        notebookActions.setSettings(page.id, { guides });
+      });
+      showRulers();
+    }
+
+    shell.set({ rulers: rulerLayer !== undefined });
+  };
+
   // The view set, kept within its level, the zoom and the path shown
   const setView = (next: View): void => {
     view = keepInLevel(next, level);
+
     renderer.setView(view);
     shell.set({ zoom: zoomPercent(view.scale) });
-    tools.place();
+    showRulers();
   };
 
   // What the page shown holds: the board's bounds for the board's page, else its region's
   const pageBounds = (): Rect | undefined =>
     page.region === 0 ? boundsOf(renderer.description) : (page.bounds ?? undefined);
+
+  // Whether the page shown holds nothing, as its hint says. Told with each page shown: the page left
+  // may have been empty (a variables page always is), and the next description is seconds away
+  const holdsNothing = (): boolean =>
+    (page.region === 0 ? renderer.description.count === 0 : !page.bounds) && editor.live === 0;
 
   // The view a page opens on: its contents whole (at 100 % at most), or for an empty page of a
   // region its origin at the screen's top left
@@ -752,6 +1056,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       centerY: origin.y + renderer.viewport.height / 2,
       scale: 1,
     };
+  };
+
+  // The page shown whole, and kept so as the window changes size until the view is moved
+  const openWhole = (): void => {
+    setView(openingPage());
+    opened = view;
   };
 
   // What the level holds: the page's bounds
@@ -834,7 +1144,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
   // A page opened through one of its cards on the page shown (docs/specs/notebook.md, item 5):
   // a flight until the card fills the screen, then the swap to the page, its contents where the
-  // thumbnail was, and on to the view last had there. A card of no page known opens nothing
+  // thumbnail was, and on to the page whole. A card of no page known opens nothing
   const openThrough = (entry: InsideEntry): void => {
     const target = notebook.pages.find((candidate) => candidate.region === entry.id);
 
@@ -845,16 +1155,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     const inside = fitInside(entry, renderer.viewport, 0);
     // Its contents asked for now, so that they are there at the swap
     renderer.prefetch = [visibleRect(inside, renderer.viewport)];
-    renderer.portals.prefetch(entry, renderer.description.version);
     const before = view;
     fly(fitBox(entry, renderer.viewport), () => {
       renderer.prefetch = [];
-      const last = lastViews.get(target.region) ?? keptView(target);
       openPage(target.id, { at: openView(view, entry), left: before, via: entry });
-
-      if (last && sameLevel(last, target.region) && showsContents(last)) {
-        fly(last);
-      }
+      fly(openingPage(), openWhole);
     });
   };
 
@@ -917,7 +1222,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
     if (near) {
       renderer.prefetch = [visibleRect(openView(view, entry), viewport)];
-      renderer.portals.prefetch(entry, renderer.description.version);
     } else if (renderer.prefetch.length > 0 && flight === undefined) {
       renderer.prefetch = [];
     }
@@ -931,8 +1235,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   }
 
   limits = zoomLimits(levelBounds(), renderer.viewport);
-  // A load opens the page whole, as before pages: the view kept is for coming back to it
-  setView(openingPage());
+  openWhole();
+  // A press on the board: what is done there next must not be moved by a panel opened or closed
+  const onPress = (): void => {
+    opened = undefined;
+  };
+  host.addEventListener('pointerdown', onPress, { capture: true });
 
   // Back and Forward go through the pages and the levels (docs/specs/notebook.md)
   const onPop = (event: PopStateEvent): void => {
@@ -941,12 +1249,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     shell.set({ canBack: depth > 0, canForward: depth < top });
     const asked = notebook.pages.find((candidate) => candidate.id === Number(params.get('page')));
     leaving = false;
-    showPage(asked ?? notebook.pages[0] ?? page);
+    showPage(asked ?? notebook.pages[0] ?? page, { back: true });
   };
   window.addEventListener('popstate', onPop);
 
-  // The view kept on the page left, in the file: it opens there next time it is opened from
-  // another page
+  // The view kept on the page left, in the file: Back and Forward show the page there after a
+  // reload
   const keepPageView = (): void => {
     const kept = { x: view.centerX, y: view.centerY, zoom: view.scale };
     keepView(page.id, kept);
@@ -958,9 +1266,13 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     };
   };
 
-  // A page shown: the view's level becomes its region, at the view last had there in this
-  // window, else the view kept in the file, else its opening view; its own history in use
-  const showPage = (next: NotebookPage, through?: Through): void => {
+  // A page shown: the view's level becomes its region, the page whole; through a card, at the view
+  // mapped from it; by Back or Forward (`back`), at the view last had there in this window, else
+  // the view kept in the file. Its own history in use
+  const showPage = (
+    next: NotebookPage,
+    { through, back = false }: { through?: Through | undefined; back?: boolean } = {},
+  ): void => {
     if (next.id === page.id) {
       page = next;
       return;
@@ -971,23 +1283,65 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       flight = undefined;
     }
 
-    keepPageView();
+    // A variables page is HTML over the board: the whiteboard left keeps its view and its chunks,
+    // its selection noted, and the engine sleeps. The page's own history is in use, as any page's
+    if (isVariablesPage(next)) {
+      if (!isVariablesPage(page)) {
+        keepPageView();
+        asleepOn = { page, selected: [...selection.selected] };
+      }
+
+      selection.selectOnly([]);
+      renderer.prefetch = [];
+      page = next;
+      snapToPage();
+      history.usePage(String(next.id));
+      shell.set({ page: next.id, empty: holdsNothing() });
+      renderer.sleep();
+      return;
+    }
+
+    const slept = asleepOn;
+    asleepOn = undefined;
+    renderer.wake();
+
+    // Back on the whiteboard slept on: its view as it was left, its selection given back (less what
+    // was deleted meanwhile), what changed drawn at the first frame
+    if (slept?.page.id === next.id) {
+      page = next;
+      snapToPage();
+      history.usePage(String(next.id));
+      shell.set({ page: next.id, empty: holdsNothing() });
+      selection.selectOnly(slept.selected.filter(stillThere));
+      return;
+    }
+
+    // A variables page's view is the whiteboard's it slept on, or none: not kept for it
+    if (!isVariablesPage(page)) {
+      keepPageView();
+    }
+
     // The selection is of the page left: nothing selected on the one shown
     selection.selectOnly([]);
     renderer.prefetch = [];
     page = next;
+    snapToPage();
     pageLevel = next.region;
     history.usePage(String(next.id));
-    shell.set({ page: next.id });
-    const last = through?.at ?? lastViews.get(next.region) ?? keptView(next);
+    shell.set({ page: next.id, empty: holdsNothing() });
+    const last = through?.at ?? (back ? (lastViews.get(next.region) ?? keptView(next)) : undefined);
     enter(next.region, last ?? openingPage(), through?.left);
 
     // The page's view kept from another visit lies where its region is and shows some of what
     // it holds: one kept elsewhere, or left on contents since moved or replaced, is not used
-    if (last && (!sameLevel(last, next.region) || !showsContents(last))) {
-      setView(openingPage());
+    if (!last || !sameLevel(last, next.region) || !showsContents(last)) {
+      openWhole();
     }
   };
+
+  // Whether an object selected before a sleep is still on the board
+  const stillThere = (key: string): boolean =>
+    isArrowKey(key) ? Boolean(editor.arrows.get(key)?.fields) : editor.fieldsOf(key) !== undefined;
 
   // A page opened by the user: shown, and pushed in the window's history; through a card, at
   // the view mapped from it, the card kept for a zoom out
@@ -999,7 +1353,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     }
 
     const from = page.id;
-    showPage(next, through);
+    showPage(next, { through });
     pushAddress(through?.via ? placeOfCard(through.via, from) : undefined);
     focusBoard();
   };
@@ -1036,6 +1390,23 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     return true;
   };
 
+  // The pages' looks given to the renderer, and the grid of the page shown to the gestures when it
+  // snaps to it (docs/specs/page-settings.md)
+  const showLooks = (): void => {
+    renderer.setPages(notebook.pages);
+    snapToPage();
+  };
+  const snapToPage = (): void => {
+    const look = pageLook(page);
+    const grid = look.snap ? look.grid : undefined;
+    selection.grid = grid;
+    creation.grid = grid;
+    // A Dark page's colour variables take their dark values (docs/specs/variables-and-prefabs.md,
+    // item 15): the palette is the page's
+    boardPaints.setDark(page.dark ?? false);
+    showRulers();
+  };
+
   // The notebook shown: the page shown followed (renamed, moved), or another shown when it is
   // gone (deleted elsewhere)
   const setNotebook = (next: Notebook): void => {
@@ -1056,6 +1427,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         window.history.replaceState({ page: shown.id, depth }, '', addressOf());
       }
     }
+
+    showLooks();
   };
 
   // A change of the notebook sent: the description's notebook waits until it is answered; a
@@ -1063,6 +1436,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   const sending = (request: () => Promise<unknown>): void => {
     notebookPending += 1;
     void request()
+      .then(() => {
+        notebookTakenAt = performance.now();
+      })
       .catch(() => {
         notebookSeen = undefined;
       })
@@ -1133,28 +1509,17 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     ];
   };
 
-  // Where a page made from the page shown goes: under it, or beside it once it is as deep as a
-  // page may be (docs/specs/notebook.md)
-  const childPlace = (): { section: number; parent?: number } => {
-    let depthHere = 0;
-    let at: NotebookPage | undefined = page;
-
-    while (at && at.parent > 0 && depthHere < MAX_PAGE_DEPTH + 1) {
-      const parent: number = at.parent;
-      at = notebook.pages.find((candidate) => candidate.id === parent);
-      depthHere += 1;
-    }
-
-    const parent = depthHere >= MAX_PAGE_DEPTH ? page.parent : page.id;
-    return parent > 0 ? { section: page.section, parent } : { section: page.section };
-  };
+  // Where a page made from the page shown goes: under it, at any depth
+  // (docs/specs/page-tree-nesting.md)
+  const childPlace = (): { section: number; parent?: number } =>
+    page.id > 0 ? { section: page.section, parent: page.id } : { section: page.section };
 
   const notebookActions: NotebookActions = {
     openPage,
     addCard: (id, point) => {
       addCard(id, point);
     },
-    find: (id, box, brick) => {
+    find: (id, box, object) => {
       openPage(id);
 
       if (page.id === id && box) {
@@ -1167,8 +1532,14 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
           ),
           () => {
             // Selected once there, its chunk loaded by the flight, so it shows which one it was
-            if (brick !== undefined && page.id === id) {
-              selection.selectOnly([`#${String(brick)}`]);
+            if (object !== undefined && page.id === id) {
+              if (typeof object === 'string') {
+                selection.selectOnly([object]);
+              } else {
+                // Several objects are a selection to work on: the select tool takes them
+                setTool('select');
+                selection.selectOnly([...object]);
+              }
             }
           },
         );
@@ -1184,18 +1555,23 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     forward: () => {
       window.history.forward();
     },
-    addSection: () => {
-      const colour = (notebook.sections.length + 2) % 8;
-      const name = `Section ${String(notebook.sections.length + 1)}`;
+    addSection: (parent = 0) => {
+      // A folder inside another takes its colour; one of the first level the next of the palette
+      const holder = notebook.sections.find((section) => section.id === parent);
+      const colour = holder ? holder.colour : (notebook.sections.length + 2) % 8;
+      const name = holder
+        ? `Folder ${String(sectionChildren(notebook, parent).length + 1)}`
+        : `Section ${String(sectionChildren(notebook, 0).length + 1)}`;
       const from = page.id;
       notebookPending += 1;
       void (async () => {
         try {
-          const section = await createSection({ name, colour });
+          const section = await createSection({ name, colour, ...(holder ? { parent } : {}) });
           const first = await createPage({ section: section.id });
           setNotebook(withPage(withSection(notebook, section), first));
           openPage(first.id);
           let deleted: DeletedSection | undefined = { ...section, pages: [first] };
+          let addedAt = notebook.sections.length;
           recordStep(
             () => {
               const gone = deleted;
@@ -1204,7 +1580,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
                 return;
               }
 
-              leaveFor(from, (candidate) => candidate.section !== gone.id);
+              addedAt = notebook.sections.findIndex((candidate) => candidate.id === gone.id);
+              const inside = new Set(sectionSubtree(notebook, gone.id));
+              leaveFor(from, (candidate) => !inside.has(candidate.section));
               setNotebook(withoutSection(notebook, gone));
               sending(async () => {
                 deleted = await deleteSection(gone.id);
@@ -1217,7 +1595,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
                 return;
               }
 
-              const restored = restoredSection(notebook, back, notebook.sections.length);
+              const restored = restoredSection(notebook, back, addedAt);
               setNotebook(restored);
               sending(
                 inTurn(
@@ -1239,14 +1617,30 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         }
       })();
     },
-    addPage: (section, parent) => {
+    addPage: (section, parent, options = {}) => {
       const from = page.id;
-      const body = { section, title: 'Untitled page', ...(parent ? { parent } : {}) };
+      const body = {
+        section,
+        title: options.title ?? 'Untitled page',
+        ...(parent ? { parent } : {}),
+        ...(options.kind === 'variables' ? { kind: options.kind } : {}),
+        ...(options.first ? { first: true } : {}),
+      };
       notebookPending += 1;
       void (async () => {
         try {
           const made = await createPage(body);
-          setNotebook(withPage(notebook, made));
+          // Put after the page it follows in the step of its making: one undo takes it away
+          const added = withPage(notebook, made);
+          const target =
+            options.after === undefined ? undefined : newPageTarget(added, made.id, options.after);
+          const order = target ? movePage(added, made.id, target) : undefined;
+          setNotebook(order ? arranged(added, order) : added);
+
+          if (order) {
+            sending(() => writeOrder(order));
+          }
+
           openPage(made.id);
           recordStep(...pageStep(made, from, true));
         } catch {
@@ -1308,20 +1702,18 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       );
     },
     deleteSection: (id) => {
-      const section = notebook.sections.find((candidate) => candidate.id === id);
+      const taken = deletedSectionOf(notebook, id);
 
-      if (!section || notebook.sections.length <= 1) {
+      if (!taken || !canDeleteSection(notebook, id)) {
         return;
       }
 
-      let deleted: DeletedSection = {
-        ...section,
-        pages: notebook.pages.filter((candidate) => candidate.section === id),
-      };
+      let deleted: DeletedSection = taken;
       let place = notebook.sections.findIndex((candidate) => candidate.id === id);
       const remove = (): void => {
         place = notebook.sections.findIndex((candidate) => candidate.id === id);
-        leaveFor(undefined, (candidate) => candidate.section !== id);
+        const inside = new Set(sectionSubtree(notebook, id));
+        leaveFor(undefined, (candidate) => !inside.has(candidate.section));
         setNotebook(withoutSection(notebook, deleted));
         sending(async () => {
           deleted = await deleteSection(id);
@@ -1388,27 +1780,82 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         .map((candidate) => candidate.id);
       let deleted: DeletedPage = { ...doomed, children };
       let place = placeOf(notebook, id);
+      // The deletion's answer, awaited by its undo: a Ctrl+Z quicker than the answer still gives
+      // the page back whole, with a variables page's lines and links (docs/specs/variables-pages.md)
+      let deleting: Promise<void> = Promise.resolve();
       const remove = (): void => {
         place = placeOf(notebook, id);
         leaveFor(undefined, (candidate) => candidate.id !== id);
         setNotebook(withoutPage(notebook, deleted));
-        sending(async () => {
-          deleted = await deletePage(id);
+        deleting = deletePage(id).then((answer) => {
+          deleted = answer;
         });
+        sending(() => deleting);
       };
       remove();
       recordStep(() => {
         const restored = restoredPage(notebook, deleted, place);
         setNotebook(restored);
-        const back = deleted;
         sending(
           inTurn(
-            () => createPage(back),
+            () => deleting.catch(() => undefined).then(() => createPage(deleted)),
             () => writeOrder(orderOf(restored)),
           ),
         );
-        openPage(back.id);
+        openPage(id);
       }, remove);
+    },
+    moveLines: async (from, to) => {
+      const lines = boardVariables.all().filter((variable) => variable.home === from);
+
+      if (lines.length === 0) {
+        return true;
+      }
+
+      const before = boardVariables.all().filter((variable) => variable.home === to).length;
+      await variableActionsOf.save(lines.map((line) => ({ id: line.id, home: to })));
+      return (
+        boardVariables.all().filter((variable) => variable.home === to).length ===
+        before + lines.length
+      );
+    },
+    setSettings: (id, settings) => {
+      const asked = notebook.pages.find((candidate) => candidate.id === id);
+
+      if (!asked) {
+        return;
+      }
+
+      const held = settingsOf(asked);
+      const before: Partial<PageSettings> = Object.fromEntries(
+        Object.keys(settings).map((key) => [key, held[key as keyof PageSettings]]),
+      );
+
+      if (JSON.stringify(before) === JSON.stringify({ ...before, ...settings })) {
+        return;
+      }
+
+      const set = (to: Partial<PageSettings>): void => {
+        const now = notebook.pages.find((candidate) => candidate.id === id);
+
+        if (now) {
+          setNotebook(withPage(notebook, { ...now, ...to }));
+          // One after the other: a list is written whole, so the last must arrive last
+          sending(() => {
+            settingsSent = settingsSent.catch(() => undefined).then(() => updatePage(id, to));
+            return settingsSent;
+          });
+        }
+      };
+      set(settings);
+      recordStep(
+        () => {
+          set(before);
+        },
+        () => {
+          set(settings);
+        },
+      );
     },
     foldPage: (id, folded) => {
       const now = notebook.pages.find((candidate) => candidate.id === id);
@@ -1461,10 +1908,87 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     }
   };
 
+  // Whether a place is on the page shown, not on another page's region
+  const isOnPage = (place: { x: number; y: number } | undefined): boolean =>
+    place !== undefined && spaceOf({ centerX: place.x, centerY: place.y, scale: 1 }) === level;
+
+  // What is hidden on the page, for the inspector's "3 hidden objects": as the server last said, and
+  // as the page changed it since. What it says of a chunk still to come is taken as it is
+  const hiddenOnPage = (): { bricks: string[]; arrows: string[] } => {
+    const { bricks, arrows } = editor.hiddenKeys();
+    const endOf = (key: string): { x: number; y: number } | undefined => {
+      const arrow = editor.arrowOf(key);
+      const brick = arrow?.start.brick ?? arrow?.end.brick;
+      return brick === null || brick === undefined
+        ? arrow?.start
+        : (editor.fieldsOf(brick) ?? { x: 0, y: 0 });
+    };
+
+    return {
+      bricks: bricks.filter((key) => {
+        const fields = editor.fieldsOf(key);
+        return fields === undefined || isOnPage(fields);
+      }),
+      arrows: arrows.filter((key) => isOnPage(endOf(key))),
+    };
+  };
+  const countHidden = (): void => {
+    const { bricks, arrows } = hiddenOnPage();
+    shell.set({ hidden: bricks.length + arrows.length });
+  };
+
+  // What is hidden asked of the server again, once a change of the board is known: the arrows hidden
+  // by a brick whose chunk is still to come, and the objects to count there
+  let hiddenSaid = '';
+  let hiddenAsked: { page: number; seq: number } | undefined;
+  const askHidden = async (): Promise<void> => {
+    const asked = { page: page.id, seq: editor.seq };
+
+    if (hiddenAsked?.page === asked.page && hiddenAsked.seq === asked.seq) {
+      return;
+    }
+
+    hiddenAsked = asked;
+    const hidden = await fetchHidden(asked.page);
+    const said = JSON.stringify(hidden);
+
+    if (hidden && page.id === asked.page && said !== hiddenSaid) {
+      hiddenSaid = said;
+      editor.noteHidden(hidden);
+    }
+
+    countHidden();
+  };
+
+  // Those told of the objects' changes: the layers
+  const objectListeners = new Set<() => void>();
+  const tellObjects = (): void => {
+    for (const listener of objectListeners) {
+      listener();
+    }
+  };
+  const onObjects = (listener: () => void): (() => void) => {
+    objectListeners.add(listener);
+
+    return () => {
+      objectListeners.delete(listener);
+    };
+  };
+
+  renderer.isRead = (brick) => lineOfBrick(brick)?.block.plain === true;
   // What the shell shows, read again from the description, the editor and the poll
   renderer.onShell = () => {
-    tools.refresh();
     const description = renderer.description;
+    // The page's copies' links, read again when the prefabs moved (docs/specs/variables-and-prefabs.md)
+    prefabs.sync(description.prefabRev ?? 0);
+    // The board's own colours, numbered by this page or another (docs/specs/free-values.md)
+    boardPaints.setOwn(description.colours ?? []);
+
+    if (boardVariables.described(description.variables, renderer.describedAt)) {
+      boardSections.set(description.variableSections ?? []);
+      boardArrows.set(description.variableArrows ?? []);
+      boardCases.set(description.variableCases ?? []);
+    }
 
     if (!renaming && description.titleRev !== titleRev) {
       titleRev = description.titleRev;
@@ -1473,7 +1997,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     }
 
     // The notebook as the API holds it, once no change of it is under way
-    if (description.notebook && description.notebook !== notebookSeen && notebookPending === 0) {
+    if (
+      description.notebook &&
+      description.notebook !== notebookSeen &&
+      notebookPending === 0 &&
+      renderer.describedAt >= notebookTakenAt
+    ) {
       notebookSeen = description.notebook;
 
       if (JSON.stringify(description.notebook) !== JSON.stringify(notebook)) {
@@ -1483,22 +2012,30 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
     limits = zoomLimits(levelBounds(), renderer.viewport);
     shell.set({
-      empty: (page.region === 0 ? description.count === 0 : !page.bounds) && editor.live === 0,
+      empty: holdsNothing(),
       save: saveStateOf(editor.pending, editor.retrying, renderer.pollFailing, editor.givenUp),
       unreadable: renderer.unreadable,
+      saves: editor.seq,
     });
+
+    if (!selection.busy) {
+      countHidden();
+      void askHidden();
+    }
+
     refreshInspector();
+    tellObjects();
   };
   renderer.onSelection = () => {
     shell.set({ hasSelection: selection.selected.size > 0 });
-    tools.refresh();
+    prefabs.selectionChanged();
     refreshInspector();
+    tellObjects();
   };
-  renderer.onShell();
 
   // A pointer's place, as the tools read it
   // (the board's rectangle on the screen given: a move or a resize snaps to the bricks there)
-  const input = (point: Point, shift: boolean, alt = false): PointerInput => {
+  const input = (point: Point, shift: boolean, alt = false, ctrl = false): PointerInput => {
     const topLeft = screenToBoard(view, renderer.viewport, { x: 0, y: 0 });
     const bottomRight = screenToBoard(view, renderer.viewport, {
       x: renderer.viewport.width,
@@ -1511,6 +2048,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       scale: view.scale,
       shift,
       alt,
+      ctrl,
       view: { minX: topLeft.x, minY: topLeft.y, maxX: bottomRight.x, maxY: bottomRight.y },
     };
   };
@@ -1519,6 +2057,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   const moved = (): void => {
     if (pointer && shell.get().tool === 'select' && !selection.busy) {
       selection.move(input(pointer.point, pointer.shift));
+    }
+  };
+  // A brick moved by another page or an agent leaves the pointer that was over it
+  renderer.onBaked = () => {
+    if (selection.hovered !== undefined) {
+      moved();
     }
   };
 
@@ -1534,7 +2078,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     selection.connectable = tool === 'select';
     selection.leave();
     shell.set({ tool });
-    tools.refresh();
     renderer.canvas.style.cursor = cursorOf(tool, selection.cursor);
     refreshInspector();
   };
@@ -1584,6 +2127,171 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     return `${prefix}${String(created)}`;
   };
 
+  // The prefabs (docs/specs/variables-and-prefabs.md, steps 3 and 4)
+  const prefabs = new PrefabActions({
+    editor,
+    history,
+    selected: () => [...selection.selected],
+    selectOnly: (keys) => {
+      setTool('select');
+      selection.selectOnly(keys);
+    },
+    pageId: () => page.id,
+    nextRef,
+    toBoard: (point) =>
+      point ? screenToBoard(view, renderer.viewport, point) : { x: view.centerX, y: view.centerY },
+    showBlock: (key) => {
+      showBrick(key);
+      // On a page just opened, once its chunks are read
+      setTimeout(() => {
+        showBrick(key);
+      }, 800);
+    },
+    openPage: (id) => {
+      openPage(id);
+    },
+  });
+  // A copy's contents are its original's: a delete that takes them alone is refused
+  selection.guard = (keys) => prefabs.guarded(keys);
+  prefabs.subscribe(() => {
+    renderer.requestFrame();
+  });
+  // The shell read once at the start, now that what it reads (the prefabs above) is made
+  renderer.onShell();
+
+  // A brick selected alone and the view flown to it, when the page holds it
+  const showBrick = (key: string): void => {
+    if (editor.fieldsOf(key)) {
+      setTool('select');
+      selection.selectOnly([key]);
+      zoomToSelection();
+    }
+  };
+
+  // A colour's paint when the page holds it: the theme's, or the board's own
+  const knownPaint = (rgba: number): number | undefined => {
+    for (let paint = 0; paint < BRICK_COLORS.length; paint += 1) {
+      if (boardPaints.rgba(COLOR_ROW, paint) === rgba) {
+        return paint;
+      }
+    }
+
+    return boardPaints.idOf(rgba);
+  };
+
+  // A colour's paint, or a new one numbered by the server first
+  const paintOf = async (rgba: number): Promise<number> => {
+    const known = knownPaint(rgba);
+
+    if (known !== undefined) {
+      return known;
+    }
+
+    const id = await registerColour(rgba);
+    boardPaints.add(id, rgba);
+
+    return id;
+  };
+
+  // Keys' bricks as they are now, those gone meanwhile left out: a brick created here and baked
+  // since its key was read is known by another, its change would be lost
+  const bricksOfKeys = (keys: readonly string[]): Picked[] =>
+    keys
+      .map((key) => history.resolve(key))
+      .flatMap((key) => {
+        const fields = editor.fieldsOf(key);
+        return fields ? [{ key, fields }] : [];
+      });
+
+  // A press of the Effects section (docs/specs/inspector-looks.md, item 9), one step: at once when the
+  // board holds every colour it needs, else once the server numbered the others
+  const editPainted = ({ colours, edits }: PaintedEdit): void => {
+    const bricks = picked();
+    const apply = (on: readonly Picked[]): void => {
+      const changes = edits(on, (rgba) => knownPaint(rgba) ?? COLOR_INK);
+
+      if (changes.length > 0) {
+        history.apply(changes);
+      }
+
+      refreshInspector();
+    };
+    const unknown = colours.filter((rgba) => knownPaint(rgba) === undefined);
+
+    if (unknown.length === 0) {
+      apply(bricks);
+      return;
+    }
+
+    void Promise.all(unknown.map(paintOf)).then(
+      () => {
+        apply(bricksOfKeys(bricks.map(({ key }) => key)));
+      },
+      (error: unknown) => {
+        renderer.uploads.notice(
+          error instanceof Error ? error.message : 'This colour was not kept.',
+        );
+      },
+    );
+  };
+
+  const restyle = (change: Restyle): void => {
+    const changes = styleEdits(picked(), change, renderer.measure);
+
+    if (changes.length > 0) {
+      history.apply(changes);
+    }
+
+    refreshInspector();
+  };
+
+  // The crop open on the board, if any: what closes it without keeping it
+  let closeCrop: (() => void) | undefined;
+
+  const cropPicture = (): void => {
+    const [only, ...others] = picked();
+
+    if (!only || others.length > 0 || selection.isLocked(only.key)) {
+      return;
+    }
+
+    const { key, fields } = only;
+
+    if (lookStateOf([fields]).crop !== 'yes') {
+      return;
+    }
+
+    void Promise.all([
+      import('./crop.js'),
+      // A picture's own brick stretches it over its sides, a box keeps its proportions
+      fields.shape === SHAPE_IMAGE ? undefined : fetchImageInfo(fields.image),
+    ]).then(
+      ([{ openCrop }, info]) => {
+        closeCrop?.();
+        closeCrop = openCrop({
+          host,
+          canvas: renderer.canvas,
+          fields,
+          url: originalUrl(fields.image),
+          ratio: info && info.width / info.height,
+          place: () => ({ view, viewport: renderer.viewport }),
+          keep: (crop) => {
+            const changes = styleEdits(picked([key]), (style) => ({ style: { ...style, crop } }));
+
+            if (changes.length > 0) {
+              history.apply(changes);
+            }
+
+            refreshInspector();
+          },
+        });
+      },
+      () => {
+        renderer.uploads.notice('The picture could not be opened.');
+      },
+    );
+  };
+
   const edit = (property: InspectorProperty, value: number | boolean): void => {
     // The Pencil's card sets what its next line takes
     if (shell.get().tool === 'pencil') {
@@ -1607,15 +2315,104 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       toolSettings.set('arrow', 'route', Number(value));
     }
 
-    // A frame's layout settings (docs/specs/container-layout.md, item 9), refused with a message
-    // past a layout's bound
-    if (isLayoutProperty(property)) {
-      const changes = layoutEdits(picked(), property, Number(value));
+    // The Layout section (docs/specs/inspector-figma.md, item 2): X and Y move each brick as a
+    // drag does, its frame's contents and arrows following; W and H size it as a handle does.
+    // One step of the history, the layouts refusing with a message past their bound
+    if (isBoxProperty(property)) {
+      const changes =
+        property === 'x' || property === 'y'
+          ? selection.shiftChanges(
+              picked().flatMap((brick) => {
+                const frame = brick.fields.absolute === true ? frameFields(brick.key) : undefined;
+                const origin = (frame ?? pageOrigin())[property];
+                return boxShifts([brick], property, Number(value) + origin);
+              }),
+            )
+          : layoutBoxEdits(picked(), property, Number(value), renderer.measure, (key) =>
+              editor.layoutParentOf(key),
+            );
 
       if (changes.length > 0) {
-        refusing(() => {
-          history.apply(changes);
-        });
+        history.apply(changes);
+      }
+
+      refreshInspector();
+      return;
+    }
+
+    // Out of its layout where it lies, or back in it (docs/specs/layouts-without-limits.md, item 8)
+    if (property === 'absolute') {
+      const changes = absoluteEdits(picked(), value === true, (key) => editor.layoutParentOf(key));
+
+      if (changes.length > 0) {
+        history.apply(changes);
+      }
+
+      refreshInspector();
+      return;
+    }
+
+    // What the frames hold cut to their outline, or shown whole (the same spec, item 12)
+    if (property === 'clip') {
+      const changes = clipEdits(picked(), value === true);
+
+      if (changes.length > 0) {
+        history.apply(changes);
+      }
+
+      refreshInspector();
+      return;
+    }
+
+    // W and H's menus: Fixed, Hug or Fill (docs/specs/frame-sizing.md, items 2 and 3)
+    if (isSizeProperty(property)) {
+      const changes = sizingEdits(picked(), property, Number(value), (key) =>
+        editor.layoutParentOf(key),
+      );
+
+      if (changes.length > 0) {
+        history.apply(changes);
+      }
+
+      refreshInspector();
+      return;
+    }
+
+    // What a child asks of its layout, and the sides a brick stays within
+    // (docs/specs/layouts-without-limits.md, step 4)
+    if (isChildProperty(property)) {
+      const changes = childEdits(picked(), property, Number(value), (key) =>
+        editor.layoutParentOf(key),
+      );
+
+      if (changes.length > 0) {
+        history.apply(changes);
+      }
+
+      refreshInspector();
+      return;
+    }
+
+    // What a child no layout places follows of its frame (docs/specs/inspector-looks.md, item 18)
+    if (isPinProperty(property)) {
+      const changes = pinEdits(picked(), property, Number(value), frameFields);
+
+      if (changes.length > 0) {
+        history.apply(changes);
+      }
+
+      refreshInspector();
+      return;
+    }
+
+    // A frame's layout settings (docs/specs/container-layout.md, item 9)
+    if (isLayoutProperty(property)) {
+      const changes = layoutEdits(picked(), property, Number(value), (key) =>
+        editor.layoutParentOf(key),
+      );
+
+      if (changes.length > 0) {
+        history.apply(changes);
       }
 
       return;
@@ -1633,9 +2430,29 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       const changes = lineEdits(picked(), lineStyle, renderer.measure);
 
       if (changes.length > 0) {
-        refusing(() => {
-          history.apply(changes);
-        });
+        history.apply(changes);
+      }
+
+      return;
+    }
+
+    // A text's family, weight and line height (docs/specs/typography.md), its box following
+    if (isFontProperty(property)) {
+      const changes = fontEdits(picked(), property, Number(value), renderer.measure);
+
+      if (changes.length > 0) {
+        history.apply(changes);
+      }
+
+      return;
+    }
+
+    // A box's shape and outline together (docs/specs/inspector-per-element.md, items 2 and 3)
+    if (property === 'form') {
+      const changes = formEdits(picked(), Number(value), renderer.measure);
+
+      if (changes.length > 0) {
+        history.apply(changes);
       }
 
       return;
@@ -1646,23 +2463,36 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       const changes = lookEdits(picked(), property, Number(value));
 
       if (changes.length > 0) {
-        refusing(() => {
-          history.apply(changes);
-        });
+        history.apply(changes);
       }
 
       return;
     }
 
-    // The bricks' properties set the bricks, the arrows' the arrows, the colour both
+    // A box's picture (docs/specs/shadow-and-image-fill.md)
+    if (isPictureProperty(property)) {
+      const changes = pictureEdits(picked(), property, Number(value));
+
+      if (changes.length > 0) {
+        history.apply(changes);
+      }
+
+      return;
+    }
+
+    // The bricks' properties set the bricks, the arrows' the arrows, the colour (the texts' too)
+    // both
     const changes: EditChange[] =
-      property === 'color'
+      property === 'color' || property === 'textColor'
         ? [
             ...inspectorEdits(picked(), property, value, renderer.measure),
             ...arrowInspectorEdits(pickedArrows(), property, value),
           ]
         : property === 'fill' ||
+            property === 'strokeColor' ||
             property === 'border' ||
+            property === 'borderWidth' ||
+            property === 'textPx' ||
             property === 'dashed' ||
             property === 'textSize' ||
             property === 'align' ||
@@ -1679,6 +2509,16 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     }
   };
 
+  // A text style's values copied into the texts selected, in one step
+  // (docs/specs/page-settings.md, item 5)
+  const applyTextStyle = (style: PageTextStyle): void => {
+    const changes = textStyleEdits(picked(), style, renderer.measure);
+
+    if (changes.length > 0) {
+      history.apply(changes);
+    }
+  };
+
   // The bricks selected copied, right and down; the copies selected
   const duplicate = (): void => {
     if (shell.get().tool !== 'select' || selection.busy) {
@@ -1687,77 +2527,252 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
     // The open text closed first: its step ends, the copies make their own
     selection.close();
-    const keys = carried();
-    const pairs = duplicatePairs(picked(keys), nextRef);
-    const copies = pairs.map((pair) => pair.copy);
+    const made = copyOnPage(carried());
+
+    if (made !== undefined && made !== 'refused') {
+      selection.selectOnly([...made.values()]);
+    }
+  };
+
+  // Whether a formula or a calculation says what an object shows, and not its own text
+  const calculatesItself = (key: string): boolean => {
+    const shown = blocks.of(key);
+    return (shown !== undefined && shown.block.plain !== true) || blocks.copyOf(key) !== undefined;
+  };
+
+  // A copy of a block that calculates, calculating for itself (docs/specs/formulas.md, item 26): the server
+  // makes its line from the one it is a copy of
+  const calculatesToo = (key: string, ref: string): void => {
+    const id = editor.idOf(key);
+
+    if (id !== undefined && calculatesItself(key)) {
+      editor.prefabs.expectLinks(ref, id);
+    }
+  };
+
+  // Objects of the page copied on it, what their frames hold among the keys given, `offset` right
+  // and down of where they are: the copies' references by the objects' keys, bricks first; none when
+  // nothing could be copied, 'refused' for what may not be. What Ctrl+D and Alt and a drag share
+  const copyOnPage = (
+    keys: readonly string[],
+    offset?: number,
+  ): Map<string, string> | 'refused' | undefined => {
+    // A copy's contents are its original's: copied alone, refused (its frame whole is fine)
+    if (!prefabs.guarded(keys)) {
+      return 'refused';
+    }
+
+    const pairs = duplicatePairs(picked(keys), nextRef, (key) => editor.frameOf(key), offset);
+    // Duplicating an original or a copy gives a copy (docs/specs/variables-and-prefabs.md, item 23)
+    const sources = copySources(
+      pairs.map((pair) => pair.key),
+      (key) => editor.idOf(key),
+      (key) => editor.frameOf(key),
+      editor.prefabs,
+    );
+
+    for (const pair of pairs) {
+      const source = sources.get(pair.key);
+
+      if (source !== undefined) {
+        editor.prefabs.expect(pair.copy.ref, source, editor.idOf(pair.key));
+      } else {
+        calculatesToo(pair.key, pair.copy.ref);
+      }
+    }
     // The arrows with them: an end on a brick copied goes to its copy
     const copied = new Map(pairs.map((pair) => [pair.key, pair.copy.ref]));
-    const arrows = duplicateArrows(pickedArrows(keys), copied, nextRef);
+    const arrows = duplicateArrowPairs(pickedArrows(keys), copied, nextRef, offset);
 
-    if (copies.length + arrows.length === 0) {
-      return;
+    for (const { key, copy } of arrows) {
+      editor.carryArrow(editor.arrowIdOf(key), copy.ref);
+    }
+
+    if (pairs.length + arrows.length === 0) {
+      return undefined;
     }
 
     try {
-      history.apply(freshGroups<EditChange & { op: 'create' }>([...copies, ...arrows]));
+      history.apply(
+        freshGroups<EditChange & { op: 'create' }>([...pairs, ...arrows].map((pair) => pair.copy)),
+      );
     } catch {
       // Out of the board's extent: nothing copied
-      return;
+      return undefined;
     }
 
-    selection.selectOnly([...copies.map((copy) => copy.ref), ...arrows.map((copy) => copy.ref)]);
+    for (const { key, copy } of arrows) {
+      copied.set(key, copy.ref);
+    }
+
+    return copied;
+  };
+
+  // Alt and a drag (docs/specs/variables-and-prefabs.md, item 5): copies of the objects dragged
+  // where they stand, with what their frames hold and the arrows among them, in the drag's step;
+  // the copies of those given returned for the drag to carry
+  selection.copier = (keys) => {
+    const contents = selection.contentsOf(keys);
+    const copied = copyOnPage([...keys, ...contents.bricks, ...contents.arrows], 0);
+    return copied instanceof Map ? keys.flatMap((key) => copied.get(key) ?? []) : copied;
+  };
+
+  // A brick as the stacking commands read it
+  const stacked = (key: string): Stacked | undefined => {
+    const fields = editor.fieldsOf(key);
+    return (
+      fields && {
+        key,
+        order: fields.order,
+        parent: editor.frameOf(key),
+        x: fields.x,
+        y: fields.y,
+        width: fields.width,
+        height: fields.height,
+      }
+    );
   };
 
   // The orders a stacking command writes (docs/specs/stacking-order.md): on the bricks selected,
-  // and on the bricks around them it shifts when no order is free
-  const stackChanges = (command: StackCommand): EditChange[] => {
-    const bricks = picked();
+  // with what the frames among them hold, and on the bricks around them it shifts when no order is
+  // free; and the places the arrows selected take among the bricks
+  const stackChanges = (command: StackCommand): EditChange[] => [
+    ...brickPlaces(command),
+    ...arrowPlaces(command),
+  ];
 
-    if (bricks.length === 0) {
+  const brickPlaces = (command: StackCommand): EditChange[] => {
+    const keys = new Set([...selection.selected].filter((key) => !isArrowKey(key)));
+
+    for (const key of selection.contentsOf(keys).bricks) {
+      keys.add(key);
+    }
+
+    const selected = [...keys].flatMap((key) => stacked(key) ?? []);
+
+    if (selected.length === 0) {
       return [];
     }
 
-    const keys = new Set(bricks.map((brick) => brick.key));
-    const selected: Stacked[] = bricks.map(({ key, fields }) => ({
-      key,
-      order: fields.order,
-      frame: fields.shape === SHAPE_FRAME,
-      x: fields.x,
-      y: fields.y,
-      width: fields.width,
-      height: fields.height,
-    }));
-    const box = {
-      minX: Math.min(...selected.map((brick) => brick.x)),
-      minY: Math.min(...selected.map((brick) => brick.y)),
-      maxX: Math.max(...selected.map((brick) => brick.x + brick.width)),
-      maxY: Math.max(...selected.map((brick) => brick.y + brick.height)),
-    };
-    // A brick's rank is its order, live or baked. Upward, only those above the lowest selected
-    // can be passed or shifted; downward, only those below the highest
-    const orders = selected.map((brick) => brick.order);
+    const box = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+
+    for (const brick of selected) {
+      box.minX = Math.min(box.minX, brick.x);
+      box.minY = Math.min(box.minY, brick.y);
+      box.maxX = Math.max(box.maxX, brick.x + brick.width);
+      box.maxY = Math.max(box.maxY, brick.y + brick.height);
+    }
+
+    // Upward, only the bricks above the lowest selected can be passed or shifted; downward, only
+    // those below the highest. Read from what met them: tens of thousands on a full screen
     const upward = command === 'front' || command === 'forward';
-    const ranks = upward
-      ? { min: Math.min(...orders) + 1, max: Infinity }
-      : { min: -Infinity, max: Math.max(...orders) - 1 };
-    const around: Stacked[] = selection
-      .meeting(box, ranks)
-      .filter((met) => !keys.has(met.key))
-      .map((met) => ({
-        key: met.key,
-        order: met.rank,
-        frame: met.shape === SHAPE_FRAME,
-        x: met.x,
-        y: met.y,
-        width: met.width,
-        height: met.height,
-      }));
+    let lowest = Infinity;
+    let highest = -Infinity;
+
+    for (const { order } of selected) {
+      lowest = Math.min(lowest, order);
+      highest = Math.max(highest, order);
+    }
+
+    const near = new Map<string, Stacked>();
+    const frames: string[] = [];
+
+    for (const met of selection.meeting(
+      box,
+      upward ? { min: lowest + 1, max: Infinity } : { min: -Infinity, max: highest - 1 },
+    )) {
+      if (!keys.has(met.key)) {
+        near.set(met.key, {
+          key: met.key,
+          order: met.rank,
+          parent: editor.frameOfMet(met),
+          x: met.x,
+          y: met.y,
+          width: met.width,
+          height: met.height,
+        });
+
+        if (met.shape === SHAPE_FRAME) {
+          frames.push(met.key);
+        }
+      }
+    }
+
+    // With them, what the frames met hold and the frames holding them: one shifted would else go
+    // under its frame, or over its children
+    const add = (key: string): void => {
+      const brick = near.has(key) || keys.has(key) ? undefined : stacked(key);
+
+      if (brick) {
+        near.set(key, brick);
+      }
+    };
+    contentsIn(frames, editor).forEach(add);
+
+    for (const { parent } of [...near.values(), ...selected]) {
+      for (
+        let at = parent;
+        at !== undefined && !near.has(at) && !keys.has(at);
+        at = editor.frameOf(at)
+      ) {
+        add(at);
+      }
+    }
+
+    const around = [...near.values()];
 
     return stackOrders(command, selected, around, editor.orders()).map(({ key, order }) => ({
       op: 'update' as const,
       id: target(key),
       fields: { order },
     }));
+  };
+
+  const arrowPlaces = (command: StackCommand): EditChange[] => {
+    const changes: EditChange[] = [];
+
+    for (const key of selection.selected) {
+      const drawn = isArrowKey(key) ? editor.arrowRoute(key) : undefined;
+
+      if (!drawn) {
+        continue;
+      }
+
+      const box = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+
+      for (let i = 0; i < drawn.count; i += 1) {
+        box.minX = Math.min(box.minX, drawn.route[i * 2] ?? 0);
+        box.maxX = Math.max(box.maxX, drawn.route[i * 2] ?? 0);
+        box.minY = Math.min(box.minY, drawn.route[i * 2 + 1] ?? 0);
+        box.maxY = Math.max(box.maxY, drawn.route[i * 2 + 1] ?? 0);
+      }
+
+      let floor = -1;
+      const crossed: number[] = [];
+
+      for (const met of selection.meeting(box)) {
+        // A frame it lies in is its ground: it never goes under it
+        if (
+          met.shape === SHAPE_FRAME &&
+          met.x <= box.minX &&
+          met.y <= box.minY &&
+          met.x + met.width >= box.maxX &&
+          met.y + met.height >= box.maxY
+        ) {
+          floor = Math.max(floor, met.rank);
+        } else if (crosses(drawn.route, drawn.count, met)) {
+          crossed.push(met.rank);
+        }
+      }
+
+      const order = arrowPlace(command, drawn.fields.order ?? null, crossed, floor);
+
+      if (order !== undefined) {
+        changes.push({ op: 'update', kind: 'arrow', id: arrowTarget(key), fields: { order } });
+      }
+    }
+
+    return changes;
   };
 
   const stack = (command: StackCommand): void => {
@@ -1991,6 +3006,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     }
   };
 
+  // A new card's fill: its page's folder colour, a folder's colour and a fill sharing their index
+  // (docs/specs/page-cards-tile.md, item 8)
+  const folderFill = (shown: NotebookPage): number =>
+    notebook.sections.find((section) => section.id === shown.section)?.colour ?? 0;
+
   // Move to new page, Ctrl+Alt+F (docs/specs/notebook.md, item 6): the bricks selected (or what a
   // plain frame selected alone holds) moved to a new page under this one, and a card of it in
   // their place: the frame itself, else one drawn around them, no larger than a brick may be,
@@ -2020,7 +3040,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
     if (
       rects.length === 0 ||
-      contents.bricks.some((brick) => editor.fieldsOf(brick)?.locked) ||
+      contents.bricks.some((brick) => selection.isLocked(brick)) ||
       (framing === undefined && contents.bricks.length === 0)
     ) {
       return;
@@ -2050,18 +3070,31 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         ? ({
             op: 'update',
             id: target(framing),
-            fields: { inside: made.region, insideScale: 1, text: made.title, rich: false },
+            fields: {
+              shape: SHAPE_CARD,
+              inside: made.region,
+              insideScale: 1,
+              text: made.title,
+              rich: false,
+              layout: 0,
+              border: BORDER_NONE,
+              handSized: true,
+              ...(single?.fill === 0 ? { fill: folderFill(made) } : {}),
+            },
           } as const)
         : ({
             op: 'create',
             ref,
             brick: {
-              ...newBrick({ x: minX, y: minY }, { x: minX + 1, y: minY + 1 }, true, SHAPE_FRAME),
+              ...newBrick({ x: minX, y: minY }, { x: minX + 1, y: minY + 1 }, true, SHAPE_CARD),
               x: minX,
               y: minY,
               width: Math.max(Math.round(width * scale), MIN_BRICK_SIDE),
               height: Math.max(Math.round(height * scale), MIN_BRICK_SIDE),
               text: made.title,
+              fill: folderFill(made),
+              border: BORDER_NONE,
+              handSized: true,
               inside: made.region,
               insideScale: 1,
             },
@@ -2115,12 +3148,15 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
           op: 'create',
           ref,
           brick: {
-            ...newBrick({ x, y }, { x: x + 1, y: y + 1 }, true, SHAPE_FRAME),
+            ...newBrick({ x, y }, { x: x + 1, y: y + 1 }, true, SHAPE_CARD),
             x,
             y,
             width: CARD_SIZE.width,
             height: CARD_SIZE.height,
             text: shown.title,
+            fill: folderFill(shown),
+            border: BORDER_NONE,
+            handSized: true,
             inside: shown.region,
             insideScale: 1,
           },
@@ -2137,7 +3173,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   // Shift+A (docs/specs/container-layout.md, item 8): the bricks selected wrapped in a frame
   // with a layout, padding 16 and gap 8, a column when they spread more down than across and a row
   // otherwise, laid out as they read; a frame selected alone with no layout given a column. The
-  // frame goes under the frames selected, so they stay its contents. Shift+T, Shift+Y and Shift+R
+  // frame takes them, with what they hold, in the frame they were all in, and goes just under them
+  // (docs/specs/layouts-without-limits.md, item 9). Shift+T, Shift+Y and Shift+R
   // (docs/specs/auto-layout.md, item 13) do the same with a Tree, Layers or Radial, and set a
   // frame selected alone to it, whatever layout it had
   const wrapInLayout = (graph?: number): void => {
@@ -2154,15 +3191,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       if (graph !== undefined) {
         const now = unpackLayout(single.layout ?? 0);
         const fields = { layout: packLayout({ ...now, mode: graph }) };
-        refusing(() => {
-          history.apply([{ op: 'update', id: target(only), fields }]);
-        });
+        history.apply([{ op: 'update', id: target(only), fields }]);
       } else if ((single.layout ?? 0) === 0) {
-        refusing(() => {
-          history.apply([
-            { op: 'update', id: target(only), fields: { layout: packLayout(DEFAULT_LAYOUT) } },
-          ]);
-        });
+        history.apply([
+          { op: 'update', id: target(only), fields: { layout: packLayout(DEFAULT_LAYOUT) } },
+        ]);
       }
 
       return;
@@ -2181,7 +3214,18 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     const minY = Math.min(...rects.map((r) => r.y));
     const maxX = Math.max(...rects.map((r) => r.x + r.width));
     const maxY = Math.max(...rects.map((r) => r.y + r.height));
-    const frames = rects.filter((r) => r.shape === SHAPE_FRAME).map((r) => r.order);
+    // Those no other selected holds: what a frame selected holds stays in it
+    const roots = keys.filter((key) => {
+      for (let at = editor.frameOf(key); at !== undefined; at = editor.frameOf(at)) {
+        if (selection.selected.has(at)) {
+          return false;
+        }
+      }
+
+      return true;
+    });
+    const around = new Set(roots.map((key) => editor.frameOf(key)));
+    const holder = around.size === 1 ? [...around][0] : undefined;
     const layout = packLayout({
       ...DEFAULT_LAYOUT,
       // Several bricks keep the axis they are spread along; one alone starts a column, the
@@ -2200,32 +3244,19 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       width: Math.min(Math.max(maxX - minX + 2 * pad, MIN_BRICK_SIDE), MAX_BRICK_SIDE),
       height: Math.min(Math.max(maxY - minY + 2 * pad, MIN_BRICK_SIDE), MAX_BRICK_SIDE),
       layout,
-      ...(frames.length > 0 ? { order: Math.max(0, Math.min(...frames) - 1) } : {}),
+      ...(holder === undefined ? {} : { parent: editor.idOf(holder) ?? holder }),
     };
 
     // Its title's editor opened, as for a frame drawn
-    refusing(() => {
-      history.apply([{ op: 'create', ref, brick: frame }]);
-      selection.openNew(ref);
-    });
-  };
-
-  // A change refused for a layout grown past its bound shows why, and changes nothing
-  // (docs/specs/container-layout.md, question 5); any other error goes on
-  const refusing = (run: () => void): void => {
-    try {
-      run();
-    } catch (error) {
-      if (error instanceof LayoutOverflow) {
-        renderer.uploads.notice(error.message);
-        return;
-      }
-
-      throw error;
-    }
-  };
-  selection.refused = (message) => {
-    renderer.uploads.notice(message);
+    history.apply([
+      { op: 'create', ref, brick: frame },
+      ...roots.map((key) => ({
+        op: 'update' as const,
+        id: target(key),
+        fields: { parent: ref, absolute: false },
+      })),
+    ]);
+    selection.openNew(ref);
   };
 
   // Move to new page and Open, from the ribbon
@@ -2369,21 +3400,17 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
     const step = side === SIDE_S || side === SIDE_E ? 0.5 : -0.5;
     const ref = nextRef();
-    const copy = copyOf(fields, fields.x + (column ? 0 : step), fields.y + (column ? step : 0));
+    const copy = {
+      ...copyOf(fields, fields.x + (column ? 0 : step), fields.y + (column ? step : 0)),
+      parent: fields.parent ?? null,
+    };
     selection.close();
     history.begin();
-    editor.adoptInLayout(ref, parent.frame);
 
     try {
       history.apply([{ op: 'create', ref, brick: copy }]);
     } catch (error) {
       history.end();
-
-      if (error instanceof LayoutOverflow) {
-        renderer.uploads.notice(error.message);
-        return true;
-      }
-
       throw error;
     }
 
@@ -2430,12 +3457,14 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     const arrowRef = `a:${nextRef()}`;
     // Down the graph's direction for a child; across it, beside the brick, for a sibling
     const alongX = from === undefined ? right : !right;
-    const copy = copyOf(fields, fields.x + (alongX ? step : 0), fields.y + (alongX ? 0 : step));
+    const copy = {
+      ...copyOf(fields, fields.x + (alongX ? step : 0), fields.y + (alongX ? 0 : step)),
+      parent: fields.parent ?? null,
+    };
     const startSide = right ? SIDE_E : SIDE_S;
     const endSide = right ? SIDE_W : SIDE_N;
     selection.close();
     history.begin();
-    editor.adoptInLayout(ref, frame);
 
     try {
       history.apply([
@@ -2449,12 +3478,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       ]);
     } catch (error) {
       history.end();
-
-      if (error instanceof LayoutOverflow) {
-        renderer.uploads.notice(error.message);
-        return true;
-      }
-
       throw error;
     }
 
@@ -2504,6 +3527,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return;
     }
 
+    // A formula Escape just gave up comes back first
+    if (way === 'undo' && blocks.takeBack()) {
+      return;
+    }
+
     const reverted = way === 'undo' ? history.undo(nextRef) : history.redo(nextRef);
 
     if (!reverted) {
@@ -2528,8 +3556,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     );
   };
 
-  // Whether a change would touch a locked object in a way the server refuses: anything but its
-  // lock and its order
+  // Whether a change would touch a locked object, or one a locked frame holds: anything but its
+  // lock, its order, its name (a frame's is its title) and being hidden
   const lockedOut = (change: EditChange): boolean => {
     if (change.op === 'create') {
       return false;
@@ -2544,8 +3572,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         : change.id;
     const now = arrow ? editor.arrowOf(key) : editor.fieldsOf(key);
 
-    if (now?.locked !== true || change.op === 'delete') {
-      return now?.locked === true;
+    if (!now || !selection.isLocked(key)) {
+      return false;
+    }
+
+    if (change.op === 'delete') {
+      return true;
     }
 
     // A change may carry fields whole: only those whose value differs count
@@ -2555,6 +3587,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       ([name, value]) =>
         name !== 'locked' &&
         name !== 'order' &&
+        name !== 'hidden' &&
+        name !== 'name' &&
+        !(name === 'text' && 'shape' in now && now.shape === SHAPE_FRAME) &&
         JSON.stringify(value) !== JSON.stringify(fields[name]),
     );
   };
@@ -2567,6 +3602,58 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
     selection.toggleLock();
     refreshInspector();
+  };
+
+  // Ctrl+Shift+H: the selection hidden, or shown again (docs/specs/layers-and-modes.md, item 27)
+  const toggleHide = (): void => {
+    if (shell.get().tool !== 'select' || selection.busy) {
+      return;
+    }
+
+    selection.toggleHide();
+    countHidden();
+    refreshInspector();
+  };
+
+  // "Show all": every object of the page hidden on its own shown again, one step; those whose chunk
+  // is still to come are left out
+  const showHidden = (): void => {
+    const { bricks, arrows } = hiddenOnPage();
+    const changes: EditChange[] = [
+      ...bricks
+        .filter((key) => editor.fieldsOf(key)?.hidden === true)
+        .map((key): EditChange => ({ op: 'update', id: target(key), fields: { hidden: false } })),
+      ...arrows.map((key): EditChange => ({
+        op: 'update',
+        kind: 'arrow',
+        id: arrowTarget(key),
+        fields: { hidden: false },
+      })),
+    ];
+
+    if (changes.length > 0 && !selection.busy) {
+      history.apply(changes);
+      countHidden();
+    }
+  };
+
+  const reach = async (key: string, box: Rect): Promise<boolean> => {
+    const asked = page.id;
+    const until = performance.now() + REACH_MS;
+
+    while (editor.fieldsOf(key) === undefined) {
+      if (page.id !== asked || performance.now() > until) {
+        return false;
+      }
+
+      // Again each time: a card hovered meanwhile takes its place
+      renderer.prefetch = [box];
+      renderer.requestFrame();
+      await new Promise((resolve) => setTimeout(resolve, REACH_EVERY_MS));
+    }
+
+    renderer.prefetch = [];
+    return page.id === asked;
   };
 
   // The bricks and arrows selected as the clipboard's text; nothing during a gesture or with none
@@ -2584,7 +3671,27 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return undefined;
     }
 
-    return toClipboard(bricks, arrows);
+    // The prefabs' copies and originals copied are pasted as copies
+    const sources = copySources(
+      bricks.map((brick) => brick.key),
+      (key) => editor.idOf(key),
+      (key) => editor.frameOf(key),
+      editor.prefabs,
+    );
+    const text = toClipboard(
+      bricks,
+      arrows,
+      (key) => editor.frameOf(key),
+      (key) => sources.get(key),
+    );
+    // The keys in the clipboard's order, for a paste to know which each copy is of
+    const ordered = [...bricks].sort(drawingOrder).map((brick) => brick.key);
+    copiedLast = {
+      text,
+      keys: ordered,
+      arrows: arrows.map((arrow) => arrow.key),
+    };
+    return text;
   };
 
   // A copy, then the bricks deleted, one step
@@ -2619,6 +3726,38 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
           nextRef,
         )
       : undefined;
+    // The bricks pasted from a prefab's original or copy are a copy's
+    if (made && clipped?.parts) {
+      made.bricks.forEach((brick, i) => {
+        const source = clipped.parts?.get(i);
+
+        if (source !== undefined) {
+          // With the links of the one it is a copy of, while the page still holds it
+          const from = copiedLast?.text === text ? copiedLast.keys[i] : undefined;
+          editor.prefabs.expect(brick.ref, source, from === undefined ? from : editor.idOf(from));
+        }
+      });
+    }
+
+    if (made && copiedLast?.text === text) {
+      const { keys } = copiedLast;
+      made.bricks.forEach((brick, i) => {
+        const from = keys[i];
+
+        if (from !== undefined && clipped?.parts?.get(i) === undefined) {
+          calculatesToo(from, brick.ref);
+        }
+      });
+
+      // And the arrows with what they carried of their own, none refused, so that each is the one copied
+      if (made.arrows.length === copiedLast.arrows.length) {
+        const from = copiedLast.arrows;
+        made.arrows.forEach((arrow, i) => {
+          editor.carryArrow(editor.arrowIdOf(from[i] ?? ''), arrow.ref);
+        });
+      }
+    }
+
     const changes: (EditChange & { op: 'create' })[] = made
       ? freshGroups<EditChange & { op: 'create' }>([...made.bricks, ...made.arrows])
       : [pastedText(text, at, nextRef, renderer.measure)].flatMap((one) => (one ? [one] : []));
@@ -2643,6 +3782,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
 
       selection.selectOnly(landed.map((change) => change.ref));
+
       return true;
     };
 
@@ -2691,6 +3831,69 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     return true;
   };
 
+  // Boxes filled with a picture (docs/specs/shadow-and-image-fill.md): its file sent first, its
+  // progress over the first of them, then one step; the boxes' own colour, size and text kept
+  const fillBoxes = (keys: readonly string[], file: File): void => {
+    const [first] = bricksOfKeys(keys);
+
+    if (!first) {
+      return;
+    }
+
+    const { x, y, width, height } = first.fields;
+    const shown = renderer.uploads.add({ x, y, width, height });
+
+    const send = (): void => {
+      uploadImage(file, (share) => {
+        shown.progress(share);
+      })
+        .then((uploaded) => {
+          editor.imageAverages.set(uploaded.hash, uploaded.average);
+          const changes = fillPictureEdits(bricksOfKeys(keys), uploaded.hash);
+          shown.remove();
+
+          if (changes.length > 0) {
+            history.apply(changes);
+          }
+        })
+        .catch((error: unknown) => {
+          shown.fail(
+            error instanceof Error ? error.message : 'The picture could not be uploaded.',
+            send,
+          );
+        });
+    };
+
+    send();
+  };
+
+  // The box a picture dropped at a point of the board fills: the topmost brick there, when it is
+  // one and is not locked
+  const boxUnder = (at: Point): string | undefined => {
+    const key = renderer.bricksNear(at.x, at.y, 0, undefined)?.key;
+    const fields = key === undefined ? undefined : editor.fieldsOf(key);
+
+    return key !== undefined && fields && hasImageFill(fields.shape) && !selection.isLocked(key)
+      ? key
+      : undefined;
+  };
+
+  // The boxes selected filled with a picture chosen from the inspector's Fill
+  const fillWithPicture = (file: File): void => {
+    if (!isImageFile(file)) {
+      renderer.uploads.notice('Only images can be added');
+    } else if (file.size > MAX_IMAGE_BYTES) {
+      renderer.uploads.notice('An image can be 20 MB at most');
+    } else {
+      fillBoxes(
+        picked()
+          .filter(({ key, fields }) => hasImageFill(fields.shape) && !selection.isLocked(key))
+          .map(({ key }) => key),
+        file,
+      );
+    }
+  };
+
   // Pictures pasted or dropped (docs/specs/images.md): each shown at once as a grey box at its
   // place and final size while it uploads; its brick created, one step, once the server has it,
   // and the pictures of the paste or drop selected as they arrive. Other files refused with a
@@ -2712,6 +3915,15 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     const at = point
       ? screenToBoard(view, renderer.viewport, point)
       : { x: view.centerX, y: view.centerY };
+    const [only] = fitting;
+    const box = point && files.length === 1 ? boxUnder(at) : undefined;
+
+    // One picture dropped on a box fills it; a paste, and several, land as pictures
+    if (only && box !== undefined) {
+      fillBoxes([box], only);
+      return true;
+    }
+
     const made: string[] = [];
 
     void Promise.all(fitting.map(pixelSize)).then((sizes) => {
@@ -2808,6 +4020,33 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     shell.set({ library: 'closed' });
   };
 
+  // The look copied by Ctrl+Alt+C, kept for Ctrl+Alt+V (docs/specs/variables-and-prefabs.md, item
+  // 7): of the object selected alone; pasted on every brick selected, one step of the history
+  let copiedLook: CopiedLook | undefined;
+  const copyLookOf = (): boolean => {
+    const [one, ...others] = picked();
+
+    if (!one || others.length > 0 || shell.get().tool !== 'select') {
+      return false;
+    }
+
+    copiedLook = copyLook(one.fields);
+    return true;
+  };
+  const pasteLook = (): void => {
+    if (!copiedLook || shell.get().tool !== 'select' || selection.busy) {
+      return;
+    }
+
+    const changes = pasteLookEdits(picked(), copiedLook, renderer.measure);
+
+    if (changes.length > 0) {
+      history.apply(changes);
+    }
+
+    refreshInspector();
+  };
+
   // An icon placed about a point of the screen, or the view's centre: one step, selected
   const placeIcon = (name: string, point?: Point): void => {
     if (!isIconName(name)) {
@@ -2843,6 +4082,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     const letter = pressed.key.toLowerCase();
 
     if (pressed.ctrl) {
+      // Ctrl+Alt+K: the selection made a prefab (docs/specs/variables-and-prefabs.md, item 22)
+      if (pressed.alt && !pressed.shift && (letter === 'k' || pressed.code === 'KeyK')) {
+        void prefabs.make();
+        return true;
+      }
+
       if (letter === 'd' && !pressed.shift) {
         duplicate();
         return true;
@@ -2868,6 +4113,40 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       // Ctrl+Shift+L: the selection locked or unlocked (docs/specs/lock.md)
       if (pressed.shift && (letter === 'l' || pressed.code === 'KeyL')) {
         toggleLock();
+        return true;
+      }
+
+      // Ctrl+Shift+H: the selection hidden or shown (docs/specs/layers-and-modes.md, item 27)
+      if (pressed.shift && (letter === 'h' || pressed.code === 'KeyH')) {
+        toggleHide();
+        return true;
+      }
+
+      // Ctrl+Alt+P: Play, in Advanced alone as its button is (docs/specs/variables-and-prefabs.md,
+      // item 34)
+      if (pressed.alt && (letter === 'p' || pressed.code === 'KeyP')) {
+        if (mode() === 'advanced') {
+          play.start();
+        }
+
+        return true;
+      }
+
+      // Ctrl+Alt+C and Ctrl+Alt+V: a look copied and pasted; Ctrl+Alt+R: the rulers shown or hidden
+      // (docs/specs/variables-and-prefabs.md, items 7 and 8). By the key's code too: Ctrl+Alt is
+      // AltGr, which gives another character on some keyboards
+      if (pressed.alt && !pressed.shift && (letter === 'c' || pressed.code === 'KeyC')) {
+        copyLookOf();
+        return true;
+      }
+
+      if (pressed.alt && !pressed.shift && (letter === 'v' || pressed.code === 'KeyV')) {
+        pasteLook();
+        return true;
+      }
+
+      if (pressed.alt && !pressed.shift && (letter === 'r' || pressed.code === 'KeyR')) {
+        toggleRulers();
         return true;
       }
 
@@ -2953,6 +4232,18 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return true;
     }
 
+    // Escape ends the placing of a prefab (docs/specs/variables-and-prefabs.md, item 23)
+    if (pressed.key === 'Escape' && prefabs.placing) {
+      prefabs.startPlacing(undefined);
+      return true;
+    }
+
+    // And the placing of a calculation (docs/specs/formulas.md, item 28)
+    if (pressed.key === 'Escape' && (blocks.placing || blocks.taking)) {
+      blocks.startPlacing(undefined);
+      return true;
+    }
+
     if (pressed.key === 'Escape' && shell.get().library !== 'closed') {
       closeLibrary();
       return true;
@@ -2970,6 +4261,20 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     if (graph !== undefined) {
       wrapInLayout(graph);
       return true;
+    }
+
+    // "=" on the object selected starts its formula, F2 changes what it holds, as in a spreadsheet
+    // (docs/specs/formulas-for-people.md, item 8)
+    if (tool === 'select' && !selection.busy && selection.editing === undefined) {
+      const alone = blocks.selected();
+
+      if (pressed.key === '=' && alone !== undefined && blocks.start(alone)) {
+        return true;
+      }
+
+      if (pressed.key === 'F2' && alone !== undefined) {
+        return selectionKey({ ...pressed, key: 'Enter' });
+      }
     }
 
     const chosen = pressed.shift ? undefined : TOOL_KEYS[letter];
@@ -2996,14 +4301,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     return selectionKey(pressed);
   };
 
-  // A key the selection takes, a change refused past a layout's bound shown as such
-  const selectionKey = (pressed: KeyInput): boolean => {
-    let taken = true;
-    refusing(() => {
-      taken = selection.key(pressed.key, pressed.shift);
-    });
-    return taken;
-  };
+  // A key the selection takes
+  const selectionKey = (pressed: KeyInput): boolean => selection.key(pressed.key, pressed.shift);
 
   const zoomTo = (scale: number): void => {
     zoomCentred(scale / view.scale);
@@ -3021,12 +4320,29 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     moved();
   };
 
+  // The box of an arrow's line
+  const routeBox = (
+    key: string,
+  ): { x: number; y: number; width: number; height: number } | undefined => {
+    const drawn = editor.arrowRoute(key);
+
+    if (!drawn || drawn.count === 0) {
+      return undefined;
+    }
+
+    const points = Array.from(drawn.route.slice(0, drawn.count * 2));
+    const across = points.filter((_, i) => i % 2 === 0);
+    const down = points.filter((_, i) => i % 2 === 1);
+    const [x, y] = [Math.min(...across), Math.min(...down)];
+    return { x, y, width: Math.max(...across) - x, height: Math.max(...down) - y };
+  };
+
   const zoomToSelection = (): void => {
     let frame: { minX: number; minY: number; maxX: number; maxY: number } | undefined;
 
     // At most MAX_SELECTED bricks, read once when asked
     for (const key of selection.selected) {
-      const fields = editor.fieldsOf(key);
+      const fields = isArrowKey(key) ? routeBox(key) : editor.fieldsOf(key);
 
       if (!fields) {
         continue;
@@ -3061,26 +4377,72 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   };
 
   // The portal of the level under a screen point, its box anywhere, or its badge's corner alone
-  const portalAt = (point: Point, badge = false): InsideEntry | undefined => {
+  const portalAt = (point: Point): InsideEntry | undefined => {
     const at = screenToBoard(view, renderer.viewport, point);
 
-    return renderer.insides.within(level).find((entry) => {
-      const right = entry.x + entry.width;
-      const bottom = entry.y + entry.height;
-
-      if (!badge) {
-        return at.x >= entry.x && at.x <= right && at.y >= entry.y && at.y <= bottom;
-      }
-
-      return (
-        entry.width * view.scale >= BADGE_PX.width * 2 &&
-        at.x <= right &&
-        at.y <= bottom &&
-        at.x >= right - BADGE_PX.width / view.scale &&
-        at.y >= bottom - BADGE_PX.height / view.scale
+    return renderer.insides
+      .within(level)
+      .find(
+        (entry) =>
+          at.x >= entry.x &&
+          at.x <= entry.x + entry.width &&
+          at.y >= entry.y &&
+          at.y <= entry.y + entry.height,
       );
-    });
   };
+
+  // Whether a point lies on the words of a card's name (docs/specs/page-cards-names.md, item 7): a double click there renames it, anywhere else opens its page
+  const onCardName = (entry: InsideEntry, point: Point): boolean => {
+    const at = screenToBoard(view, renderer.viewport, point);
+    return renderer.portals.onName(entry, at.x, at.y);
+  };
+
+  showLooks();
+
+  // Play and the links (docs/specs/variables-and-prefabs.md, step 5)
+  const play = new BoardPlay({
+    host,
+    clips: renderer.clips,
+    hitSource: renderer.hitSource,
+    viewport: () => renderer.viewport,
+    view: () => view,
+    setView,
+    requestFrame: () => {
+      renderer.requestFrame();
+    },
+    snapshot: (rect) => renderer.snapshot(rect),
+    fieldsOf: (key) => editor.fieldsOf(key),
+    childrenOf: (frame) => editor.childrenOf(frame),
+    frameOf: (key) => editor.frameOf(key),
+    idOf: (key) => editor.idOf(key),
+    selected: () => [...selection.selected],
+    select: (keys) => {
+      selection.selectOnly(keys);
+    },
+    uiHidden: () => shell.get().uiHidden,
+    setUiHidden,
+    page: () => ({ id: page.id, region: page.region }),
+    pages: () => notebook.pages.map(({ id, title, region }) => ({ id, title, region })),
+    openPage: (id) => {
+      notebookActions.openPage(id);
+    },
+    record: (done) => {
+      history.record(done);
+    },
+    apply: (changes) => {
+      history.apply(changes);
+    },
+    lay: (bricks) => {
+      editor.lay(bricks);
+    },
+    anyPrefab: () => editor.prefabs.any,
+    focusBoard,
+    onObjects,
+  });
+  // A link set on an original is its copies' too: the links read again with the prefabs
+  prefabs.subscribe(() => {
+    play.prefabsMoved(prefabs.state.list?.rev);
+  });
 
   const detach = attachControls(renderer.canvas, {
     pan: (dx, dy) => {
@@ -3089,7 +4451,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     },
     zoom: zoomed,
     leftPans: () => shell.get().tool === 'hand',
-    press: (point, shift, ink) => {
+    press: (point, shift, ink, ctrl = false) => {
       if (shell.get().tool === 'pencil') {
         pencil.press(inkOf(ink ?? { ...point, pressure: undefined, time: performance.now() }));
       } else if (drawsBricks(shell.get().tool)) {
@@ -3101,19 +4463,16 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         );
       } else if (drawsArrows(shell.get().tool)) {
         arrowCreation.press(input(point, shift));
+      } else if (prefabs.placing) {
+        // A prefab picked in Insert: a copy at each click, until Escape
+        prefabs.placeAt(point);
+      } else if (blocks.placing || blocks.taking) {
+        blocks.placeAt(point);
       } else {
-        // A click on a card's badge opens its page (docs/specs/portals.md, item 5)
-        const badged = shell.get().tool === 'select' ? portalAt(point, true) : undefined;
-
-        if (badged) {
-          openThrough(badged);
-          return;
-        }
-
-        selection.press(input(point, shift));
+        selection.press(input(point, shift, false, ctrl));
       }
     },
-    move: (point, shift, alt, trail) => {
+    move: (point, shift, alt, trail, ctrl = false) => {
       pointer = { point, shift };
 
       if (shell.get().tool === 'pencil') {
@@ -3123,33 +4482,34 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
           );
         }
       } else if (drawsBricks(shell.get().tool)) {
-        creation.move(input(point, shift));
+        creation.move(input(point, shift, alt, ctrl));
       } else if (drawsArrows(shell.get().tool)) {
         arrowCreation.move(input(point, shift));
       } else {
-        const at = input(point, shift, alt);
-        refusing(() => {
-          selection.move(at);
-        });
+        const at = input(point, shift, alt, ctrl);
+        selection.move(at);
       }
     },
-    release: (point, shift) => {
+    release: (point, shift, alt, ctrl = false) => {
       if (shell.get().tool === 'pencil') {
         draw();
       } else if (drawsBricks(shell.get().tool)) {
-        create(input(point, shift));
+        create(input(point, shift, alt, ctrl));
       } else if (drawsArrows(shell.get().tool)) {
         createArrow(input(point, shift));
       } else {
-        refusing(() => {
-          selection.release(input(point, shift));
-        });
+        selection.release(input(point, shift, alt, ctrl));
       }
     },
     doubleClick: (point) => {
-      // A double click on a portal's box opens it (docs/specs/portals.md, item 5); on its
-      // title, above the box, it edits the title as on any frame
+      // A double click on a card opens its page (docs/specs/portals.md, item 5); on its name it edits
+      // the name (docs/specs/page-cards-names.md, item 7)
       const into = shell.get().tool === 'select' ? portalAt(point) : undefined;
+
+      if (into && onCardName(into, point)) {
+        selection.openNew(into.key === '' ? into.card : into.key);
+        return;
+      }
 
       if (into) {
         openThrough(into);
@@ -3157,6 +4517,20 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
 
       selection.doubleClick(input(point, false));
+
+      // A picture is cropped where a box's text is written, and a box it fills that has no text yet;
+      // Enter writes there still (docs/specs/inspector-looks.md, item 5)
+      const [under] = mode() === 'advanced' ? picked() : [];
+
+      if (
+        under &&
+        selection.selected.size === 1 &&
+        lookStateOf([under.fields]).crop === 'yes' &&
+        (under.fields.shape === SHAPE_IMAGE || under.fields.text === '')
+      ) {
+        selection.close();
+        cropPicture();
+      }
     },
     leave: () => {
       pointer = undefined;
@@ -3176,11 +4550,306 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       renderer.uploads.dropping(count);
     },
     icon: (name, point) => {
-      placeIcon(name, point);
+      // A prefab dragged from Insert's "Prefabs" (docs/specs/variables-and-prefabs.md, item 23)
+      if (name.startsWith('prefab:')) {
+        void prefabs.place(Number(name.slice('prefab:'.length)), point);
+      } else {
+        placeIcon(name, point);
+      }
+
       renderer.canvas.focus({ preventScroll: true });
     },
     page: (id, point) => {
       addCard(id, point);
+    },
+  });
+
+  const lines = lineActions({
+    record: (step) => {
+      history.record(step);
+    },
+    forget: (step) => {
+      history.forget(step);
+    },
+    notice: (message) => {
+      renderer.uploads.notice(message);
+    },
+  });
+  // Bricks drawn without a step of their own, for an action that keeps its step whole
+  const drawOutside = (made: readonly BrickFields[], select = true): string[] | undefined => {
+    const refs = made.map(() => nextRef());
+
+    try {
+      editor.apply(
+        made.flatMap((brick, at) => {
+          const ref = refs[at];
+          return ref === undefined ? [] : [{ op: 'create' as const, ref, brick }];
+        }),
+      );
+    } catch {
+      // Out of the board's extent: nothing drawn
+      return undefined;
+    }
+
+    if (select) {
+      selection.selectOnly(refs);
+    }
+
+    return refs;
+  };
+  const blocks = new BlockDesk({
+    page: () => page.id,
+    fieldsOf: (key) => editor.fieldsOf(editor.keyNow(key)),
+    idOf: (key) => (isArrowKey(key) ? editor.arrowIdOf(key) : editor.idOf(key)),
+    pending: () => editor.pending,
+    resolve: (key) => history.resolve(key),
+    show: (key, fields, seq) => {
+      editor.show(key, fields, seq);
+    },
+    record: (step) => {
+      history.record(step);
+    },
+    forget: (step) => {
+      history.forget(step);
+    },
+    madeLast: (key) => history.madeLast(key),
+    remove: (key) => {
+      const brick = editor.idOf(key) ?? key;
+      history.apply([{ op: 'delete', id: brick }]);
+    },
+    write: (key, text, rich) => {
+      const fields = { text, ...(rich === undefined ? {} : { rich }) };
+      history.apply([{ op: 'update', id: editor.idOf(key) ?? key, fields }]);
+    },
+    arriving: (key) => {
+      const to = editor.keyNow(key);
+      return editor.arrowsAnchoredTo(to).flatMap((arrow) => {
+        const ends = editor.arrowOf(arrow);
+        const [from, at] = [ends?.start.brick, ends?.end.brick].map((brick) =>
+          brick === undefined || brick === null
+            ? undefined
+            : editor.keyNow(typeof brick === 'number' ? keyOf(brick) : brick),
+        );
+        return at === to && from !== undefined && from !== to ? [from] : [];
+      });
+    },
+    inView: () => {
+      const { width, height } = renderer.viewport;
+      const top = screenToBoard(view, renderer.viewport, { x: 0, y: 0 });
+      const bottom = screenToBoard(view, renderer.viewport, { x: width, y: height });
+      return renderer
+        .bricksIn({ minX: top.x, minY: top.y, maxX: bottom.x, maxY: bottom.y })
+        .map(({ key }) => key);
+    },
+    labelOf: (key) => editor.arrowOf(editor.keyNow(key))?.text,
+    label: (key, text, seq) => {
+      editor.label(editor.keyNow(key), text, seq);
+    },
+    draw: (point) => {
+      const at = screenToBoard(view, renderer.viewport, point);
+      const ref = nextRef();
+
+      try {
+        history.apply([{ op: 'create', ref, brick: newBrick(at, at, false) }]);
+      } catch {
+        // Out of the board's extent: nothing drawn
+        return undefined;
+      }
+
+      selection.selectOnly([ref]);
+      return ref;
+    },
+    drawBoxes: (point, places) => {
+      const at = screenToBoard(view, renderer.viewport, point);
+      const first = newBrick(at, at, false);
+      return drawOutside(places.map(({ x, y }) => ({ ...first, x: first.x + x, y: first.y + y })));
+    },
+    drawAt: (places) =>
+      drawOutside(
+        places.map(({ x, y }) => ({ ...newBrick({ x, y }, { x, y }, false), x, y })),
+        false,
+      ),
+    erase: (keys) => {
+      const there = keys
+        .map((key) => editor.keyNow(key))
+        .filter((key) => editor.fieldsOf(key) !== undefined);
+      selection.selectOnly([]);
+      editor.apply(there.map((key) => ({ op: 'delete', id: editor.idOf(key) ?? key })));
+    },
+    redraw: (made, was) => {
+      const keys = drawOutside(made);
+      keys?.forEach((key, at) => {
+        history.renew(was[at] ?? key, key);
+      });
+      return keys;
+    },
+    constantsPage: async () => {
+      const kept = lastVariablesPage(notebook, keptVariablesPage(shell.get().title));
+
+      if (kept) {
+        return kept;
+      }
+
+      const made = await createPage({
+        section: notebook.sections[0]?.id ?? 0,
+        title: 'Variables',
+        kind: 'variables',
+        first: true,
+      });
+      setNotebook(withPage(notebook, made));
+      return made;
+    },
+    hold: (key) => {
+      editor.hold(key);
+    },
+    release: (key) => {
+      editor.release(key);
+    },
+    refresh: () => {
+      refreshInspector();
+      renderer.requestFrame();
+    },
+    at: (clientX, clientY) => {
+      const box = host.getBoundingClientRect();
+      const { x, y } = screenToBoard(view, renderer.viewport, {
+        x: clientX - box.left,
+        y: clientY - box.top,
+      });
+      return brickAt(renderer.hitSource, x, y)?.key;
+    },
+    selected: () => [...selection.selected],
+    select: (key) => {
+      selection.selectOnly([editor.keyNow(key)]);
+    },
+    endsOf: (key) => {
+      const arrow = editor.arrowOf(editor.keyNow(key));
+      const idOf = (end: { brick: number | string | null } | undefined): number | undefined =>
+        typeof end?.brick === 'string' ? editor.idOf(end.brick) : (end?.brick ?? undefined);
+      return arrow && { from: idOf(arrow.start), to: idOf(arrow.end) };
+    },
+    go: (line) => {
+      // A copy's line is shown by the copy's block
+      const copy = line.section === undefined ? undefined : boardSections.byId(line.section);
+      const shownBy = copy?.brick === undefined ? (line.blocks ?? []) : [{ brick: copy.brick }];
+      const here = shownBy.find(({ brick }) => editor.fieldsOf(editor.keyNow(keyOf(brick))));
+
+      if (here) {
+        showBrick(editor.keyNow(keyOf(here.brick)));
+      } else if (line.home !== undefined) {
+        const [block] = shownBy;
+
+        if (block && !isVariablesPage(notebook.pages.find(({ id }) => id === line.home) ?? page)) {
+          openPage(line.home);
+          // Once its chunks are read
+          setTimeout(() => {
+            showBrick(editor.keyNow(keyOf(block.brick)));
+          }, 800);
+        } else {
+          askLine(line.id);
+          openPage(line.home);
+        }
+      }
+    },
+    saveLine: async (change) => {
+      await lines.save({ lines: [change] });
+    },
+    notice: (message) => {
+      renderer.uploads.notice(message);
+    },
+    close: () => {
+      selection.close();
+      focusBoard();
+    },
+    open: (key) => {
+      selection.openNew(editor.keyNow(key));
+    },
+    remake: (fields) => {
+      const ref = nextRef();
+
+      try {
+        history.apply([{ op: 'create', ref, brick: fields }]);
+      } catch {
+        return undefined;
+      }
+
+      return ref;
+    },
+    lastStep: () => history.last,
+  });
+  renderer.blocks = blocks;
+  void blocks.spell(board.variableComma === true);
+
+  const variableActionsOf = variableActions({
+    page: () => page.id,
+    selected: () => [...selection.selected],
+    carried,
+    fieldsOf: (key) => editor.fieldsOf(key),
+    arrowColor: (key) => (isArrowKey(key) ? editor.arrowOf(key)?.color : undefined),
+    idOf: (key) => editor.idOf(key),
+    apply: (changes) => {
+      history.apply(changes);
+    },
+    begin: () => {
+      history.begin();
+    },
+    end: () => {
+      history.end();
+    },
+    record: (step) => {
+      history.record(step);
+    },
+    attach: (step) => {
+      history.attach(step);
+    },
+    pageMade: (id) => {
+      // A variables page the server made for a variable (docs/specs/variables-pages.md, item 16):
+      // taken away with its lines, and given back, as a page deleted from the tree is, each answered
+      // once the API took it so that the variable's step goes on after it
+      let deleted: DeletedPage | undefined;
+      let place = 0;
+      const sent = <T>(request: () => Promise<T>): Promise<T> => {
+        const asked = request();
+        sending(() => asked);
+        return asked;
+      };
+
+      return {
+        undo: async () => {
+          place = Math.max(0, placeOf(notebook, id));
+          leaveFor(undefined, (candidate) => candidate.id !== id);
+          const shown = notebook.pages.find((candidate) => candidate.id === id);
+
+          if (shown) {
+            setNotebook(withoutPage(notebook, shown));
+          }
+
+          deleted = await sent(() => deletePage(id));
+        },
+        redo: async () => {
+          const back = deleted;
+
+          if (!back) {
+            return;
+          }
+
+          const restored = restoredPage(notebook, back, place);
+          setNotebook(restored);
+          await sent(
+            inTurn(
+              () => createPage(back),
+              () => writeOrder(orderOf(restored)),
+            ),
+          );
+        },
+      };
+    },
+    select: (keys) => {
+      setTool('select');
+      selection.selectOnly(keys);
+    },
+    refresh: refreshInspector,
+    notice: (message) => {
+      renderer.uploads.notice(message);
     },
   });
 
@@ -3237,20 +4906,34 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
     },
     edit,
+    editEach,
+    copyLook: copyLookOf,
+    pasteLook,
+    lookHeld: () => copiedLook !== undefined,
+    toggleRulers,
+    restyle,
+    cropPicture,
+    editPainted,
+    applyTextStyle,
     duplicate,
-    showBlock: (key) => {
-      if (editor.fieldsOf(key)) {
-        setTool('select');
-        selection.selectOnly([key]);
-        zoomToSelection();
-      }
-    },
+    showBlock: showBrick,
+    prefabs,
     stack,
     stackable,
     group,
     ungroup,
     toggleLock,
-    selectionBox: tools.box,
+    toggleHide,
+    selectLayer: (key: string) => {
+      if (shell.get().tool === 'select' && !selection.busy) {
+        selection.selectLayer(key);
+      }
+    },
+    showHidden,
+    lockedOut,
+    reach,
+    onObjects,
+    pageBounds: levelBounds,
     align: tools.align,
     distribute: tools.distribute,
     selectAll: tools.selectAll,
@@ -3268,6 +4951,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     addImages: (files) => {
       addFiles(files);
     },
+    fillWithPicture,
     copy,
     cut,
     paste,
@@ -3278,12 +4962,21 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     replaceIcon,
     portalAction,
     notebook: notebookActions,
+    variables: variableActionsOf,
+    // The variables pages' changes (docs/specs/variables-pages.md), steps of the same history
+    lines,
+    blocks,
+    play,
     focus: focusBoard,
     stop: () => {
+      play.dispose();
       keepPageView();
       window.removeEventListener('popstate', onPop);
+      host.removeEventListener('pointerdown', onPress, { capture: true });
       detach();
       tools.detach();
+      rulerLayer?.destroy();
+      setPipetteBoard(undefined);
       renderer.destroy();
     },
   };

@@ -5,21 +5,29 @@
 // whiteboard whose title is then ready to type, or a folder; the folder's menu; and the
 // project's menu (rename in place, the desktop's commands, Agents, About).
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Notebook, NotebookPage } from '../../src/api/notebook.js';
 import { movePage, withPage } from '../../src/board/notebook.js';
 import { PageTree, type PageTreeHandlers } from '../../src/ui/shell/page-tree.js';
 import {
+  TREE_INDENT_PX,
+  TREE_PAD_PX,
+  guideLines,
+  levelIndent,
   newPageFolder,
   newPageTarget,
+  pagePath,
   treeRows,
   type TreeRow,
 } from '../../src/ui/shell/page-tree-rows.js';
-import { ProjectMenu } from '../../src/ui/shell/project-menu.js';
+import { loadProjectMenu, ProjectMenu } from '../../src/ui/shell/project-menu.js';
 
 afterEach(() => {
   cleanup();
 });
+
+// The tree's search and its hiding, not looked at here
+const SEARCH = { onHide: vi.fn(), onSearch: vi.fn(), onSearchClose: vi.fn(), onPick: vi.fn() };
 
 function page(
   id: number,
@@ -55,6 +63,21 @@ function notebook(folded: number[] = []): Notebook {
       page(5, 0, 'Retro'),
       page(6, 0, 'Meeting', { section: 2 }),
     ].map((entry) => ({ ...entry, folded: folded.includes(entry.id) })),
+  };
+}
+
+// The same, with Cloud (3) in Diagrams and AWS (4) in Cloud, Lambda (7) in AWS
+function nested(): Notebook {
+  const base = notebook();
+
+  return {
+    sections: [
+      { id: 1, name: 'Diagrams', colour: 2, ord: 0, parent: 0 },
+      { id: 3, name: 'Cloud', colour: 2, ord: 1, parent: 1 },
+      { id: 4, name: 'AWS', colour: 5, ord: 2, parent: 3 },
+      { id: 2, name: 'Notes', colour: 4, ord: 3, parent: 0 },
+    ],
+    pages: [...base.pages, page(7, 0, 'Lambda', { section: 4 })],
   };
 }
 
@@ -116,6 +139,106 @@ describe('the tree’s rows', () => {
   });
 });
 
+describe('the tree in sections (docs/specs/page-tree-sections.md)', () => {
+  it('starts a folder’s pages one level in, each subpage level further', () => {
+    expect(levelIndent(0)).toBe(TREE_PAD_PX);
+    expect(levelIndent(1)).toBe(TREE_PAD_PX + TREE_INDENT_PX);
+    expect(levelIndent(3)).toBe(TREE_PAD_PX + 3 * TREE_INDENT_PX);
+  });
+
+  it('draws a guide under each parent page’s icon, at every depth, and none under a folder', () => {
+    const rows = treeRows(notebook(), new Set());
+    const guides = guideLines(rows);
+
+    expect(rows.map((row, at) => [label(row).trim(), guides[at]])).toEqual([
+      ['Diagrams/', []],
+      ['Gallery:open', []],
+      ['Service:open', [levelIndent(1) + 7]],
+      ['Orders', [levelIndent(1) + 7, levelIndent(2) + 7]],
+      ['Payments', [levelIndent(1) + 7, levelIndent(2) + 7]],
+      ['Retro', []],
+      ['Notes/', []],
+      ['Meeting', []],
+    ]);
+  });
+});
+
+describe('folders in folders (docs/specs/page-tree-nesting.md)', () => {
+  it('lists a folder’s folders before its pages, each a level further in, at any depth', () => {
+    const rows = treeRows(nested(), new Set());
+
+    expect(rows.map((row) => [label(row).trim(), row.level])).toEqual([
+      ['Diagrams/', 0],
+      ['Cloud/', 1],
+      ['AWS/', 2],
+      ['Lambda', 3],
+      ['Gallery:open', 1],
+      ['Service:open', 2],
+      ['Orders', 3],
+      ['Payments', 3],
+      ['Retro', 1],
+      ['Notes/', 0],
+      ['Meeting', 1],
+    ]);
+    const diagrams = rows[0];
+    expect(diagrams?.kind === 'folder' && diagrams.pages).toBe(6);
+  });
+
+  it('hides a folded folder’s folders and pages, however deep', () => {
+    const rows = treeRows(nested(), new Set([3]));
+
+    expect(rows.map((row) => label(row).trim()).slice(0, 3)).toEqual([
+      'Diagrams/',
+      'Cloud/',
+      'Gallery:open',
+    ]);
+  });
+
+  it('opens a folder’s menu with New folder, which makes one inside it', () => {
+    const on = handlers();
+    render(
+      <PageTree notebook={nested()} page={1} on={on} save="saved" project="Shop" {...SEARCH} />,
+    );
+
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'Cloud' }));
+    const menu = screen.getByRole('menu', { name: 'Folder Cloud' });
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'New folder' }));
+    expect(on.addSection).toHaveBeenCalledWith(3);
+
+    // Deleting it asks first, counting its folders and its pages
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'Cloud' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete folder…' }));
+    expect(screen.getByText(/its 1 folder and its 1 page\?/)).toBeTruthy();
+  });
+});
+
+describe('the path to a page', () => {
+  it('names its folder, every page above it, the top one first, then the page', () => {
+    expect(pagePath(notebook(), 3)).toEqual({
+      folders: ['Diagrams'],
+      ancestors: [
+        { id: 1, title: 'Gallery' },
+        { id: 2, title: 'Service' },
+      ],
+      title: 'Orders',
+    });
+    expect(pagePath(notebook(), 6)).toEqual({
+      folders: ['Notes'],
+      ancestors: [],
+      title: 'Meeting',
+    });
+    expect(pagePath(notebook(), 99)).toEqual({ folders: [], ancestors: [], title: '' });
+    expect(pagePath(nested(), 7).folders).toEqual(['Diagrams', 'Cloud', 'AWS']);
+  });
+
+  it('stops at a page already met, so a broken parent chain cannot loop', () => {
+    const looped = notebook();
+    looped.pages = looped.pages.map((entry) => (entry.id === 1 ? { ...entry, parent: 3 } : entry));
+
+    expect(pagePath(looped, 3).ancestors.map((entry) => entry.id)).toEqual([1, 2]);
+  });
+});
+
 describe('where a new page goes', () => {
   it('in the current page’s folder, else the first', () => {
     expect(newPageFolder(notebook(), 6)).toBe(2);
@@ -148,7 +271,7 @@ describe('the page tree', () => {
         on={handlers()}
         save="saved"
         project="Shop"
-        onSearch={vi.fn()}
+        {...SEARCH}
       />,
     );
 
@@ -171,18 +294,43 @@ describe('the page tree', () => {
     expect(names()).toContain('Meeting');
   });
 
+  it('keeps a drop where its line is between two folders, in a block’s padding', () => {
+    const on = handlers();
+    render(
+      <PageTree notebook={notebook()} page={3} on={on} save="saved" project="Shop" {...SEARCH} />,
+    );
+    const rowOf = (name: string): Element => {
+      const row = screen.getByRole('button', { name }).closest('li');
+
+      if (!row) {
+        throw new Error(`no row ${name}`);
+      }
+
+      return row;
+    };
+    const block = rowOf('Gallery').closest('.page-tree-block');
+
+    if (!block) {
+      throw new Error('no block');
+    }
+
+    // Nothing dragged: the padding takes no drop (fireEvent gives false once it is accepted)
+    expect(fireEvent.dragOver(block)).toBe(true);
+
+    fireEvent.dragStart(rowOf('Notes'), { dataTransfer: { setData: vi.fn() } });
+    fireEvent.dragOver(rowOf('Diagrams'));
+    expect(block.querySelectorAll('.page-tree-drop')).toHaveLength(1);
+    expect(fireEvent.dragOver(block)).toBe(false);
+    expect(block.querySelectorAll('.page-tree-drop')).toHaveLength(1);
+    fireEvent.drop(block);
+    expect(on.arrange).toHaveBeenCalledOnce();
+  });
+
   it('makes a whiteboard after the current page from +, its title then ready to type', () => {
     const on = handlers();
     const before = notebook();
     const { rerender } = render(
-      <PageTree
-        notebook={before}
-        page={2}
-        on={on}
-        save="saved"
-        project="Shop"
-        onSearch={vi.fn()}
-      />,
+      <PageTree notebook={before} page={2} on={on} save="saved" project="Shop" {...SEARCH} />,
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'New page' }));
@@ -190,14 +338,15 @@ describe('the page tree', () => {
     expect(within(menu).queryByRole('menuitem', { name: 'Note page' })).toBeNull();
     expect(within(menu).queryByRole('menuitem', { name: 'Database' })).toBeNull();
     fireEvent.click(within(menu).getByRole('menuitem', { name: 'Whiteboard' }));
-    expect(on.addPage).toHaveBeenCalledWith(1, undefined);
+    // Put after Service by the engine, in the step of its making: no move of its own to undo
+    expect(on.addPage).toHaveBeenCalledWith(1, undefined, { after: 2 });
 
-    // The API's page comes, at the folder's end: moved after Service, its title being typed
+    // The API's page comes: its title being typed
     const after = withPage(before, page(7, 0, 'Untitled', { ord: 99 }));
     rerender(
-      <PageTree notebook={after} page={7} on={on} save="saved" project="Shop" onSearch={vi.fn()} />,
+      <PageTree notebook={after} page={7} on={on} save="saved" project="Shop" {...SEARCH} />,
     );
-    expect(on.arrange).toHaveBeenCalledTimes(1);
+    expect(on.arrange).not.toHaveBeenCalled();
     const field = screen.getByRole('textbox', { name: 'Page title' });
     fireEvent.change(field, { target: { value: 'Checkout' } });
     fireEvent.keyDown(field, { key: 'Enter' });
@@ -207,14 +356,7 @@ describe('the page tree', () => {
   it('opens a folder’s menu: a new page, rename, colours, delete asked first', () => {
     const on = handlers();
     render(
-      <PageTree
-        notebook={notebook()}
-        page={1}
-        on={on}
-        save="saving"
-        project="Shop"
-        onSearch={vi.fn()}
-      />,
+      <PageTree notebook={notebook()} page={1} on={on} save="saving" project="Shop" {...SEARCH} />,
     );
 
     fireEvent.contextMenu(screen.getByRole('button', { name: 'Notes' }));
@@ -230,6 +372,9 @@ describe('the page tree', () => {
 });
 
 describe('the project’s menu', () => {
+  // As the page does once the board is shown
+  beforeAll(loadProjectMenu);
+
   it('renames in place, and greys the desktop’s commands in a browser', () => {
     const onRename = vi.fn(() => Promise.resolve());
     const onAgents = vi.fn();
@@ -245,6 +390,12 @@ describe('the project’s menu', () => {
       'disabled',
       true,
     );
+    expect(within(menu).getByRole('menuitem', { name: 'Open the example' })).toHaveProperty(
+      'disabled',
+      true,
+    );
+    // The variables are pages of the tree: the menu has no entry for them
+    expect(within(menu).queryByRole('menuitem', { name: 'Variables' })).toBeNull();
     fireEvent.click(within(menu).getByRole('menuitem', { name: 'Agents' }));
     expect(onAgents).toHaveBeenCalledTimes(1);
 
@@ -280,6 +431,10 @@ describe('the project’s menu', () => {
     expect(within(recent).getByRole('menuitem', { name: 'Shop' })).toHaveProperty('disabled', true);
     fireEvent.click(within(recent).getByRole('menuitem', { name: 'Studies' }));
     expect(onCommand).toHaveBeenCalledWith('recent', 'b.applied');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Project Shop' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Open the example' }));
+    expect(onCommand).toHaveBeenCalledWith('example', undefined);
 
     fireEvent.click(screen.getByRole('button', { name: 'Project Shop' }));
     expect(screen.getByRole('menuitem', { name: 'Applied 0.3.0: Update ready' })).toBeTruthy();

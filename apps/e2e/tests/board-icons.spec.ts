@@ -1,14 +1,15 @@
-// Icons as a person adds them (docs/specs/icon-library.md, Tests and benchmark), at zoom 100 % left
-// of the board, where it is empty: I opens the library, "data" typed, Enter places the database at
-// the view's centre, 64 square, Ink, its strokes drawn and its inside left clear; Blue chosen in
-// the inspector; a corner dragged sideways keeps it square; read again after a reload, still drawn;
-// another dragged from the library lands where it is dropped, the library left open; Replace icon…
-// gives the first another name. The test deletes what it made.
+// Icons as a person adds them (docs/specs/icon-library.md, Tests and benchmark; icon-sets.md,
+// Validation), at zoom 100 % left of the board, where it is empty: I opens Insert in the inspector,
+// "data" typed, Enter places the database at the view's centre, 64 square, Ink, its strokes drawn
+// and its inside left clear, Insert left open, Escape going back; Blue chosen in the inspector; a
+// corner dragged sideways keeps it square; read again after a reload, still drawn; + › Icon opens
+// Insert again, its tabs shown, another icon dragged from it lands where it is dropped; Replace
+// icon… gives the first another name. The test deletes what it made.
 import { BRICK_COLORS } from '@applied/contracts/brick';
 import { expect, test, type Page } from '@playwright/test';
 import { distance, isBoard, query, rgb, savedChanges, viewAt } from '../support/board-view.js';
 import { colourAt, emptyCorner, onScreen, remove } from '../support/test-bricks.js';
-import { inspector as panel, section } from '../support/inspector.js';
+import { inspector as panel, pickColour } from '../support/inspector.js';
 
 interface Row {
   id: number;
@@ -34,7 +35,7 @@ function savedIcons(area: { x: number; y: number; width: number; height: number 
 async function dragIcon(page: Page, name: string, point: { x: number; y: number }): Promise<void> {
   await page.evaluate(
     ({ name, point }) => {
-      const cell = document.querySelector(`.icon-cell[aria-label="${name}"]`);
+      const cell = document.querySelector(`.icon-cell[data-icon="${name}"]`);
       const board = document.querySelector('canvas');
       const data = new DataTransfer();
       cell?.dispatchEvent(new DragEvent('dragstart', { dataTransfer: data, bubbles: true }));
@@ -64,10 +65,11 @@ test('places an icon from the library, colours it, resizes it square, keeps it, 
     const screen = await viewAt(page, corner.x, corner.y, { texts: false });
     await page.locator('canvas').focus();
 
-    // I, "data", Enter: the database at the view's centre, the panel left open for the next
-    // (selection-tab.md, revision 3, item 7); Escape closes it
+    // I, "data", Enter: the database at the view's centre, Insert left open in the inspector for
+    // the next (icon-sets.md, use case 4); Escape goes back
     await page.keyboard.press('i');
-    const library = page.getByRole('dialog', { name: 'Icon library' });
+    const library = panel(page).getByRole('region', { name: 'Insert' });
+    await expect(library.getByRole('textbox', { name: 'Search icons' })).toBeFocused();
     await expect(library).toBeVisible();
     await library.getByRole('textbox', { name: 'Search icons' }).fill('data');
     await expect(library.getByRole('button', { name: 'database', exact: true })).toBeVisible();
@@ -101,7 +103,7 @@ test('places an icon from the library, colours it, resizes it square, keeps it, 
     const inspector = panel(page);
     await expect(inspector.locator('.shell-insp-kind')).toHaveText('Icon');
     await expect(inspector.getByRole('button', { name: 'Replace icon…' })).toBeVisible();
-    await (await section(page, 'Colour')).getByRole('button', { name: 'Colour Blue' }).click();
+    await pickColour(page, 'Colour', 'Colour Blue');
     await savedChanges(page);
     await expect.poll(async () => (await savedIcons(area))[0]?.color).toBe(2);
     await expect
@@ -130,9 +132,21 @@ test('places an icon from the library, colours it, resizes it square, keeps it, 
       .poll(async () => distance(await colourAt(page, sideAgain), rgb(BRICK_COLORS[2])))
       .toBeLessThan(40);
 
-    // Another dragged from the library: where it is dropped, the library left open
-    await page.locator('canvas').focus();
-    await page.keyboard.press('i');
+    // + › Icon: Insert again, its tabs; Logos and Cloud not installed yet say so
+    await page.getByRole('button', { name: 'Insert', exact: true }).click();
+    await page.getByRole('menuitem', { name: /Icon/u }).click();
+    await expect(library).toBeVisible();
+    await library.getByRole('tab', { name: 'Logos' }).click();
+    await expect(library.getByRole('tab', { name: 'Logos' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await expect(library.getByRole('textbox', { name: 'Search logos' })).toBeVisible();
+    await library.getByRole('tab', { name: 'Cloud' }).click();
+    await expect(library.getByRole('group', { name: 'Providers' })).toBeVisible();
+    await library.getByRole('tab', { name: 'Icons' }).click();
+
+    // Another dragged from Insert: where it is dropped, Insert left open
     await library.getByRole('textbox', { name: 'Search icons' }).fill('user');
     await expect(library.getByRole('button', { name: 'user', exact: true })).toBeVisible();
     await dragIcon(page, 'user', onScreen(again, corner.x, corner.y + 300));
@@ -150,7 +164,7 @@ test('places an icon from the library, colours it, resizes it square, keeps it, 
     const centre = onScreen(again, corner.x, corner.y);
     await page.mouse.click(centre.x, centre.y);
     await inspector.getByRole('button', { name: 'Replace icon…' }).click();
-    const replacing = page.getByRole('dialog', { name: 'Replace icon' });
+    const replacing = panel(page).getByRole('region', { name: 'Replace icon' });
     await replacing.getByRole('textbox', { name: 'Search icons' }).fill('server');
     await expect(replacing.getByRole('button', { name: 'server', exact: true })).toBeVisible();
     await page.keyboard.press('Enter');

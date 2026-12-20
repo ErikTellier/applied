@@ -6,8 +6,14 @@
 import {
   ALIGN_CENTER,
   BORDER_THICK,
-  BRICK_COLORS,
-  BRICK_FILLS,
+  borderOfWidth,
+  MAX_BORDER_HALVES,
+  MAX_TEXT_PX,
+  MAX_USUAL_SIDE,
+  MIN_TEXT_PX,
+  textOfSize,
+  textUnits,
+  MAX_PAINT,
   COLOR_INK,
   MAX_ALIGN,
   MAX_BRICK_SIDE,
@@ -26,13 +32,13 @@ import {
   ORDER_TOP,
   angleOf,
   angleStep,
+  MAX_NAME_LENGTH,
   MAX_TEXT_LENGTH,
-  MIN_BRICK_SIDE,
-  MIN_ICON_SIDE,
   MIN_STROKE_SIDE,
   MIN_TEXT_SIDE,
   SHAPE_RECTANGLE,
   SHAPE_FRAME,
+  SHAPE_CARD,
   SHAPE_ICON,
   SHAPE_IMAGE,
   SHAPE_STROKE,
@@ -40,10 +46,22 @@ import {
   NO_IMAGE,
   isImageHash,
   TEXT_SIZES,
+  hasImageFill,
+  hasStrokeColor,
+  isLineHeight,
+  isShadow,
+  isSizing,
+  MAX_BORDER_HALVES as MAX_LINE_HALVES,
+  MAX_FONT,
+  MAX_IMAGE_FIT,
+  MAX_LINE_HEIGHT,
+  MIN_LINE_HEIGHT,
 } from './board.brick.js';
 import { CHUNK_STEP } from './board.chunk.js';
 import { isLayout, NO_LAYOUT } from './board.layout.js';
-import { isLook, lookRule, minSideOf, NO_LOOK } from './board.look.js';
+import { isLayoutMore } from './board.layout-more.js';
+import { isStyleMore } from './board.style-more.js';
+import { isLook, lookRule, NO_LOOK } from './board.look.js';
 import { hasRichText } from './board.rich-text.js';
 import { fromBase64, strokeRule } from './board.stroke.js';
 import {
@@ -126,6 +144,48 @@ export interface BrickFields {
   layout?: number;
   look?: number;
   rich?: boolean;
+  /** The border's own width in half units (docs/specs/free-values.md), absent or 0 for its
+   * preset's: a pair borderOfWidth gives. */
+  borderWidth?: number;
+  /** The text's own size in board units (docs/specs/free-values.md), absent or 0 for its
+   * preset's: a pair textOfSize gives. */
+  textPx?: number;
+  /** The values of the Figma-like POCs (docs/specs/figma-like-pocs.md, the Storage), each absent
+   * or 0 (false) for today's look: the text's font (fontOf), its line height in percent (100 to
+   * 200), the drop shadow, packed (packShadow), the sizing along each axis (sizingOf), how a
+   * picture fills the box (IMAGE_FIT_COVER or IMAGE_FIT_CONTAIN), and a dashed border's dots
+   * (`dashed` true and `dotted` true: the column's DASH_DOTTED). */
+  font?: number;
+  lineHeight?: number;
+  shadow?: number;
+  sizing?: number;
+  imageFit?: number;
+  dotted?: boolean;
+  /** The border's own colour, a paint (docs/specs/stroke-colour.md), absent or null for one that
+   * follows `color`. */
+  strokeColor?: number | null;
+  /** The frame holding it (docs/specs/layouts-without-limits.md, step 2): its id, or in a change
+   * the reference of a frame the same batch creates; absent or null for none. The brick is its
+   * child wherever it lies, and drawn over it. */
+  parent?: number | string | null;
+  /** Whether a layout leaves it where it is, its place kept from the frame's corner: a child that
+   * takes no slot and makes the frame no larger; absent or false for one placed by the layout. */
+  absolute?: boolean;
+  /** Whether a frame draws what it holds, at any depth, within its outline alone (step 3); absent
+   * or false for one that hides nothing, and no meaning on another brick. */
+  clip?: boolean;
+  /** What its layout says past its number, and what it asks of its frame's (step 4;
+   * board.layout-more.ts); absent or '' for nothing. */
+  layoutMore?: string;
+  /** Whether it is hidden (docs/specs/layers-and-modes.md): not drawn nor met, its place kept; what
+   * a hidden frame holds, at any depth, is hidden with it. Absent or false for one shown. */
+  hidden?: boolean;
+  /** The name it was given in the layers; absent or '' for none. A frame and a card have none: their
+   * title is their name. */
+  name?: string;
+  /** What its look says past its other fields (docs/specs/inspector-looks.md; board.style-more.ts);
+   * absent or '' for nothing. */
+  styleMore?: string;
 }
 
 /**
@@ -135,7 +195,7 @@ export interface BrickFields {
  *   - brick: a brick as created, or as it is once updated
  *   - was:   its shape before the update, none for a create
  * Returns: why it breaks a rule no field alone can say (docs/specs/free-text.md), or undefined: a
- * free text has no fill and no border; a box is MIN_BRICK_SIDE a side at least, only a free text
+ * free text has no fill and no border; a brick is MIN_SIDE a side at least, a free text
  * goes down to MIN_TEXT_SIDE; a free text never becomes a shape, nor a shape a free text; a
  * frame's title is one line, and a frame never becomes another shape, nor another shape a frame
  * (docs/specs/frames.md); a stroke has points, no text, no fill and no border, goes down to
@@ -143,27 +203,58 @@ export interface BrickFields {
  * has no points (docs/specs/pencil.md); a frame is not turned (docs/specs/rotation.md); an image
  * has a hash, no text and no fill, never becomes another shape nor another shape an image, and no
  * other shape has a hash (docs/specs/images.md); an icon has a name of its form, no fill and no
- * border, is square and MIN_ICON_SIDE a side at least, and never becomes another shape nor another
- * shape an icon (docs/specs/icon-library.md); only a frame has an inside (docs/specs/insides.md)
- * or a layout (docs/specs/container-layout.md); corners, a slant and points are a rectangle's, a
- * fill opacity a filled shape's, and a rectangle or an ellipse may be 8 a side
- * (docs/specs/shape-settings.md); a stroke, an image and an icon have no rich text
- * (docs/specs/rich-text.md).
- * The text, the points, the angle, the image, the inside, the layout, the look and the rich flag
- * are checked only when given (an update may leave them).
+ * border, is square, and never becomes another shape nor another
+ * shape an icon (docs/specs/icon-library.md); only a card has an inside, its page's region, and a
+ * card always has one (docs/specs/page-cards-tile.md); only a frame has a layout
+ * (docs/specs/container-layout.md); corners, a slant and points are a rectangle's, a
+ * fill opacity a filled shape's (docs/specs/shape-settings.md); a stroke, an image and an icon have no rich text
+ * (docs/specs/rich-text.md); a rectangle (its figures too), an ellipse and a diamond may hold a
+ * picture, as their fill, and its fit (docs/specs/shadow-and-image-fill.md); only a brick with a
+ * border and a text has a border's colour of its own (docs/specs/stroke-colour.md); a frame and a
+ * card have no name but their title (docs/specs/layers-and-modes.md).
+ * The text, the points, the angle, the image, the inside, the layout, the look, the rich flag, the
+ * image fit and the border's colour are checked only when given (an update may leave them).
  */
 export function brickRule(
   brick: Pick<BrickFields, 'width' | 'height' | 'fill' | 'border' | 'shape'> &
     Partial<
       Pick<
         BrickFields,
-        'text' | 'points' | 'angle' | 'image' | 'inside' | 'layout' | 'look' | 'rich'
+        | 'text'
+        | 'points'
+        | 'angle'
+        | 'image'
+        | 'inside'
+        | 'layout'
+        | 'look'
+        | 'rich'
+        | 'imageFit'
+        | 'strokeColor'
+        | 'name'
       >
     >,
   was?: number,
 ): string | undefined {
-  if (brick.inside !== undefined && brick.inside !== 0 && brick.shape !== SHAPE_FRAME) {
-    return 'only a frame has an inside';
+  // A picture fills a box's shapes too (docs/specs/shadow-and-image-fill.md): a box of
+  // those shapes may hold a hash, and an image fit
+  if (brick.imageFit !== undefined && brick.imageFit !== 0 && !hasImageFill(brick.shape)) {
+    return 'only a rectangle, an ellipse or a diamond has an image fit';
+  }
+
+  if ((brick.name ?? '') !== '' && (brick.shape === SHAPE_FRAME || brick.shape === SHAPE_CARD)) {
+    return 'a frame and a page card have their title for a name';
+  }
+
+  if ((brick.strokeColor ?? null) !== null && !hasStrokeColor(brick.shape)) {
+    return 'this brick has no colour of its own for its border';
+  }
+
+  if (brick.inside !== undefined && brick.inside !== 0 && brick.shape !== SHAPE_CARD) {
+    return 'only a card has an inside';
+  }
+
+  if (brick.shape === SHAPE_CARD && (brick.inside ?? 0) === 0) {
+    return 'a card has an inside';
   }
 
   if (brick.layout !== undefined && brick.layout !== NO_LAYOUT && brick.shape !== SHAPE_FRAME) {
@@ -205,13 +296,11 @@ export function brickRule(
       return 'an image has no fill';
     }
 
-    return brick.width < MIN_BRICK_SIDE || brick.height < MIN_TEXT_SIDE
-      ? 'a side under 40 is for a free text alone'
-      : undefined;
+    return undefined;
   }
 
-  if (brick.image !== undefined && brick.image !== NO_IMAGE) {
-    return 'only an image has a hash';
+  if (brick.image !== undefined && brick.image !== NO_IMAGE && !hasImageFill(brick.shape)) {
+    return 'only an image, a rectangle, an ellipse or a diamond has a hash';
   }
 
   const icon = brick.shape === SHAPE_ICON;
@@ -237,7 +326,7 @@ export function brickRule(
       return 'an icon is square';
     }
 
-    return brick.width < MIN_ICON_SIDE ? 'an icon is 16 a side at least' : undefined;
+    return undefined;
   }
 
   const free = brick.shape === SHAPE_TEXT;
@@ -274,7 +363,11 @@ export function brickRule(
     return 'a free text cannot become a shape, nor a shape a free text';
   }
 
-  if (was !== undefined && (was === SHAPE_FRAME) !== frame) {
+  // A frame and a page card turn into one another (docs/specs/page-cards-tile.md, item 9: Ctrl+Alt+F
+  // on a frame, its undo, a page deleted), into no other shape
+  const framed = (shape: number): boolean => shape === SHAPE_FRAME || shape === SHAPE_CARD;
+
+  if (was !== undefined && framed(was) !== framed(brick.shape)) {
     return 'a frame cannot become another shape, nor another shape a frame';
   }
 
@@ -286,24 +379,9 @@ export function brickRule(
     return 'a free text has no fill and no border';
   }
 
-  // A rectangle or an ellipse may be a dot (docs/specs/shape-settings.md, item 5)
-  const least = minSideOf(brick.shape);
-
-  if (least !== undefined) {
-    return brick.width < least || brick.height < least
-      ? 'a rectangle or an ellipse is 8 a side at least'
-      : undefined;
-  }
-
-  if (brick.width < MIN_TEXT_SIDE || brick.height < MIN_TEXT_SIDE) {
-    return 'a side under 16 is for a stroke alone';
-  }
-
-  if (!free && (brick.width < MIN_BRICK_SIDE || brick.height < MIN_BRICK_SIDE)) {
-    return 'a side under 40 is for a free text alone';
-  }
-
-  return undefined;
+  return free && (brick.width < MIN_TEXT_SIDE || brick.height < MIN_TEXT_SIDE)
+    ? 'a free text is 16 a side at least'
+    : undefined;
 }
 
 /**
@@ -371,11 +449,11 @@ export class ChangeError extends Error {
 
 // Each field's check: the value rounded or kept, or a ChangeError
 const FIELDS: { [K in keyof BrickFields]-?: (value: unknown, path: string) => BrickFields[K] } = {
-  x: (value, path) => placed(value, path, MAX_BRICK_SIDE, INSIDE_END_X),
-  y: (value, path) => placed(value, path, MAX_BRICK_SIDE, INSIDE_END_Y),
+  x: (value, path) => placed(value, path, MAX_USUAL_SIDE, INSIDE_END_X),
+  y: (value, path) => placed(value, path, MAX_USUAL_SIDE, INSIDE_END_Y),
   width: (value, path) => rounded(value, path, MIN_STROKE_SIDE, MAX_BRICK_SIDE),
   height: (value, path) => rounded(value, path, MIN_STROKE_SIDE, MAX_BRICK_SIDE),
-  fill: (value, path) => integer(value, path, BRICK_FILLS.length - 1),
+  fill: (value, path) => integer(value, path, MAX_PAINT),
   border: (value, path) => integer(value, path, BORDER_THICK),
   dashed: (value, path) => {
     if (typeof value !== 'boolean') {
@@ -399,7 +477,7 @@ const FIELDS: { [K in keyof BrickFields]-?: (value: unknown, path: string) => Br
   textSize: (value, path) => integer(value, path, TEXT_SIZES.length - 1),
   align: (value, path) => integer(value, path, MAX_ALIGN),
   shape: (value, path) => integer(value, path, MAX_SHAPE),
-  color: (value, path) => integer(value, path, BRICK_COLORS.length - 1),
+  color: (value, path) => integer(value, path, MAX_PAINT),
   handSized: (value, path) => {
     if (typeof value !== 'boolean') {
       throw new ChangeError(path, 'not a boolean');
@@ -492,7 +570,122 @@ const FIELDS: { [K in keyof BrickFields]-?: (value: unknown, path: string) => Br
 
     return value;
   },
+  borderWidth: (value, path) => integer(value, path, MAX_BORDER_HALVES),
+  textPx: (value, path) => {
+    const px = integer(value, path, MAX_TEXT_PX);
+
+    if (px !== 0 && px < MIN_TEXT_PX) {
+      throw new ChangeError(
+        path,
+        `not 0 nor an integer from ${String(MIN_TEXT_PX)} to ${String(MAX_TEXT_PX)}`,
+      );
+    }
+
+    return px;
+  },
+  font: (value, path) => integer(value, path, MAX_FONT),
+  lineHeight: (value, path) => lineHeightOf(value, path),
+  shadow: (value, path) => {
+    if (!isShadow(value)) {
+      throw new ChangeError(
+        path,
+        'not a shadow: x and y -64 to 63, a blur 0 to 64 and a paint 0 to 254, packed',
+      );
+    }
+
+    return value;
+  },
+  sizing: (value, path) => {
+    const sizing = integer(value, path, 255);
+
+    if (!isSizing(sizing)) {
+      throw new ChangeError(path, 'not a sizing: 0 to 2 a side, the width in bits 0-1');
+    }
+
+    return sizing;
+  },
+  imageFit: (value, path) => integer(value, path, MAX_IMAGE_FIT),
+  dotted: (value, path) => {
+    if (typeof value !== 'boolean') {
+      throw new ChangeError(path, 'not a boolean');
+    }
+
+    return value;
+  },
+  strokeColor: (value, path) => (value === null ? null : integer(value, path, MAX_PAINT)),
+  parent: (value, path) =>
+    value === null
+      ? null
+      : typeof value === 'string'
+        ? reference(value, path)
+        : brickId(value, path),
+  absolute: (value, path) => {
+    if (typeof value !== 'boolean') {
+      throw new ChangeError(path, 'not a boolean');
+    }
+
+    return value;
+  },
+  clip: (value, path) => {
+    if (typeof value !== 'boolean') {
+      throw new ChangeError(path, 'not a boolean');
+    }
+
+    return value;
+  },
+  layoutMore: (value, path) => {
+    if (!isLayoutMore(value)) {
+      throw new ChangeError(path, "not a layout's settings");
+    }
+
+    return value;
+  },
+  hidden: hiddenOf,
+  name: nameOf,
+  styleMore: (value, path) => {
+    if (!isStyleMore(value)) {
+      throw new ChangeError(path, "not a look's settings");
+    }
+
+    return value;
+  },
 };
+
+// Whether an object is hidden (docs/specs/layers-and-modes.md)
+function hiddenOf(value: unknown, path: string): boolean {
+  if (typeof value !== 'boolean') {
+    throw new ChangeError(path, 'not a boolean');
+  }
+
+  return value;
+}
+
+// An object's name: one line of MAX_NAME_LENGTH characters at most, '' for none
+function nameOf(value: unknown, path: string): string {
+  if (
+    typeof value !== 'string' ||
+    value.includes('\n') ||
+    Array.from(value).length > MAX_NAME_LENGTH
+  ) {
+    throw new ChangeError(path, `not a line of ${String(MAX_NAME_LENGTH)} characters at most`);
+  }
+
+  return value;
+}
+
+// A line height (docs/specs/figma-like-pocs.md): 0 for the default, else 100 to 200 percent
+function lineHeightOf(value: unknown, path: string): number {
+  const height = integer(value, path, MAX_LINE_HEIGHT);
+
+  if (!isLineHeight(height)) {
+    throw new ChangeError(
+      path,
+      `not 0 nor an integer from ${String(MIN_LINE_HEIGHT)} to ${String(MAX_LINE_HEIGHT)}`,
+    );
+  }
+
+  return height;
+}
 
 /**
  * groupsOf
@@ -648,7 +841,33 @@ export function parseFields(value: unknown, path: string, all: boolean): Partial
 
       // Nor a look: today's look (shape-settings.md); nor the rich flag: a text drawn as typed
       // (rich-text.md)
-      if (name === 'look' || name === 'rich') {
+      // nor a border's own width nor a text's own size: their preset's (free-values.md)
+      if (name === 'look' || name === 'rich' || name === 'borderWidth' || name === 'textPx') {
+        continue;
+      }
+
+      // Nor the POCs' values: today's look (figma-like-pocs.md)
+      if (
+        name === 'font' ||
+        name === 'lineHeight' ||
+        name === 'shadow' ||
+        name === 'sizing' ||
+        name === 'imageFit' ||
+        name === 'dotted' ||
+        // Nor a border's colour of its own: it follows the brick's (stroke-colour.md)
+        name === 'strokeColor' ||
+        // Nor a frame: it lies on the board (layouts-without-limits.md)
+        name === 'parent' ||
+        name === 'absolute' ||
+        // Nor a clip: it hides nothing
+        name === 'clip' ||
+        name === 'layoutMore' ||
+        // Nor a look past its other fields (inspector-looks.md)
+        name === 'styleMore' ||
+        // Nor hidden, nor a name of its own (layers-and-modes.md)
+        name === 'hidden' ||
+        name === 'name'
+      ) {
         continue;
       }
 
@@ -666,6 +885,60 @@ export function parseFields(value: unknown, path: string, all: boolean): Partial
     throw new ChangeError(path, 'no field');
   }
 
+  // A width of its own sets the border with it, a preset's as that preset; a width of 0 keeps the
+  // border given, its preset's; a border alone clears the width (docs/specs/free-values.md)
+  if (typeof fields.borderWidth === 'number' && fields.borderWidth !== 0) {
+    Object.assign(fields, borderOfWidth(fields.borderWidth));
+  } else if (fields.borderWidth === undefined && fields.border !== undefined && !all) {
+    fields.borderWidth = 0;
+  }
+
+  // As the border: a text's own size sets its band with it, a preset's as that preset; a size of
+  // 0 keeps the size given; a size alone clears its own (docs/specs/free-values.md)
+  if (typeof fields.textPx === 'number' && fields.textPx !== 0) {
+    Object.assign(fields, textOfSize(textUnits(fields.textPx)));
+  } else if (fields.textPx === undefined && fields.textSize !== undefined && !all) {
+    fields.textPx = 0;
+  }
+
+  // Dots are a dashed line's: dotted sets the dash; a dash given alone clears the dots
+  // (docs/specs/figma-like-pocs.md)
+  if (fields.dotted === true) {
+    fields.dashed = true;
+  } else if (fields.dotted === undefined && fields.dashed !== undefined && !all) {
+    fields.dotted = false;
+  }
+
+  // A create with no border's colour leaves the field out, as every other value of today's look
+  if (all && fields.strokeColor === null) {
+    delete fields.strokeColor;
+  }
+
+  // Nor one in no frame, or placed by its layout as every other child
+  if (all && fields.parent === null) {
+    delete fields.parent;
+  }
+
+  if (all && fields.absolute === false) {
+    delete fields.absolute;
+  }
+
+  if (all && fields.clip === false) {
+    delete fields.clip;
+  }
+
+  if (all && fields.layoutMore === '') {
+    delete fields.layoutMore;
+  }
+
+  if (all && fields.styleMore === '') {
+    delete fields.styleMore;
+  }
+
+  if (all) {
+    withoutLayer(fields);
+  }
+
   const rule = all ? brickRule(fields as BrickFields) : undefined;
 
   if (rule !== undefined) {
@@ -673,6 +946,17 @@ export function parseFields(value: unknown, path: string, all: boolean): Partial
   }
 
   return fields as Partial<BrickFields>;
+}
+
+// A create shown and with no name leaves both fields out, as every object before the layers
+function withoutLayer(fields: { hidden?: unknown; name?: unknown }): void {
+  if (fields.hidden === false) {
+    delete fields.hidden;
+  }
+
+  if (fields.name === '') {
+    delete fields.name;
+  }
 }
 
 // One change of a batch, checked
@@ -762,6 +1046,13 @@ const ARROW_FIELDS = [
   'color',
   'groups',
   'locked',
+  'lineWidth',
+  'textPx',
+  'lineHeight',
+  'dotted',
+  'order',
+  'hidden',
+  'name',
 ] as const;
 
 /**
@@ -835,6 +1126,20 @@ export function parseArrowFields(
         continue;
       }
 
+      // Nor the POCs' values: today's look, the fields absent (figma-like-pocs.md)
+      // nor a place of its own in the bricks' order: over them all (layouts-without-limits.md)
+      if (
+        name === 'lineWidth' ||
+        name === 'textPx' ||
+        name === 'lineHeight' ||
+        name === 'dotted' ||
+        name === 'order' ||
+        name === 'hidden' ||
+        name === 'name'
+      ) {
+        continue;
+      }
+
       if (all) {
         throw new ChangeError(at, 'missing');
       }
@@ -850,7 +1155,8 @@ export function parseArrowFields(
         fields.textSize = integer(received, at, MAX_LABEL_TEXT_SIZE);
         break;
       case 'color':
-        fields.color = FIELDS.color(received, at);
+        // The theme's or the board's own (docs/specs/free-values.md)
+        fields.color = integer(received, at, MAX_PAINT);
         break;
       case 'groups':
         fields.groups = groupsOf(received, at);
@@ -888,6 +1194,31 @@ export function parseArrowFields(
 
         fields.dashed = received;
         break;
+      // The POCs' values (docs/specs/figma-like-pocs.md): the line's own width in half units (0
+      // keeps Thin or Thick), the label's own size (0, or 8 to 128 units) and line height, dots
+      case 'lineWidth':
+        fields.lineWidth = integer(received, at, MAX_LINE_HALVES);
+        break;
+      case 'textPx':
+        // Any whole size: a label's presets are its own, S to XL
+        fields.textPx = FIELDS.textPx(received, at) ?? 0;
+        break;
+      case 'lineHeight':
+        fields.lineHeight = lineHeightOf(received, at);
+        break;
+      case 'dotted':
+        fields.dotted = FIELDS.dotted(received, at) ?? false;
+        break;
+      // Its place among the bricks, null for over them all (docs/specs/layouts-without-limits.md)
+      case 'order':
+        fields.order = received === null ? null : integer(received, at, MAX_ORDER);
+        break;
+      case 'hidden':
+        fields.hidden = hiddenOf(received, at);
+        break;
+      case 'name':
+        fields.name = nameOf(received, at);
+        break;
       case 'heads': {
         // Bit 0 a head at the start, bit 1 at the end: Arrow heads, unless named apart
         const bits = integer(received, at, 3);
@@ -918,10 +1249,23 @@ export function parseArrowFields(
     }
   }
 
+  // A create over every brick leaves the order out, as every arrow before
+  if (all && fields.order === null) {
+    delete fields.order;
+  }
+
   if (all) {
+    withoutLayer(fields);
     fields.startHead ??= HEAD_NONE;
     fields.endHead ??= HEAD_NONE;
     fields.route ??= ROUTE_ELBOW;
+  }
+
+  // As a brick's border: dotted sets the dash, a dash given alone clears the dots
+  if (fields.dotted === true) {
+    fields.dashed = true;
+  } else if (fields.dotted === undefined && fields.dashed !== undefined && !all) {
+    fields.dotted = false;
   }
 
   // Both ends given: a carried end needs the other anchored (an update of one end alone is

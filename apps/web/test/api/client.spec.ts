@@ -5,7 +5,6 @@
 import {
   ChangesRefused,
   chunkUrl,
-  etagOf,
   fetchDescription,
   fetchDescriptionSince,
   fetchPreview,
@@ -263,13 +262,13 @@ describe('fetchPreview', () => {
 
   it("takes the bootstrap's image of the same version once, then asks again", async () => {
     const early = image('early');
-    window.boardPreview = Promise.resolve({ path: '/v1/board/3/preview/5.png', image: early });
+    window.boardPreview = Promise.resolve({ path: '/v1/board/3/preview/5.png?v=2', image: early });
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('again'));
 
     expect(await fetchPreview(3, 5, new AbortController().signal)).toBe(early);
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(await fetchPreview(3, 5, new AbortController().signal)).toMatchObject({ name: 'again' });
-    expect(fetchSpy).toHaveBeenCalledWith('/v1/board/3/preview/5.png', expect.anything());
+    expect(fetchSpy).toHaveBeenCalledWith('/v1/board/3/preview/5.png?v=2', expect.anything());
   });
 
   it("asks again when the bootstrap's image is of another version, closing it, or failed", async () => {
@@ -279,7 +278,7 @@ describe('fetchPreview', () => {
     const close = vi.fn();
     const other = image('other', close);
 
-    window.boardPreview = Promise.resolve({ path: '/v1/board/2/preview/5.png', image: other });
+    window.boardPreview = Promise.resolve({ path: '/v1/board/2/preview/5.png?v=2', image: other });
     expect(await fetchPreview(3, 5, new AbortController().signal)).toMatchObject({ name: 'mine' });
     expect(close).toHaveBeenCalled();
     window.boardPreview = Promise.reject(new Error('offline'));
@@ -297,18 +296,46 @@ describe('fetchPreview', () => {
 describe('chunkUrl and previewUrl', () => {
   it("name a chunk and the preview atlas under the board's version, by revision", () => {
     expect(chunkUrl(3, -1, 2, 7)).toBe('/v1/board/3/chunks/-1/2/7');
-    expect(previewUrl(3, 7)).toBe('/v1/board/3/preview/7.png');
+    expect(previewUrl(3, 7)).toBe('/v1/board/3/preview/7.png?v=2');
   });
 });
 
 describe('fetchDescriptionSince', () => {
+  // Of more parts than the description's own fields tell: only the API says what it is made of
+  const ETAG = '"4.9.7.7.2.0.2.3.47104.5"';
   const KNOWN = {
+    etag: ETAG,
     version: 4,
     titleRev: 2,
     seq: 9,
     baked: 7,
     preview: { rev: 7 },
   } as BoardDescription;
+  const line = (id: number, value: number): unknown => ({
+    id,
+    name: `x${String(id)}`,
+    kind: 'number',
+    ord: id,
+    value,
+  });
+  // A description as the API answers it, with its ETag
+  const described = (more: object, etag = ETAG): Response =>
+    Response.json(
+      {
+        version: 4,
+        title: 'Board',
+        titleRev: 2,
+        seq: 9,
+        baked: 7,
+        count: 0,
+        bounds: { minX: 0, minY: 0, maxX: 0, maxY: 0 },
+        chunks: [],
+        preview: { cx: 0, cy: 0, columns: 1, rows: 1, rev: 7 },
+        live: [],
+        ...more,
+      },
+      { headers: { ETag: etag } },
+    );
 
   it('asks with the ETag of the description it has, and gives undefined for a 304', async () => {
     const fetchSpy = vi
@@ -318,9 +345,48 @@ describe('fetchDescriptionSince', () => {
     expect(await fetchDescriptionSince(KNOWN, new AbortController().signal)).toBeUndefined();
     expect(fetchSpy).toHaveBeenCalledWith(
       '/v1/board',
-      expect.objectContaining({ headers: { 'If-None-Match': '"4.9.7.7.2"' } }),
+      expect.objectContaining({ headers: { 'If-None-Match': ETAG }, cache: 'no-store' }),
     );
-    expect(etagOf(KNOWN)).toBe('"4.9.7.7.2"');
+  });
+
+  it('names the variables it has, and puts those that differ in their places', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        described({ variablesStamp: 'a1', variables: [line(1, 10), line(2, 20)] }),
+      )
+      .mockResolvedValueOnce(
+        described({ variablesStamp: 'b2', variablesChanged: [line(2, 25)] }, '"5"'),
+      )
+      .mockResolvedValueOnce(described({ variablesStamp: 'b2', variablesChanged: [] }, '"6"'));
+    const { signal } = new AbortController();
+    const first = await fetchDescription(signal);
+    const second = first && (await fetchDescriptionSince(first, signal));
+    const third = second && (await fetchDescriptionSince(second, signal));
+
+    expect(first?.etag).toBe(ETAG);
+    expect(fetchSpy.mock.calls.slice(1).map(([, init]) => init?.headers)).toEqual([
+      { 'If-None-Match': ETAG, 'X-Variables-Known': 'a1' },
+      { 'If-None-Match': '"5"', 'X-Variables-Known': 'b2' },
+    ]);
+    expect(second?.variables?.map(({ number }) => number)).toEqual([10, 25]);
+    // The others are the same objects: nothing that shows them is drawn again
+    expect(second?.variables?.[0]).toBe(first?.variables?.[0]);
+    expect(third?.variables).toEqual(second?.variables);
+  });
+
+  it('asks for the whole list again after a line it could not read', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        described({ variablesStamp: 'a1', variables: [line(1, 10), { id: 2, kind: 'matrix' }] }),
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 304 }));
+    const { signal } = new AbortController();
+    const first = await fetchDescription(signal);
+    expect(first && (await fetchDescriptionSince(first, signal))).toBeUndefined();
+
+    expect(fetchSpy.mock.calls[1]?.[1]?.headers).toEqual({ 'If-None-Match': ETAG });
   });
 
   it('gives the new description when it changed', async () => {

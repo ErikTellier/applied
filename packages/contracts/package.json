@@ -30,6 +30,11 @@
       "types": "./dist/board.look.d.ts",
       "default": "./dist/board.look.js"
     },
+    "./corners": {
+      "@applied/source": "./src/board.corners.ts",
+      "types": "./dist/board.corners.d.ts",
+      "default": "./dist/board.corners.js"
+    },
     "./fold": {
       "@applied/source": "./src/board.fold.ts",
       "types": "./dist/board.fold.d.ts",
@@ -44,6 +49,21 @@
       "@applied/source": "./src/board.layout.ts",
       "types": "./dist/board.layout.d.ts",
       "default": "./dist/board.layout.js"
+    },
+    "./set-formula": {
+      "@applied/source": "./src/board.set-formula.ts",
+      "types": "./dist/board.set-formula.d.ts",
+      "default": "./dist/board.set-formula.js"
+    },
+    "./style-more": {
+      "@applied/source": "./src/board.style-more.ts",
+      "types": "./dist/board.style-more.d.ts",
+      "default": "./dist/board.style-more.js"
+    },
+    "./layout-more": {
+      "@applied/source": "./src/board.layout-more.ts",
+      "types": "./dist/board.layout-more.d.ts",
+      "default": "./dist/board.layout-more.js"
     },
     "./rich-text": {
       "@applied/source": "./src/board.rich-text.ts",
@@ -72,7 +92,7 @@
     "test": "vitest run",
     "test:cov": "vitest run --coverage",
     "typecheck": "tsc --noEmit",
-    "fixtures": "node scripts/write-fixtures.mjs"
+    "fixtures": "pnpm build && node scripts/write-fixtures.mjs"
   },
   "devDependencies": {
     "@applied/eslint-config": "workspace:*",

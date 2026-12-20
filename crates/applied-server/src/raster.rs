@@ -12,21 +12,27 @@
 // (docs/specs/shape-settings.md) paints the pixels whose centre lies in its outline (look.rs), and
 // a shape with a fill opacity blends its fill at it over what is under it. A rich free text
 // (docs/specs/rich-text.md) paints a bar a line instead of its box, a title's thicker, a divider's
-// thin and across it; a rich frame's title is the bar of its line, its markers not counted.
+// thin and across it; a rich frame's title is the bar of its line, its markers not counted. A box
+// filled with a picture (docs/specs/shadow-and-image-fill.md) paints the picture's average colour in
+// its outline; a shadow is left out, less than a pixel wide at a tile's scale. A brick in a frame that
+// clips (docs/specs/layouts-without-limits.md, step 3) paints the pixels whose centre lies within
+// its clips (clips.rs) alone, at the opacity the frames it is in give it. What a look says past its
+// columns (docs/specs/inspector-looks.md) is read through looks.rs: several fills, gradients among
+// them, as their average colour, its corners one by one, its flip and its whole opacity.
 
 use applied_contracts::brick::{
-    ALIGN_LEFT, ALIGN_RIGHT, BRICK_COLORS, BRICK_FILLS, Bricks, FRAME_TITLE_GAP, SHAPE_DIAMOND,
-    SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT,
-    TEXT_SIZES, angle_of, turned_box,
+    ALIGN_LEFT, ALIGN_RIGHT, BRICK_FILLS, Bricks, FRAME_TITLE_GAP, Paints, SHAPE_DIAMOND,
+    SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_STROKE, SHAPE_TEXT, angle_of,
+    has_image_fill, text_units, turned_box,
 };
 use applied_contracts::chunk::CELL_SIZE;
-use applied_contracts::look::{
-    LookBox, LookPoint, Outline, has_outline, opacity_of, outline, outline_distance,
-};
+use applied_contracts::look::{LookBox, opacity_of};
 use applied_contracts::numbers::js_round;
-use applied_contracts::rich_text::{LINE_BULLET, LINE_DIVIDER, LINE_TITLE, parse_lines};
+use applied_contracts::rich_text::{LINE_BULLET, LINE_DIVIDER, LINE_TITLE, parse_lines, untoned};
 
+use crate::clips::{ClipBox, fade_of, shown};
 use crate::lettering::{FREE_TEXT_PADDING, RULE_WIDTH, rich_line_size};
+use crate::looks::{Body, Fills, style_of};
 use applied_contracts::stroke::{STROKE_HIGHLIGHTER, stroke_points};
 
 /// The side of a tile, in pixels.
@@ -50,130 +56,167 @@ pub type TilePixels = Vec<u8>;
 /// paint_tile
 ///
 /// Args:    bricks: in drawing order, those off the tile clipped (a frame's text kept, the others'
-///          left empty); origin_x, origin_y: the board point at the tile's top-left corner
+///          left empty); clips: each one's (clips.rs), or none when nothing is clipped; origin_x,
+///          origin_y: the board point at the tile's top-left corner
 /// Returns: the tile of level 0 there, or None when no brick touches it: each brick's fill over
 /// the whole pixels between its rounded edges, one at least, opaque, a later brick over an earlier;
 /// for an ellipse or a diamond, those of them whose centre lies in the shape inscribed in these
-/// edges. The frames are painted first, under every other brick, each with its title's bar above
-/// it (docs/specs/frames.md)
-pub fn paint_tile(bricks: &Bricks, origin_x: f64, origin_y: f64) -> Option<TilePixels> {
+/// edges; a frame has its title's bar above it (docs/specs/frames.md)
+pub fn paint_tile(
+    bricks: &Bricks,
+    clips: &[&[ClipBox]],
+    paints: &Paints,
+    origin_x: f64,
+    origin_y: f64,
+) -> Option<TilePixels> {
     let mut pixels: Option<TilePixels> = None;
 
-    for frames in [true, false] {
-        for i in 0..bricks.len() {
-            let shape = bricks.shape.get(i).copied().unwrap_or(0);
+    for i in 0..bricks.len() {
+        let shape = bricks.shape.get(i).copied().unwrap_or(0);
 
-            if (shape == SHAPE_FRAME) != frames {
-                continue;
-            }
+        let x = (bricks.x[i] - origin_x) / UNITS_PER_PX;
+        let y = (bricks.y[i] - origin_y) / UNITS_PER_PX;
+        let width = f64::from(bricks.width[i]) / UNITS_PER_PX;
+        let height = f64::from(bricks.height[i]) / UNITS_PER_PX;
+        let angle = angle_of(bricks.angle.get(i).copied().unwrap_or(0));
+        // Its clips in the tile's pixels
+        let clips: Vec<ClipBox> = clips.get(i).map_or_else(Vec::new, |clips| {
+            clips
+                .iter()
+                .map(|clip| clip.on((origin_x, origin_y), 1.0 / UNITS_PER_PX))
+                .collect()
+        });
 
-            let x = (bricks.x[i] - origin_x) / UNITS_PER_PX;
-            let y = (bricks.y[i] - origin_y) / UNITS_PER_PX;
-            let width = f64::from(bricks.width[i]) / UNITS_PER_PX;
-            let height = f64::from(bricks.height[i]) / UNITS_PER_PX;
-            let angle = angle_of(bricks.angle.get(i).copied().unwrap_or(0));
+        let style = style_of(bricks, i);
+        // The whole object's opacity: its own and the frames' it is in
+        let whole = fade_of(&clips) * f64::from(style.opacity.unwrap_or(100)) / 100.0;
 
-            if shape == SHAPE_STROKE {
-                let points = bricks.points.get(i).map_or(&[][..], Vec::as_slice);
-                paint_stroke(
-                    &mut pixels,
-                    (x, y, width, height, angle),
-                    points,
-                    bricks.color[i],
-                );
-                continue;
-            }
+        if shape == SHAPE_STROKE {
+            let points = bricks.points.get(i).map_or(&[][..], Vec::as_slice);
+            let place = (x, y, width, height, angle);
+            let ink = Fill::opaque(paints.color(bricks.color[i]) >> 8).within(&clips);
 
-            // A picture as its average colour (docs/specs/images.md); an icon as a light square
-            // of its colour (docs/specs/icon-library.md)
-            let color = if shape == SHAPE_TEXT {
-                TEXT_BAR
-            } else if shape == SHAPE_IMAGE {
-                bricks.image_average.get(i).copied().unwrap_or(0xff_ffff)
-            } else if shape == SHAPE_ICON {
-                let ink = BRICK_COLORS
-                    .get(usize::from(bricks.color[i]))
-                    .copied()
-                    .unwrap_or(BRICK_COLORS[0]);
-                tint(ink, ICON_TINT)
+            if whole >= 1.0 {
+                paint_stroke(&mut pixels, place, points, ink);
             } else {
-                BRICK_FILLS
-                    .get(usize::from(bricks.fill[i]))
-                    .copied()
-                    .unwrap_or(BRICK_FILLS[0])
-            };
-            // A rectangle's outline, in board units from the tile's origin, and the fill's opacity
-            // (docs/specs/shape-settings.md)
-            let look = bricks.look.get(i).copied().unwrap_or(0);
-            let drawn = (shape == SHAPE_RECTANGLE && has_outline(look)).then(|| {
-                outline(
-                    LookBox {
-                        x: bricks.x[i] - origin_x,
-                        y: bricks.y[i] - origin_y,
-                        width: f64::from(bricks.width[i]),
-                        height: f64::from(bricks.height[i]),
-                    },
-                    look,
-                )
-            });
-            let fill = Fill {
-                color,
-                opacity: opacity_of(look),
-            };
-
-            // A rich free text, upright, as its lines' bars
-            let bars = (shape == SHAPE_TEXT && angle == 0.0 && is_rich(bricks, i))
-                .then(|| rich_bars(bricks, i));
-
-            if let Some(bars) = bars {
-                for (dx, dy, bar_width, bar_height) in bars {
-                    let place = (
-                        x + dx / UNITS_PER_PX,
-                        y + dy / UNITS_PER_PX,
-                        bar_width / UNITS_PER_PX,
-                        bar_height / UNITS_PER_PX,
-                    );
-                    paint_shape(&mut pixels, place, fill, SHAPE_FRAME, None);
-                }
-            } else if angle == 0.0 {
-                paint_shape(
-                    &mut pixels,
-                    (x, y, width, height),
-                    fill,
-                    shape,
-                    drawn.as_ref(),
-                );
-            } else {
-                paint_turned(
-                    &mut pixels,
-                    (x, y, width, height, angle),
-                    fill,
-                    shape,
-                    drawn.as_ref(),
-                );
+                // Its line crosses itself: painted whole, then laid at its opacity
+                let mut line = None;
+                paint_stroke(&mut line, place, points, ink);
+                lay(&mut pixels, line, whole);
             }
 
-            if let Some((dx, dy, bar_width, bar_height)) =
-                frames.then(|| title_bar(bricks, i)).flatten()
-            {
+            continue;
+        }
+
+        // A picture as its average colour (docs/specs/images.md); an icon as a light square
+        // of its colour (docs/specs/icon-library.md), a logo or a cloud icon in Ink, drawn
+        // in its own colours, as a light grey one (docs/specs/icon-sets.md)
+        let color = if shape == SHAPE_TEXT {
+            TEXT_BAR
+        } else if shape == SHAPE_IMAGE {
+            bricks.image_average.get(i).copied().unwrap_or(0xff_ffff)
+        } else if shape == SHAPE_ICON
+            && bricks.color[i] == 0
+            && is_own_coloured_icon(bricks.text.get(i).map_or("", String::as_str))
+        {
+            OWN_COLOURED_ICON
+        } else if shape == SHAPE_ICON {
+            tint(paints.color(bricks.color[i]) >> 8, ICON_TINT)
+        } else if is_pictured(bricks, i) {
+            bricks.image_average.get(i).copied().unwrap_or(0xff_ffff)
+        } else {
+            // The preview paints a fill opaque: its opacity is the look's
+            // (docs/specs/free-values.md)
+            paints.fill(bricks.fill[i]) >> 8
+        };
+        // A rectangle's outline, in board units from the tile's origin, and the fill's opacity
+        // (docs/specs/shape-settings.md)
+        let look = bricks.look.get(i).copied().unwrap_or(0);
+        let (wide, tall) = (f64::from(bricks.width[i]), f64::from(bricks.height[i]));
+        let drawn = Body::of(
+            shape,
+            look,
+            &style,
+            LookBox {
+                x: bricks.x[i] - origin_x,
+                y: bricks.y[i] - origin_y,
+                width: wide,
+                height: tall,
+            },
+        );
+        let (color, opacity) = Fills::of(bricks, i, &style, paints)
+            .map_or((color, opacity_of(look)), |fills| fills.average(wide, tall));
+        let fill = Fill {
+            color,
+            opacity: opacity * whole,
+            clips: &clips,
+        };
+
+        // A rich free text, upright, as its lines' bars
+        let bars = (shape == SHAPE_TEXT && angle == 0.0 && is_rich(bricks, i))
+            .then(|| rich_bars(bricks, i));
+
+        if let Some(bars) = bars {
+            for (dx, dy, bar_width, bar_height) in bars {
                 let place = (
                     x + dx / UNITS_PER_PX,
                     y + dy / UNITS_PER_PX,
                     bar_width / UNITS_PER_PX,
                     bar_height / UNITS_PER_PX,
                 );
-                paint_shape(
-                    &mut pixels,
-                    place,
-                    Fill::opaque(TEXT_BAR),
-                    SHAPE_FRAME,
-                    None,
-                );
+                paint_shape(&mut pixels, place, fill, SHAPE_FRAME, None);
             }
+        } else if angle == 0.0 {
+            paint_shape(
+                &mut pixels,
+                (x, y, width, height),
+                fill,
+                shape,
+                drawn.as_ref(),
+            );
+        } else {
+            paint_turned(
+                &mut pixels,
+                (x, y, width, height, angle),
+                fill,
+                shape,
+                drawn.as_ref(),
+            );
+        }
+
+        if let Some((dx, dy, bar_width, bar_height)) = (shape == SHAPE_FRAME)
+            .then(|| title_bar(bricks, i))
+            .flatten()
+        {
+            let place = (
+                x + dx / UNITS_PER_PX,
+                y + dy / UNITS_PER_PX,
+                bar_width / UNITS_PER_PX,
+                bar_height / UNITS_PER_PX,
+            );
+            paint_shape(
+                &mut pixels,
+                place,
+                Fill {
+                    opacity: whole,
+                    ..Fill::opaque(TEXT_BAR).within(&clips)
+                },
+                SHAPE_FRAME,
+                None,
+            );
         }
     }
 
     pixels
+}
+
+/// is_pictured
+///
+/// Args:    bricks: bricks, i: one of them
+/// Returns: whether it is a box filled with a picture (docs/specs/shadow-and-image-fill.md), painted
+///          in the picture's average colour; not a picture itself, whose shape says it
+pub fn is_pictured(bricks: &Bricks, i: usize) -> bool {
+    has_image_fill(bricks.shape[i]) && bricks.image.get(i).is_some_and(|hash| !hash.is_empty())
 }
 
 // The bar a frame's title paints above it, from the frame's top-left corner, in board units: as
@@ -190,7 +233,7 @@ pub(crate) fn title_bar(bricks: &Bricks, i: usize) -> Option<(f64, f64, f64, f64
         return None;
     }
 
-    let size = TEXT_SIZES[usize::from(bricks.text_size[i]).min(TEXT_SIZES.len() - 1)];
+    let size = text_units(bricks.text_code(i));
     let line = size * 20.0 / 14.0;
     let width = (characters as f64 * size * CHARACTER_WIDTH).min(f64::from(bricks.width[i]));
 
@@ -207,7 +250,8 @@ pub(crate) fn is_rich(bricks: &Bricks, i: usize) -> bool {
 fn rich_title_bar(bricks: &Bricks, i: usize) -> Option<(f64, f64, f64, f64)> {
     let lines = parse_lines(bricks.text.get(i).map_or("", String::as_str));
     let line = &lines[0];
-    let (size, line_height) = rich_line_size(line.kind, bricks.text_size[i]);
+    // One line, which takes no line height of its own (docs/specs/typography.md)
+    let (size, line_height) = rich_line_size(line.kind, bricks.text_code(i), 0);
     let frame = f64::from(bricks.width[i]);
 
     if line.kind == LINE_DIVIDER {
@@ -218,7 +262,7 @@ fn rich_title_bar(bricks: &Bricks, i: usize) -> Option<(f64, f64, f64, f64)> {
         return None;
     }
 
-    let characters = line.text.chars().count() + bullet_characters(line.kind);
+    let characters = untoned(&line.text).chars().count() + bullet_characters(line.kind);
     let width = (characters as f64 * size * CHARACTER_WIDTH).min(frame);
 
     Some((0.0, -FRAME_TITLE_GAP - line_height, width, line_height))
@@ -248,7 +292,8 @@ pub(crate) fn rich_bars(bricks: &Bricks, i: usize) -> Vec<(f64, f64, f64, f64)> 
     let mut top = 0.0;
 
     for line in &lines {
-        let (size, line_height) = rich_line_size(line.kind, bricks.text_size[i]);
+        let (size, line_height) =
+            rich_line_size(line.kind, bricks.text_code(i), bricks.line_height[i]);
 
         if line.kind == LINE_DIVIDER {
             placed.push((
@@ -261,7 +306,7 @@ pub(crate) fn rich_bars(bricks: &Bricks, i: usize) -> Vec<(f64, f64, f64, f64)> 
             continue;
         }
 
-        let characters = line.text.chars().count() + bullet_characters(line.kind);
+        let characters = untoned(&line.text).chars().count() + bullet_characters(line.kind);
         let wide = characters as f64 * size * CHARACTER_WIDTH;
         let rows = if room > 0.0 {
             (wide / room).ceil().max(1.0)
@@ -300,6 +345,19 @@ pub(crate) fn rich_bars(bricks: &Bricks, i: usize) -> Vec<(f64, f64, f64, f64)> 
 // An icon's share of its colour, over white: the square it is painted as
 pub(crate) const ICON_TINT: f64 = 0.3;
 
+// The light grey a logo or a cloud icon in Ink is painted as: its own colours, unknown here
+pub(crate) const OWN_COLOURED_ICON: u32 = 0xe2_e4_e8;
+
+// The prefixes of the icons drawn in their own colours in Ink (the front's icon-set.ts)
+const OWN_COLOURED_PREFIXES: [&str; 5] = ["logo-", "aws-", "azure-", "gcp-", "k8s-"];
+
+// Whether an icon's name is a logo's or a cloud icon's, drawn in its own colours in Ink
+pub(crate) fn is_own_coloured_icon(name: &str) -> bool {
+    OWN_COLOURED_PREFIXES
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
+}
+
 // A highlighter's share of its colour, over white: the tint it paints
 pub(crate) const HIGHLIGHTER_TINT: f64 = 0.35;
 
@@ -310,7 +368,7 @@ fn paint_stroke(
     pixels: &mut Option<TilePixels>,
     place: (f64, f64, f64, f64, f64),
     bytes: &[u8],
-    color: u8,
+    ink: Fill,
 ) {
     let (x, y, width, height, angle) = place;
     let tile = TILE_PX as f64;
@@ -323,12 +381,11 @@ fn paint_stroke(
         return;
     }
 
-    let ink = BRICK_COLORS
-        .get(usize::from(color))
-        .copied()
-        .unwrap_or(BRICK_COLORS[0]);
     let ink = if bytes.get(2) == Some(&STROKE_HIGHLIGHTER) {
-        tint(ink, HIGHLIGHTER_TINT)
+        Fill {
+            color: tint(ink.color, HIGHLIGHTER_TINT),
+            ..ink
+        }
     } else {
         ink
     };
@@ -358,7 +415,7 @@ fn paint_stroke(
             paint_shape(
                 pixels,
                 (cx - half, cy - half, half * 2.0, half * 2.0),
-                Fill::opaque(ink),
+                ink,
                 SHAPE_STROKE,
                 None,
             );
@@ -378,20 +435,27 @@ pub(crate) fn tint(color: u32, share: f64) -> u32 {
     channel(16) | channel(8) | channel(0)
 }
 
-// A shape's fill as a tile paints it: its colour (0xRRGGBB) and its opacity, 1 for an opaque one
-// (docs/specs/shape-settings.md)
+// A shape's fill as a tile paints it: its colour (0xRRGGBB), its opacity, 1 for an opaque one
+// (docs/specs/shape-settings.md), and the clips it is seen through, in the tile's pixels (clips.rs)
 #[derive(Clone, Copy)]
-pub(crate) struct Fill {
+pub(crate) struct Fill<'a> {
     pub(crate) color: u32,
     pub(crate) opacity: f64,
+    pub(crate) clips: &'a [ClipBox],
 }
 
-impl Fill {
+impl<'a> Fill<'a> {
     pub(crate) fn opaque(color: u32) -> Self {
         Self {
             color,
             opacity: 1.0,
+            clips: &[],
         }
+    }
+
+    // The same, seen through these clips alone
+    fn within(self, clips: &'a [ClipBox]) -> Self {
+        Self { clips, ..self }
     }
 }
 
@@ -407,6 +471,10 @@ pub(crate) fn put_pixel(pixel: &mut [u8], fill: Fill) {
 
     if fill.opacity >= 1.0 {
         pixel.copy_from_slice(&rgba);
+        return;
+    }
+
+    if fill.opacity <= 0.0 {
         return;
     }
 
@@ -426,16 +494,33 @@ pub(crate) fn put_pixel(pixel: &mut [u8], fill: Fill) {
 
 // Whether a pixel's centre, in tile pixels, lies in a rectangle's outline given in board units
 // from the tile's origin; every pixel does for a brick with none
-fn in_outline(drawn: Option<&Outline>, x: f64, y: f64) -> bool {
-    drawn.is_none_or(|shape| {
-        outline_distance(
-            shape,
-            LookPoint {
-                x: x * UNITS_PER_PX,
-                y: y * UNITS_PER_PX,
+fn in_outline(drawn: Option<&Body>, x: f64, y: f64) -> bool {
+    drawn.is_none_or(|shape| shape.distance(x * UNITS_PER_PX, y * UNITS_PER_PX) <= 0.0)
+}
+
+// What was painted apart laid over a tile at an opacity
+fn lay(pixels: &mut Option<TilePixels>, over: Option<TilePixels>, opacity: f64) {
+    let Some(over) = over else {
+        return;
+    };
+    let pixels = pixels.get_or_insert_with(|| vec![0; TILE_PX * TILE_PX * CHANNELS]);
+
+    for (pixel, top) in pixels
+        .as_chunks_mut::<CHANNELS>()
+        .0
+        .iter_mut()
+        .zip(over.as_chunks::<CHANNELS>().0)
+        .filter(|(_, top)| top[3] != 0)
+    {
+        let color = (u32::from(top[0]) << 16) | (u32::from(top[1]) << 8) | u32::from(top[2]);
+        put_pixel(
+            pixel,
+            Fill {
+                opacity,
+                ..Fill::opaque(color)
             },
-        ) <= 0.0
-    })
+        );
+    }
 }
 
 // One shape's pixels, in tile pixels (place: x, y, width, height), with the fill given: the whole
@@ -447,7 +532,7 @@ fn paint_shape(
     place: (f64, f64, f64, f64),
     fill: Fill,
     shape: u8,
-    drawn: Option<&Outline>,
+    drawn: Option<&Body>,
 ) {
     let tile = TILE_PX as f64;
     let (x, y, width, height) = place;
@@ -489,7 +574,9 @@ fn paint_shape(
                 }
             }
 
-            if !in_outline(drawn, column as f64 + 0.5, row as f64 + 0.5) {
+            let (px, py) = (column as f64 + 0.5, row as f64 + 0.5);
+
+            if !in_outline(drawn, px, py) || !shown(fill.clips, px, py) {
                 continue;
             }
 
@@ -509,7 +596,7 @@ fn paint_turned(
     place: (f64, f64, f64, f64, f64),
     fill: Fill,
     shape: u8,
-    drawn: Option<&Outline>,
+    drawn: Option<&Body>,
 ) {
     let tile = TILE_PX as f64;
     let (x, y, width, height, angle) = place;
@@ -545,7 +632,7 @@ fn paint_turned(
                 dx.abs() > 1.0 || dy.abs() > 1.0 || !in_outline(drawn, center_x + ux, center_y + uy)
             };
 
-            if outside {
+            if outside || !shown(fill.clips, column as f64 + 0.5, row as f64 + 0.5) {
                 continue;
             }
 
@@ -633,7 +720,57 @@ fn reduce_pixel(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paints_a_clipped_brick_within_its_clips_alone() {
+        let mut bricks = Bricks::default();
+        bricks.push(&Brick {
+            width: 800.0,
+            height: 400.0,
+            fill: 1,
+            ..Brick::default()
+        });
+        let clip = ClipBox {
+            left: 200.0,
+            top: 0.0,
+            right: 400.0,
+            bottom: 400.0,
+            corners: [80.0; 4],
+            opacity: 1.0,
+        };
+        let tile = paint_tile(&bricks, &[&[clip]], &Paints::default(), 0.0, 0.0).unwrap();
+        // Every pixel is 8 units wide
+        let opaque = |x: usize, y: usize| tile[(y * TILE_PX + x) * CHANNELS + 3] == 255;
+
+        assert!(!opaque(24, 25) && opaque(25, 25) && opaque(49, 25) && !opaque(50, 25));
+        // Its corner is the clip's, rounded by 10 pixels
+        assert!(!opaque(25, 0) && opaque(37, 0) && opaque(28, 3) && !opaque(26, 1));
+    }
     use applied_contracts::brick::Brick;
+
+    #[test]
+    fn paints_a_logo_in_ink_grey_and_in_a_colour_as_any_icon() {
+        let icon = |text: &str, color: u8| {
+            let mut bricks = Bricks::default();
+            bricks.push(&Brick {
+                x: 0.0,
+                y: 0.0,
+                width: 80.0,
+                height: 80.0,
+                shape: SHAPE_ICON,
+                color,
+                text: text.to_owned(),
+                ..Brick::default()
+            });
+            let tile = paint_tile(&bricks, &[], &Paints::default(), 0.0, 0.0).unwrap();
+            [tile[0], tile[1], tile[2]]
+        };
+        let grey = OWN_COLOURED_ICON.to_be_bytes();
+        assert_eq!(icon("logo-postgresql", 0), [grey[1], grey[2], grey[3]]);
+        assert_eq!(icon("aws-lambda", 0), [grey[1], grey[2], grey[3]]);
+        assert_ne!(icon("database", 0), [grey[1], grey[2], grey[3]]);
+        assert_eq!(icon("logo-postgresql", 3), icon("database", 3));
+    }
 
     #[test]
     fn paints_a_brick_and_reduces_it() {
@@ -646,11 +783,11 @@ mod tests {
             fill: 2,
             ..Brick::default()
         });
-        let tile = paint_tile(&bricks, 0.0, 0.0).unwrap();
+        let tile = paint_tile(&bricks, &[], &Paints::default(), 0.0, 0.0).unwrap();
         assert_eq!(&tile[0..4], &[0xdc, 0xe8, 0xff, 255]);
         assert_eq!(tile[(4 * TILE_PX + 9) * 4 + 3], 255);
         assert_eq!(tile[(5 * TILE_PX + 10) * 4 + 3], 0);
-        assert!(paint_tile(&bricks, 4096.0, 0.0).is_none());
+        assert!(paint_tile(&bricks, &[], &Paints::default(), 4096.0, 0.0).is_none());
         let parent = reduce_tiles([Some(&tile), None, None, None]).unwrap();
         assert_eq!(&parent[0..4], &[0xdc, 0xe8, 0xff, 255]);
         assert!(reduce_tiles([None, None, None, None]).is_none());
@@ -679,7 +816,7 @@ mod tests {
         });
         let alpha =
             |tile: &TilePixels, column: usize, row: usize| tile[(row * TILE_PX + column) * 4 + 3];
-        let tile = paint_tile(&bricks, 0.0, 0.0).unwrap();
+        let tile = paint_tile(&bricks, &[], &Paints::default(), 0.0, 0.0).unwrap();
         // Beside the slant, at the top left and the bottom right: bare; the middle painted
         assert_eq!(alpha(&tile, 0, 0), 0);
         assert_eq!(alpha(&tile, 19, 9), 0);
@@ -687,7 +824,7 @@ mod tests {
         assert_eq!(alpha(&tile, 19, 0), 255);
         // Turned a whole turn but a step, its outline still cut
         bricks.angle[0] = 1;
-        let turned = paint_tile(&bricks, 0.0, 0.0).unwrap();
+        let turned = paint_tile(&bricks, &[], &Paints::default(), 0.0, 0.0).unwrap();
         assert_eq!(alpha(&turned, 0, 0), 0);
         assert_eq!(alpha(&turned, 10, 5), 255);
 
@@ -716,12 +853,78 @@ mod tests {
             }),
             ..Brick::default()
         });
-        let tile = paint_tile(&bricks, 0.0, 0.0).unwrap();
+        let tile = paint_tile(&bricks, &[], &Paints::default(), 0.0, 0.0).unwrap();
         let at = (10 * TILE_PX + 10) * 4;
         assert_eq!(&tile[at..at + 4], &[0xee, 0xf4, 0xff, 255]);
         bricks.x[0] = 4000.0;
-        let tile = paint_tile(&bricks, 0.0, 0.0).unwrap();
+        let tile = paint_tile(&bricks, &[], &Paints::default(), 0.0, 0.0).unwrap();
         assert_eq!(&tile[at..at + 4], &[0xdc, 0xe8, 0xff, 128]);
+    }
+
+    #[test]
+    fn paints_the_fills_average_at_the_objects_opacity_and_a_faded_stroke_once() {
+        // Two of the board's own colours, red and blue
+        let paints = Paints::new(&[(20, 0xff_00_00_ff), (21, 0x00_00_ff_ff)]);
+        let painted = |style: &str, change: fn(&mut Brick)| {
+            let mut brick = Brick {
+                width: 1024.0,
+                height: 1024.0,
+                style_more: style.to_owned(),
+                ..Brick::default()
+            };
+            change(&mut brick);
+            let mut bricks = Bricks::default();
+            bricks.push(&brick);
+            let tile = paint_tile(&bricks, &[], &paints, 0.0, 0.0).unwrap();
+            move |column: usize, row: usize| {
+                let at = (row * TILE_PX + column) * CHANNELS;
+                [tile[at], tile[at + 1], tile[at + 2], tile[at + 3]]
+            }
+        };
+
+        let gradient = painted("fills:l,90,0,20,100,100,21,100 opacity:50", |_| ());
+        assert_eq!(gradient(60, 60), [0x80, 0, 0x80, 128]);
+        // Its top left corner alone, rounded by half its side, is cut
+        let cut = painted("corners:512,0,0,0", |_| ());
+        assert!(cut(2, 2)[3] == 0 && cut(125, 2)[3] == 255 && cut(2, 125)[3] == 255);
+
+        let stroke = painted("opacity:50", |brick| {
+            brick.shape = SHAPE_STROKE;
+            // A corner to the other, then the two others: it crosses itself in its middle
+            brick.points = [(0, 0), (255, 255), (255, 0), (0, 255)].iter().fold(
+                vec![1, 2, 0, 0],
+                |mut bytes, &(x, y)| {
+                    bytes.extend([x, x, y, y, 255]);
+                    bytes
+                },
+            );
+        });
+        assert_eq!(stroke(64, 64)[3], 128);
+    }
+
+    #[test]
+    fn paints_a_box_filled_with_a_picture_in_its_average_inside_its_outline() {
+        let mut bricks = Bricks::default();
+        bricks.push(&Brick {
+            x: 0.0,
+            y: 0.0,
+            width: 1024.0,
+            height: 1024.0,
+            fill: 2,
+            shape: SHAPE_ELLIPSE,
+            image: "ab".repeat(32),
+            image_average: 0x12_34_56,
+            ..Brick::default()
+        });
+        let tile = paint_tile(&bricks, &[], &Paints::default(), 0.0, 0.0).unwrap();
+        let side = (1024.0 / UNITS_PER_PX) as usize;
+        let pixel = |column: usize, row: usize| {
+            let at = (row * TILE_PX + column) * CHANNELS;
+            [tile[at], tile[at + 1], tile[at + 2], tile[at + 3]]
+        };
+        assert_eq!(pixel(side / 2, side / 2), [0x12, 0x34, 0x56, 255]);
+        // The corner of its box, out of the ellipse
+        assert_eq!(pixel(0, 0)[3], 0);
     }
 
     #[test]
@@ -739,7 +942,7 @@ mod tests {
         });
         let alpha =
             |tile: &TilePixels, column: usize, row: usize| tile[(row * TILE_PX + column) * 4 + 3];
-        let tile = paint_tile(&bricks, 0.0, 0.0).unwrap();
+        let tile = paint_tile(&bricks, &[], &Paints::default(), 0.0, 0.0).unwrap();
         // Its corners now point along the axes, 14 pixels from the centre
         assert_eq!(alpha(&tile, 73, 60), 255);
         assert_eq!(alpha(&tile, 60, 47), 255);
@@ -747,7 +950,7 @@ mod tests {
         assert_eq!(alpha(&tile, 69, 51), 0);
         // Not turned, the same square paints that corner and not past its side
         bricks.angle[0] = 0;
-        let square = paint_tile(&bricks, 0.0, 0.0).unwrap();
+        let square = paint_tile(&bricks, &[], &Paints::default(), 0.0, 0.0).unwrap();
         assert_eq!(alpha(&square, 69, 51), 255);
         assert_eq!(alpha(&square, 73, 60), 0);
     }
@@ -764,7 +967,7 @@ mod tests {
             shape: SHAPE_ELLIPSE,
             ..Brick::default()
         });
-        let tile = paint_tile(&bricks, 0.0, 0.0).unwrap();
+        let tile = paint_tile(&bricks, &[], &Paints::default(), 0.0, 0.0).unwrap();
         // 20 × 10 pixels: the corner is empty, the centre and the middle of each side painted
         assert_eq!(tile[3], 0);
         assert_eq!(tile[(5 * TILE_PX + 10) * 4 + 3], 255);
@@ -782,7 +985,7 @@ mod tests {
             shape: SHAPE_DIAMOND,
             ..Brick::default()
         });
-        let tile = paint_tile(&bricks, 0.0, 0.0).unwrap();
+        let tile = paint_tile(&bricks, &[], &Paints::default(), 0.0, 0.0).unwrap();
         // 20 × 10 pixels: the centre painted, the corner empty, and the point a quarter in from
         // the top-left corner too (inside an ellipse, outside the diamond)
         assert_eq!(tile[(5 * TILE_PX + 10) * 4 + 3], 255);
@@ -791,11 +994,11 @@ mod tests {
     }
 
     #[test]
-    fn paints_a_frame_under_a_brick_of_a_lower_rank_with_its_title_above() {
+    fn paints_a_frame_in_its_rank_with_its_title_above() {
         let mut bricks = Bricks::default();
-        // A box first, then the frame around it: the box stays on top
+        // A box under the frame, then, after the frame, one over it
         bricks.push(&Brick {
-            x: 80.0,
+            x: 320.0,
             y: 160.0,
             width: 80.0,
             height: 80.0,
@@ -813,8 +1016,18 @@ mod tests {
             text_size: 3,
             ..Brick::default()
         });
-        let tile = paint_tile(&bricks, 0.0, 0.0).unwrap();
-        // The box (10..20 × 20..30 pixels) in Blue, the frame around it in Green
+        bricks.push(&Brick {
+            x: 80.0,
+            y: 160.0,
+            width: 80.0,
+            height: 80.0,
+            fill: 2,
+            ..Brick::default()
+        });
+        let tile = paint_tile(&bricks, &[], &Paints::default(), 0.0, 0.0).unwrap();
+        // The box over it (10..20 × 20..30 pixels) in Blue, the frame around it, and over the other
+        // box, in Green
+        assert_eq!(&tile[(25 * TILE_PX + 45) * 4..][..3], &[0xdd, 0xf3, 0xe4]);
         assert_eq!(&tile[(25 * TILE_PX + 15) * 4..][..3], &[0xdc, 0xe8, 0xff]);
         assert_eq!(&tile[(40 * TILE_PX + 50) * 4..][..3], &[0xdd, 0xf3, 0xe4]);
         // The title's bar above it, in Grey: 34 units high, 6 above the frame
@@ -834,14 +1047,14 @@ mod tests {
             points: vec![1, 2, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 255, 255],
             ..Brick::default()
         });
-        let tile = paint_tile(&bricks, 0.0, 0.0).unwrap();
+        let tile = paint_tile(&bricks, &[], &Paints::default(), 0.0, 0.0).unwrap();
         // 20 × 20 pixels: the diagonal painted, the corner across it left empty
         assert_eq!(
             &tile[(10 * TILE_PX + 10) * 4..][..4],
             &[0xe0, 0x31, 0x31, 255]
         );
         assert_eq!(tile[(19 * TILE_PX) * 4 + 3], 0);
-        assert!(paint_tile(&bricks, 4096.0, 0.0).is_none());
+        assert!(paint_tile(&bricks, &[], &Paints::default(), 4096.0, 0.0).is_none());
     }
 
     #[test]
@@ -875,11 +1088,11 @@ mod tests {
         assert!(title.1 < rule.1 && rule.1 < bullet.1);
 
         // The bars painted, not the whole box: a pixel between two lines' bars is left empty
-        let tile = paint_tile(&bricks, 0.0, 0.0).expect("painted");
+        let tile = paint_tile(&bricks, &[], &Paints::default(), 0.0, 0.0).expect("painted");
         let gap = ((rule.1 + RULE_WIDTH + bullet.1) / 2.0 / UNITS_PER_PX) as usize;
         assert_eq!(tile[(gap * TILE_PX + 25) * CHANNELS + 3], 0);
         bricks.rich[0] = 0;
-        let plain = paint_tile(&bricks, 0.0, 0.0).expect("painted");
+        let plain = paint_tile(&bricks, &[], &Paints::default(), 0.0, 0.0).expect("painted");
         assert_ne!(plain[(gap * TILE_PX + 25) * CHANNELS + 3], 0);
     }
 }

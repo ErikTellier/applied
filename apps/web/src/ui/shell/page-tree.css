@@ -1,62 +1,101 @@
-/* The page tree, the shell's left column (docs/specs/whiteboard-shell.md, §1 and §2), with the
-   design canvas's values ("Applied interface", page "1 · Shell"): 240 px wide on a light grey,
-   rows of 27 px indented 14 px a level, the current page on a darker grey and bold, a row's "⋯"
-   and + shown on hover. Its menus are the lists' (list-menu.tsx, styled in styles.css). */
+/* The page tree, the shell's left column (docs/specs/whiteboard-shell.md, §1 and §2), in the
+   inspector's look (docs/specs/page-tree-figma.md; layers-and-modes.md, items 8 to 15): 280 px wide,
+   white, a header as high as the top bar and the inspector's, the "Pages" title; folders (their
+   colour's swatch) and pages in rows of 28 px and 12 px indented 16 px a level, thin grey guides
+   under the open pages, the open page on blue; the top level pinned while it scrolls, a row's "⋯" and + shown on hover. The
+   greys and blues are the inspector's (inspector-panel.css). Its menus are the lists'
+   (list-menu.tsx, styled in styles.css). */
 
 .page-tree {
-  --tree-bg: #f6f6f7;
-  --tree-text: #1d2128;
+  --tree-bg: var(--color-surface);
+  --tree-text: var(--color-text);
   --tree-muted: #6b7280;
-  --tree-line: #e6e7ea;
-  --tree-hover: #eeeef1;
-  --tree-active: #e9eaee;
+  --tree-icon: #4b5563;
+  --tree-line: #eceef1;
+  --tree-hover: #f3f4f6;
+  --tree-press: #e7e9ed;
+  --tree-open: #e8f0fe;
+  --tree-guide: #dfe2e7;
 
   display: flex;
-  flex: 0 0 240px;
+  flex: 0 0 280px;
   flex-direction: column;
   box-sizing: border-box;
-  width: 240px;
+  width: 280px;
   min-height: 0;
-  padding: 10px 8px;
   border-right: 1px solid var(--tree-line);
   background: var(--tree-bg);
   color: var(--tree-text);
   font-family: var(--font-ui);
-  font-size: var(--text-sm);
+  font-size: 12px;
 }
 
-/* The header: the project's name (its menu), the search and + */
+/* The header: the project's name (its menu) over the saving's state, and the button that hides the
+   tree, level with the top bar */
 
 .page-tree-header {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 2px;
-  padding: 0 0 0 2px;
+  box-sizing: border-box;
+  height: 52px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--tree-line);
+}
+
+.page-tree-heading {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+/* The pages' title, its search and its + */
+.page-tree-title {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  box-sizing: border-box;
+  height: 40px;
+  padding: 0 8px 0 16px;
+}
+
+.page-tree-title-name {
+  flex: 1;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .page-tree-project {
   display: flex;
-  flex: 1;
-  align-items: center;
-  gap: 6px;
+  max-width: 100%;
   min-width: 0;
 }
 
 .page-tree-project-button {
   display: flex;
-  flex: 1;
   align-items: center;
   gap: 6px;
   min-width: 0;
-  height: 28px;
-  padding: 0 6px;
+  height: 22px;
+  padding: 0 8px;
   border: 0;
-  border-radius: 7px;
+  border-radius: 6px;
   background: none;
   color: inherit;
   font: inherit;
+  font-size: 13px;
   text-align: left;
   cursor: pointer;
+}
+
+.page-tree-project-button > svg {
+  flex: none;
+  color: var(--tree-muted);
 }
 
 .page-tree-project-button:hover,
@@ -64,75 +103,164 @@
   background: var(--tree-hover);
 }
 
-.page-tree-mark {
-  display: flex;
-  flex: 0 0 20px;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 6px;
-  background: var(--color-accent);
-  color: #fff;
-  font-size: 11px;
-  font-weight: 700;
+.page-tree-project-name,
+.page-tree-project-field {
+  font-weight: 600;
 }
 
 .page-tree-project-name {
   overflow: hidden;
-  font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .page-tree-action {
   display: flex;
-  flex: 0 0 26px;
+  flex: 0 0 28px;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border: 0;
   border-radius: 6px;
   background: none;
-  color: var(--tree-muted);
+  color: var(--tree-icon);
   cursor: pointer;
 }
 
 .page-tree-action:hover,
 .page-tree-action[aria-expanded='true'] {
   background: var(--tree-hover);
-  color: var(--tree-text);
 }
 
-/* The tree */
+.page-tree-project-button:focus-visible,
+.page-tree-action:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
+/* The tree. No scroll bar: it scrolls by the wheel, the touchpad and the keyboard, never by a bar
+   (docs/specs/page-tree-sections.md, revision 2) */
 
 .page-tree-scroll {
   flex: 1;
   min-height: 0;
-  margin-top: 10px;
   overflow: hidden auto;
+  scrollbar-width: none;
+}
+
+.page-tree-scroll[hidden] {
+  display: none;
 }
 
 .page-tree-list {
   display: flex;
   flex-direction: column;
-  gap: 1px;
   min-height: 100%;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.page-tree-row {
+/* A top-level folder's block (page-tree.tsx): its rows, so that its pinned row and pages leave the
+   top with it when the next folder comes */
+.page-tree-block,
+.page-tree-block-rows {
   display: flex;
+  flex: none;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.page-tree-block {
+  padding: 0 8px;
+}
+
+.page-tree-block:last-child {
+  padding-bottom: 8px;
+}
+
+.page-tree-row {
+  position: relative;
+  display: flex;
+  flex: none;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   box-sizing: border-box;
-  height: 27px;
-  padding-right: 4px;
-  border-radius: 7px;
+  height: 28px;
+  padding-right: 6px;
+  border-radius: 6px;
+}
+
+/* A folder: a row as a page's, its colour's swatch before its name, its count while it is folded */
+.page-tree-folder {
+  font-weight: 500;
+}
+
+.page-tree-swatch {
+  flex: 0 0 12px;
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
+  border: 1px solid rgb(0 0 0 / 15%);
+  border-radius: 3px;
+}
+
+/* How many pages a folder holds, or a folded page hides */
+.page-tree-count,
+.page-tree-hides {
+  flex: none;
+  color: var(--tree-muted);
+  font-size: 11px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.page-tree-folder:hover .page-tree-count,
+.page-tree-folder:has(:focus-visible) .page-tree-count {
+  display: none;
+}
+
+/* The guide lines (docs/specs/page-tree-sections.md, revision 2): under each open page's icon, light
+   grey, down its subpages at every depth (page-tree-rows.ts, guideLines) */
+.page-tree-guide {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--tree-guide);
+  pointer-events: none;
+}
+
+/* The top level pinned while the tree scrolls (revision 2): a top-level folder's title at the top,
+   the page right in it under it, the later one over the earlier, on the tree's own colour so
+   nothing shows through; a thin line under the pinned page once rows pass beneath */
+.page-tree-pinned {
+  position: sticky;
+  z-index: 2;
+  top: 28px;
+  background: var(--tree-bg);
+  container-type: scroll-state;
+}
+
+.page-tree-folder.page-tree-pinned {
+  z-index: 3;
+  top: 0;
+}
+
+@container scroll-state(stuck: top) {
+  .page-tree-page.page-tree-pinned::after {
+    position: absolute;
+    right: 0;
+    bottom: -1px;
+    left: 0;
+    height: 1px;
+    background: var(--tree-line);
+    content: '';
+  }
 }
 
 .page-tree-row:hover {
@@ -140,17 +268,26 @@
 }
 
 .page-tree-row[aria-current='page'] {
-  background: var(--tree-active);
-  font-weight: 600;
+  background: var(--tree-open);
+  color: var(--color-accent);
+  font-weight: 500;
 }
 
 .page-tree-holds-current .page-tree-name {
   font-weight: 600;
 }
 
-.page-tree-target {
-  box-shadow: inset 0 0 0 1.5px var(--color-accent);
-  background: var(--color-accent-soft);
+.page-tree-target,
+.page-tree-target:hover {
+  box-shadow: inset 0 0 0 1px var(--color-accent);
+  background: var(--tree-open);
+}
+
+/* On a tinted row the light grey digits would be too pale to read */
+.page-tree-row:hover .page-tree-hides,
+.page-tree-row[aria-current='page'] .page-tree-hides,
+.page-tree-target .page-tree-count {
+  color: var(--tree-icon);
 }
 
 .page-tree-dragging {
@@ -159,13 +296,14 @@
 
 .page-tree-fold {
   display: flex;
-  flex: 0 0 12px;
+  flex: 0 0 20px;
   align-items: center;
   justify-content: center;
-  width: 12px;
+  width: 20px;
   height: 20px;
   padding: 0;
   border: 0;
+  border-radius: 4px;
   background: none;
   color: var(--tree-muted);
   cursor: pointer;
@@ -181,15 +319,9 @@
 
 .page-tree-kind {
   display: flex;
-  flex: 0 0 auto;
+  flex: none;
   align-items: center;
-  gap: 2px;
   color: var(--tree-muted);
-}
-
-.page-tree-kind svg {
-  width: 14px;
-  height: 14px;
 }
 
 .page-tree-row[aria-current='page'] .page-tree-kind {
@@ -212,46 +344,52 @@
   cursor: pointer;
 }
 
+/* With the keyboard: a ring around the whole row, whose name has the focus; an outline, so the
+   guides pass under it */
 .page-tree-name:focus-visible {
-  border-radius: 4px;
+  outline: none;
+}
+
+.page-tree-row:has(.page-tree-name:focus-visible) {
   outline: 2px solid var(--color-accent);
   outline-offset: -2px;
 }
 
+/* A name being typed: its letters where the name had them, the field's padding drawn outside */
 .page-tree-rename {
   flex: 1;
-  min-width: 0;
-  height: 22px;
   box-sizing: border-box;
+  min-width: 0;
+  height: 20px;
+  margin-left: -4px;
   padding: 0 4px;
-  border: 1px solid var(--color-accent);
-  border-radius: 5px;
+  border: 0;
+  border-radius: 4px;
   outline: none;
   background: var(--color-surface);
-  color: inherit;
+  box-shadow: 0 0 0 1px var(--color-accent);
+  color: var(--tree-text);
   font: inherit;
 }
 
-.page-tree-hides {
-  flex: 0 0 auto;
-  padding: 0 5px;
-  border-radius: 8px;
-  background: var(--tree-active);
-  color: var(--tree-muted);
-  font-size: 11px;
-  font-weight: 400;
+.page-tree-rename.page-tree-project-field {
+  width: 100%;
+  margin-left: 4px;
+  font-size: 13px;
+  font-weight: 600;
 }
 
-/* A row's "⋯" and +: shown on hover, or while the row has the keyboard */
+/* A row's "⋯" and +: shown on hover, or while the row has the keyboard (:focus-visible, so a
+   button clicked with the mouse, which keeps the focus, does not leave them shown) */
 
 .page-tree-row-actions {
   display: none;
-  flex: 0 0 auto;
+  flex: none;
   gap: 1px;
 }
 
 .page-tree-row:hover .page-tree-row-actions,
-.page-tree-row:focus-within .page-tree-row-actions {
+.page-tree-row:has(:focus-visible) .page-tree-row-actions {
   display: flex;
 }
 
@@ -265,40 +403,64 @@
   border: 0;
   border-radius: 4px;
   background: none;
-  color: var(--tree-muted);
+  color: var(--tree-icon);
   cursor: pointer;
 }
 
-.page-tree-row-action:hover {
-  background: var(--tree-active);
-  color: var(--tree-text);
+.page-tree-row-action:hover,
+.page-tree-fold:hover {
+  background: var(--tree-press);
 }
 
-/* Where a drop would put what is dragged */
+/* Where a drop would put what is dragged: a line, a ring at its start under the icon of its level.
+   It takes no room, so the rows do not move under the pointer */
 
 .page-tree-drop {
+  position: relative;
+  z-index: 4;
+  flex: none;
   height: 2px;
-  margin: -1.5px 4px -0.5px 0;
-  border-radius: 1px;
+  margin: -1px 6px -1px 0;
   background: var(--color-accent);
   list-style: none;
+  pointer-events: none;
 }
 
-/* The saving's state, at the foot */
+.page-tree-drop::before {
+  position: absolute;
+  top: -2px;
+  left: 0;
+  box-sizing: border-box;
+  width: 6px;
+  height: 6px;
+  border: 1.5px solid var(--color-accent);
+  border-radius: 50%;
+  background: var(--tree-bg);
+  content: '';
+}
+
+/* After the last folder: outside the blocks, so without their padding */
+.page-tree-list > .page-tree-drop {
+  left: 8px;
+  margin-right: 22px;
+}
+
+/* The saving's state, under the project's name */
 
 .page-tree-save {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   margin: 0;
-  padding: 6px 8px;
+  padding: 0 8px;
   color: var(--tree-muted);
-  font-size: var(--text-xs);
+  font-size: 11px;
+  line-height: 16px;
 }
 
 .page-tree-dot {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: #16a34a;
 }

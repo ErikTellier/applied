@@ -10,16 +10,18 @@
 
 use std::collections::HashMap;
 
-use applied_contracts::brick::{BRICK_FILLS, MAX_BRICK_SIDE, SHAPE_FRAME};
-use applied_contracts::change::BrickFields;
+use applied_contracts::brick::{MAX_BRICK_SIDE, SHAPE_FRAME};
+use applied_contracts::change::{BrickFields, BrickRef};
 use applied_contracts::layout::{
-    LAYOUT_COLUMN, LAYOUT_GRID, LAYOUT_PADDINGS, LAYOUT_ROW, unpack_layout,
+    LAYOUT_COLUMN, LAYOUT_GRID, LAYOUT_ROW, gap_of, paddings_of, unpack_layout,
 };
+use applied_contracts::layout_more::parse_more;
 use serde_json::{Value, json};
 
-use super::board::{
-    Placer, Plan, Target, box_of, is_table, layout_named, new_brick, run_plan, shown_layout,
-};
+use super::board::{Placer, Plan, Target, box_of, is_table, new_brick, run_plan, shown_layout};
+use super::layout_args::layout_named;
+use super::play_args::{apply_play, link_given};
+use super::prefab_tools::{CopyTree, copy_tree, placed_root};
 use super::{
     Region, ToolError, ToolResult, number_arg, refuse, required_integer, text_arg, whiteboard_of,
 };
@@ -35,7 +37,25 @@ pub const MAX_EDGES: usize = 1_000;
 // gives none: a grid of this step
 const FREE_PADDING: f64 = 24.0;
 const FREE_STEP: (f64, f64) = (200.0, 120.0);
+// What the diagram's frame takes of the call's own values
+const FRAME_FIELDS: [&str; 13] = [
+    "fill",
+    "fills",
+    "color",
+    "stroke",
+    "corners",
+    "opacity",
+    "layerOpacity",
+    "shadow",
+    "effects",
+    "font",
+    "clip",
+    "hidden",
+    "scroll",
+];
 const FREE_COLUMNS: usize = 4;
+// How much wider than tall the nodes of a layout that wraps are, about
+const WRAP_RATIO: f64 = 1.5;
 
 /// draw_diagram
 ///
@@ -65,9 +85,9 @@ pub fn draw_diagram(connection: &rusqlite::Connection, args: &Value) -> ToolResu
         ));
     }
 
-    let layout = match args.get("layout").filter(|value| !value.is_null()) {
-        Some(value) => layout_named(value)?,
-        None => layout_named(&json!("layers"))?,
+    let (layout, layout_more) = match args.get("layout").filter(|value| !value.is_null()) {
+        Some(value) => layout_named(value, None, "")?,
+        None => layout_named(&json!("layers"), None, "")?,
     };
     let title = text_arg(args, "title")?.unwrap_or_default();
     let origin = match (number_arg(args, "x")?, number_arg(args, "y")?) {
@@ -88,6 +108,8 @@ pub fn draw_diagram(connection: &rusqlite::Connection, args: &Value) -> ToolResu
     // (the order the layout reads them in); in a free one, where the agent puts them
     let mut boxes: Vec<BrickFields> = Vec::with_capacity(nodes.len());
     let mut keys: Vec<String> = Vec::with_capacity(nodes.len());
+    // The nodes that are a prefab's copies (`"prefab": "Card"`), by the nodes' order
+    let mut copies: Vec<Option<CopyTree>> = Vec::with_capacity(nodes.len());
     let mut along = origin.0;
 
     for (index, node) in nodes.iter().enumerate() {
@@ -118,11 +140,18 @@ pub fn draw_diagram(connection: &rusqlite::Connection, args: &Value) -> ToolResu
             }
         }
 
-        let mut brick = new_brick(&spec, &region).map_err(at)?;
+        let copy = copy_tree(connection, node).map_err(at)?;
+        let mut brick = match &copy {
+            Some(copy) => super::board::NewBrick {
+                fields: placed_root(copy),
+                placed: false,
+            },
+            None => new_brick(connection, &spec, &region, page.id, None).map_err(at)?,
+        };
 
-        if brick.fields.shape == SHAPE_FRAME {
+        if copy.is_none() && brick.fields.shape == SHAPE_FRAME {
             return Err(at(ToolError(
-                "kind: a node is a box, a note or a text".into(),
+                "kind: a node is a box, a note, a text, an icon or a picture".into(),
             )));
         }
 
@@ -141,6 +170,7 @@ pub fn draw_diagram(connection: &rusqlite::Connection, args: &Value) -> ToolResu
 
         keys.push(key);
         boxes.push(brick.fields);
+        copies.push(copy);
     }
 
     // The frame: under its nodes, laid out by the layout, or fitted around free nodes
@@ -161,14 +191,31 @@ pub fn draw_diagram(connection: &rusqlite::Connection, args: &Value) -> ToolResu
         // row), within its padding, as its largest node, which the layout then keeps. A grid
         // starts as both. A graph sizes its frame itself.
         let settings = unpack_layout(layout);
-        let padding = LAYOUT_PADDINGS
-            .get(settings.padding as usize)
-            .copied()
-            .unwrap_or(0.0);
-        let widest = boxes.iter().map(|b| b.width).fold(0.0, f64::max) + 2.0 * padding;
-        let tallest = boxes.iter().map(|b| b.height).fold(0.0, f64::max) + 2.0 * padding;
+        let more = parse_more(&layout_more);
+        let pads = paddings_of(settings, &more);
+        let (pad_x, pad_y) = (pads.left + pads.right, pads.top + pads.bottom);
+        let widest = boxes.iter().map(|b| b.width).fold(0.0, f64::max) + pad_x;
+        let tallest = boxes.iter().map(|b| b.height).fold(0.0, f64::max) + pad_y;
+        // One that wraps is given a length to do it in: that of a block half as wide again as tall
+        let gap = gap_of(settings, &more);
+        let area: f64 = boxes
+            .iter()
+            .map(|b| (b.width + gap) * (b.height + gap))
+            .sum();
 
         match settings.mode {
+            LAYOUT_COLUMN if more.wrap => (
+                origin.0,
+                origin.1,
+                widest,
+                tallest.max((area / WRAP_RATIO).sqrt().round() + pad_y),
+            ),
+            LAYOUT_ROW if more.wrap => (
+                origin.0,
+                origin.1,
+                widest.max((area * WRAP_RATIO).sqrt().round() + pad_x),
+                tallest,
+            ),
             LAYOUT_COLUMN => (origin.0, origin.1, widest, 40.0),
             LAYOUT_ROW => (origin.0, origin.1, 40.0, tallest),
             LAYOUT_GRID => (origin.0, origin.1, widest, tallest),
@@ -176,37 +223,50 @@ pub fn draw_diagram(connection: &rusqlite::Connection, args: &Value) -> ToolResu
         }
     };
 
-    if frame_box.2 > MAX_BRICK_SIDE || frame_box.3 > MAX_BRICK_SIDE {
-        return refuse(format!(
-            "The nodes spread past a frame's largest side ({MAX_BRICK_SIDE:.0} units): place them closer, or split the diagram"
-        ));
-    }
-
     let mut frame_spec = json!({ "kind": "frame", "text": title });
 
     if let Some(record) = frame_spec.as_object_mut() {
-        for name in ["fill", "color"] {
+        for name in FRAME_FIELDS {
             if let Some(value) = args.get(name) {
                 record.insert(name.into(), value.clone());
             }
         }
     }
 
-    let mut frame = new_brick(&frame_spec, &region)?.fields;
+    let mut frame = new_brick(connection, &frame_spec, &region, page.id, None)?.fields;
     frame.x = frame_box.0;
     frame.y = frame_box.1;
-    frame.width = frame_box.2;
-    frame.height = frame_box.3;
+    // Past the largest side it stops there, and its nodes go on past its edge
+    frame.width = frame_box.2.min(MAX_BRICK_SIDE);
+    frame.height = frame_box.3.min(MAX_BRICK_SIDE);
     frame.layout = (layout != 0).then_some(layout);
     frame.hand_sized = layout == 0;
-    debug_assert!(usize::from(frame.fill) < BRICK_FILLS.len());
-    let frame_ref = plan.add_brick(Some("frame"), frame, None)?;
+    frame.layout_more = layout_more;
+    // Its scroll is written in the same text as its layout, so it is set again over it
+    apply_play(&frame_spec, &mut frame)?;
+    let frame_ref = plan.add_brick(Some("frame"), frame)?;
     let mut node_refs: HashMap<String, String> = HashMap::new();
 
-    for (key, brick) in keys.iter().zip(boxes) {
-        let joins = (layout != 0).then(|| json!(frame_ref));
-        let reference = plan.add_brick(Some(&format!("node:{key}")), brick, joins)?;
+    for ((key, mut brick), copy) in keys.iter().zip(boxes).zip(copies) {
+        brick.parent = BrickRef::Ref(frame_ref.clone());
+        let node_key = format!("node:{key}");
+        let reference = match copy {
+            Some(copy) => plan.add_copy(Some(&node_key), brick, copy)?,
+            None => plan.add_brick(Some(&node_key), brick)?,
+        };
         node_refs.insert(key.clone(), reference);
+    }
+
+    // A node's link may lead to another node, by its key, made in the same call
+    for (index, (node, key)) in nodes.iter().zip(&keys).enumerate() {
+        let at = |error: ToolError| ToolError(format!("nodes[{index}]: {}", error.0));
+
+        if let (Some(link), Some(reference)) = (
+            link_given(node, &node_refs).map_err(at)?,
+            node_refs.get(key),
+        ) {
+            plan.links.push((json!(reference), link));
+        }
     }
 
     let mut edge_keys: Vec<String> = Vec::with_capacity(edges.len());

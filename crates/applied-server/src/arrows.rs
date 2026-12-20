@@ -12,7 +12,7 @@ use applied_contracts::arrow::{
     ARROW_TEXT_SIZE, ArrowEnd, ArrowFields, LABEL_MIDDLE, bends_from_blob, bends_to_blob,
     encode_arrows,
 };
-use applied_contracts::brick::{INSIDE_ORIGIN, groups_from_blob, groups_to_blob};
+use applied_contracts::brick::{DASH_DOTTED, INSIDE_ORIGIN, groups_from_blob, groups_to_blob};
 use applied_contracts::change::{ArrowPatch, BrickRef};
 use applied_contracts::numbers::{f32_stored, f32_value};
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -23,14 +23,20 @@ use crate::db::{DbError, next_value};
 /// The columns of an arrow, in the order they are written and read.
 pub const ARROW_COLUMNS: &str = "start_brick, start_side, start_at, start_x, start_y, end_brick, end_side, end_at, \
      end_x, end_y, width, dashed, start_head, end_head, route, bends, text, text_size, label_at, color, groups, locked, \
-     start_arrow, end_arrow, start_carried, end_carried";
+     start_arrow, end_arrow, start_carried, end_carried, line_width, text_px, line_height, ord, hidden, name";
 
 // The number of ARROW_COLUMNS
-const ARROW_COLUMN_COUNT: usize = 26;
+const ARROW_COLUMN_COUNT: usize = 32;
 
-// The last ARROW_COLUMNS, the hosts and the carried flags (docs/specs/free-anchors.md), which
-// arrow_change keeps NOT NULL: a deletion's change writes them 0
-const ANCHOR_COLUMN_COUNT: usize = 4;
+// The last ARROW_COLUMNS but `ord`, the hosts and the carried flags (docs/specs/free-anchors.md),
+// then the POCs' values (docs/specs/figma-like-pocs.md), which arrow_change keeps NOT NULL: a
+// deletion's change writes them 0
+const ZERO_COLUMNS: std::ops::Range<usize> = 22..29;
+
+// `hidden` and `name` (docs/specs/layers-and-modes.md), NOT NULL as well: 0 and '' in a deletion's
+// change
+const HIDDEN_COLUMN: usize = 30;
+const NAME_COLUMN: usize = 31;
 
 /// The most arrows a chain of hosts holds, the arrow and those it sits on, through others
 /// (docs/specs/free-anchors.md: a note on a message on a lifeline on a frame's line).
@@ -93,6 +99,13 @@ pub fn save_arrow_create(
         color: arrow.color,
         groups: arrow.groups.clone(),
         locked: arrow.locked,
+        line_width: arrow.line_width,
+        text_px: arrow.text_px,
+        line_height: arrow.line_height,
+        dotted: arrow.dotted,
+        order: arrow.order,
+        hidden: arrow.hidden,
+        name: arrow.name.clone(),
     };
     let id: i64 = connection.query_row(
         &format!(
@@ -147,8 +160,22 @@ pub fn save_arrow_update(
         set("width", i64::from(width).into());
     }
 
-    if let Some(dashed) = fields.dashed {
-        set("dashed", i64::from(dashed).into());
+    // A dotted line is stored as dashed 2 (docs/specs/figma-like-pocs.md): a patch giving its
+    // dashes gives its dots too (change.rs), one giving its dots alone keeps its dashes
+    if fields.dashed.is_some() || fields.dotted.is_some() {
+        let dashed = fields.dashed.unwrap_or(prior.dashed);
+        let dotted = fields.dotted.unwrap_or(prior.dotted);
+        set("dashed", dash_value(dashed, dotted).into());
+    }
+
+    for (column, value) in [
+        ("line_width", fields.line_width),
+        ("text_px", fields.text_px),
+        ("line_height", fields.line_height),
+    ] {
+        if let Some(value) = value {
+            set(column, i64::from(value).into());
+        }
     }
 
     for (column, value) in [
@@ -177,6 +204,11 @@ pub fn save_arrow_update(
         set("label_at", f32_stored(label_at).into());
     }
 
+    // Its place among the bricks, null over them all (docs/specs/layouts-without-limits.md)
+    if let Some(order) = fields.order {
+        set("ord", order.map(i64::from).into());
+    }
+
     if let Some(color) = fields.color {
         set("color", i64::from(color).into());
     }
@@ -189,6 +221,14 @@ pub fn save_arrow_update(
         set("locked", i64::from(locked).into());
     }
 
+    if let Some(hidden) = fields.hidden {
+        set("hidden", i64::from(hidden).into());
+    }
+
+    if let Some(name) = &fields.name {
+        set("name", name.clone().into());
+    }
+
     let arrow = connection.query_row(
         &format!(
             "UPDATE arrow SET {} WHERE id = ?1 RETURNING {ARROW_COLUMNS}",
@@ -198,12 +238,16 @@ pub fn save_arrow_update(
         |row| fields_of(row, 0),
     )?;
 
-    // A locked arrow takes no change but to its lock (docs/specs/lock.md): a page sends an
+    // A locked arrow takes no change but to its lock, its order (docs/specs/lock.md), its name and
+    // whether it is hidden (docs/specs/layers-and-modes.md): a page sends an
     // arrow's fields whole, so what changed is read on the arrow as it now is
     if prior.locked
         && prior
             != (ArrowFields {
                 locked: true,
+                order: prior.order,
+                hidden: prior.hidden,
+                name: prior.name.clone(),
                 ..arrow.clone()
             })
     {
@@ -413,6 +457,7 @@ pub fn fields_of(row: &Row, first: usize) -> rusqlite::Result<ArrowFields> {
         },
         width: row.get::<_, Option<i64>>(first + 10)?.unwrap_or(1) as u8,
         dashed: row.get::<_, Option<i64>>(first + 11)?.unwrap_or(0) != 0,
+        dotted: row.get::<_, Option<i64>>(first + 11)? == Some(i64::from(DASH_DOTTED)),
         start_head: small(12)?,
         end_head: small(13)?,
         route: small(14)?,
@@ -439,7 +484,33 @@ pub fn fields_of(row: &Row, first: usize) -> rusqlite::Result<ArrowFields> {
         ),
         // One logged before the locks is unlocked (docs/specs/lock.md)
         locked: row.get::<_, Option<i64>>(first + 21)?.unwrap_or(0) != 0,
+        // The POCs' values, 0 in a change logged before them (docs/specs/figma-like-pocs.md)
+        line_width: small(26)?,
+        text_px: small(27)?,
+        line_height: small(28)?,
+        order: row
+            .get::<_, Option<i64>>(first + 29)?
+            .map(|order| order as u32),
+        hidden: flag(HIDDEN_COLUMN)?,
+        name: row
+            .get::<_, Option<String>>(first + NAME_COLUMN)?
+            .unwrap_or_default(),
     })
+}
+
+/// log_arrow_as_it_is
+///
+/// Args:    connection: in a transaction; id: an arrow's, already changed
+/// Returns: the change's number: the arrow logged as it now is, so that open pages and the arrows'
+///          bake take it (a page recoloured, docs/specs/variables-and-prefabs.md)
+pub fn log_arrow_as_it_is(connection: &Connection, id: i64) -> Result<i64, DbError> {
+    let arrow = connection.query_row(
+        &format!("SELECT {ARROW_COLUMNS} FROM arrow WHERE id = ?1"),
+        [id],
+        |row| fields_of(row, 0),
+    )?;
+
+    log_arrow(connection, id, 0, Some(&arrow))
 }
 
 // The arrow's change logged with its fields after; its number
@@ -455,10 +526,12 @@ fn log_arrow(
     match arrow {
         Some(arrow) => values.extend(values_of(arrow)),
         None => values.extend((0..ARROW_COLUMN_COUNT).map(|k| {
-            if k < ARROW_COLUMN_COUNT - ANCHOR_COLUMN_COUNT {
-                rusqlite::types::Value::Null
-            } else {
+            if ZERO_COLUMNS.contains(&k) || k == HIDDEN_COLUMN {
                 rusqlite::types::Value::Integer(0)
+            } else if k == NAME_COLUMN {
+                rusqlite::types::Value::Text(String::new())
+            } else {
+                rusqlite::types::Value::Null
             }
         })),
     }
@@ -731,7 +804,7 @@ fn values_of(arrow: &ArrowFields) -> Vec<rusqlite::types::Value> {
         stored_place(arrow.end.x).into(),
         stored_place(arrow.end.y).into(),
         i64::from(arrow.width).into(),
-        i64::from(arrow.dashed).into(),
+        dash_value(arrow.dashed, arrow.dotted).into(),
         i64::from(arrow.start_head).into(),
         i64::from(arrow.end_head).into(),
         i64::from(arrow.route).into(),
@@ -746,7 +819,22 @@ fn values_of(arrow: &ArrowFields) -> Vec<rusqlite::types::Value> {
         host_value(arrow.end.arrow).into(),
         i64::from(arrow.start.carried).into(),
         i64::from(arrow.end.carried).into(),
+        i64::from(arrow.line_width).into(),
+        i64::from(arrow.text_px).into(),
+        i64::from(arrow.line_height).into(),
+        arrow.order.map(i64::from).into(),
+        i64::from(arrow.hidden).into(),
+        arrow.name.clone().into(),
     ]
+}
+
+// The dashed column of a line: 0 solid, 1 dashed, 2 dotted (docs/specs/figma-like-pocs.md)
+fn dash_value(dashed: bool, dotted: bool) -> i64 {
+    if dotted {
+        i64::from(DASH_DOTTED)
+    } else {
+        i64::from(dashed)
+    }
 }
 
 impl std::fmt::Display for ArrowRefError {

@@ -1,7 +1,7 @@
 // The editing API (docs/specs/live-layer.md, criterion 7 and Key functionality 2): a change drawn
 // at once, saved, the brick leaving the live layer only once every chunk is swapped and its
 // change baked; a refused change undone; the other pages' changes drawn, the page's own kept.
-import { ORDER_TOP } from '@applied/contracts/brick';
+import { MAX_ORDER, ORDER_TOP } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import type { BoardDescription } from '../../src/api/client.js';
 import { ChangesRefused } from '../../src/api/client.js';
@@ -95,6 +95,52 @@ describe('BoardEditor', () => {
     editor.settle(8, false);
     expect(editor.live).toBe(1);
     editor.settle(8, true);
+    expect(editor.live).toBe(0);
+  });
+
+  it('lays Play’s bricks over the page’s, sends none of them, and takes them all away', async () => {
+    const layer = new LiveLayer();
+    layer.addChunk(chunk());
+    const send = vi.fn(() => Promise.resolve({ seq: 8, ids: { made: 5 } }));
+    const editor = new BoardEditor(layer, send, timers);
+    const made = { ...BAKED, x: 700, order: 9 };
+
+    // A change not saved yet, drawn otherwise by Play before it is sent
+    editor.apply([{ op: 'create', ref: 'made', brick: made }]);
+    editor.lay(
+      new Map([
+        [keyOf(3), { ...BAKED, fill: 7 }],
+        ['made', null],
+        ['play:3.40', { ...BAKED, parent: 3 }],
+      ]),
+    );
+
+    expect(editor.fieldsOf(keyOf(3))?.fill).toBe(7);
+    expect(editor.fieldsOf('made')).toBeUndefined();
+    expect(editor.childrenOf(keyOf(3))).toEqual(['play:3.40']);
+    expect(editor.pending).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(SEND_EVERY_MS);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith([{ op: 'create', ref: 'made', brick: made }]);
+
+    // Another page's change and a bake meanwhile: what Play shows stays, the change is under it
+    editor.sync(described([{ id: 3, seq: 9, brick: { ...BAKED, text: 'cd' } }]));
+    editor.settle(8, true);
+    expect(editor.fieldsOf(keyOf(3))).toEqual({ ...BAKED, fill: 7 });
+
+    // Laid again with less, then nothing: the board as it is
+    editor.lay(new Map([[keyOf(5), { ...made, fill: 6 }]]));
+    expect(editor.fieldsOf('made')?.fill).toBe(6);
+    expect(editor.fieldsOf('play:3.40')).toBeUndefined();
+    editor.lay(new Map());
+    expect(editor.fieldsOf(keyOf(3))).toEqual({ ...BAKED, text: 'cd' });
+    expect(editor.fieldsOf('made')).toEqual(made);
+    expect(editor.childrenOf(keyOf(3))).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(SEND_EVERY_MS * 4);
+    expect(send).toHaveBeenCalledTimes(1);
+    editor.settle(9, true);
     expect(editor.live).toBe(0);
   });
 
@@ -238,6 +284,32 @@ describe('BoardEditor', () => {
     expect(editor.orders()).toEqual({ top: 2_004, bottom: 10 });
   });
 
+  it('creates bricks at the last order once the orders are used up, never past it', async () => {
+    const layer = new LiveLayer();
+    const sent: unknown[] = [];
+    const editor = new BoardEditor(
+      layer,
+      (changes) => {
+        sent.push(...changes);
+        return new Promise(() => undefined);
+      },
+      timers,
+    );
+    editor.sync({ ...described([]), orders: { top: MAX_ORDER - 1, bottom: 900 } });
+
+    editor.apply([
+      { op: 'create', ref: 'a', brick: { ...BAKED, order: ORDER_TOP } },
+      { op: 'create', ref: 'b', brick: { ...BAKED, order: ORDER_TOP } },
+    ]);
+    await vi.advanceTimersByTimeAsync(SEND_EVERY_MS);
+
+    // What the server takes: ORDER_TOP, the page's own mark, is never sent
+    expect(sent).toMatchObject([
+      { ref: 'a', brick: { order: MAX_ORDER } },
+      { ref: 'b', brick: { order: MAX_ORDER } },
+    ]);
+  });
+
   it('draws the other pages’ changes, and keeps its own not saved yet', () => {
     const layer = new LiveLayer();
     layer.addChunk(chunk());
@@ -263,9 +335,9 @@ describe('BoardEditor', () => {
     expect(() => {
       editor.apply([
         { op: 'create', ref: 'a', brick: BAKED },
-        { op: 'update', id: 'a', fields: { width: 7 } },
+        { op: 'update', id: 'a', fields: { width: 0.5 } },
       ]);
-    }).toThrow(/8 a side at least/);
+    }).toThrow(/not within 1 and 32000/);
     expect(() => {
       editor.apply([{ op: 'update', id: 77, fields: { x: 1 } }]);
     }).toThrow(/no brick 77/);

@@ -5,6 +5,12 @@
 // never overlap (the preview's dirty tiles stay right). The portals' thumbnails (thumbs.rs,
 // docs/specs/portals.md) follow each bake that baked chunks, without the preview's gap: a
 // thumbnail is small, and a change inside a portal must show within a second of its bake.
+//
+// A write from outside the server (`applied-server seed`, the gallery seeded again by the dev
+// server, which draws its pages with the agents' tools after the seed's own bake) tells no route:
+// while idle, the baker asks SQLite every second whether another connection wrote the file
+// (`PRAGMA data_version`), and bakes then as after a batch. The server's own writes move it too;
+// a bake with nothing to bake reads one row.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -21,6 +27,8 @@ use crate::thumbs::bake_thumbs;
 pub const AFTER_BATCH: Duration = Duration::from_millis(1_000);
 pub const BETWEEN_BAKES: Duration = Duration::from_millis(2_000);
 pub const BETWEEN_PREVIEWS: Duration = Duration::from_millis(10_000);
+/// How often the idle baker looks whether the file was written from outside.
+pub const WATCH_EVERY: Duration = Duration::from_millis(1_000);
 
 /// Baker
 ///
@@ -31,6 +39,8 @@ pub struct Baker {
     notify: Arc<Notify>,
     stopping: Arc<AtomicBool>,
     held: Arc<AtomicBool>,
+    // Whether a page's background changed since the thumbnails were baked last
+    painted: Arc<AtomicBool>,
 }
 
 /// BakesHeld
@@ -66,18 +76,21 @@ impl Baker {
         let notify = Arc::new(Notify::new());
         let stopping = Arc::new(AtomicBool::new(false));
         let held = Arc::new(AtomicBool::new(false));
+        let painted = Arc::new(AtomicBool::new(false));
         tokio::spawn(run(
             reader,
             writer,
             notify.clone(),
             stopping.clone(),
             held.clone(),
+            painted.clone(),
         ));
 
         Self {
             notify,
             stopping,
             held,
+            painted,
         }
     }
 
@@ -100,6 +113,15 @@ impl Baker {
     pub fn changed(&self) {
         self.notify.notify_one();
     }
+
+    /// page_painted
+    ///
+    /// Purpose: a page's background changed (docs/specs/page-settings.md): no chunk does, but the
+    ///          page's thumbnail is painted again, a second later as after a batch
+    pub fn page_painted(&self) {
+        self.painted.store(true, Ordering::Release);
+        self.notify.notify_one();
+    }
 }
 
 async fn run(
@@ -108,7 +130,10 @@ async fn run(
     notify: Arc<Notify>,
     stopping: Arc<AtomicBool>,
     held: Arc<AtomicBool>,
+    painted: Arc<AtomicBool>,
 ) {
+    // What SQLite said of the file's writes by other connections when last asked
+    let mut written = data_version(&reader);
     let reader = Arc::new(Mutex::new(reader));
     let mut last_bake: Option<Instant> = None;
     let mut last_preview: Option<Instant> = None;
@@ -138,7 +163,20 @@ async fn run(
                 }
             }
             None => {
-                notify.notified().await;
+                tokio::select! {
+                    () = notify.notified() => {}
+                    () = sleep(WATCH_EVERY) => {
+                        // Written by another connection since: maybe from outside, which no
+                        // route told
+                        let now = reader.lock().ok().and_then(|reader| data_version(&reader));
+
+                        if now == written {
+                            continue;
+                        }
+
+                        written = now;
+                    }
+                }
 
                 if stopping.load(Ordering::Acquire) {
                     return;
@@ -165,6 +203,7 @@ async fn run(
 
         if chunks_due.is_some_and(|at| at <= now) {
             chunks_due = None;
+            thumbs_due |= painted.swap(false, Ordering::AcqRel);
             let (chunk_reader, chunk_writer) = (reader.clone(), writer.clone());
             let baked = tokio::task::spawn_blocking(move || {
                 let mut reader = chunk_reader
@@ -235,6 +274,14 @@ async fn run(
         // Batches saved during the bake were noticed by the notify: nothing more to do here
         sleep(Duration::ZERO).await;
     }
+}
+
+// SQLite's count of the commits other connections made to the file, as this one sees it; None when
+// it cannot say (the bake after a batch is then the only one)
+fn data_version(connection: &Connection) -> Option<i64> {
+    connection
+        .query_row("PRAGMA data_version", [], |row| row.get(0))
+        .ok()
 }
 
 // The later of `at` and `gap` after `last`

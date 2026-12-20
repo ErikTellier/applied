@@ -152,7 +152,11 @@ fn refuses_agents_until_let_in_and_keeps_read_only_to_reading() {
             .iter()
             .filter_map(|tool| tool["name"].as_str())
             .collect();
-        assert_eq!(names.len(), 10);
+        assert_eq!(names.len(), applied_server::agents::mcp::TOOLS.len());
+        assert!(names.contains(&"make_prefab") && names.contains(&"list_prefabs"));
+        assert!(names.contains(&"set_variables"));
+        assert!(names.contains(&"read_variables"));
+        assert!(names.contains(&"save_version"));
         assert!(names.contains(&"edit_whiteboard"));
         assert!(names.contains(&"draw_diagram"));
 
@@ -196,9 +200,9 @@ fn draws_a_tree_laid_out_by_applied_and_arranges_it_again_when_edited() {
                 "title": "Team",
                 "layout": "tree",
                 "nodes": [
-                    { "key": "lead", "text": "Lead" },
-                    { "key": "a", "text": "Front end" },
-                    { "key": "b", "text": "Back end" },
+                    { "key": "lead", "text": "Lead", "shape": "cross" },
+                    { "key": "a", "text": "Front end", "shape": "star" },
+                    { "key": "b", "text": "Back end", "shape": "triangle" },
                     { "key": "c", "text": "Design", "shape": "pill", "fill": "blue" },
                 ],
                 "edges": [
@@ -230,6 +234,13 @@ fn draws_a_tree_laid_out_by_applied_and_arranges_it_again_when_edited() {
         }
 
         assert_eq!(brick(&read, &design)["shape"], json!("pill"));
+        // A figure (docs/specs/more-shapes.md), named as it was given
+        assert_eq!(
+            brick(&read, &drawn["nodes"]["b"])["shape"],
+            json!("triangle")
+        );
+        assert_eq!(brick(&read, &drawn["nodes"]["a"])["shape"], json!("star"));
+        assert_eq!(brick(&read, &lead)["shape"], json!("cross"));
         assert_eq!(brick(&read, &design)["fill"], json!("blue"));
 
         // A label, named "label" as agents often do, is the arrow's text
@@ -377,6 +388,72 @@ fn leaves_a_change_the_person_made_since_and_locked_bricks_alone() {
 }
 
 #[test]
+fn leaves_what_a_locked_frame_holds_alone_and_puts_nothing_in_it() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        set_mode(&app, "write").await;
+        let drawn = ok(
+            &app,
+            "edit_whiteboard",
+            json!({ "page": 1, "changes": [
+                { "op": "add", "key": "outer", "kind": "frame", "x": 0, "y": 0, "width": 900, "height": 700 },
+                { "op": "add", "key": "held", "kind": "frame", "frame": "outer", "x": 100, "y": 100, "width": 500, "height": 400 },
+                { "op": "add", "key": "in", "frame": "held", "x": 150, "y": 150, "width": 160, "height": 80 },
+                { "op": "add", "key": "free", "frame": "outer", "x": 700, "y": 150, "width": 160, "height": 80 },
+            ] }),
+        )
+        .await;
+        let id = |key: &str| drawn["ids"][key].as_i64().expect("an id");
+        let version: i64 = board
+            .connect()
+            .query_row("SELECT version FROM board", [], |row| row.get(0))
+            .expect("a version");
+        let locked = common::post_changes(
+            &app,
+            &version.to_string(),
+            json!([{ "op": "update", "id": id("held"), "fields": { "locked": true } }]),
+        )
+        .await;
+        assert_eq!(locked.status, StatusCode::OK);
+
+        // A change and a delete of what it holds, left undone and said so
+        let edited = ok(
+            &app,
+            "edit_whiteboard",
+            json!({ "page": 1, "changes": [
+                { "op": "update", "id": id("in"), "text": "Changed" },
+                { "op": "delete", "id": id("in") },
+            ] }),
+        )
+        .await;
+        assert_eq!(edited["locked"], json!([id("in"), id("in")]));
+
+        let (failed, refused) = tool(
+            &app,
+            "edit_whiteboard",
+            json!({ "page": 1, "changes": [{ "op": "update", "id": id("free"), "frame": id("held") }] }),
+        )
+        .await;
+        assert!(
+            failed && refused.to_string().contains("locked"),
+            "{refused}"
+        );
+
+        // The frame around moved: the locked one stays, and what it holds with it
+        ok(
+            &app,
+            "edit_whiteboard",
+            json!({ "page": 1, "changes": [{ "op": "update", "id": id("outer"), "x": 50 }] }),
+        )
+        .await;
+        let read = ok(&app, "read_whiteboard", json!({ "page": 1 })).await;
+        let x = |key: &str| number(&brick(&read, &json!(id(key)))["x"]);
+        assert_eq!((x("held"), x("in"), x("free")), (100.0, 150.0, 750.0));
+    });
+}
+
+#[test]
 fn makes_renames_and_moves_pages_and_places_a_card() {
     let board = TempBoard::new();
 
@@ -486,7 +563,7 @@ fn lays_a_row_of_shapes_out_whole_and_fits_their_ends() {
 #[test]
 fn draws_layers_whose_links_that_skip_layers_run_through_lanes() {
     use applied_contracts::arrow::{SIDE_E, SIDE_N, SIDE_S, SIDE_W};
-    use applied_contracts::brick::SHAPE_FRAME;
+    use applied_contracts::brick::{SHAPE_CARD, SHAPE_FRAME};
     use applied_server::arrows::{ARROW_COLUMNS, fields_of};
 
     let board = TempBoard::new();
@@ -538,7 +615,7 @@ fn draws_layers_whose_links_that_skip_layers_run_through_lanes() {
         })
         .expect("bricks")
         .map(|row| row.expect("a brick"))
-        .filter(|row| row.5 != i64::from(SHAPE_FRAME))
+        .filter(|row| row.5 != i64::from(SHAPE_FRAME) && row.5 != i64::from(SHAPE_CARD))
         .map(|(id, x, y, width, height, _)| (id, x, y, width, height))
         .collect();
     let mut statement = connection
@@ -686,5 +763,142 @@ fn reads_the_paths_of_arrows_and_the_bricks_they_cross() {
         assert_eq!(over["crosses"], json!([edited["ids"]["b"]]), "{over}");
         assert_eq!(over["path"], json!([[120, 2028], [400, 2028]]), "{over}");
         assert_eq!(arrow(&edited["ids"]["next"])["crosses"], json!([]));
+    });
+}
+
+#[test]
+fn paints_a_box_and_an_arrow_in_any_colour_named_by_its_hex() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        set_mode(&app, "write").await;
+        let made = ok(&app, "create_page", json!({ "title": "Colours" })).await;
+        let page = made["page"].as_i64().expect("an id");
+
+        // A hex the theme holds keeps its name; any other is the board's own, given back as its hex
+        let edited = ok(
+            &app,
+            "edit_whiteboard",
+            json!({
+                "page": page,
+                "changes": [
+                    { "op": "add", "key": "a", "text": "A", "fill": "#0B5FFF80", "color": "#1F2937" },
+                    { "op": "add", "key": "b", "text": "B", "fill": "green" },
+                    { "op": "add_arrow", "key": "l", "from": "a", "to": "b", "color": "#FF6600" },
+                ],
+            }),
+        )
+        .await;
+        let read = ok(&app, "read_whiteboard", json!({ "page": page })).await;
+        let a = brick(&read, &edited["ids"]["a"]);
+        assert_eq!(a["fill"], json!("#0B5FFF80"));
+        assert_eq!(brick(&read, &edited["ids"]["b"])["fill"], json!("green"));
+        let line = read["arrows"]
+            .as_array()
+            .expect("arrows")
+            .iter()
+            .find(|arrow| arrow["id"] == edited["ids"]["l"])
+            .expect("the arrow");
+        assert_eq!(line["color"], json!("#FF6600"));
+
+        // Not a colour
+        let (error, message) = tool(
+            &app,
+            "edit_whiteboard",
+            json!({ "page": page, "changes": [{ "op": "add", "text": "C", "fill": "#12" }] }),
+        )
+        .await;
+        assert!(error);
+        assert!(
+            message
+                .as_str()
+                .is_some_and(|text| text.contains("#RRGGBB")),
+            "{message}"
+        );
+    });
+}
+
+#[test]
+fn draws_every_figure_by_its_name_and_reads_it_back() {
+    // The figures (docs/specs/more-shapes.md) given by name and read back by the same
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        set_mode(&app, "write").await;
+        let figures = ok(&app, "create_page", json!({ "title": "Figures" })).await;
+        let figures = figures["page"].as_i64().expect("an id");
+
+        for name in ["arrow", "callout", "document", "cylinder", "cloud"] {
+            let made = ok(
+                &app,
+                "draw_diagram",
+                json!({ "page": figures, "nodes": [{ "key": "n", "text": name, "shape": name }] }),
+            )
+            .await;
+            let read = ok(&app, "read_whiteboard", json!({ "page": figures })).await;
+            assert_eq!(brick(&read, &made["nodes"]["n"])["shape"], json!(name));
+        }
+    });
+}
+
+#[test]
+fn keeps_the_sizes_a_person_set_when_it_lays_a_frame_out_again() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        set_mode(&app, "write").await;
+        let drawn = ok(
+            &app,
+            "draw_diagram",
+            json!({
+                "page": 1,
+                "layout": "row",
+                "nodes": [{ "key": "cancel", "text": "No" }, { "key": "pay", "text": "Pay" }],
+            }),
+        )
+        .await;
+        let cancel = drawn["nodes"]["cancel"].as_i64().expect("an id");
+        let pay = drawn["nodes"]["pay"].as_i64().expect("an id");
+        let connection = board.connect();
+        let sides = |id: i64| -> (f64, f64) {
+            connection
+                .query_row("SELECT x, width FROM brick WHERE id = ?1", [id], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })
+                .expect("a brick")
+        };
+        let frame: i64 = connection
+            .query_row("SELECT id FROM brick WHERE shape = 5", [], |row| row.get(0))
+            .expect("the frame");
+        let version: i64 = connection
+            .query_row("SELECT version FROM board", [], |row| row.get(0))
+            .expect("a version");
+
+        // The person: the row 700 wide whatever it holds, Pay filling it
+        // (docs/specs/frame-sizing.md): Fixed both ways, then Fill and Fixed, as they are stored
+        let changed = common::post_changes(
+            &app,
+            &version.to_string(),
+            json!([
+                { "op": "update", "id": frame,
+                  "fields": { "width": 700, "sizing": 5, "handSized": true } },
+                { "op": "update", "id": pay, "fields": { "sizing": 2, "handSized": true } },
+            ]),
+        )
+        .await;
+        assert_eq!(changed.status, StatusCode::OK);
+        let padding = sides(cancel).0 - sides(frame).0;
+
+        // The agent makes Cancel wider: Pay gives it the room, the row stays 700 wide
+        ok(
+            &app,
+            "edit_whiteboard",
+            json!({ "page": 1, "changes": [{ "op": "update", "id": cancel, "width": 300 }] }),
+        )
+        .await;
+        assert_eq!(sides(cancel).1, 300.0);
+        assert_eq!(sides(frame).1, 700.0);
+        let (x, width) = sides(pay);
+        assert_eq!(x + width, sides(frame).0 + 700.0 - padding);
     });
 }

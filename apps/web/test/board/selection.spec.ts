@@ -6,8 +6,8 @@
 import {
   ALIGN_LEFT,
   MAX_BRICK_SIDE,
-  MIN_BRICK_SIDE,
-  MIN_ICON_SIDE,
+  MAX_TEXT_LENGTH,
+  MIN_HAND_SIDE,
   SHAPE_TEXT,
 } from '@applied/contracts/brick';
 import { BOARD_EXTENT, type BrickFields } from '@applied/contracts/change';
@@ -320,16 +320,16 @@ describe('Selection: resizing (criterion 4)', () => {
     const start = { minX: 100, minY: 100, maxX: 300, maxY: 200 };
 
     expect(resized(start, 'w', 1_000, 0, false)).toEqual({
-      x: 300 - MIN_BRICK_SIDE,
+      x: 300 - MIN_HAND_SIDE,
       y: 100,
-      width: MIN_BRICK_SIDE,
+      width: MIN_HAND_SIDE,
       height: 100,
     });
-    expect(resized(start, 'se', 5_000, -500, false)).toEqual({
+    expect(resized(start, 'se', 50_000, -500, false)).toEqual({
       x: 100,
       y: 100,
       width: MAX_BRICK_SIDE,
-      height: MIN_BRICK_SIDE,
+      height: MIN_HAND_SIDE,
     });
   });
 
@@ -350,8 +350,8 @@ describe('Selection: resizing (criterion 4)', () => {
     });
     // Shrunk: the short side stops at the least
     expect(resized(start, 'se', -1_000, -1_000, true)).toMatchObject({
-      width: 2 * MIN_BRICK_SIDE,
-      height: MIN_BRICK_SIDE,
+      width: 2 * MIN_HAND_SIDE,
+      height: MIN_HAND_SIDE,
     });
     // A side's middle ignores it
     expect(resized(start, 'e', 100, 0, true)).toMatchObject({ width: 300, height: 100 });
@@ -559,14 +559,14 @@ describe('Selection: the text (text-editing.md, criteria 3 and 4)', () => {
     });
   });
 
-  it('cuts the text at 500 code points', () => {
+  it('cuts the text at MAX_TEXT_LENGTH code points', () => {
     const { selection, editor, click } = setup();
     click(150, 150);
     selection.key('Enter', false);
 
-    const kept = selection.write(`${'é'.repeat(499)}😀😀`, undefined);
+    const kept = selection.write(`${'é'.repeat(MAX_TEXT_LENGTH - 1)}😀😀`, undefined);
 
-    expect(Array.from(kept)).toHaveLength(500);
+    expect(Array.from(kept)).toHaveLength(MAX_TEXT_LENGTH);
     expect(editor.fieldsOf(keyOf(1))?.text).toBe(kept);
   });
 
@@ -733,9 +733,9 @@ describe('squared (docs/specs/icon-library.md: an icon resized stays square)', (
     });
   });
 
-  it('keeps within MIN_ICON_SIDE and MAX_BRICK_SIDE', () => {
-    expect(squared(start, 'se', { x: 100, y: 100, width: 4, height: 4 }).width).toBe(MIN_ICON_SIDE);
-    expect(squared(start, 'se', { x: 100, y: 100, width: 5000, height: 5000 }).width).toBe(
+  it('keeps within MIN_HAND_SIDE and MAX_BRICK_SIDE', () => {
+    expect(squared(start, 'se', { x: 100, y: 100, width: 4, height: 4 }).width).toBe(MIN_HAND_SIDE);
+    expect(squared(start, 'se', { x: 100, y: 100, width: 50_000, height: 50_000 }).width).toBe(
       MAX_BRICK_SIDE,
     );
   });

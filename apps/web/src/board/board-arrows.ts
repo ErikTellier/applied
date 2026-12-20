@@ -4,11 +4,14 @@
 // head's distance below draws; docs/specs/arrow-heads-and-curves.md), written by the arrows' store (arrows.ts) in board units from its
 // origin, as the live bricks are. The quad of an instance is its piece's box, widened by the
 // line's half width and a pixel, and the fragment shader draws the line from the distance to the
-// piece, smoothed over one pixel; a dashed line takes the bricks' dash along the whole route. The
+// piece, smoothed over one pixel; a dashed line takes the bricks' dash along the whole route, a
+// dotted one round dots as wide as the line (docs/specs/arrow-free-values.md), every width's heads
+// at their scale. A see-through colour draws the line and its heads once: a head leaves out what
+// the line under it already drew, so the two are never darker where they meet. The
 // line keeps one pixel at least, fainter as it gets thinner; it is drawn in its arrow's colour
 // (docs/specs/diamond-and-colours.md), or in the selection's when its arrow is selected, the same
-// shape. Drawn over every brick and text,
-// under the overlay, without the depth test. The arrow being drawn is one of these (Key
+// shape. Drawn over every brick and text, under the overlay; an arrow with a place among the bricks
+// (docs/specs/layouts-without-limits.md, item 10) is drawn there, hidden by those over it (depth.ts). The arrow being drawn is one of these (Key
 // functionality 5): what is drawn is the final arrow.
 import {
   Buffer,
@@ -23,19 +26,22 @@ import {
 } from 'pixi.js';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { HEAD_ACROSS } from './arrow-heads.js';
+import { clippedFragment, clippedVertex, clipResources } from './clips-glsl.js';
+import { DEPTH_GLSL } from './depth.js';
 import { ARROW_INSTANCE_FLOATS, type ArrowStore } from './arrows.js';
-import { PALETTES_GLSL } from './palette-glsl.js';
+import { boardPaints, PALETTES_GLSL } from './palette-glsl.js';
 
 const QUAD_CORNERS = Float32Array.of(0, 0, 1, 0, 1, 1, 0, 1);
 const QUAD_TRIANGLES = Uint16Array.of(0, 1, 2, 0, 2, 3);
 const INSTANCE_BYTES = ARROW_INSTANCE_FLOATS * 4;
 
-const VERTEX = /* glsl */ `#version 300 es
+const VERTEX = clippedVertex(/* glsl */ `#version 300 es
 in vec2 aPosition;
 in vec4 aEnds;
 in vec4 aMore;
 in vec4 aKind;
-in vec2 aCell;
+// Its chunk, then its order among the bricks, negative for over them all
+in vec3 aCell;
 
 uniform mat3 uProjectionMatrix;
 // The chunk whose corner the mesh is placed at: an instance's places are from its own chunk's
@@ -51,15 +57,17 @@ flat out float vScale;
 flat out float vHalf;
 flat out float vAlpha;
 
+${DEPTH_GLSL}
 const float CHUNK = ${CHUNK_SIZE.toFixed(1)};
 const float ACROSS = ${HEAD_ACROSS.toFixed(1)};
 
 void main() {
   mat3 model = uWorldTransformMatrix * uTransformMatrix;
   // From the instance's chunk to the mesh's: whole chunks, exact in float32
-  vec2 shift = (aCell - uOriginCell) * CHUNK;
+  vec2 shift = (aCell.xy - uOriginCell) * CHUNK;
+  float depth = arrowDepth(aCell.z);
   vec4 ends = vec4(aEnds.xy + shift, int(aKind.x + 0.5) == 2 ? aEnds.zw : aEnds.zw + shift);
-  vec4 more = vec4(aMore.xy + shift, aMore.zw);
+  vec4 more = vec4(int(aKind.x + 0.5) == 2 ? aMore.xy : aMore.xy + shift, aMore.zw);
   float scale = length(model[0].xy);
   int kind = int(aKind.x + 0.5);
   // The line's half width on the screen, one pixel wide at least, fainter when thinner
@@ -80,7 +88,7 @@ void main() {
     float side = mix(-1.0, 1.0, aPosition.y) * (ACROSS * aKind.z + pad);
     vec2 corner = tip - dir * back + across * side;
 
-    gl_Position = vec4((uProjectionMatrix * model * vec3(corner, 1.0)).xy, 0.0, 1.0);
+    gl_Position = vec4((uProjectionMatrix * model * vec3(corner, 1.0)).xy, depth, 1.0);
     vPoint = corner;
     vEnds = ends;
     vMore = more;
@@ -102,7 +110,7 @@ void main() {
   }
 
   vec2 corner = mix(low, high, aPosition);
-  gl_Position = vec4((uProjectionMatrix * model * vec3(corner, 1.0)).xy, 0.0, 1.0);
+  gl_Position = vec4((uProjectionMatrix * model * vec3(corner, 1.0)).xy, depth, 1.0);
   vPoint = corner;
   vEnds = ends;
   vMore = more;
@@ -111,10 +119,10 @@ void main() {
   vHalf = halfWidth;
   vAlpha = min(pixels, 1.0);
 }
-`;
+`);
 
 // The colours premultiplied, as PixiJS blends
-const FRAGMENT = /* glsl */ `#version 300 es
+const FRAGMENT = clippedFragment(/* glsl */ `#version 300 es
 in vec2 vPoint;
 flat in vec4 vEnds;
 flat in vec4 vMore;
@@ -130,6 +138,8 @@ ${PALETTES_GLSL}
 const vec3 SELECTED = vec3(37.0, 99.0, 235.0) / 255.0;
 const float DASH = 8.0;
 const float PERIOD = 14.0;
+// The share of a dot's square its disc covers
+const float ROUND = 0.785398163;
 const float QUARTER = 1.5707963;
 
 // The distance from p to the segment from a to b
@@ -240,11 +250,33 @@ vec2 quadratic(vec2 p, vec2 a, vec2 b, vec2 c) {
   return dx < dy ? vec2(sqrt(dx), t.x) : vec2(sqrt(dy), t.y);
 }
 
+// What a line's kind leaves of its coverage at a place: along its route, across it from its
+// middle; its dots' period when it has some. The dashes and the dots too small for the screen
+// blend into their mean rather than shimmer
+float lineCover(float cover, float along, float across, float period, int flags) {
+  if ((flags & 1024) != 0) {
+    float width = vMore.w;
+    float from = mod(along + (period - width) * 0.5, period) - period * 0.5;
+    float dotted = clamp(0.5 - (length(vec2(from, across)) - vHalf) * vScale, 0.0, 1.0);
+    float mean = cover * min(ROUND * width / period, 1.0);
+    return mix(mean, min(cover, dotted), clamp((period * vScale - 1.5) / 1.5, 0.0, 1.0));
+  }
+
+  if ((flags & 1) != 0) {
+    float dash = step(mod(along, PERIOD), DASH);
+    // Smaller than two pixels, the dashes blend into their mean
+    return cover * mix(DASH / PERIOD, dash, clamp(DASH * vScale * 0.5 - 0.5, 0.0, 1.0));
+  }
+
+  return cover;
+}
+
 void main() {
   int kind = int(vKind.x + 0.5);
   int flags = int(vKind.y + 0.5);
   float d;
   float along = 0.0;
+  float lateral = 0.0;
 
   if (kind == 0) {
     // A straight piece: the distance across it, and beyond its ends
@@ -256,6 +288,7 @@ void main() {
     vec2 p = vPoint - a;
     float t = dot(p, dir);
     float across = abs(dot(p, vec2(-dir.y, dir.x)));
+    lateral = across;
     d = max(across - vHalf, max(-t, t - span));
     along = vMore.z + clamp(t, 0.0, span);
   } else if (kind == 1) {
@@ -270,7 +303,8 @@ void main() {
       discard;
     }
 
-    d = abs(length(p) - radius) - vHalf;
+    lateral = abs(length(p) - radius);
+    d = lateral - vHalf;
     float angle = acos(clamp(dot(normalize(p), normalize(a)), -1.0, 1.0));
     along = vMore.z + angle * radius;
   } else if (kind == 2) {
@@ -286,6 +320,7 @@ void main() {
     vec2 c = vEnds.zw;
     vec2 b = vMore.xy;
     vec2 near = quadratic(vPoint, a, b, c);
+    lateral = near.x;
     d = near.x - vHalf;
 
     if (near.y <= 0.0) {
@@ -307,22 +342,36 @@ void main() {
     discard;
   }
 
-  float on = 1.0;
-
-  if ((flags & 1) != 0 && kind != 2) {
-    float dash = step(mod(along, PERIOD), DASH);
-    // Smaller than two pixels, the dashes blend into their mean rather than shimmer
-    on = mix(DASH / PERIOD, dash, clamp(DASH * vScale * 0.5 - 0.5, 0.0, 1.0));
-  }
-
   // A filled head keeps its full colour, however thin its line
   int head = int(vMore.z + 0.5);
   bool filled = kind == 2 && (head == 1 || head == 4 || head == 6);
-  float alpha = cover * on * (filled ? 1.0 : vAlpha);
-  vec3 color = (flags & 2) != 0 ? SELECTED : COLORS[(flags >> 2) & 7];
-  finalColor = vec4(color * alpha, alpha);
+  // A colour of the board's own may be see-through (docs/specs/free-values.md)
+  vec4 paint = (flags & 2) != 0 ? vec4(SELECTED, 1.0) : paintAt(COLOR_ROW, (flags >> 2) & 255);
+  float drawn;
+
+  if (kind == 2) {
+    drawn = filled ? cover : cover * vAlpha;
+
+    if (paint.a < 1.0) {
+      // The line under the head, drawn before it, left out of it: its back from the tip (a dotted
+      // line's runs to the tip, its period in its place), its phase counted from the tip
+      bool dotted = (flags & 1024) != 0;
+      vec2 p = vEnds.xy - vPoint;
+      float back = dot(p, vEnds.zw);
+      float across = abs(dot(p, vec2(-vEnds.w, vEnds.z)));
+      float edge = max(across - vHalf, (dotted ? 0.0 : vMore.x) - back);
+      float under = clamp(0.5 - edge * vScale, 0.0, 1.0);
+      float phase = (flags & 2048) != 0 ? vMore.y - back : vMore.y + back;
+      drawn = max(drawn - lineCover(under, phase, across, vMore.x, flags) * vAlpha, 0.0);
+    }
+  } else {
+    drawn = lineCover(cover, along, lateral, vKind.w, flags) * vAlpha;
+  }
+
+  float alpha = drawn * paint.a;
+  finalColor = vec4(paint.rgb * alpha, alpha);
 }
-`;
+`);
 
 /**
  * createArrowsMesh
@@ -355,13 +404,14 @@ export function createArrowsMesh(
       aEnds: instanced(0),
       aMore: instanced(16),
       aKind: instanced(32),
-      aCell: { ...instanced(48), format: 'float32x2' as const },
+      aCell: { ...instanced(48), format: 'float32x3' as const },
+      aClip: { ...instanced(60), format: 'float32' as const },
     },
     indexBuffer: new Buffer({ data: QUAD_TRIANGLES, usage: BufferUsage.INDEX }),
     instanceCount: count,
   });
   const state = State.for2d();
-  state.depthTest = false;
+  state.depthTest = true;
   state.depthMask = false;
   const glProgram = GlProgram.from({ vertex: VERTEX, fragment: FRAGMENT });
 
@@ -369,7 +419,14 @@ export function createArrowsMesh(
     uOriginCell: { value: new Float32Array(2), type: 'vec2<f32>' },
   });
 
-  return new Mesh({ geometry, shader: new Shader({ glProgram, resources: { place } }), state });
+  return new Mesh({
+    geometry,
+    shader: new Shader({
+      glProgram,
+      resources: { place, uPalette: boardPaints.source, ...clipResources() },
+    }),
+    state,
+  });
 }
 
 /**

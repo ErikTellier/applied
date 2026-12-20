@@ -91,6 +91,23 @@ export const BENCH_IMAGES = stand('bench-images', '4334');
 export const BENCH_ICONS = stand('bench-icons', '4335');
 /** The million bricks again, one in four given a look (docs/specs/shape-settings.md). */
 export const BENCH_LOOKS = stand('bench-looks', '4336');
+/** The million bricks again, with shadows and picture fills (docs/specs/shadow-and-image-fill.md). */
+export const BENCH_SHADOWS = stand('bench-shadows', '4337');
+/** The million bricks again, 100 000 borders in their own colour (docs/specs/stroke-colour.md). */
+export const BENCH_BORDERS = stand('bench-borders', '4338');
+/** The million bricks again, 10 000 of them long frames (docs/specs/layouts-without-limits.md). */
+export const BENCH_LARGE = stand('bench-large', '4329');
+/** The million bricks again, 100 000 with a style (docs/specs/inspector-looks.md). */
+export const BENCH_STYLES = stand('bench-styles', '4328');
+/** The million bricks again, 5 000 of them panes that blur what is behind them (same spec). */
+export const BENCH_BLURS = stand('bench-blurs', '4327');
+/**
+ * 10 000 bricks and two variables pages, of 1 000 and 10 000 chained lines, 1 000 bricks following
+ * the second (docs/specs/variables-pages.md and formulas.md, Performance).
+ */
+export const BENCH_LINES = stand('bench-lines', '4326');
+/** The million bricks again, 10 000 of them formulas set as on paper (docs/specs/formulas-for-people.md, step 4). */
+export const BENCH_FORMULAS = stand('bench-formulas', '4325');
 
 // The server's binary and the built front it serves (turbo builds both before: @applied/server and
 // @applied/web are dependencies)
@@ -113,7 +130,13 @@ const START_TIMEOUT_MS = 120_000;
  *          tests'); arrows: the arrows between neighbours, none by default; strokes: the
  *          strokes among them (docs/specs/pencil.md), none by default; images: the
  *          squares made pictures (docs/specs/images.md); icons: the squares made icons
- *          (docs/specs/icon-library.md), none by default
+ *          (docs/specs/icon-library.md), none by default; looks: the boxes given a look; shadows,
+ *          fills: the boxes given a shadow, and filled with a picture
+ *          (docs/specs/shadow-and-image-fill.md), none by default; borders: the boxes whose border
+ *          is given a colour of its own (docs/specs/stroke-colour.md), none by default; large: the
+ *          boxes made frames of 5 000 units or more (docs/specs/layouts-without-limits.md); styles,
+ *          blurs: the boxes given a style, and made panes that blur what is behind them
+ *          (docs/specs/inspector-looks.md)
  * Returns: once the file holds a board of `count` squares, `arrows` arrows and `strokes`
  * strokes (seed 1), its
  * server still running (it reads the new version at its next request)
@@ -127,10 +150,44 @@ export function seedBoard(
   images = 0,
   icons = 0,
   looks = 0,
+  shadows = 0,
+  fills = 0,
+  borders = 0,
+  large = 0,
+  styles = 0,
+  blurs = 0,
 ): void {
-  execFileSync(SERVER, seedArgs(on, count, arrows, strokes, images, icons, looks), {
-    stdio: 'ignore',
-  });
+  execFileSync(
+    SERVER,
+    seedArgs(
+      on,
+      count,
+      arrows,
+      strokes,
+      images,
+      icons,
+      looks,
+      shadows,
+      fills,
+      borders,
+      large,
+      styles,
+      blurs,
+    ),
+    { stdio: 'ignore' },
+  );
+}
+
+/**
+ * seedGallery
+ *
+ * Args:    on: the stand whose board to fill with the gallery (`--kind diagrams`)
+ * Returns: once the file holds it, its server still running
+ * Purpose: the board a spec of the gallery plays on; the spec gives its worker's board back with
+ * seedBoard(E2E_SQUARES)
+ */
+export function seedGallery(on: Stand = E2E): void {
+  execFileSync(SERVER, ['seed', '--db', on.database, '--kind', 'diagrams'], { stdio: 'ignore' });
 }
 
 function seedArgs(
@@ -141,6 +198,12 @@ function seedArgs(
   images = 0,
   icons = 0,
   looks = 0,
+  shadows = 0,
+  fills = 0,
+  borders = 0,
+  large = 0,
+  styles = 0,
+  blurs = 0,
 ): string[] {
   return [
     'seed',
@@ -158,6 +221,18 @@ function seedArgs(
     String(icons),
     '--looks',
     String(looks),
+    '--shadows',
+    String(shadows),
+    '--fills',
+    String(fills),
+    '--border-colours',
+    String(borders),
+    '--large',
+    String(large),
+    '--styles',
+    String(styles),
+    '--blurs',
+    String(blurs),
   ];
 }
 

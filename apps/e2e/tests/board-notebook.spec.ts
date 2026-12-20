@@ -11,11 +11,13 @@
 // - Back (the top bar's button, Alt+Left, the browser's) returns to the page left, where the view
 //   was, and Forward goes again;
 // - Ctrl+K (whiteboard-shell.md, item 8) finds a brick's text on another page, its accents aside,
-//   opens that page, flies to it and selects it; Ctrl+F opens it too;
-//   the project menu's commands are disabled outside the desktop app;
+//   opens that page, flies to it and selects it; the project menu's commands are disabled outside the desktop app;
 // - the page tree (docs/specs/page-tree.md): a page folded by its chevron is folded after a
 //   reload, a page hidden in it opened by Ctrl+K unfolds it, and the right-click's New subpage
-//   makes a whiteboard under a page.
+//   makes a whiteboard under a page; the top bar's path names the page above a subpage, and
+//   opens it;
+// - folders in folders (docs/specs/page-tree-nesting.md): a folder made in a folder from its menu,
+//   pages five levels deep, the same after a reload, the folder deleted then given back whole.
 // Each test puts the notebook back as it found it: one folder, one page.
 import { INSIDE_ORIGIN, insideAt, insideOrigin } from '@applied/contracts/brick';
 import { DEFAULT_PAGE_TITLE, DEFAULT_SECTION_NAME } from '@applied/contracts/title';
@@ -36,7 +38,7 @@ import {
 test.setTimeout(60_000);
 
 interface Listed {
-  sections: { id: number; name: string; colour: number }[];
+  sections: { id: number; name: string; colour: number; parent?: number }[];
   pages: { id: number; section: number; parent: number; title: string; region: number }[];
 }
 
@@ -82,7 +84,6 @@ async function resetNotebook(): Promise<void> {
   }
 }
 
-const heading = (page: Page) => page.getByRole('heading', { level: 1 });
 const currentRow = (page: Page) => tree(page).locator('li[aria-current="page"]');
 const palette = (page: Page) => page.getByRole('dialog', { name: 'Command palette' });
 const paletteField = (page: Page) =>
@@ -123,14 +124,13 @@ test('adds folders and pages, each its own bricks, renamed, arranged, the same a
   page,
 }) => {
   await page.goto('/');
-  await expect(heading(page)).toHaveText(DEFAULT_PAGE_TITLE);
+  await expect(currentRow(page)).toHaveText(DEFAULT_PAGE_TITLE);
 
   // A whiteboard made by the tree's +: opened, its title typed in its row, the address naming
   // it, empty
   await newWhiteboard(page, 'Welds');
   await expect(pageRows(page)).toHaveCount(2);
   await expect(currentRow(page)).toHaveText('Welds');
-  await expect(heading(page)).toHaveText('Welds');
   await expect(page).toHaveURL(/[?&]page=\d+/);
   await expect(page.getByText(/An empty whiteboard/)).toBeVisible();
   const second = (await notebook()).pages[1];
@@ -149,15 +149,16 @@ test('adds folders and pages, each its own bricks, renamed, arranged, the same a
   await newFolder(page, 'Plans');
   await expect(folderRows(page)).toHaveCount(2);
   await expect(pageRows(page)).toHaveCount(4);
-  await expect(heading(page)).toHaveText(DEFAULT_PAGE_TITLE);
+  await expect(currentRow(page)).toHaveText(DEFAULT_PAGE_TITLE);
 
   // Recoloured from its menu
   await rowMenu(page, 'folder', 'Plans');
   await page.getByRole('menuitemradio', { name: 'Colour Red' }).click();
 
-  // The first page dragged under "Welds", after its subpage
+  // The first page dragged under "Welds", after its subpage: on the subpage's icon, the middle of
+  // its level (a level is 16 px from 8, page-tree-rows.ts)
   const rows = pageRows(page);
-  await rows.nth(0).dragTo(rows.nth(2), { targetPosition: { x: 40, y: 20 } });
+  await rows.nth(0).dragTo(rows.nth(2), { targetPosition: { x: 48, y: 20 } });
   await expect(rows).toHaveText([
     'Welds',
     DEFAULT_PAGE_TITLE,
@@ -166,6 +167,10 @@ test('adds folders and pages, each its own bricks, renamed, arranged, the same a
   ]);
   await expect(tree(page).locator('li[aria-level="3"]')).toHaveCount(2);
 
+  // The tree shows the move before it is saved
+  await expect
+    .poll(async () => (await notebook()).pages.find(({ region }) => region === 0)?.parent)
+    .toBe(second?.id);
   const before = await notebook();
   expect(before.sections.map((section) => [section.name, section.colour])).toEqual([
     [DEFAULT_SECTION_NAME, 2],
@@ -179,7 +184,10 @@ test('adds folders and pages, each its own bricks, renamed, arranged, the same a
     DEFAULT_PAGE_TITLE,
     DEFAULT_PAGE_TITLE,
   ]);
-  await expect(folderRows(page)).toHaveText([DEFAULT_SECTION_NAME, 'Plans']);
+  await expect(folderRows(page).locator('.page-tree-name')).toHaveText([
+    DEFAULT_SECTION_NAME,
+    'Plans',
+  ]);
   expect(await notebook()).toEqual(before);
 });
 
@@ -194,12 +202,12 @@ test('deletes a page and a folder, and gives them back with Ctrl+Z', async ({ pa
   await treeName(page, 'Doomed').click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Delete page' }).click();
   await expect(pageRows(page)).toHaveCount(1);
-  await expect(heading(page)).toHaveText(DEFAULT_PAGE_TITLE);
+  await expect(currentRow(page)).toHaveText(DEFAULT_PAGE_TITLE);
   await expect.poll(async () => (await notebook()).pages.length).toBe(1);
 
   // Ctrl+Z: back, opened, its brick with it
   await page.keyboard.press('Control+z');
-  await expect(heading(page)).toHaveText('Doomed');
+  await expect(currentRow(page)).toHaveText('Doomed');
   await expect.poll(async () => (await notebook()).pages.length).toBe(2);
   expect(await bricksIn(doomed?.region ?? 0)).toBe(1);
   await expect(page.getByText(/The page is empty/)).toBeHidden();
@@ -209,7 +217,7 @@ test('deletes a page and a folder, and gives them back with Ctrl+Z', async ({ pa
   await expect(folderRows(page)).toHaveCount(2);
   await treeName(page, 'Section 2').click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Delete folder…' }).click();
-  await expect(page.getByText(/Delete “Section 2” and its 1 pages\?/)).toBeVisible();
+  await expect(page.getByText(/Delete “Section 2” and its 1 page\?/)).toBeVisible();
   await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
   await expect(folderRows(page)).toHaveCount(1);
   await expect.poll(async () => (await notebook()).sections.length).toBe(1);
@@ -234,7 +242,6 @@ test('goes Back to the page left, where its view was, and Forward again', async 
   await page.keyboard.press('Control+=');
   const zoomed = await zoom.getAttribute('aria-label');
   await newWhiteboard(page);
-  await expect(heading(page)).toHaveText(DEFAULT_PAGE_TITLE);
   await expect(currentRow(page)).toHaveText(DEFAULT_PAGE_TITLE);
   await expect(pageRows(page).nth(1)).toHaveAttribute('aria-current', 'page');
   // Both pages are untitled: the page added is the one whose address is shown
@@ -266,7 +273,22 @@ test('goes Back to the page left, where its view was, and Forward again', async 
   await expect(zoom).toHaveAttribute('aria-label', zoomed ?? '');
 });
 
-test('folds a page, kept after a reload, unfolded by opening a page in it; New subpage from the right-click', async ({
+test('never says that a page with bricks is empty, coming from an empty one', async ({ page }) => {
+  const hint = page.getByText(/An empty whiteboard/);
+  await page.goto('/');
+  await newWhiteboard(page, 'Blank');
+  await expect(hint).toBeVisible();
+
+  // The next description never comes: the page shown says what it holds by itself
+  await page.route('**/v1/board', (route) => route.abort());
+  await pageRows(page).first().click();
+  await expect(pageRows(page).first()).toHaveAttribute('aria-current', 'page');
+  await expect(hint).toBeHidden({ timeout: 300 });
+  await pageRows(page).nth(1).click();
+  await expect(hint).toBeVisible({ timeout: 300 });
+});
+
+test('folds a page, kept after a reload, unfolded by opening a page in it; its path in the top bar; New subpage from the right-click', async ({
   page,
 }) => {
   const make = async (body: object): Promise<{ id: number }> =>
@@ -295,17 +317,24 @@ test('folds a page, kept after a reload, unfolded by opening a page in it; New s
   await page.reload();
   await expect(pageRows(page)).toHaveText([DEFAULT_PAGE_TITLE, /Welds/]);
 
-  // Seams opened by Ctrl+K's Pages (the tree's search button): Welds unfolds, Seams shown and
-  // highlighted
-  await tree(page).getByRole('button', { name: 'Search', exact: true }).click();
+  // Seams opened by Ctrl+K's Pages: Welds unfolds, Seams shown and highlighted
+  await page.locator('canvas').focus();
+  await page.keyboard.press('Control+k');
   await paletteField(page).fill('Seams');
   await palette(page)
     .getByRole('group', { name: 'Pages' })
     .getByRole('option', { name: /Seams/ })
     .click();
-  await expect(heading(page)).toHaveText('Seams');
+  await expect(currentRow(page)).toHaveText('Seams');
   await expect(currentRow(page)).toHaveText('Seams');
   await expect.poll(folded).toBe(false);
+
+  // The top bar's path: the folder, the page above, then Seams; the page above opens from it
+  const path = page.getByRole('navigation', { name: 'Path' });
+  await expect(path).toHaveText(`${DEFAULT_SECTION_NAME}/Welds/Seams`);
+  await path.getByRole('button', { name: 'Welds' }).click();
+  await expect(currentRow(page)).toHaveText('Welds');
+  await expect(path).toHaveText(`${DEFAULT_SECTION_NAME}/Welds`);
 
   // The right-click's New subpage: a whiteboard under Welds, its title being typed
   await treeName(page, 'Welds').click({ button: 'right' });
@@ -372,27 +401,43 @@ test('finds a text on another page, opens it and flies to it', async ({ page }) 
     .getByRole('option', { name: /TIG weld, 2 mm, soudé/ });
   await expect(result).toContainText('Welds');
   await result.click();
+  const there = async (): Promise<void> => {
+    await expect(page).toHaveURL(new RegExp(`[?&]page=${String(made.id)}`));
+    await expect(currentRow(page)).toHaveText('Welds');
+    await expect
+      .poll(() =>
+        page.evaluate(() => [...((window as unknown as Hooks).__selection?.selected ?? [])]),
+      )
+      .toEqual([`#${String(ids['note'])}`]);
+  };
+  await there();
+
+  // The same from the tree's search (docs/specs/layers-and-modes.md, items 16 to 18): Ctrl+F on the
+  // first page, the note under "On the other pages", then, its page shown, "On this page"
+  await treeName(page, DEFAULT_PAGE_TITLE).click();
+  await expect(currentRow(page)).toHaveText(DEFAULT_PAGE_TITLE);
+  await page.keyboard.press('Control+f');
+  const field = tree(page).getByRole('combobox');
+  await expect(field).toBeFocused();
+  await field.fill('tig weld, 2 mm, soude');
+  const found = (group: string) =>
+    tree(page)
+      .getByRole('group', { name: group })
+      .getByRole('option', { name: /TIG weld, 2 mm, soudé/ });
+  await expect(found('On the other pages')).toContainText('Welds');
+  await page.keyboard.press('Enter');
   await expect(page).toHaveURL(new RegExp(`[?&]page=${String(made.id)}`));
-  await expect(heading(page)).toHaveText('Welds');
-  await expect
-    .poll(() =>
-      page.evaluate(() => [...((window as unknown as Hooks).__selection?.selected ?? [])]),
-    )
-    .toEqual([`#${String(ids['note'])}`]);
+  await expect(found('On this page')).toBeVisible();
+  await expect(field).toBeFocused();
+
+  // Escape gives the pages back, the note still selected
+  await page.keyboard.press('Escape');
+  await expect(field).toHaveCount(0);
+  await there();
 });
 
-test("disables the project menu's commands in a browser; Ctrl+F opens Ctrl+K's field", async ({
-  page,
-}) => {
+test("disables the project menu's commands in a browser", async ({ page }) => {
   await page.goto('/');
-  // The search is Ctrl+K's field, Ctrl+F opening it too, closed by Escape (whiteboard-shell.md,
-  // item 8)
-  await expect(palette(page)).toHaveCount(0);
-  await page.locator('canvas').focus();
-  await page.keyboard.press('Control+f');
-  await expect(paletteField(page)).toBeFocused();
-  await page.keyboard.press('Escape');
-  await expect(palette(page)).toHaveCount(0);
 
   // Outside the desktop app, the project menu's commands (the File tab's, item 2) are there but
   // disabled
@@ -401,8 +446,72 @@ test("disables the project menu's commands in a browser; Ctrl+F opens Ctrl+K's f
     .click();
   const menu = page.getByRole('menu', { name: 'Project' });
   await expect(menu).toBeVisible();
-  for (const name of ['New project…', 'Open…', 'Save a copy…', 'Recent']) {
+  for (const name of ['New project…', 'Open…', 'Save a copy…', 'Recent', 'Open the example']) {
     await expect(menu.getByRole('menuitem', { name })).toBeDisabled();
   }
   await expect(menu.getByRole('menuitem', { name: 'Agents' })).toBeEnabled();
+});
+
+test('nests a folder in a folder and pages five levels deep, kept after a reload; deleted and given back whole', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await expect(currentRow(page)).toHaveText(DEFAULT_PAGE_TITLE);
+
+  // A folder inside the first one, from its menu (docs/specs/page-tree-nesting.md, item 4):
+  // named as it is made, its first page opened
+  await rowMenu(page, 'folder', DEFAULT_SECTION_NAME);
+  await page.getByRole('menuitem', { name: 'New folder' }).click();
+  const field = tree(page).getByRole('textbox', { name: 'Folder name' });
+  await expect(field).toBeFocused();
+  await field.fill('Cloud');
+  await page.keyboard.press('Enter');
+  await expect(folderRows(page)).toHaveCount(2);
+  await expect(
+    tree(page).locator('li.page-tree-folder[aria-level="2"] .page-tree-name'),
+  ).toHaveText(['Cloud']);
+  await expect(pageRows(page)).toHaveCount(2);
+
+  // Four subpages, each under the one before: five levels in Cloud (item 3)
+  for (let level = 1; level < 5; level += 1) {
+    await page.locator('canvas').focus();
+    await page.keyboard.press('Control+Alt+n');
+    await expect(pageRows(page)).toHaveCount(2 + level);
+  }
+
+  // The section (level 1), Cloud (2), its pages from 3 to 7
+  await expect(tree(page).locator('li[aria-level="7"]')).toHaveCount(1);
+
+  // The path names the folders: the section first, Cloud shown or folded into "…" (item 7)
+  const path = page.getByRole('navigation', { name: 'Path' });
+  await expect(path.locator('.top-bar-folder').first()).toHaveText(DEFAULT_SECTION_NAME);
+  const more = path.getByRole('button', { name: 'Show the hidden pages' });
+
+  if ((await more.count()) > 0) {
+    await more.click();
+    await expect(page.getByRole('menuitem', { name: 'Cloud' })).toBeDisabled();
+    await page.keyboard.press('Escape');
+  } else {
+    await expect(path).toContainText('Cloud');
+  }
+
+  // The same after a reload
+  await page.reload();
+  await expect(folderRows(page)).toHaveCount(2);
+  await expect(tree(page).locator('li[aria-level="7"]')).toHaveCount(1);
+  const [first, cloud] = (await notebook()).sections;
+  expect(cloud?.parent).toBe(first?.id);
+
+  // Cloud deleted with its five pages once confirmed, then given back whole by Ctrl+Z (item 6)
+  await rowMenu(page, 'folder', 'Cloud');
+  await page.getByRole('menuitem', { name: 'Delete folder…' }).click();
+  await expect(page.getByText(/Delete “Cloud” and its 5 pages\?/)).toBeVisible();
+  await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
+  await expect(folderRows(page)).toHaveCount(1);
+  await expect.poll(async () => (await notebook()).pages.length).toBe(1);
+
+  await page.keyboard.press('Control+z');
+  await expect(folderRows(page)).toHaveCount(2);
+  await expect.poll(async () => (await notebook()).pages.length).toBe(6);
+  await expect(tree(page).locator('li[aria-level="7"]')).toHaveCount(1);
 });

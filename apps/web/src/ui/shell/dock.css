@@ -131,6 +131,67 @@
   border-radius: 2px;
 }
 
+/* A block of colours on a page that has its own (docs/specs/page-settings.md): the page's name, its
+   colours, then the theme's. It grows upwards, the other blocks staying on the bar's line */
+.shell-tool-bar:has(.colours) {
+  align-items: flex-end;
+}
+
+.shell-tool-block.colours {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.shell-tool-theme {
+  display: flex;
+  gap: 2px;
+}
+
+.shell-tool-block.colours .colour-page {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-width: 188px;
+  padding: 4px 6px 7px;
+  border-bottom: 1px solid #eef0f2;
+}
+
+.shell-tool-block.colours .colour-page-title {
+  overflow: hidden;
+  color: #6b7280;
+  font-size: 11px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.shell-tool-block.colours .colour-error {
+  margin: 0;
+  color: #b32525;
+  font-size: 11px;
+}
+
+.shell-tool-block.colours .insp-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.shell-tool-block.colours .insp-swatches button {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px #c3c7cf;
+  cursor: pointer;
+}
+
+.shell-tool-block.colours .insp-swatches button:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+.shell-tool-block.colours .insp-swatches [aria-pressed='true'],
 .shell-tool-button[aria-pressed='true'] .shell-swatch {
   box-shadow:
     0 0 0 2px #fff,

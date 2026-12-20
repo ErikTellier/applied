@@ -4,7 +4,10 @@
 // (board-arrows.ts, which draws the same numbers) and the inspector's icons (headShapes) agree.
 // A head is drawn in a frame of its own: its tip at the anchor, `u` going back along the line,
 // `v` across it.
+import { BORDER_WIDTHS } from '@applied/contracts/brick';
 import {
+  ARROW_THICK,
+  ARROW_THIN,
   HEAD_ARROW,
   HEAD_BAR,
   HEAD_CIRCLE,
@@ -19,20 +22,34 @@ import {
   HEAD_TRIANGLE,
   HEAD_ZERO_OR_MANY,
   HEAD_ZERO_OR_ONE,
-  ARROW_THICK,
 } from '@applied/contracts/arrow';
 
 /** How much larger a thick line's heads are than a thin one's. */
 export const THICK_HEAD_SCALE = 1.25;
 
+// The widths THICK_HEAD_SCALE was set for, in board units: the heads grow along this line
+const THIN_WIDTH = BORDER_WIDTHS[ARROW_THIN];
+const THICK_WIDTH = BORDER_WIDTHS[ARROW_THICK];
+
+// How much the scale grows per unit of width past a thick line: twice the pace under it, as
+// an open head's outline takes its inside from both sides (a triangle's closed at 12 otherwise)
+const WIDE_HEAD_PACE = 0.35;
+
 /**
  * headScale
  *
- * Args:    width: an arrow's (ARROW_THIN or ARROW_THICK)
- * Returns: its heads' scale: 1, or THICK_HEAD_SCALE
+ * Args:    width: a line's width, in board units (strokeWidth)
+ * Returns: its heads' scale: 1 for a thin line and under, THICK_HEAD_SCALE for a thick one, then
+ *          growing faster, so that an open head stays open (docs/specs/arrow-free-values.md, Key
+ *          functionality 2). Every head has it, so that a hollow head is as large as its filled one
  */
 export function headScale(width: number): number {
-  return width === ARROW_THICK ? THICK_HEAD_SCALE : 1;
+  if (width > THICK_WIDTH) {
+    return THICK_HEAD_SCALE + (width - THICK_WIDTH) * WIDE_HEAD_PACE;
+  }
+
+  const steps = (width - THIN_WIDTH) / (THICK_WIDTH - THIN_WIDTH);
+  return Math.max(1, 1 + steps * (THICK_HEAD_SCALE - 1));
 }
 
 /** Where the line stops under each head, from the anchor, thin: at a filled or hollow head's
@@ -43,6 +60,9 @@ export const HEAD_BACK: readonly number[] = [0, 10, 0, 15, 20, 20, 10, 10, 0, 0,
 /** How far each head reaches back from the anchor, thin: a label keeps clear of it, the shader's
  * quad covers it. */
 export const HEAD_REACH: readonly number[] = [0, 12, 11, 15, 20, 20, 10, 10, 7, 14, 14, 25, 18, 29];
+
+/** How far each head reaches across the line on each side, thin: the hit test of a wide line's. */
+export const HEAD_HALF: readonly number[] = [0, 5.5, 6, 7, 6, 6, 5, 5, 7, 9, 7, 7, 9, 9];
 
 /** How far any head reaches across the line on each side, thin (the crow's foot's half width). */
 export const HEAD_ACROSS = 9;

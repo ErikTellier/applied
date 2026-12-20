@@ -19,9 +19,26 @@
 // float32 places widened. Version 9 (docs/specs/free-anchors.md) follows the groups with the ends'
 // hosts: two columns of `count` u32, the arrow the start and the end sit on (0 for none); the
 // style's bit 6 marks a carried start and bit 7 a carried end. Version 8 is read with no host and
-// nothing carried.
+// nothing carried. Version 10 (docs/specs/free-values.md) follows the hosts with the arrows'
+// colours, one byte an arrow (0 to 254: the theme's 0 to 7, then the board's own), padded to a
+// multiple of 4; the style's bits 2–4 then hold the colour only when it is the theme's. Version 9
+// is read with its colour from the style.
+//
+// Version 11 (docs/specs/figma-like-pocs.md, the Storage) follows the colours with four u8
+// columns: the line's own width in half units (0 for Thin or Thick), the label's own size in board
+// units (0 for its preset's), the label's line height in percent (0 for the default) and the line's
+// kind (bit 0: dotted, its flags then dashed). Version 10 and before are read with every one 0.
+//
+// Version 12 (docs/specs/layouts-without-limits.md, step 2) follows them with the arrows that have a
+// place of their own among the bricks: their count (u32), their indexes and their orders (u32 each).
+// Every other arrow is drawn over all the bricks, as those of version 11 and before.
+//
+// Version 13 (docs/specs/layers-and-modes.md) follows them with the arrows hidden or given a name:
+// their count (u32), their indexes (u32 each), their flags (u8 each: bit 0 hidden, bit 1 named),
+// zero to three bytes to a multiple of 4, then each name's length in bytes (u16) and its UTF-8, zero
+// to three bytes ending the snapshot on a multiple of 4. Version 12 and before are read with neither.
 
-use crate::brick::group_rule;
+use crate::brick::{FIRST_BOARD_COLOR, group_rule};
 
 /// The sides of a brick, by value: top, right, bottom, left.
 pub const SIDE_N: u8 = 0;
@@ -66,7 +83,32 @@ pub const MAX_BENDS: usize = 16;
 
 /// The snapshot's magic, version and sizes.
 pub const ARROWS_MAGIC: &[u8; 4] = b"ARW1";
-pub const ARROWS_VERSION: u32 = 9;
+pub const ARROWS_VERSION: u32 = 13;
+
+/// The version before the arrows hidden and named (docs/specs/layers-and-modes.md): read with
+/// neither.
+pub const ARROWS_VERSION_BEFORE_LAYERS: u32 = 12;
+
+// The flags of an arrow hidden, and of one with a name (version 13)
+const HIDDEN_ARROW: u8 = 1;
+const NAMED_ARROW: u8 = 2;
+
+/// The version before the arrows' orders (docs/specs/layouts-without-limits.md, step 2): read with
+/// every arrow over the bricks.
+pub const ARROWS_VERSION_BEFORE_ORDERS: u32 = 11;
+
+/// The version before the POCs' values (docs/specs/figma-like-pocs.md): read with every one 0.
+pub const ARROWS_VERSION_BEFORE_POCS: u32 = 10;
+
+/// The bytes of an arrow's POCs' values (version 11): its line width, label size and line height,
+/// and its line's kind.
+pub const POC_ARROW_BYTES: usize = 4;
+
+// The line's kind's bit marking a dotted line (version 11)
+const DOTTED_LINE: u8 = 1;
+/// The version before the colours' column (docs/specs/free-values.md): version 10's layout without
+/// it, the colour read from the style's bits 2–4.
+pub const ARROWS_VERSION_BEFORE_PAINTS: u32 = 9;
 /// The version before the hosts (docs/specs/free-anchors.md): version 9's layout without its two
 /// columns of hosts, read with no host and nothing carried.
 pub const ARROWS_VERSION_BEFORE_HOSTS: u32 = 8;
@@ -140,6 +182,21 @@ pub struct ArrowFields<B = Option<u64>> {
     pub groups: Vec<u32>,
     /// Whether it is locked (docs/specs/lock.md): it keeps its ends and bends.
     pub locked: bool,
+    /// The POCs' values (docs/specs/figma-like-pocs.md, the Storage), each 0 (false) for today's
+    /// look: the line's own width in half units (1 to 24; Thin or Thick as `width` says when 0),
+    /// the label's own size in board units (8 to 128), its line height in percent (100 to 200),
+    /// and dots (a dashed line's: `dashed` is then true).
+    pub line_width: u8,
+    pub text_px: u8,
+    pub line_height: u8,
+    pub dotted: bool,
+    /// Its place among the bricks, in their order (docs/specs/layouts-without-limits.md, step 2):
+    /// drawn over the bricks of that order and under those past it; none for over them all.
+    pub order: Option<u32>,
+    /// Whether it is hidden, and the name it was given in the layers, empty for none
+    /// (docs/specs/layers-and-modes.md).
+    pub hidden: bool,
+    pub name: String,
 }
 
 /// ArrowsError
@@ -186,7 +243,57 @@ pub fn encode_arrows(ids: &[u64], arrows: &[ArrowFields]) -> Result<Vec<u8>, Arr
             * 4;
     // The hosts' two columns after the groups, which end on a multiple of 4
     let hosts_at = groups_at + (count + 1 + group_length) * 4;
-    let mut out = vec![0u8; hosts_at + count * 8];
+    // The colours' column after the hosts, padded to a multiple of 4
+    let paints_at = hosts_at + count * 8;
+    // The POCs' four columns after the colours (version 11)
+    let pocs_at = paints_at + count.div_ceil(4) * 4;
+    // The arrows with an order of their own, after the POCs' values (version 12): their count, their
+    // indexes, their orders
+    let orders_at = pocs_at + count * POC_ARROW_BYTES;
+    let ordered: Vec<(usize, u32)> = arrows
+        .iter()
+        .enumerate()
+        .filter_map(|(i, arrow)| arrow.order.map(|order| (i, order)))
+        .collect();
+    // The arrows hidden or named, after the orders (version 13)
+    let layers_at = orders_at + 4 + ordered.len() * 8;
+    let listed: Vec<usize> = (0..count)
+        .filter(|&i| arrows[i].hidden || !arrows[i].name.is_empty())
+        .collect();
+    let names_at = layers_end(layers_at, listed.len());
+    let names: usize = listed
+        .iter()
+        .map(|&i| arrows[i].name.len())
+        .filter(|&length| length > 0)
+        .map(|length| 2 + length)
+        .sum();
+    let mut out = vec![0u8; (names_at + names).div_ceil(4) * 4];
+    out[layers_at..layers_at + 4].copy_from_slice(&(listed.len() as u32).to_le_bytes());
+    let mut name_at = names_at;
+
+    for (k, &i) in listed.iter().enumerate() {
+        let index_at = layers_at + 4 + k * 4;
+        let name = arrows[i].name.as_bytes();
+        out[index_at..index_at + 4].copy_from_slice(&(i as u32).to_le_bytes());
+        out[layers_at + 4 + listed.len() * 4 + k] = if arrows[i].hidden { HIDDEN_ARROW } else { 0 }
+            | if name.is_empty() { 0 } else { NAMED_ARROW };
+
+        if !name.is_empty() {
+            out[name_at..name_at + 2].copy_from_slice(&(name.len() as u16).to_le_bytes());
+            out[name_at + 2..name_at + 2 + name.len()].copy_from_slice(name);
+            name_at += 2 + name.len();
+        }
+    }
+
+    out[orders_at..orders_at + 4].copy_from_slice(&(ordered.len() as u32).to_le_bytes());
+
+    for (k, &(i, order)) in ordered.iter().enumerate() {
+        let index_at = orders_at + 4 + k * 4;
+        let order_at = index_at + ordered.len() * 4;
+        out[index_at..index_at + 4].copy_from_slice(&(i as u32).to_le_bytes());
+        out[order_at..order_at + 4].copy_from_slice(&order.to_le_bytes());
+    }
+
     out[0..4].copy_from_slice(ARROWS_MAGIC);
     out[4..8].copy_from_slice(&ARROWS_VERSION.to_le_bytes());
     out[8..12].copy_from_slice(&(count as u32).to_le_bytes());
@@ -253,8 +360,17 @@ pub fn encode_arrows(ids: &[u64], arrows: &[ArrowFields]) -> Result<Vec<u8>, Arr
 
         out[groups_at + (i + 1) * 4..groups_at + (i + 1) * 4 + 4]
             .copy_from_slice(&(group_at as u32).to_le_bytes());
+        out[paints_at + i] = arrow.color;
+        out[pocs_at + i] = arrow.line_width;
+        out[pocs_at + count + i] = arrow.text_px;
+        out[pocs_at + count * 2 + i] = arrow.line_height;
+        out[pocs_at + count * 3 + i] = if arrow.dotted { DOTTED_LINE } else { 0 };
         out[sizes_at + i] = (arrow.text_size & 3)
-            | ((arrow.color & 7) << 2)
+            | if arrow.color < FIRST_BOARD_COLOR {
+                arrow.color << 2
+            } else {
+                0
+            }
             | if arrow.locked { LOCKED_STYLE } else { 0 }
             | if arrow.start.carried {
                 CARRIED_START_STYLE
@@ -300,9 +416,10 @@ pub fn encode_arrows(ids: &[u64], arrows: &[ArrowFields]) -> Result<Vec<u8>, Arr
 
 /// decode_arrows
 ///
-/// Args:    bytes: a snapshot of version 9 down to 3
+/// Args:    bytes: a snapshot of version 10 down to 3
 /// Returns: its ids and arrows (before version 8, the places as float32 read back; before
-/// version 9, no end hosted nor carried); an error for other bytes
+/// version 9, no end hosted nor carried; before version 10, the colour from the style); an error
+/// for other bytes
 pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), ArrowsError> {
     if bytes.len() < ARROWS_HEADER_BYTES
         || &bytes[0..4] != ARROWS_MAGIC
@@ -316,6 +433,9 @@ pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), Arrow
     let with_heads = version >= ARROWS_VERSION_BEFORE_GROUPS;
     let grouped = version >= ARROWS_VERSION_BEFORE_LOCKS;
     let hosted = version > ARROWS_VERSION_BEFORE_HOSTS;
+    let painted = version > ARROWS_VERSION_BEFORE_PAINTS;
+    let pocked = version > ARROWS_VERSION_BEFORE_POCS;
+    let ranked = version > ARROWS_VERSION_BEFORE_ORDERS;
     let count = u32_at(bytes, 8) as usize;
     let bend_count = u32_at(bytes, 12) as usize;
     let (arrow_bytes, bend_bytes) = if wide {
@@ -351,8 +471,36 @@ pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), Arrow
     } else {
         fixed + text_length
     };
-    let length = if hosted {
-        hosts_at + count * 8
+    let paints_at = hosts_at + count * 8;
+    let pocs_at = paints_at + count.div_ceil(4) * 4;
+    let orders_at = pocs_at + count * POC_ARROW_BYTES;
+
+    if ranked && bytes.len() < orders_at + 4 {
+        return Err(ArrowsError("An arrows snapshot of the wrong length".into()));
+    }
+
+    let ordered = if ranked {
+        u32_at(bytes, orders_at) as usize
+    } else {
+        0
+    };
+    let layered = version > ARROWS_VERSION_BEFORE_LAYERS;
+    let layers_at = orders_at + 4 + ordered * 8;
+    let layers = if layered {
+        layers_of(bytes, layers_at)?
+    } else {
+        Layers::default()
+    };
+    let length = if layered {
+        layers.end
+    } else if ranked {
+        layers_at
+    } else if pocked {
+        orders_at
+    } else if painted {
+        pocs_at
+    } else if hosted {
+        paints_at
     } else {
         hosts_at
     };
@@ -414,6 +562,14 @@ pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), Arrow
             None
         } else {
             Some(u64::from(value))
+        }
+    };
+    // The POCs' column k's value of arrow i; 0 before version 11
+    let poc = |k: usize, i: usize| {
+        if pocked {
+            bytes[pocs_at + k * count + i]
+        } else {
+            0
         }
     };
     // The host of the start (k 0) or the end (k 1); none before version 9
@@ -486,8 +642,19 @@ pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), Arrow
             text: text.to_owned(),
             text_size: bytes[sizes_at + i] & 3,
             label_at: f32_at(column(9, i)),
-            color: (bytes[sizes_at + i] >> 2) & 7,
+            color: if painted {
+                bytes[paints_at + i]
+            } else {
+                (bytes[sizes_at + i] >> 2) & 7
+            },
             locked: bytes[sizes_at + i] & LOCKED_STYLE != 0,
+            line_width: poc(0, i),
+            text_px: poc(1, i),
+            line_height: poc(2, i),
+            dotted: poc(3, i) & DOTTED_LINE != 0,
+            order: None,
+            hidden: false,
+            name: String::new(),
             groups: if grouped {
                 let from = u32_at(bytes, groups_at + i * 4) as usize;
                 let to = u32_at(bytes, groups_at + (i + 1) * 4) as usize;
@@ -507,7 +674,83 @@ pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), Arrow
         bend += bends;
     }
 
+    for k in 0..ordered {
+        let i = u32_at(bytes, orders_at + 4 + k * 4) as usize;
+        let Some(arrow) = arrows.get_mut(i) else {
+            return Err(ArrowsError(
+                "An arrows snapshot whose orders name no arrow".into(),
+            ));
+        };
+        arrow.order = Some(u32_at(bytes, orders_at + 4 + (ordered + k) * 4));
+    }
+
+    for (i, hidden, name) in layers.arrows {
+        let Some(arrow) = arrows.get_mut(i) else {
+            return Err(ArrowsError(
+                "An arrows snapshot whose names are of no arrow".into(),
+            ));
+        };
+        (arrow.hidden, arrow.name) = (hidden, name);
+    }
+
     Ok((ids, arrows))
+}
+
+// Where the names of the arrows hidden or named start: their count, their indexes, their flags, to a
+// multiple of 4
+fn layers_end(layers_at: usize, layers: usize) -> usize {
+    (layers_at + 4 + layers * 5).div_ceil(4) * 4
+}
+
+// The arrows hidden or named as a snapshot lists them: each one's index, whether it is hidden, its
+// name; and where the list ends
+#[derive(Default)]
+struct Layers {
+    arrows: Vec<(usize, bool, String)>,
+    end: usize,
+}
+
+fn layers_of(bytes: &[u8], at: usize) -> Result<Layers, ArrowsError> {
+    let short = || ArrowsError("An arrows snapshot of the wrong length".into());
+
+    if bytes.len() < at + 4 {
+        return Err(short());
+    }
+
+    let count = u32_at(bytes, at) as usize;
+    let mut name_at = layers_end(at, count);
+
+    if bytes.len() < name_at {
+        return Err(short());
+    }
+
+    let mut arrows = Vec::with_capacity(count);
+
+    for k in 0..count {
+        let flags = bytes[at + 4 + count * 4 + k];
+        let name = if flags & NAMED_ARROW == 0 {
+            String::new()
+        } else {
+            let name = bytes
+                .get(name_at..name_at + 2)
+                .map(|size| usize::from(u16::from_le_bytes([size[0], size[1]])))
+                .and_then(|size| bytes.get(name_at + 2..name_at + 2 + size))
+                .ok_or_else(short)?;
+            name_at += 2 + name.len();
+            String::from_utf8(name.to_vec())
+                .map_err(|_| ArrowsError("An arrow's name that is not UTF-8".into()))?
+        };
+        arrows.push((
+            u32_at(bytes, at + 4 + k * 4) as usize,
+            flags & HIDDEN_ARROW != 0,
+            name,
+        ));
+    }
+
+    Ok(Layers {
+        arrows,
+        end: name_at.div_ceil(4) * 4,
+    })
 }
 
 // The first byte of a bends' blob of float64 pairs: such a blob is one byte longer than a
@@ -590,6 +833,13 @@ mod tests {
             color: 5,
             groups: vec![12, 7],
             locked: true,
+            line_width: 0,
+            text_px: 0,
+            line_height: 0,
+            dotted: false,
+            order: None,
+            hidden: false,
+            name: String::new(),
         }
     }
 
@@ -609,20 +859,72 @@ mod tests {
         let arrows = vec![arrow(vec![]), hosted];
         let bytes = encode_arrows(&[1, 7], &arrows).unwrap();
         // The groups on the next multiple of 4: three offsets, then two groups an arrow; then
-        // the hosts, two columns of two
+        // the hosts, two columns of two; then the colours, two bytes padded to 4; then the POCs'
+        // four columns of a byte an arrow; then the count of those with a place in the order,
+        // and of those hidden or named
         let texts_end = 16 + 2 * 64 + 4 + 2 * 16 + 2 * "Requête".len();
         assert_eq!(
             bytes.len(),
-            texts_end.div_ceil(4) * 4 + 3 * 4 + 4 * 4 + 2 * 8
+            texts_end.div_ceil(4) * 4 + 3 * 4 + 4 * 4 + 2 * 8 + 4 + 2 * POC_ARROW_BYTES + 8
         );
         assert_eq!(decode_arrows(&bytes).unwrap(), (vec![1, 7], arrows));
+    }
+
+    #[test]
+    fn keeps_a_board_colour_and_reads_version_9_from_the_style() {
+        let mut painted = arrow(vec![]);
+        painted.color = 200;
+        let bytes = encode_arrows(&[1], std::slice::from_ref(&painted)).unwrap();
+        assert_eq!(decode_arrows(&bytes).unwrap().1[0].color, 200);
+
+        // Version 9: no colours' column, the theme's colour in the style
+        let themed = arrow(vec![]);
+        let mut old = encode_arrows(&[1], std::slice::from_ref(&themed)).unwrap();
+        old.truncate(old.len() - POC_ARROW_BYTES - 4 - 8);
+        old[4..8].copy_from_slice(&9u32.to_le_bytes());
+        assert_eq!(decode_arrows(&old).unwrap(), (vec![1], vec![themed]));
+    }
+
+    #[test]
+    fn keeps_an_arrows_order_and_reads_version_11_over_every_brick() {
+        let mut ranked = arrow(vec![]);
+        ranked.order = Some(0);
+        let arrows = vec![arrow(vec![]), ranked];
+        let bytes = encode_arrows(&[1, 2], &arrows).unwrap();
+        assert_eq!(decode_arrows(&bytes).unwrap().1, arrows);
+
+        let plain = vec![arrow(vec![])];
+        let mut old = encode_arrows(&[1], &plain).unwrap();
+        old.truncate(old.len() - 8);
+        old[4..8].copy_from_slice(&ARROWS_VERSION_BEFORE_ORDERS.to_le_bytes());
+        assert_eq!(decode_arrows(&old).unwrap(), (vec![1], plain));
+    }
+
+    #[test]
+    fn keeps_an_arrow_hidden_and_its_name_and_reads_version_12_with_neither() {
+        let mut hidden = arrow(vec![]);
+        hidden.hidden = true;
+        let mut named = arrow(vec![]);
+        named.name = "Réponse".into();
+        named.order = Some(8);
+        let arrows = vec![hidden, arrow(vec![]), named];
+        let bytes = encode_arrows(&[1, 2, 3], &arrows).unwrap();
+        assert_eq!(bytes.len() % 4, 0);
+        assert_eq!(decode_arrows(&bytes).unwrap().1, arrows);
+        assert!(decode_arrows(&bytes[..bytes.len() - 4]).is_err());
+
+        let plain = vec![arrow(vec![])];
+        let mut old = encode_arrows(&[1], &plain).unwrap();
+        old.truncate(old.len() - 4);
+        old[4..8].copy_from_slice(&ARROWS_VERSION_BEFORE_LAYERS.to_le_bytes());
+        assert_eq!(decode_arrows(&old).unwrap(), (vec![1], plain));
     }
 
     #[test]
     fn reads_a_version_8_snapshot_with_no_host_and_nothing_carried() {
         let arrows = vec![arrow(vec![])];
         let mut old = encode_arrows(&[1], &arrows).unwrap();
-        old.truncate(old.len() - 8);
+        old.truncate(old.len() - POC_ARROW_BYTES - 8 - 4 - 8);
         old[4..8].copy_from_slice(&8u32.to_le_bytes());
         assert_eq!(decode_arrows(&old).unwrap(), (vec![1], arrows));
     }

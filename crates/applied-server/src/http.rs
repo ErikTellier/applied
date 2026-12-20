@@ -5,12 +5,15 @@
 // tokio's blocking threads, each kind on its own connection: one writer (batches, title), one
 // reader for the requests (a read never waits for a write, WAL), and the baker's own.
 
+use crate::agents::journal::change_counter;
+use crate::agents::pictures::MAX_MCP_BODY;
 use crate::agents::routes::{MCP_PATH, agents_get, agents_put, agents_undo, mcp_other, mcp_post};
 use crate::agents::{AgentMode, Agents};
 use crate::project::{
-    Desktop, action_named, check_project_file, project_json, project_name, search,
+    Desktop, action_named, check_project_file, project_json, project_name, search, search_from,
 };
 use crate::site::new_token;
+use std::collections::HashMap;
 use std::io::Read;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -23,12 +26,15 @@ use axum::extract::{DefaultBodyLimit, Path as UrlPath, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post, put};
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Map, Value, json};
 
 use crate::baker::Baker;
-use crate::changes::{BatchError, save_changes};
+use crate::changes::{BatchError, save_changes_with};
+use crate::colours::{names_colours, register_colour, resolve_colours};
 use crate::db::{DbError, migrate, open};
+use crate::layers::{ArrowHolders, Within, hidden_json, layer_path, layers, page_bricks};
+use crate::listed::{KNOWN_HEADER, Remembered};
 use crate::notebook::{
     Outcome, create_page, create_section, delete_page, delete_section, update_page, update_section,
     write_order,
@@ -38,6 +44,8 @@ use crate::store::{
     write_title,
 };
 use crate::thumbs::paint_sharp;
+use crate::variable_routes::CountedColours;
+use applied_contracts::brick::hex_of;
 
 /// The largest body a request may carry: a batch of strokes' points, base64, fits
 /// (docs/specs/pencil.md; 500 strokes of 1 024 points take about 3.4 MiB).
@@ -53,6 +61,16 @@ pub struct App {
     pub writer: Arc<Mutex<Connection>>,
     pub(crate) reader: Mutex<Connection>,
     described: Mutex<Option<KnownBoard>>,
+    // The project's lines calculated, and what they were calculated from (`App::engine`)
+    lines: Mutex<Option<KeptLines>>,
+    /// The lists of variables sent last, by which a page is sent what differs from its own.
+    pub(crate) listed: Mutex<Remembered>,
+    // Where the arrows are listed in the layers, as of the last change asked about
+    holders: Mutex<Option<Arc<ArrowHolders>>>,
+    // How many bricks in no frame the pages asked about have, as of the version and change given
+    page_bricks: Mutex<PageBricks>,
+    // The colours of the pages asked about (docs/specs/variables-and-prefabs.md, item 15)
+    pub(crate) page_colours: Mutex<CountedColours>,
     assets: Mutex<AssetCache>,
     // The sharp thumbnails painted last (docs/specs/portal-zoom.md), by inside and revision, the
     // most recent last: SHARP_KEPT at most
@@ -62,7 +80,24 @@ pub struct App {
     desktop: Option<Arc<dyn Desktop>>,
     /// The agents' state: their mode and token (docs/specs/mcp.md).
     pub agents: Agents,
+    /// The project's file, beside which its versions are kept
+    /// (docs/specs/variables-and-prefabs.md, step 6).
+    pub path: std::path::PathBuf,
+    /// The versions open to be looked at.
+    pub versions: crate::versions::Opened,
 }
+
+// The project's lines calculated
+struct KeptLines {
+    // The file's version they were last known to be right at, as the reader counts them; none for lines a
+    // write just calculated
+    version: Option<i64>,
+    digest: u64,
+    engine: Arc<crate::lines::Engine>,
+}
+
+// A board's version and last change, and counts by region as they were then
+type PageBricks = ((i64, i64), HashMap<i64, usize>);
 
 // A sharp thumbnail painted: its inside and revision, its PNG
 type SharpThumb = ((i64, i64), Arc<Vec<u8>>);
@@ -71,6 +106,65 @@ type SharpThumb = ((i64, i64), Arc<Vec<u8>>);
 const SHARP_KEPT: usize = 8;
 
 impl App {
+    /// engine
+    ///
+    /// Args:    connection: the reader, which writes nothing
+    /// Returns: the project's lines calculated, calculated again only when what they are read from changed
+    /// Purpose: a slider dragged asks for a trial at each frame; a trial just after a save, or while the
+    ///          board is written by others, waits for no calculation either
+    pub(crate) fn engine(
+        &self,
+        connection: &Connection,
+    ) -> Result<Arc<crate::lines::Engine>, DbError> {
+        // Changed by every write of another connection; read first, so that a write while the lines
+        // are read makes them read again
+        let version: i64 = connection.query_row("PRAGMA data_version", [], |row| row.get(0))?;
+        let mut known = lock(&self.lines)?;
+
+        if let Some(kept) = known.as_ref()
+            && kept.version == Some(version)
+        {
+            return Ok(kept.engine.clone());
+        }
+
+        // One state of the file for both: the digest and the lines
+        let reading = connection.unchecked_transaction()?;
+        let digest = crate::lines::digest(&reading)?;
+
+        if let Some(kept) = known.as_mut()
+            && kept.digest == digest
+        {
+            kept.version = Some(version);
+            return Ok(kept.engine.clone());
+        }
+
+        let engine = Arc::new(crate::lines::Engine::load(&reading)?);
+        *known = Some(KeptLines {
+            version: Some(version),
+            digest,
+            engine: engine.clone(),
+        });
+
+        Ok(engine)
+    }
+
+    /// keep_lines
+    ///
+    /// Args:    digest: crate::lines::digest at the end of a write; engine: the lines calculated there
+    /// Returns: once they are kept, for the next trial; right or not, its digest says it
+    pub(crate) fn keep_lines(
+        &self,
+        digest: u64,
+        engine: crate::lines::Engine,
+    ) -> Result<(), DbError> {
+        *lock(&self.lines)? = Some(KeptLines {
+            version: None,
+            digest,
+            engine: Arc::new(engine),
+        });
+        Ok(())
+    }
+
     /// open
     ///
     /// Args:    path: the board's file (created when missing)
@@ -87,8 +181,43 @@ impl App {
     pub fn open_with(path: &Path, desktop: Option<Arc<dyn Desktop>>) -> Result<Arc<App>, DbError> {
         check_project_file(path)?;
         let mut writer = open(path)?;
+        // A person's project is kept as it was before an update, among its versions
+        // (docs/specs/releases.md); another board, of before the containers, beside it
+        // (docs/specs/layouts-without-limits.md)
+        let kept = if desktop.is_some() {
+            crate::versions::keep_before_update(path, &writer)?
+        } else {
+            crate::containers::keep_before(path, &writer)?;
+            None
+        };
         migrate(&mut writer)?;
+
+        // Listed as soon as the list is there: whatever fails next, the copy can be found
+        if let Some(kept) = &kept {
+            crate::versions::list_update(&writer, kept)?;
+        }
+
         ensure_board(&mut writer)?;
+        // The cards of before made cards of their own (docs/specs/page-cards-tile.md)
+        {
+            let transaction = writer.transaction()?;
+            crate::changes::cards_from_frames(&transaction)?;
+            // Then the frames that stayed frames given what they hold
+            crate::containers::settle_board(&transaction)?;
+            // The pages' colours and text styles of before made variables
+            // (docs/specs/variables-and-prefabs.md, item 13)
+            crate::variables::from_page_lists(&transaction)?;
+            // The variables of before given a page and sections (docs/specs/variables-pages.md, item 19)
+            crate::lines::home_all(&transaction)?;
+
+            // The blocks of before written as they are now (docs/specs/formulas-for-people.md)
+            if crate::blocks::any(&transaction)? {
+                let engine = crate::lines::Engine::load(&transaction)?;
+                crate::blocks::write_blocks(&transaction, &engine)?;
+            }
+
+            transaction.commit()?;
+        }
         let writer = Arc::new(Mutex::new(writer));
         let baker = Baker::start(open(path)?, writer.clone());
         let agents = Agents::new(
@@ -103,12 +232,36 @@ impl App {
             writer,
             reader: Mutex::new(open(path)?),
             described: Mutex::new(None),
+            lines: Mutex::new(None),
+            listed: Mutex::default(),
+            holders: Mutex::new(None),
+            page_bricks: Mutex::default(),
+            page_colours: Mutex::default(),
             assets: Mutex::new(AssetCache::default()),
             sharp: Mutex::new(Vec::new()),
             baker,
             desktop,
             agents,
+            path: path.to_path_buf(),
+            versions: crate::versions::Opened::default(),
         }))
+    }
+
+    /// forget_board
+    ///
+    /// Returns: once what is kept in memory of the board is dropped, to be read again: after the
+    ///          project went back to a version (docs/specs/variables-and-prefabs.md, step 6)
+    pub fn forget_board(&self) {
+        let forget = || -> Result<(), DbError> {
+            *lock(&self.described)? = None;
+            *lock(&self.holders)? = None;
+            *lock(&self.page_bricks)? = PageBricks::default();
+            lock(&self.page_colours)?.clear();
+            *lock(&self.assets)? = AssetCache::default();
+            lock(&self.sharp)?.clear();
+            Ok(())
+        };
+        let _ = forget();
     }
 
     /// listening
@@ -160,6 +313,7 @@ pub fn api_routes() -> Router<Arc<App>> {
         .route("/v1/board", get(describe))
         .route("/v1/board/title", put(title))
         .route("/v1/board/groups", post(groups))
+        .route("/v1/board/colours", post(colour))
         .route("/v1/sections", post(section_create))
         .route(
             "/v1/sections/{id}",
@@ -167,6 +321,8 @@ pub fn api_routes() -> Router<Arc<App>> {
         )
         .route("/v1/pages", post(page_create))
         .route("/v1/pages/{id}", patch(page_update).delete(page_delete))
+        .route("/v1/pages/{id}/layers", get(layer_rows))
+        .route("/v1/pages/{id}/layers/{what}", get(layer_facts))
         .route("/v1/notebook/order", put(order))
         .route("/v1/project", get(project))
         .route("/v1/project/{action}", post(project_action))
@@ -188,12 +344,180 @@ pub fn api_routes() -> Router<Arc<App>> {
             get(crate::images::picture_file),
         )
         // The agents' way in (docs/specs/mcp.md)
-        .route(MCP_PATH, post(mcp_post).get(mcp_other).delete(mcp_other))
+        // A picture's bytes in a call of upload_image: its own body limit, as /v1/images has
+        .route(
+            MCP_PATH,
+            post(mcp_post)
+                .layer(DefaultBodyLimit::max(MAX_MCP_BODY))
+                .get(mcp_other)
+                .delete(mcp_other),
+        )
         .route("/v1/agents", get(agents_get).put(agents_put))
+        // The prefabs (docs/specs/variables-and-prefabs.md, steps 3 and 4: prefab_routes.rs)
+        .route(
+            "/v1/prefabs",
+            get(crate::prefab_routes::list).post(crate::prefab_routes::make),
+        )
+        .route("/v1/prefabs/restore", post(crate::prefab_routes::restore))
+        .route(
+            "/v1/prefabs/{id}",
+            patch(crate::prefab_routes::change).delete(crate::prefab_routes::unmake),
+        )
+        .route(
+            "/v1/prefabs/{id}/template",
+            get(crate::prefab_routes::template),
+        )
+        .route(
+            "/v1/prefabs/{id}/picture/{rev}",
+            get(crate::prefab_routes::picture),
+        )
+        .route(
+            "/v1/prefabs/{id}/variants",
+            post(crate::prefab_routes::variant_add),
+        )
+        .route("/v1/pages/{id}/prefabs", get(crate::prefab_routes::page))
+        .route("/v1/bricks/{id}/prefab", get(crate::prefab_routes::part))
+        .route(
+            "/v1/bricks/{id}/prefab/{action}",
+            post(crate::prefab_routes::act),
+        )
         .route("/v1/agents/undo", post(agents_undo))
+        // The variables (docs/specs/variables-and-prefabs.md, step 2)
+        .merge(crate::variable_routes::routes())
+        // Play's links and starts (docs/specs/variables-and-prefabs.md, step 5)
+        .merge(crate::play::play_routes())
+        // The project's versions (docs/specs/variables-and-prefabs.md, step 6), and one of them
+        // read on an address of its own
+        .route("/v1/versions", get(versions_list).post(version_save))
+        .route("/v1/versions/{id}", axum::routing::delete(version_delete))
+        .route("/v1/versions/{id}/back", post(version_back))
+        .route(
+            "/v1/versions/{id}/view/{*rest}",
+            axum::routing::any(version_view),
+        )
         .route("/v1", axum::routing::any(not_found))
         .route("/v1/{*rest}", axum::routing::any(not_found))
         .method_not_allowed_fallback(not_found)
+}
+
+/// version_router
+///
+/// Args:    app: a version's, open on its file
+/// Returns: the routes that read a board, and those alone: any other request is refused (403),
+///          so a version is looked at and copied from without changing anything
+///          (docs/specs/variables-and-prefabs.md, item 40)
+pub fn version_router(app: Arc<App>) -> Router {
+    Router::new()
+        .route("/v1/board", get(describe))
+        .route("/v1/pages/{id}/layers", get(layer_rows))
+        .route("/v1/pages/{id}/layers/{what}", get(layer_facts))
+        .route("/v1/project", get(project))
+        .route("/v1/search", get(find))
+        .route("/v1/board/{version}/chunks/{cx}/{cy}/{rev}", get(chunk))
+        .route("/v1/board/{version}/arrows/{rev}", get(arrows))
+        .route("/v1/board/{version}/preview/{file}", get(preview))
+        .route("/v1/board/{version}/inside/{id}/{file}", get(inside_thumb))
+        .route("/v1/images/{hash}", get(crate::images::picture_info))
+        .route(
+            "/v1/images/{hash}/{level}",
+            get(crate::images::picture_file),
+        )
+        .fallback(read_only)
+        .method_not_allowed_fallback(read_only)
+        .with_state(app)
+}
+
+// A request a version does not answer: a write refused, a read it has not 404
+async fn read_only(method: Method, uri: Uri) -> HttpError {
+    if method == Method::GET || method == Method::HEAD {
+        HttpError::new(404, format!("Cannot {method} {}", uri.path()))
+    } else {
+        HttpError::new(
+            403,
+            "A version is read only: copy what you need and paste it in today’s project.",
+        )
+    }
+}
+
+// A refusal of versions.rs with its status, or the store's error
+fn versions_error(error: DbError) -> HttpError {
+    match error.downcast::<crate::versions::Refused>() {
+        Ok(refused) => HttpError::new(refused.status, refused.message),
+        Err(error) => HttpError::from(error),
+    }
+}
+
+// Versions' work on a blocking thread, its answer as JSON
+async fn versions_work(work: impl FnOnce() -> Result<Value, DbError> + Send + 'static) -> Answer {
+    let value = tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|error| HttpError::from(DbError::from(error.to_string())))?
+        .map_err(versions_error)?;
+
+    Ok(json_response(
+        StatusCode::OK,
+        serde_json::to_vec(&value).unwrap_or_default(),
+    ))
+}
+
+// The project's versions, the latest first
+async fn versions_list(State(app): State<Arc<App>>) -> Answer {
+    versions_work(move || crate::versions::list(&*lock(&app.reader)?)).await
+}
+
+// A version saved, `{ "name": … }`: the copy made in the background, answered once it is listed
+async fn version_save(State(app): State<Arc<App>>, body: Bytes) -> Answer {
+    let body = json_body(&body)?;
+    let name = body
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    versions_work(move || crate::versions::save(&app, &name, crate::versions::SavedBy::Person))
+        .await
+}
+
+async fn version_delete(State(app): State<Arc<App>>, UrlPath(id): UrlPath<String>) -> Answer {
+    let id = integer(&id)?;
+    versions_work(move || crate::versions::delete(&app, id)).await
+}
+
+// Going back to a version, today's state saved as one first
+async fn version_back(State(app): State<Arc<App>>, UrlPath(id): UrlPath<String>) -> Answer {
+    let id = integer(&id)?;
+    versions_work(move || crate::versions::go_back(&app, id)).await
+}
+
+// A request to a version, read only: `/v1/versions/{id}/view/{rest}` answered as the version's own
+// server answers `/v1/{rest}`, its query kept
+async fn version_view(
+    State(app): State<Arc<App>>,
+    UrlPath((id, rest)): UrlPath<(String, String)>,
+    request: axum::extract::Request,
+) -> Answer {
+    use tower::ServiceExt;
+
+    let id = integer(&id)?;
+    let worker = app.clone();
+    let router = tokio::task::spawn_blocking(move || worker.versions.view(&worker, id))
+        .await
+        .map_err(|error| HttpError::from(DbError::from(error.to_string())))?
+        .map_err(versions_error)?;
+    let (mut parts, body) = request.into_parts();
+    let query = parts
+        .uri
+        .query()
+        .map_or(String::new(), |query| format!("?{query}"));
+    // Asked afresh: this route's own path parameters would be read as the version's route's
+    parts.extensions = axum::http::Extensions::new();
+    parts.uri = format!("/v1/{rest}{query}")
+        .parse()
+        .map_err(|_| HttpError::new(400, "Not a path."))?;
+    let Ok(response) = router
+        .oneshot(axum::extract::Request::from_parts(parts, body))
+        .await;
+
+    Ok(response)
 }
 
 /// HttpError
@@ -270,7 +594,7 @@ pub(crate) fn json_response(status: StatusCode, body: Vec<u8>) -> Response {
 // A path's integer, as ParseIntPipe took it: digits after an optional minus only (/^-?\d+$/, so
 // "+1" is refused as Rust's parse would not); one too large for an i64 names nothing that exists,
 // so it saturates and is answered as an unknown version or asset, as NestJS answered it
-fn integer(value: &str) -> Result<i64, HttpError> {
+pub(crate) fn integer(value: &str) -> Result<i64, HttpError> {
     let digits = value.strip_prefix('-').unwrap_or(value);
 
     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
@@ -288,7 +612,7 @@ fn integer(value: &str) -> Result<i64, HttpError> {
 }
 
 // The body's JSON; an empty body reads as {} (as Express's parser left it)
-fn json_body(body: &Bytes) -> Result<Value, HttpError> {
+pub(crate) fn json_body(body: &Bytes) -> Result<Value, HttpError> {
     if body.is_empty() {
         return Ok(Value::Object(Map::new()));
     }
@@ -317,14 +641,31 @@ async fn describe(State(app): State<Arc<App>>, headers: HeaderMap) -> Answer {
         .get(header::IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok())
         == Some(etag.as_str());
+    let mut keep = "no-cache";
     let mut response = if fresh {
         StatusCode::NOT_MODIFIED.into_response()
     } else {
-        json_response(StatusCode::OK, described.body)
+        let stamp = headers
+            .get(KNOWN_HEADER)
+            .and_then(|value| value.to_str().ok());
+        let known = {
+            let mut listed = lock(&app.listed)?;
+            let known = listed.find(stamp);
+            listed.keep(&described.lines.listed);
+            known
+        };
+
+        // What differs from one page's list is for that page alone: under the same ETag, the
+        // browser would give it to the next page loaded, which would show none of its lines
+        if known.is_some() {
+            keep = "no-store";
+        }
+
+        json_response(StatusCode::OK, described.body(known.as_deref()))
     };
     response
         .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static(keep));
     response.headers_mut().insert(
         header::ETAG,
         HeaderValue::from_str(&etag).map_err(|e| DbError::from(e.to_string()))?,
@@ -339,23 +680,54 @@ async fn change(
     body: Bytes,
 ) -> Answer {
     let version = integer(&version)?;
-    let changes =
-        parse_changes(&json_body(&body)?).map_err(|error| HttpError::new(400, error.0))?;
+    let mut body = json_body(&body)?;
+
+    // The colours named by their hex numbered first (docs/specs/free-values.md): the contracts
+    // check ids. A batch in the theme's colours does not take the writer for it
+    if names_colours(&body) {
+        let writer = app.writer.clone();
+        let resolved = tokio::task::spawn_blocking(move || -> Result<_, DbError> {
+            resolve_colours(&mut *lock(&writer)?, &mut body)?;
+            Ok(body)
+        })
+        .await
+        .map_err(|error| HttpError::from(DbError::from(error.to_string())))?;
+        body = resolved.map_err(batch_error)?;
+    }
+
+    let changes = parse_changes(&body).map_err(|error| HttpError::new(400, error.0))?;
+    // The bricks created as parts of a prefab's copies, beside the changes: `parts: { ref: the
+    // original's brick }` (docs/specs/variables-and-prefabs.md, step 3)
+    let parts = crate::prefab_routes::parts_of(&body);
     let writer = app.writer.clone();
+    // The bricks the batch changed: a link to a number or a style holds while its brick holds the
+    // variable's value (docs/specs/variables-and-prefabs.md, item 12)
+    let updated: Vec<i64> = body
+        .get("changes")
+        .and_then(Value::as_array)
+        .map(|changes| {
+            changes
+                .iter()
+                .filter(|change| change.get("op").and_then(Value::as_str) == Some("update"))
+                .filter(|change| change.get("kind").and_then(Value::as_str) != Some("arrow"))
+                .filter_map(|change| change.get("id").and_then(Value::as_i64))
+                .collect()
+        })
+        .unwrap_or_default();
     let saved = tokio::task::spawn_blocking(move || -> Result<_, DbError> {
-        save_changes(&mut *lock(&writer)?, version, &changes)
+        let mut connection = lock(&writer)?;
+        let saved = save_changes_with(&mut connection, version, &changes, &parts)?;
+
+        if !updated.is_empty() {
+            crate::variables::lengths_drawn(&connection, &updated)?;
+            crate::variables::cut_differing(&connection, &updated)?;
+        }
+
+        Ok(saved)
     })
     .await
     .map_err(|error| HttpError::from(DbError::from(error.to_string())))?;
-    let saved = match saved {
-        Ok(saved) => saved,
-        Err(error) => {
-            return Err(match error.downcast::<BatchError>() {
-                Ok(error) => HttpError::new(error.status, error.message),
-                Err(error) => HttpError::from(error),
-            });
-        }
-    };
+    let saved = saved.map_err(batch_error)?;
     app.baker.changed();
     let ids: Map<String, Value> = saved
         .ids
@@ -366,6 +738,34 @@ async fn change(
     Ok(json_response(
         StatusCode::OK,
         serde_json::to_vec(&json!({ "seq": saved.seq, "ids": ids })).unwrap_or_default(),
+    ))
+}
+
+// A batch's refusal with its status, or the store's error
+pub(crate) fn batch_error(error: DbError) -> HttpError {
+    match error.downcast::<BatchError>() {
+        Ok(error) => HttpError::new(error.status, error.message),
+        Err(error) => HttpError::from(error),
+    }
+}
+
+// A colour numbered on the board before the page paints with it (docs/specs/free-values.md):
+// `{ "rgba": "#RRGGBB[AA]" }` answered with its id and the colour as stored
+async fn colour(State(app): State<Arc<App>>, body: Bytes) -> Answer {
+    let body = json_body(&body)?;
+    let Some(hex) = body.get("rgba").and_then(Value::as_str).map(str::to_owned) else {
+        return Err(HttpError::new(400, "rgba: not a colour"));
+    };
+    let writer = app.writer.clone();
+    let registered =
+        tokio::task::spawn_blocking(move || register_colour(&mut *lock(&writer)?, &hex))
+            .await
+            .map_err(|error| HttpError::from(DbError::from(error.to_string())))?;
+    let (id, rgba) = registered.map_err(batch_error)?;
+
+    Ok(json_response(
+        StatusCode::OK,
+        serde_json::to_vec(&json!({ "id": id, "rgba": hex_of(rgba) })).unwrap_or_default(),
     ))
 }
 
@@ -403,18 +803,158 @@ async fn project_action(
     Ok(json_response(StatusCode::ACCEPTED, b"{}".to_vec()))
 }
 
-// The search (docs/specs/notebook.md, use case 8): `?q=`
+// The search (docs/specs/notebook.md, use case 8): `?q=`; with the page shown, `&page=`, the tree's
+// search, in three groups (docs/specs/layers-and-modes.md, item 17)
 async fn find(
     State(app): State<Arc<App>>,
     axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Answer {
     let words = query.get("q").cloned().unwrap_or_default();
-    let found = blocking(move || search(&*lock(&app.reader)?, &words)).await?;
+    let page = query.get("page").and_then(|page| page.parse().ok());
+    let found = blocking(move || {
+        let connection = lock(&app.reader)?;
+
+        match page {
+            Some(page) => search_from(&connection, &words, page),
+            None => search(&connection, &words),
+        }
+    })
+    .await?;
 
     Ok(json_response(
         StatusCode::OK,
         serde_json::to_vec(&found).unwrap_or_default(),
     ))
+}
+
+// A page's region, 404 for no page
+pub(crate) fn region_of(connection: &Connection, page: i64) -> Result<Option<i64>, DbError> {
+    Ok(connection
+        .prepare_cached("SELECT region FROM page WHERE id = ?1")?
+        .query_row([page], |row| row.get(0))
+        .optional()?)
+}
+
+// The board's version and last change: what is worked out from it holds until either moves
+fn board_at(connection: &Connection) -> Result<(i64, i64), DbError> {
+    let version = connection.query_row("SELECT version FROM board", [], |row| row.get(0))?;
+
+    Ok((version, change_counter(connection)?))
+}
+
+// How many bricks in no frame a page has, counted again after a change only
+fn counted_bricks(app: &App, connection: &Connection, region: i64) -> Result<usize, DbError> {
+    let at = board_at(connection)?;
+    let mut kept = lock(&app.page_bricks)?;
+
+    if kept.0 != at {
+        *kept = (at, HashMap::new());
+    }
+
+    if let Some(&count) = kept.1.get(&region) {
+        return Ok(count);
+    }
+
+    let count = page_bricks(connection, region)?;
+    kept.1.insert(region, count);
+
+    Ok(count)
+}
+
+// Where the arrows are listed, worked out again after a change only
+fn arrow_holders(app: &App, connection: &Connection) -> Result<Arc<ArrowHolders>, DbError> {
+    let at = board_at(connection)?;
+    let mut kept = lock(&app.holders)?;
+
+    if let Some(holders) = kept.as_ref().filter(|holders| holders.at == at) {
+        return Ok(holders.clone());
+    }
+
+    let holders = Arc::new(ArrowHolders::read(connection, at)?);
+    *kept = Some(holders.clone());
+
+    Ok(holders)
+}
+
+// What a page's layers ask (docs/specs/layers-and-modes.md), read in one snapshot: 404 for a page or
+// a question there is not
+async fn layers_answer(
+    app: Arc<App>,
+    page: String,
+    read: impl FnOnce(&App, &Connection, i64) -> Result<Option<Value>, DbError> + Send + 'static,
+) -> Answer {
+    let page = integer(&page)?;
+    let found = blocking(move || {
+        let mut connection = lock(&app.reader)?;
+        let snapshot = connection.transaction()?;
+
+        match region_of(&snapshot, page)? {
+            Some(region) => read(&app, &snapshot, region),
+            None => Ok(None),
+        }
+    })
+    .await?
+    .ok_or_else(|| HttpError::new(404, "No such layers."))?;
+
+    Ok(json_response(
+        StatusCode::OK,
+        serde_json::to_vec(&found).unwrap_or_default(),
+    ))
+}
+
+type Asked = axum::extract::Query<HashMap<String, String>>;
+
+// A block of a list of the layers: `?in=` a frame or a group, the page itself when not given,
+// `&from=` the rows before it; `&list=arrows` for the arrows listed there
+async fn layer_rows(
+    State(app): State<Arc<App>>,
+    UrlPath(page): UrlPath<String>,
+    axum::extract::Query(query): Asked,
+) -> Answer {
+    layers_answer(app, page, move |app, connection, region| {
+        let within = query.get("in").map_or("", String::as_str);
+        let from = query.get("from").and_then(|from| from.parse().ok());
+        let Some(within) = Within::parse(region, within) else {
+            return Ok(None);
+        };
+
+        if query.get("list").is_some_and(|list| list == "arrows") {
+            return arrow_holders(app, connection)?
+                .rows(connection, region, within.frame, from.unwrap_or(0))
+                .map(Some);
+        }
+
+        let bricks = counted_bricks(app, connection, region)?;
+
+        layers(connection, &within, from.unwrap_or(0), bricks).map(Some)
+    })
+    .await
+}
+
+// `arrows`: how many each list has, by its frame's id; `path?brick=` or `path?arrow=`: where a row
+// is; `hidden`: what is hidden on the page
+async fn layer_facts(
+    State(app): State<Arc<App>>,
+    UrlPath((page, what)): UrlPath<(String, String)>,
+    axum::extract::Query(query): Asked,
+) -> Answer {
+    layers_answer(app, page, move |app, connection, region| {
+        let id = |key: &str| query.get(key).and_then(|id| id.parse::<i64>().ok());
+
+        Ok(match what.as_str() {
+            "arrows" => Some(arrow_holders(app, connection)?.counts(region)),
+            "hidden" => Some(hidden_json(connection, region)?),
+            "path" => match (id("brick"), id("arrow")) {
+                (Some(brick), _) => Some(layer_path(connection, region, brick)?),
+                (None, Some(arrow)) => {
+                    Some(arrow_holders(app, connection)?.path(connection, region, arrow)?)
+                }
+                (None, None) => None,
+            },
+            _ => None,
+        })
+    })
+    .await
 }
 
 async fn title(State(app): State<Arc<App>>, body: Bytes) -> Answer {
@@ -482,7 +1022,15 @@ async fn page_update(
     body: Bytes,
 ) -> Answer {
     let (id, body) = (integer(&id)?, json_body(&body)?);
-    notebook_change(&app, move |connection| update_page(connection, id, &body)).await
+    let painted = body.get("background").is_some();
+    let answer = notebook_change(&app, move |connection| update_page(connection, id, &body)).await;
+
+    // Its thumbnail is painted on its background (docs/specs/page-settings.md)
+    if painted && answer.is_ok() {
+        app.baker.page_painted();
+    }
+
+    answer
 }
 
 async fn page_delete(State(app): State<Arc<App>>, UrlPath(id): UrlPath<String>) -> Answer {

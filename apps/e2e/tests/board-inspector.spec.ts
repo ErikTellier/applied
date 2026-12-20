@@ -3,13 +3,15 @@
 // on the board of E2E_SQUARES bricks at zoom 100 %:
 // - the inspector panel always on the right, the page's facts in it with nothing selected, the
 //   brick's name with one, "2 objects" with two, Arrange at its foot;
-// - a fill, a thick dashed border and the size XL set on one brick, then a fill on two, drawn at
+// - a fill, a thick dashed stroke and the size XL set on one brick, then a fill on two, drawn at
 //   the next frame, kept after a reload, seen by a second page within 3 s;
 // - a brick of three lines grown by XL;
 // - Ctrl+D and the context menu's Duplicate copying two bricks, the copies selected and saved;
 // - Delete deleting two bricks;
-// - the selection bar's Align left putting the left edges of three bricks together, one undo
-//   taking it back;
+// - the inspector's Align left edges putting the left edges of three bricks together, no bar over
+//   the board, one undo taking it back;
+// - in a window 600 px high, the panel scrolling with no scroll bar, nothing wider than it and
+//   no label cut (docs/specs/inspector-per-element.md, item 5);
 // - the stats overlay at the bottom left, over the page tree, clear of the board and the top bar,
 //   its sections closing.
 // Each test works on bricks of its own, created left of the board where it is empty, and
@@ -39,7 +41,7 @@ import {
   type Hooks,
   type Screen,
 } from '../support/test-bricks.js';
-import { inspector, section } from '../support/inspector.js';
+import { inspector, pickColour, pickPreset, section } from '../support/inspector.js';
 
 // How soon a second page shows a change, in ms
 const OTHER_PAGE_MS = 3_000;
@@ -121,8 +123,8 @@ test('shows the page with nothing selected, then the bricks selected, naming the
     // The brick named by its first line, its kind beside
     await expect(card.getByRole('heading', { name: 'Passerelle' })).toBeVisible();
     await expect(card.getByRole('region', { name: 'Page' })).toHaveCount(0);
-    // Its fill, every colour open, pressed without opening anything (selection-tab.md)
-    await expect(card.getByRole('group', { name: 'Fill colors' })).toBeVisible();
+    // Its fill, a colour row (docs/specs/inspector-figma.md)
+    await expect(card.getByRole('region', { name: 'Fill' })).toBeVisible();
     // Arrange inside the panel, in sight at 1280 and 1024 px
     const size = page.viewportSize();
     const arrange = card.getByRole('group', { name: 'Arrange' });
@@ -139,13 +141,20 @@ test('shows the page with nothing selected, then the bricks selected, naming the
     if (size) {
       await page.setViewportSize(size);
     }
-    await expect(
-      (await section(page, 'Fill')).getByRole('button', { name: 'Fill yellow' }),
-    ).toHaveAttribute('aria-pressed', 'true');
+    await (
+      await section(page, 'Fill')
+    )
+      .getByRole('button', { name: /^Fill: [0-9A-F]{6}, choose a colour$/u })
+      .click();
+    await expect(card.getByRole('button', { name: 'Fill yellow' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await page.keyboard.press('Escape');
 
     await pick(page, screen, second, true);
     await expect(card.getByRole('heading', { name: '2 objects' })).toBeVisible();
-    await expect(card.getByRole('group', { name: 'Fill colors' })).toBeVisible();
+    await expect(card.getByRole('region', { name: 'Fill' })).toBeVisible();
 
     // Nothing selected: the page again
     await page.keyboard.press('Escape');
@@ -170,13 +179,13 @@ test('sets a fill, a thick dashed border and XL, on one then two, kept and seen 
     const screen = await viewAt(page, corner.x + 200, corner.y + 40);
     await pick(page, screen, first);
 
-    await (await section(page, 'All fills')).getByRole('button', { name: 'Fill purple' }).click();
+    await pickColour(page, 'Fill', 'Fill purple');
     // Drawn at the next frame
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
     expect(await drawnWith(page, screen, first, VIOLET)).toBe(true);
-    await (await section(page, 'Border')).getByRole('button', { name: 'Thick' }).click();
-    await (await section(page, 'Border style')).getByRole('button', { name: 'Dashed' }).click();
-    await (await section(page, 'Text')).getByRole('button', { name: 'XL' }).click();
+    await pickPreset(page, 'Stroke width', 'Thick');
+    await (await section(page, 'Stroke style')).getByRole('button', { name: 'Dashed' }).click();
+    await pickPreset(page, 'Text size', 'XL');
     const changedAt = Date.now();
 
     expect(await fieldsOn(page, a)).toMatchObject({
@@ -197,7 +206,7 @@ test('sets a fill, a thick dashed border and XL, on one then two, kept and seen 
 
     // Two: one fill for both
     await pick(page, screen, second, true);
-    await (await section(page, 'All fills')).getByRole('button', { name: 'Fill pink' }).click();
+    await pickColour(page, 'Fill', 'Fill pink');
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
     expect(await drawnWith(page, screen, first, PINK)).toBe(true);
     expect(await drawnWith(page, screen, second, PINK)).toBe(true);
@@ -230,7 +239,7 @@ test('grows a brick of three lines to its text at XL, saved', async ({ page }) =
   try {
     const screen = await viewAt(page, made.x + 80, made.y + 30);
     await pick(page, screen, made);
-    await (await section(page, 'Text')).getByRole('button', { name: 'XL' }).click();
+    await pickPreset(page, 'Text size', 'XL');
 
     // Three lines of 24 units need more than 60
     const height = (await fieldsOn(page, id))?.height ?? 0;
@@ -354,7 +363,7 @@ test('deletes two bricks with Delete, gone after a reload and on a second page',
   }
 });
 
-test('aligns three bricks left from the selection bar, one undo taking it back', async ({
+test('aligns three bricks left from the inspector, no bar over the board, one undo taking it back', async ({
   page,
 }) => {
   const corner = await emptyCorner();
@@ -379,10 +388,11 @@ test('aligns three bricks left from the selection bar, one undo taking it back',
     await pick(page, screen, three, true);
     expect(await selected(page)).toHaveLength(3);
 
-    // The bar over the selection: its count, then Align left
-    const bar = page.getByRole('toolbar', { name: 'Selection' });
-    await expect(bar.getByLabel('3 selected')).toBeVisible();
-    await bar.getByRole('button', { name: 'Align left', exact: true }).click();
+    // No bar over the board (docs/specs/inspector-per-element.md, item 1): Align left edges is
+    // in the inspector's Arrange
+    await expect(inspector(page).getByRole('heading', { name: '3 objects' })).toBeVisible();
+    await expect(page.getByRole('toolbar', { name: 'Selection' })).toHaveCount(0);
+    await inspector(page).getByRole('button', { name: 'Align left edges', exact: true }).click();
     await savedChanges(page);
     expect(await lefts()).toEqual([0, 0, 0]);
 
@@ -450,6 +460,53 @@ test('puts the stats at the bottom left, over the page tree, clear of the board,
     await expect(
       page.getByTestId('stats').getByRole('button', { name: 'Rendering' }),
     ).toHaveAttribute('aria-expanded', 'false');
+  } finally {
+    await remove(page, [...ids.values()]);
+  }
+});
+
+test('scrolls the panel without a bar in a short window, nothing wider than it, no label cut', async ({
+  page,
+}) => {
+  const corner = await emptyCorner();
+  const made = brick(corner.x, corner.y, 176, 72, 'Short window');
+  const ids = await create(page, [made]);
+
+  try {
+    await page.setViewportSize({ width: 1280, height: 600 });
+    const screen = await viewAt(page, made.x + 88, made.y + 36);
+    await pick(page, screen, made);
+    await expect(inspector(page).getByRole('region', { name: 'Shape' })).toBeVisible();
+
+    const panel = await page.evaluate(() => {
+      const aside = document.querySelector<HTMLElement>('.shell-inspector');
+
+      if (!aside) {
+        return undefined;
+      }
+
+      const edge = aside.getBoundingClientRect().right;
+      const before = aside.scrollTop;
+      aside.scrollTop = aside.scrollHeight;
+
+      return {
+        bar: getComputedStyle(aside).scrollbarWidth,
+        scrolls: aside.scrollHeight > aside.clientHeight && aside.scrollTop > before,
+        wide: aside.scrollWidth > aside.clientWidth,
+        past: [...aside.querySelectorAll('*')].filter(
+          (element) => element.getBoundingClientRect().right > edge + 0.5,
+        ).length,
+        cut: [...aside.querySelectorAll<HTMLElement>('button, label, span')].filter(
+          (element) =>
+            !element.closest('.shell-insp-name') &&
+            element.offsetWidth > 0 &&
+            element.scrollWidth > element.clientWidth + 1 &&
+            element.textContent.trim() !== '',
+        ).length,
+      };
+    });
+
+    expect(panel).toEqual({ bar: 'none', scrolls: true, wide: false, past: 0, cut: 0 });
   } finally {
     await remove(page, [...ids.values()]);
   }

@@ -60,7 +60,7 @@ only (today's Ctrl+Shift+H, which also clashed with a note's Highlight).
 - Each row: a chevron (folds, `page-tree.md`), the kind's icon, the title. On hover, "⋯" (the
   row's menu) and "+" (a new page inside).
 - The project's name at the top opens the project's menu: New project, Open, Save a copy,
-  Recent, Agents (MCP), About and updates (today's File tab).
+  Recent, Open the example (`gallery.md`), Agents (MCP), About and updates (today's File tab).
 - At the top right of the tree: a search icon (Ctrl+K) and + (New page, N when the tree has
   the focus). + opens: Whiteboard (N), Note page and Database, both greyed "Later", then
   Folder (since the 1.0, Whiteboard and Folder only: §10).
@@ -138,7 +138,8 @@ Hide the interface (Ctrl+\).
 One field, at the top of the window, over a dimmed page. Results in groups: Pages (titles),
 On this page and On other pages (the texts on boards, today's search), Commands (every command
 of the dock, the bars, the menus and the project's menu, with its key). Enter runs or opens;
-Esc closes. Ctrl+F opens it too. In the note editor Ctrl+K stays Link.
+Esc closes. Ctrl+F opened it too, until it got the tree's search
+(`layers-and-modes.md`, item 16). In the note editor Ctrl+K stays Link.
 
 ### 9. An empty page
 

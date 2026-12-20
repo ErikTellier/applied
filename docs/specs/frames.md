@@ -1,6 +1,7 @@
 # Frames: a titled area that carries what is inside it
 
-- **Status:** Built
+- **Status:** Built. Since 2026-12-16 frames and bricks share one order and a brick knows its frame:
+  `layouts-without-limits.md`, step 2.
 - **Depends on:**
   - the brick, its text and its shapes (`docs/specs/brick.md`, `docs/specs/free-text.md`, done):
     a frame is a brick of a new shape, its title the brick's text;
@@ -52,7 +53,8 @@ that is not touched.
      places a frame of 800 by 600 units whose top-left corner is the point. Either way its title
      editor opens at once and the tool goes back to Select.
    - **Its look:** a fill (White by default, any of the eight fills), a thin solid border in Grey
-     by default (the border and its colour as for a box), square corners. No text inside: its text
+     by default (the border and its colour as for a box), square corners (free since
+     `mcp-visual-settings.md`). No text inside: its text
      is its title (item 2).
    - **Its size:** sides from 40 to 2 047 units, as a box (see the open questions); resized by its
      eight handles. A resize does not move or resize what is inside.
@@ -236,3 +238,10 @@ title on 1 000 000`, key `frame-drag`): 1 000 bricks moved into a 2 000-unit fra
   its pixels), a drag by the title (the boxes wholly inside moved, one half out left, read again
   after a reload), a marquee inside (the boxes, not the frame), copy and paste (the contents
   shifted as the frame) and a delete by the border band with its undo.
+
+### Dragged from inside (2026-12-17)
+
+A selected frame is moved by a drag that starts anywhere inside it: on what it holds, at any depth, or on
+an empty place. Before, the press selected the brick under the pointer and moved it alone, so a frame
+picked in the layers could only be moved by its border or its title. A click still selects what is under
+the pointer; Shift and a drag draws a marquee inside; a frame that is not selected changes nothing.

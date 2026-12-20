@@ -4,20 +4,22 @@
 // with their names, which its texts leave out (docs/specs/icon-library.md).
 import type { Bricks } from '@applied/contracts/brick';
 import { allocateBricks, SHAPE_ICON } from '@applied/contracts/brick';
-import { encodeChunk } from '@applied/contracts/chunk';
+import { decodeChunk, encodeChunk } from '@applied/contracts/chunk';
 import {
   ChunkLoader,
+  extraIndexAt,
   hasText,
   iconNameAt,
   loadChunk,
   textAt,
+  textColorAt,
   transfers,
   UnreadableChunk,
   type ChunkAnswer,
   type ChunkRequest,
   type WorkerPort,
 } from '../../src/board/chunk-load.js';
-import { INSTANCE_BYTES } from '../../src/board/gpu-layout.js';
+import { INSTANCE_BYTES, lineColorAt } from '../../src/board/gpu-layout.js';
 
 // A chunk encoded with ids 1, 2, 3… in its order
 const encode = (cx: number, cy: number, bricks: Bricks): ArrayBuffer =>
@@ -219,5 +221,50 @@ describe('the icons of a chunk', () => {
     const chunk = await loadChunk('/c', answering(chunkBytes(2)));
     expect(chunk.icons).toBeUndefined();
     expect(textAt(chunk.texts, 1)).toBe('Brique 1');
+  });
+});
+
+describe('textColorAt (docs/specs/stroke-colour.md)', () => {
+  it('gives a text’s colour where the instance holds its border’s, a theme’s or the board’s', async () => {
+    const bricks = allocateBricks(6);
+    bricks.width.fill(40);
+    bricks.height.fill(40);
+    bricks.color.set([1, 2, 200, 3, 201, 4]);
+    // The borders of bricks 1, 2 and 5 have their own colour; 0 is Ink, not none
+    bricks.strokeColor[1] = 0;
+    bricks.strokeColor[2] = 7;
+    bricks.strokeColor[5] = 254;
+    const chunk = await loadChunk('/c', answering(encode(0, 0, bricks)));
+    const bytes = new Uint8Array(chunk.instances);
+    const all = [0, 1, 2, 3, 4, 5];
+
+    expect(all.map((i) => textColorAt(bytes, i, chunk.textColors))).toEqual([1, 2, 200, 3, 201, 4]);
+    expect(all.map((i) => lineColorAt(bytes, i))).toEqual([1, 0, 7, 3, 201, 254]);
+    // Its two buffers transferred with the others
+    expect(new Set(transfers(chunk)).size).toBe(12);
+  });
+
+  it('keeps no list for a chunk whose borders all follow their bricks', async () => {
+    expect((await loadChunk('/c', answering(chunkBytes(3)))).textColors).toBeUndefined();
+  });
+});
+
+describe('extraIndexAt', () => {
+  it('finds the bricks the extras list, each at its place, and no other', () => {
+    const bricks = allocateBricks(9);
+    bricks.width.fill(40);
+    bricks.height.fill(40);
+
+    for (const i of [1, 2, 5, 8]) {
+      bricks.font[i] = 4;
+      bricks.lineHeight[i] = 100 + i;
+    }
+
+    const { extras } = decodeChunk(encode(0, 0, bricks));
+    const found = Array.from({ length: 9 }, (_, i) => extraIndexAt(extras, i));
+
+    expect(found).toEqual([-1, 0, 1, -1, -1, 2, -1, -1, 3]);
+    expect(extras.lineHeight[found[5] ?? 0]).toBe(105);
+    expect(extraIndexAt(undefined, 0)).toBe(-1);
   });
 });

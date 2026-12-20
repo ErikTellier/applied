@@ -66,7 +66,7 @@ const pieces = (store: ArrowStore, key: string): { kind: number; from: number; t
 };
 
 // Every size drawn, as from zoom 21 % or so
-const ALL_SIZES = 0b1111;
+const ALL_SIZES = 8;
 
 const storeWith = (arrow: PageArrow): ArrowStore => {
   const store = new ArrowStore(() => undefined);
@@ -129,7 +129,7 @@ describe('ArrowStore: labels', () => {
     const store = storeWith(straight());
 
     // M no longer readable: the line written again whole, not routed again
-    store.setDrawnSizes(0b0001);
+    store.setDrawnSizes(M + 1);
     store.update();
     expect(pieces(store, 'a#1')).toHaveLength(1);
 
@@ -304,8 +304,8 @@ describe('Selection: labels', () => {
       { key: 'a#2', fields: straight({ textSize: 3 }) },
     ];
 
-    expect(arrowInspectorEdits(picked, 'arrowTextSize', 3)).toEqual([
-      { op: 'update', kind: 'arrow', id: 1, fields: { textSize: 3 } },
+    expect(arrowInspectorEdits(picked, 'arrowTextPx', 24)).toEqual([
+      { op: 'update', kind: 'arrow', id: 1, fields: { textSize: 3, textPx: 0 } },
     ]);
   });
 });

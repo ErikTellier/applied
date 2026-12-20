@@ -33,6 +33,15 @@ export interface QueueHost {
   saved(keys: string[], seq: number, ids: Record<string, number>): void;
   failed(keys: string[]): void;
   sending?(): void;
+  /** The original's brick a brick created follows, when it is a part of a prefab's copy
+   * (docs/specs/variables-and-prefabs.md, step 3); undefined for any other. */
+  partOf?(key: string): number | undefined;
+  /** The brick whose links a brick created takes: the one it was copied from, or the one deleted that
+   * it is again (docs/specs/variables-and-prefabs.md, item 36); undefined for none. */
+  linksOf?(key: string): number | undefined;
+  /** The arrow an arrow created is made from, when that one carried a value: its formula and its own
+   * inputs are taken with it (docs/specs/formulas.md, step 4); undefined for any other. */
+  arrowFrom?(key: string): number | undefined;
 }
 
 /**
@@ -43,6 +52,9 @@ export interface QueueHost {
  */
 export type Send = (
   changes: BoardChange[],
+  parts?: Record<string, number>,
+  links?: Record<string, number>,
+  arrows?: Record<string, number>,
 ) => Promise<{ seq: number; ids: Record<string, number> }>;
 
 /**
@@ -155,7 +167,13 @@ export class ChangeQueue {
     const changes: BoardChange[] = [];
     const keys: string[] = [];
     // The bricks first: an arrow's end may name a brick created in the same batch
-    const ordered = [...this.waiting].sort((a, b) => Number(isArrowKey(a)) - Number(isArrowKey(b)));
+    // and of them those created: a brick may be put in a frame created after it
+    const rank = (key: string): number =>
+      isArrowKey(key) ? 2 : this.host.stateOf(key)?.id === undefined ? 0 : 1;
+    const ordered = [...this.waiting]
+      .map((key) => ({ key, rank: rank(key) }))
+      .sort((a, b) => a.rank - b.rank)
+      .map(({ key }) => key);
 
     for (const key of ordered) {
       if (changes.length >= MAX_BATCH) {
@@ -175,12 +193,48 @@ export class ChangeQueue {
       return;
     }
 
+    // The bricks created as parts of a prefab's copies, by their reference: the server links them
+    const parts: Record<string, number> = {};
+    // And those that take another brick's links
+    const links: Record<string, number> = {};
+
+    // And the arrows made from one that carried a value
+    const arrows: Record<string, number> = {};
+
+    for (const change of changes) {
+      if (change.op === 'create' && 'kind' in change) {
+        const from = this.host.arrowFrom?.(change.ref);
+
+        if (from !== undefined) {
+          arrows[change.ref] = from;
+        }
+      } else if (change.op === 'create') {
+        const source = this.host.partOf?.(change.ref);
+
+        if (source !== undefined) {
+          parts[change.ref] = source;
+        }
+
+        const from = this.host.linksOf?.(change.ref);
+
+        if (from !== undefined) {
+          links[change.ref] = from;
+        }
+      }
+    }
+
     this.sending = keys;
     this.lastSent = this.timers.now();
     this.host.sending?.();
 
     try {
-      const { seq, ids } = await this.send(changes);
+      const { seq, ids } = await (Object.keys(arrows).length > 0
+        ? this.send(changes, parts, links, arrows)
+        : Object.keys(links).length > 0
+          ? this.send(changes, parts, links)
+          : Object.keys(parts).length > 0
+            ? this.send(changes, parts)
+            : this.send(changes));
       this.attempt = 0;
       this.done();
       this.host.saved(keys, seq, ids);

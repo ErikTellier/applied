@@ -4,7 +4,7 @@
 // extent; a text from elsewhere pasted as one brick holding it, grown to it, cut at 500. Version 2
 // carries the arrows (docs/specs/arrows.md, criterion 6): anchored to the copies of their bricks,
 // free elsewhere, moved with the group.
-import { MAX_BRICK_SIDE, MAX_TEXT_LENGTH, ORDER_TOP } from '@applied/contracts/brick';
+import { MAX_USUAL_SIDE, MAX_TEXT_LENGTH, ORDER_TOP, SHAPE_FRAME } from '@applied/contracts/brick';
 import { BOARD_EXTENT, type BrickFields } from '@applied/contracts/change';
 import { HEAD_ARROW, SIDE_E, SIDE_W } from '@applied/contracts/arrow';
 import type { PageArrow } from '../../src/board/arrows.js';
@@ -67,6 +67,38 @@ describe('toClipboard and fromClipboard', () => {
     expect(fromClipboard(text)).toEqual([one, two, three]);
   });
 
+  it('keep the name given to a brick, and its being hidden', () => {
+    const named = brick({ name: 'Button', hidden: true });
+    expect(fromClipboard(toClipboard([{ key: '#1', fields: named }]))).toEqual([named]);
+  });
+
+  it('keep the looks of a text and the pins of a child, its frame copied with it', () => {
+    const frame = brick({ shape: SHAPE_FRAME, width: 400, height: 300 });
+    const child = brick({
+      x: 20,
+      y: 20,
+      order: 1,
+      styleMore: 'spacing:20 case:upper valign:bottom lines:2',
+      layoutMore: 'pins:end,both',
+    });
+    const copied = fromClipboard(
+      toClipboard(
+        [
+          { key: '#1', fields: frame },
+          { key: '#2', fields: child },
+        ],
+        [],
+        (key) => (key === '#2' ? '#1' : undefined),
+      ),
+    );
+
+    expect(copied?.[1]).toMatchObject({
+      parent: '0',
+      styleMore: child.styleMore,
+      layoutMore: child.layoutMore,
+    });
+  });
+
   it('give none for a text not marked, another version, broken JSON or bricks all refused', () => {
     expect(fromClipboard('Bonjour')).toBeUndefined();
     expect(fromClipboard('{"bricks": []')).toBeUndefined();
@@ -90,7 +122,7 @@ describe('toClipboard and fromClipboard', () => {
         JSON.stringify({
           type: CLIPBOARD_TYPE,
           version: 1,
-          bricks: [brick({ fill: 99 }), brick({ text: 'Gardée' })],
+          bricks: [brick({ fill: 255 }), brick({ text: 'Gardée' })],
         }),
       ),
     ).toEqual([brick({ text: 'Gardée' })]);
@@ -113,7 +145,7 @@ describe('pasted', () => {
 
   it('shifts the group within the board’s extent near its edges', () => {
     const bricks = [brick({ x: 0, y: 0 }), brick({ x: 400, y: 0 })];
-    const last = BOARD_EXTENT - MAX_BRICK_SIDE;
+    const last = BOARD_EXTENT - MAX_USUAL_SIDE;
 
     const right = pasted(bricks, { x: BOARD_EXTENT, y: 0 }, refs());
     expect(right.map((made) => made.brick.x)).toEqual([last - 400, last]);
@@ -147,8 +179,8 @@ describe('pastedText', () => {
     expect(long?.brick.y).toBe(-height / 2);
   });
 
-  it('cuts a text at 500 code points, keeps its line breaks, and pastes no spaces alone', () => {
-    const made = pastedText('é'.repeat(600), { x: 0, y: 0 }, refs(), measure);
+  it('cuts a text at MAX_TEXT_LENGTH code points, keeps its line breaks, and pastes no spaces alone', () => {
+    const made = pastedText('é'.repeat(MAX_TEXT_LENGTH + 100), { x: 0, y: 0 }, refs(), measure);
     expect(Array.from(made?.brick.text ?? '')).toHaveLength(MAX_TEXT_LENGTH);
     expect(pastedText('a\r\nb', { x: 0, y: 0 }, refs(), measure)?.brick.text).toBe('a\nb');
     expect(pastedText('  \n ', { x: 0, y: 0 }, refs(), measure)).toBeUndefined();
@@ -232,7 +264,7 @@ describe('arrows through the clipboard', () => {
     const text = JSON.stringify({
       type: CLIPBOARD_TYPE,
       version: CLIPBOARD_VERSION,
-      bricks: [brick({ fill: 99 })],
+      bricks: [brick({ fill: 255 })],
       arrows: [
         {
           arrow: arrow(end(null, SIDE_E, 10, 20), end(null, SIDE_W, 300, 20)),

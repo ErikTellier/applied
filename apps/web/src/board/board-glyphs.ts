@@ -8,7 +8,8 @@
 // glyph sits just in front of its brick in the depth buffer and is tested against it
 // (depth.ts): it shows where its brick is on top, and is hidden where a later brick covers it.
 // Each glyph carries its brick's or its arrow's colour (docs/specs/diamond-and-colours.md) in its
-// u0, whole steps of COLOR_STEP above the atlas's coordinate (text-glyphs.ts); a mesh draws it
+// u0, whole steps of COLOR_STEP above the atlas's coordinate (text-glyphs.ts), and its atlas page in
+// its v0, whole steps of PAGE_STEP (docs/specs/typography.md); a mesh draws it
 // from the texts' shades, from the lines' colours, or in one colour of its own. The arrows' labels
 // (docs/specs/arrow-text.md) are drawn by the same program in their lines' colours, over every
 // brick as their arrows are: not depth-tested. A glyph of a turned brick (docs/specs/rotation.md)
@@ -28,9 +29,11 @@ import {
   type TextureSource,
   UniformGroup,
 } from 'pixi.js';
+import { clippedFragment, clippedVertex, clipResources } from './clips-glsl.js';
 import { DEPTH_GLSL } from './depth.js';
-import { PALETTES_GLSL } from './palette-glsl.js';
-import { COLOR_STEP, GLYPH_FLOATS, GLYPH_RANK } from './text-glyphs.js';
+import { PAGE_PX } from './glyph-pages.js';
+import { boardPaints, PALETTES_GLSL } from './palette-glsl.js';
+import { COLOR_STEP, GLYPH_CLIP, GLYPH_FLOATS, GLYPH_RANK, PAGE_STEP } from './text-glyphs.js';
 import { TITLE_MAX_GROWTH, TITLE_MIN_PX } from './text-layout.js';
 
 // The quad's corners (a unit square) and its two triangles
@@ -39,10 +42,14 @@ const QUAD_TRIANGLES = Uint16Array.of(0, 1, 2, 0, 2, 3);
 
 const GLYPH_BYTES = GLYPH_FLOATS * 4;
 
+// Wider on its page than the solid patch a rule samples (4 px), narrower than any letter's cell, its
+// margins within it (12 px and more, brick-font.ts)
+const SOLID_SPAN = 8 / PAGE_PX;
+
 // The title sizes, for the vertex shader
 const TEXT_SIZES_GLSL = TEXT_SIZES.map((size) => size.toFixed(1)).join(', ');
 
-const VERTEX = /* glsl */ `#version 300 es
+const VERTEX = clippedVertex(/* glsl */ `#version 300 es
 in vec2 aPosition;
 in vec4 aGlyph;
 in vec4 aUv;
@@ -53,9 +60,10 @@ in vec3 aTurn;
 uniform mat3 uProjectionMatrix;
 uniform mat3 uWorldTransformMatrix;
 uniform mat3 uTransformMatrix;
-// Where a glyph's colour comes from: 0 the texts' shades, 1 the lines' colours, 2 uColor
-uniform float uPalette;
-uniform vec3 uColor;
+// Where a glyph's colour comes from: 0 the texts' shades, 1 the lines' colours, 2 uInk
+uniform float uInkRow;
+// Not named uColor, which PixiJS sets itself on a mesh, as a vec4
+uniform vec3 uInk;
 // The view's zoom, CSS pixels a board unit: a frame's title grows as it shrinks
 uniform float uZoom;
 
@@ -66,25 +74,46 @@ ${DEPTH_GLSL}
 ${PALETTES_GLSL}
 
 out vec2 vUv;
-flat out vec3 vInk;
+flat out vec4 vInk;
+// The atlas's page the glyph lies on
+flat out float vPage;
 
 void main() {
   // The colour's index, whole steps above u0 (which lies within the atlas, from 0 to 1)
   float color = floor(aUv.x / ${COLOR_STEP.toFixed(1)});
-  vec4 uv = vec4(aUv.x - color * ${COLOR_STEP.toFixed(1)}, aUv.yzw);
-  // A text's tone among sixteen (a block's white or grey past the eight colours); a line's colour
-  // among the eight
+  // The page, whole steps above v0 (which lies within the page, from 0 to 1)
+  vPage = floor(aUv.y / ${PAGE_STEP.toFixed(1)});
+  vec4 uv = vec4(
+    aUv.x - color * ${COLOR_STEP.toFixed(1)},
+    aUv.y - vPage * ${PAGE_STEP.toFixed(1)},
+    aUv.zw
+  );
+  // A text's colour or a line's, the theme's or the board's own (docs/specs/free-values.md)
   int index = int(color + 0.5);
-  vInk = uPalette < 0.5 ? TEXT_COLORS[index & 15] : (uPalette < 1.5 ? COLORS[index & 7] : uColor);
+  vInk = uInkRow < 0.5
+    ? paintAt(TEXT_ROW, index)
+    : (uInkRow < 1.5 ? paintAt(COLOR_ROW, index) : vec4(uInk, 1.0));
   mat3 model = uWorldTransformMatrix * uTransformMatrix;
-  vec2 corner = aGlyph.xy + aPosition * aGlyph.zw;
+  vec4 box = aGlyph;
+
+  // A rule, the solid patch stretched (no letter is as narrow on its page): thinner than a pixel it
+  // would fall between two rows of the screen, so it is a pixel thick, and as much lighter
+  if (uv.z - uv.x < ${SOLID_SPAN.toFixed(6)} && box.w * uZoom < 1.0) {
+    vInk.a *= max(box.w * uZoom, 0.5);
+    box.y += (box.w - 1.0 / uZoom) * 0.5;
+    box.w = 1.0 / uZoom;
+  }
+
+  vec2 corner = box.xy + aPosition * box.zw;
 
   if (aTurn.z < -0.5) {
-    // A frame's title: its size and its frame's width packed as -(1 + size + 8 × width)
+    // A frame's title: its size code and its frame's width packed as -(1 + code + 256 × width);
+    // a code past the presets is a size of its own, in units (docs/specs/free-values.md)
     float packed = -aTurn.z - 1.0;
-    float size = mod(packed, 8.0);
-    float frameWidth = (packed - size) / 8.0;
-    float shown = TEXT_SIZES[int(size + 0.5) & 7] * uZoom;
+    float code = mod(packed, 256.0);
+    float frameWidth = (packed - code) / 256.0;
+    int index = int(code + 0.5);
+    float shown = (index < 8 ? TEXT_SIZES[index & 7] : code) * uZoom;
     float growth = clamp(${TITLE_MIN_PX.toFixed(1)} / max(shown, 1e-6), 1.0, ${TITLE_MAX_GROWTH.toFixed(1)});
 
     // A glyph that would end past its frame's width once grown is not drawn
@@ -102,21 +131,22 @@ void main() {
   }
   gl_Position = vec4(
     (uProjectionMatrix * model * vec3(corner, 1.0)).xy,
-    textDepth(aRank),
+    aRank < 0.0 ? -1.0 : textDepth(aRank),
     1.0
   );
   vUv = mix(uv.xy, uv.zw, aPosition);
 }
-`;
+`);
 
 // The field's value on the outline: 1 - SDF_CUTOFF (brick-font.ts)
-const FRAGMENT = /* glsl */ `#version 300 es
+const FRAGMENT = clippedFragment(/* glsl */ `#version 300 es
 precision highp float;
 
 in vec2 vUv;
-flat in vec3 vInk;
+flat in vec4 vInk;
+flat in float vPage;
 
-uniform sampler2D uAtlas;
+uniform mediump sampler2DArray uAtlas;
 
 out vec4 finalColor;
 
@@ -129,7 +159,7 @@ const float TEXT_GAMMA = 1.55;
 
 // The coverage of the outline at a point of the atlas, at the edge given, smoothed over smoothing
 float coverageAt(vec2 uv, float edge, float smoothing) {
-  return smoothstep(edge - smoothing, edge + smoothing, texture(uAtlas, uv).r);
+  return smoothstep(edge - smoothing, edge + smoothing, texture(uAtlas, vec3(uv, vPage)).r);
 }
 
 void main() {
@@ -142,7 +172,7 @@ void main() {
   float coverage;
 
   if (texels <= 1.5) {
-    coverage = coverageAt(vUv, SDF_EDGE, max(fwidth(texture(uAtlas, vUv).r) * 0.5, 1e-4));
+    coverage = coverageAt(vUv, SDF_EDGE, max(fwidth(texture(uAtlas, vec3(vUv, vPage)).r) * 0.5, 1e-4));
   } else {
     // Small: the outline pushed out by a tenth of a pixel, so stems thinner than a
     // pixel still show; the pixel sampled at four points of a rotated grid, eight when tiny
@@ -173,9 +203,10 @@ void main() {
   // weight when the browser takes it over (docs/specs/text-sharpness.md). A small text, sampled
   // over many texels a pixel, keeps its full coverage: it is thin enough already
   coverage = pow(coverage, mix(TEXT_GAMMA, 1.0, smoothstep(4.0, 8.0, texels)));
-  finalColor = vec4(vInk * coverage, coverage);
+  float inked = coverage * vInk.a;
+  finalColor = vec4(vInk.rgb * inked, inked);
 }
-`;
+`);
 
 /**
  * GlyphsKit
@@ -247,8 +278,8 @@ function colourGroup(palette: number, color: number): UniformGroup {
   ];
 
   return new UniformGroup({
-    uPalette: { value: palette, type: 'f32' },
-    uColor: { value: new Float32Array(colour), type: 'vec3<f32>' },
+    uInkRow: { value: palette, type: 'f32' },
+    uInk: { value: new Float32Array(colour), type: 'vec3<f32>' },
   });
 }
 
@@ -256,15 +287,14 @@ function colourGroup(palette: number, color: number): UniformGroup {
  * createGlyphMesh
  *
  * Args:    kit: the shared program and quad; atlas: the font's distance fields; glyphs: the instances,
- *          GLYPH_FLOATS floats each (text-glyphs.ts); depthTest: whether the glyphs are hidden
- *          where a later brick covers them (a brick's text), or drawn over everything (a label)
+ *          GLYPH_FLOATS floats each (text-glyphs.ts);  their rank that of their
+ *          brick (OVER_ALL for a label drawn over everything), hidden where a later brick covers them
  * Returns: one instanced draw of the glyphs, in the chunk's coordinates, not writing depth
  */
 export function createGlyphMesh(
   kit: GlyphsKit,
   atlas: TextureSource,
   glyphs: Float32Array<ArrayBuffer>,
-  depthTest = true,
 ): Mesh<Geometry, Shader> {
   const buffer = new Buffer({ data: glyphs, usage: BufferUsage.VERTEX | BufferUsage.STATIC });
   const instance = (format: 'float32x4' | 'float32x3' | 'float32', offset: number) => ({
@@ -281,16 +311,24 @@ export function createGlyphMesh(
       aUv: instance('float32x4', 16),
       aRank: instance('float32', GLYPH_RANK * 4),
       aTurn: instance('float32x3', (GLYPH_RANK + 1) * 4),
+      aClip: instance('float32', GLYPH_CLIP * 4),
     },
     indexBuffer: kit.triangles,
     instanceCount: glyphs.length / GLYPH_FLOATS,
   });
   const shader = new Shader({
     glProgram: kit.program,
-    resources: { uAtlas: atlas, uSampler: atlas.style, text: kit.colour, zoom: kit.zoom },
+    resources: {
+      uAtlas: atlas,
+      uSampler: atlas.style,
+      uPalette: boardPaints.source,
+      text: kit.colour,
+      zoom: kit.zoom,
+      ...clipResources(),
+    },
   });
   const state = State.for2d();
-  state.depthTest = depthTest;
+  state.depthTest = true;
   state.depthMask = false;
 
   return new Mesh({ geometry, shader, state });

@@ -1,0 +1,332 @@
+{
+  "style": { "background": "#F4F5F8", "grid": "none" },
+  "steps": [
+    {
+      "tool": "check_sheet",
+      "name": "sheet",
+      "title": "Fills, strokes and effects",
+      "lead": "Select an object, then Fill, Stroke and Effects in the inspector, in Advanced mode (Ctrl+Shift+A).",
+      "groups": [
+        {
+          "title": "Fills",
+          "column": 0,
+          "columns": 4,
+          "cell": [220, 120],
+          "with": { "color": "#111827", "corners": 14, "stroke": "none" },
+          "samples": [
+            {
+              "name": "One colour",
+              "try": "Press its swatch, then the pipette, and take a colour anywhere.",
+              "see": "The box takes the colour under the pointer.",
+              "draw": { "fill": "#4F46E5" }
+            },
+            {
+              "name": "Seen through",
+              "try": "Change the percentage beside the colour.",
+              "see": "The disc behind shows more, or less.",
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 20,
+                  "y": 20,
+                  "width": 80,
+                  "height": 80,
+                  "fill": "#F59E0B",
+                  "corners": 40
+                },
+                { "x": 60, "y": 0, "width": 160, "fill": "#4F46E5", "opacity": 45 }
+              ]
+            },
+            {
+              "name": "Linear gradient",
+              "try": "Open the fill, drag a stop, turn the angle.",
+              "see": "The colours slide and turn.",
+              "draw": {
+                "fills": [
+                  {
+                    "gradient": "linear",
+                    "angle": 120,
+                    "stops": [
+                      { "at": 0, "color": "#7C3AED" },
+                      { "at": 50, "color": "#DB2777" },
+                      { "at": 100, "color": "#F59E0B" }
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "name": "Radial gradient",
+              "draw": {
+                "fills": [
+                  {
+                    "gradient": "radial",
+                    "stops": [
+                      { "at": 0, "color": "#FDE68A" },
+                      { "at": 50, "color": "#F97316" },
+                      { "at": 100, "color": "#7C2D12" }
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "name": "A picture",
+              "try": "Double-click it, drag, turn the wheel, then Enter.",
+              "see": "The picture moves and grows within its box.",
+              "draw": { "fills": [{ "image": "{turbines}" }] }
+            },
+            {
+              "name": "Several fills",
+              "try": "Hide the second fill with its eye.",
+              "see": "The shade under the title goes.",
+              "draw": {
+                "fills": [
+                  { "image": "{coast}" },
+                  {
+                    "gradient": "linear",
+                    "angle": 180,
+                    "stops": [
+                      { "at": 0, "color": "#0F172A00" },
+                      { "at": 100, "color": "#0F172ACC" }
+                    ]
+                  }
+                ],
+                "text": "A title stays readable",
+                "color": "#FFFFFF",
+                "verticalAlign": "bottom",
+                "font": { "weight": 600 }
+              }
+            },
+            {
+              "name": "A whole object at 40 %",
+              "draw": {
+                "fill": "#16A34A",
+                "text": "Disabled",
+                "color": "#052E16",
+                "layerOpacity": 40,
+                "stroke": { "color": "#14532D", "width": 3 }
+              }
+            },
+            {
+              "name": "No fill",
+              "draw": {
+                "fill": "#FFFFFF00",
+                "stroke": { "color": "#111827", "width": 1.5 },
+                "text": "Only an outline"
+              }
+            }
+          ]
+        },
+        {
+          "title": "Strokes",
+          "column": 0,
+          "columns": 4,
+          "cell": [220, 90],
+          "with": { "color": "#111827", "corners": 14, "stroke": "none", "fill": "#FFFFFF" },
+          "samples": [
+            { "name": "Solid", "draw": { "stroke": { "color": "#111827", "width": 2 } } },
+            {
+              "name": "Dashed",
+              "draw": { "stroke": { "color": "#2563EB", "width": 2, "style": "dashed" } }
+            },
+            {
+              "name": "Dotted",
+              "draw": { "stroke": { "color": "#DC2626", "width": 2.5, "style": "dotted" } }
+            },
+            {
+              "name": "Thick",
+              "try": "Type +2 in the width: a number field counts.",
+              "see": "10: the field added it.",
+              "draw": { "stroke": { "color": "#D97706", "width": 8 } }
+            },
+            {
+              "name": "One side",
+              "try": "Press the four side icons under Stroke.",
+              "see": "Each side comes and goes alone.",
+              "draw": {
+                "corners": 0,
+                "stroke": { "color": "#111827", "width": 2, "sides": ["bottom"] }
+              }
+            },
+            {
+              "name": "Two sides",
+              "draw": {
+                "corners": 0,
+                "stroke": { "color": "#4F46E5", "width": 3, "sides": ["left", "top"] }
+              }
+            },
+            {
+              "name": "Text and stroke apart",
+              "draw": {
+                "stroke": { "color": "#16A34A", "width": 2 },
+                "color": "#DC2626",
+                "text": "Red in green"
+              }
+            },
+            { "name": "None", "draw": { "fill": "#FFE8D6", "stroke": "none" } }
+          ]
+        },
+        {
+          "title": "Effects",
+          "column": 1,
+          "columns": 3,
+          "cell": [230, 130],
+          "with": { "color": "#111827", "corners": 14, "stroke": "none" },
+          "samples": [
+            {
+              "name": "Drop shadow",
+              "try": "Add a second shadow with the + of Effects.",
+              "see": "Both are drawn, one over the other.",
+              "draw": {
+                "x": 15,
+                "y": 10,
+                "width": 200,
+                "height": 100,
+                "fill": "#FFFFFF",
+                "effects": [{ "kind": "dropShadow", "y": 12, "blur": 28, "color": "#11182755" }]
+              }
+            },
+            {
+              "name": "Inner shadow",
+              "draw": {
+                "x": 15,
+                "y": 10,
+                "width": 200,
+                "height": 100,
+                "fill": "#F1F5F9",
+                "stroke": { "color": "#CBD5E1", "width": 1 },
+                "effects": [{ "kind": "innerShadow", "y": 5, "blur": 14, "color": "#11182788" }]
+              }
+            },
+            {
+              "name": "A ring",
+              "draw": {
+                "x": 15,
+                "y": 10,
+                "width": 200,
+                "height": 100,
+                "fill": "#FFFFFF",
+                "stroke": { "color": "#4F46E5", "width": 1.5 },
+                "effects": [{ "kind": "dropShadow", "spread": 7, "color": "#4F46E544" }]
+              }
+            },
+            {
+              "name": "Two shadows",
+              "draw": {
+                "x": 15,
+                "y": 10,
+                "width": 200,
+                "height": 100,
+                "fill": "#FFFFFF",
+                "effects": [
+                  { "kind": "dropShadow", "x": -10, "y": 8, "blur": 22, "color": "#DB277788" },
+                  { "kind": "dropShadow", "x": 10, "y": 8, "blur": 22, "color": "#2563EB88" }
+                ]
+              }
+            },
+            {
+              "name": "Layer blur",
+              "draw": {
+                "x": 15,
+                "y": 10,
+                "width": 200,
+                "height": 100,
+                "fills": [
+                  {
+                    "gradient": "linear",
+                    "angle": 90,
+                    "stops": [
+                      { "at": 0, "color": "#22D3EE" },
+                      { "at": 100, "color": "#A78BFA" }
+                    ]
+                  }
+                ],
+                "effects": [{ "kind": "layerBlur", "blur": 14 }],
+                "text": "The words stay sharp",
+                "font": { "weight": 600 }
+              }
+            },
+            {
+              "name": "Background blur",
+              "try": "Drag the glass over the picture.",
+              "see": "What is behind it stays blurred.",
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 0,
+                  "width": 230,
+                  "height": 130,
+                  "fills": [{ "image": "{turbines}" }]
+                },
+                {
+                  "op": "add",
+                  "x": 30,
+                  "y": 34,
+                  "width": 170,
+                  "height": 62,
+                  "text": "Frosted glass",
+                  "fills": [{ "color": "#FFFFFF", "opacity": 30 }],
+                  "effects": [{ "kind": "backgroundBlur", "blur": 14 }],
+                  "font": { "weight": 600 },
+                  "corners": 16,
+                  "stroke": { "color": "#FFFFFF99", "width": 1 }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "A look, copied whole",
+          "column": 1,
+          "columns": 3,
+          "cell": [230, 104],
+          "with": { "color": "#111827", "corners": 14, "stroke": "none" },
+          "samples": [
+            {
+              "name": "Take this one",
+              "try": "Select it, then Ctrl+Alt+C.",
+              "draw": {
+                "fills": [
+                  {
+                    "gradient": "linear",
+                    "angle": 90,
+                    "stops": [
+                      { "at": 0, "color": "#0F766E" },
+                      { "at": 100, "color": "#22C55E" }
+                    ]
+                  }
+                ],
+                "corners": 52,
+                "text": "From here",
+                "color": "#FFFFFF",
+                "font": { "weight": 600 },
+                "effects": [{ "kind": "dropShadow", "y": 8, "blur": 18, "color": "#0F766E66" }]
+              }
+            },
+            {
+              "name": "Give it to this one",
+              "try": "Select it, then Ctrl+Alt+V.",
+              "see": "Fill, corners, shadow and text style come, not the words.",
+              "draw": {
+                "fill": "#FFFFFF",
+                "stroke": { "color": "#111827", "width": 1.5 },
+                "text": "To here"
+              }
+            },
+            {
+              "name": "And to that one",
+              "draw": {
+                "fill": "#FFFFFF",
+                "corners": 4,
+                "stroke": { "color": "#111827", "width": 1.5, "style": "dashed" },
+                "text": "And here"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

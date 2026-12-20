@@ -93,7 +93,7 @@ fn title_of(connection: &Connection) -> Option<String> {
 }
 
 fn description(known: &KnownBoard) -> Value {
-    serde_json::from_slice(&known.body).expect("JSON")
+    serde_json::from_slice(&known.clone().body(None)).expect("JSON")
 }
 
 // replace_bricks
@@ -442,7 +442,7 @@ fn keeps_the_description_it_was_given_while_the_boards_state_is_the_same() {
         .expect("read")
         .expect("a board");
     assert_eq!(again.state, known.state);
-    assert_eq!(again.body, known.body);
+    assert_eq!(again.body(None), known.body(None));
 }
 
 #[test]

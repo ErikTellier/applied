@@ -9,7 +9,13 @@
 // `strokesDirty` says a live stroke changed. The frames with an inside (docs/specs/insides.md) are
 // listed from the chunks and the live bricks, for the page to find each compact frame's region.
 import {
+  BORDER_HALVES,
+  borderHalves,
   NO_IMAGE,
+  NO_SHADOW,
+  textBand,
+  TEXT_SIZES,
+  SHAPE_CARD,
   SHAPE_FRAME,
   SHAPE_ICON,
   SHAPE_IMAGE,
@@ -17,42 +23,67 @@ import {
 } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import {
+  type ChunkExtras,
+  type ChunkParents,
   CHUNK_SIZE,
   letteringOf,
   NO_IMAGE_INDEX,
+  PLACING_ABSOLUTE,
+  PLACING_CLIP,
+  PLACING_HIDDEN,
   shapeBytes,
   styleOf,
   styleParts,
 } from '@applied/contracts/chunk';
 import { STROKE_HIGHLIGHTER, toBase64 } from '@applied/contracts/stroke';
+import { parseStyle } from '@applied/contracts/style-more';
 import { LIVE_INSTANCE_BYTES } from './board-bricks.js';
+import { ClipTable, type ClipBox } from './clips.js';
 import {
+  extraFieldsAt,
+  extraIndexAt,
   groupsAt,
   iconNameAt,
   insideAtIndex,
   layoutAtIndex,
+  parentAtIndex,
   textAt,
+  textColorAt,
   type ChunkIcons,
   type ChunkImages,
   type ChunkInsides,
   type ChunkLayouts,
+  type ChunkTextColors,
   type GroupBlock,
   type TextBlock,
 } from './chunk-load.js';
+import { FrameChildren } from './frame-children.js';
 import type { InsideFrame } from './insides.js';
 import {
-  ANGLE_FLOAT,
+  ANGLE_OFFSET,
+  angleAt,
+  angleStep,
+  borderHalvesAt,
   chunkKey,
-  FILL_INDEX_MASK,
+  fillFlags,
   FILL_OFFSET,
-  LOCKED_FILL_SHIFT,
+  BORDER_OFFSET,
+  LOCKED_FLAG,
   INSTANCE_BYTES,
   letteringAt,
+  lineColorAt,
+  lineColorOf,
   LOOK_OFFSET,
   lookAt,
+  lookHalves,
+  SHADOW_OFFSET,
   shapeAt,
+  effectFlags,
 } from './gpu-layout.js';
+import type { LargeBricks } from './large-bricks.js';
+import type { Rect } from './rect.js';
 import { KIND_HIDDEN, setStrokeKind, type ChunkStrokes } from './stroke-shape.js';
+import { drawnStyled } from './styled-bricks.js';
 
 // The floats of a live instance, and those of a chunk's
 const LIVE_FLOATS = LIVE_INSTANCE_BYTES / 4;
@@ -60,6 +91,8 @@ const CHUNK_FLOATS = INSTANCE_BYTES / 4;
 
 // The live bricks the buffer holds at first; it doubles when full
 const FIRST_CAPACITY = 64;
+
+const NO_CLIPS: readonly ClipBox[] = [];
 
 /**
  * BakedChunk
@@ -85,6 +118,16 @@ export interface BakedChunk {
   icons?: ChunkIcons | undefined;
   insides?: ChunkInsides | undefined;
   layouts?: ChunkLayouts | undefined;
+  extras?: ChunkExtras | undefined;
+  textColors?: ChunkTextColors | undefined;
+  large?: LargeBricks | undefined;
+  parents?: ChunkParents | undefined;
+  /** The slot of each brick's frame in the clips' table (ClipTable.chunkSlots), none when no frame
+   * holds any of them. */
+  frames?: Float32Array | undefined;
+  /** The places of its bricks' styles in the table of the styles, by their index (style-table.ts):
+   * those drawn with one alone. */
+  styles?: ReadonlyMap<number, number> | undefined;
 }
 
 /**
@@ -93,7 +136,8 @@ export interface BakedChunk {
  * Usage:  a brick of the live layer: its key (`#id` for a saved brick, the page's reference for
  * one created and not saved yet), its id once known, its state (null once deleted), the number
  * of its last change saved (0 while none is), its rank (its order, the last known while deleted),
- * and where its baked copy is hidden.
+ * the slot of the frame it is drawn within (clips.ts, 0 for none), its style's place in the table of
+ * the styles (set by the styled layer, 0 for none) and where its baked copy is hidden.
  */
 export interface LiveBrick {
   key: string;
@@ -102,6 +146,8 @@ export interface LiveBrick {
   seq: number;
   rank: number;
   slot: number;
+  clip: number;
+  style?: number;
   hidden: Hidden | undefined;
 }
 
@@ -152,6 +198,8 @@ export class LiveLayer {
   // The brick in each slot, in slot order
   private slots: LiveBrick[] = [];
   private readonly chunks = new Map<string, BakedChunk>();
+  // The one bakedFields() found its last brick in
+  private lastRead: BakedChunk | undefined;
   private readonly changedChunks = new Set<string>();
 
   /**
@@ -180,6 +228,12 @@ export class LiveLayer {
    * whether any layout may be touched. */
   chunkLayouts = 0;
   readonly layoutKeys = new Set<string>();
+  /** What each frame holds (docs/specs/layouts-without-limits.md, step 2). */
+  private readonly children = new FrameChildren();
+  /** The frames, and which clip what they hold (step 3). */
+  readonly clips = new ClipTable();
+  // The bricks a drag holds, drawn whole
+  private held: ReadonlySet<string> | undefined;
 
   /** The live bricks. */
   get all(): IterableIterator<LiveBrick> {
@@ -201,9 +255,168 @@ export class LiveLayer {
     return this.chunks.values();
   }
 
+  /** How far the loaded chunks' large bricks reach, by chunk key, those with none left out
+   * (docs/specs/layouts-without-limits.md). */
+  readonly largeReaches = new Map<string, Rect>();
+
+  /** The loaded chunks with large bricks. */
+  *largeChunks(): IterableIterator<BakedChunk> {
+    for (const key of this.largeReaches.keys()) {
+      const chunk = this.chunks.get(key);
+
+      if (chunk) {
+        yield chunk;
+      }
+    }
+  }
+
   /** The loaded chunk at (cx, cy), if any. */
   chunkAt(cx: number, cy: number): BakedChunk | undefined {
     return this.chunks.get(chunkKey(cx, cy));
+  }
+
+  /**
+   * childrenOf
+   *
+   * Args:    frame: the keys a frame is known by; id: its id, once it is saved
+   * Returns: the keys of the bricks the page holds that say they are in it: the live ones as they
+   *          are now, the baked ones that are not live
+   */
+  childrenOf(frame: readonly string[], id: number | undefined): string[] {
+    const keys: string[] = [];
+
+    for (const key of frame) {
+      for (const child of this.children.liveIn(key)) {
+        keys.push(child);
+      }
+    }
+
+    if (id !== undefined) {
+      for (const child of this.children.bakedIn(id)) {
+        if (!this.byId.has(child)) {
+          keys.push(keyOf(child));
+        }
+      }
+    }
+
+    return keys;
+  }
+
+  /** Whether the page holds any brick with pins (docs/specs/inspector-looks.md, item 18). */
+  get anyPinned(): boolean {
+    return this.children.anyPinned;
+  }
+
+  /** The keys of the hidden bricks the page holds: the live ones as they are now, the baked ones that
+   * are not live. */
+  *hiddenBricks(): IterableIterator<string> {
+    yield* this.children.hiddenKeys;
+
+    for (const id of this.children.hiddenIds) {
+      if (!this.byId.has(id)) {
+        yield keyOf(id);
+      }
+    }
+  }
+
+  /** Grows when a frame gains or loses a brick, which frames clip changes, or a brick is hidden or
+   * shown: which arrows lie in a frame that clips, or on a hidden brick, is told again then. */
+  get holding(): number {
+    return this.children.version + this.clips.structure;
+  }
+
+  /**
+   * hold
+   *
+   * Args:    keys: the bricks a drag moves, undefined once it is over
+   * Purpose: they are drawn whole while they are dragged, whatever frame they came from
+   *          (docs/specs/layouts-without-limits.md, step 3)
+   */
+  hold(keys: ReadonlySet<string> | undefined): void {
+    if (keys === this.held) {
+      return;
+    }
+
+    const touched = [...(this.held ?? []), ...(keys ?? [])];
+    this.held = keys;
+    this.clips.hold(keys);
+
+    for (const key of new Set(touched)) {
+      const brick = this.bricks.get(key);
+
+      if (brick) {
+        this.clips.setFrame(key, brick.fields);
+        this.writeSlot(brick);
+        this.textsDirty = true;
+        this.strokesDirty ||= isStroke(brick.fields);
+      }
+    }
+  }
+
+  /**
+   * clipsAt
+   *
+   * Args:    key: a brick's; brick: the frame it is in, and whether it is hidden
+   * Returns: the outlines it is seen through, the innermost first; none for most
+   */
+  clipsAt(
+    key: string,
+    brick: Pick<BrickFields, 'parent' | 'hidden' | 'styleMore'>,
+  ): readonly ClipBox[] {
+    return this.clips.clipping === 0
+      ? NO_CLIPS
+      : this.clips.clipsOf(this.clips.slotFor(key, brick));
+  }
+
+  /**
+   * fadeAt
+   *
+   * Args:    brick: a live brick by its key and its fields, or a chunk's by its chunk and index
+   * Returns: the opacity it is drawn at (docs/specs/inspector-looks.md, item 8), its own times those
+   *          of the frames that hold it: for what the browser draws, the shaders reading the table
+   */
+  fadeAt(brick: {
+    key: string;
+    fields?: BrickFields | undefined;
+    chunk?: BakedChunk | undefined;
+    index: number;
+  }): number {
+    if (this.clips.fading === 0) {
+      return 1;
+    }
+
+    return this.clips.fadeOf(
+      brick.fields
+        ? this.clips.slotFor(brick.key, brick.fields)
+        : (brick.chunk?.frames?.[brick.index] ?? 0),
+    );
+  }
+
+  /**
+   * shiftAt
+   *
+   * Args:    brick: a live brick by its key and its fields, or a chunk's by its chunk and index
+   * Returns: how far it is drawn from where it lies by the frames that scroll in Play
+   *          (docs/specs/variables-and-prefabs.md, item 37); 0 both ways for every brick on the board
+   */
+  shiftAt(brick: {
+    key: string;
+    fields?: BrickFields | undefined;
+    chunk?: BakedChunk | undefined;
+    index: number;
+  }): { x: number; y: number } {
+    return this.clips.shiftOf(
+      this.clips.scrolling === 0
+        ? 0
+        : brick.fields
+          ? this.clips.slotFor(brick.key, brick.fields)
+          : (brick.chunk?.frames?.[brick.index] ?? 0),
+    );
+  }
+
+  /** The outlines a brick of a loaded chunk is seen through, by its index in it. */
+  clipsIn(chunk: BakedChunk, index: number): readonly ClipBox[] {
+    return this.clips.clipping === 0 ? NO_CLIPS : this.clips.clipsOf(chunk.frames?.[index] ?? 0);
   }
 
   /** A live brick, by key. */
@@ -224,53 +437,82 @@ export class LiveLayer {
    *          no loaded chunk holds it
    */
   bakedFields(id: number): BrickFields | undefined {
-    for (const chunk of this.chunks.values()) {
-      const index = indexOf(chunk, id);
+    // The chunk of the last one read first: those read in turn are neighbours most often, and a
+    // search in every chunk, for each of a thousand bricks at each frame, shows
+    const { lastRead } = this;
 
-      if (index < 0) {
-        continue;
+    if (lastRead && this.chunks.get(lastRead.key) === lastRead) {
+      const index = indexOf(lastRead, id);
+
+      if (index >= 0) {
+        return this.fieldsIn(lastRead, index, id);
       }
+    }
 
-      const floats = new Float32Array(chunk.instances);
-      const bytes = new Uint8Array(chunk.instances);
-      const look = lookAt(new Uint16Array(chunk.instances), index);
-      const at = index * CHUNK_FLOATS;
-      const hidden = this.byId.get(id)?.hidden;
-      const { border, dashed, handSized, rich } = styleParts(bytes[at * 4 + FILL_OFFSET + 3] ?? 0);
-      const { textSize, align } = letteringAt(bytes, index);
-      const shape = shapeAt(bytes, index);
+    for (const chunk of this.chunks.values()) {
+      const index = chunk === lastRead ? -1 : indexOf(chunk, id);
 
-      return {
-        x: chunk.cx * CHUNK_SIZE + (floats[at] ?? 0),
-        y: chunk.cy * CHUNK_SIZE + (floats[at + 1] ?? 0),
-        width: hidden?.chunk === chunk ? hidden.width : (floats[at + 2] ?? 0),
-        height: hidden?.chunk === chunk ? hidden.height : (floats[at + 3] ?? 0),
-        fill: (bytes[at * 4 + FILL_OFFSET] ?? 0) & FILL_INDEX_MASK,
-        color: bytes[at * 4 + FILL_OFFSET + 1] ?? 0,
-        border,
-        dashed: dashed === 1,
-        // An icon's name is kept apart from the texts (chunk-load.ts)
-        text: shape === SHAPE_ICON ? iconNameAt(chunk.icons, index) : textAt(chunk.texts, index),
-        textSize,
-        align,
-        shape,
-        handSized: handSized === 1,
-        points: chunk.points ? toBase64(pointsAt(chunk.points, index)) : '',
-        order: chunk.order[index] ?? 0,
-        groups: chunk.groups ? groupsAt(chunk.groups, index) : [],
-        angle: floats[at + ANGLE_FLOAT] ?? 0,
-        locked: (bytes[at * 4 + FILL_OFFSET] ?? 0) >> LOCKED_FILL_SHIFT === 1,
-        image: imageOf(chunk.images, index),
-        ...insideFieldsOf(chunk.insides, index),
-        ...layoutFieldsOf(chunk.layouts, index),
-        // As the layout: absent for today's look (docs/specs/shape-settings.md)
-        ...(look === 0 ? {} : { look }),
-        // Absent for a plain text, as the server sends it (docs/specs/rich-text.md)
-        ...(rich === 1 ? { rich: true } : {}),
-      };
+      if (index >= 0) {
+        this.lastRead = chunk;
+        return this.fieldsIn(chunk, index, id);
+      }
     }
 
     return undefined;
+  }
+
+  // A brick's state at its index in its chunk, as it was baked
+  private fieldsIn(chunk: BakedChunk, index: number, id: number): BrickFields {
+    const floats = new Float32Array(chunk.instances);
+    const bytes = new Uint8Array(chunk.instances);
+    const shorts = new Uint16Array(chunk.instances);
+    const look = lookAt(shorts, index);
+    const halves = borderHalvesAt(bytes, index);
+    const at = index * CHUNK_FLOATS;
+    const hidden = this.byId.get(id)?.hidden;
+    const { border, dashed, handSized, rich } = styleParts(bytes[at * 4 + FILL_OFFSET + 3] ?? 0);
+    // Its size code: the band its lettering holds, and its own size (docs/specs/free-values.md)
+    const { textSize: code, align } = letteringAt(bytes, index);
+    const shape = shapeAt(bytes, index);
+
+    return {
+      x: chunk.cx * CHUNK_SIZE + (floats[at] ?? 0),
+      y: chunk.cy * CHUNK_SIZE + (floats[at + 1] ?? 0),
+      width: hidden?.chunk === chunk ? hidden.width : (floats[at + 2] ?? 0),
+      height: hidden?.chunk === chunk ? hidden.height : (floats[at + 3] ?? 0),
+      fill: bytes[at * 4 + FILL_OFFSET] ?? 0,
+      color: textColorAt(bytes, index, chunk.textColors),
+      border,
+      dashed: dashed === 1,
+      // An icon's name is kept apart from the texts (chunk-load.ts)
+      text: shape === SHAPE_ICON ? iconNameAt(chunk.icons, index) : textAt(chunk.texts, index),
+      textSize: textBand(code),
+      align,
+      shape,
+      handSized: handSized === 1,
+      points: chunk.points ? toBase64(pointsAt(chunk.points, index)) : '',
+      order: chunk.order[index] ?? 0,
+      groups: chunk.groups ? groupsAt(chunk.groups, index) : [],
+      angle: angleAt(shorts, index),
+      locked: ((bytes[at * 4 + BORDER_OFFSET] ?? 0) & LOCKED_FLAG) !== 0,
+      image: imageOf(chunk.images, index),
+      ...insideFieldsOf(chunk.insides, index),
+      ...layoutFieldsOf(chunk.layouts, index),
+      // As the layout: absent for today's look (docs/specs/shape-settings.md)
+      ...(look === 0 ? {} : { look }),
+      // Absent for a plain text, as the server sends it (docs/specs/rich-text.md)
+      ...(rich === 1 ? { rich: true } : {}),
+      // Absent for a preset's width, as the server sends it (docs/specs/free-values.md)
+      ...((BORDER_HALVES as readonly number[]).includes(halves) ? {} : { borderWidth: halves }),
+      ...(code >= TEXT_SIZES.length ? { textPx: code } : {}),
+      // Absent for today's values, as the server sends them (docs/specs/figma-like-pocs.md)
+      ...extraFieldsAt(chunk.extras, index),
+      // Absent for a border that follows its colour (docs/specs/stroke-colour.md)
+      ...(extraIndexAt(chunk.textColors, index) < 0
+        ? {}
+        : { strokeColor: lineColorAt(bytes, index) }),
+      ...parentFieldsOf(chunk.parents, index),
+    };
   }
 
   /**
@@ -335,7 +577,17 @@ export class LiveLayer {
     }
 
     if (!brick) {
-      brick = { key, id, fields: null, seq, rank: fields?.order ?? 0, slot: -1, hidden: undefined };
+      brick = {
+        key,
+        id,
+        fields: null,
+        seq,
+        rank: fields?.order ?? 0,
+        slot: -1,
+        clip: 0,
+        style: 0,
+        hidden: undefined,
+      };
       this.bricks.set(key, brick);
 
       if (id !== undefined) {
@@ -346,8 +598,12 @@ export class LiveLayer {
 
     brick.rank = fields?.order ?? brick.rank;
     brick.seq = Math.max(brick.seq, seq);
+    this.children.setLive(key, brick.fields?.parent, fields?.parent);
+    this.children.hideLive(key, fields?.hidden === true);
+    this.children.pinLive(key, fields?.layoutMore);
     this.strokesDirty ||= isStroke(brick.fields) || isStroke(fields);
     brick.fields = fields;
+    this.clips.setFrame(key, fields);
     this.textsDirty = true;
 
     if (fields === null) {
@@ -377,6 +633,7 @@ export class LiveLayer {
     if (brick) {
       brick.id = id;
       this.byId.set(id, brick);
+      this.clips.identify(key, id);
     }
   }
 
@@ -394,9 +651,19 @@ export class LiveLayer {
       return;
     }
 
+    this.children.setLive(key, brick.fields?.parent, undefined);
+    this.children.hideLive(key, false);
+    this.children.pinLive(key, undefined);
     this.freeSlot(brick);
+    const hidden = brick.hidden;
     this.show(brick);
     this.bricks.delete(key);
+
+    // A frame back in its chunk: as it was baked
+    if (hidden && brick.fields?.shape === SHAPE_FRAME && brick.id !== undefined) {
+      this.clips.setFrame(keyOf(brick.id), this.bakedFields(brick.id) ?? null);
+    }
+
     this.textsDirty = true;
     this.strokesDirty ||= isStroke(brick.fields);
 
@@ -464,10 +731,24 @@ export class LiveLayer {
    * Purpose: the live bricks it holds hidden in it, and ranked as their baked copies
    */
   addChunk(chunk: BakedChunk): void {
-    this.chunkLayouts -= this.chunks.get(chunk.key)?.layouts?.index.length ?? 0;
+    const old = this.chunks.get(chunk.key);
+
+    if (old) {
+      this.children.removeChunk(old.ids, old.parents);
+    }
+
+    this.children.addChunk(chunk.ids, chunk.parents);
+    this.clips.addChunk(chunk, (id) => this.byId.has(id));
+    this.chunkLayouts -= old?.layouts?.index.length ?? 0;
     this.chunkLayouts += chunk.layouts?.index.length ?? 0;
     this.chunks.set(chunk.key, chunk);
     this.chunkVersion += 1;
+
+    if (chunk.large) {
+      this.largeReaches.set(chunk.key, chunk.large.reach);
+    } else {
+      this.largeReaches.delete(chunk.key);
+    }
 
     for (const brick of this.bricks.values()) {
       if (brick.id !== undefined && !brick.hidden) {
@@ -483,8 +764,15 @@ export class LiveLayer {
    * Purpose: the live bricks hidden in it no longer are (its instances go with it)
    */
   removeChunk(key: string): void {
-    this.chunkLayouts -= this.chunks.get(key)?.layouts?.index.length ?? 0;
+    const gone = this.chunks.get(key);
+
+    if (gone) {
+      this.children.removeChunk(gone.ids, gone.parents);
+    }
+
+    this.chunkLayouts -= gone?.layouts?.index.length ?? 0;
     this.chunks.delete(key);
+    this.largeReaches.delete(key);
     this.chunkVersion += 1;
     this.changedChunks.delete(key);
 
@@ -622,43 +910,90 @@ export class LiveLayer {
       return;
     }
 
-    const at = brick.slot * LIVE_FLOATS;
-    this.instances[at] = fields.x - this.origin.x;
-    this.instances[at + 1] = fields.y - this.origin.y;
-    this.instances[at + 2] = fields.width;
-    this.instances[at + 3] = fields.height;
-    const bytes = new Uint8Array(this.instances.buffer, at * 4 + FILL_OFFSET, 4);
-    bytes[0] = fields.fill | (fields.locked ? 1 << LOCKED_FILL_SHIFT : 0);
-    bytes[1] = fields.color;
-    // A free text's or a frame's style holds a rectangle, its lettering says what it is, as in a
-    // chunk; a stroke's says it is drawn apart
-    const { free, frame, apart, bits } = shapeBytes(fields.shape);
-    bytes[2] = letteringOf(fields.textSize, fields.align, free, frame, apart);
-    bytes[3] = styleOf(
-      fields.border,
-      fields.dashed ? 1 : 0,
-      0,
-      bits,
-      fields.handSized ? 1 : 0,
-      fields.rich === true ? 1 : 0,
-    );
-    this.instances[at + ANGLE_FLOAT] = fields.angle;
-    // The look (docs/specs/shape-settings.md), the short after it kept at 0
-    new Uint16Array(this.instances.buffer, at * 4 + LOOK_OFFSET, 2).set([fields.look ?? 0, 0]);
-    this.instances[at + CHUNK_FLOATS] = brick.rank;
+    brick.clip = this.clips.slotFor(brick.key, fields);
+    writeLiveInstance(this.instances, brick.slot, fields, this.origin, brick.rank, brick.clip);
     this.dirty = true;
     this.edits += 1;
     this.frameTouched(brick);
   }
 
-  // A frame changed, shown, hidden or gone: the table of insides may change with it
-  // (docs/specs/insides.md); any other brick leaves it as it is, so an edit of 1 000 bricks a
-  // frame does not read them all again
+  // A frame or a page card changed, shown, hidden or gone: the table of cards may change with it
+  // (docs/specs/page-cards-tile.md); any other brick leaves it as it is, so an edit of 1 000
+  // bricks a frame does not read them all again
   private frameTouched(brick: LiveBrick): void {
-    if (!brick.fields || brick.fields.shape === SHAPE_FRAME) {
+    if (!brick.fields || brick.fields.shape === SHAPE_FRAME || brick.fields.shape === SHAPE_CARD) {
       this.frameEdits += 1;
     }
   }
+}
+
+/**
+ * writeLiveInstance
+ *
+ * Args:
+ *   - instances: live bricks, LIVE_INSTANCE_BYTES each
+ *   - slot:      the instance to write
+ *   - fields:    the brick
+ *   - origin:    the point the instances' places are taken from, on the board
+ *   - rank:      its rank in the drawing order (its order)
+ *   - clip:      the slot of the frame it is drawn within (clips.ts), 0 for none
+ * Purpose: one brick written as the bricks' shader reads it: its place from the origin, size,
+ * fill, colour, lettering, style, angle, look and rank. The live layer writes its bricks so, and
+ * the brick being drawn with a shape's tool is shown so (board-renderer.ts), the bricks' own
+ * shader drawing it as the brick it will be, whatever its shape and look.
+ */
+export function writeLiveInstance(
+  instances: Float32Array<ArrayBuffer>,
+  slot: number,
+  fields: BrickFields,
+  origin: { x: number; y: number },
+  rank: number,
+  clip = 0,
+): void {
+  const at = slot * LIVE_FLOATS;
+  instances[at] = fields.x - origin.x;
+  instances[at + 1] = fields.y - origin.y;
+  instances[at + 2] = fields.width;
+  instances[at + 3] = fields.height;
+  const bytes = new Uint8Array(instances.buffer, at * 4 + FILL_OFFSET, 4);
+  bytes[0] = fields.fill;
+  // The line's, as in a chunk's instance; the text's is read from the fields
+  bytes[1] = lineColorOf(fields);
+  // A free text's or a frame's style holds a rectangle, its lettering says what it is, as in a
+  // chunk; a stroke's says it is drawn apart
+  const { free, frame, apart, bits } = shapeBytes(fields.shape);
+  bytes[2] = letteringOf(fields.textSize, fields.align, free, frame, apart);
+  bytes[3] = styleOf(
+    fields.border,
+    fields.dashed ? 1 : 0,
+    0,
+    bits,
+    fields.handSized ? 1 : 0,
+    fields.rich === true ? 1 : 0,
+  );
+  const shadow = fields.shadow ?? NO_SHADOW;
+  // The angle, then the border's width in half units with the lock (docs/specs/lock.md), the
+  // picture's and the shadow's marks (docs/specs/shadow-and-image-fill.md) and the
+  // text's own size in units, 0 for its preset's (docs/specs/free-values.md)
+  new Uint16Array(instances.buffer, at * 4 + ANGLE_OFFSET, 2).set([
+    angleStep(fields.angle),
+    borderHalves(fields.border, fields.borderWidth) |
+      (fields.locked ? LOCKED_FLAG : 0) |
+      fillFlags(
+        fields.shape,
+        fields.image !== NO_IMAGE,
+        shadow,
+        drawnStyled(fields.shape, fields.look ?? 0, parseStyle(fields.styleMore)),
+      ) |
+      effectFlags(fields.shape, fields.image !== NO_IMAGE, fields.styleMore) |
+      ((fields.textPx ?? 0) << 8),
+  ]);
+  // The look (docs/specs/shape-settings.md, more-shapes.md)
+  new Uint16Array(instances.buffer, at * 4 + LOOK_OFFSET, 2).set(lookHalves(fields.look ?? 0));
+  // The shadow, read by the shadows' pass (docs/specs/shadow-and-image-fill.md)
+  new Uint32Array(instances.buffer, at * 4 + SHADOW_OFFSET, 1)[0] = shadow;
+  instances[at + CHUNK_FLOATS] = rank;
+  instances[at + CHUNK_FLOATS + 1] = clip;
 }
 
 /**
@@ -686,6 +1021,40 @@ function insideFieldsOf(
 function layoutFieldsOf(layouts: ChunkLayouts | undefined, index: number): { layout?: number } {
   const layout = layoutAtIndex(layouts, index);
   return layout === 0 ? {} : { layout };
+}
+
+// The frame holding a baked brick, whether its layout leaves it where it is, whether it clips what it
+// holds, its layout settings' text, whether it is hidden, its name and its look's settings, as its
+// chunk lists them;
+// nothing for a brick with none of them (docs/specs/layouts-without-limits.md, steps 2 to 4;
+// docs/specs/layers-and-modes.md)
+function parentFieldsOf(
+  parents: ChunkParents | undefined,
+  index: number,
+): Pick<BrickFields, 'absolute' | 'clip' | 'layoutMore' | 'hidden' | 'name' | 'styleMore'> & {
+  parent?: number;
+} {
+  const at = parentAtIndex(parents, index);
+
+  if (at < 0) {
+    return {};
+  }
+
+  const parent = parents?.id[at] ?? 0;
+  const placing = parents?.placing[at] ?? 0;
+  const layoutMore = parents?.more[at] ?? '';
+  const name = parents?.name[at] ?? '';
+  const styleMore = parents?.style[at] ?? '';
+
+  return {
+    ...(parent === 0 ? {} : { parent }),
+    ...((placing & PLACING_ABSOLUTE) === 0 ? {} : { absolute: true }),
+    ...((placing & PLACING_CLIP) === 0 ? {} : { clip: true }),
+    ...(layoutMore === '' ? {} : { layoutMore }),
+    ...((placing & PLACING_HIDDEN) === 0 ? {} : { hidden: true }),
+    ...(name === '' ? {} : { name }),
+    ...(styleMore === '' ? {} : { styleMore }),
+  };
 }
 
 // A portal's frame, as the table of portals reads it (docs/specs/portals.md)

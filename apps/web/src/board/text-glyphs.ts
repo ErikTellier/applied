@@ -6,15 +6,22 @@
 // (docs/specs/rotation.md) is laid out unturned; each glyph carries the brick's centre and angle,
 // and the vertex shader turns it about that centre. A rich text's rows (docs/specs/rich-text.md)
 // are written each in its face and size, a bullet's mark before its text, a divider as the font's
-// solid patch stretched across the room.
+// solid patch stretched across the room, as an underline and the rule through a line are. The space a
+// look adds between its letters (docs/specs/inspector-looks.md, item 13) moves the pen.
+import { toneOf } from '@applied/contracts/rich-text';
+import type { SetFormula } from '@applied/contracts/set-formula';
 import {
   BULLET,
   DIVIDER_THICKNESS,
   lineStart,
   rowStart,
+  ruleThickness,
+  STRIKE_RISE,
   type TextLayout,
   type TextRow,
+  UNDERLINE_DROP,
 } from './text-layout.js';
+import { MATH_FACE } from './text-faces.js';
 
 /**
  * Glyph
@@ -44,6 +51,9 @@ export interface Glyph {
 export interface GlyphFont {
   glyphOf(character: string, face?: number): Glyph | undefined;
   capHeight: number;
+  /** How far below a line's middle a face's baseline lies, twice, at a font size of 1: its capitals'
+   * height when they are centred, as every face's are when left out (docs/specs/typography.md). */
+  centringOf?: ((face: number) => number) | undefined;
   /** A patch of the atlas that reads as inside everywhere: a divider's rule (rich-text.md). */
   solid?: { u0: number; v0: number; u1: number; v1: number } | undefined;
 }
@@ -52,15 +62,23 @@ export interface GlyphFont {
  * The floats of a glyph instance: x, y, width, height, u0, v0, u1, v1, the brick's rank, then the
  * brick's centre (x, y) and angle in turns, the glyph turned about that centre
  * (docs/specs/rotation.md). The u0 holds the text's colour too (docs/specs/diamond-and-colours.md):
- * COLOR_STEP times its index above the atlas's coordinate, which lies from 0 to 1.
+ * COLOR_STEP times its index above the atlas's coordinate, which lies from 0 to 1. Last, the slot of
+ * the frame the brick is drawn within (clips.ts).
  */
-export const GLYPH_FLOATS = 12;
+export const GLYPH_FLOATS = 13;
 
 /** Where a glyph's rank lies in its instance; its brick's centre and angle follow it. */
 export const GLYPH_RANK = 8;
 
+/** Where the slot of its brick's frame lies in a glyph's instance. */
+export const GLYPH_CLIP = 12;
+
 /** The step of the colour in a glyph's u0. */
 export const COLOR_STEP = 2;
+
+/** The step of the atlas's page in a glyph's v0 (docs/specs/typography.md): PAGE_STEP times its page
+ * above its coordinate on it, which lies from 0 to 1. */
+export const PAGE_STEP = 2;
 
 /** Where a glyph's u0 lies in its instance. */
 export const GLYPH_U0 = 4;
@@ -84,10 +102,11 @@ export interface TitleAnchor {
  *
  * Args:    title: a frame's title
  * Returns: the value a title's glyphs carry in place of an angle: negative (an angle is not), its
- *          size and its frame's width packed, -(1 + size + 8 × width) (board-glyphs.ts)
+ *          size code and its frame's width packed, -(1 + code + 256 × width) (board-glyphs.ts,
+ *          docs/specs/free-values.md): exact in a float32, a frame being 32 000 wide at most
  */
 export function titleTurn(title: TitleAnchor): number {
-  return -(1 + title.textSize + 8 * Math.round(Math.max(title.width, 0)));
+  return -(1 + title.textSize + 256 * Math.round(Math.max(title.width, 0)));
 }
 
 /**
@@ -103,6 +122,7 @@ export function titleTurn(title: TitleAnchor): number {
  *   - color:    the text's colour, an index in BRICK_COLORS, carried in each glyph's u0
  *   - angle:    how far the brick is turned about its centre, in turns (docs/specs/rotation.md)
  *   - title:    a frame's title: its glyphs carry its anchor, grown by the shader
+ *   - clip:     the slot of the frame the brick is drawn within (clips.ts), 0 for none
  *
  * Returns: the glyphs written
  */
@@ -116,29 +136,47 @@ export function writeGlyphs(
   color = 0,
   angle = 0,
   title?: TitleAnchor,
+  clip = 0,
 ): number {
   if (layout.rows) {
-    return writeRows(out, layout, layout.rows, centreX, centreY, rank, font, color, angle, title);
+    return writeRows(
+      out,
+      layout,
+      layout.rows,
+      centreX,
+      centreY,
+      rank,
+      font,
+      color,
+      angle,
+      title,
+      clip,
+    );
   }
 
   const { lines, fontSize, lineHeight } = layout;
+  // A plain text's lines are in one face, its brick's font (docs/specs/typography.md)
+  const face = layout.face ?? 0;
+  const spacing = layout.spacing ?? 0;
   // The baseline of the first line: its capitals centred in its height (a frame's title moved
   // above its frame)
   let baseline =
     centreY +
     layout.offsetY -
     (lines.length * lineHeight) / 2 +
-    (lineHeight + font.capHeight * fontSize) / 2;
+    (lineHeight + centring(font, face) * fontSize) / 2;
   let written = 0;
 
   for (const line of lines) {
     const characters = Array.from(line);
     const width =
-      characters.reduce((sum, c) => sum + (font.glyphOf(c)?.advance ?? 0), 0) * fontSize;
+      (characters.reduce((sum, c) => sum + (font.glyphOf(c, face)?.advance ?? 0), 0) +
+        Math.max(characters.length - 1, 0) * spacing) *
+      fontSize;
     let pen = lineStart(width, centreX, layout);
 
     for (const character of characters) {
-      const glyph = font.glyphOf(character);
+      const glyph = font.glyphOf(character, face);
 
       if (!glyph) {
         continue;
@@ -158,17 +196,26 @@ export function writeGlyphs(
           title ? title.x : centreX,
           title ? title.y : centreY,
           title ? titleTurn(title) : angle,
+          clip,
         );
         written += 1;
       }
 
-      pen += glyph.advance * fontSize;
+      pen += (glyph.advance + spacing) * fontSize;
     }
 
     baseline += lineHeight;
   }
 
   return written;
+}
+
+// No patch to draw a rule with
+const NONE = { u0: 0, v0: 0, u1: 0, v1: 0 };
+
+// How far below a line's middle a face's baseline lies, twice, at a font size of 1
+function centring(font: GlyphFont, face: number): number {
+  return font.centringOf ? font.centringOf(face) : font.capHeight;
 }
 
 // A rich text's rows written: the block's middle on the brick's centre, each row's capitals
@@ -185,6 +232,7 @@ function writeRows(
   color: number,
   angle: number,
   title: TitleAnchor | undefined,
+  clip: number,
 ): number {
   const last = rows[rows.length - 1];
   // The block's height: the layout's, or its last row's bottom
@@ -193,7 +241,10 @@ function writeRows(
   const anchorX = title ? title.x : centreX;
   const anchorY = title ? title.y : centreY;
   const turn = title ? titleTurn(title) : angle;
+  const spacing = layout.spacing ?? 0;
   let written = 0;
+  // The colour being written: the text's, a row's own, or a tone's (docs/specs/formulas.md)
+  let ink = color;
 
   const quad = (
     x: number,
@@ -202,12 +253,38 @@ function writeRows(
     height: number,
     u: { u0: number; v0: number; u1: number; v1: number },
   ): void => {
-    out.push(x, y, width, height, u.u0 + color * COLOR_STEP, u.v0, u.u1, u.v1, rank);
-    out.push(anchorX, anchorY, turn);
+    out.push(x, y, width, height, u.u0 + ink * COLOR_STEP, u.v0, u.u1, u.v1, rank);
+    out.push(anchorX, anchorY, turn, clip);
     written += 1;
   };
 
+  // A formula set as on paper: each letter at its place, its rules of the solid patch
+  const writeSet = (set: SetFormula, size: number, start: number, baseline: number): void => {
+    for (const letter of set.letters) {
+      const glyph = font.glyphOf(letter.code, MATH_FACE);
+
+      if (glyph && glyph.width > 0 && glyph.height > 0) {
+        const at = size * letter.size;
+        quad(
+          start + letter.x * size + glyph.x * at,
+          baseline + letter.y * size + glyph.y * at,
+          glyph.width * at,
+          glyph.height * at,
+          glyph,
+        );
+      }
+    }
+
+    for (const rule of font.solid ? set.rules : []) {
+      const { x, y, width, height } = rule;
+      /* v8 ignore next */
+      quad(start + x * size, baseline + y * size, width * size, height * size, font.solid ?? NONE);
+    }
+  };
+
   for (const row of rows) {
+    ink = row.color ?? color;
+
     if (row.divider) {
       // The room's width, or the row's when the text is not in a room (a label)
       const width = layout.room > 0 ? layout.room : row.width;
@@ -226,14 +303,32 @@ function writeRows(
       continue;
     }
 
+    if (row.set) {
+      const { set, fontSize } = row;
+      const middle = top + row.top + (row.height + (set.ascent - set.descent) * fontSize) / 2;
+      writeSet(set, fontSize, rowStart(row, centreX, layout), middle);
+      continue;
+    }
+
     const size = row.fontSize;
-    const baseline = top + row.top + (row.height + font.capHeight * size) / 2;
+    const baseline =
+      top +
+      row.top +
+      (row.lead ?? 0) +
+      ((row.band ?? row.height) + centring(font, row.face) * size) / 2;
     const start = rowStart(row, centreX, layout);
 
     const writeText = (text: string, from: number): void => {
       let pen = from;
 
       for (const character of text) {
+        const tone = toneOf(character);
+
+        if (tone !== undefined) {
+          ink = tone === 0 ? (row.color ?? color) : tone;
+          continue;
+        }
+
         const glyph = font.glyphOf(character, row.face);
 
         if (!glyph) {
@@ -250,7 +345,7 @@ function writeRows(
           );
         }
 
-        pen += glyph.advance * size;
+        pen += (glyph.advance + spacing) * size;
       }
     };
 
@@ -258,7 +353,31 @@ function writeRows(
       writeText(BULLET, start);
     }
 
-    writeText(row.text, start + row.indent);
+    if (row.parts) {
+      for (const { text, x, set, size: own } of row.parts) {
+        if (set) {
+          writeSet(set, own, start + row.indent + x, baseline);
+        } else {
+          writeText(text, start + row.indent + x);
+        }
+      }
+    } else {
+      writeText(row.text, start + row.indent);
+    }
+
+    if ((row.underline || row.strike) && font.solid && row.text !== '') {
+      const rule = ruleThickness(size);
+      // As long as the browser's: the space after the last letter with it
+      const width = row.width - row.indent + spacing * size;
+
+      if (row.underline) {
+        quad(start + row.indent, baseline + UNDERLINE_DROP * size, width, rule, font.solid);
+      }
+
+      if (row.strike) {
+        quad(start + row.indent, baseline - STRIKE_RISE * size - rule / 2, width, rule, font.solid);
+      }
+    }
   }
 
   return written;

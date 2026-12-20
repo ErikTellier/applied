@@ -12,16 +12,28 @@
 // their names, which are taken out of its texts: an icon's name is never drawn as a text. Its
 // frames' insides (docs/specs/insides.md) are copied apart, for the page to find each compact
 // frame and its region, and so are their layouts (docs/specs/container-layout.md), for the edits
-// to place a frame's children.
+// to place a frame's children. Its bricks' extras (docs/specs/figma-like-pocs.md: a font, a line
+// height, a sizing, an image fit, a shadow or a dotted border) are copied apart too, for the page
+// to keep them when it edits a baked brick; and so are the text colours of the bricks whose border
+// has its own (docs/specs/stroke-colour.md), as the instances hold the line's. Its large bricks
+// (docs/specs/layouts-without-limits.md) are listed with how far they reach, to look for them, and
+// the frames holding its bricks are copied apart, for the page to find what a frame holds.
 import { SHAPE_ICON } from '@applied/contracts/brick';
+import type { BrickFields } from '@applied/contracts/change';
 import {
   type Chunk,
+  type ChunkExtras,
+  type ChunkParents,
   chunkImageHash,
   decodeChunk,
+  DOTTED_FIT_BIT,
   letteringShape,
   NO_IMAGE_INDEX,
+  paintParts,
 } from '@applied/contracts/chunk';
-import { toGpuLayout } from './gpu-layout.js';
+import { apiAddress } from '../api/versions.js';
+import { lineColorAt, toGpuLayout } from './gpu-layout.js';
+import { largeBricks, type LargeBricks } from './large-bricks.js';
 import { chunkStrokes, type ChunkStrokes } from './stroke-shape.js';
 
 /**
@@ -69,7 +81,91 @@ export async function loadChunk(url: string, load: typeof fetch = fetch): Promis
       chunk.layouts.index.length === 0
         ? undefined
         : { index: chunk.layouts.index.slice(), layout: chunk.layouts.layout.slice() },
+    extras:
+      chunk.extras.index.length === 0
+        ? undefined
+        : {
+            index: chunk.extras.index.slice(),
+            font: chunk.extras.font.slice(),
+            lineHeight: chunk.extras.lineHeight.slice(),
+            sizing: chunk.extras.sizing.slice(),
+            fit: chunk.extras.fit.slice(),
+            shadow: chunk.extras.shadow.slice(),
+          },
+    textColors: chunkTextColors(chunk),
+    large: largeBricks(chunk, instances),
+    parents:
+      chunk.parents.index.length === 0
+        ? undefined
+        : {
+            index: chunk.parents.index.slice(),
+            id: chunk.parents.id.slice(),
+            placing: chunk.parents.placing.slice(),
+            more: chunk.parents.more,
+            name: chunk.parents.name,
+            style: chunk.parents.style,
+          },
   };
+}
+
+/**
+ * ChunkTextColors
+ *
+ * Usage:  the text colours of a chunk's bricks whose border has a colour of its own
+ *         (docs/specs/stroke-colour.md), whose instances hold the line's: brick `index[n]`'s text
+ *         is in `color[n]`; in the chunk's order of bricks.
+ */
+export interface ChunkTextColors {
+  index: Uint32Array<ArrayBuffer>;
+  color: Uint8Array<ArrayBuffer>;
+}
+
+/**
+ * chunkTextColors
+ *
+ * Args:    chunk: a decoded chunk
+ * Returns: the text colours its instances do not hold, copied apart from its bytes; undefined for
+ *          a chunk whose borders all follow their bricks' colour
+ */
+export function chunkTextColors(chunk: Chunk): ChunkTextColors | undefined {
+  const { index } = chunk.strokeColors;
+
+  if (index.length === 0) {
+    return undefined;
+  }
+
+  // The theme's colour is in the brick's paint, a board's own in the paints, listed in the same
+  // order: both lists read once, side by side
+  const { index: painted, pair } = chunk.paints;
+  let next = 0;
+
+  return {
+    index: index.slice(),
+    color: Uint8Array.from(index, (i) => {
+      while ((painted[next] ?? Infinity) < i) {
+        next += 1;
+      }
+
+      return painted[next] === i ? (pair[next * 2 + 1] ?? 0) : paintParts(chunk.fill[i] ?? 0).color;
+    }),
+  };
+}
+
+/**
+ * textColorAt
+ *
+ * Args:    bytes: a chunk's instances, as bytes; i: a brick's index in it; own: the chunk's text
+ *          colours its instances do not hold
+ * Returns: the colour the brick's text is drawn in
+ */
+export function textColorAt(
+  bytes: Uint8Array,
+  i: number,
+  own: ChunkTextColors | undefined,
+): number {
+  const at = extraIndexAt(own, i);
+
+  return at < 0 ? lineColorAt(bytes, i) : (own?.color[at] ?? 0);
 }
 
 // A chunk's texts, copied apart from its bytes
@@ -261,6 +357,83 @@ export interface LoadedChunk {
   icons: ChunkIcons | undefined;
   insides: ChunkInsides | undefined;
   layouts: ChunkLayouts | undefined;
+  extras: ChunkExtras | undefined;
+  textColors: ChunkTextColors | undefined;
+  large: LargeBricks | undefined;
+  parents: ChunkParents | undefined;
+}
+
+/**
+ * extraIndexAt
+ *
+ * Args:    extras: a chunk's, or its text colours; i: a brick's index in it
+ * Returns: where they list the brick, -1 when they do not
+ * Purpose: a text's font, line height and colour read as it is drawn (docs/specs/typography.md): a page of
+ *          texts in other families lists them all, so the list, in the chunk's order, is searched by
+ *          halves
+ */
+export function extraIndexAt(extras: Pick<ChunkExtras, 'index'> | undefined, i: number): number {
+  if (!extras) {
+    return -1;
+  }
+
+  const { index } = extras;
+  let low = 0;
+  let high = index.length - 1;
+
+  while (low <= high) {
+    const middle = (low + high) >>> 1;
+    const at = index[middle] ?? 0;
+
+    if (at === i) {
+      return middle;
+    }
+
+    if (at < i) {
+      low = middle + 1;
+    } else {
+      high = middle - 1;
+    }
+  }
+
+  return -1;
+}
+
+/**
+ * extraFieldsAt
+ *
+ * Args:    extras: a chunk's; i: a brick's index in it
+ * Returns: the brick's POCs' values (docs/specs/figma-like-pocs.md), each only when it is not 0,
+ *          as the server sends a live brick's; nothing for a brick the extras do not list
+ * Purpose: few bricks have one, so the short list is read whole
+ */
+export function extraFieldsAt(
+  extras: ChunkExtras | undefined,
+  i: number,
+): Pick<BrickFields, 'font' | 'lineHeight' | 'shadow' | 'sizing' | 'imageFit' | 'dotted'> {
+  if (extras) {
+    for (let k = 0; k < extras.index.length; k += 1) {
+      if (extras.index[k] === i) {
+        const font = extras.font[k] ?? 0;
+        const lineHeight = extras.lineHeight[k] ?? 0;
+        const shadow = extras.shadow[k] ?? 0;
+        const sizing = extras.sizing[k] ?? 0;
+        const fit = extras.fit[k] ?? 0;
+        const imageFit = fit & 1;
+
+        return {
+          ...(font === 0 ? {} : { font }),
+          ...(lineHeight === 0 ? {} : { lineHeight }),
+          ...(shadow === 0 ? {} : { shadow }),
+          ...(sizing === 0 ? {} : { sizing }),
+          ...(imageFit === 0 ? {} : { imageFit }),
+          ...((fit >>> DOTTED_FIT_BIT) & 1 ? { dotted: true } : {}),
+        };
+      }
+    }
+  }
+
+  return {};
 }
 
 /**
@@ -290,6 +463,37 @@ export function layoutAtIndex(layouts: ChunkLayouts | undefined, i: number): num
   }
 
   return 0;
+}
+
+/**
+ * parentAtIndex
+ *
+ * Args:    parents: a chunk's, by increasing index; i: a brick's index in it
+ * Returns: its place in those lists, -1 for a brick they leave out, which is in no frame and clips
+ *          nothing (docs/specs/layouts-without-limits.md, steps 2 and 3; a frame that clips and is
+ *          in none is listed with a parent of 0): a binary search, as a chunk may hold nothing but
+ *          children
+ */
+export function parentAtIndex(parents: ChunkParents | undefined, i: number): number {
+  let low = 0;
+  let high = (parents?.index.length ?? 0) - 1;
+
+  while (low <= high) {
+    const middle = (low + high) >>> 1;
+    const index = parents?.index[middle] ?? 0;
+
+    if (index === i) {
+      return middle;
+    }
+
+    if (index < i) {
+      low = middle + 1;
+    } else {
+      high = middle - 1;
+    }
+  }
+
+  return -1;
 }
 
 /**
@@ -389,6 +593,9 @@ export function transfers(chunk: LoadedChunk): ArrayBuffer[] {
     : [];
 
   const icons = chunk.icons ? [chunk.icons.bricks.buffer] : [];
+  const textColors = chunk.textColors
+    ? [chunk.textColors.index.buffer, chunk.textColors.color.buffer]
+    : [];
 
   return [
     chunk.instances,
@@ -404,6 +611,11 @@ export function transfers(chunk: LoadedChunk): ArrayBuffer[] {
     ...strokes,
     ...images,
     ...icons,
+    ...textColors,
+    ...(chunk.large ? [chunk.large.index.buffer] : []),
+    ...(chunk.parents
+      ? [chunk.parents.index.buffer, chunk.parents.id.buffer, chunk.parents.placing.buffer]
+      : []),
   ];
 }
 
@@ -483,7 +695,8 @@ export class ChunkLoader {
 
     return new Promise((resolve, reject) => {
       this.pending.set(id, { worker: index, resolve, reject });
-      this.workers[index]?.postMessage({ id, url });
+      // A version's page reads the version's chunks: the workers' fetch is not the page's
+      this.workers[index]?.postMessage({ id, url: apiAddress(url) });
     });
   }
 

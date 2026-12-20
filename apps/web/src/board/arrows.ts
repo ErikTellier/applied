@@ -11,8 +11,16 @@
 // CPU, unit tested; the renderer sends `instances` to the GPU when `dirty`. The elbows near the
 // view go around the bricks in their way (docs/specs/routing-around-bricks.md): each one's search
 // window kept and listed in a grid, so a brick moved routes again the arrows it may block or free,
-// within a budget per update, the others waiting on their route.
-import { BORDER_WIDTHS, NO_GROUPS } from '@applied/contracts/brick';
+// within a budget per update, the others waiting on their route. An arrow's own values
+// (docs/specs/arrow-free-values.md) are its line's width, its dots and its label's size and line
+// height: the heads and the hit test follow the width.
+import {
+  BORDER_WIDTHS,
+  NO_GROUPS,
+  TEXT_SIZES,
+  textSizeCode,
+  textUnits,
+} from '@applied/contracts/brick';
 import {
   ARROW_TEXT_SIZE,
   ARROW_THICK,
@@ -25,6 +33,7 @@ import {
   SIDE_S,
   SIDE_W,
   LABEL_MIDDLE,
+  NO_ARROW_ORDER,
   bendsOf,
   groupsOf,
   textOf,
@@ -32,7 +41,7 @@ import {
   type ArrowFields,
 } from '@applied/contracts/arrow';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
-import { HEAD_BACK, HEAD_REACH, headScale } from './arrow-heads.js';
+import { HEAD_BACK, HEAD_HALF, HEAD_REACH, headScale } from './arrow-heads.js';
 import type { Obstacles } from './arrow-obstacles.js';
 import {
   anchorEnd,
@@ -51,10 +60,18 @@ import {
   routeWindow,
   type RouteEnd,
 } from './arrow-route.js';
-import { ANGLE_FLOAT, INSTANCE_BYTES, lookAt, shapeAt } from './gpu-layout.js';
+import { seenThrough, type ClipBox, type ClipTable } from './clips.js';
+import { OVER_ALL } from './depth.js';
+import { angleAt, INSTANCE_BYTES, lookAt, shapeAt } from './gpu-layout.js';
 import { keyOf } from './live-layer.js';
 import type { Rect } from './rect.js';
-import { layoutLabel, type LabelLayout, type Measure } from './text-layout.js';
+import {
+  layoutLabel,
+  LINE_HEIGHT_RATIO,
+  TEXT_MIN_PIXELS,
+  type LabelLayout,
+  type Measure,
+} from './text-layout.js';
 
 /**
  * PageArrow
@@ -70,18 +87,30 @@ export const ARROW_RADIUS = 8;
 /** The floats of an instance of the arrows' mesh: (x0, y0, x1, y1), (cx, cy, phase, width),
  * (kind, flags, radius or head's half width, head's length), (chunk x, chunk y); the places from
  * that chunk's corner; the flags: dashed (1), selected (2, drawn in the selection's colour), the
- * colour's index in BRICK_COLORS (bits 2–4, docs/specs/diamond-and-colours.md). */
-export const ARROW_INSTANCE_FLOATS = 14;
+ * colour's index in the board's paints (bits 2–9, docs/specs/free-values.md), dotted (1024), the
+ * end's head (2048: the line's phase falls from its tip, it rises from the start's); its depth; the
+ * slot of the frame it is drawn within (clips.ts). */
+export const ARROW_INSTANCE_FLOATS = 16;
 
 /** The kinds of instances: a straight piece, a corner (a quarter circle), a head, nothing, a
  * curve's quadratic piece. A head's instance holds its kind in the phase's float (aMore.z), its
- * scale and its reach in aKind.z and w; a quadratic piece its control point in aMore.xy and its
- * length in aKind.z. */
+ * scale and its reach in aKind.z and w, and in aMore.xy what the shader needs to leave the line
+ * under a see-through head: how far from its tip the line stops, the line's phase at its tip (for
+ * a dotted line, the dots' period in place of the first). A quadratic piece holds its control
+ * point in aMore.xy and its length in aKind.z. Any piece of a dotted line holds the dots' period
+ * in aKind.w. */
 export const KIND_SEGMENT = 0;
 export const KIND_ARC = 1;
 export const KIND_HEAD = 2;
 export const KIND_NONE = 3;
 export const KIND_QUAD = 4;
+
+// The flags of a dotted line and of the end's head (ARROW_INSTANCE_FLOATS)
+const DOTTED_FLAG = 1_024;
+const END_HEAD_FLAG = 2_048;
+
+// A head's distance to a line that never comes under it, for the shader
+const NO_STEM = 1e9;
 
 // The most ranges of instances sent apart in a frame; past them, a range written joins the
 // nearest one
@@ -100,17 +129,25 @@ const MAX_INSTANCES = Math.max(MAX_SHAPED_POINTS * 2, MAX_BENDS_PIECES * QUADS_A
 /** The space between a label's text and the line cut around it, in board units. */
 export const LABEL_GAP = 4;
 
+// The most arrows followed from one to the one it is on, when one of them is hidden
+const MAX_HOSTS = 16;
+
+/** The frames as the arrows read them: which slot cuts an arrow, and what is hidden. */
+export type ArrowClips = Pick<ClipTable, 'shared' | 'clipsOf' | 'hidesAll' | 'hiddenSlot'>;
+
 /**
  * Label
  *
- * Usage:  an arrow's label as drawn now: its text and size, its lines and box (layoutLabel), its
+ * Usage:  an arrow's label as drawn now: its text, its size's code (textSizeCode), its line height
+ * in percent (0 for the default), its lines and box (arrowLabelLayout), its
  * centre on the route, whether the line is cut around it (not when it would reach a head), and
  * the places along the route, by length, its centre is kept between (`low`, `high`, of `length`).
  */
 export interface Label {
   text: string;
   textSize: number;
-  /** Its arrow's colour, an index in BRICK_COLORS. */
+  lineHeight: number;
+  /** Its arrow's colour, an index in the board's paints (palette-glsl.ts). */
   color: number;
   layout: LabelLayout;
   x: number;
@@ -119,6 +156,8 @@ export interface Label {
   low: number;
   high: number;
   length: number;
+  /** Its arrow's place among the bricks, undefined for over them all. */
+  order: number | undefined;
 }
 
 /**
@@ -138,6 +177,63 @@ export function labelBox(label: Label | undefined): Rect | undefined {
     : undefined;
 }
 
+// The largest of the labels' presets (S to XL), an index in TEXT_SIZES
+const LARGEST_LABEL = 3;
+
+/**
+ * labelLineRatio
+ *
+ * Args:    lineHeight: a label's line height in percent of its size, 0 for the default
+ * Returns: its lines' height, as a share of its size (docs/specs/arrow-free-values.md, item 5)
+ */
+export const labelLineRatio = (lineHeight: number | undefined): number =>
+  lineHeight ? lineHeight / 100 : LINE_HEIGHT_RATIO;
+
+/**
+ * arrowLabelLayout
+ *
+ * Args:    text; size: its size's code (textSizeCode); lineHeight: in percent, 0 for the default;
+ *          measure: the font's widths
+ * Returns: the label laid out as layoutLabel does, at its own line height; a label larger than XL
+ *          wraps where XL does, its room growing with it, so that its words are never cut for
+ *          their size (docs/specs/arrow-free-values.md)
+ */
+export function arrowLabelLayout(
+  text: string,
+  size: number,
+  lineHeight: number,
+  measure: Measure,
+): LabelLayout {
+  const grown = Math.max(1, textUnits(size) / TEXT_SIZES[LARGEST_LABEL]);
+  const layout = layoutLabel(text, grown > 1 ? LARGEST_LABEL : size, measure);
+
+  if (grown === 1 && lineHeight === 0) {
+    return layout;
+  }
+
+  const fontSize = layout.fontSize * grown;
+  const line = fontSize * labelLineRatio(lineHeight);
+
+  return {
+    ...layout,
+    fontSize,
+    lineHeight: line,
+    width: layout.width * grown,
+    height: layout.lines.length * line,
+  };
+}
+
+/**
+ * smallestLabel
+ *
+ * Args:    scale: screen pixels per board unit
+ * Returns: the smallest label's size drawn at that zoom, in whole board units: as readable()
+ *          (text-layout.ts) says for each size, as one number that any size is compared with
+ */
+export function smallestLabel(scale: number): number {
+  return Math.ceil(TEXT_MIN_PIXELS / scale - 1e-9);
+}
+
 /**
  * ShownLabel
  *
@@ -147,7 +243,13 @@ export interface ShownLabel {
   key: string;
   label: Label;
   selected: boolean;
+  /** The slot of the frame its arrow is drawn within (clips.ts), and the outlines it is seen
+   * through: none for most. */
+  clip: number;
+  clips: readonly ClipBox[];
 }
+
+const NO_CLIPS: readonly ClipBox[] = [];
 
 // The instances the buffer holds at first; it doubles when full
 const FIRST_CAPACITY = 256;
@@ -189,15 +291,49 @@ export function arrowTarget(key: string): number | string {
 /**
  * strokeWidth
  *
- * Args:    width: an arrow's (ARROW_THIN or ARROW_THICK)
+ * Args:    width: an arrow's (ARROW_THIN or ARROW_THICK); lineWidth: its own width in half units,
+ *          0 or left out for none (docs/specs/arrow-free-values.md)
  * Returns: its line's width in board units (its heads' sizes are in arrow-heads.ts)
  */
-export const strokeWidth = (width: number): number => BORDER_WIDTHS[width] ?? 1.5;
+export const strokeWidth = (width: number, lineWidth = 0): number =>
+  lineWidth > 0 ? lineWidth / 2 : (BORDER_WIDTHS[width] ?? 1.5);
+
+/** An arrow's line's kinds, as the inspector sets them (docs/specs/arrow-free-values.md). */
+export const LINE_SOLID = 0;
+export const LINE_DASHED = 1;
+export const LINE_DOTTED = 2;
+
+/**
+ * arrowWidthOf
+ *
+ * Args:    fields: an arrow's
+ * Returns: its line's width in board units: its own, or Thin's or Thick's
+ */
+export const arrowWidthOf = (fields: PageArrow): number =>
+  strokeWidth(fields.width, fields.lineWidth);
+
+/**
+ * arrowDashOf
+ *
+ * Args:    fields: an arrow's
+ * Returns: its line's kind: LINE_SOLID, LINE_DASHED or LINE_DOTTED
+ */
+export const arrowDashOf = (fields: PageArrow): number =>
+  fields.dashed ? (fields.dotted === true ? LINE_DOTTED : LINE_DASHED) : LINE_SOLID;
+
+/**
+ * arrowTextPxOf
+ *
+ * Args:    fields: an arrow's
+ * Returns: its label's size in board units: its own, or its preset's
+ */
+export const arrowTextPxOf = (fields: PageArrow): number =>
+  textUnits(textSizeCode(fields.textSize, fields.textPx));
 
 /**
  * headReach
  *
- * Args:    head: a head's kind; width: its arrow's
+ * Args:    head: a head's kind; width: its line's, in board units (strokeWidth)
  * Returns: how far it reaches back from the anchor along the route, in board units (0 for none)
  */
 export const headReach = (head: number, width: number): number =>
@@ -338,11 +474,21 @@ const ROUTE_FLOATS = MAX_ROUTE_POINTS * 2;
 // The slots and the bricks' rectangles held at first; doubled when full
 const FIRST_SLOTS = 64;
 
-// A slot's style bytes: width, dashed, the start's head, the end's head, the route
-const STYLE_BYTES = 5;
+// A slot's style bytes: width, the line's kind (solid, dashed, dotted), the start's head, the end's
+// head, the route, then its own values (docs/specs/arrow-free-values.md), 0 for none: the line's
+// width in half units, the label's size in units and its line height in percent
+const STYLE_BYTES = 8;
 const START_HEAD = 2;
 const END_HEAD = 3;
 const ROUTE = 4;
+const LINE_WIDTH = 5;
+const TEXT_PX = 6;
+const LINE_HEIGHT = 7;
+
+// The line's kinds, in a slot's second style byte
+const SOLID = 0;
+const DASHED = 1;
+const DOTTED = 2;
 
 // A typed array of another length, its values copied
 function resized<T extends Float64Array | Uint8Array | Int32Array | Uint32Array>(
@@ -419,14 +565,20 @@ export class ArrowStore {
   private readonly labels = new Map<number, Label>();
   // The font's widths, once loaded: no label is laid out before
   private measure: Measure | undefined;
-  // The text sizes drawn at the view's zoom (a bit a size): a line is cut around a label only
-  // while it is drawn
-  private drawnSizes = 0;
+  // The smallest label's size drawn at the view's zoom, in board units: a line is cut around a
+  // label only while it is drawn
+  private drawnFrom = Infinity;
+  /** The largest label's size met, in board units: none is drawn at a zoom where it is not. */
+  largestLabel = 0;
+  /** The largest of the labels the last labelsIn() left out as too small, 0 for none. */
+  largestHidden = 0;
   private routes = new Float64Array(FIRST_SLOTS * ROUTE_FLOATS);
   // The bends of the arrows shaped by hand, x then y, by slot (most arrows have none, so not a
   // column); the routes longer than the column holds, by slot; the array the last routeBase()
   // read a slot's route from
   private readonly bends = new Map<number, Float64Array>();
+  // The arrows with a place among the bricks (docs/specs/layouts-without-limits.md): few
+  private readonly orders = new Map<number, number>();
   private readonly longRoutes = new Map<number, Float64Array>();
   private routeData: Float64Array = this.routes;
   // The polyline the last pathOf() read a slot's line from: its route, or its curve flattened
@@ -472,6 +624,11 @@ export class ArrowStore {
   // The arrows anchored to each brick: by id (a slot, or several), by reference
   private readonly anchorsById = new Map<number, number | number[]>();
   private readonly anchorsByRef = new Map<string, Set<number>>();
+  // The ids of the bricks created on the page and saved since, by the reference they were made
+  // by: the page goes on naming such a brick by its reference while it stays in the live layer,
+  // so an arrow drawn to it after its save is anchored by its id, which still finds it once it
+  // leaves the live layer for its chunk (renameBrick)
+  private readonly brickIds = new Map<string, number>();
   // The rectangles of the saved bricks arrows are anchored to, by id, as their chunks hold them
   // (a brick changed on the page is read from the live layer first): an index into `boxes`
   private readonly baked = new Map<number, number>();
@@ -482,6 +639,17 @@ export class ArrowStore {
   private readonly stale = new Set<number>();
   // The arrows written again without being routed again (their labels' cut changed)
   private readonly rewrite = new Set<number>();
+  // The bricks that lie in a frame that clips, by each of their keys: the slot of the frame they are
+  // in; the arrows drawn within one, by slot; the frames (docs/specs/layouts-without-limits.md,
+  // step 3: an arrow is clipped when both its ends are in the frame)
+  private within: ReadonlyMap<string, number> = new Map();
+  private readonly clips = new Map<number, number>();
+  private table: ArrowClips | undefined;
+  // The arrows hidden on their own and those with a name, by slot (docs/specs/layers-and-modes.md),
+  // and the ids of those the server says an end hides while the page does not hold that end's brick
+  private readonly hides = new Set<number>();
+  private readonly names = new Map<number, string>();
+  private away: ReadonlySet<number> = new Set();
   private selected = new Set<number>();
   // The instances no arrow uses
   private unused = 0;
@@ -659,9 +827,17 @@ export class ArrowStore {
    * renameBrick
    *
    * Args:    from: a brick's key (a reference); to: its key now (`#id`, once saved)
-   * Purpose: the ends anchored to it name it by its new key
+   * Purpose: the ends anchored to it name it by its new key, and so do those anchored to it by
+   * its reference later (writeFields): an end left on a reference would lose its brick once the
+   * brick leaves the live layer, the arrow not drawn until the next snapshot
    */
   renameBrick(from: string, to: string): void {
+    const renamed = idOfKey(to);
+
+    if (renamed !== undefined) {
+      this.brickIds.set(from, renamed);
+    }
+
     const slots = this.anchorsByRef.get(from);
 
     if (!slots) {
@@ -707,6 +883,18 @@ export class ArrowStore {
   }
 
   /**
+   * passBrick
+   *
+   * Args:    brickKey: a brick hidden or shown with the frame it is in
+   * Purpose: the elbow arrows near it routed again: it is in their way, or no longer is
+   */
+  passBrick(brickKey: string): void {
+    if (this.obstacles && this.avoidingCount > 0) {
+      this.moved.add(brickKey);
+    }
+  }
+
+  /**
    * anchoredTo
    *
    * Args:    brickKey: a brick's key
@@ -729,12 +917,17 @@ export class ArrowStore {
    *   - instances: its bricks' instances (positions from its corner)
    *
    * Purpose: the rectangles of its bricks arrows are anchored to kept, and those arrows routed
-   * from them at the next update(); the other bricks cost a lookup in a map
+   * from them at the next update(); the other bricks cost a lookup in a map. The elbow arrows near them
+   * are queued too: one whose own bricks came first was routed straight through them
    */
   bricksArrived(cx: number, cy: number, ids: Uint32Array, instances: ArrayBuffer): void {
     const floats = new Float32Array(instances);
     const bytes = new Uint8Array(instances);
     const shorts = new Uint16Array(instances);
+
+    if (this.obstacles && this.avoidingCount > 0) {
+      this.passArrived(cx * CHUNK_SIZE, cy * CHUNK_SIZE, floats, ids.length);
+    }
 
     for (let i = 0; i < ids.length; i += 1) {
       const id = ids[i] ?? 0;
@@ -771,7 +964,7 @@ export class ArrowStore {
           width,
           height,
           shapeAt(bytes, i),
-          floats[at + ANGLE_FLOAT] ?? 0,
+          angleAt(shorts, at / (INSTANCE_BYTES / 4)),
           lookAt(shorts, i),
         );
       }
@@ -895,20 +1088,144 @@ export class ArrowStore {
   /**
    * setDrawnSizes
    *
-   * Args:    sizes: the text sizes drawn at the view's zoom, a bit a size (bit 1 << textSize)
-   * Purpose: the arrows with a label written again when it changes, cut around their labels
-   * while these are drawn, whole when not (docs/specs/arrow-text.md, Key functionality 9)
+   * Args:    from: the smallest label's size drawn at the view's zoom, in board units
+   *          (smallestLabel); Infinity for none
+   * Purpose: the arrows whose label starts or stops being drawn written again, cut around it
+   * while it is drawn, whole when not (docs/specs/arrow-text.md, Key functionality 9)
    */
-  setDrawnSizes(sizes: number): void {
-    if (sizes === this.drawnSizes) {
+  setDrawnSizes(from: number): void {
+    const before = this.drawnFrom;
+
+    if (from === before) {
       return;
     }
 
-    this.drawnSizes = sizes;
+    this.drawnFrom = from;
 
-    for (const slot of this.labels.keys()) {
-      this.rewrite.add(slot);
+    if (Math.min(from, before) > this.largestLabel) {
+      return;
     }
+
+    for (const [slot, label] of this.labels) {
+      const size = textUnits(label.textSize);
+
+      if (size >= from !== size >= before) {
+        this.rewrite.add(slot);
+      }
+    }
+  }
+
+  /**
+   * reclip
+   *
+   * Args:    within: the bricks in a frame that clips, at any depth, by each of their keys: the
+   *          slot of the frame they are in, the hidden bricks with theirs; table: the frames; away:
+   *          the ids of the arrows hidden by a brick the page does not hold
+   * Purpose: the arrows whose both ends are in such a frame cut to it, at the next update(), those
+   *          with an end hidden no longer drawn; the others given back whole
+   */
+  reclip(
+    within: ReadonlyMap<string, number>,
+    table: ArrowClips,
+    away: ReadonlySet<number> = new Set(),
+  ): void {
+    const before = this.within;
+    const gone = this.away;
+    this.within = within;
+    this.table = table;
+    this.away = away;
+
+    for (const ids of [gone, away]) {
+      for (const id of ids) {
+        const slot = gone.has(id) === away.has(id) ? undefined : this.byId.get(id);
+
+        if (slot !== undefined) {
+          this.reclipOne(slot, 0);
+        }
+      }
+    }
+
+    for (const keys of [before.keys(), within.keys()]) {
+      for (const key of keys) {
+        const id = idOfKey(key);
+        const slots = id === undefined ? this.anchorsByRef.get(key) : this.anchoredSlots(id);
+
+        for (const slot of slots ?? []) {
+          this.reclipOne(slot, 0);
+        }
+      }
+    }
+  }
+
+  // The arrow written again when what it is drawn within changed, and those on it with it: they are
+  // hidden with their host
+  private reclipOne(slot: number, depth: number): void {
+    if (this.clipOf(slot) === (this.clips.get(slot) ?? 0) && depth === 0) {
+      return;
+    }
+
+    this.rewrite.add(slot);
+
+    if (depth < MAX_HOSTS) {
+      for (const guest of this.guests.get(this.keyOf(slot)) ?? []) {
+        this.reclipOne(guest, depth + 1);
+      }
+    }
+  }
+
+  // Whether an arrow is hidden: on its own, by a brick or a frame hidden at either end, or with the
+  // arrow it is on (docs/specs/layers-and-modes.md, item 27)
+  private hiddenAt(slot: number, depth: number): boolean {
+    if (this.hides.has(slot) || this.away.has(this.ids[slot] ?? NaN)) {
+      return true;
+    }
+
+    for (let end = 0; end < 2; end += 1) {
+      const within = this.within.get(this.ownKey(slot, end)) ?? 0;
+
+      if (within !== 0 && this.table?.hidesAll(within) === true) {
+        return true;
+      }
+
+      const host = this.hostOf.get(slot * 2 + end);
+      const on = host === undefined ? undefined : this.slotOf(host);
+
+      if (on !== undefined && depth < MAX_HOSTS && this.hiddenAt(on, depth + 1)) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  // The slot of the innermost frame holding both ends of an arrow, when one of those above clips;
+  // the hidden bricks' for an arrow that is hidden
+  private clipOf(slot: number): number {
+    if (this.within.size === 0 && this.hides.size === 0 && this.away.size === 0) {
+      return 0;
+    }
+
+    if (this.table && this.hiddenAt(slot, 0)) {
+      return this.table.hiddenSlot;
+    }
+
+    const a = this.within.get(this.ownKey(slot, 0)) ?? 0;
+    const b = this.within.get(this.ownKey(slot, 1)) ?? 0;
+
+    return a === 0 || b === 0 ? 0 : a === b ? a : (this.table?.shared(a, b) ?? 0);
+  }
+
+  private ownKey(slot: number, end: number): string {
+    const brick = this.ownBrick(slot, end);
+
+    return typeof brick === 'string' ? brick : Number.isNaN(brick) ? '' : keyOf(brick);
+  }
+
+  // The outlines an arrow is seen through
+  private clipsOf(slot: number): readonly ClipBox[] {
+    const clip = this.clips.get(slot);
+
+    return clip === undefined ? NO_CLIPS : (this.table?.clipsOf(clip) ?? NO_CLIPS);
   }
 
   /**
@@ -925,11 +1242,22 @@ export class ArrowStore {
   /**
    * labelsIn
    *
-   * Args:    rect: a rectangle of the board; out: the labels meeting it are appended to it
-   * Purpose: the labels to draw, without an array made a frame
+   * Args:    rect: a rectangle of the board; out: the labels meeting it are appended to it; from:
+   *          the smallest size appended, in board units (every one when left out)
+   * Purpose: the labels to draw, without an array made a frame; `largestHidden` the largest size
+   *          left out
    */
-  labelsIn(rect: Rect, out: ShownLabel[]): void {
+  labelsIn(rect: Rect, out: ShownLabel[], from = 0): void {
+    this.largestHidden = 0;
+
     for (const [slot, label] of this.labels) {
+      const size = label.layout.fontSize;
+
+      if (size < from) {
+        this.largestHidden = Math.max(this.largestHidden, size);
+        continue;
+      }
+
       const halfWidth = label.layout.width / 2;
       const halfHeight = label.layout.height / 2;
 
@@ -939,7 +1267,13 @@ export class ArrowStore {
         label.y + halfHeight >= rect.minY &&
         label.y - halfHeight <= rect.maxY
       ) {
-        out.push({ key: this.keyOf(slot), label, selected: this.selected.has(slot) });
+        out.push({
+          key: this.keyOf(slot),
+          label,
+          selected: this.selected.has(slot),
+          clip: this.clips.get(slot) ?? 0,
+          clips: this.clipsOf(slot),
+        });
       }
     }
   }
@@ -1150,6 +1484,39 @@ export class ArrowStore {
     }
   }
 
+  // The arrows routed around the bricks whose windows meet the box of a chunk's bricks, which may reach out
+  // of it, queued: they are in their way only now
+  private passArrived(x: number, y: number, floats: Float32Array, count: number): void {
+    const near = movedBox;
+    near.fill(Infinity, 0, 2);
+    near.fill(-Infinity, 2, 4);
+
+    for (let at = 0; at < count * CHUNK_FLOATS; at += CHUNK_FLOATS) {
+      const left = x + (floats[at] ?? 0);
+      const top = y + (floats[at + 1] ?? 0);
+      near[0] = Math.min(near[0] ?? 0, left);
+      near[1] = Math.min(near[1] ?? 0, top);
+      near[2] = Math.max(near[2] ?? 0, left + (floats[at + 2] ?? 0));
+      near[3] = Math.max(near[3] ?? 0, top + (floats[at + 3] ?? 0));
+    }
+
+    near[0] = (near[0] ?? 0) - MOVED_REACH;
+    near[1] = (near[1] ?? 0) - MOVED_REACH;
+    near[2] = (near[2] ?? 0) + MOVED_REACH;
+    near[3] = (near[3] ?? 0) + MOVED_REACH;
+
+    // Those in the grid are the ones near the view, fewer than the cells of a chunk
+    for (const cell of this.grid.values()) {
+      for (const slot of cell) {
+        this.queueNear(slot);
+      }
+    }
+
+    for (const slot of this.wide) {
+      this.queueNear(slot);
+    }
+  }
+
   // A slot queued when its window meets the moved brick's box (movedBox), unless routed again
   // anyway
   private queueNear(slot: number): void {
@@ -1321,10 +1688,13 @@ export class ArrowStore {
    * arrowAt
    *
    * Args:    x, y: a board point; reach: how far from a line it may be, in board units
-   * Returns: the key of the arrow whose line is nearest the point within `reach`, the one drawn
-   * last on a tie; undefined when none is
+   *          under: the order of the brick seen on top there, asked for once an arrow with a place
+   *          among the bricks is met: it is under it, and not met there
+   * Returns: the key of the arrow whose line, as wide as it is drawn, or a wide line's head, is
+   * nearest the point within `reach`, the one drawn last on a tie (two lines under the point); undefined when none is
    */
-  arrowAt(x: number, y: number, reach: number): string | undefined {
+  arrowAt(x: number, y: number, reach: number, under?: () => number): string | undefined {
+    let top: number | undefined;
     const draft = this.byRef.get(DRAFT_KEY);
     let found: number | undefined;
     let nearest = reach;
@@ -1343,9 +1713,20 @@ export class ArrowStore {
         Math.abs(x - label.x) <= label.layout.width / 2 + LABEL_GAP &&
         Math.abs(y - label.y) <= label.layout.height / 2 + LABEL_GAP
           ? 0
-          : this.distanceTo(slot, x, y, nearest);
+          : Math.min(this.distanceTo(slot, x, y, nearest), this.headsDistance(slot, x, y, nearest));
 
       if (distance <= nearest) {
+        // Cut there by a frame
+        if (this.clips.has(slot) && !seenThrough(this.clipsOf(slot), x, y)) {
+          continue;
+        }
+
+        const order = this.orders.get(slot);
+
+        if (order !== undefined && under && (top ??= under()) > order) {
+          continue;
+        }
+
         nearest = distance;
         found = slot;
       }
@@ -1377,23 +1758,28 @@ export class ArrowStore {
 
     for (let slot = 0; slot < this.slots; slot += 1) {
       const w = slot * 4;
+      const around = reach + this.widthOf(slot) / 2;
 
       // Its routing window first: most arrows lie far from the pointer
       if (
         this.states[slot] !== HELD ||
         (this.counts[slot] ?? 0) < 2 ||
         slot === draft ||
-        x < (this.windows[w] ?? 0) - reach ||
-        y < (this.windows[w + 1] ?? 0) - reach ||
-        x > (this.windows[w + 2] ?? 0) + reach ||
-        y > (this.windows[w + 3] ?? 0) + reach
+        x < (this.windows[w] ?? 0) - around ||
+        y < (this.windows[w + 1] ?? 0) - around ||
+        x > (this.windows[w + 2] ?? 0) + around ||
+        y > (this.windows[w + 3] ?? 0) + around
       ) {
         continue;
       }
 
       const distance = this.distanceTo(slot, x, y, reach);
 
-      if (distance <= nearest && !except(this.keyOf(slot))) {
+      if (
+        distance <= nearest &&
+        !except(this.keyOf(slot)) &&
+        seenThrough(this.clipsOf(slot), x, y)
+      ) {
         nearest = distance;
         found = slot;
       }
@@ -1412,7 +1798,8 @@ export class ArrowStore {
    * arrowsWithin
    *
    * Args:    rect: a rectangle of the board
-   * Returns: the keys of the arrows whose whole route lies within it
+   * Returns: the keys of the arrows whose whole route lies within it, or, of one a frame cuts, the
+   *          points seen of it
    */
   arrowsWithin(rect: Rect): string[] {
     const draft = this.byRef.get(DRAFT_KEY);
@@ -1428,16 +1815,26 @@ export class ArrowStore {
       const points = this.pathOf(slot);
       const base = this.pathBase;
       const route = this.pathData;
+      const clips = this.clipsOf(slot);
       let inside = true;
+      let seen = 0;
 
       for (let i = 0; i < points && inside; i += 1) {
         const px = route[base + i * 2] ?? 0;
         const py = route[base + i * 2 + 1] ?? 0;
+
+        if (clips.length > 0 && !seenThrough(clips, px, py)) {
+          continue;
+        }
+
+        seen += 1;
         inside = px >= rect.minX && px <= rect.maxX && py >= rect.minY && py <= rect.maxY;
       }
 
       // Its label too, when it has one
       const label = this.labels.get(slot);
+
+      inside &&= seen > 0;
 
       if (label && inside) {
         inside =
@@ -1538,10 +1935,19 @@ export class ArrowStore {
     return count;
   }
 
-  // The distance from a point to a slot's line, in board units; a curve flattened only when the
-  // point lies within `reach` of its control points' box (which holds the curve)
-  private distanceTo(slot: number, x: number, y: number, reach: number): number {
+  // A slot's line's width, in board units
+  private widthOf(slot: number): number {
+    const at = slot * STYLE_BYTES;
+    return strokeWidth(this.styles[at] ?? 1, this.styles[at + LINE_WIDTH] ?? 0);
+  }
+
+  // The distance from a point to a slot's line as wide as it is drawn (0 on it), in board units; a
+  // curve flattened only when the point lies within `reach` of its control points' box (which
+  // holds the curve)
+  private distanceTo(slot: number, x: number, y: number, margin: number): number {
     const base = this.routeBase(slot);
+    const half = this.widthOf(slot) / 2;
+    const reach = margin + half;
     const count = this.counts[slot] ?? 0;
 
     if (this.styles[slot * STYLE_BYTES + ROUTE] === ROUTE_CURVED) {
@@ -1566,7 +1972,58 @@ export class ArrowStore {
     }
 
     const points = this.pathOf(slot);
-    return routeDistance(this.pathData, this.pathBase, points, x, y);
+    return Math.max(0, routeDistance(this.pathData, this.pathBase, points, x, y) - half);
+  }
+
+  // The distance from a point to the nearer of a slot's heads, each taken as its box, in board
+  // units; Infinity past `margin`. Only for a line wider than Thick: up to it, the pointer's reach
+  // around the line covers the heads
+  private headsDistance(slot: number, x: number, y: number, margin: number): number {
+    const width = this.widthOf(slot);
+
+    if (width <= BORDER_WIDTHS[ARROW_THICK]) {
+      return Infinity;
+    }
+
+    const scale = headScale(width);
+    let nearest = Infinity;
+
+    for (let end = 0; end < 2; end += 1) {
+      const kind = this.styles[slot * STYLE_BYTES + (end === 0 ? START_HEAD : END_HEAD)] ?? 0;
+
+      if (kind === HEAD_NONE) {
+        continue;
+      }
+
+      const long = (HEAD_REACH[kind] ?? 0) * scale;
+      const half = (HEAD_HALF[kind] ?? 0) * scale;
+      // A route's ends are its curve's: the path is read only for a point near the tip
+      const at = this.routeBase(slot) + (end === 0 ? 0 : ((this.counts[slot] ?? 0) - 1) * 2);
+      const px = x - (this.routeData[at] ?? 0);
+      const py = y - (this.routeData[at + 1] ?? 0);
+
+      if (Math.hypot(px, py) > long + half + margin) {
+        continue;
+      }
+
+      const points = this.pathOf(slot);
+      const tip = this.pathBase + (end === 0 ? 0 : (points - 1) * 2);
+      const next = end === 0 ? tip + 2 : tip - 2;
+      const dx = (this.pathData[next] ?? 0) - (this.pathData[tip] ?? 0);
+      const dy = (this.pathData[next + 1] ?? 0) - (this.pathData[tip + 1] ?? 0);
+      const length = Math.hypot(dx, dy);
+
+      if (length === 0) {
+        continue;
+      }
+
+      const back = (px * dx + py * dy) / length;
+      const across = Math.abs(px * dy - py * dx) / length;
+      const away = Math.hypot(Math.max(-back, back - long, 0), Math.max(across - half, 0));
+      nearest = Math.min(nearest, away);
+    }
+
+    return nearest;
   }
 
   // The key of a slot: its reference, else `a#id`
@@ -1617,11 +2074,11 @@ export class ArrowStore {
       return fields;
     };
 
-    return {
+    const fields: PageArrow = {
       start: end(0),
       end: end(1),
       width: this.styles[slot * STYLE_BYTES] ?? 1,
-      dashed: this.styles[slot * STYLE_BYTES + 1] === 1,
+      dashed: this.styles[slot * STYLE_BYTES + 1] !== SOLID,
       startHead: this.styles[slot * STYLE_BYTES + START_HEAD] ?? HEAD_NONE,
       endHead: this.styles[slot * STYLE_BYTES + END_HEAD] ?? HEAD_NONE,
       route: this.styles[slot * STYLE_BYTES + ROUTE] ?? ROUTE_ELBOW,
@@ -1633,13 +2090,55 @@ export class ArrowStore {
       groups: [...(this.groups.get(slot) ?? [])],
       locked: this.locks[slot] === 1,
     };
+    // Its own values only when it has some, as a snapshot is read (decodeArrows)
+    const lineWidth = this.styles[slot * STYLE_BYTES + LINE_WIDTH] ?? 0;
+    const textPx = this.styles[slot * STYLE_BYTES + TEXT_PX] ?? 0;
+    const lineHeight = this.styles[slot * STYLE_BYTES + LINE_HEIGHT] ?? 0;
+
+    if (lineWidth !== 0) {
+      fields.lineWidth = lineWidth;
+    }
+
+    if (textPx !== 0) {
+      fields.textPx = textPx;
+    }
+
+    if (lineHeight !== 0) {
+      fields.lineHeight = lineHeight;
+    }
+
+    if (this.styles[slot * STYLE_BYTES + 1] === DOTTED) {
+      fields.dotted = true;
+    }
+
+    const order = this.orders.get(slot);
+
+    if (order !== undefined) {
+      fields.order = order;
+    }
+
+    // Absent for an arrow shown or with no name, as the server sends them
+    // (docs/specs/layers-and-modes.md)
+    if (this.hides.has(slot)) {
+      fields.hidden = true;
+    }
+
+    const name = this.names.get(slot);
+
+    if (name !== undefined) {
+      fields.name = name;
+    }
+
+    return fields;
   }
 
   // A slot's columns written from fields
   private writeFields(slot: number, fields: PageArrow): void {
     for (let e = 0; e < 2; e += 1) {
       const end = e === 0 ? fields.start : fields.end;
-      const id = end.brick === null ? undefined : idOfKey(end.brick);
+      // A brick named by the reference it was made by, saved since: by its id
+      const id =
+        end.brick === null ? undefined : (idOfKey(end.brick) ?? this.brickIds.get(end.brick));
       this.setEndBrick(slot, e, id, id === undefined ? (end.brick ?? undefined) : undefined);
       this.sides[slot * 2 + e] = end.side;
       this.ats[slot * 2 + e] = end.at;
@@ -1649,7 +2148,10 @@ export class ArrowStore {
     }
 
     this.styles[slot * STYLE_BYTES] = fields.width;
-    this.styles[slot * STYLE_BYTES + 1] = fields.dashed ? 1 : 0;
+    this.styles[slot * STYLE_BYTES + 1] = lineKind(fields.dashed, fields.dotted === true);
+    this.styles[slot * STYLE_BYTES + LINE_WIDTH] = fields.lineWidth ?? 0;
+    this.styles[slot * STYLE_BYTES + TEXT_PX] = fields.textPx ?? 0;
+    this.styles[slot * STYLE_BYTES + LINE_HEIGHT] = fields.lineHeight ?? 0;
     this.styles[slot * STYLE_BYTES + START_HEAD] = fields.startHead;
     this.styles[slot * STYLE_BYTES + END_HEAD] = fields.endHead;
     this.styles[slot * STYLE_BYTES + ROUTE] = fields.route;
@@ -1661,6 +2163,8 @@ export class ArrowStore {
     this.setGroups(slot, fields.groups);
 
     this.setBends(slot, fields.bends);
+    this.setOrder(slot, fields.order ?? undefined);
+    this.setLayer(slot, fields.hidden === true, fields.name ?? '');
   }
 
   // A slot's groups: kept apart only when there are some
@@ -1690,12 +2194,34 @@ export class ArrowStore {
     return keys;
   }
 
+  /** Whether an arrow is hidden, on its own or by what it is on. */
+  hidden(key: string): boolean {
+    const slot = this.slotOf(key);
+    return slot !== undefined && this.hiddenAt(slot, 0);
+  }
+
+  /** The keys of the arrows hidden on their own that the page holds. */
+  hiddenKeys(): string[] {
+    return [...this.hides]
+      .filter((slot) => this.states[slot] === HELD)
+      .map((slot) => this.keyOf(slot));
+  }
+
   // A slot's text: kept apart only when there is one
   private setText(slot: number, text: string): void {
     if (text === '') {
       this.texts.delete(slot);
     } else {
       this.texts.set(slot, text);
+    }
+  }
+
+  // A slot's place among the bricks: kept apart only for the few that have one
+  private setOrder(slot: number, order: number | undefined): void {
+    if (order === undefined) {
+      this.orders.delete(slot);
+    } else {
+      this.orders.set(slot, order);
     }
   }
 
@@ -1732,7 +2258,13 @@ export class ArrowStore {
     this.places[slot * 4 + 2] = snapshot.x1[i] ?? 0;
     this.places[slot * 4 + 3] = snapshot.y1[i] ?? 0;
     this.styles[slot * STYLE_BYTES] = flags & 16 ? ARROW_THICK : ARROW_THIN;
-    this.styles[slot * STYLE_BYTES + 1] = flags & 32 ? 1 : 0;
+    this.styles[slot * STYLE_BYTES + 1] = lineKind(
+      (flags & 32) !== 0,
+      ((snapshot.lines[i] ?? 0) & 1) !== 0,
+    );
+    this.styles[slot * STYLE_BYTES + LINE_WIDTH] = snapshot.lineWidths[i] ?? 0;
+    this.styles[slot * STYLE_BYTES + TEXT_PX] = snapshot.textPxs[i] ?? 0;
+    this.styles[slot * STYLE_BYTES + LINE_HEIGHT] = snapshot.lineHeights[i] ?? 0;
     const heads = snapshot.heads[i] ?? 0;
     this.styles[slot * STYLE_BYTES + START_HEAD] = heads & 15;
     this.styles[slot * STYLE_BYTES + END_HEAD] = heads >> 4;
@@ -1753,7 +2285,7 @@ export class ArrowStore {
       (style & CARRIED_END) !== 0,
     );
     this.textSizes[slot] = style & 3;
-    this.colors[slot] = (style >> 2) & 7;
+    this.colors[slot] = snapshot.colors[i] ?? 0;
     this.locks[slot] = (style >> 5) & 1;
     this.labelAts[slot] = snapshot.labelAt[i] ?? LABEL_MIDDLE;
     // Decoded only for an arrow that has a text
@@ -1767,6 +2299,24 @@ export class ArrowStore {
     );
 
     this.setBends(slot, bendsOf(snapshot, i));
+    const order = snapshot.orders[i] ?? NO_ARROW_ORDER;
+    this.setOrder(slot, order === NO_ARROW_ORDER ? undefined : order);
+    this.setLayer(slot, snapshot.hidden[i] === 1, snapshot.names.get(i) ?? '');
+  }
+
+  // Whether a slot's arrow is hidden, and its name: kept apart only for the few that are or have one
+  private setLayer(slot: number, hidden: boolean, name: string): void {
+    if (hidden) {
+      this.hides.add(slot);
+    } else {
+      this.hides.delete(slot);
+    }
+
+    if (name === '') {
+      this.names.delete(slot);
+    } else {
+      this.names.set(slot, name);
+    }
   }
 
   // An end's brick: by id, by reference, or none (a free end)
@@ -1869,6 +2419,8 @@ export class ArrowStore {
     this.setHost(slot, 0, undefined, false);
     this.setHost(slot, 1, undefined, false);
     this.bends.delete(slot);
+    this.orders.delete(slot);
+    this.setLayer(slot, false, '');
     this.texts.delete(slot);
     this.groups.delete(slot);
     this.dropLabel(slot);
@@ -1984,11 +2536,15 @@ export class ArrowStore {
       return;
     }
 
-    const textSize = this.textSizes[slot] ?? ARROW_TEXT_SIZE;
+    const textSize = textSizeCode(
+      this.textSizes[slot] ?? ARROW_TEXT_SIZE,
+      this.styles[slot * STYLE_BYTES + TEXT_PX],
+    );
+    const lineHeight = this.styles[slot * STYLE_BYTES + LINE_HEIGHT] ?? 0;
     let label = this.labels.get(slot);
 
-    if (label?.text !== text || label.textSize !== textSize) {
-      const layout = layoutLabel(text, textSize, measure);
+    if (label?.text !== text || label.textSize !== textSize || label.lineHeight !== lineHeight) {
+      const layout = arrowLabelLayout(text, textSize, lineHeight, measure);
 
       if (layout.lines.length === 0) {
         this.dropLabel(slot);
@@ -1998,6 +2554,7 @@ export class ArrowStore {
       label = {
         text,
         textSize,
+        lineHeight,
         color: 0,
         layout,
         x: 0,
@@ -2006,17 +2563,20 @@ export class ArrowStore {
         low: 0,
         high: 0,
         length: 0,
+        order: undefined,
       };
       this.labels.set(slot, label);
+      this.largestLabel = Math.max(this.largestLabel, layout.fontSize);
     }
 
     label.color = this.colors[slot] ?? 0;
+    label.order = this.orders.get(slot);
 
     const points = this.pathOf(slot);
     const base = this.pathBase;
     const route = this.pathData;
     const total = routeLength(route, base, points);
-    const width = this.styles[slot * STYLE_BYTES] ?? 1;
+    const width = this.widthOf(slot);
     const startReach = headReach(this.styles[slot * STYLE_BYTES + START_HEAD] ?? 0, width);
     const endReach = headReach(this.styles[slot * STYLE_BYTES + END_HEAD] ?? 0, width);
     // The room the label takes along the first and the last segments, and their heads
@@ -2532,10 +3092,22 @@ export class ArrowStore {
 
   // The slot's instances written in its range, moved to the buffer's end when it grew
   private write(slot: number): void {
+    arrowClip = this.clipOf(slot);
+
+    if (arrowClip !== (this.clips.get(slot) ?? 0)) {
+      if (arrowClip === 0) {
+        this.clips.delete(slot);
+      } else {
+        this.clips.set(slot, arrowClip);
+      }
+
+      this.labelEdits += this.labels.has(slot) ? 1 : 0;
+    }
+
     // Read first: routeBase() sets the array the route lies in
     const base = this.routeBase(slot);
     const label = this.labels.get(slot);
-    const cut = label?.cut === true && (this.drawnSizes & (1 << label.textSize)) !== 0;
+    const cut = label?.cut === true && textUnits(label.textSize) >= this.drawnFrom;
 
     if (label && cut) {
       cutBox[0] = label.x - label.layout.width / 2 - LABEL_GAP;
@@ -2550,14 +3122,15 @@ export class ArrowStore {
             this.routeData,
             base,
             this.counts[slot] ?? 0,
-            this.styles[slot * STYLE_BYTES] ?? 1,
-            this.styles[slot * STYLE_BYTES + 1] === 1,
+            this.widthOf(slot),
+            this.styles[slot * STYLE_BYTES + 1] ?? SOLID,
             this.styles[slot * STYLE_BYTES + START_HEAD] ?? 0,
             this.styles[slot * STYLE_BYTES + END_HEAD] ?? 0,
             this.styles[slot * STYLE_BYTES + ROUTE] ?? ROUTE_ELBOW,
             this.selected.has(slot),
             cut,
             this.colors[slot] ?? 0,
+            this.orders.get(slot),
           )
         : 0;
 
@@ -2687,11 +3260,16 @@ function gridKey(cx: number, cy: number): number {
   return cy * 4_194_304 + cx;
 }
 
-// A moved brick's box, grown by MOVED_REACH: minX, minY, maxX, maxY
+// A moved brick's box, or that of the bricks arrived, grown by MOVED_REACH: minX, minY, maxX, maxY
 const movedBox = new Float64Array(4);
 
 /** The key of the arrow being drawn (docs/specs/arrows.md, Key functionality 4): never saved. */
 export const DRAFT_KEY = 'a:draft';
+
+// A line's kind, from its fields: a dotted line is a dashed one with dots (figma-like-pocs.md)
+function lineKind(dashed: boolean, dotted: boolean): number {
+  return dashed ? (dotted ? DOTTED : DASHED) : SOLID;
+}
 
 // A saved brick's id from its key (`#id`), undefined for a reference
 function idOfKey(key: string): number | undefined {
@@ -2742,16 +3320,21 @@ export function sameArrow(a: PageArrow | null, b: PageArrow | null): boolean {
 let emitted = 0;
 let cellX = 0;
 let cellY = 0;
+// The arrow's order among the bricks (docs/specs/layouts-without-limits.md), OVER_ALL for none
+let arrowOrder = OVER_ALL;
+let arrowClip = 0;
 let originX = 0;
 let originY = 0;
 let lineWidth = 0;
 let lineFlags = 0;
+// The dots' period along the route being written, 0 for a line without dots
+let dotPeriod = 0;
 // The corners' radius of the route being written
 let cornerRadius = ARROW_RADIUS;
 
 // An instance written: its kind, its first and second points (a head's second is its direction,
-// not a place), its third (a corner's centre, a quadratic piece's control point), its phase (a
-// head's kind) and two more values (aKind.z and w)
+// not a place), its third (a corner's centre, a quadratic piece's control point, a head's two
+// distances), its phase (a head's kind) and two more values (aKind.z and w)
 function put(
   kind: number,
   x0: number,
@@ -2773,8 +3356,8 @@ function put(
   scratch[at + 1] = y0 - originY;
   scratch[at + 2] = kind === KIND_HEAD ? x1 : x1 - originX;
   scratch[at + 3] = kind === KIND_HEAD ? y1 : y1 - originY;
-  scratch[at + 4] = cx - originX;
-  scratch[at + 5] = cy - originY;
+  scratch[at + 4] = kind === KIND_HEAD ? cx : cx - originX;
+  scratch[at + 5] = kind === KIND_HEAD ? cy : cy - originY;
   scratch[at + 6] = phase;
   scratch[at + 7] = lineWidth;
   scratch[at + 8] = kind;
@@ -2783,54 +3366,88 @@ function put(
   scratch[at + 11] = extra2;
   scratch[at + 12] = cellX;
   scratch[at + 13] = cellY;
+  scratch[at + 14] = arrowOrder;
+  scratch[at + 15] = arrowClip;
   emitted += 1;
 }
 
 // An arrow's instances written into `scratch` from its route (`n` points from `base` in
 // `route`: an elbow's or a straight line's points, a curve's control points), positions from the
-// origin; their number
+// origin; `width` in board units, `line` its kind (SOLID, DASHED, DOTTED); their number
 function emit(
   route: Float64Array,
   base: number,
   n: number,
   width: number,
-  dashed: boolean,
+  line: number,
   startHead: number,
   endHead: number,
   routeKind: number,
   selected: boolean,
   cut: boolean,
   color: number,
+  order: number | undefined,
 ): number {
   if (n < 2) {
     return 0;
   }
 
   const scale = headScale(width);
-  lineWidth = strokeWidth(width);
+  const dotted = line === DOTTED;
+  lineWidth = width;
   cornerRadius = ARROW_RADIUS;
-  lineFlags = (dashed ? 1 : 0) | (selected ? 2 : 0) | ((color & 7) << 2);
+  lineFlags =
+    (line === DASHED ? 1 : 0) |
+    (selected ? 2 : 0) |
+    ((color & 255) << 2) |
+    (dotted ? DOTTED_FLAG : 0);
+  dotPeriod = 0;
+  arrowOrder = order ?? OVER_ALL;
   cellX = Math.floor((route[base] ?? 0) / CHUNK_SIZE);
   cellY = Math.floor((route[base + 1] ?? 0) / CHUNK_SIZE);
   originX = cellX * CHUNK_SIZE;
   originY = cellY * CHUNK_SIZE;
   emitted = 0;
-  const startBack = (HEAD_BACK[startHead] ?? 0) * scale;
-  const endBack = (HEAD_BACK[endHead] ?? 0) * scale;
+  const startBack = lineBack(startHead, scale, dotted);
+  const endBack = lineBack(endHead, scale, dotted);
+  const curved = routeKind === ROUTE_CURVED && n >= 4;
+  let total: number;
 
-  if (routeKind === ROUTE_CURVED && n >= 4) {
-    emitCurve(route, base, n, startBack, endBack, cut);
+  if (dotted) {
+    // The dots' period: twice the width, fitted so that a whole dot ends the line as one starts
+    // it. Its length is known once written, so it is written once for it
+    total = emitLine(route, base, n, startBack, endBack, false, curved);
+    const dots = Math.round((total - width) / (2 * width));
+    dotPeriod = dots > 0 ? (total - width) / dots : 2 * width;
+    emitted = 0;
+  }
+
+  total = emitLine(route, base, n, startBack, endBack, cut, curved);
+  // The phase at the line's first point: an elbow's dashes count from the anchor, the others from
+  // where the line starts
+  const first = curved || dotted ? 0 : startBack;
+
+  if (curved) {
     curveTangent(route, base, 0, 0, onCurve);
-    head(startHead, scale, route[base] ?? 0, route[base + 1] ?? 0, -onCurve.x, -onCurve.y);
+    head(
+      startHead,
+      scale,
+      route[base] ?? 0,
+      route[base + 1] ?? 0,
+      -onCurve.x,
+      -onCurve.y,
+      startBack,
+      first - startBack,
+      false,
+    );
     const last = (n - 1) / 3 - 1;
     curveTangent(route, base, last, 1, onCurve);
     const ex = route[base + (n - 1) * 2] ?? 0;
     const ey = route[base + (n - 1) * 2 + 1] ?? 0;
-    head(endHead, scale, ex, ey, onCurve.x, onCurve.y);
+    head(endHead, scale, ex, ey, onCurve.x, onCurve.y, endBack, total + endBack, true);
     return emitted;
   }
 
-  emitPolyline(route, base, n, startBack, endBack, cut);
   const px = (i: number): number => route[base + i * 2] ?? 0;
   const py = (i: number): number => route[base + i * 2 + 1] ?? 0;
   // A head points along the route's first or last segment, out of it
@@ -2841,27 +3458,112 @@ function emit(
     return span > 0;
   };
 
+  // The line lies straight under a head only as far as its first corner
+  const under = (kind: number, back: number, corner: number): number =>
+    (HEAD_REACH[kind] ?? 0) * scale <= corner ? back : NO_STEM;
+
   if (pointing(0, 1)) {
-    head(startHead, scale, px(0), py(0), onCurve.x, onCurve.y);
+    const back = under(startHead, startBack, (lengths[0] ?? 0) - (n > 2 ? (radii[1] ?? 0) : 0));
+    head(
+      startHead,
+      scale,
+      px(0),
+      py(0),
+      onCurve.x,
+      onCurve.y,
+      back,
+      first - Math.min(startBack, lengths[0] ?? 0),
+      false,
+    );
   }
 
   if (pointing(n - 1, n - 2)) {
-    head(endHead, scale, px(n - 1), py(n - 1), onCurve.x, onCurve.y);
+    const back = under(endHead, endBack, (lengths[n - 2] ?? 0) - (n > 2 ? (radii[n - 2] ?? 0) : 0));
+    head(
+      endHead,
+      scale,
+      px(n - 1),
+      py(n - 1),
+      onCurve.x,
+      onCurve.y,
+      back,
+      total + Math.min(endBack, lengths[n - 2] ?? 0),
+      true,
+    );
   }
 
   return emitted;
 }
 
+// Where the line stops under a head, from the anchor: at its back (HEAD_BACK); a dotted line a
+// dot's width past it, so its last dot stands clear of the head
+function lineBack(kind: number, scale: number, dotted: boolean): number {
+  const back = HEAD_BACK[kind] ?? 0;
+
+  return dotted && back > 0 ? (HEAD_REACH[kind] ?? 0) * scale + lineWidth : back * scale;
+}
+
+// The line's pieces written, a curve's or an elbow's; the phase at its end
+function emitLine(
+  route: Float64Array,
+  base: number,
+  n: number,
+  startBack: number,
+  endBack: number,
+  cut: boolean,
+  curved: boolean,
+): number {
+  return curved
+    ? emitCurve(route, base, n, startBack, endBack, cut)
+    : emitPolyline(route, base, n, startBack, endBack, cut);
+}
+
+// The last place along the line, at or before `along`, where a dot ends; the first at or after it
+// where one starts: a label cuts a dotted line between two dots, never through one
+const dotsEnd = (along: number): number =>
+  Math.floor((along - lineWidth) / dotPeriod + 1e-6) * dotPeriod + lineWidth;
+const dotsStart = (along: number): number => Math.ceil(along / dotPeriod - 1e-6) * dotPeriod;
+
 // A head's instance: its tip, the way it points (out of the line), its kind, its scale and its
-// reach (the quad the shader draws it in); none for HEAD_NONE
-function head(kind: number, scale: number, x: number, y: number, dx: number, dy: number): void {
-  if (kind !== HEAD_NONE && (dx !== 0 || dy !== 0)) {
-    put(KIND_HEAD, x, y, dx, dy, x, y, kind, scale, (HEAD_REACH[kind] ?? 0) * scale);
+// reach (the quad the shader draws it in); `back`: where its line stops from its tip (NO_STEM when
+// no line lies straight under it), `phase`: the line's phase at its tip, `end`: whether it is the
+// end's head; none for HEAD_NONE
+function head(
+  kind: number,
+  scale: number,
+  x: number,
+  y: number,
+  dx: number,
+  dy: number,
+  back: number,
+  phase: number,
+  end: boolean,
+): void {
+  if (kind === HEAD_NONE || (dx === 0 && dy === 0)) {
+    return;
   }
+
+  const reach = (HEAD_REACH[kind] ?? 0) * scale;
+  const flags = lineFlags;
+  let stem = back;
+
+  if (dotPeriod > 0) {
+    // Dots lie under a head only when they run to its tip
+    if (back > 0) {
+      lineFlags &= ~DOTTED_FLAG;
+      stem = NO_STEM;
+    } else {
+      stem = dotPeriod;
+    }
+  }
+
+  lineFlags |= end ? END_HEAD_FLAG : 0;
+  put(KIND_HEAD, x, y, dx, dy, stem, phase, kind, scale, reach);
+  lineFlags = flags;
 }
 
 // An elbow's or a straight line's pieces and rounded corners, short of its heads' backs, cut
-// around its label
+// around its label; the phase at its end
 function emitPolyline(
   route: Float64Array,
   base: number,
@@ -2869,7 +3571,7 @@ function emitPolyline(
   startBack: number,
   endBack: number,
   cut: boolean,
-): void {
+): number {
   const px = (i: number): number => route[base + i * 2] ?? 0;
   const py = (i: number): number => route[base + i * 2 + 1] ?? 0;
 
@@ -2902,7 +3604,8 @@ function emitPolyline(
     const sy = py(i) + dy * from;
     const ex = px(i + 1) - dx * to;
     const ey = py(i + 1) - dy * to;
-    along += i === 0 ? from : 0;
+    // Dots count from where the line starts, so that it starts with a whole one
+    along += i === 0 && (lineFlags & DOTTED_FLAG) === 0 ? from : 0;
     const piece = Math.max(0, segment - from - to);
 
     if (piece > 0) {
@@ -2914,16 +3617,32 @@ function emitPolyline(
         crossed[1] = piece;
       }
 
-      const enter = crossed[0] ?? piece;
-      const leave = crossed[1] ?? piece;
+      let enter = crossed[0] ?? piece;
+      let leave = crossed[1] ?? piece;
+
+      if (dotPeriod > 0 && enter < leave) {
+        enter = enter > 0 ? dotsEnd(along + enter) - along : 0;
+        leave = leave < piece ? dotsStart(along + leave) - along : piece;
+      }
 
       // A part of a hundredth of a unit is none: the label's edge on the piece's end
       if (enter > MIN_PART) {
-        put(KIND_SEGMENT, sx, sy, sx + dx * enter, sy + dy * enter, 0, 0, along, 0, 0);
+        put(KIND_SEGMENT, sx, sy, sx + dx * enter, sy + dy * enter, 0, 0, along, 0, dotPeriod);
       }
 
       if (piece - leave > MIN_PART) {
-        put(KIND_SEGMENT, sx + dx * leave, sy + dy * leave, ex, ey, 0, 0, along + leave, 0, 0);
+        put(
+          KIND_SEGMENT,
+          sx + dx * leave,
+          sy + dy * leave,
+          ex,
+          ey,
+          0,
+          0,
+          along + leave,
+          0,
+          dotPeriod,
+        );
       }
     }
 
@@ -2954,12 +3673,14 @@ function emitPolyline(
           ey + ny * to,
           along,
           to,
-          0,
+          dotPeriod,
         );
         along += (to * Math.PI) / 2;
       }
     }
   }
+
+  return along;
 }
 
 // The place along a curve's cubic piece `distance` away from its start (or its end, `fromEnd`),
@@ -2993,7 +3714,7 @@ function placeAt(
 
 // A curve's quadratic pieces: each cubic piece, short of the heads' backs at the curve's ends,
 // as two to eight quadratics (as many as keep them within QUAD_TOLERANCE of it), cut around
-// the label
+// the label; the phase at its end
 function emitCurve(
   route: Float64Array,
   base: number,
@@ -3001,7 +3722,7 @@ function emitCurve(
   startBack: number,
   endBack: number,
   cut: boolean,
-): void {
+): number {
   const pieces = (n - 1) / 3;
   let along = 0;
 
@@ -3045,6 +3766,8 @@ function emitCurve(
       along = emitQuad(ax, ay, qx, qy, bx, by, along, cut);
     }
   }
+
+  return along;
 }
 
 // A cubic piece's derivative at t along an axis (0 for x, 1 for y), its points from `at`
@@ -3125,11 +3848,16 @@ function emitQuad(
       my > (cutBox[3] ?? 0);
 
     if (out && !outside) {
-      partFrom = previous;
+      partFrom =
+        dotPeriod > 0 && previous > 0
+          ? (dotsStart(along + previous * length) - along) / length
+          : previous;
     }
 
     if (!out && outside) {
-      quadPart(ax, ay, qx, qy, cx, cy, partFrom, previous, along, length);
+      const partTo =
+        dotPeriod > 0 ? (dotsEnd(along + previous * length) - along) / length : previous;
+      quadPart(ax, ay, qx, qy, cx, cy, partFrom, partTo, along, length);
     }
 
     outside = out;
@@ -3180,7 +3908,7 @@ function quadPart(
   const ey = quadAt(ay, qy, cy, t1);
   const span = t1 - t0;
 
-  if (Math.hypot(ex - sx, ey - sy) <= MIN_PART) {
+  if (span <= 0 || Math.hypot(ex - sx, ey - sy) <= MIN_PART) {
     return;
   }
 
@@ -3193,9 +3921,9 @@ function quadPart(
   const phase = along + t0 * length;
 
   if (bend < 0.01) {
-    put(KIND_SEGMENT, sx, sy, ex, ey, 0, 0, phase, 0, 0);
+    put(KIND_SEGMENT, sx, sy, ex, ey, 0, 0, phase, 0, dotPeriod);
   } else {
-    put(KIND_QUAD, sx, sy, ex, ey, kx, ky, phase, span * length, 0);
+    put(KIND_QUAD, sx, sy, ex, ey, kx, ky, phase, span * length, dotPeriod);
   }
 }
 
