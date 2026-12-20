@@ -425,10 +425,16 @@ export async function centreOn(
 ): Promise<{ view: BoardStats; size: BoardFrame }> {
   await page.goto('/?stats');
   await expect
-    .poll(async () => {
-      const stats = await readStats(page);
-      return stats.chunks > 0 && stats.loadedChunks === stats.chunks && stats.drawn >= E2E_SQUARES;
-    })
+    .poll(
+      async () => {
+        const stats = await readStats(page);
+        return (
+          stats.chunks > 0 && stats.loadedChunks === stats.chunks && stats.drawn >= E2E_SQUARES
+        );
+      },
+      // The first opening of a run waits for every worker's browser to start beside it
+      { timeout: 20_000 },
+    )
     .toBe(true);
   const { view, size } = await zoomTo(page, 100);
   const middle = { x: size.x + size.width / 2, y: size.y + size.height / 2 };

@@ -1057,6 +1057,9 @@ export function PageTree({
   // Where each top-level folder's rows start among the items: they are grouped by folder, so
   // that its pinned rows leave the top with it (docs/specs/page-tree-sections.md, revision 2)
   const starts: { at: number; folder: number }[] = [];
+  // Where the branch of each page right in such a folder starts, and where one ends on a folder: an open
+  // page stays at the top while its own subpages pass, then leaves with the last of them
+  const branches = new Map<number, number | undefined>();
   const restIndex = new Map<number, number>();
   // A page going last in its folder: the line after the folder's last row (its folders' too)
   let endAfter = -1;
@@ -1080,6 +1083,10 @@ export function PageTree({
   for (const [place, row] of rows.entries()) {
     if (row.kind === 'folder' && row.level === 0) {
       starts.push({ at: items.length, folder: row.section.id });
+    }
+
+    if (treeLevel(row) === 1) {
+      branches.set(items.length, row.kind === 'page' ? row.page.id : undefined);
     }
 
     if (row.kind === 'folder') {
@@ -1206,12 +1213,45 @@ export function PageTree({
     }
   }
 
+  // A folder's items, each page right in it with its branch: wrapped whether it is open or not, so that
+  // folding one keeps its row, and the keyboard on it
+  const inBranches = (from: number, to: number): ReactElement[] => {
+    const all: ReactElement[] = [];
+    let at = from;
+
+    while (at < to) {
+      const page = branches.get(at);
+      let end = at + 1;
+
+      while (page !== undefined && end < to && !branches.has(end)) {
+        end += 1;
+      }
+
+      const part = items.slice(at, end);
+      at = end;
+
+      if (page === undefined) {
+        all.push(...part);
+      } else {
+        all.push(
+          <li key={`branch-${String(page)}`} role="none" className="page-tree-branch">
+            <ul role="none" className="page-tree-block-rows">
+              {part}
+            </ul>
+          </li>,
+        );
+      }
+    }
+
+    return all;
+  };
+
   const blocks = [
     ...items.slice(0, starts[0]?.at ?? items.length),
     ...starts.map((start, at) => (
       <li key={`block-${String(start.folder)}`} role="none" className="page-tree-block">
         <ul role="none" className="page-tree-block-rows">
-          {items.slice(start.at, starts[at + 1]?.at ?? items.length)}
+          {inBranches(start.at, starts[at + 1]?.at ?? items.length)}
         </ul>
       </li>
     )),
@@ -1455,9 +1495,10 @@ function Row({
 
   const style: CSSProperties = { paddingLeft: levelIndent(treeLevel(row)) };
 
-  // A top-level folder and the pages right in it stay at the top of the tree while it scrolls
-  // (docs/specs/page-tree-sections.md, revision 2)
-  if (row.kind === 'folder' ? row.level === 0 : row.level === 1) {
+  // A top-level folder, and a page right in it while its subpages show, stay at the top of the tree as it
+  // scrolls (docs/specs/page-tree-sections.md, revision 2). A page with nothing under it scrolls as any
+  // row: pinned, the next one slid over it and cut its name
+  if (row.kind === 'folder' ? row.level === 0 : row.level === 1 && row.fold === 'open') {
     classes.push('page-tree-pinned');
   }
 

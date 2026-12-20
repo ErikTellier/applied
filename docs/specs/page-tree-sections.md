@@ -125,3 +125,7 @@ As built:
 - **The line under the pinned page** uses a scroll-state container query (`stuck: top`): a browser
   without it shows no line, the rows still pinned.
 - `guideLines` (`page-tree-rows.ts`) gives each row its guides, in place of `branchLines`.
+- **Only an open page is pinned** (2026-12-20): a page with nothing under it, or folded, scrolls as any row.
+  Every page right in a folder was pinned, so each slid over the one before and cut its name. A page and its
+  subpages are in a branch of their own (`.page-tree-branch`), which takes the pinned page away with its last
+  subpage.
