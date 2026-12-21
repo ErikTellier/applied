@@ -108,13 +108,13 @@ fn the_page_s_inline_scripts_alone_are_allowed_by_their_hash() {
     let policy = content_policy(page);
 
     // sha256 of `window.a = 1;`, in base64
-    assert!(policy.contains(
-        "script-src 'self' 'unsafe-eval' 'sha256-ShPZs6SyOIfeOg7tsGkUC0BIIQiM/4HlSLumBwNEK6k=';"
-    ));
+    assert!(
+        policy.contains("script-src 'self' 'sha256-ShPZs6SyOIfeOg7tsGkUC0BIIQiM/4HlSLumBwNEK6k=';")
+    );
     assert_eq!(policy.matches("'sha256-").count(), 1);
     assert!(policy.starts_with("default-src 'self';"));
     assert!(policy.contains("object-src 'none'") && policy.contains("frame-ancestors 'none'"));
-    assert!(!policy.contains("unsafe-inline"));
+    assert!(!policy.contains("unsafe-inline") && !policy.contains("unsafe-eval"));
 }
 
 #[test]
