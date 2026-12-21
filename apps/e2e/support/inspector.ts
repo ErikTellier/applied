@@ -55,15 +55,6 @@ export async function pickColour(page: Page, label: string, entry: string): Prom
   await card.getByRole('button', { name: entry, exact: true }).click();
 }
 
-/**
- * showTab
- *
- * Args:    page; name: a tab's name, once the ribbon's
- * Purpose: nothing any more: the shell has no tabs, every setting is in the panel, the dock or a
- *          bar. Kept so a spec not yet moved still runs.
- */
-export const showTab: (page: Page, name: string) => Promise<void> = () => Promise.resolve();
-
 // The tools the ribbon named that the dock names otherwise: the Pencil is Draw, and the three
 // shapes are one block of the dock, the shape chosen in the tool's bar
 const DOCK_NAMES: Record<string, string> = { 'Pencil (P)': 'Draw (P)' };
@@ -91,15 +82,6 @@ export async function expectTool(page: Page, label: string): Promise<void> {
 
   await expect(dockTool(page, DOCK_NAMES[label] ?? label)).toHaveAttribute('aria-pressed', 'true');
 }
-
-/**
- * showWrapped
- *
- * Args:    page
- * Purpose: nothing any more: the panel shows every group, none hidden behind "…". Kept so a spec
- *          not yet moved still runs.
- */
-export const showWrapped: (page: Page) => Promise<void> = () => Promise.resolve();
 
 /**
  * hideWrapped

@@ -11,7 +11,7 @@ import type { Point, View, Viewport } from './camera.js';
 export const RULER_SIZE = 20;
 
 /** The least room between two numbers of a ruler, in CSS pixels. */
-export const LABEL_GAP = 64;
+const LABEL_GAP = 64;
 
 /** How near a guide, in CSS pixels, the pointer takes it. */
 export const GUIDE_REACH = 3;

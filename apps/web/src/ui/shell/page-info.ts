@@ -23,7 +23,7 @@ export interface PageFacts {
  * Usage:  one row of the page's facts: its label, its value as text, and for Links to the pages,
  * each to open.
  */
-export interface InfoRow {
+interface InfoRow {
   label: string;
   value: string;
   pages?: { id: number; title: string }[];

@@ -24,7 +24,7 @@ export function byId(lines: readonly Variable[]): Map<number, Variable> {
 }
 
 /** Whether a line is calculated by a formula, rather than given. */
-export const isFormula = (line: Variable): boolean => line.formula !== undefined;
+const isFormula = (line: Variable): boolean => line.formula !== undefined;
 
 /**
  * Depends
@@ -405,11 +405,11 @@ export function plotCurve(
 }
 
 /** A value's place across a plot. */
-export const xOf = (plot: Plot, x: number): number =>
+const xOf = (plot: Plot, x: number): number =>
   ((x - plot.first) / (plot.last - plot.first || 1)) * plot.width;
 
 /** A result's place down a plot. */
-export const yOf = (plot: Plot, y: number): number =>
+const yOf = (plot: Plot, y: number): number =>
   plot.pad + (1 - (y - plot.low) / (plot.high - plot.low || 1)) * (plot.height - 2 * plot.pad);
 
 /**
@@ -498,7 +498,7 @@ export function triedCases(
  * Usage:  a test of a page that does not hold, and why in words: "False", "False from n = 40",
  * "12 of 100 cases false", or the words of the fault that keeps it from being calculated.
  */
-export interface Failing {
+interface Failing {
   line: Variable;
   why: string;
 }

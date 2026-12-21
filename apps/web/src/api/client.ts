@@ -68,7 +68,7 @@ export interface PreviewPlace {
  * its last change, its state since (null once deleted), and an image's average colour
  * (docs/specs/images.md).
  */
-export interface LiveChange {
+interface LiveChange {
   id: number;
   seq: number;
   brick: BrickFields | null;
@@ -81,7 +81,7 @@ export interface LiveChange {
  * Usage:  an arrow changed after the last bake (docs/specs/arrows.md): its id, the number of its
  * last change, its fields since (null once deleted), its ends' bricks by id.
  */
-export interface LiveArrowChange {
+interface LiveArrowChange {
   id: number;
   seq: number;
   arrow: ArrowFields | null;
@@ -144,7 +144,7 @@ export interface BoardDescription {
  * Usage:  a whiteboard page's thumbnail, as the description lists it (docs/specs/page-thumbs.md):
  * its page's region, its revision and size. Served as an inside's thumbnail is (thumbUrl).
  */
-export interface PageThumb {
+interface PageThumb {
   region: number;
   rev: number;
   width: number;
@@ -377,7 +377,7 @@ export function chunkUrl(version: number, cx: number, cy: number, rev: number): 
   return `/v1/board/${String(version)}/chunks/${String(cx)}/${String(cy)}/${String(rev)}`;
 }
 
-export function arrowsUrl(version: number, rev: number): string {
+function arrowsUrl(version: number, rev: number): string {
   return `/v1/board/${String(version)}/arrows/${String(rev)}`;
 }
 
@@ -401,20 +401,6 @@ export async function fetchArrows(
   }
 
   return decodeArrowColumns(new Uint8Array(await response.arrayBuffer()));
-}
-
-export function thumbUrl(version: number, inside: number, rev: number): string {
-  return `/v1/board/${String(version)}/inside/${String(inside)}/${String(rev)}.png`;
-}
-
-/**
- * sharpUrl
- *
- * Args:    version: the board's; inside: a portal's inside; rev: its thumbnail's revision
- * Returns: the URL of the same thumbnail painted sharper, on demand (docs/specs/portal-zoom.md)
- */
-export function sharpUrl(version: number, inside: number, rev: number): string {
-  return `/v1/board/${String(version)}/inside/${String(inside)}/${String(rev)}-sharp.png`;
 }
 
 /**

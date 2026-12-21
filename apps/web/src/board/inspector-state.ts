@@ -583,7 +583,7 @@ function strokesLook(strokes: readonly BrickFields[]): {
  * Usage:  what the inspector card shows while the Pencil is on (docs/specs/pencil.md): the colour,
  * the width's index and the kind its next line takes.
  */
-export interface PencilInspectorState {
+interface PencilInspectorState {
   kind: 'pencil';
   color: number;
   width: number;

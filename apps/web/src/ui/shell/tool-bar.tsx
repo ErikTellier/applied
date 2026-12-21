@@ -41,7 +41,7 @@ const PageColours = lazy(() =>
  *
  * Usage:  a tool's setting chosen: the engine's setToolSetting.
  */
-export type SetToolSetting = <T extends SettingTool, K extends keyof ToolSettings[T]>(
+type SetToolSetting = <T extends SettingTool, K extends keyof ToolSettings[T]>(
   tool: T,
   key: K,
   value: ToolSettings[T][K],
@@ -202,7 +202,7 @@ const FRAME_ICONS: Record<FramePreset, string> = {
  * Returns: the blocks of the tool's bar, in order; none for a tool without settings
  * Purpose: the bar's content as data, which the bar draws and the tests read
  */
-export function toolBarBlocks(tool: Tool, settings: ToolSettings, set: SetToolSetting): Block[] {
+function toolBarBlocks(tool: Tool, settings: ToolSettings, set: SetToolSetting): Block[] {
   const icon = (d: string): ReactNode => <PathIcon d={d} size={16} width={1.7} />;
   const swatch = (color: number, wide = false): ReactNode => (
     <SwatchDot color={css(color)} wide={wide} />

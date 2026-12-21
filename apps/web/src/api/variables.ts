@@ -19,7 +19,7 @@ import {
 import { KEEPALIVE_MAX, withLocal, withPoints } from './typed-numbers.js';
 
 /** A variable's kind: a test is a formula that ends in true or false (docs/specs/formulas.md). */
-export type VariableKind = 'colour' | 'number' | 'textStyle' | 'test';
+type VariableKind = 'colour' | 'number' | 'textStyle' | 'test';
 
 /**
  * VariableStyle
@@ -169,23 +169,6 @@ const textsOf = (value: unknown): NonNullable<Variable['texts']> =>
       )
     : [];
 
-/** The fields a number variable is linked to, as the inspector names them. */
-export const NUMBER_FIELDS = [
-  'width',
-  'height',
-  'corners',
-  'gap',
-  'padding',
-  'borderWidth',
-  'textSize',
-] as const;
-
-/** A field a number variable is linked to. */
-export type NumberField = (typeof NUMBER_FIELDS)[number];
-
-/** The field a text style is linked to. */
-export const STYLE_FIELD = 'textStyle';
-
 /**
  * Link
  *
@@ -222,7 +205,7 @@ const isInteger = (value: unknown): value is number => Number.isInteger(value);
  * Args:    value: the description's `variables`, or an answer's
  * Returns: the variables it lists, one it cannot read left out; undefined from an API without them
  */
-export function parseVariables(value: unknown): Variable[] | undefined {
+function parseVariables(value: unknown): Variable[] | undefined {
   if (!Array.isArray(value)) {
     return undefined;
   }

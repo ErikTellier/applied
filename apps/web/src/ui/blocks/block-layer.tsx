@@ -49,7 +49,7 @@ import { SelectedBox } from './selected-box.js';
 import './blocks.css';
 
 /** What the layer uses of the engine (the engine itself fits). */
-export type BlockEngine = Pick<
+type BlockEngine = Pick<
   BoardEngine,
   'blocks' | 'editor' | 'view' | 'viewport' | 'play' | 'inspector'
 >;

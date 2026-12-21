@@ -31,13 +31,13 @@ export const HANDLE_OFFSET_PX = 24;
 export const HANDLE_SIZE_PX = 16;
 
 /** How near a handle's centre a press or the pointer meets it, in CSS pixels. */
-export const HANDLE_HIT_PX = 10;
+const HANDLE_HIT_PX = 10;
 
 /** How far from its brick the pointer keeps a hovered brick's handles, in CSS pixels. */
-export const HANDLE_KEEP_PX = 40;
+const HANDLE_KEEP_PX = 40;
 
 /** A brick smaller than this on the screen (its smaller side, CSS pixels) shows no handles. */
-export const HANDLE_MIN_SIDE_PX = 24;
+const HANDLE_MIN_SIDE_PX = 24;
 
 /** The gap between a brick and its copy along the side, in board units. */
 export const GAP = 80;
@@ -46,10 +46,10 @@ export const GAP = 80;
 export const STACK_GAP = 40;
 
 /** The places tried each way across the side: 0, +1, -1, … ±STACK_STEPS. */
-export const STACK_STEPS = 6;
+const STACK_STEPS = 6;
 
 /** The columns tried along the side before the first place is taken anyway. */
-export const STACK_COLUMNS = 3;
+const STACK_COLUMNS = 3;
 
 /** The four sides, in the order their handles are drawn and met. */
 export const SIDES: readonly number[] = [SIDE_N, SIDE_E, SIDE_S, SIDE_W];
@@ -91,7 +91,7 @@ const OUT_Y = [-1, 0, 1, 0];
  * Args:    side: SIDE_N, SIDE_E, SIDE_S or SIDE_W
  * Returns: the side facing it
  */
-export function opposite(side: number): number {
+function opposite(side: number): number {
   return (side + 2) % 4;
 }
 

@@ -110,7 +110,7 @@ export interface PalettePage {
 }
 
 /** How many pages, and texts of each group, the palette lists at most. */
-export const PALETTE_LIMIT = 8;
+const PALETTE_LIMIT = 8;
 
 /**
  * palettePagesMatch

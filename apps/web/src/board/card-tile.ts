@@ -29,8 +29,8 @@ export const TILE_RADIUS = 8;
 export const TILE_BORDER = 1.5;
 
 /** The name's least size in pixels on the screen, and on a card too low for two parts. */
-export const NAME_MIN_PX = 11.5;
-export const NAME_SMALL_PX = 10;
+const NAME_MIN_PX = 11.5;
+const NAME_SMALL_PX = 10;
 
 // The least size of the line at the bottom, and of its icon once alone, in pixels
 const TYPE_MIN_PX = 8;

@@ -31,7 +31,7 @@ const SAME = 1e-6;
  *   - at:   the lines, sorted, each once
  *   - ends: for each line, the ends of its bricks: [from, to, from, to, …]
  */
-export interface SnapAxis {
+interface SnapAxis {
   at: Float64Array;
   ends: number[][];
 }

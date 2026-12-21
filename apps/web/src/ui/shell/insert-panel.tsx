@@ -30,7 +30,7 @@ import { PrefabsTab, type PrefabsTabProps } from './prefabs-tab.js';
 import './insert-panel.css';
 
 /** The Insert mode's tabs, in their order. */
-export type InsertTab = 'icons' | 'logos' | 'cloud' | 'prefabs';
+type InsertTab = 'icons' | 'logos' | 'cloud' | 'prefabs';
 
 const ALL_TABS: readonly { id: InsertTab; title: string; placeholder: string }[] = [
   { id: 'icons', title: 'Icons', placeholder: 'Search icons' },
@@ -40,8 +40,8 @@ const ALL_TABS: readonly { id: InsertTab; title: string; placeholder: string }[]
 ];
 
 /** The icons a row of Lucide's grid holds, and a row of the logos' and cloud's tiles. */
-export const CELL_COLUMNS = 6;
-export const TILE_COLUMNS = 4;
+const CELL_COLUMNS = 6;
+const TILE_COLUMNS = 4;
 
 // A row's height (the button and the gap under it), a title's, in pixels; the grid's height until
 // it is measured (it takes what the inspector leaves it)
@@ -82,7 +82,7 @@ function rememberIcon(name: string): void {
  * Returns: the icon as its set draws it: Lucide's strokes in the text's colour, a logo's mark
  *          filled in its brand colour, a cloud icon's own picture
  */
-export function SetGlyph({ icon, size }: { icon: SetIcon; size: number }): ReactElement {
+function SetGlyph({ icon, size }: { icon: SetIcon; size: number }): ReactElement {
   const kind = kindOf(icon);
   const paths = icon.d === undefined ? [] : typeof icon.d === 'string' ? [icon.d] : icon.d;
 

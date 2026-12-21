@@ -127,7 +127,7 @@ export interface ChunkTextColors {
  * Returns: the text colours its instances do not hold, copied apart from its bytes; undefined for
  *          a chunk whose borders all follow their bricks' colour
  */
-export function chunkTextColors(chunk: Chunk): ChunkTextColors | undefined {
+function chunkTextColors(chunk: Chunk): ChunkTextColors | undefined {
   const { index } = chunk.strokeColors;
 
   if (index.length === 0) {
@@ -215,7 +215,7 @@ export interface ChunkIcons {
  * Args:    chunk: a decoded chunk
  * Returns: its icons, their names decoded; undefined for a chunk that holds none
  */
-export function chunkIcons(chunk: Chunk): ChunkIcons | undefined {
+function chunkIcons(chunk: Chunk): ChunkIcons | undefined {
   const bricks: number[] = [];
   const names: string[] = [];
 
@@ -284,7 +284,7 @@ export interface ChunkImages {
  * Args:    chunk: a decoded chunk
  * Returns: its images, copied apart from its bytes; undefined for a chunk that holds none
  */
-export function chunkImages(chunk: Chunk): ChunkImages | undefined {
+function chunkImages(chunk: Chunk): ChunkImages | undefined {
   const pictures = chunk.imageAverages.length;
 
   if (pictures === 0) {
@@ -315,7 +315,7 @@ export function chunkImages(chunk: Chunk): ChunkImages | undefined {
  * Purpose: built once a chunk is loaded, in its worker; the drawing order no longer follows the
  * ids (docs/specs/stacking-order.md)
  */
-export function indicesById(ids: Uint32Array): Uint32Array<ArrayBuffer> {
+function indicesById(ids: Uint32Array): Uint32Array<ArrayBuffer> {
   const indices = new Uint32Array(ids.length);
 
   for (let i = 0; i < ids.length; i++) {
@@ -646,7 +646,7 @@ export interface WorkerPort {
 }
 
 /** The workers decoding chunks side by side: four, as a game streams its world on a few cores. */
-export const CHUNK_WORKERS = 4;
+const CHUNK_WORKERS = 4;
 
 /**
  * ChunkLoader

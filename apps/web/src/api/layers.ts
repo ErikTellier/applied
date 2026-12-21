@@ -23,7 +23,7 @@ export interface BrickRow {
   absolute?: boolean;
 }
 
-export interface GroupRow {
+interface GroupRow {
   group: number;
   lead: number;
   holds: number;
@@ -33,7 +33,7 @@ export interface GroupRow {
   locked?: boolean;
 }
 
-export interface ArrowRow {
+interface ArrowRow {
   arrow: number;
   name?: string;
   text?: string;

@@ -92,7 +92,7 @@ export interface ContextMenuAt {
  * Usage:  an object of the context menu's "Select layer": its key, its kind (a brick's shape, or
  *         'arrow') and its label ('' for its kind's name).
  */
-export interface MenuLayer {
+interface MenuLayer {
   key: string;
   kind: number | 'arrow';
   label: string;

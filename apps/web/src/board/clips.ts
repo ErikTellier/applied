@@ -108,7 +108,7 @@ export function hiddenBy(clips: readonly ClipBox[]): boolean {
  * Args:    box: a frame's; look: its packed look
  * Returns: its corners' radius as it is drawn
  */
-export function clipRadius(
+function clipRadius(
   box: { x: number; y: number; width: number; height: number },
   look: number,
 ): number {

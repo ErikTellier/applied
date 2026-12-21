@@ -60,10 +60,10 @@ import {
 const LABEL_SELECTED = '#2563eb';
 
 /** From this height of size S on the screen, in pixels, the texts are HTML (about zoom 67 %). */
-export const HTML_TEXT_MIN_PX = 8;
+const HTML_TEXT_MIN_PX = 8;
 
 /** Below this height of size S, HTML texts go back to the GPU. */
-export const HTML_TEXT_OFF_PX = 7;
+const HTML_TEXT_OFF_PX = 7;
 
 /** The most texts on the screen for HTML texts to start. */
 export const MAX_HTML_TEXTS = 800;

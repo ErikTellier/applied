@@ -10,7 +10,7 @@ import { usePageDesign } from '../page-design.js';
 import { ColourPopover, named, paintCss, PAINT_ROWS, type ColourProps } from './controls.js';
 
 /** How many swatches a colour offers, the one that is none of them aside. */
-export const MOST_SWATCHES = 6;
+const MOST_SWATCHES = 6;
 
 // The theme's colours offered, the everyday ones first: the palettes' indexes
 const FILLS_OFFERED = [0, 4, 2, 3, 6, 7];

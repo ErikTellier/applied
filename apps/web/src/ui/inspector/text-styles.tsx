@@ -67,7 +67,7 @@ export function styleFace(style: PageTextStyle): { fontFamily: string; fontWeigh
  * Purpose: a text style is made where its looks are chosen, on a text, as a colour is made a
  *          variable from its row (docs/specs/variables-pages.md, use case 4)
  */
-export function useNewStyleEntry(state: InspectorState): MenuEntry | undefined {
+function useNewStyleEntry(state: InspectorState): MenuEntry | undefined {
   const design = usePageDesign();
   const actions = design.variables;
   const { textPx, lineHeight, fontFamily: family, fontWeight: weight } = state;

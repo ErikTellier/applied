@@ -53,7 +53,7 @@ import { MAX_BENDS, ROUTE_CURVED, ROUTE_STRAIGHT } from '@applied/contracts/arro
 
 /** A curve's point dropped within this many CSS pixels of the line between its neighbours is
  * removed (docs/specs/arrow-heads-and-curves.md, Key functionality 3). */
-export const POINT_MERGE_PX = 6;
+const POINT_MERGE_PX = 6;
 import {
   LABEL_GAP,
   arrowTarget,
@@ -112,7 +112,7 @@ import { fitBox, fitFreeText, textHeight, type Measure } from './text-layout.js'
 import { handleAt as connectHandleAt, keepsHandles, showsHandles } from './quick-connect.js';
 
 /** The most objects the menu's "Select layer" lists (docs/specs/variables-and-prefabs.md, item 4). */
-export const MAX_LAYERS_AT = 12;
+const MAX_LAYERS_AT = 12;
 
 // The longest label an object has in that list, in characters
 const LAYER_LABEL_MAX = 40;
@@ -121,23 +121,23 @@ const LAYER_LABEL_MAX = 40;
 export const DRAG_THRESHOLD_PX = 3;
 
 /** How far from a handle's centre, or a side's line, in screen pixels, it reacts. */
-export const HANDLE_REACH_PX = 4;
+const HANDLE_REACH_PX = 4;
 
 /** The rotation handle (docs/specs/rotation.md): its diameter, and how far above the frame's top
  * side its centre lies for several objects, in CSS pixels. */
 export const TURN_HANDLE_PX = 14;
-export const TURN_HANDLE_GAP_PX = 24;
+const TURN_HANDLE_GAP_PX = 24;
 
 /** For one object, how far above its top its centre lies, and its line's start: clear of the
  * quick-connect handle above it (docs/specs/quick-connect.md), 24 px above its top and 16 across. */
 export const TURN_HANDLE_ALONE_PX = 56;
-export const TURN_LINE_ALONE_PX = 34;
+const TURN_LINE_ALONE_PX = 34;
 
 /** How far from an arrow's line a click selects it, in CSS pixels (docs/specs/arrows.md). */
-export const ARROW_REACH_PX = 6;
+const ARROW_REACH_PX = 6;
 
 /** How near an arrow's end disc or segment pill a press grabs it, in CSS pixels. */
-export const GRIP_REACH_PX = 8;
+const GRIP_REACH_PX = 8;
 
 // An arrow selected at the start of a move: its fields, and whether each middle segment of its
 // route was vertical
@@ -244,8 +244,8 @@ export interface QuickConnector {
 export const FRAME_OFFSET_PX = 4;
 
 /** The units an arrow key moves the selection, and with Shift. */
-export const ARROW_STEP = 1;
-export const ARROW_STEP_SHIFT = 10;
+const ARROW_STEP = 1;
+const ARROW_STEP_SHIFT = 10;
 
 // The farthest a brick's corner may lie (the change's limits)
 
@@ -3242,7 +3242,7 @@ export class Selection {
  * Returns: the corner handle or the side of the frame drawn around it within HANDLE_REACH_PX of
  *          the pointer (a corner first), if any
  */
-export function handleOn(frame: Rect, input: PointerInput): Handle | undefined {
+function handleOn(frame: Rect, input: PointerInput): Handle | undefined {
   // The frame's edges on the screen, from the pointer
   const toScreenX = (x: number): number => input.screen.x + (x - input.board.x) * input.scale;
   const toScreenY = (y: number): number => input.screen.y + (y - input.board.y) * input.scale;
@@ -3330,7 +3330,7 @@ export function squared(
  *          text's own, or MIN_HAND_SIDE, so it can be caught again; one that is smaller already
  *          keeps its side rather than jump
  */
-export function handLeast(shape: number, start: Rect): number {
+function handLeast(shape: number, start: Rect): number {
   return shape === SHAPE_TEXT
     ? MIN_TEXT_SIDE
     : Math.max(MIN_SIDE, Math.min(MIN_HAND_SIDE, start.maxX - start.minX, start.maxY - start.minY));

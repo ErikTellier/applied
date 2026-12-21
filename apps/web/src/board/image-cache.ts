@@ -8,10 +8,10 @@
 import { apiAddress } from '../api/versions.js';
 
 /** The long side of each level, in pixels (the server's LEVEL_SIDES). */
-export const IMAGE_LEVEL_SIDES = [64, 256, 1024, 2048] as const;
+const IMAGE_LEVEL_SIDES = [64, 256, 1024, 2048] as const;
 
 /** The memory the textures may take, in bytes. */
-export const TEXTURE_BUDGET = 256 * 1024 * 1024;
+const TEXTURE_BUDGET = 256 * 1024 * 1024;
 
 /** The downloads run at once. */
 export const MAX_DOWNLOADS = 6;

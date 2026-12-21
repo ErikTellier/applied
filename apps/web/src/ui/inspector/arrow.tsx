@@ -38,7 +38,7 @@ import { BODY_SIZES, colourOf, type Edit } from './sections.js';
 import { Swatches } from './swatches.js';
 
 /** The routes, by value: their names and icons (docs/specs/arrow-heads-and-curves.md). */
-export const ROUTES = [
+const ROUTES = [
   { label: 'Elbow', value: ROUTE_ELBOW, icon: <ElbowIcon /> },
   { label: 'Straight', value: ROUTE_STRAIGHT, icon: <StraightIcon /> },
   { label: 'Curved', value: ROUTE_CURVED, icon: <CurvedIcon /> },

@@ -37,7 +37,7 @@ import { type Edit, type InspectorActions, TEXT_COLORS, BODY_SIZES, ALIGNS } fro
 import { eachOf, useEditEach } from './restyle.js';
 
 /** The text styles of the Text section's menu: the body, then the headings' sizes. */
-export const TEXT_STYLES = [
+const TEXT_STYLES = [
   { label: 'Body', code: 1 },
   { label: 'H3', code: 4 },
   { label: 'H2', code: 5 },

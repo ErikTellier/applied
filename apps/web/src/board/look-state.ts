@@ -100,7 +100,7 @@ export function cornersOf(
  * Args:    shape: a brick's
  * Returns: whether it may be flipped: a picture, an icon or a shape; not a note, a frame nor a text
  */
-export const isFlippable = (shape: number): boolean =>
+const isFlippable = (shape: number): boolean =>
   hasImageFill(shape) || shape === SHAPE_IMAGE || shape === SHAPE_ICON;
 
 /**

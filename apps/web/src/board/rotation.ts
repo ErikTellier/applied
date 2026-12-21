@@ -11,7 +11,7 @@ import type { Rect } from './rect.js';
 const TURN = 2 * Math.PI;
 
 /** The step of an angle with Shift held: 15°, a 24th of a turn. */
-export const ANGLE_SNAP = 1 / 24;
+const ANGLE_SNAP = 1 / 24;
 
 /**
  * Box

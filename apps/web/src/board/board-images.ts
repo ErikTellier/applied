@@ -54,14 +54,14 @@ import { stylesOf } from './style-table.js';
 /** The bytes of a picture's instance: its box, angle, rank, average colour, border, the slot of the
  * frame it is drawn within (clips.ts), then the part of the picture its box shows: its centre, and
  * its sides, below 0 when it is mirrored (docs/specs/inspector-looks.md, items 5 and 6). */
-export const IMAGE_INSTANCE_BYTES = 52;
+const IMAGE_INSTANCE_BYTES = 52;
 const IMAGE_FLOATS = IMAGE_INSTANCE_BYTES / 4;
 
 /** The pictures drawn with their texture at most, one draw each; the others in their colour. */
-export const MAX_TEXTURED = 400;
+const MAX_TEXTURED = 400;
 
 /** The smallest side on the screen, in device pixels, a picture is drawn with its texture at. */
-export const MIN_TEXTURED_PX = 12;
+const MIN_TEXTURED_PX = 12;
 
 // A chunk's instance: its floats
 const CHUNK_FLOATS = INSTANCE_BYTES / 4;
@@ -746,7 +746,7 @@ function sameWords(a: Uint32Array, b: Uint32Array, count: number): boolean {
  * Returns: its texture, decoded off the main thread (createImageBitmap), with mipmaps so a level
  *          drawn smaller than it is never shimmers; its size in bytes, mipmaps counted
  */
-export async function loadLevel(hash: string, level: number): Promise<Loaded<Texture>> {
+async function loadLevel(hash: string, level: number): Promise<Loaded<Texture>> {
   const response = await fetch(imageUrl(hash, level));
 
   if (!response.ok) {
@@ -764,7 +764,7 @@ export async function loadLevel(hash: string, level: number): Promise<Loaded<Tex
  * Args:    bitmap: a picture decoded, premultiplied
  * Returns: its texture, with mipmaps, and its size in bytes
  */
-export function textureOf(bitmap: ImageBitmap): Loaded<Texture> {
+function textureOf(bitmap: ImageBitmap): Loaded<Texture> {
   return {
     texture: new Texture({
       source: new ImageSource({

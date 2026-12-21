@@ -12,7 +12,7 @@ import { nameOf } from '../../board/lines.js';
  * Usage:  a function a formula may call, as the engine names it (crates/applied-formulas): the values it
  *         takes, whether the last one may come again, what it gives, and its names in Excel.
  */
-export interface Called {
+interface Called {
   name: string;
   values: readonly string[];
   more?: boolean;
@@ -38,7 +38,7 @@ const called = (
 });
 
 /** The functions, the most used first. */
-export const CALLED: readonly Called[] = [
+const CALLED: readonly Called[] = [
   called('sum', 'value; value; …', 'Adds them', ['somme']),
   called('average', 'value; value; …', 'Their mean', ['moyenne', 'mean', 'avg']),
   called('min', 'value; value; …', 'The smallest'),
