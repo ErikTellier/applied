@@ -133,6 +133,11 @@ pub fn set_typed(input: &str, names: &Names, place: &Place, comma: bool) -> Valu
 pub fn only_written(text: &str, names: &Names, place: &Place) -> bool {
     let read = bind_typed(text, names, place, false);
 
+    // "x -> x^2" is a function (docs/specs/plots-and-algebra.md, item 5): its arrow has a value
+    if matches!(&read, Ok(formula) if formula.is_function()) {
+        return false;
+    }
+
     // "isprime(n), n = 0..49" is a test over a range, whose letter it says
     if !matches!(&read, Ok(formula) if formula.over.is_some())
         && layout::has_no_value(text, names, place)

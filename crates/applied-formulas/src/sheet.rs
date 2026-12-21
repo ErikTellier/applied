@@ -12,7 +12,7 @@ use crate::fault::Fault;
 use crate::ids::{IdMap, IdSet};
 use crate::parse::Formula;
 use crate::unit::{Held, PLAIN, Unit};
-use crate::value::{Quantity, Shown, Value};
+use crate::value::{List, Quantity, Shown, Value};
 
 /// The steps one line may spend.
 pub const LINE_STEPS: u64 = 2_000_000;
@@ -23,6 +23,8 @@ pub const CHANGE_STEPS: u64 = 20_000_000;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Given {
     Value(Quantity),
+    /// A list kept on a variables page, its values given (docs/specs/plots-and-algebra.md, item 24).
+    List(List),
     /// A formula, settled, its lines by their ids.
     Formula(Formula),
     /// What was typed and could not be read.
@@ -355,6 +357,7 @@ impl Sheet {
     fn evaluate(&self, line: &Line, steps: &mut u64) -> Outcome {
         let value = match &line.given {
             Given::Value(quantity) => Value::Number(quantity.clone()),
+            Given::List(list) => Value::List(list.clone()),
             Given::Fault(fault) => return Err(fault.clone()),
             Given::Formula(formula) => {
                 let lines = Lines {
@@ -369,6 +372,27 @@ impl Sheet {
             (Some(chosen), Value::Number(quantity)) => {
                 in_chosen(quantity, chosen).map(Value::Number)
             }
+            // Numbers alone take the unit chosen, as a number alone does
+            (Some(chosen), Value::List(list))
+                if !list.tests
+                    && list.dims == PLAIN
+                    && list.hint.is_none()
+                    && chosen.dims != PLAIN =>
+            {
+                Ok(Value::List(List::of(
+                    &list.values,
+                    Some(&chosen.clone().into()),
+                )))
+            }
+            // A list in another unit than the one chosen says so, as a number does
+            (Some(chosen), Value::List(list))
+                if !list.loose && !list.tests && list.dims != chosen.dims && list.dims != PLAIN =>
+            {
+                Err(Fault::ChosenUnit {
+                    result: list.quantity(1.0).unit_words(),
+                    chosen: chosen.text(),
+                })
+            }
             (_, value) => Ok(value),
         }
     }
@@ -380,6 +404,7 @@ impl Sheet {
         match (&line.chosen, &line.given) {
             (Some(chosen), _) => Some(chosen.clone().into()),
             (None, Given::Value(quantity)) => quantity.hint.clone(),
+            (None, Given::List(list)) => list.hint.clone(),
             _ => None,
         }
     }

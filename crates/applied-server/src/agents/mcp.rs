@@ -85,7 +85,7 @@ pub struct Tool {
 /// TOOLS
 ///
 /// Usage:  every tool, in the order the list gives them: those that read, then those that write.
-pub const TOOLS: [Tool; 18] = [
+pub const TOOLS: [Tool; 19] = [
     Tool {
         name: "outline",
         title: "Project outline",
@@ -152,6 +152,23 @@ pub const TOOLS: [Tool; 18] = [
                     "to": { "type": "number", "description": "The most: a thousand times it by default." },
                 },
                 "required": ["line", "goal", "by"],
+                "additionalProperties": false,
+            })
+        },
+    },
+    Tool {
+        name: "calculate",
+        title: "Calculate",
+        description: "What a formula gives, as a line of a variables page would, without making the line: \"mean(Times)\", \"[k^2, k = 1..10]\", \"0..1 step 0.1\", \"f'(2)\". Names are the project's lines; a list gives its first values and its count. Changes nothing: set_variables keeps one.",
+        writes: false,
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "formula": { "type": "string", "maxLength": 1000 },
+                    "page": { "type": "string", "description": "The variables page whose lines are read by their short names; others by their whole names (\"Rotor.Times\")." },
+                },
+                "required": ["formula"],
                 "additionalProperties": false,
             })
         },
@@ -443,7 +460,7 @@ pub const TOOLS: [Tool; 18] = [
     Tool {
         name: "set_variables",
         title: "Set variables",
-        description: "Makes or changes the variables of one variables page, or deletes them by name. A colour (#RRGGBB, with an optional dark value for pages set to Dark), a number with its unit (\"10 nF\", 12), a formula that calculates one (\"(Vs - Vf) / If\", names of lines of any page), a test that ends in true or false (\"bend < L / 100\"), or a text style ({ font, textSize, lineHeight }). \"/\" puts a line in a section: \"Brand/Main\". Give one as \"$Name\" in edit_whiteboard and draw_diagram wherever a colour, a number or a style is taken: what uses it follows each change of it, on every page. Deleting one leaves its last value on what used it. read_variables lists the pages; create_page with kind variables makes one.",
+        description: "Makes or changes the variables of one variables page, or deletes them by name. A colour (#RRGGBB, with an optional dark value for pages set to Dark), a number with its unit (\"10 nF\", 12), a formula that calculates one (\"(Vs - Vf) / If\", names of lines of any page), a test that ends in true or false (\"bend < L / 100\"), a list (\"[12.1; 11.8; 12.6] s\", \"1..10\", \"[k^2, k = 1..10]\"), a function (name \"f\", formula \"x -> x^3 - 2x\", then \"f(2)\", \"f'(2)\"), or a text style ({ font, textSize, lineHeight }). \"/\" puts a line in a section: \"Brand/Main\". Give one as \"$Name\" in edit_whiteboard and draw_diagram wherever a colour, a number or a style is taken: what uses it follows each change of it, on every page. Deleting one leaves its last value on what used it. read_variables lists the pages; create_page with kind variables makes one.",
         writes: true,
         schema: || {
             json!({
@@ -1023,6 +1040,7 @@ fn run(connection: &Connection, name: &str, args: &Value, project: &str) -> Tool
             variables::with_variables(connection, name, args, board::edit_whiteboard)
         }),
         "find_value" => formulas::find_value_tool(connection, args),
+        "calculate" => formulas::calculate_tool(connection, args),
         "place_page_card" => board::place_page_card(connection, args),
         "set_page_style" => page_style::set_page_style(connection, args),
         "make_prefab" => prefab_tools::make_prefab_tool(connection, args),

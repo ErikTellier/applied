@@ -1,0 +1,391 @@
+# Plots, statistics and algebra: a rectangle that draws its formula
+
+- **Status:** Approved on 2026-12-21. Not built yet.
+- **Depends on:** the formulas (`formulas.md`) and their setting as maths (`formulas-for-people.md`), the
+  variables pages (`variables-pages.md`). All built. Step 8 depends on the database (a type is a table, a brick
+  is a row), whose spec is not written yet.
+- **Place in the plan:** the first of the three tracks chosen on 2026-12-21: formulas, then 2D CAD built on
+  them, with simplicity and the engine held as criteria of every step.
+- **Design:** the formula editor, https://claude.ai/artifact/JRhrBpFYvaGNyCD45sZSej: proposals B (typed inside
+  the formula), C (found by its name) and D (the answer offers the next step), chosen together on 2026-12-21;
+  A's line stays as the formula's text. The plots' look is still to be drawn (open question 8).
+
+## Objective
+
+The formulas calculate numbers and tests. They stop where a scientist, a teacher or an engineer starts
+needing them: a curve, a cloud of measures, a mean with its spread, a derivative, an equation solved for `x`.
+For those, people leave the board for a calculator, a spreadsheet's chart, Desmos or Wolfram Alpha, then paste
+a picture back, which is dead the moment it is pasted.
+
+Here **a formula may give a picture.** `= plot(sin(x), x = 0..2pi)` typed in a rectangle turns the rectangle
+into the curve, at its size, live: change what it reads and the curve follows. The same holds for a list of
+measures and its histogram, a regression through points, a surface turned with the mouse, and an exact
+answer: `derive(x^2 sin(x))` gives `2x sin(x) + x² cos(x)`, set as on paper.
+
+The aim is to go far: a Wolfram-like engine of exact maths and a Desmos-like plotter, both made of the
+board's own blocks, names and units, and drawn by the board's own engine so that they zoom, print in the
+previews and stay fluid among a million bricks.
+
+## Use cases
+
+1. **A curve in a rectangle:** a teacher draws a rectangle, types `= plot(a sin(b x), x = -pi..pi)`. The
+   rectangle shows the curve with its axes. `a` and `b` are not known, so two lines are made with sliders;
+   moving them moves the curve live.
+2. **Two functions and their meeting:** `f(x) = x^2 - 2` and `g(x) = 1 - x` are lines. `= plot(f, g, x = -3..3)`
+   draws both, each in its colour, with a legend. `= solve(f(x) = g(x), x)` answers `x = (-1 ± √13) / 2`, and
+   `= plot(f, g, points(solve(f(x) = g(x), x)))` marks the two points.
+3. **Measures and their spread:** a block "Times" holds `[12.1 s, 11.8 s, 12.6 s, 13.0 s, 12.2 s]`.
+   `= mean(Times)` is 12.34 s, `= stdev(Times)` 0.47 s, `= histogram(Times)` draws the bars and
+   `= boxplot(Times)` the box.
+4. **Points pointed on the board:** forty blocks of a factory each hold a throughput. Typing `= mean(` then
+   pressing the blocks one by one, or a frame that holds them, gives `mean([Press 1, Press 2, …])` or
+   `mean(values(Line A))`.
+5. **A regression:** two lists `Load` and `Stretch` give `= scatter(Load, Stretch, fit = linear)`, the cloud,
+   its line, its equation and its R². `= linfit(Load, Stretch)` gives the line as a function, which is used
+   elsewhere: `= linfit(Load, Stretch)(500 N)`.
+6. **A spiral, a heart, a circle:** `= plot((cos(t), sin(t)) * t, t = 0..6pi)`, `= polar(1 - sin(θ))`,
+   `= plot(x^2 + y^2 = 4)`, and `= plot(y < x^2, shade)` for a region.
+7. **A surface:** `= plot3d(sin(x) cos(y), x = -pi..pi, y = -pi..pi)` draws the surface in its rectangle;
+   dragging inside it turns it.
+8. **Exact answers:** `= simplify((x^2 - 1)/(x - 1))` is `x + 1`, `= integrate(x e^x, x)` is `(x - 1) eˣ`,
+   `= integrate(1/(1 + x^2), x = 0..1)` is `π/4` and `≈ 0.785`, `= limit(sin(x)/x, x -> 0)` is 1,
+   `= series(cos(x), x, 6)` is `1 - x²/2 + x⁴/24`, `= factor(x^3 - 8)` is `(x - 2)(x² + 2x + 4)`.
+9. **A function used twice:** "Drag" is `F(v) = 0.5 rho Cd A v^2`. `= F(30 m/s)` is a force, and
+   `= plot(F, v = 0..40 m/s)` draws it with its axes in m/s and N.
+10. **A table read by its columns** (step 8): the type "Machine" has a column `speed`. `= mean(Machine.speed)`,
+    `= bars(Machine.name, Machine.speed)`, `= count(Machine where speed > 100)`.
+11. **An agent** writes `plot` and `solve` formulas through its tools, reads back the exact answers, the
+    numbers of a plot (its range, its curves' extrema) and the errors.
+
+## Key functionality
+
+### What a value may be
+
+1. **A value is now one of:** a number (with its unit), a test, a **list**, a **function**, an **exact
+   expression** or a **plot**. Each is shown in its block in its own way: a list as `[12.1, 11.8, … 5 values] s`,
+   a function as its formula set, an expression set as on paper, a plot as its picture.
+2. **A list** is written `[a, b, c]`, or made by a range: `1..10`, `0..1 step 0.1`, or
+   `[k^2, k = 1..10]`, as the ranges of `formulas.md` (item 10) are. A list has one unit for all its items;
+   `[1 m, 2 s]` is refused in words. A list may hold tests (`[true, false]`), not lists of lists (matrices are
+   item 54).
+3. **Operations go item by item:** `Times * 2`, `Load / Area`, `sin(Angles)`. Two lists of different
+   lengths say so: "Load has 12 values and Area 11". `Times[1]` is the first item, `Times[-1]` the last,
+   `Times[2..4]` a slice. Counting starts at 1, as on paper and in Excel.
+4. **A function** is a line written `f(x) = …`, with one or more letters between brackets. Its letters are
+   its own: `x` in `f` does not read a line `x` of the page. It is called `f(2)`, `f(Times)` (item by item), or
+   handed whole: `plot(f)`, `derive(f)`. `f'` and `f''` are its derivatives. A function without a name is
+   written `x -> x^2`.
+5. **A function remembers its units:** `F(v) = 0.5 rho Cd A v^2` called with m/s gives newtons. Called with a
+   plain number, it calculates without units, as `formulas-for-people.md` does (item 28).
+
+### Plots
+
+6. **A block whose result is a plot shows it,** filling the block below its title. Typed in a rectangle, an
+   ellipse or a note, the shape keeps its outline and fill; the plot is drawn inside. Its size is the
+   block's: resizing the block redraws the plot at the new size, never stretched.
+7. **The formula is hidden by default** on a plot, as a chart rarely wants its code shown; the inspector's
+   switch of `formulas-for-people.md` (item 34) shows it above.
+8. **What is drawn, by function:**
+   - `plot(f, g, …, x = a..b)`: curves of one letter; `plot((x(t), y(t)), t = a..b)`: parametric;
+     `plot(x^2 + y^2 = 4)`: implicit; `plot(y < x^2)`: a region;
+   - `polar(r(θ), θ = a..b)`;
+   - `points(list of pairs)` and `points(xs, ys)`; `line(xs, ys)`;
+   - `scatter(xs, ys, fit = linear | poly(n) | exp | log | power)`;
+   - `bars(labels, values)`, `histogram(values, bins)`, `boxplot(list, list, …)`, `pie(labels, values)`;
+   - `plot3d(f(x, y), x = a..b, y = c..d)` and `plot3d((x(u,v), y(u,v), z(u,v)), u = …, v = …)`.
+9. **Pieces add up:** `plot(f, points(Data), line(Fit))` lays them on the same axes. A piece's options are
+   written after it: `plot(f, colour = red, dashed)`. The colours come from the page's palette, ink first.
+10. **The range may be left out:** `plot(sin(x))` chooses one (`-10..10`, or what fits the curve's features:
+    roots, extrema, poles), and says so in the axis.
+11. **Axes know their units:** a curve of `F(v)` over `v = 0..40 m/s` has its axes titled "v (m/s)" and
+    "F (N)". Two pieces whose units differ on an axis are refused, as volts less ohms are.
+12. **Features are found and marked when asked:** `plot(f, roots, extrema, intersections)` marks them; a
+    press on a mark shows its exact value when the algebra knows it (`x = √2`), else its number.
+13. **Unknown letters become sliders:** as in `formulas-for-people.md` (item "Letters not known yet"), the
+    letters a plot reads and nobody gives are made as lines at once, each with a slider. Moving a slider
+    redraws the plot live, at the frame's rate.
+14. **Inside a plot,** at rest the plot is a block like any other: pressed, it is selected; dragged, it moves.
+    A double click enters it, as a double click enters a text: the wheel then zooms its axes, a drag pans
+    them, hovering a curve reads its value under the pointer, and Escape leaves. The range shown is kept with
+    the block. "Reset the view" gives back the formula's range. A 3D plot entered turns under a drag.
+15. **A plot zoomed out** follows the board's rule for texts: drawn sharply near, simplified further (fewer
+    points, no labels), a tile of colour in the preview, never blank.
+
+### Statistics
+
+16. **Summaries:** `count sum mean median mode min max range var stdev quantile(list, p) iqr`,
+    `weighted mean(values, weights)`. `var` and `stdev` are the sample's (n − 1); `pvar` and `pstdev` the
+    population's. Each keeps the list's unit (var's is squared).
+17. **Two lists:** `cov corr` (Pearson), `spearman`, `linfit polyfit(xs, ys, n) expfit logfit powerfit`,
+    each fit giving a function and, beside it, its R² read as `R2(fit)`.
+18. **Ordering and choosing:** `sort`, `reverse`, `unique`, `filter(list, test)` (`filter(Times, t -> t < 12 s)`),
+    `map(list, function)`, `cumsum`, `diff`, `zip`.
+19. **Laws of chance:** `normal(μ, σ)`, `binomial(n, p)`, `poisson(λ)`, `uniform(a, b)`, `exponential(λ)`,
+    `student(ν)`, `chi2(ν)`. Each has `pdf`, `cdf` and `inverse`: `cdf(normal(0, 1), 1.96)` is 0.975. A law is a
+    value: `plot(pdf(normal(0, 1)))` draws its bell.
+20. **Tests of hypotheses** (step 7): `ttest(a, b)`, `ttest(a, μ)`, `chi2test(observed, expected)`,
+    `ztest`, each answering its statistic, its p-value and a sentence: "The means differ (p = 0.003)".
+21. **Chance drawn:** `sample(normal(0, 1), 100)` draws 100 values. Its seed is kept with the line, so the
+    board shows the same values each time it opens, and "Draw again" gives new ones.
+
+### Data from the board
+
+22. **A list in a formula** is typed: `[12.1, 11.8, 12.6] s`.
+23. **A list of blocks:** while typing inside `[ ]`, each press on a block adds its name, as one press does
+    today. Pressing a frame or a group writes `values(Line A)`: the numbers of the blocks it holds, in their
+    order on the board (top to bottom, left to right), and it follows when one is added or removed.
+24. **A list kept on a variables page** is one line whose value is a list; its row shows the first values,
+    the count and a small spark line. A double click opens it as a column to edit, one value a row; pasting
+    a column of numbers copied from a spreadsheet fills it (it is a paste of numbers, not an import of a file).
+25. **A table's column** (step 8): `Machine.speed` is the list of the speeds of the bricks of the type
+    Machine. `where` filters rows (`Machine where speed > 100`), `by` groups them
+    (`mean(Machine.speed by Machine.kind)` gives one mean per kind, drawn as bars by `bars`).
+
+### Algebra
+
+26. **Exact numbers:** a formula without decimals is calculated exactly. `1/3 + 1/6` is `1/2`, `sqrt(8)` is
+    `2√2`, `sin(pi/4)` is `√2/2`. The block shows the exact form and its value: `2√2 ≈ 2.828`. A decimal typed
+    makes the result a decimal, as on a calculator. The inspector chooses "Exact", "Decimal" or both.
+27. **Letters stay letters:** in an algebra function, a letter that no line gives is a symbol. It is not
+    made as a line, unlike item 13, since `solve(x^2 = 2, x)` is about `x` itself.
+28. **The functions:** `simplify expand factor collect(expr, x) together apart` (partial fractions),
+    `numerator denominator`, `substitute(expr, x = 2)`.
+29. **Calculus:** `derive(expr, x)` and `derive(expr, x, n)`, `integrate(expr, x)` and
+    `integrate(expr, x = a..b)`, `limit(expr, x -> a)` with `a+` and `a-` and `∞`, `series(expr, x, n)`
+    around 0 or `x = a`, `sum(expr, k = 1..∞)` when it has a closed form. The written signs of
+    `formulas-for-people.md` (item 33) now calculate: `d/dx (x^2)` is `2x`, `∫ x dx` is `x²/2`, and `lim`
+    likewise.
+30. **Equations:** `solve(equation, x)` gives every solution it can find exactly: polynomials up to degree 4,
+    rational, with roots, with trig (`sin(x) = 1/2` gives `x = π/6 + 2kπ, x = 5π/6 + 2kπ`), exp and log.
+    `solve([eq1, eq2], [x, y])` for systems, linear ones always. `nsolve` finds numbers when no exact form
+    exists, and says so. Inequalities: `solve(x^2 < 4, x)` is `-2 < x < 2`.
+31. **When the engine cannot,** it says so in words and gives what it has: "No closed form found. ≈ 0.6931
+    (calculated)". It never answers wrong to answer something.
+32. **Assumptions:** `assume(x > 0)` on a page lets `sqrt(x^2)` become `x`. Without it, `|x|`.
+33. **Complex numbers** (step 9): `i`, `sqrt(-1)`, `abs arg conj re im`, `solve(x^2 = -1, x)` gives `±i`.
+    Without step 9, it says "No real solution".
+
+### The editor
+
+Chosen on 2026-12-21 from the canvas's four proposals: B, C and D together. It settles question 1 of
+`formulas-for-people.md` (type on a line, or inside the formula set): inside.
+
+34. **Typed inside the formula** (B): the formula set is the field. A key makes a shape around what is
+    before the caret or after it: `/` a fraction, `^` a power, `_` an index, `sqrt` a root, `int` an
+    integral, `sum` a sum, `lim` a limit, `(` brackets as tall as they need. A shape's holes are small
+    empty boxes; Tab and Shift+Tab go from one to the next, the arrows move the caret through the drawing,
+    and the box being filled is outlined in blue. A formula with an empty box calculates nothing and says
+    "Waiting for one box".
+35. **A palette above the field,** in tabs: Basics, Calculus, Statistics, Plots, Matrices, Greek. Each tile is
+    the shape drawn; a press puts it at the caret, its first box ready. The palette folds to one line when
+    not wanted, and remembers it.
+36. **Found by its name** (C): a word typed that is no name of the page lists the shapes that answer it, drawn,
+    with a sentence and an example (`area` gives the integral between bounds and the plot with its area
+    shaded). The list is the names' list of `formulas.md` (item 20), with the shapes after the names.
+    Each shape has its words in English and French. The words find a shape: nothing is read from a
+    sentence, and Escape keeps the words as text.
+37. **The answer offers the next step** (D): under a result, buttons for what can be done with it, chosen by
+    its kind: a function gives Plot, Derive, Integrate, Roots, Series, Table of values; a list gives Mean,
+    Histogram, Box plot, Sort; an equation Solve; an expression Simplify, Expand, Factor. A press makes a
+    new block beside it, joined by an arrow, that reads the first by its name (`= derive(f, x)`).
+38. **The text of a formula** (A's line) is still there: "Show as text" in the inspector, Ctrl+Shift+E, and the
+    copy and paste of `formulas-for-people.md` (item 38). Typed there, the drawing follows as today.
+39. **A reader and the keyboard:** each box is reached by Tab and said in words ("numerator of the fraction,
+    empty"), as item 40 of `formulas-for-people.md` asks.
+
+### Errors and limits
+
+40. **Errors are in words, on the block,** as in `formulas.md` (item 39): "Times has 5 values and Weights 4",
+    "x is a function's letter here; to plot over it, write x = a..b", "No closed form found".
+41. **Budgets:** an algebra step and a plot have their own budgets, as a line has its steps. A plot sampled
+    past its budget draws what it has and says "Simplified: too many points". An algebra step past its budget
+    says "Too long to calculate exactly" and gives the number.
+42. **Nothing is ever guessed:** a fit with fewer points than its parameters, a histogram of three values, a
+    `ttest` of one value, say why they refuse.
+
+### The two modes
+
+Simplified shows the plots and the answers, and takes `= plot(...)` typed. The sliders' bounds, the plot's
+options in the inspector and the assumptions are set in Advanced. What was set there shows in both.
+
+### For the agents
+
+43. `set_variables`, `edit_whiteboard` and `draw_diagram` take the new formulas as they take any.
+44. `read_variables` gives a list's first values and count, an expression in its typed form and set as text,
+    a plot as a summary: its pieces, its range, each curve's roots and extrema found, never its points.
+45. A tool `calculate` answers a formula without writing anything, for an agent that checks an answer.
+
+## Technical requirements and design
+
+### One engine, still on the server
+
+- **The engine grows in `crates/applied-formulas`.** `value.rs`'s `Value` gains `List`, `Function`,
+  `Expr` (exact), `Law` and `Plot`. A list is a column of `f64` with one `Dims`, never a vector of values.
+- **Exact maths is a module of its own** (`crates/applied-formulas/src/exact/`): rationals of big integers,
+  roots kept as roots, expressions as trees with sorted children so that equal trees are equal, simplified
+  by rules applied until nothing changes. Derivation is by rules; integration by a table, substitution, parts,
+  partial fractions and the cases of Risch's method that cover rational and elementary functions met in a
+  first year of university. Solving: factors, then the formulas up to degree 4, then patterns of trig, exp
+  and log. Written in Rust, by us (open question 1); `num-bigint` (MIT) for the big integers.
+- **The server samples, the page draws.** A plot's value is its pieces as typed arrays: each curve a column
+  of `f32` pairs in the plot's own coordinates, split where it breaks (poles, gaps), sampled adaptively:
+  more points where it bends, about two per pixel of the block's width at its current size, capped. Implicit
+  curves by marching squares on a grid refined near the curve. A surface is a grid of heights and its normals.
+- **The page never calculates a plot.** It draws what the server sent. A slider moved sends trials, as
+  `POST /v1/variables/trial` does today, answered with the new points; the page keeps showing the last ones
+  until they come, so nothing flickers. A plot entered and zoomed asks for its new range the same way.
+- **Sending:** a plot's points go with its brick in the chunk, compressed, as the formula's layout does
+  (`formulas-for-people.md`, "Formulas set"). They are sent again only when they change.
+
+### The editor
+
+- **The formula's tree is the field's model.** The page keeps the tree of the formula being typed (shapes and
+  their boxes, the caret as a path in it) and turns each key into a change of the tree, then of its text. The
+  text goes to the server as today; the layout comes back with the trial that answers the key
+  (`formulas-for-people.md`, "Formulas set"), so one layout is still drawn everywhere.
+- **Between a key and the answer,** the page shows the boxes it already has, so typing never waits on the
+  network; a key typed before the answer is applied to the answer when it comes.
+- **The shapes and their words** are one table shared by the palette, the search by name and the agents'
+  help, kept with the engine's list of functions so that none is offered that the engine does not know.
+- **The next steps** are chosen by the server from the result's kind, and come with it.
+
+### Drawing
+
+- **Plots are drawn by the board's engine,** in PixiJS, not by a chart library: a library draws in HTML or
+  its own canvas, which would vanish when zoomed out to the GPU's texts, miss the previews, and stack above
+  the bricks. The same three painters as the formulas set: HTML for the axes' texts near, the GPU's letters
+  further, the server's thumbnails.
+- **Curves** are lines of the board's line renderer, one mesh per plot, built once per new set of points.
+  Bars, boxes and regions are meshes of triangles. Nothing is built per frame; a frame that moves the view
+  only moves a transform.
+- **3D:** one mesh per surface, drawn with a shader of its own (light, a colour by height) into a texture of
+  the block's size, with a depth buffer of its own, then drawn as an image among the bricks. It is drawn
+  again only when the surface or its turn changes. The board's WebGL 2 context draws it; no second canvas.
+- **The preview tiles** draw a plot as the server's thumbnail does.
+
+### Storing
+
+- A plot keeps its view (the range entered, a 3D turn) in the brick's formula record, beside the formula.
+- A list on a variables page is kept as its line's value, encoded as the bytes of its column.
+- A drawn sample keeps its seed with its line.
+- Plots' points are not stored: they are calculated again when the board opens, and kept in memory.
+
+### Performance, to be measured
+
+- A plot of one curve answered in under 20 ms at 800 px, a slider's move redrawn at the frame's rate.
+- A board of 1 000 plots pans and zooms at the bench's figures (16.7 ms median frame, under 1 % dropped).
+- 100 000 bricks and 200 plots open in the time the bench gives a board of 100 000 bricks, plus 10 %.
+- Bytes: a plot's chunk under 16 kB compressed for one curve at its usual size.
+- New bench scenarios: `plots-pan` (1 000 plots), `plot-slider` (one slider dragged for 5 s).
+
+## Steps
+
+Each step is merged on its own, with its tests, its gallery sheet and its figures.
+
+1. **Lists and functions:** the new values, ranges, item by item operations, `f(x) = …`, `x -> …`, `f'`
+   (numeric until step 6), the summaries of item 16, lists on a variables page and from blocks (items 22 to 24).
+2. **The editor:** typing inside the formula, the palette, the shapes found by their name, the next steps
+   under a result (items 34 to 39), on the formulas that exist and on step 1's.
+3. **Plots of curves:** `plot` of one letter, sampled by the server, drawn by PixiJS; axes with units; the
+   sliders; entering a plot; the preview and the thumbnails.
+4. **Statistics drawn:** `points scatter line bars histogram boxplot pie`, the fits, the laws of chance and
+   their `pdf cdf inverse`, `sample`.
+5. **Parametric, polar, implicit, regions,** and the marks of item 12 (numeric until step 6).
+6. **Exact maths:** exact numbers, the algebra and calculus functions, `solve`, the written signs that now
+   calculate, assumptions; the marks of plots made exact.
+7. **3D and tests of hypotheses.**
+8. **Tables' columns,** once the database is built: `Type.column`, `where`, `by`.
+9. **Complex numbers and matrices** (open question 6).
+
+## Tests and benchmark
+
+- The engine: each function by its rules and its refusals; exact answers checked against a table of known
+  ones (derivatives, integrals checked by deriving the answer back, solutions by substituting them); a
+  thousand random expressions simplified then checked equal in value at random points; stats checked against
+  reference values to 1e-12.
+- The server: a plot's points for known curves (a circle's points on the circle, a pole split), its budget.
+- e2e: typing `= plot(...)` in a rectangle shows the curve; a slider moves it; a double click enters it and the
+  wheel zooms its axes; the plot survives zooming out and shows in the preview.
+- Gallery: a sheet "Plots and algebra", one sample per kind of plot and per family of functions.
+- Bench: `plots-pan`, `plot-slider`, and the existing scenarios held to their baseline.
+
+## Acceptance criteria
+
+1. Every use case above works as written, in the app, on the gallery's sheet.
+2. Typing `= plot(sin(x))` in a rectangle shows the curve in under a second, with nothing else to set.
+3. A beginner given the board and the sentence "draw the curve of x squared" does it without help (the
+   simplicity criterion of the plan).
+4. No answer is wrong: an exact answer checks back (a derivative of the integral, a solution substituted);
+   when the engine cannot, it says so.
+5. The bench's figures hold, with the new scenarios at the figures of "Performance".
+
+## Out of scope
+
+- **Words instead of formulas,** as Wolfram Alpha reads "plot sin x from 0 to 2 pi": refused on 2026-12-21.
+  The list of functions and its proposals while typing guide instead.
+- **Importing files** (CSV, Excel): still refused (2026-12-13). Pasting a column of numbers is a paste.
+- **Animation over time** (a slider that plays by itself): the time simulation's spec.
+- **Differential equations, Fourier transforms, number theory beyond `isprime`, proofs.**
+- **A chart's every option** (logarithmic axes are in; secondary axes, annotations by hand on a plot are not).
+
+## Open questions
+
+Each has a recommended answer, taken unless the user says otherwise.
+
+1. **Write the exact maths ourselves, or take an engine?** Symbolica is the strongest in Rust but needs a paid
+   licence for a product. SymPy is in Python: 50 MB more in the desktop app and a second language on the
+   server. Ours costs time, and covers what is met up to a first year of university. **Recommended:** ours,
+   in Rust, with the checks of "Tests" to keep it honest.
+2. **Does `plot` hide the formula by default?** **Recommended:** yes (item 7); the switch shows it.
+3. **Sampled on the server, or the engine in the page too** (compiled to WebAssembly) so that a slider never
+   waits for the network? On the desktop app the server is local, so a trial answers in a few ms.
+   **Recommended:** the server alone, measured by `plot-slider`; WebAssembly only if it fails its figure.
+4. **Exact by default?** `1/3` shows `1/3 ≈ 0.333`. Engineers may find it noisy. **Recommended:** exact when
+   no decimal is typed, as item 26, with the inspector's choice.
+5. **Counting from 1** in `Times[1]`? **Recommended:** yes, as on paper and in Excel.
+6. **Complex numbers and matrices in this spec** (step 9), or a spec of their own? **Recommended:** step 9
+   here for complex numbers, a spec of its own for matrices and linear algebra, which also serve the CAD.
+7. **The sample standard deviation** (n − 1) as `stdev`, as Excel's `STDEV`? **Recommended:** yes.
+8. **Design:** the plot's look (axes, grid, legend, colours, the entered state, the slider lines) is drawn
+   as artboards in the P1 design before step 3. **Recommended:** yes, before step 3 only; steps 1 and 2 show lists
+   and functions in the existing block.
+
+## Validation
+
+Approved by the user on 2026-12-21, with the recommended answers to the open questions and the editor
+B + C + D.
+
+## As built
+
+### Step 1: lists and functions
+
+Built as written, with these differences:
+
+- **Storing a list (Technical requirements, "Storing"):** a list given on a variables page is kept as its
+  line's formula, `[12.1, 11.8, 12.6] s`, not as the bytes of its column. This needs no new column and no new
+  path through undo, copies, cases and the agents, which all carry formulas already. A formula that is numbers
+  alone may be up to 2 000 000 characters (the 100 000 values of a list), every other formula stays at
+  1 000. The `variable` table is rebuilt to allow it (`20270224000000_lists.sql`). A list of 2 000 values
+  saves and calculates as one line (`tests/lists.rs`). If lists of 100 000 values grow common, the bytes of
+  the column remain the way to go.
+- **Shown values (item 1):** a list shows its first three values, then the count:
+  `[12.1, 11.8, 12.6, … 5 values] s`. A list of four values or fewer shows them all.
+- **A list in a list (item 2)** is spread in it: `[values(Line A), 12 s]` is one column. Lists of lists stay
+  refused where they would make a matrix: a list made by `[f(k), k = …]` whose `f(k)` is a list.
+- **Function letters (item 4):** in a formula typed, `name(…)` calls a line only when that line is a function
+  (`f(x) = …` or `x -> …`). Otherwise the bracket still multiplies, as before (`k(2 + 1)` is `k * (2 + 1)`).
+  A function's body reads the page's lines when it is made; its line follows them when they change.
+  A function made inside a sum or a list (`sum(x -> …, k = 1..3)`) cannot read that sum's letter yet.
+- **`f'` (item 4)** is calculated in numbers by central differences, up to `f''''`. Its unit is the
+  function's over its letter's: `F'(30 m/s)` of a drag force is in kg/s.
+- **`values(Frame)` (item 23):** a frame's numbers come in their order on the board, top to bottom then left
+  to right (the bricks' `y`, then `x`). `sum(Frame)` and the others read them in the same order.
+- **The column editor (item 24)** opens on a list of numbers alone, with its unit beside it. Ctrl+Enter or
+  leaving it keeps it, Escape gives it up. A column pasted on a list's or a given value's cell of the grid
+  fills it too. A calculated list (`Times * 2`) shows its result and its spark line, and is edited as a
+  formula.
+- **The agents (items 43 to 45):** `read_variables`, and the blocks of `read_whiteboard`, give `list:
+{ count, values, tests }`, up to its first 200 values, and `function: { letters, order }`. The `calculate`
+  tool answers `{ result | error, list?, function? }` and writes nothing.
+- **Not in step 1:** the proposals of the editor for the new summaries (`stdev`, `quantile`, …). They are
+  typed and read, but proposed only from step 2, the editor's step.

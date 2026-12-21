@@ -236,3 +236,72 @@ fn an_agent_writes_a_formula_only_written_and_sees_each_as_it_was_read() {
         assert!(darcy.get("result").is_none() && darcy.get("error").is_none());
     });
 }
+
+// docs/specs/plots-and-algebra.md, items 43 to 45: an agent writes a list and a function, reads them back,
+// and calculates on them without making a line
+#[test]
+fn an_agent_writes_lists_and_functions_and_calculates_on_them() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let mode = send_json(&app, "PUT", "/v1/agents", &json!({ "mode": "write" })).await;
+        assert!(mode.status.is_success(), "{:?}", mode.json());
+        let page = ok(
+            &app,
+            "create_page",
+            json!({ "title": "Laps", "kind": "variables" }),
+        )
+        .await["page"]
+            .clone();
+        let page = page.get("id").cloned().unwrap_or(page);
+        ok(
+            &app,
+            "set_variables",
+            json!({ "page": page, "variables": [
+                { "name": "Times", "formula": "[12.1; 11.8; 12.6; 13.0; 12.2] s" },
+                { "name": "f", "formula": "x -> x^3 - 2x" },
+            ] }),
+        )
+        .await;
+
+        let read = ok(&app, "read_variables", json!({})).await;
+        let times = read["variables"]
+            .as_array()
+            .expect("variables")
+            .iter()
+            .find(|one| one["name"] == "Times")
+            .expect("Times")
+            .clone();
+        assert_eq!(times["list"]["count"], 5, "{times}");
+        assert_eq!(times["list"]["values"][0], 12.1, "{times}");
+
+        let mean = ok(
+            &app,
+            "calculate",
+            json!({ "formula": "mean(Times)", "page": "Laps" }),
+        )
+        .await;
+        assert_eq!(mean["result"], "12.34 s", "{mean}");
+        let slope = ok(
+            &app,
+            "calculate",
+            json!({ "formula": "f'(2)", "page": "Laps" }),
+        )
+        .await;
+        assert_eq!(slope["result"], "10", "{slope}");
+        let squares = ok(&app, "calculate", json!({ "formula": "[k^2, k = 1..10]" })).await;
+        assert_eq!(squares["list"]["count"], 10, "{squares}");
+        let wrong = ok(
+            &app,
+            "calculate",
+            json!({ "formula": "Times + [1; 2]", "page": "Laps" }),
+        )
+        .await;
+        assert!(
+            wrong["error"]
+                .as_str()
+                .is_some_and(|words| words.contains("5 values")),
+            "{wrong}"
+        );
+    });
+}

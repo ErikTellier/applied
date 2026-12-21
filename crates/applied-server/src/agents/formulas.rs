@@ -586,6 +586,8 @@ fn said(line: &Value) -> Value {
         ("error", "error"),
         ("range", "range"),
         ("worst", "worst"),
+        ("list", "list"),
+        ("function", "function"),
     ] {
         if let Some(told) = line["result"].get(from) {
             said[to] = told.clone();
@@ -701,4 +703,45 @@ pub fn find_value_tool(connection: &Connection, args: &Value) -> ToolResult {
     }
 
     crate::cases::find_value(&engine, &body).map_err(ToolError)
+}
+
+/// calculate_tool
+///
+/// Args:    connection; args: `{ formula, page? }`: a formula as a person types it ("mean(Times)",
+///          "[k^2, k = 1..10]", "f'(2)"), reading the lines of the page named, or of any page by their whole
+///          names ("Rotor.Times")
+/// Returns: `{ result? | error?, list?, function? }`: what it gives, as a line would, a list's first values and
+///          its count; nothing is changed
+/// Purpose: an agent works a number out on the project's lines without making a line for it
+///          (docs/specs/plots-and-algebra.md, item 45)
+pub fn calculate_tool(connection: &Connection, args: &Value) -> ToolResult {
+    let Some(formula) = args.get("formula").and_then(Value::as_str) else {
+        return refuse("formula: needed");
+    };
+    let page = args.get("page").and_then(Value::as_str).unwrap_or("");
+    let engine = Engine::load(connection)?;
+    let input = format!("= {}", formula.trim().trim_start_matches('='));
+    let lines = [json!({ "id": -1, "input": input, "page": page })];
+    let holds = |group, line| crate::boxes::held(connection, group, line).unwrap_or_default();
+    let tried = engine
+        .trial(&lines, &std::collections::HashSet::new(), &holds)
+        .map_err(ToolError)?;
+    let results: Value = serde_json::from_str(&tried.results)
+        .map_err(|error| ToolError(format!("results: {error}")))?;
+    let result = &results["-1"];
+    let mut said = json!({ "formula": formula });
+
+    for (from, to) in [
+        ("text", "result"),
+        ("error", "error"),
+        ("range", "range"),
+        ("list", "list"),
+        ("function", "function"),
+    ] {
+        if let Some(told) = result.get(from) {
+            said[to] = told.clone();
+        }
+    }
+
+    Ok(said)
 }

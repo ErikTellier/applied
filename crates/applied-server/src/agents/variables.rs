@@ -70,11 +70,15 @@ pub fn read_variables_tool(connection: &Connection) -> ToolResult {
                     let result = engine.result(variable.id);
                     let written = result.get("written").is_some();
 
+                    // A list's first values and its count, a function's letters
+                    // (docs/specs/plots-and-algebra.md, item 43)
                     for (from, to) in [
                         ("text", "result"),
                         ("error", "error"),
                         ("range", "range"),
                         ("worst", "worst"),
+                        ("list", "list"),
+                        ("function", "function"),
                     ] {
                         if !written && let Some(told) = result.get(from) {
                             record.insert(to.into(), told.clone());

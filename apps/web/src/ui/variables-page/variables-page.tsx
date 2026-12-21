@@ -89,6 +89,8 @@ import { usePagePointing, type PagePointing } from './page-pointing.js';
 import { choicesOf, type Choice } from './proposals.js';
 import { UnitField } from './unit-field.js';
 import { LineInspector, type LineInspectorProps } from './line-inspector.js';
+import { literalList, listInput, pastedColumn } from './list-column.js';
+import { ListEditor, ListValue, Spark } from './list-view.js';
 import { PageCheck } from './page-check.js';
 import { MoveToIcon, PlaceIcon, SectionPrefabs } from './section-prefabs.js';
 import './variables-page.css';
@@ -279,6 +281,8 @@ export function VariablesPage({
   );
 
   const [cursor, setCursor] = useState<Cursor>(() => ({ row: takeAsked(rows), column: 1 }));
+  // The list being edited as a column, by its line (docs/specs/plots-and-algebra.md, item 24)
+  const [listEdited, setListEdited] = useState<number | undefined>(undefined);
   const [anchor, setAnchor] = useState<number | undefined>(undefined);
   const [editing, setEditing] = useState<Editing | undefined>(undefined);
   // The same at once: Enter keeps a cell, then its field is left as it goes, which keeps nothing again
@@ -590,6 +594,12 @@ export function VariablesPage({
       return;
     }
 
+    // A list of numbers opens as a column, one value a row; a key typed over it starts a formula
+    if (column === 'value' && typed === undefined && literalList(fieldOf(line))) {
+      setListEdited(line.id);
+      return;
+    }
+
     const text =
       column === 'name'
         ? nameOf(line)
@@ -843,6 +853,23 @@ export function VariablesPage({
 
   const onPaste = (event: ClipboardEvent<HTMLDivElement>): void => {
     if (editing) {
+      return;
+    }
+
+    // A column of numbers pasted on a list, or on a value given, fills it as a list
+    const onLine = rows[cursor.row]?.line;
+    const column = pastedColumn(event.clipboardData.getData('text/plain'));
+
+    if (
+      column &&
+      onLine &&
+      columns[cursor.column] === 'value' &&
+      onLine.kind === 'number' &&
+      (onLine.formula === undefined || literalList(fieldOf(onLine)))
+    ) {
+      event.preventDefault();
+      const unit = literalList(fieldOf(onLine))?.unit ?? onLine.unit ?? '';
+      void save({ lines: [{ id: onLine.id, input: listInput({ values: column, unit }) }] });
       return;
     }
 
@@ -1567,7 +1594,26 @@ export function VariablesPage({
                                     <GripIcon />
                                   </span>
                                 )}
-                                {edit ? (
+                                {listEdited === line.id && column === 'value' ? (
+                                  <ListEditor
+                                    column={literalList(fieldOf(line)) ?? { values: [], unit: '' }}
+                                    label={`${columnWords(column, cases)} of ${nameOf(line)}`}
+                                    onDone={(input) => {
+                                      setListEdited(undefined);
+                                      focusGrid();
+
+                                      if (
+                                        input !== undefined &&
+                                        input !==
+                                          listInput(
+                                            literalList(fieldOf(line)) ?? { values: [], unit: '' },
+                                          )
+                                      ) {
+                                        void save({ lines: [{ id: line.id, input }], fill: true });
+                                      }
+                                    }}
+                                  />
+                                ) : edit ? (
                                   <span className="vp-edited">
                                     <FormulaField
                                       value={edit.text}
@@ -2018,7 +2064,12 @@ function CellView({
     case 'name':
       return (
         <>
-          <span className="vp-name-text">{nameOf(line)}</span>
+          <span className="vp-name-text">
+            {nameOf(line)}
+            {result?.function && (
+              <span className="vp-letters">({result.function.letters.join(', ')})</span>
+            )}
+          </span>
           {withCases && line.formula !== undefined && (
             <FormulaText formula={formulaOf(line)} set={set} />
           )}
@@ -2119,6 +2170,12 @@ function ValueView({
     );
   }
 
+  const listed = line.formula === undefined ? undefined : literalList(formulaOf(line));
+
+  if (listed) {
+    return <ListValue column={listed} />;
+  }
+
   if (line.formula !== undefined) {
     return <FormulaText formula={`= ${formulaOf(line)}`} set={set} />;
   }
@@ -2196,9 +2253,22 @@ function ResultWords({
     );
   }
 
-  // A given value is its own result: nothing more to read, unless a formula is being typed over it
-  if (line.formula === undefined && !tried) {
+  // A given value is its own result: nothing more to read, unless a formula is being typed over it; a list
+  // given shows itself too
+  if ((line.formula === undefined || literalList(formulaOf(line))) && !tried) {
     return null;
+  }
+
+  if (result.list) {
+    const numbers = result.list.values.filter(
+      (value): value is number => typeof value === 'number',
+    );
+    return (
+      <>
+        <strong className="vp-result">{result.text}</strong>
+        <Spark values={numbers} />
+      </>
+    );
   }
 
   const range = rangeWords(result);
