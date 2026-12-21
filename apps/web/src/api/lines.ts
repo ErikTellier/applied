@@ -51,6 +51,10 @@ export interface LineResult {
   /** A value nobody has filled yet; and those a formula waits for, by their lines. */
   empty?: boolean;
   fill?: number[];
+  /** A list's first values (numbers in the unit it is shown in, or tests) and how many it has. */
+  list?: { count: number; values: (number | boolean)[]; tests: boolean };
+  /** A function's letters, and how many times it was derived (f' is 1). */
+  function?: { letters: string[]; order: number };
 }
 
 /** A part of a formula set, and where it is in what is typed (LineResult.spots). */
@@ -239,6 +243,28 @@ export function parseResult(value: unknown): LineResult | undefined {
 
   if (Array.isArray(at) && at.length === 2 && isInteger(at[0]) && isInteger(at[1])) {
     result.at = [at[0], at[1]];
+  }
+
+  // A list's first values and its count, a function's letters (docs/specs/plots-and-algebra.md, item 24)
+  const list = value['list'];
+
+  if (isRecord(list) && isInteger(list['count']) && Array.isArray(list['values'])) {
+    result.list = {
+      count: list['count'],
+      values: list['values'].filter(
+        (one): one is number | boolean => typeof one === 'number' || typeof one === 'boolean',
+      ),
+      tests: list['tests'] === true,
+    };
+  }
+
+  const called = value['function'];
+
+  if (isRecord(called) && Array.isArray(called['letters']) && isInteger(called['order'])) {
+    result.function = {
+      letters: called['letters'].filter((letter) => typeof letter === 'string'),
+      order: called['order'],
+    };
   }
 
   return result;

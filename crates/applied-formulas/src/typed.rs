@@ -122,7 +122,10 @@ const ALIASES: &[(&str, Called)] = &[
     ("sierreur", Called::Func(Func::IfError)),
     ("signe", Called::Func(Func::Sign)),
     ("somme", Called::Sum),
+    ("stddev", Called::Func(Func::Stdev)),
     ("sum", Called::Sum),
+    ("variance", Called::Func(Func::Var)),
+    ("wmean", Called::Func(Func::WeightedMean)),
 ];
 
 // The Greek letters by their names, which are one letter each on paper
@@ -236,10 +239,20 @@ fn surprise_in(node: &Node) -> Option<String> {
 
     own.or_else(|| match node {
         Node::Number { .. } | Node::Ref(_) => None,
-        Node::Neg(inner) | Node::Not(inner) => surprise_in(inner),
-        Node::Binary(_, left, right) => surprise_in(left).or_else(|| surprise_in(right)),
-        Node::Call(_, args) => args.iter().find_map(surprise_in),
-        Node::Sum { body, .. } => surprise_in(body),
+        Node::Neg(inner) | Node::Not(inner) | Node::Prime(inner, _) => surprise_in(inner),
+        Node::Binary(_, left, right) | Node::Index(left, right) => {
+            surprise_in(left).or_else(|| surprise_in(right))
+        }
+        Node::Call(_, args) | Node::List { items: args, .. } => args.iter().find_map(surprise_in),
+        Node::Apply(callee, args) => {
+            surprise_in(callee).or_else(|| args.iter().find_map(surprise_in))
+        }
+        Node::Sum { body, .. } | Node::Build { body, .. } | Node::Lambda { body, .. } => {
+            surprise_in(body)
+        }
+        Node::Span { from, to, step } => surprise_in(from)
+            .or_else(|| surprise_in(to))
+            .or_else(|| step.as_deref().and_then(surprise_in)),
     })
 }
 
@@ -253,8 +266,16 @@ struct Run {
 
 impl Reader<'_> {
     fn knows(&self, parts: &[String]) -> bool {
+        matches!(parts, [one] if self.own.contains(one))
+            || self
+                .typed
+                .is_some_and(|typed| typed.names.knows(parts, typed.here))
+    }
+
+    /// Whether a name is that of a line whose value is a function, which a bracket right after calls.
+    pub(crate) fn is_function(&self, parts: &[String]) -> bool {
         self.typed
-            .is_some_and(|typed| typed.names.knows(parts, typed.here))
+            .is_some_and(|typed| typed.names.is_function(parts, typed.here))
     }
 
     /// Whether the words AND, OR and NOT are the operations: typed in capitals, with no line named so.
@@ -286,6 +307,15 @@ impl Reader<'_> {
             end = last;
         }
 
+        // weighted mean(values; weights): the one function of two words
+        if plain(&name) == "weighted"
+            && let (Token::Word(second), _, last) = token(self.chars, end)
+            && plain(&second) == "mean"
+        {
+            name = "weighted mean".to_owned();
+            end = last;
+        }
+
         let (Token::Sign('('), open, _) = token(self.chars, end) else {
             return None;
         };
@@ -308,8 +338,11 @@ impl Reader<'_> {
         self.typed.is_some()
             && match self.peek().0 {
                 Token::Word(word) => {
-                    word != "per" && (!self.operation(&word) || self.called_at(self.at).is_some())
+                    word != "per"
+                        && !self.is_step(&word)
+                        && (!self.operation(&word) || self.called_at(self.at).is_some())
                 }
+                Token::Sign('[') => !self.follows_closely(),
                 Token::Quoted(_)
                 | Token::Id(_)
                 | Token::Group(_)
@@ -498,7 +531,7 @@ impl Reader<'_> {
                     parts.push(name);
                     opens = false;
                 }
-                Token::Word(word) if !self.operation(&word) => {
+                Token::Word(word) if !self.operation(&word) && !self.is_step(&word) => {
                     // "x sqrt(4)": the function is not a word of the name
                     if !runs.is_empty() && !opens && self.called_at(at).is_some() {
                         break;

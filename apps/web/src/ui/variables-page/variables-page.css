@@ -900,3 +900,58 @@
 .vp-proposals li:has(.vp-sign) {
   align-items: center;
 }
+
+/* A list given: its first values, its count and its spark line (docs/specs/plots-and-algebra.md,
+   item 24) */
+.vp-count {
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.vp-spark {
+  flex: none;
+  color: var(--color-accent);
+  vertical-align: middle;
+}
+
+.vp-gives .vp-spark {
+  margin-left: 6px;
+}
+
+/* A function's letters after its name: f(x) */
+.vp-letters {
+  color: var(--color-muted);
+}
+
+/* A list edited as a column, one value a row */
+.vp-list-editor {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 4px 8px;
+  width: 100%;
+}
+
+.vp-list-column {
+  flex: 1 1 140px;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 4px 8px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.vp-list-unit {
+  width: 72px;
+  height: 28px;
+  box-sizing: border-box;
+  padding: 0 8px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-sm);
+  font: inherit;
+}

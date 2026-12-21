@@ -66,6 +66,21 @@ pub enum Fault {
     Written,
     /// Letters nobody has made, while a formula is typed: they become values to fill (item 16).
     Letters(Vec<String>),
+    /// Two lists calculated item by item that do not have as many values: each list's line, when it is
+    /// one, and its count (docs/specs/plots-and-algebra.md, item 3).
+    Lengths {
+        left: (Option<i64>, usize),
+        right: (Option<i64>, usize),
+    },
+}
+
+// "1 value", "12 values"
+fn values(count: usize) -> String {
+    if count == 1 {
+        "1 value".to_owned()
+    } else {
+        format!("{count} values")
+    }
 }
 
 // The most names a wait tells
@@ -134,6 +149,34 @@ impl Fault {
             Fault::Empty => "To fill".to_owned(),
             Fault::Written => "Only written".to_owned(),
             Fault::Letters(names) => format!("Waits for {}", listed(names)),
+            Fault::Lengths { left, right } => match (left.0, right.0) {
+                (Some(a), Some(b)) => {
+                    format!(
+                        "{} has {} and {} {}",
+                        name(a),
+                        values(left.1),
+                        name(b),
+                        right.1
+                    )
+                }
+                (Some(a), None) => format!(
+                    "{} has {} and the other list {}",
+                    name(a),
+                    values(left.1),
+                    right.1
+                ),
+                (None, Some(b)) => {
+                    format!(
+                        "One list has {} and {} {}",
+                        values(left.1),
+                        name(b),
+                        right.1
+                    )
+                }
+                (None, None) => {
+                    format!("One list has {} and the other {}", values(left.1), right.1)
+                }
+            },
         }
     }
 

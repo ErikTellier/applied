@@ -43,6 +43,8 @@ pub struct Names {
     groups: Vec<Titled>,
     /// The lines a person gave no name: theirs is never proposed for another.
     unnamed: HashSet<i64>,
+    /// The lines whose formula is a function, which a bracket right after calls.
+    functions: HashSet<i64>,
 }
 
 /// Titled
@@ -101,7 +103,26 @@ impl Names {
             by_lower: OnceLock::new(),
             groups: Vec::new(),
             unnamed: HashSet::new(),
+            functions: HashSet::new(),
         }
+    }
+
+    /// with_functions
+    ///
+    /// Args:    functions: the lines whose formula is a function, "f(x) = x^2"
+    /// Returns: the names, a bracket right after one of those calling it, as "k(n + 1)" multiplies
+    pub fn with_functions(self, functions: HashSet<i64>) -> Names {
+        Names { functions, ..self }
+    }
+
+    /// Whether a typed name is that of a line whose formula is a function.
+    pub(crate) fn is_function(&self, parts: &[String], here: &Place) -> bool {
+        matches!(self.find_typed(parts, here), Found::Line(id) if self.functions.contains(&id))
+    }
+
+    /// Whether a line's formula is a function.
+    pub(crate) fn is_function_id(&self, id: i64) -> bool {
+        self.functions.contains(&id)
     }
 
     /// with

@@ -228,7 +228,7 @@ impl<'a> Intervals<'a> {
                 quantity.dims,
                 quantity.hint.is_none(),
             )),
-            Given::Fault(_) => return Err(Lost),
+            Given::Fault(_) | Given::List(_) => return Err(Lost),
             Given::Formula(formula) => {
                 // The letters around are those of the formula that reads this line, not its own
                 let letters = std::mem::take(&mut self.letters);
@@ -342,6 +342,14 @@ impl<'a> Intervals<'a> {
 
                 Ok(Wide::Number(total.unwrap_or(Span::of(0.0, PLAIN, true))))
             }
+            // Lists and functions are left to the cases
+            Node::List { .. }
+            | Node::Build { .. }
+            | Node::Span { .. }
+            | Node::Index(..)
+            | Node::Lambda { .. }
+            | Node::Apply(..)
+            | Node::Prime(..) => Err(Lost),
         }
     }
 
@@ -494,7 +502,14 @@ impl<'a> Intervals<'a> {
                 let prime = is_prime(least as u64);
                 return Ok(Wide::Test(Tri::settled(prime, !prime)));
             }
-            Func::Count => return Ok(Wide::Number(Span::of(args.len() as f64, PLAIN, true))),
+            Func::Count => {
+                // A list counts its values: what is not one number is left to the cases
+                for arg in args {
+                    self.number(arg)?;
+                }
+
+                return Ok(Wide::Number(Span::of(args.len() as f64, PLAIN, true)));
+            }
             Func::Sum | Func::Average => {
                 let mut total = self.number(&args[0])?;
 
@@ -512,7 +527,21 @@ impl<'a> Intervals<'a> {
             }
             // Whether the value kept is the one given or the other depends on the case; and the middle of a
             // list, a product, a sign or figures kept are found by trying the ends
-            Func::IfError | Func::Median | Func::Product | Func::Sign | Func::Fact => {
+            Func::IfError
+            | Func::Median
+            | Func::Product
+            | Func::Sign
+            | Func::Fact
+            | Func::Mode
+            | Func::Spread
+            | Func::Var
+            | Func::Stdev
+            | Func::Pvar
+            | Func::Pstdev
+            | Func::Quantile
+            | Func::Iqr
+            | Func::WeightedMean
+            | Func::Values => {
                 return Err(Lost);
             }
             Func::Round | Func::Floor | Func::Ceil if args.len() > 1 => return Err(Lost),

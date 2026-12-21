@@ -1,10 +1,13 @@
-// What a line is worth, a quantity (a number with its unit) or a test, and how each is written
-// (docs/specs/formulas.md, items 7, 10, 12 and 16). A number keeps four figures, and all those before its
-// point: 1.592 kHz, but 16 275 stays 16 275.
+// What a line is worth, a quantity (a number with its unit), a test, a list or a function, and how each
+// is written (docs/specs/formulas.md, items 7, 10, 12 and 16; docs/specs/plots-and-algebra.md, items 1 to
+// 5). A number keeps four figures, and all those before its point: 1.592 kHz, but 16 275 stays 16 275.
+// A list is a column of numbers with one unit, never a vector of values, so that a hundred thousand
+// measures cost a hundred thousand numbers.
 
 use std::sync::Arc;
 
 use crate::fault::Fault;
+use crate::parse::Node;
 use crate::unit::{Dims, Held, PLAIN, Unit, natural};
 
 /// How close two numbers are when they are equal: a billionth.
@@ -52,11 +55,140 @@ pub struct Test {
     pub over: Option<Over>,
 }
 
+/// The most values a list holds.
+pub const MAX_LIST: usize = 100_000;
+/// The values of a list its block writes before "… n values".
+const LIST_SHOWN: usize = 3;
+
+/// List
+///
+/// Usage:  numbers in one unit, or tests: `values` in the bases (1 for true and 0 for false when `tests`),
+///         `dims`, `hint` and `loose` as a quantity's (docs/specs/plots-and-algebra.md, item 2).
+#[derive(Debug, Clone, PartialEq)]
+pub struct List {
+    pub values: Arc<[f64]>,
+    pub dims: Dims,
+    pub hint: Option<Held>,
+    pub loose: bool,
+    pub tests: bool,
+}
+
+impl List {
+    /// A list of plain numbers.
+    pub fn plain(values: Vec<f64>) -> List {
+        List {
+            values: values.into(),
+            dims: PLAIN,
+            hint: None,
+            loose: false,
+            tests: false,
+        }
+    }
+
+    /// of
+    ///
+    /// Args:    values: as typed, in the unit; unit: theirs, maybe none
+    /// Returns: the list, its values in the bases
+    pub fn of(values: &[f64], unit: Option<&Held>) -> List {
+        match unit {
+            Some(unit) => List {
+                values: values
+                    .iter()
+                    .map(|value| value * unit.factor + unit.offset)
+                    .collect(),
+                dims: unit.dims,
+                hint: Some(unit.clone()),
+                loose: false,
+                tests: false,
+            },
+            None => List::plain(values.to_vec()),
+        }
+    }
+
+    /// How many values it has.
+    pub fn len(&self) -> usize {
+        self.values.len()
+    }
+
+    /// Whether it has none.
+    pub fn is_empty(&self) -> bool {
+        self.values.is_empty()
+    }
+
+    /// Its value at a place counted from 0, as a quantity or a test.
+    pub fn item(&self, at: usize) -> Value {
+        let value = self.values[at];
+
+        if self.tests {
+            return Value::Test(Test {
+                holds: value != 0.0,
+                over: None,
+            });
+        }
+
+        Value::Number(self.quantity(value))
+    }
+
+    /// A number of its unit.
+    pub fn quantity(&self, value: f64) -> Quantity {
+        Quantity {
+            value,
+            dims: self.dims,
+            hint: self.hint.clone(),
+            loose: self.loose,
+        }
+    }
+
+    /// The unit its values are written in: the one that reads best for the largest.
+    pub fn unit(&self, chosen: Option<&Unit>) -> Option<Unit> {
+        let largest = self
+            .values
+            .iter()
+            .copied()
+            .max_by(|a, b| a.abs().total_cmp(&b.abs()))
+            .unwrap_or(0.0);
+
+        chosen.cloned().or_else(|| self.quantity(largest).unit())
+    }
+
+    /// shown_values
+    ///
+    /// Args:    chosen: the unit the line is asked in; most: how many values
+    /// Returns: its first values in the unit it is written in, as numbers
+    pub fn shown_values(&self, chosen: Option<&Unit>, most: usize) -> Vec<f64> {
+        let unit = self.unit(chosen);
+        self.values
+            .iter()
+            .take(most)
+            .map(|value| match &unit {
+                Some(unit) => (value - unit.offset) / unit.factor,
+                None => *value,
+            })
+            .collect()
+    }
+}
+
+/// Function
+///
+/// Usage:  a function's letters and the formula of them it calculates, "x -> x^2" (item 4). `reads` keeps
+///         the values of the lines its formula reads, as they were when it was calculated, so that a
+///         function whose line changes is another function; `order` is how many times it was derived,
+///         f' being f of order 1.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Function {
+    pub letters: Arc<[String]>,
+    pub body: Arc<Node>,
+    pub reads: Arc<[(i64, Value)]>,
+    pub order: u8,
+}
+
 /// What a line is worth.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     Number(Quantity),
     Test(Test),
+    List(List),
+    Function(Function),
 }
 
 /// Shown
@@ -192,10 +324,21 @@ impl Quantity {
 }
 
 impl Value {
-    /// See Quantity::shown; a test says "True", "True, 51 of 51" or "False from n = 40".
+    /// See Quantity::shown; a test says "True", "True, 51 of 51" or "False from n = 40", a list its first
+    /// values and its count, "[12.1, 11.8, 12.6, … 5 values]", a function its letters.
     pub fn shown(&self, chosen: Option<&Unit>) -> Shown {
         let number = match self {
             Value::Number(quantity) => return quantity.shown(chosen),
+            Value::List(list) => return list_shown(list, chosen),
+            Value::Function(function) => {
+                let primes = "'".repeat(usize::from(function.order));
+                let letters = function.letters.join(", ");
+                if primes.is_empty() {
+                    format!("Function of {letters}")
+                } else {
+                    format!("Derivative{primes} of a function of {letters}")
+                }
+            }
             Value::Test(Test { holds, over: None }) => {
                 (if *holds { "True" } else { "False" }).to_owned()
             }
@@ -212,6 +355,56 @@ impl Value {
             unit: String::new(),
         }
     }
+}
+
+// A list as its block writes it: its first values, then how many it has when they are more
+fn list_shown(list: &List, chosen: Option<&Unit>) -> Shown {
+    let count = list.len();
+    let whole = count <= LIST_SHOWN + 1;
+    let first = if whole { count } else { LIST_SHOWN };
+    let mut items: Vec<String> = if list.tests {
+        list.values
+            .iter()
+            .take(first)
+            .map(|value| (if *value != 0.0 { "true" } else { "false" }).to_owned())
+            .collect()
+    } else {
+        list.shown_values(chosen, first)
+            .into_iter()
+            .map(figures)
+            .collect()
+    };
+
+    if !whole {
+        items.push(format!("… {} values", group_thousands(count)));
+    }
+
+    Shown {
+        number: format!("[{}]", items.join(", ")),
+        unit: if list.tests {
+            String::new()
+        } else {
+            list.unit(chosen)
+                .map(|unit| unit.text())
+                .unwrap_or_default()
+        },
+    }
+}
+
+// A count with its thousands apart, "12 500"
+fn group_thousands(count: usize) -> String {
+    let digits = count.to_string();
+    let mut out = String::new();
+
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
+            out.push(' ');
+        }
+
+        out.push(digit);
+    }
+
+    out
 }
 
 /// figures

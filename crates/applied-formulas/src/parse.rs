@@ -1,9 +1,11 @@
-// A formula read into a tree and written back (docs/specs/formulas.md, items 4 to 11 and 14). The same
+// A formula read into a tree and written back (docs/specs/formulas.md, items 4 to 11 and 14; lists, ranges
+// and functions, docs/specs/plots-and-algebra.md, items 2 to 4). The same
 // reader takes what a person types, with names, and what is stored, with ids ("{12} * 3"); the writer
 // gives either, with no more brackets than needed, and what it writes reads back the same.
 //
-// From the loosest to the tightest: or, and, not, a comparison, + and -, * and /, a minus sign, ^, and
-// a number with its unit. Two words side by side are one name, as a multiplication is always written.
+// From the loosest to the tightest: a function's arrow, or, and, not, a comparison, a range, + and -, * and
+// /, a minus sign, ^, and a number with its unit, then what follows a value without a space: its index
+// [1], the primes of a derivative, the brackets of a call. Two words side by side are one name, as a multiplication is always written.
 
 use std::cell::RefCell;
 use std::fmt::Write as _;
@@ -17,6 +19,28 @@ use crate::unit::{Held, UnitFault, read_at, under_at};
 
 // How deep signs may be put one in another (a minus of a minus…), past the brackets' own limit
 const MAX_NESTING: usize = 256;
+// The longest list of numbers written, a column pasted from a spreadsheet: twenty characters a value
+const MAX_LIST_CHARS: usize = 20 * crate::value::MAX_LIST;
+
+// Whether a formula is a list of numbers alone, "[12.1, 11.8, 12.6] s", kept as typed however long it is
+// (docs/specs/plots-and-algebra.md, item 24)
+fn numbers_only(chars: &[char]) -> bool {
+    let text: String = chars.iter().collect();
+    let text = text.trim().trim_start_matches('=').trim_start();
+    let Some(inside) = text.strip_prefix('[') else {
+        return false;
+    };
+    let Some((values, unit)) = inside.split_once(']') else {
+        return false;
+    };
+
+    unit.chars().count() <= 40
+        && values.chars().all(|c| {
+            c.is_ascii_digit()
+                || c.is_whitespace()
+                || matches!(c, '.' | ',' | ';' | '-' | '+' | 'e' | 'E')
+        })
+}
 // What a range that cannot be read says
 const RANGE: &str = "Write a range as n = 1..N";
 
@@ -65,6 +89,18 @@ pub enum Func {
     IfError,
     /// n!
     Fact,
+    Mode,
+    /// range(list): its largest value less its smallest.
+    Spread,
+    Var,
+    Stdev,
+    Pvar,
+    Pstdev,
+    Quantile,
+    Iqr,
+    WeightedMean,
+    /// The values given, made one list: values(Line A).
+    Values,
 }
 
 // Each function's name and how many values it takes, at least and at most
@@ -95,11 +131,26 @@ const FUNCS: &[(&str, Func, usize, usize)] = &[
     ("product", Func::Product, 1, usize::MAX),
     ("sign", Func::Sign, 1, 1),
     ("iferror", Func::IfError, 2, 2),
+    ("mode", Func::Mode, 1, usize::MAX),
+    ("range", Func::Spread, 1, usize::MAX),
+    ("var", Func::Var, 1, usize::MAX),
+    ("stdev", Func::Stdev, 1, usize::MAX),
+    ("pvar", Func::Pvar, 1, usize::MAX),
+    ("pstdev", Func::Pstdev, 1, usize::MAX),
+    ("quantile", Func::Quantile, 2, 2),
+    ("iqr", Func::Iqr, 1, usize::MAX),
+    ("weighted mean", Func::WeightedMean, 2, 2),
+    ("values", Func::Values, 1, usize::MAX),
 ];
 
 impl Func {
     /// The function of a name, as it is stored; n! is written by its sign.
     pub(crate) fn named(name: &str) -> Option<Func> {
+        // The mean of the statistics is the average of the spreadsheets
+        if name == "mean" {
+            return Some(Func::Average);
+        }
+
         FUNCS
             .iter()
             .find(|(written, _, _, _)| *written == name)
@@ -193,6 +244,34 @@ pub enum Node {
         body: Box<Node>,
         range: Box<Range>,
     },
+    /// A list written, [a, b, c], and the unit of its numbers after it: [12.1, 11.8] s.
+    List {
+        items: Vec<Node>,
+        unit: Option<Held>,
+    },
+    /// A list made by a formula over a letter: [k^2, k = 1..10].
+    Build {
+        body: Box<Node>,
+        name: String,
+        over: Box<Node>,
+    },
+    /// The values from one to another, 1..10, or by a step, 0..1 step 0.1.
+    Span {
+        from: Box<Node>,
+        to: Box<Node>,
+        step: Option<Box<Node>>,
+    },
+    /// A value of a list, or several, counted from 1: Times[1], Times[-1], Times[2..4].
+    Index(Box<Node>, Box<Node>),
+    /// A function: its letters, its own, and its formula: x -> x^2.
+    Lambda {
+        letters: Vec<String>,
+        body: Box<Node>,
+    },
+    /// A function called: f(2), f(Times).
+    Apply(Box<Node>, Vec<Node>),
+    /// A function derived, f' once and f'' twice.
+    Prime(Box<Node>, u8),
 }
 
 /// A range: its letter and its two ends, both counted.
@@ -234,6 +313,54 @@ impl Formula {
         Formula::read_with(text, None)
     }
 
+    /// head
+    ///
+    /// Args:    text: the left side of a line typed, "f(x)" in "f(x) = x^2"
+    /// Returns: the function's name and its letters, when it is a name and letters between brackets
+    /// Purpose: a line written f(x) = … is the line f whose formula is x -> … (item 4)
+    pub fn head(text: &str) -> Option<(String, Vec<String>)> {
+        let chars: Vec<char> = text.chars().collect();
+        let word = |at: usize| match token(&chars, at) {
+            (Token::Word(word), _, end) if !is_keyword(&word) => Some((word, end)),
+            _ => None,
+        };
+        let (name, end) = word(0)?;
+        let (Token::Sign('('), open, mut at) = token(&chars, end) else {
+            return None;
+        };
+
+        // vec(q) = …, hat(x) = …: a sign written, no function (paper.rs, sign_word)
+        if open != end
+            || Func::named(&name).is_some()
+            || matches!(
+                name.as_str(),
+                "vec" | "hat" | "dot" | "grad" | "div" | "curl"
+            )
+        {
+            return None;
+        }
+
+        let mut letters = Vec::new();
+
+        loop {
+            let (letter, end) = word(at)?;
+            letters.push(letter);
+
+            match token(&chars, end) {
+                (Token::Sign(',' | ';'), _, next) => at = next,
+                (Token::Sign(')'), _, next) if token(&chars, next).0 == Token::End => {
+                    return Some((name, letters));
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    /// Whether it is a function, "x -> x^2", and not a value.
+    pub fn is_function(&self) -> bool {
+        self.over.is_none() && matches!(self.root, Node::Lambda { .. })
+    }
+
     /// Whether it ends in true or false, and so is a test.
     pub fn is_test(&self) -> bool {
         self.over.is_some()
@@ -250,7 +377,9 @@ impl Formula {
         // What a piece hides is not typed
         let hidden = chars.iter().filter(|c| is_unseen(**c)).count();
 
-        if chars.len() - hidden > MAX_CHARS || hidden > MAX_CHARS * 10 {
+        let long = chars.len() - hidden > MAX_CHARS && !numbers_only(&chars);
+
+        if long || hidden > MAX_CHARS * 10 || chars.len() > MAX_LIST_CHARS {
             return Err(unreadable(
                 "A formula has 1 000 characters at most",
                 MAX_CHARS,
@@ -265,6 +394,8 @@ impl Formula {
             nesting: 0,
             calls: 0,
             bars: 0,
+            spanning: false,
+            own: Vec::new(),
             typed,
             leaves: chars.contains(&'\n').then(Vec::new),
         };
@@ -520,7 +651,38 @@ fn takes_many(func: Func) -> bool {
 fn expand(node: &mut Node, holds: &dyn Fn(Group) -> Vec<Node>) {
     match node {
         Node::Number { .. } | Node::Ref(_) => {}
-        Node::Neg(inner) | Node::Not(inner) => expand(inner, holds),
+        Node::Neg(inner) | Node::Not(inner) | Node::Prime(inner, _) => expand(inner, holds),
+        Node::List { items, .. } => {
+            *items = std::mem::take(items)
+                .into_iter()
+                .flat_map(|item| match item {
+                    Node::Ref(Ref::Group(group)) => holds(group),
+                    item => vec![item],
+                })
+                .collect();
+            items.iter_mut().for_each(|item| expand(item, holds));
+        }
+        Node::Build { body, over, .. } => {
+            expand(body, holds);
+            expand(over, holds);
+        }
+        Node::Span { from, to, step } => {
+            expand(from, holds);
+            expand(to, holds);
+
+            if let Some(step) = step {
+                expand(step, holds);
+            }
+        }
+        Node::Index(base, index) => {
+            expand(base, holds);
+            expand(index, holds);
+        }
+        Node::Lambda { body, .. } => expand(body, holds),
+        Node::Apply(callee, args) => {
+            expand(callee, holds);
+            args.iter_mut().for_each(|arg| expand(arg, holds));
+        }
         Node::Binary(_, left, right) => {
             expand(left, holds);
             expand(right, holds);
@@ -575,12 +737,39 @@ fn scope(node: &mut Node, letters: &mut Vec<String>) {
             }
         }
         Node::Number { .. } => {}
-        Node::Neg(inner) | Node::Not(inner) => scope(inner, letters),
-        Node::Binary(_, left, right) => {
+        Node::Neg(inner) | Node::Not(inner) | Node::Prime(inner, _) => scope(inner, letters),
+        Node::Binary(_, left, right) | Node::Index(left, right) => {
             scope(left, letters);
             scope(right, letters);
         }
-        Node::Call(_, args) => args.iter_mut().for_each(|arg| scope(arg, letters)),
+        Node::Call(_, args) | Node::List { items: args, .. } => {
+            args.iter_mut().for_each(|arg| scope(arg, letters));
+        }
+        Node::Apply(callee, args) => {
+            scope(callee, letters);
+            args.iter_mut().for_each(|arg| scope(arg, letters));
+        }
+        Node::Span { from, to, step } => {
+            scope(from, letters);
+            scope(to, letters);
+
+            if let Some(step) = step {
+                scope(step, letters);
+            }
+        }
+        Node::Build { body, name, over } => {
+            scope(over, letters);
+            letters.push(name.clone());
+            scope(body, letters);
+            letters.pop();
+        }
+        // A function's letters are its own: x in f does not read a line x (item 4)
+        Node::Lambda { letters: own, body } => {
+            let before = letters.len();
+            letters.extend(own.iter().cloned());
+            scope(body, letters);
+            letters.truncate(before);
+        }
         Node::Sum { body, range } => {
             scope(&mut range.from, letters);
             scope(&mut range.to, letters);
@@ -595,12 +784,31 @@ fn each_ref(node: &mut Node, visit: &mut dyn FnMut(&mut Ref)) {
     match node {
         Node::Ref(reference) => visit(reference),
         Node::Number { .. } => {}
-        Node::Neg(inner) | Node::Not(inner) => each_ref(inner, visit),
-        Node::Binary(_, left, right) => {
+        Node::Neg(inner) | Node::Not(inner) | Node::Prime(inner, _) => each_ref(inner, visit),
+        Node::Lambda { body: inner, .. } => each_ref(inner, visit),
+        Node::Binary(_, left, right) | Node::Index(left, right) => {
             each_ref(left, visit);
             each_ref(right, visit);
         }
-        Node::Call(_, args) => args.iter_mut().for_each(|arg| each_ref(arg, visit)),
+        Node::Call(_, args) | Node::List { items: args, .. } => {
+            args.iter_mut().for_each(|arg| each_ref(arg, visit));
+        }
+        Node::Apply(callee, args) => {
+            each_ref(callee, visit);
+            args.iter_mut().for_each(|arg| each_ref(arg, visit));
+        }
+        Node::Span { from, to, step } => {
+            each_ref(from, visit);
+            each_ref(to, visit);
+
+            if let Some(step) = step {
+                each_ref(step, visit);
+            }
+        }
+        Node::Build { body, over, .. } => {
+            each_ref(over, visit);
+            each_ref(body, visit);
+        }
         Node::Sum { body, range } => {
             each_ref(&mut range.from, visit);
             each_ref(&mut range.to, visit);
@@ -622,6 +830,10 @@ pub(crate) struct Reader<'a> {
     pub(crate) calls: usize,
     /// The bars opened and not closed, |x|.
     pub(crate) bars: usize,
+    /// Whether the end of a range is read, after which "step" is a word of the range, not of a name.
+    pub(crate) spanning: bool,
+    /// The letters of the functions around, which are never units: "t -> 2t" is twice t, not two tonnes.
+    pub(crate) own: Vec<String>,
     /// Set when a person types the formula: what is read then is told in typed.rs.
     pub(crate) typed: Option<Typing<'a>>,
     /// Where each value and name starts, when the formula has several lines.
@@ -643,6 +855,8 @@ impl<'a> Reader<'a> {
             nesting: 0,
             calls,
             bars: 0,
+            spanning: false,
+            own: Vec::new(),
             typed: Some(typing),
             leaves: None,
         }
@@ -676,8 +890,16 @@ impl Reader<'_> {
     /// The same reader, to look ahead with.
     pub(crate) fn copy(&self) -> Reader<'_> {
         Reader {
+            chars: self.chars,
+            at: self.at,
+            brackets: self.brackets,
+            nesting: self.nesting,
+            calls: self.calls,
+            bars: self.bars,
+            spanning: self.spanning,
+            own: self.own.clone(),
+            typed: self.typed,
             leaves: None,
-            ..*self
         }
     }
 
@@ -754,6 +976,21 @@ impl Reader<'_> {
     }
 
     fn test(&mut self) -> Result<Node, Fault> {
+        if let Some((letters, end)) = self.lambda_comes() {
+            self.deeper(self.at)?;
+            self.at = end;
+            let before = self.own.len();
+            self.own.extend(letters.iter().cloned());
+            let body = self.test();
+            self.own.truncate(before);
+            let body = body?;
+            self.nesting -= 1;
+            return Ok(Node::Lambda {
+                letters,
+                body: Box::new(body),
+            });
+        }
+
         let mut left = self.and()?;
 
         while let Some(end) = self.word_is("or") {
@@ -789,14 +1026,51 @@ impl Reader<'_> {
         Ok(Node::Not(Box::new(inner)))
     }
 
+    // Whether a function's letters come next, then its arrow: "x ->" or "(x, y) ->"; where its formula starts
+    fn lambda_comes(&self) -> Option<(Vec<String>, usize)> {
+        let letter = |token: Token| match token {
+            Token::Word(word) if !is_keyword(&word) => Some(word),
+            _ => None,
+        };
+        let (first, _, end) = token(self.chars, self.at);
+
+        if let Token::Sign('(') = first {
+            let mut letters = Vec::new();
+            let mut at = end;
+
+            loop {
+                let (word, _, end) = token(self.chars, at);
+                letters.push(letter(word)?);
+
+                match token(self.chars, end) {
+                    (Token::Sign(',' | ';'), _, next) => at = next,
+                    (Token::Sign(')'), _, next) => {
+                        return match token(self.chars, next) {
+                            (Token::Arrow, _, after) => Some((letters, after)),
+                            _ => None,
+                        };
+                    }
+                    _ => return None,
+                }
+            }
+        }
+
+        let word = letter(first)?;
+
+        match token(self.chars, end) {
+            (Token::Arrow, _, after) => Some((vec![word], after)),
+            _ => None,
+        }
+    }
+
     fn compare(&mut self) -> Result<Node, Fault> {
-        let left = self.sum()?;
+        let left = self.span()?;
         let (Token::Cmp(cmp), _, end) = self.peek() else {
             return Ok(left);
         };
 
         self.at = end;
-        let right = self.sum()?;
+        let right = self.span()?;
 
         if let (Token::Cmp(_), start, end) = self.peek() {
             return Err(unreadable(
@@ -807,6 +1081,38 @@ impl Reader<'_> {
         }
 
         Ok(Node::Binary(Op::Cmp(cmp), Box::new(left), Box::new(right)))
+    }
+
+    // A range of values, "1..10" or "0..1 step 0.1", or a sum alone
+    fn span(&mut self) -> Result<Node, Fault> {
+        let from = self.sum()?;
+        let (Token::Through, _, end) = self.peek() else {
+            return Ok(from);
+        };
+
+        self.at = end;
+        let spanning = std::mem::replace(&mut self.spanning, true);
+        let to = self.sum();
+        self.spanning = spanning;
+        let to = to?;
+        let step = match self.word_is("step") {
+            Some(end) => {
+                self.at = end;
+                Some(Box::new(self.sum()?))
+            }
+            None => None,
+        };
+
+        Ok(Node::Span {
+            from: Box::new(from),
+            to: Box::new(to),
+            step,
+        })
+    }
+
+    /// Whether a word is the "step" of the range being read.
+    pub(crate) fn is_step(&self, word: &str) -> bool {
+        self.spanning && word == "step"
     }
 
     fn sum(&mut self) -> Result<Node, Fault> {
@@ -896,6 +1202,21 @@ impl Reader<'_> {
     fn raised(&mut self) -> Result<Node, Fault> {
         let mut value = self.atom()?;
 
+        // Times[1]: an index right after a value
+        while self.chars.get(self.at) == Some(&'[') {
+            let open = self.at;
+            self.at += 1;
+            self.bracket(open)?;
+            self.calls += 1;
+            let bars = std::mem::take(&mut self.bars);
+            let index = self.test();
+            self.bars = bars;
+            self.calls -= 1;
+            let index = index?;
+            self.close_square(open)?;
+            value = Node::Index(Box::new(value), Box::new(index));
+        }
+
         while let (Token::Sign('!'), _, end) = self.peek() {
             self.at = end;
             value = Node::Call(Func::Fact, vec![value]);
@@ -958,7 +1279,15 @@ impl Reader<'_> {
             Token::Id(id) => {
                 self.leaf(start);
                 self.at = end;
-                Ok(Node::Ref(Ref::Id(id)))
+                // As stored, a line right before a bracket is called; as typed, only a function's
+                let calls = self
+                    .typed
+                    .is_none_or(|typed| typed.names.is_function_id(id));
+                self.applied(Node::Ref(Ref::Id(id)), calls)
+            }
+            Token::Sign('[') => {
+                self.at = end;
+                self.list(start)
             }
             Token::Group(group) => {
                 self.leaf(start);
@@ -1017,9 +1346,161 @@ impl Reader<'_> {
         }
     }
 
+    // What follows a value without a space: the primes of a derivative, f'', and the brackets of a call,
+    // f(2), when `calls` says it may be called
+    fn applied(&mut self, mut node: Node, calls: bool) -> Result<Node, Fault> {
+        let mut primes: u8 = 0;
+
+        while let Some(c @ ('\'' | '′' | '″')) = self.chars.get(self.at).copied() {
+            primes = primes.saturating_add(if c == '″' { 2 } else { 1 });
+            self.at += 1;
+        }
+
+        if primes > 0 {
+            node = Node::Prime(Box::new(node), primes);
+        }
+
+        if (primes == 0 && !calls) || self.chars.get(self.at) != Some(&'(') {
+            return Ok(node);
+        }
+
+        let open = self.at;
+        self.at += 1;
+        self.bracket(open)?;
+        self.calls += 1;
+        let bars = std::mem::take(&mut self.bars);
+        let mut args = Vec::new();
+
+        if !matches!(self.peek(), (Token::Sign(')') | Token::End, _, _)) {
+            loop {
+                match self.test() {
+                    Ok(arg) => args.push(arg),
+                    Err(fault) => {
+                        self.bars = bars;
+                        self.calls -= 1;
+                        return Err(fault);
+                    }
+                }
+
+                match self.peek() {
+                    (Token::Sign(','), _, end) => self.at = end,
+                    _ => break,
+                }
+            }
+        }
+
+        self.bars = bars;
+        self.calls -= 1;
+        self.close(open)?;
+        Ok(Node::Apply(Box::new(node), args))
+    }
+
+    // A list written, after its bracket: [a, b, c] and its unit, or [k^2, k = 1..10]
+    fn list(&mut self, open: usize) -> Result<Node, Fault> {
+        self.bracket(open)?;
+        self.calls += 1;
+        let bars = std::mem::take(&mut self.bars);
+        let read = self.items();
+        self.bars = bars;
+        self.calls -= 1;
+        let (mut items, build) = read?;
+        self.close_square(open)?;
+
+        if let Some((name, over)) = build {
+            return Ok(Node::Build {
+                body: Box::new(items.pop().unwrap_or(Node::Number {
+                    value: 0.0,
+                    unit: None,
+                    percent: false,
+                })),
+                name,
+                over: Box::new(over),
+            });
+        }
+
+        // [12.1, 11.8] s: a unit right after, unless it is a name a person multiplies by
+        let unit = match token(self.chars, self.at) {
+            (Token::Word(word), _, _)
+                if !is_keyword(&word)
+                    && !self.is_step(&word)
+                    && !self.typed.is_some_and(|typed| {
+                        typed.names.knows(std::slice::from_ref(&word), typed.here)
+                    }) =>
+            {
+                match read_at(self.chars, self.at, false) {
+                    Ok(Some((unit, after))) => {
+                        self.at = after;
+                        Some(Arc::new(unit))
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+
+        Ok(Node::List { items, unit })
+    }
+
+    // The values of a list up to its closing bracket, or its formula and its letter's range
+    #[allow(clippy::type_complexity)]
+    fn items(&mut self) -> Result<(Vec<Node>, Option<(String, Node)>), Fault> {
+        let mut items = Vec::new();
+
+        if matches!(self.peek(), (Token::Sign(']') | Token::End, _, _)) {
+            return Ok((items, None));
+        }
+
+        loop {
+            if items.len() == 1 && self.range_comes() {
+                let (Token::Word(name), _, _) = self.bump() else {
+                    return Ok((items, None));
+                };
+                self.bump();
+                let over = self.span()?;
+                return Ok((items, Some((name, over))));
+            }
+
+            items.push(self.test()?);
+
+            match self.peek() {
+                (Token::Sign(','), _, end) => self.at = end,
+                _ => return Ok((items, None)),
+            }
+        }
+    }
+
+    // A square bracket closed, as `close` does a round one
+    fn close_square(&mut self, opened: usize) -> Result<(), Fault> {
+        match self.bump() {
+            (Token::Sign(']'), _, _) => {
+                self.brackets -= 1;
+                Ok(())
+            }
+            (Token::End, _, _) if self.typed.is_some() => {
+                self.brackets -= 1;
+                Ok(())
+            }
+            (Token::End, _, _) => Err(unreadable(
+                "A square bracket is never closed",
+                opened,
+                opened + 1,
+            )),
+            (_, start, end) => {
+                let seen = self.text(start, end);
+                Err(unreadable(
+                    &format!("A square bracket should be closed before {seen}"),
+                    start,
+                    end,
+                ))
+            }
+        }
+    }
+
     // A number, then its unit or its percent sign
     fn number(&mut self, value: f64, start: usize, end: usize) -> Result<Node, Fault> {
-        let unit = if self.typed.is_some() && self.unit_is_letter(start, end) {
+        let no_unit = matches!(token(self.chars, end).0, Token::Word(ref word)
+            if self.is_step(word) || self.own.contains(word));
+        let unit = if no_unit || (self.typed.is_some() && self.unit_is_letter(start, end)) {
             Ok(None)
         } else {
             read_at(self.chars, end, false)
@@ -1109,7 +1590,9 @@ impl Reader<'_> {
 
                     loop {
                         match self.peek() {
-                            (Token::Word(word), _, end) if !is_keyword(&word) && end <= last => {
+                            (Token::Word(word), _, end)
+                                if !is_keyword(&word) && !self.is_step(&word) && end <= last =>
+                            {
                                 words.push(word);
                                 self.at = end;
                             }
@@ -1140,9 +1623,15 @@ impl Reader<'_> {
     fn call_or_name(&mut self, parts: Vec<String>, start: usize) -> Result<Node, Fault> {
         let (Token::Sign('('), open, after) = self.peek() else {
             self.leaf(start);
-            return Ok(Node::Ref(Ref::Name(parts)));
+            return self.applied(Node::Ref(Ref::Name(parts)), false);
         };
         let name = parts.join(".");
+
+        // f(2): a name right before its bracket that is no function of the engine is a line's
+        if open == self.at && Func::named(&name).is_none() {
+            self.leaf(start);
+            return self.applied(Node::Ref(Ref::Name(parts)), true);
+        }
 
         let Some(func) = Func::named(&name) else {
             return Err(unreadable(
@@ -1165,6 +1654,13 @@ impl Reader<'_> {
     // function mistyped
     fn typed_ref(&mut self, parts: Vec<String>, start: usize) -> Result<Node, Fault> {
         let called = matches!(self.peek(), (Token::Sign('('), open, _) if open == self.at);
+        let primed = matches!(self.chars.get(self.at), Some('\'' | '′' | '″'));
+
+        // f(2) when f is a function, f'(2) whatever f is
+        if primed || (called && self.is_function(&parts)) {
+            self.leaf(start);
+            return self.applied(Node::Ref(Ref::Name(parts)), true);
+        }
 
         if called && !self.may_multiply(&parts) {
             return Err(unreadable(
@@ -1210,6 +1706,14 @@ impl Reader<'_> {
             && what == Called::Sum
         {
             return Err(unreadable(RANGE, at, end));
+        }
+
+        if what == Called::Sum
+            && range.is_none()
+            && args.len() > 1
+            && let Some(Node::Span { .. }) = args.last()
+        {
+            return Err(unreadable(RANGE, open, self.at));
         }
 
         self.close(open)?;
@@ -1286,6 +1790,8 @@ impl Reader<'_> {
 // How tightly a part holds together, to know where brackets are needed
 fn tightness(node: &Node) -> u8 {
     match node {
+        Node::Lambda { .. } => 0,
+        Node::Span { .. } => 4,
         Node::Binary(Op::Or, _, _) => 1,
         Node::Binary(Op::And, _, _) => 2,
         Node::Not(_) => 3,
@@ -1450,6 +1956,79 @@ fn write(node: &Node, out: &mut String, spelling: &Writing<'_, '_>) {
             write_range(range, out, spelling);
             out.push(')');
         }
+        Node::List { items, unit } => {
+            out.push('[');
+            write_all(items, out, spelling);
+            out.push(']');
+
+            if let Some(unit) = unit {
+                out.push(' ');
+                out.push_str(&if spelling.as_is.typed {
+                    unit.typed_text()
+                } else {
+                    unit.formula_text()
+                });
+            }
+        }
+        Node::Build { body, name, over } => {
+            out.push('[');
+            write(body, out, spelling);
+            out.push_str(spelling.between());
+            let _ = write!(out, "{} = ", name_text(name));
+            write(over, out, spelling);
+            out.push(']');
+        }
+        Node::Span { from, to, step } => {
+            write_in(from, tightness(from) < 5, out, spelling);
+            out.push_str("..");
+            write_in(to, tightness(to) < 5, out, spelling);
+
+            if let Some(step) = step {
+                out.push_str(" step ");
+                write_in(step, tightness(step) < 5, out, spelling);
+            }
+        }
+        Node::Index(base, index) => {
+            write_in(base, tightness(base) < 9, out, spelling);
+            out.push('[');
+            write(index, out, spelling);
+            out.push(']');
+        }
+        Node::Lambda { letters, body } => {
+            let written: Vec<String> = letters.iter().map(|letter| name_text(letter)).collect();
+
+            if let [one] = written.as_slice() {
+                out.push_str(one);
+            } else {
+                out.push('(');
+                out.push_str(&written.join(spelling.between()));
+                out.push(')');
+            }
+
+            out.push_str(" -> ");
+            write(body, out, spelling);
+        }
+        Node::Apply(callee, args) => {
+            write_in(callee, tightness(callee) < 9, out, spelling);
+            out.push('(');
+            write_all(args, out, spelling);
+            out.push(')');
+        }
+        Node::Prime(inner, primes) => {
+            write_in(inner, tightness(inner) < 9, out, spelling);
+            out.push_str(&"'".repeat(usize::from(*primes)));
+        }
+    }
+}
+
+// Values one after another, as a function's or a list's
+fn write_all(nodes: &[Node], out: &mut String, spelling: &Writing<'_, '_>) {
+    for (at, node) in nodes.iter().enumerate() {
+        if at > 0 {
+            out.push_str(spelling.between());
+        }
+
+        write(node, out, spelling);
     }
 }
 

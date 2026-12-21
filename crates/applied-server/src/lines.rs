@@ -30,6 +30,8 @@ use crate::db::DbError;
 pub const KIND_TEST: i64 = 3;
 /// The most points a curve has.
 pub const MAX_POINTS: usize = 400;
+/// The most values of a list its result sends: its row shows the first ones and draws them as a spark line.
+pub const LIST_SENT: usize = 200;
 
 fn refused(message: impl Into<String>) -> DbError {
     Box::new(BatchError {
@@ -333,6 +335,15 @@ pub fn read_line_text(text: &str) -> (Option<String>, String) {
 
         let left: String = chars[..at].iter().collect();
         let right: String = chars[at + 1..].iter().collect();
+
+        // f(x) = x^2: the line f, whose formula is the function x -> x^2
+        if let Some((name, letters)) = Formula::head(left.trim()) {
+            let letters = match letters.as_slice() {
+                [one] => one.clone(),
+                _ => format!("({})", letters.join("; ")),
+            };
+            return (Some(name), format!("{letters} -> {}", right.trim()));
+        }
         let named = matches!(
             Formula::read(&left).map(|formula| (formula.root, formula.over)),
             Ok((Node::Ref(Ref::Name(parts)), None)) if parts.len() == 1
@@ -346,6 +357,25 @@ pub fn read_line_text(text: &str) -> (Option<String>, String) {
     }
 
     (None, text.trim().to_owned())
+}
+
+// Whether a formula starts as a function does, its letters then its arrow: "x -> …", "(a; b) -> …". A line
+// typed is kept so until it is bound, which may read lines that call it
+fn lambda_head(text: &str) -> bool {
+    let Some((head, _)) = text.split_once("->") else {
+        return false;
+    };
+    let head = head.trim();
+    let inside = head
+        .strip_prefix('(')
+        .and_then(|rest| rest.strip_suffix(')'))
+        .unwrap_or(head);
+
+    inside.split([';', ',']).all(|letter| {
+        let letter = letter.trim();
+        letter.chars().next().is_some_and(char::is_alphabetic)
+            && letter.chars().all(|c| c.is_alphanumeric() || c == '_')
+    })
 }
 
 /// Whether a formula ends in true or false, and so is a test.
@@ -493,9 +523,23 @@ impl Engine {
             .filter(|(_, title)| title.is_empty())
             .map(|(id, _)| *id)
             .collect();
+        // The lines that are functions, f(x) = x^2, which a bracket right after calls
+        let functions: HashSet<i64> = rows
+            .iter()
+            .filter(|row| {
+                row.5.as_deref().is_some_and(|stored| {
+                    stored.contains("->")
+                        && (lambda_head(stored)
+                            || Formula::read(stored).is_ok_and(|formula| formula.is_function()))
+                })
+            })
+            .map(|row| row.0)
+            .collect();
         let mut engine = Engine {
             sheet: Sheet::new(),
-            names: Names::new(entries).with(crate::boxes::groups(connection)?, unnamed),
+            names: Names::new(entries)
+                .with(crate::boxes::groups(connection)?, unnamed)
+                .with_functions(functions),
             known: HashMap::new(),
             gone,
             titles,
@@ -872,6 +916,24 @@ impl Engine {
                         if quantity.loose {
                             value["loose"] = json!(true);
                         }
+                    }
+                    // Its first values, for its row and its spark line, and how many it has
+                    Worth::List(list) => {
+                        value["list"] = json!({
+                            "count": list.len(),
+                            "values": if list.tests {
+                                list.values.iter().take(LIST_SENT).map(|one| json!(*one != 0.0)).collect::<Vec<_>>()
+                            } else {
+                                list.shown_values(chosen, LIST_SENT).into_iter().map(|one| json!(one)).collect()
+                            },
+                            "tests": list.tests,
+                        });
+                    }
+                    Worth::Function(function) => {
+                        value["function"] = json!({
+                            "letters": function.letters.to_vec(),
+                            "order": function.order,
+                        });
                     }
                 }
 

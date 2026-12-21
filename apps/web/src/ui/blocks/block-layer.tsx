@@ -342,9 +342,17 @@ function usePress(
     let dragged: Set<string> | undefined;
     const put = (key: string, more: boolean): boolean => {
       const field = handleRef.current;
-      const frame = field?.lists() === true ? frameOf(blocks, key) : undefined;
-      const link =
-        linkOf(blocks, key, names) ?? (frame === undefined ? undefined : writtenName(frame));
+      // In a list's square brackets, a frame gives the numbers of the blocks it holds
+      // (docs/specs/plots-and-algebra.md, item 23)
+      const square = field?.square() === true;
+      const frame = field?.lists() === true || square ? frameOf(blocks, key) : undefined;
+      const framed =
+        frame === undefined
+          ? undefined
+          : square
+            ? `values(${writtenName(frame)})`
+            : writtenName(frame);
+      const link = linkOf(blocks, key, names) ?? framed;
 
       if (!field || link === undefined || !field.write(link, more)) {
         return false;

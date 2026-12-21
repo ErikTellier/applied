@@ -175,7 +175,7 @@ const nameStart = (c: string): boolean => /[\p{L}_]/u.test(c);
 const nameRest = (c: string): boolean => /[\p{L}\p{N}_.]/u.test(c);
 
 // Where a value is expected: at the start of a formula, after an operation, a bracket, a separator
-const EXPECTS = /(?:[=+\-−*×·/÷^(;<>≤≥]|,\s|(?:^|[^\p{L}\p{N}_])(?:and|or|not))\s*$/u;
+const EXPECTS = /(?:[=+\-−*×·/÷^([;<>≤≥]|,\s|(?:^|[^\p{L}\p{N}_])(?:and|or|not))\s*$/u;
 
 /**
  * expectsValue
@@ -471,4 +471,26 @@ export function choicesOf(
           },
         ],
   );
+}
+
+/**
+ * inSquare
+ *
+ * Args:    typed: what is typed; caret: where the caret is
+ * Returns: whether the caret is inside a list's square brackets, not in a call in it: a press on a block there
+ *          adds its name, one on a frame its values (docs/specs/plots-and-algebra.md, item 23)
+ */
+export function inSquare(typed: string, caret: number): boolean {
+  const text = masked(typed).slice(0, caret);
+  const open: string[] = [];
+
+  for (const c of text) {
+    if (c === '[' || c === '(') {
+      open.push(c);
+    } else if (c === ']' || c === ')') {
+      open.pop();
+    }
+  }
+
+  return open.at(-1) === '[';
 }

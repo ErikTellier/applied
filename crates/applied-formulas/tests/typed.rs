@@ -418,3 +418,66 @@ fn the_letters_nobody_made_are_told() {
     assert!(unknown("Cabel * K").is_empty());
     assert!(unknown("A + S").is_empty());
 }
+
+// The names of the lists and functions tests: f is a function, k a number
+fn function_names() -> Names {
+    let line = |id: i64, name: &str| Entry {
+        id,
+        name: name.to_owned(),
+        page: "Here".to_owned(),
+        section: None,
+    };
+
+    Names::new(vec![
+        line(1, "f"),
+        line(2, "k"),
+        line(3, "x"),
+        line(4, "Times"),
+    ])
+    .with_functions(HashSet::from([1]))
+}
+
+fn typed_back(text: &str) -> String {
+    let names = function_names();
+
+    match bind_typed(text, &names, &here(), false) {
+        Ok(formula) => applied_formulas::show(&formula, &names, &here()),
+        Err(fault) => format!("! {}", fault.plain()),
+    }
+}
+
+#[test]
+fn lists_and_functions_are_typed() {
+    for (typed, read) in [
+        // A bracket right after a function calls it; after a number, it multiplies, as before
+        ("f(2)", "f(2)"),
+        ("k(2 + 1)", "k * (2 + 1)"),
+        ("f'(2)", "f'(2)"),
+        ("f''(k)", "f''(k)"),
+        // A comma in a list separates, as in a function's brackets
+        ("[1,5; 2]", "[1, 5, 2]"),
+        ("[1.5; 2] m", "[1.5, 2] m"),
+        ("[k^2; k = 1..10]", "[k^2, k = 1..10]"),
+        ("0..1 step 0.1", "0..1 step 0.1"),
+        ("Times[1]", "Times[1]"),
+        ("Times[2..4]", "Times[2..4]"),
+        ("2 Times", "2 * Times"),
+        ("mean(Times)", "average(Times)"),
+        ("weighted mean(Times; Times)", "weighted mean(Times, Times)"),
+        ("x -> x^2 + k", "x -> x^2 + k"),
+        ("(a; b) -> a b", "(a, b) -> a * b"),
+        ("t → 2t", "t -> 2 * t"),
+    ] {
+        assert_eq!(typed_back(typed), read, "{typed}");
+    }
+}
+
+#[test]
+fn a_function_letter_is_its_own_and_never_a_line_to_make() {
+    let names = function_names();
+    let formula = bind_typed("x -> x * k + y", &names, &here(), false).expect("read");
+
+    // x is the function's, k a line, y a letter nobody has made yet
+    assert_eq!(formula.reads(), [2]);
+    assert_eq!(applied_formulas::unknown(&formula, &names, &here()), ["y"]);
+}

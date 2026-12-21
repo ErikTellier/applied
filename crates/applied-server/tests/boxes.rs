@@ -423,3 +423,55 @@ fn a_constant_made_is_undone_whole() {
         assert_eq!(line(&variables(&app).await, "g")["input"], "10 m/s²");
     });
 }
+
+// docs/specs/plots-and-algebra.md, item 23: values(Frame) is the list of the numbers of the blocks it holds,
+// in their order on the board, top to bottom, and it follows them
+#[test]
+fn values_of_a_frame_are_its_blocks_in_their_order_on_the_board() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let mut ids = boxes(&app, &["", "3 s", "1 s", "2 s", ""]).await;
+        let mut frame = plain(0, 2000);
+        frame["shape"] = json!(5);
+        frame["text"] = json!("Laps");
+        let made = change(
+            &app,
+            json!([{ "op": "create", "ref": "frame", "brick": frame }]),
+            json!({}),
+        )
+        .await;
+        ids[0] = made["frame"].as_i64().expect("an id");
+        change(
+            &app,
+            json!([
+                { "op": "update", "id": ids[1], "fields": { "parent": ids[0], "y": 1000 } },
+                { "op": "update", "id": ids[2], "fields": { "parent": ids[0] } },
+                { "op": "update", "id": ids[3], "fields": { "parent": ids[0] } },
+            ]),
+            json!({}),
+        )
+        .await;
+
+        let tried = trial(
+            &app,
+            json!([
+                { "id": -1, "home": 1, "input": "= values(Laps)" },
+                { "id": -2, "home": 1, "input": "= mean([values(Laps)])" },
+            ]),
+        )
+        .await;
+        let list = &tried["results"]["-1"]["list"];
+        assert_eq!(list["count"], 3, "{tried}");
+        assert_eq!(list["values"], json!([1.0, 2.0, 3.0]), "{tried}");
+        assert_eq!(tried["results"]["-2"]["text"], "2 s", "{tried}");
+
+        // It follows the blocks: one more
+        set(
+            &app,
+            json!([{ "brick": ids[4], "input": "= sum(values(Laps))" }]),
+        )
+        .await;
+        assert_eq!(shown(&board, ids[4]).0[1], "6 s");
+    });
+}

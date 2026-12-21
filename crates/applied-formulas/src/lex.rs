@@ -1,5 +1,5 @@
 // The words and signs of a formula, read one at a time where the reader stands (docs/specs/formulas.md,
-// items 4, 6, 7 and 11). The reader asks for the next one, and may read a unit itself after a number,
+// items 4, 6, 7 and 11; the brackets of a list and the arrow of a function, plots-and-algebra.md). The reader asks for the next one, and may read a unit itself after a number,
 // so the cutting is done on demand rather than all at once.
 
 use crate::parse::Group;
@@ -81,8 +81,10 @@ pub(crate) enum Token {
     Id(i64),
     /// Every value of a section or of a frame, {s12} or {f12}, as formulas are stored.
     Group(Group),
-    /// One of + - * / ^ ( ) , and ! after a value; ; and | as typed alone (typed.rs)
+    /// One of + - * / ^ ( ) [ ] , and ! after a value; ; and | as typed alone (typed.rs)
     Sign(char),
+    /// "->", between a function's letters and its formula: x -> x^2.
+    Arrow,
     Cmp(Cmp),
     Dot,
     /// "..", between a range's ends.
@@ -166,7 +168,11 @@ pub(crate) fn token(chars: &[char], start: usize) -> (Token, usize, usize) {
                 ),
             }
         }
-        '+' | '-' | '*' | '/' | '^' | '(' | ')' | ',' | ';' | '|' => one(Token::Sign(c)),
+        '-' if next == Some('>') => two(Token::Arrow),
+        '→' | '↦' => one(Token::Arrow),
+        '+' | '-' | '*' | '/' | '^' | '(' | ')' | '[' | ']' | ',' | ';' | '|' => {
+            one(Token::Sign(c))
+        }
         '×' | '·' | '⋅' => one(Token::Sign('*')),
         '÷' => one(Token::Sign('/')),
         '−' | '–' => one(Token::Sign('-')),

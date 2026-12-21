@@ -345,7 +345,9 @@ pub fn groups(connection: &Connection) -> Result<Vec<Titled>, DbError> {
 /// held
 ///
 /// Args:    connection; group: a section or a frame; except: the line that reads it, which may be in it
-/// Returns: its values: its lines that are numbers, and the numbers of its boxes nothing read yet
+/// Returns: its values: its lines that are numbers, and the numbers of its boxes nothing read yet; a frame's
+///          in their order on the board, top to bottom then left to right, as `values(Frame)` lists them
+///          (docs/specs/plots-and-algebra.md, item 23)
 pub fn held(connection: &Connection, group: Group, except: i64) -> Result<Vec<Node>, DbError> {
     let mut nodes = Vec::new();
 
@@ -378,7 +380,7 @@ fn held_in(
             "SELECT brick.id, brick.shape, brick.text, brick.rich, brick_formula.line, variable.kind
              FROM brick LEFT JOIN brick_formula ON brick_formula.brick = brick.id AND gone IS NULL
              LEFT JOIN variable ON variable.id = brick_formula.line
-             WHERE brick.parent = ?1 ORDER BY brick.id",
+             WHERE brick.parent = ?1 ORDER BY brick.y, brick.x, brick.id",
         )?
         .query_map([frame], |row| {
             Ok((

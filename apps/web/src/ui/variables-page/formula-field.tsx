@@ -24,6 +24,7 @@ import {
   applyProposal,
   callAt,
   expectsValue,
+  inSquare,
   proposals,
   used,
   type Choice,
@@ -58,6 +59,8 @@ const WAYS: Readonly<Record<string, Way>> = {
 export interface FieldHandle {
   write: (text: string, more?: boolean) => boolean;
   lists: () => boolean;
+  /** Whether the caret is in a list's square brackets (docs/specs/plots-and-algebra.md, item 23). */
+  square: () => boolean;
 }
 
 /**
@@ -280,6 +283,7 @@ export function FormulaField({
     const own: FieldHandle = {
       write,
       lists: () => callAt(value, input.current?.selectionStart ?? value.length)?.of.more === true,
+      square: () => inSquare(value, input.current?.selectionStart ?? value.length),
     };
 
     // The field the keyboard is in takes what is pressed; the only one does from another control of its card
