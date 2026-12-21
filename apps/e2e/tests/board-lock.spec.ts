@@ -4,7 +4,7 @@
 // alone; Delete leaves it; a click shows it locked in the inspector, whose Unlock frees it; the
 // inspector's padlock locks it again and Ctrl+Z undoes that. The test works left of the board,
 // where it is empty, and deletes what it made.
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { pressBoardCorner, query, savedChanges, viewAt } from '../support/board-view.js';
 import { brick, create, emptyCorner, onScreen, remove } from '../support/test-bricks.js';
 

@@ -5,7 +5,7 @@
 // another drawn later has its text hidden by it, as a baked brick's. Each test puts its brick
 // back as it was, for the tests after it.
 import { BRICK_BORDER_COLOR, BRICK_FILLS, BRICK_TEXT_COLOR } from '@applied/contracts/brick';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { E2E } from '../servers.js';
 import {
   applyChanges,

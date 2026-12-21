@@ -6,7 +6,7 @@
 //   same route.
 // The test makes its own bricks and arrow, and deletes them at its end.
 import { HEAD_ARROW } from '@applied/contracts/arrow';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { centreOn, distance, query, rgb, savedChanges } from '../support/board-view.js';
 import { brick, colourAt, create, emptyCorner, onScreen, remove } from '../support/test-bricks.js';
 

@@ -6,7 +6,7 @@
 // Insert again, its tabs shown, another icon dragged from it lands where it is dropped; Replace
 // icon… gives the first another name. The test deletes what it made.
 import { BRICK_COLORS } from '@applied/contracts/brick';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { distance, isBoard, query, rgb, savedChanges, viewAt } from '../support/board-view.js';
 import { colourAt, emptyCorner, onScreen, remove } from '../support/test-bricks.js';
 import { inspector as panel, pickColour } from '../support/inspector.js';

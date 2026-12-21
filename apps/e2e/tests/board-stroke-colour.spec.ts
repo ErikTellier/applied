@@ -6,7 +6,7 @@
 // - a duplicate keeps both colours.
 // Each test deletes what it made.
 import { BRICK_COLORS, BRICK_TEXT_COLORS } from '@applied/contracts/brick';
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '../support/test.js';
 import {
   distance,
   pixelsOf,

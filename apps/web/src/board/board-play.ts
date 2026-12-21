@@ -12,6 +12,7 @@
 // right edge, dragged onto a frame, makes its press lead there. Links are written through the API
 // (api/play.ts), each change a step of the history.
 import { firstLine } from './first-line.js';
+import { linkPath } from './link-line.js';
 import { SHAPE_FRAME, insideAt } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import { formatMore, parseMore, type ScrollAxes, type Stay } from '@applied/contracts/layout-more';
@@ -1575,13 +1576,12 @@ export class BoardPlay {
       this.linesShown = shown;
       const parts: SVGElement[] = [];
 
-      if (end) {
+      // Cut to the board: a target on another page lies hundreds of millions of pixels away
+      const d = end ? linkPath(start, end, viewport) : '';
+
+      if (d !== '') {
         const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-        const bend = Math.max(40, Math.abs(end.x - start.x) / 2);
-        path.setAttribute(
-          'd',
-          `M${String(start.x)} ${String(start.y)} C${String(start.x + bend)} ${String(start.y)} ${String(end.x - bend)} ${String(end.y)} ${String(end.x)} ${String(end.y)}`,
-        );
+        path.setAttribute('d', d);
         path.classList.add('play-line');
         parts.push(path);
       }

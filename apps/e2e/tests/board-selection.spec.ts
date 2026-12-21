@@ -7,7 +7,7 @@
 // board where it is empty, and deletes those left at its end.
 import { BRICK_FILLS } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../support/test.js';
 import { E2E } from '../servers.js';
 import {
   distance,

@@ -33,25 +33,42 @@ export interface BoardStats {
  * readStats
  *
  * Args:    page: a page opened with ?stats, its board shown
- * Returns: the overlay's figures now (it refreshes every 250 ms)
+ * Returns: the overlay's figures now (it refreshes every 250 ms), once the overlay shows
+ * Purpose: every figure read in one call to the page, so all are of the same refresh. One call an
+ *          attribute, eleven in turn, each waited behind the page's busy thread under a full run's
+ *          load: a single read could outlast a poll's 5 s, and mixed two refreshes
  */
 export async function readStats(page: Page): Promise<BoardStats> {
-  const attribute = async (stat: string, name: string): Promise<number> =>
-    Number(await page.locator(`[data-stat="${stat}"]`).getAttribute(name));
+  const read = await page.waitForFunction(
+    () => {
+      const stat = (name: string): Element | null =>
+        document.querySelector(`[data-stat="${name}"]`);
+      const number = (name: string, attribute: string): number =>
+        Number(stat(name)?.getAttribute(attribute));
 
-  return {
-    mode: (await page.locator('[data-stat="mode"]').getAttribute('data-value')) ?? '',
-    drawn: await attribute('drawn', 'data-value'),
-    total: await attribute('total', 'data-value'),
-    texts: await attribute('texts', 'data-value'),
-    textsMode: (await page.locator('[data-stat="htmlTexts"]').getAttribute('data-mode')) ?? '',
-    htmlTexts: await attribute('htmlTexts', 'data-value'),
-    loadedChunks: await attribute('chunks', 'data-value'),
-    chunks: await attribute('chunks', 'data-total'),
-    centerX: await attribute('center', 'data-x'),
-    centerY: await attribute('center', 'data-y'),
-    scale: await attribute('scale', 'data-scale'),
-  };
+      if (!stat('mode') || !stat('scale')) {
+        return undefined;
+      }
+
+      return {
+        mode: stat('mode')?.getAttribute('data-value') ?? '',
+        drawn: number('drawn', 'data-value'),
+        total: number('total', 'data-value'),
+        texts: number('texts', 'data-value'),
+        textsMode: stat('htmlTexts')?.getAttribute('data-mode') ?? '',
+        htmlTexts: number('htmlTexts', 'data-value'),
+        loadedChunks: number('chunks', 'data-value'),
+        chunks: number('chunks', 'data-total'),
+        centerX: number('center', 'data-x'),
+        centerY: number('center', 'data-y'),
+        scale: number('scale', 'data-scale'),
+      };
+    },
+    undefined,
+    { polling: 100 },
+  );
+
+  return (await read.jsonValue()) as BoardStats;
 }
 
 /**

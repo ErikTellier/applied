@@ -9,7 +9,7 @@
 // - a larger text size in the inspector fits the box of a brick that follows its text.
 // Each test works left of the board, where it is empty, and deletes what it made.
 import { SHAPE_ELLIPSE } from '@applied/contracts/brick';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { query, savedChanges, viewAt } from '../support/board-view.js';
 import { onScreen, remove } from '../support/test-bricks.js';
 import { emptyCorner } from '../support/test-bricks.js';

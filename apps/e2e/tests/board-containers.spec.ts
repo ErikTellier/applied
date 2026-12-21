@@ -8,7 +8,7 @@
 import { ROUTE_STRAIGHT } from '@applied/contracts/arrow';
 import { BRICK_FILLS, SHAPE_FRAME } from '@applied/contracts/brick';
 import { DEFAULT_LAYOUT, packLayout } from '@applied/contracts/layout';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { distance, query, rgb, savedChanges, TOLERANCE, viewAt } from '../support/board-view.js';
 import { inspector } from '../support/inspector.js';
 import {

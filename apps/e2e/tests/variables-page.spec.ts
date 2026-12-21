@@ -8,7 +8,7 @@
 // - sections: one added and renamed, a line dragged into it;
 // - a colour line shows its two swatches.
 // Each test deletes the page it made, and its lines with it.
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '../support/test.js';
 import { E2E } from '../servers.js';
 
 test.setTimeout(60_000);

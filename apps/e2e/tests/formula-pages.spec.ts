@@ -5,7 +5,7 @@
 // - a value of another page shown in an object, changed there at its place, its slider one step to undo;
 // - the project's prefabs shown in a section of a variables page, one placed from there on a whiteboard.
 // Each test deletes the pages it made, and their lines with them.
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { E2E } from '../servers.js';
 
 test.setTimeout(60_000);

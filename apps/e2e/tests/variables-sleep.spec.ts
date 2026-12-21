@@ -5,7 +5,7 @@
 //   the first frame once the whiteboard shows again, with its view and its selection as they were.
 // The test deletes the pages, bricks and variables it made.
 import { INSIDE_ORIGIN, insideOrigin } from '@applied/contracts/brick';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { E2E } from '../servers.js';
 import { boardFrame, distance, pixelsOf, query, rgb } from '../support/board-view.js';
 import { section } from '../support/inspector.js';

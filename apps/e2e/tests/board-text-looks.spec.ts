@@ -6,7 +6,7 @@
 // - the browser and the GPU draw the letters' spacing, the capitals, the place from top to bottom,
 //   the cut and the two rules the same, at the zoom where either draws them.
 import { SHAPE_FRAME } from '@applied/contracts/brick';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { query, savedChanges, viewAt, zoomTo } from '../support/board-view.js';
 import { inspector, typeInto } from '../support/inspector.js';
 import { brick, create, emptyCorner, onScreen, remove } from '../support/test-bricks.js';

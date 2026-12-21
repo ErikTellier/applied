@@ -5,7 +5,7 @@
 // second page within 3 s; the board's keys edit the text while it is open. Each test works on a
 // brick of its own, created left of the board, deleted at its end.
 import { BRICK_FILLS } from '@applied/contracts/brick';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { E2E } from '../servers.js';
 import { distance, isBoard, rgb, savedChanges, TOLERANCE, viewAt } from '../support/board-view.js';
 import {

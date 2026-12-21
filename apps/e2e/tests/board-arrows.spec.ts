@@ -11,7 +11,7 @@
 // Each test makes its own bricks and arrows, and deletes them at its end.
 import { HEAD_ARROW } from '@applied/contracts/arrow';
 import { BOARD_BACKGROUND } from '@applied/contracts/chunk';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import {
   boardFrame,
   centreOn,

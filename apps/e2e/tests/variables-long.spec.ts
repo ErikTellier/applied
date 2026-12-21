@@ -3,7 +3,7 @@
 // draws its first rows within 200 ms, from the press on its name to the first frame painted with
 // them, the first time (its code loaded while the whiteboard was idle) and again. Only the rows in view are in the
 // document, and the keyboard, a scroll to the end and the inspector still reach every line.
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { E2E } from '../servers.js';
 
 test.setTimeout(90_000);

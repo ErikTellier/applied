@@ -373,6 +373,10 @@ Built as written, but for what follows.
   memory. It comes at once, without a transition, and does not see changes the page has not saved yet.
 - An agent's change of a link is undone by the agents' undo, unless the link was changed since; a
   deletion's links come back.
+- **The line to a link's target is cut to the board** (`link-line.ts`). A screen on another page lies
+  in that page's region, hundreds of millions of pixels away: drawn whole, the dashed curve took the
+  browser about a second for each tile, during which the page could neither draw nor be left (found
+  by the end-to-end suite, where it delayed saving and Play's start by seconds).
 
 ### Versions
 

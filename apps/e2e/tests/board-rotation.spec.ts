@@ -4,7 +4,7 @@
 // by 15°; the inspector's Angle field and its quarter turns; two boxes turned together about their
 // centre; Ctrl+Z puts them back. The test works left of the board, where it is empty, and deletes
 // what it made.
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { query, savedChanges, viewAt } from '../support/board-view.js';
 import {
   brick,

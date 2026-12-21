@@ -6,7 +6,7 @@
 //   out, within the 2 s poll;
 // - the journal lists each step, and "Undo the last agent change" takes the last one back.
 // Each test turns agents off and deletes the pages it made: the notebook as it found it.
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { E2E } from '../servers.js';
 import { readStats } from '../support/stats.js';
 

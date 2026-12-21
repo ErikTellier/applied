@@ -7,7 +7,7 @@
 //   it, and what read them goes on reading them;
 // - what is seldom used is under "More", and stays open once opened.
 // Each test deletes the pages it made, and their lines with them.
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '../support/test.js';
 import { E2E } from '../servers.js';
 
 test.setTimeout(60_000);

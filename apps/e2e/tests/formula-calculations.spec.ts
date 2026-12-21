@@ -9,7 +9,7 @@
 // - three tubes side by side: cases added, a value changed in one, the one in use chosen, one deleted;
 // - a value with a tolerance, a formula's range and a test's answer; a value found and used.
 // Each test deletes the pages it made, and their lines with them.
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '../support/test.js';
 import { E2E } from '../servers.js';
 import { treeName } from '../support/tree.js';
 

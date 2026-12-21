@@ -1,7 +1,7 @@
 // The switch between the levels of detail (criterion 10 of docs/specs/engine-optimisation.md): on
 // a board of 100 000 squares, the pixels around the centre just below 1/64 px per unit (the
 // preview tiles) and just above (the squares) are the same, within a small tolerance.
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { E2E_SQUARES, seedBoard } from '../servers.js';
 import { boardFrame, zoomWheel } from '../support/board-view.js';
 import { readStats } from '../support/stats.js';

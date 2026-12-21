@@ -8,7 +8,7 @@
 // - a text in the clipboard pasted as a brick holding it; with a text open, pasted in the field.
 // Each test works left of the board, where it is empty, and deletes the bricks it made.
 import type { BrickFields } from '@applied/contracts/change';
-import { expect, test, type Browser, type Page } from '@playwright/test';
+import { expect, test, type Browser, type Page } from '../support/test.js';
 import { E2E } from '../servers.js';
 import { query, savedChanges, viewAt } from '../support/board-view.js';
 import {

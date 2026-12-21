@@ -4,7 +4,7 @@
 // dragged is drawn whole until it is dropped; an undo shows it all again; a reload keeps it cut.
 // The test works left of the board, where it is empty, and deletes what it made.
 import { BRICK_FILLS, SHAPE_FRAME } from '@applied/contracts/brick';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import {
   distance,
   isBoard,

@@ -6,7 +6,7 @@
 // left of the board, where it is empty, and deletes what it made.
 import { SHAPE_FRAME } from '@applied/contracts/brick';
 import { DEFAULT_LAYOUT, packLayout } from '@applied/contracts/layout';
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '../support/test.js';
 import { query, savedChanges, viewAt } from '../support/board-view.js';
 import { inspector } from '../support/inspector.js';
 import {

@@ -8,7 +8,7 @@
 // The links are written through the API, then read again by a page loaded afresh. The tests work
 // left of the board, where it is empty, and delete what they made.
 import { BRICK_FILLS, insideOrigin, SHAPE_FRAME } from '@applied/contracts/brick';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import {
   boardFrame,
   distance,

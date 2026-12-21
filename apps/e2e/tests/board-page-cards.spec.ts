@@ -14,7 +14,7 @@
 // Each test works left of the board, where it is empty, and deletes what it made, pages included.
 import { BRICK_FILLS, INSIDE_ORIGIN, SHAPE_CARD, SHAPE_FRAME } from '@applied/contracts/brick';
 import { DELETED_PAGE_TITLE } from '@applied/contracts/title';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { E2E } from '../servers.js';
 import {
   distance,

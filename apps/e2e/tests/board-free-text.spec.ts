@@ -8,7 +8,7 @@
 // - a box's text aligned left starts against its padding, read back in its pixels.
 // Each test works left of the board, where it is empty, and deletes what it made.
 import { ALIGN_LEFT, BRICK_FILLS, SHAPE_TEXT } from '@applied/contracts/brick';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { E2E } from '../servers.js';
 import {
   distance,

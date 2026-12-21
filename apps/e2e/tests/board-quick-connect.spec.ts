@@ -10,7 +10,7 @@
 //   its arrow.
 // Each test makes its own bricks, and deletes what it made at its end.
 import { SHAPE_TEXT } from '@applied/contracts/brick';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { centreOn, distance, query, rgb, savedChanges, TOLERANCE } from '../support/board-view.js';
 import {
   brick,

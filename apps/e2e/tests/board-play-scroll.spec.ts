@@ -3,7 +3,7 @@
 // scroll still starts where it was set, then stays where the person left it when Play comes back.
 import { BRICK_FILLS, insideOrigin, SHAPE_FRAME } from '@applied/contracts/brick';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { boardFrame, distance, rgb, TOLERANCE } from '../support/board-view.js';
 import { readStats } from '../support/stats.js';
 import {

@@ -22,7 +22,7 @@
 // Each test puts the notebook back as it found it: one folder, one page.
 import { INSIDE_ORIGIN, insideAt, insideOrigin } from '@applied/contracts/brick';
 import { DEFAULT_PAGE_TITLE, DEFAULT_SECTION_NAME } from '@applied/contracts/title';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { E2E } from '../servers.js';
 import { query } from '../support/board-view.js';
 import type { Hooks } from '../support/test-bricks.js';

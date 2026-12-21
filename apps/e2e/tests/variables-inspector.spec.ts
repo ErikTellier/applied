@@ -9,7 +9,7 @@
 //   line.
 // Each test deletes the pages it made, their bricks and lines with them.
 import { insideOrigin } from '@applied/contracts/brick';
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '../support/test.js';
 import { E2E } from '../servers.js';
 import type { Hooks } from '../support/test-bricks.js';
 

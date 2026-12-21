@@ -3,7 +3,7 @@
 // colour is one press away there, the switch and Ctrl+Shift+A show every setting and back, the last
 // line counts what is set in Advanced alone, and the mode holds after a reload.
 // The other specs run in Advanced (playwright.config.ts).
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../support/test.js';
 import { viewAt } from '../support/board-view.js';
 import { inspector, typeInto } from '../support/inspector.js';
 import { brick, create, emptyCorner, fieldsOn, onScreen, remove } from '../support/test-bricks.js';

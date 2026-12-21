@@ -3,7 +3,7 @@
 // - loaded, all it holds is in view between the panels, and still is once the inspector is closed
 //   then opened; a view zoomed by hand keeps its zoom through the same;
 // - left zoomed in, then opened again from the tree, it is whole again; Back shows it where it was.
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { E2E } from '../servers.js';
 import { boardFrame, query, zoomWheel } from '../support/board-view.js';
 import { readStats } from '../support/stats.js';

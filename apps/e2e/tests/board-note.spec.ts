@@ -8,7 +8,7 @@
 // - a long sentence keeps its width and grows it downward.
 // Each test works left of the board, where it is empty, and deletes what it made.
 import { BRICK_FILLS, SHAPE_NOTE } from '@applied/contracts/brick';
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../support/test.js';
 import { E2E } from '../servers.js';
 import {
   distance,

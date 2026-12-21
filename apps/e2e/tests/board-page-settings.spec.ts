@@ -12,7 +12,7 @@
 // - the page's colour picked in the bar of every tool, taken by what each then draws.
 // Each test deletes the page it made with its bricks, and gives the board's page its settings back.
 import { fontOf, INSIDE_ORIGIN, insideOrigin, textOfSize } from '@applied/contracts/brick';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { E2E, E2E_SQUARES, seedBoard } from '../servers.js';
 import {
   boardFrame,

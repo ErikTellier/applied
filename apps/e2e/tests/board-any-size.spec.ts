@@ -6,7 +6,7 @@
 // - a circle of 24 shows "MR" whole; a box dragged smaller stops at 8 units, typed at 1 it is.
 // Each test deletes what it made.
 import { SHAPE_ELLIPSE } from '@applied/contracts/brick';
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../support/test.js';
 import { isBoard, query, savedChanges, viewAt, zoomTo } from '../support/board-view.js';
 import { typeInto } from '../support/inspector.js';
 import { brick, colourAt, create, emptyCorner, onScreen, remove } from '../support/test-bricks.js';

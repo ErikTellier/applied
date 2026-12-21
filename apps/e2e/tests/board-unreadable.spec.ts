@@ -2,7 +2,7 @@
 // reverse): every chunk the API sends is rewritten to a version the front does not know. The page
 // says so in a banner offering a reload, rather than staying blurred, and asks for each chunk
 // once, not again and again.
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../support/test.js';
 
 // The chunks' URLs, as the workers fetch them
 const CHUNK_URL = /\/v1\/board\/\d+\/chunks\//;

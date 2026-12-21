@@ -6,7 +6,7 @@
 // made by the test, left of the board).
 import { BRICK_BORDER_COLOR, BRICK_FILLS, BRICK_TEXT_COLOR } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import {
   distance,
   isBoard,

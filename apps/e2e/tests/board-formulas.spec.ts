@@ -7,7 +7,7 @@
 // - a test that watches an object: outlined while false, with a mark that says why;
 // - `'=` writes a text.
 // Each test deletes the page it made, and its lines with it.
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { E2E } from '../servers.js';
 
 test.setTimeout(60_000);

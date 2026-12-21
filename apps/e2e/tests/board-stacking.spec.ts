@@ -6,7 +6,7 @@
 // by Ctrl+Z comes back at its place in the stack, not on top. The test works left of the board,
 // where it is empty, and deletes what it made.
 import { BRICK_FILLS } from '@applied/contracts/brick';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { distance, query, rgb, savedChanges, TOLERANCE, viewAt } from '../support/board-view.js';
 import {
   brick,

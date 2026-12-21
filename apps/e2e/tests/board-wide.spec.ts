@@ -2,7 +2,7 @@
 // about 350 000 units apart, the second made once the first is in the preview, both shown at
 // Shift+1 on the page that made them, then once the board is opened again. Seen so far out, the
 // page draws the server's preview alone. The test seeds its board and puts the usual one back.
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { E2E_SQUARES, seedBoard } from '../servers.js';
 import { boardFrame, isBoard, query, savedChanges } from '../support/board-view.js';
 import { readStats } from '../support/stats.js';

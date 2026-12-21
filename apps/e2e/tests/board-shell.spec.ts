@@ -15,7 +15,7 @@
 // Each test works left of the board, where it is empty, and deletes the bricks it made.
 import { BOARD_BACKGROUND } from '@applied/contracts/chunk';
 import { DEFAULT_PAGE_TITLE, DEFAULT_TITLE } from '@applied/contracts/title';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { E2E, E2E_SQUARES, seedBoard } from '../servers.js';
 import {
   boardFrame,

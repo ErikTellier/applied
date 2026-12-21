@@ -7,7 +7,7 @@
 // - Ctrl+0 back to 100%, Ctrl+\ hiding the top bar, the dock, the page tree and the inspector
 //   and showing them again.
 // The view is read from the stats overlay (`?stats`), which refreshes every 250 ms.
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { dragView, viewAt, zoomWheel } from '../support/board-view.js';
 import { brick, create, emptyCorner, onScreen, remove } from '../support/test-bricks.js';
 import { readStats } from '../support/stats.js';

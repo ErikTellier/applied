@@ -5,7 +5,7 @@
 // - a line drawn with L from a brick out onto the empty board hangs from it: its end carried,
 //   it moves with the brick dragged.
 // Each test makes its own bricks and arrows, and deletes them at its end.
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { centreOn, query, savedChanges } from '../support/board-view.js';
 import { dockTool } from '../support/commands.js';
 import {
