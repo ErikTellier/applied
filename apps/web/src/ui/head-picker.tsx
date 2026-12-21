@@ -23,7 +23,7 @@ const MID_Y = 10;
  * Args:    head: a head's kind
  * Returns: the head at the end of a short line, pointing right, 44 × 20, in the current colour
  */
-export function HeadIcon({ head }: { head: number }): ReactElement {
+function HeadIcon({ head }: { head: number }): ReactElement {
   const x = (u: number): number => TIP_X - u;
   const y = (v: number): number => MID_Y + v;
   // A shape's points, u then v, as an SVG list "x,y x,y…"

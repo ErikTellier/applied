@@ -12,7 +12,7 @@ import { PLACING_HIDDEN, type ChunkParents } from '@applied/contracts/chunk';
  * Returns: the key that names the frame: `#id` for a saved one, the page's reference otherwise;
  *          undefined for none
  */
-export function parentKeyOf(parent: BrickFields['parent']): string | undefined {
+function parentKeyOf(parent: BrickFields['parent']): string | undefined {
   if (parent === undefined || parent === null) {
     return undefined;
   }

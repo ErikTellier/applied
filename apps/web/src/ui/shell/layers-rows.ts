@@ -85,7 +85,7 @@ export const listGroups = (list: string): number[] =>
 export const isArrowList = (list: string): boolean => list.endsWith(ARROWS);
 
 /** The list of the arrows of a frame's or of the page's list. */
-export const arrowList = (list: string): string => list + ARROWS;
+const arrowList = (list: string): string => list + ARROWS;
 
 /**
  * Layers

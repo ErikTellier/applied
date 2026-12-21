@@ -30,9 +30,9 @@ export const IMAGE_GAP = 24;
 /** The largest file the server takes (its MAX_IMAGE_BYTES). */
 export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 /** The long side the server draws an SVG at, in pixels. */
-export const SVG_SIDE = 2048;
+const SVG_SIDE = 2048;
 /** The types the server decodes. */
-export const IMAGE_TYPES: readonly string[] = [
+const IMAGE_TYPES: readonly string[] = [
   'image/png',
   'image/jpeg',
   'image/webp',
@@ -148,7 +148,7 @@ export interface PicturePart {
  * Returns: where the box's centre lies in the picture, as a share: from the picture's start at the
  *          box's, to its end at the box's
  */
-export function cropCentre(place: number, span: number): number {
+function cropCentre(place: number, span: number): number {
   return 0.5 + (place / CROP_PLACES - 0.5) * (1 - span);
 }
 

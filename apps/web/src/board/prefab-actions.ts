@@ -599,7 +599,7 @@ export class PrefabActions {
  * Returns: the creates of a copy: each brick moved with the frame, in the copy of its frame, on top
  *          in its order, with the original's brick it follows
  */
-export function copyCreates(
+function copyCreates(
   bricks: readonly TemplateBrick[],
   at: Point,
   ref: () => string,

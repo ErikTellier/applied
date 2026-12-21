@@ -53,7 +53,7 @@ import { alongOf, inLayout, type LayoutParent, shownSizes } from './layouts.js';
 import { target } from './selection.js';
 
 /** The paddings by side. */
-export type LayoutSide = 'layoutPadTop' | 'layoutPadRight' | 'layoutPadBottom' | 'layoutPadLeft';
+type LayoutSide = 'layoutPadTop' | 'layoutPadRight' | 'layoutPadBottom' | 'layoutPadLeft';
 
 /** A frame's layout settings the inspector sets: the mode, the gap, the padding and each side's in
  * units (0 to 2 000), the gap between lines, the children's alignment, the columns (1 to 100), the
@@ -73,7 +73,7 @@ export type LayoutProperty =
   | `layoutTrack${number}`;
 
 /** The least and largest sides, a frame's as well as a child's. */
-export type SideBound = 'minWidth' | 'maxWidth' | 'minHeight' | 'maxHeight';
+type SideBound = 'minWidth' | 'maxWidth' | 'minHeight' | 'maxHeight';
 
 /** What a child asks of its layout: its alignment (ALIGN_FRAME to ALIGN_FILL), its least and largest
  * sides (0 for none, OWN_SIDE for the one it has), and the columns and rows of a grid it takes. */

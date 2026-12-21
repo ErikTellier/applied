@@ -34,9 +34,6 @@ const SERIF = 1;
 const MONO = 2;
 const HAND = 3;
 
-/** The mono family, as its CSS loads it (@fontsource/jetbrains-mono). */
-export const MONO_FAMILY = FONT_FAMILIES[MONO];
-
 /**
  * drawnFace
  *

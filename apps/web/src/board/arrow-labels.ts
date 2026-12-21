@@ -22,7 +22,7 @@ import type { Rect } from './rect.js';
 import { writeGlyphs } from './text-glyphs.js';
 
 /** The selection's colour, #2563EB, a selected arrow's label drawn in it. */
-export const SELECTED_LABEL_COLOR = 0x2563eb;
+const SELECTED_LABEL_COLOR = 0x2563eb;
 
 /**
  * ArrowLabels

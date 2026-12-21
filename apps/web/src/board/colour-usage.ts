@@ -24,7 +24,7 @@ import { target } from './selection.js';
  * Usage:  where a paint is read from: one of the board's own colours (8 to 254, the same in every
  * row), or a theme's index read as a fill or as a line's colour.
  */
-export type PaintRow = 'own' | 'fill' | 'color';
+type PaintRow = 'own' | 'fill' | 'color';
 
 /**
  * PaintKey
@@ -91,7 +91,7 @@ export const keyName = ({ paint, row }: PaintKey): string =>
  * Args:    fields: a brick's
  * Returns: the colours it paints with, each once, its look's included
  */
-export function paintsOf(fields: BrickFields): PaintKey[] {
+function paintsOf(fields: BrickFields): PaintKey[] {
   const keys: PaintKey[] = [];
 
   if (

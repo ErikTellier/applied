@@ -11,13 +11,13 @@ import { SAVE_WORDS as SAVE_LABELS } from '../ui/shell/page-tree.js';
 export const RING_SIZE = 600;
 
 /** The window of the mean, the p95 and the worst, in ms. */
-export const RECENT_MS = 2_000;
+const RECENT_MS = 2_000;
 
 /** The window of the frames dropped, in ms. */
-export const DROPPED_WINDOW_MS = 10_000;
+const DROPPED_WINDOW_MS = 10_000;
 
 /** A frame dropped: an interval longer than two at 60 images per second, in ms. */
-export const DROPPED_MS = 33;
+const DROPPED_MS = 33;
 
 const MS_PER_SECOND = 1000;
 const BYTES_PER_MB = 1024 * 1024;
@@ -147,18 +147,11 @@ export interface StatSection {
 }
 
 /** The sections, in the overlay's order. */
-export const SECTION_IDS = [
-  'images',
-  'rendu',
-  'chargement',
-  'edition',
-  'vue',
-  'selection',
-] as const;
+const SECTION_IDS = ['images', 'rendu', 'chargement', 'edition', 'vue', 'selection'] as const;
 export type SectionId = (typeof SECTION_IDS)[number];
 
 /** The sections open at the first visit. */
-export const OPEN_FIRST: readonly SectionId[] = ['images', 'rendu'];
+const OPEN_FIRST: readonly SectionId[] = ['images', 'rendu'];
 
 const NONE = '—';
 const TOOLS: Record<Tool, string> = {

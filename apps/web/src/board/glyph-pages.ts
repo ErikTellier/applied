@@ -11,7 +11,7 @@
 export const PAGE_PX = 1024;
 
 /** The pages of the atlas. */
-export const PAGE_COUNT = 4;
+const PAGE_COUNT = 4;
 
 /** The frames after a repacking during which none is tried again: what still finds no room then is
  * more than the pages hold, and the board rests. */

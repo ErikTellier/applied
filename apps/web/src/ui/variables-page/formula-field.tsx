@@ -33,7 +33,7 @@ import {
 } from './proposals.js';
 
 /** A piece of what is typed as it is drawn: its text, and its colour when it is a name read. */
-export interface Piece {
+interface Piece {
   text: string;
   colour?: string | undefined;
 }

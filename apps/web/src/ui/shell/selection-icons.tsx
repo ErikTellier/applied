@@ -87,25 +87,3 @@ export const SelectAllIcon = pathIcon(
 );
 /** Zoom to fit: four corners. */
 export const ZoomFitIcon = pathIcon('M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5');
-/** Code: two chevrons. */
-export const CodeIcon = pathIcon('M8 7l-5 5 5 5M16 7l5 5-5 5');
-/** Bullets. */
-export const BulletListIcon = pathIcon('M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01');
-/** Replace an icon: two arrows round. */
-export const ReplaceIcon = pathIcon(
-  'M4 12a8 8 0 0114-5l2 2M20 12a8 8 0 01-14 5l-2-2M20 4v5h-5M4 20v-5h5',
-);
-/** Dashed line. */
-export const DashedLineIcon = pathIcon('M4 12h3M10 12h4M17 12h3');
-/** Pen. */
-export const PenIcon = pathIcon('M4 20l4-1 11-11-3-3L5 16zM14 7l3 3');
-/** Highlighter. */
-export const HighlighterIcon = pathIcon('M9 15l-3 3v2h4l3-3M9 15l7-11 4 4-11 7zM9 15l3 3');
-/** A stroke's width: three lines, thin to thick. */
-export const StrokeWidthIcon = (): ReactElement => (
-  <svg aria-hidden="true" width={16} height={16} viewBox="0 0 24 24" stroke="currentColor">
-    <path d="M4 6h16" strokeWidth={1} />
-    <path d="M4 12h16" strokeWidth={2.2} />
-    <path d="M4 18h16" strokeWidth={3.6} />
-  </svg>
-);

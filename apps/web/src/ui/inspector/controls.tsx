@@ -27,7 +27,7 @@ import { isPicking } from '../pipette.js';
 import { SOON } from '../shell/commands.js';
 
 /** The suffix a control's name takes when the bricks selected differ. */
-export const MIXED = ' (mixed)';
+const MIXED = ' (mixed)';
 
 /**
  * named
@@ -291,7 +291,7 @@ export interface MenuEntry {
  *          one is chosen, or on a press outside, or Escape
  * Returns: the entries one under the other, the arrows moving among them
  */
-export function Menu({
+function Menu({
   anchor,
   label,
   entries,
@@ -411,7 +411,7 @@ export function MenuField({
 }
 
 /** The chevron of a field with presets, or of a menu. */
-export const ChevronDown = (): ReactElement => (
+const ChevronDown = (): ReactElement => (
   <svg
     aria-hidden="true"
     width="16"
@@ -961,7 +961,7 @@ export interface PaletteEntry {
  *
  * Returns: the theme's colours in a row, the one the selection has pressed
  */
-export function Palette({
+function Palette({
   label,
   prefix,
   entries,

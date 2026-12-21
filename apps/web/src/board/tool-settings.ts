@@ -55,7 +55,7 @@ export const FRAME_PRESETS: readonly {
 ];
 
 /** A note's sizes S, M, L: its side when drawn by a click, in board units (M is today's). */
-export const NOTE_SIDES = [160, 200, 280] as const;
+const NOTE_SIDES = [160, 200, 280] as const;
 
 /**
  * ToolSettings

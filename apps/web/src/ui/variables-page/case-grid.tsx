@@ -8,7 +8,7 @@ import { useState, type ReactElement } from 'react';
 import type { LineResult } from '../../api/lines.js';
 
 /** The most squares drawn. */
-export const MAX_SQUARES = 400;
+const MAX_SQUARES = 400;
 
 /**
  * CaseGridProps

@@ -82,7 +82,7 @@ import {
 export type PageArrow = ArrowFields<string | null>;
 
 /** The radius of an arrow's corners, in board units (less on a short segment). */
-export const ARROW_RADIUS = 8;
+const ARROW_RADIUS = 8;
 
 /** The floats of an instance of the arrows' mesh: (x0, y0, x1, y1), (cx, cy, phase, width),
  * (kind, flags, radius or head's half width, head's length), (chunk x, chunk y); the places from
@@ -427,12 +427,12 @@ const windowScratch = new Float64Array(4);
 
 /** The time the arrows waiting to be routed around the bricks may take in an update(), in ms
  * (docs/specs/routing-around-bricks.md, The store). */
-export const ROUTING_BUDGET_MS = 1.5;
+const ROUTING_BUDGET_MS = 1.5;
 
 /** The budget while arrows' ends move (a drag), in ms: a frame of a drag on a display at 180 Hz
  * has little to spare, and the bench's drag of 1 000 bricks with their arrows missed one frame
  * in ten with the full budget; the arrows left go around the bricks once the drag stops. */
-export const MOVING_BUDGET_MS = 0.5;
+const MOVING_BUDGET_MS = 0.5;
 
 // The side of the cells the arrows routed around the bricks are listed in, by their windows, and
 // the most cells an arrow is listed in (beyond, it is in the short list read whole)
@@ -3965,7 +3965,7 @@ function crossing(sx: number, sy: number, dx: number, dy: number, piece: number)
  * Args:    route, base, count: a route's points, x then y, from `base`
  * Returns: its length, in board units, its corners square
  */
-export function routeLength(route: Float64Array, base: number, count: number): number {
+function routeLength(route: Float64Array, base: number, count: number): number {
   let total = 0;
 
   for (let i = 0; i < count - 1; i += 1) {
@@ -3985,7 +3985,7 @@ export function routeLength(route: Float64Array, base: number, count: number): n
  * Returns: whether the route's part there runs up and down rather than across; out set to the
  *          point as pointAlong sets it
  */
-export function pointOnRoute(
+function pointOnRoute(
   route: Float64Array,
   base: number,
   count: number,
@@ -4026,7 +4026,7 @@ export function pointOnRoute(
  * Args:    route, base, count: a route's points; along: a distance along it; out: written
  * Purpose: out set to the route's point that far from its start, its last point past its end
  */
-export function pointAlong(
+function pointAlong(
   route: Float64Array,
   base: number,
   count: number,
@@ -4078,6 +4078,3 @@ function routeDistance(
 
   return nearest;
 }
-
-/** The sides, for the anchors drawn: their middles' places along them. */
-export const SIDES = [SIDE_N, SIDE_E, SIDE_S, SIDE_W] as const;

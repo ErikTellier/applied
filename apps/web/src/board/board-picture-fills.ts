@@ -27,7 +27,7 @@ import { boardStyles } from './styles-glsl.js';
 
 /** The bytes of a filled box: a live brick's, its picture's average colour, its spans, and its style's
  * place (docs/specs/inspector-looks.md). */
-export const FILL_INSTANCE_BYTES = LIVE_INSTANCE_BYTES + 16;
+const FILL_INSTANCE_BYTES = LIVE_INSTANCE_BYTES + 16;
 const WORDS = FILL_INSTANCE_BYTES / 4;
 const BRICK_WORDS = INSTANCE_BYTES / 4;
 const CLIP_WORD = CLIP_OFFSET / 4;

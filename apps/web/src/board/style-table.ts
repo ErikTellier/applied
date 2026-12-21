@@ -27,7 +27,7 @@ export const STYLE_TEXELS = 32;
 /** The styles in a row of the table's texture, and the most it holds: past them, a brick is drawn
  * as if it had none. */
 export const STYLES_A_ROW = 32;
-export const MAX_STYLES = STYLES_A_ROW * 2_048;
+const MAX_STYLES = STYLES_A_ROW * 2_048;
 
 /** The kinds of a fill, as the shader reads them. */
 export const FILL_COLOUR = 0;

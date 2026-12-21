@@ -181,7 +181,7 @@ export type InspectorProperty =
   | LineProperty;
 
 /** A line style the Lines row toggles (docs/specs/rich-text.md, item 5): 'line' and the style. */
-export type LineProperty = `line${Capitalize<LineStyle>}`;
+type LineProperty = `line${Capitalize<LineStyle>}`;
 
 /**
  * lineStyleOf
@@ -385,7 +385,7 @@ export const SHAPE_FORMS: readonly ShapeForm[] = [
 
 /** The Dot's index in SHAPE_FORMS, and the side it brings its brick to about its centre. */
 export const DOT_FORM = 6;
-export const DOT_SIDE = 16;
+const DOT_SIDE = 16;
 
 // The shapes the Shape place turns into one another; a note, a free text, a frame keep theirs
 const BOXES: ReadonlySet<number> = new Set([SHAPE_RECTANGLE, SHAPE_ELLIPSE, SHAPE_DIAMOND]);
@@ -626,7 +626,7 @@ export function isBoxProperty(property: InspectorProperty): property is BoxPrope
  * Args:    shape: a brick's
  * Returns: the smallest side a typed size gives it (docs/specs/layouts-without-limits.md)
  */
-export function leastSideOf(shape: number): number {
+function leastSideOf(shape: number): number {
   return minSideOf(shape);
 }
 

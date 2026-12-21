@@ -186,17 +186,16 @@ pub fn site(app: Arc<App>, front: Option<&Path>, guard: Option<Guard>) -> Router
 ///          alone, its inline scripts by their hash; pictures also from `data:` and `blob:` (a
 ///          picture pasted, an SVG icon drawn, the thumbnails) and media from `data:` (PixiJS's
 ///          check of the video formats); no plugin, frame, base or foreign form.
-/// Purpose: the strictest policy the front works with. `'unsafe-eval'` stays: PixiJS compiles
-///          its uniforms' upload with `new Function` and refuses to start without it, unless the
-///          front loads `pixi.js/unsafe-eval`, which swaps them for slower code on the renderer's
-///          path (a change for the bench to judge).
+/// Purpose: the strictest policy the front works with. No `'unsafe-eval'`: PixiJS would compile
+///          its uniforms' upload with `new Function`, but the front loads `pixi.js/unsafe-eval`,
+///          its precompiled paths, so no code is ever evaluated from a string.
 pub fn content_policy(page: &str) -> String {
     let hashes: String = inline_scripts(page)
         .map(|script| format!(" 'sha256-{}'", STANDARD.encode(Sha256::digest(script))))
         .collect();
 
     format!(
-        "default-src 'self'; script-src 'self' 'unsafe-eval'{hashes}; style-src 'self'; \
+        "default-src 'self'; script-src 'self'{hashes}; style-src 'self'; \
          img-src 'self' data: blob:; font-src 'self'; media-src 'self' data:; \
          connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; \
          form-action 'self'; frame-ancestors 'none'"

@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 export const BASELINE_FILE = fileURLToPath(
   new URL('../../../docs/bench/baseline.json', import.meta.url),
 );
-export const LATEST_FILE = fileURLToPath(new URL('../bench-results/latest.json', import.meta.url));
+const LATEST_FILE = fileURLToPath(new URL('../bench-results/latest.json', import.meta.url));
 
 /**
  * MetricKind
@@ -22,7 +22,7 @@ export const LATEST_FILE = fileURLToPath(new URL('../bench-results/latest.json',
  * regression: `time` (an opening or a bake, in ms), `frame` (a frame interval, in ms), `share`
  * (of frames dropped, 0 to 1), `bytes` (sent or built, nearly exact), `memory` (a heap, noisy).
  */
-export type MetricKind = 'time' | 'frame' | 'share' | 'bytes' | 'memory';
+type MetricKind = 'time' | 'frame' | 'share' | 'bytes' | 'memory';
 
 /**
  * Metric
@@ -31,7 +31,7 @@ export type MetricKind = 'time' | 'frame' | 'share' | 'bytes' | 'memory';
  * Fields: value; kind; frames (for a share: the frames it is out of, one drop more or less being
  * noise on few of them)
  */
-export interface Metric {
+interface Metric {
   value: number;
   kind: MetricKind;
   frames?: number;
@@ -44,7 +44,7 @@ export type Metrics = Record<string, Metric>;
  *
  * Usage:  the figures of a run or of the baseline: per scenario key, per figure name, its value.
  */
-export type Figures = Record<string, Record<string, number>>;
+type Figures = Record<string, Record<string, number>>;
 
 /**
  * BenchFile
@@ -89,7 +89,7 @@ const BETTER_SHARE = 0.85;
  * Returns: a short hash of this machine's name and processor: the figures depend on the machine,
  * and its name stays out of the repository
  */
-export function machineId(): string {
+function machineId(): string {
   return createHash('sha256')
     .update(`${hostname()}|${cpus()[0]?.model ?? ''}`)
     .digest('hex')
@@ -104,7 +104,7 @@ export function machineId(): string {
  * small to measure, each kind its own. Before a merge (`merge`) the plays are short and the PC busy
  * with other apps: twice the time, and two more frames of a 180 Hz display, are still let through
  */
-export function limitOf(base: number, metric: Metric, merge = false): number {
+function limitOf(base: number, metric: Metric, merge = false): number {
   if (merge && metric.kind === 'time') {
     return base * 2 + 50;
   }

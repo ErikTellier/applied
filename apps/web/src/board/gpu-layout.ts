@@ -61,7 +61,7 @@ export const COLOR_OFFSET = FILL_OFFSET + 1;
 export const LETTERING_OFFSET = FILL_OFFSET + 2;
 
 /** Where an instance's style lies, the last of its four bytes. */
-export const STYLE_OFFSET = FILL_OFFSET + 3;
+const STYLE_OFFSET = FILL_OFFSET + 3;
 
 /**
  * Where an instance's angle lies (docs/specs/rotation.md): a uint16 of ANGLE_STEPS a turn, as the
@@ -70,7 +70,7 @@ export const STYLE_OFFSET = FILL_OFFSET + 3;
 export const ANGLE_OFFSET = FILL_OFFSET + 4;
 
 /** The uint16 of an instance its angle is, counted from the instance's first. */
-export const ANGLE_SHORT = ANGLE_OFFSET / 2;
+const ANGLE_SHORT = ANGLE_OFFSET / 2;
 
 /**
  * Where an instance's border width lies, in half units: its preset's or its own
@@ -121,7 +121,7 @@ export function borderHalvesAt(bytes: Uint8Array, i: number): number {
 export const LOOK_OFFSET = ANGLE_OFFSET + 4;
 
 /** The first uint16 of an instance's look, counted from the instance's first. */
-export const LOOK_SHORT = LOOK_OFFSET / 2;
+const LOOK_SHORT = LOOK_OFFSET / 2;
 
 /**
  * Where an instance's shadow lies, a uint32 packed as board.brick.ts packs it
@@ -142,9 +142,6 @@ export function shadowAt(words: Uint32Array, i: number): number {
   return words[i * (INSTANCE_BYTES / 4) + SHADOW_WORD] ?? 0;
 }
 
-// The frame flag's bit in the lettering (docs/specs/frames.md)
-const FRAME_BIT = 0b1000000;
-
 // The float32 an instance takes
 const FLOATS_PER_INSTANCE = INSTANCE_BYTES / 4;
 
@@ -160,16 +157,6 @@ export function shapeAt(bytes: Uint8Array, i: number): number {
     bytes[i * INSTANCE_BYTES + LETTERING_OFFSET] ?? 0,
     bytes[i * INSTANCE_BYTES + STYLE_OFFSET] ?? 0,
   );
-}
-
-/**
- * frameAt
- *
- * Args:    bytes: a chunk's instances, as bytes; i: a brick of it
- * Returns: whether it is a frame (docs/specs/frames.md): shapeAt without the style, for a scan
- */
-export function frameAt(bytes: Uint8Array, i: number): boolean {
-  return ((bytes[i * INSTANCE_BYTES + LETTERING_OFFSET] ?? 0) & FRAME_BIT) !== 0;
 }
 
 /**

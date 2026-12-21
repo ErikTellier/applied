@@ -57,9 +57,6 @@ export interface PageGuide {
   at: number;
 }
 
-/** The most guides a page holds. */
-export const MAX_PAGE_GUIDES = 200;
-
 /**
  * PageSettings
  *
@@ -187,7 +184,7 @@ export interface NotebookOrder {
  * Usage:  thrown by a change the API refused, `status` and `message` saying why (409 for the last
  * section or page, which stay).
  */
-export class NotebookRefused extends Error {
+class NotebookRefused extends Error {
   constructor(
     readonly status: number,
     message: string,

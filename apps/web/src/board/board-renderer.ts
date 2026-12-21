@@ -28,6 +28,10 @@ import {
   type Mesh,
   type Shader,
 } from 'pixi.js';
+// PixiJS builds its uniforms' and shaders' upload code with `new Function`, which the page's
+// content policy forbids (no 'unsafe-eval', crates/applied-server/src/site.rs): this swaps in its
+// precompiled paths, before the first renderer is built.
+import 'pixi.js/unsafe-eval';
 import {
   chunkUrl,
   ChangesRefused,
@@ -125,7 +129,7 @@ import { boardVariables } from './variables.js';
 import { FrameGate } from './frame-gate.js';
 
 /** How often an open page asks for the board's description again, in ms. */
-export const SYNC_EVERY_MS = 2_000;
+const SYNC_EVERY_MS = 2_000;
 
 // How long after the board's start the programs of the bricks with a style are compiled, in ms
 const WARM_STYLES_MS = 1_500;
@@ -134,10 +138,10 @@ const WARM_STYLES_MS = 1_500;
  * The User Timing marks the renderer leaves, once each, for the benchmark: at the frame where every
  * preview has arrived, and at the frame where every chunk is on the GPU.
  */
-export const PREVIEW_MARK = 'board:preview';
-export const SQUARES_MARK = 'board:squares';
+const PREVIEW_MARK = 'board:preview';
+const SQUARES_MARK = 'board:squares';
 /** The mark left at the first frame drawn with the arrows' first snapshot routed (docs/specs/arrows.md). */
-export const ARROWS_MARK = 'board:arrows';
+const ARROWS_MARK = 'board:arrows';
 
 // The time a frame may spend uploading chunks: well within its 16.7 ms
 const UPLOAD_BUDGET_MS = 4;

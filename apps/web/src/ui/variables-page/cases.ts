@@ -40,7 +40,7 @@ export function caseInput(line: Variable, of: PageCase): string {
  * Args:    names: those of the page's cases
  * Returns: the first "Case n" none has
  */
-export function freeCaseName(names: readonly string[]): string {
+function freeCaseName(names: readonly string[]): string {
   let at = 1;
 
   while (names.includes(`Case ${String(at)}`)) {
