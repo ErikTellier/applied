@@ -80,7 +80,7 @@ import {
 } from './sections.js';
 
 /** A layout's modes, by value, drawn as what they do (docs/specs/container-layout.md). */
-export const LAYOUT_MODES = [
+const LAYOUT_MODES = [
   { label: 'Free', value: LAYOUT_NONE, icon: <LayoutFreeIcon /> },
   { label: 'Column', value: LAYOUT_COLUMN, icon: <LayoutColumnIcon /> },
   { label: 'Row', value: LAYOUT_ROW, icon: <LayoutRowIcon /> },
@@ -144,7 +144,7 @@ const named = (names: readonly string[], values: readonly number[]): Preset[] =>
  *          widths behind a button; a graph's direction; the children's alignment. In Simplified, the
  *          modes, the gap, the padding, a Grid's columns and a graph's direction
  */
-export function AutoLayoutSection({
+function AutoLayoutSection({
   layout,
   more: moreText,
   width,

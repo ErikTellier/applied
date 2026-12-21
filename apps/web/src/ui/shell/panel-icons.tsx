@@ -36,13 +36,6 @@ export const SelectionIcon = (): ReactElement => (
   </Icon>
 );
 
-/** A brick of the selection: a box. */
-export const BrickIcon = (): ReactElement => (
-  <Icon>
-    <rect x="4" y="5" width="16" height="14" rx="2" />
-  </Icon>
-);
-
 /** A text found on a board: lines of text. */
 export const TextFoundIcon = (): ReactElement => (
   <Icon>

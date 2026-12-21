@@ -82,7 +82,7 @@ export interface KeptStroke {
  * Args:    width: a width's index; kind: STROKE_PEN or STROKE_HIGHLIGHTER
  * Returns: the half width of its line at full pressure, in board units
  */
-export function strokeHalf(width: number, kind: number): number {
+function strokeHalf(width: number, kind: number): number {
   const full = STROKE_WIDTHS[width] ?? STROKE_WIDTHS[1];
 
   return (kind === STROKE_HIGHLIGHTER ? full * HIGHLIGHTER_SCALE : full) / 2;
@@ -371,7 +371,7 @@ export function strokeVertexCount(bytes: Uint8Array): number {
  * ends; its first and last vertices repeated, so the triangles joining it to its neighbours in the
  * buffer have no area
  */
-export function writeStroke(
+function writeStroke(
   view: DataView,
   first: number,
   box: StrokeBox,
@@ -453,83 +453,6 @@ export function writeStroke(
   }
 
   return vertex;
-}
-
-/**
- * strokeOutline
- *
- * Args:    box: where the stroke is drawn, in CSS pixels; bytes: its points
- * Returns: the SVG path of its outline, filled: the same line as writeStroke's strip (its width
- *          from the pressure, a pen's ends tapered, the turns mitered), a dot a disc
- * Purpose: a note's ink, drawn over its text without the board's GPU (docs/specs/ribbon-unified.md,
- *          item 14)
- */
-export function strokeOutline(box: StrokeBox, bytes: Uint8Array): string {
-  const { kind, x, y, pressure } = decodeStroke(bytes);
-  const half = strokeHalf(bytes[1] ?? 1, kind);
-  const count = x.length;
-  const round = (value: number): string => String(Math.round(value * 100) / 100);
-  const px = (i: number): number => box.x + (x[i] ?? 0) * box.width;
-  const py = (i: number): number => box.y + (y[i] ?? 0) * box.height;
-
-  if (count === 0) {
-    return '';
-  }
-
-  if (count < 2) {
-    const r = half;
-    return `M${round(px(0) - r)} ${round(py(0))}a${round(r)} ${round(r)} 0 1 0 ${round(2 * r)} 0a${round(r)} ${round(r)} 0 1 0 ${round(-2 * r)} 0Z`;
-  }
-
-  const along = new Float32Array(count);
-
-  for (let i = 1; i < count; i++) {
-    along[i] = (along[i - 1] ?? 0) + Math.hypot(px(i) - px(i - 1), py(i) - py(i - 1));
-  }
-
-  const total = along[count - 1] ?? 0;
-  const left: string[] = [];
-  const right: string[] = [];
-
-  for (let i = 0; i < count; i++) {
-    const [nx, ny, miter] = normalAt(
-      px(i),
-      py(i),
-      px(Math.max(0, i - 1)),
-      py(Math.max(0, i - 1)),
-      px(Math.min(count - 1, i + 1)),
-      py(Math.min(count - 1, i + 1)),
-      i === 0,
-      i === count - 1,
-    );
-    const offset =
-      halfAt(kind, half, pressure[i] ?? pressure[0] ?? 1, along[i] ?? 0, total) * miter;
-    left.push(`${round(px(i) + nx * offset)} ${round(py(i) + ny * offset)}`);
-    right.push(`${round(px(i) - nx * offset)} ${round(py(i) - ny * offset)}`);
-  }
-
-  return `M${left.join('L')}L${right.reverse().join('L')}Z`;
-}
-
-// A line's half width at a point, as writeStroke draws it: a highlighter's even, a pen's from the
-// pressure and thinned toward its ends
-function halfAt(
-  kind: number,
-  half: number,
-  pressure: number,
-  along: number,
-  total: number,
-): number {
-  if (kind === STROKE_HIGHLIGHTER) {
-    return half;
-  }
-
-  const taper = Math.max(
-    TAPER_FLOOR,
-    Math.min(1, along / (TAPER_WIDTHS * half * 2), (total - along) / (TAPER_WIDTHS * half * 2)),
-  );
-
-  return half * (PRESSURE_FLOOR + (1 - PRESSURE_FLOOR) * pressure) * taper;
 }
 
 // The unit normal at a point of the line, and how much longer the offset is there so the width

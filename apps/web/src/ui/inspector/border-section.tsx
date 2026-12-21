@@ -36,7 +36,7 @@ import { Swatches } from './swatches.js';
 import { type Edit, COLORS } from './shared.js';
 
 /** A box's border widths, presets of its free width (docs/specs/free-values.md). */
-export const BORDER_WIDTHS = [
+const BORDER_WIDTHS = [
   { label: 'None', value: BORDER_NONE },
   { label: 'Thin', value: BORDER_THIN },
   { label: 'Thick', value: BORDER_THICK },

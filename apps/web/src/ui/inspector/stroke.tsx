@@ -19,8 +19,8 @@ import { colourOf, nearestIndex, type Edit } from './sections.js';
 import { Swatches } from './swatches.js';
 
 /** The strokes' widths and kinds, by value (docs/specs/pencil.md). */
-export const STROKE_WIDTH_NAMES = ['Thin', 'Medium', 'Thick'];
-export const STROKE_KINDS = [
+const STROKE_WIDTH_NAMES = ['Thin', 'Medium', 'Thick'];
+const STROKE_KINDS = [
   { label: 'Pen', value: STROKE_PEN, icon: <ICONS.pen /> },
   { label: 'Highlighter', value: STROKE_HIGHLIGHTER, icon: <ICONS.highlighter /> },
 ];

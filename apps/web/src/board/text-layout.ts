@@ -90,7 +90,7 @@ export function lineRatio(lineHeight: number): number {
 export const FIT_MAX_WIDTH = 400;
 
 /** The same for a block that shows a formula (docs/specs/formulas-for-people.md, item 37). */
-export const SET_MAX_WIDTH = 1200;
+const SET_MAX_WIDTH = 1200;
 
 // A formula's size beside its text's, and the space over and under it together, as a share of the text's
 // (lettering.rs, SET_SIZE and SET_SPACE)
@@ -331,7 +331,7 @@ export function lineStart(lineWidth: number, centreX: number, layout: TextLayout
  * rectangle, 1/√2 for an ellipse, 1/2 for a diamond (the largest rectangle of the same
  * proportions inscribed in each)
  */
-export function textBoxScale(shape: number): number {
+function textBoxScale(shape: number): number {
   return shape === SHAPE_ELLIPSE ? Math.SQRT1_2 : shape === SHAPE_DIAMOND ? 0.5 : 1;
 }
 

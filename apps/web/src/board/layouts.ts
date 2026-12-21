@@ -1353,7 +1353,7 @@ function modeOf(fields: Pick<BrickFields, 'shape' | 'layout' | 'inside'>): numbe
  *          text, its children for a frame with a layout (not a Grid's width, which its columns
  *          are cut from)
  */
-export function canHug(fields: BrickFields, axis: 'width' | 'height'): boolean {
+function canHug(fields: BrickFields, axis: 'width' | 'height'): boolean {
   const mode = modeOf(fields);
   return (
     HUGS_TEXT.has(fields.shape) ||

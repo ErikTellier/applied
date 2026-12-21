@@ -35,7 +35,7 @@ export const STUB = 16;
 
 /** What a bend costs against the length, in board units: a route one bend shorter wins unless it
  * is longer by more than this. */
-export const BEND_COST = 40;
+const BEND_COST = 40;
 
 /** The most points a route computed from the ends has: the ends, their stubs, and three bends
  * between. */
@@ -50,7 +50,7 @@ export const MAX_SHAPED_POINTS = MAX_BENDS * 2 + 6;
 export const PILL_MIN_SEGMENT_PX = 28;
 
 /** At the drop of a segment, a segment shorter than this is merged away, in board units. */
-export const MERGE_LENGTH = 4;
+const MERGE_LENGTH = 4;
 
 /** The most cubic pieces a curve has: one more than its points shaped by hand. */
 export const MAX_BENDS_PIECES = MAX_BENDS + 1;
@@ -62,7 +62,7 @@ export const MAX_CURVE_POINTS = 1 + 3 * MAX_BENDS_PIECES;
 export const MAX_ANY_ROUTE_POINTS = Math.max(MAX_SHAPED_POINTS, MAX_CURVE_POINTS);
 
 /** The most points a curve flattened has: up to FLAT_STEPS a cubic piece, and its start. */
-export const FLAT_STEPS = 24;
+const FLAT_STEPS = 24;
 export const MAX_FLAT_POINTS = (MAX_BENDS + 1) * FLAT_STEPS + 1;
 
 /** A free end's side. */
@@ -304,7 +304,7 @@ const middles = new Float64Array(4);
 
 /** How far the search for a route around the bricks reaches beyond its ends' boxes and stubs,
  * in board units (docs/specs/routing-around-bricks.md, Key functionality 4). */
-export const WINDOW_MARGIN = 480;
+const WINDOW_MARGIN = 480;
 
 // Whether a search was needed and not run since takeDeferred() was last called
 let deferred = false;
@@ -498,7 +498,7 @@ function consider(
  * Args:    route: a route's points; count: their number
  * Returns: its length, in board units
  */
-export function routeLength(route: ArrayLike<number>, count: number): number {
+function routeLength(route: ArrayLike<number>, count: number): number {
   let length = 0;
 
   for (let i = 1; i < count; i += 1) {
@@ -1893,7 +1893,7 @@ export function curveTangent(
  * Returns: the straight steps it is flattened into: more as its control polygon is longer, from 4
  * to FLAT_STEPS
  */
-export function curveSteps(curve: ArrayLike<number>, base: number, piece: number): number {
+function curveSteps(curve: ArrayLike<number>, base: number, piece: number): number {
   const at = base + piece * 6;
   let length = 0;
 

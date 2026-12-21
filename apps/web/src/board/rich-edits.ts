@@ -46,7 +46,7 @@ export interface TextSelection {
  * Args:    line: a rich text's line; style: a style
  * Returns: whether the line has it (a divider has none)
  */
-export function hasStyle(line: RichLine, style: LineStyle): boolean {
+function hasStyle(line: RichLine, style: LineStyle): boolean {
   switch (style) {
     case 'title':
       return line.kind === LINE_TITLE;

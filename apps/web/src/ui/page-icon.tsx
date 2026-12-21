@@ -47,7 +47,7 @@ export function PageIcon({
  * Args:    size: in pixels
  * Returns: a variables page's icon: a table, its header and its name column
  */
-export function VariablesPageIcon({ size = 16 }: { size?: number }): ReactElement {
+function VariablesPageIcon({ size = 16 }: { size?: number }): ReactElement {
   return (
     <svg
       aria-hidden="true"

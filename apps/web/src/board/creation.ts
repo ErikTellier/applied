@@ -55,18 +55,18 @@ export const DIAMOND_CLICK_HEIGHT = 120;
 export const NOTE_CLICK_SIDE = 200;
 
 /** A frame made by a click: its width and height, in board units (docs/specs/frames.md). */
-export const FRAME_CLICK_WIDTH = 800;
-export const FRAME_CLICK_HEIGHT = 600;
+const FRAME_CLICK_WIDTH = 800;
+const FRAME_CLICK_HEIGHT = 600;
 
 /** A new frame's border colour: Grey (BRICK_COLORS[1]). */
-export const FRAME_COLOR = 1;
+const FRAME_COLOR = 1;
 
 /** A new brick's fill (white), border and text size (M). */
 const NEW_FILL = 0;
 const NEW_TEXT_SIZE = 1;
 
 /** A new note's fill (yellow, BRICK_FILLS[4]) and text size (L); it has no border. */
-export const NOTE_FILL = 4;
+const NOTE_FILL = 4;
 const NOTE_TEXT_SIZE = 2;
 
 // No setting: the tool's own look

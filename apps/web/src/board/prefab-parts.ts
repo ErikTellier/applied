@@ -117,7 +117,7 @@ const SAME_PLACE = 0.01;
  * Args:    a, b: two bricks; field: one of PART_FIELDS but "place"
  * Returns: whether they differ in it
  */
-export function fieldDiffers(a: BrickFields, b: BrickFields, field: PartField): boolean {
+function fieldDiffers(a: BrickFields, b: BrickFields, field: PartField): boolean {
   if (field === 'place') {
     return false;
   }

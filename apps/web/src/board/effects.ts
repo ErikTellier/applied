@@ -291,7 +291,7 @@ export function refreshEffects(effects: ChunkEffects, instances: ArrayBuffer): v
 /** The boxes whose background is blurred at once at most, and the least side of one on the screen,
  * in pixels (docs/specs/inspector-looks.md, item 12). */
 export const MAX_GLASS = 8;
-export const MIN_GLASS_PX = 24;
+const MIN_GLASS_PX = 24;
 
 /**
  * Glass

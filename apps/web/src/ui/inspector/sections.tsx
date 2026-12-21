@@ -4,17 +4,13 @@ export {
   type InspectorActions,
   type Edit,
   type PanelProps,
-  FILLS,
-  COLORS,
-  TEXT_COLORS,
   colourOf,
   BODY_SIZES,
-  ALIGNS,
   nearestIndex,
 } from './shared.js';
 export { CornerChoices, LayoutSection } from './layout-section.js';
 export { FillSection } from './fill-section.js';
 export { EffectsSection } from './effects-section.js';
-export { BORDER_WIDTHS, StrokeSection } from './border-section.js';
-export { TEXT_STYLES, TextSection } from './text-section.js';
+export { StrokeSection } from './border-section.js';
+export { TextSection } from './text-section.js';
 export { AlignSection, ORDER_ENTRIES, ArrangeSection, LockedSection } from './arrange-section.js';

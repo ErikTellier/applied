@@ -188,7 +188,7 @@ const widthIcon =
     createElement(WidthIcon, { width: [1.2, 2.2, 3.6][index] ?? 2 });
 
 /** The colours Home applies to the selection, by their index in BRICK_COLORS, with their names. */
-export const HOME_COLORS: readonly { index: number; name: string }[] = [
+const HOME_COLORS: readonly { index: number; name: string }[] = [
   { index: COLOR_INK, name: 'Ink' },
   { index: 2, name: 'Blue' },
   { index: 3, name: 'Green' },
@@ -197,20 +197,20 @@ export const HOME_COLORS: readonly { index: number; name: string }[] = [
 ];
 
 /** The Pencil's pens, by their colour's index. */
-export const PEN_COLORS: readonly { index: number; name: string }[] = [
+const PEN_COLORS: readonly { index: number; name: string }[] = [
   { index: COLOR_INK, name: 'Black' },
   { index: 2, name: 'Blue' },
   { index: 6, name: 'Red' },
 ];
 
 /** The Pencil's highlighters, by their colour's index. */
-export const HIGHLIGHTER_COLORS: readonly { index: number; name: string }[] = [
+const HIGHLIGHTER_COLORS: readonly { index: number; name: string }[] = [
   { index: 4, name: 'Yellow' },
   { index: 3, name: 'Green' },
 ];
 
 /** The pen's widths' names, by their index in STROKE_WIDTHS. */
-export const WIDTH_NAMES = ['Fine', 'Medium', 'Bold'] as const;
+const WIDTH_NAMES = ['Fine', 'Medium', 'Bold'] as const;
 
 /**
  * FIXED
@@ -401,7 +401,7 @@ export function aboutCommands(version: string, update: AppUpdate | undefined): R
  * Args:    commands: buttons in their order
  * Returns: them in groups, a group a run of the same group's name
  */
-export function groupsOf(commands: readonly RibbonCommand[]): RibbonCommand[][] {
+function groupsOf(commands: readonly RibbonCommand[]): RibbonCommand[][] {
   const groups: RibbonCommand[][] = [];
 
   for (const command of commands) {

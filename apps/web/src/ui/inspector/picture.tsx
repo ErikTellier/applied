@@ -20,7 +20,7 @@ const infos = new Map<string, Promise<ImageInfo | undefined>>();
  * Args:    hash: a picture's, undefined for none
  * Returns: its name and size in pixels, once the server answered
  */
-export function useImageInfo(hash: string | undefined): ImageInfo | undefined {
+function useImageInfo(hash: string | undefined): ImageInfo | undefined {
   const [info, setInfo] = useState<{ hash: string; info: ImageInfo | undefined }>();
 
   useEffect(() => {

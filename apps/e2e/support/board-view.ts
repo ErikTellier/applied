@@ -310,7 +310,7 @@ export function distance(a: number[], b: number[]): number {
 }
 
 /** The board's dots (apps/web/src/board/board-grid.ts, GRID_DOT_COLOR). */
-export const DOT_COLOR = 0xd5d9df;
+const DOT_COLOR = 0xd5d9df;
 
 /**
  * isBoard

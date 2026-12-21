@@ -11,28 +11,8 @@ import type { Rect } from './rect.js';
 /** What a link does (the server's `brick_action`): "variant" changes the prefab's copy holding it. */
 export type PlayAction = 'screen' | 'overlay' | 'close' | 'back' | 'variant' | 'page';
 
-/** The actions, in the order the inspector lists them. */
-export const PLAY_ACTIONS: readonly PlayAction[] = [
-  'screen',
-  'overlay',
-  'close',
-  'back',
-  'variant',
-  'page',
-];
-
 /** How a screen comes: at once, by a fade, or by a slide from a side (the side it comes from). */
 export type Transition = 'instant' | 'fade' | 'left' | 'right' | 'up' | 'down';
-
-/** The transitions, at once first. */
-export const TRANSITIONS: readonly Transition[] = [
-  'instant',
-  'fade',
-  'left',
-  'right',
-  'up',
-  'down',
-];
 
 /** How long a screen takes to come by default, in ms. */
 export const DEFAULT_DURATION = 200;

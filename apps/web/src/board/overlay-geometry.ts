@@ -22,11 +22,11 @@ export const HANDLE_PX = 8;
 export const HALO_PX = 3;
 
 /** A guide's cross, in CSS pixels. */
-export const GUIDE_MARK_PX = 5;
+const GUIDE_MARK_PX = 5;
 
 /** A brick's corners, in board units (the bricks' shader's RADIUS), and a note's (NOTE_RADIUS). */
-export const BRICK_RADIUS = 8;
-export const NOTE_CORNER_RADIUS = 2;
+const BRICK_RADIUS = 8;
+const NOTE_CORNER_RADIUS = 2;
 
 /**
  * DeviceBox

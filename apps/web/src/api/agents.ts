@@ -12,7 +12,7 @@ export type AgentMode = 'off' | 'read' | 'write';
  * Usage:  one write of an agent's, as File › Agents lists it: when, which tool, on which page,
  * what it did in a line, and whether it was undone.
  */
-export interface AgentStep {
+interface AgentStep {
   id: number;
   at: string;
   tool: string;
@@ -27,7 +27,7 @@ export interface AgentStep {
  * Usage:  what connects an MCP client: the JSON for its configuration, and Claude Code's command.
  * In the desktop app a command (`applied.exe mcp`), outside it the server's URL and token.
  */
-export interface AgentSetup {
+interface AgentSetup {
   kind: 'command' | 'http';
   config: string;
   claudeCode: string;

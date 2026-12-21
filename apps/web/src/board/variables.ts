@@ -46,7 +46,7 @@ import { boardPaints, COLOR_ROW, FILL_ROW, TEXT_ROW, type BoardPaints } from './
  * Usage:  the project's variables as the page knows them, for the components (subscribe,
  *         snapshot) and the palette (their colours' ids and dark values).
  */
-export class VariablesList {
+class VariablesList {
   private list: readonly Variable[] = [];
   private readonly listeners = new Set<() => void>();
   // The description's list last taken, and when an answer last gave one
@@ -335,7 +335,7 @@ export interface VariableActions {
  *
  * Usage:  what undoes a change the server made, and what makes it again, each answered once done.
  */
-export interface Reversal {
+interface Reversal {
   undo: () => Promise<unknown>;
   redo: () => Promise<unknown>;
 }

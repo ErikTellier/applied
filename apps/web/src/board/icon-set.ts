@@ -42,7 +42,7 @@ export const CLOUD_PROVIDERS: readonly {
 ];
 
 /** The prefix of a logo's name. */
-export const LOGO_PREFIX = 'logo-';
+const LOGO_PREFIX = 'logo-';
 
 /**
  * IconKind

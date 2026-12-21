@@ -66,7 +66,7 @@ import { stylesOf } from './style-table.js';
  * whether its cell is thresholded, whether it is tinted, its shadow's opacity) and its shadow, packed as
  * board.brick.ts packs it.
  */
-export const ICON_INSTANCE_BYTES = 52;
+const ICON_INSTANCE_BYTES = 52;
 const ICON_FLOATS = ICON_INSTANCE_BYTES / 4;
 
 // The word of an instance its shadow is, its last

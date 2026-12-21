@@ -59,7 +59,7 @@ export const FORM_ICONS = [
  *          for an outline of its own, "Mixed" for bricks that differ); in Simplified, a rectangle's
  *          corners under it, the Layout section being Advanced's
  */
-export function ShapeSection({ state, edit }: Omit<PanelProps, 'actions'>): ReactElement {
+function ShapeSection({ state, edit }: Omit<PanelProps, 'actions'>): ReactElement {
   const form = state.form;
   const simplified = useSimplified();
   const name =

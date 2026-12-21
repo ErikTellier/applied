@@ -48,7 +48,7 @@ import { PlaySections, usePlayInUse } from './play-sections.js';
 import { TextPanel } from './text.js';
 
 export type { InspectorActions } from './sections.js';
-export { ORDER_ENTRIES, FILLS, COLORS, ALIGNS, BODY_SIZES } from './sections.js';
+export { ORDER_ENTRIES } from './sections.js';
 
 // Where there is no board, as in a panel's test
 const ignore = (): void => undefined;

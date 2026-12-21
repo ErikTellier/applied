@@ -69,7 +69,7 @@ function rowOf(found: FoundInTree, words: string, under: string): Row {
  * Args:    found: the API's answer; words: the words it was asked; notebook: the project's pages
  * Returns: the groups to list, in their order, the empty ones left out
  */
-export function searchGroups(found: TreeFound, words: string, notebook: Notebook): Group[] {
+function searchGroups(found: TreeFound, words: string, notebook: Notebook): Group[] {
   const pages = new Map(notebook.pages.map((page) => [page.id, page]));
   const folders = new Map(notebook.sections.map((section) => [section.id, section.name]));
 

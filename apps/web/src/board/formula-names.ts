@@ -9,7 +9,7 @@ import { nameOf } from './lines.js';
 
 /** The colours of the names a formula reads, in the order they come, then again: never red, which says
  * a test is false. */
-export const NAME_COLOURS = ['#1d4ed8', '#0f7b4f', '#7c3aed', '#b45309', '#0e7490', '#a21caf'];
+const NAME_COLOURS = ['#1d4ed8', '#0f7b4f', '#7c3aed', '#b45309', '#0e7490', '#a21caf'];
 
 // The words no name may be, as the engine reads them
 const KEYWORDS = new Set(['and', 'or', 'not', 'per', 'true', 'false', 'for', 'in']);

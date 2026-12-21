@@ -25,7 +25,7 @@ import {
 } from '@applied/contracts/arrow';
 
 /** How much larger a thick line's heads are than a thin one's. */
-export const THICK_HEAD_SCALE = 1.25;
+const THICK_HEAD_SCALE = 1.25;
 
 // The widths THICK_HEAD_SCALE was set for, in board units: the heads grow along this line
 const THIN_WIDTH = BORDER_WIDTHS[ARROW_THIN];

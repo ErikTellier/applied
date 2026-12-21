@@ -5,7 +5,7 @@
 import { FUNCTIONS } from './proposals.js';
 
 /** The columns of a section, in order. */
-export const COLUMNS = ['name', 'value', 'note'] as const;
+const COLUMNS = ['name', 'value', 'note'] as const;
 
 /** A column: a page with cases has one a case in place of the value. */
 export type Column = (typeof COLUMNS)[number] | `case:${number}`;

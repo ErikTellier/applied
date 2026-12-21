@@ -22,7 +22,7 @@ import { hexOf } from '@applied/contracts/brick';
  *
  * Usage:  a list the server keeps, as the page knows it, for the components (subscribe, all).
  */
-export class Kept<T> {
+class Kept<T> {
   protected list: readonly T[] = [];
   private readonly listeners = new Set<() => void>();
 
@@ -73,7 +73,7 @@ export class Kept<T> {
  *
  * Usage:  the variables pages' sections, by page then order, and those of the copies of calculations.
  */
-export class SectionsList extends Kept<VariableSection> {
+class SectionsList extends Kept<VariableSection> {
   /** A section, undefined when there is none. */
   byId(id: number): VariableSection | undefined {
     return this.list.find((section) => section.id === id);
@@ -93,7 +93,7 @@ export class SectionsList extends Kept<VariableSection> {
  * Usage:  what the arrows carry (docs/specs/formulas.md, step 4); `knew` says of an arrow gone since
  *         whether it carried something, for the undo that makes it again.
  */
-export class ArrowLines extends Kept<ArrowLine> {
+class ArrowLines extends Kept<ArrowLine> {
   private readonly known = new Set<number>();
 
   override set(list: readonly ArrowLine[]): void {

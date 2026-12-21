@@ -30,10 +30,10 @@ import { DRAG_THRESHOLD_PX, type PointerInput } from './selection.js';
 import { unturned } from './rotation.js';
 
 /** How near a side's middle an anchor snaps to it, in CSS pixels. */
-export const ANCHOR_SNAP_PX = 8;
+const ANCHOR_SNAP_PX = 8;
 
 /** How near a brick the end being drawn is anchored to it, in CSS pixels. */
-export const END_REACH_PX = 24;
+const END_REACH_PX = 24;
 
 /** How near an arrow's line a press of the tool starts on it, in CSS pixels. */
 const HOST_PRESS_PX = 12;

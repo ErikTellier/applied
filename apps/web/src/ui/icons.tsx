@@ -82,13 +82,6 @@ export const PencilIcon = (): ReactElement => (
   </Icon>
 );
 
-// The Eraser (docs/specs/ribbon-unified.md, item 17): a block tipped over a line it wipes
-export const EraserIcon = (): ReactElement => (
-  <Icon>
-    <path d="M8.5 15.5l-4-4 7-7 5 5-5.5 5.5M6.5 9.5l5 5M8.5 15.5H16" />
-  </Icon>
-);
-
 export const TextIcon = (): ReactElement => (
   <Icon>
     <path d="M5 5h10M10 5v11" />
@@ -114,14 +107,6 @@ export const NoteIcon = (): ReactElement => (
   <Icon>
     <path d="M4 4h12v8l-4 4H4z" />
     <path d="M12 16v-4h4" />
-  </Icon>
-);
-
-export const LogoIcon = (): ReactElement => (
-  <Icon size={16} view={16} width={1.6}>
-    <rect x="2" y="2" width="5" height="5" rx="1" />
-    <rect x="9" y="9" width="5" height="5" rx="1" />
-    <path d="M7 4.5h2.5v4.5" />
   </Icon>
 );
 
@@ -207,26 +192,6 @@ export const ShowIcon = (): ReactElement => (
   </Icon>
 );
 
-// A text's alignment: four lines, against the left, centred, or against the right
-// (docs/specs/free-text.md)
-export const AlignLeftIcon = (): ReactElement => (
-  <Icon>
-    <path d="M4 5h12M4 8.5h8M4 12h12M4 15.5h8" />
-  </Icon>
-);
-
-export const AlignCenterIcon = (): ReactElement => (
-  <Icon>
-    <path d="M4 5h12M6 8.5h8M4 12h12M6 15.5h8" />
-  </Icon>
-);
-
-export const AlignRightIcon = (): ReactElement => (
-  <Icon>
-    <path d="M4 5h12M8 8.5h8M4 12h12M8 15.5h8" />
-  </Icon>
-);
-
 export const CheckIcon = (): ReactElement => (
   <Icon size={14} view={16} width={1.6}>
     <path d="M3.5 8.5l3 3 6-7" />
@@ -297,14 +262,6 @@ export const AgentsIcon = (): ReactElement => (
   <Icon>
     <path d="M8.5 3l1.4 3.8 3.8 1.4-3.8 1.4-1.4 3.8-1.4-3.8-3.8-1.4 3.8-1.4z" />
     <path d="M14.5 12l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z" />
-  </Icon>
-);
-
-// A magnifier: the search
-export const SearchIcon = (): ReactElement => (
-  <Icon size={16}>
-    <circle cx="8.5" cy="8.5" r="5" />
-    <path d="M12.5 12.5l4.5 4.5" />
   </Icon>
 );
 
@@ -443,50 +400,6 @@ export const SwatchIcon = ({
   </svg>
 );
 
-// A line in a monospaced font (docs/specs/rich-text.md): code's brackets
-export const MonoIcon = (): ReactElement => (
-  <Icon>
-    <path d="M7 6l-4 4 4 4M13 6l4 4-4 4" />
-  </Icon>
-);
-
-// A heading's size: an H and a small 1
-export const HeadingIcon = (): ReactElement => (
-  <Icon>
-    <path d="M4 5v10M11 5v10M4 10h7M14.5 8.5l2-1.5v8" />
-  </Icon>
-);
-
-// The fill's opacity: a disc half filled
-export const OpacityIcon = (): ReactElement => (
-  <Icon size={16} view={16} width={1.3}>
-    <circle cx="8" cy="8" r="5.5" />
-    <path d="M8 2.5a5.5 5.5 0 0 1 0 11z" fill="currentColor" />
-  </Icon>
-);
-
-// The angle: a corner and its arc
-export const AngleIcon = (): ReactElement => (
-  <Icon size={16} view={16} width={1.3}>
-    <path d="M3 13h10M3 13l7-8M8 13a5 5 0 0 0-1.3-3.4" />
-  </Icon>
-);
-
-// The text's colour: an A over a bar of that colour (docs/specs/selection-tab.md, revision 3)
-export const TextColourIcon = ({ color }: { color: string }): ReactElement => (
-  <svg aria-hidden="true" width={18} height={18} viewBox="0 0 18 18">
-    <path
-      d="M5 12l4-9 4 9M6.4 9h5.2"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.6}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-    <rect x="3" y="14" width="12" height="3" rx="1" fill={color} stroke="rgb(29 33 40 / 15%)" />
-  </svg>
-);
-
 // The layout modes, drawn as what they do (docs/specs/container-layout.md, auto-layout.md)
 export const LayoutFreeIcon = (): ReactElement => (
   <Icon>
@@ -551,22 +464,6 @@ export const LayoutRadialIcon = (): ReactElement => (
   </Icon>
 );
 
-// A layout's spacing between its bricks, and its margin inside the frame's edge
-export const SpacingIcon = (): ReactElement => (
-  <Icon size={16} view={16} width={1.3}>
-    <rect x="2" y="4" width="4" height="8" rx="1" />
-    <rect x="10" y="4" width="4" height="8" rx="1" />
-    <path d="M7.5 8h1" />
-  </Icon>
-);
-
-export const MarginIcon = (): ReactElement => (
-  <Icon size={16} view={16} width={1.3}>
-    <rect x="2" y="2" width="12" height="12" rx="1.5" />
-    <rect x="5" y="5" width="6" height="6" rx="1" />
-  </Icon>
-);
-
 // A layout's children aligned across it: stretched, to the start, the middle, the end
 export const AlignStretchIcon = (): ReactElement => (
   <Icon size={16} view={16} width={1.3}>
@@ -597,22 +494,6 @@ export const AlignEndIcon = (): ReactElement => (
     <path d="M13 2v12" />
     <rect x="6" y="4.5" width="5" height="3" rx="0.8" />
     <rect x="3" y="9" width="8" height="3" rx="0.8" />
-  </Icon>
-);
-
-// The whiteboard page's kind (docs/specs/page-tree.md): a frame holding a shape joined to a line
-export const WhiteboardKindIcon = (): ReactElement => (
-  <Icon size={16} view={16} width={1.3}>
-    <rect x="1.5" y="2.5" width="13" height="11" rx="2" />
-    <rect x="4.5" y="5.5" width="3.5" height="3" rx="0.6" />
-    <path d="M8 7h2.5v3.5" />
-  </Icon>
-);
-
-// The page tree's chevron: points right, turned down by its row when the page is unfolded
-export const TreeChevronIcon = (): ReactElement => (
-  <Icon size={14} view={16} width={1.7}>
-    <path d="M6 3.5l4.5 4.5L6 12.5" />
   </Icon>
 );
 

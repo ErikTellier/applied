@@ -20,10 +20,10 @@ import type { View, Viewport } from './camera.js';
 import { DEFAULT_LOOK, GRID_LINES, GRID_NONE, GRID_STEP, type PageLook } from './page-look.js';
 
 /** The gap on the screen, in CSS pixels, from which the dots are fully shown. */
-export const GRID_FULL_PX = 10;
+const GRID_FULL_PX = 10;
 
 /** The gap on the screen, in CSS pixels, at and under which the dots are hidden. */
-export const GRID_GONE_PX = 5;
+const GRID_GONE_PX = 5;
 
 /**
  * GridLook

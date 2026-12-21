@@ -1,0 +1,40 @@
+// Dead code, caught by `pnpm knip` (run in `pnpm check`): an unused file, export, type or
+// dependency. This lists the entries knip cannot see (what package.json, the hooks, Vite,
+// Playwright or Tauri start), and the few reports that are on purpose. Each one says why.
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  // MAX_X = X_LAST in the contracts mirror the Rust crate's constants of the same names
+  // (crates/applied-contracts), so each language reads the same vocabulary: not duplicates by mistake.
+  "exclude": ["duplicates"],
+  "workspaces": {
+    ".": {
+      // Scripts run by package.json, the hooks (.claude/settings.json, .githooks) or by hand
+      "entry": ["scripts/*.mjs"],
+      "project": ["scripts/**/*.mjs"],
+      // The binaries run by the hook (scripts/claude-format.mjs) and `pnpm quick`, not imported
+      "ignoreDependencies": ["oxlint", "oxlint-tsgolint"],
+    },
+    "apps/web": {
+      "entry": ["src/main.tsx", "test/**/*.{ts,tsx}"],
+      "project": ["src/**/*.{ts,tsx}", "test/**/*.{ts,tsx}"],
+    },
+    "apps/desktop": {
+      // The window shows the built front: the dependency orders turbo's build, no import
+      "ignoreDependencies": ["@applied/web"],
+    },
+    "apps/e2e": {
+      "entry": ["tests/**/*.ts", "bench/*.bench.ts", "playwright*.config.ts", "scripts/*.mjs"],
+      "project": ["**/*.{ts,mjs}"],
+      // The stands run the built server and front (servers.ts), turbo builds them first
+      "ignoreDependencies": ["@applied/server", "@applied/web"],
+    },
+    "packages/contracts": {
+      // One entry per `exports` subpath (src/board.*.ts), the scripts and the fixtures' tests
+      "entry": ["src/*.ts", "scripts/*.mjs", "test/**/*.ts"],
+      "project": ["src/**/*.ts", "scripts/**/*.mjs", "test/**/*.ts"],
+    },
+    "packages/icons": {
+      "entry": ["scripts/*.mjs"],
+    },
+  },
+}

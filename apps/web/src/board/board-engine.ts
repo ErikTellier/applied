@@ -520,7 +520,7 @@ export interface NewPageOptions {
  *   - foldPage: a page's subpages folded or unfolded in the lists, kept in the project; a view,
  *     not a step of the history (docs/specs/page-tree.md)
  */
-export interface NotebookActions {
+interface NotebookActions {
   openPage: (id: number) => void;
   back: () => void;
   forward: () => void;
@@ -4996,7 +4996,7 @@ interface Through {
  * Args:    notebook
  * Returns: the page the address names (`?page=<id>`), else the notebook's first page
  */
-export function pageAsked(notebook: Notebook): NotebookPage {
+function pageAsked(notebook: Notebook): NotebookPage {
   const asked = Number(new URLSearchParams(window.location.search).get('page'));
   const fallback = notebook.pages[0] ?? boardPage('');
 
@@ -5009,7 +5009,7 @@ export function pageAsked(notebook: Notebook): NotebookPage {
  * Args:    state: an entry's state in the window's history (the current one's by default)
  * Returns: how many entries the board pushed before it, 0 for one it did not push
  */
-export function historyDepth(state: unknown = window.history.state): number {
+function historyDepth(state: unknown = window.history.state): number {
   const depth =
     typeof state === 'object' && state !== null ? (state as { depth?: unknown }).depth : undefined;
 
@@ -5028,6 +5028,6 @@ function sameLevel(view: View, level: number): boolean {
  * Returns: the cursor over the board: the selection's, a hand, or a crosshair to draw a brick,
  * an arrow or a line
  */
-export function cursorOf(tool: Tool, selecting: string): string {
+function cursorOf(tool: Tool, selecting: string): string {
   return tool === 'hand' ? 'grab' : tool === 'select' ? selecting : 'crosshair';
 }
