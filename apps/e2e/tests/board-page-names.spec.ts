@@ -5,7 +5,7 @@
 // - a double click on the name writes over it, and one elsewhere on the card opens its page.
 // The test deletes its cards and its pages.
 import { insideOrigin, SHAPE_CARD } from '@applied/contracts/brick';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { E2E } from '../servers.js';
 import {
   pixelsOf,

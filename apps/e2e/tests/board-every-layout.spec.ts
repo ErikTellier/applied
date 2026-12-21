@@ -4,7 +4,7 @@
 // the same frame as a grid, a column of its own width and a child over two. Each is one step of
 // Ctrl+Z, read in the database, and the same once the page is loaded again. The test works left of
 // the board, where it is empty, and deletes what it made.
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { query, savedChanges, viewAt } from '../support/board-view.js';
 import { inspector, typeInto } from '../support/inspector.js';
 import { brick, create, emptyCorner, onScreen, remove } from '../support/test-bricks.js';

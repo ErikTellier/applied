@@ -18,7 +18,7 @@
 // deletes those left at its end.
 import { BORDER_THICK, BRICK_FILLS } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
-import { expect, test, type Browser, type Page } from '@playwright/test';
+import { expect, test, type Browser, type Page } from '../support/test.js';
 import { E2E } from '../servers.js';
 import {
   boardFrame,

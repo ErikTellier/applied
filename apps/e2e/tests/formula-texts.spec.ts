@@ -10,7 +10,7 @@
 // - a letter nobody has made leaves it only written, with no box to fill; a press on a value writes it;
 // - a text closed by a press elsewhere while a formula is typed keeps it.
 // Each test deletes the page it made, and its lines with it.
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { E2E } from '../servers.js';
 
 test.setTimeout(60_000);

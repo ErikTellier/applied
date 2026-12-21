@@ -11,7 +11,7 @@
 //   page too; what took it then follows it.
 // Each test deletes the page it made with its bricks and the variables it made.
 import { INSIDE_ORIGIN, insideOrigin } from '@applied/contracts/brick';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { E2E } from '../servers.js';
 import { boardFrame, distance, pixelsOf, query, rgb, savedChanges } from '../support/board-view.js';
 import { inspector, section } from '../support/inspector.js';

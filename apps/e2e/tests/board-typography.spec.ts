@@ -11,7 +11,7 @@
 // - the inspector's Text section sets them, the box following, and a reload keeps them.
 import { readFileSync } from 'node:fs';
 import { FONT_FAMILIES, fontOf } from '@applied/contracts/brick';
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../support/test.js';
 import { viewAt, zoomTo } from '../support/board-view.js';
 import { readStats } from '../support/stats.js';
 import { brick, create, emptyCorner, fieldsOn, onScreen, remove } from '../support/test-bricks.js';

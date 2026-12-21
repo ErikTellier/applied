@@ -4,7 +4,7 @@
 // dragged above the others lands first; Ctrl+Z puts the order back; a row dragged into a second
 // column joins it (a kanban's card), and one dragged out onto the board is free again, each column
 // fitted. The test works left of the board, where it is empty, and deletes what it made.
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../support/test.js';
 import { query, savedChanges, viewAt } from '../support/board-view.js';
 import { brick, create, emptyCorner, onScreen, remove } from '../support/test-bricks.js';
 

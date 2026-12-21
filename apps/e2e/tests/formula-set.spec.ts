@@ -11,7 +11,7 @@
 //   (docs/specs/page-cards-names.md, item 9);
 // - on a variables page the letters are lines over the formula.
 // Each test deletes the page it made, and its lines with it.
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { E2E } from '../servers.js';
 import { boardFrame, query, savedChanges } from '../support/board-view.js';
 import { readStats } from '../support/stats.js';

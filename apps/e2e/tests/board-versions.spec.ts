@@ -8,7 +8,7 @@
 //   again on the project as it was.
 // Each test works left of the board, where it is empty, and deletes the bricks and versions it
 // made; going back puts the board as it was when the test began.
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { E2E } from '../servers.js';
 import { query, savedChanges, viewAt } from '../support/board-view.js';
 import {

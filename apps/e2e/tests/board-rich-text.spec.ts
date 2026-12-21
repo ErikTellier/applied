@@ -5,7 +5,7 @@
 // row makes every line a bullet (a title is the Text style menu's H1, inspector-figma.md); the
 // text copied from the field is its Markdown. Each test works on
 // a brick of its own, created left of the board, deleted at its end.
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { savedChanges, query, viewAt } from '../support/board-view.js';
 import { brick, create, emptyCorner, onScreen, remove } from '../support/test-bricks.js';
 import { section } from '../support/ribbon.js';

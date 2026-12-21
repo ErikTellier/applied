@@ -7,7 +7,7 @@
 // - a guide shown while a brick is dragged: one full line of the guides' colour, as wide as
 //   the thin line (1 device pixel at a ratio of 1, 2 at 1.5).
 // Each test works left of the board, where it is empty, and deletes the bricks it made.
-import { expect, test, type Browser, type Page } from '@playwright/test';
+import { expect, test, type Browser, type Page } from '../support/test.js';
 import { E2E } from '../servers.js';
 import { centreOn, distance, isBoard, rgb, TOLERANCE, zoomTo } from '../support/board-view.js';
 import { brick, create, emptyCorner, onScreen, remove } from '../support/test-bricks.js';

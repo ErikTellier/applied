@@ -7,7 +7,7 @@
 // is empty, and deletes what it made.
 import { SHAPE_ELLIPSE, SHAPE_RECTANGLE } from '@applied/contracts/brick';
 import { DEFAULT_LOOK, packLook } from '@applied/contracts/look';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { isBoard, pixelsOf, query, savedChanges, viewAt } from '../support/board-view.js';
 import { brick, create, emptyCorner, onScreen, remove } from '../support/test-bricks.js';
 import { inspector, typeInto } from '../support/inspector.js';

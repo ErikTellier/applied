@@ -11,7 +11,7 @@
 // Each test works left of the board, where it is empty, and deletes what it made.
 import { BRICK_FILLS, SHAPE_ELLIPSE } from '@applied/contracts/brick';
 import { SIDE_N } from '@applied/contracts/arrow';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { E2E } from '../servers.js';
 import {
   distance,

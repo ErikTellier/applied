@@ -11,7 +11,7 @@
 //   again after a reload, a brick moved snapping to it, the guide taken away on its ruler.
 // Each test deletes the bricks it made, and the board's page is left without guides.
 import { BORDER_THIN } from '@applied/contracts/brick';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { E2E } from '../servers.js';
 import { query, savedChanges, viewAt } from '../support/board-view.js';
 import {

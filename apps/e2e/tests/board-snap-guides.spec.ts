@@ -6,7 +6,7 @@
 //   saved where the pointer put it;
 // - a brick resized by its east handle near a neighbour's right edge: saved at that width.
 // Each test works left of the board, where it is empty, and deletes the bricks it made.
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { E2E } from '../servers.js';
 import { distance, rgb, savedChanges, TOLERANCE, viewAt } from '../support/board-view.js';
 import {

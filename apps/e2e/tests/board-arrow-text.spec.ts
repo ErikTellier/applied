@@ -11,7 +11,7 @@
 //   (docs/specs/arrow-free-values.md): drawn, picked on its whole width, kept after a reload;
 // - the arrow duplicated with its bricks keeps its label.
 // Each test makes its own bricks and arrow, and deletes them at its end.
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '../support/test.js';
 import { centreOn, distance, pixelsOf, query, rgb, savedChanges } from '../support/board-view.js';
 import {
   brick,

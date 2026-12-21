@@ -8,7 +8,7 @@
 // Each test deletes what it made.
 import { BRICK_COLORS, BRICK_FILLS } from '@applied/contracts/brick';
 import { packFreeLook } from '@applied/contracts/look';
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '../support/test.js';
 import {
   distance,
   isBoard,

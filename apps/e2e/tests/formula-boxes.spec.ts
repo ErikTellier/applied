@@ -8,7 +8,7 @@
 // - on a variables page, presses and drags write names, and a value's unit has its own place;
 // - on a PC that writes 2,5, numbers are typed and shown with a comma.
 // Each test deletes the page it made, and its lines with it.
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { E2E } from '../servers.js';
 
 test.setTimeout(60_000);

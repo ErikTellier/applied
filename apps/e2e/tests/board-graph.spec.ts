@@ -3,7 +3,7 @@
 // with each parent over its children; Ctrl+Down on a leaf adds a linked child under it, its text
 // typed, and Ctrl+Z takes it away; the layout set to None in the inspector leaves the bricks where
 // they are. The test works left of the board, where it is empty, and deletes what it made.
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { query, savedChanges, viewAt } from '../support/board-view.js';
 import { brick, create, emptyCorner, onScreen, remove } from '../support/test-bricks.js';
 import { inspector } from '../support/ribbon.js';

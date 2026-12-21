@@ -16,7 +16,7 @@ import {
   ROUTE_STRAIGHT,
 } from '@applied/contracts/arrow';
 import { BOARD_BACKGROUND } from '@applied/contracts/chunk';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import {
   centreOn,
   distance,

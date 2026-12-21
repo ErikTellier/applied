@@ -5,7 +5,7 @@
 // file as it was added; read again after a reload, its pixels still drawn. Two files dropped, a
 // picture and a text: the picture lands at the point, the text is refused with a message. The test
 // deletes what it made.
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { distance, query, savedChanges, viewAt } from '../support/board-view.js';
 import { colourAt, emptyCorner, onScreen, remove } from '../support/test-bricks.js';
 

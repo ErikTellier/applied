@@ -6,7 +6,7 @@
 // works left of the board, where it is empty, and deletes what it made. An object held by a frame within
 // the card is reached by one double click and dragged at once (docs/specs/page-cards-names.md, item 8).
 import { SHAPE_FRAME } from '@applied/contracts/brick';
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../support/test.js';
 import { query, savedChanges, viewAt } from '../support/board-view.js';
 import { inspector } from '../support/inspector.js';
 import { brick, create, emptyCorner, onScreen, remove } from '../support/test-bricks.js';

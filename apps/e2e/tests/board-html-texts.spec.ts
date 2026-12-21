@@ -5,7 +5,7 @@
 // - a brick partly covered by a later brick: its text clipped to what the brick above leaves;
 // - a brick dragged: its text on it after every move; its text opened: the element gone while the
 //   field shows it, back once closed.
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { viewAt, zoomWheel } from '../support/board-view.js';
 import { readStats } from '../support/stats.js';
 import {

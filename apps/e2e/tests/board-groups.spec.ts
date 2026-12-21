@@ -5,7 +5,7 @@
 // B's text; Escape goes back out; Ctrl+Shift+G undoes the group and Ctrl+Z brings it back; a copy
 // pasted makes a group of its own. The test works left of the board, where it is empty, and
 // deletes what it made.
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { query, savedChanges, viewAt } from '../support/board-view.js';
 import {
   brick,

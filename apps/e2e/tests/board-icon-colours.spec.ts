@@ -4,7 +4,7 @@
 // Green alone. The pixels are read in each icon's box, at zoom 100 % left of the board. The test
 // deletes what it made.
 import { BRICK_COLORS, SHAPE_ICON } from '@applied/contracts/brick';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { distance, pixelsOf, query, rgb, viewAt } from '../support/board-view.js';
 import {
   brick,

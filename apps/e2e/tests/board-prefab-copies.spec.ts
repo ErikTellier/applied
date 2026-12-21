@@ -6,7 +6,7 @@
 // - a brick just created, pressed before its first bake and moved after it, follows the pointer.
 // Each test works left of the board, where it is empty, and deletes what it made.
 import { SHAPE_FRAME } from '@applied/contracts/brick';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { query, savedChanges, viewAt } from '../support/board-view.js';
 import {
   brick,

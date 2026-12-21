@@ -2,7 +2,7 @@
 // docs/specs/faster-safer-development.md, Security): the policy is sent with no 'unsafe-eval',
 // and the board opened, drawn at several zooms, refuses nothing: no code evaluated from a string
 // (PixiJS's uniforms and shaders go through `pixi.js/unsafe-eval`), no inline style or script.
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { zoomWheel } from '../support/board-view.js';
 import { readStats } from '../support/stats.js';
 

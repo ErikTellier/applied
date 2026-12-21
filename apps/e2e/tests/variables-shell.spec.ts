@@ -7,7 +7,7 @@
 //   or deleted all the same and given back with their links by Ctrl+Z.
 // Each test deletes the pages, bricks and variables it made.
 import { INSIDE_ORIGIN, insideOrigin } from '@applied/contracts/brick';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { E2E } from '../servers.js';
 import { query } from '../support/board-view.js';
 import { inspector, section } from '../support/inspector.js';

@@ -2,7 +2,7 @@
 // presentation and both its control apps played with clicks alone from the first screen to the last,
 // and its slider's value moved, which its results, its arrow and its test follow. The worker's board
 // is the gallery for these tests, and given back as it was after them.
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../support/test.js';
 import { boardFrame } from '../support/board-view.js';
 import { readStats } from '../support/stats.js';
 import { type Hooks, onScreen } from '../support/test-bricks.js';
