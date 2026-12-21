@@ -28,6 +28,10 @@ import {
   type Mesh,
   type Shader,
 } from 'pixi.js';
+// PixiJS builds its uniforms' and shaders' upload code with `new Function`, which the page's
+// content policy forbids (no 'unsafe-eval', crates/applied-server/src/site.rs): this swaps in its
+// precompiled paths, before the first renderer is built.
+import 'pixi.js/unsafe-eval';
 import {
   chunkUrl,
   ChangesRefused,
