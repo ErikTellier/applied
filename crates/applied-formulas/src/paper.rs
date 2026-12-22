@@ -87,7 +87,7 @@ pub(crate) struct Part {
 /// Paper
 ///
 /// Usage:  a formula read to be set: its lines, whether it holds a sign without a value, and how many times it
-///         says that one thing is another.
+///         says in a row that one thing is another, "a = b = c": two tests joined by "and" say it once each.
 pub(crate) struct Paper {
     pub lines: Vec<Part>,
     pub signs: bool,
@@ -147,6 +147,7 @@ pub(crate) fn read(text: &str, names: &Names, here: &Place) -> Paper {
         ranges: 0,
         unranged: Vec::new(),
         signs: false,
+        chain: 0,
         relations: 0,
     };
     let mut lines = Vec::new();
@@ -183,6 +184,9 @@ struct PaperReader<'a> {
     /// in them are not tried once more, or the time would double at each level.
     unranged: Vec<usize>,
     signs: bool,
+    /// The relations since the last and, or, not: two tests joined are not one thing said twice.
+    chain: usize,
+    /// The most there were.
     relations: usize,
 }
 
@@ -254,7 +258,8 @@ impl PaperReader<'_> {
                 }
 
                 self.signs |= unsaid;
-                self.relations += usize::from(self.brackets == 0);
+                self.chain += usize::from(self.brackets == 0);
+                self.relations = self.relations.max(self.chain);
                 self.at += typed;
                 parts.push(part(
                     Set::Sign(drawn.to_owned(), Does::Relates),
@@ -307,6 +312,10 @@ impl PaperReader<'_> {
             if let Some((word, end)) = self.keyword() {
                 if waits && word != "not" {
                     parts.push(self.missing());
+                }
+
+                if self.brackets == 0 {
+                    self.chain = 0;
                 }
 
                 self.at = end;
@@ -1089,7 +1098,7 @@ impl PaperReader<'_> {
             return None;
         }
 
-        let (signs, relations) = (self.signs, self.relations);
+        let signs = self.signs;
         let bars = std::mem::take(&mut self.bars);
         let outer = std::mem::take(&mut self.ranges);
         self.at = from;
@@ -1119,7 +1128,8 @@ impl PaperReader<'_> {
         self.ranges = outer;
 
         let Some((low, high)) = found else {
-            (self.signs, self.relations) = (signs, relations);
+            // No relation is counted between brackets
+            self.signs = signs;
             self.unranged.push(from);
             return None;
         };

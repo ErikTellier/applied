@@ -69,8 +69,8 @@ pub fn set(text: &str, names: &Names, here: &Place, comma: bool) -> Drawn {
 /// has_no_value
 ///
 /// Args:    as for `set`
-/// Returns: whether it holds a sign that has no value, or says more than once that a thing is another: it is
-///          then only written (items 31 and 33)
+/// Returns: whether it holds a sign that has no value, or says more than once in a row that a thing is
+///          another: it is then only written (items 31 and 33)
 pub fn has_no_value(text: &str, names: &Names, here: &Place) -> bool {
     let paper = paper::read(text, names, here);
     paper.signs || paper.relations > 1

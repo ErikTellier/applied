@@ -243,6 +243,20 @@ fn a_formula_typed_is_drawn_as_it_is_typed() {
         assert_eq!(trial("= vec(u)").await["written"], json!(true));
         assert!(trial("12").await.get("set").is_none());
 
+        // Tests joined are calculated, with brackets or without; one thing said twice is only written
+        for (input, holds) in [
+            ("= 2 < 3 and 3 < 4", true),
+            ("= (2 < 3) and (3 < 4)", true),
+            ("Q = 2 < 3 and 3 < 2 or 1 = 2", false),
+            ("= not 2 < 3 and 3 < 4", false),
+        ] {
+            let one = trial(input).await;
+            assert_eq!(one["test"], json!(holds), "{input}: {one}");
+            assert!(one.get("written").is_none(), "{input}: {one}");
+        }
+
+        assert_eq!(trial("= 2 < 3 < 4").await["written"], json!(true));
+
         // A line typed stays one
         set(
             &app,

@@ -297,16 +297,23 @@ pub fn only_written(text: &str, names: &Names, place: &Place) -> bool {
         return false;
     };
 
-    if !matches!(
-        formula.root,
-        Node::Binary(Op::Cmp(applied_formulas::parse::Cmp::Eq), _, _)
-    ) {
+    if !says_equal(&formula.root) {
         return false;
     }
 
     let mut unknown = false;
     formula.each_ref(&mut |read| unknown |= matches!(read, Ref::Name(_)));
     unknown
+}
+
+// Whether a formula says that a thing is another, alone or among tests joined: "x = 1 or x = 2"
+fn says_equal(node: &Node) -> bool {
+    match node {
+        Node::Binary(Op::Cmp(applied_formulas::parse::Cmp::Eq), _, _) => true,
+        Node::Binary(Op::And | Op::Or, left, right) => says_equal(left) || says_equal(right),
+        Node::Not(inner) => says_equal(inner),
+        _ => false,
+    }
 }
 
 /// Whether a formula as stored ends in true or false.
@@ -383,6 +390,10 @@ mod tests {
             "P + H + V^2/2g = constant",
             "vec(q) = -K grad h",
             "a = b = c",
+            "a < b < c",
+            "2 < 3 and 3 < 4 < 5",
+            "x + 0 = 1 or x + 0 = 2",
+            "a = b\n= c",
         ] {
             assert!(only_written(text, &names(), &nowhere()), "{text}");
         }
@@ -391,6 +402,10 @@ mod tests {
             "1/n A R_h^(2/3) S^(1/2)",
             "1 + 2 = 3",
             "a < b",
+            "2 < 3 and 3 < 4",
+            "(2 < 3) and (3 < 4)",
+            "2 < 3 AND 3 < 4 or not 4 < 5 and 5 = 5",
+            "a < b and b < c",
             "sum(2k; k = 1..4)",
             "isprime(n + a), n = 0..49",
             // Calculated since the algebra
