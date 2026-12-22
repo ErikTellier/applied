@@ -110,6 +110,8 @@ pub struct Mark {
     pub x: f64,
     pub y: f64,
     pub curve: Option<usize>,
+    /// What x and y are exactly, √2, when the algebra knows it and their figures do not say it.
+    pub exact: [Option<String>; 2],
 }
 
 /// What a plot is asked to mark: plot(f, g, roots, extrema, intersections).

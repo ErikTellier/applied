@@ -18,7 +18,7 @@ describe('readPlot', () => {
     expect(plot).toMatchObject({ x: fixture.x, y: fixture.y, xTitle: 's', yTitle: 'm/s' });
     expect(plot?.names).toEqual(['', 'f(t)']);
     expect(plot?.marks).toEqual([
-      { x: -10, y: 1.5, curve: 1 },
+      { x: -10, y: 1.5, curve: 1, exact: ['-√100', ''] },
       { x: 10, y: -0.25, curve: undefined },
     ]);
     expect(plot?.curves).toHaveLength(2);

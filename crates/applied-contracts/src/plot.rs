@@ -7,7 +7,8 @@
 // x and those of y, the bits of each in six characters; then x's unit, a sign, y's unit; then the curves,
 // each after a sign, its stretches parted by another, a point being its share of the view across and up, then its
 // name after a sign; then the marks, each after a sign: its x and its y as the axes' ends are, and its curve
-// counted from one, 0 for where two curves meet.
+// counted from one, 0 for where two curves meet; then, when one of them is known so, its x and its y as they are
+// exactly, √2, parted by the names' sign.
 //
 // A plot whose step across is as long as one up has, after its titles, a sign and the part of it asked for: its left,
 // right, bottom and top, as shares of the whole. It is drawn larger than that, for its block's shape to be filled.
@@ -31,7 +32,7 @@ pub struct PlotShown {
     pub y_title: String,
     pub curves: Vec<Vec<Vec<(f64, f64)>>>,
     pub names: Vec<String>,
-    pub marks: Vec<(f64, f64, Option<usize>)>,
+    pub marks: Vec<(f64, f64, Option<usize>, [String; 2])>,
     pub shapes: Vec<(Shape, u8)>,
     pub labels: Vec<(f64, String)>,
     /// The part asked for, left, right, bottom and top as shares of the whole, when a step across is as long as one up:
@@ -137,11 +138,17 @@ pub fn write_plot(plot: &PlotShown) -> String {
         }
     }
 
-    for (x, y, curve) in &plot.marks {
+    for (x, y, curve, exact) in &plot.marks {
         out.push(MARK);
         out.extend(whole(*x));
         out.extend(whole(*y));
         out.push(number(curve.map_or(0, |curve| curve as u32 + 1)));
+
+        if exact.iter().any(|one| !one.is_empty()) {
+            out.extend(words(&exact[0]));
+            out.push(NAME);
+            out.extend(words(&exact[1]));
+        }
     }
 
     out
@@ -293,7 +300,10 @@ mod tests {
                 vec![vec![(0.0, 1.0), (1.0, 0.0)]],
             ],
             names: vec![String::new(), "f\n(t)".into()],
-            marks: vec![(-10.0, 1.5, Some(1)), (10.0, -0.25, None)],
+            marks: vec![
+                (-10.0, 1.5, Some(1), ["-√100".into(), String::new()]),
+                (10.0, -0.25, None, Default::default()),
+            ],
             ..PlotShown::default()
         });
         let fixture: serde_json::Value = serde_json::from_str(include_str!(

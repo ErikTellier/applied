@@ -20,7 +20,7 @@ export interface Plot {
   yTitle: string;
   curves: Float32Array<ArrayBuffer>[][];
   names: string[];
-  marks: { x: number; y: number; curve: number | undefined }[];
+  marks: { x: number; y: number; curve: number | undefined; exact?: [x: string, y: string] }[];
   shapes?: PlotShape[];
   labels?: { x: number; text: string }[];
   focus?: readonly [left: number, right: number, bottom: number, top: number];
@@ -128,10 +128,13 @@ export function readPlot(text: string): Plot | undefined {
     labels: labels.map((label) => ({ x: endOf(label, 0), text: label.slice(DIGITS) })),
     marks: marks.map((mark) => {
       const curve = digit(mark, 2 * DIGITS);
+      // What its values are exactly, √2, "" for one whose figures say it
+      const [exactX = '', exactY = ''] = mark.slice(2 * DIGITS + 1).split(NAME);
       return {
         x: endOf(mark, 0),
         y: endOf(mark, DIGITS),
         curve: curve === 0 ? undefined : curve - 1,
+        ...(mark.includes(NAME) ? { exact: [exactX, exactY] } : {}),
       };
     }),
   };

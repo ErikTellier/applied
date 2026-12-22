@@ -1,6 +1,5 @@
 // What a result offers next (docs/specs/plots-and-algebra.md, item 37): the formulas that go on from it, chosen by its
-// kind, and the block one of them makes beside it, joined by an arrow. Only what the engine calculates is offered:
-// the integrals and the equations' steps come with the engine that does them.
+// kind, and the block one of them makes beside it, joined by an arrow. Only what the engine calculates is offered.
 import type { Variable } from '../api/variables.js';
 import { linkOf } from './block-pointing.js';
 import type { BlockDesk } from './blocks.js';
@@ -41,6 +40,18 @@ const DERIVE: NextStep = {
   note: 'Its derivative, a function too',
   formula: (read) => `= ${read}'`,
 };
+const INTEGRATE = call('integrate', 'Integrate', 'The function it is the derivative of');
+const ROOTS: NextStep = {
+  label: 'Roots',
+  note: 'Where it is zero',
+  formula: (read) => `= solve(${read} = 0)`,
+};
+const SERIES = call('series', 'Series', 'As powers of its letter, near 0');
+const REWRITTEN: readonly NextStep[] = [
+  call('simplify', 'Simplify', 'The same, shorter'),
+  call('expand', 'Expand', 'The same without brackets'),
+  call('factor', 'Factor', 'The same as a product'),
+];
 const TABLE: NextStep = {
   label: 'Table of values',
   note: 'Its values from 0 to 5: change the ends in the formula',
@@ -99,7 +110,7 @@ export function drawnAgain(formula: string | undefined): string | undefined {
 export function nextSteps(
   line: Pick<Variable, 'result' | 'formula'> | undefined,
 ): readonly NextStep[] {
-  const { list, function: made, error } = line?.result ?? {};
+  const { list, function: made, error, answer, written } = line?.result ?? {};
 
   if (error !== undefined) {
     return [];
@@ -125,8 +136,28 @@ export function nextSteps(
     ];
   }
 
+  // An equation whose letters nobody has made is only written: it may be solved, in its own block
+  const equation = written === true ? line?.formula?.replace(/^\s*=\s*/u, '').trim() : undefined;
+
+  if (equation !== undefined && /^[^=<>≤≥≠]+(?:[=<>≤≥]|[<>]=)[^=<>≤≥≠]+$/u.test(equation)) {
+    const own = `= solve(${equation})`;
+    return [{ label: 'Solve', note: 'What its letter is worth', formula: () => own, own }];
+  }
+
   if (made?.letters.length === 1) {
-    return made.order < MOST_DERIVED ? [PLOT, DERIVE, TABLE] : [PLOT, TABLE];
+    // An answer of the algebra has no name to put a prime on, and is no derivative counted
+    const derive = answer ? call('derive', 'Derive', DERIVE.note) : DERIVE;
+    return [
+      PLOT,
+      ...(made.order < MOST_DERIVED ? [derive] : []),
+      INTEGRATE,
+      ROOTS,
+      ...(answer ? REWRITTEN : [SERIES, TABLE]),
+    ];
+  }
+
+  if (made && answer) {
+    return REWRITTEN;
   }
 
   return [];

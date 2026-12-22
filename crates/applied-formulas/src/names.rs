@@ -466,6 +466,23 @@ fn bind_names(
     typed: bool,
 ) -> Result<Formula, Fault> {
     let mut fault = None;
+    // In the algebra a letter is a line's only when that line is on the same page: an x made elsewhere is no reason
+    // for solve(x^2 = 4) to have nothing to look for
+    formula.keep_letters(&|name| {
+        let parts = [name.to_owned()];
+        let afar = |id: i64| {
+            crate::typed::one_letter(name)
+                && !names.functions.contains(&id)
+                && names.entry(id).is_some_and(|entry| entry.page != here.page)
+        };
+
+        match names.find_typed(&parts, here) {
+            Found::Line(id) => afar(id),
+            Found::Several(all) => all.iter().all(|at| afar(names.entries[*at].id)),
+            Found::Const(_) => false,
+            Found::Nothing => names.group(&parts, here).is_none() && !TOTALS.contains(&name),
+        }
+    });
 
     formula.each_ref(&mut |reference| {
         let Ref::Name(parts) = reference else {

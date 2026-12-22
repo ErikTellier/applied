@@ -177,13 +177,32 @@ pub struct Variable {
     pub written: bool,
     /// What its plot was zoomed or panned to (docs/specs/plots-and-algebra.md, item 14)
     pub view: Option<View>,
+    /// How its result is shown when it is known exactly: 0 both ways, 1 exact, 2 as a number (item 26 of the same)
+    pub form: i64,
+}
+
+/// What a request calls the ways of showing a result, by their numbers.
+const FORMS: [&str; 3] = ["both", "exact", "decimal"];
+
+// The `form` an entry gives, None when it says nothing; null is both
+fn form_of(entry: &Value) -> Result<Option<i64>, String> {
+    match entry.get("form") {
+        None => Ok(None),
+        Some(Value::Null) => Ok(Some(0)),
+        Some(form) => FORMS
+            .iter()
+            .position(|one| form.as_str() == Some(one))
+            .map(|at| Some(at as i64))
+            .ok_or_else(|| "form: exact, decimal or both".to_owned()),
+    }
 }
 
 const VARIABLE_COLUMNS: &str = "variable.id, variable.name, variable.kind, variable.colour,
     colour.rgba, variable.dark, variable.number, variable.style, variable.ord, variable.page,
     variable.home, variable.section, variable.formula, variable.unit, variable.note,
     variable.tolerance, variable.result_unit, variable.source, variable.part, variable.given,
-    variable.per_arrow, variable.title, variable.loose, variable.written, variable.view";
+    variable.per_arrow, variable.title, variable.loose, variable.written, variable.view,
+    variable.form";
 
 fn variable_of(row: &rusqlite::Row) -> rusqlite::Result<Variable> {
     let style: Option<String> = row.get(7)?;
@@ -221,10 +240,16 @@ fn variable_of(row: &rusqlite::Row) -> rusqlite::Result<Variable> {
         view: row
             .get::<_, Option<String>>(24)?
             .and_then(|text| read_view(&text)),
+        form: row.get(25)?,
     })
 }
 
 impl Variable {
+    /// How its result is shown, by its name in a request.
+    pub fn form_name(&self) -> &'static str {
+        FORMS[usize::try_from(self.form).unwrap_or(0).min(2)]
+    }
+
     /// json
     ///
     /// Returns: the variable as the description and the agents give it: its id, name, kind
@@ -301,6 +326,10 @@ impl Variable {
 
         if let Some(view) = &self.view {
             value["view"] = json!(view.ends());
+        }
+
+        if self.form != 0 {
+            value["form"] = json!(self.form_name());
         }
 
         if self.empty() {
@@ -1200,6 +1229,7 @@ fn create_variable(
     let loose = entry.get("loose") == Some(&json!(true));
     let tolerance = tolerance_of(entry)?.flatten();
     let view = view_of(entry)?;
+    let form = form_of(entry)?;
 
     if let Some(unit) = &unit
         && applied_formulas::Unit::read(unit).is_err()
@@ -1257,8 +1287,9 @@ fn create_variable(
         let stored = if given.stored { formula.clone() } else { None };
         connection.execute(
             "INSERT INTO variable (id, name, kind, colour, number, style, dark, ord, page, home,
-                                   section, formula, unit, note, tolerance, title, loose, written, view)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
+                                   section, formula, unit, note, tolerance, title, loose, written, view,
+                                   form)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
             params![
                 id,
                 name,
@@ -1282,6 +1313,7 @@ fn create_variable(
                 loose,
                 given.stored && entry.get("written") == Some(&json!(true)),
                 view.flatten(),
+                form.unwrap_or(0),
             ],
         )?;
         let made = connection.last_insert_rowid();
@@ -1395,6 +1427,7 @@ fn update_variable(
     let title = title_of(entry)?;
     let tolerance = tolerance_of(entry)?;
     let view = view_of(entry)?;
+    let form = form_of(entry)?;
 
     if let Some(Some(unit)) = &given.unit
         && applied_formulas::Unit::read(unit).is_err()
@@ -1500,6 +1533,13 @@ fn update_variable(
             connection.execute(
                 "UPDATE variable SET title = ?2 WHERE id = ?1",
                 params![variable.id, title.clone().flatten()],
+            )?;
+        }
+
+        if let Some(form) = form {
+            connection.execute(
+                "UPDATE variable SET form = ?2 WHERE id = ?1",
+                params![variable.id, form],
             )?;
         }
 

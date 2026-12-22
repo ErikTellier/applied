@@ -608,7 +608,8 @@ function labelsOf(
 
   plot.marks.forEach((mark, i) => {
     const between = comma ? '; ' : ', ';
-    const text = `(${valueWords(mark.x, steps.x.step, comma)}${between}${valueWords(mark.y, steps.y.step, comma)})`;
+    const [across = '', up = ''] = mark.exact ?? [];
+    const text = `(${across || valueWords(mark.x, steps.x.step, comma)}${between}${up || valueWords(mark.y, steps.y.step, comma)})`;
     // Over other words it would be unread: its dot alone is left
     const at = place([dots[i] ?? [0, 0]], widthOf(text), HIDES_WORDS);
 

@@ -52,6 +52,8 @@ export interface BlockChange {
   unit?: string | null;
   /** Calculated without its units (docs/specs/formulas-for-people.md, item 28). */
   loose?: boolean;
+  /** How its result is shown when it is known exactly (docs/specs/plots-and-algebra.md, item 26). */
+  form?: 'exact' | 'decimal' | 'both';
   /** What its plot shows, null for its formula's own range (docs/specs/plots-and-algebra.md, item 14). */
   view?: PlotEnds | null;
   /** Only written, or calculated; a value to fill, with its `name` (items 16 and 31). */

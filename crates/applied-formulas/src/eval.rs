@@ -8,7 +8,9 @@
 
 use std::sync::Arc;
 
+use crate::algebra::{Answer, Reads, answered, as_read, endless_sum, exact_marks, given};
 use crate::charts::{self, Fit, Fitted, Kind, Name, Piece};
+use crate::exact::tree::Ex;
 use crate::fault::{Fault, MAX_STEPS};
 use crate::laws::Law;
 use crate::parse::{Cmp, Const, Formula, Func, Node, Op, Range, Ref, height_of, plot_parts};
@@ -66,10 +68,18 @@ pub fn evaluate(
         draws: 0,
     };
 
-    match &formula.over {
-        None => run.node(&formula.root),
-        Some(range) => run.over(&formula.root, range),
+    match (&formula.over, &formula.root) {
+        // The sum of a series without end, by its closed form
+        (None, root @ Node::Sum { range, .. }) if is_endless(range) => run.endless(root),
+        // An algebra function alone keeps its answer as it is; in another formula it is read as what it is worth
+        (None, Node::Call(func, args)) if func.is_algebra() => run.algebra(*func, args),
+        (None, root) => run.node(root),
+        (Some(range), root) => run.over(root, range),
     }
+}
+
+fn is_endless(range: &Range) -> bool {
+    matches!(range.to, Node::Ref(Ref::Const(Const::Infinity)))
 }
 
 struct Run<'a, 'f> {
@@ -118,6 +128,7 @@ fn not_a_number(value: &Value) -> Fault {
             Value::Function(_) => "A function is not a number: call it, as f(2)",
             Value::Plot(_) => "A plot is not a number",
             Value::Law(_) => "A law of chance is not a number: draw it with sample, or read it with pdf, cdf or inverse",
+            Value::Exact(_) => "This is not one number",
             Value::Number(_) => "",
         }
         .to_owned(),
@@ -481,6 +492,7 @@ fn as_test(value: Value) -> Result<bool, Fault> {
         Value::Function(_) => refused("A function is not true or false: call it, as f(2)"),
         Value::Plot(_) => refused("A plot is not true or false"),
         Value::Law(_) => refused("A law of chance is not true or false"),
+        Value::Exact(_) => refused("An answer of the algebra is not true or false"),
     }
 }
 
@@ -670,6 +682,10 @@ impl<'f> Run<'_, 'f> {
             }
             Node::Binary(op, left, right) => self.binary(*op, left, right),
             Node::Call(func, args) => self.call(*func, args, node),
+            Node::Sum { range, .. } if is_endless(range) => match self.endless(node)? {
+                Value::Number(own) => Ok(Value::Number(Quantity { known: None, ..own })),
+                value => Ok(value),
+            },
             Node::Sum { body, range } => self.sum(body, range),
             Node::List { items, unit } => self.list(items, unit.as_ref()),
             Node::Build { body, name, over } => self.build(body, name, over),
@@ -855,7 +871,11 @@ impl<'f> Run<'_, 'f> {
     fn reference(&mut self, reference: &Ref) -> Result<Value, Fault> {
         match reference {
             Ref::Id(id) => Ok(match (self.lines.value)(*id)? {
-                Value::Number(quantity) => Value::Number(self.let_go(quantity)),
+                Value::Number(quantity) => Value::Number(self.let_go(Quantity {
+                    known: None,
+                    ..quantity
+                })),
+                Value::Exact(answer) => return self.answer_read(&answer),
                 Value::List(list) if self.loose && !list.tests && list.dims != PLAIN => {
                     Value::List(List {
                         dims: PLAIN,
@@ -886,7 +906,11 @@ impl<'f> Run<'_, 'f> {
                 dims: [2, 0, -4, 0, 0, 0, 0, 0, 0, 0],
                 hint: None,
                 loose: false,
+                known: None,
             }))),
+            Ref::Const(Const::Infinity) => {
+                refused("∞ is only the end of a range, or where a limit goes")
+            }
             Ref::Name(parts) => Err(Fault::NotAName {
                 name: parts.join("."),
                 near: None,
@@ -993,10 +1017,48 @@ impl<'f> Run<'_, 'f> {
             (Value::Test(_), Value::Number(_)) | (Value::Number(_), Value::Test(_)) => Err(
                 Fault::Refused("A test and a number cannot be compared".to_owned()),
             ),
-            (other @ (Value::List(_) | Value::Function(_) | Value::Plot(_) | Value::Law(_)), _)
-            | (_, other @ (Value::List(_) | Value::Function(_) | Value::Plot(_) | Value::Law(_))) => {
-                Err(not_a_number(&other))
-            }
+            (Value::Number(_) | Value::Test(_), other) | (other, _) => Err(not_a_number(&other)),
+        }
+    }
+
+    // What the lines a part reads are worth
+    fn reads_of(&self, parts: &[Node]) -> Result<Reads, Fault> {
+        let mut reads = Reads::new();
+
+        for id in parts
+            .iter()
+            .flat_map(|part| Formula::from(part.clone()).reads())
+        {
+            reads.insert(id, (self.lines.value)(id)?);
+        }
+
+        Ok(reads)
+    }
+
+    // The letters around it that have a number, for the algebra
+    fn letters_given(&self) -> Vec<(String, Ex)> {
+        self.letters
+            .iter()
+            .filter_map(|(name, value)| Some(((*name).to_owned(), given(value)?)))
+            .collect()
+    }
+
+    // A function of the algebra, its answer as it is (algebra.rs)
+    fn algebra(&mut self, func: Func, args: &[Node]) -> Result<Value, Fault> {
+        let reads = self.reads_of(args)?;
+        answered(func, args, &reads, self.letters_given(), self.steps)
+    }
+
+    // An answer as a formula reads it: x^2 is a function, 2√2 a number, several solutions a list
+    fn answer_read(&mut self, answer: &Answer) -> Result<Value, Fault> {
+        match as_read(answer, self.lines.value)? {
+            Value::Function(function) if function.letters.is_empty() => evaluate(
+                &Formula::from((*function.body).clone()),
+                self.lines,
+                self.loose,
+                self.steps,
+            ),
+            value => Ok(value),
         }
     }
 
@@ -1004,6 +1066,13 @@ impl<'f> Run<'_, 'f> {
     fn call(&mut self, func: Func, args: &'f [Node], node: &'f Node) -> Result<Value, Fault> {
         match func {
             Func::Plot => return self.plot(args),
+            _ if func.is_algebra() => {
+                return match self.algebra(func, args)? {
+                    Value::Exact(answer) => self.answer_read(&answer),
+                    Value::Number(own) => Ok(Value::Number(Quantity { known: None, ..own })),
+                    value => Ok(value),
+                };
+            }
             _ if func.draws_lists() => return self.plot(std::slice::from_ref(node)),
             _ if func.fits() => return self.fitted(func, args),
             _ if func.is_law() => return self.law(func, args),
@@ -1387,6 +1456,11 @@ impl<'f> Run<'_, 'f> {
         }
 
         Ok((from, to, steps))
+    }
+
+    fn endless(&mut self, node: &Node) -> Result<Value, Fault> {
+        let reads = self.reads_of(std::slice::from_ref(node))?;
+        endless_sum(node, &reads, self.letters_given())
     }
 
     fn sum(&mut self, body: &'f Node, range: &'f Range) -> Result<Value, Fault> {
@@ -2793,6 +2867,7 @@ impl<'f> Run<'_, 'f> {
                     x,
                     y,
                     curve: Some(at),
+                    exact: Default::default(),
                 });
             };
 
@@ -2825,7 +2900,12 @@ impl<'f> Run<'_, 'f> {
 
                     for x in plot::roots(&apart, &mut value, tall) {
                         let y = self.sampled(one, from, x)?.value;
-                        marks.push(Mark { x, y, curve: None });
+                        marks.push(Mark {
+                            x,
+                            y,
+                            curve: None,
+                            exact: Default::default(),
+                        });
                     }
                 }
             }
@@ -2834,6 +2914,11 @@ impl<'f> Run<'_, 'f> {
         // The steps spent, some may have been left out
         self.step(1)?;
         marks.retain(|mark| (bottom..=top).contains(&mark.y));
+
+        if from.dims == PLAIN {
+            exact_marks(functions, &mut marks);
+        }
+
         Ok(marks)
     }
 
@@ -3430,6 +3515,7 @@ impl<'f> Run<'_, 'f> {
                             x: x.value,
                             y: zero.unwrap_or(y.value),
                             curve,
+                            exact: Default::default(),
                         });
                     }
                 }
@@ -3448,7 +3534,12 @@ impl<'f> Run<'_, 'f> {
                                 .collect();
 
                             for x in plot::roots(&samples, &mut value, most(&samples)) {
-                                marks.push(Mark { x, y: 0.0, curve });
+                                marks.push(Mark {
+                                    x,
+                                    y: 0.0,
+                                    curve,
+                                    exact: Default::default(),
+                                });
                             }
                         }
                     }
@@ -3477,6 +3568,7 @@ impl<'f> Run<'_, 'f> {
                                 x: x.value,
                                 y: y.value,
                                 curve: None,
+                                exact: Default::default(),
                             });
                         }
                     }
@@ -3492,7 +3584,12 @@ impl<'f> Run<'_, 'f> {
 
                             for x in plot::roots(&samples, &mut value, most(&samples)) {
                                 let y = self.sampled(function, likes.0, x)?.value;
-                                marks.push(Mark { x, y, curve: None });
+                                marks.push(Mark {
+                                    x,
+                                    y,
+                                    curve: None,
+                                    exact: Default::default(),
+                                });
                             }
                         }
                     }
@@ -3515,6 +3612,7 @@ impl<'f> Run<'_, 'f> {
                             x: spot.0,
                             y: spot.1,
                             curve: None,
+                            exact: Default::default(),
                         });
                     }
                 }
@@ -3826,6 +3924,7 @@ fn one(func: Func, quantity: Quantity, digits: f64) -> Result<Value, Fault> {
                     .and_then(|hint| hint.power(1))
                     .map(Into::into),
                 loose: false,
+                known: None,
             })
         }
         _ => {
@@ -3912,6 +4011,7 @@ fn power(base: Quantity, exponent: Quantity) -> Result<Value, Fault> {
             .and_then(|hint| hint.power(halves))
             .map(Into::into),
         loose: false,
+        known: None,
     })
 }
 
@@ -3954,6 +4054,7 @@ fn times(a: Quantity, b: Quantity, op: Op) -> Result<Quantity, Fault> {
         dims: dims_of(&a.dims, &b.dims, sign)?,
         hint,
         loose: false,
+        known: None,
     })
 }
 

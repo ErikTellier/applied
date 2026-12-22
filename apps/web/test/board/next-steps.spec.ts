@@ -23,13 +23,44 @@ describe('nextSteps', () => {
     expect(formulas({ function: { letters: ['x'], order: 0 } })).toEqual([
       '= plot(A)',
       "= A'",
+      '= integrate(A)',
+      '= solve(A = 0)',
+      '= series(A)',
       '= A([0..5])',
     ]);
     expect(formulas({ function: { letters: ['x'], order: 4 } })).toEqual([
       '= plot(A)',
+      '= integrate(A)',
+      '= solve(A = 0)',
+      '= series(A)',
       '= A([0..5])',
     ]);
     expect(formulas({ function: { letters: ['x', 'y'], order: 0 } })).toEqual([]);
+  });
+
+  it('goes on from an answer of the algebra: derived, solved, rewritten', () => {
+    const answer = { set: '', typed: '2 * x', solution: false };
+    expect(formulas({ answer, function: { letters: ['x'], order: 0 } })).toEqual([
+      '= plot(A)',
+      '= derive(A)',
+      '= integrate(A)',
+      '= solve(A = 0)',
+      '= simplify(A)',
+      '= expand(A)',
+      '= factor(A)',
+    ]);
+    expect(formulas({ answer, function: { letters: ['x', 'y'], order: 0 } })).toEqual([
+      '= simplify(A)',
+      '= expand(A)',
+      '= factor(A)',
+    ]);
+    expect(formulas({ answer: { ...answer, solution: true } })).toEqual([]);
+  });
+
+  it('solves an equation only written, in its own block', () => {
+    const [solve] = nextSteps({ formula: '= x^2 + x = 3', result: { text: '', written: true } });
+    expect(solve).toMatchObject({ label: 'Solve', own: '= solve(x^2 + x = 3)' });
+    expect(nextSteps({ formula: '= a = b = c', result: { text: '', written: true } })).toEqual([]);
   });
 
   it('offers nothing under a number, a fault, or no result', () => {

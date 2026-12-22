@@ -19,7 +19,14 @@ import { Switch } from '../inspector/controls.js';
 import { useSimplified } from '../shell/mode.js';
 import { FindValue } from '../variables-page/find-value.js';
 import { byId } from '../variables-page/line-deps.js';
-import { DependsOn, kindWords, Result, ShownIn, UsedBy } from '../variables-page/line-inspector.js';
+import {
+  DependsOn,
+  kindWords,
+  Result,
+  ShownAs,
+  ShownIn,
+  UsedBy,
+} from '../variables-page/line-inspector.js';
 import { Tolerance } from '../variables-page/line-marks.js';
 import { choicesOf, type Choice } from '../variables-page/proposals.js';
 import { More } from '../variables-page/more.js';
@@ -231,7 +238,15 @@ function Shown({
             void desk.set([{ key: brick, change: { input } }], { fill: true });
           }}
         />
-        {calculated && <Result result={line.result} name={name} onGo={go} />}
+        {calculated && <Result result={line.result} name={name} onGo={go} form={line.form} />}
+        {line.result?.exact !== undefined && (
+          <ShownAs
+            form={line.form ?? 'both'}
+            onForm={(form) => {
+              void desk.set([{ key: brick, change: { form } }]);
+            }}
+          />
+        )}
         {line.written === true && onlyWritten}
         {calculated && (line.result?.units === true || line.loose === true) && (
           <button
@@ -244,16 +259,19 @@ function Shown({
             {line.loose === true ? 'Without units ✕' : 'Calculate without units'}
           </button>
         )}
-        {calculated && line.kind === 'number' && line.written !== true && (
-          <ShownIn
-            key={`unit-${line.unit ?? ''}`}
-            unit={line.unit}
-            natural={line.result?.unit}
-            onUnit={(unit) => {
-              void desk.set([{ key: brick, change: { unit } }]);
-            }}
-          />
-        )}
+        {calculated &&
+          line.kind === 'number' &&
+          line.written !== true &&
+          line.result?.answer === undefined && (
+            <ShownIn
+              key={`unit-${line.unit ?? ''}`}
+              unit={line.unit}
+              natural={line.result?.unit}
+              onUnit={(unit) => {
+                void desk.set([{ key: brick, change: { unit } }]);
+              }}
+            />
+          )}
       </section>
       {mayBeConstant(desk, brick) && (
         <section className="line-inspector-section" aria-label="Place">

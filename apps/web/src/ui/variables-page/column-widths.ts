@@ -5,6 +5,7 @@
 import { formulaOf } from '../../board/line-cells.js';
 import { hexOf } from '@applied/contracts/brick';
 import type { Variable } from '../../api/variables.js';
+import { resultWords } from '../../api/lines.js';
 import { inputOf, nameOf } from '../../board/lines.js';
 
 /** The widths of the two columns that have one, in pixels, those set by hand alone. */
@@ -111,7 +112,11 @@ function valueWidth(line: Variable, width: typeof wide): number {
   }
 
   if (line.formula !== undefined) {
-    return width(`= ${formulaOf(line)}`, false) + 14 + width(line.result?.text ?? '', true);
+    return (
+      width(`= ${formulaOf(line)}`, false) +
+      14 +
+      width(resultWords(line.result, line.form) ?? '', true)
+    );
   }
 
   const [number = '', ...unit] = inputOf(line).split(' ');

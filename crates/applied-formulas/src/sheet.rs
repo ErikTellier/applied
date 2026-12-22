@@ -7,6 +7,7 @@
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 
+use crate::algebra::exactly;
 use crate::eval::{Lines, evaluate};
 use crate::fault::Fault;
 use crate::ids::{IdMap, IdSet};
@@ -448,7 +449,20 @@ impl Sheet {
                         },
                     },
                 };
-                evaluate(formula, &lines, line.loose, steps)?
+                let mut value = evaluate(formula, &lines, line.loose, steps)?;
+
+                // The one place where a value is said to be known exactly: 1/3, 2√2
+                if let Value::Number(own) = &mut value
+                    && own.known.is_none()
+                    && own.is_plain()
+                    && !own.loose
+                    && line.chosen.is_none()
+                    && formula.over.is_none()
+                {
+                    own.known = exactly(formula, own.value, &|id| self.read(id).ok());
+                }
+
+                value
             }
         };
 
@@ -553,6 +567,7 @@ fn in_chosen(quantity: Quantity, chosen: &Unit) -> Result<Quantity, Fault> {
             dims: chosen.dims,
             hint: Some(chosen.clone().into()),
             loose: false,
+            known: None,
         });
     }
 

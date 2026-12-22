@@ -6,6 +6,8 @@
 
 use std::sync::Arc;
 
+use crate::algebra::{Answer, pretty};
+use crate::exact::tree::Ex;
 use crate::fault::Fault;
 use crate::laws::Law;
 use crate::parse::Node;
@@ -29,6 +31,18 @@ pub struct Quantity {
     /// A number whose unit could not be followed, or that is calculated without any: worth what it is in
     /// the bases, the SI's, it goes with whatever it meets (formulas-for-people.md, item 28).
     pub loose: bool,
+    /// How it is known, when it is more than its figures: set on a line's value alone, never on what is calculated
+    /// from it, which `Run` reads without.
+    pub known: Option<Known>,
+}
+
+/// How a number is known (docs/specs/plots-and-algebra.md, items 26 and 31).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Known {
+    /// Exactly, 2√2; and whether it was asked so, by an algebra function.
+    Exactly(Arc<Ex>, bool),
+    /// By numbers, no closed form being found.
+    Calculated,
 }
 
 /// Over
@@ -138,6 +152,7 @@ impl List {
             dims: self.dims,
             hint: self.hint.clone(),
             loose: self.loose,
+            known: None,
         }
     }
 
@@ -193,6 +208,8 @@ pub enum Value {
     Function(Function),
     Plot(Box<Plot>),
     Law(Box<Chance>),
+    /// What an algebra function gives, when it is no number.
+    Exact(Box<Answer>),
 }
 
 /// Chance
@@ -262,6 +279,7 @@ impl Quantity {
             dims: PLAIN,
             hint: None,
             loose: false,
+            known: None,
         }
     }
 
@@ -293,6 +311,7 @@ impl Quantity {
             dims: unit.dims,
             hint: Some(unit.clone()),
             loose: false,
+            known: None,
         }
     }
 
@@ -384,6 +403,7 @@ impl Value {
             }
             Value::Plot(_) => "Plot".to_owned(),
             Value::Law(chance) => chance.words(),
+            Value::Exact(answer) => pretty(&answer.typed(&|id| format!("{{{id}}}"))),
             Value::Test(Test { holds, over: None }) => {
                 (if *holds { "True" } else { "False" }).to_owned()
             }

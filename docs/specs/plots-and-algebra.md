@@ -1,6 +1,6 @@
 # Plots, statistics and algebra: a rectangle that draws its formula
 
-- **Status:** Approved on 2026-12-21. Steps 1 to 5 built on 2026-12-22.
+- **Status:** Approved on 2026-12-21. Steps 1 to 6 built on 2026-12-22.
 - **Depends on:** the formulas (`formulas.md`) and their setting as maths (`formulas-for-people.md`), the
   variables pages (`variables-pages.md`). All built. Step 8 depends on the database (a type is a table, a brick
   is a row), whose spec is not written yet.
@@ -583,3 +583,36 @@ Item 37, under a block selected alone, for what the engine calculates today.
 - **Measured** in the engine alone: a circle by its equation about 20 ms, a region 30 to 40 ms, a path 1 ms; the worst
   equation tried, all over its view, 130 ms.
 - **Not built:** item 9's options, `colour = red, dashed`; a border that is a pole, or where a value jumps, is not drawn.
+
+### Step 6: exact maths
+
+- **The engine** is `crates/applied-formulas/src/exact/`: expressions (`tree.rs`), polynomials, factors and simplifying
+  (`poly.rs`), derivatives, integrals and closed sums (`calculus.rs`), limits and series (`limit.rs`), equations
+  (`solve.rs`). It knows nothing of formulas; `algebra.rs` reads a formula as an expression and writes the answer as a
+  formula again, so that it is set, read by other lines and drawn by a plot. Whole numbers are those of `num-bigint`,
+  `num-rational`, `num-integer` and `num-traits` (MIT or Apache-2.0).
+- **Exact numbers:** `sqrt(8)` shows `2√2 ≈ 2.828`, `1/3` shows `1/3 ≈ 0.3333`. A result whose figures are already exact
+  shows them alone: `1/3 + 1/6` is `0.5`, not `1/2 ≈ 0.5`. An algebra function always shows its exact form. The choice
+  Both, Exact or Decimal is the line's (`variable.form`), in the inspector, when its result is known exactly.
+- **Letters:** in an algebra function a letter reads a line only when it is on the same page: an `x` made on another page
+  left `solve(x^2 = 4)` nothing to look for. With no letter said, it is about the only one there is, else `x`, `t`,
+  `θ`, `y` or `z`. A line with a unit stays by its name; a number typed with a unit is refused in words.
+- **An answer read by another line** is a function of its letters (`D(2)`, `plot(D)`), a number, or the list of its
+  solutions (`S[2]`). An inequality, or a system with several solutions, is refused in words.
+- **The written signs calculate:** `d/dx (…)`, `∫ … dx`, `int_0^1 … dx`, `lim_(x -> 0) …`, `sum_(k = 1)^n …`. They are
+  stored as `derive`, `integrate`, `limit` and `sum`, which are drawn as those signs.
+- **Checks made on each answer:** a solution is put back in its equation with numbers, letters taking values of every
+  sign; an integral between two ends is compared with its value by quadrature, and the calculated value is given, said
+  so, when they differ or no closed form is found. One that grows without end is refused, at an end or on the way (`1/x`
+  from -1 to 1), as is one of a function that has no real value on a part of it. With letters left in it, an integral is
+  not checked so.
+- **Marks of a plot:** roots, extrema and intersections of curves are told exactly, `(√2, 0)`, when the algebra finds
+  them. Those of equations, paths and polar curves keep their figures.
+- **Next steps:** a function offers Integrate, Roots and Series too; an answer Simplify, Expand and Factor; an equation
+  only written offers Solve, in its own block. The palette has an Algebra tab.
+- **Not built as written:** an assumption is given to the function, `simplify(sqrt(x^2); x > 0)`; `assume(x > 0)` for a
+  whole page (item 32) is not built. A sum, a product of lists and units inside an algebra function are not read.
+- **Budget:** an answer may spend about a tenth of a second, on a stack of its own, so that no formula stops the server;
+  past it, "Too long to calculate exactly".
+- **Tests:** a table of known answers typed as a person types them (`tests/algebra.rs`), 60 integrals derived back, and a
+  thousand expressions made at random, simplified and expanded, worth the same at random points.

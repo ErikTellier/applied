@@ -244,6 +244,21 @@ pub fn face_of(
     signed(engine, face_of_points(engine, results, result, line, shown))
 }
 
+/// result_words
+///
+/// Args:    result: a line's (Engine::outcome_json); form: how it is shown (Engine::form)
+/// Returns: its result on one line, both exact and as a number when it is known so: "2√2 ≈ 2.828"
+pub fn result_words(result: &Value, form: i64) -> String {
+    let text = result.get("text").and_then(Value::as_str).unwrap_or("");
+
+    match result.get("exact").and_then(Value::as_str) {
+        Some(exact) if form == 1 => exact.to_owned(),
+        Some(exact) if form == 0 => format!("{exact} ≈ {text}"),
+        _ if result.get("calculated").is_some() => format!("≈ {text}"),
+        _ => text.to_owned(),
+    }
+}
+
 // A face with its numbers as the person's PC writes them
 fn signed(engine: &Engine, face: Face) -> Face {
     if engine.comma {
@@ -365,7 +380,29 @@ fn face_of_points(
         || (shown & SHOWN_FORMULA == 0 && title.is_empty())
     {
         let unit = result.get("unit").and_then(Value::as_str).unwrap_or("");
+        let told = result_words(result, engine.form(line));
 
+        // An answer is set as a formula is: its fractions, its powers
+        if let Some(set) = result.pointer("/answer/set").and_then(Value::as_str) {
+            lines.push(RichLine {
+                kind: LINE_SET,
+                text: text.to_owned(),
+                set: set.to_owned(),
+                ..RichLine::default()
+            });
+            return Face {
+                text: write_lines(&lines),
+                fill,
+            };
+        }
+
+        let mut push = |kind: u8, text: String| {
+            lines.push(RichLine {
+                kind,
+                text,
+                ..RichLine::default()
+            });
+        };
         push(
             LINE_RESULT,
             match holds {
@@ -373,10 +410,14 @@ fn face_of_points(
                 Some(holds) => toned(text, if holds { GREEN } else { RED }),
                 None => match text.strip_suffix(unit) {
                     Some(number) if !unit.is_empty() => format!("{number}{}", toned(unit, GREY)),
-                    _ => text.to_owned(),
+                    _ => told,
                 },
             },
         );
+
+        if result.get("calculated").is_some() {
+            push(LINE_FORMULA, toned("No closed form found", GREY));
+        }
 
         if let Some(range) = range_words(result) {
             push(LINE_FORMULA, range);
@@ -905,6 +946,7 @@ pub(crate) fn kept_line(variable: &Variable) -> Value {
     value["loose"] = json!(variable.loose);
     value["written"] = json!(variable.written);
     value["view"] = json!(variable.view.map(|view| view.ends()));
+    value["form"] = json!(variable.form_name());
     value
 }
 
@@ -1532,7 +1574,7 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
                     }
                 }
 
-                for key in ["unit", "loose", "written", "empty", "view"] {
+                for key in ["unit", "loose", "written", "empty", "view", "form"] {
                     if let Some(value) = entry.get(key) {
                         change.insert(key.into(), value.clone());
                     }
@@ -1559,7 +1601,7 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
                     line["input"] = json!(block_input(input));
                 }
 
-                for key in ["unit", "loose", "written", "empty"] {
+                for key in ["unit", "loose", "written", "empty", "form"] {
                     if let Some(value) = entry.get(key) {
                         line[key] = value.clone();
                     }
@@ -2059,9 +2101,9 @@ fn copy_blocks(
                 let name = free_name(connection, home, split_name(&variable.name).1, 0)?;
                 connection.execute(
                     "INSERT INTO variable (name, kind, number, ord, home, formula, unit, note,
-                                           tolerance, result_unit, loose, written, title, view)
+                                           tolerance, result_unit, loose, written, title, view, form)
                      SELECT ?2, kind, number, ord, ?3, formula, unit, note, tolerance, result_unit,
-                            loose, written, CASE WHEN title = '' THEN '' END, view
+                            loose, written, CASE WHEN title = '' THEN '' END, view, form
                      FROM variable WHERE id = ?1",
                     params![line, name, home],
                 )?;

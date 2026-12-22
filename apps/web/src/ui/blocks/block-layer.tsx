@@ -13,7 +13,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import { waiting, type LineResult, type VariableSection } from '../../api/lines.js';
+import { resultWords, waiting, type LineResult, type VariableSection } from '../../api/lines.js';
 import type { NotebookPage } from '../../api/notebook.js';
 import type { Variable } from '../../api/variables.js';
 import {
@@ -358,7 +358,8 @@ function labelOf(
 }
 
 // A line's result in a few words, as a copy shows it
-const worth = (result: LineResult | undefined): string | undefined => result?.error ?? result?.text;
+const worth = (result: LineResult | undefined): string | undefined =>
+  result?.error ?? resultWords(result);
 
 // A fault as the editor says it once it may: one left half typed is none
 const faultWords = ({ error, unfinished }: LineResult, boxes: number): string | undefined =>
@@ -901,14 +902,21 @@ function BlockEditor({
   // The unit of a result is in its own place, beside its number
   const shownIn = result?.unit ?? '';
   const measured =
-    formula && !arrow && !faulty && result?.number !== undefined && result.plot === undefined;
+    formula &&
+    !arrow &&
+    !faulty &&
+    result?.number !== undefined &&
+    result.plot === undefined &&
+    result.answer === undefined;
   const text = result?.text ?? '\u00a0';
   const gives = faulty
     ? said
       ? faultWords(result, boxes)
       : '\u00a0'
     : measured
-      ? (result.number ?? text)
+      ? result.exact === undefined && result.calculated !== true
+        ? (result.number ?? text)
+        : (resultWords(result) ?? text)
       : text;
   const focus = (what: string): void => {
     card.current?.querySelector<HTMLInputElement>(what)?.focus();

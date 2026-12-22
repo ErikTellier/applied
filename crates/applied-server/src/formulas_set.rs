@@ -128,7 +128,10 @@ pub fn plot_text(plot: &Plot, line: &dyn Fn(i64) -> String, comma: bool) -> Stri
         marks: plot
             .marks
             .iter()
-            .map(|mark| (mark.x, mark.y, mark.curve))
+            .map(|mark| {
+                let exact = mark.exact.clone().map(Option::unwrap_or_default);
+                (mark.x, mark.y, mark.curve, exact)
+            })
             .collect(),
     })
 }
@@ -283,7 +286,8 @@ pub fn only_written(text: &str, names: &Names, place: &Place) -> bool {
     }
 
     // "isprime(n), n = 0..49" is a test over a range, whose letter it says
-    if !matches!(&read, Ok(formula) if formula.over.is_some())
+    // Nor are the signs the algebra calculates: d/dx, ∫, lim (docs/specs/plots-and-algebra.md, item 33)
+    if !matches!(&read, Ok(formula) if formula.over.is_some() || formula.holds_algebra())
         && layout::has_no_value(text, names, place)
     {
         return true;
@@ -378,7 +382,6 @@ mod tests {
         for text in [
             "P + H + V^2/2g = constant",
             "vec(q) = -K grad h",
-            "int_0^1 x dx",
             "a = b = c",
         ] {
             assert!(only_written(text, &names(), &nowhere()), "{text}");
@@ -390,6 +393,9 @@ mod tests {
             "a < b",
             "sum(2k; k = 1..4)",
             "isprime(n + a), n = 0..49",
+            // Calculated since the algebra
+            "int_0^1 x dx",
+            "∫ x^2 dx",
         ] {
             assert!(!only_written(text, &names(), &nowhere()), "{text}");
         }

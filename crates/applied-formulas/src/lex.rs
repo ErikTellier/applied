@@ -192,6 +192,7 @@ pub(crate) fn token(chars: &[char], start: usize) -> (Token, usize, usize) {
         '.' => one(Token::Dot),
         '%' => one(Token::Percent),
         '√' => one(Token::Root),
+        '∞' => one(Token::Word("infinity".to_owned())),
         _ if raised_digit(c).is_some() => {
             let mut end = at;
             let mut power: u32 = 0;

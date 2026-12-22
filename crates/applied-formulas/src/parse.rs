@@ -144,6 +144,23 @@ pub enum Func {
     Inverse,
     /// sample(law, 100), its values following from its line, or from a seed: sample(law, 100, 2).
     Sample,
+    /// The algebra (algebra.rs): derive(x^2, x). The letter it is about is a Ref::Local, a Lambda for where a limit
+    /// goes, x -> 0, or an equation, x = 0..1.
+    Simplify,
+    Expand,
+    Factor,
+    Collect,
+    Together,
+    Apart,
+    Numerator,
+    Denominator,
+    Substitute,
+    Derive,
+    Integrate,
+    Limit,
+    Series,
+    Solve,
+    Nsolve,
 }
 
 // Each function's name and how many values it takes, at least and at most
@@ -213,6 +230,21 @@ const FUNCS: &[(&str, Func, usize, usize)] = &[
     ("cdf", Func::Cdf, 1, 2),
     ("inverse", Func::Inverse, 2, 2),
     ("sample", Func::Sample, 2, 3),
+    ("simplify", Func::Simplify, 1, 6),
+    ("expand", Func::Expand, 1, 6),
+    ("factor", Func::Factor, 1, 6),
+    ("collect", Func::Collect, 1, 6),
+    ("together", Func::Together, 1, 6),
+    ("apart", Func::Apart, 1, 6),
+    ("numerator", Func::Numerator, 1, 1),
+    ("denominator", Func::Denominator, 1, 1),
+    ("substitute", Func::Substitute, 2, 9),
+    ("derive", Func::Derive, 1, 6),
+    ("integrate", Func::Integrate, 1, 6),
+    ("limit", Func::Limit, 2, 6),
+    ("series", Func::Series, 1, 6),
+    ("solve", Func::Solve, 1, 6),
+    ("nsolve", Func::Nsolve, 1, 6),
 ];
 
 impl Func {
@@ -242,6 +274,28 @@ impl Func {
                 | Func::Histogram
                 | Func::Boxplot
                 | Func::Pie
+        )
+    }
+
+    /// Whether it is one of the algebra's, whose letters stay letters.
+    pub fn is_algebra(self) -> bool {
+        matches!(
+            self,
+            Func::Simplify
+                | Func::Expand
+                | Func::Factor
+                | Func::Collect
+                | Func::Together
+                | Func::Apart
+                | Func::Numerator
+                | Func::Denominator
+                | Func::Substitute
+                | Func::Derive
+                | Func::Integrate
+                | Func::Limit
+                | Func::Series
+                | Func::Solve
+                | Func::Nsolve
         )
     }
 
@@ -282,6 +336,8 @@ pub enum Const {
     Pi,
     E,
     G,
+    /// ∞, a range's end or where a limit goes.
+    Infinity,
 }
 
 impl Const {
@@ -291,6 +347,7 @@ impl Const {
             "pi" => Some(Const::Pi),
             "e" => Some(Const::E),
             "g" => Some(Const::G),
+            "infinity" | "∞" => Some(Const::Infinity),
             _ => None,
         }
     }
@@ -300,6 +357,7 @@ impl Const {
             Const::Pi => "pi",
             Const::E => "e",
             Const::G => "g",
+            Const::Infinity => "infinity",
         }
     }
 }
@@ -471,6 +529,7 @@ impl Formula {
         self.over.is_none()
             && match &self.root {
                 Node::Lambda { .. } | Node::Prime(..) => true,
+                Node::Call(func, args) if func.is_algebra() => gives_letters(*func, args),
                 Node::Call(func, args) => func.fits() || of_a_law(*func, args),
                 _ => false,
             }
@@ -501,6 +560,10 @@ impl Formula {
         ["fit(", "pdf(", "cdf("]
             .iter()
             .any(|name| text.contains(name))
+            || FUNCS
+                .iter()
+                .filter(|(_, func, _, _)| func.is_algebra())
+                .any(|(name, _, _, _)| text.starts_with(name))
     }
 
     /// Whether it ends in true or false, and so is a test.
@@ -535,6 +598,7 @@ impl Formula {
             brackets: 0,
             nesting: 0,
             calls: 0,
+            toward: false,
             bars: 0,
             spanning: false,
             own: Vec::new(),
@@ -618,6 +682,7 @@ impl Formula {
     /// Purpose: a stored formula has ids for its lines, so what is still a name is pi, e or g
     pub fn settle(mut self) -> Result<Formula, Fault> {
         let mut fault = None;
+        self.keep_letters(&|name| Const::named(name).is_none());
 
         self.each_ref(&mut |reference| {
             let Ref::Name(parts) = reference else {
@@ -644,6 +709,19 @@ impl Formula {
             Some(fault) => Err(fault),
             None => Ok(self),
         }
+    }
+
+    /// keep_letters
+    ///
+    /// Args:    free: whether a name is nobody's
+    /// Purpose: in an algebra function, a letter that no line gives stays one: solve(x^2 = a, x) (item 27)
+    pub(crate) fn keep_letters(&mut self, free: &dyn Fn(&str) -> bool) {
+        keep_letters(&mut self.root, false, free);
+    }
+
+    /// Whether a part of it is an algebra function's.
+    pub fn holds_algebra(&self) -> bool {
+        holds_algebra(&self.root)
     }
 
     /// each_ref
@@ -944,6 +1022,103 @@ fn scope(node: &mut Node, letters: &mut Vec<String>) {
     }
 }
 
+// Whether what an algebra function gives is a function of its letters, as far as it is written
+fn gives_letters(func: Func, args: &[Node]) -> bool {
+    let bounded = matches!(args.get(1), Some(Node::Binary(_, _, range)) if matches!(**range, Node::Span { .. }));
+    !matches!(func, Func::Solve | Func::Nsolve | Func::Limit) && !bounded
+}
+
+fn keep_letters(node: &mut Node, inside: bool, free: &dyn Fn(&str) -> bool) {
+    match node {
+        Node::Ref(reference) => {
+            if inside
+                && let Ref::Name(parts) = reference
+                && let [name] = parts.as_slice()
+                && free(name)
+            {
+                *reference = Ref::Local(name.clone());
+            }
+        }
+        Node::Number { .. } => {}
+        Node::Call(func, args) => {
+            let inside = inside || func.is_algebra();
+            args.iter_mut()
+                .for_each(|arg| keep_letters(arg, inside, free));
+        }
+        Node::Neg(inner) | Node::Not(inner) | Node::Prime(inner, _) => {
+            keep_letters(inner, inside, free)
+        }
+        Node::Lambda { body, .. } => keep_letters(body, inside, free),
+        Node::Binary(_, left, right) | Node::Index(left, right) => {
+            keep_letters(left, inside, free);
+            keep_letters(right, inside, free);
+        }
+        Node::List { items, .. } => items
+            .iter_mut()
+            .for_each(|item| keep_letters(item, inside, free)),
+        Node::Apply(callee, args) => {
+            keep_letters(callee, inside, free);
+            args.iter_mut()
+                .for_each(|arg| keep_letters(arg, inside, free));
+        }
+        Node::Span { from, to, step } => {
+            keep_letters(from, inside, free);
+            keep_letters(to, inside, free);
+
+            if let Some(step) = step {
+                keep_letters(step, inside, free);
+            }
+        }
+        Node::Build { body, over, .. } => {
+            keep_letters(body, inside, free);
+            keep_letters(over, inside, free);
+        }
+        Node::Sum { body, range } => {
+            keep_letters(body, inside, free);
+            keep_letters(&mut range.from, inside, free);
+            keep_letters(&mut range.to, inside, free);
+        }
+    }
+}
+
+fn holds_algebra(node: &Node) -> bool {
+    match node {
+        Node::Call(func, args) => func.is_algebra() || args.iter().any(holds_algebra),
+        Node::Number { .. } | Node::Ref(_) => false,
+        Node::Neg(inner) | Node::Not(inner) | Node::Prime(inner, _) => holds_algebra(inner),
+        Node::Lambda { body, .. } | Node::Build { body, .. } => holds_algebra(body),
+        Node::Sum { body, range } => {
+            matches!(range.to, Node::Ref(Ref::Const(Const::Infinity))) || holds_algebra(body)
+        }
+        Node::Binary(_, left, right) | Node::Index(left, right) => {
+            holds_algebra(left) || holds_algebra(right)
+        }
+        Node::List { items, .. } => items.iter().any(holds_algebra),
+        Node::Apply(callee, args) => holds_algebra(callee) || args.iter().any(holds_algebra),
+        Node::Span { .. } => false,
+    }
+}
+
+// The letters an algebra function is about, as they are written after its formula, are its own in all of it
+fn about(args: &mut [Node]) {
+    let name = |node: &Node| match node {
+        Node::Ref(Ref::Name(parts)) if parts.len() == 1 => Some(parts[0].clone()),
+        _ => None,
+    };
+    let mut own: Vec<String> = Vec::new();
+
+    for arg in args.iter().skip(1) {
+        match arg {
+            Node::Binary(Op::Cmp(_), left, _) => own.extend(name(left)),
+            Node::Lambda { letters, .. } => own.extend(letters.iter().cloned()),
+            Node::List { items, .. } => own.extend(items.iter().filter_map(name)),
+            other => own.extend(name(other)),
+        }
+    }
+
+    args.iter_mut().for_each(|arg| scope(arg, &mut own));
+}
+
 fn each_ref(node: &mut Node, visit: &mut dyn FnMut(&mut Ref)) {
     match node {
         Node::Ref(reference) => visit(reference),
@@ -992,6 +1167,8 @@ pub(crate) struct Reader<'a> {
     nesting: usize,
     /// The functions' brackets around, where a comma separates.
     pub(crate) calls: usize,
+    /// Whether where a limit goes is read, whose side may come last: "x -> 0+".
+    toward: bool,
     /// The bars opened and not closed, |x|.
     pub(crate) bars: usize,
     /// Whether the end of a range is read, after which "step" is a word of the range, not of a name.
@@ -1018,6 +1195,7 @@ impl<'a> Reader<'a> {
             brackets: 0,
             nesting: 0,
             calls,
+            toward: false,
             bars: 0,
             spanning: false,
             own: Vec::new(),
@@ -1059,6 +1237,7 @@ impl Reader<'_> {
             brackets: self.brackets,
             nesting: self.nesting,
             calls: self.calls,
+            toward: false,
             bars: self.bars,
             spanning: self.spanning,
             own: self.own.clone(),
@@ -1284,6 +1463,11 @@ impl Reader<'_> {
 
         loop {
             let op = match self.peek() {
+                (Token::Sign('+' | '-'), _, end)
+                    if self.toward && matches!(token(self.chars, end).0, Token::Sign(')')) =>
+                {
+                    return Ok(left);
+                }
                 (Token::Sign('+'), _, _) => Op::Add,
                 (Token::Sign('-'), _, _) => Op::Sub,
                 _ => return Ok(left),
@@ -1846,6 +2030,12 @@ impl Reader<'_> {
         let mut args = Vec::new();
         let mut range = None;
         let mut ranges = Vec::new();
+        let outer = self.own.len();
+
+        // "int(2x; x = 0..1)": the letters it is about are no units in it
+        if matches!(what, Called::Func(func) if func.is_algebra() || func == Func::Floor) {
+            self.own.extend(self.letters_about());
+        }
 
         if !matches!(self.peek(), (Token::Sign(')') | Token::End, _, _)) {
             loop {
@@ -1894,7 +2084,21 @@ impl Reader<'_> {
                     break;
                 }
 
-                args.push(self.test()?);
+                self.toward = what == Called::Func(Func::Limit) && args.len() == 1;
+                let arg = self.test();
+                self.toward = false;
+                args.push(arg?);
+
+                // "x -> 0+": from above
+                if what == Called::Func(Func::Limit)
+                    && args.len() == 2
+                    && let (Token::Sign(sign @ ('+' | '-')), _, end) = self.peek()
+                    && matches!(token(self.chars, end).0, Token::Sign(')') | Token::End)
+                {
+                    self.at = end;
+                    let side = if sign == '+' { "above" } else { "below" };
+                    args.push(Node::Ref(Ref::Local(side.to_owned())));
+                }
 
                 match self.peek() {
                     (Token::Sign(','), _, end) => self.at = end,
@@ -1902,6 +2106,8 @@ impl Reader<'_> {
                 }
             }
         }
+
+        self.own.truncate(outer);
 
         self.bars = bars;
         self.calls -= 1;
@@ -1993,6 +2199,16 @@ impl Reader<'_> {
             }
         }
 
+        // int(x^2; x = 0..1) is an integral, int(2.7) the whole number under it
+        let func = match args.as_slice() {
+            [_, Node::Binary(Op::Cmp(Cmp::Eq), _, _)] if func == Func::Floor => Func::Integrate,
+            _ => func,
+        };
+
+        if func.is_algebra() {
+            about(&mut args);
+        }
+
         let made = Node::Call(func, args);
         // linfit(Load, Stretch)(500 N): a fit is a function, called at once
         let gives = matches!(&made, Node::Call(func, args) if func.fits() || of_a_law(*func, args));
@@ -2058,6 +2274,32 @@ impl Reader<'_> {
             at = end;
             Some((token, depth))
         })
+    }
+
+    // The letters written after an algebra function's formula, or those it has when none is: "; x)", "; x = 0..1"
+    fn letters_about(&self) -> Vec<String> {
+        let mut found = Vec::new();
+        let mut after = false;
+        let mut before = Token::End;
+
+        for (token, depth) in self.ahead() {
+            if after
+                && depth <= 1
+                && matches!(before, Token::Sign(',' | ';' | '['))
+                && let Token::Word(word) = &token
+            {
+                found.push(word.clone());
+            }
+
+            after |= depth == 0 && matches!(token, Token::Sign(',' | ';'));
+            before = token;
+        }
+
+        if found.is_empty() {
+            found = ["x", "y", "z", "t", "n", "k"].map(str::to_owned).to_vec();
+        }
+
+        found
     }
 
     // Whether ".." comes before the next part
@@ -2549,6 +2791,10 @@ fn write(node: &Node, out: &mut String, spelling: &Writing<'_, '_>) {
         Node::Binary(op, left, right) => {
             let own = tightness(node);
             let (left_in, right_in) = match op {
+                // x = 0..1, as an integral's bounds are
+                Op::Cmp(Cmp::Eq) if matches!(**right, Node::Span { .. }) => {
+                    (tightness(left) <= own, false)
+                }
                 Op::Cmp(_) => (tightness(left) <= own, tightness(right) <= own),
                 _ => (tightness(left) < own, tightness(right) <= own),
             };

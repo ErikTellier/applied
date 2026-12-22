@@ -112,6 +112,29 @@ export const TABS: readonly { name: string; shapes: readonly Shape[] }[] = [
     ],
   },
   {
+    name: 'Algebra',
+    shapes: [
+      word('solve', 'What a letter is worth: an equation, then the letter', '| = |; x'),
+      found(
+        { note: 'Several equations at once', put: 'solve([|; |]; [x; y])', word: '{ f, g' },
+        'system',
+        'équations, equations, système',
+      ),
+      word('simplify', 'The same, shorter'),
+      word('expand', 'The same without brackets'),
+      word('factor', 'The same as a product'),
+      word('collect', 'By powers of a letter', '|; x'),
+      word('together', 'One fraction'),
+      word('apart', 'Simple fractions added', '|; x'),
+      word('substitute', 'Something in place of a letter', '|; x = |'),
+      word('derive', 'The derivative by a letter', '|; x'),
+      word('integrate', 'A function it is the derivative of', '|; x'),
+      word('limit', 'Where it goes as a letter goes somewhere', '|; x -> |'),
+      word('series', 'Powers of a letter, near a place', '|; x = |; 6'),
+      word('nsolve', 'Solutions as decimals', '| = |; x'),
+    ],
+  },
+  {
     name: 'Statistics',
     shapes: [
       found(drawn('List of values', '[|]'), 'list', 'data, liste, données'),

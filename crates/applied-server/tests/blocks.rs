@@ -6,7 +6,9 @@ use crate::common;
 
 use std::sync::Arc;
 
-use applied_contracts::rich_text::{LINE_NAME, LINE_PLOT, parse_lines, untoned};
+use applied_contracts::rich_text::{
+    LINE_NAME, LINE_PLOT, LINE_RESULT, LINE_SET, parse_lines, untoned,
+};
 use applied_server::http::App;
 use axum::http::StatusCode;
 use common::{TempBoard, describe, plain, request, send_json, serve};
@@ -599,6 +601,74 @@ fn a_block_that_plots_is_its_curve_large_enough_to_be_read() {
             plot_of(&board, id),
             (vec![LINE_NAME, LINE_PLOT], 200.0, 120.0)
         );
+    });
+}
+
+#[test]
+fn a_block_shows_its_result_exact_and_in_decimals_as_it_is_chosen() {
+    let board = TempBoard::new();
+    let texts = |brick: i64| -> Vec<(u8, String)> {
+        let text: String = board
+            .connect()
+            .query_row("SELECT text FROM brick WHERE id = ?1", [brick], |row| {
+                row.get(0)
+            })
+            .expect("the brick");
+        parse_lines(&text)
+            .into_iter()
+            .map(|line| (line.kind, line.text))
+            .collect()
+    };
+
+    serve(&board, async |app| {
+        let ids = bricks(&app, 4).await;
+        set(
+            &app,
+            json!([
+                { "brick": ids[0], "input": "= sqrt(8)" },
+                { "brick": ids[1], "input": "= solve(x^2 = 4; x)" },
+                { "brick": ids[2], "input": "= d/dx (x^3)" },
+                { "brick": ids[3], "input": "= integrate(exp(-x^2); x = 0..1)" },
+            ]),
+        )
+        .await;
+        assert_eq!(
+            texts(ids[0]).last(),
+            Some(&(LINE_RESULT, "2√2 ≈ 2.828".into()))
+        );
+        // An answer is set as a formula is, and no letter of it became a value to fill
+        assert_eq!(
+            texts(ids[1]).last(),
+            Some(&(LINE_SET, "x = -2 or x = 2".into()))
+        );
+        assert_eq!(texts(ids[2]).last(), Some(&(LINE_SET, "3x²".into())));
+        assert!(texts(ids[3]).iter().any(|(_, text)| text == "≈ 0.7468"));
+
+        for (form, shown) in [
+            ("exact", "2√2"),
+            ("decimal", "2.828"),
+            ("both", "2√2 ≈ 2.828"),
+        ] {
+            let answer = set(&app, json!([{ "brick": ids[0], "form": form }])).await;
+            assert_eq!(texts(ids[0]).last(), Some(&(LINE_RESULT, shown.into())));
+            assert_eq!(
+                line(&answer, "Block 1")["form"],
+                if form == "both" {
+                    json!(null)
+                } else {
+                    json!(form)
+                }
+            );
+        }
+
+        let refused = send_json(
+            &app,
+            "POST",
+            "/v1/blocks",
+            &json!({ "blocks": [{ "brick": ids[0], "form": "roman" }] }),
+        )
+        .await;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST);
     });
 }
 

@@ -323,7 +323,7 @@ test('the palette puts a shape at the caret, its boxes filled in turn, and remem
   const palette = page.getByRole('toolbar', { name: 'Shapes of a formula' });
   const tile = (name: string) => palette.getByRole('button', { name, exact: true });
   // Folded at first: its tabs alone
-  await expect(palette.getByRole('button')).toHaveCount(5);
+  await expect(palette.getByRole('button')).toHaveCount(6);
   await tile('Calculus').click();
   await expect(tile('Sum, with its bounds').locator('svg')).toBeVisible();
   await tile('Sum, with its bounds').click();
@@ -354,7 +354,7 @@ test('the palette puts a shape at the caret, its boxes filled in turn, and remem
   await page.keyboard.press('=');
   await expect(tile('Fraction')).toBeVisible();
   await tile('Basics').click();
-  await expect(palette.getByRole('button')).toHaveCount(5);
+  await expect(palette.getByRole('button')).toHaveCount(6);
   await page.keyboard.press('Escape');
 });
 
@@ -831,4 +831,32 @@ test('an equation draws its circle, round and read on it, and a region is seen w
     await page.mouse.move(...place(across, up));
     await expect.poll(far).toBeCloseTo(2, 1);
   }
+});
+
+test('an equation is solved exactly, and its answer goes on by its buttons', async ({ page }) => {
+  await openOwn(page);
+  await box(page, await at(page, -160, -100));
+  await start(page);
+  await page.keyboard.type('derive(x^3 - 3x; x)');
+  await expect(page.locator('.block-result')).toHaveText('3x² - 3');
+  await page.keyboard.press('Enter');
+  await savedChanges(page);
+
+  // Where it is zero, in a block of its own
+  const steps = page.getByRole('toolbar', { name: 'Next steps' });
+  await steps.getByRole('button', { name: 'Roots' }).click();
+  await savedChanges(page);
+  const answers = async (): Promise<string[]> => {
+    const read = await page.request.get('/v1/variables');
+    const { variables } = (await read.json()) as { variables: { result?: { text?: string } }[] };
+    return variables.flatMap(({ result }) => result?.text ?? []);
+  };
+  await expect.poll(answers).toContain('x = -1 or x = 1');
+
+  // A number known exactly is told both ways while it is typed
+  await page.keyboard.press('Escape');
+  await box(page, await at(page, -160, 60));
+  await start(page);
+  await page.keyboard.type('sqrt(8)');
+  await expect(page.locator('.block-result')).toHaveText(/2√2 ≈ 2[.,]828/u);
 });

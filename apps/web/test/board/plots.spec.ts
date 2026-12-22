@@ -115,6 +115,11 @@ describe("the curves' names and the marks", () => {
     expect(marksOf(one, 320, 220, true).at(-1)?.text).toBe('(1,41; −0,303)');
   });
 
+  it('writes a value known exactly as it is', () => {
+    const marks = [{ x: 1.41421, y: 0, curve: 0, exact: ['√2', ''] as [string, string] }];
+    expect(texts(plot({ marks })).at(-1)).toMatch(/^\(√2, 0/u);
+  });
+
   it('draws a dot ringed in white, and no words in a small block', () => {
     const all = segmentsOf(two, { x: 0, y: 0, width: 100, height: 60 });
     const last = [...all.subarray(-2 * SEGMENT_FLOATS)];

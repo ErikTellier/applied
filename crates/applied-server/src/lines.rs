@@ -397,6 +397,8 @@ struct Known {
     loose: bool,
     /// Whether it is only written: its formula is as typed, and has no value.
     written: bool,
+    /// How its result is shown when it is known exactly: 0 both ways, 1 exact, 2 as a number.
+    form: i64,
 }
 
 /// The lines last calculated, whatever the project: a line that is the same and reads the same is worth the same, so
@@ -493,12 +495,13 @@ impl Engine {
             bool,
             bool,
             Option<String>,
+            i64,
         );
         let rows: Vec<Row> = connection
             .prepare_cached(
                 "SELECT variable.id, variable.name, variable.kind, variable.number, variable.unit,
                         variable.formula, coalesce(page.title, ''), variable.title, variable.loose,
-                        variable.written, variable.view
+                        variable.written, variable.view, variable.form
                  FROM variable LEFT JOIN page ON page.id = variable.home
                  WHERE variable.kind IN (1, 3)",
             )?
@@ -515,6 +518,7 @@ impl Engine {
                     row.get(8)?,
                     row.get(9)?,
                     row.get(10)?,
+                    row.get(11)?,
                 ))
             })?
             .collect::<Result<_, _>>()?;
@@ -584,7 +588,7 @@ impl Engine {
             rebound: Vec::new(),
         };
 
-        for (id, _, kind, number, unit, formula, _, _, loose, written, view) in rows {
+        for (id, _, kind, number, unit, formula, _, _, loose, written, view, form) in rows {
             // An empty formula is a value nobody has filled yet
             let formula = formula.filter(|formula| !formula.is_empty());
             let place = places.get(&id).cloned();
@@ -593,6 +597,7 @@ impl Engine {
                 unit: unit.clone(),
                 loose,
                 written,
+                form,
                 ..Known::default()
             };
             let line = match formula {
@@ -830,6 +835,11 @@ impl Engine {
         })
     }
 
+    /// How a line's result is shown when it is known exactly: 0 both ways, 1 exact, 2 as a number.
+    pub fn form(&self, id: i64) -> i64 {
+        self.known.get(&id).map_or(0, |known| known.form)
+    }
+
     /// Whether a line is a formula only written.
     pub fn only_written(&self, id: i64) -> bool {
         self.known.get(&id).is_some_and(|known| known.written)
@@ -961,6 +971,24 @@ impl Engine {
                     Worth::Number(quantity) => {
                         value["value"] = json!(shown_number(quantity, chosen));
 
+                        match &quantity.known {
+                            Some(applied_formulas::Known::Exactly(exact, asked)) => {
+                                let exact = applied_formulas::algebra::exact_text(exact);
+                                let read = applied_formulas::algebra::pretty(&exact);
+
+                                // 0.5 and 3 are exact already; a fraction asked of the algebra is told as one
+                                if read != shown.number && (*asked || quantity.value.fract() != 0.0)
+                                {
+                                    value["exact"] = json!(read);
+                                    value["typed"] = json!(exact);
+                                }
+                            }
+                            Some(applied_formulas::Known::Calculated) => {
+                                value["calculated"] = json!(true)
+                            }
+                            None => {}
+                        }
+
                         // Its unit could not be followed: the number is the SI's
                         if quantity.loose {
                             value["loose"] = json!(true);
@@ -994,6 +1022,25 @@ impl Engine {
                         ));
                     }
                     Worth::Law(_) => {}
+                    // An answer is drawn as a formula is, the lines it holds by their names
+                    Worth::Exact(answer) => {
+                        let pieces =
+                            answer.typed(&|id| applied_formulas::lex::piece(id, &self.told(id)));
+                        value["text"] = json!(applied_formulas::algebra::pretty(
+                            &answer.typed(&|id| self.told(id))
+                        ));
+                        value["number"] = value["text"].clone();
+                        value["answer"] = json!({
+                            "typed": pieces,
+                            "set": *crate::formulas_set::set_text(&pieces, self.comma),
+                            "solution": answer.is_solution(),
+                        });
+
+                        // Read by another line it is a function: its next steps are one's
+                        if let Some(letters) = answer.letters() {
+                            value["function"] = json!({ "letters": letters, "order": 0 });
+                        }
+                    }
                     Worth::Function(function) => {
                         value["function"] = json!({
                             "letters": function.letters.to_vec(),
@@ -1742,7 +1789,7 @@ const READ: &[&str] = &[
             CASE WHEN variable.formula IS NULL THEN variable.number END,
             variable.unit, variable.formula, page.title, variable.tolerance, variable.given,
             variable.per_arrow, variable.source, variable.section, variable.part, variable.title,
-            variable.loose, variable.written, variable.view
+            variable.loose, variable.written, variable.view, variable.form
      FROM variable LEFT JOIN page ON page.id = variable.home
      WHERE variable.kind IN (1, 3) ORDER BY variable.id",
     "SELECT id, name FROM variable_deleted ORDER BY id",

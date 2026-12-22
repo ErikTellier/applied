@@ -28,7 +28,7 @@ describe('proposals', () => {
     // One letter finds a function by its name, not by what it is ("valeur absolue")
     expect(words('R = V')).toEqual(['Vs', 'Vf', 'var', 'values']);
     expect(words('g = sq')).toEqual(['sqrt', 'squared']);
-    expect(words('g = f')).toEqual(['fc', 'floor']);
+    expect(words('g = f')).toEqual(['fc', 'floor', 'factor']);
   });
 
   it('puts first those that start so, then those with a word that does, then those that hold it', () => {
@@ -86,10 +86,10 @@ describe('proposals', () => {
     const first = (text: string): string | undefined => words(text, [])[0];
     expect(first('= area')).toBe('int');
     expect(first('= aire')).toBe('int');
-    expect(first('= dérivée')).toBe('d/dx');
-    expect(first('= derivee')).toBe('d/dx');
+    expect(first('= dérivée')).toBe('derive');
+    expect(first('= derivee')).toBe('derive');
     expect(first('= percentile')).toBe('quantile');
-    expect(first('= limite')).toBe('lim');
+    expect(first('= limite')).toBe('limit');
     expect(words('= nabla', [])).toEqual(['grad', 'div', 'curl']);
     // The word that found it is said
     expect(proposals('= aire', 6, []).rows[0]?.note).toBe('aire: Integral, with its bounds');

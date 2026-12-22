@@ -367,6 +367,7 @@ impl<'a> Intervals<'a> {
                 Const::Pi => Span::of(std::f64::consts::PI, PLAIN, true),
                 Const::E => Span::of(std::f64::consts::E, PLAIN, true),
                 Const::G => Span::of(9.806_65, [2, 0, -4, 0, 0, 0, 0, 0, 0, 0], false),
+                Const::Infinity => return Err(Lost),
             })),
             Ref::Name(_) | Ref::Group(_) => Err(Lost),
         }

@@ -349,6 +349,32 @@
 }
 
 /* The unit a formula's result is shown in, chosen */
+.line-inspector-forms {
+  display: flex;
+  gap: 2px;
+  margin-top: 8px;
+  padding: 2px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-sm);
+}
+
+.line-inspector-forms button {
+  flex: 1;
+  height: 24px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-muted);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.line-inspector-forms button[aria-checked='true'] {
+  background: var(--color-line);
+  color: var(--color-text);
+}
+
 .line-inspector-unit {
   display: flex;
   align-items: center;
