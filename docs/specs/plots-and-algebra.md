@@ -717,6 +717,8 @@ Items 18 and 20, and Sort of item 37. The 3D is not in this piece.
 - **With the list functions and the tests of step 7:** a list and pairs hold real numbers, so `map([-4, 4], x -> sqrt(x))`
   is refused in words, while `map` may give the `abs`, `re` or `im` of a complex number, and `filter` compare one by `=`.
   `ttest`, `ztest` and `chi2test` take real numbers. `diff(i^2)` still derives by the letter `i`.
+- **The proposals say each function once:** `re`, `im`, `arg` and `conj` are in the palette too, and were offered twice. A
+  word typed whole comes before those that go on from it: `somme` gives `sum`, the large sign, then `cumsum`.
 - **In a formula the letters are real numbers:** `simplify(abs(x + i))` is `√(x² + 1)`. A function the algebra worked out
   so, as the derivative of `|x|`, refuses a complex number.
 - **Checked against the engine before this step** on 12 000 formulas made at random without `i`: every number, test, list

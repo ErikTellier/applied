@@ -32,8 +32,9 @@ describe('proposals', () => {
   });
 
   it('finds the parts of a complex number in both languages', () => {
-    expect(words('g = conjug')).toContain('conj');
-    expect(words('g = imagin')).toEqual(expect.arrayContaining(['i', 'im']));
+    // Each once, though the palette has them too
+    expect(words('g = conjug')).toEqual(['conj']);
+    expect(words('g = imagin').toSorted()).toEqual(['i', 'im']);
   });
 
   it('puts first those that start so, then those with a word that does, then those that hold it', () => {
@@ -106,6 +107,8 @@ describe('proposals', () => {
     expect(found('sans doublons')).toEqual(['unique']);
     expect(found('filtrer')).toContain('filter');
     expect(found('somme cumulée')).toEqual(['cumsum']);
+    // A word typed whole first, then those that go on from it
+    expect(found('somme')).toEqual(['sum', 'sum of', 'cumsum']);
     expect(found('différences')).toEqual(['diff']);
     expect(found('test de student')).toEqual(['ttest']);
     expect(found('khi deux')).toEqual(expect.arrayContaining(['chi2', 'chi2test']));

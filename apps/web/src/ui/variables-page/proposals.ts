@@ -574,9 +574,15 @@ const SHAPE_ROWS: readonly Findable[] = [
   ...SIGNS.map(({ aliases, ...row }) => findable(row, aliases ?? [])),
 ];
 
+// The group of the rows found by words that go on from the one typed whole, shown after the shapes
+const GOES_ON = 3;
+
 // Puts in `groups` the rows a word finds, by how well: a name that starts so, a word that does, one inside. The word
-// that found it is said before what it is, when its name does not show why. One letter finds names alone
+// that found it is said before what it is, when its name does not show why. One letter finds names alone. A word typed
+// whole is found before those that go on from it: "somme" is a sum before it is a "somme cumulée"
 function find(from: readonly Findable[], wanted: string, inside: boolean, groups: Row[][]): void {
+  const whole = from.some(({ by }) => by.some((one) => one.plain === wanted));
+
   for (const { row, by } of from) {
     const inName = fit(by[0]?.plain ?? '', wanted);
     const long = wanted.length >= INSIDE_FROM;
@@ -588,7 +594,10 @@ function find(from: readonly Findable[], wanted: string, inside: boolean, groups
     } else if (word ?? within) {
       const said = (word ?? within)?.shown ?? '';
       const same = plain(row.note ?? '').startsWith(plain(said));
-      groups[word ? 0 : 1]?.push(same ? row : { ...row, note: `${said}: ${row.note ?? ''}` });
+      const goesOn = whole && word?.plain.startsWith(`${wanted} `) === true;
+      groups[goesOn ? GOES_ON : word ? 0 : 1]?.push(
+        same ? row : { ...row, note: `${said}: ${row.note ?? ''}` },
+      );
     }
   }
 }
@@ -705,8 +714,8 @@ export function proposals(typed: string, caret: number, choices: readonly Choice
     }
   }
 
-  const functions: Row[][] = [[], [], []];
-  const shapes: Row[][] = [[], [], []];
+  const functions: Row[][] = [[], [], [], []];
+  const shapes: Row[][] = [[], [], [], []];
 
   if (from === start && !afterNumber) {
     const several = phraseStart(text, start, caret);
@@ -729,7 +738,10 @@ export function proposals(typed: string, caret: number, choices: readonly Choice
     }
   }
 
-  const rows = [...own, ...functions, ...shapes, ...others].flatMap((group) => group.sort(byUse));
+  const longer = [...functions.splice(GOES_ON), ...shapes.splice(GOES_ON)];
+  const rows = [...own, ...functions, ...shapes, ...longer, ...others].flatMap((group) =>
+    group.sort(byUse),
+  );
 
   // The name as it is typed first: nothing is to be taken, unless the word goes on
   if (whole) {

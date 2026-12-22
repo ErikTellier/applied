@@ -79,6 +79,17 @@ test('a page fetches what draws a plot with its first one, and not before', asyn
   await page.keyboard.type('= plot(sin(x))');
   await expect(preview(page)).toBeVisible();
   expect(asked).not.toEqual([]);
+  // Two lists zipped, drawn as points: pairs are a plot's too
+  await page.keyboard.press('Control+a');
+  await page.keyboard.type('= points(zip([1; 2; 3]; [1; 4; 9]))');
+  await expect(preview(page)).toBeVisible();
+  await page.keyboard.press('Control+a');
+  await page.keyboard.type('= sqrt(-4)');
+  await expect(page.locator('.block-result')).toHaveText('2i');
+  await expect(preview(page)).toBeHidden();
+  await page.keyboard.press('Control+a');
+  await page.keyboard.type('= plot(sin(x))');
+  await expect(preview(page)).toBeVisible();
   await page.keyboard.press('Enter');
   await page.keyboard.press('Escape');
   await savedChanges(page);

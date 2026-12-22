@@ -1057,6 +1057,6 @@ test('complex numbers are kept: a root of -4, and the two solutions of an equati
   const kept = ['2i', 'x = -i or x = i'];
   await expect.poll(given(id)).toEqual(kept);
   await page.reload();
-  await expect(drawn(page, /-?i or x = i/u)).toBeVisible();
+  await expect(drawn(page, 'x equals minus i or x equals i')).toBeVisible();
   expect(await given(id)()).toEqual(kept);
 });
