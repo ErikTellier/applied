@@ -1,6 +1,10 @@
 // The tests of hypotheses from the formula typed (docs/specs/plots-and-algebra.md, item 20): their sentence, their
-// p-value read as a number, their units and their refusals. src/hypothesis.rs has the published values they are checked
-// against.
+// p-value read as a number, their units and their refusals. The numbers are checked in src/hypothesis.rs, against
+// references of three kinds:
+// - fetched: the two chi-squared examples of SciPy's page on scipy.stats.chisquare, and nothing else;
+// - calculated for these tests, by a Python script apart from the engine, with 50 digits: every other reference;
+// - known: the few figures R is known to print for Student's sleep data and Mendel's peas. They were written from memory,
+//   R was not run and no page was fetched for them: they only agree with the calculated ones, which are what is asserted.
 
 mod common;
 

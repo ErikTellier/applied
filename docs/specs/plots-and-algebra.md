@@ -662,5 +662,6 @@ Items 18 and 20, and Sort of item 37. The 3D is not in this piece.
   still be made as `map(x) = …`; the function of that name is then out of reach on that page.
 - **In the editor:** all are found by their names and their words in English and French, with their values said in turn; the
   Statistics tab has those most used; a list of two values or more offers Sort.
-- **Checked** against SciPy's published chi-squared examples, the printed results of R for Student's sleep data and
-  Mendel's peas, and values worked out apart from the engine with 50 digits, to a billionth (`src/hypothesis.rs`).
+- **Checked** to a billionth (`src/hypothesis.rs`) against SciPy's two published chi-squared examples, and for the rest
+  against values worked out apart from the engine with 50 digits. These agree with what R is known to print for Student's
+  sleep data and Mendel's peas; R itself was not run.

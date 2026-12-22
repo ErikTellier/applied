@@ -288,12 +288,12 @@ mod tests {
     }
 
     // The references marked "50 digits" were calculated for this test, apart from the engine: means and variances as exact
-    // fractions, then the law's density integrated by a tanh-sinh quadrature with 50 digits (Python's decimal). They agree
-    // with the published ones, which have fewer figures, at every figure these have.
+    // fractions, then the law's density integrated by a tanh-sinh quadrature with 50 digits (Python's decimal). What R is
+    // known to print is written beside, from memory: R was not run. Only SciPy's two examples were fetched.
 
     #[test]
     fn two_means_are_welchs() {
-        // R's t.test(extra ~ group, data = sleep) prints t = -1.8608, df = 17.776, p-value = 0.07939; 50 digits beyond
+        // 50 digits; R's t.test(extra ~ group, data = sleep) is known to print t = -1.8608, df = 17.776, p-value = 0.07939
         let sleep = two_means(FIRST, SECOND).unwrap();
         close(sleep.statistic, -1.860_813_467_486_853);
         close(sleep.freedom.unwrap(), 17.776_473_516_178_49);
@@ -318,7 +318,7 @@ mod tests {
 
     #[test]
     fn one_mean_is_students() {
-        // The differences of the same data: R prints t = 4.0621, df = 9, p-value = 0.002833; 50 digits beyond
+        // The differences of the same data, 50 digits; R is known to print t = 4.0621, df = 9, p-value = 0.002833
         let gained = [1.2, 2.4, 1.3, 1.3, 0.0, 1.0, 1.8, 0.8, 4.6, 1.4];
         let own = one_mean(&gained, 0.0, "0".to_owned()).unwrap();
         close(own.statistic, 4.062_127_683_382_037);
@@ -344,7 +344,7 @@ mod tests {
 
     #[test]
     fn counts_are_pearsons() {
-        // Published by SciPy's reference, scipy.stats.chisquare, its first two examples
+        // Fetched from SciPy's reference, scipy.stats.chisquare, its first two examples
         let even = 88.0 / 6.0;
         let seen = [16.0, 18.0, 16.0, 14.0, 12.0, 12.0];
         let own = counts(&seen, &[even; 6], &figures).unwrap();
@@ -354,7 +354,7 @@ mod tests {
         close(own.statistic, 3.5);
         close(own.p, 0.623_387_627_749_582_2);
 
-        // Mendel's peas (1866), 9:3:3:1: R prints X-squared = 0.47002, p-value = 0.9254; 50 digits beyond
+        // Mendel's peas (1866), 9:3:3:1, 50 digits; R is known to print X-squared = 0.47002, p-value = 0.9254
         let own = counts(
             &[315.0, 108.0, 101.0, 32.0],
             &[312.75, 104.25, 104.25, 34.75],
