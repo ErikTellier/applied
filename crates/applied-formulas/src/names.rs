@@ -335,6 +335,11 @@ impl Names {
         .unwrap_or(Found::Nothing)
     }
 
+    /// Whether a typed name is i, the square root of -1, no line having that name.
+    pub(crate) fn is_unit_i(&self, parts: &[String], here: &Place) -> bool {
+        matches!(self.find_typed(parts, here), Found::Const(Const::I))
+    }
+
     /// Whether a typed name is a line's, several lines' or a constant's.
     pub(crate) fn knows(&self, parts: &[String], here: &Place) -> bool {
         !matches!(self.find_typed(parts, here), Found::Nothing) || self.group(parts, here).is_some()

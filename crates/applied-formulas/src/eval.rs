@@ -131,7 +131,7 @@ fn refused<T>(why: &str) -> Result<T, Fault> {
 }
 
 // A value that is not one number, said in words
-fn not_a_number(value: &Value) -> Fault {
+pub(crate) fn not_a_number(value: &Value) -> Fault {
     Fault::Refused(
         match value {
             Value::Test(_) => "True or false is not a number: a test cannot be calculated with",
@@ -922,7 +922,9 @@ impl<'f> Run<'_, 'f> {
                 })),
                 Value::Exact(answer) => return self.answer_read(&answer),
                 Value::Tested(tested) => Value::Number(Quantity::plain(tested.p)),
-                Value::Complex(_) if self.keeps == Keeps::Real => return refused(REAL),
+                Value::Complex(own) if self.keeps == Keeps::Real && !own.meant => {
+                    return refused(REAL);
+                }
                 Value::Complex(own) => return complex::value(own.value),
                 Value::List(list) if self.loose && !list.tests && list.dims != PLAIN => {
                     Value::List(List {

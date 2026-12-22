@@ -990,3 +990,47 @@ fn a_formula_kept_as_typed_is_read_again_once_its_function_is_made() {
         );
     });
 }
+
+#[test]
+fn a_formula_kept_as_typed_that_has_i_is_read_again_with_it() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let _held = app.baker.hold();
+        let made = bricks(&app, 5).await;
+        set(
+            &app,
+            json!([
+                { "brick": made[0], "name": "Turned", "input": "= twice(2) * i" },
+                { "brick": made[1], "name": "Fed", "input": "= current(2) * i" },
+            ]),
+        )
+        .await;
+        let before = variables(&app).await;
+        assert_eq!(line(&before, "Turned")["formula"], json!("twice(2) * i"));
+        assert!(line(&before, "Turned")["result"]["error"].is_string());
+
+        // No line is named i: it is the imaginary unit
+        set(
+            &app,
+            json!([{ "brick": made[2], "input": "= twice(x) = 2x" }]),
+        )
+        .await;
+        let after = variables(&app).await;
+        assert_eq!(line(&after, "Turned")["result"]["text"], json!("4i"));
+
+        // A line i made in the meantime is the one read by what is read only now
+        set(
+            &app,
+            json!([
+                { "brick": made[3], "name": "i", "input": "5" },
+                { "brick": made[4], "input": "= current(x) = 2x" },
+            ]),
+        )
+        .await;
+        let last = variables(&app).await;
+        assert_eq!(line(&last, "Fed")["result"]["text"], json!("20"));
+        // What was read before it keeps its meaning
+        assert_eq!(line(&last, "Turned")["result"]["text"], json!("4i"));
+    });
+}

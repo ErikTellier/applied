@@ -507,3 +507,99 @@ fn a_plot_leaves_a_gap_where_it_is_not_real() {
     near(ends("plot(sqrt(x) sqrt(x); x = -4..4)"), &[(0.5, 1.0)]);
     near(ends("plot(abs(x + i); x = -4..4)"), &[(0.0, 1.0)]);
 }
+
+#[test]
+fn a_number_written_with_i_is_no_error() {
+    all(&[
+        ("z := 3 - 4i | iferror(z; 0)", "3 - 4i"),
+        ("z := i | w := z + 1 | iferror(w; 0)", "1 + i"),
+        ("f := x -> x + i | z := f(2) | iferror(z; 0)", "2 + i"),
+        ("z := 3 - 4i | iferror(z / 0; 7)", "7"),
+        // A root that had no value still has none there, from one line to the next
+        ("iferror(sqrt(-1); 0)", "0"),
+        ("z := sqrt(-4) | iferror(z; 0)", "0"),
+        ("z := 2 + sqrt(-4) | w := 2z | iferror(w; 0)", "0"),
+        ("map([-4; 4]; x -> iferror(sqrt(x); 0))", "[0, 2]"),
+    ]);
+}
+
+#[test]
+fn lists_meet_complex_numbers() {
+    let listed = "! A list holds real numbers, and one of these is complex";
+    let pairs =
+        "! Pairs are not one number: draw them with points, or read them with map(Z, (x, y) -> …)";
+    all(&[
+        ("map([-4; 4]; x -> sqrt(x))", listed),
+        ("f := x -> sqrt(x) | map([-4; 4]; f)", listed),
+        ("map([1; 2]; x -> x i)", listed),
+        ("map([-4; 4]; x -> sqrt(x)^2)", "[-4, 4]"),
+        ("map([-4; 4]; x -> abs(sqrt(x)))", "[2, 2]"),
+        ("z := 2 + i | map([1; 2]; x -> abs(z)^2 x)", "[5, 10]"),
+        ("map(zip([1; 2]; [3; 4]); (x; y) -> x + y i)", listed),
+        ("map(zip([1; 2]; [3; 4]); (x; y) -> im(x + y i))", "[3, 4]"),
+        ("filter([-4; 4]; x -> sqrt(x) = 2i)", "[-4]"),
+        ("filter([-4; 4]; x -> im(sqrt(x)) = 0)", "[4]"),
+        (
+            "filter([-4; 4]; x -> sqrt(x) > 1)",
+            "! Complex numbers have no order: compare their abs",
+        ),
+        ("zip([1; i]; [1; 2])", listed),
+        ("zip([1; 2]; i)", "! zip takes two lists: zip(xs, ys)"),
+        ("sort([2; i; 1])", listed),
+        ("sort(i)", "! sort takes a list: sort(Times)"),
+        ("unique([i; i])", listed),
+        ("cumsum([1; i])", listed),
+        ("diff([1; i])", listed),
+        ("i zip([1; 2]; [3; 4])", pairs),
+    ]);
+}
+
+#[test]
+fn a_letter_i_goes_through_the_list_functions() {
+    all(&[
+        ("map([1; 2; 3]; i -> i^2)", "[1, 4, 9]"),
+        ("filter([1; -2; 3]; i -> i > 0)", "[1, 3]"),
+        ("map(zip([1; 2]; [3; 4]); (i; j) -> i j)", "[3, 8]"),
+        ("sort([3 - i; i = 1..3])", "[0, 1, 2]"),
+        ("map(sort([3 - i; i = 1..3]); i -> 2i)", "[0, 2, 4]"),
+        ("i := 2 | sort([i; 1])", "[1, 2]"),
+        ("i := 2 | map([1; 2]; x -> x i)", "[2, 4]"),
+        // diff derives by i, a letter as any other, unless it is a line's list
+        ("diff(i^2)", "2i"),
+        ("i := [1; 4; 9] | diff(i)", "[3, 5]"),
+        ("sort := 3 | i sort", "3i"),
+        (
+            "z := zip([1; 2; 3]; [i^2; i = 1..3]) | plot(points(z))",
+            "Plot",
+        ),
+    ]);
+}
+
+#[test]
+fn tests_of_hypotheses_meet_complex_numbers() {
+    let real = "! This takes a real number, and this one is complex: take its re, im or abs";
+    let listed = "! A list holds real numbers, and one of these is complex";
+    let read = "! This is read of a test of hypotheses: pvalue(ttest(a, b)), or of its line's name";
+    all(&[
+        ("ttest([1; 2; i]; 2)", listed),
+        ("ttest([1; 2; 3]; i)", real),
+        ("ztest([1; 2; 3]; 2; i)", real),
+        ("chi2test([10; i]; [10; 12])", listed),
+        ("chi2test([10; 12]; i)", real),
+        ("pvalue(i)", read),
+        ("z := 1 + i | statistic(z)", read),
+        // Read by another line, a test is its p-value, a real number
+        (
+            "T := ttest([1; 2; 3; 4]; [6; 7; 8; 10]) | im(T + i) = 1",
+            "True",
+        ),
+        (
+            "T := ttest([1; 2; 3; 4]; [6; 7; 8; 10]) | re(T + i) = pvalue(T)",
+            "True",
+        ),
+        (
+            "T := ttest([1; 2; 3; 4]; [6; 7; 8; 10]) | T < i",
+            "! Complex numbers have no order: compare their abs",
+        ),
+    ]);
+}

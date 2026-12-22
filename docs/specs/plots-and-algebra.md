@@ -693,8 +693,13 @@ Items 18 and 20, and Sort of item 37. The 3D is not in this piece.
 - **Refused in words:** an order (`<`, `>`), a list, a range's end, a rounding, a chosen unit, a complex number with one
   that has a unit, `asin`, `acos` and `atan` of a complex number (and `asin(2)`, as before), a limit, a series and an
   integral between two ends of a formula with `i`. The root of a negative number with a unit is refused as before.
-- **What stood in for an error still does:** `iferror(sqrt(-1), 0)` is 0. A plot has a gap where a root or a logarithm in
-  it is not real, even when the whole would be (`√x √x`).
+- **What stood in for an error still does:** `iferror(sqrt(-1), 0)` is 0, and so is `iferror(z, 0)` of a line `z` that is
+  `sqrt(-4)`: a page written before keeps its answer. A number that has `i` written in its line, or in one it reads, is no
+  error: with `z` made as `3 - 4i`, `iferror(z, 0)` is `3 - 4i`. The solutions of an equation are taken as roots are. A
+  plot has a gap where a root or a logarithm in it is not real, even when the whole would be (`√x √x`).
+- **With the list functions and the tests of step 7:** a list and pairs hold real numbers, so `map([-4, 4], x -> sqrt(x))`
+  is refused in words, while `map` may give the `abs`, `re` or `im` of a complex number, and `filter` compare one by `=`.
+  `ttest`, `ztest` and `chi2test` take real numbers. `diff(i^2)` still derives by the letter `i`.
 - **In a formula the letters are real numbers:** `simplify(abs(x + i))` is `√(x² + 1)`. A function the algebra worked out
   so, as the derivative of `|x|`, refuses a complex number.
 - **Checked against the engine before this step** on 12 000 formulas made at random without `i`: every number, test, list

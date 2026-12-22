@@ -1035,3 +1035,28 @@ test('an equation is solved exactly, and its answer goes on by its buttons', asy
   await page.keyboard.type('sqrt(8)');
   await expect(page.locator('.block-result')).toHaveText(/2√2 ≈ 2[.,]828/u);
 });
+
+test('complex numbers are kept: a root of -4, and the two solutions of an equation', async ({
+  page,
+}) => {
+  const id = await openOwn(page);
+  await box(page, await at(page, -160, -100));
+  await start(page);
+  await page.keyboard.type('sqrt(-4)');
+  await expect(result(page)).toHaveText('2i');
+  await page.keyboard.press('Enter');
+  await savedChanges(page);
+  await page.keyboard.press('Escape');
+  await box(page, await at(page, -160, 60));
+  await start(page);
+  await page.keyboard.type('solve(x^2 = -1; x)');
+  await expect(result(page)).toHaveText('x = -i or x = i');
+  await page.keyboard.press('Enter');
+  await savedChanges(page);
+
+  const kept = ['2i', 'x = -i or x = i'];
+  await expect.poll(given(id)).toEqual(kept);
+  await page.reload();
+  await expect(drawn(page, /-?i or x = i/u)).toBeVisible();
+  expect(await given(id)()).toEqual(kept);
+});

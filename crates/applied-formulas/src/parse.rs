@@ -1203,6 +1203,17 @@ fn holds_given_function(node: &Node) -> bool {
     }
 }
 
+impl Node {
+    /// Whether the imaginary unit is written in it.
+    pub(crate) fn writes_i(&self) -> bool {
+        let mut found = false;
+        each_ref(&mut self.clone(), &mut |reference| {
+            found |= matches!(reference, Ref::Const(Const::I));
+        });
+        found
+    }
+}
+
 // Whether i is the one name of a formula that is nobody's
 fn only_i(node: &Node, free: &dyn Fn(&str) -> bool) -> bool {
     let (mut met, mut others) = (false, false);
@@ -2386,7 +2397,9 @@ impl Reader<'_> {
         let mut known = true;
         each_ref(&mut arg.clone(), &mut |reference| {
             if let Ref::Name(parts) = reference {
-                known &= typing.names.knows(parts, typing.here);
+                // i, no line having that name, is a letter as any other: diff(i^2)
+                known &= typing.names.knows(parts, typing.here)
+                    && !typing.names.is_unit_i(parts, typing.here);
             }
         });
         known

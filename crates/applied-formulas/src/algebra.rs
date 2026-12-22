@@ -1318,6 +1318,7 @@ fn number_of(one: &Ex, known: bool) -> Option<Value> {
         Value::Complex(Box::new(Complex {
             value,
             known: known.then(|| one.clone().into()),
+            meant: false,
         }))
     })
 }

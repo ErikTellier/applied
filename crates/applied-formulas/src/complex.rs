@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use crate::eval::not_a_number;
 use crate::exact::complex::C;
 use crate::exact::tree::Ex;
 use crate::fault::Fault;
@@ -12,11 +13,14 @@ use crate::value::{EQUAL, Quantity, Value, figures};
 
 /// Complex
 ///
-/// Usage:  a number that is not real, and what it is exactly, set on a line's value alone, as a quantity's is.
+/// Usage:  a number that is not real, and what it is exactly, set on a line's value alone, as a quantity's is. `meant`,
+///         set there too, says that its line, or one it reads, has i written: it is no root without a real value, which
+///         iferror takes for an error as it did before there were complex numbers.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Complex {
     pub value: C,
     pub known: Option<Arc<Ex>>,
+    pub meant: bool,
 }
 
 /// What is said where only a real number is taken: a list, a range, a unit, a rounding.
@@ -28,7 +32,8 @@ const NO_UNIT: &str =
 /// Keeps
 ///
 /// Usage:  where a formula must stay with real numbers. `Any` nowhere; `Roots` in a plot, which leaves a gap where a
-///         root is of a number below zero; `Real` in iferror, whose other value takes the place of a complex one.
+///         root is of a number below zero; `Real` in iferror, whose other value takes the place of such a root, and not
+///         of a number written with i.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Keeps {
     Any,
@@ -56,6 +61,17 @@ impl Complex {
     }
 }
 
+/// Whether i is written in what a value was calculated from: a complex number's line, or a function's formula.
+pub(crate) fn is_meant(value: &Value) -> bool {
+    match value {
+        Value::Complex(own) => own.meant,
+        Value::Function(own) => {
+            own.body.writes_i() || own.reads.iter().any(|(_, value)| is_meant(value))
+        }
+        _ => false,
+    }
+}
+
 /// A result as a value: a real one is a number.
 pub(crate) fn value(of: C) -> Result<Value, Fault> {
     if of.0.is_nan() || of.1.is_nan() {
@@ -73,6 +89,7 @@ pub(crate) fn value(of: C) -> Result<Value, Fault> {
         Value::Complex(Box::new(Complex {
             value: of,
             known: None,
+            meant: false,
         }))
     })
 }
@@ -102,6 +119,15 @@ pub(crate) fn two(op: Op, a: &Value, b: &Value, keeps: Keeps) -> Option<Result<V
                 && power.value.fract() != 0.0
                 && [base, power].iter().all(|own| own.is_plain() && !own.loose) => {}
         _ => return None,
+    }
+
+    if matches!(op, Op::And | Op::Or) {
+        return None;
+    }
+
+    // Pairs, a plot, a test: what is no number is told of them, and not of the complex one
+    if let Some(other) = [a, b].into_iter().find(|own| taken(own).is_none()) {
+        return Some(Err(not_a_number(other)));
     }
 
     let (a, b) = match (taken(a)?, taken(b)?) {
