@@ -5,6 +5,14 @@ use num_traits::Signed;
 
 use super::{calculus::*, limit::*, poly::*, solve::*, tree::*};
 
+// What a calculation is held to. Its steps, never its time: they are the same on any computer, however busy, and grow
+// with its work. Measured in all: 24,105 at most for a solution, 122,217 for an integral (1/cos(x)), 34 ms then
+const GIVEN: u64 = 3_000_000;
+const MOST_STEPS: u64 = 40_000;
+const MOST_INTEGRAL: u64 = 160_000;
+// 612,137 for the integrals together
+const MOST_TOGETHER: u64 = 750_000;
+
 pub fn read(text: &str) -> Ex {
     let c: Vec<char> = text.chars().filter(|c| !c.is_whitespace()).collect();
     let mut at = 0;
@@ -117,8 +125,13 @@ pub fn show(e: &Ex) -> String {
     }
 }
 pub fn run<T: Send>(work: impl FnOnce() -> T + Send) -> T {
-    let mut fuel = 3_000_000;
-    within(&mut fuel, &[], work).expect("given up")
+    counted(work).0
+}
+// What a calculation gives, and the steps it spent
+fn counted<T: Send>(work: impl FnOnce() -> T + Send) -> (T, u64) {
+    let mut fuel = GIVEN;
+    let got = within(&mut fuel, &[], work).expect("given up");
+    (got, GIVEN - fuel)
 }
 fn x() -> Ex {
     letter("x")
@@ -130,13 +143,11 @@ fn each(
 ) {
     let mut bad = 0;
     for (a, b) in all {
-        let t = std::time::Instant::now();
-        let got = std::panic::catch_unwind(|| run(|| f(&read(a)))).unwrap_or("PANIC".into());
-        let ms = t.elapsed().as_millis();
-        // The steps are what bounds it (run): the time only tells one gone wild, on a busy computer too
-        if got != *b || ms > 2_000 {
+        let (got, steps) =
+            std::panic::catch_unwind(|| counted(|| f(&read(a)))).unwrap_or(("PANIC".into(), 0));
+        if got != *b || steps > MOST_STEPS {
             bad += 1;
-            println!("{name} {a}\n   got  {got}\n   want {b}  {ms} ms");
+            println!("{name} {a}\n   got  {got}\n   want {b}  {steps} steps");
         }
     }
     assert_eq!(bad, 0);
@@ -278,18 +289,20 @@ fn integrals() {
         "1/(x^2*(x+1))",
     ];
     let mut bad = 0;
+    let mut spent = 0;
     for one in list {
-        let t = std::time::Instant::now();
-        let got =
-            std::panic::catch_unwind(|| run(|| integrate(&read(one), &x()).map(|e| show(&e))))
-                .unwrap_or(Some("PANIC".into()));
-        let ms = t.elapsed().as_millis();
-        if got.is_none() || got == Some("PANIC".into()) || ms > 300 {
+        let (got, steps) =
+            std::panic::catch_unwind(|| counted(|| integrate(&read(one), &x()).map(|e| show(&e))))
+                .unwrap_or((Some("PANIC".into()), 0));
+        if got.is_none() || got == Some("PANIC".into()) || steps > MOST_INTEGRAL {
             bad += 1;
         }
-        println!("∫ {one} = {} {ms} ms", got.unwrap_or("NONE".into()));
+        spent += steps;
+        println!("∫ {one} = {} {steps} steps", got.unwrap_or("NONE".into()));
     }
     assert_eq!(bad, 0);
+    // All of them together: each a little slower is a slowdown too
+    assert!(spent <= MOST_TOGETHER, "{spent} steps");
 }
 #[test]
 fn limits() {

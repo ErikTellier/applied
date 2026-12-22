@@ -478,6 +478,8 @@ Faults found by an earlier build of this step, that this one still had:
   formula, whose own result changes with it, are not kept so.
 - **A plot is drawn at once on a page just made:** its curve waited for the first chunk of its page to come, some
   seconds on a busy PC, its numbers alone being seen until then.
+- **The exact maths' tests count steps, never time:** 160,000 at most for an integral, 750,000 for the list of them
+  (122,217 and 612,137 measured), the same on any computer however busy.
 
 ### Step 3, first piece: a curve in its block
 
