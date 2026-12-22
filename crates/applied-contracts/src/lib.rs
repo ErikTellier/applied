@@ -17,6 +17,7 @@ pub mod layout;
 pub mod layout_more;
 pub mod look;
 pub mod numbers;
+pub mod plot;
 pub mod rich_text;
 pub mod set_formula;
 pub mod stroke;

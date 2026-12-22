@@ -142,6 +142,8 @@ describe('a formula among the words', () => {
 
   it('names its object as it is typed', () => {
     expect(firstLine(`Flow ${run}`)).toBe(`Flow ${text}`);
+    // Alone on its line, without the places of its signs
+    expect(firstLine(`${line}\n\u{E003}22.4`)).toBe(text);
   });
 });
 

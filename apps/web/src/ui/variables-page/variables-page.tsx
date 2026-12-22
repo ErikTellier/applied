@@ -1632,6 +1632,7 @@ export function VariablesPage({
                                           }
                                         : {})}
                                       drawn={calculates ? trial.get(line.id) : undefined}
+                                      palette={calculates ? 'below' : undefined}
                                       result={
                                         trialOf === typedInput(line, edit.text, edit.unit)
                                           ? trial.get(line.id)
@@ -1993,6 +1994,7 @@ function AddLine({
       handleRef={pointing.handleRef}
       onPoint={pointing.onPoint(row)}
       drawn={drawn}
+      palette="below"
       {...(value.includes('=')
         ? {
             pieces: inked(value, names()).map(({ text, rank }) => ({

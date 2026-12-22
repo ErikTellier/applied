@@ -204,6 +204,33 @@
   box-shadow: var(--shadow-bar);
 }
 
+/* What can be done with a result, under its box */
+.block-next {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-bar);
+}
+
+.block-next button {
+  padding: 3px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-text);
+  font: 400 12px / 18px var(--font-ui);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.block-next button:hover,
+.block-next button:focus-visible {
+  background: var(--color-segment);
+}
+
 .block-slider input[type='range'] {
   flex: 1;
   min-width: 0;

@@ -5,19 +5,23 @@ import type { Variable } from '../../api/variables.js';
 import { commaSeparates } from '../../api/typed-numbers.js';
 import { masked, pieceOf } from '../../board/formula-pieces.js';
 import { nameOf } from '../../board/lines.js';
+import { EXPECTS } from './expects.js';
+import { NAMED, type Shape } from './shapes.js';
 
 /**
  * Called
  *
  * Usage:  a function a formula may call, as the engine names it (crates/applied-formulas): the values it
- *         takes, whether the last one may come again, what it gives, and its names in Excel.
+ *         takes, whether the last one may come again, what it gives, its names in Excel, and the other words it
+ *         is found by, in English and French (docs/specs/plots-and-algebra.md, item 36).
  */
 interface Called {
   name: string;
   values: readonly string[];
   more?: boolean;
   note: string;
-  aliases?: readonly string[];
+  aliases: readonly string[];
+  words: readonly string[];
 }
 
 const called = (
@@ -25,6 +29,7 @@ const called = (
   values: string,
   note: string,
   aliases: readonly string[] = [],
+  words = '',
 ): Called => ({
   name,
   values: values
@@ -35,24 +40,72 @@ const called = (
   ...(values.includes('…') ? { more: true } : {}),
   note,
   aliases,
+  words: words === '' ? [] : words.split(', '),
 });
 
 /** The functions, the most used first. */
 const CALLED: readonly Called[] = [
-  called('sum', 'value; value; …', 'Adds them', ['somme']),
-  called('average', 'value; value; …', 'Their mean', ['moyenne', 'mean', 'avg']),
-  called('min', 'value; value; …', 'The smallest'),
-  called('max', 'value; value; …', 'The largest'),
-  called('if', 'test; then; else', 'One or the other', ['si']),
+  called('sum', 'value; value; …', 'Adds them', ['somme'], 'total, add'),
+  called(
+    'average',
+    'value; value; …',
+    'Their mean',
+    ['moyenne', 'mean', 'avg'],
+    'expected value, espérance',
+  ),
+  called('min', 'value; value; …', 'The smallest', [], 'smallest, le plus petit'),
+  called('max', 'value; value; …', 'The largest', [], 'largest, le plus grand'),
+  called('if', 'test; then; else', 'One or the other', ['si'], 'condition'),
   called('round', 'value; digits', 'To the nearest', ['arrondi']),
-  called('sqrt', 'value', 'Square root', ['racine']),
-  called('abs', 'value', 'Without its sign'),
-  called('count', 'value; value; …', 'How many', ['nb']),
-  called('median', 'value; value; …', 'The middle one', ['mediane']),
+  called('sqrt', 'value', 'Square root', ['racine'], 'square root, root, racine carrée'),
+  called('abs', 'value', 'Without its sign', [], 'absolute value, valeur absolue'),
+  called('count', 'value; value; …', 'How many', ['nb'], 'how many, number of, combien, nombre de'),
+  called(
+    'plot',
+    'formula; x = from..to',
+    'Draws its curve; roots, extrema or intersections marks them',
+    ['courbe', 'tracer'],
+    'curve, graph, chart, draw, graphique',
+  ),
+  called('median', 'value; value; …', 'The middle one', ['mediane'], 'médiane, middle'),
+  called(
+    'stdev',
+    'value; value; …',
+    'Standard deviation',
+    ['stddev'],
+    'standard deviation, spread, écart type',
+  ),
+  called('var', 'value; value; …', 'Variance, the square of stdev', ['variance']),
+  called(
+    'quantile',
+    'values; share',
+    'What a share of them is under',
+    [],
+    'percentile, quartile, centile, décile',
+  ),
+  called('weighted mean', 'values; weights', 'Mean by weight', ['wmean'], 'moyenne pondérée'),
+  called('mode', 'value; value; …', 'The most frequent', [], 'most frequent, le plus fréquent'),
+  called('range', 'value; value; …', 'From the smallest to the largest', [], 'spread, étendue'),
+  called(
+    'iqr',
+    'value; value; …',
+    'Spread of the middle half',
+    [],
+    'interquartile range, écart interquartile',
+  ),
+  called(
+    'pstdev',
+    'value; value; …',
+    'Of a whole population',
+    [],
+    'standard deviation, écart type',
+  ),
+  called('pvar', 'value; value; …', 'Of a whole population', [], 'variance'),
+  called('values', 'value; value; …', 'One list of all of them', [], 'valeurs'),
   called('product', 'value; value; …', 'Multiplies them', ['produit']),
   called('floor', 'value; digits', 'Rounded down', ['ent', 'int', 'rounddown', 'arrondi.inf']),
   called('ceil', 'value; digits', 'Rounded up', ['roundup', 'arrondi.sup']),
-  called('mod', 'value; divisor', 'What a division leaves'),
+  called('mod', 'value; divisor', 'What a division leaves', [], 'remainder, reste'),
   called('sign', 'value', '-1, 0 or 1', ['signe']),
   called('iferror', 'value; otherwise', 'When it cannot be calculated', ['sierreur']),
   called('sin', 'angle', 'In radians, or 90°'),
@@ -61,10 +114,10 @@ const CALLED: readonly Called[] = [
   called('asin', 'value', 'The angle', ['arcsin']),
   called('acos', 'value', 'The angle', ['arccos']),
   called('atan', 'value', 'The angle', ['arctan']),
-  called('ln', 'value', 'Natural logarithm'),
-  called('log', 'value', 'To the base 10', ['log10']),
+  called('ln', 'value', 'Natural logarithm', [], 'natural logarithm, logarithme népérien'),
+  called('log', 'value', 'To the base 10', ['log10'], 'logarithme'),
   called('exp', 'value', 'e to this power'),
-  called('isprime', 'value', 'Whether it is prime'),
+  called('isprime', 'value', 'Whether it is prime', [], 'prime number, nombre premier'),
 ];
 
 /**
@@ -102,25 +155,13 @@ const sign = (
   };
 };
 
-/** The signs, in the order they are proposed. */
+/** The signs that are no shape of the palette, in the order they are proposed. */
 export const SIGNS: readonly Sign[] = [
-  sign('vec', 'vec(', 'A vector', 'vec(u)', ['vecteur', 'arrow']),
   sign('hat', 'hat(', 'A hat over it', 'hat(x)', ['chapeau']),
-  sign('dot', 'dot(', 'Its rate in time', 'dot(x)', ['point']),
-  sign('grad', 'grad(', 'Gradient', 'grad(f)', ['nabla']),
-  sign('div', 'div(', 'Divergence', 'div(vec(u))', ['nabla']),
-  sign('curl', 'curl(', 'Curl', 'curl(vec(u))', ['rot', 'nabla']),
-  sign('d/dx', 'd/dx ', 'Derivative', 'd/dx f', ['derivative', 'derivee']),
-  sign('partial', 'partial ', 'Partial derivative', 'partial u/partial t', []),
-  sign('int', 'int(|; x = 0..1)', 'Integral, with its bounds', 'int(f; x = a..b)', ['integral']),
-  sign('sum of', 'sum(|; k = 1..n)', 'Sum, with its bounds', 'sum(u; k = 1..n)'),
-  sign('product of', 'product(|; k = 1..n)', 'Product, with its bounds', 'product(u; k = 1..n)'),
-  sign('lim', 'lim(|; x -> 0)', 'Limit', 'lim(f; x -> 0)', ['limit']),
   sign('about', '≈ ', 'About equal to', 'a ≈ b', ['approx', 'environ', 'almost']),
   sign('to', '→ ', 'Goes to', 'a → b', ['tends', 'arrow', 'vers']),
   sign('implies', '⇒ ', 'Implies', 'a ⇒ b', ['donc', 'so']),
   sign('plusminus', '± ', 'Plus or minus', 'a ± b', ['plus or minus', 'minus']),
-  sign('infinity', '∞', 'Infinity', '∞', ['infini']),
   sign('in', '∈ ', 'Belongs to', 'x ∈ E', ['belongs', 'element', 'dans']),
   sign('"words"', '"|"', 'Words in the formula', '"words"', ['text', 'words', 'texte', 'mots']),
 ];
@@ -150,6 +191,8 @@ export interface Row extends Choice {
   /** Of a sign: the formula its drawing shows, and where the caret goes in what it writes. */
   sample?: string;
   caret?: number;
+  /** Of a shape: it is put in place of the word it was found by, its first box ready. */
+  shape?: Shape;
 }
 
 /**
@@ -170,21 +213,11 @@ const MAX_ROWS = 50;
 // From how many letters a word is looked for inside the names, and after a number (where it may be a unit)
 const INSIDE_FROM = 2;
 const AFTER_NUMBER_FROM = 3;
+// The most words a function or a shape is found by at once: "inférieur ou égal"
+const MOST_WORDS = 4;
 
 const nameStart = (c: string): boolean => /[\p{L}_]/u.test(c);
 const nameRest = (c: string): boolean => /[\p{L}\p{N}_.]/u.test(c);
-
-// Where a value is expected: at the start of a formula, after an operation, a bracket, a separator
-const EXPECTS = /(?:[=+\-−*×·/÷^([;<>≤≥]|,\s|(?:^|[^\p{L}\p{N}_])(?:and|or|not))\s*$/u;
-
-/**
- * expectsValue
- *
- * Args:    text: what is typed; caret: where the caret is
- * Returns: whether a value is to come there, in a formula: what a press or an arrow key points at
- */
-export const expectsValue = (text: string, caret: number): boolean =>
-  text.includes('=') && EXPECTS.test(masked(text).slice(0, caret));
 
 // The names last taken, the latest first, kept from one opening to the next
 const RECENT_KEY = 'applied.formula-names';
@@ -246,12 +279,97 @@ function fit(name: string, word: string): number | undefined {
   return word.length >= INSIDE_FROM ? 2 : undefined;
 }
 
+// In small letters, without accents: "derivee" finds "dérivée"
+const plain = (text: string): string => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+
+// What a function, a shape or a sign is found by: its name, then its other words, each with how it is shown
+interface Findable {
+  row: Row;
+  by: readonly { shown: string; plain: string; name: boolean }[];
+}
+
+const findable = (row: Row, names: readonly string[], words: readonly string[] = []): Findable => ({
+  row,
+  by: [row.name, ...names, ...words].map((shown, at) => ({
+    shown,
+    plain: plain(shown),
+    name: at <= names.length,
+  })),
+});
+
+const FUNCTION_ROWS: readonly Findable[] = CALLED.map(({ name, note, aliases, words }) =>
+  findable({ name, note, isFunction: true }, aliases, words),
+);
+const SHAPE_ROWS: readonly Findable[] = [
+  ...NAMED.map((shape) =>
+    findable(
+      {
+        name: shape.name,
+        note: shape.note,
+        shape,
+        ...(shape.sample === undefined ? {} : { sample: shape.sample }),
+      },
+      shape.words ?? [],
+    ),
+  ),
+  ...SIGNS.map(({ aliases, ...row }) => findable(row, aliases ?? [])),
+];
+
+// Puts in `groups` the rows a word finds, by how well: a name that starts so, a word that does, one inside. The word
+// that found it is said before what it is, when its name does not show why. One letter finds names alone
+function find(from: readonly Findable[], wanted: string, inside: boolean, groups: Row[][]): void {
+  for (const { row, by } of from) {
+    const inName = fit(by[0]?.plain ?? '', wanted);
+    const long = wanted.length >= INSIDE_FROM;
+    const word = by.find((one, at) => at > 0 && (long || one.name) && one.plain.startsWith(wanted));
+    const within = long ? by.find((one, at) => at > 0 && fit(one.plain, wanted) === 1) : undefined;
+
+    if (inName === 0 || (inName !== undefined && inside && !word && !within)) {
+      groups[inName]?.push(row);
+    } else if (word ?? within) {
+      const said = (word ?? within)?.shown ?? '';
+      const same = plain(row.note ?? '').startsWith(plain(said));
+      groups[word ? 0 : 1]?.push(same ? row : { ...row, note: `${said}: ${row.note ?? ''}` });
+    }
+  }
+}
+
+// Where the last words typed start, when together they begin what a function or a shape is found by ("standard dev");
+// undefined for one word
+function phraseStart(text: string, start: number, caret: number): number | undefined {
+  let found: number | undefined;
+  let back = start;
+
+  for (let words = 1; words < MOST_WORDS && text[back - 1] === ' '; words += 1) {
+    back -= 1;
+
+    while (back > 0 && nameRest(text[back - 1] ?? '')) {
+      back -= 1;
+    }
+
+    const phrase = plain(text.slice(back, caret));
+
+    if (
+      [...FUNCTION_ROWS, ...SHAPE_ROWS].some(({ by }) =>
+        by.some((one) => one.plain.startsWith(phrase)),
+      )
+    ) {
+      found = back;
+    }
+  }
+
+  return found;
+}
+
+// The letters a formula gives a range or a limit: k in "sum(k^2; k = 1..n)", x in "lim(f; x -> 0)", after a bracket
+const RANGED = /[;,]\s*([\p{L}_][\p{L}\p{N}_]*)\s*(?:=|->|→)/gu;
+
 /**
  * proposals
  *
  * Args:    typed: what is; caret: where the caret is; choices: the names that may be read, this
  *          page's first
- * Returns: the rows for the word the caret ends: this page's names, the functions, the signs, the other pages'
+ * Returns: the rows for the word the caret ends: this page's names, the functions, the shapes, the other pages'
  *          names, each group with those that start so, then those with a word that does, then those that
  *          hold it, the last used first; a name of several words from any of its spaces ("Copper pl").
  *          With no word, where a value is expected, this page's names alone
@@ -310,6 +428,11 @@ export function proposals(typed: string, caret: number, choices: readonly Choice
     return none;
   }
 
+  // A letter of the formula's own is whole as it is
+  if (from === start && [...text.matchAll(RANGED)].some(([, letter]) => letter === word)) {
+    return none;
+  }
+
   const own: Row[][] = [[], [], []];
   const others: Row[][] = [[], [], []];
   let whole = false;
@@ -324,32 +447,30 @@ export function proposals(typed: string, caret: number, choices: readonly Choice
   }
 
   const functions: Row[][] = [[], [], []];
+  const shapes: Row[][] = [[], [], []];
 
-  for (const { name, note, aliases } of from < start || afterNumber ? [] : CALLED) {
-    const alias = aliases?.find((one) => one.startsWith(wanted));
-    const fits = fit(name, wanted) ?? (alias === undefined ? undefined : 0);
+  if (from === start && !afterNumber) {
+    const several = phraseStart(text, start, caret);
 
-    if (fits !== undefined) {
-      functions[fits]?.push({
-        name,
-        note: alias === undefined || name.startsWith(wanted) ? note : `${alias}: ${note}`,
-        isFunction: true,
-      });
+    // Several words that begin one are no name of their own
+    if (several !== undefined) {
+      const phrase = plain(text.slice(several, caret));
+      find(FUNCTION_ROWS, phrase, false, functions);
+      find(SHAPE_ROWS, phrase, false, shapes);
+      const rows = [...functions, ...shapes].flatMap((group) => group.sort(byUse));
+      return { rows: rows.slice(0, MAX_ROWS), start: several, end: caret, ready: true };
+    }
+
+    const word = plain(name);
+    find(FUNCTION_ROWS, word, true, functions);
+
+    // From two letters: one alone is most often a name of the formula
+    if (name.length >= INSIDE_FROM) {
+      find(SHAPE_ROWS, word, false, shapes);
     }
   }
 
-  const signs: Row[][] = [[], [], []];
-
-  // From two letters: one alone is most often a name of the formula
-  for (const { aliases, ...one } of from < start || afterNumber || name.length < INSIDE_FROM
-    ? []
-    : SIGNS) {
-    if ([one.name, ...(aliases ?? [])].some((called) => called.startsWith(wanted))) {
-      signs[0]?.push(one);
-    }
-  }
-
-  const rows = [...own, ...functions, ...signs, ...others].flatMap((group) => group.sort(byUse));
+  const rows = [...own, ...functions, ...shapes, ...others].flatMap((group) => group.sort(byUse));
 
   // The name as it is typed first: nothing is to be taken, unless the word goes on
   if (whole) {
@@ -389,6 +510,28 @@ export interface Inside {
   value: number;
 }
 
+// Whether the bracket opened before `from` holds a letter's range: "int(f; x = 0..1)"
+function hasRange(text: string, from: number): boolean {
+  let depth = 0;
+  let inside = '';
+
+  for (const c of text.slice(from)) {
+    if (c === '(' || c === '[') {
+      depth += 1;
+    } else if (c === ')' || c === ']') {
+      if (depth === 0) {
+        break;
+      }
+
+      depth -= 1;
+    } else if (depth === 0) {
+      inside += c;
+    }
+  }
+
+  return [...inside.matchAll(RANGED)].length > 0;
+}
+
 /**
  * callAt
  *
@@ -421,9 +564,14 @@ export function callAt(typed: string, caret: number, commas = commaSeparates): I
     const last = open.at(-1);
 
     if (c === '(') {
-      const name = word.toLowerCase();
+      const name = plain(word);
+      const before = plain(text.slice(0, at));
       open.push({
-        of: CALLED.find((one) => one.name === name || one.aliases?.includes(name)),
+        // One of two words first: "weighted mean" is no "mean". With a range, it is the large sign, not the function
+        of: hasRange(text, at + 1)
+          ? undefined
+          : (CALLED.find((one) => one.name.includes(' ') && before.endsWith(one.name)) ??
+            CALLED.find((one) => one.name === name || one.aliases.includes(name))),
         value: 0,
       });
     } else if (c === ')') {

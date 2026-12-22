@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use crate::fault::{Fault, MAX_STEPS};
 use crate::parse::{Cmp, Const, Formula, Func, Node, Op, Range, Ref};
+use crate::plot::{self, Axis, Mark, Marked, Plot, Samples};
 use crate::unit::{Dims, Held, MAX_HALVES, PLAIN, Unit, natural};
 use crate::value::{
     Function, List, MAX_LIST, MAX_WHOLE, Over, Quantity, Test, Value, equal, figures, snapped,
@@ -19,6 +20,12 @@ use crate::value::{
 const PRIME_STEPS: u64 = 64;
 /// The most times a function is derived: each one doubles what it costs.
 const MAX_ORDER: u8 = 4;
+/// The steps a plot may spend, apart from its formula's: it calculates its functions thousands of times, each a
+/// few steps, and quickly. One in so many counts as its formula's.
+const PLOT_STEPS: u64 = 400_000;
+const PLOT_SHARE: u64 = 8;
+/// The range of a plot that says none.
+const PLOT_RANGE: (f64, f64) = (-10.0, 10.0);
 /// How deep functions may call functions that call functions.
 const MAX_DEPTH: usize = 64;
 
@@ -98,6 +105,7 @@ fn not_a_number(value: &Value) -> Fault {
                 "A list is not one number: take one of its values, as L[1], or a summary, as mean(L)"
             }
             Value::Function(_) => "A function is not a number: call it, as f(2)",
+            Value::Plot(_) => "A plot is not a number",
             Value::Number(_) => "",
         }
         .to_owned(),
@@ -117,6 +125,7 @@ fn as_test(value: Value) -> Result<bool, Fault> {
         Value::Number(_) => refused("A number is not true or false: compare it, with < or ="),
         Value::List(_) => refused("A list is not true or false: take one of its values, as L[1]"),
         Value::Function(_) => refused("A function is not true or false: call it, as f(2)"),
+        Value::Plot(_) => refused("A plot is not true or false"),
     }
 }
 
@@ -189,7 +198,7 @@ impl Made {
         }
 
         match (&self.first, &value) {
-            (_, Value::List(_) | Value::Function(_)) => {
+            (_, Value::List(_) | Value::Function(_) | Value::Plot(_)) => {
                 return refused("A list holds numbers or tests, not lists nor functions");
             }
             (None, _) => self.first = Some(value.clone()),
@@ -629,13 +638,16 @@ impl<'f> Run<'_, 'f> {
             (Value::Test(_), Value::Number(_)) | (Value::Number(_), Value::Test(_)) => Err(
                 Fault::Refused("A test and a number cannot be compared".to_owned()),
             ),
-            (other @ (Value::List(_) | Value::Function(_)), _)
-            | (_, other @ (Value::List(_) | Value::Function(_))) => Err(not_a_number(&other)),
+            (other @ (Value::List(_) | Value::Function(_) | Value::Plot(_)), _)
+            | (_, other @ (Value::List(_) | Value::Function(_) | Value::Plot(_))) => {
+                Err(not_a_number(&other))
+            }
         }
     }
 
     fn call(&mut self, func: Func, args: &'f [Node]) -> Result<Value, Fault> {
         match func {
+            Func::Plot => return self.plot(args),
             Func::If => {
                 return if self.test(&args[0])? {
                     self.node(&args[1])
@@ -767,7 +779,9 @@ impl<'f> Run<'_, 'f> {
             for arg in args {
                 count += match self.node(arg)? {
                     Value::List(list) => list.len(),
-                    Value::Function(_) => return refused("A function has no values to count"),
+                    Value::Function(_) | Value::Plot(_) => {
+                        return refused("A function has no values to count");
+                    }
                     _ => 1,
                 };
             }
@@ -1349,6 +1363,249 @@ impl<'f> Run<'_, 'f> {
         }
 
         Ok(made.done())
+    }
+
+    // plot(sin(x), x = 0..6), with the steps of its own
+    fn plot(&mut self, args: &'f [Node]) -> Result<Value, Fault> {
+        let mut steps = PLOT_STEPS;
+        let made = Run {
+            lines: self.lines,
+            loose: self.loose,
+            steps: &mut steps,
+            letters: self.letters.clone(),
+            depth: self.depth,
+        }
+        .plotted(args);
+        self.step((PLOT_STEPS - steps) / PLOT_SHARE)?;
+        made
+    }
+
+    // Each function sampled over the range (plot.rs)
+    fn plotted(&mut self, args: &'f [Node]) -> Result<Value, Fault> {
+        let (curves, range) = match args {
+            [curves @ .., Node::Span { from, to, .. }] => (curves, Some((&**from, &**to))),
+            curves => (curves, None),
+        };
+        let (from, to) = match range {
+            Some((from, to)) => {
+                let ends = (self.number(from)?, self.number(to)?);
+                self.pair((ends.0, from), (ends.1, to), "put in one range", false)?
+            }
+            None => (Quantity::plain(PLOT_RANGE.0), Quantity::plain(PLOT_RANGE.1)),
+        };
+
+        if from.value >= to.value {
+            return refused("A plot's range goes from the smaller to the larger: x = 0..10");
+        }
+
+        let mut functions = Vec::with_capacity(curves.len());
+        let mut sources = Vec::with_capacity(curves.len());
+        let mut marked = Vec::new();
+
+        for curve in curves {
+            if let Node::Ref(Ref::Local(word)) = curve
+                && let Some(kind) = Marked::named(word)
+            {
+                marked.push(kind);
+                continue;
+            }
+
+            sources.push(curve.clone());
+            functions.push(match self.node(curve)? {
+                Value::Function(function) if function.letters.len() == 1 => {
+                    self.named(function, &from)
+                }
+                _ => return refused("A plot draws a function of one letter: plot(sin(x))"),
+            });
+        }
+
+        if functions.is_empty() {
+            return refused("A plot draws a function of one letter: plot(sin(x))");
+        }
+
+        if marked.contains(&Marked::Intersections) && functions.len() < 2 {
+            return refused("Intersections are between two curves: plot(f, g, intersections)");
+        }
+
+        // The first values, which say the unit and the height of the view
+        let mut unit: Option<Quantity> = None;
+        let mut firsts: Vec<Samples> = Vec::with_capacity(functions.len());
+
+        for function in &functions {
+            let mut why = None;
+            let mut samples = Samples::new();
+
+            for x in plot::first_places(from.value, to.value) {
+                let y = match self.sampled(function, &from, x) {
+                    Ok(y) => {
+                        let first = unit.get_or_insert_with(|| y.clone());
+                        same_unit(first, &y, "drawn together")?;
+                        Some(y.value)
+                    }
+                    Err(Fault::TooLong) => return Err(Fault::TooLong),
+                    Err(fault) => {
+                        why.get_or_insert(fault);
+                        None
+                    }
+                };
+                samples.push((x, y));
+            }
+
+            // Nowhere a value: why, as its formula alone would say it
+            if let Some(why) = why
+                && samples.iter().all(|(_, y)| y.is_none())
+            {
+                return Err(why);
+            }
+
+            firsts.push(samples);
+        }
+
+        let Some(view) = plot::height(&firsts) else {
+            return refused("There is nothing to draw");
+        };
+        let drawn: Vec<_> = functions
+            .iter()
+            .zip(&firsts)
+            .map(|(function, first)| {
+                plot::curve(first, view, &mut |x| {
+                    self.sampled(function, &from, x).ok().map(|y| y.value)
+                })
+            })
+            .collect();
+        let marks = self.marks(&marked, &functions, &firsts, &from, view)?;
+        let axis = |like: &Quantity, (from, to): (f64, f64)| {
+            let widest = Quantity {
+                value: from.abs().max(to.abs()),
+                ..like.clone()
+            };
+
+            match widest.unit() {
+                Some(unit) => Axis {
+                    from: (from - unit.offset) / unit.factor,
+                    to: (to - unit.offset) / unit.factor,
+                    unit: unit.text(),
+                },
+                None => Axis {
+                    from,
+                    to,
+                    unit: String::new(),
+                },
+            }
+        };
+
+        let letter = functions
+            .iter()
+            .zip(&sources)
+            .find_map(|(_, source)| match source {
+                Node::Lambda { letters, .. } => letters.first().cloned(),
+                _ => None,
+            })
+            .unwrap_or_else(|| functions[0].letters[0].clone());
+        let x = axis(&from, (from.value, to.value));
+        let y = axis(&unit.unwrap_or_else(|| Quantity::plain(0.0)), view);
+        // The marks in the axes' units
+        let turned = |value: f64, axis: &Axis, (low, high): (f64, f64)| {
+            axis.from + (value - low) / (high - low) * (axis.to - axis.from)
+        };
+        let marks: Vec<Mark> = marks
+            .into_iter()
+            .map(|mark| Mark {
+                x: turned(mark.x, &x, (from.value, to.value)),
+                y: turned(mark.y, &y, view),
+                ..mark
+            })
+            .collect();
+
+        Ok(Value::Plot(Plot {
+            x,
+            y,
+            curves: drawn.into(),
+            sources: sources.into(),
+            letter,
+            marks: marks.into(),
+        }))
+    }
+
+    // The places a plot is asked to mark, those in its view
+    fn marks(
+        &mut self,
+        marked: &[Marked],
+        functions: &[Function],
+        firsts: &[Samples],
+        from: &Quantity,
+        (bottom, top): (f64, f64),
+    ) -> Result<Vec<Mark>, Fault> {
+        let mut marks: Vec<Mark> = Vec::new();
+        let tall = top - bottom;
+
+        for (at, (function, first)) in functions.iter().zip(firsts).enumerate() {
+            let mut value = |x: f64| self.sampled(function, from, x).ok().map(|y| y.value);
+            let mut add = |x: f64, y: f64| {
+                marks.push(Mark {
+                    x,
+                    y,
+                    curve: Some(at),
+                });
+            };
+
+            if marked.contains(&Marked::Roots) {
+                for x in plot::roots(first, &mut value, tall) {
+                    add(x, 0.0);
+                }
+            }
+
+            if marked.contains(&Marked::Extrema) {
+                for (x, y) in plot::extrema(first, &mut value, tall) {
+                    add(x, y);
+                }
+            }
+        }
+
+        if marked.contains(&Marked::Intersections) {
+            for (at, (one, first)) in functions.iter().zip(firsts).enumerate() {
+                for (other, second) in functions.iter().zip(firsts).skip(at + 1) {
+                    let apart: Samples = first
+                        .iter()
+                        .zip(second)
+                        .map(|(a, b)| (a.0, a.1.zip(b.1).map(|(a, b)| a - b)))
+                        .collect();
+                    let mut value = |x: f64| {
+                        let a = self.sampled(one, from, x).ok()?;
+                        let b = self.sampled(other, from, x).ok()?;
+                        Some(a.value - b.value)
+                    };
+
+                    for x in plot::roots(&apart, &mut value, tall) {
+                        let y = self.sampled(one, from, x)?.value;
+                        marks.push(Mark { x, y, curve: None });
+                    }
+                }
+            }
+        }
+
+        // The steps spent, some may have been left out
+        self.step(1)?;
+        marks.retain(|mark| (bottom..=top).contains(&mark.y));
+        Ok(marks)
+    }
+
+    // The function a plot draws: plot(f, x = 0..5) names it, its letter unread
+    fn named(&mut self, function: Function, at: &Quantity) -> Function {
+        match self.called(&function, vec![Value::Number(at.clone())]) {
+            Ok(Value::Function(named)) if named.letters.len() == 1 => named,
+            _ => function,
+        }
+    }
+
+    // A function's value at a place of a plot's range
+    fn sampled(&mut self, function: &Function, like: &Quantity, x: f64) -> Result<Quantity, Fault> {
+        self.step(1)?;
+        let x = Quantity {
+            value: x,
+            ..like.clone()
+        };
+        finite(as_number(self.called(function, vec![Value::Number(x)])?)?)
     }
 
     // A function calculated at its letters' values, or its derivative there

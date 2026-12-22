@@ -56,6 +56,8 @@ import {
 } from '@applied/contracts/brick';
 import { FIGURE_NONE, figureOf, figureTextBox } from '@applied/contracts/look';
 import { NO_STYLE, type StyleMore } from '@applied/contracts/style-more';
+import type { Plot } from '@applied/contracts/plot';
+import { marksOf, NUMBER_SIZE, plotAreaOf, plotIn, type PlotArea } from './plots.js';
 import { faceOf, MATH_FACE } from './text-faces.js';
 import { drawnCase, placedDown, spacedMeasure } from './text-looks.js';
 
@@ -198,6 +200,9 @@ export interface TextRow {
   lead?: number | undefined;
   /** The height of its words' own line; the row's when it has no formula. */
   band?: number | undefined;
+  /** A plot's numbers (plots.ts), each its text, where it starts and its middle, from the row's top-left
+   * corner, the row being as wide as its room. */
+  marks?: readonly { text: string; x: number; y: number }[] | undefined;
 }
 
 /**
@@ -536,6 +541,18 @@ function layoutWithin(
   const offsetOf = (block: number): number =>
     lower * height + placedDown(style.vertical, roomHeight, block);
   const spacing = style.spacing === undefined ? undefined : style.spacing / 100;
+  const plot = rich ? plotIn(text) : undefined;
+
+  if (plot) {
+    const shares = textSharesOf(shape, look);
+    const area = plotAreaOf(text, width, height, fontSize, shares, 0);
+    const rows = plotRows(text, plot, area, height * down, textSize, measure, font);
+    return {
+      ...richLayout(rows, fontSize, lineHeight, ALIGN_CENTER, width * across),
+      offsetY: lower * height,
+      padding: 0,
+    };
+  }
 
   if (rich) {
     const rows = layoutRows(text, textSize, roomWidth, roomHeight, measure, font, line, style);
@@ -1132,6 +1149,60 @@ export function layoutRows(
   }
 
   return kept;
+}
+
+// A plot's rows (docs/specs/plots-and-algebra.md, items 6 and 15b): its block's title over it, then its numbers, placed
+// along its axes. What the engine of the board draws is not here (board-plots.ts)
+function plotRows(
+  text: string,
+  plot: Plot,
+  area: PlotArea,
+  roomHeight: number,
+  textSize: number,
+  measure: Measure,
+  font: number,
+): TextRow[] {
+  const rows: TextRow[] = [];
+  const bare = {
+    indent: 0,
+    bullet: false,
+    divider: false,
+    centred: true,
+    underline: false,
+    strike: false,
+  };
+  const top = roomHeight - area.height;
+  const title = parseLines(text).find((line) => line.kind === LINE_NAME && line.text !== '');
+
+  if (title && top > 0) {
+    const face = lineFace(title, font);
+    const faced = inFace(tonedMeasure(measure, text), face);
+    const fontSize = textSizeOf(textSize);
+    const room = (area.width - 2 * TEXT_PADDING) / fontSize;
+    const shown = faced(title.text) <= room ? title.text : fit(title.text, room, faced, ELLIPSIS);
+    const width = faced(shown) * fontSize;
+    rows.push({ ...bare, text: shown, face, fontSize, top: 0, height: top, width });
+  }
+
+  const face = faceOf(false, false, false, font);
+  const faced = inFace(measure, face);
+  const marks = marksOf(plot, area.width, area.height).map((mark) => ({
+    text: mark.text,
+    x: mark.x - mark.anchor * faced(mark.text) * NUMBER_SIZE,
+    y: mark.y,
+  }));
+  rows.push({
+    ...bare,
+    text: '',
+    face,
+    fontSize: NUMBER_SIZE,
+    top,
+    height: area.height,
+    width: area.width,
+    marks,
+  });
+
+  return rows;
 }
 
 // A formula's row (docs/specs/formulas-for-people.md, item 37): as large as its room lets it be, its height its own

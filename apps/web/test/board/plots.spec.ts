@@ -1,0 +1,174 @@
+// A plot placed in its block (docs/specs/plots-and-algebra.md, item 15b): its numbers, its squares, its axes and its
+// curves, and what a small block leaves out.
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import type { Plot } from '@applied/contracts/plot';
+import {
+  CURVE_COLORS,
+  marksOf,
+  plotAreaOf,
+  plotIn,
+  SEGMENT_FLOATS,
+  segmentsOf,
+  ticksOf,
+} from '../../src/board/plots.js';
+import { layoutText } from '../../src/board/text-layout.js';
+
+const [{ text: WRITTEN }] = JSON.parse(
+  readFileSync(
+    new URL('../../../../packages/contracts/fixtures/plots.json', import.meta.url),
+    'utf8',
+  ),
+) as [{ text: string }];
+
+const plot = (more: Partial<Plot> = {}): Plot => ({
+  x: [-10, 10],
+  y: [-1.2, 1.2],
+  xTitle: '',
+  yTitle: '',
+  names: [],
+  marks: [],
+  curves: [[Float32Array.of(0, 0, 0.5, 1, 1, 0)]],
+  ...more,
+});
+const BOX = { across: 1, down: 1, lower: 0 };
+const texts = (one: Plot, width = 320, height = 220): string[] =>
+  marksOf(one, width, height, false).map(({ text }) => text);
+
+describe('ticksOf', () => {
+  it('puts the numbers one, two or five of a power of ten apart', () => {
+    expect(ticksOf(-10, 10, 6)).toEqual({ first: -10, step: 5, count: 5, parts: 5 });
+    expect(ticksOf(0, 1, 6)).toMatchObject({ step: 0.2, count: 6, parts: 4 });
+    expect(ticksOf(0.3, 1.7, 2)).toMatchObject({ first: 1, step: 1, count: 1 });
+  });
+});
+
+describe('marksOf', () => {
+  it('writes the numbers along the axes, never the corner', () => {
+    expect(texts(plot())).toEqual(['−5', '5', '−1.0', '−0.5', '0.5', '1.0']);
+    expect(marksOf(plot(), 320, 220, true)[3]?.text).toBe('−0,5');
+  });
+
+  it('writes the units at the ends', () => {
+    expect(texts(plot({ xTitle: 's', yTitle: 'm' })).slice(-2)).toEqual(['s', 'm']);
+  });
+
+  it('keeps every number inside, the axes out of the view too', () => {
+    for (const y of [[5, 9] as const, [-9, -5] as const, [0, 4] as const]) {
+      for (const mark of marksOf(plot({ x: [3, 8], y }), 320, 220)) {
+        expect(mark.x).toBeGreaterThan(0);
+        expect(mark.y).toBeGreaterThan(4);
+        expect(mark.y).toBeLessThan(216);
+      }
+    }
+  });
+
+  it('writes none in a small block', () => {
+    expect(texts(plot(), 100, 60)).toEqual([]);
+  });
+
+  it('writes the very large and the very small by their powers', () => {
+    expect(texts(plot({ y: [0, 4e7] }))).toContain('2e7');
+  });
+});
+
+describe("the curves' names and the marks", () => {
+  const down = [Float32Array.of(0, 1, 1, 0)];
+  const up = [Float32Array.of(0, 0, 1, 1)];
+  const two = plot({
+    curves: [down, up],
+    names: ['f', 'sin(x)'],
+    marks: [{ x: 0, y: 0, curve: undefined }],
+  });
+  const labels = marksOf(two, 320, 220, false).slice(-3);
+
+  it('writes a value beside its mark, then each name, one over none other', () => {
+    expect(labels.map(({ text }) => text)).toEqual(['(0, 0)', 'f', 'sin(x)']);
+    expect(labels.map(({ curve }) => curve)).toEqual([undefined, 0, 1]);
+    const all = marksOf(two, 320, 220, false);
+
+    all.forEach((one, i) => {
+      for (const other of all.slice(i + 1)) {
+        const left = ({ text, x, anchor }: typeof one) => x - anchor * text.length * 6;
+        const apart =
+          Math.abs(one.y - other.y) >= 11 ||
+          left(one) + one.text.length * 6 <= left(other) ||
+          left(other) + other.text.length * 6 <= left(one);
+        expect(apart, `${one.text} and ${other.text}`).toBe(true);
+      }
+    });
+  });
+
+  it('puts a name beside its own curve, not on it', () => {
+    const name = labels[1];
+    const x = (name?.x ?? 0) / 320;
+    const far = Math.abs((name?.y ?? 0) - x * 220);
+    expect(far).toBeGreaterThan(6);
+    expect(far).toBeLessThan(40);
+  });
+
+  it('writes the values finer than the axes, with this PC its comma', () => {
+    const one = plot({ marks: [{ x: 1.41421, y: -0.3028, curve: 0 }] });
+    expect(texts(one).at(-1)).toBe('(1.41, −0.303)');
+    expect(marksOf(one, 320, 220, true).at(-1)?.text).toBe('(1,41; −0,303)');
+  });
+
+  it('draws a dot ringed in white, and no words in a small block', () => {
+    const all = segmentsOf(two, { x: 0, y: 0, width: 100, height: 60 });
+    const last = [...all.subarray(-2 * SEGMENT_FLOATS)];
+    expect(last.slice(0, 4)).toEqual([50, 30, 50, 30]);
+    expect(last[5]).toBe(0xffffff);
+    expect(texts(two, 100, 60)).toEqual([]);
+  });
+});
+
+describe('segmentsOf', () => {
+  const lines = (one: Plot, width: number, height: number): number[][] => {
+    const all = segmentsOf(one, { x: 10, y: 20, width, height });
+    return Array.from({ length: all.length / SEGMENT_FLOATS }, (_, i) => [
+      ...all.subarray(i * SEGMENT_FLOATS, (i + 1) * SEGMENT_FLOATS),
+    ]);
+  };
+
+  it('draws the curves last, upwards, from the area corner', () => {
+    const drawn = lines(plot(), 300, 200);
+    expect(drawn.at(-2)).toEqual([10, 220, 160, 20, 2.75, CURVE_COLORS[0]]);
+    expect(drawn.at(-1)).toEqual([160, 20, 310, 220, 2.75, CURVE_COLORS[0]]);
+  });
+
+  it('leaves the squares out of a tiny block', () => {
+    // The two axes and the curve's two segments
+    expect(lines(plot(), 60, 40)).toHaveLength(4);
+    expect(lines(plot(), 300, 200).length).toBeGreaterThan(20);
+  });
+
+  it('gives each curve its colour', () => {
+    const one = [Float32Array.of(0, 0, 1, 1)];
+    const colors = lines(plot({ curves: [one, one, one] }), 60, 40).map((line) => line[5]);
+    expect(colors.slice(-3)).toEqual(CURVE_COLORS.slice(0, 3));
+  });
+});
+
+describe("a block's plot", () => {
+  const text = `\u{E001}Wave\n\u{E008}${WRITTEN}`;
+
+  it('is read from its text, once', () => {
+    expect(plotIn('Wave')).toBeUndefined();
+    expect(plotIn(text)?.x).toEqual([-10, 10]);
+    expect(plotIn(text)).toBe(plotIn(text));
+  });
+
+  it('fills its block, under its title', () => {
+    const bare = plotAreaOf(`\u{E008}${WRITTEN}`, 300, 200, 16, BOX, 1);
+    expect(bare).toEqual({ x: 1, y: 1, width: 298, height: 198 });
+    const titled = plotAreaOf(text, 300, 200, 16, BOX, 1);
+    expect(titled).toEqual({ x: 1, y: 32, width: 298, height: 167 });
+  });
+
+  it('has its title and its numbers laid out over the whole block', () => {
+    const layout = layoutText(text, 1, 320, 220, (one) => one.length / 2, 0, 1, true);
+    expect(layout.rows?.map((row) => row.text)).toEqual(['Wave', '']);
+    expect(layout.blockHeight).toBeCloseTo(220);
+    expect(layout.rows?.[1]?.marks?.length).toBeGreaterThan(4);
+  });
+});

@@ -95,8 +95,8 @@ pub fn doubt(sheet: &Sheet, line: i64, tolerances: &HashMap<i64, f64>) -> Option
             Some(Doubt::Range { least, most })
         }
         Value::Test(_) => Some(test_doubt(&behind, line, &axes)),
-        // A list or a function has no one range to say
-        Value::List(_) | Value::Function(_) => None,
+        // A list, a function or a plot has no one range to say
+        Value::List(_) | Value::Function(_) | Value::Plot(_) => None,
     }
 }
 

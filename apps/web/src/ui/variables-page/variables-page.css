@@ -667,6 +667,91 @@
   overflow: hidden;
 }
 
+/* The shapes of a formula (docs/specs/plots-and-algebra.md, item 35) */
+.vp-palette {
+  inset: 0 auto auto 0;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(392px, calc(100vw - 16px));
+  margin: 0;
+  padding: 3px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+  box-shadow: var(--shadow-bar);
+  font: 400 13px / 20px var(--font-ui);
+  overflow: hidden;
+}
+
+/* Over the field, its tabs stay beside it: they do not move from under the pointer as one opens */
+.vp-palette[data-side='above']:popover-open {
+  display: flex;
+  flex-direction: column-reverse;
+}
+
+.vp-palette[data-side='above'] .vp-palette-tiles {
+  margin: 0 0 3px;
+  padding: 0 0 3px;
+  border-top: 0;
+  border-bottom: 1px solid var(--color-line);
+}
+
+.vp-palette button {
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.vp-palette button:hover {
+  background: var(--color-hover, rgb(0 0 0 / 4%));
+}
+
+.vp-palette-tabs {
+  display: flex;
+  gap: 2px;
+}
+
+.vp-palette-tabs button {
+  height: 24px;
+  padding: 0 8px;
+  color: var(--color-muted);
+  font-size: 12px;
+}
+
+.vp-palette-tabs button[aria-expanded='true'] {
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+
+.vp-palette-tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin-top: 3px;
+  padding-top: 3px;
+  border-top: 1px solid var(--color-line);
+}
+
+.vp-palette-tiles button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  min-height: 34px;
+  padding: 2px 7px;
+}
+
+.vp-palette-tiles button[data-letter] {
+  font:
+    400 17px / 20px 'Cambria Math',
+    Cambria,
+    serif;
+}
+
 /* Eight rows of 28 px, the others scrolled to */
 .vp-proposals ul {
   max-height: 224px;

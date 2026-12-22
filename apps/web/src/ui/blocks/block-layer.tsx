@@ -222,9 +222,10 @@ export function BlockLayer({ engine, hidden, page, pages }: BlockLayerProps): Re
           element.style.minHeight = among ? '' : `${String(down)}px`;
           element.style.transform = `translate(${String(left)}px, ${String(top)}px)`;
         } else if (element.dataset['place'] !== undefined) {
-          // Over the box at its left, or under it across its width
+          // Over the box at its left, or under it: the slider across its width, the next steps in their own
           const over = element.dataset['place'] === 'title';
-          const wide = Math.max(across, SLIDER_PX);
+          const next = element.dataset['place'] === 'next';
+          const wide = next ? element.offsetWidth : Math.max(across, SLIDER_PX);
           const middle = corner.x + across / 2;
           const left = Math.max(
             EDGE_PX,
@@ -235,7 +236,7 @@ export function BlockLayer({ engine, hidden, page, pages }: BlockLayerProps): Re
           const top = over
             ? corner.y - element.offsetHeight - BESIDE_PX
             : corner.y + down + UNDER_PX;
-          element.style.width = over ? '' : `${String(wide)}px`;
+          element.style.width = over || next ? '' : `${String(wide)}px`;
           element.style.transform = `translate(${String(left)}px, ${String(top)}px)`;
         } else {
           const turned = fields.angle ? ` rotate(${String(fields.angle)}turn)` : '';
@@ -275,7 +276,14 @@ export function BlockLayer({ engine, hidden, page, pages }: BlockLayerProps): Re
           )}
         </div>
       ))}
-      {chosen !== undefined && <SelectedBox key={chosen} desk={blocks} brick={chosen} />}
+      {chosen !== undefined && (
+        <SelectedBox
+          key={chosen}
+          desk={blocks}
+          brick={chosen}
+          namesHere={() => namesOn(page, lines, pages, sections)}
+        />
+      )}
       {draft && (
         <div key={draft.key} className="block-editor" data-brick={draft.key} data-editor="">
           {draft.copy ? (
@@ -908,6 +916,7 @@ function BlockEditor({
             }),
           )}
           drawn={formula && !bare ? tried.result : undefined}
+          palette="above"
           result={now ? result : undefined}
           onSettled={setSettled}
           onChange={(value) => {

@@ -274,20 +274,28 @@ export function overOrUnder(
   return best?.at;
 }
 
+// What a value is missing between: a sign or a bracket that waits for one, and one that ends it
+const WAITS = /(?:[([;/^*·×+\-−=<>≤≥≠]|\.\.)\s*$/u;
+const ENDS = /^(?:$|[)\];/^*·×]|\.\.)/u;
+
 /**
  * besideHole
  *
- * Args:    typed, spots, caret: as for caretPlace; back: Shift+Tab
- * Returns: where the next empty box is, or the one before; undefined for none that way
+ * Args:    typed: what is; caret: where the caret is; back: Shift+Tab
+ * Returns: where the next empty box is, or the one before; undefined for none that way. Read from the text, not from its
+ *          drawing: Tab pressed at once after a letter comes before the drawing of it
  */
-export function besideHole(
-  typed: string,
-  spots: readonly Spot[],
-  caret: number,
-  back: boolean,
-): number | undefined {
-  const holes = holesOf(typed, spots);
-  return back ? holes.findLast((at) => at < caret) : holes.find((at) => at > caret);
+export function besideHole(typed: string, caret: number, back: boolean): number | undefined {
+  const text = masked(typed);
+  const step = back ? -1 : 1;
+
+  for (let at = caret + step; at >= 0 && at <= text.length; at += step) {
+    if (ENDS.test(text.slice(at)) && WAITS.test(text.slice(0, at))) {
+      return at;
+    }
+  }
+
+  return undefined;
 }
 
 /**

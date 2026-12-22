@@ -523,12 +523,12 @@ impl Engine {
             .filter(|(_, title)| title.is_empty())
             .map(|(id, _)| *id)
             .collect();
-        // The lines that are functions, f(x) = x^2, which a bracket right after calls
+        // The lines that are functions, f(x) = x^2 or g = f', which a bracket right after calls
         let functions: HashSet<i64> = rows
             .iter()
             .filter(|row| {
                 row.5.as_deref().is_some_and(|stored| {
-                    stored.contains("->")
+                    (stored.contains("->") || stored.trim_end().ends_with(['\'', '′', '″']))
                         && (lambda_head(stored)
                             || Formula::read(stored).is_ok_and(|formula| formula.is_function()))
                 })
@@ -928,6 +928,16 @@ impl Engine {
                             },
                             "tests": list.tests,
                         });
+                    }
+                    Worth::Plot(plot) => {
+                        value["plot"] = json!(crate::formulas_set::plot_text(plot, &|id| {
+                            let title = self.title(id);
+                            if title.is_empty() {
+                                self.name(id)
+                            } else {
+                                title
+                            }
+                        }));
                     }
                     Worth::Function(function) => {
                         value["function"] = json!({

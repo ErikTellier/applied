@@ -1,12 +1,14 @@
 // What stands beside a box selected alone (docs/specs/formulas-for-people.md, items 47 and 50): "+ Title" over one
 // that has none, where its title is typed at once, and under a value the slider that everything reading it
-// follows as it is dragged. Placed by the layer (block-layer.tsx), in the board's own pixels.
+// follows as it is dragged; under a list or a function, what can be done next (docs/specs/plots-and-algebra.md,
+// item 37). Placed by the layer (block-layer.tsx), in the board's own pixels.
 import { useRef, useState, useSyncExternalStore, type ReactElement } from 'react';
 import { withLocal, withPoints } from '../../api/typed-numbers.js';
 import type { Variable } from '../../api/variables.js';
 import type { BlockDesk } from '../../board/blocks.js';
 import { trialsOf } from '../../board/block-trials.js';
 import { entitle } from '../../board/box-titles.js';
+import { nextSteps, takeStep } from '../../board/next-steps.js';
 import { sliderEnds, steady, stepOf, type SliderEnds } from '../../board/slider-ends.js';
 import { boardVariables } from '../../board/variables.js';
 
@@ -15,16 +17,27 @@ const subscribeLines = (listener: () => void): (() => void) => boardVariables.su
 /**
  * SelectedBox
  *
- * Args:    desk: the board's blocks; brick: the key of the box selected alone
- * Returns: its "+ Title" and its slider, those it has
+ * Args:    desk: the board's blocks; brick: the key of the box selected alone; namesHere: the names a formula may read
+ *          on this page, asked for at a press only
+ * Returns: its "+ Title", its slider and its next steps, those it has
  */
-export function SelectedBox({ desk, brick }: { desk: BlockDesk; brick: string }): ReactElement {
+export function SelectedBox({
+  desk,
+  brick,
+  namesHere,
+}: {
+  desk: BlockDesk;
+  brick: string;
+  namesHere: () => ReadonlyMap<string, Variable>;
+}): ReactElement {
   useSyncExternalStore(subscribeLines, () => boardVariables.all());
   const line = desk.of(brick)?.line;
   const given =
     line?.kind === 'number' && line.formula === undefined && line.number !== undefined
       ? line
       : undefined;
+
+  const steps = nextSteps(line);
 
   return (
     <>
@@ -36,6 +49,24 @@ export function SelectedBox({ desk, brick }: { desk: BlockDesk; brick: string })
       {given && (
         <div className="block-beside" data-brick={brick} data-place="slider">
           <ValueSlider key={given.id} desk={desk} line={given} />
+        </div>
+      )}
+      {steps.length > 0 && (
+        <div className="block-beside" data-brick={brick} data-place="next">
+          <div className="block-next" role="toolbar" aria-label="Next steps">
+            {steps.map((step) => (
+              <button
+                key={step.label}
+                type="button"
+                title={step.note}
+                onClick={() => {
+                  takeStep(desk, brick, step, namesHere());
+                }}
+              >
+                {step.label}
+              </button>
+            ))}
+          </div>
         </div>
       )}
     </>

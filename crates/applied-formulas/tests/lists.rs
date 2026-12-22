@@ -363,3 +363,132 @@ fn a_head_f_of_x_names_a_function_but_a_sign_does_not() {
     assert_eq!(Formula::head("f (x)"), None);
     assert_eq!(Formula::head("f(2)"), None);
 }
+
+// A plot's axes, and how many stretches each of its curves has
+fn plotted(lines: &[(&str, &str)]) -> (f64, f64, String, String, Vec<usize>) {
+    let mut book = Book::new();
+    let mut id = 0;
+
+    for (name, text) in lines {
+        id = book.formula("Page", name, text);
+    }
+
+    book.run();
+
+    match book.sheet.outcome(id) {
+        Some(Ok(Value::Plot(plot))) => (
+            plot.x.from,
+            plot.x.to,
+            plot.x.unit.clone(),
+            plot.y.unit.clone(),
+            plot.curves.iter().map(Vec::len).collect(),
+        ),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_plot_draws_a_formula_or_a_function() {
+    let none = String::new;
+    assert_eq!(
+        plotted(&[("P", "plot(sin(x))")]),
+        (-10.0, 10.0, none(), none(), vec![1])
+    );
+    assert_eq!(
+        plotted(&[("P", "plot(sin(t), cos(t), t = 0..5)")]),
+        (0.0, 5.0, none(), none(), vec![1, 1])
+    );
+    // A line named x is not read: the letter is the plot's own
+    assert_eq!(
+        plotted(&[("x", "3"), ("a", "2"), ("P", "plot(a / x)")]).4,
+        [2]
+    );
+    let f = ("f", "x -> x^2");
+    assert_eq!(plotted(&[f, ("P", "plot(f)")]).4, [1]);
+    assert_eq!(plotted(&[f, ("P", "plot(f, f', x = 0..5)")]).4, [1, 1]);
+    assert_eq!(plotted(&[f, ("P", "plot(f(x) + 1)")]).4, [1]);
+}
+
+#[test]
+fn a_plot_knows_its_units() {
+    let (from, to, x, y, _) = plotted(&[
+        ("F", "t -> 3 m * t / (1 s)"),
+        ("P", "plot(F, t = 0 s..40 s)"),
+    ]);
+    assert_eq!((from, to, x.as_str(), y.as_str()), (0.0, 40.0, "s", "m"));
+}
+
+#[test]
+fn a_plot_marks_what_it_is_asked() {
+    let marks = |text: &str| {
+        let mut book = Book::new();
+        let id = book.formula("Page", "P", text);
+        book.run();
+
+        match book.sheet.outcome(id) {
+            Some(Ok(Value::Plot(plot))) => plot
+                .marks
+                .iter()
+                .map(|mark| {
+                    let near = |value: f64| (value * 1e4).round() / 1e4 + 0.0;
+                    (near(mark.x), near(mark.y), mark.curve)
+                })
+                .collect::<Vec<_>>(),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(marks("plot(x^2 - 2, x = -3..3)"), []);
+    assert_eq!(
+        marks("plot(x^2 - 3, roots, extrema, x = -3..3)"),
+        [
+            (-1.7321, 0.0, Some(0)),
+            (1.7321, 0.0, Some(0)),
+            (0.0, -3.0, Some(0))
+        ]
+    );
+    assert_eq!(
+        marks("plot(x^2 - 2, 1 - x, intersections, x = -3..3)"),
+        [(-2.3028, 3.3028, None), (1.3028, -0.3028, None)]
+    );
+    // In the axes' units
+    assert_eq!(
+        marks("plot(t - 5 min, roots, t = 0 min..20 min)"),
+        [(5.0, 0.0, Some(0))]
+    );
+}
+
+#[test]
+fn a_plot_says_why_it_cannot() {
+    for (text, why) in [
+        ("plot(3)", "function of one letter"),
+        ("plot(roots)", "function of one letter"),
+        ("plot(sin(x), intersections)", "two curves"),
+        ("plot(x, x = 5..1)", "smaller to the larger"),
+        ("plot(sqrt(-1 - x^2))", ""),
+        ("plot(x * 1 m, x * 1 s, x = 0..1)", ""),
+        ("plot(sin(x)) + 1", "not a number"),
+    ] {
+        let said = calc(text);
+        assert!(said.contains(why) && said != "Plot", "{text}: {said}");
+    }
+}
+
+#[test]
+fn a_plot_is_written_as_it_was_typed() {
+    for text in [
+        "plot(sin(x))",
+        "plot(sin(t), cos(t), t = 0..5)",
+        "plot(v -> v^2)",
+        "plot(sin(x), roots, extrema)",
+        "plot(x^2, x = -1..1)",
+    ] {
+        let formula = Formula::read(text).expect(text);
+        let again = formula.written(&applied_formulas::Spelling {
+            line: &|_| String::new(),
+            group: &|_| String::new(),
+            typed: false,
+        });
+        assert_eq!(Formula::read(&again).expect(&again), formula, "{again}");
+        assert!(!text.contains("sin") || !again.contains("->"), "{again}");
+    }
+}

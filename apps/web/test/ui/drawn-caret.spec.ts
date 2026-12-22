@@ -109,9 +109,19 @@ describe('Tab', () => {
     const both: Spot[] = [...OVER_NOTHING, [1.5, -0.5, 0.58, 0.5, 12, 12]];
     const text = '= 1/ + sqrt()';
     expect(holesOf(text, both)).toEqual([4, 12]);
-    expect(besideHole(text, both, 4, false)).toBe(12);
-    expect(besideHole(text, both, 12, true)).toBe(4);
-    expect(besideHole(text, both, 12, false)).toBeUndefined();
+    expect(besideHole('= 1/() + sqrt()', 5, false)).toBe(14);
+    expect(besideHole('= 1/() + sqrt()', 14, true)).toBe(5);
+    expect(besideHole('= 1/() + sqrt()', 14, false)).toBeUndefined();
+  });
+
+  it('finds the boxes of the bounds and of the values, in the text as it is now', () => {
+    expect(besideHole('= sum(k; k = ..)', 7, false)).toBe(13);
+    expect(besideHole('= sum(k; k = 1..)', 14, false)).toBe(16);
+    expect(besideHole('= if(; ; )', 5, false)).toBe(7);
+    expect(besideHole('= (1)/()', 4, false)).toBe(7);
+    // Nothing is missing in these
+    expect(besideHole('= (-2)*3 + n!', 0, false)).toBeUndefined();
+    expect(besideHole('= [1..10]', 0, false)).toBeUndefined();
   });
 
   it('goes out of brackets that hold something', () => {

@@ -31,12 +31,14 @@ import {
   shapeKey,
   stepIn,
 } from './drawn-caret.js';
+import { expectsValue } from './expects.js';
+import { Palette } from './palette.js';
 import { SetView, type TypedIn } from './set-formula.js';
+import { placeShape, shapeFor, type Shape } from './shapes.js';
 import { SignDrawing } from './sign-drawing.js';
 import {
   applyProposal,
   callAt,
-  expectsValue,
   inSquare,
   proposals,
   used,
@@ -88,7 +90,8 @@ export interface FieldHandle {
  * underlined; onSettled: told when a fault may be said, 1 s after the last key with the list closed, and
  * when it may not any more; handleRef: given what a press outside does in the field, while it has the
  * keyboard; onPoint: an arrow key pressed where a value is expected, given its way and whether it goes on from
- * the last one pointed at: what to write, undefined for nothing that way.
+ * the last one pointed at: what to write, undefined for nothing that way; palette: where the shapes of a formula are
+ * shown, none when left out.
  */
 export interface FormulaFieldProps {
   value: string;
@@ -108,6 +111,7 @@ export interface FormulaFieldProps {
   onSettled?: (settled: boolean) => void;
   handleRef?: RefObject<FieldHandle | undefined>;
   onPoint?: (way: Way, on: boolean) => string | undefined;
+  palette?: 'above' | 'below' | undefined;
 }
 
 // How long after the last key a fault is said
@@ -156,6 +160,7 @@ export function FormulaField({
   onSettled,
   handleRef,
   onPoint,
+  palette,
 }: FormulaFieldProps): ReactElement {
   const input = useRef<HTMLInputElement>(null);
   const under = useRef<HTMLSpanElement>(null);
@@ -257,6 +262,13 @@ export function FormulaField({
   };
 
   const take = (row: Row): void => {
+    if (row.shape) {
+      const shape = shapeFor(value, shown.start, shown.end, row.shape);
+      used(row.name);
+      put(shape.start, shape.end, shape.text, shape.caret);
+      return;
+    }
+
     const next = applyProposal(value, shown, row);
     const name = next.text.slice(shown.start, next.text.length - (value.length - shown.end));
     // Its bracket closed too, so that the drawing shows the box to fill
@@ -275,6 +287,14 @@ export function FormulaField({
     }
 
     put(shown.start, shown.end, taken, next.caret);
+  };
+
+  const takeShape = (shape: Shape): void => {
+    const field = input.current;
+    const from = field?.selectionStart ?? value.length;
+    const next = placeShape(value, from, field?.selectionEnd ?? from, shape);
+    points.current = true;
+    put(next.start, next.end, next.text, next.caret);
   };
 
   // The last one put, while nothing was typed nor moved since
@@ -480,6 +500,20 @@ export function FormulaField({
       return;
     }
 
+    // Typed in shapes: from one empty box to the next, past what is only proposed for this one
+    const boxes = formula && !asText && palette !== undefined && value.includes('=');
+
+    if (event.key === 'Tab' && boxes && from !== null && chosen === undefined) {
+      const empty = shown.start === shown.end;
+      const next = event.shiftKey || empty ? besideHole(value, from, event.shiftKey) : undefined;
+
+      if (next !== undefined) {
+        event.preventDefault();
+        moveTo(next);
+        return;
+      }
+    }
+
     const row = rows[at];
 
     if (
@@ -491,11 +525,9 @@ export function FormulaField({
       return;
     }
 
-    // From one empty box to the next, then out of the brackets
-    if (event.key === 'Tab' && inDrawing && from !== null) {
-      const next =
-        besideHole(value, spots, from, event.shiftKey) ??
-        (event.shiftKey ? undefined : outOf(value, from));
+    // To the next box after a word too, then out of the brackets
+    if (event.key === 'Tab' && !event.shiftKey && boxes && from !== null) {
+      const next = besideHole(value, from, false) ?? outOf(value, from);
 
       if (next !== undefined) {
         event.preventDefault();
@@ -713,6 +745,9 @@ export function FormulaField({
           Text
         </button>
       )}
+      {palette && formula && focused && value.includes('=') && (
+        <Palette side={palette} onTake={takeShape} />
+      )}
       {(rows.length > 0 || inside) && (
         <FieldList
           id={list}
@@ -836,7 +871,12 @@ function FieldList({
           (drawn
             ? drawn.getBoundingClientRect().left
             : line.left + Math.min(letterAt(input, from), line.width)) - EDGE_PX;
-        const below = card.bottom + GAP_PX;
+        // Under the palette when it is there too
+        const shapes = input
+          .closest('.vp-field')
+          ?.querySelector('.vp-palette[data-side="below"]')
+          ?.getBoundingClientRect();
+        const below = Math.max(card.bottom, shapes?.bottom ?? 0) + GAP_PX;
         const above = card.top - GAP_PX - height;
         const fits = below + height <= window.innerHeight - EDGE_PX || above < EDGE_PX;
         const top = fits ? Math.min(below, window.innerHeight - EDGE_PX - height) : above;

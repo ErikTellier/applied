@@ -55,6 +55,11 @@
       "types": "./dist/board.set-formula.d.ts",
       "default": "./dist/board.set-formula.js"
     },
+    "./plot": {
+      "@applied/source": "./src/board.plot.ts",
+      "types": "./dist/board.plot.d.ts",
+      "default": "./dist/board.plot.js"
+    },
     "./style-more": {
       "@applied/source": "./src/board.style-more.ts",
       "types": "./dist/board.style-more.d.ts",

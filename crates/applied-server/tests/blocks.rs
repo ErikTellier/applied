@@ -6,7 +6,7 @@ use crate::common;
 
 use std::sync::Arc;
 
-use applied_contracts::rich_text::{parse_lines, untoned};
+use applied_contracts::rich_text::{LINE_NAME, LINE_PLOT, parse_lines, untoned};
 use applied_server::http::App;
 use axum::http::StatusCode;
 use common::{TempBoard, describe, plain, request, send_json, serve};
@@ -541,5 +541,95 @@ fn a_name_typed_before_the_formula_names_the_block() {
         .await
         .json();
         assert_eq!(tried["results"]["-1"]["at"], json!([10, 11]));
+    });
+}
+
+// A block's lines' kinds, and its sides
+fn plot_of(board: &TempBoard, brick: i64) -> (Vec<u8>, f64, f64) {
+    board
+        .connect()
+        .query_row(
+            "SELECT text, width, height FROM brick WHERE id = ?1",
+            [brick],
+            |row| {
+                let text: String = row.get(0)?;
+                let kinds = parse_lines(&text).iter().map(|line| line.kind).collect();
+                Ok((kinds, row.get(1)?, row.get(2)?))
+            },
+        )
+        .expect("the brick")
+}
+
+#[test]
+fn a_block_that_plots_is_its_curve_large_enough_to_be_read() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let ids = bricks(&app, 1).await;
+        let answer = set(
+            &app,
+            json!([{ "brick": ids[0], "input": "= plot(sin(x))" }]),
+        )
+        .await;
+        let result = &line(&answer, "Block 1")["result"];
+        assert!(
+            result["plot"].as_str().is_some_and(|plot| plot.len() > 100),
+            "{result}"
+        );
+        // The curve alone: its formula is not written over it
+        assert_eq!(plot_of(&board, ids[0]), (vec![LINE_PLOT], 320.0, 220.0));
+
+        set(&app, json!([{ "brick": ids[0], "name": "Wave" }])).await;
+        assert_eq!(plot_of(&board, ids[0]).0, [LINE_NAME, LINE_PLOT]);
+
+        // Made smaller by hand, it stays so when its formula changes
+        let id = ids[0];
+        change(
+            &app,
+            json!([{ "op": "update", "id": id, "fields": { "width": 200, "height": 120 } }]),
+            json!({}),
+        )
+        .await;
+        set(
+            &app,
+            json!([{ "brick": id, "input": "= plot(cos(x), x = 0..5)" }]),
+        )
+        .await;
+        assert_eq!(
+            plot_of(&board, id),
+            (vec![LINE_NAME, LINE_PLOT], 200.0, 120.0)
+        );
+    });
+}
+
+#[test]
+fn a_plot_names_its_curves_and_titles_its_axes() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let ids = bricks(&app, 3).await;
+        let answer = set(
+            &app,
+            json!([
+                { "brick": ids[0], "input": "= t -> 3 m * t / (1 s)", "name": "Way" },
+                { "brick": ids[1], "input": "= plot(Way, t = 0 s..5 s)" },
+                { "brick": ids[2], "input": "= plot(Way(1 s * x) / (1 m), 3 * x^2 - 1)" },
+            ]),
+        )
+        .await;
+        let plot = |name: &str| {
+            line(&answer, name)["result"]["plot"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{answer}"))
+                .to_owned()
+        };
+        // A function alone is its axis's title, and has no name beside it
+        let alone = plot("Block 1");
+        assert!(alone.contains("t (s)\u{E032}Way (m)\u{E030}"), "{alone}");
+        assert!(!alone.contains('\u{E033}'));
+        // Several have each their own, and "x" is not said
+        let two = plot("Block 2");
+        assert!(two.contains("\u{E033}Way(1 s·x) / 1 m\u{E030}"), "{two}");
+        assert!(two.ends_with("\u{E033}3x² - 1"), "{two}");
     });
 }

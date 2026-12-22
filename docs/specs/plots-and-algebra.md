@@ -8,7 +8,9 @@
   them, with simplicity and the engine held as criteria of every step.
 - **Design:** the formula editor, https://claude.ai/artifact/JRhrBpFYvaGNyCD45sZSej: proposals B (typed inside
   the formula), C (found by its name) and D (the answer offers the next step), chosen together on 2026-12-21;
-  A's line stays as the formula's text. The plots' look is still to be drawn (open question 8).
+  A's line stays as the formula's text. The plots' look was drawn on
+  2026-12-22 in three styles, https://claude.ai/artifact/KXDZNsa39Uv6sGN1aZqVWd: C, the squared paper, was chosen
+  the same day (item 15b).
 
 ## Objective
 
@@ -94,7 +96,8 @@ previews and stay fluid among a million bricks.
    - `bars(labels, values)`, `histogram(values, bins)`, `boxplot(list, list, …)`, `pie(labels, values)`;
    - `plot3d(f(x, y), x = a..b, y = c..d)` and `plot3d((x(u,v), y(u,v), z(u,v)), u = …, v = …)`.
 9. **Pieces add up:** `plot(f, points(Data), line(Fit))` lays them on the same axes. A piece's options are
-   written after it: `plot(f, colour = red, dashed)`. The colours come from the page's palette, ink first.
+   written after it: `plot(f, colour = red, dashed)`. The colours come from the page's palette, in this order: blue, orange,
+   green, violet; each curve also bears its name, as colour alone is not told by everyone.
 10. **The range may be left out:** `plot(sin(x))` chooses one (`-10..10`, or what fits the curve's features:
     roots, extrema, poles), and says so in the axis.
 11. **Axes know their units:** a curve of `F(v)` over `v = 0..40 m/s` has its axes titled "v (m/s)" and
@@ -110,6 +113,16 @@ previews and stay fluid among a million bricks.
     the block. "Reset the view" gives back the formula's range. A 3D plot entered turns under a drag.
 15. **A plot zoomed out** follows the board's rule for texts: drawn sharply near, simplified further (fewer
     points, no labels), a tile of colour in the preview, never blank.
+
+    **15b. The look: squared paper.** The same for every plot, whatever it holds:
+    - the squares fill the block to its edge, under its outline: a line at each number, lighter ones between;
+    - the axes cross at zero, in ink, or stand at the first value when zero is out of the range, with their numbers
+      along them; the axes' titles are written only when they have a unit or a name;
+    - curves are thick (2.75 px) and run to the block's edge, their names beside them, set as in a formula;
+    - bars are filled with the first colour, lightly see-through; a mean or a limit is a dashed line in ink with its
+      name and value; a mark is a dot ringed in white with its value;
+    - a surface keeps its floor without squares, coloured from light to dark blue by its height;
+    - made smaller, a plot loses its numbers first, then its squares, and its curve last.
 
 ### Statistics
 
@@ -346,9 +359,7 @@ Each has a recommended answer, taken unless the user says otherwise.
 6. **Complex numbers and matrices in this spec** (step 9), or a spec of their own? **Recommended:** step 9
    here for complex numbers, a spec of its own for matrices and linear algebra, which also serve the CAD.
 7. **The sample standard deviation** (n − 1) as `stdev`, as Excel's `STDEV`? **Recommended:** yes.
-8. **Design:** the plot's look (axes, grid, legend, colours, the entered state, the slider lines) is drawn
-   as artboards in the P1 design before step 3. **Recommended:** yes, before step 3 only; steps 1 and 2 show lists
-   and functions in the existing block.
+8. **Design:** the plot's look, drawn before step 3. **Settled on 2026-12-22:** squared paper (item 15b).
 
 ## Validation
 
@@ -392,7 +403,7 @@ Built as written, with these differences:
 
 ### Step 2: the editor, first piece (typed inside the formula)
 
-Items 34, 38 and 39. The palette, the search by name and the next steps come in the next pieces.
+Items 34, 38 and 39. The next steps are the fourth piece.
 
 - **The line stays the model (item 34):** the field is still the line of text, unseen over the drawing, so the
   undo, the clipboard, the pointing at blocks and a formula typed in one go work as before. The caret, the
@@ -404,3 +415,85 @@ Items 34, 38 and 39. The palette, the search by name and the next steps come in 
 - **"Show as text" (item 38)** is a button in the field, beside the drawing, not in the inspector: it is where
   the eyes are. Ctrl+Shift+E does the same, and the choice is remembered on the computer.
 - **An empty box is said by what it is** ("Denominator, empty") in the field's description (item 39).
+
+### Step 2: the editor, second piece (the palette)
+
+Item 35, over a block's field and under a variables page's one, where the lines above are often pointed at.
+
+- **Tabs:** Basics, Calculus, Statistics and Greek. Plots and Matrices come with the steps that build them: no
+  shape is offered that the engine does not know, which a unit test checks against its list of functions.
+- **Folded at first,** to its line of tabs, as it lies over the board, whose blocks are pressed to be read. A press
+  on a tab opens it, another folds it, and the one left open is remembered on the computer.
+- **What is selected goes in the shape's first box,** and the caret in the next. Tab goes from box to box before it
+  takes a name that is only proposed for an empty one.
+- **By the mouse only:** the keyboard stays in the field, where the same shapes are typed, and found by their name
+  with the next piece.
+- **The table of the shapes** (`shapes.ts`) is the page's, not the engine's; the search by name reads the same.
+
+### Step 2: the editor, third piece (found by its name)
+
+Item 36, in every field where a formula is typed.
+
+- **In the names' list:** the page's names first, then the functions, the shapes, each drawn, and the other pages'
+  names. The word that found one is said before what it is ("aire: Integral, with its bounds").
+- **In English and French, with or without accents,** by several words too ("standard dev", "racine carrée"). From
+  two letters; one alone finds names only, as it is most often a letter of the formula.
+- **The functions of step 1** (`stdev`, `quantile`, `weighted mean`, …) are in the list, with their values said in turn.
+- **The example** is the shape's drawing, with its empty boxes; a function has its values said once taken.
+- **Words are kept beside the functions** (`proposals.ts`) and the shapes (`shapes.ts`), not in the engine: `area` finds
+  the integral, and is not read in a formula. The plot with its area comes with the plots.
+- **The letter of a range** (`x` in `int(x; x = 0..1)`) is left as it is: no name is proposed in its place.
+
+### Step 2: the editor, fourth piece (the next steps)
+
+Item 37, under a block selected alone, for what the engine calculates today.
+
+- **A list gives** Mean, Sum, Median and Standard deviation (from two values); **a function of one letter** Derive (four
+  times at most) and Table of values, `f([0..5])`, whose ends are changed in its formula. A number, a test, a fault or
+  a formula only written gives none.
+- **Plot, Histogram, Box plot, Sort, Integrate, Roots, Series, Solve, Simplify, Expand and Factor** come with the steps
+  that build them: no button is there that would do nothing.
+- **A press makes a block at the right,** where the quick connect would, joined by an arrow and selected, with a formula
+  that reads the first by its name. The view moves when the block would be out of sight. One Ctrl+Z takes it all back.
+- **A line that keeps a derivative** (`g = f'`) is now a function for the engine as well: `g(2)` calls it, where it
+  was read as a product.
+- **Chosen by the page** (`next-steps.ts`), not by the server: the result already says whether it is a list or a
+  function, so nothing more is sent.
+- **On whiteboards only:** a variables page has no arrows, and its lines are written one under the other.
+
+### Step 3, first piece: a curve in its block
+
+`= plot(sin(x))`, `= plot(f, f', x = 0..5)`: a rectangle, a note or another shape shows its curves on squared paper
+(items 6, 8, 10, 11 and 15b, for curves of one letter). The next step "Plot" is offered under a function.
+
+- **Sampling (`crates/applied-formulas/src/plot.rs`):** 512 even places first, then halved where the curve bends or
+  breaks, then only the points its shape needs, 2 000 at most: a sine is under 200 points. The number of points
+  does not follow the block's size, as was written: they are close enough (a three-thousandth of the
+  view) for a block that fills the screen, so resizing a block asks the server nothing.
+- **The view:** when a pole sends a few values far away, nineteen values in twenty are kept in sight.
+- **A budget of its own:** a plot has 400 000 steps besides its formula's, and counts for an eighth of those it spends.
+- **Sending (`plot.rs` and `board.plot.ts`):** the points are in the block's text, two characters each, a line of
+  its own kind, so undo, copies and chunks carry them with nothing new.
+- **Drawing (`board-plots.ts`):** squares, axes and curves are segments of one mesh a plot, drawn over the block's
+  body and under its text, kept while it is seen. The numbers are the texts', in both painters.
+- **Size:** a block that becomes a plot grows to 320 × 220 at least, once: a size given by hand after stays.
+- **The formula is never written over its plot** for now; the field and the inspector show it. The switch of item 7
+  does nothing on a plot yet.
+- **Not there yet:** sliders, entering a plot, the curve while the
+  formula is typed (the field says "Plot"), and the curves in the previews and thumbnails, which show an empty
+  block. The bench's figures for plots are not measured.
+
+### Step 3, second piece: names, titles and marks
+
+- **Each curve bears what was typed of it** (item 9), "sin(x)" or a line's title, after a dash of its colour: the words
+  stay in ink, not set as a formula, with whole powers raised and "3 * x" as "3x". Past 28 letters they are cut.
+- **A function drawn alone is its axis's title,** "F (N)" (item 11), and has no name beside it. The other axis is
+  titled by its letter, except an "x" without a unit.
+- **`plot(f, g, roots, extrema, intersections)`** (item 12): these three words are the plot's own, whatever lines the page
+  has. A curve that only touches zero has a root there; a pole, a step or an end is neither root nor extremum. A mark
+  is its curve's colour, or ink where two curves meet, with its two values. Only those in view are marked, 100 of a kind
+  on a curve at most.
+- **Where the words go (`plots.ts`):** eight places are tried around each mark, and around 24 places of each curve, for
+  the one that hides the least. A mark whose value would lie over other words keeps its dot alone.
+- **Later:** a press on a mark for its exact value comes with the algebra; reading a mark left without words comes with
+  entering a plot.

@@ -63,6 +63,7 @@ import { showsEffects } from './effect-kinds.js';
 import type { EffectsSource } from './effects.js';
 import { BoardIcons } from './board-icons.js';
 import { BoardImages } from './board-images.js';
+import { BoardPlots } from './board-plots.js';
 import { UploadsLayer } from './uploads-layer.js';
 import {
   createStrokeMesh,
@@ -261,6 +262,8 @@ export class BoardRenderer {
   private readonly strokesKit: StrokesKit;
   // The pictures (docs/specs/images.md), drawn over the bricks at their depths
   private readonly images: BoardImages;
+  // The blocks' plots (docs/specs/plots-and-algebra.md)
+  private readonly plots = new BoardPlots();
   private readonly icons: BoardIcons;
   /** The pictures being added: their waiting boxes, the drop outline, the messages. */
   readonly uploads: UploadsLayer;
@@ -755,6 +758,7 @@ export class BoardRenderer {
     this.frames.stop();
     this.images.destroy();
     this.icons.destroy();
+    this.plots.destroy();
     this.backdrop?.destroy();
     this.uploads.destroy();
     this.stage.destroy({ children: true, texture: true, textureSource: true });
@@ -801,6 +805,8 @@ export class BoardRenderer {
     this.squareLayer.addChild(this.styled.clear);
     this.icons.layer.zIndex = Number.MAX_SAFE_INTEGER;
     this.squareLayer.addChild(this.icons.layer);
+    this.plots.layer.zIndex = Number.MAX_SAFE_INTEGER;
+    this.squareLayer.addChild(this.plots.layer);
     // The softened bodies and the inner shadows over those, then the shadows after every box,
     // picture and icon: each falls on those under its brick
     const { bodies, shadows } = this.effectLayers;
@@ -1624,6 +1630,8 @@ export class BoardRenderer {
       this.gl.resolution,
     );
     this.placeAt(this.icons.layer, this.live.origin.x, this.live.origin.y, viewport, 1);
+    const plotDraws = this.plots.update(squares, this.live, rect);
+    this.placeAt(this.plots.layer, this.live.origin.x, this.live.origin.y, viewport, 1);
     this.stats.iconsDrawn = this.icons.drawn;
     this.stats.iconCells = this.icons.cells;
     const arrowsShown = this.drawArrows(viewport);
@@ -1742,6 +1750,7 @@ export class BoardRenderer {
         liveStrokesShown +
         imageDraws +
         iconDraws +
+        plotDraws +
         portalDraws +
         (liveShown ? 1 : 0) +
         (drawingShown ? 1 : 0) +

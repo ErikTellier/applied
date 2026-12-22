@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use crate::fault::Fault;
 use crate::parse::Node;
+use crate::plot::Plot;
 use crate::unit::{Dims, Held, PLAIN, Unit, natural};
 
 /// How close two numbers are when they are equal: a billionth.
@@ -189,6 +190,7 @@ pub enum Value {
     Test(Test),
     List(List),
     Function(Function),
+    Plot(Plot),
 }
 
 /// Shown
@@ -339,6 +341,7 @@ impl Value {
                     format!("Derivative{primes} of a function of {letters}")
                 }
             }
+            Value::Plot(_) => "Plot".to_owned(),
             Value::Test(Test { holds, over: None }) => {
                 (if *holds { "True" } else { "False" }).to_owned()
             }

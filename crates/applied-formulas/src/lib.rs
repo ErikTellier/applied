@@ -19,6 +19,7 @@ pub mod lex;
 pub mod names;
 mod paper;
 pub mod parse;
+pub mod plot;
 pub mod sheet;
 pub mod typed;
 pub mod unit;

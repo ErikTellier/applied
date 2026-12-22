@@ -20,7 +20,8 @@ use applied_contracts::brick::{
 use applied_contracts::change::{BoardChange, BrickPatch};
 use applied_contracts::look::NO_LOOK;
 use applied_contracts::rich_text::{
-    LINE_FORMULA, LINE_NAME, LINE_RESULT, LINE_SET, RUN_MARK, RichLine, SET_MARK, tone, write_lines,
+    LINE_FORMULA, LINE_NAME, LINE_PLOT, LINE_RESULT, LINE_SET, PLOT_MARK, RUN_MARK, RichLine,
+    SET_MARK, tone, write_lines,
 };
 use applied_formulas::parse::Ref;
 use applied_formulas::{Formula, Place};
@@ -225,6 +226,9 @@ pub struct Face {
     pub fill: u8,
 }
 
+/// The least sides a block takes when it becomes a plot.
+const PLOT_SIDES: (f64, f64) = (320.0, 220.0);
+
 /// face_of
 ///
 /// Args:    engine: the lines calculated; results: a trial's, by the lines' ids; result: the line's result
@@ -283,6 +287,23 @@ fn face_of_points(
 
     if named && (before.is_empty() || !formula_shown) {
         push(LINE_NAME, title.clone());
+    }
+
+    // A plot fills its block: its formula, which its curve says, is left to the field and the inspector
+    if let Some(plot) = result.get("plot").and_then(Value::as_str) {
+        if named && !before.is_empty() {
+            push(LINE_NAME, title);
+        }
+
+        lines.push(RichLine {
+            kind: LINE_PLOT,
+            set: plot.to_owned(),
+            ..RichLine::default()
+        });
+        return Face {
+            text: write_lines(&lines),
+            fill: PLAIN,
+        };
     }
 
     if formula_shown && let Some((set, typed)) = &formula {
@@ -792,6 +813,31 @@ fn fit(connection: &Connection, brick: i64) -> Result<(), DbError> {
     let height = text_height(&lettered, width)
         .unwrap_or(fields.height)
         .max(fields.height);
+
+    if width > fields.width || height > fields.height {
+        sized(connection, brick, Some(width), Some(height))?;
+    }
+
+    Ok(())
+}
+
+fn shows_plot(connection: &Connection, brick: i64) -> Result<bool, DbError> {
+    Ok(connection
+        .prepare_cached("SELECT text FROM brick WHERE id = ?1")?
+        .query_row([brick], |row| row.get::<_, String>(0))
+        .optional()?
+        .is_some_and(|text| text.contains(PLOT_MARK)))
+}
+
+// A block that has just become a plot, made large enough for its axes to be read
+fn unfold(connection: &Connection, brick: i64) -> Result<(), DbError> {
+    let Some(fields) = read_brick(connection, brick)? else {
+        return Ok(());
+    };
+    let (width, height) = (
+        fields.width.max(PLOT_SIDES.0),
+        fields.height.max(PLOT_SIDES.1),
+    );
 
     if width > fields.width || height > fields.height {
         sized(connection, brick, Some(width), Some(height))?;
@@ -1528,6 +1574,15 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
         }
     }
 
+    // Those that show a plot already: a person's own size stays
+    let mut plots = HashSet::new();
+
+    for brick in &grown {
+        if shows_plot(connection, *brick)? {
+            plots.insert(*brick);
+        }
+    }
+
     // Writes what each block shows too
     set_variables(connection, &json!({ "variables": lines }))
         .map_err(|error| refused(plain_words(&error.to_string())))?;
@@ -1537,6 +1592,10 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
 
     for brick in grown {
         fit(connection, brick)?;
+
+        if !plots.contains(&brick) && shows_plot(connection, brick)? {
+            unfold(connection, brick)?;
+        }
     }
 
     let mut missing = Vec::new();

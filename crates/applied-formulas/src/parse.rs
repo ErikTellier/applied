@@ -14,6 +14,7 @@ use std::sync::Arc;
 use crate::fault::{BAR_OPEN, ENDS_SOON, Fault, MAX_BRACKETS, MAX_CHARS};
 pub use crate::lex::Cmp;
 use crate::lex::{Token, is_unseen, token};
+use crate::plot::Marked;
 use crate::typed::{Called, Typing};
 use crate::unit::{Held, UnitFault, read_at, under_at};
 
@@ -101,6 +102,8 @@ pub enum Func {
     WeightedMean,
     /// The values given, made one list: values(Line A).
     Values,
+    /// plot(sin(x), x = 0..6): each curve a function, then the range when there is one, a Node::Span.
+    Plot,
 }
 
 // Each function's name and how many values it takes, at least and at most
@@ -132,6 +135,7 @@ const FUNCS: &[(&str, Func, usize, usize)] = &[
     ("sign", Func::Sign, 1, 1),
     ("iferror", Func::IfError, 2, 2),
     ("mode", Func::Mode, 1, usize::MAX),
+    ("plot", Func::Plot, 1, usize::MAX),
     ("range", Func::Spread, 1, usize::MAX),
     ("var", Func::Var, 1, usize::MAX),
     ("stdev", Func::Stdev, 1, usize::MAX),
@@ -356,9 +360,9 @@ impl Formula {
         }
     }
 
-    /// Whether it is a function, "x -> x^2", and not a value.
+    /// Whether it is a function, "x -> x^2" or the derivative of one, "f'", and not a value.
     pub fn is_function(&self) -> bool {
-        self.over.is_none() && matches!(self.root, Node::Lambda { .. })
+        self.over.is_none() && matches!(self.root, Node::Lambda { .. } | Node::Prime(..))
     }
 
     /// Whether it ends in true or false, and so is a test.
@@ -612,6 +616,28 @@ impl Formula {
     pub fn stored(&self) -> String {
         self.write(&|id| format!("{{{id}}}"))
     }
+}
+
+/// curve_text
+///
+/// Args:    source: a curve as a plot was given it; line: how a line is written by its id
+/// Returns: its formula, without its letter when it is a function written so: "sin(x)", "f"
+pub fn curve_text(source: &Node, line: &dyn Fn(i64) -> String) -> String {
+    let spelling = Writing {
+        as_is: &Spelling {
+            line,
+            group: &Group::stored,
+            typed: true,
+        },
+        leaves: None,
+    };
+    let mut out = String::new();
+    let body = match source {
+        Node::Lambda { body, .. } => body,
+        other => other,
+    };
+    write(body, &mut out, &spelling);
+    out
 }
 
 /// Spelling
@@ -1684,7 +1710,10 @@ impl Reader<'_> {
 
         if !matches!(self.peek(), (Token::Sign(')') | Token::End, _, _)) {
             loop {
-                if what == Called::Sum && args.len() == 1 && self.range_comes() {
+                if (what == Called::Sum && args.len() == 1
+                    || what == Called::Func(Func::Plot) && !args.is_empty())
+                    && self.range_comes()
+                {
                     range = Some(Box::new(self.range()?));
                     break;
                 }
@@ -1703,7 +1732,7 @@ impl Reader<'_> {
 
         // "sum(k, 1..3)": the letter of the range is missing
         if let (Token::Through, at, end) = self.peek()
-            && what == Called::Sum
+            && matches!(what, Called::Sum | Called::Func(Func::Plot))
         {
             return Err(unreadable(RANGE, at, end));
         }
@@ -1717,6 +1746,10 @@ impl Reader<'_> {
         }
 
         self.close(open)?;
+
+        if what == Called::Func(Func::Plot) && !args.is_empty() {
+            return Ok(plotted(args, range));
+        }
 
         let func = match (what, range, args.pop()) {
             (_, Some(range), Some(body)) => {
@@ -1785,6 +1818,105 @@ impl Reader<'_> {
         let to = self.sum()?;
         Ok(Range { name, from, to })
     }
+}
+
+// The letter of a plot whose range is left out
+const PLOT_LETTER: &str = "x";
+
+// A plot's curves as functions, plot(sin(x)) being plot(x -> sin(x)); one without its letter is a function's name
+fn plotted(mut args: Vec<Node>, range: Option<Box<Range>>) -> Node {
+    let letter = range
+        .as_ref()
+        .map_or_else(|| PLOT_LETTER.to_owned(), |range| range.name.clone());
+
+    for arg in &mut args {
+        // "roots": what to mark on the curves, no name of the page
+        if let Node::Ref(reference) = arg
+            && let Ref::Name(parts) = reference
+            && let [word] = parts.as_slice()
+            && Marked::named(word).is_some()
+        {
+            *reference = Ref::Local(word.clone());
+            continue;
+        }
+
+        if !matches!(arg, Node::Lambda { .. }) && (range.is_some() || has_letter(arg, &letter)) {
+            let body = std::mem::replace(arg, Node::Ref(Ref::Local(letter.clone())));
+            *arg = Node::Lambda {
+                letters: vec![letter.clone()],
+                body: Box::new(body),
+            };
+        }
+    }
+
+    args.extend(range.map(|range| Node::Span {
+        from: Box::new(range.from),
+        to: Box::new(range.to),
+        step: None,
+    }));
+    Node::Call(Func::Plot, args)
+}
+
+// Whether a part reads a letter
+fn has_letter(node: &Node, letter: &str) -> bool {
+    let mut found = false;
+    each_ref(&mut node.clone(), &mut |reference| {
+        found |= match reference {
+            Ref::Name(parts) => matches!(parts.as_slice(), [one] if one == letter),
+            Ref::Local(one) => one == letter,
+            _ => false,
+        };
+    });
+    found
+}
+
+// A plot as it is typed: each curve's formula alone, its letter being the range's
+fn write_plot(args: &[Node], out: &mut String, spelling: &Writing<'_, '_>) {
+    let (curves, range) = match args {
+        [
+            curves @ ..,
+            Node::Span {
+                from,
+                to,
+                step: None,
+            },
+        ] => (curves, Some((from, to))),
+        curves => (curves, None),
+    };
+    let own = |curve: &Node| match curve {
+        Node::Lambda { letters, .. } if letters.len() == 1 => Some(letters[0].clone()),
+        _ => None,
+    };
+    let letter = range
+        .and_then(|_| curves.iter().rev().find_map(own))
+        .unwrap_or_else(|| PLOT_LETTER.to_owned());
+    out.push_str("plot(");
+
+    for (at, curve) in curves.iter().enumerate() {
+        if at > 0 {
+            out.push_str(spelling.between());
+        }
+
+        match curve {
+            Node::Lambda { letters, body }
+                if letters.as_slice() == std::slice::from_ref(&letter)
+                    && (range.is_some() || has_letter(body, &letter)) =>
+            {
+                write(body, out, spelling);
+            }
+            curve => write(curve, out, spelling),
+        }
+    }
+
+    if let Some((from, to)) = range {
+        out.push_str(spelling.between());
+        let _ = write!(out, "{} = ", name_text(&letter));
+        write_in(from, tightness(from) < 5, out, spelling);
+        out.push_str("..");
+        write_in(to, tightness(to) < 5, out, spelling);
+    }
+
+    out.push(')');
 }
 
 // How tightly a part holds together, to know where brackets are needed
@@ -1935,6 +2067,7 @@ fn write(node: &Node, out: &mut String, spelling: &Writing<'_, '_>) {
 
             out.push('!');
         }
+        Node::Call(Func::Plot, args) => write_plot(args, out, spelling),
         Node::Call(func, args) => {
             out.push_str(func.name());
             out.push('(');

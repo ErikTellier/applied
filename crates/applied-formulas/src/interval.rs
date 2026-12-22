@@ -541,7 +541,8 @@ impl<'a> Intervals<'a> {
             | Func::Quantile
             | Func::Iqr
             | Func::WeightedMean
-            | Func::Values => {
+            | Func::Values
+            | Func::Plot => {
                 return Err(Lost);
             }
             Func::Round | Func::Floor | Func::Ceil if args.len() > 1 => return Err(Lost),

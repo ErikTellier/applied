@@ -6,10 +6,12 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use applied_contracts::plot::{PlotShown, write_plot};
 use applied_contracts::set_formula::{SetFormula, SetLetter, SetRule, write_set};
 use applied_formulas::layout::{self, Drawn};
 use applied_formulas::lex::{is_unseen, piece_at};
-use applied_formulas::parse::{Node, Op, Ref};
+use applied_formulas::parse::{Node, Op, Ref, curve_text};
+use applied_formulas::plot::Plot;
 use applied_formulas::{Names, Place, bind_typed, typed};
 use serde_json::{Value, json};
 
@@ -45,6 +47,89 @@ fn encoded(drawn: &Drawn) -> String {
             })
             .collect(),
     })
+}
+
+/// plot_text
+///
+/// Args:    plot: one calculated; line: a line's name by its id
+/// Returns: it as a rich text's line holds it, its axes titled "v (m/s)" and "F (N)" when they have a unit. The
+///          name of a function drawn alone is its axis's; any other curve has its own beside it
+pub fn plot_text(plot: &Plot, line: &dyn Fn(i64) -> String) -> String {
+    let titled = |name: &str, unit: &str| match (name, unit) {
+        (name, "") => name.to_owned(),
+        ("", unit) => unit.to_owned(),
+        (name, unit) => format!("{name} ({unit})"),
+    };
+    let mut names: Vec<String> = plot
+        .sources
+        .iter()
+        .map(|source| curve_name(source, line))
+        .collect();
+    let lone = match names.as_mut_slice() {
+        [one]
+            if one
+                .chars()
+                .all(|each| each.is_alphanumeric() || each == ' ') =>
+        {
+            std::mem::take(one)
+        }
+        _ => String::new(),
+    };
+    // "x" alone says nothing that is not known
+    let letter = if plot.letter == "x" && plot.x.unit.is_empty() {
+        ""
+    } else {
+        &plot.letter
+    };
+
+    write_plot(&PlotShown {
+        x: (plot.x.from, plot.x.to),
+        y: (plot.y.from, plot.y.to),
+        x_title: titled(letter, &plot.x.unit),
+        y_title: titled(&lone, &plot.y.unit),
+        curves: plot.curves.to_vec(),
+        names,
+        marks: plot
+            .marks
+            .iter()
+            .map(|mark| (mark.x, mark.y, mark.curve))
+            .collect(),
+    })
+}
+
+// The most letters of a curve's name: past them it would hide the curve
+const NAME_LETTERS: usize = 28;
+
+// A curve's formula as its name: on one line, its whole powers raised
+fn curve_name(source: &Node, line: &dyn Fn(i64) -> String) -> String {
+    let written = curve_text(source, line).replace(" * ", "·");
+    let mut name = String::new();
+    let mut letters = written.chars().peekable();
+
+    while let Some(letter) = letters.next() {
+        if letter == '^' && letters.peek().is_some_and(char::is_ascii_digit) {
+            while let Some(digit) = letters.next_if(char::is_ascii_digit) {
+                name.push(
+                    ['⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹']
+                        [digit as usize - '0' as usize],
+                );
+            }
+        } else if letter == '·'
+            && name.ends_with(|before: char| before.is_ascii_digit())
+            && letters.peek().is_some_and(|after| after.is_alphabetic())
+        {
+            // "3x", as it is said
+        } else {
+            name.push(letter);
+        }
+    }
+
+    if name.chars().count() > NAME_LETTERS {
+        name = name.chars().take(NAME_LETTERS - 1).collect();
+        name.push('…');
+    }
+
+    name
 }
 
 /// set_text

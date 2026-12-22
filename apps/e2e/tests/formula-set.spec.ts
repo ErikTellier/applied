@@ -10,11 +10,14 @@
 // - a double click on a value opens it, and on its title the title, wherever they stand in the box
 //   (docs/specs/page-cards-names.md, item 9);
 // - it is typed inside its drawing (docs/specs/plots-and-algebra.md, item 34): empty boxes, Tab, arrows, its text;
+// - the palette over the field (item 35) puts the shapes, by the mouse, and they are found by their name (item 36);
+// - under a list or a function, buttons make the next block, joined by an arrow (item 37);
+// - a formula that plots shows its curve in its block (item 6), one step of the history;
 // - on a variables page the letters are lines over the formula.
 // Each test deletes the page it made, and its lines with it.
 import { expect, test, type Page } from '../support/test.js';
 import { E2E } from '../servers.js';
-import { boardFrame, query, savedChanges } from '../support/board-view.js';
+import { boardFrame, distance, pixelsOf, query, rgb, savedChanges } from '../support/board-view.js';
 import { readStats } from '../support/stats.js';
 import { onScreen, type Hooks } from '../support/test-bricks.js';
 
@@ -74,6 +77,7 @@ interface Line {
   input?: string;
   formula?: string;
   written?: boolean;
+  blocks?: { brick: number }[];
   empty?: boolean;
   result?: { text?: string; error?: string };
 }
@@ -306,6 +310,151 @@ test('a formula is typed inside its drawing: boxes, Tab, arrows, and its text by
   await expect.poll(async () => (await given(id)()).length).toBe(1);
 });
 
+test('the palette puts a shape at the caret, its boxes filled in turn, and remembers its tab', async ({
+  page,
+}) => {
+  const id = await openOwn(page);
+  await box(page, await at(page, 140, 160));
+  await start(page);
+  const palette = page.getByRole('toolbar', { name: 'Shapes of a formula' });
+  const tile = (name: string) => palette.getByRole('button', { name, exact: true });
+  // Folded at first: its tabs alone
+  await expect(palette.getByRole('button')).toHaveCount(4);
+  await tile('Calculus').click();
+  await expect(tile('Sum, with its bounds').locator('svg')).toBeVisible();
+  await tile('Sum, with its bounds').click();
+  await expect(formula(page)).toBeFocused();
+
+  // Tab at once after each letter, before the drawing of it is there
+  await page.keyboard.type('k^2');
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('1');
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('4');
+  await expect(formula(page)).toHaveValue(/sum\(k\^2; k = 1\.\.4\)$/);
+  await expect(result(page)).toHaveText('30');
+
+  // What is selected goes in the shape
+  await tile('Basics').click();
+  await page.keyboard.press('End');
+  await page.keyboard.press('Shift+Home');
+  await page.keyboard.type('=6');
+  await page.keyboard.press('Shift+ArrowLeft');
+  await tile('Fraction').click();
+  await page.keyboard.type('2');
+  await expect(result(page)).toHaveText('3');
+  await page.keyboard.press('Enter');
+  await expect.poll(given(id)).toEqual(['3']);
+
+  // Open where it was left, folded by a press on its tab
+  await page.keyboard.press('=');
+  await expect(tile('Fraction')).toBeVisible();
+  await tile('Basics').click();
+  await expect(palette.getByRole('button')).toHaveCount(4);
+  await page.keyboard.press('Escape');
+});
+
+test('a shape is found by its name, in French or English, and typed whole with Tab', async ({
+  page,
+}) => {
+  const id = await openOwn(page);
+  await box(page, await at(page, 140, 60));
+  await start(page);
+  await page.keyboard.type('somme');
+  const row = page.getByRole('option', { name: /^sum of/ });
+  await expect(row).toContainText('somme: Sum, with its bounds');
+  await expect(row.getByRole('img')).toBeVisible();
+  // The first press chooses the row that stands out already, the function
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('k');
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('1');
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('4');
+  await expect(formula(page)).toHaveValue(/^= ?sum\(k; k = 1\.\.4\)$/);
+  await expect(result(page)).toHaveText('10');
+
+  // A function of step 1, by two words; Escape keeps the words
+  await page.keyboard.press('Control+a');
+  await page.keyboard.type('= standard dev');
+  await expect(page.getByRole('option').first()).toHaveText(/^stdev/);
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('[2, 4]');
+  await expect(formula(page)).toHaveValue('= stdev([2, 4])');
+  await expect(result(page)).toHaveText(/^1[.,]414/);
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await given(id)()).length).toBe(1);
+});
+
+test('a list and a function offer their next steps, each a block beside, joined and undone in one', async ({
+  page,
+}) => {
+  const id = await openOwn(page);
+  await box(page, await at(page, -160, -60));
+  await start(page);
+  await page.keyboard.type('[4; 1; 4]');
+  await page.keyboard.press('Enter');
+  const steps = page.getByRole('toolbar', { name: 'Next steps' });
+  await steps.getByRole('button', { name: 'Mean' }).click();
+  await expect.poll(given(id)).toEqual(['[4, 1, 4]', '3']);
+  // The number it gives offers nothing, and its block is joined to the first
+  await expect(steps).toBeHidden();
+  await savedChanges(page);
+  const [first, second] = (await linesOf(id)).map(({ blocks }) => blocks?.[0]?.brick);
+  expect(
+    await query('SELECT id FROM arrow WHERE start_brick = ? AND end_brick = ?', [first, second]),
+  ).toHaveLength(1);
+  await page.keyboard.press('Control+z');
+  await expect.poll(given(id)).toEqual(['[4, 1, 4]']);
+  await page.keyboard.press('Control+y');
+  await expect.poll(given(id)).toEqual(['[4, 1, 4]', '3']);
+
+  // A function with a title: its derivative, then the table of that one
+  await page.keyboard.press('Escape');
+  await box(page, await at(page, -160, 120));
+  await start(page);
+  await page.keyboard.type('f(x) = x^2');
+  await page.keyboard.press('Enter');
+  await steps.getByRole('button', { name: 'Derive' }).click();
+  await expect.poll(async () => (await linesOf(id)).length).toBe(4);
+  await expect(steps.getByRole('button', { name: 'Table of values' })).toBeVisible();
+  await steps.getByRole('button', { name: 'Table of values' }).click();
+  await expect.poll(async () => (await given(id)()).at(-1)).toBe('[0, 2, 4, … 6 values]');
+});
+
+test('a rectangle that plots shows its curve, and is given back by one undo', async ({ page }) => {
+  await openOwn(page);
+  const middle = await at(page, -160, -60);
+  await box(page, middle);
+  await start(page);
+  // A straight line, from the bottom left to the top right
+  await page.keyboard.type('plot(x)');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Escape');
+  await savedChanges(page);
+
+  // The points of the curve's blue at the bottom left of the block, which grew to 320 by 220 from its corner
+  const blue = async (): Promise<number> => {
+    const clip = { x: middle.x + 10, y: middle.y + 90, width: 60, height: 80 };
+    const read = await pixelsOf(page, clip);
+    let count = 0;
+
+    for (let x = 0; x < clip.width; x++) {
+      for (let y = 0; y < clip.height; y++) {
+        count += distance(read(x, y), rgb(0x3366d6)) < 40 ? 1 : 0;
+      }
+    }
+
+    return count;
+  };
+
+  await expect.poll(blue).toBeGreaterThan(60);
+  await page.keyboard.press('Control+z');
+  await expect.poll(blue).toBe(0);
+});
+
 test('the signs are proposed, each drawn, and taken by Tab', async ({ page }) => {
   await openOwn(page);
   await box(page, await at(page, 140, 60));
@@ -369,11 +518,14 @@ test('a double click opens the value under the pointer, or its title, wherever t
   await fill(page);
   await savedChanges(page);
 
-  // The lowest of the four, with nothing under it
-  const [brick] = await query<{ id: number; x: number; y: number; width: number; height: number }>(
-    "SELECT id, x, y, width, height FROM brick WHERE text LIKE '%0.001325%'",
-    [],
-  );
+  // The lowest of the four, with nothing under it, once its value is kept: a line is saved apart from the board
+  const lowest = () =>
+    query<{ id: number; x: number; y: number; width: number; height: number }>(
+      "SELECT id, x, y, width, height FROM brick WHERE text LIKE '%0.001325%'",
+      [],
+    );
+  await expect.poll(async () => (await lowest()).length).toBe(1);
+  const [brick] = await lowest();
 
   if (!brick) {
     throw new Error('no box');
