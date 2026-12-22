@@ -36,6 +36,22 @@ still hold.
   18's functions (`sort`, `unique`, `filter`, `map`) are in no step: to be placed.
 - An equation that only touches zero without crossing it is not drawn.
 
+## The benchmark, not green
+
+`pnpm bench:merge` was run on this laptop (Intel graphics, 60 Hz) before the merge: 9 scenarios of 11 failed. The
+baseline comes from a faster PC at 180 Hz, so it was not compared, and the fixed thresholds alone apply.
+
+- **The first script grew for real:** 449.7 KB gzipped against 441.0 before these steps, for a limit of 2 KB over
+  440.0. The drawing of plots (`plots.ts`, `board-plots.ts`, `plot-view.ts`) is loaded with every board. To do: load it
+  when a board has a plot, or accept the figure and raise the reference. The limit was left as it is.
+- **Loading, dragging, undo:** 10 000 bricks cold 258 ms against 257 to 263 on the old `dev`; 1 000 selected dragged,
+  1.9 % of frames dropped on both; undo and redo 14 to 29 %, against 13 to 46 %. The median frame is 16.7 ms everywhere.
+- **A change reaching 10 000 lines:** 77 to 89 ms in the bench against 42, but the same server measured in turn goes from
+  39 to 89 ms on this PC. At its fastest: 26 ms before these steps, 27 to 29 after.
+- **Not compared with the old `dev`:** the million bricks opened (526 ms warm for 500), the arrows, the HTML texts and
+  the plots (901 blocks drawn for 1 000 asked, 40 % of frames dropped in one run, 0.8 % in the next).
+- **To do:** run it again on the PC of the baseline.
+
 ## What remains, in order
 
 1. **Step 7, 3D and tests of hypotheses.** `plot3d` needs its look designed first, as step 3 did.
