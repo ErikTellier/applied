@@ -186,6 +186,12 @@ export class BoardPlots {
     usage: BufferUsage.INDEX,
   });
   private program: GlProgram | undefined;
+
+  /** compile: gives the curves' program, asked for once; another where there is no GPU (the tests). */
+  constructor(
+    private readonly compile = (): GlProgram =>
+      GlProgram.from({ vertex: VERTEX, fragment: FRAGMENT }),
+  ) {}
   private readonly drawn = new Map<string, Drawn>();
   // The bricks of a chunk that hold a plot, looked for once in its texts
   private readonly found = new WeakMap<Uint8Array, readonly number[]>();
@@ -422,7 +428,7 @@ export class BoardPlots {
         type: 'vec4<f32>',
       },
     });
-    this.program ??= GlProgram.from({ vertex: VERTEX, fragment: FRAGMENT });
+    this.program ??= this.compile();
     const shader = new Shader({
       glProgram: this.program,
       resources: { plotUniforms: box, ...clipResources() },

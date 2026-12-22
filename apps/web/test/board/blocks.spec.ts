@@ -1,7 +1,8 @@
 // The blocks' desk (src/board/blocks.ts) with the board's own saving: whatever writes a formula in a box, what the
 // server gives the box (its size, with its result) is never written over by a change of the page, which sends a box whole.
+// The server is faked by its requests, not by a module mocked: an import another file left on its way as it ended is
+// kept for this one (isolate: false), and would bring the module as it is.
 import type { BrickFields } from '@applied/contracts/change';
-import { saveBlocks, type SavedBlocks } from '../../src/api/blocks.js';
 import type { Variable } from '../../src/api/variables.js';
 import { putDown } from '../../src/board/block-boxes.js';
 import { BlockDesk, type BlocksHost } from '../../src/board/blocks.js';
@@ -9,10 +10,8 @@ import { BoardEditor } from '../../src/board/board-editor.js';
 import { SEND_EVERY_MS } from '../../src/board/change-queue.js';
 import { LiveLayer } from '../../src/board/live-layer.js';
 
-vi.mock('../../src/api/blocks.js', async (original) => ({
-  ...(await original<typeof import('../../src/api/blocks.js')>()),
-  saveBlocks: vi.fn(),
-}));
+// POST /v1/blocks: what the server answers, or its refusal
+const asked = vi.fn<(url: string) => Promise<Response>>();
 
 const timers = {
   now: () => Date.now(),
@@ -46,19 +45,6 @@ const FITTED = { text: 'f(x) = x^3\nFunction of x', width: 340, height: 76, alig
 const WRITE_MS = 20;
 const ANSWER_MS = 400;
 
-const saved = (changed: SavedBlocks['changed']): SavedBlocks => ({
-  variables: [],
-  sections: [],
-  arrows: [],
-  cases: [],
-  before: [],
-  after: [],
-  changed,
-  labels: [],
-  missing: [],
-  seq: 40,
-});
-
 // A board whose server holds brick 7, as the page's changes and the formulas leave it
 function board() {
   const stored: { box: Partial<BrickFields> } = { box: {} };
@@ -79,11 +65,11 @@ function board() {
     },
     timers,
   );
-  vi.mocked(saveBlocks).mockImplementation(async () => {
+  asked.mockImplementation(async () => {
     await new Promise((later) => setTimeout(later, WRITE_MS));
     stored.box = { ...stored.box, ...FITTED };
     await new Promise((later) => setTimeout(later, ANSWER_MS));
-    return saved([{ brick: 7, ...FITTED }]);
+    return Response.json({ changed: [{ brick: 7, ...FITTED }], seq: 40 });
   });
   const host = {
     idOf: (key: string) => editor.idOf(key),
@@ -108,10 +94,13 @@ const formula = { input: 'f(x) = x^3', was: { text: '', rich: false } };
 
 beforeEach(() => {
   vi.useFakeTimers();
+  asked.mockReset();
+  vi.stubGlobal('fetch', asked);
 });
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 describe('BlockDesk', () => {
@@ -119,7 +108,7 @@ describe('BlockDesk', () => {
     const { editor, stored, desk } = board();
     void desk.set([{ key: 'made', change: formula }]);
     await vi.advanceTimersByTimeAsync(SEND_EVERY_MS + 150);
-    expect(saveBlocks).toHaveBeenCalledOnce();
+    expect(asked).toHaveBeenCalledOnce();
     editor.apply([{ op: 'update', id: 7, fields: { x: 500 } }]);
     await vi.advanceTimersByTimeAsync(ANSWER_MS + 1_000);
 
@@ -131,29 +120,29 @@ describe('BlockDesk', () => {
   it('keeps the size of a line put on the whiteboard, its box changed before it is asked for', async () => {
     const { editor, stored, desk, host } = board();
     await vi.advanceTimersByTimeAsync(SEND_EVERY_MS + 150);
-    vi.mocked(saveBlocks).mockClear();
+    asked.mockClear();
     // On its way, or still to send, when the line is put
     editor.apply([{ op: 'update', id: 7, fields: { fill: 3 } }]);
     putDown(desk, host, [{ id: 5, name: 'f' } as unknown as Variable], { x: 0, y: 0 }, false);
     await vi.advanceTimersByTimeAsync(ANSWER_MS + 1_000);
 
-    expect(saveBlocks).toHaveBeenCalledOnce();
+    expect(asked).toHaveBeenCalledOnce();
     expect(stored.box).toMatchObject({ ...FITTED, fill: 3 });
   });
 
   it('saves the changes of a box whose formula the server refused', async () => {
     const { editor, stored, desk } = board();
     await vi.advanceTimersByTimeAsync(SEND_EVERY_MS + 150);
-    vi.mocked(saveBlocks).mockImplementation(async () => {
+    asked.mockImplementation(async () => {
       await new Promise((later) => setTimeout(later, ANSWER_MS));
-      throw new Error('no');
+      return Response.json({ message: 'no' }, { status: 400 });
     });
-    const asked = desk.send([{ brick: 7, input: '= 1' }]).catch((error: unknown) => error);
+    const refused = desk.send([{ brick: 7, input: '= 1' }]).catch((error: unknown) => error);
     await vi.advanceTimersByTimeAsync(10);
     editor.apply([{ op: 'update', id: 7, fields: { x: 500 } }]);
     await vi.advanceTimersByTimeAsync(ANSWER_MS + 1_000);
 
-    expect(await asked).toEqual(new Error('no'));
+    expect(await refused).toEqual(new Error('no'));
     expect(stored.box).toMatchObject({ x: 500, width: 160 });
   });
 });
