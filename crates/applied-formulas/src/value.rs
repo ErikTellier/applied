@@ -393,12 +393,15 @@ impl Value {
             Value::Number(quantity) => return quantity.shown(chosen),
             Value::List(list) => return list_shown(list, chosen),
             Value::Function(function) => {
-                let primes = "'".repeat(usize::from(function.order));
                 let letters = function.letters.join(", ");
-                if primes.is_empty() {
-                    format!("Function of {letters}")
-                } else {
-                    format!("Derivative{primes} of a function of {letters}")
+                match function.order {
+                    0 => format!("Function of {letters}"),
+                    1 => format!("Derivative of a function of {letters}"),
+                    2 => format!("Second derivative of a function of {letters}"),
+                    3 => format!("Third derivative of a function of {letters}"),
+                    order => {
+                        format!("Derivative of order {order} of a function of {letters}")
+                    }
                 }
             }
             Value::Plot(_) => "Plot".to_owned(),

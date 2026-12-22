@@ -195,15 +195,20 @@ export class BoardPlots {
   /**
    * update
    *
-   * Args:    squares: the chunks drawn this frame as squares; live: the live layer, whose origin is the layer's;
-   *          rect: the board's visible rect
+   * Args:    squares: the chunks drawn this frame as squares, undefined far out, where no brick is, the live ones
+   *          neither; live: the live layer, whose blocks count where no chunk is drawn too (a page just written,
+   *          not baked yet), and whose origin is the layer's; rect: the board's visible rect
    * Returns: the draws made, one a plot in view
    */
-  update(squares: readonly { cx: number; cy: number }[], live: LiveLayer, rect: Rect): number {
+  update(
+    squares: readonly { cx: number; cy: number }[] | undefined,
+    live: LiveLayer,
+    rect: Rect,
+  ): number {
     this.frame += 1;
     this.count = 0;
 
-    for (const { cx, cy } of squares) {
+    for (const { cx, cy } of squares ?? []) {
       const chunk = live.chunkAt(cx, cy);
 
       if (chunk) {
@@ -211,8 +216,7 @@ export class BoardPlots {
       }
     }
 
-    // Far out no brick is drawn as a square, the live ones neither
-    for (const brick of squares.length > 0 ? live.drawn : []) {
+    for (const brick of squares ? live.drawn : []) {
       const fields = brick.fields;
 
       if (fields?.rich === true && plotIn(fields.text)) {

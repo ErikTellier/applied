@@ -8,7 +8,7 @@
 // machines" is one name when there is one, and "A R" two letters multiplied when there is none.
 
 use crate::fault::Fault;
-use crate::lex::{Token, token};
+use crate::lex::{Token, primes_at, token};
 use crate::names::{Names, Place};
 use crate::parse::{Formula, Func, Node, Op, Reader, Ref, is_keyword, unreadable};
 use crate::unit::{UnitFault, read_at};
@@ -673,6 +673,11 @@ impl Reader<'_> {
             .find(|c| !c.is_whitespace());
 
         if at == end && name[0] == "g" && before == Some(&'/') {
+            return true;
+        }
+
+        // 2 A'(x): no unit is derived
+        if primes_at(self.chars, after).0 > 0 {
             return true;
         }
 

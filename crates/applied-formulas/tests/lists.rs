@@ -301,10 +301,14 @@ fn derivatives_are_calculated() {
         last(&[("f", "x -> x^2"), ("y", "f'([1, 2, 3])")]),
         "[2, 4, 6]"
     );
-    assert_eq!(
-        last(&[("f", "x -> x^2"), ("g", "f'")]),
-        "Derivative' of a function of x"
-    );
+    for (primes, words) in [
+        ("f'", "Derivative of a function of x"),
+        ("f''", "Second derivative of a function of x"),
+        ("f'''", "Third derivative of a function of x"),
+        ("f''''", "Derivative of order 4 of a function of x"),
+    ] {
+        assert_eq!(last(&[("f", "x -> x^2"), ("g", primes)]), words);
+    }
     // The derivative of a distance over time is a speed
     assert_eq!(
         last(&[("d", "t -> 5 m per s^2 * t^2"), ("v", "d'(2 s)")]),

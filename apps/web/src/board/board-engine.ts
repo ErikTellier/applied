@@ -4624,6 +4624,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     fieldsOf: (key) => editor.fieldsOf(editor.keyNow(key)),
     idOf: (key) => (isArrowKey(key) ? editor.arrowIdOf(key) : editor.idOf(key)),
     pending: () => editor.pending,
+    keep: (key) => editor.keep(key),
     resolve: (key) => history.resolve(key),
     show: (key, fields, seq) => {
       editor.show(key, fields, seq);

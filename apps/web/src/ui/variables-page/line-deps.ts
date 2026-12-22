@@ -188,16 +188,18 @@ export interface FormulaPart {
 }
 
 // A name as formulas write it: letters, digits, "_", a dotted path, or quoted as 'gap-small'
+// (a doubled quote is a quote of the name; a quote after a letter, a digit, "_" or another quote is a derivative's
+// prime and opens none, as in quotes.ts)
 const NAME =
-  /'[^']+'(?:\.'[^']+'|\.[\p{L}_][\p{L}\p{N}_]*)*|[\p{L}_][\p{L}\p{N}_]*(?:\.(?:[\p{L}_][\p{L}\p{N}_]*|'[^']+'))*/gu;
+  /(?<![\p{L}\p{N}_'])'(?:[^']|'')+'(?:\.'(?:[^']|'')+'|\.[\p{L}_][\p{L}\p{N}_]*)*|[\p{L}_][\p{L}\p{N}_]*(?:\.(?:[\p{L}_][\p{L}\p{N}_]*|'(?:[^']|'')+'))*/gu;
 
 // A part of a dotted name without its quotes
 const bare = (part: string): string =>
-  part.startsWith("'") && part.endsWith("'") ? part.slice(1, -1) : part;
+  part.startsWith("'") && part.endsWith("'") ? part.slice(1, -1).replaceAll("''", "'") : part;
 
 // The parts of a dotted name, a quoted part kept whole
 function partsOf(name: string): string[] {
-  return name.match(/'[^']+'|[^.]+/gu)?.map(bare) ?? [name];
+  return name.match(/'(?:[^']|'')+'|[^.]+/gu)?.map(bare) ?? [name];
 }
 
 /**
@@ -216,6 +218,14 @@ export function formulaParts(line: Variable, lines: LinesById): FormulaPart[] {
   for (const { start, end, id, shown } of piecesIn(typed)) {
     parts.push(...wordsOf(typed.slice(at, start), line, lines), { text: shown, name: true, id });
     at = end;
+
+    // The primes of a function written as a piece open no name after it
+    const primes = /^'+/u.exec(typed.slice(end))?.[0];
+
+    if (primes !== undefined) {
+      parts.push({ text: primes, name: false });
+      at += primes.length;
+    }
   }
 
   return [...parts, ...wordsOf(typed.slice(at), line, lines)];

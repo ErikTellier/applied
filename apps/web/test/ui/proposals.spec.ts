@@ -174,6 +174,16 @@ describe('callAt', () => {
     expect(callAt('= sum(max(1; 2); k = 1..4)', 11)?.of.name).toBe('max');
   });
 
+  it("does not take a derivative's prime for the opening of a quoted name", () => {
+    expect(at("= f'(max(1; ")).toBe('max 1');
+    expect(at("= f''(max(1; ")).toBe('max 1');
+    expect(at("= 'gap-small' + max(1; ")).toBe('max 1');
+    expect(at("= f'(2) + 'a(b' + max(1; ")).toBe('max 1');
+    expect(at("= 'it''s' + max(1; ")).toBe('max 1');
+    // Inside a quoted name, the brackets say nothing
+    expect(at("= max(1; 'it''s(")).toBe('max 1');
+  });
+
   it('reads a comma as the PC writes its numbers', () => {
     expect(at('= round(2,5', true)).toBe('round 1');
     expect(at('= round(2,5', false)).toBe('round 0');

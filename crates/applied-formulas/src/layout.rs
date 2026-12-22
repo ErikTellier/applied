@@ -69,8 +69,8 @@ pub fn set(text: &str, names: &Names, here: &Place, comma: bool) -> Drawn {
 /// has_no_value
 ///
 /// Args:    as for `set`
-/// Returns: whether it holds a sign that has no value, or says more than once that a thing is another: it is
-///          then only written (items 31 and 33)
+/// Returns: whether it holds a sign that has no value, or says more than once in a row that a thing is
+///          another: it is then only written (items 31 and 33)
 pub fn has_no_value(text: &str, names: &Names, here: &Place) -> bool {
     let paper = paper::read(text, names, here);
     paper.signs || paper.relations > 1
@@ -858,6 +858,15 @@ mod tests {
             "1/".repeat(450),
             "a^".repeat(450),
             "√(1+".repeat(200),
+            // Neither is a value and its range once read to its end: each level was read twice
+            format!("{}1{}", "sum(".repeat(38), "; 1..2; 3)".repeat(38)),
+            format!("{}1{}", "lim(".repeat(38), "; 1; 3)".repeat(38)),
+            format!("{}1{}", "sum(1; ".repeat(38), "..2; 3)".repeat(38)),
+            format!(
+                "{}1{}",
+                "int(sum(".repeat(19),
+                "; 1..2; 3); k = 1..2)".repeat(19)
+            ),
         ] {
             let drawn = drawn(&text);
             assert!(drawn.width.is_finite() && drawn.ascent.is_finite());

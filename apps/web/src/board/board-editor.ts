@@ -29,7 +29,7 @@ import {
   type PageArrow,
 } from './arrows.js';
 import { Obstacles } from './arrow-obstacles.js';
-import { ChangeQueue, type Send, type Timers } from './change-queue.js';
+import { ChangeQueue, type Keeping, type Send, type Timers } from './change-queue.js';
 import { dropFrame, isFrame, settled, type ContainerWorld, type StepEntry } from './containers.js';
 import { parentAtIndex } from './chunk-load.js';
 import { MAX_DEPTH } from './clips.js';
@@ -830,9 +830,49 @@ export class BoardEditor {
 
     const live = key.startsWith('#') ? this.layer.byIdOf(Number(key.slice(1))) : undefined;
     const at = live?.key ?? key;
-    this.layer.put(at, this.idOf(at), { ...fields, ...patch }, seq);
+    const next = { ...fields, ...patch };
+    const told = seq > 0 ? this.queue.toldOf(at) : undefined;
+
+    // Resized or aligned by hand while the server wrote it: the person's stays, saved after
+    if (told) {
+      for (const field of ['width', 'height', 'align'] as const) {
+        if (fields[field] !== told[field]) {
+          next[field] = fields[field];
+        }
+      }
+    }
+
+    const base = seq > 0 ? this.bases.get(at) : undefined;
+
+    // A change made meanwhile and refused goes back to what the server wrote, not to what was there before
+    if (base && base.kind !== 'none') {
+      const id = this.idOf(at);
+      const was =
+        base.kind === 'live'
+          ? base.fields
+          : id === undefined
+            ? undefined
+            : this.layer.bakedFields(id);
+
+      if (was) {
+        this.bases.set(at, { kind: 'live', fields: { ...was, ...patch } });
+      }
+    }
+
+    this.layer.put(at, this.idOf(at), next, seq);
     this.touch(key);
     this.onChange();
+  }
+
+  /**
+   * keep
+   *
+   * Args:    name: a brick's key, or an arrow's, that the server is about to write
+   * Returns: when its changes so far are saved, and how to let those made since go (ChangeQueue.keep)
+   */
+  keep(name: string): Keeping {
+    const key = this.keyNow(name);
+    return this.queue.keep(key, () => (isArrowKey(key) ? undefined : this.fieldsOf(key)));
   }
 
   /**
@@ -1365,6 +1405,7 @@ export class BoardEditor {
         brick.seq > 0 &&
         brick.seq <= baked &&
         !this.queue.has(brick.key) &&
+        !this.queue.keeps(brick.key) &&
         !this.pinned.has(brick.key) &&
         !this.laid.has(brick.key)
       ) {

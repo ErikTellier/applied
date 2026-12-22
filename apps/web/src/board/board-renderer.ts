@@ -1630,7 +1630,7 @@ export class BoardRenderer {
       this.gl.resolution,
     );
     this.placeAt(this.icons.layer, this.live.origin.x, this.live.origin.y, viewport, 1);
-    const plotDraws = this.plots.update(squares, this.live, rect);
+    const plotDraws = this.plots.update(detailed ? squares : undefined, this.live, rect);
     this.placeAt(this.plots.layer, this.live.origin.x, this.live.origin.y, viewport, 1);
     this.stats.iconsDrawn = this.icons.drawn;
     this.stats.iconCells = this.icons.cells;

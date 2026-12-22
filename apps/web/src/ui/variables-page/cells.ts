@@ -2,6 +2,7 @@
 // (docs/specs/variables-pages.md, items 3 to 5): the cursor moved between the cells as in a
 // spreadsheet, a formula cut into names and the rest (the names drawn in blue), lines copied as text
 // and pasted back, and the rows of a long page drawn, those in view only.
+import { isPrime, quotedEnd } from './quotes.js';
 import { FUNCTIONS } from './proposals.js';
 
 /** The columns of a section, in order. */
@@ -123,13 +124,13 @@ export function formulaTokens(formula: string): Token[] {
     const c = formula[at] ?? '';
 
     // A quoted name: 'gap-small'
-    if (c === "'") {
-      const end = formula.indexOf("'", at + 1);
+    if (c === "'" && !isPrime(formula, at)) {
+      const end = quotedEnd(formula, at);
 
       if (end > at) {
         flush();
-        tokens.push({ text: formula.slice(at, end + 1), name: true });
-        at = end + 1;
+        tokens.push({ text: formula.slice(at, end), name: true });
+        at = end;
         afterNumber = false;
         continue;
       }

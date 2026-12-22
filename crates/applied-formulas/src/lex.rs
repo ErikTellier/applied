@@ -55,6 +55,28 @@ pub fn is_unseen(c: char) -> bool {
     c == PIECE || c == BRICK_PIECE || PIECE_FIGURES.contains(&c)
 }
 
+/// Whether a sign is a prime, which derives the function right before it: f'(x), f″.
+pub(crate) fn is_prime_sign(c: char) -> bool {
+    matches!(c, '\'' | '′' | '″')
+}
+
+/// primes_at
+///
+/// Args:    chars: a formula; at: where a name was just read
+/// Returns: how many times the primes there derive it, and where they end
+/// Purpose: a "'" right after a name is a prime and opens no quoted name, for whoever reads a formula
+pub(crate) fn primes_at(chars: &[char], at: usize) -> (u8, usize) {
+    let mut primes: u8 = 0;
+    let mut end = at;
+
+    while let Some(&c) = chars.get(end).filter(|c| is_prime_sign(**c)) {
+        primes = primes.saturating_add(if c == '″' { 2 } else { 1 });
+        end += 1;
+    }
+
+    (primes, end)
+}
+
 /// A comparison.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cmp {

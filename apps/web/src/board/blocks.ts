@@ -28,6 +28,7 @@ import { comma } from '../api/typed-numbers.js';
 import type { LineBlock, Variable, VariableChange } from '../api/variables.js';
 import { arrowKeyOf, isArrowKey } from './arrows.js';
 import { boxContent, numberIn } from './box-values.js';
+import type { Keeping } from './change-queue.js';
 import type { Undoable } from './history.js';
 import { firstLine } from './first-line.js';
 import {
@@ -105,6 +106,8 @@ export interface BlocksHost {
   idOf: (key: string) => number | undefined;
   /** How many changes of the board are not saved yet. */
   pending: () => number;
+  /** An object the server is about to write: its changes saved before, or after, never across. */
+  keep: (key: string) => Keeping;
   resolve: (key: string) => string;
   show: (key: string, fields: Partial<BrickFields>, seq?: number) => void;
   record: (step: Undoable) => void;
@@ -168,6 +171,25 @@ const NAMED = /^\p{L}[^=<>\n]{0,40}=[^=\n]+$/u;
 // How long a brick just drawn is waited for until the server numbers it
 const SAVE_WAIT_MS = 15_000;
 const SAVE_LOOK_MS = 30;
+const NO_ANSWER = 'This block was not kept: the server does not answer.';
+
+// Changes being saved, waited for no longer than that
+async function answered(saved: Promise<unknown>): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  try {
+    await Promise.race([
+      saved,
+      new Promise((_, refuse) => {
+        timer = setTimeout(() => {
+          refuse(new Error(NO_ANSWER));
+        }, SAVE_WAIT_MS);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /**
  * lineOfBrick
@@ -925,7 +947,7 @@ export class BlockDesk {
     const keys = blocks.map(({ key }) => key);
     const asked = this.inTurn(async () => {
       const ids = await Promise.all(keys.map((key) => this.saved(key)));
-      // A brick just drawn may still be sent whole: after its formula, it would take back the size it was given
+      // The texts just written first: the formula may read them
       await this.textsKept();
       const saved = await this.send(
         blocks.flatMap(({ change }, at) => {
@@ -1077,13 +1099,29 @@ export class BlockDesk {
     }
   }
 
-  // A set sent, what it answered kept and shown
+  // A set sent, what it answered kept and shown. The changes its objects had before are saved first, and
+  // those made meanwhile after its answer: the page sends an object whole, which would undo what the server
+  // wrote in it, its size with it
   async send(blocks: readonly (BlockChange | BlockState)[], fill = false): Promise<SavedBlocks> {
-    const saved = await saveBlocks(blocks, fill);
-    keepLines(saved);
-    this.shown(saved.changed, saved.labels, saved.seq);
-    this.host.refresh();
-    return saved;
+    const keys = new Set(
+      blocks.flatMap(({ brick, arrow }) =>
+        brick !== undefined ? [keyOf(brick)] : arrow !== undefined ? [arrowKeyOf(arrow)] : [],
+      ),
+    );
+    const kept = [...keys].map((key) => this.host.keep(key));
+
+    try {
+      await answered(Promise.all(kept.map(({ ready }) => ready)));
+      const saved = await saveBlocks(blocks, fill);
+      keepLines(saved);
+      this.shown(saved.changed, saved.labels, saved.seq);
+      this.host.refresh();
+      return saved;
+    } finally {
+      for (const { free } of kept) {
+        free();
+      }
+    }
   }
 
   // A brick's id, waited for while it is being saved
@@ -1100,7 +1138,7 @@ export class BlockDesk {
       });
     }
 
-    throw new Error('This block was not kept: the server does not answer.');
+    throw new Error(NO_ANSWER);
   }
 
   // The changes of the board being saved, waited for: the server has the lines of the texts that it has. Past the wait, what

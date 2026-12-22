@@ -6,7 +6,7 @@
 //
 // It also says whether a formula holds a sign that has no value, which makes it a formula only written.
 
-use crate::lex::{BRICK_PIECE, PIECE, Token, piece_at, token};
+use crate::lex::{BRICK_PIECE, PIECE, Token, piece_at, primes_at, token};
 use crate::names::{Names, Place};
 use crate::parse::is_keyword;
 use crate::typed::{GREEK, Typing};
@@ -87,7 +87,7 @@ pub(crate) struct Part {
 /// Paper
 ///
 /// Usage:  a formula read to be set: its lines, whether it holds a sign without a value, and how many times it
-///         says that one thing is another.
+///         says in a row that one thing is another, "a = b = c": two tests joined by "and" say it once each.
 pub(crate) struct Paper {
     pub lines: Vec<Part>,
     pub signs: bool,
@@ -145,7 +145,9 @@ pub(crate) fn read(text: &str, names: &Names, here: &Place) -> Paper {
         brackets: 0,
         bars: 0,
         ranges: 0,
+        unranged: Vec::new(),
         signs: false,
+        chain: 0,
         relations: 0,
     };
     let mut lines = Vec::new();
@@ -178,7 +180,13 @@ struct PaperReader<'a> {
     bars: usize,
     /// The ranges around, in which ".." ends the first bound.
     ranges: usize,
+    /// Where brackets were read as a value and its range, and were not: read again for what they are, those
+    /// in them are not tried once more, or the time would double at each level.
+    unranged: Vec<usize>,
     signs: bool,
+    /// The relations since the last and, or, not: two tests joined are not one thing said twice.
+    chain: usize,
+    /// The most there were.
     relations: usize,
 }
 
@@ -250,7 +258,8 @@ impl PaperReader<'_> {
                 }
 
                 self.signs |= unsaid;
-                self.relations += usize::from(self.brackets == 0);
+                self.chain += usize::from(self.brackets == 0);
+                self.relations = self.relations.max(self.chain);
                 self.at += typed;
                 parts.push(part(
                     Set::Sign(drawn.to_owned(), Does::Relates),
@@ -303,6 +312,10 @@ impl PaperReader<'_> {
             if let Some((word, end)) = self.keyword() {
                 if waits && word != "not" {
                     parts.push(self.missing());
+                }
+
+                if self.brackets == 0 {
+                    self.chain = 0;
                 }
 
                 self.at = end;
@@ -578,7 +591,38 @@ impl PaperReader<'_> {
         inner
     }
 
+    // A value, with the primes of a function right after its name: f'(x)
     fn atom(&mut self) -> Part {
+        let start = self.at;
+        let of = self.bare_atom();
+        let named = self.chars.get(start).is_some_and(|c| {
+            c.is_alphabetic() || matches!(*c, '_' | '\'' | PIECE | BRICK_PIECE)
+        }) && self.at > start
+            // Not after vec(u), nor a "'" that quotes nothing
+            && self.chars.get(self.at - 1).is_some_and(|c| {
+                c.is_alphanumeric() || matches!(*c, '_' | PIECE) || (*c == '\'' && self.at > start + 1)
+            });
+
+        if !named {
+            return of;
+        }
+
+        let (primes, end) = primes_at(self.chars, self.at);
+
+        if primes == 0 {
+            return of;
+        }
+
+        let sign = part(
+            Set::Sign("′".repeat(usize::from(primes)), Does::Holds),
+            self.at,
+            end,
+        );
+        self.at = end;
+        part(Set::Row(vec![of, sign]), start, end)
+    }
+
+    fn bare_atom(&mut self) -> Part {
         let start = self.at;
         let Some(c) = self.char() else {
             return self.missing();
@@ -1047,11 +1091,14 @@ impl PaperReader<'_> {
     // "sum(k^2; k = 1..n)", "lim(f; x -> 0)": the large sign with its bounds, then what it is of; None when
     // there is no range
     fn ranged(&mut self, sign: Large, start: usize, from: usize) -> Option<Part> {
-        if self.depth >= MAX_DEPTH || !self.has_range(from, sign == Large::Limit) {
+        if self.depth >= MAX_DEPTH
+            || self.unranged.contains(&from)
+            || !self.has_range(from, sign == Large::Limit)
+        {
             return None;
         }
 
-        let (signs, relations) = (self.signs, self.relations);
+        let signs = self.signs;
         let bars = std::mem::take(&mut self.bars);
         let outer = std::mem::take(&mut self.ranges);
         self.at = from;
@@ -1081,7 +1128,9 @@ impl PaperReader<'_> {
         self.ranges = outer;
 
         let Some((low, high)) = found else {
-            (self.signs, self.relations) = (signs, relations);
+            // No relation is counted between brackets
+            self.signs = signs;
+            self.unranged.push(from);
             return None;
         };
 
@@ -1337,6 +1386,19 @@ mod tests {
             ("a <= b and c != 2", "a|≤|b|\"and\"|c|≠|2"),
             ("2 * -x", "2|×|−|x"),
             ("exp(-t)", "e^{−|t}"),
+            // A "'" right after a name is a prime; elsewhere it quotes one
+            ("f'(x) + f'(x)", "f|′|(x)|+|f|′|(x)"),
+            ("f''(x) f″(x)", "f|′′|(x)|f|′′|(x)"),
+            ("f'", "f|′"),
+            (
+                "f'(2) + 'gap-small' + g'(x)",
+                "f|′|(2)|+|'gap-small'|+|g|′|(x)",
+            ),
+            ("'gap-small' * f'(x)", "'gap-small'|×|f|′|(x)"),
+            ("'gap-f'′(2)", "'gap-f'|′|(2)"),
+            ("Flow rate''", "'Flow rate'|′′"),
+            ("R_h' x'", "R_{h}|′|x|′"),
+            ("f'(x)^2/g'(x)", "{f|′|(x)^{2}/g|′|(x)}"),
             ("int(x)", "floor|(x)"),
         ] {
             assert_eq!(paper(text), (set.to_owned(), false), "{text}");

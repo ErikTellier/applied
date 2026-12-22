@@ -173,4 +173,120 @@ describe('ChangeQueue', () => {
     expect(queue.retrying).toBe(false);
     expect(page.savedKeys).toEqual([['#1']]);
   });
+
+  it('keeps a brick the server writes: its changes before go first, those since once it is freed', async () => {
+    const page = host();
+    page.states.set('#1', { id: 1, fields: brick(1) });
+    const sent: BoardChange[][] = [];
+    const queue = new ChangeQueue(
+      async (changes) => {
+        sent.push(changes);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        return { seq: sent.length, ids: {} };
+      },
+      page,
+      timers,
+    );
+    const ready = vi.fn();
+
+    queue.mark('#1');
+    const { ready: saved, free } = queue.keep('#1');
+    void saved.then(ready);
+    await vi.advanceTimersByTimeAsync(SEND_EVERY_MS);
+    // Changed again while its change is on its way: a brick dragged does not put off the server's write
+    page.states.set('#1', { id: 1, fields: brick(2) });
+    queue.mark('#1');
+    expect(ready).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(ready).toHaveBeenCalledOnce();
+
+    // The others are saved meanwhile
+    page.states.set('#2', { id: 2, fields: brick(5) });
+    queue.mark('#2');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(sent).toEqual([
+      [{ op: 'update', id: 1, fields: brick(1) }],
+      [{ op: 'update', id: 2, fields: brick(5) }],
+    ]);
+
+    free();
+    await vi.advanceTimersByTimeAsync(SEND_EVERY_MS);
+    expect(sent.at(-1)).toEqual([{ op: 'update', id: 1, fields: brick(2) }]);
+  });
+
+  it('waits for nothing with a brick saved, or once the page goes', async () => {
+    const page = host();
+    const queue = new ChangeQueue(() => Promise.reject(new Error('offline')), page, timers);
+    await queue.keep('#1').ready;
+    page.states.set('#2', { id: 2, fields: brick(1) });
+    queue.mark('#2');
+    const { ready } = queue.keep('#2');
+    queue.stop();
+    await ready;
+  });
+
+  it('keeps a brick twice one after the other: the second waits for the first to be freed', async () => {
+    const page = host();
+    page.states.set('#1', { id: 1, fields: brick(1) });
+    const send = vi.fn(() => Promise.resolve({ seq: 1, ids: {} }));
+    const queue = new ChangeQueue(send, page, timers);
+    const first = queue.keep('#1');
+    await first.ready;
+    // Changed while the server writes it, then asked to be written again
+    queue.mark('#1');
+    const second = queue.keep('#1');
+    const given = queue.keep('#1');
+    const ready = vi.fn();
+    void second.ready.then(ready);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(send).not.toHaveBeenCalled();
+    expect(ready).not.toHaveBeenCalled();
+
+    // Given up before its turn: nothing of it is left
+    given.free();
+    first.free();
+    await vi.advanceTimersByTimeAsync(SEND_EVERY_MS);
+    expect(send).toHaveBeenCalledOnce();
+    expect(ready).toHaveBeenCalledOnce();
+    queue.mark('#1');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(send).toHaveBeenCalledOnce();
+    second.free();
+    await vi.advanceTimersByTimeAsync(SEND_EVERY_MS);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(queue.keeps('#1')).toBe(false);
+  });
+
+  it('sends the deletion of a brick kept once it is freed', async () => {
+    const page = host();
+    page.states.set('#1', { id: 1, fields: brick(1) });
+    const send = vi.fn(() => Promise.resolve({ seq: 1, ids: {} }));
+    const queue = new ChangeQueue(send, page, timers);
+    const { ready, free } = queue.keep('#1');
+    await ready;
+    page.states.set('#1', { id: 1, fields: null });
+    queue.mark('#1');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(send).not.toHaveBeenCalled();
+    free();
+    await vi.advanceTimersByTimeAsync(SEND_EVERY_MS);
+    expect(send).toHaveBeenCalledExactlyOnceWith([{ op: 'delete', id: 1 }]);
+  });
+
+  it('sends a brick kept again after a request that failed, before it is ready', async () => {
+    const page = host();
+    page.states.set('#1', { id: 1, fields: brick(1) });
+    const send = vi.fn(() => Promise.resolve({ seq: 1, ids: {} }));
+    send.mockRejectedValueOnce(new Error('offline'));
+    const queue = new ChangeQueue(send, page, timers);
+    const ready = vi.fn();
+
+    queue.mark('#1');
+    void queue.keep('#1').ready.then(ready);
+    await vi.advanceTimersByTimeAsync(SEND_EVERY_MS);
+    expect(ready).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(RETRY_DELAYS_MS[0] ?? 0);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(ready).toHaveBeenCalledOnce();
+  });
 });

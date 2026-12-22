@@ -82,6 +82,14 @@ describe('formulaTokens', () => {
     expect(names('10 kN per m * L')).toEqual(['L']);
   });
 
+  it("reads a derivative's prime as a prime and a quote after a space as a quoted name", () => {
+    expect(names("f'(x) + f'(x)")).toEqual(['f', 'x', 'f', 'x']);
+    expect(names("f''(2) + x")).toEqual(['f', 'x']);
+    expect(names("'gap-small' + 1")).toEqual(["'gap-small'"]);
+    expect(names("f'(x) + 'gap-small' * y")).toEqual(['f', 'x', "'gap-small'", 'y']);
+    expect(names("'it''s' + g'(2)")).toEqual(["'it''s'", 'g']);
+  });
+
   it('keeps the whole text, in order', () => {
     const formula = '(Vs - Vf) / If';
     expect(
