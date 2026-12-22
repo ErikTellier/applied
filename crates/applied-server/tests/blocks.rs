@@ -831,3 +831,157 @@ fn a_plot_keeps_what_it_was_zoomed_to_until_its_formula_changes() {
         );
     });
 }
+
+// The error of a line as the agents are told it
+async fn told_to_agents(app: &Arc<App>, name: &str) -> Value {
+    let token = format!("Bearer {}", app.agents.token());
+    let call = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                       "params": { "name": "read_variables", "arguments": {} } });
+    let answer = request(
+        app,
+        "POST",
+        "/mcp",
+        &[
+            ("content-type", "application/json"),
+            ("authorization", token.as_str()),
+        ],
+        serde_json::to_vec(&call).expect("JSON"),
+    )
+    .await;
+    let text = answer.json()["result"]["content"][0]["text"].clone();
+    let all: Value = serde_json::from_str(text.as_str().expect("a text")).expect("JSON text");
+
+    all["variables"]
+        .as_array()
+        .expect("variables")
+        .iter()
+        .find(|variable| {
+            variable["name"]
+                .as_str()
+                .is_some_and(|own| own.ends_with(name))
+        })
+        .unwrap_or_else(|| panic!("no {name} in {all}"))["error"]
+        .clone()
+}
+
+#[test]
+fn a_formula_that_could_not_be_read_says_why_as_it_did_while_typed() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let _held = app.baker.hold();
+        let mode = send_json(&app, "PUT", "/v1/agents", &json!({ "mode": "write" })).await;
+        assert!(mode.status.is_success(), "{:?}", mode.json());
+        let made = bricks(&app, 3).await;
+
+        for (at, (text, why)) in [
+            ("nosuch([10; 20]; [26; 4])", "nosuch"),
+            (
+                "corr([1; 2]; [3; 4]) + )",
+                "A bracket is closed but was never opened",
+            ),
+            ("max(1; 2; 3) 4 5", ""),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let input = format!("= {text}");
+            let tried = send_json(
+                &app,
+                "POST",
+                "/v1/variables/trial",
+                &json!({ "lines": [{ "id": -1, "input": input, "block": true }] }),
+            )
+            .await
+            .json()["results"]["-1"]
+                .clone();
+            let said = tried["error"].as_str().expect("an error").to_owned();
+            assert!(said.contains(why), "{text}: {said}");
+
+            let name = format!("Kept {at}");
+            set(
+                &app,
+                json!([{ "brick": made[at], "name": name, "input": input }]),
+            )
+            .await;
+            let after = variables(&app).await;
+            let kept = line(&after, &name);
+
+            // The text is the person's own, its error the one of the trial, at the same place
+            assert_eq!(kept["formula"], json!(text));
+            assert_eq!(kept["result"]["error"], json!(said), "{text}");
+            // The trial counts from the field's start, its "= " with it
+            let place =
+                |end: usize, before: i64| kept["result"]["at"][end].as_i64().map(|at| at + before);
+            assert_eq!(place(0, 2), tried["at"][0].as_i64(), "{text}");
+            assert_eq!(place(1, 2), tried["at"][1].as_i64(), "{text}");
+            assert!(
+                shown(&board, made[at])
+                    .0
+                    .iter()
+                    .any(|line| line.contains(&said)),
+                "{text}: {:?}",
+                shown(&board, made[at])
+            );
+            assert_eq!(told_to_agents(&app, &name).await, json!(said), "{text}");
+        }
+    });
+}
+
+#[test]
+fn a_formula_kept_as_typed_is_read_again_once_its_function_is_made() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let _held = app.baker.hold();
+        let made = bricks(&app, 4).await;
+        set(
+            &app,
+            json!([
+                { "brick": made[0], "name": "Total", "input": "= area(2; 3) + 1" },
+                { "brick": made[1], "name": "Enough", "input": "= area(2; 3) > 5" },
+                { "brick": made[2], "name": "Other", "input": "= volume(2; 3)" },
+            ]),
+        )
+        .await;
+        let before = variables(&app).await;
+        assert_eq!(line(&before, "Total")["formula"], json!("area(2; 3) + 1"));
+        assert!(line(&before, "Total")["result"]["error"].is_string());
+
+        set(
+            &app,
+            json!([{ "brick": made[3], "input": "= area(a; b) = a * b" }]),
+        )
+        .await;
+        let after = variables(&app).await;
+        assert_eq!(line(&after, "Total")["result"]["text"], json!("7"));
+        assert_eq!(line(&after, "Total")["formula"], json!("area(2, 3) + 1"));
+        // It is a test, which could not be told before
+        assert_eq!(line(&after, "Enough")["result"]["test"], json!(true));
+        assert_eq!(line(&after, "Enough")["kind"], json!("test"));
+        assert!(
+            shown(&board, made[0])
+                .0
+                .iter()
+                .any(|line| line.contains('7'))
+        );
+
+        // One whose function is still unknown is left as it was typed
+        assert_eq!(line(&after, "Other")["formula"], json!("volume(2; 3)"));
+        assert!(line(&after, "Other")["result"]["error"].is_string());
+
+        // It reads the function as any other formula does: by its line, whatever it is named then
+        let stored: String = board
+            .connect()
+            .query_row(
+                "SELECT formula FROM variable WHERE name LIKE '%Total'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("the formula");
+        assert!(
+            !stored.contains("area") && !stored.contains(';'),
+            "{stored}"
+        );
+    });
+}

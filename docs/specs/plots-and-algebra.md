@@ -660,6 +660,9 @@ Items 18 and 20, and Sort of item 37. The 3D is not in this piece.
   values: `diff(x^2; x)`. What may be a list, `diff(Times)`, is its differences.
 - **A line of the page keeps its name.** A line named `sort`, `map` or `filter` is multiplied or called as before, and may
   still be made as `map(x) = …`; the function of that name is then out of reach on that page.
+- **A formula that could not be read when it was ended** is kept as typed, and says why as it did while it was typed, on its
+  block, on a variables page and to the agents. Once what it lacked is made, such as a function typed after it, it is
+  calculated and stored as any other.
 - **In the editor:** all are found by their names and their words in English and French, with their values said in turn; the
   Statistics tab has those most used; a list of two values or more offers Sort.
 - **Checked** to a billionth (`src/hypothesis.rs`) against SciPy's two published chi-squared examples, and for the rest
