@@ -98,29 +98,45 @@ const ALIASES: &[(&str, Called)] = &[
     ("arrondi.inf", Called::Func(Func::Floor)),
     ("arrondi.sup", Called::Func(Func::Ceil)),
     ("avg", Called::Func(Func::Average)),
+    ("barres", Called::Func(Func::Bars)),
+    ("camembert", Called::Func(Func::Pie)),
+    ("deriver", Called::Func(Func::Derive)),
+    ("derivee", Called::Func(Func::Derive)),
+    ("developper", Called::Func(Func::Expand)),
+    ("diff", Called::Func(Func::Derive)),
     ("ent", Called::Func(Func::Floor)),
     ("et", Called::And),
+    ("factoriser", Called::Func(Func::Factor)),
     ("fact", Called::Func(Func::Fact)),
+    ("histogramme", Called::Func(Func::Histogram)),
     ("int", Called::Func(Func::Floor)),
+    ("integrale", Called::Func(Func::Integrate)),
+    ("integrer", Called::Func(Func::Integrate)),
+    ("lim", Called::Func(Func::Limit)),
+    ("limite", Called::Func(Func::Limit)),
     ("log10", Called::Func(Func::Log)),
     ("mean", Called::Func(Func::Average)),
     ("mediane", Called::Func(Func::Median)),
     ("moyenne", Called::Func(Func::Average)),
+    ("nuage", Called::Func(Func::Scatter)),
     ("nb", Called::Func(Func::Count)),
     ("non", Called::Not),
     ("not", Called::Not),
     ("or", Called::Or),
     ("ou", Called::Or),
     ("pi", Called::Pi),
+    ("polaire", Called::Func(Func::Polar)),
     ("power", Called::Power),
     ("produit", Called::Func(Func::Product)),
     ("puissance", Called::Power),
     ("racine", Called::Func(Func::Sqrt)),
+    ("resoudre", Called::Func(Func::Solve)),
     ("rounddown", Called::Func(Func::Floor)),
     ("roundup", Called::Func(Func::Ceil)),
     ("si", Called::Func(Func::If)),
     ("sierreur", Called::Func(Func::IfError)),
     ("signe", Called::Func(Func::Sign)),
+    ("simplifier", Called::Func(Func::Simplify)),
     ("somme", Called::Sum),
     ("stddev", Called::Func(Func::Stdev)),
     ("sum", Called::Sum),
@@ -172,7 +188,197 @@ pub(crate) fn one_letter(word: &str) -> bool {
 /// Args:    text: a formula as typed, maybe after an "="; names, here: the project's, and where it is typed
 /// Returns: the formula, its names not yet found
 pub(crate) fn read(text: &str, names: &Names, here: &Place) -> Result<Formula, Fault> {
-    Formula::read_with(text, Some(Typing { names, here }))
+    let typing = Typing { names, here };
+    let Some(called) = as_calls(text, &typing) else {
+        return Formula::read_with(text, Some(typing));
+    };
+
+    // What is wrong is said of the whole formula: its places are those of the calls, not of what was typed
+    Formula::read_with(&called, Some(typing)).map_err(|fault| match fault {
+        Fault::Unreadable { why, .. } => Fault::Unreadable {
+            why,
+            start: 0,
+            end: text.chars().count(),
+        },
+        fault => fault,
+    })
+}
+
+// The signs of calculus as they are written on paper, "d/dx (x^2)", "int_0^1 x^2 dx", "lim_(x -> 0) sin(x)/x",
+// "sum_(k = 1)^n k^2", as the functions they stand for (docs/specs/plots-and-algebra.md, item 33); None when there
+// is none
+fn as_calls(text: &str, typing: &Typing<'_>) -> Option<String> {
+    let mut chars: Vec<char> = text.chars().collect();
+    let mut found = false;
+
+    // From the last one, so that what is inside another is a function already
+    for at in (0..chars.len()).rev() {
+        if at > 0 && (chars[at - 1].is_alphanumeric() || chars[at - 1] == '_') && chars[at] != '∫'
+        {
+            continue;
+        }
+
+        if let Some((called, end)) = sign_at(&chars, at, typing) {
+            chars.splice(at..end, called.chars());
+            found = true;
+        }
+    }
+
+    found.then(|| chars.into_iter().collect())
+}
+
+fn skip(chars: &[char], mut at: usize) -> usize {
+    while chars.get(at).is_some_and(|c| c.is_whitespace()) {
+        at += 1;
+    }
+
+    at
+}
+
+// Where the bracket opened there closes, or the end of what it is in when none is opened there
+fn closes(chars: &[char], from: usize) -> usize {
+    let mut depth = 0_i32;
+
+    for (at, c) in chars.iter().enumerate().skip(from) {
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' if depth == 0 => return at,
+            ')' | ']' => depth -= 1,
+            ';' | ',' if depth == 0 => return at,
+            _ => {}
+        }
+    }
+
+    chars.len()
+}
+
+// What is after "_" or "^": a bracket's inside, or a number or a letter with its sign
+fn bound(chars: &[char], sign: char, at: usize) -> Option<(String, usize)> {
+    let at = skip(chars, at);
+
+    if chars.get(at) != Some(&sign) {
+        return None;
+    }
+
+    let from = skip(chars, at + 1);
+
+    if chars.get(from) == Some(&'(') {
+        let end = closes(chars, from + 1);
+        return Some((
+            chars[from + 1..end].iter().collect(),
+            (end + 1).min(chars.len()),
+        ));
+    }
+
+    let first = from + usize::from(chars.get(from) == Some(&'-'));
+    let mut end = first;
+
+    while chars
+        .get(end)
+        .is_some_and(|c| c.is_alphanumeric() || matches!(c, '∞' | '.'))
+    {
+        end += 1;
+    }
+
+    (end > first).then(|| (chars[from..end].iter().collect(), end))
+}
+
+fn sign_at(chars: &[char], at: usize, typing: &Typing<'_>) -> Option<(String, usize)> {
+    let starts = |word: &str| {
+        let count = word.chars().count();
+        (chars.len() >= at + count && word.chars().eq(chars[at..at + count].iter().copied()))
+            .then_some(at + count)
+    };
+    let free = |name: &str| !typing.names.knows(&[name.to_owned()], typing.here);
+    let text = |from: usize, to: usize| chars[from..to].iter().collect::<String>();
+
+    // d/dx (…)
+    if let Some(end) = starts("d/d") {
+        let letter = *chars.get(end).filter(|c| c.is_alphabetic())?;
+        let open = skip(chars, end + 1);
+
+        if chars.get(open) != Some(&'(') || !free("d") {
+            return None;
+        }
+
+        let close = closes(chars, open + 1);
+        return (chars.get(close) == Some(&')')).then(|| {
+            (
+                format!("derive({}; {letter})", text(open + 1, close)),
+                close + 1,
+            )
+        });
+    }
+
+    // ∫ … dx, with its bounds or without
+    if let Some(mut end) = starts("∫")
+        .or_else(|| starts("int").filter(|end| free("int") && chars.get(*end) != Some(&'(')))
+    {
+        if chars.get(end).is_some_and(|c| c.is_alphanumeric()) && chars[at] != '∫' {
+            return None;
+        }
+
+        let low = bound(chars, '_', end);
+        end = low.as_ref().map_or(end, |(_, end)| *end);
+        let high = bound(chars, '^', end);
+        end = high.as_ref().map_or(end, |(_, end)| *end);
+        let mut depth = 0_i32;
+        let step = (end..chars.len()).take_while(|at| {
+            depth += i32::from(matches!(chars[*at], '(' | '['))
+                - i32::from(matches!(chars[*at], ')' | ']'));
+            depth >= 0
+        });
+        let step = step.filter(|at| {
+            chars[*at] == 'd'
+                && *at > end
+                && !chars[*at - 1].is_alphabetic()
+                && chars.get(at + 1).is_some_and(|c| c.is_alphabetic())
+                && !chars
+                    .get(at + 2)
+                    .is_some_and(|c| c.is_alphanumeric() || *c == '_')
+        });
+        let step = step.last()?;
+        let (body, letter) = (text(end, step), chars[step + 1]);
+
+        if body.trim().is_empty() {
+            return None;
+        }
+
+        return Some((
+            match (low, high) {
+                (Some((low, _)), Some((high, _))) => {
+                    format!("integrate({body}; {letter} = ({low})..({high}))")
+                }
+                (None, None) => format!("integrate({body}; {letter})"),
+                _ => return None,
+            },
+            step + 2,
+        ));
+    }
+
+    // lim_(x -> 0) …, sum_(k = 1)^n …: what follows, to the end of what they are in
+    if let Some(end) = starts("lim_").filter(|_| free("lim")) {
+        let (to, end) = bound(chars, '_', end - 1)?;
+        let close = closes(chars, end);
+        let to = to.replace('→', "->");
+        return to
+            .contains("->")
+            .then(|| (format!("limit({}; {to})", text(end, close)), close));
+    }
+
+    if let Some(end) = starts("sum_")
+        .or_else(|| starts("∑_"))
+        .filter(|_| free("sum"))
+    {
+        let (from, end) = bound(chars, '_', end - 1)?;
+        let (to, end) = bound(chars, '^', end)?;
+        let close = closes(chars, end);
+        return from
+            .contains('=')
+            .then(|| (format!("sum({}; {from}..({to}))", text(end, close)), close));
+    }
+
+    None
 }
 
 /// Whether a word is the name of a Greek letter.
@@ -323,6 +529,11 @@ impl Reader<'_> {
 
         // "Count (2 + 3)", on a page that has a line named Count
         if open > end && Func::named(&name).is_none() && self.knows(std::slice::from_ref(&name)) {
+            return None;
+        }
+
+        // "R2(1 + a)", on a page that has a resistor named R2
+        if matches!(found, Called::Func(Func::R2)) && self.knows(std::slice::from_ref(&name)) {
             return None;
         }
 

@@ -367,6 +367,7 @@ impl<'a> Intervals<'a> {
                 Const::Pi => Span::of(std::f64::consts::PI, PLAIN, true),
                 Const::E => Span::of(std::f64::consts::E, PLAIN, true),
                 Const::G => Span::of(9.806_65, [2, 0, -4, 0, 0, 0, 0, 0, 0, 0], false),
+                Const::Infinity => return Err(Lost),
             })),
             Ref::Name(_) | Ref::Group(_) => Err(Lost),
         }
@@ -541,7 +542,37 @@ impl<'a> Intervals<'a> {
             | Func::Quantile
             | Func::Iqr
             | Func::WeightedMean
-            | Func::Values => {
+            | Func::Values
+            | Func::Plot
+            | Func::Pair
+            | Func::Polar
+            | Func::Points
+            | Func::Joined
+            | Func::Scatter
+            | Func::Bars
+            | Func::Histogram
+            | Func::Boxplot
+            | Func::Pie
+            | Func::LinFit
+            | Func::PolyFit
+            | Func::ExpFit
+            | Func::LogFit
+            | Func::PowerFit
+            | Func::R2
+            | Func::Corr
+            | Func::Cov
+            | Func::Spearman
+            | Func::Normal
+            | Func::Binomial
+            | Func::Poisson
+            | Func::Uniform
+            | Func::Exponential
+            | Func::Student
+            | Func::ChiSquared
+            | Func::Pdf
+            | Func::Cdf
+            | Func::Inverse
+            | Func::Sample => {
                 return Err(Lost);
             }
             Func::Round | Func::Floor | Func::Ceil if args.len() > 1 => return Err(Lost),

@@ -35,6 +35,7 @@ use applied_contracts::layout::{
 };
 use applied_contracts::look::{PILL_RADIUS, frame_radius, free_look_of, pack_free_look};
 use applied_contracts::style_more::{EffectKind, FillKind, StyleMore, format_style, parse_style};
+use applied_formulas::plot::View;
 use flate2::read::GzDecoder;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
@@ -174,13 +175,34 @@ pub struct Variable {
     pub loose: bool,
     /// Whether its formula is only written, without a value (step 4 of the same)
     pub written: bool,
+    /// What its plot was zoomed or panned to (docs/specs/plots-and-algebra.md, item 14)
+    pub view: Option<View>,
+    /// How its result is shown when it is known exactly: 0 both ways, 1 exact, 2 as a number (item 26 of the same)
+    pub form: i64,
+}
+
+/// What a request calls the ways of showing a result, by their numbers.
+const FORMS: [&str; 3] = ["both", "exact", "decimal"];
+
+// The `form` an entry gives, None when it says nothing; null is both
+fn form_of(entry: &Value) -> Result<Option<i64>, String> {
+    match entry.get("form") {
+        None => Ok(None),
+        Some(Value::Null) => Ok(Some(0)),
+        Some(form) => FORMS
+            .iter()
+            .position(|one| form.as_str() == Some(one))
+            .map(|at| Some(at as i64))
+            .ok_or_else(|| "form: exact, decimal or both".to_owned()),
+    }
 }
 
 const VARIABLE_COLUMNS: &str = "variable.id, variable.name, variable.kind, variable.colour,
     colour.rgba, variable.dark, variable.number, variable.style, variable.ord, variable.page,
     variable.home, variable.section, variable.formula, variable.unit, variable.note,
     variable.tolerance, variable.result_unit, variable.source, variable.part, variable.given,
-    variable.per_arrow, variable.title, variable.loose, variable.written";
+    variable.per_arrow, variable.title, variable.loose, variable.written, variable.view,
+    variable.form";
 
 fn variable_of(row: &rusqlite::Row) -> rusqlite::Result<Variable> {
     let style: Option<String> = row.get(7)?;
@@ -215,10 +237,19 @@ fn variable_of(row: &rusqlite::Row) -> rusqlite::Result<Variable> {
         title: row.get(21)?,
         loose: row.get(22)?,
         written: row.get(23)?,
+        view: row
+            .get::<_, Option<String>>(24)?
+            .and_then(|text| read_view(&text)),
+        form: row.get(25)?,
     })
 }
 
 impl Variable {
+    /// How its result is shown, by its name in a request.
+    pub fn form_name(&self) -> &'static str {
+        FORMS[usize::try_from(self.form).unwrap_or(0).min(2)]
+    }
+
     /// json
     ///
     /// Returns: the variable as the description and the agents give it: its id, name, kind
@@ -291,6 +322,14 @@ impl Variable {
 
         if self.written {
             value["written"] = json!(true);
+        }
+
+        if let Some(view) = &self.view {
+            value["view"] = json!(view.ends());
+        }
+
+        if self.form != 0 {
+            value["form"] = json!(self.form_name());
         }
 
         if self.empty() {
@@ -384,6 +423,33 @@ impl Variable {
         }
 
         value
+    }
+}
+
+/// read_view
+///
+/// Args:    text: a plot's view as stored, a JSON list of its four ends
+/// Returns: the view; None for one that cannot be drawn
+pub fn read_view(text: &str) -> Option<View> {
+    serde_json::from_str(text).ok().and_then(View::new)
+}
+
+/// view_of
+///
+/// Args:    entry: a line's change, or a line tried
+/// Returns: the `view` it gives its plot, as stored: None when it says nothing, Some(None) for null, its
+///          formula's own range
+pub fn view_of(entry: &Value) -> Result<Option<Option<String>>, String> {
+    match entry.get("view") {
+        None => Ok(None),
+        Some(Value::Null) => Ok(Some(None)),
+        Some(view) => {
+            let text = view.to_string();
+            match read_view(&text) {
+                Some(_) => Ok(Some(Some(text))),
+                None => Err("view: needs the ends of x, then those of y, the smaller first".into()),
+            }
+        }
     }
 }
 
@@ -683,7 +749,7 @@ pub fn set_variables(connection: &Connection, body: &Value) -> Result<VariablesS
     let names = if unbound.is_empty() {
         None
     } else {
-        Some(crate::lines::Engine::load(connection)?)
+        Some(crate::lines::Engine::bound(connection)?)
     };
 
     let typed: Vec<i64> = unbound.iter().map(|typed| typed.id).collect();
@@ -942,7 +1008,7 @@ fn fill_letters(connection: &Connection, formulas: &[i64]) -> Result<Vec<i64>, D
             continue;
         };
         // Read again for each: two formulas typed together may read the same letter
-        let letters = crate::lines::Engine::load(connection)?.unknown(id);
+        let letters = crate::lines::Engine::bound(connection)?.unknown(id);
 
         if letters.is_empty() {
             continue;
@@ -1162,6 +1228,8 @@ fn create_variable(
     let title = title_of(entry)?.flatten();
     let loose = entry.get("loose") == Some(&json!(true));
     let tolerance = tolerance_of(entry)?.flatten();
+    let view = view_of(entry)?;
+    let form = form_of(entry)?;
 
     if let Some(unit) = &unit
         && applied_formulas::Unit::read(unit).is_err()
@@ -1219,8 +1287,9 @@ fn create_variable(
         let stored = if given.stored { formula.clone() } else { None };
         connection.execute(
             "INSERT INTO variable (id, name, kind, colour, number, style, dark, ord, page, home,
-                                   section, formula, unit, note, tolerance, title, loose, written)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+                                   section, formula, unit, note, tolerance, title, loose, written, view,
+                                   form)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
             params![
                 id,
                 name,
@@ -1243,6 +1312,8 @@ fn create_variable(
                 title,
                 loose,
                 given.stored && entry.get("written") == Some(&json!(true)),
+                view.flatten(),
+                form.unwrap_or(0),
             ],
         )?;
         let made = connection.last_insert_rowid();
@@ -1355,6 +1426,8 @@ fn update_variable(
     let note = text_of(entry, "note", MAX_NOTE)?;
     let title = title_of(entry)?;
     let tolerance = tolerance_of(entry)?;
+    let view = view_of(entry)?;
+    let form = form_of(entry)?;
 
     if let Some(Some(unit)) = &given.unit
         && applied_formulas::Unit::read(unit).is_err()
@@ -1463,6 +1536,13 @@ fn update_variable(
             )?;
         }
 
+        if let Some(form) = form {
+            connection.execute(
+                "UPDATE variable SET form = ?2 WHERE id = ?1",
+                params![variable.id, form],
+            )?;
+        }
+
         if let Some(loose) = entry.get("loose") {
             connection.execute(
                 "UPDATE variable SET loose = ?2 WHERE id = ?1",
@@ -1546,6 +1626,16 @@ fn update_variable(
                 });
             }
             _ => {}
+        }
+
+        // A plot zoomed or panned; a formula or a value typed over it shows its own range
+        if let Some(view) =
+            view.or_else(|| (given.formula.is_some() || given.empty).then_some(None))
+        {
+            connection.execute(
+                "UPDATE variable SET view = ?2 WHERE id = ?1",
+                params![variable.id, view],
+            )?;
         }
 
         // A page's colour or style adopted again by its page (a page deleted, then restored)

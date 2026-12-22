@@ -20,7 +20,8 @@ use applied_contracts::brick::{
 use applied_contracts::change::{BoardChange, BrickPatch};
 use applied_contracts::look::NO_LOOK;
 use applied_contracts::rich_text::{
-    LINE_FORMULA, LINE_NAME, LINE_RESULT, LINE_SET, RUN_MARK, RichLine, SET_MARK, tone, write_lines,
+    LINE_FORMULA, LINE_NAME, LINE_PLOT, LINE_RESULT, LINE_SET, RUN_MARK, RichLine, SET_MARK, tone,
+    write_lines,
 };
 use applied_formulas::parse::Ref;
 use applied_formulas::{Formula, Place};
@@ -225,6 +226,9 @@ pub struct Face {
     pub fill: u8,
 }
 
+/// The least sides a block takes when it becomes a plot.
+const PLOT_SIDES: (f64, f64) = (320.0, 220.0);
+
 /// face_of
 ///
 /// Args:    engine: the lines calculated; results: a trial's, by the lines' ids; result: the line's result
@@ -238,6 +242,21 @@ pub fn face_of(
     shown: i64,
 ) -> Face {
     signed(engine, face_of_points(engine, results, result, line, shown))
+}
+
+/// result_words
+///
+/// Args:    result: a line's (Engine::outcome_json); form: how it is shown (Engine::form)
+/// Returns: its result on one line, both exact and as a number when it is known so: "2√2 ≈ 2.828"
+pub fn result_words(result: &Value, form: i64) -> String {
+    let text = result.get("text").and_then(Value::as_str).unwrap_or("");
+
+    match result.get("exact").and_then(Value::as_str) {
+        Some(exact) if form == 1 => exact.to_owned(),
+        Some(exact) if form == 0 => format!("{exact} ≈ {text}"),
+        _ if result.get("calculated").is_some() => format!("≈ {text}"),
+        _ => text.to_owned(),
+    }
 }
 
 // A face with its numbers as the person's PC writes them
@@ -283,6 +302,23 @@ fn face_of_points(
 
     if named && (before.is_empty() || !formula_shown) {
         push(LINE_NAME, title.clone());
+    }
+
+    // A plot fills its block: its formula, which its curve says, is left to the field and the inspector
+    if let Some(plot) = result.get("plot").and_then(Value::as_str) {
+        if named && !before.is_empty() {
+            push(LINE_NAME, title);
+        }
+
+        lines.push(RichLine {
+            kind: LINE_PLOT,
+            set: plot.to_owned(),
+            ..RichLine::default()
+        });
+        return Face {
+            text: write_lines(&lines),
+            fill: PLAIN,
+        };
     }
 
     if formula_shown && let Some((set, typed)) = &formula {
@@ -344,7 +380,29 @@ fn face_of_points(
         || (shown & SHOWN_FORMULA == 0 && title.is_empty())
     {
         let unit = result.get("unit").and_then(Value::as_str).unwrap_or("");
+        let told = result_words(result, engine.form(line));
 
+        // An answer is set as a formula is: its fractions, its powers
+        if let Some(set) = result.pointer("/answer/set").and_then(Value::as_str) {
+            lines.push(RichLine {
+                kind: LINE_SET,
+                text: text.to_owned(),
+                set: set.to_owned(),
+                ..RichLine::default()
+            });
+            return Face {
+                text: write_lines(&lines),
+                fill,
+            };
+        }
+
+        let mut push = |kind: u8, text: String| {
+            lines.push(RichLine {
+                kind,
+                text,
+                ..RichLine::default()
+            });
+        };
         push(
             LINE_RESULT,
             match holds {
@@ -352,10 +410,14 @@ fn face_of_points(
                 Some(holds) => toned(text, if holds { GREEN } else { RED }),
                 None => match text.strip_suffix(unit) {
                     Some(number) if !unit.is_empty() => format!("{number}{}", toned(unit, GREY)),
-                    _ => text.to_owned(),
+                    _ => told,
                 },
             },
         );
+
+        if result.get("calculated").is_some() {
+            push(LINE_FORMULA, toned("No closed form found", GREY));
+        }
 
         if let Some(range) = range_words(result) {
             push(LINE_FORMULA, range);
@@ -800,6 +862,38 @@ fn fit(connection: &Connection, brick: i64) -> Result<(), DbError> {
     Ok(())
 }
 
+// Whether a block's formula draws a plot, though it may wait for its letters
+fn shows_plot(connection: &Connection, brick: i64) -> Result<bool, DbError> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT variable.formula FROM brick_formula JOIN variable ON variable.id = brick_formula.line
+             WHERE brick_formula.brick = ?1 AND brick_formula.gone IS NULL",
+        )?
+        .query_row([brick], |row| row.get::<_, Option<String>>(0))
+        .optional()?
+        .flatten()
+        // Read only when it may be one
+        .filter(|formula| Formula::may_plot(formula))
+        .is_some_and(|formula| Formula::read(&formula).is_ok_and(|one| one.is_plot())))
+}
+
+// A block that has just become a plot, made large enough for its axes to be read
+fn unfold(connection: &Connection, brick: i64) -> Result<(), DbError> {
+    let Some(fields) = read_brick(connection, brick)? else {
+        return Ok(());
+    };
+    let (width, height) = (
+        fields.width.max(PLOT_SIDES.0),
+        fields.height.max(PLOT_SIDES.1),
+    );
+
+    if width > fields.width || height > fields.height {
+        sized(connection, brick, Some(width), Some(height))?;
+    }
+
+    Ok(())
+}
+
 // A block given a size, its chunk following
 fn sized(
     connection: &Connection,
@@ -851,6 +945,8 @@ pub(crate) fn kept_line(variable: &Variable) -> Value {
     value["title"] = json!(variable.title);
     value["loose"] = json!(variable.loose);
     value["written"] = json!(variable.written);
+    value["view"] = json!(variable.view.map(|view| view.ends()));
+    value["form"] = json!(variable.form_name());
     value
 }
 
@@ -1188,6 +1284,7 @@ fn taken(connection: &Connection, brick: i64, line: i64) -> Result<Result<Value,
 ///          `input` ("= Circuits * 3", "180 per min"), `name`, `unit` (the one its result is shown in),
 ///          `shown` (the parts, added), `show` (a line that lives elsewhere), `watch` (a test, or null),
 ///          `loose` (calculated without units), `read` (a box whose text is a number, read by a formula),
+///          `view` (the ends of x and of y its plot shows, in the SI's, null for its formula's own),
 ///          `written` (its formula is only written, or is to calculate), `empty` (a value to fill),
 ///          `off` (a block no more, its text then `text`), `constant` (its line put on a variables page, by
 ///          its id, or null for the project's first: the block goes on showing it), `take` (a line of a
@@ -1253,6 +1350,15 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
     // The lines given back, changed and made, in one set: blocks made together read one another
     let mut lines: Vec<Value> = Vec::new();
     let mut made: Vec<(i64, i64)> = Vec::new();
+    // Those that show a plot already: a person's own size stays
+    let mut plots = HashSet::new();
+
+    for brick in &bricks {
+        if shows_plot(connection, *brick)? {
+            plots.insert(*brick);
+        }
+    }
+
     let mut grown: Vec<i64> = Vec::new();
 
     for (index, (entry, &brick)) in list.iter().zip(&bricks).enumerate() {
@@ -1428,7 +1534,7 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
                     section: None,
                 };
                 let line = row.as_ref().map_or(0, |(line, _, _)| *line);
-                Engine::load(connection)?.titled(line, input, &place, false)
+                Engine::bound(connection)?.titled(line, input, &place, false)
             }
             _ => None,
         };
@@ -1468,7 +1574,7 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
                     }
                 }
 
-                for key in ["unit", "loose", "written", "empty"] {
+                for key in ["unit", "loose", "written", "empty", "view", "form"] {
                     if let Some(value) = entry.get(key) {
                         change.insert(key.into(), value.clone());
                     }
@@ -1495,7 +1601,7 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
                     line["input"] = json!(block_input(input));
                 }
 
-                for key in ["unit", "loose", "written", "empty"] {
+                for key in ["unit", "loose", "written", "empty", "form"] {
                     if let Some(value) = entry.get(key) {
                         line[key] = value.clone();
                     }
@@ -1537,12 +1643,16 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
 
     for brick in grown {
         fit(connection, brick)?;
+
+        if !plots.contains(&brick) && shows_plot(connection, brick)? {
+            unfold(connection, brick)?;
+        }
     }
 
     let mut missing = Vec::new();
 
     if body.get("fill") == Some(&json!(true)) {
-        let engine = Engine::load(connection)?;
+        let engine = Engine::bound(connection)?;
 
         for (entry, &brick) in list.iter().zip(&bricks) {
             if entry.get("input").is_some()
@@ -1551,7 +1661,14 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
                 let letters = engine.unknown(line);
 
                 if !letters.is_empty() {
-                    missing.push(json!({ "brick": brick, "letters": letters }));
+                    let mut wanted = json!({ "brick": brick, "letters": letters });
+
+                    // A curve is seen at once, its letters being moved after (plots-and-algebra.md, item 13)
+                    if engine.plots(line) {
+                        wanted["start"] = json!("1");
+                    }
+
+                    missing.push(wanted);
                 }
             }
         }
@@ -1984,9 +2101,9 @@ fn copy_blocks(
                 let name = free_name(connection, home, split_name(&variable.name).1, 0)?;
                 connection.execute(
                     "INSERT INTO variable (name, kind, number, ord, home, formula, unit, note,
-                                           tolerance, result_unit, loose, written, title)
+                                           tolerance, result_unit, loose, written, title, view, form)
                      SELECT ?2, kind, number, ord, ?3, formula, unit, note, tolerance, result_unit,
-                            loose, written, CASE WHEN title = '' THEN '' END
+                            loose, written, CASE WHEN title = '' THEN '' END, view, form
                      FROM variable WHERE id = ?1",
                     params![line, name, home],
                 )?;

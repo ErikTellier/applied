@@ -54,6 +54,7 @@ import { boardArrows, boardCases, boardSections, lineActions, type LineActions }
 import { boardVariables, variableActions, type VariableActions } from './variables.js';
 import { BoardRenderer, boundsOf, type RenderStats } from './board-renderer.js';
 import {
+  boardToScreen,
   fitRect,
   fitView,
   openingView,
@@ -131,6 +132,8 @@ import {
 } from './images.js';
 import { arrowPaints, seenPaints } from './colour-usage.js';
 import { brickAt, frameInsideAt, MAX_SELECTED } from './hit-test.js';
+import { overPlot } from './plot-view.js';
+import { plotIn } from './plots.js';
 import { intersects, type Rect } from './rect.js';
 import type { History } from './history.js';
 import {
@@ -241,6 +244,8 @@ export const ZOOM_STEP = 1.25;
 // "Zoom sur la sélection": the screen pixels kept around the selection, and the largest zoom
 const SELECTION_MARGIN_PX = 48;
 const SELECTION_MAX_SCALE = 4;
+// The room left around a block made beside another: its handles and what stands under it
+const BESIDE_ROOM = 120;
 
 // How near an arrow's line the pipette reads the arrow, in CSS pixels: on it, not near it
 const PIPETTE_REACH_PX = 1;
@@ -4516,6 +4521,23 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         return;
       }
 
+      // A plot is entered, its formula being in the inspector and under Enter
+      // (docs/specs/plots-and-algebra.md, item 14)
+      const alone = shell.get().tool === 'select' ? blocks.selected() : undefined;
+      const shown = alone === undefined ? undefined : editor.fieldsOf(alone);
+
+      if (
+        alone !== undefined &&
+        shown?.rich === true &&
+        plotIn(shown.text) &&
+        blocks.of(alone) &&
+        !selection.isLocked(alone) &&
+        overPlot(shown, input(point, false).board.x, input(point, false).board.y)
+      ) {
+        blocks.enter(alone);
+        return;
+      }
+
       selection.doubleClick(input(point, false));
 
       // A picture is cropped where a box's text is written, and a box it fills that has no text yet;
@@ -4658,6 +4680,48 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
       selection.selectOnly([ref]);
       return ref;
+    },
+    beside: (key) => {
+      const from = editor.keyNow(key);
+      const fields = editor.fieldsOf(from);
+
+      if (!fields) {
+        return undefined;
+      }
+
+      const place = renderer.quickPlaceOf(from, fields, SIDE_E, { x: 0, y: 0, side: 0 });
+      const { changes, brick } = quickConnectChanges(
+        from,
+        fields,
+        SIDE_E,
+        place,
+        nextRef,
+        arrowCreation.route,
+      );
+
+      try {
+        history.apply(changes);
+      } catch {
+        // Out of the board's extent: nothing made
+        return undefined;
+      }
+
+      selection.selectOnly([brick]);
+      // Seen whole: the view moves by what is missing, and keeps its zoom
+      const { width, height } = renderer.viewport;
+      const corner = boardToScreen(view, renderer.viewport, place);
+      const missing = (from: number, size: number, room: number): number =>
+        Math.max(from + size * view.scale + BESIDE_ROOM - room, 0) / view.scale;
+      const dx = missing(corner.x, fields.width, width);
+      const dy = missing(corner.y, fields.height, height);
+
+      if (dx > 0 || dy > 0) {
+        setView({ ...view, centerX: view.centerX + dx, centerY: view.centerY + dy });
+      }
+
+      // The button pressed goes with the selection: the keys are the board's again
+      focusBoard();
+      return brick;
     },
     drawBoxes: (point, places) => {
       const at = screenToBoard(view, renderer.viewport, point);

@@ -7,19 +7,25 @@
 // It is pure: no file, no network, no clock, and every calculation has a budget. A formula typed by
 // anyone can neither hang the server nor reach past its own numbers.
 
+pub mod algebra;
+pub mod charts;
 pub mod doubt;
 pub mod eval;
+pub mod exact;
 pub mod fault;
 pub mod find;
 mod font;
 pub mod ids;
 mod interval;
+pub mod laws;
 pub mod layout;
 pub mod lex;
 pub mod names;
 mod paper;
 pub mod parse;
+pub mod plot;
 pub mod sheet;
+mod traces;
 pub mod typed;
 pub mod unit;
 pub mod value;
@@ -32,4 +38,4 @@ pub use names::{Entry, Names, Place, Titled, bind, bind_some, bind_typed, show, 
 pub use parse::{Formula, Group, Spelling};
 pub use sheet::{Given, Line, Outcome, Sheet};
 pub use unit::Unit;
-pub use value::{Quantity, Shown, Test, Value};
+pub use value::{Known, Quantity, Shown, Test, Value};

@@ -53,9 +53,43 @@ export interface LineResult {
   fill?: number[];
   /** A list's first values (numbers in the unit it is shown in, or tests) and how many it has. */
   list?: { count: number; values: (number | boolean)[]; tests: boolean };
+  /** A plot as its block's text holds it (board.plot.ts), and what it shows: the ends of x and of y, in the SI's. */
+  plot?: string;
+  view?: PlotEnds;
   /** A function's letters, and how many times it was derived (f' is 1). */
   function?: { letters: string[]; order: number };
+  /** A number known exactly, "2√2", and as it is typed (docs/specs/plots-and-algebra.md, item 26); or found by
+   * numbers alone, no closed form being found. */
+  exact?: string;
+  typed?: string;
+  calculated?: boolean;
+  /** What an algebra function gives when it is no number: it drawn as a formula, and whether it is the solutions of an
+   * equation rather than an expression. */
+  answer?: { set: string; typed: string; solution: boolean };
 }
+
+/** How a result known exactly is shown: both ways when left out. */
+export type ResultForm = 'exact' | 'decimal' | 'both';
+
+/**
+ * resultWords
+ *
+ * Args:    result: a line's; form: how it is shown (Variable.form)
+ * Returns: its result on one line, exact and as a number when it is known so: "2√2 ≈ 2.828"
+ */
+export function resultWords(
+  result: LineResult | undefined,
+  form: ResultForm = 'both',
+): string | undefined {
+  if (result?.exact !== undefined && form !== 'decimal') {
+    return form === 'exact' ? result.exact : `${result.exact} ≈ ${result.text ?? ''}`;
+  }
+
+  return result?.calculated === true ? `≈ ${result.text ?? ''}` : result?.text;
+}
+
+/** The ends of a plot's x, then those of its y. */
+export type PlotEnds = [left: number, right: number, bottom: number, top: number];
 
 /** A part of a formula set, and where it is in what is typed (LineResult.spots). */
 export type Spot = [
@@ -160,6 +194,22 @@ export const isRecord = (value: unknown): value is Record<string, unknown> =>
 export const isInteger = (value: unknown): value is number => Number.isInteger(value);
 
 /**
+ * endsOf
+ *
+ * Args:    value: a plot's or a line's `view`
+ * Returns: its four ends; undefined for anything else
+ */
+export function endsOf(value: unknown): PlotEnds | undefined {
+  const [left, right, bottom, top] = Array.isArray(value) ? (value as unknown[]) : [];
+  return typeof left === 'number' &&
+    typeof right === 'number' &&
+    typeof bottom === 'number' &&
+    typeof top === 'number'
+    ? [left, right, bottom, top]
+    : undefined;
+}
+
+/**
  * parseResult
  *
  * Args:    value: a line's `result`, or a trial's
@@ -200,6 +250,16 @@ export function parseResult(value: unknown): LineResult | undefined {
     }
   }
 
+  if (typeof value['plot'] === 'string') {
+    result.plot = value['plot'];
+  }
+
+  const view = endsOf(value['view']);
+
+  if (view) {
+    result.view = view;
+  }
+
   const range = value['range'];
 
   if (Array.isArray(range) && typeof range[0] === 'string' && typeof range[1] === 'string') {
@@ -218,10 +278,29 @@ export function parseResult(value: unknown): LineResult | undefined {
     );
   }
 
-  for (const key of ['units', 'unfinished', 'written', 'empty'] as const) {
+  for (const key of ['units', 'unfinished', 'written', 'empty', 'calculated'] as const) {
     if (value[key] === true) {
       result[key] = true;
     }
+  }
+
+  if (typeof value['exact'] === 'string' && typeof value['typed'] === 'string') {
+    result.exact = withLocal(value['exact']);
+    result.typed = value['typed'];
+  }
+
+  const answer = value['answer'];
+
+  if (
+    isRecord(answer) &&
+    typeof answer['set'] === 'string' &&
+    typeof answer['typed'] === 'string'
+  ) {
+    result.answer = {
+      set: answer['set'],
+      typed: answer['typed'],
+      solution: answer['solution'] === true,
+    };
   }
 
   if (typeof value['set'] === 'string') {

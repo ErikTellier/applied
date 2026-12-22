@@ -13,7 +13,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import { waiting, type LineResult, type VariableSection } from '../../api/lines.js';
+import { resultWords, waiting, type LineResult, type VariableSection } from '../../api/lines.js';
 import type { NotebookPage } from '../../api/notebook.js';
 import type { Variable } from '../../api/variables.js';
 import {
@@ -42,9 +42,12 @@ import { boardSections, fieldOf, nameOf } from '../../board/lines.js';
 import { keyOf } from '../../board/live-layer.js';
 import { titleHolds } from '../../board/title-place.js';
 import { boardVariables } from '../../board/variables.js';
+import { holesOf } from '../variables-page/drawn-caret.js';
 import { FormulaField, type FieldHandle, type Way } from '../variables-page/formula-field.js';
 import { choicesOf, type Choice } from '../variables-page/proposals.js';
 import { UnitField } from '../variables-page/unit-field.js';
+import { PlotEntry } from './plot-entry.js';
+import { PlotPreview } from './plot-preview.js';
 import { SelectedBox } from './selected-box.js';
 import './blocks.css';
 
@@ -79,6 +82,9 @@ const UNDER_LINE_PX = 8;
 const TOOLS_PX = 76;
 // The least width of a value's slider, and how far what stands beside a box is from it
 const SLIDER_PX = 180;
+// Those of a plot, each with its name; and how far they are from its side when there is no room under it
+const PLOT_SLIDERS_PX = 300;
+const SIDE_PX = 40;
 const BESIDE_PX = 10;
 // The slider stands under the box's size and its handles; the title keeps clear of the handle over a narrow box
 const UNDER_PX = 72;
@@ -152,6 +158,15 @@ export function BlockLayer({ engine, hidden, page, pages }: BlockLayerProps): Re
   const chosen = draft || alone === undefined || isArrowKey(alone) ? undefined : alone;
   const busy = !off && (draft !== undefined || outlines.length > 0 || chosen !== undefined);
 
+  const entered = useSyncExternalStore(blocks.subscribe, () => blocks.entered);
+
+  // Anything else selected, or opened, leaves the plot entered
+  useEffect(() => {
+    if (entered !== undefined && (off || entered !== chosen)) {
+      blocks.leave();
+    }
+  }, [blocks, chosen, entered, off]);
+
   // The page gone while a formula is typed: it is kept, ended or not
   useEffect(() => {
     if (!open) {
@@ -221,20 +236,37 @@ export function BlockLayer({ engine, hidden, page, pages }: BlockLayerProps): Re
           element.style.minHeight = among ? '' : `${String(down)}px`;
           element.style.transform = `translate(${String(left)}px, ${String(top)}px)`;
         } else if (element.dataset['place'] !== undefined) {
-          // Over the box at its left, or under it across its width
+          // Over the box at its left, or under it: the slider across its width, the next steps in their own
           const over = element.dataset['place'] === 'title';
-          const wide = Math.max(across, SLIDER_PX);
+          const next = element.dataset['place'] === 'next';
+          const least = element.dataset['of'] === 'plot' ? PLOT_SLIDERS_PX : SLIDER_PX;
+          const wide = next ? element.offsetWidth : Math.max(across, least);
           const middle = corner.x + across / 2;
-          const left = Math.max(
+          let left = Math.max(
             EDGE_PX,
             over
               ? Math.min(corner.x, middle - HANDLE_PX - element.offsetWidth)
               : Math.min(middle - wide / 2, width - wide - EDGE_PX),
           );
-          const top = over
-            ? corner.y - element.offsetHeight - BESIDE_PX
-            : corner.y + down + UNDER_PX;
-          element.style.width = over ? '' : `${String(wide)}px`;
+          let top = over ? corner.y - element.offsetHeight - BESIDE_PX : corner.y + down + UNDER_PX;
+          let own = wide;
+          const lowest = height - TOOLS_PX - element.offsetHeight;
+
+          // The tool bar would cover what is moved: at the plot's side, where its curve is still seen
+          if (least === PLOT_SLIDERS_PX && top > lowest) {
+            const right = corner.x + across + SIDE_PX;
+            const before = corner.x - SIDE_PX - least;
+            own = least;
+            top = Math.max(EDGE_PX, Math.min(corner.y, lowest));
+            left =
+              right + least + EDGE_PX <= width
+                ? right
+                : before >= EDGE_PX
+                  ? before
+                  : Math.max(EDGE_PX, width - least - EDGE_PX);
+          }
+
+          element.style.width = over || next ? '' : `${String(own)}px`;
           element.style.transform = `translate(${String(left)}px, ${String(top)}px)`;
         } else {
           const turned = fields.angle ? ` rotate(${String(fields.angle)}turn)` : '';
@@ -274,7 +306,19 @@ export function BlockLayer({ engine, hidden, page, pages }: BlockLayerProps): Re
           )}
         </div>
       ))}
-      {chosen !== undefined && <SelectedBox key={chosen} desk={blocks} brick={chosen} />}
+      {chosen !== undefined && (
+        <SelectedBox
+          key={chosen}
+          desk={blocks}
+          brick={chosen}
+          namesHere={() => namesOn(page, lines, pages, sections)}
+        />
+      )}
+      {entered !== undefined && entered === chosen && (
+        <div key={`plot-${entered}`} className="block-entered" data-brick={entered}>
+          <PlotEntry desk={blocks} brick={entered} />
+        </div>
+      )}
       {draft && (
         <div key={draft.key} className="block-editor" data-brick={draft.key} data-editor="">
           {draft.copy ? (
@@ -314,11 +358,16 @@ function labelOf(
 }
 
 // A line's result in a few words, as a copy shows it
-const worth = (result: LineResult | undefined): string | undefined => result?.error ?? result?.text;
+const worth = (result: LineResult | undefined): string | undefined =>
+  result?.error ?? resultWords(result);
 
 // A fault as the editor says it once it may: one left half typed is none
-const faultWords = ({ error, unfinished }: LineResult): string | undefined =>
-  unfinished ? 'To finish' : error;
+const faultWords = ({ error, unfinished }: LineResult, boxes: number): string | undefined =>
+  boxes > 0
+    ? `Waiting for ${boxes === 1 ? 'one box' : `${String(boxes)} boxes`}`
+    : unfinished
+      ? 'To finish'
+      : error;
 
 // The blocks that show a line: its own, or that of the copy it is a line of
 function bricksOf(line: Variable | undefined, sections: readonly VariableSection[]): number[] {
@@ -845,19 +894,29 @@ function BlockEditor({
       : [...arriving, ...choices.filter(({ name, put }) => !brought.has(put ?? name))];
   }, [arriving, choices]);
 
-  // A fault waits for a pause
+  // A fault waits for a pause; an empty box is something to fill (docs/specs/plots-and-algebra.md, item 34)
   const faulty = result?.error !== undefined;
+  const boxes = now && result?.spots ? holesOf(input, result.spots).length : 0;
+  const toFill = (result !== undefined && waiting(result)) || boxes > 0;
   const said = settled && now;
   // The unit of a result is in its own place, beside its number
   const shownIn = result?.unit ?? '';
-  const measured = formula && !arrow && !faulty && result?.number !== undefined;
+  const measured =
+    formula &&
+    !arrow &&
+    !faulty &&
+    result?.number !== undefined &&
+    result.plot === undefined &&
+    result.answer === undefined;
   const text = result?.text ?? '\u00a0';
   const gives = faulty
     ? said
-      ? faultWords(result)
+      ? faultWords(result, boxes)
       : '\u00a0'
     : measured
-      ? (result.number ?? text)
+      ? result.exact === undefined && result.calculated !== true
+        ? (result.number ?? text)
+        : (resultWords(result) ?? text)
       : text;
   const focus = (what: string): void => {
     card.current?.querySelector<HTMLInputElement>(what)?.focus();
@@ -901,6 +960,7 @@ function BlockEditor({
             }),
           )}
           drawn={formula && !bare ? tried.result : undefined}
+          palette="above"
           result={now ? result : undefined}
           onSettled={setSettled}
           onChange={(value) => {
@@ -923,11 +983,11 @@ function BlockEditor({
         <div className="block-gives">
           <output
             className="block-result"
-            data-error={faulty && said && !waiting(result) ? '' : undefined}
-            data-unfinished={faulty && said && waiting(result) ? '' : undefined}
+            data-error={faulty && said && !toFill ? '' : undefined}
+            data-unfinished={faulty && said && toFill ? '' : undefined}
             data-test={result?.test === undefined ? undefined : String(result.test)}
           >
-            {gives}
+            {result?.plot === undefined ? gives : <PlotPreview plot={result.plot} />}
           </output>
           {measured && unitField}
         </div>

@@ -6,7 +6,9 @@ use crate::common;
 
 use std::sync::Arc;
 
-use applied_contracts::rich_text::{parse_lines, untoned};
+use applied_contracts::rich_text::{
+    LINE_NAME, LINE_PLOT, LINE_RESULT, LINE_SET, parse_lines, untoned,
+};
 use applied_server::http::App;
 use axum::http::StatusCode;
 use common::{TempBoard, describe, plain, request, send_json, serve};
@@ -541,5 +543,291 @@ fn a_name_typed_before_the_formula_names_the_block() {
         .await
         .json();
         assert_eq!(tried["results"]["-1"]["at"], json!([10, 11]));
+    });
+}
+
+// A block's lines' kinds, and its sides
+fn plot_of(board: &TempBoard, brick: i64) -> (Vec<u8>, f64, f64) {
+    board
+        .connect()
+        .query_row(
+            "SELECT text, width, height FROM brick WHERE id = ?1",
+            [brick],
+            |row| {
+                let text: String = row.get(0)?;
+                let kinds = parse_lines(&text).iter().map(|line| line.kind).collect();
+                Ok((kinds, row.get(1)?, row.get(2)?))
+            },
+        )
+        .expect("the brick")
+}
+
+#[test]
+fn a_block_that_plots_is_its_curve_large_enough_to_be_read() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let ids = bricks(&app, 1).await;
+        let answer = set(
+            &app,
+            json!([{ "brick": ids[0], "input": "= plot(sin(x))" }]),
+        )
+        .await;
+        let result = &line(&answer, "Block 1")["result"];
+        assert!(
+            result["plot"].as_str().is_some_and(|plot| plot.len() > 100),
+            "{result}"
+        );
+        // The curve alone: its formula is not written over it
+        assert_eq!(plot_of(&board, ids[0]), (vec![LINE_PLOT], 320.0, 220.0));
+
+        set(&app, json!([{ "brick": ids[0], "name": "Wave" }])).await;
+        assert_eq!(plot_of(&board, ids[0]).0, [LINE_NAME, LINE_PLOT]);
+
+        // Made smaller by hand, it stays so when its formula changes
+        let id = ids[0];
+        change(
+            &app,
+            json!([{ "op": "update", "id": id, "fields": { "width": 200, "height": 120 } }]),
+            json!({}),
+        )
+        .await;
+        set(
+            &app,
+            json!([{ "brick": id, "input": "= plot(cos(x), x = 0..5)" }]),
+        )
+        .await;
+        assert_eq!(
+            plot_of(&board, id),
+            (vec![LINE_NAME, LINE_PLOT], 200.0, 120.0)
+        );
+    });
+}
+
+#[test]
+fn a_block_shows_its_result_exact_and_in_decimals_as_it_is_chosen() {
+    let board = TempBoard::new();
+    let texts = |brick: i64| -> Vec<(u8, String)> {
+        let text: String = board
+            .connect()
+            .query_row("SELECT text FROM brick WHERE id = ?1", [brick], |row| {
+                row.get(0)
+            })
+            .expect("the brick");
+        parse_lines(&text)
+            .into_iter()
+            .map(|line| (line.kind, line.text))
+            .collect()
+    };
+
+    serve(&board, async |app| {
+        let ids = bricks(&app, 4).await;
+        set(
+            &app,
+            json!([
+                { "brick": ids[0], "input": "= sqrt(8)" },
+                { "brick": ids[1], "input": "= solve(x^2 = 4; x)" },
+                { "brick": ids[2], "input": "= d/dx (x^3)" },
+                { "brick": ids[3], "input": "= integrate(exp(-x^2); x = 0..1)" },
+            ]),
+        )
+        .await;
+        assert_eq!(
+            texts(ids[0]).last(),
+            Some(&(LINE_RESULT, "2√2 ≈ 2.828".into()))
+        );
+        // An answer is set as a formula is, and no letter of it became a value to fill
+        assert_eq!(
+            texts(ids[1]).last(),
+            Some(&(LINE_SET, "x = -2 or x = 2".into()))
+        );
+        assert_eq!(texts(ids[2]).last(), Some(&(LINE_SET, "3x²".into())));
+        assert!(texts(ids[3]).iter().any(|(_, text)| text == "≈ 0.7468"));
+
+        for (form, shown) in [
+            ("exact", "2√2"),
+            ("decimal", "2.828"),
+            ("both", "2√2 ≈ 2.828"),
+        ] {
+            let answer = set(&app, json!([{ "brick": ids[0], "form": form }])).await;
+            assert_eq!(texts(ids[0]).last(), Some(&(LINE_RESULT, shown.into())));
+            assert_eq!(
+                line(&answer, "Block 1")["form"],
+                if form == "both" {
+                    json!(null)
+                } else {
+                    json!(form)
+                }
+            );
+        }
+
+        let refused = send_json(
+            &app,
+            "POST",
+            "/v1/blocks",
+            &json!({ "blocks": [{ "brick": ids[0], "form": "roman" }] }),
+        )
+        .await;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    });
+}
+
+#[test]
+fn a_plot_names_its_curves_and_titles_its_axes() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let ids = bricks(&app, 3).await;
+        let answer = set(
+            &app,
+            json!([
+                { "brick": ids[0], "input": "= t -> 3 m * t / (1 s)", "name": "Way" },
+                { "brick": ids[1], "input": "= plot(Way, t = 0 s..5 s)" },
+                { "brick": ids[2], "input": "= plot(Way(1 s * x) / (1 m), 3 * x^2 - 1)" },
+            ]),
+        )
+        .await;
+        let plot = |name: &str| {
+            line(&answer, name)["result"]["plot"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{answer}"))
+                .to_owned()
+        };
+        // A function alone is its axis's title, and has no name beside it
+        let alone = plot("Block 1");
+        assert!(alone.contains("t (s)\u{E032}Way (m)\u{E030}"), "{alone}");
+        assert!(!alone.contains('\u{E033}'));
+        // Several have each their own, and "x" is not said
+        let two = plot("Block 2");
+        assert!(two.contains("\u{E033}Way(1 s·x) / 1 m\u{E030}"), "{two}");
+        assert!(two.ends_with("\u{E033}3x² - 1"), "{two}");
+    });
+}
+
+#[test]
+fn a_plot_waits_for_its_letters_at_its_size_then_keeps_its_height_while_one_is_dragged() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let ids = bricks(&app, 2).await;
+        let answer = send_json(
+            &app,
+            "POST",
+            "/v1/blocks",
+            &json!({ "blocks": [{ "brick": ids[0], "input": "= plot(a sin(x))" }], "fill": true }),
+        )
+        .await
+        .json();
+        assert_eq!(
+            answer["missing"],
+            json!([{ "brick": ids[0], "letters": ["a"], "start": "1" }])
+        );
+        let (_, width, height) = plot_of(&board, ids[0]);
+        assert_eq!((width, height), (320.0, 220.0));
+
+        let answer = set(
+            &app,
+            json!([{ "brick": ids[1], "input": "1", "name": "a" }]),
+        )
+        .await;
+        assert_eq!(plot_of(&board, ids[0]).0, [LINE_PLOT]);
+        let plot = |answer: &Value, id: &Value| {
+            answer["results"][id.to_string()]["plot"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{answer}"))
+                .to_owned()
+        };
+        let (line_a, line_plot) = (&line(&answer, "a")["id"], &line(&answer, "Block 1")["id"]);
+        // The axes are the first 24 characters: x's ends, then y's
+        let axes = |plot: &str| plot.chars().take(24).collect::<String>();
+        let trial = async |lines: Value| {
+            send_json(
+                &app,
+                "POST",
+                "/v1/variables/trial",
+                &json!({ "lines": lines }),
+            )
+            .await
+            .json()
+        };
+        let half = plot(
+            &trial(json!([{ "id": line_a, "input": "0.5" }])).await,
+            line_plot,
+        );
+        let twice = plot(
+            &trial(json!([{ "id": line_a, "input": "2" }])).await,
+            line_plot,
+        );
+        assert_ne!(half, twice);
+        assert_eq!(axes(&half), axes(&twice));
+
+        // Let go, it is fitted to its curve again
+        let kept = set(&app, json!([{ "brick": ids[1], "input": "2" }])).await;
+        let kept = line(&kept, "Block 1")["result"]["plot"]
+            .as_str()
+            .expect("a plot")
+            .to_owned();
+        assert_ne!(axes(&kept), axes(&twice));
+    });
+}
+
+#[test]
+fn a_plot_keeps_what_it_was_zoomed_to_until_its_formula_changes() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let id = bricks(&app, 1).await[0];
+        let answer = set(
+            &app,
+            json!([{ "brick": id, "input": "= plot(sin(x), x = 0..10)" }]),
+        )
+        .await;
+        let own = line(&answer, "Block 1").clone();
+        assert_eq!(own["result"]["view"][1], 10.0);
+        assert!(own["view"].is_null());
+
+        // Tried, nothing is kept
+        let view = json!([2.0, 4.0, -0.5, 0.5]);
+        let trial = async |view: &Value| {
+            let lines = json!({ "lines": [{ "id": own["id"], "input": "= plot(sin(x), x = 0..10)", "view": view }] });
+            send_json(&app, "POST", "/v1/variables/trial", &lines).await
+        };
+        let tried = trial(&view).await.json();
+        assert_eq!(tried["results"][own["id"].to_string()]["view"], view);
+        // Far from any value it is empty, and no fault
+        let away = trial(&json!([2.0, 4.0, 5.0, 6.0])).await.json();
+        assert!(away["results"][own["id"].to_string()]["plot"].is_string());
+        assert_eq!(trial(&json!([4.0, 2.0, 0.0, 1.0])).await.status, 400);
+        assert_eq!(trial(&json!([1.0, 2.0])).await.status, 400);
+
+        let zoomed = set(&app, json!([{ "brick": id, "view": view }])).await;
+        assert_eq!(line(&zoomed, "Block 1")["view"], view);
+        assert_eq!(line(&zoomed, "Block 1")["result"]["view"], view);
+
+        // One undo gives its own range back, a redo the zoom
+        let undone = set(&app, zoomed["before"].clone()).await;
+        assert_eq!(line(&undone, "Block 1")["result"]["view"][1], 10.0);
+        let again = set(&app, zoomed["after"].clone()).await;
+        assert_eq!(line(&again, "Block 1")["result"]["view"], view);
+
+        // Another formula shows its own range
+        let other = set(
+            &app,
+            json!([{ "brick": id, "input": "= plot(cos(x), x = 0..5)" }]),
+        )
+        .await;
+        assert_eq!(line(&other, "Block 1")["result"]["view"][1], 5.0);
+        assert!(line(&other, "Block 1")["view"].is_null());
+        assert_eq!(
+            send_json(
+                &app,
+                "POST",
+                "/v1/blocks",
+                &json!({ "blocks": [{ "brick": id, "view": "all" }] })
+            )
+            .await
+            .status,
+            400
+        );
     });
 }

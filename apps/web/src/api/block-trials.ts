@@ -19,7 +19,7 @@ export interface Tried {
  * TrialLine
  *
  * Usage:  a line tried: see tryBlocks; `unit`, `loose` and `written` as a change of it would set them;
- * `fill` when the letters nobody has made would become values to fill; `words` for one among the words of a text.
+ * `view` what its plot shows; `fill` when the letters nobody has made would become values to fill; `words` for one among the words of a text.
  */
 export interface TrialLine {
   id: number;
@@ -31,6 +31,7 @@ export interface TrialLine {
   written?: boolean;
   fill?: boolean;
   words?: boolean;
+  view?: readonly number[];
 }
 
 /**

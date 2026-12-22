@@ -303,6 +303,24 @@ function writeRows(
       continue;
     }
 
+    // A plot's numbers, each at its place (plots.ts)
+    for (const mark of row.marks ?? []) {
+      const base = top + row.top + mark.y + (centring(font, row.face) * row.fontSize) / 2;
+      let pen = centreX - row.width / 2 + mark.x;
+
+      for (const character of mark.text) {
+        const glyph = font.glyphOf(character, row.face);
+
+        if (glyph && glyph.width > 0 && glyph.height > 0) {
+          const { x, y, width, height } = glyph;
+          const size = row.fontSize;
+          quad(pen + x * size, base + y * size, width * size, height * size, glyph);
+        }
+
+        pen += (glyph?.advance ?? 0) * row.fontSize;
+      }
+    }
+
     if (row.set) {
       const { set, fontSize } = row;
       const middle = top + row.top + (row.height + (set.ascent - set.descent) * fontSize) / 2;

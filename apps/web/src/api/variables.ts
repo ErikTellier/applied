@@ -5,6 +5,7 @@
 import { hexOf, parseHex } from '@applied/contracts/brick';
 
 import {
+  endsOf,
   parseArrowLines,
   parseCases,
   parseResult,
@@ -13,6 +14,8 @@ import {
   type CasesChange,
   type LineResult,
   type PageCase,
+  type PlotEnds,
+  type ResultForm,
   type SectionChange,
   type VariableSection,
 } from './lines.js';
@@ -62,7 +65,11 @@ export interface Variable {
    * nothing as pieces (formula-names.ts). */
   typed?: string;
   /** Whether it is calculated without its units. */
+  /** How its result is shown when it is known exactly, both ways when left out. */
+  form?: ResultForm;
   loose?: boolean;
+  /** What its plot was zoomed or panned to (docs/specs/plots-and-algebra.md, item 14). */
+  view?: PlotEnds;
   /** A formula only written, never calculated; a value nobody has filled yet
    * (docs/specs/formulas-for-people.md, items 16 and 31). */
   written?: boolean;
@@ -263,6 +270,16 @@ function parseVariables(value: unknown): Variable[] | undefined {
       if (entry[key] === true) {
         variable[key] = true;
       }
+    }
+
+    if (entry['form'] === 'exact' || entry['form'] === 'decimal') {
+      variable.form = entry['form'];
+    }
+
+    const view = endsOf(entry['view']);
+
+    if (view) {
+      variable.view = view;
     }
 
     const reads = entry['reads'];
@@ -470,6 +487,8 @@ export interface VariableChange {
   /** A formula as the server stored it, with ids: a line given back by an undo. */
   stored?: string;
   unit?: string | null;
+  /** How its result is shown when it is known exactly. */
+  form?: ResultForm;
   /** Whether it is calculated without its units. */
   loose?: boolean;
   /** Whether it is only written, and a value put back to fill. */

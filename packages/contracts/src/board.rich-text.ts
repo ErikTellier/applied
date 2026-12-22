@@ -47,11 +47,17 @@ export const LINE_RESULT = 6;
 /** A formula set as on paper. */
 export const LINE_SET = 7;
 
+/** A plot (board.plot.ts), which fills its block. */
+export const LINE_PLOT = 8;
+
 /** The colour a formula's line is in, an index in BRICK_COLORS: grey. */
 export const FORMULA_COLOR = 1;
 
 // The markers of a block's lines, by kind from LINE_NAME
-const BLOCK_MARKERS = '\u{E001}\u{E002}\u{E003}\u{E004}';
+const BLOCK_MARKERS = '\u{E001}\u{E002}\u{E003}\u{E004}\u{E008}';
+
+/** What a plot starts with in a text. */
+export const PLOT_MARK = '\u{E008}';
 
 /** What a formula set starts with in a text. */
 export const SET_MARK = '\u{E004}';
@@ -181,7 +187,8 @@ export interface RichLine {
   italic: boolean;
   mono: boolean;
   text: string;
-  /** A formula's letters and rules (board.set-formula.ts), for LINE_SET alone. */
+  /** A formula's letters and rules (board.set-formula.ts) for LINE_SET, a plot's points (board.plot.ts)
+   * for LINE_PLOT. */
   set?: string | undefined;
 }
 
@@ -272,7 +279,7 @@ function parseLine(line: string): RichLine {
 
   if (block >= 0) {
     const kind = LINE_NAME + block;
-    const cut = kind === LINE_SET ? line.indexOf(SET_TEXT) : -1;
+    const cut = kind === LINE_PLOT ? line.length : kind === LINE_SET ? line.indexOf(SET_TEXT) : -1;
 
     return {
       kind,
@@ -319,7 +326,8 @@ function writeLine(line: RichLine): string {
   }
 
   if (line.kind >= LINE_NAME) {
-    const places = line.set === undefined ? '' : line.set + SET_TEXT;
+    const places =
+      line.set === undefined ? '' : line.set + (line.kind === LINE_PLOT ? '' : SET_TEXT);
     return BLOCK_MARKERS.charAt(line.kind - LINE_NAME) + places + line.text;
   }
 

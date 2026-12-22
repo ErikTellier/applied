@@ -8,7 +8,7 @@
 import { rangeWords } from '../../api/line-lookups.js';
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import { fetchLineUses, type LineUses, type PageObjects } from '../../api/line-lookups.js';
-import { waiting, type VariableSection } from '../../api/lines.js';
+import { resultWords, waiting, type ResultForm, type VariableSection } from '../../api/lines.js';
 import type { NotebookPage } from '../../api/notebook.js';
 import type { Variable, VariableChange } from '../../api/variables.js';
 import { Switch } from '../inspector/controls.js';
@@ -122,7 +122,7 @@ export function LineInspector({
               ),
             )}
           </p>
-          <Result result={result} name={name} onGo={onGo} />
+          <Result result={result} name={name} onGo={onGo} form={line.form} />
           {line.written === true && onlyWritten}
           {onChange && (result?.units === true || line.loose === true) && (
             <button
@@ -135,16 +135,27 @@ export function LineInspector({
               {line.loose === true ? 'Without units ✕' : 'Calculate without units'}
             </button>
           )}
-          {line.kind === 'number' && line.written !== true && onUnit && (
-            <ShownIn
-              key={`${String(line.id)}-${line.unit ?? ''}`}
-              unit={line.unit}
-              natural={result?.unit}
-              onUnit={(unit) => {
-                onUnit(line.id, unit);
+          {onChange && result?.exact !== undefined && (
+            <ShownAs
+              form={line.form ?? 'both'}
+              onForm={(form) => {
+                onChange({ id: line.id, form });
               }}
             />
           )}
+          {line.kind === 'number' &&
+            line.written !== true &&
+            result?.answer === undefined &&
+            onUnit && (
+              <ShownIn
+                key={`${String(line.id)}-${line.unit ?? ''}`}
+                unit={line.unit}
+                natural={result?.unit}
+                onUnit={(unit) => {
+                  onUnit(line.id, unit);
+                }}
+              />
+            )}
         </section>
       )}
 
@@ -275,13 +286,48 @@ export function ShownIn({
   );
 }
 
+const FORMS: readonly { form: ResultForm; label: string }[] = [
+  { form: 'both', label: 'Both' },
+  { form: 'exact', label: 'Exact' },
+  { form: 'decimal', label: 'Decimal' },
+];
+
+// How a number known exactly is shown, 2√2 or 2.828 (docs/specs/plots-and-algebra.md, item 26)
+export function ShownAs({
+  form,
+  onForm,
+}: {
+  form: ResultForm;
+  onForm: (form: ResultForm) => void;
+}): ReactElement {
+  return (
+    <div className="line-inspector-forms" role="radiogroup" aria-label="Shown as">
+      {FORMS.map((one) => (
+        <button
+          key={one.form}
+          type="button"
+          role="radio"
+          aria-checked={one.form === form}
+          onClick={() => {
+            onForm(one.form);
+          }}
+        >
+          {one.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 // A result, bold; a test's True or False said in words; an error's words, its line to go to
 export function Result({
   result,
   name,
   onGo,
+  form,
 }: {
   result: Variable['result'];
+  form?: ResultForm | undefined;
   name: (id: number) => string;
   onGo: (id: number) => void;
 }): ReactElement | null {
@@ -326,8 +372,11 @@ export function Result({
         data-test={result.test === undefined ? undefined : String(result.test)}
         data-verdict={result.verdict}
       >
-        {result.text}
+        {resultWords(result, form)}
       </p>
+      {result.calculated === true && (
+        <p className="line-inspector-none">No closed form found: calculated by numbers.</p>
+      )}
       {range && <p className="line-inspector-none">{range}, with the tolerances</p>}
       {/* A test with tolerances: what its answer says, and no more (docs/specs/formulas.md, item 37) */}
       {result.verdict === 'holds' && (

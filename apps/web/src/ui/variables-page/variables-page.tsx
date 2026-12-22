@@ -42,7 +42,13 @@ import {
 import { createPortal } from 'react-dom';
 import { hexOf } from '@applied/contracts/brick';
 import type { TrialResults } from '../../api/line-lookups.js';
-import { waiting, type LineResult, type PageCase, type VariableSection } from '../../api/lines.js';
+import {
+  resultWords,
+  waiting,
+  type LineResult,
+  type PageCase,
+  type VariableSection,
+} from '../../api/lines.js';
 import type { NotebookPage } from '../../api/notebook.js';
 import type { Prefab, PrefabList } from '../../api/prefabs.js';
 import type { Variable, VariableChange } from '../../api/variables.js';
@@ -1632,6 +1638,7 @@ export function VariablesPage({
                                           }
                                         : {})}
                                       drawn={calculates ? trial.get(line.id) : undefined}
+                                      palette={calculates ? 'below' : undefined}
                                       result={
                                         trialOf === typedInput(line, edit.text, edit.unit)
                                           ? trial.get(line.id)
@@ -1993,6 +2000,7 @@ function AddLine({
       handleRef={pointing.handleRef}
       onPoint={pointing.onPoint(row)}
       drawn={drawn}
+      palette="below"
       {...(value.includes('=')
         ? {
             pieces: inked(value, names()).map(({ text, rank }) => ({
@@ -2275,7 +2283,7 @@ function ResultWords({
 
   return (
     <>
-      <strong className="vp-result">{result.text}</strong>
+      <strong className="vp-result">{resultWords(result, line.form)}</strong>
       {range && <small className="vp-range">{range}</small>}
       {result.note !== undefined && <small className="vp-range">{result.note}</small>}
     </>

@@ -3,7 +3,13 @@
 // from the desk (blocks.ts), which the whiteboard's first script carries: fetched the first time one is made.
 import { SHAPE_FRAME } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
-import { SHOWN_FORMULA, SHOWN_NAME, SHOWN_RESULT, type BlockState } from '../api/blocks.js';
+import {
+  SHOWN_FORMULA,
+  SHOWN_NAME,
+  SHOWN_RESULT,
+  type BlockState,
+  type SavedBlocks,
+} from '../api/blocks.js';
 import type { Variable } from '../api/variables.js';
 import { mayBeConstant } from './block-pointing.js';
 import type { BlockDesk, BlocksHost, Letters } from './blocks.js';
@@ -226,15 +232,14 @@ export function writeOnly(desk: BlockDesk, host: BlocksHost, key: string, on: bo
 /**
  * makeLetters
  *
- * Args:    desk: the blocks' desk; host: the board; brick: the formula's; names: the letters it reads and nobody
- *          has made
- * Returns: their boxes, on its left, each to fill; undefined when there is no place for them
+ * Args:    desk: the blocks' desk; host: the board; brick: the formula's; letters: those it reads and nobody has made;
+ *          start: the value each starts with
+ * Returns: their boxes, on its left, each to fill when it starts with none; undefined when there is no place for them
  */
 export async function makeLetters(
   desk: BlockDesk,
   host: BlocksHost,
-  brick: number,
-  names: readonly string[],
+  { brick, letters: names, start }: SavedBlocks['missing'][number],
 ): Promise<Letters | undefined> {
   const formula = host.fieldsOf(keyOf(brick));
 
@@ -255,26 +260,35 @@ export async function makeLetters(
   const fields = keys.flatMap((key) => host.fieldsOf(key) ?? []);
 
   try {
-    await name(desk, keys, names);
+    await name(desk, keys, names, start);
   } catch (error) {
     // Refused: no empty box is left
     host.erase(keys);
     throw error;
   }
 
-  return { keys, fields, names };
+  return { keys, fields, names, start };
 }
 
-// Boxes made values to fill, each with its name
+// Boxes made values, to fill unless they start with one, each with its name
 async function name(
   desk: BlockDesk,
   keys: readonly string[],
   names: readonly string[],
+  start: string | undefined,
 ): Promise<void> {
   const ids = await Promise.all(keys.map((key) => desk.saved(key)));
   await desk.send(
     ids.flatMap((id, at) =>
-      id === undefined ? [] : [{ brick: id, name: names[at] ?? '', empty: true as const }],
+      id === undefined
+        ? []
+        : [
+            {
+              brick: id,
+              name: names[at] ?? '',
+              ...(start === undefined ? { empty: true as const } : { input: start }),
+            },
+          ],
     ),
   );
 }
@@ -289,7 +303,7 @@ export async function remake(desk: BlockDesk, host: BlocksHost, letters: Letters
   const keys = host.redraw(letters.fields, letters.keys);
 
   if (keys) {
-    await name(desk, keys, letters.names);
+    await name(desk, keys, letters.names, letters.start);
   }
 }
 

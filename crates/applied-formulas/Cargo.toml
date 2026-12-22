@@ -6,6 +6,13 @@ edition.workspace = true
 version.workspace = true
 publish.workspace = true
 
+# Whole numbers of any size, and their fractions: the exact maths (src/exact)
+[dependencies]
+num-bigint = "0.4"
+num-integer = "0.1"
+num-rational = "0.4"
+num-traits = "0.2"
+
 [lints]
 workspace = true
 

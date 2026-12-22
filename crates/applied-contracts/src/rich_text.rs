@@ -49,11 +49,17 @@ pub const LINE_RESULT: u8 = 6;
 /// A formula set as on paper.
 pub const LINE_SET: u8 = 7;
 
+/// A plot (plot.rs), which fills its block.
+pub const LINE_PLOT: u8 = 8;
+
 /// The colour a formula's line is in, an index in BRICK_COLORS: grey.
 pub const FORMULA_COLOR: u8 = 1;
 
 // The markers of a block's lines, by kind from LINE_NAME
-const BLOCK_MARKERS: [char; 4] = ['\u{E001}', '\u{E002}', '\u{E003}', '\u{E004}'];
+const BLOCK_MARKERS: [char; 5] = ['\u{E001}', '\u{E002}', '\u{E003}', '\u{E004}', PLOT_MARK];
+
+/// What a plot starts with in a text.
+pub const PLOT_MARK: char = '\u{E008}';
 
 /// What a formula set starts with in a text.
 pub const SET_MARK: char = '\u{E004}';
@@ -258,7 +264,7 @@ pub struct RichLine {
     pub italic: bool,
     pub mono: bool,
     pub text: String,
-    /// A formula's letters and rules (set_formula.rs), for LINE_SET alone.
+    /// A formula's letters and rules (set_formula.rs) for LINE_SET, a plot's points (plot.rs) for LINE_PLOT.
     pub set: String,
 }
 
@@ -321,6 +327,7 @@ fn parse_line(line: &str) -> RichLine {
         let kind = LINE_NAME + at as u8;
         let (set, text) = match rest.split_once(SET_TEXT) {
             Some((set, text)) if kind == LINE_SET => (set, text),
+            _ if kind == LINE_PLOT => (rest, ""),
             _ => ("", rest),
         };
 
@@ -364,13 +371,13 @@ fn write_line(line: &RichLine) -> String {
         return DIVIDER.to_owned();
     }
 
-    if (LINE_NAME..=LINE_SET).contains(&line.kind) {
+    if (LINE_NAME..=LINE_PLOT).contains(&line.kind) {
         let marker = BLOCK_MARKERS[usize::from(line.kind - LINE_NAME)];
 
         return if line.kind == LINE_SET && !line.set.is_empty() {
             format!("{marker}{}{SET_TEXT}{}", line.set, line.text)
         } else {
-            format!("{marker}{}", line.text)
+            format!("{marker}{}{}", line.set, line.text)
         };
     }
 

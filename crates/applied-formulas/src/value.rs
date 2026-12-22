@@ -6,8 +6,12 @@
 
 use std::sync::Arc;
 
+use crate::algebra::{Answer, pretty};
+use crate::exact::tree::Ex;
 use crate::fault::Fault;
+use crate::laws::Law;
 use crate::parse::Node;
+use crate::plot::Plot;
 use crate::unit::{Dims, Held, PLAIN, Unit, natural};
 
 /// How close two numbers are when they are equal: a billionth.
@@ -27,6 +31,18 @@ pub struct Quantity {
     /// A number whose unit could not be followed, or that is calculated without any: worth what it is in
     /// the bases, the SI's, it goes with whatever it meets (formulas-for-people.md, item 28).
     pub loose: bool,
+    /// How it is known, when it is more than its figures: set on a line's value alone, never on what is calculated
+    /// from it, which `Run` reads without.
+    pub known: Option<Known>,
+}
+
+/// How a number is known (docs/specs/plots-and-algebra.md, items 26 and 31).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Known {
+    /// Exactly, 2√2; and whether it was asked so, by an algebra function.
+    Exactly(Arc<Ex>, bool),
+    /// By numbers, no closed form being found.
+    Calculated,
 }
 
 /// Over
@@ -136,6 +152,7 @@ impl List {
             dims: self.dims,
             hint: self.hint.clone(),
             loose: self.loose,
+            known: None,
         }
     }
 
@@ -189,6 +206,49 @@ pub enum Value {
     Test(Test),
     List(List),
     Function(Function),
+    Plot(Box<Plot>),
+    Law(Box<Chance>),
+    /// What an algebra function gives, when it is no number.
+    Exact(Box<Answer>),
+}
+
+/// Chance
+///
+/// Usage:  a law of chance, its numbers in the SI's, and one of what it gives, for its unit.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Chance {
+    pub law: Law,
+    pub one: Quantity,
+}
+
+impl Chance {
+    /// What it gives, for a number in the SI's.
+    pub fn of(&self, value: f64) -> Quantity {
+        Quantity {
+            value,
+            ..self.one.clone()
+        }
+    }
+
+    // "Normal law (12 s, 0.5 s)"
+    fn words(&self) -> String {
+        let own = |value: f64| self.of(value).shown(None).text();
+        let given = match self.law {
+            Law::Normal(mean, spread) => {
+                let apart = Quantity {
+                    value: spread,
+                    hint: self.one.hint.clone().filter(|hint| !hint.has_offset()),
+                    ..self.one.clone()
+                };
+                format!("{}, {}", own(mean), apart.shown(None).text())
+            }
+            Law::Uniform(from, to) => format!("{}, {}", own(from), own(to)),
+            Law::Exponential(rate) => format!("mean {}", own(1.0 / rate)),
+            Law::Binomial(tries, share) => format!("{}, {}", figures(tries), figures(share)),
+            Law::Poisson(of) | Law::Student(of) | Law::Chi2(of) => figures(of),
+        };
+        format!("{} ({given})", self.law.name())
+    }
 }
 
 /// Shown
@@ -219,6 +279,7 @@ impl Quantity {
             dims: PLAIN,
             hint: None,
             loose: false,
+            known: None,
         }
     }
 
@@ -250,6 +311,7 @@ impl Quantity {
             dims: unit.dims,
             hint: Some(unit.clone()),
             loose: false,
+            known: None,
         }
     }
 
@@ -339,6 +401,9 @@ impl Value {
                     format!("Derivative{primes} of a function of {letters}")
                 }
             }
+            Value::Plot(_) => "Plot".to_owned(),
+            Value::Law(chance) => chance.words(),
+            Value::Exact(answer) => pretty(&answer.typed(&|id| format!("{{{id}}}"))),
             Value::Test(Test { holds, over: None }) => {
                 (if *holds { "True" } else { "False" }).to_owned()
             }

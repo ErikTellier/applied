@@ -7,10 +7,12 @@
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 
+use crate::algebra::exactly;
 use crate::eval::{Lines, evaluate};
 use crate::fault::Fault;
 use crate::ids::{IdMap, IdSet};
 use crate::parse::Formula;
+use crate::plot::{Kept, View};
 use crate::unit::{Held, PLAIN, Unit};
 use crate::value::{List, Quantity, Shown, Value};
 
@@ -99,6 +101,10 @@ pub struct Sheet {
     dirty: BTreeSet<i64>,
     /// The lines that ran out of steps because the change had spent them, to try again.
     starved: BTreeSet<i64>,
+    /// The plots zoomed or panned, with what they show.
+    views: IdMap<View>,
+    /// The plots whose height is held, with its bottom and its top.
+    held: IdMap<(f64, f64)>,
 }
 
 impl Sheet {
@@ -260,6 +266,74 @@ impl Sheet {
             .collect()
     }
 
+    /// set_view
+    ///
+    /// Args:    id: a line's; view: what its plot shows, None for its formula's own range
+    /// Purpose: read by the next `calculate`
+    pub fn set_view(&mut self, id: i64, view: Option<View>) {
+        match view {
+            Some(view) => self.views.insert(id, view),
+            None => self.views.remove(&id),
+        };
+        self.dirty.insert(id);
+    }
+
+    /// hold_views
+    ///
+    /// Args:    but: the lines tried, whose own plot is what is being changed
+    /// Purpose: every other plot keeps the height it shows while a value it reads is dragged: refitted at each move,
+    ///          `a sin(x)` would stand still and only its axis's numbers would change
+    pub fn hold_views(&mut self, but: &[i64]) {
+        self.held = self
+            .outcomes
+            .iter()
+            .filter_map(|(id, outcome)| match outcome {
+                Ok(Value::Plot(plot)) if !but.contains(id) => Some((*id, plot.view.y)),
+                _ => None,
+            })
+            .collect();
+    }
+
+    /// resume
+    ///
+    /// Args:    before: a sheet calculated, of this project as it was or of any other
+    /// Purpose: the lines that are the same in both, and read the same, keep their outcome at the next `calculate`: a
+    ///          project read again after a write calculates what the write changed, not its thousand plots
+    pub fn resume(&mut self, before: &Sheet) {
+        // Outcomes of heights held, or not brought up to date, are not those of the lines alone
+        if !before.held.is_empty() || !before.dirty.is_empty() {
+            return;
+        }
+
+        let mut changed: Vec<i64> = before
+            .lines
+            .keys()
+            .filter(|id| !self.lines.contains_key(id))
+            .copied()
+            .collect();
+
+        for (id, held) in &self.lines {
+            let same = before.lines.get(id).is_some_and(|old| old == held)
+                && self.views.get(id) == before.views.get(id)
+                && !before.starved.contains(id);
+
+            match before.outcomes.get(id).filter(|_| same) {
+                Some(outcome) => {
+                    self.outcomes.insert(*id, outcome.clone());
+                    self.dirty.remove(id);
+                }
+                None => changed.push(*id),
+            }
+        }
+
+        // What reads them is calculated again even when they come out the same: a line's unit is read beside its value
+        for id in changed {
+            if let Some(readers) = self.readers.get(&id) {
+                self.dirty.extend(readers.iter().copied());
+            }
+        }
+    }
+
     /// calculate
     ///
     /// Returns: the lines whose outcome changed, in the order they were calculated
@@ -361,10 +435,34 @@ impl Sheet {
             Given::Fault(fault) => return Err(fault.clone()),
             Given::Formula(formula) => {
                 let lines = Lines {
+                    own: line.id,
                     value: &|id| self.read(id),
                     unit: &|id| self.unit_beside(id),
+                    view: match self.views.get(&line.id) {
+                        Some(view) => Kept {
+                            x: Some(view.x),
+                            y: Some(view.y),
+                        },
+                        None => Kept {
+                            x: None,
+                            y: self.held.get(&line.id).copied(),
+                        },
+                    },
                 };
-                evaluate(formula, &lines, line.loose, steps)?
+                let mut value = evaluate(formula, &lines, line.loose, steps)?;
+
+                // The one place where a value is said to be known exactly: 1/3, 2√2
+                if let Value::Number(own) = &mut value
+                    && own.known.is_none()
+                    && own.is_plain()
+                    && !own.loose
+                    && line.chosen.is_none()
+                    && formula.over.is_none()
+                {
+                    own.known = exactly(formula, own.value, &|id| self.read(id).ok());
+                }
+
+                value
             }
         };
 
@@ -469,6 +567,7 @@ fn in_chosen(quantity: Quantity, chosen: &Unit) -> Result<Quantity, Fault> {
             dims: chosen.dims,
             hint: Some(chosen.clone().into()),
             loose: false,
+            known: None,
         });
     }
 

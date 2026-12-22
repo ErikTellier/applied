@@ -25,9 +25,10 @@ describe('proposals', () => {
   });
 
   it('proposes the names, then the functions, that fit the word typed', () => {
-    expect(words('R = V')).toEqual(['Vs', 'Vf']);
-    expect(words('g = sq')).toEqual(['sqrt']);
-    expect(words('g = f')).toEqual(['fc', 'floor']);
+    // One letter finds a function by its name, not by what it is ("valeur absolue")
+    expect(words('R = V')).toEqual(['Vs', 'Vf', 'var', 'values']);
+    expect(words('g = sq')).toEqual(['sqrt', 'squared']);
+    expect(words('g = f')).toEqual(['fc', 'floor', 'factor']);
   });
 
   it('puts first those that start so, then those with a word that does, then those that hold it', () => {
@@ -42,7 +43,7 @@ describe('proposals', () => {
 
   it('puts the last one used first in its group', () => {
     used('Vf');
-    expect(words('= V')).toEqual(['Vf', 'Vs']);
+    expect(words('= V').slice(0, 2)).toEqual(['Vf', 'Vs']);
   });
 
   it("opens where a value is expected, with this page's names alone", () => {
@@ -77,8 +78,45 @@ describe('proposals', () => {
   });
 
   it('finds a function by its name in Excel, French or English', () => {
-    expect(words('= somm', [])).toEqual(['sum']);
+    expect(words('= somm', [])).toEqual(['sum', 'sum of']);
     expect(words('= arrondi', [])).toEqual(['round', 'floor', 'ceil']);
+  });
+
+  it('finds a function or a shape by what it is, in English and French, with or without accents', () => {
+    const first = (text: string): string | undefined => words(text, [])[0];
+    expect(first('= area')).toBe('int');
+    expect(first('= aire')).toBe('int');
+    expect(first('= dérivée')).toBe('derive');
+    expect(first('= derivee')).toBe('derive');
+    expect(first('= percentile')).toBe('quantile');
+    expect(first('= limite')).toBe('limit');
+    expect(words('= nabla', [])).toEqual(['grad', 'div', 'curl']);
+    // The word that found it is said
+    expect(proposals('= aire', 6, []).rows[0]?.note).toBe('aire: Integral, with its bounds');
+  });
+
+  it('leaves the letter of a range as it is', () => {
+    const typed = '= int(x; x = ..)';
+    expect(proposals(typed, 7, own('x0', 'x1')).rows).toEqual([]);
+    expect(proposals('= x', 3, own('x0', 'x1')).rows).toHaveLength(2);
+  });
+
+  it('finds one by several words', () => {
+    for (const [text, name] of [
+      ['= standard dev', 'stdev'],
+      ['= écart ty', 'stdev'],
+      ['= 2 * racine carr', 'sqrt'],
+      ['= moyenne pond', 'weighted mean'],
+      ['= x au carré', 'squared'],
+    ] as const) {
+      const found = proposals(text, text.length, []);
+      expect(found.rows[0]?.name, text).toBe(name);
+      expect(text.slice(found.start), text).toMatch(/^(?:standard|écart|racine|moyenne|au) /);
+    }
+  });
+
+  it("keeps the page's own names first", () => {
+    expect(words('= area', own('Area of the wing'))).toEqual(['Area of the wing', 'int']);
   });
 
   it('finds a name of several words from any of its spaces', () => {
@@ -127,6 +165,13 @@ describe('callAt', () => {
     expect(at('= SOMME(1; ')).toBe('sum 1');
     expect(at('= (1 + ')).toBeUndefined();
     expect(at('= round(2)')).toBeUndefined();
+    expect(at('= weighted mean(A; ')).toBe('weighted mean 1');
+  });
+
+  it('says nothing of a function under a large sign with its range', () => {
+    expect(callAt('= int(x; x = 0..1)', 7)).toBeUndefined();
+    expect(callAt('= sum(k; k = 1..4)', 7)).toBeUndefined();
+    expect(callAt('= sum(max(1; 2); k = 1..4)', 11)?.of.name).toBe('max');
   });
 
   it('reads a comma as the PC writes its numbers', () => {

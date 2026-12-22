@@ -50,6 +50,7 @@ function restoreOf(line: Variable): VariableChange {
 
     if (line.kind === 'number') {
       back.loose = line.loose === true;
+      back.form = line.form ?? 'both';
     }
 
     if (line.empty === true) {

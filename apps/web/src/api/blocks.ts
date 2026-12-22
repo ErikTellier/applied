@@ -8,6 +8,7 @@ import {
   type ArrowLine,
   type PageCase,
   type VariableSection,
+  type PlotEnds,
 } from './lines.js';
 import { KEEPALIVE_MAX, withPoints } from './typed-numbers.js';
 import { listedVariables, readVariables, type Variable } from './variables.js';
@@ -51,6 +52,10 @@ export interface BlockChange {
   unit?: string | null;
   /** Calculated without its units (docs/specs/formulas-for-people.md, item 28). */
   loose?: boolean;
+  /** How its result is shown when it is known exactly (docs/specs/plots-and-algebra.md, item 26). */
+  form?: 'exact' | 'decimal' | 'both';
+  /** What its plot shows, null for its formula's own range (docs/specs/plots-and-algebra.md, item 14). */
+  view?: PlotEnds | null;
   /** Only written, or calculated; a value to fill, with its `name` (items 16 and 31). */
   written?: boolean;
   empty?: true;
@@ -109,8 +114,9 @@ export interface SavedBlocks {
   after: BlockState[];
   changed: BlockFace[];
   labels: ArrowFace[];
-  /** The letters nobody has made that a formula just set reads, by its brick. */
-  missing: { brick: number; letters: string[] }[];
+  /** The letters nobody has made that a formula just set reads, by its brick, and the value they start with, for a
+   * plot, whose curve is then seen at once. */
+  missing: { brick: number; letters: string[]; start?: string }[];
   seq: number;
 }
 
@@ -222,6 +228,7 @@ const missingOf = (value: unknown): SavedBlocks['missing'] =>
               {
                 brick: entry['brick'],
                 letters: entry['letters'].filter((name) => typeof name === 'string'),
+                ...(typeof entry['start'] === 'string' ? { start: entry['start'] } : {}),
               },
             ]
           : [],

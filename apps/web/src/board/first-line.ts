@@ -3,6 +3,12 @@
 // its words as they are typed.
 import { withoutRuns } from '@applied/contracts/rich-text';
 
+// A formula set as on paper: its mark and the places of its signs, before what was typed
+const SET_PLACES = /^\u{E004}[^\u{E005}]*\u{E005}/u;
+
+// A plot: its points are no words
+const PLOT_LINE = /^\u{E008}.*$/u;
+
 // The kinds of a block's lines, and the tones of its words (packages/contracts, board.rich-text.ts)
 const MARKS = /[\u{E001}-\u{E017}]/gu;
 
@@ -13,4 +19,6 @@ const MARKS = /[\u{E001}-\u{E017}]/gu;
  * Returns: its first line as it reads, "" for none
  */
 export const firstLine = (text: string): string =>
-  withoutRuns(text.split('\n')[0] ?? '').replace(MARKS, '');
+  withoutRuns(
+    (text.split('\n')[0] ?? '').replace(PLOT_LINE, 'Plot').replace(SET_PLACES, ''),
+  ).replace(MARKS, '');

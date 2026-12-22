@@ -11,9 +11,11 @@ use std::cell::RefCell;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
+use crate::charts::Fitted;
 use crate::fault::{BAR_OPEN, ENDS_SOON, Fault, MAX_BRACKETS, MAX_CHARS};
 pub use crate::lex::Cmp;
 use crate::lex::{Token, is_unseen, token};
+use crate::plot::Marked;
 use crate::typed::{Called, Typing};
 use crate::unit::{Held, UnitFault, read_at, under_at};
 
@@ -101,6 +103,64 @@ pub enum Func {
     WeightedMean,
     /// The values given, made one list: values(Line A).
     Values,
+    /// plot(sin(x), x = 0..6): each curve a function, then the range when there is one, a Node::Span.
+    Plot,
+    /// Drawn of lists (charts.rs), alone or in a plot: points(xs, ys), line(xs, ys).
+    /// Two functions of one letter, a path's x and y: written (cos(t), sin(t)).
+    Pair,
+    Polar,
+    Points,
+    Joined,
+    /// scatter(xs, ys, fit = linear): the fit is a Ref::Local, its word.
+    Scatter,
+    /// bars(labels, values): the labels written in a list are Ref::Local, their words.
+    Bars,
+    Histogram,
+    Boxplot,
+    Pie,
+    /// The curves fitted to a cloud, functions: linfit(xs, ys).
+    LinFit,
+    PolyFit,
+    ExpFit,
+    LogFit,
+    PowerFit,
+    /// r2(fit): the share of the spread of y a fit follows.
+    R2,
+    Corr,
+    Cov,
+    Spearman,
+    /// The laws of chance (laws.rs): normal(0, 1).
+    Normal,
+    Binomial,
+    Poisson,
+    Uniform,
+    Exponential,
+    Student,
+    ChiSquared,
+    /// pdf(law), a function; pdf(law, x), a number; the same for cdf.
+    Pdf,
+    Cdf,
+    /// inverse(law, 0.975)
+    Inverse,
+    /// sample(law, 100), its values following from its line, or from a seed: sample(law, 100, 2).
+    Sample,
+    /// The algebra (algebra.rs): derive(x^2, x). The letter it is about is a Ref::Local, a Lambda for where a limit
+    /// goes, x -> 0, or an equation, x = 0..1.
+    Simplify,
+    Expand,
+    Factor,
+    Collect,
+    Together,
+    Apart,
+    Numerator,
+    Denominator,
+    Substitute,
+    Derive,
+    Integrate,
+    Limit,
+    Series,
+    Solve,
+    Nsolve,
 }
 
 // Each function's name and how many values it takes, at least and at most
@@ -132,6 +192,7 @@ const FUNCS: &[(&str, Func, usize, usize)] = &[
     ("sign", Func::Sign, 1, 1),
     ("iferror", Func::IfError, 2, 2),
     ("mode", Func::Mode, 1, usize::MAX),
+    ("plot", Func::Plot, 1, usize::MAX),
     ("range", Func::Spread, 1, usize::MAX),
     ("var", Func::Var, 1, usize::MAX),
     ("stdev", Func::Stdev, 1, usize::MAX),
@@ -141,6 +202,49 @@ const FUNCS: &[(&str, Func, usize, usize)] = &[
     ("iqr", Func::Iqr, 1, usize::MAX),
     ("weighted mean", Func::WeightedMean, 2, 2),
     ("values", Func::Values, 1, usize::MAX),
+    ("polar", Func::Polar, 1, 1),
+    ("points", Func::Points, 1, 2),
+    ("line", Func::Joined, 1, 2),
+    ("scatter", Func::Scatter, 2, 3),
+    ("bars", Func::Bars, 1, usize::MAX),
+    ("histogram", Func::Histogram, 1, 2),
+    ("boxplot", Func::Boxplot, 1, usize::MAX),
+    ("pie", Func::Pie, 1, usize::MAX),
+    ("linfit", Func::LinFit, 2, 2),
+    ("polyfit", Func::PolyFit, 3, 3),
+    ("expfit", Func::ExpFit, 2, 2),
+    ("logfit", Func::LogFit, 2, 2),
+    ("powerfit", Func::PowerFit, 2, 2),
+    ("r2", Func::R2, 1, 1),
+    ("corr", Func::Corr, 2, 2),
+    ("cov", Func::Cov, 2, 2),
+    ("spearman", Func::Spearman, 2, 2),
+    ("normal", Func::Normal, 2, 2),
+    ("binomial", Func::Binomial, 2, 2),
+    ("poisson", Func::Poisson, 1, 1),
+    ("uniform", Func::Uniform, 2, 2),
+    ("exponential", Func::Exponential, 1, 1),
+    ("student", Func::Student, 1, 1),
+    ("chi2", Func::ChiSquared, 1, 1),
+    ("pdf", Func::Pdf, 1, 2),
+    ("cdf", Func::Cdf, 1, 2),
+    ("inverse", Func::Inverse, 2, 2),
+    ("sample", Func::Sample, 2, 3),
+    ("simplify", Func::Simplify, 1, 6),
+    ("expand", Func::Expand, 1, 6),
+    ("factor", Func::Factor, 1, 6),
+    ("collect", Func::Collect, 1, 6),
+    ("together", Func::Together, 1, 6),
+    ("apart", Func::Apart, 1, 6),
+    ("numerator", Func::Numerator, 1, 1),
+    ("denominator", Func::Denominator, 1, 1),
+    ("substitute", Func::Substitute, 2, 9),
+    ("derive", Func::Derive, 1, 6),
+    ("integrate", Func::Integrate, 1, 6),
+    ("limit", Func::Limit, 2, 6),
+    ("series", Func::Series, 1, 6),
+    ("solve", Func::Solve, 1, 6),
+    ("nsolve", Func::Nsolve, 1, 6),
 ];
 
 impl Func {
@@ -155,6 +259,66 @@ impl Func {
             .iter()
             .find(|(written, _, _, _)| *written == name)
             .map(|(_, func, _, _)| *func)
+    }
+
+    /// Whether it draws what is no function of x: lists, as points, bars, a pie…, and a path, polar or by two functions.
+    pub fn draws_lists(self) -> bool {
+        matches!(
+            self,
+            Func::Polar
+                | Func::Pair
+                | Func::Points
+                | Func::Joined
+                | Func::Scatter
+                | Func::Bars
+                | Func::Histogram
+                | Func::Boxplot
+                | Func::Pie
+        )
+    }
+
+    /// Whether it is one of the algebra's, whose letters stay letters.
+    pub fn is_algebra(self) -> bool {
+        matches!(
+            self,
+            Func::Simplify
+                | Func::Expand
+                | Func::Factor
+                | Func::Collect
+                | Func::Together
+                | Func::Apart
+                | Func::Numerator
+                | Func::Denominator
+                | Func::Substitute
+                | Func::Derive
+                | Func::Integrate
+                | Func::Limit
+                | Func::Series
+                | Func::Solve
+                | Func::Nsolve
+        )
+    }
+
+    /// Whether it gives a law of chance.
+    pub fn is_law(self) -> bool {
+        matches!(
+            self,
+            Func::Normal
+                | Func::Binomial
+                | Func::Poisson
+                | Func::Uniform
+                | Func::Exponential
+                | Func::Student
+                | Func::ChiSquared
+        )
+    }
+
+    /// Whether it gives a curve fitted to a cloud, a function.
+    pub fn fits(self) -> bool {
+        matches!(
+            self,
+            Func::LinFit | Func::PolyFit | Func::ExpFit | Func::LogFit | Func::PowerFit
+        )
     }
 
     /// Its name, as it is written.
@@ -172,6 +336,8 @@ pub enum Const {
     Pi,
     E,
     G,
+    /// ∞, a range's end or where a limit goes.
+    Infinity,
 }
 
 impl Const {
@@ -181,6 +347,7 @@ impl Const {
             "pi" => Some(Const::Pi),
             "e" => Some(Const::E),
             "g" => Some(Const::G),
+            "infinity" | "∞" => Some(Const::Infinity),
             _ => None,
         }
     }
@@ -190,6 +357,7 @@ impl Const {
             Const::Pi => "pi",
             Const::E => "e",
             Const::G => "g",
+            Const::Infinity => "infinity",
         }
     }
 }
@@ -356,9 +524,46 @@ impl Formula {
         }
     }
 
-    /// Whether it is a function, "x -> x^2", and not a value.
+    /// Whether it is a function, "x -> x^2" or the derivative of one, "f'", and not a value.
     pub fn is_function(&self) -> bool {
-        self.over.is_none() && matches!(self.root, Node::Lambda { .. })
+        self.over.is_none()
+            && match &self.root {
+                Node::Lambda { .. } | Node::Prime(..) => true,
+                Node::Call(func, args) if func.is_algebra() => gives_letters(*func, args),
+                Node::Call(func, args) => func.fits() || of_a_law(*func, args),
+                _ => false,
+            }
+    }
+
+    /// Whether it draws a plot, once all it reads is known.
+    pub fn is_plot(&self) -> bool {
+        self.over.is_none()
+            && matches!(self.root, Node::Call(func, _) if func == Func::Plot || func.draws_lists())
+    }
+
+    /// may_plot
+    ///
+    /// Args:    text: a formula as it is stored
+    /// Returns: false when it surely draws nothing: told without reading it, as it is asked of every block changed
+    pub fn may_plot(text: &str) -> bool {
+        FUNCS
+            .iter()
+            .filter(|(_, func, _, _)| *func == Func::Plot || func.draws_lists())
+            .any(|(name, _, _, _)| text.contains(name))
+    }
+
+    /// may_give_function
+    ///
+    /// Args:    text: a formula as it is stored
+    /// Returns: false when it surely is no function that a function of the engine gives, told without reading it
+    pub fn may_give_function(text: &str) -> bool {
+        ["fit(", "pdf(", "cdf("]
+            .iter()
+            .any(|name| text.contains(name))
+            || FUNCS
+                .iter()
+                .filter(|(_, func, _, _)| func.is_algebra())
+                .any(|(name, _, _, _)| text.starts_with(name))
     }
 
     /// Whether it ends in true or false, and so is a test.
@@ -393,6 +598,7 @@ impl Formula {
             brackets: 0,
             nesting: 0,
             calls: 0,
+            toward: false,
             bars: 0,
             spanning: false,
             own: Vec::new(),
@@ -476,6 +682,7 @@ impl Formula {
     /// Purpose: a stored formula has ids for its lines, so what is still a name is pi, e or g
     pub fn settle(mut self) -> Result<Formula, Fault> {
         let mut fault = None;
+        self.keep_letters(&|name| Const::named(name).is_none());
 
         self.each_ref(&mut |reference| {
             let Ref::Name(parts) = reference else {
@@ -502,6 +709,19 @@ impl Formula {
             Some(fault) => Err(fault),
             None => Ok(self),
         }
+    }
+
+    /// keep_letters
+    ///
+    /// Args:    free: whether a name is nobody's
+    /// Purpose: in an algebra function, a letter that no line gives stays one: solve(x^2 = a, x) (item 27)
+    pub(crate) fn keep_letters(&mut self, free: &dyn Fn(&str) -> bool) {
+        keep_letters(&mut self.root, false, free);
+    }
+
+    /// Whether a part of it is an algebra function's.
+    pub fn holds_algebra(&self) -> bool {
+        holds_algebra(&self.root)
     }
 
     /// each_ref
@@ -612,6 +832,28 @@ impl Formula {
     pub fn stored(&self) -> String {
         self.write(&|id| format!("{{{id}}}"))
     }
+}
+
+/// curve_text
+///
+/// Args:    source: a curve as a plot was given it; line: how a line is written by its id
+/// Returns: its formula, without its letter when it is a function written so: "sin(x)", "f"
+pub fn curve_text(source: &Node, line: &dyn Fn(i64) -> String) -> String {
+    let spelling = Writing {
+        as_is: &Spelling {
+            line,
+            group: &Group::stored,
+            typed: true,
+        },
+        leaves: None,
+    };
+    let mut out = String::new();
+    let body = match source {
+        Node::Lambda { body, .. } => body,
+        other => other,
+    };
+    write(body, &mut out, &spelling);
+    out
 }
 
 /// Spelling
@@ -780,6 +1022,103 @@ fn scope(node: &mut Node, letters: &mut Vec<String>) {
     }
 }
 
+// Whether what an algebra function gives is a function of its letters, as far as it is written
+fn gives_letters(func: Func, args: &[Node]) -> bool {
+    let bounded = matches!(args.get(1), Some(Node::Binary(_, _, range)) if matches!(**range, Node::Span { .. }));
+    !matches!(func, Func::Solve | Func::Nsolve | Func::Limit) && !bounded
+}
+
+fn keep_letters(node: &mut Node, inside: bool, free: &dyn Fn(&str) -> bool) {
+    match node {
+        Node::Ref(reference) => {
+            if inside
+                && let Ref::Name(parts) = reference
+                && let [name] = parts.as_slice()
+                && free(name)
+            {
+                *reference = Ref::Local(name.clone());
+            }
+        }
+        Node::Number { .. } => {}
+        Node::Call(func, args) => {
+            let inside = inside || func.is_algebra();
+            args.iter_mut()
+                .for_each(|arg| keep_letters(arg, inside, free));
+        }
+        Node::Neg(inner) | Node::Not(inner) | Node::Prime(inner, _) => {
+            keep_letters(inner, inside, free)
+        }
+        Node::Lambda { body, .. } => keep_letters(body, inside, free),
+        Node::Binary(_, left, right) | Node::Index(left, right) => {
+            keep_letters(left, inside, free);
+            keep_letters(right, inside, free);
+        }
+        Node::List { items, .. } => items
+            .iter_mut()
+            .for_each(|item| keep_letters(item, inside, free)),
+        Node::Apply(callee, args) => {
+            keep_letters(callee, inside, free);
+            args.iter_mut()
+                .for_each(|arg| keep_letters(arg, inside, free));
+        }
+        Node::Span { from, to, step } => {
+            keep_letters(from, inside, free);
+            keep_letters(to, inside, free);
+
+            if let Some(step) = step {
+                keep_letters(step, inside, free);
+            }
+        }
+        Node::Build { body, over, .. } => {
+            keep_letters(body, inside, free);
+            keep_letters(over, inside, free);
+        }
+        Node::Sum { body, range } => {
+            keep_letters(body, inside, free);
+            keep_letters(&mut range.from, inside, free);
+            keep_letters(&mut range.to, inside, free);
+        }
+    }
+}
+
+fn holds_algebra(node: &Node) -> bool {
+    match node {
+        Node::Call(func, args) => func.is_algebra() || args.iter().any(holds_algebra),
+        Node::Number { .. } | Node::Ref(_) => false,
+        Node::Neg(inner) | Node::Not(inner) | Node::Prime(inner, _) => holds_algebra(inner),
+        Node::Lambda { body, .. } | Node::Build { body, .. } => holds_algebra(body),
+        Node::Sum { body, range } => {
+            matches!(range.to, Node::Ref(Ref::Const(Const::Infinity))) || holds_algebra(body)
+        }
+        Node::Binary(_, left, right) | Node::Index(left, right) => {
+            holds_algebra(left) || holds_algebra(right)
+        }
+        Node::List { items, .. } => items.iter().any(holds_algebra),
+        Node::Apply(callee, args) => holds_algebra(callee) || args.iter().any(holds_algebra),
+        Node::Span { .. } => false,
+    }
+}
+
+// The letters an algebra function is about, as they are written after its formula, are its own in all of it
+fn about(args: &mut [Node]) {
+    let name = |node: &Node| match node {
+        Node::Ref(Ref::Name(parts)) if parts.len() == 1 => Some(parts[0].clone()),
+        _ => None,
+    };
+    let mut own: Vec<String> = Vec::new();
+
+    for arg in args.iter().skip(1) {
+        match arg {
+            Node::Binary(Op::Cmp(_), left, _) => own.extend(name(left)),
+            Node::Lambda { letters, .. } => own.extend(letters.iter().cloned()),
+            Node::List { items, .. } => own.extend(items.iter().filter_map(name)),
+            other => own.extend(name(other)),
+        }
+    }
+
+    args.iter_mut().for_each(|arg| scope(arg, &mut own));
+}
+
 fn each_ref(node: &mut Node, visit: &mut dyn FnMut(&mut Ref)) {
     match node {
         Node::Ref(reference) => visit(reference),
@@ -828,6 +1167,8 @@ pub(crate) struct Reader<'a> {
     nesting: usize,
     /// The functions' brackets around, where a comma separates.
     pub(crate) calls: usize,
+    /// Whether where a limit goes is read, whose side may come last: "x -> 0+".
+    toward: bool,
     /// The bars opened and not closed, |x|.
     pub(crate) bars: usize,
     /// Whether the end of a range is read, after which "step" is a word of the range, not of a name.
@@ -854,6 +1195,7 @@ impl<'a> Reader<'a> {
             brackets: 0,
             nesting: 0,
             calls,
+            toward: false,
             bars: 0,
             spanning: false,
             own: Vec::new(),
@@ -895,6 +1237,7 @@ impl Reader<'_> {
             brackets: self.brackets,
             nesting: self.nesting,
             calls: self.calls,
+            toward: false,
             bars: self.bars,
             spanning: self.spanning,
             own: self.own.clone(),
@@ -1120,6 +1463,11 @@ impl Reader<'_> {
 
         loop {
             let op = match self.peek() {
+                (Token::Sign('+' | '-'), _, end)
+                    if self.toward && matches!(token(self.chars, end).0, Token::Sign(')')) =>
+                {
+                    return Ok(left);
+                }
                 (Token::Sign('+'), _, _) => Op::Add,
                 (Token::Sign('-'), _, _) => Op::Sub,
                 _ => return Ok(left),
@@ -1681,6 +2029,13 @@ impl Reader<'_> {
         let bars = std::mem::take(&mut self.bars);
         let mut args = Vec::new();
         let mut range = None;
+        let mut ranges = Vec::new();
+        let outer = self.own.len();
+
+        // "int(2x; x = 0..1)": the letters it is about are no units in it
+        if matches!(what, Called::Func(func) if func.is_algebra() || func == Func::Floor) {
+            self.own.extend(self.letters_about());
+        }
 
         if !matches!(self.peek(), (Token::Sign(')') | Token::End, _, _)) {
             loop {
@@ -1689,7 +2044,61 @@ impl Reader<'_> {
                     break;
                 }
 
-                args.push(self.test()?);
+                let draws = matches!(what, Called::Func(Func::Plot | Func::Polar));
+
+                // "x = 0..10" is a range, "x = 3" the line where it holds
+                if draws && !args.is_empty() && self.range_comes() && self.through_comes() {
+                    ranges.push(self.range()?);
+
+                    match self.peek() {
+                        (Token::Sign(','), _, end) => {
+                            self.at = end;
+                            continue;
+                        }
+                        _ => break,
+                    }
+                }
+
+                if draws {
+                    let before = self.own.len();
+                    self.own.extend(self.letters_drawn());
+                    let part = if what == Called::Func(Func::Plot) && self.pair_comes() {
+                        self.pair()
+                    } else {
+                        self.test()
+                    };
+                    self.own.truncate(before);
+                    args.push(part?);
+
+                    match self.peek() {
+                        (Token::Sign(','), _, end) => {
+                            self.at = end;
+                            continue;
+                        }
+                        _ => break,
+                    }
+                }
+
+                if what == Called::Func(Func::Scatter) && args.len() == 2 {
+                    args.push(self.fit()?);
+                    break;
+                }
+
+                self.toward = what == Called::Func(Func::Limit) && args.len() == 1;
+                let arg = self.test();
+                self.toward = false;
+                args.push(arg?);
+
+                // "x -> 0+": from above
+                if what == Called::Func(Func::Limit)
+                    && args.len() == 2
+                    && let (Token::Sign(sign @ ('+' | '-')), _, end) = self.peek()
+                    && matches!(token(self.chars, end).0, Token::Sign(')') | Token::End)
+                {
+                    self.at = end;
+                    let side = if sign == '+' { "above" } else { "below" };
+                    args.push(Node::Ref(Ref::Local(side.to_owned())));
+                }
 
                 match self.peek() {
                     (Token::Sign(','), _, end) => self.at = end,
@@ -1698,12 +2107,14 @@ impl Reader<'_> {
             }
         }
 
+        self.own.truncate(outer);
+
         self.bars = bars;
         self.calls -= 1;
 
         // "sum(k, 1..3)": the letter of the range is missing
         if let (Token::Through, at, end) = self.peek()
-            && what == Called::Sum
+            && matches!(what, Called::Sum | Called::Func(Func::Plot | Func::Polar))
         {
             return Err(unreadable(RANGE, at, end));
         }
@@ -1717,6 +2128,31 @@ impl Reader<'_> {
         }
 
         self.close(open)?;
+
+        if what == Called::Func(Func::Plot) && !args.is_empty() {
+            return plotted(args, ranges).map_err(|why| unreadable(why, start, self.at));
+        }
+
+        if what == Called::Func(Func::Polar) && ranges.len() > 1 {
+            return Err(unreadable(
+                "polar has one range, that of its angle: θ = 0..2 pi",
+                start,
+                self.at,
+            ));
+        }
+
+        if what == Called::Func(Func::Polar) && args.len() == 1 {
+            let letter = ranges.first().map_or_else(
+                || {
+                    let read = |letter: &&&str| has_letter(&args[0], letter);
+                    (*POLAR_LETTERS.iter().find(read).unwrap_or(&"θ")).to_owned()
+                },
+                |range| range.name.clone(),
+            );
+            let mut parts = vec![function(args.remove(0), &letter)];
+            parts.extend(ranges.pop().map(span));
+            return Ok(Node::Call(Func::Polar, parts));
+        }
 
         let func = match (what, range, args.pop()) {
             (_, Some(range), Some(body)) => {
@@ -1750,7 +2186,197 @@ impl Reader<'_> {
             return Err(unreadable(&format!("{name} takes {takes}"), start, self.at));
         }
 
-        Ok(Node::Call(func, args))
+        // bars([Red, Green], [3, 5]): the labels are words, whatever lines have these names
+        if matches!(func, Func::Bars | Func::Pie)
+            && let [Node::List { items, unit: None }, _] = args.as_mut_slice()
+        {
+            for item in items {
+                if let Node::Ref(reference) = item
+                    && let Ref::Name(parts) = reference
+                {
+                    *reference = Ref::Local(parts.join("."));
+                }
+            }
+        }
+
+        // int(x^2; x = 0..1) is an integral, int(2.7) the whole number under it
+        let func = match args.as_slice() {
+            [_, Node::Binary(Op::Cmp(Cmp::Eq), _, _)] if func == Func::Floor => Func::Integrate,
+            _ => func,
+        };
+
+        if func.is_algebra() {
+            about(&mut args);
+        }
+
+        let made = Node::Call(func, args);
+        // linfit(Load, Stretch)(500 N): a fit is a function, called at once
+        let gives = matches!(&made, Node::Call(func, args) if func.fits() || of_a_law(*func, args));
+        if gives {
+            self.applied(made, true)
+        } else {
+            Ok(made)
+        }
+    }
+
+    // What a scatter is fitted with: "fit = linear", "fit = poly(3)"
+    fn fit(&mut self) -> Result<Node, Fault> {
+        let how = |start: usize, end: usize| unreadable(FIT, start, end);
+
+        match (self.bump(), self.bump()) {
+            ((Token::Word(word), _, _), (Token::Cmp(Cmp::Eq), _, _)) if word == "fit" => {}
+            ((_, start, _), (_, _, end)) => return Err(how(start, end)),
+        }
+
+        let (Token::Word(mut word), start, mut end) = self.bump() else {
+            return Err(how(self.at, self.at));
+        };
+
+        if word == "poly" {
+            match (self.bump(), self.bump(), self.bump()) {
+                (
+                    (Token::Sign('('), _, _),
+                    (Token::Number { value, .. }, _, _),
+                    (Token::Sign(')'), _, last),
+                ) => {
+                    word = format!("poly({value})");
+                    end = last;
+                }
+                _ => return Err(how(start, self.at)),
+            }
+        }
+
+        if Fitted::named(&word).is_none() {
+            return Err(how(start, end));
+        }
+
+        Ok(Node::Ref(Ref::Local(word)))
+    }
+
+    // The rest of a plot's part, or of the whole plot: each sign with how deep in brackets it is, up to its end
+    fn ahead(&self) -> impl Iterator<Item = (Token, usize)> + '_ {
+        let mut at = self.at;
+        let mut depth = 0_usize;
+        std::iter::from_fn(move || {
+            let (token, _, end) = token(self.chars, at);
+
+            match token {
+                Token::End => return None,
+                Token::Sign('(' | '[') => depth += 1,
+                Token::Sign(')' | ']') => depth = depth.checked_sub(1)?,
+                _ => {}
+            }
+
+            if end <= at {
+                return None;
+            }
+
+            at = end;
+            Some((token, depth))
+        })
+    }
+
+    // The letters written after an algebra function's formula, or those it has when none is: "; x)", "; x = 0..1"
+    fn letters_about(&self) -> Vec<String> {
+        let mut found = Vec::new();
+        let mut after = false;
+        let mut before = Token::End;
+
+        for (token, depth) in self.ahead() {
+            if after
+                && depth <= 1
+                && matches!(before, Token::Sign(',' | ';' | '['))
+                && let Token::Word(word) = &token
+            {
+                found.push(word.clone());
+            }
+
+            after |= depth == 0 && matches!(token, Token::Sign(',' | ';'));
+            before = token;
+        }
+
+        if found.is_empty() {
+            found = ["x", "y", "z", "t", "n", "k"].map(str::to_owned).to_vec();
+        }
+
+        found
+    }
+
+    // Whether ".." comes before the next part
+    fn through_comes(&self) -> bool {
+        self.ahead()
+            .take_while(|(token, depth)| !(*depth == 0 && matches!(token, Token::Sign(',' | ';'))))
+            .any(|(token, depth)| depth == 0 && matches!(token, Token::Through))
+    }
+
+    // Whether two values between brackets come, and nothing after them: "(cos(t), sin(t))"
+    fn pair_comes(&self) -> bool {
+        if !matches!(self.peek(), (Token::Sign('('), _, _)) || self.lambda_comes().is_some() {
+            return false;
+        }
+
+        let mut parted = false;
+        let mut closed = false;
+
+        for (token, depth) in self.ahead() {
+            if closed {
+                return parted && matches!(token, Token::Sign(',' | ';'));
+            }
+
+            parted |= depth == 1 && matches!(token, Token::Sign(',' | ';'));
+            closed = depth == 0;
+        }
+
+        parted
+    }
+
+    fn pair(&mut self) -> Result<Node, Fault> {
+        let (_, open, after) = self.peek();
+        self.at = after;
+        self.bracket(open)?;
+        let x = self.test()?;
+
+        match self.bump() {
+            (Token::Sign(','), _, _) => {}
+            (_, start, end) => return Err(unreadable(PAIR, start, end)),
+        }
+
+        let y = self.test()?;
+
+        if let (Token::Sign(','), start, end) = self.peek() {
+            return Err(unreadable(PAIR, start, end));
+        }
+
+        self.close(open)?;
+        Ok(Node::Call(Func::Pair, vec![x, y]))
+    }
+
+    // The letters of what is drawn, that are no units there: those of the ranges to come, and those they have when
+    // no range says them
+    fn letters_drawn(&self) -> Vec<String> {
+        let mut letters: Vec<String> = ["x", "y", "θ"].map(str::to_owned).to_vec();
+        let mut before: Option<String> = None;
+        let mut named: Option<String> = None;
+
+        for (token, depth) in self.ahead() {
+            match token {
+                Token::Cmp(Cmp::Eq) if depth == 0 => named = before.take(),
+                Token::Through if depth == 0 => letters.extend(named.take()),
+                Token::Sign(',' | ';') => named = None,
+                _ => {}
+            }
+
+            before = match token {
+                Token::Word(word) => Some(word),
+                _ => None,
+            };
+        }
+
+        if self.pair_comes() {
+            letters.push(PATH_LETTER.to_owned());
+        }
+
+        letters
     }
 
     // Whether "k =" comes next, and so a range
@@ -1784,6 +2410,266 @@ impl Reader<'_> {
 
         let to = self.sum()?;
         Ok(Range { name, from, to })
+    }
+}
+
+// Whether a call gives a law's density or its shares as a function: pdf(normal(0, 1))
+fn of_a_law(func: Func, args: &[Node]) -> bool {
+    matches!(func, Func::Pdf | Func::Cdf) && args.len() == 1
+}
+
+// How a fit is asked of a scatter
+const FIT: &str = "A fit is written fit = linear, poly(2) to poly(6), exp, log or power";
+
+// What a pair that cannot be read says
+const PAIR: &str = "A path is written with two functions of one letter: (cos(t), sin(t))";
+
+// The letters of a plot whose ranges are left out, that of a path, and those a polar curve may turn by
+const PLOT_LETTER: &str = "x";
+const HEIGHT_LETTER: &str = "y";
+const PATH_LETTER: &str = "t";
+const POLAR_LETTERS: [&str; 4] = ["θ", "theta", "t", "x"];
+
+fn span(range: Range) -> Node {
+    Node::Span {
+        from: Box::new(range.from),
+        to: Box::new(range.to),
+        step: None,
+    }
+}
+
+fn function(body: Node, letter: &str) -> Node {
+    Node::Lambda {
+        letters: vec![letter.to_owned()],
+        body: Box::new(body),
+    }
+}
+
+// Whether it is true or false, and so an equation or a region to draw
+fn holds_or_not(node: &Node) -> bool {
+    matches!(
+        node,
+        Node::Binary(Op::Cmp(_) | Op::And | Op::Or, _, _) | Node::Not(_)
+    )
+}
+
+// A plot's parts as functions, plot(sin(x)) being plot(x -> sin(x)); one without its letter is a function's name. An
+// equation is a function of both axes' letters, and a pair is two functions of its own letter, its range beside them.
+// The axes' ranges come last, x's then y's
+fn plotted(mut args: Vec<Node>, ranges: Vec<Range>) -> Result<Node, &'static str> {
+    let is_pair = |arg: &Node| matches!(arg, Node::Call(Func::Pair, _));
+    let own = |args: &[Node], range: &Range| {
+        let read = |arg: &Node| has_letter(arg, &range.name);
+        args.iter().any(|arg| is_pair(arg) && read(arg))
+            && !args.iter().any(|arg| !is_pair(arg) && read(arg))
+    };
+    let (paths, axes): (Vec<Range>, Vec<Range>) =
+        ranges.into_iter().partition(|range| own(&args, range));
+
+    if axes.len() > 2 {
+        return Err("A plot has a range for x and one for y: x = a..b, y = c..d");
+    }
+
+    let equations = args.iter().any(holds_or_not);
+    let letter = axes
+        .first()
+        .map_or_else(|| PLOT_LETTER.to_owned(), |range| range.name.clone());
+    let height = axes
+        .get(1)
+        .map_or_else(|| HEIGHT_LETTER.to_owned(), |range| range.name.clone());
+
+    if letter == height || equations && axes.len() == 1 && letter == HEIGHT_LETTER {
+        return Err("Write the range of x first: x = a..b, y = c..d");
+    }
+
+    if !equations && height != HEIGHT_LETTER {
+        return Err("The second range is the height's: x = a..b, y = c..d");
+    }
+
+    for arg in &mut args {
+        // "roots": what to mark on the curves, no name of the page
+        if let Node::Ref(reference) = arg
+            && let Ref::Name(parts) = reference
+            && let [word] = parts.as_slice()
+            && Marked::named(word).is_some()
+        {
+            *reference = Ref::Local(word.clone());
+            continue;
+        }
+
+        if holds_or_not(arg) {
+            let body = std::mem::replace(arg, Node::Ref(Ref::Local(letter.clone())));
+            *arg = Node::Lambda {
+                letters: vec![letter.clone(), height.clone()],
+                body: Box::new(body),
+            };
+            continue;
+        }
+
+        if let Node::Call(Func::Pair, parts) = arg {
+            let read = |name: &str| parts.iter().any(|part| has_letter(part, name));
+            let range = paths
+                .iter()
+                .chain(&axes)
+                .find(|range| read(&range.name))
+                .cloned();
+            let own = range
+                .as_ref()
+                .map_or_else(|| PATH_LETTER.to_owned(), |range| range.name.clone());
+            *parts = std::mem::take(parts)
+                .into_iter()
+                .map(|part| function(part, &own))
+                .chain(range.map(span))
+                .collect();
+            continue;
+        }
+
+        // points(xs, ys) reads lists, and pdf(law) is a function, whatever its letters
+        if matches!(arg, Node::Call(func, args) if func.draws_lists() || of_a_law(*func, args)) {
+            continue;
+        }
+
+        if !matches!(arg, Node::Lambda { .. }) && (!axes.is_empty() || has_letter(arg, &letter)) {
+            let body = std::mem::replace(arg, Node::Ref(Ref::Local(letter.clone())));
+            *arg = function(body, &letter);
+        }
+    }
+
+    args.extend(axes.into_iter().map(span));
+    Ok(Node::Call(Func::Plot, args))
+}
+
+/// plot_parts
+///
+/// Args:    args: a plot's
+/// Returns: what it draws, then its ranges: x's, then y's
+pub(crate) fn plot_parts(args: &[Node]) -> (&[Node], &[Node]) {
+    let count = args
+        .iter()
+        .rev()
+        .take_while(|arg| matches!(arg, Node::Span { .. }))
+        .count();
+    args.split_at(args.len() - count)
+}
+
+/// height_of
+///
+/// Args:    part: one of a plot's
+/// Returns: f(x) when it is the equation y = f(x), drawn as the function it is
+pub(crate) fn height_of(part: &Node) -> Option<(&str, &Node)> {
+    let Node::Lambda { letters, body } = part else {
+        return None;
+    };
+    let ([x, y], Node::Binary(Op::Cmp(Cmp::Eq), left, right)) = (letters.as_slice(), &**body)
+    else {
+        return None;
+    };
+    let alone = |side: &Node| match side {
+        Node::Ref(Ref::Local(one)) => one == y,
+        Node::Ref(Ref::Name(parts)) => matches!(parts.as_slice(), [one] if one == y),
+        _ => false,
+    };
+
+    if alone(left) && !has_letter(right, y) {
+        Some((x, right))
+    } else if alone(right) && !has_letter(left, y) {
+        Some((x, left))
+    } else {
+        None
+    }
+}
+
+// Whether a part reads a letter
+fn has_letter(node: &Node, letter: &str) -> bool {
+    let mut found = false;
+    each_ref(&mut node.clone(), &mut |reference| {
+        found |= match reference {
+            Ref::Name(parts) => matches!(parts.as_slice(), [one] if one == letter),
+            Ref::Local(one) => one == letter,
+            _ => false,
+        };
+    });
+    found
+}
+
+// A plot as it is typed: each curve's formula alone, its letter being the range's
+fn write_plot(args: &[Node], out: &mut String, spelling: &Writing<'_, '_>) {
+    let (curves, ranges) = plot_parts(args);
+    let both = curves.iter().find_map(|curve| match curve {
+        Node::Lambda { letters, .. } if letters.len() == 2 => Some(letters.as_slice()),
+        _ => None,
+    });
+    let own = |curve: &Node| match curve {
+        Node::Lambda { letters, .. } if letters.len() == 1 => Some(letters[0].clone()),
+        _ => None,
+    };
+    let letter = both
+        .map(|both| both[0].clone())
+        .or_else(|| {
+            ranges
+                .first()
+                .and_then(|_| curves.iter().rev().find_map(own))
+        })
+        .unwrap_or_else(|| PLOT_LETTER.to_owned());
+    let height = both.map_or(HEIGHT_LETTER, |both| &both[1]);
+    let mut said: Vec<(&str, &Node)> = ranges
+        .iter()
+        .zip([letter.as_str(), height])
+        .map(|(range, letter)| (letter, range))
+        .collect();
+    out.push_str("plot(");
+
+    for (at, curve) in curves.iter().enumerate() {
+        if at > 0 {
+            out.push_str(spelling.between());
+        }
+
+        match curve {
+            Node::Lambda { letters, body } if letters.len() == 2 && holds_or_not(body) => {
+                write(body, out, spelling);
+            }
+            Node::Lambda { letters, body }
+                if letters.as_slice() == std::slice::from_ref(&letter)
+                    && (!ranges.is_empty() || has_letter(body, &letter)) =>
+            {
+                write(body, out, spelling);
+            }
+            Node::Call(Func::Pair, parts) => {
+                write(curve, out, spelling);
+
+                if let [Node::Lambda { letters, .. }, _, range] = parts.as_slice()
+                    && !said.iter().any(|(own, _)| *own == letters[0])
+                {
+                    said.push((&letters[0], range));
+                }
+            }
+            curve => write(curve, out, spelling),
+        }
+    }
+
+    for (letter, range) in said {
+        write_ends(letter, range, out, spelling);
+    }
+
+    out.push(')');
+}
+
+// A range after what is drawn: "; x = 0..10"
+fn write_ends(letter: &str, range: &Node, out: &mut String, spelling: &Writing<'_, '_>) {
+    if let Node::Span { from, to, .. } = range {
+        out.push_str(spelling.between());
+        let _ = write!(out, "{} = ", name_text(letter));
+        write_in(from, tightness(from) < 5, out, spelling);
+        out.push_str("..");
+        write_in(to, tightness(to) < 5, out, spelling);
+    }
+}
+
+// The formula of a function whose letter is said elsewhere
+fn body_of(node: &Node) -> &Node {
+    match node {
+        Node::Lambda { body, .. } => body,
+        node => node,
     }
 }
 
@@ -1905,6 +2791,10 @@ fn write(node: &Node, out: &mut String, spelling: &Writing<'_, '_>) {
         Node::Binary(op, left, right) => {
             let own = tightness(node);
             let (left_in, right_in) = match op {
+                // x = 0..1, as an integral's bounds are
+                Op::Cmp(Cmp::Eq) if matches!(**right, Node::Span { .. }) => {
+                    (tightness(left) <= own, false)
+                }
                 Op::Cmp(_) => (tightness(left) <= own, tightness(right) <= own),
                 _ => (tightness(left) < own, tightness(right) <= own),
             };
@@ -1935,6 +2825,30 @@ fn write(node: &Node, out: &mut String, spelling: &Writing<'_, '_>) {
 
             out.push('!');
         }
+        Node::Call(Func::Plot, args) => write_plot(args, out, spelling),
+        Node::Call(Func::Pair, args) => {
+            out.push('(');
+
+            for (at, part) in args.iter().take(2).enumerate() {
+                if at > 0 {
+                    out.push_str(spelling.between());
+                }
+
+                write(body_of(part), out, spelling);
+            }
+
+            out.push(')');
+        }
+        Node::Call(Func::Polar, args) => {
+            out.push_str("polar(");
+            write(body_of(&args[0]), out, spelling);
+
+            if let [Node::Lambda { letters, .. }, range] = args.as_slice() {
+                write_ends(&letters[0], range, out, spelling);
+            }
+
+            out.push(')');
+        }
         Node::Call(func, args) => {
             out.push_str(func.name());
             out.push('(');
@@ -1944,7 +2858,12 @@ fn write(node: &Node, out: &mut String, spelling: &Writing<'_, '_>) {
                     out.push_str(spelling.between());
                 }
 
-                write(arg, out, spelling);
+                match arg {
+                    Node::Ref(Ref::Local(fit)) if *func == Func::Scatter => {
+                        let _ = write!(out, "fit = {fit}");
+                    }
+                    arg => write(arg, out, spelling),
+                }
             }
 
             out.push(')');

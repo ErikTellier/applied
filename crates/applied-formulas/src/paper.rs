@@ -765,7 +765,8 @@ impl PaperReader<'_> {
             return part(upright("_"), start, self.at);
         };
         let plain = word.to_lowercase();
-        let known = self.knows(&word);
+        // A constant of the algebra, not a line's name
+        let known = plain != "infinity" && self.knows(&word);
         let opens = self.chars.get(end) == Some(&'(');
         let head = plain.split('_').next().unwrap_or("").to_owned();
         let sign = match head.as_str() {
@@ -899,10 +900,16 @@ impl PaperReader<'_> {
         let sign = match name {
             "sum" => Some(Large::Sum),
             "product" => Some(Large::Product),
-            "int" => Some(Large::Integral),
-            "lim" => Some(Large::Limit),
+            "int" | "integrate" => Some(Large::Integral),
+            "lim" | "limit" => Some(Large::Limit),
             _ => None,
         };
+
+        if matches!(name, "derive" | "integrate" | "int")
+            && let Some(found) = self.about(name, start, name_end, open + 1)
+        {
+            return found;
+        }
 
         if let Some(sign) = sign
             && let Some(found) = self.ranged(sign, start, open + 1)
@@ -940,6 +947,80 @@ impl PaperReader<'_> {
         };
 
         part(set, start, self.at)
+    }
+
+    // "derive(f; x)" as d/dx (f), "integrate(f; x)" as ∫ f dx; None when more or less than a letter is after it
+    fn about(&mut self, name: &str, start: usize, name_end: usize, from: usize) -> Option<Part> {
+        let mut depth = 0_usize;
+        let mut parted = None;
+        let mut end = None;
+
+        for (at, c) in self.chars.iter().enumerate().skip(from) {
+            match c {
+                '(' | '[' => depth += 1,
+                ')' | ']' if depth == 0 => {
+                    end = Some(at);
+                    break;
+                }
+                ')' | ']' => depth -= 1,
+                ';' | ',' if depth == 0 && parted.is_some() => return None,
+                ';' | ',' if depth == 0 => parted = Some(at),
+                _ => {}
+            }
+        }
+
+        let (parted, end) = (parted?, end?);
+        let letter: String = self.chars[parted + 1..end].iter().collect();
+        let letter = letter.trim();
+
+        if self.depth >= MAX_DEPTH
+            || !crate::typed::one_letter(letter)
+            || !letter.chars().all(char::is_alphanumeric)
+        {
+            return None;
+        }
+
+        let bars = std::mem::take(&mut self.bars);
+        let outer = std::mem::take(&mut self.ranges);
+        self.at = from;
+        self.depth += 1;
+        self.brackets += 1;
+        let body = self.row(&[';', ',']);
+        self.brackets -= 1;
+        self.depth -= 1;
+        self.bars = bars;
+        self.ranges = outer;
+        self.at = end + 1;
+        let (begins, ends) = (body.start, body.end);
+        let fenced = |body: Part| part(Set::Fence('(', Box::new(body)), begins, ends);
+        let step = part(
+            Set::Row(vec![
+                part(upright("d"), parted, parted),
+                self::name(letter, parted + 1, end),
+            ]),
+            parted,
+            end,
+        );
+
+        let set = if name == "derive" {
+            let over = part(upright("d"), start, name_end);
+            let sign = part(
+                Set::Fraction(Box::new(over), Box::new(step)),
+                start,
+                name_end,
+            );
+            Set::Row(vec![sign, fenced(body)])
+        } else {
+            let body = match &body.set {
+                Set::Row(parts) if parts.iter().any(|one| joins(&one.set)) => fenced(body),
+                _ => body,
+            };
+            let sign = part(Set::Large(Large::Integral, None, None), start, name_end);
+            let space = part(upright("\u{2009}"), ends, ends);
+            Set::Row(vec![sign, body, space, step])
+        };
+
+        Some(part(set, start, self.at))
     }
 
     // Whether the brackets opened there hold a value, then a range (or, for a limit, anything): looked at

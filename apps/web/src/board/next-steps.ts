@@ -1,0 +1,193 @@
+// What a result offers next (docs/specs/plots-and-algebra.md, item 37): the formulas that go on from it, chosen by its
+// kind, and the block one of them makes beside it, joined by an arrow. Only what the engine calculates is offered.
+import type { Variable } from '../api/variables.js';
+import { linkOf } from './block-pointing.js';
+import type { BlockDesk } from './blocks.js';
+
+/** A step offered: what its button says, what it does, and its formula from what stands for the first block. */
+export interface NextStep {
+  label: string;
+  note: string;
+  formula: (read: string) => string;
+  /** What the block itself is given instead of another one made beside it. */
+  own?: string;
+}
+
+// A function is derived this many times at most (the engine's own limit)
+const MOST_DERIVED = 4;
+
+const call = (name: string, label: string, note: string): NextStep => ({
+  label,
+  note,
+  formula: (read) => `= ${name}(${read})`,
+});
+
+const OF_LIST: readonly NextStep[] = [
+  call('mean', 'Mean', 'The mean of its values'),
+  call('sum', 'Sum', 'Its values added'),
+  call('median', 'Median', 'The value in the middle'),
+];
+const SPREAD = call('stdev', 'Standard deviation', 'How far its values are from their mean');
+// The least values a spread is drawn of (the engine's own limit)
+const LEAST_DRAWN = 5;
+const DRAWN: readonly NextStep[] = [
+  call('histogram', 'Histogram', 'How many values are in each range'),
+  call('boxplot', 'Box plot', 'Its middle half, its median and its extremes'),
+];
+const PLOT = call('plot', 'Plot', 'Its curve');
+const DERIVE: NextStep = {
+  label: 'Derive',
+  note: 'Its derivative, a function too',
+  formula: (read) => `= ${read}'`,
+};
+const INTEGRATE = call('integrate', 'Integrate', 'The function it is the derivative of');
+const ROOTS: NextStep = {
+  label: 'Roots',
+  note: 'Where it is zero',
+  formula: (read) => `= solve(${read} = 0)`,
+};
+const SERIES = call('series', 'Series', 'As powers of its letter, near 0');
+const REWRITTEN: readonly NextStep[] = [
+  call('simplify', 'Simplify', 'The same, shorter'),
+  call('expand', 'Expand', 'The same without brackets'),
+  call('factor', 'Factor', 'The same as a product'),
+];
+const TABLE: NextStep = {
+  label: 'Table of values',
+  note: 'Its values from 0 to 5: change the ends in the formula',
+  formula: (read) => `= ${read}([0..5])`,
+};
+
+// The parts of what is between the brackets of a call, the calls inside whole; undefined when it is no single call
+function partsOf(called: string): { parts: string[]; sign: string } | undefined {
+  const parts = [''];
+  let depth = 0;
+  // A comma separates where no semicolon does
+  const sign = called.includes(';') ? ';' : ',';
+
+  for (const letter of called) {
+    depth += '([{'.includes(letter) ? 1 : ')]}'.includes(letter) ? -1 : 0;
+
+    if (depth < 0) {
+      return undefined;
+    }
+
+    if (letter === sign && depth === 0) {
+      parts.push('');
+    } else {
+      parts[parts.length - 1] = `${parts[parts.length - 1] ?? ''}${letter}`;
+    }
+  }
+
+  return { parts: parts.map((part) => part.trim()), sign };
+}
+
+/**
+ * drawnAgain
+ *
+ * Args:    formula: a line's
+ * Returns: the same with its next seed, the last value of sample(law; 100; 2), so that others are drawn; undefined
+ *          for a formula that is not a sample alone, or whose seed is calculated
+ */
+export function drawnAgain(formula: string | undefined): string | undefined {
+  const inside = /^\s*=?\s*sample\((.*)\)\s*$/su.exec(formula ?? '')?.[1];
+  const read = inside === undefined ? undefined : partsOf(inside);
+  const [law, count, seed = '0'] = read?.parts ?? [];
+
+  if (!read || count === undefined || read.parts.length > 3 || !/^\d{1,9}$/u.test(seed)) {
+    return undefined;
+  }
+
+  return `= sample(${[law, count, String(Number(seed) + 1)].join(`${read.sign} `)})`;
+}
+
+/**
+ * nextSteps
+ *
+ * Args:    line: the one a block shows
+ * Returns: the steps its result offers, none for a number, a test, a fault or what is only written
+ */
+export function nextSteps(
+  line: Pick<Variable, 'result' | 'formula'> | undefined,
+): readonly NextStep[] {
+  const { list, function: made, error, answer, written } = line?.result ?? {};
+
+  if (error !== undefined) {
+    return [];
+  }
+
+  if (list && !list.tests && list.count > 0) {
+    const again = drawnAgain(line?.formula);
+    // One value has no spread
+    return [
+      ...(again === undefined
+        ? []
+        : [
+            {
+              label: 'Draw again',
+              note: 'Other values by chance',
+              formula: () => again,
+              own: again,
+            },
+          ]),
+      ...OF_LIST,
+      ...(list.count > 1 ? [SPREAD] : []),
+      ...(list.count >= LEAST_DRAWN ? DRAWN : []),
+    ];
+  }
+
+  // An equation whose letters nobody has made is only written: it may be solved, in its own block
+  const equation = written === true ? line?.formula?.replace(/^\s*=\s*/u, '').trim() : undefined;
+
+  if (equation !== undefined && /^[^=<>≤≥≠]+(?:[=<>≤≥]|[<>]=)[^=<>≤≥≠]+$/u.test(equation)) {
+    const own = `= solve(${equation})`;
+    return [{ label: 'Solve', note: 'What its letter is worth', formula: () => own, own }];
+  }
+
+  if (made?.letters.length === 1) {
+    // An answer of the algebra has no name to put a prime on, and is no derivative counted
+    const derive = answer ? call('derive', 'Derive', DERIVE.note) : DERIVE;
+    return [
+      PLOT,
+      ...(made.order < MOST_DERIVED ? [derive] : []),
+      INTEGRATE,
+      ROOTS,
+      ...(answer ? REWRITTEN : [SERIES, TABLE]),
+    ];
+  }
+
+  if (made && answer) {
+    return REWRITTEN;
+  }
+
+  return [];
+}
+
+/**
+ * takeStep
+ *
+ * Args:    desk: the blocks' desk; key: the block's whose result goes on; step: the one pressed; names: those a formula
+ *          may read on this page (namesOn)
+ * Purpose: a block at its right that calculates it, joined by an arrow and selected, or the block's own formula
+ *          changed: one step of the history
+ */
+export function takeStep(
+  desk: BlockDesk,
+  key: string,
+  step: NextStep,
+  names: ReadonlyMap<string, Variable>,
+): void {
+  if (step.own !== undefined) {
+    void desk.set([{ key, change: { input: step.own } }]);
+    return;
+  }
+
+  const read = linkOf(desk, key, names);
+  const made = read === undefined ? undefined : desk.host.beside(key);
+
+  if (read !== undefined && made !== undefined) {
+    void desk.set([
+      { key: made, change: { input: step.formula(read), was: { text: '', rich: false } } },
+    ]);
+  }
+}

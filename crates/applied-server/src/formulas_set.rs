@@ -6,10 +6,13 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use applied_contracts::plot::{PlotShown, Shape, write_plot};
 use applied_contracts::set_formula::{SetFormula, SetLetter, SetRule, write_set};
+use applied_formulas::charts::{Kind, Name};
 use applied_formulas::layout::{self, Drawn};
 use applied_formulas::lex::{is_unseen, piece_at};
-use applied_formulas::parse::{Node, Op, Ref};
+use applied_formulas::parse::{Node, Op, Ref, curve_text};
+use applied_formulas::plot::Plot;
 use applied_formulas::{Names, Place, bind_typed, typed};
 use serde_json::{Value, json};
 
@@ -45,6 +48,150 @@ fn encoded(drawn: &Drawn) -> String {
             })
             .collect(),
     })
+}
+
+/// plot_text
+///
+/// Args:    plot: one calculated; line: a line's name by its id; comma: whether its numbers have one
+/// Returns: it as a rich text's line holds it, its axes titled "v (m/s)" and "F (N)" when they have a unit. The
+///          name of a function drawn alone is its axis's; any other curve has its own beside it
+pub fn plot_text(plot: &Plot, line: &dyn Fn(i64) -> String, comma: bool) -> String {
+    let titled = |name: &str, unit: &str| match (name, unit) {
+        (name, "") => name.to_owned(),
+        ("", unit) => unit.to_owned(),
+        (name, unit) => format!("{name} ({unit})"),
+    };
+    let mut names: Vec<String> = plot
+        .sources
+        .iter()
+        .map(|source| curve_name(source, line))
+        .collect();
+    let said = |name: &Name| match name {
+        Name::Source(node) => curve_name(node, line),
+        Name::Words(words) if comma => with_commas(words),
+        Name::Words(words) => words.clone(),
+    };
+    let lone = match names.as_mut_slice() {
+        [one]
+            if one
+                .chars()
+                .all(|each| each.is_alphanumeric() || each == ' ') =>
+        {
+            std::mem::take(one)
+        }
+        _ => String::new(),
+    };
+    // "x" alone says nothing that is not known
+    let letter = if plot.letter == "x" && plot.x.unit.is_empty() {
+        ""
+    } else {
+        &plot.letter
+    };
+    let across = plot
+        .titles
+        .0
+        .as_ref()
+        .map_or_else(|| letter.to_owned(), said);
+    let up = plot.titles.1.as_ref().map_or(lone, said);
+    let mut curves = plot.curves.to_vec();
+    let mut shapes: Vec<(Shape, u8)> = (0..curves.len())
+        .map(|nth| (Shape::Line, nth as u8))
+        .collect();
+
+    for piece in plot.pieces.iter() {
+        curves.push(piece.stretches.clone());
+        names.push(piece.name.as_ref().map(said).unwrap_or_default());
+        let shape = match piece.kind {
+            Kind::Line => Shape::Line,
+            Kind::Hatch => Shape::Hatch,
+            Kind::Dots => Shape::Dots,
+            Kind::Boxes => Shape::Boxes,
+            Kind::Slices => Shape::Slices,
+        };
+        shapes.push((shape, piece.color));
+    }
+
+    write_plot(&PlotShown {
+        x: (plot.x.from, plot.x.to),
+        y: (plot.y.from, plot.y.to),
+        x_title: titled(&across, &plot.x.unit),
+        y_title: titled(&up, &plot.y.unit),
+        curves,
+        names,
+        shapes,
+        focus: plot.focus,
+        labels: plot
+            .labels
+            .iter()
+            .map(|(at, name)| (*at, said(name).chars().take(NAME_LETTERS).collect()))
+            .collect(),
+        marks: plot
+            .marks
+            .iter()
+            .map(|mark| {
+                let exact = mark.exact.clone().map(Option::unwrap_or_default);
+                (mark.x, mark.y, mark.curve, exact)
+            })
+            .collect(),
+    })
+}
+
+// The points of the numbers in words made commas, "y = 2,1x"
+fn with_commas(words: &str) -> String {
+    let letters: Vec<char> = words.chars().collect();
+    let digit = |at: Option<usize>| {
+        at.and_then(|at| letters.get(at))
+            .is_some_and(char::is_ascii_digit)
+    };
+    letters
+        .iter()
+        .enumerate()
+        .map(|(at, letter)| {
+            if *letter == '.' && digit(at.checked_sub(1)) && digit(Some(at + 1)) {
+                ','
+            } else {
+                *letter
+            }
+        })
+        .collect()
+}
+
+// The most letters of a curve's name: past them it would hide the curve
+const NAME_LETTERS: usize = 28;
+
+// A curve's formula as its name: on one line, its whole powers raised
+fn curve_name(source: &Node, line: &dyn Fn(i64) -> String) -> String {
+    let written = curve_text(source, line)
+        .replace(" * ", "·")
+        .replace("<=", "≤")
+        .replace(">=", "≥");
+    let mut name = String::new();
+    let mut letters = written.chars().peekable();
+
+    while let Some(letter) = letters.next() {
+        if letter == '^' && letters.peek().is_some_and(char::is_ascii_digit) {
+            while let Some(digit) = letters.next_if(char::is_ascii_digit) {
+                name.push(
+                    ['⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹']
+                        [digit as usize - '0' as usize],
+                );
+            }
+        } else if letter == '·'
+            && name.ends_with(|before: char| before.is_ascii_digit())
+            && letters.peek().is_some_and(|after| after.is_alphabetic())
+        {
+            // "3x", as it is said
+        } else {
+            name.push(letter);
+        }
+    }
+
+    if name.chars().count() > NAME_LETTERS {
+        name = name.chars().take(NAME_LETTERS - 1).collect();
+        name.push('…');
+    }
+
+    name
 }
 
 /// set_text
@@ -139,7 +286,8 @@ pub fn only_written(text: &str, names: &Names, place: &Place) -> bool {
     }
 
     // "isprime(n), n = 0..49" is a test over a range, whose letter it says
-    if !matches!(&read, Ok(formula) if formula.over.is_some())
+    // Nor are the signs the algebra calculates: d/dx, ∫, lim (docs/specs/plots-and-algebra.md, item 33)
+    if !matches!(&read, Ok(formula) if formula.over.is_some() || formula.holds_algebra())
         && layout::has_no_value(text, names, place)
     {
         return true;
@@ -234,7 +382,6 @@ mod tests {
         for text in [
             "P + H + V^2/2g = constant",
             "vec(q) = -K grad h",
-            "int_0^1 x dx",
             "a = b = c",
         ] {
             assert!(only_written(text, &names(), &nowhere()), "{text}");
@@ -246,6 +393,9 @@ mod tests {
             "a < b",
             "sum(2k; k = 1..4)",
             "isprime(n + a), n = 0..49",
+            // Calculated since the algebra
+            "int_0^1 x dx",
+            "∫ x^2 dx",
         ] {
             assert!(!only_written(text, &names(), &nowhere()), "{text}");
         }

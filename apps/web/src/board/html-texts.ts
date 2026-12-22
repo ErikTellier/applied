@@ -663,6 +663,24 @@ function richRow(row: TextRow): HTMLElement {
     return element;
   }
 
+  if (row.marks) {
+    element.style.position = 'relative';
+    element.style.font = faceFont(row.face, row.fontSize);
+    element.style.textAlign = 'left';
+    element.append(
+      ...row.marks.map(({ text, x, y }) => {
+        const mark = document.createElement('span');
+        mark.className = 'plot-number';
+        mark.style.lineHeight = `${String(row.fontSize)}px`;
+        mark.style.left = `${String(x)}px`;
+        mark.style.top = `${String(y - row.fontSize / 2)}px`;
+        mark.textContent = text;
+        return mark;
+      }),
+    );
+    return element;
+  }
+
   if (row.set) {
     // Its letters' middle on its row's, whichever is taller (docs/specs/formulas-for-people.md, item 31)
     const drawing = formulaDrawing()?.(row.set, row.fontSize, row.text);

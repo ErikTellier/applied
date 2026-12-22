@@ -321,7 +321,11 @@ fn drawn(engine: &Engine, results: &Map<String, Value>, run: i64, line: i64, sho
     let (mut laid, mut typed) = (laid.join(" = "), typed.join(" = "));
 
     if with_result {
-        let worth = result.get("text").and_then(Value::as_str).unwrap_or("?");
+        let worth = match result.get("text") {
+            Some(_) => crate::blocks::result_words(result, engine.form(line)),
+            None => "?".to_owned(),
+        };
+        let worth = worth.as_str();
         let worth = if engine.comma {
             crate::boxes::commas(worth)
         } else {
@@ -330,9 +334,15 @@ fn drawn(engine: &Engine, results: &Map<String, Value>, run: i64, line: i64, sho
         let sign = match (laid.is_empty(), result.get("test").is_some()) {
             (true, _) => "",
             (_, true) => " -> ",
+            // "solve(x^2 = 4; x) = x = 2" would say twice that one is another
+            _ if result.pointer("/answer/solution") == Some(&json!(true)) => " => ",
             _ => " = ",
         };
-        laid = format!("{laid}{sign}\"{worth}\"");
+        // An answer is set as a formula is, a number written as it is
+        laid = match result.pointer("/answer/typed").and_then(Value::as_str) {
+            Some(answer) => format!("{laid}{sign}{answer}"),
+            None => format!("{laid}{sign}\"{worth}\""),
+        };
         typed = format!("{typed}{sign}{worth}");
     }
 
@@ -577,7 +587,7 @@ pub fn make(connection: &Connection, body: &Value) -> Result<Value, DbError> {
                 .as_str()
                 .is_some_and(|input| input.starts_with('='));
 
-            for key in ["unit", "loose"] {
+            for key in ["unit", "loose", "form"] {
                 if formula && was["formula"].is_string() && !was[key].is_null() {
                     kept[key] = was[key].clone();
                 }
@@ -595,7 +605,7 @@ pub fn make(connection: &Connection, body: &Value) -> Result<Value, DbError> {
             .as_str()
             .is_some_and(|input| input.starts_with('='));
 
-    for key in ["written", "unit", "loose"] {
+    for key in ["written", "unit", "loose", "form"] {
         if let Some(value) = body.get(key).filter(|_| formula) {
             kept[key] = value.clone();
         }

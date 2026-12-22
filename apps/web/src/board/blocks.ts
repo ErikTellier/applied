@@ -92,7 +92,7 @@ export interface Among {
  * key as it is known now; a brick shown otherwise than it is saved, and kept drawn so (hold, release); the
  * history, and whether its last step drew a brick; a brick deleted, or given a text; the bricks whose arrows
  * arrive at one, and those in view; an arrow's label, and
- * one shown; a box drawn at a point of the board's element, selected; the brick under a point of the window;
+ * one shown; a box as a brick made at its right with an arrow to it, selected, one step; a box drawn at a point of the board's element, selected; the brick under a point of the window;
  * the bricks selected; a line shown, wherever it is; a line no block here shows changed; a message shown;
  * the open text closed, one opened; boxes drawn at places from a point of the window, erased and drawn
  * again, outside of the history, which the caller keeps; the variables page the constants go to, made when
@@ -116,6 +116,7 @@ export interface BlocksHost {
   inView: () => readonly string[];
   labelOf: (key: string) => string | undefined;
   label: (key: string, text: string, seq?: number) => void;
+  beside: (key: string) => string | undefined;
   draw: (point: { x: number; y: number }) => string | undefined;
   drawBoxes: (
     point: { x: number; y: number },
@@ -149,12 +150,13 @@ const named = (key: string | undefined, id: number): { brick: number } | { arrow
  * Letters
  *
  * Usage:  the boxes of values to fill, made or taken away with a formula: their keys when they were, what
- *         they are, and their names.
+ *         they are, their names, and the value each starts with when it is not left to fill.
  */
 export interface Letters {
   keys: readonly string[];
   fields: readonly BrickFields[];
   names: readonly string[];
+  start?: string | undefined;
 }
 
 // The code of the boxes formulas make by themselves, fetched the first time one does
@@ -306,6 +308,23 @@ export class BlockDesk {
   selected(): string | undefined {
     const keys = this.host.selected();
     return keys.length === 1 ? keys[0] : undefined;
+  }
+
+  /** The block whose plot is entered (docs/specs/plots-and-algebra.md, item 14). */
+  entered: string | undefined;
+
+  /** A block's plot entered: its axes are zoomed and panned. */
+  enter(key: string): void {
+    this.entered = key;
+    this.tell();
+  }
+
+  /** The plot entered left. */
+  leave(): void {
+    if (this.entered !== undefined) {
+      this.entered = undefined;
+      this.tell();
+    }
   }
 
   /** An object of the board selected alone. */
@@ -906,6 +925,8 @@ export class BlockDesk {
     const keys = blocks.map(({ key }) => key);
     const asked = this.inTurn(async () => {
       const ids = await Promise.all(keys.map((key) => this.saved(key)));
+      // A brick just drawn may still be sent whole: after its formula, it would take back the size it was given
+      await this.textsKept();
       const saved = await this.send(
         blocks.flatMap(({ change }, at) => {
           const id = ids[at];
@@ -916,9 +937,7 @@ export class BlockDesk {
       made = saved;
       await this.erase(drops);
       const [wanted] = saved.missing;
-      letters =
-        wanted &&
-        (await (await boxes()).makeLetters(this, this.host, wanted.brick, wanted.letters));
+      letters = wanted && (await (await boxes()).makeLetters(this, this.host, wanted));
     });
     const turn = (way: 'before' | 'after') => (): void => {
       void this.inTurn(async () => {
@@ -969,7 +988,8 @@ export class BlockDesk {
         this.host.record(step);
       }
 
-      if (first && letters) {
+      // Those of a plot have a value: it stays selected, their sliders under it
+      if (first && letters && letters.start === undefined) {
         (await boxes()).fillFirst(this, this.host, first.key, letters);
       }
 

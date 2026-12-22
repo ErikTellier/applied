@@ -42,8 +42,11 @@ use applied_contracts::brick::{
 };
 use applied_contracts::chunk::{CHUNK_SIZE, cell_of};
 use applied_contracts::look::{LookBox, anchor_on, drawn_look, opacity_of};
+use applied_contracts::plot::{Shape, read_plot, shape_of};
+use applied_contracts::rich_text::PLOT_MARK;
 use applied_contracts::stroke::{STROKE_HIGHLIGHTER, stroke_points};
 use applied_contracts::style_more::{EffectKind, Shade, StyleMore};
+use applied_formulas::charts::across;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use crate::arrows::{ARROW_COLUMNS, fields_of};
@@ -101,8 +104,36 @@ const TEXT_MIN_PX: f64 = 3.0;
 // have not changed (2: the bricks' texts written; 3: the looks' outlines and opacities,
 // docs/specs/shape-settings.md; 4: the texts' fonts and line heights, docs/specs/typography.md,
 // the shadows and the boxes filled with a picture, docs/specs/shadow-and-image-fill.md; 5: the
-// texts' spacing, case, place and lines, their underlines, docs/specs/inspector-looks.md)
-const PAINT_VERSION: u32 = 5;
+// texts' spacing, case, place and lines, their underlines, docs/specs/inspector-looks.md; 6: the
+// blocks' plots, docs/specs/plots-and-algebra.md)
+const PAINT_VERSION: u32 = 8;
+
+// A plot's colours (plots.ts, CURVE_COLORS), as 0xRRGGBBAA; the side from which it has its squares, and how far
+// apart they are at least, in a thumbnail's pixels
+const PLOT_CURVES: [u32; 8] = [
+    0x3366_d6ff,
+    0xe859_0cff,
+    0x2f9e_5bff,
+    0x7048_e8ff,
+    0x8fab_e8ff,
+    0xf3a8_78ff,
+    0x86cb_a1ff,
+    0xb09a_f1ff,
+];
+const PLOT_AXIS: u32 = 0x1d21_28ff;
+const PLOT_SQUARE: u32 = 0xd5d9_dfff;
+const PLOT_SQUARED_PX: f64 = 40.0;
+const PLOT_SQUARE_PX: f64 = 14.0;
+
+// How far apart a plot's squares are: one, two or five of a power of ten (plots.ts, ticksOf)
+fn square_step((from, to): (f64, f64), most: f64) -> f64 {
+    let rough = (to - from) / most.max(1.0);
+    let power = 10_f64.powf(rough.log10().floor());
+    let times = [1.0, 2.0, 5.0]
+        .into_iter()
+        .find(|times| times * power >= rough * (1.0 - 1e-9));
+    times.unwrap_or(10.0) * power
+}
 
 /// Portal
 ///
@@ -1757,6 +1788,177 @@ impl Canvas {
         }
     }
 
+    // A block's plot (docs/specs/plots-and-algebra.md, item 15): its squares when it is large enough, its axes and
+    // its curves, under its title's room; false for a brick that shows none
+    fn plot(
+        &mut self,
+        text: &str,
+        (x, y, width, height): (f64, f64, f64, f64),
+        title: f64,
+        angle: f64,
+    ) -> bool {
+        let Some(plot) = text
+            .split_once(PLOT_MARK)
+            .and_then(|(_, rest)| read_plot(rest.split('\n').next().unwrap_or(rest)))
+        else {
+            return false;
+        };
+        let (sin, cos) = (angle * std::f64::consts::TAU).sin_cos();
+        let (tall, side) = (height - title, width.min(height - title));
+        let plot = plot.shown_in(width, tall);
+        // A share of the plot, from its bottom-left corner, in the canvas's pixels
+        let at = |(across, up): (f64, f64)| {
+            let (dx, dy) = (
+                (across - 0.5) * width,
+                title + (1.0 - up) * tall - height / 2.0,
+            );
+            (
+                x + width / 2.0 + dx * cos - dy * sin,
+                y + height / 2.0 + dx * sin + dy * cos,
+            )
+        };
+        let pixel = SUPERSAMPLE as f64;
+        let share = |value: f64, (from, to): (f64, f64)| (value - from) / (to - from);
+        let shape = |nth: usize| {
+            let (shape, color) = shape_of(&plot.shapes, nth);
+            let ink = usize::from(color) % PLOT_CURVES.len();
+            let color = if color == 15 {
+                PLOT_AXIS
+            } else {
+                PLOT_CURVES[ink]
+            };
+            (shape, color)
+        };
+
+        // A pie has no axes
+        if plot.shapes.iter().any(|(shape, _)| *shape == Shape::Slices) {
+            for (nth, curve) in plot.curves.iter().enumerate() {
+                for &(start, sweep) in curve.iter().flatten() {
+                    self.slice(
+                        at((0.5, 0.5)),
+                        side * 0.45,
+                        (start + angle, sweep),
+                        shape(nth).1,
+                    );
+                }
+            }
+
+            return true;
+        }
+
+        if side >= PLOT_SQUARED_PX * pixel {
+            // Named places have no squares between them
+            let upright = plot.labels.is_empty().then_some((true, plot.x, width));
+
+            for (upright, ends, long) in upright.into_iter().chain([(false, plot.y, tall)]) {
+                let step = square_step(ends, long / (PLOT_SQUARE_PX * pixel));
+                let first = (ends.0 / step).ceil();
+                let count = ((ends.1 / step).floor() - first).clamp(0.0, 100.0) as usize;
+
+                for nth in 0..=count {
+                    let place = share((first + nth as f64) * step, ends);
+
+                    if (0.0..=1.0).contains(&place) {
+                        let line = if upright {
+                            [at((place, 0.0)), at((place, 1.0))]
+                        } else {
+                            [at((0.0, place)), at((1.0, place))]
+                        };
+                        self.own_line(&line, pixel, PLOT_SQUARE, false, None);
+                    }
+                }
+            }
+        }
+
+        let zero = |ends| share(0.0, ends).clamp(0.0, 1.0);
+        let named = !plot.labels.is_empty();
+        let (left, bottom) = (if named { 0.0 } else { zero(plot.x) }, zero(plot.y));
+
+        // A region's slanted lines, pale
+        for (nth, curve) in plot.curves.iter().enumerate() {
+            if let (Shape::Hatch, color) = shape(nth) {
+                for line in curve.iter().flat_map(|line| across(line)) {
+                    let points: Vec<(f64, f64)> = line.into_iter().map(at).collect();
+                    self.own_line(&points, pixel, (color & !0xff) | 0x60, false, None);
+                }
+            }
+        }
+
+        for (nth, curve) in plot.curves.iter().enumerate() {
+            let (Shape::Boxes, color) = shape(nth) else {
+                continue;
+            };
+
+            for pair in curve.iter().flat_map(|points| points.as_chunks::<2>().0) {
+                let ((x0, y0), (x1, y1)) = (pair[0], pair[1]);
+                let middle = f64::midpoint(x0, x1);
+                // A box is a line as thick as it is wide, half seen
+                self.own_line(
+                    &[at((middle, y0)), at((middle, y1))],
+                    (x1 - x0) * width,
+                    (color & !0xff) | 0x80,
+                    false,
+                    None,
+                );
+            }
+        }
+
+        for axis in [[(0.0, bottom), (1.0, bottom)], [(left, 0.0), (left, 1.0)]] {
+            self.own_line(&axis.map(at), pixel, PLOT_AXIS, false, None);
+        }
+
+        let thick = (side / 60.0).clamp(pixel, 3.0 * pixel);
+
+        for (nth, curve) in plot.curves.iter().enumerate() {
+            let (shape, color) = shape(nth);
+
+            for stretch in curve {
+                if shape == Shape::Line {
+                    // What its block's shape leaves out is not drawn over the board
+                    for line in across(stretch) {
+                        let points: Vec<(f64, f64)> = line.into_iter().map(at).collect();
+                        self.own_line(&points, thick, color, false, None);
+                    }
+
+                    continue;
+                }
+
+                let points: Vec<(f64, f64)> = stretch.iter().copied().map(at).collect();
+
+                match shape {
+                    Shape::Dots => {
+                        for &dot in &points {
+                            self.slice(dot, thick, (0.0, 1.0), color);
+                        }
+                    }
+                    Shape::Line | Shape::Hatch | Shape::Boxes | Shape::Slices => {}
+                }
+            }
+        }
+
+        true
+    }
+
+    // A slice of a disc: its middle, its radius, where it starts, clockwise from the top, and its share, in turns
+    fn slice(&mut self, (x, y): (f64, f64), radius: f64, (start, sweep): (f64, f64), color: u32) {
+        let rgba = rgba_of(color >> 8);
+        let ends = |middle: f64, most: usize| {
+            let held = |value: f64| value.clamp(0.0, most as f64) as usize;
+            held((middle - radius).floor())..held((middle + radius).ceil())
+        };
+
+        for row in ends(y, self.height) {
+            for column in ends(x, self.width) {
+                let (dx, dy) = (column as f64 + 0.5 - x, row as f64 + 0.5 - y);
+                let turn = dx.atan2(-dy) / std::f64::consts::TAU - start;
+
+                if dx.hypot(dy) <= radius && (sweep >= 1.0 || turn.rem_euclid(1.0) < sweep) {
+                    self.set(column, row, rgba);
+                }
+            }
+        }
+    }
+
     // A brick's text written in its box (place, in canvas pixels; scale: canvas pixels a board
     // unit), in its colour's text shade; false when it is not: too small, turned, or empty
     fn text(
@@ -1771,12 +1973,54 @@ impl Canvas {
         let text = bricks.text.get(i).map_or("", String::as_str);
         let size = text_units(bricks.text_code(i));
 
+        // A plot fills its block, under its title's row (plots.ts, plotAreaOf)
+        if is_rich(bricks, i) && text.contains(PLOT_MARK) {
+            let titles: Vec<&str> = text
+                .split('\n')
+                .filter(|line| !line.starts_with(PLOT_MARK))
+                .collect();
+            let wanted = (size * 1.25 + 12.0) * scale;
+            let title = if !titles.concat().is_empty() && wanted < place.3 / 2.0 {
+                wanted
+            } else {
+                0.0
+            };
+            let drawn = self.plot(text, place, title, angle);
+            let readable = angle == 0.0 && size * scale >= TEXT_MIN_PX * SUPERSAMPLE as f64;
+
+            if title > 0.0 && readable {
+                self.words(
+                    bricks,
+                    paints,
+                    i,
+                    &titles.join("\n"),
+                    (place.0, place.1, place.2, title),
+                    scale,
+                );
+            }
+
+            return drawn;
+        }
+
         // A turned text is left to the bar: its glyphs are painted upright
         if text.trim().is_empty() || angle != 0.0 || size * scale < TEXT_MIN_PX * SUPERSAMPLE as f64
         {
             return false;
         }
 
+        self.words(bricks, paints, i, text, place, scale)
+    }
+
+    // Words written in a box as a brick's own text is
+    fn words(
+        &mut self,
+        bricks: &Bricks,
+        paints: &Paints,
+        i: usize,
+        text: &str,
+        place: (f64, f64, f64, f64),
+        scale: f64,
+    ) -> bool {
         let (x, y, width, height) = place;
         let ink = rgba_of(paints.text(bricks.color[i]) >> 8);
         let (columns, rows) = (self.width as i64, self.height as i64);
@@ -2656,5 +2900,35 @@ mod tests {
         };
         assert!(darkest(115.0) < 0xd0, "{}", darkest(115.0));
         assert_eq!(darkest(0.0), 0xff);
+    }
+
+    #[test]
+    fn paints_a_plots_curve_over_its_axes_and_squares() {
+        let text = format!(
+            "{PLOT_MARK}{}",
+            applied_contracts::plot::write_plot(&applied_contracts::plot::PlotShown {
+                x: (-1.0, 1.0),
+                y: (-1.0, 1.0),
+                curves: vec![vec![vec![(0.0, 0.25), (1.0, 0.25)]]],
+                ..Default::default()
+            })
+        );
+        let mut canvas = Canvas::new(200, 200, 0xff_ffff);
+        assert!(canvas.plot(&text, (0.0, 0.0, 200.0, 200.0), 0.0, 0.0));
+        let seen = |x: usize, y: usize| {
+            let at = (y * 200 + x) * CHANNELS;
+            [
+                canvas.pixels[at],
+                canvas.pixels[at + 1],
+                canvas.pixels[at + 2],
+            ]
+        };
+        // Its curve a quarter up, its two axes through the middle
+        assert_eq!(seen(30, 150), [0x33, 0x66, 0xd6]);
+        assert_eq!(seen(30, 100), [0x1d, 0x21, 0x28]);
+        assert_eq!(seen(100, 30), [0x1d, 0x21, 0x28]);
+        let mut other = Canvas::new(200, 200, 0xff_ffff);
+        assert!(!other.plot("words", (0.0, 0.0, 200.0, 200.0), 0.0, 0.0));
+        assert!((square_step((0.0, 10.0), 5.0) - 2.0).abs() < 1e-12);
     }
 }

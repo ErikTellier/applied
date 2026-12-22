@@ -94,16 +94,27 @@ export function frameOf(desk: BlockDesk, key: string): string | undefined {
     : undefined;
 }
 
-/** The boxes whose arrows arrive at a block, each with what it writes in a formula: those with a value. */
+/**
+ * arriving
+ *
+ * Args:    desk: the blocks' desk; key: a block's; names: as linkOf's
+ * Returns: the boxes whose arrows arrive at it, each with what it writes in a formula: those with a value, from top
+ *          to bottom then left to right, as a frame's values are read. The arrows' own order changes as each is saved
+ */
 export function arriving(
   desk: BlockDesk,
   key: string,
   names: ReadonlyMap<string, Variable>,
 ): { key: string; link: string }[] {
-  return desk.host.arriving(key).flatMap((from) => {
-    const link = linkOf(desk, from, names);
-    return link === undefined ? [] : [{ key: from, link }];
-  });
+  return desk.host
+    .arriving(key)
+    .flatMap((from) => {
+      const link = linkOf(desk, from, names);
+      const { x = Infinity, y = Infinity } = desk.host.fieldsOf(from) ?? {};
+      return link === undefined ? [] : [{ key: from, link, x, y }];
+    })
+    .sort((a, b) => (a.y === b.y ? 0 : a.y - b.y) || (a.x === b.x ? 0 : a.x - b.x))
+    .map(({ key: from, link }) => ({ key: from, link }));
 }
 
 /**

@@ -2524,3 +2524,9 @@ button.notebook-fold:hover {
   transform: translateX(-50%);
   pointer-events: none;
 }
+
+/* A number along a plot's axis (docs/specs/plots-and-algebra.md, item 15b) */
+.plot-number {
+  position: absolute;
+  white-space: nowrap;
+}

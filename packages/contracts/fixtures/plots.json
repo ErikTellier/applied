@@ -1,0 +1,61 @@
+[
+  {
+    "text": "\ue100\ue100\ue100\ue100\ue124\ue10c\ue100\ue100\ue100\ue100\ue124\ue104\ue100\ue100\ue100\ue100\uf0d0\ue10b\ue100\ue100\ue100\ue100\uf0f8\ue103s\ue032m/s\ue030\ue100\ue100\uf0ff\uf0ff\ue031\ue900\ue900\uecff\ue500\ue030\ue100\uf0ff\uf0ff\ue100\ue033f(t)\ue034\ue100\ue100\ue100\ue100\ue124\ue10c\ue100\ue100\ue100\ue100\uf0f8\ue103\ue102-\u221a100\ue033\ue034\ue100\ue100\ue100\ue100\ue124\ue104\ue100\ue100\ue100\ue100\uf0d0\ue10b\ue100",
+    "x": [-10, 10],
+    "y": [-0.25, 1.5],
+    "xTitle": "s",
+    "yTitle": "m/s",
+    "curves": [
+      [
+        [0, 0, 1, 1],
+        [0.5, 0.5, 0.75, 0.25]
+      ],
+      [[0, 1, 1, 0]]
+    ]
+  },
+  {
+    "text": "\ue100\ue100\ue100\ue100\ue100\ue100\ue100\ue100\ue100\ue100\ue108\ue104\ue100\ue100\ue100\ue100\uf0f0\ue10b\ue100\ue100\ue100\ue100\ue122\ue104\ue032\ue036\ue100\ue100\ue100\ue100\uf0f0\ue103Red\ue036\ue100\ue100\ue100\ue100\ue100\ue104Green\ue030\ue035\ue102\ue100\ue500\ue100\ue900\uf0ff\ue030\ue035\ue101\ue10f\ue900\ue900\ue030\ue100\ue100\uf0ff\uf0ff\ue033y = 2x",
+    "x": [0, 3],
+    "y": [-1, 9],
+    "labels": [
+      {
+        "x": 1,
+        "text": "Red"
+      },
+      {
+        "x": 2,
+        "text": "Green"
+      }
+    ],
+    "shapes": [
+      {
+        "kind": "boxes",
+        "color": 0
+      },
+      {
+        "kind": "dots",
+        "color": 15
+      },
+      {
+        "kind": "line",
+        "color": 2
+      }
+    ]
+  },
+  {
+    "text": "\ue100\ue100\ue100\ue100\ue110\ue10c\ue100\ue100\ue100\ue100\ue110\ue104\ue100\ue100\ue100\ue100\ue110\ue10c\ue100\ue100\ue100\ue100\ue110\ue104\ue032\ue037\ue100\uf0ff\ue100\uf0ff\ue030\ue500\ue900\uecff\ue900\ue033x < 2\ue030\ue035\ue104\ue100\ue900\ue500\ue900\uecff",
+    "x": [-4, 4],
+    "y": [-4, 4],
+    "focus": [0, 1, 0, 1],
+    "shapes": [
+      {
+        "kind": "line",
+        "color": 0
+      },
+      {
+        "kind": "hatch",
+        "color": 0
+      }
+    ]
+  }
+]

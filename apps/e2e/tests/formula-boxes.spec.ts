@@ -305,7 +305,7 @@ test('on a variables page, presses and drags write names, and a unit has its pla
     await page.mouse.up();
   }
 
-  await expect(add).toHaveValue(/^T = sum\(L; ?D; ?d$/u);
+  await expect(add).toHaveValue(/^T = sum\(L; ?D; ?d\)$/u);
   await page.keyboard.type(')');
   await page.keyboard.press('Enter');
   await expect.poll(given(id)).toEqual(['600000 mm²', '2588 mm']);

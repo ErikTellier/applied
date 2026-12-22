@@ -104,6 +104,19 @@ fn a_line_written_f_of_x_is_a_function_called_after() {
         assert_eq!(line(&answer, "Force")["result"]["text"], json!("324 N"));
         assert_eq!(line(&answer, "Slope")["result"]["text"], json!("21.6 kg/s"));
         assert_eq!(line(&answer, "Twice")["result"]["text"], json!("8"));
+
+        // A derivative kept in a line is a function too, called as one
+        set(
+            &app,
+            json!({ "variables": [{ "home": page, "text": "Drag rate = F'" }] }),
+        )
+        .await;
+        let answer = set(
+            &app,
+            json!({ "variables": [{ "home": page, "text": "Same = Drag rate(30 m/s)" }] }),
+        )
+        .await;
+        assert_eq!(line(&answer, "Same")["result"]["text"], json!("21.6 kg/s"));
     });
 }
 
