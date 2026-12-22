@@ -109,8 +109,9 @@ export interface SavedBlocks {
   after: BlockState[];
   changed: BlockFace[];
   labels: ArrowFace[];
-  /** The letters nobody has made that a formula just set reads, by its brick. */
-  missing: { brick: number; letters: string[] }[];
+  /** The letters nobody has made that a formula just set reads, by its brick, and the value they start with, for a
+   * plot, whose curve is then seen at once. */
+  missing: { brick: number; letters: string[]; start?: string }[];
   seq: number;
 }
 
@@ -222,6 +223,7 @@ const missingOf = (value: unknown): SavedBlocks['missing'] =>
               {
                 brick: entry['brick'],
                 letters: entry['letters'].filter((name) => typeof name === 'string'),
+                ...(typeof entry['start'] === 'string' ? { start: entry['start'] } : {}),
               },
             ]
           : [],

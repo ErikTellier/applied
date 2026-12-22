@@ -633,3 +633,70 @@ fn a_plot_names_its_curves_and_titles_its_axes() {
         assert!(two.ends_with("\u{E033}3x² - 1"), "{two}");
     });
 }
+
+#[test]
+fn a_plot_waits_for_its_letters_at_its_size_then_keeps_its_height_while_one_is_dragged() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let ids = bricks(&app, 2).await;
+        let answer = send_json(
+            &app,
+            "POST",
+            "/v1/blocks",
+            &json!({ "blocks": [{ "brick": ids[0], "input": "= plot(a sin(x))" }], "fill": true }),
+        )
+        .await
+        .json();
+        assert_eq!(
+            answer["missing"],
+            json!([{ "brick": ids[0], "letters": ["a"], "start": "1" }])
+        );
+        let (_, width, height) = plot_of(&board, ids[0]);
+        assert_eq!((width, height), (320.0, 220.0));
+
+        let answer = set(
+            &app,
+            json!([{ "brick": ids[1], "input": "1", "name": "a" }]),
+        )
+        .await;
+        assert_eq!(plot_of(&board, ids[0]).0, [LINE_PLOT]);
+        let plot = |answer: &Value, id: &Value| {
+            answer["results"][id.to_string()]["plot"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{answer}"))
+                .to_owned()
+        };
+        let (line_a, line_plot) = (&line(&answer, "a")["id"], &line(&answer, "Block 1")["id"]);
+        // The axes are the first 24 characters: x's ends, then y's
+        let axes = |plot: &str| plot.chars().take(24).collect::<String>();
+        let trial = async |lines: Value| {
+            send_json(
+                &app,
+                "POST",
+                "/v1/variables/trial",
+                &json!({ "lines": lines }),
+            )
+            .await
+            .json()
+        };
+        let half = plot(
+            &trial(json!([{ "id": line_a, "input": "0.5" }])).await,
+            line_plot,
+        );
+        let twice = plot(
+            &trial(json!([{ "id": line_a, "input": "2" }])).await,
+            line_plot,
+        );
+        assert_ne!(half, twice);
+        assert_eq!(axes(&half), axes(&twice));
+
+        // Let go, it is fitted to its curve again
+        let kept = set(&app, json!([{ "brick": ids[1], "input": "2" }])).await;
+        let kept = line(&kept, "Block 1")["result"]["plot"]
+            .as_str()
+            .expect("a plot")
+            .to_owned();
+        assert_ne!(axes(&kept), axes(&twice));
+    });
+}

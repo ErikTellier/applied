@@ -365,6 +365,11 @@ impl Formula {
         self.over.is_none() && matches!(self.root, Node::Lambda { .. } | Node::Prime(..))
     }
 
+    /// Whether it draws a plot, once all it reads is known.
+    pub fn is_plot(&self) -> bool {
+        self.over.is_none() && matches!(self.root, Node::Call(Func::Plot, _))
+    }
+
     /// Whether it ends in true or false, and so is a test.
     pub fn is_test(&self) -> bool {
         self.over.is_some()

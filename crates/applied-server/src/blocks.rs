@@ -20,8 +20,8 @@ use applied_contracts::brick::{
 use applied_contracts::change::{BoardChange, BrickPatch};
 use applied_contracts::look::NO_LOOK;
 use applied_contracts::rich_text::{
-    LINE_FORMULA, LINE_NAME, LINE_PLOT, LINE_RESULT, LINE_SET, PLOT_MARK, RUN_MARK, RichLine,
-    SET_MARK, tone, write_lines,
+    LINE_FORMULA, LINE_NAME, LINE_PLOT, LINE_RESULT, LINE_SET, RUN_MARK, RichLine, SET_MARK, tone,
+    write_lines,
 };
 use applied_formulas::parse::Ref;
 use applied_formulas::{Formula, Place};
@@ -821,12 +821,19 @@ fn fit(connection: &Connection, brick: i64) -> Result<(), DbError> {
     Ok(())
 }
 
+// Whether a block's formula draws a plot, though it may wait for its letters
 fn shows_plot(connection: &Connection, brick: i64) -> Result<bool, DbError> {
     Ok(connection
-        .prepare_cached("SELECT text FROM brick WHERE id = ?1")?
-        .query_row([brick], |row| row.get::<_, String>(0))
+        .prepare_cached(
+            "SELECT variable.formula FROM brick_formula JOIN variable ON variable.id = brick_formula.line
+             WHERE brick_formula.brick = ?1 AND brick_formula.gone IS NULL",
+        )?
+        .query_row([brick], |row| row.get::<_, Option<String>>(0))
         .optional()?
-        .is_some_and(|text| text.contains(PLOT_MARK)))
+        .flatten()
+        // Read only when it may be one
+        .filter(|formula| formula.contains("plot("))
+        .is_some_and(|formula| Formula::read(&formula).is_ok_and(|one| one.is_plot())))
 }
 
 // A block that has just become a plot, made large enough for its axes to be read
@@ -1299,6 +1306,15 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
     // The lines given back, changed and made, in one set: blocks made together read one another
     let mut lines: Vec<Value> = Vec::new();
     let mut made: Vec<(i64, i64)> = Vec::new();
+    // Those that show a plot already: a person's own size stays
+    let mut plots = HashSet::new();
+
+    for brick in &bricks {
+        if shows_plot(connection, *brick)? {
+            plots.insert(*brick);
+        }
+    }
+
     let mut grown: Vec<i64> = Vec::new();
 
     for (index, (entry, &brick)) in list.iter().zip(&bricks).enumerate() {
@@ -1574,15 +1590,6 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
         }
     }
 
-    // Those that show a plot already: a person's own size stays
-    let mut plots = HashSet::new();
-
-    for brick in &grown {
-        if shows_plot(connection, *brick)? {
-            plots.insert(*brick);
-        }
-    }
-
     // Writes what each block shows too
     set_variables(connection, &json!({ "variables": lines }))
         .map_err(|error| refused(plain_words(&error.to_string())))?;
@@ -1610,7 +1617,14 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
                 let letters = engine.unknown(line);
 
                 if !letters.is_empty() {
-                    missing.push(json!({ "brick": brick, "letters": letters }));
+                    let mut wanted = json!({ "brick": brick, "letters": letters });
+
+                    // A curve is seen at once, its letters being moved after (plots-and-algebra.md, item 13)
+                    if engine.plots(line) {
+                        wanted["start"] = json!("1");
+                    }
+
+                    missing.push(wanted);
                 }
             }
         }

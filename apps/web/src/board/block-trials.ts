@@ -180,9 +180,10 @@ class BlockTrials {
    * give
    *
    * Args:    line: a value given; input: its new value; final: false while it is dragged
+   * Returns: once the value let go is kept, or given up; at once while it is dragged
    * Purpose: the slider of an inspector: the blocks follow while it is dragged, one step once let go
    */
-  give(line: Variable, given: string, final: boolean): void {
+  async give(line: Variable, given: string, final: boolean): Promise<void> {
     const input = withLocal(given);
 
     if (!final) {
@@ -191,7 +192,7 @@ class BlockTrials {
     }
 
     if (input === inputOf(line)) {
-      void this.settle(false);
+      await this.settle(false);
       return;
     }
 
@@ -200,13 +201,13 @@ class BlockTrials {
     const copy = line.section === undefined ? undefined : boardSections.byId(line.section);
 
     if (copy?.copyOf !== undefined && copy.brick !== undefined) {
-      void this.settle(
+      await this.settle(
         this.desk.set([{ key: keyOf(copy.brick), change: { inputs: { [line.id]: input } } }]),
       );
       return;
     }
 
-    void this.settle(
+    await this.settle(
       brick === undefined
         ? this.desk.host.saveLine({ id: line.id, input }).then(
             () => true,

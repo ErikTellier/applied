@@ -80,6 +80,9 @@ const UNDER_LINE_PX = 8;
 const TOOLS_PX = 76;
 // The least width of a value's slider, and how far what stands beside a box is from it
 const SLIDER_PX = 180;
+// Those of a plot, each with its name; and how far they are from its side when there is no room under it
+const PLOT_SLIDERS_PX = 300;
+const SIDE_PX = 40;
 const BESIDE_PX = 10;
 // The slider stands under the box's size and its handles; the title keeps clear of the handle over a narrow box
 const UNDER_PX = 72;
@@ -225,18 +228,34 @@ export function BlockLayer({ engine, hidden, page, pages }: BlockLayerProps): Re
           // Over the box at its left, or under it: the slider across its width, the next steps in their own
           const over = element.dataset['place'] === 'title';
           const next = element.dataset['place'] === 'next';
-          const wide = next ? element.offsetWidth : Math.max(across, SLIDER_PX);
+          const least = element.dataset['of'] === 'plot' ? PLOT_SLIDERS_PX : SLIDER_PX;
+          const wide = next ? element.offsetWidth : Math.max(across, least);
           const middle = corner.x + across / 2;
-          const left = Math.max(
+          let left = Math.max(
             EDGE_PX,
             over
               ? Math.min(corner.x, middle - HANDLE_PX - element.offsetWidth)
               : Math.min(middle - wide / 2, width - wide - EDGE_PX),
           );
-          const top = over
-            ? corner.y - element.offsetHeight - BESIDE_PX
-            : corner.y + down + UNDER_PX;
-          element.style.width = over || next ? '' : `${String(wide)}px`;
+          let top = over ? corner.y - element.offsetHeight - BESIDE_PX : corner.y + down + UNDER_PX;
+          let own = wide;
+          const lowest = height - TOOLS_PX - element.offsetHeight;
+
+          // The tool bar would cover what is moved: at the plot's side, where its curve is still seen
+          if (least === PLOT_SLIDERS_PX && top > lowest) {
+            const right = corner.x + across + SIDE_PX;
+            const before = corner.x - SIDE_PX - least;
+            own = least;
+            top = Math.max(EDGE_PX, Math.min(corner.y, lowest));
+            left =
+              right + least + EDGE_PX <= width
+                ? right
+                : before >= EDGE_PX
+                  ? before
+                  : Math.max(EDGE_PX, width - least - EDGE_PX);
+          }
+
+          element.style.width = over || next ? '' : `${String(own)}px`;
           element.style.transform = `translate(${String(left)}px, ${String(top)}px)`;
         } else {
           const turned = fields.angle ? ` rotate(${String(fields.angle)}turn)` : '';

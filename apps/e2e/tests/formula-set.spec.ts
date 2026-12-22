@@ -13,6 +13,7 @@
 // - the palette over the field (item 35) puts the shapes, by the mouse, and they are found by their name (item 36);
 // - under a list or a function, buttons make the next block, joined by an arrow (item 37);
 // - a formula that plots shows its curve in its block (item 6), one step of the history;
+// - the letters nobody has made are values with sliders under the plot, which follows them (item 13);
 // - on a variables page the letters are lines over the formula.
 // Each test deletes the page it made, and its lines with it.
 import { expect, test, type Page } from '../support/test.js';
@@ -453,6 +454,53 @@ test('a rectangle that plots shows its curve, and is given back by one undo', as
   await expect.poll(blue).toBeGreaterThan(60);
   await page.keyboard.press('Control+z');
   await expect.poll(blue).toBe(0);
+});
+
+test('the letters of a plot are values at once, whose sliders move its curve', async ({ page }) => {
+  const id = await openOwn(page);
+  await box(page, await at(page, 60, -60));
+  await start(page);
+  await page.keyboard.type('plot(a sin(b x))');
+  await page.keyboard.press('Enter');
+  await expect.poll(names(id)).toEqual(expect.arrayContaining(['a', 'b']));
+
+  const slider = page.getByRole('group', { name: 'Slider of a' }).getByRole('slider');
+  await expect(slider).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Slider of b' })).toBeVisible();
+  const value = async () => (await linesOf(id)).find((line) => line.line === 'a')?.input;
+  expect(await value()).toBe('1');
+
+  // Keys pressed faster than they are saved each go on from the last
+  const b = page.getByRole('group', { name: 'Slider of b' }).getByRole('slider');
+  const from = Number(await b.inputValue());
+  const step = Number(await b.getAttribute('step'));
+  await b.focus();
+
+  for (let i = 0; i < 6; i++) {
+    await page.keyboard.press('ArrowRight');
+  }
+
+  const saved = async () =>
+    Number((await linesOf(id)).find((line) => line.line === 'b')?.input?.replace(',', '.'));
+  await expect.poll(saved).toBeCloseTo(from + 6 * step, 6);
+
+  // The curve follows the hand before anything is saved
+  const place = await slider.boundingBox();
+  const clip = { x: (place?.x ?? 0) - 90, y: (place?.y ?? 0) - 300, width: 320, height: 220 };
+  const seen = async (): Promise<string> => (await page.screenshot({ clip })).toString('base64');
+  const before = await seen();
+  const y = (place?.y ?? 0) + (place?.height ?? 0) / 2;
+  await page.mouse.move((place?.x ?? 0) + (place?.width ?? 0) / 2, y);
+  await page.mouse.down();
+  await page.mouse.move((place?.x ?? 0) + (place?.width ?? 0) * 0.2, y, { steps: 6 });
+  await expect.poll(seen).not.toBe(before);
+  expect(await value()).toBe('1');
+  await page.mouse.up();
+  await expect.poll(async () => Number(await value())).toBeLessThan(0.7);
+
+  // One step back for the drag, then one for the formula and its letters
+  await page.keyboard.press('Control+z');
+  await expect.poll(value).toBe('1');
 });
 
 test('the signs are proposed, each drawn, and taken by Tab', async ({ page }) => {

@@ -43,6 +43,8 @@ pub type Stretch = Vec<(f64, f64)>;
 pub struct Plot {
     pub x: Axis,
     pub y: Axis,
+    /// The bottom and the top of the view, in the SI's units: what a trial holds still.
+    pub view: (f64, f64),
     pub curves: Arc<[Vec<Stretch>]>,
     pub sources: Arc<[Node]>,
     pub letter: String,

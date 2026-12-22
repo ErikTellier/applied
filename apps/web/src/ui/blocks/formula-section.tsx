@@ -309,7 +309,7 @@ function Shown({
               const changed = boardVariables.byId(id);
 
               if (changed) {
-                trialsOf(desk).give(changed, input, true);
+                void trialsOf(desk).give(changed, input, true);
               }
             }}
           />
@@ -323,7 +323,7 @@ function Shown({
               const changed = boardVariables.byId(id);
 
               if (changed) {
-                trialsOf(desk).give(changed, input, final);
+                void trialsOf(desk).give(changed, input, final);
               }
             }}
           />

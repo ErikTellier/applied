@@ -36,6 +36,8 @@ const MAX_DEPTH: usize = 64;
 pub struct Lines<'a> {
     pub value: &'a dyn Fn(i64) -> Result<Value, Fault>,
     pub unit: &'a dyn Fn(i64) -> Option<Held>,
+    /// The bottom and the top a plot keeps, None for those its curves ask for.
+    pub view: Option<(f64, f64)>,
 }
 
 /// evaluate
@@ -1461,7 +1463,7 @@ impl<'f> Run<'_, 'f> {
             firsts.push(samples);
         }
 
-        let Some(view) = plot::height(&firsts) else {
+        let Some(view) = plot::height(&firsts).map(|own| self.lines.view.unwrap_or(own)) else {
             return refused("There is nothing to draw");
         };
         let drawn: Vec<_> = functions
@@ -1520,6 +1522,7 @@ impl<'f> Run<'_, 'f> {
         Ok(Value::Plot(Plot {
             x,
             y,
+            view,
             curves: drawn.into(),
             sources: sources.into(),
             letter,
@@ -1633,6 +1636,7 @@ impl<'f> Run<'_, 'f> {
         let lines = Lines {
             value: &read,
             unit: &|_| None,
+            view: None,
         };
         let mut run = Run {
             lines: &lines,

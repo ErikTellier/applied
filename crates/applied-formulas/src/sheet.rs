@@ -99,6 +99,8 @@ pub struct Sheet {
     dirty: BTreeSet<i64>,
     /// The lines that ran out of steps because the change had spent them, to try again.
     starved: BTreeSet<i64>,
+    /// The plots whose view is held, with its bottom and its top.
+    held: IdMap<(f64, f64)>,
 }
 
 impl Sheet {
@@ -260,6 +262,22 @@ impl Sheet {
             .collect()
     }
 
+    /// hold_views
+    ///
+    /// Args:    but: the lines tried, whose own plot is what is being changed
+    /// Purpose: every other plot keeps the height it shows while a value it reads is dragged: refitted at each move,
+    ///          `a sin(x)` would stand still and only its axis's numbers would change
+    pub fn hold_views(&mut self, but: &[i64]) {
+        self.held = self
+            .outcomes
+            .iter()
+            .filter_map(|(id, outcome)| match outcome {
+                Ok(Value::Plot(plot)) if !but.contains(id) => Some((*id, plot.view)),
+                _ => None,
+            })
+            .collect();
+    }
+
     /// calculate
     ///
     /// Returns: the lines whose outcome changed, in the order they were calculated
@@ -363,6 +381,7 @@ impl Sheet {
                 let lines = Lines {
                     value: &|id| self.read(id),
                     unit: &|id| self.unit_beside(id),
+                    view: self.held.get(&line.id).copied(),
                 };
                 evaluate(formula, &lines, line.loose, steps)?
             }

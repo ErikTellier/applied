@@ -1,6 +1,7 @@
 // What stands beside a box selected alone (docs/specs/formulas-for-people.md, items 47 and 50): "+ Title" over one
 // that has none, where its title is typed at once, and under a value the slider that everything reading it
-// follows as it is dragged; under a list or a function, what can be done next (docs/specs/plots-and-algebra.md,
+// follows as it is dragged, or under a plot those of the values it reads (docs/specs/plots-and-algebra.md, item 13);
+// under a list or a function, what can be done next (docs/specs/plots-and-algebra.md,
 // item 37). Placed by the layer (block-layer.tsx), in the board's own pixels.
 import { useRef, useState, useSyncExternalStore, type ReactElement } from 'react';
 import { withLocal, withPoints } from '../../api/typed-numbers.js';
@@ -8,7 +9,9 @@ import type { Variable } from '../../api/variables.js';
 import type { BlockDesk } from '../../board/blocks.js';
 import { trialsOf } from '../../board/block-trials.js';
 import { entitle } from '../../board/box-titles.js';
+import { nameOf } from '../../board/lines.js';
 import { nextSteps, takeStep } from '../../board/next-steps.js';
+import { slidersOf } from '../../board/plot-sliders.js';
 import { sliderEnds, steady, stepOf, type SliderEnds } from '../../board/slider-ends.js';
 import { boardVariables } from '../../board/variables.js';
 
@@ -19,7 +22,7 @@ const subscribeLines = (listener: () => void): (() => void) => boardVariables.su
  *
  * Args:    desk: the board's blocks; brick: the key of the box selected alone; namesHere: the names a formula may read
  *          on this page, asked for at a press only
- * Returns: its "+ Title", its slider and its next steps, those it has
+ * Returns: its "+ Title", its slider or those of its plot, and its next steps, those it has
  */
 export function SelectedBox({
   desk,
@@ -32,10 +35,7 @@ export function SelectedBox({
 }): ReactElement {
   useSyncExternalStore(subscribeLines, () => boardVariables.all());
   const line = desk.of(brick)?.line;
-  const given =
-    line?.kind === 'number' && line.formula === undefined && line.number !== undefined
-      ? line
-      : undefined;
+  const moved = slidersOf(line, boardVariables.all());
 
   const steps = nextSteps(line);
 
@@ -46,9 +46,21 @@ export function SelectedBox({
           <AddTitle desk={desk} brick={brick} />
         </div>
       )}
-      {given && (
-        <div className="block-beside" data-brick={brick} data-place="slider">
-          <ValueSlider key={given.id} desk={desk} line={given} />
+      {moved.length > 0 && (
+        <div
+          className="block-beside"
+          data-brick={brick}
+          data-place="slider"
+          data-of={moved[0] === line ? undefined : 'plot'}
+        >
+          {moved.map((given) => (
+            <ValueSlider
+              key={given.id}
+              desk={desk}
+              line={given}
+              {...(given === line ? {} : { name: nameOf(given) })}
+            />
+          ))}
         </div>
       )}
       {steps.length > 0 && (
@@ -136,7 +148,15 @@ function AddTitle({ desk, brick }: { desk: BlockDesk; brick: string }): ReactEle
 // The ends typed for a value, kept while the page is open
 const typedEnds = new Map<number, SliderEnds>();
 
-function ValueSlider({ desk, line }: { desk: BlockDesk; line: Variable }): ReactElement {
+function ValueSlider({
+  desk,
+  line,
+  name,
+}: {
+  desk: BlockDesk;
+  line: Variable;
+  name?: string;
+}): ReactElement {
   const number = line.number ?? 0;
   const [kept, setEnds] = useState(() => typedEnds.get(line.id) ?? sliderEnds(number));
   const [at, setAt] = useState<number | undefined>(undefined);
@@ -144,14 +164,23 @@ function ValueSlider({ desk, line }: { desk: BlockDesk; line: Variable }): React
   const ends =
     at === undefined && (number < kept.from || number > kept.to) ? sliderEnds(number) : kept;
   const moved = useRef<number | undefined>(undefined);
+  const saves = useRef(0);
   const given = (value: number): string =>
     line.unit ? `${steady(value)} ${line.unit}` : steady(value);
 
   const release = (): void => {
     if (moved.current !== undefined) {
-      trialsOf(desk).give(line, given(moved.current), true);
+      const last = (saves.current += 1);
+      const { current: value } = moved;
       moved.current = undefined;
-      setAt(undefined);
+      // The slider stays there until it is saved: a key pressed meanwhile goes on from it
+      void trialsOf(desk)
+        .give(line, given(value), true)
+        .finally(() => {
+          if (saves.current === last && moved.current === undefined) {
+            setAt(undefined);
+          }
+        });
     }
   };
 
@@ -167,7 +196,16 @@ function ValueSlider({ desk, line }: { desk: BlockDesk; line: Variable }): React
   };
 
   return (
-    <div className="block-slider" role="group" aria-label="Slider">
+    <div
+      className="block-slider"
+      role="group"
+      aria-label={name === undefined ? 'Slider' : `Slider of ${name}`}
+    >
+      {name !== undefined && (
+        <span className="block-slider-name" title={name}>
+          {name} = {withLocal(given(at ?? number))}
+        </span>
+      )}
       <End
         key={`from-${String(ends.from)}`}
         label="From"
@@ -188,7 +226,7 @@ function ValueSlider({ desk, line }: { desk: BlockDesk; line: Variable }): React
           moved.current = value;
           setEnds(ends);
           setAt(value);
-          trialsOf(desk).give(line, given(value), false);
+          void trialsOf(desk).give(line, given(value), false);
         }}
         onPointerUp={release}
         onKeyUp={release}

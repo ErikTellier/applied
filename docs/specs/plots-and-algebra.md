@@ -479,7 +479,7 @@ Item 37, under a block selected alone, for what the engine calculates today.
 - **Size:** a block that becomes a plot grows to 320 × 220 at least, once: a size given by hand after stays.
 - **The formula is never written over its plot** for now; the field and the inspector show it. The switch of item 7
   does nothing on a plot yet.
-- **Not there yet:** sliders, entering a plot, the curve while the
+- **Not there yet:** entering a plot, the curve while the
   formula is typed (the field says "Plot"), and the curves in the previews and thumbnails, which show an empty
   block. The bench's figures for plots are not measured.
 
@@ -497,3 +497,18 @@ Item 37, under a block selected alone, for what the engine calculates today.
   the one that hides the least. A mark whose value would lie over other words keeps its dot alone.
 - **Later:** a press on a mark for its exact value comes with the algebra; reading a mark left without words comes with
   entering a plot.
+
+### Step 3, third piece: sliders
+
+- **A letter nobody has made starts at 1** (item 13), in a box of its own at the plot's left, so that the curve is seen
+  at once; under any other formula it stays a value to fill. A plot takes its size when its formula is typed, its letters
+  known or not. A letter the page or a variables page already has is read as it is.
+- **The sliders are under the plot too,** when it is selected alone: those of the values it reads, through the functions
+  it calls, the nearest first, four at most, each with its name and value. They go to its side when the tool bar would
+  cover them. The same slider stays under the value's own box.
+- **The height is held while one is dragged:** refitted at each move, `a sin(x)` would stand still and only its numbers
+  change. Every plot keeps its bottom and top during a trial (`Sheet::hold_views`), except one whose formula is being
+  typed, and is fitted again when the value is let go.
+- **Measured** on the end-to-end stand, two curves with their roots, extrema and crossings, one slider dragged for 3 s:
+  16.7 ms a frame (16.8 at the 95th percentile, one frame of 541 over 33 ms), a trial answered in 4.7 ms, 8.2 at worst.
+  The `plot-slider` bench is still to be written.

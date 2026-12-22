@@ -150,12 +150,13 @@ const named = (key: string | undefined, id: number): { brick: number } | { arrow
  * Letters
  *
  * Usage:  the boxes of values to fill, made or taken away with a formula: their keys when they were, what
- *         they are, and their names.
+ *         they are, their names, and the value each starts with when it is not left to fill.
  */
 export interface Letters {
   keys: readonly string[];
   fields: readonly BrickFields[];
   names: readonly string[];
+  start?: string | undefined;
 }
 
 // The code of the boxes formulas make by themselves, fetched the first time one does
@@ -919,9 +920,7 @@ export class BlockDesk {
       made = saved;
       await this.erase(drops);
       const [wanted] = saved.missing;
-      letters =
-        wanted &&
-        (await (await boxes()).makeLetters(this, this.host, wanted.brick, wanted.letters));
+      letters = wanted && (await (await boxes()).makeLetters(this, this.host, wanted));
     });
     const turn = (way: 'before' | 'after') => (): void => {
       void this.inTurn(async () => {
@@ -972,7 +971,8 @@ export class BlockDesk {
         this.host.record(step);
       }
 
-      if (first && letters) {
+      // Those of a plot have a value: it stays selected, their sliders under it
+      if (first && letters && letters.start === undefined) {
         (await boxes()).fillFirst(this, this.host, first.key, letters);
       }
 

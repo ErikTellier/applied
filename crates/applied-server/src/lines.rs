@@ -781,6 +781,19 @@ impl Engine {
         Some((pieces, typed.replace('\n', " ")))
     }
 
+    /// Whether a line's formula draws a plot, once the letters it reads are known.
+    pub fn plots(&self, id: i64) -> bool {
+        self.known.get(&id).is_some_and(|known| {
+            !known.written
+                && known
+                    .stored
+                    .as_deref()
+                    // Read only when it may be one: every block changed is asked
+                    .filter(|stored| stored.contains("plot("))
+                    .is_some_and(|stored| Formula::read(stored).is_ok_and(|one| one.is_plot()))
+        })
+    }
+
     /// Whether a line is a formula only written.
     pub fn only_written(&self, id: i64) -> bool {
         self.known.get(&id).is_some_and(|known| known.written)
@@ -1334,6 +1347,7 @@ impl Engine {
             })
             .collect();
         let mut sheet = self.sheet.clone();
+        sheet.hold_views(&ids);
 
         for line in given {
             // A calculation's line tried is tried in its copies too
