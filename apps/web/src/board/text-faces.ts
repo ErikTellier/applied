@@ -23,6 +23,10 @@ export const FACE_COUNT = 32;
  * may be in: its font is loaded with the first formula alone (math-font.ts). */
 export const MATH_FACE = 32;
 
+/** No face: what a plot's text asks for while its code is not there (plot-code.ts), so that it waits for it and is
+ * drawn again as one whose font is loading. */
+export const PLOT_FACE = 33;
+
 /** The maths font's family, as a page names it. */
 export const MATH_FAMILY = 'STIX Two Math';
 
@@ -41,7 +45,7 @@ const HAND = 3;
  * Returns: the face that draws it: itself, or the nearest weight its family has
  */
 export function drawnFace(face: number): number {
-  if (face === MATH_FACE) {
+  if (face >= MATH_FACE) {
     return face;
   }
 

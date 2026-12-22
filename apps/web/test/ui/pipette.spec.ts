@@ -6,7 +6,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { boardPaints } from '../../src/board/palette-glsl.js';
 import { boardVariables } from '../../src/board/variables.js';
-import { isPicking, pickColour, setPipetteBoard } from '../../src/ui/pipette.js';
+import { setPipetteBoard } from '../../src/ui/pipette-board.js';
+import { isPicking, pickColour } from '../../src/ui/pipette.js';
 import { cssColour, gradientColours, seenColour } from '../../src/ui/seen-colour.js';
 
 const VIOLET = 0x7c3aedff;

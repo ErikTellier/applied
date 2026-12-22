@@ -19,7 +19,7 @@ import {
   NoteIcon,
   PencilIcon,
   TextIcon,
-} from '../icons.js';
+} from '../action-icons.js';
 import { PageIcon } from '../page-icon.js';
 import { useSimplified } from '../shell/mode.js';
 import { SelectionIcon } from '../shell/panel-icons.js';

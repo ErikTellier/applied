@@ -6,13 +6,14 @@
 // one. It is read at most once an animation frame, and only after the pointer moved. Escape gives up.
 //
 // On a linked object the variable is taken, not its value (variablePicked). Over the board, the
-// engine gives the pixel drawn and the colours of the object there (setPipetteBoard); over the
+// engine gives the pixel drawn and the colours of the object there (pipette-board.ts); over the
 // interface, seen-colour.ts reads what is seen, and a swatch that stands for one of the board's
 // colours says which by its `data-paint`.
 import type { Variable } from '../api/variables.js';
 import type { SeenPaints } from '../board/colour-usage.js';
 import { boardPaints, FILL_ROW } from '../board/palette-glsl.js';
 import { boardVariables, variablePicked } from '../board/variables.js';
+import { pipetteBoard } from './pipette-board.js';
 import { seenColour } from './seen-colour.js';
 import './pipette.css';
 
@@ -27,36 +28,12 @@ export interface PipettePick {
   variable?: Variable | undefined;
 }
 
-/**
- * PipetteBoard
- *
- * Usage:  what the engine running reads at a point of the window (its CSS pixels): the element the
- *         board is drawn in, the colour drawn there, and the colours of the object seen there,
- *         undefined where there is none.
- */
-export interface PipetteBoard {
-  host: HTMLElement;
-  pixelAt: (clientX: number, clientY: number) => number | undefined;
-  paintsAt: (clientX: number, clientY: number) => SeenPaints | undefined;
-}
-
-let board: PipetteBoard | undefined;
 // What gives up the pipette in use, undefined while there is none
 let giveUp: (() => void) | undefined;
 
 // From the window's right and bottom, how near the preview goes to the pointer's other side
 const ROOM_RIGHT_PX = 220;
 const ROOM_BOTTOM_PX = 60;
-
-/**
- * setPipetteBoard
- *
- * Args:    reader: what reads the board at a point of the window, undefined when the board stops
- * Purpose: the pipette reads the board's canvas and its objects through it
- */
-export function setPipetteBoard(reader: PipetteBoard | undefined): void {
-  board = reader;
-}
 
 /**
  * isPicking
@@ -69,19 +46,20 @@ export const isPicking = (): boolean => giveUp !== undefined;
 function pickAt(x: number, y: number, layer: Element, follow: FollowOn | undefined): PipettePick {
   const elements = document.elementsFromPoint(x, y).filter((element) => element !== layer);
   const [top] = elements;
+  const board = pipetteBoard();
   const onBoard = top !== undefined && board?.host.contains(top) === true;
   const rgba = seenColour(
     elements,
     x,
     y,
-    board && { host: board.host, rgba: () => board?.pixelAt(x, y) },
+    board && { host: board.host, rgba: () => board.pixelAt(x, y) },
   );
 
   if (!follow) {
     return { rgba };
   }
 
-  const object = onBoard ? board?.paintsAt(x, y) : swatchPaints(top);
+  const object = onBoard ? board.paintsAt(x, y) : swatchPaints(top);
   return {
     rgba,
     variable: variablePicked({ rgba, object }, boardVariables.all(), {

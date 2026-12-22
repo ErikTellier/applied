@@ -553,6 +553,23 @@ Faults found by an earlier build of this step, that this one still had:
 - **Known limits:** a value read by 100 plots takes 89 ms a trial, so they follow the slider at about 11 moves a second.
   50 plots pasted at once in a project of 1 000 take 3 s to save.
 
+### Step 3, afterwards: the plots' code, out of the first script
+
+- **Why:** steps 2 to 6 took a whiteboard's first script to 450.3 KB gzipped, over the bench's 442.0 (440.0 before the
+  variables pages, and 2). Few boards have a plot, and every one loaded what draws them.
+- **What waits** (`plot-drawing.ts`): the plots' layer, their numbers and places, whether a pointer is over
+  one; and in chunks of their own the preview under the field and the surface of a plot entered.
+- **When it is asked for** (`plot-code.ts`), once a page: by a chunk that arrives with a plot in its texts, by a block written
+  with one, by `plot(`, `scatter(` and the others as they are typed, before the server has answered. Nothing is looked for at a frame.
+- **Until it is there** a chunk that holds a plot stays in its tile, two seconds at most, so that no block is seen empty first. A
+  plot met otherwise is left out, as a text whose font is loading, and laid out again when it comes.
+- **A failure** gives the chunk at once, its blocks without their curves, and the code is asked for again after 1 s, 2 s, and
+  so on to 30 s.
+- **The plots alone were not enough** (443.3 KB). Nothing else of steps 2 to 6 stands apart from what every board needs, so two
+  things only a panel uses left the first script too: the icons of the inspector, the menus and the commands
+  (`action-icons.tsx`), and the colour picker's pipette (`pipette-board.ts` keeps what the engine gives it).
+- **Measured** by the bench's own scenario: 450.3 KB before, 439.1 after.
+
 ### Step 4: statistics drawn, fits and laws of chance
 
 - **Alone or together.** `points`, `line`, `scatter`, `histogram` are plots by themselves and pieces of one:

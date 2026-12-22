@@ -1,8 +1,9 @@
 // A plot placed in its block (docs/specs/plots-and-algebra.md, item 15b): its numbers, its squares, its axes and its
 // curves, and what a small block leaves out.
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import type { Plot } from '@applied/contracts/plot';
+import { askPlots } from '../../src/board/plot-code.js';
 import {
   CURVE_COLORS,
   FILLED,
@@ -33,6 +34,9 @@ const plot = (more: Partial<Plot> = {}): Plot => ({
   curves: [[Float32Array.of(0, 0, 0.5, 1, 1, 0)]],
   ...more,
 });
+// What lays a text out finds the plots' code there
+beforeAll(askPlots);
+
 const BOX = { across: 1, down: 1, lower: 0 };
 const texts = (one: Plot, width = 320, height = 220): string[] =>
   marksOf(one, width, height, false).map(({ text }) => text);
