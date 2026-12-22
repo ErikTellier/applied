@@ -842,6 +842,23 @@ export class BoardEditor {
       }
     }
 
+    const base = seq > 0 ? this.bases.get(at) : undefined;
+
+    // A change made meanwhile and refused goes back to what the server wrote, not to what was there before
+    if (base && base.kind !== 'none') {
+      const id = this.idOf(at);
+      const was =
+        base.kind === 'live'
+          ? base.fields
+          : id === undefined
+            ? undefined
+            : this.layer.bakedFields(id);
+
+      if (was) {
+        this.bases.set(at, { kind: 'live', fields: { ...was, ...patch } });
+      }
+    }
+
     this.layer.put(at, this.idOf(at), next, seq);
     this.touch(key);
     this.onChange();
@@ -855,7 +872,7 @@ export class BoardEditor {
    */
   keep(name: string): Keeping {
     const key = this.keyNow(name);
-    return this.queue.keep(key, isArrowKey(key) ? undefined : this.fieldsOf(key));
+    return this.queue.keep(key, () => (isArrowKey(key) ? undefined : this.fieldsOf(key)));
   }
 
   /**

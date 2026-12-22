@@ -119,6 +119,35 @@ describe('BoardEditor', () => {
     ]);
   });
 
+  it('goes back to what the server wrote when a change made meanwhile is refused', async () => {
+    const layer = new LiveLayer();
+    layer.addChunk(chunk());
+    const editor = new BoardEditor(layer, () => Promise.reject(new ChangesRefused(400)), timers);
+    const { ready, free } = editor.keep(keyOf(3));
+    await ready;
+    editor.apply([{ op: 'update', id: 3, fields: { x: 500 } }]);
+    editor.show(keyOf(3), { text: '12', width: 300 }, 9);
+    free();
+    await vi.advanceTimersByTimeAsync(SEND_EVERY_MS);
+    expect(editor.fieldsOf(keyOf(3))).toEqual({ ...BAKED, text: '12', width: 300 });
+  });
+
+  it('leaves a brick deleted while the server writes it deleted', async () => {
+    const layer = new LiveLayer();
+    layer.addChunk(chunk());
+    const send = vi.fn(() => Promise.resolve({ seq: 12, ids: {} }));
+    const editor = new BoardEditor(layer, send, timers);
+    const { ready, free } = editor.keep(keyOf(3));
+    await ready;
+    editor.apply([{ op: 'delete', id: 3 }]);
+    editor.show(keyOf(3), { text: '12', width: 300 }, 9);
+    free();
+    await vi.advanceTimersByTimeAsync(SEND_EVERY_MS);
+    expect(send).toHaveBeenCalledExactlyOnceWith([{ op: 'delete', id: 3 }]);
+    expect(editor.fieldsOf(keyOf(3))).toBeUndefined();
+    expect(editor.pending).toBe(0);
+  });
+
   it('lays Play’s bricks over the page’s, sends none of them, and takes them all away', async () => {
     const layer = new LiveLayer();
     layer.addChunk(chunk());

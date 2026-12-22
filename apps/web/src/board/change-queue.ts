@@ -92,6 +92,8 @@ interface Kept {
   due: boolean;
   told: BrickFields | undefined;
   ready: () => void;
+  // Those that ask to keep it too, each in its turn once the one before is freed
+  next: { ready: () => void; fields: () => BrickFields | undefined }[];
 }
 
 /**
@@ -165,31 +167,59 @@ export class ChangeQueue {
   /**
    * keep
    *
-   * Args:    key: a brick or an arrow the server is about to write; fields: a brick's now
-   * Returns: when its changes so far are saved, at once when they are, and how to let those made since go
+   * Args:    key: a brick or an arrow the server is about to write; fields: reads a brick's as they are
+   * Returns: when its changes so far are saved, at once when they are, and how to let those made since go. Kept
+   *          already, it waits for that one to be freed first
    */
-  keep(key: string, fields?: BrickFields): Keeping {
+  keep(key: string, fields: () => BrickFields | undefined = () => undefined): Keeping {
     let ready: () => void = () => undefined;
     const answer = new Promise<void>((done) => {
       ready = done;
     });
-    const due = this.waiting.has(key);
-    const kept: Kept = { due, told: due ? undefined : fields, ready };
-    this.kept.set(key, kept);
+    const before = this.kept.get(key);
 
-    if (this.stopped || !this.has(key)) {
-      ready();
+    if (before) {
+      before.next.push({ ready, fields });
+    } else {
+      this.start(key, { ready, fields }, []);
     }
 
     return {
       ready: answer,
       free: () => {
-        if (this.kept.get(key) === kept) {
-          this.kept.delete(key);
-          this.schedule(0);
+        const kept = this.kept.get(key);
+
+        if (kept?.ready !== ready) {
+          // Given up before its turn
+          const at = kept?.next.findIndex((one) => one.ready === ready) ?? -1;
+
+          if (at >= 0) {
+            kept?.next.splice(at, 1);
+          }
+
+          return;
         }
+
+        this.kept.delete(key);
+        const [next, ...others] = kept.next;
+
+        if (next) {
+          this.start(key, next, others);
+        }
+
+        this.schedule(0);
       },
     };
+  }
+
+  // A brick kept from now on, by the one whose turn it is
+  private start(key: string, { ready, fields }: Kept['next'][number], next: Kept['next']): void {
+    const due = this.waiting.has(key);
+    this.kept.set(key, { due, told: due ? undefined : fields(), ready, next });
+
+    if (this.stopped || !this.has(key)) {
+      ready();
+    }
   }
 
   /** Whether this brick is kept. */
@@ -206,8 +236,11 @@ export class ChangeQueue {
   stop(): void {
     this.stopped = true;
 
-    for (const { ready } of this.kept.values()) {
+    for (const { ready, next } of this.kept.values()) {
       ready();
+      next.forEach((one) => {
+        one.ready();
+      });
     }
   }
 
