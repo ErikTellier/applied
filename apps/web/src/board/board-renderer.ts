@@ -271,6 +271,8 @@ export class BoardRenderer {
   // The chunks: waiting to be asked for, loading, arrived (to upload), and on the GPU with their
   // revisions
   private pending: ChunkPlace[];
+  // Those that failed at the revision the board gives: nothing changes before it is read again
+  private refused: ChunkPlace[] = [];
   private inFlight = 0;
   private readonly arrived: { key: string; place: ChunkPlace; chunk: LoadedChunk }[] = [];
   private readonly loaded = new Set<string>();
@@ -884,9 +886,10 @@ export class BoardRenderer {
         this.applyBoard(board);
       } else if (board === undefined && !this.abort.signal.aborted) {
         // Nothing changed: the description the page has is the board's as of now. What waited for
-        // one is done with it: the arrows that failed to load, a list set aside for a change under way
+        // one is done with it: the arrows and the chunks that failed to load, a list set aside for a change under way
         this.describedAt = asked;
         this.askArrows();
+        this.askRefused();
         this.onShell();
       }
     } catch {
@@ -973,6 +976,8 @@ export class BoardRenderer {
           !this.isLoadingNow(chunk),
       ),
     ];
+    // Those refused are among them, at the revision they have now
+    this.refused = [];
     this.chunksVersion += 1;
 
     if (board.preview.rev !== this.previewRev) {
@@ -986,6 +991,23 @@ export class BoardRenderer {
     this.requestFrame();
     this.loadAsleep();
     this.onShell();
+  }
+
+  // The chunks that failed asked for once more, the board being read again and as it was
+  private askRefused(): void {
+    if (this.refused.length > 0) {
+      this.pending.push(
+        ...this.refused.filter(
+          (chunk) =>
+            !this.isPending(chunk) &&
+            !this.isLoadingNow(chunk) &&
+            this.loadedRevs.get(chunkKey(chunk.cx, chunk.cy)) !== chunk.rev,
+        ),
+      );
+      this.refused = [];
+      this.requestFrame();
+      this.loadAsleep();
+    }
   }
 
   // While asleep, the chunks baked again in view loaded (by the worker, not the GPU), as the
@@ -1407,7 +1429,8 @@ export class BoardRenderer {
     this.stats.pendingChanges = this.editor.pending;
     this.stats.gridAlpha = this.grid?.alpha ?? 0;
     this.askChunks();
-    this.stats.waitingChunks = this.pending.length + this.inFlight + this.arrived.length;
+    this.stats.waitingChunks =
+      this.pending.length + this.refused.length + this.inFlight + this.arrived.length;
 
     this.markProgress();
     this.stats.drawAt = performance.now();
@@ -2196,8 +2219,9 @@ export class BoardRenderer {
           this.loadAsleep();
         },
         (error: unknown) => {
-          // A chunk that fails (or a revision baked over meanwhile) is asked for again later, at
-          // the revision the board gives it then: its tile, or its older bytes, show meanwhile.
+          // A chunk that fails (or a revision baked over meanwhile) is asked for again once the
+          // board is read again, at the revision it gives it then, at once if it was read since:
+          // its tile, or its older bytes, show meanwhile.
           // One this front cannot read is not asked for again at that revision, and said.
           this.inFlight -= 1;
           this.loadingOver(key, chunk.rev);
@@ -2211,7 +2235,7 @@ export class BoardRenderer {
             );
 
             if (now && !this.isPending(now) && this.loadedRevs.get(key) !== now.rev) {
-              this.pending.push(now);
+              (now.rev === chunk.rev ? this.refused : this.pending).push(now);
             }
 
             this.requestFrame();
