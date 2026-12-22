@@ -132,6 +132,23 @@ export const TABS: readonly { name: string; shapes: readonly Shape[] }[] = [
       word('limit', 'Where it goes as a letter goes somewhere', '|; x -> |'),
       word('series', 'Powers of a letter, near a place', '|; x = |; 6'),
       word('nsolve', 'Solutions as decimals', '| = |; x'),
+      found(
+        letter('Imaginary unit, the square root of -1', 'i'),
+        'i',
+        'imaginary, complex, unité imaginaire, complexe',
+      ),
+      found(word('re', 'Real part of a complex number'), 're', 'real part, partie réelle'),
+      found(
+        word('im', 'Imaginary part of a complex number'),
+        'im',
+        'imaginary part, partie imaginaire',
+      ),
+      found(word('arg', 'Angle of a complex number'), 'arg', 'argument, phase, angle'),
+      found(
+        word('conj', 'A complex number with its imaginary part turned over'),
+        'conj',
+        'conjugate, conjugué',
+      ),
     ],
   },
   {

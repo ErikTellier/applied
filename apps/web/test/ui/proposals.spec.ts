@@ -31,6 +31,11 @@ describe('proposals', () => {
     expect(words('g = f')).toEqual(['fc', 'floor', 'factor']);
   });
 
+  it('finds the parts of a complex number in both languages', () => {
+    expect(words('g = conjug')).toContain('conj');
+    expect(words('g = imagin')).toEqual(expect.arrayContaining(['i', 'im']));
+  });
+
   it('puts first those that start so, then those with a word that does, then those that hold it', () => {
     const some = own('Cable length', 'Max cable', 'Subcable', 'Lamp');
     expect(words('= cable', some)).toEqual(['Cable length', 'Max cable', 'Subcable']);

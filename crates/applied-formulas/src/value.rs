@@ -7,6 +7,7 @@
 use std::sync::Arc;
 
 use crate::algebra::{Answer, pretty};
+use crate::complex::Complex;
 use crate::exact::tree::Ex;
 use crate::fault::Fault;
 use crate::laws::Law;
@@ -197,6 +198,8 @@ pub struct Function {
     pub body: Arc<Node>,
     pub reads: Arc<[(i64, Value)]>,
     pub order: u8,
+    /// Whether its formula was worked out for a letter that is real, |x| for √x²: it holds of no other.
+    pub real: bool,
 }
 
 /// What a line is worth.
@@ -210,6 +213,8 @@ pub enum Value {
     Law(Box<Chance>),
     /// What an algebra function gives, when it is no number.
     Exact(Box<Answer>),
+    /// A number that is not real, 1 + 2i.
+    Complex(Box<Complex>),
 }
 
 /// Chance
@@ -406,6 +411,7 @@ impl Value {
             }
             Value::Plot(_) => "Plot".to_owned(),
             Value::Law(chance) => chance.words(),
+            Value::Complex(own) => own.text(),
             Value::Exact(answer) => pretty(&answer.typed(&|id| format!("{{{id}}}"))),
             Value::Test(Test { holds, over: None }) => {
                 (if *holds { "True" } else { "False" }).to_owned()

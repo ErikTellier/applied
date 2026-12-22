@@ -8,8 +8,12 @@
 
 use std::sync::Arc;
 
-use crate::algebra::{Answer, Reads, answered, as_read, endless_sum, exact_marks, given};
+use crate::algebra::{
+    Answer, Reads, TAKE_ONE, answered, as_read, each_solution, endless_sum, exact_marks, given,
+};
 use crate::charts::{self, Fit, Fitted, Kind, Name, Piece};
+use crate::complex::{self, Keeps, REAL};
+use crate::exact::complex::C;
 use crate::exact::tree::Ex;
 use crate::fault::{Fault, MAX_STEPS};
 use crate::laws::Law;
@@ -66,6 +70,7 @@ pub fn evaluate(
         letters: Vec::new(),
         depth: 0,
         draws: 0,
+        keeps: Keeps::Any,
     };
 
     match (&formula.over, &formula.root) {
@@ -93,6 +98,8 @@ struct Run<'a, 'f> {
     depth: usize,
     /// How many times chance was drawn: each has values of its own.
     draws: u64,
+    /// Whether it must stay with real numbers.
+    keeps: Keeps,
 }
 
 fn test(holds: bool) -> Value {
@@ -129,6 +136,7 @@ fn not_a_number(value: &Value) -> Fault {
             Value::Plot(_) => "A plot is not a number",
             Value::Law(_) => "A law of chance is not a number: draw it with sample, or read it with pdf, cdf or inverse",
             Value::Exact(_) => "This is not one number",
+            Value::Complex(_) => REAL,
             Value::Number(_) => "",
         }
         .to_owned(),
@@ -493,6 +501,7 @@ fn as_test(value: Value) -> Result<bool, Fault> {
         Value::Plot(_) => refused("A plot is not true or false"),
         Value::Law(_) => refused("A law of chance is not true or false"),
         Value::Exact(_) => refused("An answer of the algebra is not true or false"),
+        Value::Complex(_) => refused("A number is not true or false: compare it, with ="),
     }
 }
 
@@ -567,6 +576,9 @@ impl Made {
         match (&self.first, &value) {
             (_, Value::List(_) | Value::Function(_) | Value::Plot(_) | Value::Law(_)) => {
                 return refused("A list holds numbers or tests, not lists nor functions");
+            }
+            (_, Value::Complex(_)) => {
+                return refused("A list holds real numbers, and one of these is complex");
             }
             (None, _) => self.first = Some(value.clone()),
             (Some(Value::Number(first)), Value::Number(own)) => {
@@ -665,6 +677,10 @@ impl<'f> Run<'_, 'f> {
             Node::Neg(inner) => {
                 let value = self.node(inner)?;
                 self.each(value, &mut |_, value| {
+                    if let Value::Complex(own) = &value {
+                        return complex::value(C(-own.value.0, -own.value.1));
+                    }
+
                     let mut quantity = as_number(value)?;
                     quantity.value = -quantity.value;
 
@@ -876,6 +892,8 @@ impl<'f> Run<'_, 'f> {
                     ..quantity
                 })),
                 Value::Exact(answer) => return self.answer_read(&answer),
+                Value::Complex(_) if self.keeps == Keeps::Real => return refused(REAL),
+                Value::Complex(own) => return complex::value(own.value),
                 Value::List(list) if self.loose && !list.tests && list.dims != PLAIN => {
                     Value::List(List {
                         dims: PLAIN,
@@ -911,6 +929,7 @@ impl<'f> Run<'_, 'f> {
             Ref::Const(Const::Infinity) => {
                 refused("∞ is only the end of a range, or where a limit goes")
             }
+            Ref::Const(Const::I) => complex::value(C(0.0, 1.0)),
             Ref::Name(parts) => Err(Fault::NotAName {
                 name: parts.join("."),
                 near: None,
@@ -948,6 +967,10 @@ impl<'f> Run<'_, 'f> {
         left: &Node,
         right: &Node,
     ) -> Result<Value, Fault> {
+        if let Some(made) = complex::two(op, &a, &b, self.keeps) {
+            return made;
+        }
+
         match op {
             Op::And => Ok(test(as_test(a)? && as_test(b)?)),
             Op::Or => Ok(test(as_test(a)? || as_test(b)?)),
@@ -1058,6 +1081,7 @@ impl<'f> Run<'_, 'f> {
                 self.loose,
                 self.steps,
             ),
+            Value::Complex(_) if self.keeps == Keeps::Real => refused(REAL),
             value => Ok(value),
         }
     }
@@ -1070,6 +1094,8 @@ impl<'f> Run<'_, 'f> {
                 return match self.algebra(func, args)? {
                     Value::Exact(answer) => self.answer_read(&answer),
                     Value::Number(own) => Ok(Value::Number(Quantity { known: None, ..own })),
+                    Value::Complex(_) if self.keeps == Keeps::Real => refused(REAL),
+                    Value::Complex(own) => complex::value(own.value),
                     value => Ok(value),
                 };
             }
@@ -1152,7 +1178,11 @@ impl<'f> Run<'_, 'f> {
                 });
             }
             Func::IfError => {
-                return match self.node(&args[0]) {
+                // What has no real value still gives the other one, as before there were complex numbers
+                let keeps = std::mem::replace(&mut self.keeps, Keeps::Real);
+                let first = self.node(&args[0]);
+                self.keeps = keeps;
+                return match first {
                     // What never ends is not put right by another value
                     Err(fault) if !matches!(fault, Fault::TooLong | Fault::Loop(_)) => {
                         self.node(&args[1])
@@ -1187,7 +1217,10 @@ impl<'f> Run<'_, 'f> {
             None => 0.0,
         };
 
-        self.each(value, &mut |_, value| one(func, as_number(value)?, digits))
+        self.each(value, &mut |run, value| {
+            complex::one(func, &value, run.keeps)
+                .unwrap_or_else(|| one(func, as_number(value)?, digits))
+        })
     }
 
     // The values of a summary's lists and numbers, each with the part it comes from
@@ -1466,13 +1499,23 @@ impl<'f> Run<'_, 'f> {
     fn sum(&mut self, body: &'f Node, range: &'f Range) -> Result<Value, Fault> {
         let (from, to, _) = self.bounds(range)?;
         let mut total: Option<Quantity> = None;
+        // The terms that are complex, added apart: they have no unit
+        let mut aside: Option<Value> = None;
 
         for k in from..=to {
             self.letters
                 .push((&range.name, Value::Number(Quantity::plain(k as f64))));
-            let value = self.number(body);
+            let value = self.node(body);
             self.letters.pop();
-            let value = value?;
+            let value = match value? {
+                Value::Complex(own) => {
+                    let before = aside.take().unwrap_or(Value::Number(Quantity::plain(0.0)));
+                    let own = Value::Complex(own);
+                    aside = complex::two(Op::Add, &before, &own, self.keeps).transpose()?;
+                    continue;
+                }
+                value => as_number(value)?,
+            };
 
             total = Some(match total {
                 None => value,
@@ -1486,7 +1529,12 @@ impl<'f> Run<'_, 'f> {
             });
         }
 
-        Ok(Value::Number(total.unwrap_or_else(|| Quantity::plain(0.0))))
+        let total = Value::Number(total.unwrap_or_else(|| Quantity::plain(0.0)));
+
+        match aside {
+            Some(aside) => self.scalar(Op::Add, total, aside, body, body),
+            None => Ok(total),
+        }
     }
 
     fn over(&mut self, root: &'f Node, range: &'f Range) -> Result<Value, Fault> {
@@ -1570,6 +1618,9 @@ impl<'f> Run<'_, 'f> {
                             _ => {}
                         }
                     }
+                }
+                Value::Complex(_) => {
+                    return refused("A list holds real numbers, and one of these is complex");
                 }
                 _ => return refused("A list holds numbers or tests, not functions"),
             }
@@ -1691,8 +1742,17 @@ impl<'f> Run<'_, 'f> {
 
     // Times[1], Times[-1], Times[2..4]: counted from 1, from the end below 0
     fn index(&mut self, base: &'f Node, at: &'f Node) -> Result<Value, Fault> {
-        let Value::List(list) = self.node(base)? else {
-            return refused("Only a list has values to take by their place: L[1]");
+        let (list, solutions) = match self.node(base) {
+            Ok(Value::List(list)) => (list, None),
+            // The solutions of an equation, some of them complex: one of them is a number
+            Err(Fault::Refused(why)) if why == TAKE_ONE && self.keeps != Keeps::Real => {
+                let all = self.solutions(base)?;
+                (List::plain(vec![0.0; all.len()]), Some(all))
+            }
+            value => {
+                value?;
+                return refused("Only a list has values to take by their place: L[1]");
+            }
         };
         let count = list.len();
         let place = |value: Value| -> Result<usize, Fault> {
@@ -1725,6 +1785,7 @@ impl<'f> Run<'_, 'f> {
         };
 
         match self.node(at)? {
+            Value::List(_) if solutions.is_some() => refused(REAL),
             Value::List(places) => {
                 let mut made = Made::new(places.len());
 
@@ -1735,7 +1796,24 @@ impl<'f> Run<'_, 'f> {
 
                 Ok(made.done())
             }
-            value => Ok(list.item(place(value)?)),
+            value => {
+                let at = place(value)?;
+                Ok(solutions.map_or_else(|| list.item(at), |mut all| all.swap_remove(at)))
+            }
+        }
+    }
+
+    // The solutions a line holds, or those of an equation solved there, each a number
+    fn solutions(&mut self, base: &Node) -> Result<Vec<Value>, Fault> {
+        let answer = match base {
+            Node::Ref(Ref::Id(id)) => (self.lines.value)(*id)?,
+            Node::Call(func, args) if func.is_algebra() => self.algebra(*func, args)?,
+            _ => return refused(TAKE_ONE),
+        };
+
+        match answer {
+            Value::Exact(answer) => each_solution(&answer),
+            _ => refused(TAKE_ONE),
         }
     }
 
@@ -1752,6 +1830,7 @@ impl<'f> Run<'_, 'f> {
             body: Arc::new(body.clone()),
             reads: reads.into(),
             order: 0,
+            real: false,
         }))
     }
 
@@ -1822,6 +1901,8 @@ impl<'f> Run<'_, 'f> {
             letters: self.letters.clone(),
             depth: self.depth,
             draws: self.draws,
+            // A curve has a gap where it is not real, whatever is made of its roots after
+            keeps: self.keeps.max(Keeps::Roots),
         }
         .plotted(args);
         self.step((PLOT_STEPS - steps) / PLOT_SHARE)?;
@@ -2339,6 +2420,7 @@ impl<'f> Run<'_, 'f> {
                 body: Arc::new(Node::Call(func, vec![read, letter])),
                 reads: vec![(LAW_ID, Value::Law(Box::new(chance)))].into(),
                 order: 0,
+                real: false,
             }));
         };
         let values = self.node(at)?;
@@ -2806,6 +2888,7 @@ impl<'f> Run<'_, 'f> {
             body: Arc::new(body),
             reads: reads.into(),
             order: 0,
+            real: false,
         }))
     }
 
@@ -3765,6 +3848,12 @@ impl<'f> Run<'_, 'f> {
             return self.derived(function, x, function.order).map(Value::Number);
         }
 
+        if function.real && values.iter().any(|one| matches!(one, Value::Complex(_))) {
+            return refused(
+                "This function was worked out for a real number, and this one is complex",
+            );
+        }
+
         let reads = Arc::clone(&function.reads);
         let read = move |id: i64| -> Result<Value, Fault> {
             reads
@@ -3791,6 +3880,7 @@ impl<'f> Run<'_, 'f> {
                 .collect(),
             depth: self.depth + 1,
             draws: self.draws,
+            keeps: self.keeps,
         };
         let made = run.node(&function.body);
         self.draws = run.draws;

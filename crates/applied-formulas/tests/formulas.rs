@@ -202,10 +202,11 @@ fn what_cannot_be_is_refused_in_words() {
     assert_eq!(calc("1 m < 1 kg"), "m and kg cannot be compared");
     assert_eq!(calc("1 / 0"), "Divides by 0");
     assert_eq!(calc("mod(3, 0)"), "Divides by 0");
-    assert_eq!(calc("sqrt(-1)"), "A negative number has no square root");
+    // Without a unit it is i (tests/algebra.rs)
+    assert_eq!(calc("sqrt(-1 m^2)"), "A negative number has no square root");
     assert_eq!(calc("ln(0)"), "ln takes a number above 0");
     assert_eq!(calc("asin(2)"), "asin takes a number from -1 to 1");
-    assert_eq!(calc("(-8)^0.5"), "A negative number has no power 0.5");
+    assert_eq!(calc("(-8 m^2)^0.5"), "A negative number has no power 0.5");
     assert_eq!(
         calc("isprime(2.5)"),
         "isprime takes a whole number from 0 to 2^53"

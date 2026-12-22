@@ -9,6 +9,7 @@
 
 pub mod algebra;
 pub mod charts;
+pub mod complex;
 pub mod doubt;
 pub mod eval;
 pub mod exact;
@@ -30,6 +31,7 @@ pub mod typed;
 pub mod unit;
 pub mod value;
 
+pub use complex::Complex;
 pub use doubt::{Doubt, Verdict, doubt};
 pub use fault::Fault;
 pub use find::{Search, find, nearest_part};

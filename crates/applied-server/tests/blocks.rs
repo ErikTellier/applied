@@ -621,7 +621,7 @@ fn a_block_shows_its_result_exact_and_in_decimals_as_it_is_chosen() {
     };
 
     serve(&board, async |app| {
-        let ids = bricks(&app, 4).await;
+        let ids = bricks(&app, 5).await;
         set(
             &app,
             json!([
@@ -629,12 +629,17 @@ fn a_block_shows_its_result_exact_and_in_decimals_as_it_is_chosen() {
                 { "brick": ids[1], "input": "= solve(x^2 = 4; x)" },
                 { "brick": ids[2], "input": "= d/dx (x^3)" },
                 { "brick": ids[3], "input": "= integrate(exp(-x^2); x = 0..1)" },
+                { "brick": ids[4], "input": "= sqrt(-8)" },
             ]),
         )
         .await;
         assert_eq!(
             texts(ids[0]).last(),
             Some(&(LINE_RESULT, "2√2 ≈ 2.828".into()))
+        );
+        assert_eq!(
+            texts(ids[4]).last(),
+            Some(&(LINE_RESULT, "2i·√2 ≈ 2.828i".into()))
         );
         // An answer is set as a formula is, and no letter of it became a value to fill
         assert_eq!(

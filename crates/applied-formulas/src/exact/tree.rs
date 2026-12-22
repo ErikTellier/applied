@@ -14,6 +14,8 @@ use num_integer::Integer;
 use num_rational::BigRational;
 use num_traits::{One, Signed, ToPrimitive, Zero};
 
+use super::complex::{has_i, worth};
+
 pub type Rat = BigRational;
 
 /// A function the algebra knows. An exponential is a power of e.
@@ -70,6 +72,8 @@ thread_local! {
     static FUEL: Cell<u64> = const { Cell::new(0) };
     static HALT: Cell<Option<Halt>> = const { Cell::new(None) };
     static POSITIVE: RefCell<Vec<Ex>> = const { RefCell::new(Vec::new()) };
+    // Whether i was met: what only holds of real numbers is looked at then, and costs nothing until
+    static MET: Cell<bool> = const { Cell::new(false) };
 }
 
 /// within
@@ -118,6 +122,7 @@ fn alone<T>(fuel: &mut u64, positive: &[Ex], work: impl FnOnce() -> T) -> Result
     FLOOR.set(place());
     FUEL.set(*fuel);
     HALT.set(None);
+    MET.set(false);
     POSITIVE.set(positive.to_vec());
     let made = work();
     *fuel = FUEL.get();
@@ -150,6 +155,26 @@ pub fn attempt<T>(work: impl FnOnce() -> Option<T>) -> Option<T> {
     }
 
     made.filter(|_| !halted())
+}
+
+/// Whether a calculation has met i, or the root of a number below zero.
+pub fn met() -> bool {
+    MET.get()
+}
+
+/// i, the square root of -1 (complex.rs).
+pub fn imaginary() -> Ex {
+    MET.set(true);
+    Ex::Pow(int(-1).into(), frac(1, 2).into())
+}
+
+/// An expression that comes from another calculation, told when it has i.
+pub fn brought(one: &Ex) -> Ex {
+    if has_i(one) {
+        MET.set(true);
+    }
+
+    one.clone()
 }
 
 fn halt(why: Halt) {
@@ -421,6 +446,10 @@ pub fn ln(one: Ex) -> Ex {
 /// Args:    one: an expression
 /// Returns: whether it is surely more than zero
 pub fn positive(one: &Ex) -> bool {
+    if met() && has_i(one) {
+        return false;
+    }
+
     match one {
         Ex::Num(value) => value.is_positive(),
         Ex::Pi | Ex::E => true,
@@ -434,6 +463,10 @@ pub fn positive(one: &Ex) -> bool {
 
 /// Whether it is surely zero or more.
 pub fn at_least_zero(one: &Ex) -> bool {
+    if met() && has_i(one) {
+        return false;
+    }
+
     match one {
         Ex::Num(value) => !value.is_negative(),
         Ex::Fun(F::Abs, _) => true,
@@ -620,7 +653,8 @@ fn root(base: &Rat, power: &Rat) -> Ex {
     let mut factors = Vec::new();
 
     if base.is_negative() {
-        // No number: kept as it is, and refused when it is still there at the end
+        // No real number: a root of -1, whose power is between 0 and 1
+        MET.set(true);
         let turns = power - (power / rat(2, 1)).floor() * rat(2, 1);
         let kept = if turns > Rat::one() {
             factors.push(int(-1));
@@ -704,6 +738,19 @@ pub fn pow(base: Ex, power: Ex) -> Ex {
             }
             None => return Ex::Pow(base.into(), power.into()),
         }
+    }
+
+    if met() && (has_i(&base) || has_i(&power)) {
+        return raised(base, power);
+    }
+
+    // The root of a sum that is below zero is one of -1: √(1 - √2)
+    if let Ex::Num(p) = &power
+        && !p.is_integer()
+        && !matches!(base, Ex::Num(_) | Ex::Letter(_) | Ex::Line(_))
+        && base.constant().is_some_and(|value| value < -1e-12)
+    {
+        return mul(vec![pow(neg(base), power.clone()), pow(int(-1), power)]);
     }
 
     match (&base, &power) {
@@ -827,6 +874,23 @@ pub fn pow(base: Ex, power: Ex) -> Ex {
     }
 
     Ex::Pow(base.into(), power.into())
+}
+
+// A power where i is: only what holds of complex numbers too is done
+fn raised(base: Ex, power: Ex) -> Ex {
+    let whole = power.whole().is_some();
+
+    match &base {
+        // A root of -1 has its angle between 0 and π, so that a root of it is one of -1 too
+        Ex::Pow(b, q) if whole || (b.whole() == Some(-1) && power.num().is_some()) => {
+            pow((**b).clone(), mul(vec![(**q).clone(), power]))
+        }
+        Ex::Mul(parts) if whole => mul(parts
+            .iter()
+            .map(|one| pow(one.clone(), power.clone()))
+            .collect()),
+        _ => Ex::Pow(base.into(), power.into()),
+    }
 }
 
 // The square root of a + b√c, when it is a sum of two roots: √(3 + 2√2) is 1 + √2
@@ -1079,6 +1143,10 @@ pub fn fun(f: F, of: Ex) -> Ex {
 
     let kept = |of: Ex| Ex::Fun(f, of.into());
 
+    if met() && matches!(f, F::Ln | F::Abs) && has_i(&of) {
+        return kept(of);
+    }
+
     match f {
         F::Sin | F::Cos | F::Tan => {
             if let Some(share) = half_turns(&of) {
@@ -1172,6 +1240,10 @@ pub fn fun(f: F, of: Ex) -> Ex {
             }
 
             kept(of)
+        }
+        // A number below zero is half a turn away: ln(-2) is ln(2) + iπ
+        F::Ln if of.constant().is_some_and(|value| value < -1e-12) => {
+            add(vec![ln(neg(of)), mul(vec![Ex::Pi, imaginary()])])
         }
         F::Ln => match &of {
             Ex::E => int(1),
@@ -1284,7 +1356,8 @@ pub fn differ(a: &Ex, b: &Ex) -> bool {
         }
     }
 
-    let mut met = 0;
+    let mut met_at = 0;
+    let with_i = met() && (has_i(a) || has_i(b));
 
     for turn in 0..24_u32 {
         let at = |one: &Ex| {
@@ -1298,10 +1371,24 @@ pub fn differ(a: &Ex, b: &Ex) -> bool {
                 place
             }
         };
+        if with_i {
+            let (own, other) = (worth(a, &at), worth(b, &at));
+
+            if own.is_finite() && other.is_finite() && own.size() < 1e12 {
+                met_at += 1;
+
+                if own.minus(other).size() > 1e-6 * (1.0 + own.size().max(other.size())) {
+                    return true;
+                }
+            }
+
+            continue;
+        }
+
         let (own, other) = (a.value(&at), b.value(&at));
 
         if own.is_finite() && other.is_finite() && own.abs() < 1e12 {
-            met += 1;
+            met_at += 1;
 
             if (own - other).abs() > 1e-6 * (1.0 + own.abs().max(other.abs())) {
                 return true;
@@ -1309,7 +1396,7 @@ pub fn differ(a: &Ex, b: &Ex) -> bool {
         }
     }
 
-    met == 0 && !letters.is_empty() && a != b
+    met_at == 0 && !letters.is_empty() && a != b
 }
 
 /// with_positive

@@ -161,6 +161,11 @@ pub enum Func {
     Series,
     Solve,
     Nsolve,
+    /// The parts of a complex number (complex.rs).
+    Arg,
+    Conj,
+    Re,
+    Im,
 }
 
 // Each function's name and how many values it takes, at least and at most
@@ -245,6 +250,10 @@ const FUNCS: &[(&str, Func, usize, usize)] = &[
     ("series", Func::Series, 1, 6),
     ("solve", Func::Solve, 1, 6),
     ("nsolve", Func::Nsolve, 1, 6),
+    ("arg", Func::Arg, 1, 1),
+    ("conj", Func::Conj, 1, 1),
+    ("re", Func::Re, 1, 1),
+    ("im", Func::Im, 1, 1),
 ];
 
 impl Func {
@@ -299,6 +308,11 @@ impl Func {
         )
     }
 
+    /// Whether it is a part of a complex number, whose name a line may have before it: Re, a Reynolds number.
+    pub(crate) fn is_part(self) -> bool {
+        matches!(self, Func::Arg | Func::Conj | Func::Re | Func::Im)
+    }
+
     /// Whether it gives a law of chance.
     pub fn is_law(self) -> bool {
         matches!(
@@ -310,6 +324,20 @@ impl Func {
                 | Func::Exponential
                 | Func::Student
                 | Func::ChiSquared
+        )
+    }
+
+    // Whether it is about one letter, that may be left out when there is only one
+    fn is_about_a_letter(self) -> bool {
+        matches!(
+            self,
+            Func::Collect
+                | Func::Apart
+                | Func::Derive
+                | Func::Integrate
+                | Func::Series
+                | Func::Solve
+                | Func::Nsolve
         )
     }
 
@@ -338,6 +366,8 @@ pub enum Const {
     G,
     /// ∞, a range's end or where a limit goes.
     Infinity,
+    /// The square root of -1, where no line nor letter is named i.
+    I,
 }
 
 impl Const {
@@ -348,6 +378,7 @@ impl Const {
             "e" => Some(Const::E),
             "g" => Some(Const::G),
             "infinity" | "∞" => Some(Const::Infinity),
+            "i" => Some(Const::I),
             _ => None,
         }
     }
@@ -358,6 +389,7 @@ impl Const {
             Const::E => "e",
             Const::G => "g",
             Const::Infinity => "infinity",
+            Const::I => "i",
         }
     }
 }
@@ -499,7 +531,7 @@ impl Formula {
 
         // vec(q) = …, hat(x) = …: a sign written, no function (paper.rs, sign_word)
         if open != end
-            || Func::named(&name).is_some()
+            || Func::named(&name).is_some_and(|func| !func.is_part())
             || matches!(
                 name.as_str(),
                 "vec" | "hat" | "dot" | "grad" | "div" | "curl"
@@ -682,7 +714,7 @@ impl Formula {
     /// Purpose: a stored formula has ids for its lines, so what is still a name is pi, e or g
     pub fn settle(mut self) -> Result<Formula, Fault> {
         let mut fault = None;
-        self.keep_letters(&|name| Const::named(name).is_none());
+        self.keep_letters(&|name| matches!(Const::named(name), None | Some(Const::I)));
 
         self.each_ref(&mut |reference| {
             let Ref::Name(parts) = reference else {
@@ -1036,12 +1068,21 @@ fn keep_letters(node: &mut Node, inside: bool, free: &dyn Fn(&str) -> bool) {
                 && let [name] = parts.as_slice()
                 && free(name)
             {
-                *reference = Ref::Local(name.clone());
+                *reference = match Const::named(name) {
+                    Some(Const::I) => Ref::Const(Const::I),
+                    _ => Ref::Local(name.clone()),
+                };
             }
         }
         Node::Number { .. } => {}
         Node::Call(func, args) => {
             let inside = inside || func.is_algebra();
+
+            // solve(i^2 = 4), derive(i^2): i is the letter it is about, being the only one there is
+            if args.len() == 1 && func.is_about_a_letter() && free("i") && only_i(&args[0], free) {
+                scope(&mut args[0], &mut vec!["i".to_owned()]);
+            }
+
             args.iter_mut()
                 .for_each(|arg| keep_letters(arg, inside, free));
         }
@@ -1079,6 +1120,21 @@ fn keep_letters(node: &mut Node, inside: bool, free: &dyn Fn(&str) -> bool) {
             keep_letters(&mut range.to, inside, free);
         }
     }
+}
+
+// Whether i is the one name of a formula that is nobody's
+fn only_i(node: &Node, free: &dyn Fn(&str) -> bool) -> bool {
+    let (mut met, mut others) = (false, false);
+    each_ref(&mut node.clone(), &mut |reference| match reference {
+        Ref::Name(parts) => match parts.as_slice() {
+            [one] if one == "i" => met = true,
+            [one] => others |= free(one),
+            _ => {}
+        },
+        Ref::Local(_) => others = true,
+        _ => {}
+    });
+    met && !others
 }
 
 fn holds_algebra(node: &Node) -> bool {

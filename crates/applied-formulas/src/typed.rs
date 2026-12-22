@@ -94,12 +94,15 @@ const ALIASES: &[(&str, Called)] = &[
     ("arccos", Called::Func(Func::Acos)),
     ("arcsin", Called::Func(Func::Asin)),
     ("arctan", Called::Func(Func::Atan)),
+    ("argument", Called::Func(Func::Arg)),
     ("arrondi", Called::Func(Func::Round)),
     ("arrondi.inf", Called::Func(Func::Floor)),
     ("arrondi.sup", Called::Func(Func::Ceil)),
     ("avg", Called::Func(Func::Average)),
     ("barres", Called::Func(Func::Bars)),
     ("camembert", Called::Func(Func::Pie)),
+    ("conjugate", Called::Func(Func::Conj)),
+    ("conjugue", Called::Func(Func::Conj)),
     ("deriver", Called::Func(Func::Derive)),
     ("derivee", Called::Func(Func::Derive)),
     ("developper", Called::Func(Func::Expand)),
@@ -117,6 +120,7 @@ const ALIASES: &[(&str, Called)] = &[
     ("log10", Called::Func(Func::Log)),
     ("mean", Called::Func(Func::Average)),
     ("mediane", Called::Func(Func::Median)),
+    ("module", Called::Func(Func::Abs)),
     ("moyenne", Called::Func(Func::Average)),
     ("nuage", Called::Func(Func::Scatter)),
     ("nb", Called::Func(Func::Count)),
@@ -532,8 +536,14 @@ impl Reader<'_> {
             return None;
         }
 
-        // "R2(1 + a)", on a page that has a resistor named R2
-        if matches!(found, Called::Func(Func::R2)) && self.knows(std::slice::from_ref(&name)) {
+        // "R2(1 + a)", on a page that has a resistor named R2; "Re(1 + a)", "module(z + 2)", of a line named so
+        let yields = matches!(found, Called::Func(func) if func == Func::R2 || func.is_part())
+            || matches!(
+                plain(&name).as_str(),
+                "module" | "argument" | "conjugate" | "conjugue"
+            );
+
+        if yields && self.knows(std::slice::from_ref(&name)) {
             return None;
         }
 
