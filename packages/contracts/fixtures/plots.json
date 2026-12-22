@@ -12,5 +12,34 @@
       ],
       [[0, 1, 1, 0]]
     ]
+  },
+  {
+    "text": "\ue100\ue100\ue100\ue100\ue100\ue100\ue100\ue100\ue100\ue100\ue108\ue104\ue100\ue100\ue100\ue100\uf0f0\ue10b\ue100\ue100\ue100\ue100\ue122\ue104\ue032\ue036\ue100\ue100\ue100\ue100\uf0f0\ue103Red\ue036\ue100\ue100\ue100\ue100\ue100\ue104Green\ue030\ue035\ue102\ue100\ue500\ue100\ue900\uf0ff\ue030\ue035\ue101\ue10f\ue900\ue900\ue030\ue100\ue100\uf0ff\uf0ff\ue033y = 2x",
+    "x": [0, 3],
+    "y": [-1, 9],
+    "labels": [
+      {
+        "x": 1,
+        "text": "Red"
+      },
+      {
+        "x": 2,
+        "text": "Green"
+      }
+    ],
+    "shapes": [
+      {
+        "kind": "boxes",
+        "color": 0
+      },
+      {
+        "kind": "dots",
+        "color": 15
+      },
+      {
+        "kind": "line",
+        "color": 2
+      }
+    ]
   }
 ]

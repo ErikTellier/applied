@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type ReactElement } from 'react';
 import type { BlockDesk } from '../../board/blocks.js';
 import { trialsOf } from '../../board/block-trials.js';
 import { inputOf } from '../../board/lines.js';
-import { CURVE_COLORS, plotIn } from '../../board/plots.js';
+import { plotIn } from '../../board/plots.js';
 import {
   areaIn,
   pannedView,
@@ -99,6 +99,8 @@ export function PlotEntry({
       return undefined;
     }
 
+    // The board had the keyboard: it is given back, or its keys would do nothing until it is pressed
+    const before = document.activeElement;
     element.focus({ preventScroll: true });
     const onWheel = (event: WheelEvent): void => {
       event.preventDefault();
@@ -119,6 +121,14 @@ export function PlotEntry({
       element.removeEventListener('wheel', onWheel);
       window.removeEventListener('pointerdown', onPress, true);
       now.current.end(true);
+      const { activeElement } = document;
+
+      if (
+        before instanceof HTMLElement &&
+        (activeElement === null || activeElement === document.body)
+      ) {
+        before.focus({ preventScroll: true });
+      }
     };
   }, [desk]);
 
@@ -213,7 +223,7 @@ export function PlotEntry({
             style={{
               left: percent(reading.across),
               bottom: percent(reading.up),
-              background: colourOf(reading.curve),
+              background: hex(reading.color),
             }}
           />
           <output
@@ -254,5 +264,4 @@ export function PlotEntry({
   );
 }
 
-const colourOf = (curve: number): string =>
-  `#${(CURVE_COLORS[curve % CURVE_COLORS.length] ?? 0).toString(16).padStart(6, '0')}`;
+const hex = (color: number): string => `#${color.toString(16).padStart(6, '0')}`;

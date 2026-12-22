@@ -98,14 +98,18 @@ const ALIASES: &[(&str, Called)] = &[
     ("arrondi.inf", Called::Func(Func::Floor)),
     ("arrondi.sup", Called::Func(Func::Ceil)),
     ("avg", Called::Func(Func::Average)),
+    ("barres", Called::Func(Func::Bars)),
+    ("camembert", Called::Func(Func::Pie)),
     ("ent", Called::Func(Func::Floor)),
     ("et", Called::And),
     ("fact", Called::Func(Func::Fact)),
+    ("histogramme", Called::Func(Func::Histogram)),
     ("int", Called::Func(Func::Floor)),
     ("log10", Called::Func(Func::Log)),
     ("mean", Called::Func(Func::Average)),
     ("mediane", Called::Func(Func::Median)),
     ("moyenne", Called::Func(Func::Average)),
+    ("nuage", Called::Func(Func::Scatter)),
     ("nb", Called::Func(Func::Count)),
     ("non", Called::Not),
     ("not", Called::Not),
@@ -323,6 +327,11 @@ impl Reader<'_> {
 
         // "Count (2 + 3)", on a page that has a line named Count
         if open > end && Func::named(&name).is_none() && self.knows(std::slice::from_ref(&name)) {
+            return None;
+        }
+
+        // "R2(1 + a)", on a page that has a resistor named R2
+        if matches!(found, Called::Func(Func::R2)) && self.knows(std::slice::from_ref(&name)) {
             return None;
         }
 

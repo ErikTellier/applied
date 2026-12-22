@@ -51,7 +51,7 @@ const GREEK =
   'α alpha,β beta,γ gamma,δ delta,ε epsilon,ζ zeta,η eta,θ theta,κ kappa,λ lambda,μ mu,ν nu,ξ xi,π pi,ρ rho,σ sigma,' +
   'τ tau,φ phi,χ chi,ψ psi,ω omega,Γ Gamma,Δ Delta,Θ Theta,Λ Lambda,Φ Phi,Ψ Psi,Ω Omega';
 
-/** The tabs of the palette, in order. The plots and the matrices come with the steps that build them. */
+/** The tabs of the palette, in order. The matrices come with the step that builds them. */
 export const TABS: readonly { name: string; shapes: readonly Shape[] }[] = [
   {
     name: 'Basics',
@@ -129,6 +129,26 @@ export const TABS: readonly { name: string; shapes: readonly Shape[] }[] = [
       word('sum', 'Adds them'),
       word('count', 'How many'),
       word('weighted mean', 'Mean by weight: values, then weights', '|; |'),
+      word('corr', 'How two lists go together', '|; |'),
+      word('linfit', 'The line fitted to two lists', '|; |'),
+      word('r2', 'How well a fit follows its values'),
+      word('normal', 'The normal law: its mean, then its standard deviation', '|; |'),
+      word('cdf', 'How likely a value is not over another: a law, then the value', '|; |'),
+      word('inverse', 'The value a share of them is under: a law, then the share', '|; |'),
+      word('sample', 'Values drawn by chance: a law, then how many', '|; |'),
+    ],
+  },
+  {
+    name: 'Plots',
+    shapes: [
+      word('plot', 'The curve of a formula'),
+      word('points', 'Two lists as dots', '|; |'),
+      word('line', 'Two lists as a broken line', '|; |'),
+      word('scatter', 'A cloud and its line', '|; |; fit = linear'),
+      word('bars', 'A bar a value'),
+      word('histogram', 'How many values are in each range'),
+      word('boxplot', 'The median, the middle half and the extremes'),
+      word('pie', 'The shares of a whole'),
     ],
   },
   {

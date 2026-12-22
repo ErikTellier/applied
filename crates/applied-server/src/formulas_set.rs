@@ -6,8 +6,9 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use applied_contracts::plot::{PlotShown, write_plot};
+use applied_contracts::plot::{PlotShown, Shape, write_plot};
 use applied_contracts::set_formula::{SetFormula, SetLetter, SetRule, write_set};
+use applied_formulas::charts::{Kind, Name};
 use applied_formulas::layout::{self, Drawn};
 use applied_formulas::lex::{is_unseen, piece_at};
 use applied_formulas::parse::{Node, Op, Ref, curve_text};
@@ -51,10 +52,10 @@ fn encoded(drawn: &Drawn) -> String {
 
 /// plot_text
 ///
-/// Args:    plot: one calculated; line: a line's name by its id
+/// Args:    plot: one calculated; line: a line's name by its id; comma: whether its numbers have one
 /// Returns: it as a rich text's line holds it, its axes titled "v (m/s)" and "F (N)" when they have a unit. The
 ///          name of a function drawn alone is its axis's; any other curve has its own beside it
-pub fn plot_text(plot: &Plot, line: &dyn Fn(i64) -> String) -> String {
+pub fn plot_text(plot: &Plot, line: &dyn Fn(i64) -> String, comma: bool) -> String {
     let titled = |name: &str, unit: &str| match (name, unit) {
         (name, "") => name.to_owned(),
         ("", unit) => unit.to_owned(),
@@ -65,6 +66,11 @@ pub fn plot_text(plot: &Plot, line: &dyn Fn(i64) -> String) -> String {
         .iter()
         .map(|source| curve_name(source, line))
         .collect();
+    let said = |name: &Name| match name {
+        Name::Source(node) => curve_name(node, line),
+        Name::Words(words) if comma => with_commas(words),
+        Name::Words(words) => words.clone(),
+    };
     let lone = match names.as_mut_slice() {
         [one]
             if one
@@ -81,20 +87,68 @@ pub fn plot_text(plot: &Plot, line: &dyn Fn(i64) -> String) -> String {
     } else {
         &plot.letter
     };
+    let across = plot
+        .titles
+        .0
+        .as_ref()
+        .map_or_else(|| letter.to_owned(), said);
+    let up = plot.titles.1.as_ref().map_or(lone, said);
+    let mut curves = plot.curves.to_vec();
+    let mut shapes: Vec<(Shape, u8)> = (0..curves.len())
+        .map(|nth| (Shape::Line, nth as u8))
+        .collect();
+
+    for piece in plot.pieces.iter() {
+        curves.push(piece.stretches.clone());
+        names.push(piece.name.as_ref().map(said).unwrap_or_default());
+        let shape = match piece.kind {
+            Kind::Line => Shape::Line,
+            Kind::Dots => Shape::Dots,
+            Kind::Boxes => Shape::Boxes,
+            Kind::Slices => Shape::Slices,
+        };
+        shapes.push((shape, piece.color));
+    }
 
     write_plot(&PlotShown {
         x: (plot.x.from, plot.x.to),
         y: (plot.y.from, plot.y.to),
-        x_title: titled(letter, &plot.x.unit),
-        y_title: titled(&lone, &plot.y.unit),
-        curves: plot.curves.to_vec(),
+        x_title: titled(&across, &plot.x.unit),
+        y_title: titled(&up, &plot.y.unit),
+        curves,
         names,
+        shapes,
+        labels: plot
+            .labels
+            .iter()
+            .map(|(at, name)| (*at, said(name).chars().take(NAME_LETTERS).collect()))
+            .collect(),
         marks: plot
             .marks
             .iter()
             .map(|mark| (mark.x, mark.y, mark.curve))
             .collect(),
     })
+}
+
+// The points of the numbers in words made commas, "y = 2,1x"
+fn with_commas(words: &str) -> String {
+    let letters: Vec<char> = words.chars().collect();
+    let digit = |at: Option<usize>| {
+        at.and_then(|at| letters.get(at))
+            .is_some_and(char::is_ascii_digit)
+    };
+    letters
+        .iter()
+        .enumerate()
+        .map(|(at, letter)| {
+            if *letter == '.' && digit(at.checked_sub(1)) && digit(Some(at + 1)) {
+                ','
+            } else {
+                *letter
+            }
+        })
+        .collect()
 }
 
 // The most letters of a curve's name: past them it would hide the curve

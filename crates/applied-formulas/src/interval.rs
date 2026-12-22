@@ -542,7 +542,34 @@ impl<'a> Intervals<'a> {
             | Func::Iqr
             | Func::WeightedMean
             | Func::Values
-            | Func::Plot => {
+            | Func::Plot
+            | Func::Points
+            | Func::Joined
+            | Func::Scatter
+            | Func::Bars
+            | Func::Histogram
+            | Func::Boxplot
+            | Func::Pie
+            | Func::LinFit
+            | Func::PolyFit
+            | Func::ExpFit
+            | Func::LogFit
+            | Func::PowerFit
+            | Func::R2
+            | Func::Corr
+            | Func::Cov
+            | Func::Spearman
+            | Func::Normal
+            | Func::Binomial
+            | Func::Poisson
+            | Func::Uniform
+            | Func::Exponential
+            | Func::Student
+            | Func::ChiSquared
+            | Func::Pdf
+            | Func::Cdf
+            | Func::Inverse
+            | Func::Sample => {
                 return Err(Lost);
             }
             Func::Round | Func::Floor | Func::Ceil if args.len() > 1 => return Err(Lost),

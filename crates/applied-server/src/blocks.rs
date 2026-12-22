@@ -832,7 +832,7 @@ fn shows_plot(connection: &Connection, brick: i64) -> Result<bool, DbError> {
         .optional()?
         .flatten()
         // Read only when it may be one
-        .filter(|formula| formula.contains("plot("))
+        .filter(|formula| Formula::may_plot(formula))
         .is_some_and(|formula| Formula::read(&formula).is_ok_and(|one| one.is_plot())))
 }
 

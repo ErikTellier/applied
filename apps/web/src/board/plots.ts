@@ -2,10 +2,12 @@
 // axes, their numbers and the curves go, in board units from the block's top-left corner. Apart from PixiJS, so it is
 // unit tested without a GPU; board-plots.ts draws the lines, the texts' two painters the numbers.
 import { LINE_NAME, parseLines, PLOT_MARK } from '@applied/contracts/rich-text';
-import { readPlot, type Plot } from '@applied/contracts/plot';
+import { INK, readPlot, type Plot, type PlotShape } from '@applied/contracts/plot';
 
-/** The colours of the curves in their order: blue, orange, green, violet (the plots' own palette). */
-export const CURVE_COLORS = [0x3366d6, 0xe8590c, 0x2f9e5b, 0x7048e8] as const;
+/** The colours of the curves in their order: blue, orange, green, violet (the plots' own palette), then paler. */
+export const CURVE_COLORS = [
+  0x3366d6, 0xe8590c, 0x2f9e5b, 0x7048e8, 0x8fabe8, 0xf3a878, 0x86cba1, 0xb09af1,
+] as const;
 const SQUARE = 0xd5d9df;
 const LIGHT_SQUARE = 0xf0f2f4;
 const AXIS = 0x1d2128;
@@ -25,8 +27,14 @@ const LEAST_SQUARED = 70;
 // How far a number stands from its axis, and from the block's edge
 const GAP = 5;
 
-/** The numbers of a segment of a line: its two ends, its width, and its colour as 0xrrggbb. */
+/**
+ * The numbers of a segment of a line: its two ends, its width, and its colour as 0xrrggbb. A width under zero is a
+ * filled shape: FILLED, a box between its two ends; FILLED_SLICE less a share of a turn, a slice of a disc of that
+ * share, its two ends being its centre, then its radius and where it starts, clockwise from the top, in turns.
+ */
 export const SEGMENT_FLOATS = 6;
+export const FILLED = -0.5;
+export const FILLED_SLICE = -1;
 
 /** Where a plot is in its block: its left and its top from the block's corner, and its sides. */
 export interface PlotArea {
@@ -53,6 +61,35 @@ const DASH_GAP = 5;
 // A mark's dot, and the white ring around it
 const DOT = 7;
 const RING = 11;
+
+// A dot of a cloud: with a ring when there are few of them, smaller when there are many
+const CLOUD_DOT = 6.5;
+const FEW_DOTS = 200;
+// How much of its colour a box is filled with, and the line around it
+const TINT = 0.32;
+const OUTLINE = 1.5;
+// The names around a pie: how far, and the least room for them
+const SLICE_GAP = 8;
+
+const shapeOf = (plot: Plot, curve: number): PlotShape =>
+  plot.shapes?.[curve] ?? { kind: 'line', color: curve };
+
+/** The colour of a curve, as 0xrrggbb. */
+export const colorOf = (plot: Plot, curve: number): number => {
+  const { color } = shapeOf(plot, curve);
+  return color === INK ? AXIS : (CURVE_COLORS[color % CURVE_COLORS.length] ?? AXIS);
+};
+
+/** Whether a plot is a pie, which has no axes: nothing in it is zoomed. */
+export const isPie = (plot: Plot): boolean =>
+  plot.shapes?.some(({ kind }) => kind === 'slices') ?? false;
+
+// A colour on white, as opaque
+function tinted(color: number, share: number): number {
+  const mix = (shift: number): number =>
+    Math.round(255 + (((color >> shift) & 255) - 255) * share) << shift;
+  return mix(16) | mix(8) | mix(0);
+}
 
 // About how wide words are: the painters measure them, this only finds them room
 const widthOf = (text: string): number => text.length * NUMBER_SIZE * 0.56;
@@ -174,6 +211,89 @@ const writesComma = (): boolean => (0.5).toLocaleString().includes(',');
 const zeroIn = ([from, to]: readonly [number, number]): number =>
   Math.min(Math.max(-from / (to - from), 0), 1);
 
+// Named places are no numbers: the axis beside them is at the left
+const uprightAt = (plot: Plot): number => (plot.labels?.length ? 0 : zeroIn(plot.x));
+
+// A pie's disc, with room for its names around
+function discOf(plot: Plot, width: number, height: number): { x: number; y: number; r: number } {
+  const named = Math.min(width, height * 1.4) >= LEAST_NUMBERED;
+  const longest = Math.max(...plot.names.map(widthOf), 0) + SLICE_GAP + 4;
+  const whole = Math.min(width, height) / 2 - 6;
+  const r = named ? Math.min(height / 2 - NUMBER_SIZE - SLICE_GAP - 2, width / 2 - longest) : whole;
+  return { x: width / 2, y: height / 2, r: Math.max(r, whole * 0.45) };
+}
+
+// The names of a pie's slices with their shares, around it, those without room left out
+function sliceNames(plot: Plot, width: number, height: number): PlotMark[] {
+  const { x, y, r } = discOf(plot, width, height);
+  const marks: PlotMark[] = [];
+
+  plot.names.forEach((name, curve) => {
+    const [start = 0, share = 0] = plot.curves[curve]?.[0] ?? [];
+    const turn = (start + share / 2) * 2 * Math.PI;
+    const [across, down] = [Math.sin(turn), -Math.cos(turn)];
+    const percent = share < 0.005 ? '< 1 %' : `${String(Math.round(share * 100))} %`;
+    const anchor = across > 0.2 ? 0 : across < -0.2 ? 1 : 0.5;
+    const text = name === '' ? percent : `${name}: ${percent}`;
+    const mark = {
+      text,
+      x: x + across * (r + SLICE_GAP),
+      y: y + down * (r + SLICE_GAP + (anchor === 0.5 ? NUMBER_SIZE / 2 : 0)),
+      anchor,
+    };
+
+    if (share > 0 && marks.every((other) => !overlap(mark, other))) {
+      marks.push(mark);
+    }
+  });
+
+  return marks;
+}
+
+function overlap(a: PlotMark, b: PlotMark): boolean {
+  const left = ({ text, x, anchor }: PlotMark): number => x - widthOf(text) * anchor;
+  return (
+    Math.abs(a.y - b.y) < NUMBER_SIZE + 2 &&
+    left(a) < left(b) + widthOf(b.text) + 6 &&
+    left(b) < left(a) + widthOf(a.text) + 6
+  );
+}
+
+// The names of the places along x, cut to the room from one to the next
+function placeNames(plot: Plot, width: number, height: number): PlotMark[] {
+  const labels = plot.labels ?? [];
+  const wide = plot.x[1] - plot.x[0];
+  const room = width / wide - 6;
+  const most = Math.max(Math.floor(room / widthOf('n')), 3);
+  const under = height * (1 - zeroIn(plot.y)) + GAP + NUMBER_SIZE / 2;
+  // At the foot when bars go down, or when there is no room under the axis
+  const down = plot.curves.some(
+    (curve, at) =>
+      shapeOf(plot, at).kind === 'boxes' &&
+      curve.some((points) => points.some((y, i) => i % 4 === 1 && y < zeroIn(plot.y) - 1e-3)),
+  );
+  const foot = height - GAP - NUMBER_SIZE / 2;
+  const marks: PlotMark[] = [];
+
+  for (const { x, text } of labels) {
+    const at = ((x - plot.x[0]) / wide) * width;
+    const letters = Array.from(text);
+    const mark = {
+      text: letters.length > most ? `${letters.slice(0, most - 1).join('')}…` : text,
+      x: at,
+      y: down ? foot : Math.min(under, foot),
+      anchor: 0.5,
+    };
+    const last = marks.at(-1);
+
+    if (text !== '' && at > 0 && at < width && !(last && overlap(mark, last))) {
+      marks.push(mark);
+    }
+  }
+
+  return marks;
+}
+
 /**
  * marksOf
  *
@@ -190,11 +310,15 @@ export function marksOf(
     return [];
   }
 
-  const marks: PlotMark[] = [];
+  if (isPie(plot)) {
+    return sliceNames(plot, width, height);
+  }
+
+  const marks: PlotMark[] = placeNames(plot, width, height);
   const titleRoom = plot.xTitle === '' ? 12 : widthOf(plot.xTitle) + 22;
   const half = NUMBER_SIZE / 2;
   const acrossY = height * (1 - zeroIn(plot.y));
-  const upX = width * zeroIn(plot.x);
+  const upX = width * uprightAt(plot);
   // Under the axis, or over it when there is no room under
   const under = acrossY + GAP + half;
   const rowY = under + half > height - 2 ? acrossY - GAP - half : under;
@@ -204,7 +328,7 @@ export function marksOf(
   const x = ticksOf(plot.x[0], plot.x[1], width / ROOM_ACROSS);
   const y = ticksOf(plot.y[0], plot.y[1], height / ROOM_UP);
 
-  for (let i = 0; i < x.count; i++) {
+  for (let i = 0; i < (plot.labels?.length ? 0 : x.count); i++) {
     const value = x.first + i * x.step;
     const at = ((value - plot.x[0]) / (plot.x[1] - plot.x[0])) * width;
 
@@ -343,9 +467,20 @@ function labelsOf(
 
   const room = new Room(width, height);
   room.line(0, height * (1 - zeroIn(plot.y)), width, height * (1 - zeroIn(plot.y)), HIDES_AXIS);
-  room.line(width * zeroIn(plot.x), 0, width * zeroIn(plot.x), height, HIDES_AXIS);
+  room.line(width * uprightAt(plot), 0, width * uprightAt(plot), height, HIDES_AXIS);
 
-  for (const points of plot.curves.flat()) {
+  for (const [curve, points] of plot.curves.flatMap((each, at) =>
+    each.map((points) => [at, points] as const),
+  )) {
+    if (shapeOf(plot, curve).kind === 'dots') {
+      for (let at = 0; at < points.length; at += 2) {
+        const [x, y] = [(points[at] ?? 0) * width, (1 - (points[at + 1] ?? 0)) * height];
+        room.line(x - DOT / 2, y, x + DOT / 2, y, HIDES_CURVE);
+      }
+
+      continue;
+    }
+
     for (let at = 0; at + 3 < points.length; at += 2) {
       room.line(
         (points[at] ?? 0) * width,
@@ -496,7 +631,7 @@ export function segmentsOf(
     out.push(area.x + x0, area.y + y0, area.x + x1, area.y + y1, thick, color);
   };
 
-  if (Math.min(width, height) >= LEAST_SQUARED) {
+  if (Math.min(width, height) >= LEAST_SQUARED && !isPie(plot)) {
     const x = ticksOf(plot.x[0], plot.x[1], width / ROOM_ACROSS);
     const y = ticksOf(plot.y[0], plot.y[1], height / ROOM_UP);
 
@@ -515,7 +650,7 @@ export function segmentsOf(
       };
       const color = light ? LIGHT_SQUARE : SQUARE;
 
-      for (const at of each(x, plot.x, width)) {
+      for (const at of plot.labels?.length ? [] : each(x, plot.x, width)) {
         line(at, 0, at, height, 1, color);
       }
 
@@ -526,7 +661,53 @@ export function segmentsOf(
   }
 
   const across = height * (1 - zeroIn(plot.y));
-  const up = width * zeroIn(plot.x);
+  const up = width * uprightAt(plot);
+
+  if (isPie(plot)) {
+    const { x, y, r } = discOf(plot, width, height);
+    plot.curves.forEach((curve, i) => {
+      const [start = 0, share = 0] = curve[0] ?? [];
+      line(x, y, r, start, FILLED_SLICE - share, colorOf(plot, i));
+      // A slice's radius is no place: the area's corner is not added to it
+      out[out.length - SEGMENT_FLOATS + 2] = r;
+      out[out.length - SEGMENT_FLOATS + 3] = start;
+    });
+
+    // White between two slices
+    for (const [start = 0, share = 0] of plot.curves.map((curve) => curve[0] ?? [])) {
+      if (share > 0 && share < 1) {
+        const turn = start * 2 * Math.PI;
+        line(x, y, x + Math.sin(turn) * r, y - Math.cos(turn) * r, 2, 0xffffff);
+      }
+    }
+
+    return Float32Array.from(out);
+  }
+
+  // The boxes under the axes, each filled then lined
+  plot.curves.forEach((curve, i) => {
+    if (shapeOf(plot, i).kind !== 'boxes') {
+      return;
+    }
+
+    const color = colorOf(plot, i);
+
+    for (const points of curve) {
+      for (let at = 0; at + 3 < points.length; at += 4) {
+        const [left = 0, low = 0, right = 0, high = 0] = points.subarray(at, at + 4);
+        const [x0, x1] = [left * width, right * width];
+        const [y0, y1] = [(1 - high) * height, (1 - low) * height];
+
+        if (y1 - y0 > 0.5) {
+          line(x0, y0, x1, y1, FILLED, tinted(color, TINT));
+          line(x0, y1, x0, y0, OUTLINE, color);
+          line(x0, y0, x1, y0, OUTLINE, color);
+          line(x1, y0, x1, y1, OUTLINE, color);
+          line(x1, y1, x0, y1, OUTLINE, color);
+        }
+      }
+    }
+  });
   line(0, across, width, across, AXIS_WIDTH, AXIS);
   line(up, 0, up, height, AXIS_WIDTH, AXIS);
 
@@ -534,16 +715,34 @@ export function segmentsOf(
   const thick = Math.min(CURVE_WIDTH, Math.max(Math.min(width, height) / 40, 1.25));
 
   plot.curves.forEach((curve, i) => {
-    const color = CURVE_COLORS[i % CURVE_COLORS.length] ?? AXIS;
+    const { kind } = shapeOf(plot, i);
+    const color = colorOf(plot, i);
 
-    for (const points of curve) {
+    if (kind === 'dots') {
+      const few = curve.reduce((sum, points) => sum + points.length / 2, 0) <= FEW_DOTS;
+      const size = Math.min(Math.max(Math.min(width, height) / 30, 2), few ? CLOUD_DOT : 4);
+
+      for (const points of curve) {
+        for (let at = 0; at + 1 < points.length; at += 2) {
+          const [x, y] = [(points[at] ?? 0) * width, (1 - (points[at + 1] ?? 0)) * height];
+
+          if (few) {
+            line(x, y, x, y, size + 2, 0xffffff);
+          }
+
+          line(x, y, x, y, size, color);
+        }
+      }
+    }
+
+    for (const points of kind === 'line' ? curve : []) {
       for (let at = 0; at + 3 < points.length; at += 2) {
         line(
           (points[at] ?? 0) * width,
           (1 - (points[at + 1] ?? 0)) * height,
           (points[at + 2] ?? 0) * width,
           (1 - (points[at + 3] ?? 0)) * height,
-          thick,
+          shapeOf(plot, i).color === INK ? Math.min(thick, 2) : thick,
           color,
         );
       }
@@ -558,7 +757,7 @@ export function segmentsOf(
     : []) {
     if (curve !== undefined) {
       const start = left + x - DASH - DASH_GAP;
-      const color = CURVE_COLORS[curve % CURVE_COLORS.length] ?? AXIS;
+      const color = colorOf(plot, curve);
       line(start + 1.5, top + y, start + DASH - 1.5, top + y, 3, color);
     }
   }
@@ -567,9 +766,9 @@ export function segmentsOf(
 
   for (const mark of plot.marks) {
     const [x, y] = dotOf(plot, mark, width, height);
-    const color = mark.curve === undefined ? AXIS : CURVE_COLORS[mark.curve % CURVE_COLORS.length];
+    const color = mark.curve === undefined ? AXIS : colorOf(plot, mark.curve);
     line(x, y, x, y, RING * small, 0xffffff);
-    line(x, y, x, y, DOT * small, color ?? AXIS);
+    line(x, y, x, y, DOT * small, color);
   }
 
   return Float32Array.from(out);

@@ -7,6 +7,7 @@
 use std::sync::Arc;
 
 use crate::fault::Fault;
+use crate::laws::Law;
 use crate::parse::Node;
 use crate::plot::Plot;
 use crate::unit::{Dims, Held, PLAIN, Unit, natural};
@@ -190,7 +191,47 @@ pub enum Value {
     Test(Test),
     List(List),
     Function(Function),
-    Plot(Plot),
+    Plot(Box<Plot>),
+    Law(Box<Chance>),
+}
+
+/// Chance
+///
+/// Usage:  a law of chance, its numbers in the SI's, and one of what it gives, for its unit.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Chance {
+    pub law: Law,
+    pub one: Quantity,
+}
+
+impl Chance {
+    /// What it gives, for a number in the SI's.
+    pub fn of(&self, value: f64) -> Quantity {
+        Quantity {
+            value,
+            ..self.one.clone()
+        }
+    }
+
+    // "Normal law (12 s, 0.5 s)"
+    fn words(&self) -> String {
+        let own = |value: f64| self.of(value).shown(None).text();
+        let given = match self.law {
+            Law::Normal(mean, spread) => {
+                let apart = Quantity {
+                    value: spread,
+                    hint: self.one.hint.clone().filter(|hint| !hint.has_offset()),
+                    ..self.one.clone()
+                };
+                format!("{}, {}", own(mean), apart.shown(None).text())
+            }
+            Law::Uniform(from, to) => format!("{}, {}", own(from), own(to)),
+            Law::Exponential(rate) => format!("mean {}", own(1.0 / rate)),
+            Law::Binomial(tries, share) => format!("{}, {}", figures(tries), figures(share)),
+            Law::Poisson(of) | Law::Student(of) | Law::Chi2(of) => figures(of),
+        };
+        format!("{} ({given})", self.law.name())
+    }
 }
 
 /// Shown
@@ -342,6 +383,7 @@ impl Value {
                 }
             }
             Value::Plot(_) => "Plot".to_owned(),
+            Value::Law(chance) => chance.words(),
             Value::Test(Test { holds, over: None }) => {
                 (if *holds { "True" } else { "False" }).to_owned()
             }

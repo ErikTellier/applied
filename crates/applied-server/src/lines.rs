@@ -560,7 +560,9 @@ impl Engine {
             .iter()
             .filter(|row| {
                 row.5.as_deref().is_some_and(|stored| {
-                    (stored.contains("->") || stored.trim_end().ends_with(['\'', '′', '″']))
+                    (stored.contains("->")
+                        || Formula::may_give_function(stored)
+                        || stored.trim_end().ends_with(['\'', '′', '″']))
                         && (lambda_head(stored)
                             || Formula::read(stored).is_ok_and(|formula| formula.is_function()))
                 })
@@ -823,7 +825,7 @@ impl Engine {
                     .stored
                     .as_deref()
                     // Read only when it may be one: every block changed is asked
-                    .filter(|stored| stored.contains("plot("))
+                    .filter(|stored| Formula::may_plot(stored))
                     .is_some_and(|stored| Formula::read(stored).is_ok_and(|one| one.is_plot()))
         })
     }
@@ -978,15 +980,20 @@ impl Engine {
                     }
                     Worth::Plot(plot) => {
                         value["view"] = json!(plot.view.ends());
-                        value["plot"] = json!(crate::formulas_set::plot_text(plot, &|id| {
-                            let title = self.title(id);
-                            if title.is_empty() {
-                                self.name(id)
-                            } else {
-                                title
-                            }
-                        }));
+                        value["plot"] = json!(crate::formulas_set::plot_text(
+                            plot,
+                            &|id| {
+                                let title = self.title(id);
+                                if title.is_empty() {
+                                    self.name(id)
+                                } else {
+                                    title
+                                }
+                            },
+                            self.comma
+                        ));
                     }
+                    Worth::Law(_) => {}
                     Worth::Function(function) => {
                         value["function"] = json!({
                             "letters": function.letters.to_vec(),

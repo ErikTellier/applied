@@ -1,7 +1,14 @@
 // The curve of a formula as it is typed (docs/specs/plots-and-algebra.md, item 6), under its field: the same squares,
 // axes, curves and words as the block will show (plots.ts), drawn in SVG, small.
 import { memo, useMemo, type ReactElement } from 'react';
-import { marksOf, NUMBER_SIZE, plotIn, SEGMENT_FLOATS, segmentsOf } from '../../board/plots.js';
+import {
+  FILLED_SLICE,
+  marksOf,
+  NUMBER_SIZE,
+  plotIn,
+  SEGMENT_FLOATS,
+  segmentsOf,
+} from '../../board/plots.js';
 import { PLOT_MARK } from '@applied/contracts/rich-text';
 
 const WIDTH = 236;
@@ -36,7 +43,11 @@ export const PlotPreview = memo(function PlotPreview({
       viewBox={`0 0 ${String(WIDTH)} ${String(HEIGHT)}`}
     >
       {drawn.paths.map(({ d, width, color }, at) => (
-        <path key={at} d={d} stroke={color} strokeWidth={width} />
+        <path
+          key={at}
+          d={d}
+          {...(width < 0 ? { fill: color, stroke: 'none' } : { stroke: color, strokeWidth: width })}
+        />
       ))}
       {drawn.marks.map(({ text, x, y, anchor }, at) => (
         <text
@@ -54,6 +65,22 @@ export const PlotPreview = memo(function PlotPreview({
   );
 });
 
+// A slice of a disc: its centre, its radius, where it starts and its share, in turns clockwise from the top. A whole
+// disc is two halves, as an arc cannot end where it starts
+function sliceOf(x: number, y: number, r: number, start: number, share: number): string {
+  if (share > 0.999) {
+    return sliceOf(x, y, r, start, 0.5) + sliceOf(x, y, r, start + 0.5, 0.5);
+  }
+
+  const at = (turn: number): string => {
+    const angle = turn * 2 * Math.PI;
+    return `${(x + Math.sin(angle) * r).toFixed(1)} ${(y - Math.cos(angle) * r).toFixed(1)}`;
+  };
+  const size = r.toFixed(1);
+  const large = share > 0.5 ? '1' : '0';
+  return `M${x.toFixed(1)} ${y.toFixed(1)}L${at(start)}A${size} ${size} 0 ${large} 1 ${at(start + share)}Z`;
+}
+
 // The segments as few paths, those of one ink and one width that follow one another together
 function pathsOf(
   plot: Parameters<typeof segmentsOf>[0],
@@ -68,7 +95,12 @@ function pathsOf(
     );
     const color = `#${ink.toString(16).padStart(6, '0')}`;
     const last = paths.at(-1);
-    const d = `M${x0.toFixed(1)} ${y0.toFixed(1)}L${x1.toFixed(1)} ${y1.toFixed(1)}`;
+    const d =
+      width <= FILLED_SLICE
+        ? sliceOf(x0, y0, x1, y1, FILLED_SLICE - width)
+        : width < 0
+          ? `M${x0.toFixed(1)} ${y0.toFixed(1)}H${x1.toFixed(1)}V${y1.toFixed(1)}H${x0.toFixed(1)}Z`
+          : `M${x0.toFixed(1)} ${y0.toFixed(1)}L${x1.toFixed(1)} ${y1.toFixed(1)}`;
 
     if (last?.color === color && last.width === width) {
       last.d += d;

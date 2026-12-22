@@ -7,6 +7,7 @@
 // It is pure: no file, no network, no clock, and every calculation has a budget. A formula typed by
 // anyone can neither hang the server nor reach past its own numbers.
 
+pub mod charts;
 pub mod doubt;
 pub mod eval;
 pub mod fault;
@@ -14,6 +15,7 @@ pub mod find;
 mod font;
 pub mod ids;
 mod interval;
+pub mod laws;
 pub mod layout;
 pub mod lex;
 pub mod names;

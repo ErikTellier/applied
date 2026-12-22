@@ -69,6 +69,15 @@ void main() {
   vec2 way = size > 0.0 ? along / size : vec2(1.0, 0.0);
   vec2 at = mix(aEnds.xy - way * reach, aEnds.zw + way * reach, aPosition.x)
     + vec2(-way.y, way.x) * (aPosition.y * 2.0 - 1.0) * reach;
+  // A filled shape (plots.ts): a box between its ends, or a slice around its centre
+  if (aInk.x < 0.0) {
+    float past = 1.0 / scale;
+    vec4 around = aInk.x > -1.0
+      ? vec4(aEnds.xy - past, aEnds.zw + past)
+      : vec4(aEnds.xy - aEnds.z - past, aEnds.xy + aEnds.z + past);
+    at = mix(around.xy, around.zw, aPosition);
+  }
+
   vec2 offset = at - uBox.zw;
   float turn = uPlace.x * 6.28318531;
   float c = cos(turn);
@@ -77,7 +86,7 @@ void main() {
   gl_Position = vec4((uProjectionMatrix * model * vec3(corner, 1.0)).xy, effectDepth(uPlace.y), 1.0);
   vAt = at;
   vEnds = aEnds;
-  vHalf = aInk.x * 0.5;
+  vHalf = aInk.x < 0.0 ? aInk.x : aInk.x * 0.5;
   vScale = scale;
   // White is the last whole number a float holds: half more would be another colour
   int ink = int(round(aInk.y));
@@ -106,6 +115,20 @@ void main() {
   // A line thinner than a pixel is drawn a pixel wide, and paler
   float wide = max(vHalf, 0.5 / vScale);
   float body = clamp(0.5 - (d - wide) * vScale, 0.0, 1.0) * min(vHalf / wide, 1.0);
+
+  if (vHalf <= -1.0) {
+    // How far past its two sides, along the circle, then past the circle
+    vec2 from = vAt - vEnds.xy;
+    float sweep = -1.0 - vHalf;
+    float turn = fract(atan(from.x, -from.y) / 6.28318531 - vEnds.w);
+    float past = turn < sweep ? -min(turn, sweep - turn) : min(turn - sweep, 1.0 - turn);
+    float side = sweep > 0.9999 ? -1e6 : past * 6.28318531 * length(from);
+    body = clamp(0.5 - max(side, length(from) - vEnds.z) * vScale, 0.0, 1.0);
+  } else if (vHalf < 0.0) {
+    vec2 out_ = max(vEnds.xy - vAt, vAt - vEnds.zw);
+    body = clamp(0.5 - max(out_.x, out_.y) * vScale, 0.0, 1.0);
+  }
+
   vec2 half_ = uArea.zw * 0.5;
   // The top corners under a title are square
   float radius = vAt.y < uArea.y + half_.y ? uPlace.w : uPlace.z;

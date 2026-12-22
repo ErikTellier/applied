@@ -64,3 +64,23 @@ it('a plot is over its room, turned or not, and not over its title', () => {
   expect(overPlot({ ...fields, text, angle: 0.25 }, 110, 50)).toBe(false);
   expect(overPlot({ ...fields, text: '\u{E005}Title' }, 200, 2)).toBeTypeOf('boolean');
 });
+
+it('reads a bar by its name, and a dot by its place', () => {
+  const own = { ...PLOT, x: [0, 4] as const, y: [0, 10] as const, names: [''], marks: [] };
+  const bars: Plot = {
+    ...own,
+    curves: [[Float32Array.of(0.125, 0, 0.375, 0.5)]],
+    shapes: [{ kind: 'boxes', color: 0 }],
+    labels: [{ x: 1, text: 'Red' }],
+  };
+  expect(readingAt(bars, 0.2, 0.9, false)).toMatchObject({ text: 'Red ; 5', across: 0.25 });
+  expect(readingAt(bars, 0.6, 0.2, false)).toBeUndefined();
+  expect(readingAt({ ...bars, labels: [] }, 0.2, 0.9, false)?.text).toBe('0.5 – 1.5 ; 5');
+  const cloud: Plot = {
+    ...own,
+    curves: [[Float32Array.of(0.5, 0.5)]],
+    shapes: [{ kind: 'dots', color: 0 }],
+  };
+  expect(readingAt(cloud, 0.51, 0.52, false)?.text).toBe('2 ; 5');
+  expect(readingAt(cloud, 0.6, 0.5, false)).toBeUndefined();
+});

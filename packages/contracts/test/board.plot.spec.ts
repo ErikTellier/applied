@@ -4,9 +4,9 @@ import { describe, expect, it } from 'vitest';
 import { readPlot } from '../src/board.plot.js';
 import { LINE_PLOT, parseLines, writeLines } from '../src/board.rich-text.js';
 
-const [fixture] = JSON.parse(
+const [fixture, drawn] = JSON.parse(
   readFileSync(new URL('../fixtures/plots.json', import.meta.url), 'utf8'),
-) as [{ text: string; x: number[]; y: number[]; curves: number[][][] }];
+) as [{ text: string; x: number[]; y: number[]; curves: number[][][] }, { text: string }];
 
 describe('readPlot', () => {
   it('reads the axes, the units and each stretch', () => {
@@ -25,6 +25,15 @@ describe('readPlot', () => {
         });
       });
     });
+  });
+
+  it('reads how each curve is drawn, and the places named', () => {
+    const { text, ...said } = drawn;
+    const plot = readPlot(text);
+    expect(plot).toMatchObject(said);
+    expect(plot?.names).toEqual(['', '', 'y = 2x']);
+    // A dot alone is kept, a line of one point is not
+    expect(plot?.curves.map((curve) => curve[0]?.length)).toEqual([4, 2, 4]);
   });
 
   it('refuses what is no plot', () => {

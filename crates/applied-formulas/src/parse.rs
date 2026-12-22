@@ -11,6 +11,7 @@ use std::cell::RefCell;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
+use crate::charts::Fitted;
 use crate::fault::{BAR_OPEN, ENDS_SOON, Fault, MAX_BRACKETS, MAX_CHARS};
 pub use crate::lex::Cmp;
 use crate::lex::{Token, is_unseen, token};
@@ -104,6 +105,42 @@ pub enum Func {
     Values,
     /// plot(sin(x), x = 0..6): each curve a function, then the range when there is one, a Node::Span.
     Plot,
+    /// Drawn of lists (charts.rs), alone or in a plot: points(xs, ys), line(xs, ys).
+    Points,
+    Joined,
+    /// scatter(xs, ys, fit = linear): the fit is a Ref::Local, its word.
+    Scatter,
+    /// bars(labels, values): the labels written in a list are Ref::Local, their words.
+    Bars,
+    Histogram,
+    Boxplot,
+    Pie,
+    /// The curves fitted to a cloud, functions: linfit(xs, ys).
+    LinFit,
+    PolyFit,
+    ExpFit,
+    LogFit,
+    PowerFit,
+    /// r2(fit): the share of the spread of y a fit follows.
+    R2,
+    Corr,
+    Cov,
+    Spearman,
+    /// The laws of chance (laws.rs): normal(0, 1).
+    Normal,
+    Binomial,
+    Poisson,
+    Uniform,
+    Exponential,
+    Student,
+    ChiSquared,
+    /// pdf(law), a function; pdf(law, x), a number; the same for cdf.
+    Pdf,
+    Cdf,
+    /// inverse(law, 0.975)
+    Inverse,
+    /// sample(law, 100), its values following from its line, or from a seed: sample(law, 100, 2).
+    Sample,
 }
 
 // Each function's name and how many values it takes, at least and at most
@@ -145,6 +182,33 @@ const FUNCS: &[(&str, Func, usize, usize)] = &[
     ("iqr", Func::Iqr, 1, usize::MAX),
     ("weighted mean", Func::WeightedMean, 2, 2),
     ("values", Func::Values, 1, usize::MAX),
+    ("points", Func::Points, 1, 2),
+    ("line", Func::Joined, 1, 2),
+    ("scatter", Func::Scatter, 2, 3),
+    ("bars", Func::Bars, 1, usize::MAX),
+    ("histogram", Func::Histogram, 1, 2),
+    ("boxplot", Func::Boxplot, 1, usize::MAX),
+    ("pie", Func::Pie, 1, usize::MAX),
+    ("linfit", Func::LinFit, 2, 2),
+    ("polyfit", Func::PolyFit, 3, 3),
+    ("expfit", Func::ExpFit, 2, 2),
+    ("logfit", Func::LogFit, 2, 2),
+    ("powerfit", Func::PowerFit, 2, 2),
+    ("r2", Func::R2, 1, 1),
+    ("corr", Func::Corr, 2, 2),
+    ("cov", Func::Cov, 2, 2),
+    ("spearman", Func::Spearman, 2, 2),
+    ("normal", Func::Normal, 2, 2),
+    ("binomial", Func::Binomial, 2, 2),
+    ("poisson", Func::Poisson, 1, 1),
+    ("uniform", Func::Uniform, 2, 2),
+    ("exponential", Func::Exponential, 1, 1),
+    ("student", Func::Student, 1, 1),
+    ("chi2", Func::ChiSquared, 1, 1),
+    ("pdf", Func::Pdf, 1, 2),
+    ("cdf", Func::Cdf, 1, 2),
+    ("inverse", Func::Inverse, 2, 2),
+    ("sample", Func::Sample, 2, 3),
 ];
 
 impl Func {
@@ -159,6 +223,42 @@ impl Func {
             .iter()
             .find(|(written, _, _, _)| *written == name)
             .map(|(_, func, _, _)| *func)
+    }
+
+    /// Whether it draws lists: points, bars, a pie…
+    pub fn draws_lists(self) -> bool {
+        matches!(
+            self,
+            Func::Points
+                | Func::Joined
+                | Func::Scatter
+                | Func::Bars
+                | Func::Histogram
+                | Func::Boxplot
+                | Func::Pie
+        )
+    }
+
+    /// Whether it gives a law of chance.
+    pub fn is_law(self) -> bool {
+        matches!(
+            self,
+            Func::Normal
+                | Func::Binomial
+                | Func::Poisson
+                | Func::Uniform
+                | Func::Exponential
+                | Func::Student
+                | Func::ChiSquared
+        )
+    }
+
+    /// Whether it gives a curve fitted to a cloud, a function.
+    pub fn fits(self) -> bool {
+        matches!(
+            self,
+            Func::LinFit | Func::PolyFit | Func::ExpFit | Func::LogFit | Func::PowerFit
+        )
     }
 
     /// Its name, as it is written.
@@ -362,12 +462,39 @@ impl Formula {
 
     /// Whether it is a function, "x -> x^2" or the derivative of one, "f'", and not a value.
     pub fn is_function(&self) -> bool {
-        self.over.is_none() && matches!(self.root, Node::Lambda { .. } | Node::Prime(..))
+        self.over.is_none()
+            && match &self.root {
+                Node::Lambda { .. } | Node::Prime(..) => true,
+                Node::Call(func, args) => func.fits() || of_a_law(*func, args),
+                _ => false,
+            }
     }
 
     /// Whether it draws a plot, once all it reads is known.
     pub fn is_plot(&self) -> bool {
-        self.over.is_none() && matches!(self.root, Node::Call(Func::Plot, _))
+        self.over.is_none()
+            && matches!(self.root, Node::Call(func, _) if func == Func::Plot || func.draws_lists())
+    }
+
+    /// may_plot
+    ///
+    /// Args:    text: a formula as it is stored
+    /// Returns: false when it surely draws nothing: told without reading it, as it is asked of every block changed
+    pub fn may_plot(text: &str) -> bool {
+        FUNCS
+            .iter()
+            .filter(|(_, func, _, _)| *func == Func::Plot || func.draws_lists())
+            .any(|(name, _, _, _)| text.contains(name))
+    }
+
+    /// may_give_function
+    ///
+    /// Args:    text: a formula as it is stored
+    /// Returns: false when it surely is no function that a function of the engine gives, told without reading it
+    pub fn may_give_function(text: &str) -> bool {
+        ["fit(", "pdf(", "cdf("]
+            .iter()
+            .any(|name| text.contains(name))
     }
 
     /// Whether it ends in true or false, and so is a test.
@@ -1723,6 +1850,11 @@ impl Reader<'_> {
                     break;
                 }
 
+                if what == Called::Func(Func::Scatter) && args.len() == 2 {
+                    args.push(self.fit()?);
+                    break;
+                }
+
                 args.push(self.test()?);
 
                 match self.peek() {
@@ -1788,7 +1920,61 @@ impl Reader<'_> {
             return Err(unreadable(&format!("{name} takes {takes}"), start, self.at));
         }
 
-        Ok(Node::Call(func, args))
+        // bars([Red, Green], [3, 5]): the labels are words, whatever lines have these names
+        if matches!(func, Func::Bars | Func::Pie)
+            && let [Node::List { items, unit: None }, _] = args.as_mut_slice()
+        {
+            for item in items {
+                if let Node::Ref(reference) = item
+                    && let Ref::Name(parts) = reference
+                {
+                    *reference = Ref::Local(parts.join("."));
+                }
+            }
+        }
+
+        let made = Node::Call(func, args);
+        // linfit(Load, Stretch)(500 N): a fit is a function, called at once
+        let gives = matches!(&made, Node::Call(func, args) if func.fits() || of_a_law(*func, args));
+        if gives {
+            self.applied(made, true)
+        } else {
+            Ok(made)
+        }
+    }
+
+    // What a scatter is fitted with: "fit = linear", "fit = poly(3)"
+    fn fit(&mut self) -> Result<Node, Fault> {
+        let how = |start: usize, end: usize| unreadable(FIT, start, end);
+
+        match (self.bump(), self.bump()) {
+            ((Token::Word(word), _, _), (Token::Cmp(Cmp::Eq), _, _)) if word == "fit" => {}
+            ((_, start, _), (_, _, end)) => return Err(how(start, end)),
+        }
+
+        let (Token::Word(mut word), start, mut end) = self.bump() else {
+            return Err(how(self.at, self.at));
+        };
+
+        if word == "poly" {
+            match (self.bump(), self.bump(), self.bump()) {
+                (
+                    (Token::Sign('('), _, _),
+                    (Token::Number { value, .. }, _, _),
+                    (Token::Sign(')'), _, last),
+                ) => {
+                    word = format!("poly({value})");
+                    end = last;
+                }
+                _ => return Err(how(start, self.at)),
+            }
+        }
+
+        if Fitted::named(&word).is_none() {
+            return Err(how(start, end));
+        }
+
+        Ok(Node::Ref(Ref::Local(word)))
     }
 
     // Whether "k =" comes next, and so a range
@@ -1825,6 +2011,14 @@ impl Reader<'_> {
     }
 }
 
+// Whether a call gives a law's density or its shares as a function: pdf(normal(0, 1))
+fn of_a_law(func: Func, args: &[Node]) -> bool {
+    matches!(func, Func::Pdf | Func::Cdf) && args.len() == 1
+}
+
+// How a fit is asked of a scatter
+const FIT: &str = "A fit is written fit = linear, poly(2) to poly(6), exp, log or power";
+
 // The letter of a plot whose range is left out
 const PLOT_LETTER: &str = "x";
 
@@ -1842,6 +2036,11 @@ fn plotted(mut args: Vec<Node>, range: Option<Box<Range>>) -> Node {
             && Marked::named(word).is_some()
         {
             *reference = Ref::Local(word.clone());
+            continue;
+        }
+
+        // points(xs, ys) reads lists, and pdf(law) is a function, whatever its letters
+        if matches!(arg, Node::Call(func, args) if func.draws_lists() || of_a_law(*func, args)) {
             continue;
         }
 
@@ -2082,7 +2281,12 @@ fn write(node: &Node, out: &mut String, spelling: &Writing<'_, '_>) {
                     out.push_str(spelling.between());
                 }
 
-                write(arg, out, spelling);
+                match arg {
+                    Node::Ref(Ref::Local(fit)) if *func == Func::Scatter => {
+                        let _ = write!(out, "fit = {fit}");
+                    }
+                    arg => write(arg, out, spelling),
+                }
             }
 
             out.push(')');

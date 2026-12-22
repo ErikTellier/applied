@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { Plot } from '@applied/contracts/plot';
 import {
   CURVE_COLORS,
+  FILLED,
   marksOf,
   plotAreaOf,
   plotIn,
@@ -170,5 +171,83 @@ describe("a block's plot", () => {
     expect(layout.rows?.map((row) => row.text)).toEqual(['Wave', '']);
     expect(layout.blockHeight).toBeCloseTo(220);
     expect(layout.rows?.[1]?.marks?.length).toBeGreaterThan(4);
+  });
+});
+
+// What is drawn of lists: how the server says it, in shares of the view
+const stats = (own: Partial<Plot>): Plot => ({
+  x: [0, 4],
+  y: [0, 10],
+  xTitle: '',
+  yTitle: '',
+  curves: [],
+  names: own.curves?.map(() => '') ?? [],
+  marks: [],
+  ...own,
+});
+const rowsOf = (plot: Plot): number[][] => {
+  const segments = segmentsOf(plot, { x: 10, y: 20, width: 300, height: 200 });
+  return Array.from({ length: segments.length / SEGMENT_FLOATS }, (_, i) => [
+    ...segments.subarray(i * SEGMENT_FLOATS, (i + 1) * SEGMENT_FLOATS),
+  ]);
+};
+
+describe('what is drawn of lists', () => {
+  const bars = stats({
+    curves: [[Float32Array.of(0.25, 0, 0.5, 0.5)]],
+    shapes: [{ kind: 'boxes', color: 0 }],
+    labels: [
+      { x: 1.5, text: 'Red' },
+      { x: 3, text: 'A very long name for so small a bar' },
+    ],
+  });
+
+  it('fills a box, lines it, and names its place instead of numbering it', () => {
+    const rows = rowsOf(bars);
+    expect(rows.filter(([, , , , width = 0]) => width < 0)).toEqual([
+      [85, 120, 160, 220, FILLED, expect.any(Number)],
+    ]);
+    expect(rows.filter((row) => row[5] === CURVE_COLORS[0])).toHaveLength(4);
+    const marks = marksOf(bars, 300, 200, false);
+    expect(marks.slice(0, 2).map(({ text }) => text)).toEqual(['Red', 'A very lon…']);
+    expect(marks.map(({ text }) => text)).not.toContain('1');
+  });
+
+  it('draws a dot alone, in the ink when it is no data', () => {
+    const cloud = stats({
+      curves: [[Float32Array.of(0.5, 0.5)]],
+      shapes: [{ kind: 'dots', color: 15 }],
+    });
+    expect(rowsOf(cloud).at(-1)?.slice(0, 4)).toEqual([160, 120, 160, 120]);
+    expect(rowsOf(cloud).at(-1)?.[5]).toBe(0x1d2128);
+  });
+
+  it('draws a pie without axes, its names around it with their shares', () => {
+    const pie = stats({
+      curves: [[Float32Array.of(0, 0.75)], [Float32Array.of(0.75, 0.25)]],
+      names: ['Rent', 'Food'],
+      shapes: [
+        { kind: 'slices', color: 0 },
+        { kind: 'slices', color: 1 },
+      ],
+    });
+    const rows = rowsOf(pie);
+    expect(rows.slice(0, 2).map((row) => row[4])).toEqual([-1.75, -1.25]);
+    expect(rows[0]?.slice(0, 2)).toEqual([160, 120]);
+    // Two slices, and the white between them
+    expect(rows).toHaveLength(4);
+    expect(marksOf(pie, 300, 200).map(({ text }) => text)).toEqual(['Rent: 75 %', 'Food: 25 %']);
+  });
+
+  it('says a slice too thin for a percent', () => {
+    const thin = stats({
+      curves: [[Float32Array.of(0, 0.999)], [Float32Array.of(0.999, 0.001)]],
+      names: ['Most', 'Rest'],
+      shapes: [
+        { kind: 'slices', color: 0 },
+        { kind: 'slices', color: 1 },
+      ],
+    });
+    expect(marksOf(thin, 300, 200).map(({ text }) => text)).toEqual(['Most: 100 %', 'Rest: < 1 %']);
   });
 });

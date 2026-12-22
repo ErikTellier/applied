@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use crate::charts::{Name, Piece};
 use crate::parse::Node;
 
 /// The points taken at first, evenly: enough that a wave's every turn is met.
@@ -17,8 +18,8 @@ const BEND: f64 = 1.0 / 2_000.0;
 const BREAK: f64 = 0.02;
 /// How far from a curve its line may be once its needless points are gone, as a share of the view.
 const NEAR: f64 = 1.0 / 3_000.0;
-/// The most points a plot keeps.
-const MOST_POINTS: usize = 2_000;
+/// The most points a plot keeps, all its curves together.
+pub(crate) const MOST_POINTS: usize = 2_000;
 /// The room over and under the curves, as a share of their height.
 const ROOM: f64 = 0.08;
 
@@ -49,6 +50,12 @@ pub struct Plot {
     pub sources: Arc<[Node]>,
     pub letter: String,
     pub marks: Arc<[Mark]>,
+    /// What is drawn of lists, after the curves, its points as shares of the view (charts.rs).
+    pub pieces: Arc<[Piece]>,
+    /// The places named along x, in its axis's numbers: they take the place of its numbers.
+    pub labels: Arc<[(f64, Name)]>,
+    /// What x and y are, when a list says it.
+    pub titles: (Option<Name>, Option<Name>),
 }
 
 /// View
@@ -165,11 +172,12 @@ pub fn height(curves: &[Samples]) -> Option<(f64, f64)> {
 
 /// curve
 ///
-/// Args:    first: its first samples; view: the bottom and the top; value: the function
+/// Args:    first: its first samples; view: the bottom and the top; most: the points it may have; value: the function
 /// Returns: its stretches within the view
 pub fn curve(
     first: &Samples,
     (bottom, top): (f64, f64),
+    most: usize,
     value: &mut dyn FnMut(f64) -> Option<f64>,
 ) -> Vec<Stretch> {
     let (Some(&(from, _)), Some(&(to, _))) = (first.first(), first.last()) else {
@@ -208,16 +216,16 @@ pub fn curve(
 
         let points: usize = lines.iter().map(Vec::len).sum();
 
-        if points <= MOST_POINTS {
+        if points <= most {
             return lines;
         }
 
         // A wave too tight to be seen: a point in so many, a band of ink all the same
         if near > 0.1 {
-            let each = points.div_ceil(MOST_POINTS - 2 * lines.len().min(MOST_POINTS / 4)) + 1;
+            let each = points.div_ceil(most - 2 * lines.len().min(most / 4)) + 1;
             return lines
                 .into_iter()
-                .take(MOST_POINTS / 4)
+                .take(most / 4)
                 .map(|line| {
                     let end = line.last().copied();
                     line.into_iter().step_by(each).chain(end).collect()
@@ -489,7 +497,7 @@ impl Finder<'_> {
 }
 
 // The parts of a line between the view's bottom and top, each cut where it crosses them
-fn within(line: &[(f64, f64)]) -> Vec<Stretch> {
+pub(crate) fn within(line: &[(f64, f64)]) -> Vec<Stretch> {
     let mut parts = Vec::new();
     let mut part: Stretch = Vec::new();
 
@@ -538,7 +546,7 @@ fn within(line: &[(f64, f64)]) -> Vec<Stretch> {
 }
 
 // A line without the points it does without: those left are within `near` of it (Douglas and Peucker's)
-fn thinned(line: &[(f64, f64)], near: f64) -> Stretch {
+pub(crate) fn thinned(line: &[(f64, f64)], near: f64) -> Stretch {
     let mut kept = vec![false; line.len()];
     let mut parts = vec![(0, line.len() - 1)];
     kept[0] = true;
@@ -578,7 +586,7 @@ mod tests {
         let mut value = |x: f64| Some(f(x)).filter(|y| y.is_finite());
         let first: Samples = first_places(from, to).map(|x| (x, value(x))).collect();
         let view = height(std::slice::from_ref(&first)).unwrap();
-        (curve(&first, view, &mut value), view)
+        (curve(&first, view, MOST_POINTS, &mut value), view)
     }
 
     #[test]

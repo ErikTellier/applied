@@ -323,7 +323,7 @@ test('the palette puts a shape at the caret, its boxes filled in turn, and remem
   const palette = page.getByRole('toolbar', { name: 'Shapes of a formula' });
   const tile = (name: string) => palette.getByRole('button', { name, exact: true });
   // Folded at first: its tabs alone
-  await expect(palette.getByRole('button')).toHaveCount(4);
+  await expect(palette.getByRole('button')).toHaveCount(5);
   await tile('Calculus').click();
   await expect(tile('Sum, with its bounds').locator('svg')).toBeVisible();
   await tile('Sum, with its bounds').click();
@@ -354,7 +354,7 @@ test('the palette puts a shape at the caret, its boxes filled in turn, and remem
   await page.keyboard.press('=');
   await expect(tile('Fraction')).toBeVisible();
   await tile('Basics').click();
-  await expect(palette.getByRole('button')).toHaveCount(4);
+  await expect(palette.getByRole('button')).toHaveCount(5);
   await page.keyboard.press('Escape');
 });
 
@@ -522,6 +522,23 @@ test('a plot is entered: the wheel zooms its axes, a drag pans them, its curve i
   const kept = async () => (await linesOf(id)).find((line) => line.formula !== undefined)?.view;
   expect(await kept()).toBeUndefined();
 
+  // The server's answer follows the save: a block is entered once its curve is on it
+  const line = { x: corner.x + 100, y: corner.y + 40, width: 120, height: 120 };
+  const blue = async () => {
+    const read = await pixelsOf(page, line);
+    let found = 0;
+
+    for (let x = 0; x < line.width; x++) {
+      for (let y = 0; y < line.height; y++) {
+        const [red = 0, , most = 0] = read(x, y);
+        found += most - red > 100 ? 1 : 0;
+      }
+    }
+
+    return found;
+  };
+  await expect.poll(blue).toBeGreaterThan(100);
+
   await page.mouse.dblclick(corner.x + 60, corner.y + 60);
   const entered = page.getByRole('application', { name: /^Plot/u });
   await expect(entered).toBeVisible();
@@ -562,6 +579,95 @@ test('a plot is entered: the wheel zooms its axes, a drag pans them, its curve i
   await page.mouse.dblclick(middle.x, middle.y);
   await entered.getByRole('button', { name: 'Reset the view' }).click();
   await expect.poll(kept).toBeUndefined();
+});
+
+test('bars and a pie are drawn of a list, a bar read by its name, and a list offers its histogram', async ({
+  page,
+}) => {
+  const id = await openOwn(page);
+  const corner = await at(page, -160, -100);
+  await box(page, corner);
+  await start(page);
+  await page.keyboard.type('bars([Red; Green]; [3; 5])');
+  await expect(page.getByRole('img', { name: 'Its curve' })).toContainText('Green');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Escape');
+  await savedChanges(page);
+
+  // How many points around a place have a colour
+  const count = async (color: number, clip: Point & { width: number; height: number }) => {
+    const read = await pixelsOf(page, clip);
+    let found = 0;
+
+    for (let x = 0; x < clip.width; x++) {
+      for (let y = 0; y < clip.height; y++) {
+        found += distance(read(x, y), rgb(color)) < 12 ? 1 : 0;
+      }
+    }
+
+    return found;
+  };
+  // The block grew to 320 by 220: the second bar is at its right, filled with a paler blue
+  const bar = { x: corner.x + 215, y: corner.y + 90, width: 30, height: 60 };
+  await expect.poll(() => count(0xbdccf2, bar)).toBeGreaterThan(1500);
+
+  await page.mouse.dblclick(bar.x + 15, bar.y + 30);
+  const entered = page.getByRole('application', { name: /^Plot/u });
+  await expect(entered).toBeVisible();
+  await page.mouse.move(bar.x + 16, bar.y + 32);
+  await expect(entered.getByRole('status')).toHaveText('Green ; 5');
+  await page.keyboard.press('Escape');
+  await expect(entered).toBeHidden();
+  await page.keyboard.press('Escape');
+
+  // The same as a pie: full of its two colours, and nothing in it to zoom
+  const beside = await at(page, 200, -100);
+  await box(page, beside);
+  await start(page);
+  await page.keyboard.type('pie([Red; Green]; [3; 1])');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Escape');
+  await savedChanges(page);
+  const right = { x: beside.x + 170, y: beside.y + 100, width: 30, height: 40 };
+  await expect.poll(() => count(0x3366d6, right)).toBeGreaterThan(1000);
+  await page.mouse.dblclick(right.x + 10, right.y + 20);
+  await expect(entered).toBeHidden();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+
+  // Five values or more offer their histogram, a block beside
+  await box(page, await at(page, -160, 170));
+  await start(page);
+  await page.keyboard.type('[1; 2; 2; 3; 9]');
+  await page.keyboard.press('Enter');
+  await page
+    .getByRole('toolbar', { name: 'Next steps' })
+    .getByRole('button', { name: 'Histogram' })
+    .click();
+  await expect
+    .poll(async () => (await linesOf(id)).some((line) => line.formula?.startsWith('histogram(')))
+    .toBe(true);
+});
+
+test('a sample keeps its values until it is drawn again, one step of the history', async ({
+  page,
+}) => {
+  const id = await openOwn(page);
+  await box(page, await at(page, -160, -60));
+  await start(page);
+  await page.keyboard.type('sample(normal(0; 1); 100)');
+  await page.keyboard.press('Enter');
+  const shown = async () => (await given(id)())[0];
+  await expect.poll(shown).toMatch(/100 values/u);
+  const first = await shown();
+  await page
+    .getByRole('toolbar', { name: 'Next steps' })
+    .getByRole('button', { name: 'Draw again' })
+    .click();
+  await expect.poll(shown).not.toBe(first);
+  await savedChanges(page);
+  await page.keyboard.press('Control+z');
+  await expect.poll(shown).toBe(first);
 });
 
 test('the signs are proposed, each drawn, and taken by Tab', async ({ page }) => {

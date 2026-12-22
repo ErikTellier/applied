@@ -8,12 +8,15 @@
 
 use std::sync::Arc;
 
+use crate::charts::{self, Fit, Fitted, Kind, Name, Piece};
 use crate::fault::{Fault, MAX_STEPS};
+use crate::laws::Law;
 use crate::parse::{Cmp, Const, Formula, Func, Node, Op, Range, Ref};
 use crate::plot::{self, Axis, Mark, Marked, Plot, Samples};
 use crate::unit::{Dims, Held, MAX_HALVES, PLAIN, Unit, natural};
 use crate::value::{
-    Function, List, MAX_LIST, MAX_WHOLE, Over, Quantity, Test, Value, equal, figures, snapped,
+    Chance, Function, List, MAX_LIST, MAX_WHOLE, Over, Quantity, Test, Value, equal, figures,
+    snapped,
 };
 
 /// What isprime costs, in steps.
@@ -38,6 +41,8 @@ pub struct Lines<'a> {
     pub unit: &'a dyn Fn(i64) -> Option<Held>,
     /// What a plot keeps of the view it had.
     pub view: plot::Kept,
+    /// The line calculated: what chance draws for it follows from its id.
+    pub own: i64,
 }
 
 /// evaluate
@@ -57,6 +62,7 @@ pub fn evaluate(
         steps,
         letters: Vec::new(),
         depth: 0,
+        draws: 0,
     };
 
     match &formula.over {
@@ -74,6 +80,8 @@ struct Run<'a, 'f> {
     letters: Vec<(&'f str, Value)>,
     /// How many functions are being called, one in another.
     depth: usize,
+    /// How many times chance was drawn: each has values of its own.
+    draws: u64,
 }
 
 fn test(holds: bool) -> Value {
@@ -108,10 +116,223 @@ fn not_a_number(value: &Value) -> Fault {
             }
             Value::Function(_) => "A function is not a number: call it, as f(2)",
             Value::Plot(_) => "A plot is not a number",
+            Value::Law(_) => "A law of chance is not a number: draw it with sample, or read it with pdf, cdf or inverse",
             Value::Number(_) => "",
         }
         .to_owned(),
     )
+}
+
+// The ids a fit's coefficients are read by in its formula, and its R²: no line has them
+const FIT_ID: i64 = i64::MIN + 16;
+const R2_ID: i64 = i64::MIN + 15;
+// The same for the law a pdf or a cdf reads
+const LAW_ID: i64 = i64::MIN + 14;
+// What a law's shares and their inverse cost, in steps
+const LAW_STEPS: u64 = 4;
+const INVERSE_STEPS: u64 = 200;
+// The most bars a law of whole numbers is drawn with: past them, a line through their tops
+const MOST_BARS: f64 = 300.0;
+const NO_FIT: &str = "R2 is a fit's: R2(linfit(xs, ys))";
+
+// Data
+//
+// Usage:  what a plot draws of lists, in the SI's numbers: its pieces; the unit of x and the ends of the range that
+//         shows them, the same for y; the places named along x; what x and y are; and the fits, each with its piece's
+//         place, its kind and its cloud, for the equation is written in the axes' units.
+struct Data {
+    pieces: Vec<Piece>,
+    x: Option<(Quantity, (f64, f64))>,
+    y: (Quantity, (f64, f64)),
+    labels: Vec<(f64, Name)>,
+    titles: (Option<Name>, Option<Name>),
+    fits: Vec<(usize, Fitted, Vec<f64>, Vec<f64>)>,
+}
+
+impl Default for Data {
+    fn default() -> Data {
+        Data {
+            pieces: Vec::new(),
+            x: None,
+            y: (Quantity::plain(0.0), (0.0, 1.0)),
+            labels: Vec::new(),
+            titles: (None, None),
+            fits: Vec::new(),
+        }
+    }
+}
+
+type Placed = (Vec<Piece>, Vec<(f64, Name)>, (Option<Name>, Option<Name>));
+
+impl Data {
+    // Two parts on the same axes, the second in the next colours
+    fn with(mut self, other: Data) -> Result<Data, Fault> {
+        let next = self
+            .pieces
+            .iter()
+            .map(|piece| piece.color + 1)
+            .max()
+            .unwrap_or(0);
+        let before = self.pieces.len();
+        let wide = |a: (f64, f64), b: (f64, f64)| (a.0.min(b.0), a.1.max(b.1));
+        same_unit(&self.y.0, &other.y.0, "drawn together")?;
+        self.x = match (self.x, other.x) {
+            (Some((unit, a)), Some((own, b))) => {
+                same_unit(&unit, &own, "drawn together")?;
+                Some((unit, wide(a, b)))
+            }
+            (a, b) => a.or(b),
+        };
+        self.y.1 = wide(self.y.1, other.y.1);
+        self.pieces
+            .extend(other.pieces.into_iter().map(|piece| Piece {
+                color: piece.color + next,
+                ..piece
+            }));
+        self.fits.extend(
+            other
+                .fits
+                .into_iter()
+                .map(|(at, kind, xs, ys)| (at + before, kind, xs, ys)),
+        );
+        // Two lists on one axis: neither names it
+        if self.titles.0 != other.titles.0 {
+            self.titles.0 = None;
+        }
+
+        if self.titles.1 != other.titles.1 {
+            self.titles.1 = None;
+        }
+
+        Ok(self)
+    }
+
+    // The points that its boxes and the names of its places take, whatever is left
+    fn fixed(&self) -> usize {
+        let boxes = self.pieces.iter().filter(|piece| piece.kind == Kind::Boxes);
+        let corners: usize = boxes.flat_map(|piece| &piece.stretches).map(Vec::len).sum();
+        corners + self.labels.len() * 16
+    }
+
+    // How many of its pieces have points that can be fewer
+    fn sharing(&self) -> usize {
+        let lines = |piece: &&Piece| matches!(piece.kind, Kind::Line | Kind::Dots);
+        self.pieces.iter().filter(lines).count()
+    }
+
+    // As the view shows it, its colours after those of the curves
+    fn placed(
+        mut self,
+        x: &Axis,
+        y: &Axis,
+        across: (f64, f64),
+        up: (f64, f64),
+        curves: usize,
+        most: usize,
+    ) -> Placed {
+        let turned = |values: &[f64], axis: &Axis, (low, high): (f64, f64)| -> Vec<f64> {
+            values
+                .iter()
+                .map(|one| axis.from + (one - low) / (high - low) * (axis.to - axis.from))
+                .collect()
+        };
+
+        for (at, kind, xs, ys) in &self.fits {
+            self.pieces[*at].name = Fit::of(*kind, &turned(xs, x, across), &turned(ys, y, up))
+                .ok()
+                .map(|fit| Name::Words(fit.words()));
+        }
+
+        let mut pieces = Vec::with_capacity(self.pieces.len());
+
+        for piece in &self.pieces {
+            let mut placed = piece.placed(across, up, most);
+
+            if placed.color != charts::INK {
+                placed.color = placed.color.saturating_add(curves as u8);
+            }
+
+            pieces.push(placed);
+        }
+
+        (pieces, self.labels, self.titles)
+    }
+}
+
+// What a list or a value is called beside others: its line, or its formula; None for one written out
+fn called(part: &Node) -> Option<Name> {
+    match part {
+        Node::Number { .. } | Node::List { .. } | Node::Span { .. } => None,
+        Node::Neg(inner) if matches!(**inner, Node::Number { .. }) => None,
+        part => Some(Name::Source(part.clone())),
+    }
+}
+
+// The most bars whose names are kept
+const MOST_NAMED: usize = 50;
+
+// Whether it is the density of a law of whole numbers, drawn as bars
+fn is_counted((func, chance): &(Func, Chance)) -> bool {
+    *func == Func::Pdf && chance.law.counts()
+}
+
+// A law of whole numbers as bars, each as tall as its number is likely
+fn counted(chance: &Chance, part: &Node) -> Data {
+    let ends = chance.law.ends();
+    let numbers = (ends.0.ceil() as i64..=ends.1.floor() as i64).map(|x| x as f64);
+    let piece = if ends.1 - ends.0 > MOST_BARS {
+        let tops = numbers.map(|x| (x, chance.law.density(x))).collect();
+        Piece::new(Kind::Line, vec![tops])
+    } else {
+        let boxes = numbers
+            .flat_map(|x| [(x - 0.4, 0.0), (x + 0.4, chance.law.density(x))])
+            .collect();
+        Piece::new(Kind::Boxes, vec![boxes])
+    };
+    let most = piece.ends().map_or(1.0, |(_, y)| y.1);
+    Data {
+        pieces: vec![piece],
+        x: Some((Quantity::plain(1.0), charts::room(ends, 0.1, 0.0))),
+        y: (Quantity::plain(0.0), charts::room((0.0, most), 0.12, 0.08)),
+        titles: (None, Some(Name::Source(part.clone()))),
+        ..Data::default()
+    }
+}
+
+// Too few values make a shape that says nothing (item 42)
+fn enough(count: usize, what: &str) -> Result<(), Fault> {
+    if count < charts::LEAST_VALUES {
+        return Err(Fault::Refused(format!(
+            "{what} needs {} values or more",
+            charts::LEAST_VALUES
+        )));
+    }
+
+    Ok(())
+}
+
+// Each value's rank from 1, those that are equal sharing the middle of theirs
+fn ranks(values: &[f64]) -> Vec<f64> {
+    let mut order: Vec<usize> = (0..values.len()).collect();
+    order.sort_by(|a, b| values[*a].total_cmp(&values[*b]));
+    let mut ranks = vec![0.0; values.len()];
+    let mut from = 0;
+
+    while from < order.len() {
+        let mut to = from;
+
+        while to + 1 < order.len() && values[order[to + 1]] == values[order[from]] {
+            to += 1;
+        }
+
+        for at in &order[from..=to] {
+            ranks[*at] = (from + to) as f64 / 2.0 + 1.0;
+        }
+
+        from = to + 1;
+    }
+
+    ranks
 }
 
 fn as_number(value: Value) -> Result<Quantity, Fault> {
@@ -128,6 +349,7 @@ fn as_test(value: Value) -> Result<bool, Fault> {
         Value::List(_) => refused("A list is not true or false: take one of its values, as L[1]"),
         Value::Function(_) => refused("A function is not true or false: call it, as f(2)"),
         Value::Plot(_) => refused("A plot is not true or false"),
+        Value::Law(_) => refused("A law of chance is not true or false"),
     }
 }
 
@@ -200,7 +422,7 @@ impl Made {
         }
 
         match (&self.first, &value) {
-            (_, Value::List(_) | Value::Function(_) | Value::Plot(_)) => {
+            (_, Value::List(_) | Value::Function(_) | Value::Plot(_) | Value::Law(_)) => {
                 return refused("A list holds numbers or tests, not lists nor functions");
             }
             (None, _) => self.first = Some(value.clone()),
@@ -316,7 +538,7 @@ impl<'f> Run<'_, 'f> {
                 self.each(value, &mut |_, value| Ok(test(!as_test(value)?)))
             }
             Node::Binary(op, left, right) => self.binary(*op, left, right),
-            Node::Call(func, args) => self.call(*func, args),
+            Node::Call(func, args) => self.call(*func, args, node),
             Node::Sum { body, range } => self.sum(body, range),
             Node::List { items, unit } => self.list(items, unit.as_ref()),
             Node::Build { body, name, over } => self.build(body, name, over),
@@ -640,16 +862,34 @@ impl<'f> Run<'_, 'f> {
             (Value::Test(_), Value::Number(_)) | (Value::Number(_), Value::Test(_)) => Err(
                 Fault::Refused("A test and a number cannot be compared".to_owned()),
             ),
-            (other @ (Value::List(_) | Value::Function(_) | Value::Plot(_)), _)
-            | (_, other @ (Value::List(_) | Value::Function(_) | Value::Plot(_))) => {
+            (other @ (Value::List(_) | Value::Function(_) | Value::Plot(_) | Value::Law(_)), _)
+            | (_, other @ (Value::List(_) | Value::Function(_) | Value::Plot(_) | Value::Law(_))) => {
                 Err(not_a_number(&other))
             }
         }
     }
 
-    fn call(&mut self, func: Func, args: &'f [Node]) -> Result<Value, Fault> {
+    // A function of the engine called; node: the whole call
+    fn call(&mut self, func: Func, args: &'f [Node], node: &'f Node) -> Result<Value, Fault> {
         match func {
             Func::Plot => return self.plot(args),
+            _ if func.draws_lists() => return self.plot(std::slice::from_ref(node)),
+            _ if func.fits() => return self.fitted(func, args),
+            _ if func.is_law() => return self.law(func, args),
+            Func::Pdf | Func::Cdf | Func::Inverse => return self.of_law(func, args),
+            Func::Sample => return self.sample(args),
+            Func::R2 => {
+                return match self.node(&args[0])? {
+                    Value::Function(function) => function
+                        .reads
+                        .iter()
+                        .find(|(id, _)| *id == R2_ID)
+                        .map(|(_, r2)| r2.clone())
+                        .ok_or_else(|| Fault::Refused(NO_FIT.to_owned())),
+                    _ => refused(NO_FIT),
+                };
+            }
+            Func::Corr | Func::Cov | Func::Spearman => return self.two_lists(func, args),
             Func::If => {
                 return if self.test(&args[0])? {
                     self.node(&args[1])
@@ -781,7 +1021,7 @@ impl<'f> Run<'_, 'f> {
             for arg in args {
                 count += match self.node(arg)? {
                     Value::List(list) => list.len(),
-                    Value::Function(_) | Value::Plot(_) => {
+                    Value::Function(_) | Value::Plot(_) | Value::Law(_) => {
                         return refused("A function has no values to count");
                     }
                     _ => 1,
@@ -1376,6 +1616,7 @@ impl<'f> Run<'_, 'f> {
             steps: &mut steps,
             letters: self.letters.clone(),
             depth: self.depth,
+            draws: self.draws,
         }
         .plotted(args);
         self.step((PLOT_STEPS - steps) / PLOT_SHARE)?;
@@ -1388,16 +1629,49 @@ impl<'f> Run<'_, 'f> {
             [curves @ .., Node::Span { from, to, .. }] => (curves, Some((&**from, &**to))),
             curves => (curves, None),
         };
+        // The laws whose density or shares are drawn: they say what is worth seeing
+        let mut chances = Vec::with_capacity(curves.len());
+
+        for curve in curves {
+            chances.push(self.chance(curve)?);
+        }
+
+        let data = self.data(curves, &chances)?;
+        let seen = chances
+            .iter()
+            .flatten()
+            .map(|(_, chance)| (chance.one.clone(), chance.law.ends()))
+            .reduce(|(unit, a), (_, b)| (unit, (a.0.min(b.0), a.1.max(b.1))));
         let (from, to) = match range {
             Some((from, to)) => {
                 let ends = (self.number(from)?, self.number(to)?);
                 self.pair((ends.0, from), (ends.1, to), "put in one range", false)?
             }
-            None => (Quantity::plain(PLOT_RANGE.0), Quantity::plain(PLOT_RANGE.1)),
+            None => match data
+                .as_ref()
+                .and_then(|data| data.x.as_ref())
+                .or(seen.as_ref())
+            {
+                Some((like, ends)) => {
+                    let at = |value| Quantity {
+                        value,
+                        ..like.clone()
+                    };
+                    (at(ends.0), at(ends.1))
+                }
+                _ => (Quantity::plain(PLOT_RANGE.0), Quantity::plain(PLOT_RANGE.1)),
+            },
         };
 
         if from.value >= to.value {
             return refused("A plot's range goes from the smaller to the larger: x = 0..10");
+        }
+
+        if let Some(Data {
+            x: Some((like, _)), ..
+        }) = &data
+        {
+            same_unit(&from, like, "drawn together")?;
         }
 
         // The range it was zoomed or panned to
@@ -1418,11 +1692,17 @@ impl<'f> Run<'_, 'f> {
         let mut sources = Vec::with_capacity(curves.len());
         let mut marked = Vec::new();
 
-        for curve in curves {
+        for (curve, chance) in curves.iter().zip(&chances) {
             if let Node::Ref(Ref::Local(word)) = curve
                 && let Some(kind) = Marked::named(word)
             {
                 marked.push(kind);
+                continue;
+            }
+
+            if matches!(curve, Node::Call(func, _) if func.draws_lists())
+                || chance.as_ref().is_some_and(is_counted)
+            {
                 continue;
             }
 
@@ -1435,7 +1715,7 @@ impl<'f> Run<'_, 'f> {
             });
         }
 
-        if functions.is_empty() {
+        if functions.is_empty() && data.is_none() {
             return refused("A plot draws a function of one letter: plot(sin(x))");
         }
 
@@ -1444,7 +1724,7 @@ impl<'f> Run<'_, 'f> {
         }
 
         // The first values, which say the unit and the height of the view
-        let mut unit: Option<Quantity> = None;
+        let mut unit: Option<Quantity> = data.as_ref().map(|data| data.y.0.clone());
         let mut firsts: Vec<Samples> = Vec::with_capacity(functions.len());
 
         for function in &functions {
@@ -1483,7 +1763,13 @@ impl<'f> Run<'_, 'f> {
             .view
             .y
             .filter(|_| moved.is_some() || unit.is_some())
-            .or_else(|| plot::height(&firsts))
+            .or_else(|| {
+                let drawn = data.as_ref().map(|data| data.y.1);
+                match (plot::height(&firsts), drawn) {
+                    (Some(a), Some(b)) => Some((a.0.min(b.0), a.1.max(b.1))),
+                    (a, b) => a.or(b),
+                }
+            })
         else {
             return refused("There is nothing to draw");
         };
@@ -1500,11 +1786,15 @@ impl<'f> Run<'_, 'f> {
             }
         }
 
+        // A block keeps so many signs: its curves and its clouds share the points they may have
+        let most = (plot::MOST_POINTS.saturating_sub(data.as_ref().map_or(0, Data::fixed))
+            / (functions.len() + data.as_ref().map_or(0, Data::sharing)).max(1))
+        .max(40);
         let drawn: Vec<_> = functions
             .iter()
             .zip(&firsts)
             .map(|(function, first)| {
-                plot::curve(first, view, &mut |x| {
+                plot::curve(first, view, most, &mut |x| {
                     self.sampled(function, &from, x).ok().map(|y| y.value)
                 })
             })
@@ -1537,7 +1827,8 @@ impl<'f> Run<'_, 'f> {
                 Node::Lambda { letters, .. } => letters.first().cloned(),
                 _ => None,
             })
-            .unwrap_or_else(|| functions[0].letters[0].clone());
+            .or_else(|| Some(functions.first()?.letters[0].clone()))
+            .unwrap_or_default();
         let x = axis(&from, (from.value, to.value));
         let y = axis(&unit.unwrap_or_else(|| Quantity::plain(0.0)), view);
         // The marks in the axes' units
@@ -1553,7 +1844,15 @@ impl<'f> Run<'_, 'f> {
             })
             .collect();
 
-        Ok(Value::Plot(Plot {
+        let (pieces, labels, titles) = match data {
+            Some(data) => data.placed(&x, &y, (from.value, to.value), view, functions.len(), most),
+            None => (Vec::new(), Vec::new(), (None, None)),
+        };
+
+        Ok(Value::Plot(Box::new(Plot {
+            pieces: pieces.into(),
+            labels: labels.into(),
+            titles,
             x,
             y,
             view: plot::View {
@@ -1564,7 +1863,649 @@ impl<'f> Run<'_, 'f> {
             sources: sources.into(),
             letter,
             marks: marks.into(),
+        })))
+    }
+
+    // What a plot draws of lists; None when it draws none
+    fn data(
+        &mut self,
+        parts: &'f [Node],
+        chances: &[Option<(Func, Chance)>],
+    ) -> Result<Option<Data>, Fault> {
+        let mut all: Option<Data> = None;
+
+        for (part, chance) in parts.iter().zip(chances) {
+            if let Some(chance) = chance.as_ref().filter(|chance| is_counted(chance)) {
+                let data = counted(&chance.1, part);
+                all = Some(match all.take() {
+                    Some(before) => before.with(data)?,
+                    None => data,
+                });
+                continue;
+            }
+
+            let Node::Call(func, args) = part else {
+                continue;
+            };
+
+            if !func.draws_lists() {
+                continue;
+            }
+
+            if matches!(func, Func::Bars | Func::Boxplot | Func::Pie) && parts.len() > 1 {
+                return Err(Fault::Refused(format!(
+                    "{} is drawn alone: write it without plot",
+                    func.name()
+                )));
+            }
+
+            let mut data = self.drawn(*func, args)?;
+
+            if let Some(before) = all.take() {
+                data = before.with(data)?;
+            }
+
+            all = Some(data);
+        }
+
+        Ok(all)
+    }
+
+    // The law whose density or shares a part of a plot draws, None for any other part
+    fn chance(&mut self, part: &'f Node) -> Result<Option<(Func, Chance)>, Fault> {
+        if !matches!(
+            part,
+            Node::Ref(Ref::Id(_)) | Node::Call(Func::Pdf | Func::Cdf, _)
+        ) {
+            return Ok(None);
+        }
+
+        let Value::Function(function) = self.node(part)? else {
+            return Ok(None);
+        };
+
+        Ok(match (&*function.body, function.reads.first()) {
+            (Node::Call(func, _), Some((LAW_ID, Value::Law(chance)))) if function.order == 0 => {
+                Some((*func, (**chance).clone()))
+            }
+            _ => None,
+        })
+    }
+
+    // normal(12 s, 0.5 s): a law of chance, its numbers of one unit
+    fn law(&mut self, func: Func, args: &'f [Node]) -> Result<Value, Fault> {
+        let a = self.number(&args[0])?;
+        let b = match args.get(1) {
+            Some(b) => self.number(b)?,
+            None => Quantity::plain(0.0),
+        };
+        let bare = |quantity: &Quantity| {
+            if quantity.is_plain() || quantity.loose {
+                Ok(snapped(quantity.value))
+            } else {
+                refused("This law takes numbers without a unit")
+            }
+        };
+        let one = |quantity: &Quantity| Quantity {
+            value: 1.0,
+            ..quantity.clone()
+        };
+        let (law, one) = match func {
+            Func::Normal => {
+                same_unit(&a, &b, "in one law")?;
+                // A spread of 2 °C is two degrees apart, not 275 K
+                let from = b.hint.as_ref().map_or(0.0, |hint| hint.offset);
+                (Law::Normal(a.value, b.value - from), one(&a))
+            }
+            Func::Uniform => {
+                same_unit(&a, &b, "in one law")?;
+                (Law::Uniform(a.value, b.value), one(&a))
+            }
+            Func::Exponential => {
+                let rate = Law::Exponential(a.value);
+                rate.checked()
+                    .map_err(|why| Fault::Refused(why.to_owned()))?;
+                (rate, one(&times(Quantity::plain(1.0), a, Op::Div)?))
+            }
+            Func::Binomial => (Law::Binomial(bare(&a)?, b.value), Quantity::plain(1.0)),
+            Func::Poisson => (Law::Poisson(bare(&a)?), Quantity::plain(1.0)),
+            Func::Student => (Law::Student(bare(&a)?), Quantity::plain(1.0)),
+            _ => (Law::Chi2(bare(&a)?), Quantity::plain(1.0)),
+        };
+        let law = law
+            .checked()
+            .map_err(|why| Fault::Refused(why.to_owned()))?;
+        Ok(Value::Law(Box::new(Chance { law, one })))
+    }
+
+    fn law_in(&mut self, func: Func, part: &'f Node) -> Result<Chance, Fault> {
+        match self.node(part)? {
+            Value::Law(chance) => Ok(*chance),
+            _ => Err(Fault::Refused(format!(
+                "{0} takes a law of chance first: {0}(normal(0, 1), …)",
+                func.name()
+            ))),
+        }
+    }
+
+    // pdf(law, x), cdf(law, x) and inverse(law, share), value by value; pdf(law) and cdf(law) are functions
+    fn of_law(&mut self, func: Func, args: &'f [Node]) -> Result<Value, Fault> {
+        let chance = self.law_in(func, &args[0])?;
+        let Some(at) = args.get(1) else {
+            let read = Node::Ref(Ref::Id(LAW_ID));
+            let letter = Node::Ref(Ref::Local("x".to_owned()));
+            return Ok(Value::Function(Function {
+                letters: vec!["x".to_owned()].into(),
+                body: Arc::new(Node::Call(func, vec![read, letter])),
+                reads: vec![(LAW_ID, Value::Law(Box::new(chance)))].into(),
+                order: 0,
+            }));
+        };
+        let values = self.node(at)?;
+
+        self.each(values, &mut |run, value| {
+            let own = as_number(value)?;
+
+            if func == Func::Inverse {
+                run.step(INVERSE_STEPS)?;
+
+                if !(own.is_plain() || own.loose) || !(own.value > 0.0 && own.value < 1.0) {
+                    return refused("inverse takes a share between 0 and 1");
+                }
+
+                return number(chance.of(chance.law.value_at(own.value)));
+            }
+
+            same_unit(&chance.one, &own, "read in one law")?;
+            run.step(LAW_STEPS)?;
+
+            if func == Func::Cdf {
+                return number(Quantity::plain(chance.law.under(own.value)));
+            }
+
+            let density = Quantity::plain(chance.law.density(own.value));
+
+            if chance.one.is_plain() {
+                return number(density);
+            }
+
+            // "/s", not the hertz a frequency has
+            let hint = chance
+                .one
+                .unit()
+                .and_then(|unit| Unit::read(&format!("/{}", unit.text())).ok().flatten());
+            let density = times(density, apart(chance.one.clone()), Op::Div)?;
+            number(Quantity {
+                hint: hint
+                    .filter(|hint| hint.dims == density.dims)
+                    .map(Arc::new)
+                    .or(density.hint.clone()),
+                ..density
+            })
+        })
+    }
+
+    // sample(law, 100): the same values each time its line is calculated
+    fn sample(&mut self, args: &'f [Node]) -> Result<Value, Fault> {
+        let chance = self.law_in(Func::Sample, &args[0])?;
+        let count = snapped(self.number(&args[1])?.value);
+
+        if count.fract() != 0.0 || !(1.0..=MAX_LIST as f64).contains(&count) {
+            return refused("sample draws from 1 to 100 000 values");
+        }
+
+        let seed = match args.get(2) {
+            Some(seed) => {
+                let seed = snapped(self.number(seed)?.value);
+
+                if seed.fract() != 0.0 || !(0.0..=MAX_WHOLE).contains(&seed) {
+                    return refused(
+                        "A sample's third value is a whole number: another one draws others",
+                    );
+                }
+
+                seed as u64
+            }
+            None => 0,
+        };
+        self.step(count as u64)?;
+        // Lines apart, and draws apart in one line, share no value
+        let mixed = (self.lines.own as u64)
+            .wrapping_mul(0xd6e8_feb8_6659_fd93)
+            .wrapping_add(seed.wrapping_mul(0xa076_1d64_78bd_642f))
+            .wrapping_add(self.draws.wrapping_mul(0xe703_7ed1_a0b4_28db));
+        self.draws += 1;
+        let mut made = Made::new(count as usize);
+
+        for value in chance.law.drawn(count as usize, mixed) {
+            made.push(number(chance.of(value))?)?;
+        }
+
+        Ok(made.done())
+    }
+
+    // The numbers of a part, and what they are measured in
+    fn column(&mut self, part: &'f Node) -> Result<(Vec<f64>, Quantity), Fault> {
+        let gathered = self.gather(std::slice::from_ref(part))?;
+        let all = list_of(&self.together(gathered, "put in one list", false)?);
+
+        if all.is_empty() {
+            return refused("There is nothing to draw");
+        }
+
+        Ok((all.values.to_vec(), all.quantity(0.0)))
+    }
+
+    // Two lists of as many values
+    #[allow(clippy::type_complexity)]
+    fn columns(
+        &mut self,
+        xs: &'f Node,
+        ys: &'f Node,
+    ) -> Result<((Vec<f64>, Quantity), (Vec<f64>, Quantity)), Fault> {
+        let (x, y) = (self.column(xs)?, self.column(ys)?);
+
+        if x.0.len() != y.0.len() {
+            return Err(Fault::Lengths {
+                left: (line_of(xs), x.0.len()),
+                right: (line_of(ys), y.0.len()),
+            });
+        }
+
+        Ok((x, y))
+    }
+
+    // One part drawn of lists
+    fn drawn(&mut self, func: Func, args: &'f [Node]) -> Result<Data, Fault> {
+        // A list by its name says what its axis is
+        let title =
+            |part: &Node| matches!(part, Node::Ref(Ref::Id(_))).then(|| Name::Source(part.clone()));
+
+        match func {
+            Func::Bars | Func::Pie => {
+                let (values, unit, labels, name) = self.labelled(args)?;
+
+                if func == Func::Pie {
+                    if values.iter().any(|value| *value < 0.0) || values.iter().sum::<f64>() <= 0.0
+                    {
+                        return refused("A pie shows shares of a whole: no value under 0");
+                    }
+
+                    return Ok(Data {
+                        pieces: charts::pie(&values, labels),
+                        x: Some((Quantity::plain(0.0), (0.0, 1.0))),
+                        y: (Quantity::plain(0.0), (0.0, 1.0)),
+                        ..Data::default()
+                    });
+                }
+
+                if values.len() > charts::MOST_BARS {
+                    return refused(
+                        "200 bars at most can be told apart: draw these values with line or histogram",
+                    );
+                }
+
+                let count = values.len() as f64;
+                // Past these, their names would not be read
+                let each = values.len().div_ceil(MOST_NAMED);
+                let piece = charts::bars(&values);
+                let ends = piece.ends().map_or((0.0, 0.0), |(_, y)| y);
+                Ok(Data {
+                    pieces: vec![piece],
+                    x: Some((Quantity::plain(0.0), (0.5 - 0.1 * count, count + 0.5))),
+                    y: (unit, charts::room(ends, 0.12, 0.08)),
+                    labels: labels
+                        .into_iter()
+                        .enumerate()
+                        .step_by(each)
+                        .map(|(nth, label)| (nth as f64 + 1.0, label))
+                        .collect(),
+                    titles: (None, name),
+                    ..Data::default()
+                })
+            }
+            Func::Histogram => {
+                let (values, unit) = self.column(&args[0])?;
+                let bins = match args.get(1) {
+                    Some(bins) => {
+                        let bins = snapped(self.number(bins)?.value);
+
+                        if bins.fract() != 0.0 || !(1.0..=charts::MOST_BINS as f64).contains(&bins)
+                        {
+                            return refused("A histogram has from 1 to 500 bins");
+                        }
+
+                        Some(bins as usize)
+                    }
+                    None => None,
+                };
+                enough(values.len(), "A histogram")?;
+                // Round numbers in the unit the axis is written in
+                let widest = values
+                    .iter()
+                    .fold(0.0_f64, |most, value| most.max(value.abs()));
+                let shown = Quantity {
+                    value: widest,
+                    ..unit.clone()
+                }
+                .unit();
+                let (factor, offset) = shown.map_or((1.0, 0.0), |unit| (unit.factor, unit.offset));
+                let own: Vec<f64> = values.iter().map(|one| (one - offset) / factor).collect();
+                let mut piece = charts::histogram(&own, bins);
+
+                for point in piece.stretches.iter_mut().flatten() {
+                    point.0 = point.0 * factor + offset;
+                }
+
+                let (x, y) = piece.ends().unwrap_or_default();
+                Ok(Data {
+                    pieces: vec![piece],
+                    x: Some((unit, charts::room(x, 0.1, 0.04))),
+                    y: (Quantity::plain(0.0), charts::room(y, 0.12, 0.08)),
+                    titles: (title(&args[0]), Some(Name::Words("count".to_owned()))),
+                    ..Data::default()
+                })
+            }
+            Func::Boxplot => {
+                if args.len() > charts::MOST_BOXES {
+                    return refused("A box plot shows 40 lists at most");
+                }
+
+                let mut lists = Vec::with_capacity(args.len());
+                let mut unit: Option<Quantity> = None;
+                let mut labels = Vec::with_capacity(args.len());
+
+                for (nth, arg) in args.iter().enumerate() {
+                    let (mut values, own) = self.column(arg)?;
+                    enough(values.len(), "A box plot")?;
+                    same_unit(
+                        unit.get_or_insert_with(|| own.clone()),
+                        &own,
+                        "drawn together",
+                    )?;
+                    values.sort_by(f64::total_cmp);
+                    lists.push(values);
+                    let label = called(arg).unwrap_or_else(|| {
+                        Name::Words(if args.len() > 1 {
+                            (nth + 1).to_string()
+                        } else {
+                            String::new()
+                        })
+                    });
+                    labels.push((nth as f64 + 1.0, label));
+                }
+
+                let count = lists.len() as f64;
+                let ends = lists
+                    .iter()
+                    .map(|list| (list[0], list[list.len() - 1]))
+                    .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+                    .unwrap_or_default();
+                Ok(Data {
+                    pieces: charts::boxes(&lists, &quantile),
+                    x: Some((Quantity::plain(0.0), (0.5 - 0.1 * count, count + 0.5))),
+                    y: (
+                        unit.unwrap_or_else(|| Quantity::plain(0.0)),
+                        charts::room(ends, 0.16, 0.08),
+                    ),
+                    labels,
+                    ..Data::default()
+                })
+            }
+            _ => {
+                let ((xs, x), (ys, y), titles) = match args {
+                    [ys] => {
+                        let own = self.column(ys)?;
+                        let places = (1..=own.0.len()).map(|nth| nth as f64).collect();
+                        ((places, Quantity::plain(0.0)), own, (None, title(ys)))
+                    }
+                    args => {
+                        let (x, y) = self.columns(&args[0], &args[1])?;
+                        (x, y, (title(&args[0]), title(&args[1])))
+                    }
+                };
+                let points: Vec<(f64, f64)> = xs.iter().copied().zip(ys.iter().copied()).collect();
+                let kind = if func == Func::Joined {
+                    Kind::Line
+                } else {
+                    Kind::Dots
+                };
+                let mut piece = Piece::new(kind, vec![points]);
+
+                // One point is no line
+                if piece.stretches[0].len() < 2 {
+                    piece.kind = Kind::Dots;
+                }
+
+                let (across, up) = piece.ends().unwrap_or_default();
+                let fit = match args.get(2) {
+                    Some(Node::Ref(Ref::Local(word))) => Fitted::named(word),
+                    _ => None,
+                };
+                let mut pieces = vec![piece];
+
+                if let Some(kind) = fit {
+                    let fit = Fit::of(kind, &xs, &ys).map_err(Fault::Refused)?;
+                    pieces.push(Piece {
+                        color: 1,
+                        ..Piece::new(Kind::Line, vec![fit.line(across)])
+                    });
+                }
+
+                Ok(Data {
+                    fits: fit.map(|kind| (1, kind, xs, ys)).into_iter().collect(),
+                    pieces,
+                    x: Some((x, charts::room(across, 0.1, 0.08))),
+                    y: (y, charts::room(up, 0.1, 0.08)),
+                    titles,
+                    ..Data::default()
+                })
+            }
+        }
+    }
+
+    // The values of bars or of a pie, what each is called, and what they all are: a list of labels then the values, a
+    // list, or values one by one, by their own names
+    #[allow(clippy::type_complexity)]
+    fn labelled(
+        &mut self,
+        args: &'f [Node],
+    ) -> Result<(Vec<f64>, Quantity, Vec<Name>, Option<Name>), Fault> {
+        let title =
+            |part: &Node| matches!(part, Node::Ref(Ref::Id(_))).then(|| Name::Source(part.clone()));
+        let counted = |nth: usize| Name::Words((nth + 1).to_string());
+
+        if let [labels, values] = args {
+            let words = match labels {
+                Node::List { items, unit: None } => items
+                    .iter()
+                    .map(|item| match item {
+                        Node::Ref(Ref::Local(word)) => Ok(Name::Words(word.clone())),
+                        Node::Ref(Ref::Id(_)) => Ok(Name::Source(item.clone())),
+                        item => Ok(Name::Words(self.node(item)?.shown(None).text())),
+                    })
+                    .collect::<Result<Vec<_>, Fault>>()
+                    .map(Some)?,
+                other => match self.node(other)? {
+                    Value::List(list) => Some(
+                        (0..list.len())
+                            .map(|at| Name::Words(list.item(at).shown(None).text()))
+                            .collect(),
+                    ),
+                    _ => None,
+                },
+            };
+
+            if let Some(words) = words {
+                let (held, unit) = self.column(values)?;
+
+                if words.len() != held.len() {
+                    return Err(Fault::Lengths {
+                        left: (line_of(labels), words.len()),
+                        right: (line_of(values), held.len()),
+                    });
+                }
+
+                return Ok((held, unit, words, title(values)));
+            }
+        }
+
+        let gathered = self.gather(args)?;
+        let labels: Vec<Name> = match args {
+            [Node::List { items, .. }] if items.len() == gathered.len() => items
+                .iter()
+                .enumerate()
+                .map(|(nth, item)| called(item).unwrap_or_else(|| counted(nth)))
+                .collect(),
+            [_] => (0..gathered.len()).map(counted).collect(),
+            _ if args.len() == gathered.len() => gathered
+                .iter()
+                .enumerate()
+                .map(|(nth, (_, part))| called(part).unwrap_or_else(|| counted(nth)))
+                .collect(),
+            _ => (0..gathered.len()).map(counted).collect(),
+        };
+        let all = list_of(&self.together(gathered, "drawn together", false)?);
+
+        if all.is_empty() {
+            return refused("There is nothing to draw");
+        }
+
+        let whole = match args {
+            [list] => title(list),
+            _ => None,
+        };
+        Ok((all.values.to_vec(), all.quantity(0.0), labels, whole))
+    }
+
+    // linfit(xs, ys): the function x -> a + b x, its coefficients kept as values its formula reads, with their units
+    fn fitted(&mut self, func: Func, args: &'f [Node]) -> Result<Value, Fault> {
+        let kind = match func {
+            Func::PolyFit => {
+                let degree = snapped(self.number(&args[2])?.value);
+
+                if degree.fract() != 0.0 || !(1.0..=charts::MOST_DEGREE as f64).contains(&degree) {
+                    return refused("polyfit takes a degree from 1 to 6");
+                }
+
+                Fitted::Poly(degree as usize)
+            }
+            Func::ExpFit => Fitted::Exp,
+            Func::LogFit => Fitted::Log,
+            Func::PowerFit => Fitted::Power,
+            _ => Fitted::Poly(1),
+        };
+        let ((xs, x), (ys, y)) = self.columns(&args[0], &args[1])?;
+        let fit = Fit::of(kind, &xs, &ys).map_err(Fault::Refused)?;
+        let one = |like: &Quantity| Quantity {
+            value: 1.0,
+            ..apart(like.clone())
+        };
+        let (x, y) = (one(&x), one(&y));
+        let letter = || Node::Ref(Ref::Local("x".to_owned()));
+        let read = |nth: usize| Node::Ref(Ref::Id(FIT_ID + nth as i64));
+        let both = |op: Op, a: Node, b: Node| Node::Binary(op, Box::new(a), Box::new(b));
+        let by = |nth: usize, unit: Quantity| Quantity {
+            value: fit.by[nth],
+            ..unit
+        };
+        let mut reads = Vec::new();
+        let mut keep = |quantity: Quantity| {
+            reads.push((FIT_ID + reads.len() as i64, Value::Number(quantity)));
+        };
+
+        let body = match kind {
+            Fitted::Poly(degree) => {
+                let mut unit = y;
+                let mut body = read(0);
+                keep(by(0, unit.clone()));
+
+                for power in 1..=degree {
+                    unit = times(unit, x.clone(), Op::Div)?;
+                    keep(by(power, unit.clone()));
+                    let raised = both(
+                        Op::Pow,
+                        letter(),
+                        Node::Number {
+                            value: power as f64,
+                            unit: None,
+                            percent: false,
+                        },
+                    );
+                    body = both(Op::Add, body, both(Op::Mul, read(power), raised));
+                }
+
+                body
+            }
+            Fitted::Exp => {
+                keep(by(0, y));
+                keep(by(1, times(Quantity::plain(1.0), x, Op::Div)?));
+                let inner = both(Op::Mul, read(1), letter());
+                both(Op::Mul, read(0), Node::Call(Func::Exp, vec![inner]))
+            }
+            Fitted::Log => {
+                keep(by(0, y.clone()));
+                keep(by(1, y));
+                keep(x);
+                let inner = both(Op::Div, letter(), read(2));
+                let log = Node::Call(Func::Ln, vec![inner]);
+                both(Op::Add, read(0), both(Op::Mul, read(1), log))
+            }
+            Fitted::Power => {
+                keep(by(0, y));
+                keep(by(1, Quantity::plain(1.0)));
+                keep(x);
+                let bare = both(Op::Div, letter(), read(2));
+                both(Op::Mul, read(0), both(Op::Pow, bare, read(1)))
+            }
+        };
+        reads.push((R2_ID, Value::Number(Quantity::plain(fit.r2))));
+
+        Ok(Value::Function(Function {
+            letters: vec!["x".to_owned()].into(),
+            body: Arc::new(body),
+            reads: reads.into(),
+            order: 0,
         }))
+    }
+
+    // corr, cov and spearman of two lists
+    fn two_lists(&mut self, func: Func, args: &'f [Node]) -> Result<Value, Fault> {
+        let ((mut xs, x), (mut ys, y)) = self.columns(&args[0], &args[1])?;
+        let count = xs.len() as f64;
+
+        if xs.len() < 2 {
+            return Err(Fault::Refused(format!(
+                "{} needs 2 values or more in each list",
+                func.name()
+            )));
+        }
+
+        if func == Func::Spearman {
+            (xs, ys) = (ranks(&xs), ranks(&ys));
+        }
+
+        let mean = |values: &[f64]| values.iter().sum::<f64>() / count;
+        let (mx, my) = (mean(&xs), mean(&ys));
+        let sum = |f: &dyn Fn(f64, f64) -> f64| -> f64 {
+            xs.iter().zip(&ys).map(|(x, y)| f(x - mx, y - my)).sum()
+        };
+        let both = sum(&|x, y| x * y);
+
+        if func == Func::Cov {
+            return number(Quantity {
+                value: both / (count - 1.0),
+                ..times(apart(x), apart(y), Op::Mul)?
+            });
+        }
+
+        let spread = (sum(&|x, _| x * x) * sum(&|_, y| y * y)).sqrt();
+
+        if spread == 0.0 {
+            return refused("Values that are all the same go with nothing");
+        }
+
+        number(Quantity::plain((both / spread).clamp(-1.0, 1.0)))
     }
 
     // The places a plot is asked to mark, those in its view
@@ -1674,6 +2615,7 @@ impl<'f> Run<'_, 'f> {
             value: &read,
             unit: &|_| None,
             view: plot::Kept::default(),
+            own: self.lines.own,
         };
         let mut run = Run {
             lines: &lines,
@@ -1686,9 +2628,11 @@ impl<'f> Run<'_, 'f> {
                 .zip(values)
                 .collect(),
             depth: self.depth + 1,
+            draws: self.draws,
         };
-
-        run.node(&function.body)
+        let made = run.node(&function.body);
+        self.draws = run.draws;
+        made
     }
 
     // A function derived `order` times at x, by central differences: numbers until the exact maths

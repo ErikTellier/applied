@@ -434,6 +434,7 @@ impl Sheet {
             Given::Fault(fault) => return Err(fault.clone()),
             Given::Formula(formula) => {
                 let lines = Lines {
+                    own: line.id,
                     value: &|id| self.read(id),
                     unit: &|id| self.unit_beside(id),
                     view: match self.views.get(&line.id) {

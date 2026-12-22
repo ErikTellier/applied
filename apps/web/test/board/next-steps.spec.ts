@@ -1,7 +1,7 @@
 // The steps a result offers (docs/specs/plots-and-algebra.md, item 37): by its kind, and only what is calculated.
 import { describe, expect, it } from 'vitest';
 import type { LineResult } from '../../src/api/lines.js';
-import { nextSteps } from '../../src/board/next-steps.js';
+import { drawnAgain, nextSteps } from '../../src/board/next-steps.js';
 
 const formulas = (result: Partial<LineResult>): string[] =>
   nextSteps({ result: { text: '', ...result } }).map(({ formula }) => formula('A'));
@@ -10,6 +10,10 @@ describe('nextSteps', () => {
   it('sums up a list, its spread only from two values', () => {
     const list = { count: 3, values: [4, 1, 3], tests: false };
     expect(formulas({ list })).toEqual(['= mean(A)', '= sum(A)', '= median(A)', '= stdev(A)']);
+    expect(formulas({ list: { ...list, count: 5 } }).slice(-2)).toEqual([
+      '= histogram(A)',
+      '= boxplot(A)',
+    ]);
     expect(formulas({ list: { ...list, count: 1 } })).not.toContain('= stdev(A)');
     expect(formulas({ list: { ...list, count: 0 } })).toEqual([]);
     expect(formulas({ list: { ...list, tests: true } })).toEqual([]);
@@ -32,5 +36,25 @@ describe('nextSteps', () => {
     expect(formulas({ value: 3 })).toEqual([]);
     expect(formulas({ error: 'No', list: { count: 2, values: [1, 2], tests: false } })).toEqual([]);
     expect(nextSteps(undefined)).toEqual([]);
+  });
+});
+
+describe('drawnAgain', () => {
+  it('gives a sample its next seed, with the separators it has', () => {
+    expect(drawnAgain('sample(normal(0, 1), 100)')).toBe('= sample(normal(0, 1), 100, 1)');
+    expect(drawnAgain('sample(normal(0,5; 1); 100; 4)')).toBe('= sample(normal(0,5; 1); 100; 5)');
+  });
+
+  it('leaves what is no sample alone', () => {
+    expect(drawnAgain('mean(sample(normal(0, 1), 100))')).toBeUndefined();
+    expect(drawnAgain('sample(A, 5) + sample(B, 5)')).toBeUndefined();
+    expect(drawnAgain('sample(A, 5, n)')).toBeUndefined();
+    expect(drawnAgain(undefined)).toBeUndefined();
+  });
+
+  it('is offered first', () => {
+    const list = { count: 100, values: [1, 2], tests: false };
+    const [first] = nextSteps({ formula: 'sample(A, 100)', result: { text: '', list } });
+    expect(first).toMatchObject({ label: 'Draw again', own: '= sample(A, 100, 1)' });
   });
 });

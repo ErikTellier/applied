@@ -42,7 +42,7 @@ use applied_contracts::brick::{
 };
 use applied_contracts::chunk::{CHUNK_SIZE, cell_of};
 use applied_contracts::look::{LookBox, anchor_on, drawn_look, opacity_of};
-use applied_contracts::plot::read_plot;
+use applied_contracts::plot::{Shape, read_plot, shape_of};
 use applied_contracts::rich_text::PLOT_MARK;
 use applied_contracts::stroke::{STROKE_HIGHLIGHTER, stroke_points};
 use applied_contracts::style_more::{EffectKind, Shade, StyleMore};
@@ -105,11 +105,20 @@ const TEXT_MIN_PX: f64 = 3.0;
 // the shadows and the boxes filled with a picture, docs/specs/shadow-and-image-fill.md; 5: the
 // texts' spacing, case, place and lines, their underlines, docs/specs/inspector-looks.md; 6: the
 // blocks' plots, docs/specs/plots-and-algebra.md)
-const PAINT_VERSION: u32 = 6;
+const PAINT_VERSION: u32 = 7;
 
 // A plot's colours (plots.ts, CURVE_COLORS), as 0xRRGGBBAA; the side from which it has its squares, and how far
 // apart they are at least, in a thumbnail's pixels
-const PLOT_CURVES: [u32; 4] = [0x3366_d6ff, 0xe859_0cff, 0x2f9e_5bff, 0x7048_e8ff];
+const PLOT_CURVES: [u32; 8] = [
+    0x3366_d6ff,
+    0xe859_0cff,
+    0x2f9e_5bff,
+    0x7048_e8ff,
+    0x8fab_e8ff,
+    0xf3a8_78ff,
+    0x86cb_a1ff,
+    0xb09a_f1ff,
+];
 const PLOT_AXIS: u32 = 0x1d21_28ff;
 const PLOT_SQUARE: u32 = 0xd5d9_dfff;
 const PLOT_SQUARED_PX: f64 = 40.0;
@@ -1808,9 +1817,38 @@ impl Canvas {
         };
         let pixel = SUPERSAMPLE as f64;
         let share = |value: f64, (from, to): (f64, f64)| (value - from) / (to - from);
+        let shape = |nth: usize| {
+            let (shape, color) = shape_of(&plot.shapes, nth);
+            let ink = usize::from(color) % PLOT_CURVES.len();
+            let color = if color == 15 {
+                PLOT_AXIS
+            } else {
+                PLOT_CURVES[ink]
+            };
+            (shape, color)
+        };
+
+        // A pie has no axes
+        if plot.shapes.iter().any(|(shape, _)| *shape == Shape::Slices) {
+            for (nth, curve) in plot.curves.iter().enumerate() {
+                for &(start, sweep) in curve.iter().flatten() {
+                    self.slice(
+                        at((0.5, 0.5)),
+                        side * 0.45,
+                        (start + angle, sweep),
+                        shape(nth).1,
+                    );
+                }
+            }
+
+            return true;
+        }
 
         if side >= PLOT_SQUARED_PX * pixel {
-            for (upright, ends, long) in [(true, plot.x, width), (false, plot.y, tall)] {
+            // Named places have no squares between them
+            let upright = plot.labels.is_empty().then_some((true, plot.x, width));
+
+            for (upright, ends, long) in upright.into_iter().chain([(false, plot.y, tall)]) {
                 let step = square_step(ends, long / (PLOT_SQUARE_PX * pixel));
                 let first = (ends.0 / step).ceil();
                 let count = ((ends.1 / step).floor() - first).clamp(0.0, 100.0) as usize;
@@ -1831,7 +1869,27 @@ impl Canvas {
         }
 
         let zero = |ends| share(0.0, ends).clamp(0.0, 1.0);
-        let (left, bottom) = (zero(plot.x), zero(plot.y));
+        let named = !plot.labels.is_empty();
+        let (left, bottom) = (if named { 0.0 } else { zero(plot.x) }, zero(plot.y));
+
+        for (nth, curve) in plot.curves.iter().enumerate() {
+            let (Shape::Boxes, color) = shape(nth) else {
+                continue;
+            };
+
+            for pair in curve.iter().flat_map(|points| points.as_chunks::<2>().0) {
+                let ((x0, y0), (x1, y1)) = (pair[0], pair[1]);
+                let middle = f64::midpoint(x0, x1);
+                // A box is a line as thick as it is wide, half seen
+                self.own_line(
+                    &[at((middle, y0)), at((middle, y1))],
+                    (x1 - x0) * width,
+                    (color & !0xff) | 0x80,
+                    false,
+                    None,
+                );
+            }
+        }
 
         for axis in [[(0.0, bottom), (1.0, bottom)], [(left, 0.0), (left, 1.0)]] {
             self.own_line(&axis.map(at), pixel, PLOT_AXIS, false, None);
@@ -1840,14 +1898,44 @@ impl Canvas {
         let thick = (side / 60.0).clamp(pixel, 3.0 * pixel);
 
         for (nth, curve) in plot.curves.iter().enumerate() {
+            let (shape, color) = shape(nth);
+
             for stretch in curve {
                 let points: Vec<(f64, f64)> = stretch.iter().copied().map(at).collect();
-                let color = PLOT_CURVES[nth % PLOT_CURVES.len()];
-                self.own_line(&points, thick, color, false, None);
+
+                match shape {
+                    Shape::Line => self.own_line(&points, thick, color, false, None),
+                    Shape::Dots => {
+                        for &dot in &points {
+                            self.slice(dot, thick, (0.0, 1.0), color);
+                        }
+                    }
+                    Shape::Boxes | Shape::Slices => {}
+                }
             }
         }
 
         true
+    }
+
+    // A slice of a disc: its middle, its radius, where it starts, clockwise from the top, and its share, in turns
+    fn slice(&mut self, (x, y): (f64, f64), radius: f64, (start, sweep): (f64, f64), color: u32) {
+        let rgba = rgba_of(color >> 8);
+        let ends = |middle: f64, most: usize| {
+            let held = |value: f64| value.clamp(0.0, most as f64) as usize;
+            held((middle - radius).floor())..held((middle + radius).ceil())
+        };
+
+        for row in ends(y, self.height) {
+            for column in ends(x, self.width) {
+                let (dx, dy) = (column as f64 + 0.5 - x, row as f64 + 0.5 - y);
+                let turn = dx.atan2(-dy) / std::f64::consts::TAU - start;
+
+                if dx.hypot(dy) <= radius && (sweep >= 1.0 || turn.rem_euclid(1.0) < sweep) {
+                    self.set(column, row, rgba);
+                }
+            }
+        }
     }
 
     // A brick's text written in its box (place, in canvas pixels; scale: canvas pixels a board

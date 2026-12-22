@@ -1,8 +1,8 @@
 // What a plot entered shows (docs/specs/plots-and-algebra.md, item 14): where its curves are in its block, the range
 // the wheel and a drag give it, and the value of a curve under the pointer. Pure: ui/blocks/plot-entry.tsx is moved
 // by the hand, the server samples the curves again.
-import type { Plot } from '@applied/contracts/plot';
-import { plotAreaOf, ticksOf, valueWords, type PlotArea } from './plots.js';
+import { INK, type Plot } from '@applied/contracts/plot';
+import { colorOf, isPie, plotAreaOf, plotIn, ticksOf, valueWords, type PlotArea } from './plots.js';
 import { textSharesOf, textSizeOf } from './text-layout.js';
 
 /** The ends of x, then those of y, in the SI's units, as the server keeps them. */
@@ -57,7 +57,81 @@ export interface PlotReading {
   across: number;
   up: number;
   curve: number;
+  /** Its colour, as 0xrrggbb. */
+  color: number;
   text: string;
+}
+
+// What is under the pointer of a cloud or of boxes: its ends across, its height, its foot when it says something, and
+// the name of its place
+interface Held {
+  from: number;
+  to: number;
+  up: number;
+  low?: number;
+  curve: number;
+  label?: string;
+}
+
+// How near a dot is pointed at, as a share of the view
+const NEAR = 0.04;
+
+function dotAt(plot: Plot, across: number, up: number): Held | undefined {
+  let best: Held | undefined;
+  let least = NEAR;
+
+  plot.curves.forEach((stretches, curve) => {
+    for (const points of plot.shapes?.[curve]?.kind === 'dots' ? stretches : []) {
+      for (let at = 0; at + 1 < points.length; at += 2) {
+        const [x = 0, y = 0] = points.subarray(at, at + 2);
+        const far = Math.hypot(x - across, y - up);
+
+        if (far < least) {
+          least = far;
+          best = { from: x, to: x, up: y, curve, ...labelAt(plot, x, x) };
+        }
+      }
+    }
+  });
+
+  return best;
+}
+
+function boxAt(plot: Plot, across: number, up: number): Held | undefined {
+  const zero = Math.min(Math.max(-plot.y[0] / (plot.y[1] - plot.y[0]), 0), 1);
+
+  for (const [curve, stretches] of plot.curves.entries()) {
+    for (const points of plot.shapes?.[curve]?.kind === 'boxes' ? stretches : []) {
+      for (let at = 0; at + 3 < points.length; at += 4) {
+        const [from = 0, low = 0, to = 0, high = 0] = points.subarray(at, at + 4);
+
+        if (from <= across && across <= to) {
+          const named = { from, to, curve, ...labelAt(plot, from, to) };
+          // A bar stands on zero or hangs from it: its other end is its value
+          const [stands, hangs] = [Math.abs(low - zero) < 1e-3, Math.abs(high - zero) < 1e-3];
+
+          if (stands || hangs) {
+            return { ...named, up: stands ? high : low };
+          }
+
+          return low <= up && up <= high ? { ...named, low, up: high } : undefined;
+        }
+      }
+    }
+  }
+
+  return undefined;
+}
+
+// The name of the place between two others along x: "" for one that has none
+function labelAt(plot: Plot, from: number, to: number): { label?: string } {
+  if (!plot.labels?.length) {
+    return {};
+  }
+
+  const [left, right] = plot.x;
+  const middle = left + ((right - left) * (from + to)) / 2;
+  return { label: plot.labels.find(({ x }) => Math.abs(x - middle) < 0.3)?.text ?? '' };
 }
 
 /**
@@ -73,9 +147,37 @@ export function readingAt(
   up: number,
   comma?: boolean,
 ): PlotReading | undefined {
+  // As finely as the axes of a plot of an ordinary size say theirs
+  const words = ([from, to]: readonly [number, number], share: number): string =>
+    valueWords(from + (to - from) * share, ticksOf(from, to, 6).step, comma);
+  const held = dotAt(plot, across, up) ?? boxAt(plot, across, up);
+
+  if (held) {
+    const { from, to, label } = held;
+    const x =
+      label ??
+      (from === to ? words(plot.x, from) : `${words(plot.x, from)} – ${words(plot.x, to)}`);
+    const y =
+      held.low === undefined
+        ? words(plot.y, held.up)
+        : `${words(plot.y, held.low)} – ${words(plot.y, held.up)}`;
+    const text = x === '' ? y : `${x} ; ${y}`;
+    return {
+      across: (from + to) / 2,
+      up: held.up,
+      curve: held.curve,
+      color: colorOf(plot, held.curve),
+      text,
+    };
+  }
+
   let best: { up: number; curve: number } | undefined;
 
   plot.curves.forEach((stretches, curve) => {
+    if ((plot.shapes?.[curve]?.kind ?? 'line') !== 'line' || plot.shapes?.[curve]?.color === INK) {
+      return;
+    }
+
     for (const points of stretches) {
       for (let at = 0; at + 3 < points.length; at += 2) {
         const [x0 = 0, y0 = 0, x1 = 0, y1 = 0] = points.subarray(at, at + 4);
@@ -95,10 +197,12 @@ export function readingAt(
     return undefined;
   }
 
-  // As finely as the axes of a plot of an ordinary size say theirs
-  const words = ([from, to]: readonly [number, number], share: number): string =>
-    valueWords(from + (to - from) * share, ticksOf(from, to, 6).step, comma);
-  return { across, ...best, text: `${words(plot.x, across)} ; ${words(plot.y, best.up)}` };
+  return {
+    across,
+    ...best,
+    color: colorOf(plot, best.curve),
+    text: `${words(plot.x, across)} ; ${words(plot.y, best.up)}`,
+  };
 }
 
 /** What the place of a plot in its block depends on. */
@@ -124,13 +228,19 @@ export const areaIn = ({ text, width, height, shape, look, textSize }: PlotField
  * overPlot
  *
  * Args:    fields: a block's that shows a plot; x, y: a point of the board
- * Returns: whether it is over its curves' room, not its title's
+ * Returns: whether it is over its curves' room, not its title's; never over a pie, whose axes cannot be zoomed
  */
 export function overPlot(
   fields: PlotFields & { x: number; y: number; angle: number },
   x: number,
   y: number,
 ): boolean {
+  const plot = plotIn(fields.text);
+
+  if (plot && isPie(plot)) {
+    return false;
+  }
+
   const turn = -fields.angle * 2 * Math.PI;
   const dx = x - fields.x - fields.width / 2;
   const dy = y - fields.y - fields.height / 2;

@@ -1,6 +1,6 @@
 # Plots, statistics and algebra: a rectangle that draws its formula
 
-- **Status:** Approved on 2026-12-21. Steps 1 to 3 built on 2026-12-22.
+- **Status:** Approved on 2026-12-21. Steps 1 to 4 built on 2026-12-22.
 - **Depends on:** the formulas (`formulas.md`) and their setting as maths (`formulas-for-people.md`), the
   variables pages (`variables-pages.md`). All built. Step 8 depends on the database (a type is a table, a brick
   is a row), whose spec is not written yet.
@@ -532,3 +532,33 @@ Item 37, under a block selected alone, for what the engine calculates today.
   is answered in 12 ms (91 at worst).
 - **Known limits:** a value read by 100 plots takes 89 ms a trial, so they follow the slider at about 11 moves a second.
   50 plots pasted at once in a project of 1 000 take 3 s to save.
+
+### Step 4: statistics drawn, fits and laws of chance
+
+- **Alone or together.** `points`, `line`, `scatter`, `histogram` are plots by themselves and pieces of one:
+  `plot(x^2, points(Load, Stretch))`. `bars`, `boxplot` and `pie` stand alone: in a `plot` they are refused in words.
+- **Names.** The words of a first list written out are labels, whatever lines have these names: `bars([Red, Green],
+[3, 5])`. Values given one by one take the names of their lines, a list alone is numbered from 1. An axis is titled by
+  the line it draws.
+- **Choices made for the person.** A histogram has about as many bins as Sturges' rule says, on round numbers of the
+  unit shown, the last one closed; `histogram(Times, 12)` has twelve exactly. A box plot is Tukey's: whiskers to the last
+  values within one and a half times the middle half, a dot for each past them. Both ask five values. A pie has eight
+  slices at most, the smallest put together, each with its share; it has no axes, so it is not entered.
+- **Fits.** `scatter(xs, ys, fit = linear)`, or `quadratic`, `cubic`, `poly(2)` to `poly(6)`, `exp`, `log`, `power`; the
+  equation is in the units of the axes. `linfit`, `polyfit`, `expfit`, `logfit`, `powerfit` give functions with units,
+  called as any other, and `r2(fit)` reads how well one follows. An exponential and a power are fitted on the
+  logarithms, as a spreadsheet does, their R² being that of the values themselves. A line named R2 keeps its name.
+- **Laws.** A law is a value ("Normal law (12 s, 0.5 s)"); `pdf(law)` and `cdf(law)` are functions, `pdf(law, x)` numbers.
+  A plot of one shows where it is worth seeing; that of whole numbers is drawn as bars. Whole tries, means and degrees
+  of freedom go to 1 000 000.
+- **Chance drawn, otherwise than written.** The seed is not a column of the line: it follows from the line's id, and
+  "Draw again", first of the next steps, writes the next one as a third value, `sample(law, 100, 2)`. So it is kept,
+  copied, undone and seen like the rest of the formula. Two lines never draw the same values.
+- **Sending.** A curve may start with a sign that says how it is drawn (dots, boxes, slices) and its colour; the places
+  named along x follow the titles. A filled shape is one more kind of segment in the plots' shader, so a chart is still
+  one draw.
+- **What a block may hold.** A block's text has 5 000 signs at most, two a point: the curves and the clouds of a plot share
+  2 000 points, the nearest dots being one and the lines smoothed until they fit. Several rich curves in one plot were
+  refused by the database before. Bars go to 200, box plots to 40 lists.
+- **A plot left gives the keyboard back** to the board: its keys did nothing until the next press (a fault of step 3).
+- **Not built:** item 18 (`sort`, `unique`, `filter`, `map`…), which no step holds.

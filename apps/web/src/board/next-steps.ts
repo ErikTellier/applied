@@ -10,6 +10,8 @@ export interface NextStep {
   label: string;
   note: string;
   formula: (read: string) => string;
+  /** What the block itself is given instead of another one made beside it. */
+  own?: string;
 }
 
 // A function is derived this many times at most (the engine's own limit)
@@ -27,6 +29,12 @@ const OF_LIST: readonly NextStep[] = [
   call('median', 'Median', 'The value in the middle'),
 ];
 const SPREAD = call('stdev', 'Standard deviation', 'How far its values are from their mean');
+// The least values a spread is drawn of (the engine's own limit)
+const LEAST_DRAWN = 5;
+const DRAWN: readonly NextStep[] = [
+  call('histogram', 'Histogram', 'How many values are in each range'),
+  call('boxplot', 'Box plot', 'Its middle half, its median and its extremes'),
+];
 const PLOT = call('plot', 'Plot', 'Its curve');
 const DERIVE: NextStep = {
   label: 'Derive',
@@ -39,13 +47,58 @@ const TABLE: NextStep = {
   formula: (read) => `= ${read}([0..5])`,
 };
 
+// The parts of what is between the brackets of a call, the calls inside whole; undefined when it is no single call
+function partsOf(called: string): { parts: string[]; sign: string } | undefined {
+  const parts = [''];
+  let depth = 0;
+  // A comma separates where no semicolon does
+  const sign = called.includes(';') ? ';' : ',';
+
+  for (const letter of called) {
+    depth += '([{'.includes(letter) ? 1 : ')]}'.includes(letter) ? -1 : 0;
+
+    if (depth < 0) {
+      return undefined;
+    }
+
+    if (letter === sign && depth === 0) {
+      parts.push('');
+    } else {
+      parts[parts.length - 1] = `${parts[parts.length - 1] ?? ''}${letter}`;
+    }
+  }
+
+  return { parts: parts.map((part) => part.trim()), sign };
+}
+
+/**
+ * drawnAgain
+ *
+ * Args:    formula: a line's
+ * Returns: the same with its next seed, the last value of sample(law; 100; 2), so that others are drawn; undefined
+ *          for a formula that is not a sample alone, or whose seed is calculated
+ */
+export function drawnAgain(formula: string | undefined): string | undefined {
+  const inside = /^\s*=?\s*sample\((.*)\)\s*$/su.exec(formula ?? '')?.[1];
+  const read = inside === undefined ? undefined : partsOf(inside);
+  const [law, count, seed = '0'] = read?.parts ?? [];
+
+  if (!read || count === undefined || read.parts.length > 3 || !/^\d{1,9}$/u.test(seed)) {
+    return undefined;
+  }
+
+  return `= sample(${[law, count, String(Number(seed) + 1)].join(`${read.sign} `)})`;
+}
+
 /**
  * nextSteps
  *
  * Args:    line: the one a block shows
  * Returns: the steps its result offers, none for a number, a test, a fault or what is only written
  */
-export function nextSteps(line: Pick<Variable, 'result'> | undefined): readonly NextStep[] {
+export function nextSteps(
+  line: Pick<Variable, 'result' | 'formula'> | undefined,
+): readonly NextStep[] {
   const { list, function: made, error } = line?.result ?? {};
 
   if (error !== undefined) {
@@ -53,8 +106,23 @@ export function nextSteps(line: Pick<Variable, 'result'> | undefined): readonly 
   }
 
   if (list && !list.tests && list.count > 0) {
+    const again = drawnAgain(line?.formula);
     // One value has no spread
-    return list.count > 1 ? [...OF_LIST, SPREAD] : OF_LIST;
+    return [
+      ...(again === undefined
+        ? []
+        : [
+            {
+              label: 'Draw again',
+              note: 'Other values by chance',
+              formula: () => again,
+              own: again,
+            },
+          ]),
+      ...OF_LIST,
+      ...(list.count > 1 ? [SPREAD] : []),
+      ...(list.count >= LEAST_DRAWN ? DRAWN : []),
+    ];
   }
 
   if (made?.letters.length === 1) {
@@ -69,7 +137,8 @@ export function nextSteps(line: Pick<Variable, 'result'> | undefined): readonly 
  *
  * Args:    desk: the blocks' desk; key: the block's whose result goes on; step: the one pressed; names: those a formula
  *          may read on this page (namesOn)
- * Purpose: a block at its right that calculates it, joined by an arrow and selected: one step of the history
+ * Purpose: a block at its right that calculates it, joined by an arrow and selected, or the block's own formula
+ *          changed: one step of the history
  */
 export function takeStep(
   desk: BlockDesk,
@@ -77,6 +146,11 @@ export function takeStep(
   step: NextStep,
   names: ReadonlyMap<string, Variable>,
 ): void {
+  if (step.own !== undefined) {
+    void desk.set([{ key, change: { input: step.own } }]);
+    return;
+  }
+
   const read = linkOf(desk, key, names);
   const made = read === undefined ? undefined : desk.host.beside(key);
 
