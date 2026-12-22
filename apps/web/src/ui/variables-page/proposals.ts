@@ -7,6 +7,7 @@ import { masked, pieceOf } from '../../board/formula-pieces.js';
 import { nameOf } from '../../board/lines.js';
 import { EXPECTS } from './expects.js';
 import { NAMED, type Shape } from './shapes.js';
+import { isPrime } from './quotes.js';
 
 /**
  * Called
@@ -705,11 +706,25 @@ export function callAt(typed: string, caret: number, commas = commaSeparates): I
   for (let at = 0; at < caret; at += 1) {
     const c = text[at] ?? '';
 
-    if (c === "'") {
-      quoted = !quoted;
+    if (quoted) {
+      if (c === "'") {
+        if (text[at + 1] === "'") {
+          at += 1;
+        } else {
+          quoted = false;
+        }
+      }
+
+      continue;
     }
 
-    if (quoted) {
+    if (c === "'") {
+      if (isPrime(text, at)) {
+        word += c;
+      } else {
+        quoted = true;
+      }
+
       continue;
     }
 

@@ -7,6 +7,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 
 import type { Variable } from '../../src/api/variables.js';
+import { pieceOf } from '../../src/board/formula-pieces.js';
 import { CaseGrid } from '../../src/ui/variables-page/case-grid.js';
 import {
   byId,
@@ -283,6 +284,23 @@ describe('formulaParts', () => {
     expect(formulaParts(units, KNOWN).filter((part) => part.name)).toEqual([
       { text: 'fc', name: true, id: 4 },
     ]);
+  });
+});
+
+describe('formulaParts and primes', () => {
+  const named = (typed: string): string[] =>
+    formulaParts({ ...line(7), typed, reads: [] }, KNOWN)
+      .filter((part) => part.name)
+      .map((part) => part.text);
+
+  it("reads a derivative's prime as a prime, a quote elsewhere as a quoted name", () => {
+    expect(named("f'(x) + f'(x)")).toEqual(['f', 'x', 'f', 'x']);
+    expect(named("f''(2) + x")).toEqual(['f', 'x']);
+    expect(named("'gap-small' * 2")).toEqual(["'gap-small'"]);
+    expect(named("f'(x) + 'gap-small'")).toEqual(['f', 'x', "'gap-small'"]);
+    expect(named("'it''s' + g'(2)")).toEqual(["'it''s'", 'g']);
+    // After a function that several boxes are named as, written as a piece
+    expect(named(`${pieceOf('line', 1, 'f')}'(x) + g'(x)`)).toEqual(['f', 'x', 'g', 'x']);
   });
 });
 
