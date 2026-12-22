@@ -1003,7 +1003,8 @@ pub fn exactly(
     value: f64,
     reads: &dyn Fn(i64) -> Option<Value>,
 ) -> Option<Known> {
-    if value.fract() == 0.0 || figures(value).parse() == Ok(value) || !may_be_exact(&formula.root) {
+    // The formula first: writing the number costs more, and most lines hold a decimal
+    if value.fract() == 0.0 || !may_be_exact(&formula.root) || figures(value).parse() == Ok(value) {
         return None;
     }
 
