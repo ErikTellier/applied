@@ -145,6 +145,7 @@ pub(crate) fn read(text: &str, names: &Names, here: &Place) -> Paper {
         brackets: 0,
         bars: 0,
         ranges: 0,
+        unranged: Vec::new(),
         signs: false,
         relations: 0,
     };
@@ -178,6 +179,9 @@ struct PaperReader<'a> {
     bars: usize,
     /// The ranges around, in which ".." ends the first bound.
     ranges: usize,
+    /// Where brackets were read as a value and its range, and were not: read again for what they are, those
+    /// in them are not tried once more, or the time would double at each level.
+    unranged: Vec<usize>,
     signs: bool,
     relations: usize,
 }
@@ -1078,7 +1082,10 @@ impl PaperReader<'_> {
     // "sum(k^2; k = 1..n)", "lim(f; x -> 0)": the large sign with its bounds, then what it is of; None when
     // there is no range
     fn ranged(&mut self, sign: Large, start: usize, from: usize) -> Option<Part> {
-        if self.depth >= MAX_DEPTH || !self.has_range(from, sign == Large::Limit) {
+        if self.depth >= MAX_DEPTH
+            || self.unranged.contains(&from)
+            || !self.has_range(from, sign == Large::Limit)
+        {
             return None;
         }
 
@@ -1113,6 +1120,7 @@ impl PaperReader<'_> {
 
         let Some((low, high)) = found else {
             (self.signs, self.relations) = (signs, relations);
+            self.unranged.push(from);
             return None;
         };
 

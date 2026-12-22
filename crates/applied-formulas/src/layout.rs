@@ -858,6 +858,15 @@ mod tests {
             "1/".repeat(450),
             "a^".repeat(450),
             "√(1+".repeat(200),
+            // Neither is a value and its range once read to its end: each level was read twice
+            format!("{}1{}", "sum(".repeat(38), "; 1..2; 3)".repeat(38)),
+            format!("{}1{}", "lim(".repeat(38), "; 1; 3)".repeat(38)),
+            format!("{}1{}", "sum(1; ".repeat(38), "..2; 3)".repeat(38)),
+            format!(
+                "{}1{}",
+                "int(sum(".repeat(19),
+                "; 1..2; 3); k = 1..2)".repeat(19)
+            ),
         ] {
             let drawn = drawn(&text);
             assert!(drawn.width.is_finite() && drawn.ascent.is_finite());

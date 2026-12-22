@@ -368,6 +368,27 @@ fn a_formula_that_stops_too_soon_is_unfinished() {
     }
 }
 
+// What cannot be a value and its range is not read again at each level
+#[test]
+fn a_deep_formula_is_read_at_once() {
+    for (open, close) in [
+        ("sum(", "; 1..2; 3)"),
+        ("sum(", "; k = 1..2)"),
+        ("int(", "; x = 1..2)"),
+        ("plot(", "; x = 1..2; y = 1..2)"),
+        ("solve(", " = 2; x)"),
+        ("[", "; k = 1..2]"),
+        ("(", " -> 2)"),
+        ("max(2; ", ")"),
+        ("2 A f'(", ")"),
+    ] {
+        let text = format!("{}1{}", open.repeat(40), close.repeat(40));
+        let start = std::time::Instant::now();
+        let _ = bind_typed(&text, &names(), &here(), true);
+        assert!(start.elapsed().as_secs() < 2, "{text}");
+    }
+}
+
 #[test]
 fn a_test_is_told_by_its_text() {
     for (text, test) in [
