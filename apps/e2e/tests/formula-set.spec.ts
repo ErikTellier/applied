@@ -9,6 +9,7 @@
 //   goes to a new line, and the signs are proposed, drawn;
 // - a double click on a value opens it, and on its title the title, wherever they stand in the box
 //   (docs/specs/page-cards-names.md, item 9);
+// - it is typed inside its drawing (docs/specs/plots-and-algebra.md, item 34): empty boxes, Tab, arrows, its text;
 // - on a variables page the letters are lines over the formula.
 // Each test deletes the page it made, and its lines with it.
 import { expect, test, type Page } from '../support/test.js';
@@ -247,7 +248,8 @@ test('a press on a part of the formula set puts the caret there, and Shift+Enter
   await start(page);
   await page.keyboard.type('12 / 3 + 4');
   const set = editor(page).getByTestId('set-formula');
-  await expect(set.locator('rect')).toHaveCount(1);
+  // The line of the fraction, not the caret drawn with it
+  await expect(set.locator('rect:not([class])')).toHaveCount(1);
   const four = await set.locator('text', { hasText: '4' }).boundingBox();
   await page.mouse.click((four?.x ?? 0) + 2, (four?.y ?? 0) + (four?.height ?? 0) / 2);
   await expect(formula(page)).toBeFocused();
@@ -260,6 +262,48 @@ test('a press on a part of the formula set puts the caret there, and Shift+Enter
   await expect(result(page)).toHaveText('20');
   await page.keyboard.press('Enter');
   await expect.poll(given(id)).toEqual(['20']);
+});
+
+test('a formula is typed inside its drawing: boxes, Tab, arrows, and its text by Ctrl+Shift+E', async ({
+  page,
+}) => {
+  const id = await openOwn(page);
+  await box(page, await at(page, 140, 60));
+  await start(page);
+  const set = editor(page).getByTestId('set-formula');
+  await page.keyboard.type('1/');
+  await expect(set.locator('.set-hole')).toHaveCount(1);
+  await expect(set.locator('.set-caret')).toHaveCount(1);
+  await expect(result(page)).toHaveText('Waiting for one box');
+  await expect(formula(page)).toHaveAttribute('aria-description', 'Denominator, empty');
+
+  // The bracket closes by itself, and Tab goes out of it
+  await page.keyboard.type('(2 + 2');
+  await expect(formula(page)).toHaveValue(/1\/\(2 \+ 2\)$/);
+  await expect(result(page)).toHaveText(/^0[.,]25$/);
+  await page.keyboard.press('Tab');
+  await page.keyboard.type(' + sqrt(');
+  await expect(formula(page)).toHaveAttribute('aria-description', 'Under the root, empty');
+  await page.keyboard.type('9');
+  await expect(result(page)).toHaveText(/^3[.,]25$/);
+
+  // From the denominator to the numerator
+  await page.keyboard.press('Home');
+  const two = await set.locator('text', { hasText: '2' }).first().boundingBox();
+  await page.mouse.click((two?.x ?? 0) + 1, (two?.y ?? 0) + (two?.height ?? 0) / 2);
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.type('3');
+  await expect(formula(page)).toHaveValue(/(?:13|31)\/\(2 \+ 2\) \+ sqrt\(9\)$/);
+
+  // The line of text, and back
+  await expect(editor(page).locator('[data-inside]')).toHaveCount(1);
+  await page.keyboard.press('Control+Shift+E');
+  await expect(editor(page).locator('[data-inside]')).toHaveCount(0);
+  await expect(formula(page)).toBeFocused();
+  await page.keyboard.press('Control+Shift+E');
+  await expect(editor(page).locator('[data-inside]')).toHaveCount(1);
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await given(id)()).length).toBe(1);
 });
 
 test('the signs are proposed, each drawn, and taken by Tab', async ({ page }) => {

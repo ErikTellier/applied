@@ -2,13 +2,15 @@
 // items 1 to 8): in a block, in a page's cell, in the field that adds a line, in an inspector. The names and
 // functions that fit the word typed are proposed under it, in the window's top layer so that nothing cuts
 // them: Tab or a press takes one, Enter only once the arrows chose it. Inside a function its values are
-// said. An error waits for a pause: its part of the formula is then underlined, and the name a wrong one
+// said. A formula is typed inside its drawing (docs/specs/plots-and-algebra.md, items 34 and 38): the line is still
+// the field, unseen, and Ctrl+Shift+E shows it. An error waits for a pause: its part of the formula is then underlined, and the name a wrong one
 // looks like is proposed. Where a value is expected, a press on one or an arrow key writes it, as in Excel
 // (items 9 to 12): a value without a name is one piece, which the caret goes over. Enter, Escape and Tab are told to the page, which keeps or gives up what was typed.
 import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
@@ -18,7 +20,18 @@ import {
 } from 'react';
 import type { LineResult, Spot } from '../../api/lines.js';
 import { asSeen, piecesIn, tidied, wholeRange } from '../../board/formula-pieces.js';
-import { SetView } from './set-formula.js';
+import {
+  besideHole,
+  boxWords,
+  caretPlace,
+  holesOf,
+  leaves,
+  outOf,
+  overOrUnder,
+  shapeKey,
+  stepIn,
+} from './drawn-caret.js';
+import { SetView, type TypedIn } from './set-formula.js';
 import { SignDrawing } from './sign-drawing.js';
 import {
   applyProposal,
@@ -104,7 +117,19 @@ const SET_PX = 19;
 // A line ended in a formula (Shift+Enter), which a field of one line shows by a sign
 const BREAK = '⏎';
 
+// Whether formulas are typed as text rather than inside their drawing, kept from one opening to the next
+const AS_TEXT_KEY = 'applied.formula-as-text';
+
+const keptAsText = (): boolean => {
+  try {
+    return localStorage.getItem(AS_TEXT_KEY) === '1';
+  } catch {
+    return false;
+  }
+};
+
 const oneLine = (text: string): string => text.replaceAll('\n', BREAK);
+const NO_SPOTS: readonly Spot[] = [];
 const NOTHING: Proposal = { rows: [], start: 0, end: 0, ready: false };
 
 /**
@@ -135,6 +160,9 @@ export function FormulaField({
   const input = useRef<HTMLInputElement>(null);
   const under = useRef<HTMLSpanElement>(null);
   const [caret, setCaret] = useState(value.length);
+  // The other end of what is selected: the caret's own place when nothing is
+  const [selectedTo, setSelectedTo] = useState(value.length);
+  const [asText, setAsText] = useState(keptAsText);
   // The row the arrows chose; none until they do
   const [chosen, setChosen] = useState<number | undefined>(undefined);
   const [closed, setClosed] = useState(false);
@@ -149,7 +177,8 @@ export function FormulaField({
   const pointed = useRef<{ start: number; end: number; text: string } | undefined>(undefined);
   const list = useId();
   const formula = choices !== undefined;
-  const asked = focused && !closed && formula;
+  // Something selected is to be moved or replaced: nothing is proposed for it
+  const asked = focused && !closed && formula && selectedTo <= caret;
   const proposal = asked
     ? proposals(value, caret, typeof choices === 'function' ? choices() : choices)
     : NOTHING;
@@ -214,6 +243,7 @@ export function FormulaField({
     }
 
     setCaret(after);
+    setSelectedTo(after);
     setChosen(undefined);
 
     if (done) {
@@ -228,7 +258,17 @@ export function FormulaField({
 
   const take = (row: Row): void => {
     const next = applyProposal(value, shown, row);
-    const taken = next.text.slice(shown.start, next.text.length - (value.length - shown.end));
+    const name = next.text.slice(shown.start, next.text.length - (value.length - shown.end));
+    // Its bracket closed too, so that the drawing shows the box to fill
+    const closed = name.endsWith('(')
+      ? shapeKey(
+          value.slice(0, shown.start) + value.slice(shown.end),
+          shown.start,
+          shown.start,
+          '(',
+        )
+      : undefined;
+    const taken = closed ? `${name})` : name;
 
     if (row.put === undefined && row.lead !== true) {
       used(row.name);
@@ -298,6 +338,31 @@ export function FormulaField({
     };
   });
 
+  const { set } = drawn ?? {};
+  const spots = drawn?.spots ?? NO_SPOTS;
+  // The drawing is the field, once there is one
+  const inDrawing = !asText && formula && set !== undefined && value.includes('=');
+
+  const moveTo = (at: number, from = at): void => {
+    input.current?.setSelectionRange(
+      Math.min(from, at),
+      Math.max(from, at),
+      at < from ? 'backward' : 'forward',
+    );
+    setCaret(Math.min(from, at));
+    setSelectedTo(Math.max(from, at));
+  };
+
+  const showAsText = (shown: boolean): void => {
+    setAsText(shown);
+
+    try {
+      localStorage.setItem(AS_TEXT_KEY, shown ? '1' : '0');
+    } catch {
+      // Full or refused: known until the field closes
+    }
+  };
+
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => {
     // The page's keys are not the field's
     event.stopPropagation();
@@ -306,9 +371,34 @@ export function FormulaField({
       return;
     }
 
+    if (formula && event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'e') {
+      event.preventDefault();
+      showAsText(!asText);
+      return;
+    }
+
     const way = WAYS[event.key];
     const { selectionStart: from, selectionEnd: to } = event.currentTarget;
     const bare = !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey;
+    // AltGr, with which many keyboards type a bracket or a power, is Ctrl and Alt
+    const types = event.ctrlKey === event.altKey && !event.metaKey;
+
+    if (formula && types && value.includes('=') && from !== null && to !== null) {
+      const shape = shapeKey(value, from, to, event.key);
+
+      if (shape) {
+        event.preventDefault();
+        points.current = true;
+
+        if (shape.text === value.slice(shape.start, shape.end)) {
+          moveTo(shape.caret);
+        } else {
+          put(shape.start, shape.end, shape.text, shape.caret);
+        }
+
+        return;
+      }
+    }
 
     if (way && bare && onPoint && points.current && chosen === undefined) {
       const last = lastPut();
@@ -359,6 +449,28 @@ export function FormulaField({
       }
     }
 
+    if (inDrawing && way && bare && from !== null && from === to) {
+      const next =
+        way === 'left' || way === 'right'
+          ? stepIn(value, spots, from, way)
+          : rows.length === 0
+            ? overOrUnder(value, spots, from, way)
+            : undefined;
+
+      if (next !== undefined) {
+        event.preventDefault();
+        moveTo(next);
+        return;
+      }
+
+      // Out of a denominator or a power, at the end: what comes next is beside it
+      if (way === 'right' && leaves(value, spots, from)) {
+        event.preventDefault();
+        put(from, from, ' ');
+        return;
+      }
+    }
+
     if (rows.length > 0 && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
       event.preventDefault();
       const step = event.key === 'ArrowDown' ? 1 : -1;
@@ -377,6 +489,19 @@ export function FormulaField({
       event.preventDefault();
       take(row);
       return;
+    }
+
+    // From one empty box to the next, then out of the brackets
+    if (event.key === 'Tab' && inDrawing && from !== null) {
+      const next =
+        besideHole(value, spots, from, event.shiftKey) ??
+        (event.shiftKey ? undefined : outOf(value, from));
+
+      if (next !== undefined) {
+        event.preventDefault();
+        moveTo(next);
+        return;
+      }
     }
 
     if (event.key === 'Escape' && listed) {
@@ -399,12 +524,49 @@ export function FormulaField({
     }
   };
 
-  const fault = settled && result?.unfinished !== true ? result?.at : undefined;
+  // An empty box is something to fill, not a fault
+  const fault =
+    settled &&
+    result?.unfinished !== true &&
+    (result?.spots === undefined || holesOf(value, result.spots).length === 0)
+      ? result?.at
+      : undefined;
   const inked = pieces ?? (fault ? [{ text: value }] : undefined);
-  const { set } = drawn ?? {};
+  const place = useMemo(
+    () => (inDrawing ? caretPlace(value, spots, caret) : undefined),
+    [caret, inDrawing, spots, value],
+  );
+  const [faultFrom, faultTo] = fault ?? [];
+  const typing = useMemo<TypedIn | undefined>(() => {
+    if (!inDrawing) {
+      return undefined;
+    }
+
+    const colours: { start: number; end: number; colour: string }[] = [];
+    let start = 0;
+
+    for (const { text, colour } of pieces ?? []) {
+      if (colour !== undefined) {
+        colours.push({ start, end: start + text.length, colour });
+      }
+
+      start += text.length;
+    }
+
+    return {
+      place: focused ? place : undefined,
+      selected: [caret, Math.max(caret, selectedTo)],
+      fault: faultFrom === undefined || faultTo === undefined ? undefined : [faultFrom, faultTo],
+      colours,
+    };
+  }, [caret, faultFrom, faultTo, focused, inDrawing, pieces, place, selectedTo]);
 
   return (
-    <span className={`vp-field ${className ?? ''}`}>
+    <span
+      className={`vp-field ${className ?? ''}`}
+      data-inside={inDrawing ? '' : undefined}
+      data-focused={focused ? '' : undefined}
+    >
       {set !== undefined && value.includes('=') && (
         <SetView
           set={set}
@@ -412,12 +574,15 @@ export function FormulaField({
           size={SET_PX}
           spots={drawn?.spots}
           caret={caret}
-          onPress={(to) => {
+          typing={typing}
+          onPress={(to, on) => {
             const field = input.current;
             const at = Math.min(to, value.length);
+            const { selectionStart, selectionEnd, selectionDirection } = field ?? {};
+            const fixed = selectionDirection === 'backward' ? selectionEnd : selectionStart;
             field?.focus({ preventScroll: true });
-            field?.setSelectionRange(at, at);
-            setCaret(at);
+            moveTo(at, on ? (fixed ?? at) : at);
+            points.current = false;
             setClosed(true);
           }}
         />
@@ -446,6 +611,7 @@ export function FormulaField({
               }
             : { role: 'textbox' })}
           aria-invalid={fault ? true : undefined}
+          aria-description={boxWords(value, place)}
           data-testid={testId}
           autoFocus={autoFocus}
           onFocus={(event) => {
@@ -466,7 +632,9 @@ export function FormulaField({
             const typed = tidied(event.target.value.replaceAll(BREAK, '\n'));
             points.current = true;
             onChange(typed);
-            setCaret(event.target.selectionStart ?? event.target.value.length);
+            const at = event.target.selectionStart ?? event.target.value.length;
+            setCaret(at);
+            setSelectedTo(at);
             setChosen(undefined);
             setClosed(written.current);
             written.current = false;
@@ -482,6 +650,7 @@ export function FormulaField({
             }
 
             setCaret(from);
+            setSelectedTo(to);
           }}
           onKeyDown={onKeyDown}
           onPaste={(event) => {
@@ -523,6 +692,27 @@ export function FormulaField({
           }}
         />
       </span>
+      {set !== undefined && formula && value.includes('=') && focused && (
+        <button
+          type="button"
+          className="vp-as-text"
+          tabIndex={-1}
+          title={asText ? 'Type in the drawing (Ctrl+Shift+E)' : 'Show as text (Ctrl+Shift+E)'}
+          aria-pressed={asText}
+          onPointerDown={(event) => {
+            // The keyboard stays in the field
+            event.preventDefault();
+          }}
+          onMouseDown={(event) => {
+            event.preventDefault();
+          }}
+          onClick={() => {
+            showAsText(!asText);
+          }}
+        >
+          Text
+        </button>
+      )}
       {(rows.length > 0 || inside) && (
         <FieldList
           id={list}
@@ -640,7 +830,12 @@ function FieldList({
         // A block's list goes under its card, whose result stays in sight
         const card = (input.closest('[data-list-under]') ?? input).getBoundingClientRect();
         const { offsetWidth: width, offsetHeight: height } = element;
-        const left = line.left + Math.min(letterAt(input, from), line.width) - EDGE_PX;
+        // Typed in the drawing, the list is under its caret
+        const drawn = input.closest('[data-inside]')?.querySelector('.set-caret');
+        const left =
+          (drawn
+            ? drawn.getBoundingClientRect().left
+            : line.left + Math.min(letterAt(input, from), line.width)) - EDGE_PX;
         const below = card.bottom + GAP_PX;
         const above = card.top - GAP_PX - height;
         const fits = below + height <= window.innerHeight - EDGE_PX || above < EDGE_PX;

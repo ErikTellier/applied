@@ -42,6 +42,7 @@ import { boardSections, fieldOf, nameOf } from '../../board/lines.js';
 import { keyOf } from '../../board/live-layer.js';
 import { titleHolds } from '../../board/title-place.js';
 import { boardVariables } from '../../board/variables.js';
+import { holesOf } from '../variables-page/drawn-caret.js';
 import { FormulaField, type FieldHandle, type Way } from '../variables-page/formula-field.js';
 import { choicesOf, type Choice } from '../variables-page/proposals.js';
 import { UnitField } from '../variables-page/unit-field.js';
@@ -317,8 +318,12 @@ function labelOf(
 const worth = (result: LineResult | undefined): string | undefined => result?.error ?? result?.text;
 
 // A fault as the editor says it once it may: one left half typed is none
-const faultWords = ({ error, unfinished }: LineResult): string | undefined =>
-  unfinished ? 'To finish' : error;
+const faultWords = ({ error, unfinished }: LineResult, boxes: number): string | undefined =>
+  boxes > 0
+    ? `Waiting for ${boxes === 1 ? 'one box' : `${String(boxes)} boxes`}`
+    : unfinished
+      ? 'To finish'
+      : error;
 
 // The blocks that show a line: its own, or that of the copy it is a line of
 function bricksOf(line: Variable | undefined, sections: readonly VariableSection[]): number[] {
@@ -845,8 +850,10 @@ function BlockEditor({
       : [...arriving, ...choices.filter(({ name, put }) => !brought.has(put ?? name))];
   }, [arriving, choices]);
 
-  // A fault waits for a pause
+  // A fault waits for a pause; an empty box is something to fill (docs/specs/plots-and-algebra.md, item 34)
   const faulty = result?.error !== undefined;
+  const boxes = now && result?.spots ? holesOf(input, result.spots).length : 0;
+  const toFill = (result !== undefined && waiting(result)) || boxes > 0;
   const said = settled && now;
   // The unit of a result is in its own place, beside its number
   const shownIn = result?.unit ?? '';
@@ -854,7 +861,7 @@ function BlockEditor({
   const text = result?.text ?? '\u00a0';
   const gives = faulty
     ? said
-      ? faultWords(result)
+      ? faultWords(result, boxes)
       : '\u00a0'
     : measured
       ? (result.number ?? text)
@@ -923,8 +930,8 @@ function BlockEditor({
         <div className="block-gives">
           <output
             className="block-result"
-            data-error={faulty && said && !waiting(result) ? '' : undefined}
-            data-unfinished={faulty && said && waiting(result) ? '' : undefined}
+            data-error={faulty && said && !toFill ? '' : undefined}
+            data-unfinished={faulty && said && toFill ? '' : undefined}
             data-test={result?.test === undefined ? undefined : String(result.test)}
           >
             {gives}

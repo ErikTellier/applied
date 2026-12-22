@@ -185,13 +185,13 @@ test('Tab takes a name and a function, Enter ends the formula and goes below', a
   await openLines(page, id);
   await cell(page, 'Area', 'value').click();
 
-  // At "=", the page's own names; a function comes with its bracket, and says its values
+  // At "=", the page's own names; a function comes with its brackets, and says its values
   await page.keyboard.type('=');
   await expect(rows(page)).toHaveCount(3);
   await page.keyboard.type('rou');
   await page.keyboard.press('Tab');
   const field = cell(page, 'Area', 'value').getByRole('combobox');
-  await expect(field).toHaveValue('=round(');
+  await expect(field).toHaveValue('=round()');
   await expect(page.getByTestId('signature')).toHaveText('round(value; digits)');
   await expect(page.getByTestId('signature').locator('b')).toHaveText('value');
   await page.keyboard.type('wid');
@@ -199,13 +199,15 @@ test('Tab takes a name and a function, Enter ends the formula and goes below', a
   await page.keyboard.type(' * hei');
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
-  await expect(field).toHaveValue('=round(Width * Height');
+  await expect(field).toHaveValue('=round(Width * Height)');
   await page.keyboard.type('; ');
   await expect(page.getByTestId('signature').locator('b')).toHaveText('digits');
   await page.keyboard.type('0');
   await expect(cell(page, 'Area', 'result')).toHaveText('36');
 
   // The bracket forgotten is added, and the cell below is next
+  await page.keyboard.press('Delete');
+  await expect(field).toHaveValue('=round(Width * Height; 0');
   await page.keyboard.press('Enter');
   await expect.poll(gives(id, 'Area')).toBe('36');
   await expect(cell(page, 'Last', 'value')).toHaveAttribute('data-cursor', 'true');

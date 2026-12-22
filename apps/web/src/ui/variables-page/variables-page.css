@@ -886,6 +886,91 @@
   display: block;
 }
 
+/* Typed inside the drawing (docs/specs/plots-and-algebra.md, item 34): the drawing is the field, and the line, which
+   has the keyboard, lies over it unseen */
+.vp-field[data-inside] > .set-view {
+  box-sizing: border-box;
+  min-height: 34px;
+  padding: 7px 44px 7px 8px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+}
+
+.vp-field[data-inside][data-focused] > .set-view {
+  border-color: var(--color-accent);
+}
+
+.vp-cell .vp-field[data-inside] > .set-view {
+  border-color: transparent;
+  background: none;
+}
+
+.vp-field[data-inside] > .vp-line {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.vp-field[data-inside] > .vp-line input {
+  height: 100%;
+}
+
+.set-caret {
+  fill: var(--color-text);
+  animation: set-caret 1.06s steps(1) infinite;
+}
+
+@keyframes set-caret {
+  50% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .set-caret {
+    animation: none;
+  }
+}
+
+.set-hole {
+  fill: #e8effe;
+  stroke: var(--color-accent);
+  stroke-width: 1.5px;
+}
+
+.set-selected {
+  fill: #cfe0ff;
+}
+
+.set-fault {
+  fill: #dc2626;
+}
+
+.vp-as-text {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  height: 22px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--color-muted);
+  font:
+    500 11px/22px Inter,
+    system-ui,
+    sans-serif;
+  cursor: pointer;
+}
+
+.vp-as-text:hover,
+.vp-as-text[aria-pressed='true'] {
+  background: #eceef1;
+  color: var(--color-text);
+}
+
 .vp-sign {
   flex: none;
   color: var(--color-text);

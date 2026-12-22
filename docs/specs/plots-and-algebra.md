@@ -389,3 +389,18 @@ Built as written, with these differences:
   tool answers `{ result | error, list?, function? }` and writes nothing.
 - **Not in step 1:** the proposals of the editor for the new summaries (`stdev`, `quantile`, …). They are
   typed and read, but proposed only from step 2, the editor's step.
+
+### Step 2: the editor, first piece (typed inside the formula)
+
+Items 34, 38 and 39. The palette, the search by name and the next steps come in the next pieces.
+
+- **The line stays the model (item 34):** the field is still the line of text, unseen over the drawing, so the
+  undo, the clipboard, the pointing at blocks and a formula typed in one go work as before. The caret, the
+  selection and the box being filled are drawn from the places the server already gives for each part.
+- **`/` and `^` take what is typed next,** not what follows the caret: `1/2 + 3` is one half plus three. A
+  longer denominator is put in brackets, which close by themselves and are not drawn. On a selection, `/`,
+  `^` and `(` take all of it.
+- **Tab** goes to the next empty box, then out of the bracket, then to the unit or the next cell as before.
+- **"Show as text" (item 38)** is a button in the field, beside the drawing, not in the inspector: it is where
+  the eyes are. Ctrl+Shift+E does the same, and the choice is remembered on the computer.
+- **An empty box is said by what it is** ("Denominator, empty") in the field's description (item 39).
