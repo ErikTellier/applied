@@ -476,6 +476,8 @@ Faults found by an earlier build of this step, that this one still had:
 - **A block keeps the size its formula gives it** when it is moved while the server writes it: its changes are saved
   before the formula or after its answer, never across (`keep`, `change-queue.ts`). The blocks that only read the
   formula, whose own result changes with it, are not kept so.
+- **A plot is drawn at once on a page just made:** its curve waited for the first chunk of its page to come, some
+  seconds on a busy PC, its numbers alone being seen until then.
 
 ### Step 3, first piece: a curve in its block
 

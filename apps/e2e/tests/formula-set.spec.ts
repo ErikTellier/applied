@@ -13,6 +13,7 @@
 // - the palette over the field (item 35) puts the shapes, by the mouse, and they are found by their name (item 36);
 // - under a list or a function, buttons make the next block, joined by an arrow (item 37);
 // - a formula that plots shows its curve in its block (item 6), one step of the history;
+// - a plot is drawn at once on a page none of whose chunks has come;
 // - a box moved while the server writes its formula keeps the size it was given;
 // - the letters nobody has made are values with sliders under the plot, which follows them (item 13);
 // - a double click enters a plot: the wheel zooms its axes, a drag pans them, a curve is read under the pointer, and
@@ -458,6 +459,36 @@ test('a rectangle that plots shows its curve, and is given back by one undo', as
   await expect.poll(blue).toBeGreaterThan(60);
   await page.keyboard.press('Control+z');
   await expect.poll(blue).toBe(0);
+});
+
+test('a plot is drawn as soon as it is kept, before any chunk of its page comes', async ({
+  page,
+}) => {
+  // None ever does: what is drawn is the block as the page has it
+  await page.route('**/v1/board/*/chunks/**', () => undefined);
+  await openOwn(page);
+  const middle = await at(page, -160, -60);
+  await box(page, middle);
+  await start(page);
+  await page.keyboard.type('plot(x)');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Escape');
+  await savedChanges(page);
+
+  const blue = async (): Promise<number> => {
+    const clip = { x: middle.x + 10, y: middle.y + 90, width: 60, height: 80 };
+    const read = await pixelsOf(page, clip);
+    let count = 0;
+
+    for (let i = 0; i < clip.width * clip.height; i++) {
+      const at = read(i % clip.width, Math.floor(i / clip.width));
+      count += distance(at, rgb(0x3366d6)) < 40 ? 1 : 0;
+    }
+
+    return count;
+  };
+
+  await expect.poll(blue).toBeGreaterThan(60);
 });
 
 test('a box moved while the server writes its formula keeps the size its result needs', async ({
