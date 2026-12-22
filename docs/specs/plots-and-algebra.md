@@ -461,6 +461,22 @@ Item 37, under a block selected alone, for what the engine calculates today.
   function, so nothing more is sent.
 - **On whiteboards only:** a variables page has no arrows, and its lines are written one under the other.
 
+### Step 2: leftovers
+
+Faults found by an earlier build of this step, that this one still had:
+
+- **A `'` right after a name is a prime wherever a formula is read:** drawn, coloured in a line, or cut into its
+  values. `f'(x) + f'(x)` was drawn with `'(x) + f'` as a quoted name. `2 A'(x)` is 2 times A', even where A is also
+  a unit, and the derivative of a quoted name is written back `'gap-f'′(2)`.
+- **Sums one in another** (`sum(sum(…; 1..2; 3); 1..2; 3)`) are drawn at once: the time doubled at each level, and a
+  short formula could hang the server.
+- **`2 < 3 and 3 < 4` is calculated.** Only one thing said twice in a row, `a = b = c`, is only written. An equality of
+  letters nobody has made stays only written among tests joined, `x = 1 or x = 2`.
+- **A derivative's result is said in words:** "Second derivative of a function of x".
+- **A block keeps the size its formula gives it** when it is moved while the server writes it: its changes are saved
+  before the formula or after its answer, never across (`keep`, `change-queue.ts`). The blocks that only read the
+  formula, whose own result changes with it, are not kept so.
+
 ### Step 3, first piece: a curve in its block
 
 `= plot(sin(x))`, `= plot(f, f', x = 0..5)`: a rectangle, a note or another shape shows its curves on squared paper
