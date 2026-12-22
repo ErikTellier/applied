@@ -9,6 +9,7 @@ use std::sync::Arc;
 use crate::algebra::{Answer, pretty};
 use crate::exact::tree::Ex;
 use crate::fault::Fault;
+use crate::hypothesis::Tested;
 use crate::laws::Law;
 use crate::parse::Node;
 use crate::plot::Plot;
@@ -210,6 +211,10 @@ pub enum Value {
     Law(Box<Chance>),
     /// What an algebra function gives, when it is no number.
     Exact(Box<Answer>),
+    /// What a test of hypotheses answers, on its own line alone: read by another formula it is its p-value.
+    Tested(Box<Tested>),
+    /// Two lists side by side, a point each, as zip gives them.
+    Pairs(Box<(List, List)>),
 }
 
 /// Chance
@@ -407,6 +412,8 @@ impl Value {
             Value::Plot(_) => "Plot".to_owned(),
             Value::Law(chance) => chance.words(),
             Value::Exact(answer) => pretty(&answer.typed(&|id| format!("{{{id}}}"))),
+            Value::Tested(tested) => tested.words(&figures),
+            Value::Pairs(pairs) => pairs_shown(pairs),
             Value::Test(Test { holds, over: None }) => {
                 (if *holds { "True" } else { "False" }).to_owned()
             }
@@ -457,6 +464,35 @@ fn list_shown(list: &List, chosen: Option<&Unit>) -> Shown {
                 .unwrap_or_default()
         },
     }
+}
+
+// Pairs as their block writes them, each value with its unit: "[(100 N, 2.1 mm), (200 N, 3.9 mm)]"
+fn pairs_shown((xs, ys): &(List, List)) -> String {
+    let count = xs.len();
+    let whole = count <= LIST_SHOWN + 1;
+    let first = if whole { count } else { LIST_SHOWN };
+    let column = |list: &List| -> Vec<String> {
+        let unit = list.unit(None).map(|unit| unit.text());
+        list.shown_values(None, first)
+            .into_iter()
+            .map(|value| match &unit {
+                _ if list.tests => (if value != 0.0 { "true" } else { "false" }).to_owned(),
+                Some(unit) if !unit.is_empty() => format!("{} {unit}", figures(value)),
+                _ => figures(value),
+            })
+            .collect()
+    };
+    let mut items: Vec<String> = column(xs)
+        .into_iter()
+        .zip(column(ys))
+        .map(|(x, y)| format!("({x}, {y})"))
+        .collect();
+
+    if !whole {
+        items.push(format!("… {} pairs", group_thousands(count)));
+    }
+
+    format!("[{}]", items.join(", "))
 }
 
 // A count with its thousands apart, "12 500"

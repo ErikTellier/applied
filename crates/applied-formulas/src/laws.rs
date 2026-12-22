@@ -196,6 +196,19 @@ impl Law {
         }
     }
 
+    /// beyond
+    ///
+    /// Args:    x: a value of a law whose middle is 0, or of the chi-squared law
+    /// Returns: how likely one is at least as far, either way for the first, over it for the second: exact where it is small
+    pub fn beyond(self, x: f64) -> f64 {
+        match self {
+            Law::Normal(mean, spread) => gamma_shares(0.5, ((x - mean) / spread).powi(2) / 2.0).1,
+            Law::Student(of) => beta_share(of / 2.0, 0.5, of / (of + x * x)),
+            Law::Chi2(of) => gamma_shares(of / 2.0, x / 2.0).1,
+            law => 1.0 - law.under(x),
+        }
+    }
+
     /// value_at
     ///
     /// Args:    share: over 0 and under 1

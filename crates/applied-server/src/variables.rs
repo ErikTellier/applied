@@ -944,7 +944,7 @@ fn bind_formula(
     engine: &crate::lines::Engine,
     typed: Typed,
 ) -> Result<(), DbError> {
-    use crate::formulas_set::{only_written, tests, without_pieces};
+    use crate::formulas_set::{only_written, without_pieces};
 
     let id = typed.id;
     let place = engine.place_of(id);
@@ -974,7 +974,17 @@ fn bind_formula(
         Ok(formula) => formula.stored(),
         Err(_) => text,
     };
-    let kind = if tests(&stored) {
+
+    keep_formula(connection, id, &stored)
+}
+
+/// keep_formula
+///
+/// Args:    connection: in a write transaction; id: a line; stored: its formula, the lines it reads by their ids, or
+///          as typed when it cannot be read
+/// Purpose: its row, a number's or a test's by what the formula ends in
+pub fn keep_formula(connection: &Connection, id: i64, stored: &str) -> Result<(), DbError> {
+    let kind = if crate::formulas_set::tests(stored) {
         KIND_TEST
     } else {
         KIND_NUMBER

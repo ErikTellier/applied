@@ -12,7 +12,9 @@ use crate::algebra::{Answer, Reads, answered, as_read, endless_sum, exact_marks,
 use crate::charts::{self, Fit, Fitted, Kind, Name, Piece};
 use crate::exact::tree::Ex;
 use crate::fault::{Fault, MAX_STEPS};
+use crate::hypothesis::{self, Tested};
 use crate::laws::Law;
+use crate::orders;
 use crate::parse::{Cmp, Const, Formula, Func, Node, Op, Range, Ref, height_of, plot_parts};
 use crate::plot::{self, Axis, Mark, Marked, Plot, Samples};
 use crate::traces;
@@ -73,6 +75,10 @@ pub fn evaluate(
         (None, root @ Node::Sum { range, .. }) if is_endless(range) => run.endless(root),
         // An algebra function alone keeps its answer as it is; in another formula it is read as what it is worth
         (None, Node::Call(func, args)) if func.is_algebra() => run.algebra(*func, args),
+        // A test of hypotheses alone keeps its sentence; in another formula it is read as its p-value
+        (None, Node::Call(func, args)) if func.is_hypothesis() => run
+            .hypothesis(*func, args)
+            .map(|made| Value::Tested(Box::new(made))),
         (None, root) => run.node(root),
         (Some(range), root) => run.over(root, range),
     }
@@ -129,6 +135,8 @@ fn not_a_number(value: &Value) -> Fault {
             Value::Plot(_) => "A plot is not a number",
             Value::Law(_) => "A law of chance is not a number: draw it with sample, or read it with pdf, cdf or inverse",
             Value::Exact(_) => "This is not one number",
+            Value::Tested(_) => "A test of hypotheses is read by its p-value: pvalue(T)",
+            Value::Pairs(_) => "Pairs are not one number: draw them with points, or read them with map(Z, (x, y) -> …)",
             Value::Number(_) => "",
         }
         .to_owned(),
@@ -146,6 +154,9 @@ const INVERSE_STEPS: u64 = 200;
 // The most bars a law of whole numbers is drawn with: past them, a line through their tops
 const MOST_BARS: f64 = 300.0;
 const NO_FIT: &str = "R2 is a fit's: R2(linfit(xs, ys))";
+// The same for what reads a test of hypotheses
+const NO_TEST: &str =
+    "This is read of a test of hypotheses: pvalue(ttest(a, b)), or of its line's name";
 
 // Data
 //
@@ -493,6 +504,8 @@ fn as_test(value: Value) -> Result<bool, Fault> {
         Value::Plot(_) => refused("A plot is not true or false"),
         Value::Law(_) => refused("A law of chance is not true or false"),
         Value::Exact(_) => refused("An answer of the algebra is not true or false"),
+        Value::Tested(_) => refused("A test of hypotheses is a p-value: compare it, as T < 0.05"),
+        Value::Pairs(_) => refused("Pairs are not true or false"),
     }
 }
 
@@ -565,7 +578,14 @@ impl Made {
         }
 
         match (&self.first, &value) {
-            (_, Value::List(_) | Value::Function(_) | Value::Plot(_) | Value::Law(_)) => {
+            (
+                _,
+                Value::List(_)
+                | Value::Function(_)
+                | Value::Plot(_)
+                | Value::Law(_)
+                | Value::Pairs(_),
+            ) => {
                 return refused("A list holds numbers or tests, not lists nor functions");
             }
             (None, _) => self.first = Some(value.clone()),
@@ -622,6 +642,15 @@ fn list_of(all: &[Quantity]) -> List {
         hint: leads.and_then(|leads| leads.hint.clone()),
         loose: all.iter().any(|one| one.loose),
         tests: false,
+    }
+}
+
+// A list that holds numbers, never tests
+fn numbers(list: List) -> Result<List, Fault> {
+    if list.tests {
+        Err(not_a_number(&test(true)))
+    } else {
+        Ok(list)
     }
 }
 
@@ -876,6 +905,7 @@ impl<'f> Run<'_, 'f> {
                     ..quantity
                 })),
                 Value::Exact(answer) => return self.answer_read(&answer),
+                Value::Tested(tested) => Value::Number(Quantity::plain(tested.p)),
                 Value::List(list) if self.loose && !list.tests && list.dims != PLAIN => {
                     Value::List(List {
                         dims: PLAIN,
@@ -1029,7 +1059,11 @@ impl<'f> Run<'_, 'f> {
             .iter()
             .flat_map(|part| Formula::from(part.clone()).reads())
         {
-            reads.insert(id, (self.lines.value)(id)?);
+            let value = match (self.lines.value)(id)? {
+                Value::Tested(tested) => Value::Number(Quantity::plain(tested.p)),
+                value => value,
+            };
+            reads.insert(id, value);
         }
 
         Ok(reads)
@@ -1078,6 +1112,20 @@ impl<'f> Run<'_, 'f> {
             _ if func.is_law() => return self.law(func, args),
             Func::Pdf | Func::Cdf | Func::Inverse => return self.of_law(func, args),
             Func::Sample => return self.sample(args),
+            _ if func.is_hypothesis() => {
+                let made = self.hypothesis(func, args)?;
+                return number(Quantity::plain(made.p));
+            }
+            Func::PValue | Func::Statistic => {
+                let made = self.tested(&args[0])?;
+                return number(Quantity::plain(if func == Func::PValue {
+                    made.p
+                } else {
+                    made.statistic
+                }));
+            }
+            Func::Diff => return self.differences(&args[0]),
+            _ if func.orders() => return self.ordered(func, args),
             Func::R2 => {
                 return match self.node(&args[0])? {
                     Value::Function(function) => function
@@ -1221,6 +1269,7 @@ impl<'f> Run<'_, 'f> {
             for arg in args {
                 count += match self.node(arg)? {
                     Value::List(list) => list.len(),
+                    Value::Pairs(pairs) => pairs.0.len(),
                     Value::Function(_) | Value::Plot(_) | Value::Law(_) => {
                         return refused("A function has no values to count");
                     }
@@ -2594,6 +2643,17 @@ impl<'f> Run<'_, 'f> {
             }
             _ => {
                 let ((xs, x), (ys, y), titles) = match args {
+                    [both] if let Some((xs, ys)) = self.pairs_in(both)? => {
+                        let titles = match both {
+                            Node::Call(Func::Zip, of) => (title(&of[0]), title(&of[1])),
+                            _ => (None, None),
+                        };
+                        (
+                            (xs.values.to_vec(), xs.quantity(0.0)),
+                            (ys.values.to_vec(), ys.quantity(0.0)),
+                            titles,
+                        )
+                    }
                     [ys] => {
                         let own = self.column(ys)?;
                         let places = (1..=own.0.len()).map(|nth| nth as f64).collect();
@@ -2846,6 +2906,297 @@ impl<'f> Run<'_, 'f> {
         }
 
         number(Quantity::plain((both / spread).clamp(-1.0, 1.0)))
+    }
+
+    // ttest, ztest and chi2test (hypothesis.rs): their lists brought to one unit, and what they answer
+    fn hypothesis(&mut self, func: Func, args: &'f [Node]) -> Result<Tested, Fault> {
+        let refuse = |why: String| Fault::Refused(why);
+
+        if func == Func::Chi2Test {
+            let ((observed, a), (expected, b)) = self.columns(&args[0], &args[1])?;
+
+            if !(a.is_plain() || a.loose) || !(b.is_plain() || b.loose) {
+                return refused("chi2test compares counts, that have no unit");
+            }
+
+            return hypothesis::counts(&observed, &expected, &figures).map_err(refuse);
+        }
+
+        let first = self.node(&args[0])?;
+        let second = self.node(&args[1])?;
+
+        if !matches!(first, Value::List(_)) {
+            return Err(Fault::Refused(format!(
+                "{0} takes a list first: {0}(Times, …)",
+                func.name()
+            )));
+        }
+
+        let count = match &first {
+            Value::List(list) => list.len(),
+            _ => 1,
+        };
+        let one_value = !matches!(second, Value::List(_));
+
+        if func == Func::ZTest && !one_value {
+            return refused(
+                "ztest takes a list, the mean it may have and the standard deviation known",
+            );
+        }
+
+        let mut all = self.spread_out(first, &args[0])?;
+        all.extend(self.spread_out(second, &args[1])?);
+        let all = self.together(all, "compared", false)?;
+        let values: Vec<f64> = all.iter().map(|one| one.value).collect();
+        let (own, other) = values.split_at(count);
+        // The value said, in the unit of the list when it was typed without one
+        let words = || {
+            let said = &all[count];
+            Quantity {
+                hint: said
+                    .hint
+                    .clone()
+                    .or(all.first().and_then(|one| one.hint.clone())),
+                ..said.clone()
+            }
+            .shown(None)
+            .text()
+        };
+
+        if func == Func::ZTest {
+            let spread = self.number(&args[2])?;
+            // Numbers without a unit are not guessed one from it
+            if !bare(&spread) && !spread.loose && !all[count].loose {
+                same_unit(&all[count], &spread, "compared")?;
+            }
+
+            // 2 °C of spread is two degrees apart, not 275 K
+            let from = spread.hint.as_ref().map_or(0.0, |hint| hint.offset);
+            let like = apart(all[count].clone());
+            let (_, spread) = self.pair((like, &args[0]), (spread, &args[2]), "compared", true)?;
+            return hypothesis::known_spread(own, other[0], spread.value - from, words())
+                .map_err(refuse);
+        }
+
+        if one_value {
+            hypothesis::one_mean(own, other[0], words()).map_err(refuse)
+        } else {
+            hypothesis::two_means(own, other).map_err(refuse)
+        }
+    }
+
+    // The numbers of a value already calculated, each with the part it comes from
+    fn spread_out(
+        &mut self,
+        value: Value,
+        part: &'f Node,
+    ) -> Result<Vec<(Quantity, &'f Node)>, Fault> {
+        match value {
+            Value::List(list) if list.tests => Err(not_a_number(&test(true))),
+            Value::List(list) => {
+                self.step(list.len() as u64)?;
+                Ok(list
+                    .values
+                    .iter()
+                    .map(|value| (list.quantity(*value), part))
+                    .collect())
+            }
+            value => Ok(vec![(as_number(value)?, part)]),
+        }
+    }
+
+    // What pvalue and statistic read: a test written there, or the line of one, as R2 reads a fit
+    fn tested(&mut self, part: &'f Node) -> Result<Tested, Fault> {
+        match part {
+            Node::Call(func, args) if func.is_hypothesis() => self.hypothesis(*func, args),
+            Node::Ref(Ref::Id(id)) => match (self.lines.value)(*id)? {
+                Value::Tested(tested) => Ok(*tested),
+                _ => refused(NO_TEST),
+            },
+            _ => refused(NO_TEST),
+        }
+    }
+
+    // diff(Times): each value less the one before it. What is no list is derived, as diff always was
+    fn differences(&mut self, part: &'f Node) -> Result<Value, Fault> {
+        let list = match self.node(part) {
+            Ok(Value::List(list)) => list,
+            Ok(Value::Pairs(pairs)) => return Err(not_a_number(&Value::Pairs(pairs))),
+            Err(fault) => return Err(fault),
+            Ok(_) => {
+                return match self.algebra(Func::Derive, std::slice::from_ref(part))? {
+                    Value::Exact(answer) => self.answer_read(&answer),
+                    Value::Number(own) => Ok(Value::Number(Quantity { known: None, ..own })),
+                    value => Ok(value),
+                };
+            }
+        };
+        let list = numbers(list)?;
+
+        if list.len() < 2 {
+            return refused(
+                "diff needs 2 values or more: it gives how far each is from the one before",
+            );
+        }
+
+        self.step(list.len() as u64)?;
+        let unit = apart(list.quantity(0.0));
+        Ok(Value::List(List {
+            values: orders::steps(&list.values).into(),
+            hint: unit.hint,
+            ..list
+        }))
+    }
+
+    // The list functions of item 18 but diff (orders.rs); sort, reverse, filter and map take pairs as well
+    fn ordered(&mut self, func: Func, args: &'f [Node]) -> Result<Value, Fault> {
+        let value = self.node(&args[0])?;
+
+        if func == Func::Zip {
+            let other = self.node(&args[1])?;
+            let (Value::List(a), Value::List(b)) = (value, other) else {
+                return refused("zip takes two lists: zip(xs, ys)");
+            };
+
+            if a.len() != b.len() {
+                return Err(Fault::Lengths {
+                    left: (line_of(&args[0]), a.len()),
+                    right: (line_of(&args[1]), b.len()),
+                });
+            }
+
+            return Ok(Value::Pairs(Box::new((a, b))));
+        }
+
+        let (list, beside) = match value {
+            Value::List(list) => (list, None),
+            Value::Pairs(pairs) => (pairs.0, Some(pairs.1)),
+            _ => {
+                return Err(Fault::Refused(format!(
+                    "{0} takes a list: {0}({1})",
+                    func.name(),
+                    match func {
+                        Func::Filter => "Times, t -> t < 12",
+                        Func::Map => "Times, t -> t^2",
+                        _ => "Times",
+                    }
+                )));
+            }
+        };
+        self.step(list.len() as u64)?;
+
+        let places = match func {
+            Func::Sort => orders::sorted(&list),
+            Func::Reverse => (0..list.len()).rev().collect(),
+            Func::Unique if beside.is_none() => orders::firsts(&list),
+            Func::CumSum if beside.is_none() => {
+                let list = numbers(list)?;
+                let values = orders::running(&list.values);
+
+                if values.iter().any(|value| !value.is_finite()) {
+                    return Err(Fault::TooLarge);
+                }
+
+                return Ok(Value::List(List {
+                    values: values.into(),
+                    ..list
+                }));
+            }
+            Func::Unique | Func::CumSum => {
+                return Err(Fault::Refused(format!(
+                    "{} takes one list, not pairs",
+                    func.name()
+                )));
+            }
+            _ => {
+                let by = self.node(&args[1])?;
+
+                // filter(Times, Load > 3 N): the tests already made, one a value
+                if let (Func::Filter, Value::List(tests)) = (func, &by)
+                    && tests.tests
+                {
+                    if tests.len() != list.len() {
+                        return Err(Fault::Lengths {
+                            left: (line_of(&args[0]), list.len()),
+                            right: (line_of(&args[1]), tests.len()),
+                        });
+                    }
+
+                    (0..list.len())
+                        .filter(|at| tests.values[*at] != 0.0)
+                        .collect()
+                } else {
+                    let Value::Function(function) = by else {
+                        return refused(if func == Func::Map {
+                            "map takes a function after its list: map(Times, t -> t^2)"
+                        } else {
+                            "filter takes a test after its list: filter(Times, t -> t < 12)"
+                        });
+                    };
+                    let letters = 1 + usize::from(beside.is_some());
+
+                    if function.letters.len() != letters {
+                        return refused(if letters == 1 {
+                            "The function of one value has one letter: t -> …"
+                        } else {
+                            "The function of a pair has two letters: (x, y) -> …"
+                        });
+                    }
+
+                    let mut made = Made::new(list.len());
+                    let mut places = Vec::new();
+
+                    for at in 0..list.len() {
+                        self.step(1)?;
+                        let mut given = vec![list.item(at)];
+                        given.extend(beside.as_ref().map(|other| other.item(at)));
+                        let own = self.called(&function, given)?;
+
+                        if func == Func::Map {
+                            made.push(own)?;
+                        } else if as_test(own)? {
+                            places.push(at);
+                        }
+                    }
+
+                    if func == Func::Map {
+                        return Ok(made.done());
+                    }
+
+                    places
+                }
+            }
+        };
+
+        let own = orders::taken(&list, &places);
+        Ok(match beside {
+            Some(other) => Value::Pairs(Box::new((own, orders::taken(&other, &places)))),
+            None => Value::List(own),
+        })
+    }
+
+    // The pairs a part gives, None when it gives anything else. Only what may give some is calculated for it, and chance
+    // draws nothing more by it
+    fn pairs_in(&mut self, part: &'f Node) -> Result<Option<(List, List)>, Fault> {
+        if !matches!(part, Node::Ref(Ref::Id(_) | Ref::Local(_)))
+            && !matches!(part, Node::Call(func, _) if func.orders())
+        {
+            return Ok(None);
+        }
+
+        let draws = self.draws;
+        let value = self.node(part)?;
+
+        let Value::Pairs(pairs) = value else {
+            self.draws = draws;
+            return Ok(None);
+        };
+
+        if pairs.0.is_empty() {
+            return refused("There is nothing to draw");
+        }
+
+        Ok(Some((numbers(pairs.0)?, numbers(pairs.1)?)))
     }
 
     // The places a plot is asked to mark, those in its view

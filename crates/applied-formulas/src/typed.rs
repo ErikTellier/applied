@@ -103,11 +103,13 @@ const ALIASES: &[(&str, Called)] = &[
     ("deriver", Called::Func(Func::Derive)),
     ("derivee", Called::Func(Func::Derive)),
     ("developper", Called::Func(Func::Expand)),
-    ("diff", Called::Func(Func::Derive)),
+    ("diff", Called::Func(Func::Diff)),
     ("ent", Called::Func(Func::Floor)),
     ("et", Called::And),
     ("factoriser", Called::Func(Func::Factor)),
     ("fact", Called::Func(Func::Fact)),
+    ("filtre", Called::Func(Func::Filter)),
+    ("filtrer", Called::Func(Func::Filter)),
     ("histogramme", Called::Func(Func::Histogram)),
     ("int", Called::Func(Func::Floor)),
     ("integrale", Called::Func(Func::Integrate)),
@@ -140,6 +142,7 @@ const ALIASES: &[(&str, Called)] = &[
     ("somme", Called::Sum),
     ("stddev", Called::Func(Func::Stdev)),
     ("sum", Called::Sum),
+    ("trier", Called::Func(Func::Sort)),
     ("variance", Called::Func(Func::Var)),
     ("wmean", Called::Func(Func::WeightedMean)),
 ];
@@ -528,12 +531,17 @@ impl Reader<'_> {
         let found = called(&name)?;
 
         // "Count (2 + 3)", on a page that has a line named Count
-        if open > end && Func::named(&name).is_none() && self.knows(std::slice::from_ref(&name)) {
+        if open > end
+            && (Func::named(&name).is_none() || found == Called::Func(Func::Diff))
+            && self.knows(std::slice::from_ref(&name))
+        {
             return None;
         }
 
-        // "R2(1 + a)", on a page that has a resistor named R2
-        if matches!(found, Called::Func(Func::R2)) && self.knows(std::slice::from_ref(&name)) {
+        // "R2(1 + a)", on a page that has a resistor named R2. "diff(" right before its bracket was a function already
+        if matches!(found, Called::Func(func) if func.gives_way() && func != Func::Diff)
+            && self.knows(std::slice::from_ref(&name))
+        {
             return None;
         }
 

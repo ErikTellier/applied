@@ -636,3 +636,39 @@ Faults found by an earlier build of this step, that this one still had:
   past it, "Too long to calculate exactly".
 - **Tests:** a table of known answers typed as a person types them (`tests/algebra.rs`), 60 integrals derived back, and a
   thousand expressions made at random, simplified and expanded, worth the same at random points.
+
+### Step 7, first piece: tests of hypotheses, and the list functions
+
+Items 18 and 20, and Sort of item 37. The 3D is not in this piece.
+
+- **What a test answers.** Its block says the sentence, then the statistic: "The means differ (p = 0.003), t = 4.214". From
+  p = 0.05 it says "No difference shown", never that two means are equal. Under 0.001 it says "p < 0.001", and a p-value
+  near the threshold keeps the decimals that tell on which side it is (`p = 0.0496`).
+- **Used elsewhere, a test is its p-value:** `T < 0.05`, `if(T < 0.05, 1, 2)`. `pvalue(T)` says it in words, and
+  `statistic(T)` reads the t, the z or the χ², from the line of the test or from the test itself, as `R2(fit)` reads a fit.
+- **`ttest(a, b)`** is Welch's, two-sided, variances not taken as equal; `ttest(a, μ)` is Student's of one list.
+  **`ztest(a, μ, σ)`** takes the standard deviation known, so that one value is enough for it. Lists in two units of a same
+  measure are brought together, and a number alone takes the unit of the list.
+- **`chi2test(observed, expected)`** refuses rather than warns (item 42) when a count expected is under 5: the law no longer
+  says how likely the counts are, so the p-value would be a guess. It also refuses observed counts that are not whole (shares,
+  percentages), and totals that differ by more than a millionth.
+- **Refused in words:** one value, lists without any spread, different lengths, different units. One list without a spread
+  is still compared with one that has some.
+- **`sort reverse unique filter map cumsum diff zip`** keep the unit of their list. `unique` keeps the first of the values
+  that are equal, within a billionth as `=` does. `filter` takes a function, or tests already made:
+  `filter(Stretch, Load > 250 N)`. `diff` has one value less, and a difference of °C is in K.
+- **`zip` gives pairs,** a value of its own shown as `[(100 N, 2.1 mm), …]`: `points` and `line` draw them; `sort` (by the first
+  of each), `reverse`, `filter`, `map` and `count` take them, the function of a pair having two letters, `(x, y) -> x * y`. No
+  list of lists is made of them: `mean`, a list or a place, `Z[1]`, refuse them.
+- **`diff` was already `derive`** (step 6), and still is for a formula with a letter nobody has made, a function, or several
+  values: `diff(x^2; x)`. What may be a list, `diff(Times)`, is its differences.
+- **A line of the page keeps its name.** A line named `sort`, `map` or `filter` is multiplied or called as before, and may
+  still be made as `map(x) = …`; the function of that name is then out of reach on that page.
+- **A formula that could not be read when it was ended** is kept as typed, and says why as it did while it was typed, on its
+  block, on a variables page and to the agents. Once what it lacked is made, such as a function typed after it, it is
+  calculated and stored as any other.
+- **In the editor:** all are found by their names and their words in English and French, with their values said in turn; the
+  Statistics tab has those most used; a list of two values or more offers Sort.
+- **Checked** to a billionth (`src/hypothesis.rs`) against SciPy's two published chi-squared examples, and for the rest
+  against values worked out apart from the engine with 50 digits. These agree with what R is known to print for Student's
+  sleep data and Mendel's peas; R itself was not run.
