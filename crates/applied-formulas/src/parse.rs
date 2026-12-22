@@ -144,6 +144,11 @@ pub enum Func {
     Inverse,
     /// sample(law, 100), its values following from its line, or from a seed: sample(law, 100, 2).
     Sample,
+    TTest,
+    ZTest,
+    Chi2Test,
+    PValue,
+    Statistic,
     Sort,
     Reverse,
     Unique,
@@ -238,6 +243,11 @@ const FUNCS: &[(&str, Func, usize, usize)] = &[
     ("cdf", Func::Cdf, 1, 2),
     ("inverse", Func::Inverse, 2, 2),
     ("sample", Func::Sample, 2, 3),
+    ("ttest", Func::TTest, 2, 2),
+    ("ztest", Func::ZTest, 3, 3),
+    ("chi2test", Func::Chi2Test, 2, 2),
+    ("pvalue", Func::PValue, 1, 1),
+    ("statistic", Func::Statistic, 1, 1),
     ("sort", Func::Sort, 1, 1),
     ("reverse", Func::Reverse, 1, 1),
     ("unique", Func::Unique, 1, 1),
@@ -329,6 +339,11 @@ impl Func {
         )
     }
 
+    /// Whether it tests a hypothesis: its answer is a sentence, and its p-value where a number is read.
+    pub fn is_hypothesis(self) -> bool {
+        matches!(self, Func::TTest | Func::ZTest | Func::Chi2Test)
+    }
+
     /// Whether it orders, chooses or changes the values of a list.
     pub fn orders(self) -> bool {
         matches!(
@@ -347,7 +362,9 @@ impl Func {
     /// Whether a line of its name wins over it, "sort(2 + 1)" being that line multiplied: a function that came after
     /// pages were written changes nothing of them.
     pub(crate) fn gives_way(self) -> bool {
-        self.orders() || self == Func::R2
+        self.is_hypothesis()
+            || self.orders()
+            || matches!(self, Func::R2 | Func::PValue | Func::Statistic)
     }
 
     /// Whether it gives a curve fitted to a cloud, a function.

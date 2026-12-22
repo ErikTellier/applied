@@ -101,6 +101,7 @@ pub fn doubt(sheet: &Sheet, line: i64, tolerances: &HashMap<i64, f64>) -> Option
         | Value::Plot(_)
         | Value::Law(_)
         | Value::Exact(_)
+        | Value::Tested(_)
         | Value::Pairs(_) => None,
     }
 }

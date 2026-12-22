@@ -64,7 +64,7 @@ it('offers no function the engine does not know', () => {
     .map((file) => readFileSync(`../../crates/applied-formulas/src/${file}.rs`, 'utf8'))
     .join('\n');
   const functions = all.flatMap(({ put }) =>
-    [...put.matchAll(/([a-z]+(?: [a-z]+)?)\(/gu)].map(([, name]) => name),
+    [...put.matchAll(/([a-z][a-z\d]*(?: [a-z]+)?)\(/gu)].map(([, name]) => name),
   );
   expect(functions).toContain('stdev');
   expect(functions.filter((name) => !source.includes(`"${name ?? ''}"`))).toEqual([]);

@@ -573,6 +573,11 @@ impl<'a> Intervals<'a> {
             | Func::Cdf
             | Func::Inverse
             | Func::Sample
+            | Func::TTest
+            | Func::ZTest
+            | Func::Chi2Test
+            | Func::PValue
+            | Func::Statistic
             | Func::Sort
             | Func::Reverse
             | Func::Unique

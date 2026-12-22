@@ -15,6 +15,7 @@ pub mod exact;
 pub mod fault;
 pub mod find;
 mod font;
+pub mod hypothesis;
 pub mod ids;
 mod interval;
 pub mod laws;

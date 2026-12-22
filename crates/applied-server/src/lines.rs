@@ -1021,7 +1021,7 @@ impl Engine {
                             self.comma
                         ));
                     }
-                    Worth::Law(_) | Worth::Pairs(_) => {}
+                    Worth::Law(_) | Worth::Tested(_) | Worth::Pairs(_) => {}
                     // An answer is drawn as a formula is, the lines it holds by their names
                     Worth::Exact(answer) => {
                         let pieces =

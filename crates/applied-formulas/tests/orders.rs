@@ -185,7 +185,15 @@ fn they_are_written_as_they_were_typed() {
 #[test]
 fn a_line_of_that_name_wins() {
     for name in [
-        "sort", "reverse", "unique", "filter", "map", "cumsum", "zip",
+        "sort",
+        "reverse",
+        "unique",
+        "filter",
+        "map",
+        "cumsum",
+        "zip",
+        "ttest",
+        "statistic",
     ] {
         // A value is multiplied by the bracket after it, a function called
         let (written, worth) = typed(&format!("{name}(2 + 1)"), &[(name, "5")]).unwrap();

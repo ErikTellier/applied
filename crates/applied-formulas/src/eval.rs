@@ -12,6 +12,7 @@ use crate::algebra::{Answer, Reads, answered, as_read, endless_sum, exact_marks,
 use crate::charts::{self, Fit, Fitted, Kind, Name, Piece};
 use crate::exact::tree::Ex;
 use crate::fault::{Fault, MAX_STEPS};
+use crate::hypothesis::{self, Tested};
 use crate::laws::Law;
 use crate::orders;
 use crate::parse::{Cmp, Const, Formula, Func, Node, Op, Range, Ref, height_of, plot_parts};
@@ -74,6 +75,10 @@ pub fn evaluate(
         (None, root @ Node::Sum { range, .. }) if is_endless(range) => run.endless(root),
         // An algebra function alone keeps its answer as it is; in another formula it is read as what it is worth
         (None, Node::Call(func, args)) if func.is_algebra() => run.algebra(*func, args),
+        // A test of hypotheses alone keeps its sentence; in another formula it is read as its p-value
+        (None, Node::Call(func, args)) if func.is_hypothesis() => run
+            .hypothesis(*func, args)
+            .map(|made| Value::Tested(Box::new(made))),
         (None, root) => run.node(root),
         (Some(range), root) => run.over(root, range),
     }
@@ -130,6 +135,7 @@ fn not_a_number(value: &Value) -> Fault {
             Value::Plot(_) => "A plot is not a number",
             Value::Law(_) => "A law of chance is not a number: draw it with sample, or read it with pdf, cdf or inverse",
             Value::Exact(_) => "This is not one number",
+            Value::Tested(_) => "A test of hypotheses is read by its p-value: pvalue(T)",
             Value::Pairs(_) => "Pairs are not one number: draw them with points, or read them with map(Z, (x, y) -> …)",
             Value::Number(_) => "",
         }
@@ -148,6 +154,9 @@ const INVERSE_STEPS: u64 = 200;
 // The most bars a law of whole numbers is drawn with: past them, a line through their tops
 const MOST_BARS: f64 = 300.0;
 const NO_FIT: &str = "R2 is a fit's: R2(linfit(xs, ys))";
+// The same for what reads a test of hypotheses
+const NO_TEST: &str =
+    "This is read of a test of hypotheses: pvalue(ttest(a, b)), or of its line's name";
 
 // Data
 //
@@ -495,6 +504,7 @@ fn as_test(value: Value) -> Result<bool, Fault> {
         Value::Plot(_) => refused("A plot is not true or false"),
         Value::Law(_) => refused("A law of chance is not true or false"),
         Value::Exact(_) => refused("An answer of the algebra is not true or false"),
+        Value::Tested(_) => refused("A test of hypotheses is a p-value: compare it, as T < 0.05"),
         Value::Pairs(_) => refused("Pairs are not true or false"),
     }
 }
@@ -895,6 +905,7 @@ impl<'f> Run<'_, 'f> {
                     ..quantity
                 })),
                 Value::Exact(answer) => return self.answer_read(&answer),
+                Value::Tested(tested) => Value::Number(Quantity::plain(tested.p)),
                 Value::List(list) if self.loose && !list.tests && list.dims != PLAIN => {
                     Value::List(List {
                         dims: PLAIN,
@@ -1048,7 +1059,11 @@ impl<'f> Run<'_, 'f> {
             .iter()
             .flat_map(|part| Formula::from(part.clone()).reads())
         {
-            reads.insert(id, (self.lines.value)(id)?);
+            let value = match (self.lines.value)(id)? {
+                Value::Tested(tested) => Value::Number(Quantity::plain(tested.p)),
+                value => value,
+            };
+            reads.insert(id, value);
         }
 
         Ok(reads)
@@ -1097,6 +1112,18 @@ impl<'f> Run<'_, 'f> {
             _ if func.is_law() => return self.law(func, args),
             Func::Pdf | Func::Cdf | Func::Inverse => return self.of_law(func, args),
             Func::Sample => return self.sample(args),
+            _ if func.is_hypothesis() => {
+                let made = self.hypothesis(func, args)?;
+                return number(Quantity::plain(made.p));
+            }
+            Func::PValue | Func::Statistic => {
+                let made = self.tested(&args[0])?;
+                return number(Quantity::plain(if func == Func::PValue {
+                    made.p
+                } else {
+                    made.statistic
+                }));
+            }
             Func::Diff => return self.differences(&args[0]),
             _ if func.orders() => return self.ordered(func, args),
             Func::R2 => {
@@ -2879,6 +2906,115 @@ impl<'f> Run<'_, 'f> {
         }
 
         number(Quantity::plain((both / spread).clamp(-1.0, 1.0)))
+    }
+
+    // ttest, ztest and chi2test (hypothesis.rs): their lists brought to one unit, and what they answer
+    fn hypothesis(&mut self, func: Func, args: &'f [Node]) -> Result<Tested, Fault> {
+        let refuse = |why: String| Fault::Refused(why);
+
+        if func == Func::Chi2Test {
+            let ((observed, a), (expected, b)) = self.columns(&args[0], &args[1])?;
+
+            if !(a.is_plain() || a.loose) || !(b.is_plain() || b.loose) {
+                return refused("chi2test compares counts, that have no unit");
+            }
+
+            return hypothesis::counts(&observed, &expected, &figures).map_err(refuse);
+        }
+
+        let first = self.node(&args[0])?;
+        let second = self.node(&args[1])?;
+
+        if !matches!(first, Value::List(_)) {
+            return Err(Fault::Refused(format!(
+                "{0} takes a list first: {0}(Times, …)",
+                func.name()
+            )));
+        }
+
+        let count = match &first {
+            Value::List(list) => list.len(),
+            _ => 1,
+        };
+        let one_value = !matches!(second, Value::List(_));
+
+        if func == Func::ZTest && !one_value {
+            return refused(
+                "ztest takes a list, the mean it may have and the standard deviation known",
+            );
+        }
+
+        let mut all = self.spread_out(first, &args[0])?;
+        all.extend(self.spread_out(second, &args[1])?);
+        let all = self.together(all, "compared", false)?;
+        let values: Vec<f64> = all.iter().map(|one| one.value).collect();
+        let (own, other) = values.split_at(count);
+        // The value said, in the unit of the list when it was typed without one
+        let words = || {
+            let said = &all[count];
+            Quantity {
+                hint: said
+                    .hint
+                    .clone()
+                    .or(all.first().and_then(|one| one.hint.clone())),
+                ..said.clone()
+            }
+            .shown(None)
+            .text()
+        };
+
+        if func == Func::ZTest {
+            let spread = self.number(&args[2])?;
+            // Numbers without a unit are not guessed one from it
+            if !bare(&spread) && !spread.loose && !all[count].loose {
+                same_unit(&all[count], &spread, "compared")?;
+            }
+
+            // 2 °C of spread is two degrees apart, not 275 K
+            let from = spread.hint.as_ref().map_or(0.0, |hint| hint.offset);
+            let like = apart(all[count].clone());
+            let (_, spread) = self.pair((like, &args[0]), (spread, &args[2]), "compared", true)?;
+            return hypothesis::known_spread(own, other[0], spread.value - from, words())
+                .map_err(refuse);
+        }
+
+        if one_value {
+            hypothesis::one_mean(own, other[0], words()).map_err(refuse)
+        } else {
+            hypothesis::two_means(own, other).map_err(refuse)
+        }
+    }
+
+    // The numbers of a value already calculated, each with the part it comes from
+    fn spread_out(
+        &mut self,
+        value: Value,
+        part: &'f Node,
+    ) -> Result<Vec<(Quantity, &'f Node)>, Fault> {
+        match value {
+            Value::List(list) if list.tests => Err(not_a_number(&test(true))),
+            Value::List(list) => {
+                self.step(list.len() as u64)?;
+                Ok(list
+                    .values
+                    .iter()
+                    .map(|value| (list.quantity(*value), part))
+                    .collect())
+            }
+            value => Ok(vec![(as_number(value)?, part)]),
+        }
+    }
+
+    // What pvalue and statistic read: a test written there, or the line of one, as R2 reads a fit
+    fn tested(&mut self, part: &'f Node) -> Result<Tested, Fault> {
+        match part {
+            Node::Call(func, args) if func.is_hypothesis() => self.hypothesis(*func, args),
+            Node::Ref(Ref::Id(id)) => match (self.lines.value)(*id)? {
+                Value::Tested(tested) => Ok(*tested),
+                _ => refused(NO_TEST),
+            },
+            _ => refused(NO_TEST),
+        }
     }
 
     // diff(Times): each value less the one before it. What is no list is derived, as diff always was

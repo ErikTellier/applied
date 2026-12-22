@@ -9,6 +9,7 @@ use std::sync::Arc;
 use crate::algebra::{Answer, pretty};
 use crate::exact::tree::Ex;
 use crate::fault::Fault;
+use crate::hypothesis::Tested;
 use crate::laws::Law;
 use crate::parse::Node;
 use crate::plot::Plot;
@@ -210,6 +211,8 @@ pub enum Value {
     Law(Box<Chance>),
     /// What an algebra function gives, when it is no number.
     Exact(Box<Answer>),
+    /// What a test of hypotheses answers, on its own line alone: read by another formula it is its p-value.
+    Tested(Box<Tested>),
     /// Two lists side by side, a point each, as zip gives them.
     Pairs(Box<(List, List)>),
 }
@@ -409,6 +412,7 @@ impl Value {
             Value::Plot(_) => "Plot".to_owned(),
             Value::Law(chance) => chance.words(),
             Value::Exact(answer) => pretty(&answer.typed(&|id| format!("{{{id}}}"))),
+            Value::Tested(tested) => tested.words(&figures),
             Value::Pairs(pairs) => pairs_shown(pairs),
             Value::Test(Test { holds, over: None }) => {
                 (if *holds { "True" } else { "False" }).to_owned()

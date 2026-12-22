@@ -95,13 +95,16 @@ describe('proposals', () => {
     expect(proposals('= aire', 6, []).rows[0]?.note).toBe('aire: Integral, with its bounds');
   });
 
-  it('finds the list functions in English and French', () => {
+  it('finds the list functions and the tests of hypotheses in English and French', () => {
     const found = (text: string): string[] => words(`= ${text}`, []);
     expect(found('trier')).toContain('sort');
     expect(found('sans doublons')).toEqual(['unique']);
     expect(found('filtrer')).toContain('filter');
     expect(found('somme cumulée')).toEqual(['cumsum']);
     expect(found('différences')).toEqual(['diff']);
+    expect(found('test de student')).toEqual(['ttest']);
+    expect(found('khi deux')).toEqual(expect.arrayContaining(['chi2', 'chi2test']));
+    expect(found('valeur p')).toEqual(['pvalue']);
   });
 
   it('leaves the letter of a range as it is', () => {
@@ -174,6 +177,7 @@ describe('callAt', () => {
     expect(at('= SOMME(1; ')).toBe('sum 1');
     expect(at('= filter(Times; ')).toBe('filter 1');
     expect(at('= diff(')).toBe('diff 0');
+    expect(at('= ttest(A; ')).toBe('ttest 1');
     expect(at('= (1 + ')).toBeUndefined();
     expect(at('= round(2)')).toBeUndefined();
     expect(at('= weighted mean(A; ')).toBe('weighted mean 1');

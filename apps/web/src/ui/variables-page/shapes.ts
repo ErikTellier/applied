@@ -165,6 +165,9 @@ export const TABS: readonly { name: string; shapes: readonly Shape[] }[] = [
       word('cdf', 'How likely a value is not over another: a law, then the value', '|; |'),
       word('inverse', 'The value a share of them is under: a law, then the share', '|; |'),
       word('sample', 'Values drawn by chance: a law, then how many', '|; |'),
+      word('ttest', 'Whether two means differ: two lists, or a list then a mean', '|; |'),
+      word('ztest', 'The same, the spread being known: a list, a mean, a deviation', '|; |; |'),
+      word('chi2test', 'Whether counts differ from those expected', '|; |'),
     ],
   },
   {
