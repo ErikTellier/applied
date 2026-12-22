@@ -103,6 +103,7 @@ pub fn plot_text(plot: &Plot, line: &dyn Fn(i64) -> String, comma: bool) -> Stri
         names.push(piece.name.as_ref().map(said).unwrap_or_default());
         let shape = match piece.kind {
             Kind::Line => Shape::Line,
+            Kind::Hatch => Shape::Hatch,
             Kind::Dots => Shape::Dots,
             Kind::Boxes => Shape::Boxes,
             Kind::Slices => Shape::Slices,
@@ -118,6 +119,7 @@ pub fn plot_text(plot: &Plot, line: &dyn Fn(i64) -> String, comma: bool) -> Stri
         curves,
         names,
         shapes,
+        focus: plot.focus,
         labels: plot
             .labels
             .iter()
@@ -156,7 +158,10 @@ const NAME_LETTERS: usize = 28;
 
 // A curve's formula as its name: on one line, its whole powers raised
 fn curve_name(source: &Node, line: &dyn Fn(i64) -> String) -> String {
-    let written = curve_text(source, line).replace(" * ", "·");
+    let written = curve_text(source, line)
+        .replace(" * ", "·")
+        .replace("<=", "≤")
+        .replace(">=", "≥");
     let mut name = String::new();
     let mut letters = written.chars().peekable();
 

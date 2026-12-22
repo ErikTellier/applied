@@ -56,6 +56,9 @@ pub struct Plot {
     pub labels: Arc<[(f64, Name)]>,
     /// What x and y are, when a list says it.
     pub titles: (Option<Name>, Option<Name>),
+    /// The part of the view its shapes ask for, left, right, bottom and top as shares of it, when one step across is to
+    /// be as long as one up: whoever draws it shows this part and what the block's own shape adds around.
+    pub focus: Option<[f64; 4]>,
 }
 
 /// View
@@ -555,11 +558,13 @@ pub(crate) fn thinned(line: &[(f64, f64)], near: f64) -> Stretch {
     while let Some((from, to)) = parts.pop() {
         let (a, b) = (line[from], line[to]);
         let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-        let length = dx.hypot(dy).max(1e-12);
+        // From the part itself, not the line it is on: a loop comes back to where it starts
+        let length = (dx * dx + dy * dy).max(1e-24);
         let farthest = (from + 1..to)
             .map(|at| {
                 let (x, y) = (line[at].0 - a.0, line[at].1 - a.1);
-                (at, (x * dy - y * dx).abs() / length)
+                let along = ((x * dx + y * dy) / length).clamp(0.0, 1.0);
+                (at, (x - along * dx).hypot(y - along * dy))
             })
             .max_by(|one, other| one.1.total_cmp(&other.1));
 

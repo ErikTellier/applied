@@ -543,6 +543,8 @@ impl<'a> Intervals<'a> {
             | Func::WeightedMean
             | Func::Values
             | Func::Plot
+            | Func::Pair
+            | Func::Polar
             | Func::Points
             | Func::Joined
             | Func::Scatter

@@ -68,6 +68,13 @@ const CALLED: readonly Called[] = [
     'curve, graph, chart, draw, graphique',
   ),
   called(
+    'polar',
+    'distance; θ = from..to',
+    'How far from the centre, by the angle θ',
+    ['polaire'],
+    'polar curve, rose, spiral, spirale, courbe polaire',
+  ),
+  called(
     'histogram',
     'values; bins',
     'How many values are in each range',

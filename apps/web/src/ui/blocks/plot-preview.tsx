@@ -8,6 +8,7 @@ import {
   plotIn,
   SEGMENT_FLOATS,
   segmentsOf,
+  shownIn,
 } from '../../board/plots.js';
 import { PLOT_MARK } from '@applied/contracts/rich-text';
 
@@ -27,7 +28,8 @@ export const PlotPreview = memo(function PlotPreview({
   plot: string;
 }): ReactElement | null {
   const drawn = useMemo(() => {
-    const plot = plotIn(`${PLOT_MARK}${written}`);
+    const whole = plotIn(`${PLOT_MARK}${written}`);
+    const plot = whole && shownIn(whole, WIDTH, HEIGHT);
     return plot && { paths: pathsOf(plot), marks: marksOf(plot, WIDTH, HEIGHT) };
   }, [written]);
 

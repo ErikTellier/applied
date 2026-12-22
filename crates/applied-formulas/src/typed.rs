@@ -116,6 +116,7 @@ const ALIASES: &[(&str, Called)] = &[
     ("or", Called::Or),
     ("ou", Called::Or),
     ("pi", Called::Pi),
+    ("polaire", Called::Func(Func::Polar)),
     ("power", Called::Power),
     ("produit", Called::Func(Func::Product)),
     ("puissance", Called::Power),

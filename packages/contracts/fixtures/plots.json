@@ -41,5 +41,21 @@
         "color": 2
       }
     ]
+  },
+  {
+    "text": "\ue100\ue100\ue100\ue100\ue110\ue10c\ue100\ue100\ue100\ue100\ue110\ue104\ue100\ue100\ue100\ue100\ue110\ue10c\ue100\ue100\ue100\ue100\ue110\ue104\ue032\ue037\ue100\uf0ff\ue100\uf0ff\ue030\ue500\ue900\uecff\ue900\ue033x < 2\ue030\ue035\ue104\ue100\ue900\ue500\ue900\uecff",
+    "x": [-4, 4],
+    "y": [-4, 4],
+    "focus": [0, 1, 0, 1],
+    "shapes": [
+      {
+        "kind": "line",
+        "color": 0
+      },
+      {
+        "kind": "hatch",
+        "color": 0
+      }
+    ]
   }
 ]

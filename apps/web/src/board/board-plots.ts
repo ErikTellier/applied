@@ -28,7 +28,7 @@ import {
   shapeAt,
 } from './gpu-layout.js';
 import type { BakedChunk, LiveLayer } from './live-layer.js';
-import { plotAreaOf, plotIn, SEGMENT_FLOATS, segmentsOf } from './plots.js';
+import { plotAreaOf, plotIn, SEGMENT_FLOATS, segmentsOf, shownIn } from './plots.js';
 import type { Rect } from './rect.js';
 import { textSharesOf, textSizeOf } from './text-layout.js';
 
@@ -361,9 +361,9 @@ export class BoardPlots {
   }
 
   private make(block: Block, made: string): Drawn | undefined {
-    const plot = plotIn(block.text);
+    const whole = plotIn(block.text);
 
-    if (!plot) {
+    if (!whole) {
       return undefined;
     }
 
@@ -374,7 +374,7 @@ export class BoardPlots {
     const area = plotAreaOf(block.text, width, height, fontSize, shares, inset);
     // The words are laid out with no border (text-layout.ts)
     const words = plotAreaOf(block.text, width, height, fontSize, shares, 0);
-    const segments = segmentsOf(plot, area, words);
+    const segments = segmentsOf(shownIn(whole, words.width, words.height), area, words);
     const count = segments.length / SEGMENT_FLOATS;
     // Each segment, and the frame's slot its block is in
     const stride = SEGMENT_FLOATS + 1;

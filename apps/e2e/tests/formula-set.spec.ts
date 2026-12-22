@@ -777,3 +777,58 @@ test('a double click opens the value under the pointer, or its title, wherever t
     await expect(editor(page)).toBeHidden();
   }
 });
+
+test('an equation draws its circle, round and read on it, and a region is seen while it is typed', async ({
+  page,
+}) => {
+  await openOwn(page);
+  const corner = await at(page, -160, -100);
+  await box(page, corner);
+  await start(page);
+  await page.keyboard.type('plot(y < x^2)');
+  await expect(page.getByRole('img', { name: 'Its curve' })).toBeVisible();
+  await page.keyboard.press('Control+a');
+  await page.keyboard.type('= plot(x^2 + y^2 = 4)');
+  await expect(page.getByRole('img', { name: 'Its curve' })).toBeVisible();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Escape');
+  await savedChanges(page);
+
+  // How many blue points a square has: the circle, about 180 wide, is in the middle of a block of 320 by 220
+  const blue = async (x: number, y: number) => {
+    const read = await pixelsOf(page, { x: corner.x + x, y: corner.y + y, width: 30, height: 30 });
+    let found = 0;
+
+    for (let i = 0; i < 900; i++) {
+      const [red = 0, , most = 0] = read(i % 30, Math.floor(i / 30));
+      found += most - red > 100 ? 1 : 0;
+    }
+
+    return found;
+  };
+  const entered = page.getByRole('application', { name: /^Plot/u });
+  await expect.poll(async () => (await blue(20, 70)) + (await blue(30, 70))).toBeGreaterThan(20);
+  await page.mouse.dblclick(corner.x + 120, corner.y + 85);
+  await expect(entered).toBeVisible();
+  const room = await entered.boundingBox();
+  const place = (across: number, up: number): [number, number] => [
+    (room?.x ?? 0) + (room?.width ?? 0) * across,
+    (room?.y ?? 0) + (room?.height ?? 0) * up,
+  ];
+  // Anywhere beside it, its nearest point is read: two from the centre
+  const far = async (): Promise<number> => {
+    const text = (await entered.getByRole('status').textContent()) ?? '';
+    return Math.hypot(
+      ...text.split(' ; ').map((one) => Number(one.replace(',', '.').replace('−', '-'))),
+    );
+  };
+
+  for (const [across, up] of [
+    [0.9, 0.5],
+    [0.6, 0.2],
+    [0.3, 0.7],
+  ] as const) {
+    await page.mouse.move(...place(across, up));
+    await expect.poll(far).toBeCloseTo(2, 1);
+  }
+});

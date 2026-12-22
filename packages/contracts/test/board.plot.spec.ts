@@ -4,9 +4,13 @@ import { describe, expect, it } from 'vitest';
 import { readPlot } from '../src/board.plot.js';
 import { LINE_PLOT, parseLines, writeLines } from '../src/board.rich-text.js';
 
-const [fixture, drawn] = JSON.parse(
+const [fixture, drawn, round] = JSON.parse(
   readFileSync(new URL('../fixtures/plots.json', import.meta.url), 'utf8'),
-) as [{ text: string; x: number[]; y: number[]; curves: number[][][] }, { text: string }];
+) as [
+  { text: string; x: number[]; y: number[]; curves: number[][][] },
+  { text: string },
+  { text: string },
+];
 
 describe('readPlot', () => {
   it('reads the axes, the units and each stretch', () => {
@@ -34,6 +38,12 @@ describe('readPlot', () => {
     expect(plot?.names).toEqual(['', '', 'y = 2x']);
     // A dot alone is kept, a line of one point is not
     expect(plot?.curves.map((curve) => curve[0]?.length)).toEqual([4, 2, 4]);
+  });
+
+  it('reads the part a round plot asks for, and what fills a region', () => {
+    const { text, ...said } = round;
+    expect(readPlot(text)).toMatchObject({ ...said, xTitle: '', yTitle: '' });
+    expect(readPlot(fixture.text)).not.toHaveProperty('focus');
   });
 
   it('refuses what is no plot', () => {

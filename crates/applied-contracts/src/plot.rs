@@ -9,6 +9,9 @@
 // name after a sign; then the marks, each after a sign: its x and its y as the axes' ends are, and its curve
 // counted from one, 0 for where two curves meet.
 //
+// A plot whose step across is as long as one up has, after its titles, a sign and the part of it asked for: its left,
+// right, bottom and top, as shares of the whole. It is drawn larger than that, for its block's shape to be filled.
+//
 // A curve that is not a line in its own colour starts with a sign, how it is drawn (Shape) and its colour in the
 // plots' palette: dots are points; boxes are pairs of points, their bottom-left corner then their top-right one; a
 // slice is one point, where it starts and how much it takes, as shares of a turn. After the titles, each place named
@@ -31,6 +34,9 @@ pub struct PlotShown {
     pub marks: Vec<(f64, f64, Option<usize>)>,
     pub shapes: Vec<(Shape, u8)>,
     pub labels: Vec<(f64, String)>,
+    /// The part asked for, left, right, bottom and top as shares of the whole, when a step across is as long as one up:
+    /// what is shown is it and what its block's shape adds around (`shown_in`).
+    pub focus: Option<[f64; 4]>,
 }
 
 /// How a curve's points are drawn.
@@ -41,6 +47,7 @@ pub enum Shape {
     Dots,
     Boxes,
     Slices,
+    Hatch,
 }
 
 const NUMBER: u32 = 0xE100;
@@ -52,6 +59,7 @@ const NAME: char = '\u{E033}';
 const MARK: char = '\u{E034}';
 const SHAPE: char = '\u{E035}';
 const LABEL: char = '\u{E036}';
+const FOCUS: char = '\u{E037}';
 
 fn number(value: u32) -> char {
     char::from_u32(NUMBER + value.min(NUMBERS - 1)).unwrap_or('\u{E100}')
@@ -91,15 +99,19 @@ pub fn write_plot(plot: &PlotShown) -> String {
     out.extend(words(&plot.x_title));
     out.push(UNIT);
     out.extend(words(&plot.y_title));
+    let place =
+        |share: f64| number((share.clamp(0.0, 1.0) * f64::from(NUMBERS - 1)).round() as u32);
+
+    if let Some(focus) = plot.focus {
+        out.push(FOCUS);
+        out.extend(focus.map(place));
+    }
 
     for (at, name) in &plot.labels {
         out.push(LABEL);
         out.extend(whole(*at));
         out.extend(words(name));
     }
-
-    let place =
-        |share: f64| number((share.clamp(0.0, 1.0) * f64::from(NUMBERS - 1)).round() as u32);
 
     for (nth, curve) in plot.curves.iter().enumerate() {
         out.push(CURVE);
@@ -144,7 +156,8 @@ pub fn read_plot(text: &str) -> Option<PlotShown> {
     let digit = |one: char| (one as u32).checked_sub(NUMBER).filter(|n| *n < NUMBERS);
     let drawn = text.split(MARK).next()?;
     let mut parts = drawn.split(CURVE);
-    let head: Vec<u32> = parts.next()?.chars().take(24).map_while(digit).collect();
+    let first = parts.next()?;
+    let head: Vec<u32> = first.chars().take(24).map_while(digit).collect();
 
     if head.len() < 24 {
         return None;
@@ -168,6 +181,13 @@ pub fn read_plot(text: &str) -> Option<PlotShown> {
     }
 
     let share = |value: u32| f64::from(value) / f64::from(NUMBERS - 1);
+    let focus = first
+        .split_once(FOCUS)
+        .and_then(|(_, rest)| {
+            let digits: Vec<u32> = rest.chars().take(4).map_while(digit).collect();
+            digits.try_into().ok()
+        })
+        .map(|digits: [u32; 4]| digits.map(share));
     let mut shapes = Vec::new();
     let curves = parts
         .enumerate()
@@ -178,6 +198,7 @@ pub fn read_plot(text: &str) -> Option<PlotShown> {
                     Some(1) => Shape::Dots,
                     Some(2) => Shape::Boxes,
                     Some(3) => Shape::Slices,
+                    Some(4) => Shape::Hatch,
                     _ => Shape::Line,
                 };
                 let color = own.next().and_then(digit).unwrap_or(0);
@@ -209,8 +230,51 @@ pub fn read_plot(text: &str) -> Option<PlotShown> {
         y,
         curves,
         shapes,
+        focus,
         ..PlotShown::default()
     })
+}
+
+impl PlotShown {
+    /// shown_in
+    ///
+    /// Args:    width, height: the sides of where it is drawn, in one unit
+    /// Returns: it as it is seen there: itself, or, when a step across is as long as one up, the part it asks for and
+    ///          what the place's shape adds around, its points shares of that, some of them past its sides
+    ///          (plots.ts's shownIn does the same)
+    pub fn shown_in(self, width: f64, height: f64) -> PlotShown {
+        let Some([left, right, bottom, top]) = self.focus.filter(|_| width > 0.0 && height > 0.0)
+        else {
+            return self;
+        };
+        let (wide, tall) = (self.x.1 - self.x.0, self.y.1 - self.y.0);
+        let across = ((right - left) * wide).max((top - bottom) * tall * width / height);
+        let up = across * height / width;
+        let x = self.x.0 + f64::midpoint(left, right) * wide - across / 2.0;
+        let y = self.y.0 + f64::midpoint(bottom, top) * tall - up / 2.0;
+        let seen = |&(a, b): &(f64, f64)| {
+            (
+                (self.x.0 + a * wide - x) / across,
+                (self.y.0 + b * tall - y) / up,
+            )
+        };
+        PlotShown {
+            curves: self
+                .curves
+                .iter()
+                .map(|curve| {
+                    curve
+                        .iter()
+                        .map(|line| line.iter().map(seen).collect())
+                        .collect()
+                })
+                .collect(),
+            x: (x, x + across),
+            y: (y, y + up),
+            focus: None,
+            ..self
+        }
+    }
 }
 
 #[cfg(test)]
@@ -261,5 +325,26 @@ mod tests {
         let written = write_plot(&drawn);
         assert_eq!(fixture[1]["text"], written);
         assert_eq!(read_plot(&written).unwrap().shapes, drawn.shapes);
+
+        // A region, round: twice as wide as what it asks for
+        let round = PlotShown {
+            x: (-4.0, 4.0),
+            y: (-4.0, 4.0),
+            curves: vec![
+                vec![vec![(0.25, 0.5), (0.75, 0.5)]],
+                vec![vec![(0.5, 0.25), (0.5, 0.75)]],
+            ],
+            names: vec!["x < 2".into()],
+            shapes: vec![(Shape::Line, 0), (Shape::Hatch, 0)],
+            focus: Some([0.0, 1.0, 0.0, 1.0]),
+            ..PlotShown::default()
+        };
+        let written = write_plot(&round);
+        assert_eq!(fixture[2]["text"], written);
+        let read = read_plot(&written).unwrap();
+        assert_eq!((read.focus, &read.shapes), (round.focus, &round.shapes));
+        let seen = read.shown_in(200.0, 100.0);
+        assert_eq!((seen.x, seen.y), ((-8.0, 8.0), (-4.0, 4.0)));
+        assert!((seen.curves[0][0][0].0 - 0.375).abs() < 1e-3);
     }
 }

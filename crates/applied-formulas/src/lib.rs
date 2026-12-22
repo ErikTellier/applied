@@ -23,6 +23,7 @@ mod paper;
 pub mod parse;
 pub mod plot;
 pub mod sheet;
+mod traces;
 pub mod typed;
 pub mod unit;
 pub mod value;

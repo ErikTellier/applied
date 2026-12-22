@@ -68,6 +68,9 @@ const FEW_DOTS = 200;
 // How much of its colour a box is filled with, and the line around it
 const TINT = 0.32;
 const OUTLINE = 1.5;
+// The slanted lines that fill a region
+const HATCH_TINT = 0.5;
+const HATCH_WIDTH = 1.25;
 // The names around a pie: how far, and the least room for them
 const SLICE_GAP = 8;
 
@@ -122,6 +125,67 @@ export function plotIn(text: string): Plot | undefined {
   }
 
   return PLOTS.get(line);
+}
+
+/**
+ * shownIn
+ *
+ * Args:    plot; width, height: the sides of where it is drawn
+ * Returns: it as it is seen there: itself, or, when a step across is as long as one up, the part it asks for and what
+ *          the place's shape adds around, its points shares of that, some of them past its sides (plot.rs's shown_in
+ *          does the same for the thumbnails)
+ */
+export function shownIn(plot: Plot, width: number, height: number): Plot {
+  const part = partShown(plot, width, height);
+
+  if (!part) {
+    return plot;
+  }
+
+  const [left, right, bottom, top] = part;
+  const rest = { ...plot };
+  delete rest.focus;
+  const ends = ([from, to]: readonly [number, number], low: number, high: number) =>
+    [from + (to - from) * low, from + (to - from) * high] as const;
+
+  return {
+    ...rest,
+    x: ends(plot.x, left, right),
+    y: ends(plot.y, bottom, top),
+    curves: plot.curves.map((curve) =>
+      curve.map((points) =>
+        points.map((share, i) =>
+          i % 2 === 0 ? (share - left) / (right - left) : (share - bottom) / (top - bottom),
+        ),
+      ),
+    ),
+  };
+}
+
+/**
+ * partShown
+ *
+ * Args:    plot; width, height: the sides of where it is drawn
+ * Returns: the part of a round plot seen there, left, right, bottom and top as shares of the whole; undefined for a
+ *          plot that is shown whole, stretched to its place
+ */
+export function partShown(
+  { focus, x, y }: Plot,
+  width: number,
+  height: number,
+): readonly [number, number, number, number] | undefined {
+  if (!focus || !(width > 0 && height > 0)) {
+    return undefined;
+  }
+
+  const [left, right, bottom, top] = focus;
+  const wide = x[1] - x[0];
+  const tall = y[1] - y[0];
+  const across = Math.max((right - left) * wide, ((top - bottom) * tall * width) / height);
+  const half = across / wide / 2;
+  const up = (across * height) / width / tall / 2;
+  const [middle, level] = [(left + right) / 2, (bottom + top) / 2];
+  return [middle - half, middle + half, level - up, level + up];
 }
 
 /**
@@ -472,6 +536,10 @@ function labelsOf(
   for (const [curve, points] of plot.curves.flatMap((each, at) =>
     each.map((points) => [at, points] as const),
   )) {
+    if (shapeOf(plot, curve).kind === 'hatch') {
+      continue;
+    }
+
     if (shapeOf(plot, curve).kind === 'dots') {
       for (let at = 0; at < points.length; at += 2) {
         const [x, y] = [(points[at] ?? 0) * width, (1 - (points[at + 1] ?? 0)) * height];
@@ -584,7 +652,7 @@ function placesOn(
       for (let at = 0; at + 3 < points.length; at += 2) {
         const [x0 = 0, y0 = 0, x1 = 0, y1 = 0] = points.subarray(at, at + 4);
 
-        if (x0 <= share && share < x1) {
+        if ((x0 <= share && share < x1) || (x1 <= share && share < x0)) {
           const y = y0 + ((y1 - y0) * (share - x0)) / (x1 - x0);
           places.push([share * width, (1 - y) * height]);
         }
@@ -683,6 +751,14 @@ export function segmentsOf(
 
     return Float32Array.from(out);
   }
+
+  // A region's slanted lines, thin and pale, under everything
+  plot.curves.forEach((curve, i) => {
+    for (const [x0 = 0, y0 = 0, x1 = 0, y1 = 0] of shapeOf(plot, i).kind === 'hatch' ? curve : []) {
+      const color = tinted(colorOf(plot, i), HATCH_TINT);
+      line(x0 * width, (1 - y0) * height, x1 * width, (1 - y1) * height, HATCH_WIDTH, color);
+    }
+  });
 
   // The boxes under the axes, each filled then lined
   plot.curves.forEach((curve, i) => {

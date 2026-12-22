@@ -57,7 +57,7 @@ import {
 import { FIGURE_NONE, figureOf, figureTextBox } from '@applied/contracts/look';
 import { NO_STYLE, type StyleMore } from '@applied/contracts/style-more';
 import type { Plot } from '@applied/contracts/plot';
-import { marksOf, NUMBER_SIZE, plotAreaOf, plotIn, type PlotArea } from './plots.js';
+import { marksOf, NUMBER_SIZE, plotAreaOf, plotIn, shownIn, type PlotArea } from './plots.js';
 import { faceOf, MATH_FACE } from './text-faces.js';
 import { drawnCase, placedDown, spacedMeasure } from './text-looks.js';
 
@@ -546,7 +546,8 @@ function layoutWithin(
   if (plot) {
     const shares = textSharesOf(shape, look);
     const area = plotAreaOf(text, width, height, fontSize, shares, 0);
-    const rows = plotRows(text, plot, area, height * down, textSize, measure, font);
+    const seen = shownIn(plot, area.width, area.height);
+    const rows = plotRows(text, seen, area, height * down, textSize, measure, font);
     return {
       ...richLayout(rows, fontSize, lineHeight, ALIGN_CENTER, width * across),
       offsetY: lower * height,

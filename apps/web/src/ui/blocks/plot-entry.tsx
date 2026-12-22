@@ -5,11 +5,12 @@ import { useEffect, useRef, useState, type ReactElement } from 'react';
 import type { BlockDesk } from '../../board/blocks.js';
 import { trialsOf } from '../../board/block-trials.js';
 import { inputOf } from '../../board/lines.js';
-import { plotIn } from '../../board/plots.js';
 import {
   areaIn,
   pannedView,
+  plotSeen,
   readingAt,
+  viewSeen,
   zoomedView,
   type PlotReading,
   type PlotView,
@@ -55,13 +56,20 @@ export function PlotEntry({
   const line = desk.of(brick)?.line;
 
   const read = (): void => {
-    const plot = plotIn(desk.host.fieldsOf(brick)?.text ?? '');
+    const shown = desk.host.fieldsOf(brick);
+    const plot = shown && plotSeen(shown);
     const at = pointer.current;
     setReading(plot && at && !drag.current ? readingAt(plot, at.across, at.up) : undefined);
   };
 
+  // What is shown: what the hand made of it, or the part of the server's its block has room for
+  const current = (): PlotView | undefined => {
+    const whole = line?.result?.view;
+    return view.current ?? (whole && fields ? viewSeen(fields, whole) : whole);
+  };
+
   const show = (change: (view: PlotView) => PlotView): void => {
-    const now = view.current ?? line?.result?.view;
+    const now = current();
 
     if (!line || !now) {
       return;
@@ -158,7 +166,7 @@ export function PlotEntry({
         height: percent(area.height / fields.height),
       }}
       onPointerDown={(event) => {
-        const from = view.current ?? line.result?.view;
+        const from = current();
 
         if (event.button === 0 && from) {
           event.currentTarget.setPointerCapture(event.pointerId);

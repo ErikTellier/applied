@@ -142,6 +142,22 @@ export const TABS: readonly { name: string; shapes: readonly Shape[] }[] = [
     name: 'Plots',
     shapes: [
       word('plot', 'The curve of a formula'),
+      found(
+        { note: 'Where an equation holds', put: 'plot(| = |)', word: 'f = g' },
+        'equation',
+        'implicit, circle, cercle, équation, implicite',
+      ),
+      found(
+        { note: 'Where an inequality holds', put: 'plot(y < |)', word: 'y < f' },
+        'region',
+        'inequality, région, inéquation, zone',
+      ),
+      found(
+        { note: 'A path followed by a letter', put: 'plot((|; |); t = 0..2 pi)', word: '(x; y)' },
+        'path',
+        'parametric, trajectory, paramétrique, trajectoire, chemin',
+      ),
+      word('polar', 'How far from the centre, by the angle θ'),
       word('points', 'Two lists as dots', '|; |'),
       word('line', 'Two lists as a broken line', '|; |'),
       word('scatter', 'A cloud and its line', '|; |; fit = linear'),

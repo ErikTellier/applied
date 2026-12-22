@@ -11,8 +11,9 @@ use std::sync::Arc;
 use crate::charts::{self, Fit, Fitted, Kind, Name, Piece};
 use crate::fault::{Fault, MAX_STEPS};
 use crate::laws::Law;
-use crate::parse::{Cmp, Const, Formula, Func, Node, Op, Range, Ref};
+use crate::parse::{Cmp, Const, Formula, Func, Node, Op, Range, Ref, height_of, plot_parts};
 use crate::plot::{self, Axis, Mark, Marked, Plot, Samples};
+use crate::traces;
 use crate::unit::{Dims, Held, MAX_HALVES, PLAIN, Unit, natural};
 use crate::value::{
     Chance, Function, List, MAX_LIST, MAX_WHOLE, Over, Quantity, Test, Value, equal, figures,
@@ -25,7 +26,7 @@ const PRIME_STEPS: u64 = 64;
 const MAX_ORDER: u8 = 4;
 /// The steps a plot may spend, apart from its formula's: it calculates its functions thousands of times, each a
 /// few steps, and quickly. One in so many counts as its formula's.
-const PLOT_STEPS: u64 = 400_000;
+const PLOT_STEPS: u64 = 3_000_000;
 const PLOT_SHARE: u64 = 8;
 /// The range of a plot that says none.
 const PLOT_RANGE: (f64, f64) = (-10.0, 10.0);
@@ -162,6 +163,133 @@ impl Default for Data {
     }
 }
 
+// How many slanted lines fill a region, across its view
+const HATCHES: usize = 44;
+// The most parts they are cut in, fewer lines being drawn past it, and the most dashes of a border, about
+const MOST_HATCHED: usize = 260;
+const MOST_DASHES: usize = 220;
+// The signs a plot's points may take, a block keeping 5 000 with its names and its title (applied-server's)
+const MOST_SIGNS: usize = 4_600;
+
+// Trace
+//
+// Usage:  a part of a plot that is no function of x, as it was written, and how its places are found.
+struct Trace {
+    source: Node,
+    how: How,
+}
+
+enum How {
+    Path(Path),
+    Equation {
+        letters: Arc<[String]>,
+        holds: Holds,
+    },
+}
+
+// A path: its two functions of one letter, or a polar curve's one, its letter's unit, and its first places
+struct Path {
+    across: Function,
+    up: Function,
+    polar: bool,
+    from: Quantity,
+    first: traces::Steps,
+}
+
+// The comparisons of an equation, each as its left side less its right one, and how they are joined
+struct Holds {
+    sides: Vec<(Function, Cmp)>,
+    tree: Tree,
+}
+
+enum Tree {
+    Side(usize),
+    And(Box<Tree>, Box<Tree>),
+    Or(Box<Tree>, Box<Tree>),
+    Not(Box<Tree>),
+}
+
+impl Trace {
+    // The letters of the two axes, for an equation
+    fn letters(&self) -> Option<&Arc<[String]>> {
+        match &self.how {
+            How::Equation { letters, .. } => Some(letters),
+            How::Path(_) => None,
+        }
+    }
+}
+
+impl Holds {
+    fn is_region(&self) -> bool {
+        self.sides.iter().all(|(_, cmp)| *cmp != Cmp::Eq)
+    }
+}
+
+impl Tree {
+    fn answer(&self, sides: &[bool]) -> bool {
+        match self {
+            Tree::Side(at) => sides[*at],
+            Tree::And(a, b) => a.answer(sides) && b.answer(sides),
+            Tree::Or(a, b) => a.answer(sides) || b.answer(sides),
+            Tree::Not(inner) => !inner.answer(sides),
+        }
+    }
+}
+
+// The comparisons a formula is made of, its left side less its right one each
+fn tree_of(node: &Node, sides: &mut Vec<(Node, Cmp)>) -> Result<Tree, Fault> {
+    let mut both = |a: &Node, b: &Node| -> Result<(Box<Tree>, Box<Tree>), Fault> {
+        Ok((Box::new(tree_of(a, sides)?), Box::new(tree_of(b, sides)?)))
+    };
+
+    match node {
+        Node::Binary(Op::And, a, b) => both(a, b).map(|(a, b)| Tree::And(a, b)),
+        Node::Binary(Op::Or, a, b) => both(a, b).map(|(a, b)| Tree::Or(a, b)),
+        Node::Not(inner) => Ok(Tree::Not(Box::new(tree_of(inner, sides)?))),
+        Node::Binary(Op::Cmp(cmp), a, b) if *cmp != Cmp::Ne => {
+            sides.push((Node::Binary(Op::Sub, a.clone(), b.clone()), *cmp));
+            Ok(Tree::Side(sides.len() - 1))
+        }
+        _ => refused("A plot draws where =, <, ≤, > or ≥ holds: plot(y < x^2)"),
+    }
+}
+
+// The room of one more part, beside what the others ask for
+fn add(room: &mut Option<Data>, own: Data) -> Result<(), Fault> {
+    *room = Some(match room.take() {
+        Some(room) => room.with(own)?,
+        None => own,
+    });
+    Ok(())
+}
+
+// Whether a part of a plot is an equation or an inequality; y = f(x) is the function it says
+fn is_equation(part: &Node) -> bool {
+    matches!(part, Node::Lambda { letters, body } if letters.len() == 2
+        && matches!(&**body, Node::Binary(Op::Cmp(_) | Op::And | Op::Or, _, _) | Node::Not(_)))
+        && height_of(part).is_none()
+}
+
+// A view as long a step across as up, large enough for a block up to twice as wide as it is tall, or as tall as it is
+// wide, to be filled; and the part asked for in it
+fn widened(x: (f64, f64), y: (f64, f64)) -> (plot::View, [f64; 4]) {
+    let (wide, tall) = (x.1 - x.0, y.1 - y.0);
+    let around = |(low, high): (f64, f64), side: f64| {
+        let middle = f64::midpoint(low, high);
+        (middle - side / 2.0, middle + side / 2.0)
+    };
+    let (across, up) = (wide.max(2.0 * tall), tall.max(2.0 * wide));
+    let share = |part: f64| [0.5 - part / 2.0, 0.5 + part / 2.0];
+    let ([left, right], [bottom, top]) = (share(wide / across), share(tall / up));
+    (
+        plot::View {
+            x: around(x, across),
+            y: around(y, up),
+        },
+        [left, right, bottom, top],
+    )
+}
+
 type Placed = (Vec<Piece>, Vec<(f64, Name)>, (Option<Name>, Option<Name>));
 
 impl Data {
@@ -209,7 +337,10 @@ impl Data {
 
     // The points that its boxes and the names of its places take, whatever is left
     fn fixed(&self) -> usize {
-        let boxes = self.pieces.iter().filter(|piece| piece.kind == Kind::Boxes);
+        let boxes = self
+            .pieces
+            .iter()
+            .filter(|piece| matches!(piece.kind, Kind::Boxes | Kind::Hatch));
         let corners: usize = boxes.flat_map(|piece| &piece.stretches).map(Vec::len).sum();
         corners + self.labels.len() * 16
     }
@@ -1625,10 +1756,14 @@ impl<'f> Run<'_, 'f> {
 
     // Each function sampled over the range (plot.rs)
     fn plotted(&mut self, args: &'f [Node]) -> Result<Value, Fault> {
-        let (curves, range) = match args {
-            [curves @ .., Node::Span { from, to, .. }] => (curves, Some((&**from, &**to))),
-            curves => (curves, None),
-        };
+        let (curves, ranges) = plot_parts(args);
+        let mut given: [Option<(Quantity, Quantity)>; 2] = [None, None];
+
+        for (range, own) in ranges.iter().zip(&mut given) {
+            *own = Some(self.ends(range)?);
+        }
+
+        let [range, height] = given;
         // The laws whose density or shares are drawn: they say what is worth seeing
         let mut chances = Vec::with_capacity(curves.len());
 
@@ -1642,11 +1777,14 @@ impl<'f> Run<'_, 'f> {
             .flatten()
             .map(|(_, chance)| (chance.one.clone(), chance.law.ends()))
             .reduce(|(unit, a), (_, b)| (unit, (a.0.min(b.0), a.1.max(b.1))));
-        let (from, to) = match range {
-            Some((from, to)) => {
-                let ends = (self.number(from)?, self.number(to)?);
-                self.pair((ends.0, from), (ends.1, to), "put in one range", false)?
-            }
+        // What is no function of x, and the room it asks for
+        let (traces, room) = self.traces(curves, range.as_ref(), height.as_ref(), data.as_ref())?;
+        let data = match (data, room) {
+            (Some(data), Some(room)) => Some(data.with(room)?),
+            (data, room) => data.or(room),
+        };
+        let (from, to) = match range.clone() {
+            Some(ends) => ends,
             None => match data
                 .as_ref()
                 .and_then(|data| data.x.as_ref())
@@ -1662,10 +1800,6 @@ impl<'f> Run<'_, 'f> {
                 _ => (Quantity::plain(PLOT_RANGE.0), Quantity::plain(PLOT_RANGE.1)),
             },
         };
-
-        if from.value >= to.value {
-            return refused("A plot's range goes from the smaller to the larger: x = 0..10");
-        }
 
         if let Some(Data {
             x: Some((like, _)), ..
@@ -1687,6 +1821,35 @@ impl<'f> Run<'_, 'f> {
             ),
             None => (from, to),
         };
+        // A circle is round: one step across is as long as one up, unless both ranges are said
+        let mut focus = None;
+        let mut whole = None;
+
+        if let Some(data) = data.as_ref().filter(|_| !traces.is_empty())
+            && !(range.is_some() && height.is_some())
+            && from.dims == data.y.0.dims
+        {
+            let own = height
+                .as_ref()
+                .map_or(data.y.1, |(low, high)| (low.value, high.value));
+            let up = self.lines.view.y.filter(|_| moved.is_some()).unwrap_or(own);
+            let (seen, part) = widened((from.value, to.value), up);
+            (whole, focus) = (Some(seen), Some(part));
+        }
+
+        let (from, to) = match whole {
+            Some(seen) => (
+                Quantity {
+                    value: seen.x.0,
+                    ..from
+                },
+                Quantity {
+                    value: seen.x.1,
+                    ..to
+                },
+            ),
+            None => (from, to),
+        };
 
         let mut functions = Vec::with_capacity(curves.len());
         let mut sources = Vec::with_capacity(curves.len());
@@ -1702,6 +1865,7 @@ impl<'f> Run<'_, 'f> {
 
             if matches!(curve, Node::Call(func, _) if func.draws_lists())
                 || chance.as_ref().is_some_and(is_counted)
+                || is_equation(curve)
             {
                 continue;
             }
@@ -1711,6 +1875,18 @@ impl<'f> Run<'_, 'f> {
                 Value::Function(function) if function.letters.len() == 1 => {
                     self.named(function, &from)
                 }
+                // y = x^2
+                Value::Function(function) if height_of(curve).is_some() => Function {
+                    letters: function.letters[..1].into(),
+                    body: Arc::new(height_of(curve).map_or(
+                        Node::List {
+                            items: Vec::new(),
+                            unit: None,
+                        },
+                        |(_, own)| own.clone(),
+                    )),
+                    ..function
+                },
                 _ => return refused("A plot draws a function of one letter: plot(sin(x))"),
             });
         }
@@ -1719,7 +1895,7 @@ impl<'f> Run<'_, 'f> {
             return refused("A plot draws a function of one letter: plot(sin(x))");
         }
 
-        if marked.contains(&Marked::Intersections) && functions.len() < 2 {
+        if marked.contains(&Marked::Intersections) && functions.len() + traces.len() < 2 {
             return refused("Intersections are between two curves: plot(f, g, intersections)");
         }
 
@@ -1758,19 +1934,26 @@ impl<'f> Run<'_, 'f> {
             firsts.push(samples);
         }
 
-        let Some(view) = self
-            .lines
-            .view
-            .y
-            .filter(|_| moved.is_some() || unit.is_some())
-            .or_else(|| {
-                let drawn = data.as_ref().map(|data| data.y.1);
-                match (plot::height(&firsts), drawn) {
-                    (Some(a), Some(b)) => Some((a.0.min(b.0), a.1.max(b.1))),
-                    (a, b) => a.or(b),
-                }
-            })
-        else {
+        let said = height.as_ref().map(|(low, high)| (low.value, high.value));
+
+        if let (Some((low, _)), Some(unit)) = (&height, &unit) {
+            same_unit(unit, low, "drawn together")?;
+        }
+
+        let Some(view) = whole.map(|seen| seen.y).or_else(|| {
+            self.lines
+                .view
+                .y
+                .filter(|_| moved.is_some() || unit.is_some())
+                .or(said)
+                .or_else(|| {
+                    let drawn = data.as_ref().map(|data| data.y.1);
+                    match (plot::height(&firsts), drawn) {
+                        (Some(a), Some(b)) => Some((a.0.min(b.0), a.1.max(b.1))),
+                        (a, b) => a.or(b),
+                    }
+                })
+        }) else {
             return refused("There is nothing to draw");
         };
 
@@ -1786,6 +1969,43 @@ impl<'f> Run<'_, 'f> {
             }
         }
 
+        let shown = plot::View {
+            x: (from.value, to.value),
+            y: view,
+        };
+        let mut pieces = Vec::new();
+        let mut hatches = Vec::new();
+        let up = data
+            .as_ref()
+            .map_or_else(|| Quantity::plain(0.0), |data| data.y.0.clone());
+
+        for (nth, trace) in traces.iter().enumerate() {
+            let (line, hatch) = self.trace(trace, nth, &shown, (&from, &up), focus.is_some())?;
+            pieces.push(line);
+            hatches.extend(hatch);
+        }
+
+        let data = data.map(|data| Data {
+            pieces: pieces
+                .into_iter()
+                .chain(data.pieces.into_iter().map(|piece| Piece {
+                    color: if piece.color == charts::INK {
+                        piece.color
+                    } else {
+                        piece.color + traces.len() as u8
+                    },
+                    ..piece
+                }))
+                .chain(hatches)
+                .collect(),
+            fits: data
+                .fits
+                .into_iter()
+                .map(|(at, kind, xs, ys)| (at + traces.len(), kind, xs, ys))
+                .collect(),
+            ..data
+        });
+
         // A block keeps so many signs: its curves and its clouds share the points they may have
         let most = (plot::MOST_POINTS.saturating_sub(data.as_ref().map_or(0, Data::fixed))
             / (functions.len() + data.as_ref().map_or(0, Data::sharing)).max(1))
@@ -1799,7 +2019,19 @@ impl<'f> Run<'_, 'f> {
                 })
             })
             .collect();
-        let marks = self.marks(&marked, &functions, &firsts, &from, view)?;
+        let mut marks = self.marks(&marked, &functions, &firsts, &from, view)?;
+
+        if !marked.is_empty() && !traces.is_empty() {
+            let lines = data.as_ref().map_or(&[][..], |data| &data.pieces);
+            marks.extend(self.traces_marks(
+                &marked,
+                (&functions, &firsts),
+                (&traces, lines),
+                (&from, &up),
+                &shown,
+            )?);
+        }
+
         let axis = |like: &Quantity, (from, to): (f64, f64)| {
             let widest = Quantity {
                 value: from.abs().max(to.abs()),
@@ -1828,9 +2060,18 @@ impl<'f> Run<'_, 'f> {
                 _ => None,
             })
             .or_else(|| Some(functions.first()?.letters[0].clone()))
+            .or_else(|| {
+                traces
+                    .iter()
+                    .find_map(|trace| trace.letters().map(|own| own[0].clone()))
+            })
             .unwrap_or_default();
         let x = axis(&from, (from.value, to.value));
-        let y = axis(&unit.unwrap_or_else(|| Quantity::plain(0.0)), view);
+        let y = match &focus {
+            // One unit for both, as one step is as long on each
+            Some(_) => axis(&from, view),
+            None => axis(&unit.unwrap_or_else(|| Quantity::plain(0.0)), view),
+        };
         // The marks in the axes' units
         let turned = |value: f64, axis: &Axis, (low, high): (f64, f64)| {
             axis.from + (value - low) / (high - low) * (axis.to - axis.from)
@@ -1844,15 +2085,39 @@ impl<'f> Run<'_, 'f> {
             })
             .collect();
 
-        let (pieces, labels, titles) = match data {
+        let (pieces, labels, mut titles) = match data {
             Some(data) => data.placed(&x, &y, (from.value, to.value), view, functions.len(), most),
             None => (Vec::new(), Vec::new(), (None, None)),
         };
+
+        if let Some(own) = traces.iter().find_map(Trace::letters)
+            && functions.is_empty()
+            && titles.1.is_none()
+            && (own[1] != "y" || !y.unit.is_empty())
+        {
+            titles.1 = Some(Name::Words(own[1].clone()));
+        }
+
+        let lines = drawn
+            .iter()
+            .chain(pieces.iter().map(|piece| &piece.stretches));
+
+        if lines
+            .flatten()
+            .map(|line| 2 * line.len() + 1)
+            .sum::<usize>()
+            > MOST_SIGNS
+        {
+            return refused(
+                "There is too much to draw at once: write shorter ranges, x = a..b, y = c..d",
+            );
+        }
 
         Ok(Value::Plot(Box::new(Plot {
             pieces: pieces.into(),
             labels: labels.into(),
             titles,
+            focus,
             x,
             y,
             view: plot::View {
@@ -1888,7 +2153,8 @@ impl<'f> Run<'_, 'f> {
                 continue;
             };
 
-            if !func.draws_lists() {
+            // A path is followed apart (traces)
+            if !func.draws_lists() || matches!(func, Func::Pair | Func::Polar) {
                 continue;
             }
 
@@ -2569,6 +2835,804 @@ impl<'f> Run<'_, 'f> {
         self.step(1)?;
         marks.retain(|mark| (bottom..=top).contains(&mark.y));
         Ok(marks)
+    }
+
+    // A range's two ends, the smaller first
+    fn ends(&mut self, range: &'f Node) -> Result<(Quantity, Quantity), Fault> {
+        let Node::Span { from, to, .. } = range else {
+            return refused("Write a range as x = 0..10");
+        };
+        let ends = (self.number(from)?, self.number(to)?);
+        let (from, to) = self.pair((ends.0, from), (ends.1, to), "put in one range", false)?;
+
+        if from.value >= to.value {
+            return refused("A plot's range goes from the smaller to the larger: x = 0..10");
+        }
+
+        Ok((from, to))
+    }
+
+    // What a plot draws that is no function of x, and the room it takes: nothing drawn yet
+    fn traces(
+        &mut self,
+        curves: &'f [Node],
+        range: Option<&(Quantity, Quantity)>,
+        height: Option<&(Quantity, Quantity)>,
+        data: Option<&Data>,
+    ) -> Result<(Vec<Trace>, Option<Data>), Fault> {
+        let mut traces = Vec::new();
+        let mut room: Option<Data> = None;
+
+        for curve in curves {
+            if matches!(curve, Node::Call(Func::Pair | Func::Polar, _)) {
+                let (path, own) = self.followed(curve)?;
+                add(&mut room, own)?;
+                traces.push(path);
+            } else if is_equation(curve) {
+                traces.push(self.equation(curve)?);
+            }
+        }
+
+        if !traces.iter().any(|trace| trace.letters().is_some()) {
+            return Ok((traces, room));
+        }
+
+        // The unit of each axis, then where the equations hold
+        let before = room.as_ref().or(data);
+        let drawn = before.and_then(|data| data.x.clone().map(|x| (x, data.y.clone())));
+        let across = range.map_or_else(
+            || {
+                drawn
+                    .as_ref()
+                    .map_or_else(|| Quantity::plain(0.0), |(x, _)| x.0.clone())
+            },
+            |(from, _)| from.clone(),
+        );
+        let up = match (height, &drawn) {
+            (Some((low, _)), _) => low.clone(),
+            (None, Some((_, y))) => y.0.clone(),
+            (None, None) => across.clone(),
+        };
+        let wide = |(low, high): (f64, f64)| {
+            let far = low.abs().max(high.abs());
+            (-far, far)
+        };
+        let ends = |(low, high): &(Quantity, Quantity)| (low.value, high.value);
+        let boxes: Vec<plot::View> = match (range.map(ends), height.map(ends), &drawn) {
+            (Some(x), Some(y), _) => vec![plot::View { x, y }],
+            (Some(x), None, _) => vec![plot::View { x, y: wide(x) }],
+            (None, Some(y), _) => vec![plot::View { x: wide(y), y }],
+            (None, None, Some((x, y))) => {
+                // Around what else is drawn, then farther
+                let far = [x.1.0, x.1.1, y.1.0, y.1.1]
+                    .iter()
+                    .fold(0.0_f64, |far, end| far.max(end.abs()));
+                let square = |times: f64| plot::View {
+                    x: (-far * times, far * times),
+                    y: (-far * times, far * times),
+                };
+                vec![square(2.0), square(20.0)]
+            }
+            (None, None, None) => [10.0, 100.0, 1_000.0, 1.0, 0.1]
+                .map(|far| plot::View {
+                    x: (-far, far),
+                    y: (-far, far),
+                })
+                .to_vec(),
+        };
+
+        for trace in &traces {
+            let How::Equation { holds, .. } = &trace.how else {
+                continue;
+            };
+            // x^2 = 4 m^2 holds nowhere, though a zero goes with any unit
+            let any = (boxes[0].x.1 * 0.37, boxes[0].y.1 * 0.41);
+
+            for (side, _) in &holds.sides {
+                if let Err(Fault::Units { left, right, verb }) =
+                    self.apart_at(side, any, (&across, &up))
+                {
+                    let verb = if verb == "subtracted" {
+                        "compared"
+                    } else {
+                        verb
+                    };
+                    return Err(Fault::Units { left, right, verb });
+                }
+            }
+
+            let mut why = None;
+            let mut best: Option<(plot::View, traces::Seen)> = None;
+
+            for view in &boxes {
+                let seen = self.room_of(holds, view, (&across, &up), &mut why)?;
+
+                let Some(seen) = seen else {
+                    // Past the first box that holds some of it, nothing is looked for but farther
+                    continue;
+                };
+                let whole = seen.past == [false; 4];
+
+                if best.is_none() || whole {
+                    best = Some((*view, seen));
+                }
+
+                if whole || view.x.1 < 10.0 {
+                    break;
+                }
+            }
+
+            // What is small in its box is looked at from nearer
+            if range.is_none() && height.is_none() {
+                for _ in 0..4 {
+                    let Some((view, seen)) = best else { break };
+                    let part = ((seen.x.1 - seen.x.0) / (view.x.1 - view.x.0))
+                        .max((seen.y.1 - seen.y.0) / (view.y.1 - view.y.0));
+
+                    if part > 0.4 || seen.past != [false; 4] {
+                        break;
+                    }
+
+                    let near = plot::View {
+                        x: charts::room(seen.x, 0.1, 0.1),
+                        y: charts::room(seen.y, 0.1, 0.1),
+                    };
+
+                    match self.room_of(holds, &near, (&across, &up), &mut why)? {
+                        Some(seen) => best = Some((near, seen)),
+                        None => break,
+                    }
+                }
+            }
+
+            let Some((view, seen)) = best else {
+                // A region may be the whole of the view
+                let middle = (
+                    f64::midpoint(boxes[0].x.0, boxes[0].x.1),
+                    f64::midpoint(boxes[0].y.0, boxes[0].y.1),
+                );
+
+                if self.inside(holds, middle, (&across, &up)) {
+                    add(
+                        &mut room,
+                        Data {
+                            x: Some((across.clone(), boxes[0].x)),
+                            y: (up.clone(), boxes[0].y),
+                            ..Data::default()
+                        },
+                    )?;
+                    continue;
+                }
+
+                // Zoomed or panned away from it, it is only empty
+                if self.lines.view.x.is_some() && why.is_none() {
+                    add(
+                        &mut room,
+                        Data {
+                            x: Some((across.clone(), boxes[0].x)),
+                            y: (up.clone(), boxes[0].y),
+                            ..Data::default()
+                        },
+                    )?;
+                    continue;
+                }
+
+                return Err(why.unwrap_or_else(|| {
+                    Fault::Refused(
+                        "No point was found: say where to look, x = a..b, y = c..d".to_owned(),
+                    )
+                }));
+            };
+            let fitted = |(low, high): (f64, f64), (least, most): (f64, f64), past: [bool; 2]| {
+                let room = (high - low) * 0.1;
+                (
+                    if past[0] { least } else { low - room },
+                    if past[1] { most } else { high + room },
+                )
+            };
+            let [left, right, bottom, top] = seen.past;
+            add(
+                &mut room,
+                Data {
+                    x: Some((
+                        across.clone(),
+                        range.map_or_else(|| fitted(seen.x, view.x, [left, right]), ends),
+                    )),
+                    y: (
+                        up.clone(),
+                        height.map_or_else(|| fitted(seen.y, view.y, [bottom, top]), ends),
+                    ),
+                    ..Data::default()
+                },
+            )?;
+        }
+
+        Ok((traces, room))
+    }
+
+    // A path's functions, and its first places: (cos(t), sin(t)), polar(1 + cos(θ))
+    fn followed(&mut self, part: &'f Node) -> Result<(Trace, Data), Fault> {
+        let Node::Call(func, args) = part else {
+            return refused("There is nothing to draw");
+        };
+        let polar = *func == Func::Polar;
+        let mut functions = Vec::with_capacity(2);
+
+        for own in args {
+            if !matches!(own, Node::Span { .. }) {
+                match self.node(own)? {
+                    Value::Function(function) if function.letters.len() == 1 => {
+                        functions.push(function);
+                    }
+                    _ => {
+                        return refused(
+                            "A path is written with functions of one letter: (cos(t), sin(t))",
+                        );
+                    }
+                }
+            }
+        }
+
+        let (from, to) = match args.last() {
+            Some(range @ Node::Span { .. }) => self.ends(range)?,
+            _ => (Quantity::plain(0.0), Quantity::plain(std::f64::consts::TAU)),
+        };
+
+        if polar && from.dims != Quantity::plain(0.0).dims {
+            return refused("A polar curve turns by an angle: θ = 0..2 pi");
+        }
+
+        let mut path = Path {
+            across: functions[0].clone(),
+            up: functions.pop().unwrap_or_else(|| functions[0].clone()),
+            polar,
+            from: from.clone(),
+            first: Vec::with_capacity(traces::PATH_PLACES + 1),
+        };
+        let mut why = None;
+        let mut units: Option<(Quantity, Quantity)> = None;
+
+        for step in 0..=traces::PATH_PLACES {
+            let t = from.value + (to.value - from.value) * step as f64 / traces::PATH_PLACES as f64;
+            let spot = match self.on_path(&path, t) {
+                Ok((x, y)) => {
+                    let (own_x, own_y) = units.get_or_insert_with(|| (x.clone(), y.clone()));
+                    same_unit(own_x, &x, "drawn together")?;
+                    same_unit(own_y, &y, "drawn together")?;
+                    Some((x.value, y.value))
+                }
+                Err(Fault::TooLong) => return Err(Fault::TooLong),
+                Err(fault) => {
+                    why.get_or_insert(fault);
+                    None
+                }
+            };
+            path.first.push((t, spot));
+        }
+
+        let Some((x, y)) = units else {
+            return Err(why.unwrap_or(Fault::TooLong));
+        };
+        let room = |one: fn((f64, f64)) -> f64| {
+            let values: Samples = path
+                .first
+                .iter()
+                .map(|(t, spot)| (*t, spot.map(one)))
+                .collect();
+            plot::height(&[values]).unwrap_or((-1.0, 1.0))
+        };
+        let data = Data {
+            x: Some((x, room(|at| at.0))),
+            y: (y, room(|at| at.1)),
+            ..Data::default()
+        };
+        Ok((
+            Trace {
+                source: part.clone(),
+                how: How::Path(path),
+            },
+            data,
+        ))
+    }
+
+    fn on_path(&mut self, path: &Path, t: f64) -> Result<(Quantity, Quantity), Fault> {
+        let first = self.sampled(&path.across, &path.from, t)?;
+
+        if path.polar {
+            let (sin, cos) = t.sin_cos();
+            let at = |value| Quantity {
+                value,
+                ..first.clone()
+            };
+            return Ok((at(first.value * cos), at(first.value * sin)));
+        }
+
+        Ok((first, self.sampled(&path.up, &path.from, t)?))
+    }
+
+    // An equation or an inequality in the two letters of the axes
+    fn equation(&mut self, part: &'f Node) -> Result<Trace, Fault> {
+        let Value::Function(function) = self.node(part)? else {
+            return refused("There is nothing to draw");
+        };
+        let mut sides = Vec::new();
+        let tree = tree_of(&function.body, &mut sides)?;
+        let sides = sides
+            .into_iter()
+            .map(|(body, cmp)| {
+                let own = Function {
+                    body: Arc::new(body),
+                    ..function.clone()
+                };
+                (own, cmp)
+            })
+            .collect();
+        Ok(Trace {
+            source: part.clone(),
+            how: How::Equation {
+                letters: Arc::clone(&function.letters),
+                holds: Holds { sides, tree },
+            },
+        })
+    }
+
+    // How far one side of an equation is from the other, at a place of the plane
+    fn apart_at(
+        &mut self,
+        side: &Function,
+        (x, y): traces::Spot,
+        (across, up): (&Quantity, &Quantity),
+    ) -> Result<f64, Fault> {
+        self.step(1)?;
+        let at = |value: f64, like: &Quantity| {
+            Value::Number(Quantity {
+                value,
+                ..like.clone()
+            })
+        };
+        let made = self.called(side, vec![at(x, across), at(y, up)])?;
+        Ok(finite(as_number(made)?)?.value)
+    }
+
+    // Whether an inequality holds at a place; `said` gives the answer of one of its comparisons
+    fn holds(
+        &mut self,
+        holds: &Holds,
+        spot: traces::Spot,
+        likes: (&Quantity, &Quantity),
+        said: Option<(usize, bool)>,
+    ) -> bool {
+        let answers: Vec<bool> = holds
+            .sides
+            .iter()
+            .enumerate()
+            .map(|(nth, (side, cmp))| match said {
+                Some((own, answer)) if own == nth => answer,
+                _ => self
+                    .apart_at(side, spot, likes)
+                    .is_ok_and(|value| match cmp {
+                        Cmp::Lt => value < 0.0,
+                        Cmp::Le => value <= 0.0,
+                        Cmp::Gt => value > 0.0,
+                        Cmp::Ge => value >= 0.0,
+                        Cmp::Eq | Cmp::Ne => false,
+                    }),
+            })
+            .collect();
+        holds.tree.answer(&answers)
+    }
+
+    fn inside(&mut self, holds: &Holds, spot: traces::Spot, likes: (&Quantity, &Quantity)) -> bool {
+        self.holds(holds, spot, likes, None)
+    }
+
+    // The room an equation, or a region's border, takes in a view
+    fn room_of(
+        &mut self,
+        holds: &Holds,
+        view: &plot::View,
+        likes: (&Quantity, &Quantity),
+        why: &mut Option<Fault>,
+    ) -> Result<Option<traces::Seen>, Fault> {
+        let mut room: Option<traces::Seen> = None;
+        let mut any = false;
+        let mut first = None;
+
+        for (side, cmp) in &holds.sides {
+            let seen = if holds.is_region() {
+                None
+            } else if *cmp == Cmp::Eq {
+                traces::found(view, &mut |spot| match self.apart_at(side, spot, likes) {
+                    Ok(value) => {
+                        any = true;
+                        Some(value)
+                    }
+                    Err(fault) => {
+                        first.get_or_insert(fault);
+                        None
+                    }
+                })
+            } else {
+                continue;
+            };
+            room = match (room, seen) {
+                (Some(a), Some(b)) => Some(a.with(b)),
+                (a, b) => a.or(b),
+            };
+        }
+
+        if holds.is_region() {
+            for (side, _) in &holds.sides {
+                match self.apart_at(side, (view.x.1 * 0.37, view.y.1 * 0.41), likes) {
+                    Ok(_) => any = true,
+                    Err(fault) => {
+                        first.get_or_insert(fault);
+                    }
+                }
+            }
+
+            room = traces::found(view, &mut |spot| {
+                Some(if self.inside(holds, spot, likes) {
+                    1.0
+                } else {
+                    -1.0
+                })
+            });
+        }
+
+        self.step(1)?;
+
+        if !any && room.is_none() {
+            *why = why.take().or(first);
+        }
+
+        Ok(room)
+    }
+
+    // A trace drawn in a view: its line, and what fills its region
+    fn trace(
+        &mut self,
+        trace: &Trace,
+        nth: usize,
+        view: &plot::View,
+        likes: (&Quantity, &Quantity),
+        round: bool,
+    ) -> Result<(Piece, Option<Piece>), Fault> {
+        let mut kind = Kind::Line;
+        let mut hatch = None;
+        let lines = match &trace.how {
+            How::Path(path) => {
+                let first = path.first.first().and_then(|(_, spot)| *spot);
+
+                if first.is_some() && path.first.iter().all(|(_, spot)| *spot == first) {
+                    // A place alone
+                    kind = Kind::Dots;
+                    vec![first.into_iter().collect()]
+                } else {
+                    traces::path(&path.first, view, &mut |t| {
+                        let (x, y) = self.on_path(path, t).ok()?;
+                        Some((x.value, y.value))
+                    })
+                    .into_iter()
+                    .map(|line| line.into_iter().map(|(_, spot)| spot).collect())
+                    .collect()
+                }
+            }
+            How::Equation { holds, .. } => {
+                let mut lines = Vec::new();
+
+                for (own, (side, cmp)) in holds.sides.iter().enumerate() {
+                    let mut drawn =
+                        traces::contour(view, &mut |spot| self.apart_at(side, spot, likes).ok());
+
+                    // Only where it changes the answer: a half disc has no line past its circle
+                    if holds.sides.len() > 1 {
+                        drawn = traces::kept_where(drawn, &mut |spot| {
+                            self.holds(holds, spot, likes, Some((own, true)))
+                                != self.holds(holds, spot, likes, Some((own, false)))
+                        });
+                    }
+
+                    lines.extend(if matches!(cmp, Cmp::Lt | Cmp::Gt) {
+                        traces::dashed(&drawn, view, MOST_DASHES)
+                    } else {
+                        drawn
+                    });
+                }
+
+                if holds.sides.iter().any(|(_, cmp)| *cmp != Cmp::Eq) {
+                    let mut count = if round { 2 * HATCHES } else { HATCHES };
+                    let mut lines = Vec::new();
+
+                    for _ in 0..4 {
+                        lines = traces::hatched(view, count, nth.is_multiple_of(2), &mut |spot| {
+                            self.inside(holds, spot, likes)
+                        });
+
+                        if lines.len() <= MOST_HATCHED {
+                            break;
+                        }
+
+                        count = (count * MOST_HATCHED / lines.len()).max(6);
+                    }
+
+                    let mut piece = Piece::new(Kind::Hatch, lines);
+                    piece.color = nth as u8;
+                    hatch = Some(piece);
+                }
+
+                lines
+            }
+        };
+        self.step(1)?;
+        Ok((
+            Piece {
+                kind,
+                color: nth as u8,
+                stretches: lines,
+                name: Some(Name::Source(trace.source.clone())),
+            },
+            hatch,
+        ))
+    }
+
+    // The marks of what is no function of x: where it is at zero, turns, and meets the others
+    fn traces_marks(
+        &mut self,
+        marked: &[Marked],
+        (functions, firsts): (&[Function], &[Samples]),
+        (traces, lines): (&[Trace], &[Piece]),
+        likes: (&Quantity, &Quantity),
+        view: &plot::View,
+    ) -> Result<Vec<Mark>, Fault> {
+        let mut marks: Vec<Mark> = Vec::new();
+        let tall = view.y.1 - view.y.0;
+        // The most a value is, for what is nothing beside it
+        let most = |samples: &Samples| {
+            samples
+                .iter()
+                .filter_map(|(_, value)| value.map(f64::abs))
+                .fold(0.0_f64, f64::max)
+        };
+
+        for (nth, trace) in traces.iter().enumerate() {
+            let curve = Some(functions.len() + nth);
+
+            match &trace.how {
+                How::Path(path) => {
+                    let heights: Samples = path
+                        .first
+                        .iter()
+                        .map(|(t, spot)| (*t, spot.map(|at| at.1)))
+                        .collect();
+                    let mut value = |t: f64| self.on_path(path, t).ok().map(|(_, y)| y.value);
+                    let mut places = Vec::new();
+
+                    if marked.contains(&Marked::Roots) {
+                        places.extend(
+                            plot::roots(&heights, &mut value, tall)
+                                .into_iter()
+                                .map(|t| (t, Some(0.0))),
+                        );
+                    }
+
+                    if marked.contains(&Marked::Extrema) {
+                        places.extend(
+                            plot::extrema(&heights, &mut value, tall)
+                                .into_iter()
+                                .map(|(t, _)| (t, None)),
+                        );
+                    }
+
+                    for (t, zero) in places {
+                        let (x, y) = self.on_path(path, t)?;
+                        marks.push(Mark {
+                            x: x.value,
+                            y: zero.unwrap_or(y.value),
+                            curve,
+                        });
+                    }
+                }
+                How::Equation { holds, .. } => {
+                    if marked.contains(&Marked::Extrema) {
+                        return refused(
+                            "extrema are marked on curves of x and on paths, not on an equation",
+                        );
+                    }
+
+                    if marked.contains(&Marked::Roots) {
+                        for (side, _) in &holds.sides {
+                            let mut value = |x: f64| self.apart_at(side, (x, 0.0), likes).ok();
+                            let samples: Samples = plot::first_places(view.x.0, view.x.1)
+                                .map(|x| (x, value(x)))
+                                .collect();
+
+                            for x in plot::roots(&samples, &mut value, most(&samples)) {
+                                marks.push(Mark { x, y: 0.0, curve });
+                            }
+                        }
+                    }
+                }
+            }
+
+            if !marked.contains(&Marked::Intersections) {
+                continue;
+            }
+
+            // With the functions of x
+            for (function, _) in functions.iter().zip(firsts) {
+                match &trace.how {
+                    How::Path(path) => {
+                        let mut value = |t: f64| {
+                            let (x, y) = self.on_path(path, t).ok()?;
+                            let own = self.sampled(function, likes.0, x.value).ok()?;
+                            Some(y.value - own.value)
+                        };
+                        let samples: Samples =
+                            path.first.iter().map(|(t, _)| (*t, value(*t))).collect();
+
+                        for t in plot::roots(&samples, &mut value, tall) {
+                            let (x, y) = self.on_path(path, t)?;
+                            marks.push(Mark {
+                                x: x.value,
+                                y: y.value,
+                                curve: None,
+                            });
+                        }
+                    }
+                    How::Equation { holds, .. } => {
+                        for (side, _) in &holds.sides {
+                            let mut value = |x: f64| {
+                                let y = self.sampled(function, likes.0, x).ok()?;
+                                self.apart_at(side, (x, y.value), likes).ok()
+                            };
+                            let samples: Samples = plot::first_places(view.x.0, view.x.1)
+                                .map(|x| (x, value(x)))
+                                .collect();
+
+                            for x in plot::roots(&samples, &mut value, most(&samples)) {
+                                let y = self.sampled(function, likes.0, x)?.value;
+                                marks.push(Mark { x, y, curve: None });
+                            }
+                        }
+                    }
+                }
+            }
+
+            // With the traces after it: near where their lines cross, then as near as numbers go
+            for (other, with) in traces.iter().enumerate().skip(nth + 1) {
+                let (Some(one), Some(second)) = (lines.get(nth), lines.get(other)) else {
+                    continue;
+                };
+
+                for near in traces::met(&one.stretches, &second.stretches) {
+                    let [(line, at, part), _] = near;
+                    let (a, b) = (one.stretches[line][at], one.stretches[line][at + 1]);
+                    let spot = (a.0 + (b.0 - a.0) * part, a.1 + (b.1 - a.1) * part);
+
+                    if let Some(spot) = self.meeting(trace, with, spot, likes, view) {
+                        marks.push(Mark {
+                            x: spot.0,
+                            y: spot.1,
+                            curve: None,
+                        });
+                    }
+                }
+            }
+        }
+
+        self.step(1)?;
+        let wide = view.x.1 - view.x.0;
+        marks.retain(|mark| {
+            (view.y.0..=view.y.1).contains(&mark.y) && (view.x.0..=view.x.1).contains(&mark.x)
+        });
+        // A circle's start and its end are one place
+        let mut kept: Vec<Mark> = Vec::with_capacity(marks.len());
+
+        for mark in marks {
+            let same = |other: &Mark| {
+                other.curve == mark.curve
+                    && (other.x - mark.x).abs() < wide * 1e-6
+                    && (other.y - mark.y).abs() < tall * 1e-6
+            };
+
+            if !kept.iter().any(same) {
+                kept.push(mark);
+            }
+        }
+
+        Ok(kept)
+    }
+
+    // Where two traces meet, near a place both go by
+    fn meeting(
+        &mut self,
+        one: &Trace,
+        other: &Trace,
+        near: traces::Spot,
+        likes: (&Quantity, &Quantity),
+        view: &plot::View,
+    ) -> Option<traces::Spot> {
+        let (wide, tall) = (view.x.1 - view.x.0, view.y.1 - view.y.0);
+        // The letter's value that brings a path the nearest
+        let nearest = |path: &Path| {
+            path.first
+                .iter()
+                .filter_map(|(t, spot)| {
+                    let (x, y) = (*spot)?;
+                    Some((((x - near.0) / wide).hypot((y - near.1) / tall), *t))
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|(_, t)| t)
+        };
+        let size = |path: &Path| match (path.first.first(), path.first.last()) {
+            (Some((from, _)), Some((to, _))) => (to - from) / 50.0,
+            _ => 1.0,
+        };
+
+        match (&one.how, &other.how) {
+            (How::Path(a), How::Path(b)) => {
+                let start = (nearest(a)?, nearest(b)?);
+                let at = traces::settled(start, (size(a), size(b)), &mut |(s, t)| {
+                    let (p, q) = (self.on_path(a, s).ok()?, self.on_path(b, t).ok()?);
+                    Some((p.0.value - q.0.value, p.1.value - q.1.value))
+                })?;
+                let (x, y) = self.on_path(a, at.0).ok()?;
+                Some((x.value, y.value))
+            }
+            (How::Path(path), How::Equation { holds, .. })
+            | (How::Equation { holds, .. }, How::Path(path)) => {
+                let start = nearest(path)?;
+                let mut best: Option<traces::Spot> = None;
+
+                for (side, _) in &holds.sides {
+                    // One letter alone: the second one is held at zero
+                    let at = traces::settled((start, 0.0), (size(path), 1.0), &mut |(t, still)| {
+                        let (x, y) = self.on_path(path, t).ok()?;
+                        let own = self.apart_at(side, (x.value, y.value), likes).ok()?;
+                        Some((own, still))
+                    });
+
+                    if let Some((t, _)) = at
+                        && let Ok((x, y)) = self.on_path(path, t)
+                    {
+                        let spot = (x.value, y.value);
+                        let far = |at: traces::Spot| {
+                            ((at.0 - near.0) / wide).hypot((at.1 - near.1) / tall)
+                        };
+
+                        if best.is_none_or(|before| far(spot) < far(before)) {
+                            best = Some(spot);
+                        }
+                    }
+                }
+
+                best
+            }
+            (How::Equation { holds: a, .. }, How::Equation { holds: b, .. }) => {
+                let mut best: Option<traces::Spot> = None;
+                let far = |at: traces::Spot| ((at.0 - near.0) / wide).hypot((at.1 - near.1) / tall);
+
+                for (one, _) in &a.sides {
+                    for (other, _) in &b.sides {
+                        let at = traces::settled(near, (wide / 50.0, tall / 50.0), &mut |spot| {
+                            Some((
+                                self.apart_at(one, spot, likes).ok()?,
+                                self.apart_at(other, spot, likes).ok()?,
+                            ))
+                        });
+
+                        if let Some(spot) = at
+                            && best.is_none_or(|before| far(spot) < far(before))
+                        {
+                            best = Some(spot);
+                        }
+                    }
+                }
+
+                best
+            }
+        }
     }
 
     // The function a plot draws: plot(f, x = 0..5) names it, its letter unread

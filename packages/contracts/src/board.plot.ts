@@ -10,7 +10,8 @@
  *         stretches, a stretch being x, y, x, y… as shares of the view from its bottom-left corner; the curves'
  *         names, "" for none; the places marked: their values, and their curve, undefined where two meet; how each
  *         curve is drawn and its colour's place in the plots' palette, a line in its own when left out; and the places
- *         named along x, which take the place of its numbers.
+ *         named along x, which take the place of its numbers; and, when a step across is as long as one up, the part
+ *         asked for, as shares of the whole: what is shown is it and what its block's shape adds around.
  */
 export interface Plot {
   x: readonly [number, number];
@@ -22,10 +23,11 @@ export interface Plot {
   marks: { x: number; y: number; curve: number | undefined }[];
   shapes?: PlotShape[];
   labels?: { x: number; text: string }[];
+  focus?: readonly [left: number, right: number, bottom: number, top: number];
 }
 
 /** How the server says a curve is drawn, in its order: boxes are two corners each, a slice its start and its share. */
-const KINDS = ['line', 'dots', 'boxes', 'slices'] as const;
+const KINDS = ['line', 'dots', 'boxes', 'slices', 'hatch'] as const;
 
 /** How a curve's points are drawn, and its colour: a place in the palette, INK for what is no data's own. */
 export interface PlotShape {
@@ -47,6 +49,7 @@ const NAME = '\u{E033}';
 const MARK = '\u{E034}';
 const SHAPE = '\u{E035}';
 const LABEL = '\u{E036}';
+const FOCUS = '\u{E037}';
 
 const digit = (text: string, at: number): number =>
   Math.min(Math.max((text.charCodeAt(at) || NUMBER) - NUMBER, 0), NUMBERS - 1);
@@ -83,7 +86,8 @@ export function readPlot(text: string): Plot | undefined {
   const [drawn = '', ...marks] = text.split(MARK);
   const [head = '', ...curves] = drawn.split(CURVE);
   const [x0, x1, y0, y1] = [0, 1, 2, 3].map((end) => endOf(head, end * DIGITS));
-  const [titles = '', ...labels] = head.slice(4 * DIGITS).split(LABEL);
+  const [said = '', ...labels] = head.slice(4 * DIGITS).split(LABEL);
+  const [titles = '', focus] = said.split(FOCUS);
   const [xTitle = '', yTitle = ''] = titles.split(UNIT);
   const shapes = curves.map((curve, at): PlotShape =>
     curve.startsWith(SHAPE)
@@ -114,6 +118,13 @@ export function readPlot(text: string): Plot | undefined {
     ),
     names: curves.map((curve) => curve.split(NAME)[1] ?? ''),
     shapes,
+    ...(focus === undefined
+      ? {}
+      : {
+          focus: [0, 1, 2, 3].map(
+            (at) => digit(focus, at) / (NUMBERS - 1),
+          ) as unknown as NonNullable<Plot['focus']>,
+        }),
     labels: labels.map((label) => ({ x: endOf(label, 0), text: label.slice(DIGITS) })),
     marks: marks.map((mark) => {
       const curve = digit(mark, 2 * DIGITS);

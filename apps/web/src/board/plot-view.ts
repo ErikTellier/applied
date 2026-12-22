@@ -2,7 +2,17 @@
 // the wheel and a drag give it, and the value of a curve under the pointer. Pure: ui/blocks/plot-entry.tsx is moved
 // by the hand, the server samples the curves again.
 import { INK, type Plot } from '@applied/contracts/plot';
-import { colorOf, isPie, plotAreaOf, plotIn, ticksOf, valueWords, type PlotArea } from './plots.js';
+import {
+  colorOf,
+  isPie,
+  partShown,
+  plotAreaOf,
+  plotIn,
+  shownIn,
+  ticksOf,
+  valueWords,
+  type PlotArea,
+} from './plots.js';
 import { textSharesOf, textSizeOf } from './text-layout.js';
 
 /** The ends of x, then those of y, in the SI's units, as the server keeps them. */
@@ -171,10 +181,21 @@ export function readingAt(
     };
   }
 
-  let best: { up: number; curve: number } | undefined;
+  let best: { up: number; across: number; curve: number } | undefined;
 
   plot.curves.forEach((stretches, curve) => {
     if ((plot.shapes?.[curve]?.kind ?? 'line') !== 'line' || plot.shapes?.[curve]?.color === INK) {
+      return;
+    }
+
+    // A circle is over a place twice, or beside it: its nearest point is read
+    if (turnsBack(stretches)) {
+      const near = nearestOn(stretches, across, up);
+
+      if (near && (!best || near.far < Math.abs(best.up - up))) {
+        best = { up: near.up, across: near.across, curve };
+      }
+
       return;
     }
 
@@ -186,7 +207,7 @@ export function readingAt(
           const y = x1 > x0 ? y0 + ((y1 - y0) * (across - x0)) / (x1 - x0) : y0;
 
           if (!best || Math.abs(y - up) < Math.abs(best.up - up)) {
-            best = { up: y, curve };
+            best = { up: y, across, curve };
           }
         }
       }
@@ -198,11 +219,48 @@ export function readingAt(
   }
 
   return {
-    across,
     ...best,
     color: colorOf(plot, best.curve),
-    text: `${words(plot.x, across)} ; ${words(plot.y, best.up)}`,
+    text: `${words(plot.x, best.across)} ; ${words(plot.y, best.up)}`,
   };
+}
+
+// Whether a curve goes to the left somewhere, and so is no function of x
+const turnsBack = (stretches: readonly Float32Array[]): boolean =>
+  stretches.some((points) => {
+    for (let at = 2; at < points.length; at += 2) {
+      if ((points[at] ?? 0) < (points[at - 2] ?? 0)) {
+        return true;
+      }
+    }
+
+    return false;
+  });
+
+function nearestOn(
+  stretches: readonly Float32Array[],
+  across: number,
+  up: number,
+): { across: number; up: number; far: number } | undefined {
+  let best: { across: number; up: number; far: number } | undefined;
+
+  for (const points of stretches) {
+    for (let at = 0; at + 3 < points.length; at += 2) {
+      const [x0 = 0, y0 = 0, x1 = 0, y1 = 0] = points.subarray(at, at + 4);
+      const [dx, dy] = [x1 - x0, y1 - y0];
+      const long = dx * dx + dy * dy;
+      const along = long > 0 ? ((across - x0) * dx + (up - y0) * dy) / long : 0;
+      const part = Math.min(Math.max(along, 0), 1);
+      const [x, y] = [x0 + dx * part, y0 + dy * part];
+      const far = Math.hypot(x - across, y - up);
+
+      if (!best || far < best.far) {
+        best = { across: x, up: y, far };
+      }
+    }
+  }
+
+  return best;
 }
 
 /** What the place of a plot in its block depends on. */
@@ -223,6 +281,43 @@ interface PlotFields {
  */
 export const areaIn = ({ text, width, height, shape, look, textSize }: PlotFields): PlotArea =>
   plotAreaOf(text, width, height, textSizeOf(textSize), textSharesOf(shape, look ?? 0), 0);
+
+/**
+ * plotSeen
+ *
+ * Args:    fields: a block's that shows a plot
+ * Returns: the plot as its block shows it; undefined for a block without any
+ */
+export function plotSeen(fields: PlotFields): Plot | undefined {
+  const plot = plotIn(fields.text);
+  const { width, height } = areaIn(fields);
+  return plot && shownIn(plot, width, height);
+}
+
+/**
+ * viewSeen
+ *
+ * Args:    fields: a block's that shows a plot; view: what the server says it holds
+ * Returns: the ends its block shows: for a round plot, less than the whole
+ */
+export function viewSeen(fields: PlotFields, view: PlotView): PlotView {
+  const plot = plotIn(fields.text);
+  const { width, height } = areaIn(fields);
+  const part = plot && partShown(plot, width, height);
+
+  if (!part) {
+    return view;
+  }
+
+  const [left, right, bottom, top] = view;
+  const [wide, tall] = [right - left, top - bottom];
+  return [
+    left + wide * part[0],
+    left + wide * part[1],
+    bottom + tall * part[2],
+    bottom + tall * part[3],
+  ];
+}
 
 /**
  * overPlot

@@ -1,6 +1,6 @@
 # Plots, statistics and algebra: a rectangle that draws its formula
 
-- **Status:** Approved on 2026-12-21. Steps 1 to 4 built on 2026-12-22.
+- **Status:** Approved on 2026-12-21. Steps 1 to 5 built on 2026-12-22.
 - **Depends on:** the formulas (`formulas.md`) and their setting as maths (`formulas-for-people.md`), the
   variables pages (`variables-pages.md`). All built. Step 8 depends on the database (a type is a table, a brick
   is a row), whose spec is not written yet.
@@ -562,3 +562,24 @@ Item 37, under a block selected alone, for what the engine calculates today.
   refused by the database before. Bars go to 200, box plots to 40 lists.
 - **A plot left gives the keyboard back** to the board: its keys did nothing until the next press (a fault of step 3).
 - **Not built:** item 18 (`sort`, `unique`, `filter`, `map`…), which no step holds.
+
+### Step 5: paths, polar curves, equations and regions
+
+- **Written** `plot((cos(t); sin(t)); t = 0..2 pi)`, `polar(1 + cos(θ); θ = a..b)`, `plot(x^2 + y^2 = 4)` and
+  `plot(y < x^2 and y > 0)`. They add up with each other, with curves of x and with lists. A plot now takes a second range,
+  the height's: `x = a..b; y = c..d`. A path's letter is `t` and a polar's `θ` when no range says it, from 0 to 2π.
+- **`y = f(x)` is the curve of f,** sampled and marked as one, though it is kept as it was typed.
+- **An equation finds its own room** when no range is given: looked for from -10 to 10, then farther, then nearer. When
+  nothing is found, it says so and asks for the ranges: a curve that only touches zero, as `(x - y)^2 = 0`, has no change of
+  sign to be found by.
+- **Circles are round.** With a path or an equation, a step across is as long as one up, unless both ranges are written.
+  The server samples a view larger than what is asked, and the page shows the part its block's shape has room for, up to
+  a block twice as wide as tall, or as tall as wide.
+- **A region is hatched,** not filled with a colour: it is as sharp at any zoom, two regions are told apart where they
+  overlap, and it suits the squared paper. Its border is dashed when it is no part of it (`<`), whole when it is (`≤`).
+- **The marks:** roots and intersections on every kind; extrema on curves of x and on paths, refused on an equation.
+- **Read under the pointer,** a curve that goes back gives its nearest point.
+- **Too much for a block** (5 000 signs) is refused in words that ask for shorter ranges.
+- **Measured** in the engine alone: a circle by its equation about 20 ms, a region 30 to 40 ms, a path 1 ms; the worst
+  equation tried, all over its view, 130 ms.
+- **Not built:** item 9's options, `colour = red, dashed`; a border that is a pole, or where a value jumps, is not drawn.

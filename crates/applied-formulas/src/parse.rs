@@ -106,6 +106,9 @@ pub enum Func {
     /// plot(sin(x), x = 0..6): each curve a function, then the range when there is one, a Node::Span.
     Plot,
     /// Drawn of lists (charts.rs), alone or in a plot: points(xs, ys), line(xs, ys).
+    /// Two functions of one letter, a path's x and y: written (cos(t), sin(t)).
+    Pair,
+    Polar,
     Points,
     Joined,
     /// scatter(xs, ys, fit = linear): the fit is a Ref::Local, its word.
@@ -182,6 +185,7 @@ const FUNCS: &[(&str, Func, usize, usize)] = &[
     ("iqr", Func::Iqr, 1, usize::MAX),
     ("weighted mean", Func::WeightedMean, 2, 2),
     ("values", Func::Values, 1, usize::MAX),
+    ("polar", Func::Polar, 1, 1),
     ("points", Func::Points, 1, 2),
     ("line", Func::Joined, 1, 2),
     ("scatter", Func::Scatter, 2, 3),
@@ -225,11 +229,13 @@ impl Func {
             .map(|(_, func, _, _)| *func)
     }
 
-    /// Whether it draws lists: points, bars, a pie…
+    /// Whether it draws what is no function of x: lists, as points, bars, a pie…, and a path, polar or by two functions.
     pub fn draws_lists(self) -> bool {
         matches!(
             self,
-            Func::Points
+            Func::Polar
+                | Func::Pair
+                | Func::Points
                 | Func::Joined
                 | Func::Scatter
                 | Func::Bars
@@ -1839,15 +1845,48 @@ impl Reader<'_> {
         let bars = std::mem::take(&mut self.bars);
         let mut args = Vec::new();
         let mut range = None;
+        let mut ranges = Vec::new();
 
         if !matches!(self.peek(), (Token::Sign(')') | Token::End, _, _)) {
             loop {
-                if (what == Called::Sum && args.len() == 1
-                    || what == Called::Func(Func::Plot) && !args.is_empty())
-                    && self.range_comes()
-                {
+                if what == Called::Sum && args.len() == 1 && self.range_comes() {
                     range = Some(Box::new(self.range()?));
                     break;
+                }
+
+                let draws = matches!(what, Called::Func(Func::Plot | Func::Polar));
+
+                // "x = 0..10" is a range, "x = 3" the line where it holds
+                if draws && !args.is_empty() && self.range_comes() && self.through_comes() {
+                    ranges.push(self.range()?);
+
+                    match self.peek() {
+                        (Token::Sign(','), _, end) => {
+                            self.at = end;
+                            continue;
+                        }
+                        _ => break,
+                    }
+                }
+
+                if draws {
+                    let before = self.own.len();
+                    self.own.extend(self.letters_drawn());
+                    let part = if what == Called::Func(Func::Plot) && self.pair_comes() {
+                        self.pair()
+                    } else {
+                        self.test()
+                    };
+                    self.own.truncate(before);
+                    args.push(part?);
+
+                    match self.peek() {
+                        (Token::Sign(','), _, end) => {
+                            self.at = end;
+                            continue;
+                        }
+                        _ => break,
+                    }
                 }
 
                 if what == Called::Func(Func::Scatter) && args.len() == 2 {
@@ -1869,7 +1908,7 @@ impl Reader<'_> {
 
         // "sum(k, 1..3)": the letter of the range is missing
         if let (Token::Through, at, end) = self.peek()
-            && matches!(what, Called::Sum | Called::Func(Func::Plot))
+            && matches!(what, Called::Sum | Called::Func(Func::Plot | Func::Polar))
         {
             return Err(unreadable(RANGE, at, end));
         }
@@ -1885,7 +1924,28 @@ impl Reader<'_> {
         self.close(open)?;
 
         if what == Called::Func(Func::Plot) && !args.is_empty() {
-            return Ok(plotted(args, range));
+            return plotted(args, ranges).map_err(|why| unreadable(why, start, self.at));
+        }
+
+        if what == Called::Func(Func::Polar) && ranges.len() > 1 {
+            return Err(unreadable(
+                "polar has one range, that of its angle: θ = 0..2 pi",
+                start,
+                self.at,
+            ));
+        }
+
+        if what == Called::Func(Func::Polar) && args.len() == 1 {
+            let letter = ranges.first().map_or_else(
+                || {
+                    let read = |letter: &&&str| has_letter(&args[0], letter);
+                    (*POLAR_LETTERS.iter().find(read).unwrap_or(&"θ")).to_owned()
+                },
+                |range| range.name.clone(),
+            );
+            let mut parts = vec![function(args.remove(0), &letter)];
+            parts.extend(ranges.pop().map(span));
+            return Ok(Node::Call(Func::Polar, parts));
         }
 
         let func = match (what, range, args.pop()) {
@@ -1977,6 +2037,106 @@ impl Reader<'_> {
         Ok(Node::Ref(Ref::Local(word)))
     }
 
+    // The rest of a plot's part, or of the whole plot: each sign with how deep in brackets it is, up to its end
+    fn ahead(&self) -> impl Iterator<Item = (Token, usize)> + '_ {
+        let mut at = self.at;
+        let mut depth = 0_usize;
+        std::iter::from_fn(move || {
+            let (token, _, end) = token(self.chars, at);
+
+            match token {
+                Token::End => return None,
+                Token::Sign('(' | '[') => depth += 1,
+                Token::Sign(')' | ']') => depth = depth.checked_sub(1)?,
+                _ => {}
+            }
+
+            if end <= at {
+                return None;
+            }
+
+            at = end;
+            Some((token, depth))
+        })
+    }
+
+    // Whether ".." comes before the next part
+    fn through_comes(&self) -> bool {
+        self.ahead()
+            .take_while(|(token, depth)| !(*depth == 0 && matches!(token, Token::Sign(',' | ';'))))
+            .any(|(token, depth)| depth == 0 && matches!(token, Token::Through))
+    }
+
+    // Whether two values between brackets come, and nothing after them: "(cos(t), sin(t))"
+    fn pair_comes(&self) -> bool {
+        if !matches!(self.peek(), (Token::Sign('('), _, _)) || self.lambda_comes().is_some() {
+            return false;
+        }
+
+        let mut parted = false;
+        let mut closed = false;
+
+        for (token, depth) in self.ahead() {
+            if closed {
+                return parted && matches!(token, Token::Sign(',' | ';'));
+            }
+
+            parted |= depth == 1 && matches!(token, Token::Sign(',' | ';'));
+            closed = depth == 0;
+        }
+
+        parted
+    }
+
+    fn pair(&mut self) -> Result<Node, Fault> {
+        let (_, open, after) = self.peek();
+        self.at = after;
+        self.bracket(open)?;
+        let x = self.test()?;
+
+        match self.bump() {
+            (Token::Sign(','), _, _) => {}
+            (_, start, end) => return Err(unreadable(PAIR, start, end)),
+        }
+
+        let y = self.test()?;
+
+        if let (Token::Sign(','), start, end) = self.peek() {
+            return Err(unreadable(PAIR, start, end));
+        }
+
+        self.close(open)?;
+        Ok(Node::Call(Func::Pair, vec![x, y]))
+    }
+
+    // The letters of what is drawn, that are no units there: those of the ranges to come, and those they have when
+    // no range says them
+    fn letters_drawn(&self) -> Vec<String> {
+        let mut letters: Vec<String> = ["x", "y", "θ"].map(str::to_owned).to_vec();
+        let mut before: Option<String> = None;
+        let mut named: Option<String> = None;
+
+        for (token, depth) in self.ahead() {
+            match token {
+                Token::Cmp(Cmp::Eq) if depth == 0 => named = before.take(),
+                Token::Through if depth == 0 => letters.extend(named.take()),
+                Token::Sign(',' | ';') => named = None,
+                _ => {}
+            }
+
+            before = match token {
+                Token::Word(word) => Some(word),
+                _ => None,
+            };
+        }
+
+        if self.pair_comes() {
+            letters.push(PATH_LETTER.to_owned());
+        }
+
+        letters
+    }
+
     // Whether "k =" comes next, and so a range
     fn range_comes(&self) -> bool {
         let (Token::Word(_), _, end) = self.peek() else {
@@ -2019,14 +2179,70 @@ fn of_a_law(func: Func, args: &[Node]) -> bool {
 // How a fit is asked of a scatter
 const FIT: &str = "A fit is written fit = linear, poly(2) to poly(6), exp, log or power";
 
-// The letter of a plot whose range is left out
-const PLOT_LETTER: &str = "x";
+// What a pair that cannot be read says
+const PAIR: &str = "A path is written with two functions of one letter: (cos(t), sin(t))";
 
-// A plot's curves as functions, plot(sin(x)) being plot(x -> sin(x)); one without its letter is a function's name
-fn plotted(mut args: Vec<Node>, range: Option<Box<Range>>) -> Node {
-    let letter = range
-        .as_ref()
+// The letters of a plot whose ranges are left out, that of a path, and those a polar curve may turn by
+const PLOT_LETTER: &str = "x";
+const HEIGHT_LETTER: &str = "y";
+const PATH_LETTER: &str = "t";
+const POLAR_LETTERS: [&str; 4] = ["θ", "theta", "t", "x"];
+
+fn span(range: Range) -> Node {
+    Node::Span {
+        from: Box::new(range.from),
+        to: Box::new(range.to),
+        step: None,
+    }
+}
+
+fn function(body: Node, letter: &str) -> Node {
+    Node::Lambda {
+        letters: vec![letter.to_owned()],
+        body: Box::new(body),
+    }
+}
+
+// Whether it is true or false, and so an equation or a region to draw
+fn holds_or_not(node: &Node) -> bool {
+    matches!(
+        node,
+        Node::Binary(Op::Cmp(_) | Op::And | Op::Or, _, _) | Node::Not(_)
+    )
+}
+
+// A plot's parts as functions, plot(sin(x)) being plot(x -> sin(x)); one without its letter is a function's name. An
+// equation is a function of both axes' letters, and a pair is two functions of its own letter, its range beside them.
+// The axes' ranges come last, x's then y's
+fn plotted(mut args: Vec<Node>, ranges: Vec<Range>) -> Result<Node, &'static str> {
+    let is_pair = |arg: &Node| matches!(arg, Node::Call(Func::Pair, _));
+    let own = |args: &[Node], range: &Range| {
+        let read = |arg: &Node| has_letter(arg, &range.name);
+        args.iter().any(|arg| is_pair(arg) && read(arg))
+            && !args.iter().any(|arg| !is_pair(arg) && read(arg))
+    };
+    let (paths, axes): (Vec<Range>, Vec<Range>) =
+        ranges.into_iter().partition(|range| own(&args, range));
+
+    if axes.len() > 2 {
+        return Err("A plot has a range for x and one for y: x = a..b, y = c..d");
+    }
+
+    let equations = args.iter().any(holds_or_not);
+    let letter = axes
+        .first()
         .map_or_else(|| PLOT_LETTER.to_owned(), |range| range.name.clone());
+    let height = axes
+        .get(1)
+        .map_or_else(|| HEIGHT_LETTER.to_owned(), |range| range.name.clone());
+
+    if letter == height || equations && axes.len() == 1 && letter == HEIGHT_LETTER {
+        return Err("Write the range of x first: x = a..b, y = c..d");
+    }
+
+    if !equations && height != HEIGHT_LETTER {
+        return Err("The second range is the height's: x = a..b, y = c..d");
+    }
 
     for arg in &mut args {
         // "roots": what to mark on the curves, no name of the page
@@ -2039,26 +2255,86 @@ fn plotted(mut args: Vec<Node>, range: Option<Box<Range>>) -> Node {
             continue;
         }
 
+        if holds_or_not(arg) {
+            let body = std::mem::replace(arg, Node::Ref(Ref::Local(letter.clone())));
+            *arg = Node::Lambda {
+                letters: vec![letter.clone(), height.clone()],
+                body: Box::new(body),
+            };
+            continue;
+        }
+
+        if let Node::Call(Func::Pair, parts) = arg {
+            let read = |name: &str| parts.iter().any(|part| has_letter(part, name));
+            let range = paths
+                .iter()
+                .chain(&axes)
+                .find(|range| read(&range.name))
+                .cloned();
+            let own = range
+                .as_ref()
+                .map_or_else(|| PATH_LETTER.to_owned(), |range| range.name.clone());
+            *parts = std::mem::take(parts)
+                .into_iter()
+                .map(|part| function(part, &own))
+                .chain(range.map(span))
+                .collect();
+            continue;
+        }
+
         // points(xs, ys) reads lists, and pdf(law) is a function, whatever its letters
         if matches!(arg, Node::Call(func, args) if func.draws_lists() || of_a_law(*func, args)) {
             continue;
         }
 
-        if !matches!(arg, Node::Lambda { .. }) && (range.is_some() || has_letter(arg, &letter)) {
+        if !matches!(arg, Node::Lambda { .. }) && (!axes.is_empty() || has_letter(arg, &letter)) {
             let body = std::mem::replace(arg, Node::Ref(Ref::Local(letter.clone())));
-            *arg = Node::Lambda {
-                letters: vec![letter.clone()],
-                body: Box::new(body),
-            };
+            *arg = function(body, &letter);
         }
     }
 
-    args.extend(range.map(|range| Node::Span {
-        from: Box::new(range.from),
-        to: Box::new(range.to),
-        step: None,
-    }));
-    Node::Call(Func::Plot, args)
+    args.extend(axes.into_iter().map(span));
+    Ok(Node::Call(Func::Plot, args))
+}
+
+/// plot_parts
+///
+/// Args:    args: a plot's
+/// Returns: what it draws, then its ranges: x's, then y's
+pub(crate) fn plot_parts(args: &[Node]) -> (&[Node], &[Node]) {
+    let count = args
+        .iter()
+        .rev()
+        .take_while(|arg| matches!(arg, Node::Span { .. }))
+        .count();
+    args.split_at(args.len() - count)
+}
+
+/// height_of
+///
+/// Args:    part: one of a plot's
+/// Returns: f(x) when it is the equation y = f(x), drawn as the function it is
+pub(crate) fn height_of(part: &Node) -> Option<(&str, &Node)> {
+    let Node::Lambda { letters, body } = part else {
+        return None;
+    };
+    let ([x, y], Node::Binary(Op::Cmp(Cmp::Eq), left, right)) = (letters.as_slice(), &**body)
+    else {
+        return None;
+    };
+    let alone = |side: &Node| match side {
+        Node::Ref(Ref::Local(one)) => one == y,
+        Node::Ref(Ref::Name(parts)) => matches!(parts.as_slice(), [one] if one == y),
+        _ => false,
+    };
+
+    if alone(left) && !has_letter(right, y) {
+        Some((x, right))
+    } else if alone(right) && !has_letter(left, y) {
+        Some((x, left))
+    } else {
+        None
+    }
 }
 
 // Whether a part reads a letter
@@ -2076,24 +2352,29 @@ fn has_letter(node: &Node, letter: &str) -> bool {
 
 // A plot as it is typed: each curve's formula alone, its letter being the range's
 fn write_plot(args: &[Node], out: &mut String, spelling: &Writing<'_, '_>) {
-    let (curves, range) = match args {
-        [
-            curves @ ..,
-            Node::Span {
-                from,
-                to,
-                step: None,
-            },
-        ] => (curves, Some((from, to))),
-        curves => (curves, None),
-    };
+    let (curves, ranges) = plot_parts(args);
+    let both = curves.iter().find_map(|curve| match curve {
+        Node::Lambda { letters, .. } if letters.len() == 2 => Some(letters.as_slice()),
+        _ => None,
+    });
     let own = |curve: &Node| match curve {
         Node::Lambda { letters, .. } if letters.len() == 1 => Some(letters[0].clone()),
         _ => None,
     };
-    let letter = range
-        .and_then(|_| curves.iter().rev().find_map(own))
+    let letter = both
+        .map(|both| both[0].clone())
+        .or_else(|| {
+            ranges
+                .first()
+                .and_then(|_| curves.iter().rev().find_map(own))
+        })
         .unwrap_or_else(|| PLOT_LETTER.to_owned());
+    let height = both.map_or(HEIGHT_LETTER, |both| &both[1]);
+    let mut said: Vec<(&str, &Node)> = ranges
+        .iter()
+        .zip([letter.as_str(), height])
+        .map(|(range, letter)| (letter, range))
+        .collect();
     out.push_str("plot(");
 
     for (at, curve) in curves.iter().enumerate() {
@@ -2102,25 +2383,52 @@ fn write_plot(args: &[Node], out: &mut String, spelling: &Writing<'_, '_>) {
         }
 
         match curve {
+            Node::Lambda { letters, body } if letters.len() == 2 && holds_or_not(body) => {
+                write(body, out, spelling);
+            }
             Node::Lambda { letters, body }
                 if letters.as_slice() == std::slice::from_ref(&letter)
-                    && (range.is_some() || has_letter(body, &letter)) =>
+                    && (!ranges.is_empty() || has_letter(body, &letter)) =>
             {
                 write(body, out, spelling);
+            }
+            Node::Call(Func::Pair, parts) => {
+                write(curve, out, spelling);
+
+                if let [Node::Lambda { letters, .. }, _, range] = parts.as_slice()
+                    && !said.iter().any(|(own, _)| *own == letters[0])
+                {
+                    said.push((&letters[0], range));
+                }
             }
             curve => write(curve, out, spelling),
         }
     }
 
-    if let Some((from, to)) = range {
+    for (letter, range) in said {
+        write_ends(letter, range, out, spelling);
+    }
+
+    out.push(')');
+}
+
+// A range after what is drawn: "; x = 0..10"
+fn write_ends(letter: &str, range: &Node, out: &mut String, spelling: &Writing<'_, '_>) {
+    if let Node::Span { from, to, .. } = range {
         out.push_str(spelling.between());
-        let _ = write!(out, "{} = ", name_text(&letter));
+        let _ = write!(out, "{} = ", name_text(letter));
         write_in(from, tightness(from) < 5, out, spelling);
         out.push_str("..");
         write_in(to, tightness(to) < 5, out, spelling);
     }
+}
 
-    out.push(')');
+// The formula of a function whose letter is said elsewhere
+fn body_of(node: &Node) -> &Node {
+    match node {
+        Node::Lambda { body, .. } => body,
+        node => node,
+    }
 }
 
 // How tightly a part holds together, to know where brackets are needed
@@ -2272,6 +2580,29 @@ fn write(node: &Node, out: &mut String, spelling: &Writing<'_, '_>) {
             out.push('!');
         }
         Node::Call(Func::Plot, args) => write_plot(args, out, spelling),
+        Node::Call(Func::Pair, args) => {
+            out.push('(');
+
+            for (at, part) in args.iter().take(2).enumerate() {
+                if at > 0 {
+                    out.push_str(spelling.between());
+                }
+
+                write(body_of(part), out, spelling);
+            }
+
+            out.push(')');
+        }
+        Node::Call(Func::Polar, args) => {
+            out.push_str("polar(");
+            write(body_of(&args[0]), out, spelling);
+
+            if let [Node::Lambda { letters, .. }, range] = args.as_slice() {
+                write_ends(&letters[0], range, out, spelling);
+            }
+
+            out.push(')');
+        }
         Node::Call(func, args) => {
             out.push_str(func.name());
             out.push('(');

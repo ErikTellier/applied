@@ -49,6 +49,13 @@ describe('readingAt', () => {
     expect(readingAt(PLOT, 0.75, 0.1, true)).toMatchObject({ curve: 1, text: '7,5 ; −0,5' });
   });
 
+  it('is the nearest point of a curve that goes back, inside it or beside it', () => {
+    const circle = [Float32Array.of(0.25, 0.5, 0.5, 0.75, 0.75, 0.5, 0.5, 0.25, 0.25, 0.5)];
+    const round = { ...PLOT, curves: [circle], names: [''] };
+    expect(readingAt(round, 0.9, 0.5, false)).toMatchObject({ across: 0.75, up: 0.5 });
+    expect(readingAt(round, 0.5, 0.3, false)?.up).toBeLessThan(0.3);
+  });
+
   it('is none where no curve has a value', () => {
     expect(readingAt({ ...PLOT, curves: [PLOT.curves[1] ?? []] }, 0.2, 0.5)).toBeUndefined();
   });

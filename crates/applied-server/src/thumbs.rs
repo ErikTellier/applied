@@ -46,6 +46,7 @@ use applied_contracts::plot::{Shape, read_plot, shape_of};
 use applied_contracts::rich_text::PLOT_MARK;
 use applied_contracts::stroke::{STROKE_HIGHLIGHTER, stroke_points};
 use applied_contracts::style_more::{EffectKind, Shade, StyleMore};
+use applied_formulas::charts::across;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use crate::arrows::{ARROW_COLUMNS, fields_of};
@@ -105,7 +106,7 @@ const TEXT_MIN_PX: f64 = 3.0;
 // the shadows and the boxes filled with a picture, docs/specs/shadow-and-image-fill.md; 5: the
 // texts' spacing, case, place and lines, their underlines, docs/specs/inspector-looks.md; 6: the
 // blocks' plots, docs/specs/plots-and-algebra.md)
-const PAINT_VERSION: u32 = 7;
+const PAINT_VERSION: u32 = 8;
 
 // A plot's colours (plots.ts, CURVE_COLORS), as 0xRRGGBBAA; the side from which it has its squares, and how far
 // apart they are at least, in a thumbnail's pixels
@@ -1804,6 +1805,7 @@ impl Canvas {
         };
         let (sin, cos) = (angle * std::f64::consts::TAU).sin_cos();
         let (tall, side) = (height - title, width.min(height - title));
+        let plot = plot.shown_in(width, tall);
         // A share of the plot, from its bottom-left corner, in the canvas's pixels
         let at = |(across, up): (f64, f64)| {
             let (dx, dy) = (
@@ -1872,6 +1874,16 @@ impl Canvas {
         let named = !plot.labels.is_empty();
         let (left, bottom) = (if named { 0.0 } else { zero(plot.x) }, zero(plot.y));
 
+        // A region's slanted lines, pale
+        for (nth, curve) in plot.curves.iter().enumerate() {
+            if let (Shape::Hatch, color) = shape(nth) {
+                for line in curve.iter().flat_map(|line| across(line)) {
+                    let points: Vec<(f64, f64)> = line.into_iter().map(at).collect();
+                    self.own_line(&points, pixel, (color & !0xff) | 0x60, false, None);
+                }
+            }
+        }
+
         for (nth, curve) in plot.curves.iter().enumerate() {
             let (Shape::Boxes, color) = shape(nth) else {
                 continue;
@@ -1901,16 +1913,25 @@ impl Canvas {
             let (shape, color) = shape(nth);
 
             for stretch in curve {
+                if shape == Shape::Line {
+                    // What its block's shape leaves out is not drawn over the board
+                    for line in across(stretch) {
+                        let points: Vec<(f64, f64)> = line.into_iter().map(at).collect();
+                        self.own_line(&points, thick, color, false, None);
+                    }
+
+                    continue;
+                }
+
                 let points: Vec<(f64, f64)> = stretch.iter().copied().map(at).collect();
 
                 match shape {
-                    Shape::Line => self.own_line(&points, thick, color, false, None),
                     Shape::Dots => {
                         for &dot in &points {
                             self.slice(dot, thick, (0.0, 1.0), color);
                         }
                     }
-                    Shape::Boxes | Shape::Slices => {}
+                    Shape::Line | Shape::Hatch | Shape::Boxes | Shape::Slices => {}
                 }
             }
         }

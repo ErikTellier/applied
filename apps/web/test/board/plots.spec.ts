@@ -11,6 +11,7 @@ import {
   plotIn,
   SEGMENT_FLOATS,
   segmentsOf,
+  shownIn,
   ticksOf,
 } from '../../src/board/plots.js';
 import { layoutText } from '../../src/board/text-layout.js';
@@ -249,5 +250,51 @@ describe('what is drawn of lists', () => {
       ],
     });
     expect(marksOf(thin, 300, 200).map(({ text }) => text)).toEqual(['Most: 100 %', 'Rest: < 1 %']);
+  });
+});
+
+describe('shownIn', () => {
+  // A circle of radius 1, twice as wide a view around it
+  const round = plot({
+    x: [-2, 2],
+    y: [-2, 2],
+    focus: [0.25, 0.75, 0.25, 0.75],
+    curves: [[Float32Array.of(0.25, 0.5, 0.5, 0.75, 0.75, 0.5, 0.5, 0.25, 0.25, 0.5)]],
+  });
+
+  it('keeps a circle round whatever the shape of its block', () => {
+    for (const [width, height] of [
+      [320, 220],
+      [200, 200],
+      [150, 290],
+    ] as const) {
+      const seen = shownIn(round, width, height);
+      const points = seen.curves[0]?.[0] ?? new Float32Array();
+      const across = ((points[4] ?? 0) - (points[0] ?? 0)) * width;
+      const up = ((points[3] ?? 0) - (points[7] ?? 0)) * height;
+      expect(across).toBeCloseTo(up, 3);
+      expect(across).toBeCloseTo(Math.min(width, height), 3);
+      expect((seen.x[1] - seen.x[0]) / width).toBeCloseTo((seen.y[1] - seen.y[0]) / height, 9);
+    }
+  });
+
+  it('leaves the other plots as they are', () => {
+    const one = plot();
+    expect(shownIn(one, 320, 220)).toBe(one);
+  });
+
+  it('draws what fills a region thin, under its border', () => {
+    const region = plot({
+      curves: [[Float32Array.of(0, 0, 1, 1)], [Float32Array.of(0, 0.5, 0.5, 1)]],
+      shapes: [
+        { kind: 'line', color: 0 },
+        { kind: 'hatch', color: 0 },
+      ],
+    });
+    const segments = segmentsOf(region, { x: 0, y: 0, width: 60, height: 60 });
+    const widths = Array.from({ length: segments.length / SEGMENT_FLOATS }, (_, i) =>
+      Number(segments[i * SEGMENT_FLOATS + 4]),
+    );
+    expect(widths[0]).toBeLessThan(widths.at(-1) ?? 0);
   });
 });

@@ -12,6 +12,8 @@ use crate::plot::{Stretch, thinned, within};
 pub enum Kind {
     /// Lines from a point to the next.
     Line,
+    /// The same, thin and pale: what fills a region.
+    Hatch,
     /// A dot at each point.
     Dots,
     /// Boxes, each two points: its bottom-left corner and its top-right one.
@@ -86,7 +88,7 @@ impl Piece {
 
             if points <= most
                 || coarse >= COARSEST
-                || matches!(self.kind, Kind::Boxes | Kind::Slices)
+                || matches!(self.kind, Kind::Boxes | Kind::Slices | Kind::Hatch)
             {
                 return piece;
             }
@@ -101,7 +103,7 @@ impl Piece {
         let share = |&(px, py): &(f64, f64)| ((px - x.0) / (x.1 - x.0), (py - y.0) / (y.1 - y.0));
         let stretches: Vec<Stretch> = match self.kind {
             Kind::Slices => self.stretches.clone(),
-            Kind::Line => self
+            Kind::Line | Kind::Hatch => self
                 .stretches
                 .iter()
                 .flat_map(|line| across(&line.iter().map(share).collect::<Vec<_>>()))
@@ -168,8 +170,11 @@ impl Piece {
     }
 }
 
-// A line's parts in the view, cut at its four edges: up and down, then the same turned a quarter
-fn across(line: &[(f64, f64)]) -> Vec<Stretch> {
+/// across
+///
+/// Args:    line: its points, as shares of the view
+/// Returns: its parts in the view, cut at its four edges: up and down, then the same turned a quarter
+pub fn across(line: &[(f64, f64)]) -> Vec<Stretch> {
     let turned = |line: &[(f64, f64)]| line.iter().map(|(x, y)| (*y, *x)).collect::<Vec<_>>();
     within(line)
         .iter()
