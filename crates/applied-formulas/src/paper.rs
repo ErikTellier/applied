@@ -6,7 +6,7 @@
 //
 // It also says whether a formula holds a sign that has no value, which makes it a formula only written.
 
-use crate::lex::{BRICK_PIECE, PIECE, Token, piece_at, token};
+use crate::lex::{BRICK_PIECE, PIECE, Token, piece_at, primes_at, token};
 use crate::names::{Names, Place};
 use crate::parse::is_keyword;
 use crate::typed::{GREEK, Typing};
@@ -578,7 +578,38 @@ impl PaperReader<'_> {
         inner
     }
 
+    // A value, with the primes of a function right after its name: f'(x)
     fn atom(&mut self) -> Part {
+        let start = self.at;
+        let of = self.bare_atom();
+        let named = self.chars.get(start).is_some_and(|c| {
+            c.is_alphabetic() || matches!(*c, '_' | '\'' | PIECE | BRICK_PIECE)
+        }) && self.at > start
+            // Not after vec(u), nor a "'" that quotes nothing
+            && self.chars.get(self.at - 1).is_some_and(|c| {
+                c.is_alphanumeric() || matches!(*c, '_' | PIECE) || (*c == '\'' && self.at > start + 1)
+            });
+
+        if !named {
+            return of;
+        }
+
+        let (primes, end) = primes_at(self.chars, self.at);
+
+        if primes == 0 {
+            return of;
+        }
+
+        let sign = part(
+            Set::Sign("′".repeat(usize::from(primes)), Does::Holds),
+            self.at,
+            end,
+        );
+        self.at = end;
+        part(Set::Row(vec![of, sign]), start, end)
+    }
+
+    fn bare_atom(&mut self) -> Part {
         let start = self.at;
         let Some(c) = self.char() else {
             return self.missing();
@@ -1337,6 +1368,19 @@ mod tests {
             ("a <= b and c != 2", "a|≤|b|\"and\"|c|≠|2"),
             ("2 * -x", "2|×|−|x"),
             ("exp(-t)", "e^{−|t}"),
+            // A "'" right after a name is a prime; elsewhere it quotes one
+            ("f'(x) + f'(x)", "f|′|(x)|+|f|′|(x)"),
+            ("f''(x) f″(x)", "f|′′|(x)|f|′′|(x)"),
+            ("f'", "f|′"),
+            (
+                "f'(2) + 'gap-small' + g'(x)",
+                "f|′|(2)|+|'gap-small'|+|g|′|(x)",
+            ),
+            ("'gap-small' * f'(x)", "'gap-small'|×|f|′|(x)"),
+            ("'gap-f'′(2)", "'gap-f'|′|(2)"),
+            ("Flow rate''", "'Flow rate'|′′"),
+            ("R_h' x'", "R_{h}|′|x|′"),
+            ("f'(x)^2/g'(x)", "{f|′|(x)^{2}/g|′|(x)}"),
             ("int(x)", "floor|(x)"),
         ] {
             assert_eq!(paper(text), (set.to_owned(), false), "{text}");

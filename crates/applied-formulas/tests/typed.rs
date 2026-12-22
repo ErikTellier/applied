@@ -433,6 +433,8 @@ fn function_names() -> Names {
         line(2, "k"),
         line(3, "x"),
         line(4, "Times"),
+        line(5, "gap-f"),
+        line(6, "A"),
     ])
     .with_functions(HashSet::from([1]))
 }
@@ -454,6 +456,14 @@ fn lists_and_functions_are_typed() {
         ("k(2 + 1)", "k * (2 + 1)"),
         ("f'(2)", "f'(2)"),
         ("f''(k)", "f''(k)"),
+        // The text between two primes is no quoted name, and a quoted name still is one beside them
+        ("f'(x) + f'(x)", "f'(x) + f'(x)"),
+        ("f'(k) f''(k) - 'Times'", "f'(k) * f''(k) - Times"),
+        ("'gap-f'′(2) + f'(x)", "'gap-f'′(2) + f'(x)"),
+        ("2 k'(x) + f'(x)", "2 * k'(x) + f'(x)"),
+        ("2 A'(x)", "2 * A'(x)"),
+        ("2 A'(x) + f'(x)", "2 * A'(x) + f'(x)"),
+        ("1/f'(x) + k/f'(x)", "1 / f'(x) + k / f'(x)"),
         // A comma in a list separates, as in a function's brackets
         ("[1,5; 2]", "[1, 5, 2]"),
         ("[1.5; 2] m", "[1.5, 2] m"),

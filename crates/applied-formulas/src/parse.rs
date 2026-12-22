@@ -14,7 +14,7 @@ use std::sync::Arc;
 use crate::charts::Fitted;
 use crate::fault::{BAR_OPEN, ENDS_SOON, Fault, MAX_BRACKETS, MAX_CHARS};
 pub use crate::lex::Cmp;
-use crate::lex::{Token, is_unseen, token};
+use crate::lex::{Token, is_prime_sign, is_unseen, primes_at, token};
 use crate::plot::Marked;
 use crate::typed::{Called, Typing};
 use crate::unit::{Held, UnitFault, read_at, under_at};
@@ -1697,12 +1697,8 @@ impl Reader<'_> {
     // What follows a value without a space: the primes of a derivative, f'', and the brackets of a call,
     // f(2), when `calls` says it may be called
     fn applied(&mut self, mut node: Node, calls: bool) -> Result<Node, Fault> {
-        let mut primes: u8 = 0;
-
-        while let Some(c @ ('\'' | '′' | '″')) = self.chars.get(self.at).copied() {
-            primes = primes.saturating_add(if c == '″' { 2 } else { 1 });
-            self.at += 1;
-        }
+        let (primes, end) = primes_at(self.chars, self.at);
+        self.at = end;
 
         if primes > 0 {
             node = Node::Prime(Box::new(node), primes);
@@ -2002,7 +1998,7 @@ impl Reader<'_> {
     // function mistyped
     fn typed_ref(&mut self, parts: Vec<String>, start: usize) -> Result<Node, Fault> {
         let called = matches!(self.peek(), (Token::Sign('('), open, _) if open == self.at);
-        let primed = matches!(self.chars.get(self.at), Some('\'' | '′' | '″'));
+        let primed = self.chars.get(self.at).copied().is_some_and(is_prime_sign);
 
         // f(2) when f is a function, f'(2) whatever f is
         if primed || (called && self.is_function(&parts)) {
@@ -2935,7 +2931,9 @@ fn write(node: &Node, out: &mut String, spelling: &Writing<'_, '_>) {
         }
         Node::Prime(inner, primes) => {
             write_in(inner, tightness(inner) < 9, out, spelling);
-            out.push_str(&"'".repeat(usize::from(*primes)));
+            // After a name between quotes, a "'" would be one more letter of it: 'gap-f'′(2)
+            let sign = if out.ends_with('\'') { "′" } else { "'" };
+            out.push_str(&sign.repeat(usize::from(*primes)));
         }
     }
 }
