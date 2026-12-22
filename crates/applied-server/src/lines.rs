@@ -11,10 +11,11 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use applied_contracts::brick::parse_hex;
 use applied_formulas::parse::{Node, Op, Ref};
+use applied_formulas::plot::View;
 use applied_formulas::sheet::Given;
 use applied_formulas::{
     Entry, Fault, Formula, Line, Names, Outcome, Place, Quantity, Sheet, Unit, Value as Worth,
@@ -398,6 +399,10 @@ struct Known {
     written: bool,
 }
 
+/// The lines last calculated, whatever the project: a line that is the same and reads the same is worth the same, so
+/// each reading of a project goes on from the one before (`Sheet::resume`) instead of drawing all its plots again.
+static LAST: Mutex<Option<Sheet>> = Mutex::new(None);
+
 /// Engine
 ///
 /// Usage:  the project's lines calculated: `load` reads them, `result` says one, `trial` and
@@ -451,6 +456,31 @@ impl Engine {
         connection: &Connection,
         typed: Option<(i64, i64)>,
     ) -> Result<Engine, DbError> {
+        let mut engine = Self::read(connection, typed)?;
+        crate::flows::set_flows(connection, &mut engine)?;
+        let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+
+        if let Some(last) = last.as_ref() {
+            engine.sheet.resume(last);
+        }
+
+        engine.sheet.calculate();
+        *last = Some(engine.sheet.clone());
+        Ok(engine)
+    }
+
+    /// bound
+    ///
+    /// Args:    connection
+    /// Returns: the lines with their names and formulas, nothing calculated
+    /// Purpose: a name looked for, a formula bound or its unknown letters listed: done for each block of a write,
+    ///          where calculating every line each time took a second with a thousand plots
+    pub fn bound(connection: &Connection) -> Result<Engine, DbError> {
+        Self::read(connection, None)
+    }
+
+    // The lines as they are kept, before any is calculated
+    fn read(connection: &Connection, typed: Option<(i64, i64)>) -> Result<Engine, DbError> {
         type Row = (
             i64,
             String,
@@ -462,12 +492,13 @@ impl Engine {
             Option<String>,
             bool,
             bool,
+            Option<String>,
         );
         let rows: Vec<Row> = connection
             .prepare_cached(
                 "SELECT variable.id, variable.name, variable.kind, variable.number, variable.unit,
                         variable.formula, coalesce(page.title, ''), variable.title, variable.loose,
-                        variable.written
+                        variable.written, variable.view
                  FROM variable LEFT JOIN page ON page.id = variable.home
                  WHERE variable.kind IN (1, 3)",
             )?
@@ -483,6 +514,7 @@ impl Engine {
                     row.get(7)?,
                     row.get(8)?,
                     row.get(9)?,
+                    row.get(10)?,
                 ))
             })?
             .collect::<Result<_, _>>()?;
@@ -550,7 +582,7 @@ impl Engine {
             rebound: Vec::new(),
         };
 
-        for (id, _, kind, number, unit, formula, _, _, loose, written) in rows {
+        for (id, _, kind, number, unit, formula, _, _, loose, written, view) in rows {
             // An empty formula is a value nobody has filled yet
             let formula = formula.filter(|formula| !formula.is_empty());
             let place = places.get(&id).cloned();
@@ -614,10 +646,12 @@ impl Engine {
 
             engine.known.insert(id, known);
             engine.sheet.set(line);
+
+            if let Some(view) = view.as_deref().and_then(crate::variables::read_view) {
+                engine.sheet.set_view(id, Some(view));
+            }
         }
 
-        crate::flows::set_flows(connection, &mut engine)?;
-        engine.sheet.calculate();
         Ok(engine)
     }
 
@@ -943,6 +977,7 @@ impl Engine {
                         });
                     }
                     Worth::Plot(plot) => {
+                        value["view"] = json!(plot.view.ends());
                         value["plot"] = json!(crate::formulas_set::plot_text(plot, &|id| {
                             let title = self.title(id);
                             if title.is_empty() {
@@ -1225,7 +1260,7 @@ impl Engine {
     /// trial
     ///
     /// Args:    lines: `[{ id, input }]`, values or formulas being typed or dragged, with the `unit` of the
-    ///          result and `loose` when they change too; `{ id, input, page }`
+    ///          result, `loose` and a plot's `view` when they change too; `{ id, input, page }`
     ///          for one not made yet, under an id of the caller's that is no line's, read from the page
     ///          of that title; `block: true` for one typed in a block, where "Area = 12 * 3" gives a name, `words: true`
     ///          for one among the words of a text;
@@ -1243,6 +1278,8 @@ impl Engine {
         let mut sets: HashMap<i64, Value> = HashMap::new();
         // The units tried, in place of those the lines have
         let mut units: HashMap<i64, Option<Unit>> = HashMap::new();
+        // What their plots show; a formula typed shows its own range
+        let mut views: Vec<(i64, Option<View>)> = Vec::new();
 
         for (at, entry) in lines.iter().enumerate() {
             let id = entry
@@ -1312,6 +1349,11 @@ impl Engine {
                 }
             }
 
+            let view = crate::variables::view_of(entry)
+                .map_err(|error| format!("lines[{at}].{error}"))?
+                .flatten();
+            views.push((id, view.as_deref().and_then(crate::variables::read_view)));
+
             // Its unit and whether units count, as they are being changed too
             if let Some(unit) = entry.get("unit") {
                 line.chosen = unit
@@ -1348,6 +1390,10 @@ impl Engine {
             .collect();
         let mut sheet = self.sheet.clone();
         sheet.hold_views(&ids);
+
+        for (id, view) in views {
+            sheet.set_view(id, view);
+        }
 
         for line in given {
             // A calculation's line tried is tried in its copies too
@@ -1661,7 +1707,7 @@ pub fn bind_input(
     let names = match names {
         Some(names) => names,
         None => {
-            loaded = Engine::load(connection)?;
+            loaded = Engine::bound(connection)?;
             &loaded.names
         }
     };
@@ -1689,7 +1735,7 @@ const READ: &[&str] = &[
             CASE WHEN variable.formula IS NULL THEN variable.number END,
             variable.unit, variable.formula, page.title, variable.tolerance, variable.given,
             variable.per_arrow, variable.source, variable.section, variable.part, variable.title,
-            variable.loose, variable.written
+            variable.loose, variable.written, variable.view
      FROM variable LEFT JOIN page ON page.id = variable.home
      WHERE variable.kind IN (1, 3) ORDER BY variable.id",
     "SELECT id, name FROM variable_deleted ORDER BY id",

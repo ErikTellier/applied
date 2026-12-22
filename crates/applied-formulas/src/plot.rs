@@ -43,12 +43,52 @@ pub type Stretch = Vec<(f64, f64)>;
 pub struct Plot {
     pub x: Axis,
     pub y: Axis,
-    /// The bottom and the top of the view, in the SI's units: what a trial holds still.
-    pub view: (f64, f64),
+    /// The range and the height shown, in the SI's units.
+    pub view: View,
     pub curves: Arc<[Vec<Stretch>]>,
     pub sources: Arc<[Node]>,
     pub letter: String,
     pub marks: Arc<[Mark]>,
+}
+
+/// View
+///
+/// Usage:  what a plot shows: the ends of its range and those of its height, in the SI's units.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct View {
+    pub x: (f64, f64),
+    pub y: (f64, f64),
+}
+
+/// The least a view's side may be beside its distance from zero: numbers have no more digits than that to tell two
+/// places apart.
+const LEAST_SIDE: f64 = 1e-9;
+
+impl View {
+    /// A view whose sides can be drawn, None for one turned round, endless or too narrow.
+    pub fn new([left, right, bottom, top]: [f64; 4]) -> Option<Self> {
+        let drawn = |low: f64, high: f64| {
+            (high - low).is_finite() && high - low > low.abs().max(high.abs()) * LEAST_SIDE
+        };
+        (drawn(left, right) && drawn(bottom, top)).then_some(Self {
+            x: (left, right),
+            y: (bottom, top),
+        })
+    }
+
+    /// Its ends: left, right, bottom, top.
+    pub fn ends(&self) -> [f64; 4] {
+        [self.x.0, self.x.1, self.y.0, self.y.1]
+    }
+}
+
+/// Kept
+///
+/// Usage:  what a plot keeps of a view whatever its curves ask for: its range, its height, each or neither.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Kept {
+    pub x: Option<(f64, f64)>,
+    pub y: Option<(f64, f64)>,
 }
 
 /// Mark

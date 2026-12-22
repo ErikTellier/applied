@@ -904,6 +904,7 @@ pub(crate) fn kept_line(variable: &Variable) -> Value {
     value["title"] = json!(variable.title);
     value["loose"] = json!(variable.loose);
     value["written"] = json!(variable.written);
+    value["view"] = json!(variable.view.map(|view| view.ends()));
     value
 }
 
@@ -1241,6 +1242,7 @@ fn taken(connection: &Connection, brick: i64, line: i64) -> Result<Result<Value,
 ///          `input` ("= Circuits * 3", "180 per min"), `name`, `unit` (the one its result is shown in),
 ///          `shown` (the parts, added), `show` (a line that lives elsewhere), `watch` (a test, or null),
 ///          `loose` (calculated without units), `read` (a box whose text is a number, read by a formula),
+///          `view` (the ends of x and of y its plot shows, in the SI's, null for its formula's own),
 ///          `written` (its formula is only written, or is to calculate), `empty` (a value to fill),
 ///          `off` (a block no more, its text then `text`), `constant` (its line put on a variables page, by
 ///          its id, or null for the project's first: the block goes on showing it), `take` (a line of a
@@ -1490,7 +1492,7 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
                     section: None,
                 };
                 let line = row.as_ref().map_or(0, |(line, _, _)| *line);
-                Engine::load(connection)?.titled(line, input, &place, false)
+                Engine::bound(connection)?.titled(line, input, &place, false)
             }
             _ => None,
         };
@@ -1530,7 +1532,7 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
                     }
                 }
 
-                for key in ["unit", "loose", "written", "empty"] {
+                for key in ["unit", "loose", "written", "empty", "view"] {
                     if let Some(value) = entry.get(key) {
                         change.insert(key.into(), value.clone());
                     }
@@ -1608,7 +1610,7 @@ pub fn set_blocks(connection: &Connection, body: &Value) -> Result<Value, DbErro
     let mut missing = Vec::new();
 
     if body.get("fill") == Some(&json!(true)) {
-        let engine = Engine::load(connection)?;
+        let engine = Engine::bound(connection)?;
 
         for (entry, &brick) in list.iter().zip(&bricks) {
             if entry.get("input").is_some()
@@ -2057,9 +2059,9 @@ fn copy_blocks(
                 let name = free_name(connection, home, split_name(&variable.name).1, 0)?;
                 connection.execute(
                     "INSERT INTO variable (name, kind, number, ord, home, formula, unit, note,
-                                           tolerance, result_unit, loose, written, title)
+                                           tolerance, result_unit, loose, written, title, view)
                      SELECT ?2, kind, number, ord, ?3, formula, unit, note, tolerance, result_unit,
-                            loose, written, CASE WHEN title = '' THEN '' END
+                            loose, written, CASE WHEN title = '' THEN '' END, view
                      FROM variable WHERE id = ?1",
                     params![line, name, home],
                 )?;

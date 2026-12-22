@@ -5,6 +5,7 @@
 import { hexOf, parseHex } from '@applied/contracts/brick';
 
 import {
+  endsOf,
   parseArrowLines,
   parseCases,
   parseResult,
@@ -13,6 +14,7 @@ import {
   type CasesChange,
   type LineResult,
   type PageCase,
+  type PlotEnds,
   type SectionChange,
   type VariableSection,
 } from './lines.js';
@@ -63,6 +65,8 @@ export interface Variable {
   typed?: string;
   /** Whether it is calculated without its units. */
   loose?: boolean;
+  /** What its plot was zoomed or panned to (docs/specs/plots-and-algebra.md, item 14). */
+  view?: PlotEnds;
   /** A formula only written, never calculated; a value nobody has filled yet
    * (docs/specs/formulas-for-people.md, items 16 and 31). */
   written?: boolean;
@@ -263,6 +267,12 @@ function parseVariables(value: unknown): Variable[] | undefined {
       if (entry[key] === true) {
         variable[key] = true;
       }
+    }
+
+    const view = endsOf(entry['view']);
+
+    if (view) {
+      variable.view = view;
     }
 
     const reads = entry['reads'];

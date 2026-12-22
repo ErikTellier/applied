@@ -36,8 +36,8 @@ const MAX_DEPTH: usize = 64;
 pub struct Lines<'a> {
     pub value: &'a dyn Fn(i64) -> Result<Value, Fault>,
     pub unit: &'a dyn Fn(i64) -> Option<Held>,
-    /// The bottom and the top a plot keeps, None for those its curves ask for.
-    pub view: Option<(f64, f64)>,
+    /// What a plot keeps of the view it had.
+    pub view: plot::Kept,
 }
 
 /// evaluate
@@ -1400,6 +1400,20 @@ impl<'f> Run<'_, 'f> {
             return refused("A plot's range goes from the smaller to the larger: x = 0..10");
         }
 
+        // The range it was zoomed or panned to
+        let own = (from.value, to.value);
+        let moved = self.lines.view.x;
+        let (from, to) = match moved {
+            Some((left, right)) => (
+                Quantity {
+                    value: left,
+                    ..from
+                },
+                Quantity { value: right, ..to },
+            ),
+            None => (from, to),
+        };
+
         let mut functions = Vec::with_capacity(curves.len());
         let mut sources = Vec::with_capacity(curves.len());
         let mut marked = Vec::new();
@@ -1453,8 +1467,9 @@ impl<'f> Run<'_, 'f> {
                 samples.push((x, y));
             }
 
-            // Nowhere a value: why, as its formula alone would say it
+            // Nowhere a value: why, as its formula alone would say it. Panned away from its curve, it is only empty
             if let Some(why) = why
+                && moved.is_none()
                 && samples.iter().all(|(_, y)| y.is_none())
             {
                 return Err(why);
@@ -1463,9 +1478,28 @@ impl<'f> Run<'_, 'f> {
             firsts.push(samples);
         }
 
-        let Some(view) = plot::height(&firsts).map(|own| self.lines.view.unwrap_or(own)) else {
+        let Some(view) = self
+            .lines
+            .view
+            .y
+            .filter(|_| moved.is_some() || unit.is_some())
+            .or_else(|| plot::height(&firsts))
+        else {
             return refused("There is nothing to draw");
         };
+
+        // Nothing of the curves in the view: their unit is that of the range they were written for
+        if unit.is_none() {
+            'found: for function in &functions {
+                for x in plot::first_places(own.0, own.1) {
+                    if let Ok(y) = self.sampled(function, &from, x) {
+                        unit = Some(y);
+                        break 'found;
+                    }
+                }
+            }
+        }
+
         let drawn: Vec<_> = functions
             .iter()
             .zip(&firsts)
@@ -1522,7 +1556,10 @@ impl<'f> Run<'_, 'f> {
         Ok(Value::Plot(Plot {
             x,
             y,
-            view,
+            view: plot::View {
+                x: (from.value, to.value),
+                y: view,
+            },
             curves: drawn.into(),
             sources: sources.into(),
             letter,
@@ -1636,7 +1673,7 @@ impl<'f> Run<'_, 'f> {
         let lines = Lines {
             value: &read,
             unit: &|_| None,
-            view: None,
+            view: plot::Kept::default(),
         };
         let mut run = Run {
             lines: &lines,

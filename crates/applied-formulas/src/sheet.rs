@@ -11,6 +11,7 @@ use crate::eval::{Lines, evaluate};
 use crate::fault::Fault;
 use crate::ids::{IdMap, IdSet};
 use crate::parse::Formula;
+use crate::plot::{Kept, View};
 use crate::unit::{Held, PLAIN, Unit};
 use crate::value::{List, Quantity, Shown, Value};
 
@@ -99,7 +100,9 @@ pub struct Sheet {
     dirty: BTreeSet<i64>,
     /// The lines that ran out of steps because the change had spent them, to try again.
     starved: BTreeSet<i64>,
-    /// The plots whose view is held, with its bottom and its top.
+    /// The plots zoomed or panned, with what they show.
+    views: IdMap<View>,
+    /// The plots whose height is held, with its bottom and its top.
     held: IdMap<(f64, f64)>,
 }
 
@@ -262,6 +265,18 @@ impl Sheet {
             .collect()
     }
 
+    /// set_view
+    ///
+    /// Args:    id: a line's; view: what its plot shows, None for its formula's own range
+    /// Purpose: read by the next `calculate`
+    pub fn set_view(&mut self, id: i64, view: Option<View>) {
+        match view {
+            Some(view) => self.views.insert(id, view),
+            None => self.views.remove(&id),
+        };
+        self.dirty.insert(id);
+    }
+
     /// hold_views
     ///
     /// Args:    but: the lines tried, whose own plot is what is being changed
@@ -272,10 +287,50 @@ impl Sheet {
             .outcomes
             .iter()
             .filter_map(|(id, outcome)| match outcome {
-                Ok(Value::Plot(plot)) if !but.contains(id) => Some((*id, plot.view)),
+                Ok(Value::Plot(plot)) if !but.contains(id) => Some((*id, plot.view.y)),
                 _ => None,
             })
             .collect();
+    }
+
+    /// resume
+    ///
+    /// Args:    before: a sheet calculated, of this project as it was or of any other
+    /// Purpose: the lines that are the same in both, and read the same, keep their outcome at the next `calculate`: a
+    ///          project read again after a write calculates what the write changed, not its thousand plots
+    pub fn resume(&mut self, before: &Sheet) {
+        // Outcomes of heights held, or not brought up to date, are not those of the lines alone
+        if !before.held.is_empty() || !before.dirty.is_empty() {
+            return;
+        }
+
+        let mut changed: Vec<i64> = before
+            .lines
+            .keys()
+            .filter(|id| !self.lines.contains_key(id))
+            .copied()
+            .collect();
+
+        for (id, held) in &self.lines {
+            let same = before.lines.get(id).is_some_and(|old| old == held)
+                && self.views.get(id) == before.views.get(id)
+                && !before.starved.contains(id);
+
+            match before.outcomes.get(id).filter(|_| same) {
+                Some(outcome) => {
+                    self.outcomes.insert(*id, outcome.clone());
+                    self.dirty.remove(id);
+                }
+                None => changed.push(*id),
+            }
+        }
+
+        // What reads them is calculated again even when they come out the same: a line's unit is read beside its value
+        for id in changed {
+            if let Some(readers) = self.readers.get(&id) {
+                self.dirty.extend(readers.iter().copied());
+            }
+        }
     }
 
     /// calculate
@@ -381,7 +436,16 @@ impl Sheet {
                 let lines = Lines {
                     value: &|id| self.read(id),
                     unit: &|id| self.unit_beside(id),
-                    view: self.held.get(&line.id).copied(),
+                    view: match self.views.get(&line.id) {
+                        Some(view) => Kept {
+                            x: Some(view.x),
+                            y: Some(view.y),
+                        },
+                        None => Kept {
+                            x: None,
+                            y: self.held.get(&line.id).copied(),
+                        },
+                    },
                 };
                 evaluate(formula, &lines, line.loose, steps)?
             }

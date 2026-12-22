@@ -8,6 +8,7 @@ import {
   type ArrowLine,
   type PageCase,
   type VariableSection,
+  type PlotEnds,
 } from './lines.js';
 import { KEEPALIVE_MAX, withPoints } from './typed-numbers.js';
 import { listedVariables, readVariables, type Variable } from './variables.js';
@@ -51,6 +52,8 @@ export interface BlockChange {
   unit?: string | null;
   /** Calculated without its units (docs/specs/formulas-for-people.md, item 28). */
   loose?: boolean;
+  /** What its plot shows, null for its formula's own range (docs/specs/plots-and-algebra.md, item 14). */
+  view?: PlotEnds | null;
   /** Only written, or calculated; a value to fill, with its `name` (items 16 and 31). */
   written?: boolean;
   empty?: true;

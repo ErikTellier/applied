@@ -1,6 +1,6 @@
 # Plots, statistics and algebra: a rectangle that draws its formula
 
-- **Status:** Approved on 2026-12-21. Not built yet.
+- **Status:** Approved on 2026-12-21. Steps 1 to 3 built on 2026-12-22.
 - **Depends on:** the formulas (`formulas.md`) and their setting as maths (`formulas-for-people.md`), the
   variables pages (`variables-pages.md`). All built. Step 8 depends on the database (a type is a table, a brick
   is a row), whose spec is not written yet.
@@ -479,9 +479,6 @@ Item 37, under a block selected alone, for what the engine calculates today.
 - **Size:** a block that becomes a plot grows to 320 × 220 at least, once: a size given by hand after stays.
 - **The formula is never written over its plot** for now; the field and the inspector show it. The switch of item 7
   does nothing on a plot yet.
-- **Not there yet:** entering a plot, the curve while the
-  formula is typed (the field says "Plot"), and the curves in the previews and thumbnails, which show an empty
-  block. The bench's figures for plots are not measured.
 
 ### Step 3, second piece: names, titles and marks
 
@@ -511,4 +508,27 @@ Item 37, under a block selected alone, for what the engine calculates today.
   typed, and is fitted again when the value is let go.
 - **Measured** on the end-to-end stand, two curves with their roots, extrema and crossings, one slider dragged for 3 s:
   16.7 ms a frame (16.8 at the 95th percentile, one frame of 541 over 33 ms), a trial answered in 4.7 ms, 8.2 at worst.
-  The `plot-slider` bench is still to be written.
+
+### Step 3, fourth piece: entering a plot, the preview and the thumbnails
+
+- **A double click enters a plot** (item 14). The wheel zooms both axes about the pointer, a drag pans them, and the
+  curve is read under the pointer, a dot on it and its two values beside. The arrows, `+` and `-` do the same from the
+  keyboard. Escape or a press outside leaves; "Reset the view" is above the plot, so that it hides no curve.
+- **What it shows is kept with the block:** its left, right, bottom and top, in SI units, in a column of its own
+  (`variable.view`). A visit is one step of the history. Another formula typed over it gives it back its own range.
+- **Each move is a trial,** so the server samples the curve again for what is seen: near a point it is as fine as from
+  far. Panned away from every value, a plot is empty and no fault.
+- **The curve is drawn under the field while the formula is typed,** by the same words and lines as the block will.
+- **The thumbnails and the pages seen from outside** draw the axes, the squares and the curves (item 15), without their
+  small numbers.
+- **A project of many plots:** each block saved calculated every line of the project again, several times. A name looked
+  for now calculates nothing, and a project read again keeps the outcome of the lines a write left alone
+  (`Sheet::resume`).
+  With 100 plots, 100 blocks made in batches of 50 went from 7.6 s to 0.36 s and one formula changed from 253 ms to
+  14 ms; with 1 000 plots, one formula changed takes 128 ms.
+- **Measured** (`plots-pan`, `plots-zoom`, `plot-slider`, 1 000 plots of two curves all on the screen, a display at
+  55 Hz): panning, zooming and a slider that moves 10 of them each run at 17.7 ms a frame, 18.3 at the 95th
+  percentile, no frame dropped: the display's own rate, which the bench's 17 ms cannot be met on. A trial of the slider
+  is answered in 12 ms (91 at worst).
+- **Known limits:** a value read by 100 plots takes 89 ms a trial, so they follow the slider at about 11 moves a second.
+  50 plots pasted at once in a project of 1 000 take 3 s to save.

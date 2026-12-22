@@ -700,3 +700,64 @@ fn a_plot_waits_for_its_letters_at_its_size_then_keeps_its_height_while_one_is_d
         assert_ne!(axes(&kept), axes(&twice));
     });
 }
+
+#[test]
+fn a_plot_keeps_what_it_was_zoomed_to_until_its_formula_changes() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let id = bricks(&app, 1).await[0];
+        let answer = set(
+            &app,
+            json!([{ "brick": id, "input": "= plot(sin(x), x = 0..10)" }]),
+        )
+        .await;
+        let own = line(&answer, "Block 1").clone();
+        assert_eq!(own["result"]["view"][1], 10.0);
+        assert!(own["view"].is_null());
+
+        // Tried, nothing is kept
+        let view = json!([2.0, 4.0, -0.5, 0.5]);
+        let trial = async |view: &Value| {
+            let lines = json!({ "lines": [{ "id": own["id"], "input": "= plot(sin(x), x = 0..10)", "view": view }] });
+            send_json(&app, "POST", "/v1/variables/trial", &lines).await
+        };
+        let tried = trial(&view).await.json();
+        assert_eq!(tried["results"][own["id"].to_string()]["view"], view);
+        // Far from any value it is empty, and no fault
+        let away = trial(&json!([2.0, 4.0, 5.0, 6.0])).await.json();
+        assert!(away["results"][own["id"].to_string()]["plot"].is_string());
+        assert_eq!(trial(&json!([4.0, 2.0, 0.0, 1.0])).await.status, 400);
+        assert_eq!(trial(&json!([1.0, 2.0])).await.status, 400);
+
+        let zoomed = set(&app, json!([{ "brick": id, "view": view }])).await;
+        assert_eq!(line(&zoomed, "Block 1")["view"], view);
+        assert_eq!(line(&zoomed, "Block 1")["result"]["view"], view);
+
+        // One undo gives its own range back, a redo the zoom
+        let undone = set(&app, zoomed["before"].clone()).await;
+        assert_eq!(line(&undone, "Block 1")["result"]["view"][1], 10.0);
+        let again = set(&app, zoomed["after"].clone()).await;
+        assert_eq!(line(&again, "Block 1")["result"]["view"], view);
+
+        // Another formula shows its own range
+        let other = set(
+            &app,
+            json!([{ "brick": id, "input": "= plot(cos(x), x = 0..5)" }]),
+        )
+        .await;
+        assert_eq!(line(&other, "Block 1")["result"]["view"][1], 5.0);
+        assert!(line(&other, "Block 1")["view"].is_null());
+        assert_eq!(
+            send_json(
+                &app,
+                "POST",
+                "/v1/blocks",
+                &json!({ "blocks": [{ "brick": id, "view": "all" }] })
+            )
+            .await
+            .status,
+            400
+        );
+    });
+}

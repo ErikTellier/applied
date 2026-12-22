@@ -132,6 +132,8 @@ import {
 } from './images.js';
 import { arrowPaints, seenPaints } from './colour-usage.js';
 import { brickAt, frameInsideAt, MAX_SELECTED } from './hit-test.js';
+import { overPlot } from './plot-view.js';
+import { plotIn } from './plots.js';
 import { intersects, type Rect } from './rect.js';
 import type { History } from './history.js';
 import {
@@ -4516,6 +4518,23 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
       if (into) {
         openThrough(into);
+        return;
+      }
+
+      // A plot is entered, its formula being in the inspector and under Enter
+      // (docs/specs/plots-and-algebra.md, item 14)
+      const alone = shell.get().tool === 'select' ? blocks.selected() : undefined;
+      const shown = alone === undefined ? undefined : editor.fieldsOf(alone);
+
+      if (
+        alone !== undefined &&
+        shown?.rich === true &&
+        plotIn(shown.text) &&
+        blocks.of(alone) &&
+        !selection.isLocked(alone) &&
+        overPlot(shown, input(point, false).board.x, input(point, false).board.y)
+      ) {
+        blocks.enter(alone);
         return;
       }
 

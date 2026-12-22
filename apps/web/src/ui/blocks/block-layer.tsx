@@ -46,6 +46,8 @@ import { holesOf } from '../variables-page/drawn-caret.js';
 import { FormulaField, type FieldHandle, type Way } from '../variables-page/formula-field.js';
 import { choicesOf, type Choice } from '../variables-page/proposals.js';
 import { UnitField } from '../variables-page/unit-field.js';
+import { PlotEntry } from './plot-entry.js';
+import { PlotPreview } from './plot-preview.js';
 import { SelectedBox } from './selected-box.js';
 import './blocks.css';
 
@@ -155,6 +157,15 @@ export function BlockLayer({ engine, hidden, page, pages }: BlockLayerProps): Re
   const alone = useSyncExternalStore(engine.inspector.subscribe, () => blocks.selected());
   const chosen = draft || alone === undefined || isArrowKey(alone) ? undefined : alone;
   const busy = !off && (draft !== undefined || outlines.length > 0 || chosen !== undefined);
+
+  const entered = useSyncExternalStore(blocks.subscribe, () => blocks.entered);
+
+  // Anything else selected, or opened, leaves the plot entered
+  useEffect(() => {
+    if (entered !== undefined && (off || entered !== chosen)) {
+      blocks.leave();
+    }
+  }, [blocks, chosen, entered, off]);
 
   // The page gone while a formula is typed: it is kept, ended or not
   useEffect(() => {
@@ -302,6 +313,11 @@ export function BlockLayer({ engine, hidden, page, pages }: BlockLayerProps): Re
           brick={chosen}
           namesHere={() => namesOn(page, lines, pages, sections)}
         />
+      )}
+      {entered !== undefined && entered === chosen && (
+        <div key={`plot-${entered}`} className="block-entered" data-brick={entered}>
+          <PlotEntry desk={blocks} brick={entered} />
+        </div>
       )}
       {draft && (
         <div key={draft.key} className="block-editor" data-brick={draft.key} data-editor="">
@@ -884,7 +900,8 @@ function BlockEditor({
   const said = settled && now;
   // The unit of a result is in its own place, beside its number
   const shownIn = result?.unit ?? '';
-  const measured = formula && !arrow && !faulty && result?.number !== undefined;
+  const measured =
+    formula && !arrow && !faulty && result?.number !== undefined && result.plot === undefined;
   const text = result?.text ?? '\u00a0';
   const gives = faulty
     ? said
@@ -962,7 +979,7 @@ function BlockEditor({
             data-unfinished={faulty && said && toFill ? '' : undefined}
             data-test={result?.test === undefined ? undefined : String(result.test)}
           >
-            {gives}
+            {result?.plot === undefined ? gives : <PlotPreview plot={result.plot} />}
           </output>
           {measured && unitField}
         </div>

@@ -208,6 +208,108 @@
   margin-top: 4px;
 }
 
+/* A plot entered: the surface over its curves, the value read there, and the way back to its own range */
+.block-entered {
+  position: absolute;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+}
+
+.plot-entry {
+  position: absolute;
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+  border-radius: 4px;
+  pointer-events: auto;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.plot-entry:active {
+  cursor: grabbing;
+}
+
+.plot-entry-line,
+.plot-entry-dot,
+.plot-entry-value {
+  position: absolute;
+  pointer-events: none;
+}
+
+.plot-entry-line {
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--color-muted);
+  opacity: 0.6;
+}
+
+.plot-entry-dot {
+  width: 10px;
+  height: 10px;
+  margin: 0 0 -7px -7px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 2px rgb(0 0 0 / 40%);
+}
+
+.plot-entry-value {
+  margin: 0 0 8px 8px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: #1d2128;
+  color: #fff;
+  font: 500 12px / 20px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.plot-entry-value[data-side='left'] {
+  margin-left: -8px;
+  transform: translateX(-100%);
+}
+
+.plot-entry-value[data-under] {
+  margin-bottom: -28px;
+}
+
+.plot-entry-reset {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 34px);
+  padding: 0 8px;
+  white-space: nowrap;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 6px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: 400 12px / 22px var(--font-ui);
+  cursor: pointer;
+}
+
+/* The curve of a formula as it is typed */
+.plot-preview {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 6px;
+  background: #fff;
+}
+
+.plot-preview path {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.plot-preview text {
+  fill: #1d2128;
+  font-family: var(--font-ui);
+  font-weight: 400;
+}
+
 /* A plot's letter before its slider, wide enough that the slider stays still as its value changes */
 .block-slider-name {
   flex: none;

@@ -93,6 +93,67 @@ pub fn write_plot(plot: &PlotShown) -> String {
     out
 }
 
+/// read_plot
+///
+/// Args:    text: what write_plot wrote
+/// Returns: the plot, its names and its marks left out; None for one that cannot be read
+/// Purpose: the thumbnails (applied-server's thumbs.rs), which draw its axes and its curves alone
+pub fn read_plot(text: &str) -> Option<PlotShown> {
+    let digit = |one: char| (one as u32).checked_sub(NUMBER).filter(|n| *n < NUMBERS);
+    let drawn = text.split(MARK).next()?;
+    let mut parts = drawn.split(CURVE);
+    let head: Vec<u32> = parts.next()?.chars().take(24).map_while(digit).collect();
+
+    if head.len() < 24 {
+        return None;
+    }
+
+    let ends: Vec<f64> = head
+        .chunks(6)
+        .map(|digits| {
+            f64::from_bits(
+                digits
+                    .iter()
+                    .rev()
+                    .fold(0, |bits, digit| (bits << 12) | u64::from(*digit)),
+            )
+        })
+        .collect();
+    let (x, y) = ((ends[0], ends[1]), (ends[2], ends[3]));
+
+    if !((x.1 - x.0).is_finite() && x.1 > x.0 && (y.1 - y.0).is_finite() && y.1 > y.0) {
+        return None;
+    }
+
+    let share = |value: u32| f64::from(value) / f64::from(NUMBERS - 1);
+    let curves = parts
+        .map(|curve| {
+            curve
+                .split(NAME)
+                .next()
+                .unwrap_or_default()
+                .split(LIFT)
+                .map(|stretch| {
+                    let places: Vec<u32> = stretch.chars().filter_map(digit).collect();
+                    places
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|[x, y]| (share(*x), share(*y)))
+                        .collect()
+                })
+                .collect()
+        })
+        .collect();
+
+    Some(PlotShown {
+        x,
+        y,
+        curves,
+        ..PlotShown::default()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -116,5 +177,11 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(fixture[0]["text"], written);
+
+        let read = read_plot(&written).unwrap();
+        assert_eq!((read.x, read.y), ((-10.0, 10.0), (-0.25, 1.5)));
+        assert_eq!(read.curves[1], [[(0.0, 1.0), (1.0, 0.0)]]);
+        assert_eq!(read.curves[0].len(), 2);
+        assert!(read_plot("no plot").is_none());
     }
 }

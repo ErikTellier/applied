@@ -26,6 +26,7 @@ import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { ARROWS_VERSION } from '@applied/contracts/arrow';
 import { CHUNK_SIZE, CHUNK_VERSION } from '@applied/contracts/chunk';
+import { insideOrigin } from '@applied/contracts/brick';
 import {
   CHILDREN_START,
   DEFAULT_LAYOUT,
@@ -6049,7 +6050,8 @@ async function openFromTree(page: Page, title: string): Promise<{ ms: number; ro
 /**
  * sliderFrames
  *
- * Args:    page: a variables page opened, the inspector's Try a range shown; duration: in ms
+ * Args:    page: a variables page opened, the inspector's Try a range shown; duration: in ms; selector: the slider,
+ *          that range's when left out
  * Returns: the frames while its slider is moved at every frame, from one end to the other and
  *          back in 120 frames each way, as a drag moves it (each move a trial of the page's), then
  *          let go (one change kept); and the moves made
@@ -6057,53 +6059,55 @@ async function openFromTree(page: Page, title: string): Promise<{ ms: number; ro
 async function sliderFrames(
   page: Page,
   duration: number,
+  selector = 'aside[aria-label="Line"] input[type="range"]',
 ): Promise<{ frames: number[]; moves: number }> {
-  return page.evaluate(async (duration) => {
-    const slider = document.querySelector<HTMLInputElement>(
-      'aside[aria-label="Line"] input[type="range"]',
-    );
-    // React keeps its own copy of an input's value: only the prototype's setter is seen as typed
-    // eslint-disable-next-line @typescript-eslint/unbound-method
-    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  return page.evaluate(
+    async ({ duration, selector }) => {
+      const slider = document.querySelector<HTMLInputElement>(selector);
+      // React keeps its own copy of an input's value: only the prototype's setter is seen as typed
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
 
-    if (!slider || !set) {
-      throw new Error('No slider in the inspector');
-    }
+      if (!slider || !set) {
+        throw new Error('No slider');
+      }
 
-    const sweep = 120;
-    const min = Number(slider.min);
-    const max = Number(slider.max);
-    let moves = 0;
-    slider.focus();
-    slider.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1, bubbles: true }));
-    const frames = await new Promise<number[]>((resolve) => {
-      const recorded: number[] = [];
-      requestAnimationFrame((first) => {
-        let last = first;
-        const tick = (now: number): void => {
-          recorded.push(now - last);
-          last = now;
+      const sweep = 120;
+      const min = Number(slider.min);
+      const max = Number(slider.max);
+      let moves = 0;
+      slider.focus();
+      slider.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1, bubbles: true }));
+      const frames = await new Promise<number[]>((resolve) => {
+        const recorded: number[] = [];
+        requestAnimationFrame((first) => {
+          let last = first;
+          const tick = (now: number): void => {
+            recorded.push(now - last);
+            last = now;
 
-          if (now - first >= duration) {
-            resolve(recorded);
-            return;
-          }
+            if (now - first >= duration) {
+              resolve(recorded);
+              return;
+            }
 
-          // The value React reads as typed: set through the element's own setter, then told
-          const phase = moves % (2 * sweep);
-          const share = phase < sweep ? phase / sweep : 2 - phase / sweep;
-          set.call(slider, String(min + (max - min) * share));
-          slider.dispatchEvent(new Event('input', { bubbles: true }));
-          moves += 1;
+            // The value React reads as typed: set through the element's own setter, then told
+            const phase = moves % (2 * sweep);
+            const share = phase < sweep ? phase / sweep : 2 - phase / sweep;
+            set.call(slider, String(min + (max - min) * share));
+            slider.dispatchEvent(new Event('input', { bubbles: true }));
+            moves += 1;
+            requestAnimationFrame(tick);
+          };
           requestAnimationFrame(tick);
-        };
-        requestAnimationFrame(tick);
+        });
       });
-    });
-    slider.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, bubbles: true }));
+      slider.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, bubbles: true }));
 
-    return { frames, moves };
-  }, duration);
+      return { frames, moves };
+    },
+    { duration, selector },
+  );
 }
 
 /**
@@ -6364,6 +6368,165 @@ test(
     } finally {
       await putBack(page, BENCH_FORMULAS, near);
     }
+  },
+);
+
+// The plots (docs/specs/plots-and-algebra.md, Performance), on a page of the formulas' stand: 1 000 of them, one in a hundred
+// reading the same value, whose slider is dragged
+const PLOTS_TITLE = 'Bench plots';
+const PLOTS = 1_000;
+const PLOTS_BATCH = 100;
+const PLOTS_COLUMNS = 40;
+const PLOT_TRIAL_MAX_MS = 20;
+
+/**
+ * ensurePlots
+ *
+ * Args:    on: the formulas' stand
+ * Returns: once its page of plots is whole, kept between the runs: the page and the first plot's brick
+ */
+async function ensurePlots(on: Stand): Promise<{ page: number; first: number }> {
+  const { notebook } = await benchApi<{
+    notebook: { pages: { id: number; region: number; title: string; section: number }[] };
+  }>(on, 'GET', '/v1/board');
+  const found = notebook.pages.find((one) => one.title === PLOTS_TITLE);
+  const held = async (page: number): Promise<number[]> =>
+    (
+      await query<{ brick: number }>(
+        `SELECT brick_formula.brick FROM brick_formula JOIN variable ON variable.id = brick_formula.line
+         WHERE variable.home = ?1 AND variable.formula LIKE 'plot(%' ORDER BY brick_formula.brick`,
+        [page],
+        on.database,
+      )
+    ).map((row) => row.brick);
+  const kept = found ? await held(found.id) : [];
+
+  if (found && kept.length === PLOTS) {
+    return { page: found.id, first: kept[0] ?? 0 };
+  }
+
+  if (found) {
+    await benchApi(on, 'DELETE', `/v1/pages/${String(found.id)}`);
+  }
+
+  const { id, region } = await benchApi<{ id: number; region: number }>(on, 'POST', '/v1/pages', {
+    section: notebook.pages[0]?.section ?? 1,
+    title: PLOTS_TITLE,
+  });
+  const at = insideOrigin(region);
+  const look = { color: 0, fill: 0, border: 1, dashed: false, textSize: 1, align: 0, shape: 0 };
+  const box = (ref: string, column: number, row: number) => ({
+    op: 'create',
+    ref,
+    brick: {
+      ...look,
+      x: at.x + column * 340,
+      y: at.y + row * 240,
+      width: 320,
+      height: 220,
+      text: '',
+      handSized: true,
+    },
+  });
+  const boxes = await standChanges(on, [box('a', -1, 0)]);
+  await benchApi(on, 'POST', '/v1/blocks', {
+    blocks: [{ brick: boxes['a'], input: '1', name: 'a' }],
+  });
+
+  for (let from = 0; from < PLOTS; from += PLOTS_BATCH) {
+    Object.assign(
+      boxes,
+      await standChanges(
+        on,
+        Array.from({ length: PLOTS_BATCH }, (_, n) =>
+          box(
+            `p${String(from + n)}`,
+            (from + n) % PLOTS_COLUMNS,
+            Math.floor((from + n) / PLOTS_COLUMNS),
+          ),
+        ),
+      ),
+    );
+    await benchApi(on, 'POST', '/v1/blocks', {
+      blocks: Array.from({ length: PLOTS_BATCH }, (_, n) => {
+        const i = from + n;
+        const times = i % 100 === 0 ? 'a * ' : '';
+        return {
+          brick: boxes[`p${String(i)}`],
+          input: `= plot(${times}sin(x + ${String(i)}), cos(${String(1 + (i % 4))} x))`,
+        };
+      }),
+    });
+  }
+
+  return { page: id, first: (await held(id))[0] ?? 0 };
+}
+
+test(
+  'plots-and-algebra.md: panning and zooming over 1 000 plots, a slider that moves 10 of them',
+  { tag: MERGE },
+  async ({ page }, testInfo) => {
+    await ensureBoard(BENCH_FORMULAS, 1_000_000);
+    const plots = await ensurePlots(BENCH_FORMULAS);
+    await page.goto(`${BENCH_FORMULAS.baseUrl}/?page=${String(plots.page)}&stats`);
+    await markTime(page, SQUARES_MARK);
+    await page.keyboard.press('Shift+1');
+    await page.waitForTimeout(1_500);
+    await testInfo.attach('plots', { body: await page.screenshot(), contentType: 'image/png' });
+    const drawn = Number(await page.locator('[data-stat="drawn"]').getAttribute('data-value'));
+    const panned = await play(page, 0, false, 0);
+    record(
+      testInfo,
+      `plots: panning, ${String(drawn)} blocks on the screen`,
+      describeFrames(panned),
+      framesOf('plots-pan', panned),
+    );
+    expectSmooth(panned);
+    expect.soft(drawn).toBeGreaterThanOrEqual(PLOTS);
+    const zoomed = await play(page, 0);
+    record(
+      testInfo,
+      'plots: zooming out and in over them',
+      describeFrames(zoomed),
+      framesOf('plots-zoom', zoomed),
+    );
+    expectSmooth(zoomed);
+
+    // One of those that read the value, near enough to be read, its slider beside it
+    await page.evaluate(
+      (key) => {
+        (window as unknown as LayoutHooks).__selection.selectOnly([key]);
+      },
+      `#${String(plots.first)}`,
+    );
+    await page.keyboard.press('Shift+2');
+    const slider = '.block-slider input[type="range"]';
+    await page.locator(slider).waitFor();
+    await page.waitForTimeout(1_000);
+    await sliderFrames(page, WARM_UP_MS, slider);
+    const measured = await sliderFrames(page, PLAY_MS, slider);
+    const frames = summarize(measured.frames);
+    const trials = await page.evaluate(() =>
+      performance
+        .getEntriesByType('resource')
+        .filter((entry) => entry.name.endsWith('/v1/variables/trial'))
+        .map((entry) => entry.duration),
+    );
+    record(
+      testInfo,
+      'plots: a slider dragged that moves 10 plots of 1 000',
+      `${describeFrames(frames)}, ${String(measured.moves)} moves; a trial ${describeTimes(trials)}`,
+      {
+        key: 'plot-slider',
+        metrics: {
+          ...framesOf('plot-slider', frames).metrics,
+          trial: { value: median(trials), kind: 'time' },
+        },
+      },
+    );
+    expectSmooth(frames);
+    expect.soft(trials.length).toBeGreaterThan(0);
+    expect.soft(median(trials)).toBeLessThanOrEqual(PLOT_TRIAL_MAX_MS);
   },
 );
 

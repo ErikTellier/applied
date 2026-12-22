@@ -3,7 +3,7 @@
 
 mod common;
 
-use applied_formulas::{Line, Quantity};
+use applied_formulas::{Line, Quantity, Sheet};
 use common::Book;
 
 #[test]
@@ -258,4 +258,69 @@ fn a_field_takes_a_comma_or_a_point() {
         Quantity::read("1", "parsec").map_err(|fault| fault.plain()),
         Err("parsec is not a unit".to_owned())
     );
+}
+
+// A project read again after a write goes on from the one before: whatever was changed, added or deleted, every
+// outcome is the one a sheet of its own would give
+#[test]
+fn a_sheet_goes_on_from_the_one_before() {
+    let sheet = |lines: &[Line]| {
+        let mut sheet = Sheet::new();
+        lines.iter().cloned().for_each(|line| sheet.set(line));
+        sheet
+    };
+    let base = vec![
+        Line::formula(1, "2"),
+        Line::formula(2, "{1} * 3"),
+        Line::formula(3, "{2} + {4}"),
+        Line::formula(4, "5"),
+        Line::formula(5, "{6} + 1"),
+        Line::formula(6, "{5} + 1"),
+        Line::formula(7, "plot({1} * sin(x), x = 0..10)"),
+    ];
+    let mut before = sheet(&base);
+    before.calculate();
+    let with = |id: i64, stored: &str| {
+        let mut lines = base.clone();
+        lines.retain(|line| line.id != id);
+        lines.push(Line::formula(id, stored));
+        lines
+    };
+    let without = |id: i64| base.iter().filter(|line| line.id != id).cloned().collect();
+    let after: Vec<Vec<Line>> = vec![
+        base.clone(),
+        with(1, "7"),
+        with(4, "{1}"),
+        with(6, "1"),
+        with(8, "{3} * 2"),
+        without(1),
+        without(4),
+        without(5),
+    ];
+
+    for lines in after {
+        let mut alone = sheet(&lines);
+        alone.calculate();
+        let mut resumed = sheet(&lines);
+        resumed.resume(&before);
+        resumed.calculate();
+
+        for line in &lines {
+            assert_eq!(
+                resumed.outcome(line.id),
+                alone.outcome(line.id),
+                "{}",
+                line.id
+            );
+        }
+    }
+
+    // Nothing changed, nothing is calculated; a plot zoomed is, and alone
+    let mut same = sheet(&base);
+    same.resume(&before);
+    assert!(same.calculate().is_empty());
+    let mut zoomed = sheet(&base);
+    zoomed.set_view(7, applied_formulas::plot::View::new([1.0, 2.0, 0.0, 1.0]));
+    zoomed.resume(&before);
+    assert_eq!(zoomed.calculate(), [7]);
 }

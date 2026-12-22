@@ -310,6 +310,23 @@ export class BlockDesk {
     return keys.length === 1 ? keys[0] : undefined;
   }
 
+  /** The block whose plot is entered (docs/specs/plots-and-algebra.md, item 14). */
+  entered: string | undefined;
+
+  /** A block's plot entered: its axes are zoomed and panned. */
+  enter(key: string): void {
+    this.entered = key;
+    this.tell();
+  }
+
+  /** The plot entered left. */
+  leave(): void {
+    if (this.entered !== undefined) {
+      this.entered = undefined;
+      this.tell();
+    }
+  }
+
   /** An object of the board selected alone. */
   select(key: string): void {
     this.host.select(key);

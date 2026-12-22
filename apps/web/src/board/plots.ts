@@ -247,8 +247,13 @@ export function marksOf(
   return [...marks, ...labelsOf(plot, width, height, marks, { x, y }, comma)];
 }
 
-// A value beside its mark, two digits finer than its axis's numbers, and no needless zero
-function valued(value: number, step: number, comma: boolean): string {
+/**
+ * valueWords
+ *
+ * Args:    value; step: how far apart the numbers of its axis are; comma: as marksOf's
+ * Returns: the value as a mark says it, two digits finer than its axis's numbers, and no needless zero
+ */
+export function valueWords(value: number, step: number, comma = writesComma()): string {
   const text = written(Math.abs(value) < step * 1e-6 ? 0 : value, step / 100, comma);
   return text.includes('e') ? text : text.replace(/([.,]\d*?)0+$/u, '$1').replace(/[.,]$/u, '');
 }
@@ -400,7 +405,7 @@ function labelsOf(
 
   plot.marks.forEach((mark, i) => {
     const between = comma ? '; ' : ', ';
-    const text = `(${valued(mark.x, steps.x.step, comma)}${between}${valued(mark.y, steps.y.step, comma)})`;
+    const text = `(${valueWords(mark.x, steps.x.step, comma)}${between}${valueWords(mark.y, steps.y.step, comma)})`;
     // Over other words it would be unread: its dot alone is left
     const at = place([dots[i] ?? [0, 0]], widthOf(text), HIDES_WORDS);
 

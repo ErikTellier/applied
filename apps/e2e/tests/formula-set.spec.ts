@@ -14,6 +14,8 @@
 // - under a list or a function, buttons make the next block, joined by an arrow (item 37);
 // - a formula that plots shows its curve in its block (item 6), one step of the history;
 // - the letters nobody has made are values with sliders under the plot, which follows them (item 13);
+// - a double click enters a plot: the wheel zooms its axes, a drag pans them, a curve is read under the pointer, and
+//   one undo gives its own range back (item 14); its curve is seen as it is typed;
 // - on a variables page the letters are lines over the formula.
 // Each test deletes the page it made, and its lines with it.
 import { expect, test, type Page } from '../support/test.js';
@@ -78,6 +80,7 @@ interface Line {
   input?: string;
   formula?: string;
   written?: boolean;
+  view?: number[];
   blocks?: { brick: number }[];
   empty?: boolean;
   result?: { text?: string; error?: string };
@@ -501,6 +504,64 @@ test('the letters of a plot are values at once, whose sliders move its curve', a
   // One step back for the drag, then one for the formula and its letters
   await page.keyboard.press('Control+z');
   await expect.poll(value).toBe('1');
+});
+
+test('a plot is entered: the wheel zooms its axes, a drag pans them, its curve is read', async ({
+  page,
+}) => {
+  const id = await openOwn(page);
+  const corner = await at(page, -160, -100);
+  await box(page, corner);
+  await start(page);
+  await page.keyboard.type('plot(2x, x = 0..10)');
+  // Its curve is seen as it is typed
+  await expect(page.getByRole('img', { name: 'Its curve' })).toBeVisible();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Escape');
+  await savedChanges(page);
+  const kept = async () => (await linesOf(id)).find((line) => line.formula !== undefined)?.view;
+  expect(await kept()).toBeUndefined();
+
+  await page.mouse.dblclick(corner.x + 60, corner.y + 60);
+  const entered = page.getByRole('application', { name: /^Plot/u });
+  await expect(entered).toBeVisible();
+  const room = await entered.boundingBox();
+  const middle = {
+    x: (room?.x ?? 0) + (room?.width ?? 0) / 2,
+    y: (room?.y ?? 0) + (room?.height ?? 0) / 2,
+  };
+  await page.mouse.move(middle.x, middle.y);
+  // At the middle of 0 to 10, twice as much
+  const read = async (): Promise<number[]> =>
+    ((await entered.getByRole('status').textContent()) ?? '')
+      .split(';')
+      .map((one) => Number(one.trim().replace(',', '.').replace('\u2212', '-')));
+  const [x = 0, y = 0] = await read();
+  expect(x).toBeCloseTo(5, 0);
+  expect(y).toBeCloseTo(2 * x, 1);
+
+  // Nearer, the place under the pointer still, then drawn to the right: smaller values
+  await page.mouse.wheel(0, -400);
+  await expect(entered.getByRole('button', { name: 'Reset the view' })).toBeVisible();
+  await page.mouse.down();
+  await page.mouse.move(middle.x + 80, middle.y, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(async () => (await read())[0]).toBeCloseTo(x, 0);
+  expect(await kept()).toBeUndefined();
+  await page.keyboard.press('Escape');
+  await expect(entered).toBeHidden();
+  await expect.poll(async () => ((await kept()) ?? [0, 10])[1]).toBeLessThan(9);
+
+  // Kept with the block, and one step of the history
+  await page.keyboard.press('Control+z');
+  await expect.poll(kept).toBeUndefined();
+  await page.keyboard.press('Control+y');
+  await expect.poll(kept).toBeDefined();
+
+  // Its own range again
+  await page.mouse.dblclick(middle.x, middle.y);
+  await entered.getByRole('button', { name: 'Reset the view' }).click();
+  await expect.poll(kept).toBeUndefined();
 });
 
 test('the signs are proposed, each drawn, and taken by Tab', async ({ page }) => {
