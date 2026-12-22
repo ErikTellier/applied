@@ -132,8 +132,7 @@ import {
 } from './images.js';
 import { arrowPaints, seenPaints } from './colour-usage.js';
 import { brickAt, frameInsideAt, MAX_SELECTED } from './hit-test.js';
-import { overPlot } from './plot-view.js';
-import { plotIn } from './plots.js';
+import { holdsPlot, plotCode } from './plot-code.js';
 import { intersects, type Rect } from './rect.js';
 import type { History } from './history.js';
 import {
@@ -158,7 +157,7 @@ import { BoardPlay } from './board-play.js';
 import { lookStateOf } from './look-state.js';
 import { mode } from '../ui/shell/mode.js';
 import { newPageTarget } from '../ui/shell/page-tree-rows.js';
-import { setPipetteBoard } from '../ui/pipette.js';
+import { setPipetteBoard } from '../ui/pipette-board.js';
 import { arrowKeyOf, arrowTarget, isArrowKey } from './arrows.js';
 import {
   askLine,
@@ -4529,10 +4528,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       if (
         alone !== undefined &&
         shown?.rich === true &&
-        plotIn(shown.text) &&
+        holdsPlot(shown.text) &&
         blocks.of(alone) &&
         !selection.isLocked(alone) &&
-        overPlot(shown, input(point, false).board.x, input(point, false).board.y)
+        plotCode()?.overPlot(shown, input(point, false).board.x, input(point, false).board.y)
       ) {
         blocks.enter(alone);
         return;

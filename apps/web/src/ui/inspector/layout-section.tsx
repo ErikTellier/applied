@@ -25,7 +25,12 @@ import { DOT_FORM, SHAPE_FORMS } from '../../board/inspector-edits.js';
 import { OWN_SIDE } from '../../board/layout-edits.js';
 import type { ChildState, Common, InspectorState } from '../../board/inspector-state.js';
 import { cornersOf, type LookState } from '../../board/look-state.js';
-import { AlignEndIcon, AlignMiddleIcon, AlignStartIcon, AlignStretchIcon } from '../icons.js';
+import {
+  AlignEndIcon,
+  AlignMiddleIcon,
+  AlignStartIcon,
+  AlignStretchIcon,
+} from '../action-icons.js';
 import {
   IconButton,
   IconChoices,

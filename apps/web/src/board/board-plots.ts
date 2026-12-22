@@ -28,14 +28,12 @@ import {
   shapeAt,
 } from './gpu-layout.js';
 import type { BakedChunk, LiveLayer } from './live-layer.js';
+import { nextPlot } from './plot-code.js';
 import { plotAreaOf, plotIn, SEGMENT_FLOATS, segmentsOf, shownIn } from './plots.js';
 import type { Rect } from './rect.js';
 import { textSharesOf, textSizeOf } from './text-layout.js';
 
 const FLOATS = INSTANCE_BYTES / 4;
-
-// The bytes a plot starts with in a text (PLOT_MARK, in UTF-8)
-const MARK = [0xee, 0x80, 0x88] as const;
 
 // The frames a mesh is kept once it is out of the view: a pan back and forth makes none again
 const KEPT_FRAMES = 240;
@@ -449,16 +447,13 @@ function plotsIn(chunk: BakedChunk): readonly number[] {
   const bricks: number[] = [];
   let i = 0;
 
-  for (let at = bytes.indexOf(MARK[0]); at >= 0; at = bytes.indexOf(MARK[0], at + 1)) {
-    if (bytes[at + 1] === MARK[1] && bytes[at + 2] === MARK[2]) {
-      while (i + 1 < offsets.length && (offsets[i + 1] ?? 0) <= at) {
-        i += 1;
-      }
-
-      bricks.push(i);
-      // The rest of its text is points: on to the next brick's
-      at = (offsets[i + 1] ?? bytes.length) - 1;
+  for (let at = nextPlot(bytes, 0); at >= 0; at = nextPlot(bytes, offsets[i + 1] ?? bytes.length)) {
+    while (i + 1 < offsets.length && (offsets[i + 1] ?? 0) <= at) {
+      i += 1;
     }
+
+    // The rest of its text is points: on to the next brick's
+    bricks.push(i);
   }
 
   return bricks;

@@ -4,7 +4,7 @@
 // Stroke (width, and its colour once there is one), then Arrange.
 import { useEffect, useState, type ReactElement } from 'react';
 import { fetchImageInfo, originalUrl, type ImageInfo } from '../../board/images.js';
-import { DownloadIcon } from '../icons.js';
+import { DownloadIcon } from '../action-icons.js';
 import { useSimplified } from '../shell/mode.js';
 import { IconButton, ICONS, Section } from './controls.js';
 import { CropIcon } from './look-icons.js';

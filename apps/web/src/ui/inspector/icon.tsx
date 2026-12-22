@@ -2,7 +2,7 @@
 // docs/specs/icon-library.md): its Icon (its tile, its name and Replace, for one alone), its
 // Colour, its Layout (the ratio lock pressed: an icon stays square), then Arrange.
 import type { ReactElement } from 'react';
-import { IconsIcon } from '../icons.js';
+import { IconsIcon } from '../action-icons.js';
 import { useSimplified } from '../shell/mode.js';
 import { ColourRow, IconButton, ICONS, Section } from './controls.js';
 import { colourOf, LayoutSection, EffectsSection, type PanelProps } from './sections.js';
