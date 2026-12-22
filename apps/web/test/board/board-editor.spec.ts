@@ -98,6 +98,27 @@ describe('BoardEditor', () => {
     expect(editor.live).toBe(0);
   });
 
+  it('saves what the server wrote in a brick with what the person did to it meanwhile', async () => {
+    const layer = new LiveLayer();
+    layer.addChunk(chunk());
+    const send = vi.fn(() => Promise.resolve({ seq: 12, ids: {} }));
+    const editor = new BoardEditor(layer, send, timers);
+
+    // A formula set in it: moved and made taller by hand before the server's answer, which fits its width
+    const { ready, free } = editor.keep(keyOf(3));
+    await ready;
+    editor.apply([{ op: 'update', id: 3, fields: { x: 500, height: 200 } }]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(send).not.toHaveBeenCalled();
+    editor.show(keyOf(3), { text: '12', width: 300, height: 76 }, 9);
+    free();
+    await vi.advanceTimersByTimeAsync(SEND_EVERY_MS);
+
+    expect(send).toHaveBeenCalledExactlyOnceWith([
+      { op: 'update', id: 3, fields: { ...BAKED, x: 500, text: '12', width: 300, height: 200 } },
+    ]);
+  });
+
   it('lays Play’s bricks over the page’s, sends none of them, and takes them all away', async () => {
     const layer = new LiveLayer();
     layer.addChunk(chunk());

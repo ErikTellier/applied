@@ -2,6 +2,9 @@
 // gathered for SEND_EVERY_MS then sent, one request every SEND_EVERY_MS at most, one in flight at a time, MAX_BATCH changes a request
 // at most: a brick moved every frame sends ten states a second, not sixty. A batch the API
 // refuses is undone; one that cannot reach it is tried again after 1, 2 then 4 s, then undone.
+// A change carries its brick whole, so one saved after the server wrote the brick itself (a formula's block, fitted to
+// its result) would write over it: whoever asks the server for that keeps the brick meanwhile (keep), and its
+// changes go before or after, never across.
 import {
   MAX_BATCH,
   type ArrowChange,
@@ -73,6 +76,25 @@ const browserTimers: Timers = {
 };
 
 /**
+ * Keeping
+ *
+ * Usage:  a brick kept while the server writes it: `ready` once its changes so far are saved (or given up), those
+ *         made since waiting until `free()`.
+ */
+export interface Keeping {
+  ready: Promise<void>;
+  free: () => void;
+}
+
+// A brick kept: whether its changes so far are still to send, its fields as they were last sent, and what is told
+// once they are saved
+interface Kept {
+  due: boolean;
+  told: BrickFields | undefined;
+  ready: () => void;
+}
+
+/**
  * ChangeQueue
  *
  * Usage:  `mark(key)` whenever a brick changes; the queue sends on its own. `pending` counts the
@@ -88,6 +110,7 @@ export class ChangeQueue {
   private attempt = 0;
   private stopped = false;
   private nextTry: number | undefined;
+  private readonly kept = new Map<string, Kept>();
 
   constructor(
     private readonly send: Send,
@@ -139,9 +162,69 @@ export class ChangeQueue {
     this.schedule(SEND_EVERY_MS);
   }
 
+  /**
+   * keep
+   *
+   * Args:    key: a brick or an arrow the server is about to write; fields: a brick's now
+   * Returns: when its changes so far are saved, at once when they are, and how to let those made since go
+   */
+  keep(key: string, fields?: BrickFields): Keeping {
+    let ready: () => void = () => undefined;
+    const answer = new Promise<void>((done) => {
+      ready = done;
+    });
+    const due = this.waiting.has(key);
+    const kept: Kept = { due, told: due ? undefined : fields, ready };
+    this.kept.set(key, kept);
+
+    if (this.stopped || !this.has(key)) {
+      ready();
+    }
+
+    return {
+      ready: answer,
+      free: () => {
+        if (this.kept.get(key) === kept) {
+          this.kept.delete(key);
+          this.schedule(0);
+        }
+      },
+    };
+  }
+
+  /** Whether this brick is kept. */
+  keeps(key: string): boolean {
+    return this.kept.has(key);
+  }
+
+  /** A brick kept that changed since: its fields as the server was last told them; undefined for any other. */
+  toldOf(key: string): BrickFields | undefined {
+    return this.waiting.has(key) ? this.kept.get(key)?.told : undefined;
+  }
+
   /** Sends nothing more (the page goes). */
   stop(): void {
     this.stopped = true;
+
+    for (const { ready } of this.kept.values()) {
+      ready();
+    }
+  }
+
+  // Whether a brick waiting may be sent: one kept is, for its changes made before
+  private goes(key: string): boolean {
+    return this.kept.get(key)?.due !== false;
+  }
+
+  // The bricks a request saved, or gave up: those kept are told
+  private tellKept(keys: readonly string[]): void {
+    for (const key of keys) {
+      const kept = this.kept.get(key);
+
+      if (kept && !kept.due) {
+        kept.ready();
+      }
+    }
   }
 
   // The next request, no sooner than SEND_EVERY_MS after the last, and `delay` from now
@@ -171,6 +254,7 @@ export class ChangeQueue {
     const rank = (key: string): number =>
       isArrowKey(key) ? 2 : this.host.stateOf(key)?.id === undefined ? 0 : 1;
     const ordered = [...this.waiting]
+      .filter((key) => this.goes(key))
       .map((key) => ({ key, rank: rank(key) }))
       .sort((a, b) => a.rank - b.rank)
       .map(({ key }) => key);
@@ -181,11 +265,20 @@ export class ChangeQueue {
       }
 
       const change = this.changeOf(key);
+      const kept = this.kept.get(key);
       this.waiting.delete(key);
+
+      if (kept) {
+        kept.due = false;
+        kept.told = isArrowKey(key) ? undefined : (this.host.stateOf(key)?.fields ?? undefined);
+      }
 
       if (change) {
         changes.push(change);
         keys.push(key);
+      } else {
+        // Nothing to save after all
+        kept?.ready();
       }
     }
 
@@ -238,6 +331,7 @@ export class ChangeQueue {
       this.attempt = 0;
       this.done();
       this.host.saved(keys, seq, ids);
+      this.tellKept(keys);
     } catch (error) {
       this.done();
 
@@ -248,6 +342,11 @@ export class ChangeQueue {
 
         for (const key of keys) {
           this.waiting.add(key);
+          const kept = this.kept.get(key);
+
+          if (kept) {
+            kept.due = true;
+          }
         }
 
         this.host.sending?.();
@@ -257,6 +356,7 @@ export class ChangeQueue {
 
       this.attempt = 0;
       this.host.failed(keys.filter((key) => !this.waiting.has(key)));
+      this.tellKept(keys);
     }
 
     this.schedule(0);

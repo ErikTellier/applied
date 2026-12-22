@@ -13,6 +13,7 @@
 // - the palette over the field (item 35) puts the shapes, by the mouse, and they are found by their name (item 36);
 // - under a list or a function, buttons make the next block, joined by an arrow (item 37);
 // - a formula that plots shows its curve in its block (item 6), one step of the history;
+// - a box moved while the server writes its formula keeps the size it was given;
 // - the letters nobody has made are values with sliders under the plot, which follows them (item 13);
 // - a double click enters a plot: the wheel zooms its axes, a drag pans them, a curve is read under the pointer, and
 //   one undo gives its own range back (item 14); its curve is seen as it is typed;
@@ -457,6 +458,55 @@ test('a rectangle that plots shows its curve, and is given back by one undo', as
   await expect.poll(blue).toBeGreaterThan(60);
   await page.keyboard.press('Control+z');
   await expect.poll(blue).toBe(0);
+});
+
+test('a box moved while the server writes its formula keeps the size its result needs', async ({
+  page,
+}) => {
+  const id = await openOwn(page);
+  const middle = await at(page, -160, 0);
+  await box(page, middle);
+  await savedChanges(page);
+  // The server has written the formula, the page does not know it yet
+  let written: () => void = () => undefined;
+  let answer: () => void = () => undefined;
+  const wrote = new Promise<void>((done) => (written = done));
+  const answered = new Promise<void>((done) => (answer = done));
+  await page.route('**/v1/blocks', async (route) => {
+    const response = await route.fetch();
+    written();
+    await answered;
+    await route.fulfill({ response });
+  });
+  await start(page);
+  await page.keyboard.type('f(x) = x^3 + 12*x^2 + 144*x + 1728');
+  await page.keyboard.press('Enter');
+  await wrote;
+  await page.mouse.move(middle.x, middle.y);
+  await page.mouse.down();
+  await page.mouse.move(middle.x + 20, middle.y + 90, { steps: 6 });
+  await page.mouse.up();
+  // Time for the box moved to be sent, if it did not wait for the answer
+  await page.waitForTimeout(500);
+  answer();
+  await savedChanges(page);
+  await expect.poll(given(id)).toEqual(['Function of x']);
+
+  const brick = (await linesOf(id))[0]?.blocks?.[0]?.brick;
+  const kept = () =>
+    page.evaluate(
+      (key) =>
+        (
+          window as unknown as {
+            __board?: { fieldsOf: (key: string) => { width: number; y: number } | undefined };
+          }
+        ).__board?.fieldsOf(key),
+      `#${String(brick)}`,
+    );
+  const before = await kept();
+  expect(before?.width).toBeGreaterThan(200);
+  await page.reload();
+  await expect.poll(kept).toMatchObject({ width: before?.width, y: before?.y });
 });
 
 test('the letters of a plot are values at once, whose sliders move its curve', async ({ page }) => {

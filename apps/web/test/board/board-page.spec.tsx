@@ -239,6 +239,7 @@ function fakeEngine(): BoardEngine {
       fieldsOf: () => undefined,
       idOf: () => undefined,
       pending: () => 0,
+      keep: () => ({ ready: Promise.resolve(), free: vi.fn() }),
       resolve: (key) => key,
       show: vi.fn(),
       record: vi.fn(),
