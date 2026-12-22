@@ -188,6 +188,64 @@ describe('History', () => {
     });
   });
 
+  // What the server wrote in it since (a formula's size), or another page: none of it is a step of this one
+  it('makes a brick again as it was when it went, whichever of undo and redo took it away', () => {
+    const { editor, history, ref } = setUp({});
+    const drawn = brick({ width: 80, height: 50 });
+    const written = (now: Partial<BrickFields>): void => {
+      const [key, fields] = [...editor.bricks][0] ?? ['', drawn];
+      editor.bricks.set(key, { ...fields, ...now });
+    };
+    const turn = (way: 'undo' | 'redo'): void => {
+      editor.apply(history[way](ref)?.changes ?? []);
+    };
+    const only = (): BrickFields[] => [...editor.bricks.values()];
+
+    history.apply([{ op: 'create', ref: 'n-1', brick: drawn }]);
+    written({ width: 320, height: 220 });
+    turn('undo');
+    expect(only()).toEqual([]);
+    turn('redo');
+    expect(only()).toEqual([{ ...drawn, width: 320, height: 220 }]);
+
+    // Moved, then deleted: undone and redone back and forth, written again between
+    const [made] = [...editor.bricks.keys()];
+    history.apply([{ op: 'update', id: made ?? '', fields: { x: 40 } }]);
+    history.apply([{ op: 'delete', id: made ?? '' }]);
+    turn('undo');
+    written({ width: 400 });
+    turn('redo');
+    turn('undo');
+    expect(only()).toEqual([{ ...drawn, x: 40, width: 400, height: 220 }]);
+    turn('undo');
+    turn('undo');
+    expect(only()).toEqual([]);
+    turn('redo');
+    turn('redo');
+    expect(only()).toEqual([{ ...drawn, x: 40, width: 400, height: 220 }]);
+  });
+
+  it('takes what the server wrote in a brick once it was gone, made again with it', () => {
+    const { editor, history, ref } = setUp({ '#1': brick() });
+    const turn = (way: 'undo' | 'redo'): void => {
+      editor.apply(history[way](ref)?.changes ?? []);
+    };
+    // Drawn, and undone before the server's answer
+    history.apply([{ op: 'create', ref: 'n-1', brick: brick({ width: 80 }) }]);
+    editor.bake('n-1', 2);
+    turn('undo');
+    expect(history.written('#2', { width: 320, text: '4' })).toBeUndefined();
+    turn('redo');
+    expect(editor.bricks.get('r-1')).toEqual(brick({ width: 320, text: '4' }));
+    // Made again already as the answer comes: the brick it is now
+    expect(history.written('#2', { width: 330 })).toBe('r-1');
+    // Deleted before it
+    history.apply([{ op: 'delete', id: 1 }]);
+    history.written('#1', { width: 340 });
+    turn('undo');
+    expect(editor.bricks.get('r-2')).toEqual(brick({ width: 340 }));
+  });
+
   it('undoes a frame made a portal, though its fields had no inside (docs/specs/portals.md)', () => {
     const { history, ref } = setUp({ '#1': brick({ shape: 5 }) });
 

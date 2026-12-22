@@ -3,7 +3,8 @@
 // bricks back, applied straight to the editor (not recorded). A step keeps each brick's state
 // before its first change and after its last; an undo sets back only the fields the step
 // changed, deletes what it created and re-creates what it deleted, the bricks' keys followed
-// through re-creations and bakes. An arrow is recorded as a brick is (docs/specs/arrows.md, Key
+// through re-creations and bakes. What it takes away is kept as it was then, for the turn that makes
+// it again. An arrow is recorded as a brick is (docs/specs/arrows.md, Key
 // functionality 11), its ends' bricks followed the same way; a brick deleted and the arrows it
 // freed are one step. The frame a brick is in (docs/specs/layouts-without-limits.md, step 2) is
 // worked out as a step closes, from the bricks a person changed in it, and undone with it.
@@ -449,6 +450,30 @@ export class History implements SelectionEditor {
     }
   }
 
+  /**
+   * written
+   *
+   * Args:    key: a brick's the page has no more; fields: what the server wrote in it, told since
+   * Returns: the brick made again in its place, if it is; undefined else
+   * Purpose: made again by an undo or a redo, it is as the server wrote it, not as the page last had it
+   */
+  written(key: string, fields: Partial<BrickFields>): string | undefined {
+    const now = this.resolve(key);
+
+    for (const step of [...this.undoable, ...this.redoable]) {
+      for (const entry of step) {
+        const side = entry.before === null ? 'after' : entry.after === null ? 'before' : undefined;
+        const state = side && entry[side];
+
+        if (side && state && this.resolve(entry.key) === now) {
+          entry[side] = { ...state, ...fields };
+        }
+      }
+    }
+
+    return this.editor.fieldsOf(now) ? now : undefined;
+  }
+
   /** The last step kept, to know whether another was since. */
   get last(): unknown {
     return this.undoable.at(-1);
@@ -653,6 +678,7 @@ export class History implements SelectionEditor {
       if (goal === null) {
         // Made by the step: taken away
         if (now) {
+          keepLast(entry, towards, now);
           changes.push({ op: 'delete', id: targetOf(key) });
         }
       } else if (left === null) {
@@ -728,6 +754,7 @@ export class History implements SelectionEditor {
 
     if (goal === null) {
       if (now) {
+        keepLast(entry, towards, now);
         changes.push({ op: 'delete', kind: 'arrow', id: arrowTarget(key) });
       }
 
@@ -786,6 +813,12 @@ export class History implements SelectionEditor {
   private stateOf(key: string): State | undefined {
     return isArrowKey(key) ? this.editor.arrowOf?.(key) : this.editor.fieldsOf(key);
   }
+}
+
+// A brick or an arrow an undo or a redo takes away, kept as it is then: made again, it is as it was when it went. Its
+// steps do not say all that was done to it: the size and the text the server gives a formula, another page's changes
+function keepLast(entry: Entry, towards: 'before' | 'after', now: State): void {
+  entry[towards === 'before' ? 'after' : 'before'] = now;
 }
 
 // A step's arrows in the order they are put back: those made again first, each after the arrows

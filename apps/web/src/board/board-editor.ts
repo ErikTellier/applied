@@ -813,6 +813,17 @@ export class BoardEditor {
   }
 
   /**
+   * heldAs
+   *
+   * Args:    key: a brick's, `#id`
+   * Returns: the key the live layer holds it by, deleted or not: one drawn here keeps its reference until it is
+   *          baked; the same key else
+   */
+  heldAs(key: string): string {
+    return (key.startsWith('#') ? this.layer.byIdOf(Number(key.slice(1)))?.key : undefined) ?? key;
+  }
+
+  /**
    * show
    *
    * Args:    name: a brick's key; patch: fields shown otherwise; seq: the change that saved them, 0
@@ -828,8 +839,7 @@ export class BoardEditor {
       return;
     }
 
-    const live = key.startsWith('#') ? this.layer.byIdOf(Number(key.slice(1))) : undefined;
-    const at = live?.key ?? key;
+    const at = this.heldAs(key);
     const next = { ...fields, ...patch };
     const told = seq > 0 ? this.queue.toldOf(at) : undefined;
 

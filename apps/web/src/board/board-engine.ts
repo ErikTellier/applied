@@ -4627,6 +4627,18 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     keep: (key) => editor.keep(key),
     resolve: (key) => history.resolve(key),
     show: (key, fields, seq) => {
+      // Undone or deleted while the server wrote it: kept for the turn that makes it again. Made again already,
+      // the server has its text, and its size as it was before
+      if (seq && !editor.fieldsOf(editor.keyNow(key))) {
+        const now = history.written(editor.heldAs(key), fields);
+        const { width, height, align } = fields;
+
+        if (now !== undefined && width !== undefined && height !== undefined) {
+          const size = { width, height, ...(align === undefined ? {} : { align }) };
+          editor.apply([{ op: 'update', id: editor.idOf(now) ?? now, fields: size }]);
+        }
+      }
+
       editor.show(key, fields, seq);
     },
     record: (step) => {

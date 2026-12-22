@@ -245,6 +245,11 @@ Where the build departs from the design above, the departures in short:
   (566 frames in 10 s), where the same scenarios gave 16.7 ms at 10:44. The median of 17 ms is
   to be checked again at 60 Hz.
 
+- **What an undo or a redo takes away comes back as it was when it went**, not as its step recorded it: the size and the
+  text the server gives a formula, or another page's change, are in no step. A plot undone then redone came back 80
+  wide instead of 320. What the server answers once the brick is gone (undone or deleted while it wrote it) is kept
+  for the turn that makes it again.
+
 ## Open questions
 
 1. **Where the buttons go.** Decided: shortcuts only for B3; P1 stays as it is.

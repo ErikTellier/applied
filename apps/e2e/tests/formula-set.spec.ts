@@ -491,6 +491,78 @@ test('a plot is drawn as soon as it is kept, before any chunk of its page comes'
   await expect.poll(blue).toBeGreaterThan(60);
 });
 
+for (const { when, waits, before = 'undo' } of [
+  { when: 'once kept', waits: true },
+  { when: 'before the server answers', waits: false },
+  { when: 'and redone before the server answers', waits: false, before: 'redo' },
+]) {
+  test(`a plot undone ${when} is given back at its size, the same after a reload`, async ({
+    page,
+  }) => {
+    const id = await openOwn(page);
+    await box(page, await at(page, -160, -60));
+    await savedChanges(page);
+    // The server has written it, the page is told once it was undone
+    let written: () => void = () => undefined;
+    let answer: () => void = () => undefined;
+    const wrote = new Promise<void>((done) => (written = done));
+    const answered = new Promise<void>((done) => (answer = done));
+
+    if (!waits) {
+      await page.route('**/v1/blocks', async (route) => {
+        const response = await route.fetch();
+        written();
+        await answered;
+        await route.fulfill({ response });
+      });
+    }
+
+    await start(page);
+    await page.keyboard.type('plot(x)');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Escape');
+    const size = async (): Promise<unknown> => {
+      const brick = (await linesOf(id))[0]?.blocks?.[0]?.brick;
+      return page.evaluate(
+        (key) => {
+          const { __board } = window as unknown as {
+            __board?: {
+              fieldsOf: (key: string) => { width: number; height: number } | undefined;
+            };
+          };
+          const fields = __board?.fieldsOf(key);
+          return fields && [fields.width, fields.height];
+        },
+        `#${String(brick)}`,
+      );
+    };
+
+    if (waits) {
+      await expect.poll(size).toEqual([320, 220]);
+    } else {
+      await wrote;
+    }
+
+    // Twice, back and forth
+    for (let turn = 0; turn < 2; turn += 1) {
+      await page.keyboard.press('Control+z');
+
+      if (turn > 0 || before === 'undo') {
+        answer();
+        await expect.poll(async () => (await linesOf(id)).length).toBe(0);
+      }
+
+      await page.keyboard.press('Control+y');
+      answer();
+      await expect.poll(size).toEqual([320, 220]);
+    }
+
+    await savedChanges(page);
+    await page.reload();
+    await expect.poll(size).toEqual([320, 220]);
+  });
+}
+
 test('a box moved while the server writes its formula keeps the size its result needs', async ({
   page,
 }) => {
