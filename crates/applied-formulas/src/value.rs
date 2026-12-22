@@ -7,6 +7,7 @@
 use std::sync::Arc;
 
 use crate::algebra::{Answer, pretty};
+use crate::complex::Complex;
 use crate::exact::tree::Ex;
 use crate::fault::Fault;
 use crate::hypothesis::Tested;
@@ -198,6 +199,8 @@ pub struct Function {
     pub body: Arc<Node>,
     pub reads: Arc<[(i64, Value)]>,
     pub order: u8,
+    /// Whether its formula was worked out for a letter that is real, |x| for √x²: it holds of no other.
+    pub real: bool,
 }
 
 /// What a line is worth.
@@ -215,6 +218,8 @@ pub enum Value {
     Tested(Box<Tested>),
     /// Two lists side by side, a point each, as zip gives them.
     Pairs(Box<(List, List)>),
+    /// A number that is not real, 1 + 2i.
+    Complex(Box<Complex>),
 }
 
 /// Chance
@@ -411,6 +416,7 @@ impl Value {
             }
             Value::Plot(_) => "Plot".to_owned(),
             Value::Law(chance) => chance.words(),
+            Value::Complex(own) => own.text(),
             Value::Exact(answer) => pretty(&answer.typed(&|id| format!("{{{id}}}"))),
             Value::Tested(tested) => tested.words(&figures),
             Value::Pairs(pairs) => pairs_shown(pairs),

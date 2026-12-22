@@ -59,7 +59,13 @@ const CALLED: readonly Called[] = [
   called('if', 'test; then; else', 'One or the other', ['si'], 'condition'),
   called('round', 'value; digits', 'To the nearest', ['arrondi']),
   called('sqrt', 'value', 'Square root', ['racine'], 'square root, root, racine carrée'),
-  called('abs', 'value', 'Without its sign', [], 'absolute value, valeur absolue'),
+  called(
+    'abs',
+    'value',
+    'Without its sign; how far from 0 for a complex number',
+    ['module'],
+    'absolute value, modulus, valeur absolue',
+  ),
   called('count', 'value; value; …', 'How many', ['nb'], 'how many, number of, combien, nombre de'),
   called(
     'plot',
@@ -349,6 +355,28 @@ const CALLED: readonly Called[] = [
   called('numerator', 'formula', 'What is over its line', [], 'numérateur'),
   called('denominator', 'formula', 'What is under its line', [], 'dénominateur'),
   called('substitute', 'formula; x = value', 'A letter replaced', [], 'replace, remplacer'),
+  called('re', 'value', 'Real part of a complex number', [], 'real part, partie réelle, complexe'),
+  called(
+    'im',
+    'value',
+    'Imaginary part of a complex number',
+    [],
+    'imaginary part, partie imaginaire, complexe',
+  ),
+  called(
+    'arg',
+    'value',
+    'Angle of a complex number, from -π to π',
+    ['argument'],
+    'phase, angle, complexe',
+  ),
+  called(
+    'conj',
+    'value',
+    'A complex number with its imaginary part turned over',
+    ['conjugate', 'conjugué'],
+    'complexe',
+  ),
 ];
 
 /**

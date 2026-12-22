@@ -28,6 +28,11 @@ fn said(outcome: &Outcome) -> String {
                     known: Some(Known::Calculated),
                     ..
                 }) => format!("≈ {shown}"),
+                Value::Complex(own) => match own.known.as_ref().map(|one| pretty(&exact_text(one)))
+                {
+                    Some(exact) if exact != shown => format!("{exact} ≈ {shown}"),
+                    _ => shown,
+                },
                 _ => shown,
             }
         }
@@ -36,6 +41,11 @@ fn said(outcome: &Outcome) -> String {
 
 /// The lines of a page, each `name = formula` typed, and what the last one says.
 fn page(lines: &[&str]) -> String {
+    said(&outcome(lines))
+}
+
+/// The same, and what the last one is worth.
+fn outcome(lines: &[&str]) -> Outcome {
     let place = Place {
         page: "P".to_owned(),
         section: None,
@@ -60,10 +70,7 @@ fn page(lines: &[&str]) -> String {
     for (at, line) in lines.iter().enumerate() {
         let id = at as i64 + 1;
         let text = line.split_once(" := ").map_or(*line, |(_, text)| text);
-        let formula = match bind_typed(text, &names, &place, true) {
-            Ok(formula) => formula,
-            Err(fault) => return format!("! {}", fault.plain()),
-        };
+        let formula = bind_typed(text, &names, &place, true)?;
         // Stored, then read back, as the server does; written again, it is the same
         let stored = formula.stored();
         let made = Line::formula(id, &stored);
@@ -78,11 +85,10 @@ fn page(lines: &[&str]) -> String {
     }
 
     sheet.calculate();
-    said(
-        sheet
-            .outcome(lines.len() as i64)
-            .unwrap_or(&Err(Fault::Empty)),
-    )
+    sheet
+        .outcome(lines.len() as i64)
+        .cloned()
+        .unwrap_or(Err(Fault::Empty))
 }
 
 fn all(cases: &[(&str, &str)]) {
@@ -180,7 +186,7 @@ fn equations_are_solved() {
             "solve(x^2 + x - 3 = 0)",
             "x = (-1 - √13)/2 or x = (-1 + √13)/2",
         ),
-        ("solve(x^2 + 1 = 0; x)", "No real solution"),
+        ("solve(x^2 + 1 = 0; x)", "x = -i or x = i"),
         ("solve(a x = b; x)", "x = b/a"),
         ("solve([x + y = 3; x - y = 1]; [x; y])", "x = 2 and y = 1"),
         ("solve(x^2 < 4; x)", "-2 < x < 2"),
@@ -276,4 +282,228 @@ fn a_power_of_too_many_terms_is_refused_at_once() {
     sheet.calculate();
     assert!(matches!(sheet.outcome(1), Some(Err(_))));
     assert!(start.elapsed().as_millis() < 2_000);
+}
+
+#[test]
+fn complex_numbers_are_exact() {
+    all(&[
+        ("i^2", "-1"),
+        ("sqrt(-1)", "i"),
+        ("sqrt(-4)", "2i"),
+        ("sqrt(-8)", "2i·√2 ≈ 2.828i"),
+        ("sqrt(-2.5)", "1.581i"),
+        ("(-8)^(1/3)", "1 + i·√3 ≈ 1 + 1.732i"),
+        ("(1 + i)^2", "2i"),
+        ("1/(1 + i)", "1/2 - i/2 ≈ 0.5 - 0.5i"),
+        ("0.5 + 2i", "0.5 + 2i"),
+        ("(1 + 2i)/(3 - 4i)", "-(1/5) + 2i/5 ≈ -0.2 + 0.4i"),
+        ("1/i", "-i"),
+        ("sqrt(i)", "√2/2 + i·√2/2 ≈ 0.7071 + 0.7071i"),
+        ("sqrt(3 + 4i)", "2 + i"),
+        ("sqrt(-3 + 4i)", "1 + 2i"),
+        ("e^(i pi)", "-1"),
+        ("e^(i pi) + 1 = 0", "True"),
+        ("exp(i pi/3)", "1/2 + i·√3/2 ≈ 0.5 + 0.866i"),
+        ("ln(-1)", "i·π ≈ 3.142i"),
+        ("i^i", "e^-(π/2) ≈ 0.2079"),
+        ("sin(i)", "i·(e - e^-1)/2 ≈ 1.175i"),
+        ("sum(i^k; k = 0..2)", "i"),
+        ("sum(k i; k = 1..3)", "6i"),
+        ("z := 1 + i | -z", "-1 - i"),
+        ("z := sqrt(-8) | z^2", "-8"),
+        ("f := x -> x^2 + 1 | f(i)", "0"),
+        ("simplify((1 + i)^2)", "2i"),
+        ("expand((x + i)^2)", "x² + 2i·x - 1"),
+        ("substitute(sqrt(x^2); x = i)", "i"),
+        ("derive(e^(i x); x)", "i·e^(i·x)"),
+    ]);
+}
+
+#[test]
+fn a_complex_number_has_its_parts() {
+    all(&[
+        ("abs(3 + 4i)", "5"),
+        ("|1 + i|", "√2 ≈ 1.414"),
+        ("module(3 + 4i)", "5"),
+        ("arg(i)", "π/2 ≈ 1.571"),
+        ("arg(-1)", "π ≈ 3.142"),
+        ("arg(1 + i)", "π/4 ≈ 0.7854"),
+        ("arg(-1 - sqrt(3) i)", "-(2π/3) ≈ -2.094"),
+        ("conj(2 + 3i)", "2 - 3i"),
+        ("re(2 + 3i)", "2"),
+        ("im(2 + 3i)", "3"),
+        ("im(3)", "0"),
+        // A product of conjugates is the square of the size
+        ("z := 3 + 4i | z conj(z) = abs(z)^2", "True"),
+        ("z := 1/3 - 2i/7 | z conj(z) = abs(z)^2", "True"),
+        ("z := 2 - 5i | re(z) + i im(z) = z", "True"),
+        (
+            "z := -2 - 5i | abs(abs(z) e^(i arg(z)) - z) < 10^-7",
+            "True",
+        ),
+        ("simplify(abs(x + i))", "√(x² + 1)"),
+        // A line of that name is multiplied, as before there were these functions
+        ("Re := 3 | Re(2 + 1)", "9"),
+        ("module := 3 | module(2 + 1)", "9"),
+        ("re := x -> 2x | re(4)", "8"),
+    ]);
+}
+
+#[test]
+fn equations_have_complex_solutions() {
+    all(&[
+        ("solve(x^2 = -1; x)", "x = -i or x = i"),
+        (
+            "solve(x^2 + x + 1 = 0; x)",
+            "x = -(1/2) - i·√3/2 or x = -(1/2) + i·√3/2",
+        ),
+        ("solve(x^2 = 2i; x)", "x = -1 - i or x = 1 + i"),
+        ("solve((x - i)(x - 2) = 0; x)", "x = 2 or x = i"),
+        ("solve(x^2 + a^2 = 0; x)", "x = -i·abs(a) or x = i·abs(a)"),
+        (
+            "solve([x + i y = 1; x - y = 0]; [x; y])",
+            "x = 1/2 - i/2 and y = 1/2 - i/2",
+        ),
+        ("S := solve(x^2 = -9; x) | S[1] S[2]", "9"),
+        // A real solution is told alone, as before there were complex numbers
+        ("solve(x^3 = 8; x)", "x = 2"),
+        ("solve((x^2 + 1)(x - 1) = 0; x)", "x = 1"),
+        // No polynomial: only the real ones were looked for
+        ("solve(e^x = -1; x)", "No real solution"),
+        // |x|² is x² for a real x alone
+        ("solve(abs(x)^2 = -1; x)", "No real solution"),
+        ("solve([x + y = 0; x y = 1]; [x; y])", "No real solution"),
+        ("solve([x + y = 1; x + y = 2]; [x; y])", "No solution"),
+    ]);
+
+    // Each solution put back in its equation, and as many as its degree
+    for (one, count) in [
+        ("x^2 + 1", 2),
+        ("x^2 + x + 1", 2),
+        ("3 x^2 - 2 x + 5", 2),
+        ("x^2 + 0.1 x + 1", 2),
+        ("x^4 + 4", 4),
+        ("x^4 + 1", 4),
+        ("x^6 + 1", 6),
+        ("x^4 + x^2 + 1", 4),
+        ("x^4 + x + 1", 4),
+        ("x^6 + x^2 + 1", 6),
+        ("x^2 - i", 2),
+        ("x^3 - i", 3),
+        ("x^5 - i", 5),
+        ("x^2 - (1 + i) x + i", 2),
+        ("i x^3 + 2 x - 1", 3),
+    ] {
+        let solved = format!("S := solve({one} = 0; x)");
+
+        for nth in 1..=count {
+            let (put, back) = (format!("r := S[{nth}]"), one.replace('x', "r"));
+            let back = format!("abs({back}) < 10^-7");
+            assert_eq!(page(&[&solved, &put, &back]), "True", "{one}, {nth}");
+        }
+
+        assert!(
+            page(&[&solved, &format!("S[{}]", count + 1)]).contains("there is no value"),
+            "{one}"
+        );
+    }
+}
+
+#[test]
+fn a_line_or_a_letter_named_i_is_no_imaginary_unit() {
+    all(&[
+        ("i := 3 | 2i", "6"),
+        ("i := 3 | i^2", "9"),
+        ("i := 3 | simplify(i^2)", "9"),
+        ("i := 3 | sqrt(-1)", "i"),
+        ("sum(i; i = 1..3)", "6"),
+        ("sum(i^2; i = 1..4)", "30"),
+        ("[i^2; i = 1..3]", "[1, 4, 9]"),
+        ("f := i -> i^2 | f(3)", "9"),
+        ("solve(i^2 = 4; i)", "i = -2 or i = 2"),
+        ("solve(i^2 = 4)", "i = -2 or i = 2"),
+        ("solve(i^2 = -1)", "No real solution"),
+        ("derive(i^2; i)", "2i"),
+    ]);
+}
+
+#[test]
+fn what_takes_a_real_number_says_so() {
+    let real = "! This takes a real number, and this one is complex: take its re, im or abs";
+    let ordered = "! Complex numbers have no order: compare their abs";
+    let listed = "! A list holds real numbers, and one of these is complex";
+    let unit = "! A complex number has no unit here: divide by the unit first, or name a line i";
+    all(&[
+        ("i < 2", ordered),
+        ("2i > 1", ordered),
+        ("median([1; i; 2])", listed),
+        ("median(1; i)", real),
+        ("max(1; i)", real),
+        ("[1; 2] * i", listed),
+        ("1..i", real),
+        ("(2 + 3i)!", real),
+        (
+            "round(1.5 + i)",
+            "! round takes a real number, and this one is complex",
+        ),
+        ("R := 5 Ω | R + 2i", unit),
+        ("R := 5 Ω | R i", unit),
+        ("sqrt(-4 V^2)", "! A negative number has no square root"),
+        ("asin(2)", "! asin takes a number from -1 to 1"),
+        ("i/0", "! Divides by 0"),
+        ("(1 + 2i)^1000", "! Too large to calculate"),
+        ("arg(0)", "! 0 has no angle: arg takes another number"),
+        (
+            "solve(x^2 < i; x)",
+            "! Complex numbers have no order: < and > take real ones",
+        ),
+        (
+            "solve(conj(x) = i; x)",
+            "! solve takes no abs, re, im, conj or arg of its letter when it may be complex",
+        ),
+        (
+            "S := solve(x^2 = -9; x) | S",
+            "! Some of its solutions are complex: take one of them, as S[1]",
+        ),
+        (
+            "D := derive(abs(x); x) | D(i)",
+            "! This function was worked out for a real number, and this one is complex",
+        ),
+        // What stood in for a root with no value still does
+        ("iferror(sqrt(-1); 0)", "0"),
+        ("iferror(abs(sqrt(-1)); 7)", "7"),
+        ("z := sqrt(-4) | iferror(z; 0)", "0"),
+    ]);
+}
+
+#[test]
+fn a_plot_leaves_a_gap_where_it_is_not_real() {
+    // Where each stretch starts and ends, as shares of the width
+    let ends = |text: &str| -> Vec<(f64, f64)> {
+        let Ok(Value::Plot(plot)) = outcome(&[text]) else {
+            panic!("{text}: {}", page(&[text]));
+        };
+        plot.curves
+            .iter()
+            .flatten()
+            .map(|part| (part[0].0, part[part.len() - 1].0))
+            .collect()
+    };
+    let near = |found: Vec<(f64, f64)>, wanted: &[(f64, f64)]| {
+        assert_eq!(found.len(), wanted.len(), "{found:?}");
+        for (own, want) in found.iter().zip(wanted) {
+            assert!(
+                (own.0 - want.0).abs() < 0.02 && (own.1 - want.1).abs() < 0.02,
+                "{own:?} for {want:?}"
+            );
+        }
+    };
+    near(ends("plot(sqrt(x); x = -4..4)"), &[(0.5, 1.0)]);
+    near(
+        ends("plot(sqrt(x^2 - 1); x = -3..3)"),
+        &[(0.0, 1.0 / 3.0), (2.0 / 3.0, 1.0)],
+    );
+    // √x √x is x where √x is real, and nothing elsewhere
+    near(ends("plot(sqrt(x) sqrt(x); x = -4..4)"), &[(0.5, 1.0)]);
+    near(ends("plot(abs(x + i); x = -4..4)"), &[(0.0, 1.0)]);
 }

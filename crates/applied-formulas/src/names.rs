@@ -244,12 +244,15 @@ impl Names {
                     return found;
                 }
 
-                if let Some(constant) = Const::named(name) {
+                // i is the root of -1 only where no line has that name, on any page
+                let constant = Const::named(name);
+
+                if let Some(constant) = constant.filter(|one| *one != Const::I) {
                     return Found::Const(constant);
                 }
 
                 self.one_of(self.named(name, &|_| true))
-                    .unwrap_or(Found::Nothing)
+                    .unwrap_or(constant.map_or(Found::Nothing, Found::Const))
             }
             [first, name] => {
                 let section = self.named(name, &|entry| {
@@ -479,7 +482,7 @@ fn bind_names(
         match names.find_typed(&parts, here) {
             Found::Line(id) => afar(id),
             Found::Several(all) => all.iter().all(|at| afar(names.entries[*at].id)),
-            Found::Const(_) => false,
+            Found::Const(constant) => constant == Const::I,
             Found::Nothing => names.group(&parts, here).is_none() && !TOTALS.contains(&name),
         }
     });

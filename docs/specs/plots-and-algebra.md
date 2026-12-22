@@ -672,3 +672,31 @@ Items 18 and 20, and Sort of item 37. The 3D is not in this piece.
 - **Checked** to a billionth (`src/hypothesis.rs`) against SciPy's two published chi-squared examples, and for the rest
   against values worked out apart from the engine with 50 digits. These agree with what R is known to print for Student's
   sleep data and Mendel's peas; R itself was not run.
+
+### Step 9: complex numbers
+
+- **A value of its own** (`src/complex.rs`): two decimals, then what it is exactly, found by the algebra
+  (`src/exact/complex.rs`) and kept only when it is near them. In the algebra `i` is the square root of -1, a power as
+  any other. `sqrt(-8)` shows `2i·√2 ≈ 2.828i`, `1/(1 + i)` shows `1/2 - i/2 ≈ 0.5 - 0.5i`; `i` is written before a root,
+  as `√2i` reads as the root of `2i`. A result that is real is a number, with its marks, its slider and its rest.
+- **`i` comes last:** a line named `i` on any page, or the letter of a sum, a list, a function or an equation, wins over
+  it. `solve(i^2 = 4)` and `derive(i^2)`, whose only letter is `i`, are still about that letter. A line named `re`, `im`,
+  `arg`, `conj`, `module`, `argument` or `conjugate` wins over the function: `Re(2 + 1)` multiplies a Reynolds number.
+- **`solve`** gives the complex solutions when an equation has no real one: `x = -i or x = i`, as it writes any two
+  solutions, and not `±i`. With at least one real solution the real ones are given alone, as before: `x^3 = 8` gives
+  `x = 2`. An equation that has `i` itself gives them all, real ones first. Only a polynomial, or a fraction of two, is
+  solved so; any other says "No real solution". Each solution is put back in the equation, and one whose letter is under
+  `abs`, `re`, `im`, `conj` or `arg` is not taken for a polynomial. Beyond the fourth degree, or when the exact form is
+  long, the solutions are decimals. Several equations with `i` are solved when they are of the first degree; without `i`
+  they give real solutions only, and say "No real solution" where they said "No solution", unless they are of the first
+  degree. One solution is read as `S[1]`; the whole is no list.
+- **Refused in words:** an order (`<`, `>`), a list, a range's end, a rounding, a chosen unit, a complex number with one
+  that has a unit, `asin`, `acos` and `atan` of a complex number (and `asin(2)`, as before), a limit, a series and an
+  integral between two ends of a formula with `i`. The root of a negative number with a unit is refused as before.
+- **What stood in for an error still does:** `iferror(sqrt(-1), 0)` is 0. A plot has a gap where a root or a logarithm in
+  it is not real, even when the whole would be (`√x √x`).
+- **In a formula the letters are real numbers:** `simplify(abs(x + i))` is `√(x² + 1)`. A function the algebra worked out
+  so, as the derivative of `|x|`, refuses a complex number.
+- **Checked against the engine before this step** on 12 000 formulas made at random without `i`: every number, test, list
+  and solution is the same. The eight answers written otherwise had the root or the logarithm of a negative number left
+  in them (`ln(-74)` is now `ln(74) + iπ`).

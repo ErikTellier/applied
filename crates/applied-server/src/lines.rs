@@ -1053,6 +1053,18 @@ impl Engine {
                         ));
                     }
                     Worth::Law(_) | Worth::Tested(_) | Worth::Pairs(_) => {}
+                    // Read and drawn as a number is, with what it is exactly beside its figures
+                    Worth::Complex(own) => {
+                        if let Some(exact) = &own.known {
+                            let exact = applied_formulas::algebra::exact_text(exact);
+                            let read = applied_formulas::algebra::pretty(&exact);
+
+                            if read != shown.number {
+                                value["exact"] = json!(read);
+                                value["typed"] = json!(exact);
+                            }
+                        }
+                    }
                     // An answer is drawn as a formula is, the lines it holds by their names
                     Worth::Exact(answer) => {
                         let pieces =
