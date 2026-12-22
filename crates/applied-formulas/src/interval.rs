@@ -572,7 +572,15 @@ impl<'a> Intervals<'a> {
             | Func::Pdf
             | Func::Cdf
             | Func::Inverse
-            | Func::Sample => {
+            | Func::Sample
+            | Func::Sort
+            | Func::Reverse
+            | Func::Unique
+            | Func::Filter
+            | Func::Map
+            | Func::CumSum
+            | Func::Diff
+            | Func::Zip => {
                 return Err(Lost);
             }
             Func::Round | Func::Floor | Func::Ceil if args.len() > 1 => return Err(Lost),

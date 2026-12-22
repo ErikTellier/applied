@@ -287,7 +287,10 @@ pub fn only_written(text: &str, names: &Names, place: &Place) -> bool {
 
     // "isprime(n), n = 0..49" is a test over a range, whose letter it says
     // Nor are the signs the algebra calculates: d/dx, ∫, lim (docs/specs/plots-and-algebra.md, item 33)
-    if !matches!(&read, Ok(formula) if formula.over.is_some() || formula.holds_algebra())
+    // Nor is the arrow of the function filter and map are given: filter(Times, t -> t < 12 s)
+    if !matches!(&read, Ok(formula) if formula.over.is_some()
+        || formula.holds_algebra()
+        || formula.holds_given_function())
         && layout::has_no_value(text, names, place)
     {
         return true;
@@ -394,6 +397,8 @@ mod tests {
             "2 < 3 and 3 < 4 < 5",
             "x + 0 = 1 or x + 0 = 2",
             "a = b\n= c",
+            // Something that goes somewhere, no function given
+            "x -> 0 and 1/x -> infinity",
         ] {
             assert!(only_written(text, &names(), &nowhere()), "{text}");
         }
@@ -411,6 +416,10 @@ mod tests {
             // Calculated since the algebra
             "int_0^1 x dx",
             "∫ x^2 dx",
+            // A function given to another
+            "filter([1; 2; 3]; t -> t < 3)",
+            "2 * sum(map([1; 2]; x -> x^2))[1]",
+            "zip(filter([1; 2; 3] s; t -> t < 3 s); [1; 2])",
         ] {
             assert!(!only_written(text, &names(), &nowhere()), "{text}");
         }

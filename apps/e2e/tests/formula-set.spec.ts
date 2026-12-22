@@ -429,6 +429,17 @@ test('a list and a function offer their next steps, each a block beside, joined 
   await expect.poll(async () => (await given(id)()).at(-1)).toBe('[0, 2, 4, … 6 values]');
 });
 
+test('a list is sorted by its next step', async ({ page }) => {
+  const id = await openOwn(page);
+  await box(page, await at(page, -160, -60));
+  await start(page);
+  await page.keyboard.type('[3; 1; 2]');
+  await page.keyboard.press('Enter');
+  const steps = page.getByRole('toolbar', { name: 'Next steps' });
+  await steps.getByRole('button', { name: 'Sort' }).click();
+  await expect.poll(given(id)).toEqual(['[3, 1, 2]', '[1, 2, 3]']);
+});
+
 test('a rectangle that plots shows its curve, and is given back by one undo', async ({ page }) => {
   await openOwn(page);
   const middle = await at(page, -160, -60);

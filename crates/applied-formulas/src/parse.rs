@@ -144,6 +144,14 @@ pub enum Func {
     Inverse,
     /// sample(law, 100), its values following from its line, or from a seed: sample(law, 100, 2).
     Sample,
+    Sort,
+    Reverse,
+    Unique,
+    Filter,
+    Map,
+    CumSum,
+    Diff,
+    Zip,
     /// The algebra (algebra.rs): derive(x^2, x). The letter it is about is a Ref::Local, a Lambda for where a limit
     /// goes, x -> 0, or an equation, x = 0..1.
     Simplify,
@@ -230,6 +238,14 @@ const FUNCS: &[(&str, Func, usize, usize)] = &[
     ("cdf", Func::Cdf, 1, 2),
     ("inverse", Func::Inverse, 2, 2),
     ("sample", Func::Sample, 2, 3),
+    ("sort", Func::Sort, 1, 1),
+    ("reverse", Func::Reverse, 1, 1),
+    ("unique", Func::Unique, 1, 1),
+    ("filter", Func::Filter, 2, 2),
+    ("map", Func::Map, 2, 2),
+    ("cumsum", Func::CumSum, 1, 1),
+    ("diff", Func::Diff, 1, 1),
+    ("zip", Func::Zip, 2, 2),
     ("simplify", Func::Simplify, 1, 6),
     ("expand", Func::Expand, 1, 6),
     ("factor", Func::Factor, 1, 6),
@@ -311,6 +327,27 @@ impl Func {
                 | Func::Student
                 | Func::ChiSquared
         )
+    }
+
+    /// Whether it orders, chooses or changes the values of a list.
+    pub fn orders(self) -> bool {
+        matches!(
+            self,
+            Func::Sort
+                | Func::Reverse
+                | Func::Unique
+                | Func::Filter
+                | Func::Map
+                | Func::CumSum
+                | Func::Diff
+                | Func::Zip
+        )
+    }
+
+    /// Whether a line of its name wins over it, "sort(2 + 1)" being that line multiplied: a function that came after
+    /// pages were written changes nothing of them.
+    pub(crate) fn gives_way(self) -> bool {
+        self.orders() || self == Func::R2
     }
 
     /// Whether it gives a curve fitted to a cloud, a function.
@@ -499,7 +536,7 @@ impl Formula {
 
         // vec(q) = …, hat(x) = …: a sign written, no function (paper.rs, sign_word)
         if open != end
-            || Func::named(&name).is_some()
+            || Func::named(&name).is_some_and(|func| func == Func::R2 || !func.gives_way())
             || matches!(
                 name.as_str(),
                 "vec" | "hat" | "dot" | "grad" | "div" | "curl"
@@ -717,6 +754,11 @@ impl Formula {
     /// Purpose: in an algebra function, a letter that no line gives stays one: solve(x^2 = a, x) (item 27)
     pub(crate) fn keep_letters(&mut self, free: &dyn Fn(&str) -> bool) {
         keep_letters(&mut self.root, false, free);
+    }
+
+    /// Whether filter or map is given a function written there, "t -> t < 12": its arrow is no sign only written.
+    pub fn holds_given_function(&self) -> bool {
+        holds_given_function(&self.root)
     }
 
     /// Whether a part of it is an algebra function's.
@@ -1078,6 +1120,27 @@ fn keep_letters(node: &mut Node, inside: bool, free: &dyn Fn(&str) -> bool) {
             keep_letters(&mut range.from, inside, free);
             keep_letters(&mut range.to, inside, free);
         }
+    }
+}
+
+fn holds_given_function(node: &Node) -> bool {
+    match node {
+        Node::Call(func, args) => {
+            (matches!(func, Func::Filter | Func::Map)
+                && matches!(args.get(1), Some(Node::Lambda { .. })))
+                || args.iter().any(holds_given_function)
+        }
+        Node::Neg(inner) | Node::Not(inner) => holds_given_function(inner),
+        Node::Binary(_, left, right) | Node::Index(left, right) => {
+            holds_given_function(left) || holds_given_function(right)
+        }
+        Node::List { items, .. } => items.iter().any(holds_given_function),
+        Node::Build { body, over, .. } => holds_given_function(body) || holds_given_function(over),
+        Node::Sum { body, .. } => holds_given_function(body),
+        Node::Apply(callee, args) => {
+            holds_given_function(callee) || args.iter().any(holds_given_function)
+        }
+        _ => false,
     }
 }
 
@@ -2029,7 +2092,9 @@ impl Reader<'_> {
         let outer = self.own.len();
 
         // "int(2x; x = 0..1)": the letters it is about are no units in it
-        if matches!(what, Called::Func(func) if func.is_algebra() || func == Func::Floor) {
+        if matches!(what, Called::Func(func) if func.is_algebra() || func == Func::Floor)
+            || (what == Called::Func(Func::Diff) && !matches!(self.peek().0, Token::Sign('[')))
+        {
             self.own.extend(self.letters_about());
         }
 
@@ -2150,6 +2215,12 @@ impl Reader<'_> {
             return Ok(Node::Call(Func::Polar, parts));
         }
 
+        // diff(Times) is a list's differences; diff(x^2; x) is the derivative it always was
+        let what = match what {
+            Called::Func(Func::Diff) if !self.differs(&args) => Called::Func(Func::Derive),
+            what => what,
+        };
+
         let func = match (what, range, args.pop()) {
             (_, Some(range), Some(body)) => {
                 return Ok(Node::Sum {
@@ -2213,6 +2284,38 @@ impl Reader<'_> {
         } else {
             Ok(made)
         }
+    }
+
+    // Whether what diff is given may be a list: one made there, or names that all have a line and are no function's. A
+    // letter nobody has made is one to derive by
+    fn differs(&self, args: &[Node]) -> bool {
+        let [arg] = args else {
+            return false;
+        };
+        let Some(typing) = self.typed else {
+            return true;
+        };
+
+        match arg {
+            Node::List { .. } | Node::Build { .. } | Node::Span { .. } => return true,
+            Node::Call(func, _) if func.orders() || matches!(func, Func::Sample | Func::Values) => {
+                return true;
+            }
+            Node::Ref(Ref::Name(parts)) if typing.names.is_function(parts, typing.here) => {
+                return false;
+            }
+            Node::Call(func, _) if func.is_algebra() => return false,
+            Node::Lambda { .. } | Node::Prime(..) => return false,
+            _ => {}
+        }
+
+        let mut known = true;
+        each_ref(&mut arg.clone(), &mut |reference| {
+            if let Ref::Name(parts) = reference {
+                known &= typing.names.knows(parts, typing.here);
+            }
+        });
+        known
     }
 
     // What a scatter is fitted with: "fit = linear", "fit = poly(3)"
