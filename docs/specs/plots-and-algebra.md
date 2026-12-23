@@ -784,3 +784,7 @@ Items 18 and 20, and Sort of item 37. The 3D is not in this piece.
 - **A plot just made, double clicked before the server answers,** is entered once it is answered (item 14), where its formula
   opened again. Escape, a press elsewhere or another object selected meanwhile forgets it. The same holds while the code
   that draws it is fetched.
+- **The box a next step makes is seen whole** (item 37). A drawing has its 320 × 220 from the start: its place, its arrow and
+  the view are chosen for that size, where the view was moved for the small box it was until the answer. The view moves by
+  what is missing and keeps its zoom; again after the answer when the result made the box larger, unless the person moved
+  the view meanwhile.

@@ -4662,6 +4662,33 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
     return refs;
   };
+  // The view as it was left on a block made beside another
+  let besideView: View | undefined;
+  // A brick seen whole, with its handles and what stands under it: the view moves by what is missing, and keeps its zoom.
+  // One larger than the board's window is seen from its top left corner
+  const seeWhole = (key: string): void => {
+    const fields = editor.fieldsOf(editor.keyNow(key));
+
+    if (!fields) {
+      return;
+    }
+
+    const { width, height } = renderer.viewport;
+    const corner = boardToScreen(view, renderer.viewport, fields);
+    const missing = (from: number, size: number, room: number): number =>
+      (from < 0
+        ? from - SELECTION_MARGIN_PX
+        : Math.min(
+            Math.max(from + size * view.scale + BESIDE_ROOM - room, 0),
+            Math.max(from - SELECTION_MARGIN_PX, 0),
+          )) / view.scale;
+    const dx = missing(corner.x, fields.width, width);
+    const dy = missing(corner.y, fields.height, height);
+
+    if (dx !== 0 || dy !== 0) {
+      setView({ ...view, centerX: view.centerX + dx, centerY: view.centerY + dy });
+    }
+  };
   const blocks = new BlockDesk({
     page: () => page.id,
     fieldsOf: (key) => editor.fieldsOf(editor.keyNow(key)),
@@ -4737,7 +4764,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       selection.selectOnly([ref]);
       return ref;
     },
-    beside: (key) => {
+    beside: (key, least = { width: 0, height: 0 }) => {
       const from = editor.keyNow(key);
       const fields = editor.fieldsOf(from);
 
@@ -4745,14 +4772,24 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         return undefined;
       }
 
-      const place = renderer.quickPlaceOf(from, fields, SIDE_E, { x: 0, y: 0, side: 0 });
+      const width = Math.max(fields.width, least.width);
+      const height = Math.max(fields.height, least.height);
+      // Its place is looked for as a copy's, from a box of its own size at the same right side
+      const box = {
+        ...fields,
+        x: fields.x + fields.width - width,
+        y: fields.y + (fields.height - height) / 2,
+        width,
+        height,
+      };
       const { changes, brick } = quickConnectChanges(
         from,
         fields,
         SIDE_E,
-        place,
+        renderer.quickPlaceOf(from, box, SIDE_E, { x: 0, y: 0, side: 0 }),
         nextRef,
         arrowCreation.route,
+        box,
       );
 
       try {
@@ -4763,21 +4800,19 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
 
       selection.selectOnly([brick]);
-      // Seen whole: the view moves by what is missing, and keeps its zoom
-      const { width, height } = renderer.viewport;
-      const corner = boardToScreen(view, renderer.viewport, place);
-      const missing = (from: number, size: number, room: number): number =>
-        Math.max(from + size * view.scale + BESIDE_ROOM - room, 0) / view.scale;
-      const dx = missing(corner.x, fields.width, width);
-      const dy = missing(corner.y, fields.height, height);
-
-      if (dx > 0 || dy > 0) {
-        setView({ ...view, centerX: view.centerX + dx, centerY: view.centerY + dy });
-      }
-
+      seeWhole(brick);
+      besideView = view;
       // The button pressed goes with the selection: the keys are the board's again
       focusBoard();
       return brick;
+    },
+    reveal: (key) => {
+      // Not when the person moved the view, or went on elsewhere
+      const now = blocks.selected();
+
+      if (view === besideView && now !== undefined && editor.keyNow(now) === editor.keyNow(key)) {
+        seeWhole(key);
+      }
     },
     drawBoxes: (point, places) => {
       const at = screenToBoard(view, renderer.viewport, point);

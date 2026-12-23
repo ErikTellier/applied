@@ -249,6 +249,7 @@ function fakeEngine(): BoardEngine {
       labelOf: () => undefined,
       label: vi.fn(),
       beside: () => undefined,
+      reveal: vi.fn(),
       draw: () => undefined,
       drawAt: () => undefined,
       drawBoxes: () => undefined,

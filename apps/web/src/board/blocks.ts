@@ -94,7 +94,8 @@ export interface Among {
  * key as it is known now; a brick shown otherwise than it is saved, and kept drawn so (hold, release); the
  * history, and whether its last step drew a brick; a brick deleted, or given a text; the bricks whose arrows
  * arrive at one, and those in view; an arrow's label, and
- * one shown; a box as a brick made at its right with an arrow to it, selected, one step; a box drawn at a point of the board's element, selected; the brick under a point of the window;
+ * one shown; a box as a brick made at its right with an arrow to it, selected, one step, of at least the sides given, and seen
+ * whole again once it has the size of its result; a box drawn at a point of the board's element, selected; the brick under a point of the window;
  * the bricks selected; a line shown, wherever it is; a line no block here shows changed; a message shown;
  * the open text closed, one opened; boxes drawn at places from a point of the window, erased and drawn
  * again, outside of the history, which the caller keeps; the variables page the constants go to, made when
@@ -120,7 +121,8 @@ export interface BlocksHost {
   inView: () => readonly string[];
   labelOf: (key: string) => string | undefined;
   label: (key: string, text: string, seq?: number) => void;
-  beside: (key: string) => string | undefined;
+  beside: (key: string, least?: { width: number; height: number }) => string | undefined;
+  reveal: (key: string) => void;
   draw: (point: { x: number; y: number }) => string | undefined;
   drawBoxes: (
     point: { x: number; y: number },

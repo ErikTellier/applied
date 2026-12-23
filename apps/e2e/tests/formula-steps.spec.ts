@@ -1,9 +1,11 @@
 // What a person does right after a formula (docs/specs/plots-and-algebra.md, items 14 and 37): a double click on a plot
-// just made goes inside it however late the server's answer is. Each test has a page of its own, deleted after it.
+// just made goes inside it however late the server's answer is, and the box a next step
+// makes is seen whole. Each test has a page of its own, deleted after it.
 import type { Page } from '@playwright/test';
 import { expect, test } from '../support/test.js';
 import { E2E } from '../servers.js';
 import { boardFrame, savedChanges } from '../support/board-view.js';
+import { readStats } from '../support/stats.js';
 
 const FIELD = { name: 'Value or formula' };
 
@@ -91,3 +93,51 @@ test('a double click waiting for a plot is forgotten when something else is done
   await expect(page.getByRole('application', { name: /^Plot/u })).toBeHidden();
   await expect(page.getByRole('combobox', FIELD)).toBeHidden();
 });
+
+for (const [step, formula] of [
+  ['Histogram', '[12.1; 11.8; 12.6; 13; 12.2; 11.8; 14.9]'],
+  ['Plot', 'x -> x^2 - 4'],
+] as const) {
+  test(`the box of ${step} is seen whole, at the same zoom`, async ({ page }) => {
+    const frame = await boardFrame(page);
+    const place = { left: frame.width - 260, top: frame.height - 260, width: 200, height: 70 };
+    await make(page, formula, place);
+    const before = await readStats(page);
+    await page
+      .getByRole('toolbar', { name: 'Next steps' })
+      .getByRole('button', { name: step })
+      .click();
+    // The box selected, as it is on the screen
+    const shown = () =>
+      page.evaluate(() => {
+        const { __board, __selection } = window as unknown as {
+          __board: {
+            fieldsOf: (key: string) => Record<'x' | 'y' | 'width' | 'height', number> & {
+              text: string;
+            };
+          };
+          __selection: { selected: ReadonlySet<string> };
+        };
+        const [key = ''] = __selection.selected;
+        return __board.fieldsOf(key);
+      });
+    await expect.poll(async () => (await shown()).text).not.toBe('');
+    await expect.poll(async () => (await shown()).height).toBeGreaterThanOrEqual(220);
+
+    const missing = async (): Promise<number> => {
+      const box = await shown();
+      const { centerX, centerY, scale } = await readStats(page);
+      const left = (box.x - centerX) * scale + frame.width / 2;
+      const top = (box.y - centerY) * scale + frame.height / 2;
+      return Math.max(
+        -left,
+        -top,
+        left + box.width * scale - frame.width,
+        // Over the dock at the board's foot
+        top + box.height * scale - (frame.height - 76),
+      );
+    };
+    await expect.poll(missing).toBeLessThanOrEqual(0);
+    expect((await readStats(page)).scale).toBe(before.scale);
+  });
+}

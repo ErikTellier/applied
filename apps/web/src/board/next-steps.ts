@@ -3,6 +3,7 @@
 import type { Variable } from '../api/variables.js';
 import { linkOf } from './block-pointing.js';
 import type { BlockDesk } from './blocks.js';
+import { draws } from './plot-code.js';
 
 /** A step offered: what its button says, what it does, and its formula from what stands for the first block. */
 export interface NextStep {
@@ -12,6 +13,10 @@ export interface NextStep {
   /** What the block itself is given instead of another one made beside it. */
   own?: string;
 }
+
+// The least sides the server gives a block that becomes a plot (blocks.rs, PLOT_SIDES): its box is made of them at once,
+// so that its place and the view are chosen for what will be seen
+const PLOT_SIDES = { width: 320, height: 220 };
 
 // A function is derived this many times at most (the engine's own limit)
 const MOST_DERIVED = 4;
@@ -167,7 +172,7 @@ export function nextSteps(
  *
  * Args:    desk: the blocks' desk; key: the block's whose result goes on; step: the one pressed; names: those a formula
  *          may read on this page (namesOn)
- * Purpose: a block at its right that calculates it, joined by an arrow and selected, or the block's own formula
+ * Purpose: a block at its right that calculates it, joined by an arrow, selected and seen whole, or the block's own formula
  *          changed: one step of the history
  */
 export function takeStep(
@@ -182,11 +187,18 @@ export function takeStep(
   }
 
   const read = linkOf(desk, key, names);
-  const made = read === undefined ? undefined : desk.host.beside(key);
 
-  if (read !== undefined && made !== undefined) {
-    void desk.set([
-      { key: made, change: { input: step.formula(read), was: { text: '', rich: false } } },
-    ]);
+  if (read === undefined) {
+    return;
+  }
+
+  const input = step.formula(read);
+  const made = desk.host.beside(key, draws(input) ? PLOT_SIDES : undefined);
+
+  if (made !== undefined) {
+    void desk.set([{ key: made, change: { input, was: { text: '', rich: false } } }]).then(() => {
+      // Its result may have made it larger
+      desk.host.reveal(made);
+    });
   }
 }
