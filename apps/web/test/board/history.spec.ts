@@ -356,6 +356,32 @@ describe('History, per page', () => {
     expect(editor.bricks.get('#1')?.x).toBe(0);
   });
 
+  it('looks for the fields a step changed once, however often it is undone and redone', () => {
+    // Held down, Ctrl+Z reads its step at every frame: comparing every field of 1 000 bricks took a millisecond
+    let reads = 0;
+    const before = Object.defineProperty(brick({ fill: 1 }), 'dashed', {
+      enumerable: true,
+      get: () => {
+        reads += 1;
+        return false;
+      },
+    });
+    const { editor, history, ref } = setUp({ '#1': before });
+    history.apply([{ op: 'update', id: 1, fields: { fill: 2 } }]);
+    editor.apply(history.undo(ref)?.changes ?? []);
+    const once = reads;
+
+    for (let turn = 0; turn < 3; turn++) {
+      expect(history.redo(ref)?.changes).toEqual([{ op: 'update', id: 1, fields: { fill: 2 } }]);
+      editor.bricks.set('#1', brick({ fill: 2, x: turn }));
+      // A field of another page's, moved meanwhile, is left as it is
+      expect(history.undo(ref)?.changes).toEqual([{ op: 'update', id: 1, fields: { fill: 1 } }]);
+      editor.bricks.set('#1', brick({ fill: 1, x: turn }));
+    }
+
+    expect(reads).toBe(once);
+  });
+
   it('undoes and redoes a step done elsewhere by its own means, with no change to apply', () => {
     const { history, ref } = setUp({});
     const done: string[] = [];

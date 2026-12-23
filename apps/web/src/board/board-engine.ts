@@ -733,7 +733,13 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
   // The inspector shown for the bricks selected with the Selection tool (for the arrows when no
   // brick is), hidden while they move
+  // Whether an undo is being applied: it selects its bricks next, which refreshes the inspector
+  let reverting = false;
   const refreshInspector = (): void => {
+    if (reverting) {
+      return;
+    }
+
     // The Pencil's card shows its settings while it is on (docs/specs/pencil.md)
     if (shell.get().tool === 'pencil') {
       inspector.set({
@@ -3546,6 +3552,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     // refuse it (docs/specs/lock.md)
     const allowed = reverted.changes.filter((change) => !lockedOut(change));
 
+    // The inspector is read once for both the change and the selection: reading 1 000 bricks for each took a
+    // millisecond more of the frame
+    reverting = true;
+
     try {
       if (allowed.length > 0) {
         editor.apply(allowed);
@@ -3553,6 +3563,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     } catch {
       // Refused (out of the board's extent): nothing changed
       return;
+    } finally {
+      reverting = false;
     }
 
     selection.selectOnly(
