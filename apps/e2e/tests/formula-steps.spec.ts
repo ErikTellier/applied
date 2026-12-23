@@ -1,6 +1,6 @@
 // What a person does right after a formula (docs/specs/plots-and-algebra.md, items 14 and 37): a double click on a plot
 // just made goes inside it however late the server's answer is, and the box a next step
-// makes is seen whole. Each test has a page of its own, deleted after it.
+// makes is seen whole, and Solve answers for an equation made only written, or says why not. Each test has a page of its own, deleted after it.
 import type { Page } from '@playwright/test';
 import { expect, test } from '../support/test.js';
 import { E2E } from '../servers.js';
@@ -141,3 +141,32 @@ for (const [step, formula] of [
     expect((await readStats(page)).scale).toBe(before.scale);
   });
 }
+
+test('Solve answers for an equation made only written, or says why not', async ({ page }) => {
+  const inspector = page.getByRole('complementary', { name: 'Inspector' });
+  const solve = page
+    .getByRole('toolbar', { name: 'Next steps' })
+    .getByRole('button', { name: 'Solve' });
+  await make(page, 'z^2 - 5 z + 6 = 0');
+  await savedChanges(page);
+  const written = inspector.getByRole('switch', { name: 'Only written' });
+
+  if ((await written.getAttribute('aria-checked')) !== 'true') {
+    const more = inspector.getByRole('button', { name: 'More' });
+
+    if ((await more.getAttribute('aria-expanded')) !== 'true') {
+      await more.click();
+    }
+
+    await written.click();
+  }
+
+  await expect(written).toBeChecked();
+  await solve.click();
+  await expect(inspector.getByText('z = 2 or z = 3')).toBeVisible();
+
+  // One with a sign that has no value
+  await make(page, 'vec(q) = -K grad(h)', { left: 700, top: 120, width: 320, height: 90 });
+  await solve.click();
+  await expect(inspector.getByText('vec is not a function')).toBeVisible();
+});

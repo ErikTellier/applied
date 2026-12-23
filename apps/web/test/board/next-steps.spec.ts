@@ -1,7 +1,8 @@
 // The steps a result offers (docs/specs/plots-and-algebra.md, item 37): by its kind, and only what is calculated.
 import { describe, expect, it } from 'vitest';
 import type { LineResult } from '../../src/api/lines.js';
-import { drawnAgain, nextSteps } from '../../src/board/next-steps.js';
+import type { BlockDesk } from '../../src/board/blocks.js';
+import { drawnAgain, nextSteps, takeStep } from '../../src/board/next-steps.js';
 
 const formulas = (result: Partial<LineResult>): string[] =>
   nextSteps({ result: { text: '', ...result } }).map(({ formula }) => formula('A'));
@@ -74,6 +75,29 @@ describe('nextSteps', () => {
     const [solve] = nextSteps({ formula: '= x^2 + x = 3', result: { text: '', written: true } });
     expect(solve).toMatchObject({ label: 'Solve', own: '= solve(x^2 + x = 3)' });
     expect(nextSteps({ formula: '= a = b = c', result: { text: '', written: true } })).toEqual([]);
+    expect(formulas({ written: true })).toEqual([]);
+  });
+
+  it('solves no range between brackets, but what has brackets on both sides', () => {
+    const labels = (formula: string) =>
+      nextSteps({ formula, result: { text: '', written: true } }).map(({ label }) => label);
+    expect(labels('= product(k; k = 1..5)')).toEqual([]);
+    expect(labels('= f(g(x)) = h(x)')).toEqual(['Solve']);
+  });
+
+  it('calculates from then on an equation somebody made only written, and gives the board its keys', () => {
+    const set = vi.fn(() => Promise.resolve(true));
+    const close = vi.fn();
+    const desk = { set, host: { close } } as unknown as BlockDesk;
+
+    for (const step of nextSteps({ formula: '= x = 3', result: { text: '', written: true } })) {
+      takeStep(desk, 'a', step, new Map());
+    }
+
+    expect(set).toHaveBeenCalledWith([
+      { key: 'a', change: { input: '= solve(x = 3)', written: false } },
+    ]);
+    expect(close).toHaveBeenCalledOnce();
   });
 
   it('offers nothing under a number, a fault, or no result', () => {

@@ -18,6 +18,12 @@ export interface NextStep {
 // so that its place and the view are chosen for what will be seen
 const PLOT_SIDES = { width: 320, height: 220 };
 
+// Whether a formula says something of its two sides, and not only in brackets: product(k; k = 1..5) is no equation
+function compares(formula: string): boolean {
+  const left = formula.replace(/\([^()]*\)/gu, '');
+  return left === formula ? /[=<>≤≥]/u.test(left) : compares(left);
+}
+
 // A function is derived this many times at most (the engine's own limit)
 const MOST_DERIVED = 4;
 
@@ -146,7 +152,11 @@ export function nextSteps(
   // An equation whose letters nobody has made is only written: it may be solved, in its own block
   const equation = written === true ? line?.formula?.replace(/^\s*=\s*/u, '').trim() : undefined;
 
-  if (equation !== undefined && /^[^=<>≤≥≠]+(?:[=<>≤≥]|[<>]=)[^=<>≤≥≠]+$/u.test(equation)) {
+  if (
+    equation !== undefined &&
+    /^[^=<>≤≥≠]+(?:[=<>≤≥]|[<>]=)[^=<>≤≥≠]+$/u.test(equation) &&
+    compares(equation)
+  ) {
     const own = `= solve(${equation})`;
     return [{ label: 'Solve', note: 'What its letter is worth', formula: () => own, own }];
   }
@@ -182,7 +192,11 @@ export function takeStep(
   names: ReadonlyMap<string, Variable>,
 ): void {
   if (step.own !== undefined) {
-    void desk.set([{ key, change: { input: step.own } }]);
+    // An equation somebody made only written, or with a sign that has no value, is to be calculated from now on: it
+    // answers, or says why not
+    void desk.set([{ key, change: { input: step.own, written: false } }]);
+    // The button pressed goes with the step: the keys are the board's again
+    desk.host.close();
     return;
   }
 

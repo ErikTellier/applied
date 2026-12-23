@@ -788,3 +788,6 @@ Items 18 and 20, and Sort of item 37. The 3D is not in this piece.
   the view are chosen for that size, where the view was moved for the small box it was until the answer. The view moves by
   what is missing and keeps its zoom; again after the answer when the result made the box larger, unless the person moved
   the view meanwhile.
+- **Solve always answers** (item 37). An equation with a sign that has no value stayed only written once solved, and showed
+  nothing: Solve now asks for its result, so it is solved or says why not, "vec is not a function". It is no longer offered
+  under `product(k; k = 1..5)`, whose only equality is a range. The board has its keys back after it, which it had not.
