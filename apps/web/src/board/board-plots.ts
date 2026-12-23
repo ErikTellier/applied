@@ -153,6 +153,11 @@ export class BoardPlots {
   private frame = 0;
   private count = 0;
 
+  /** What it draws with, to be made ahead (board-programs.ts). */
+  get programs(): GlProgram[] {
+    return [(this.program ??= this.compile())];
+  }
+
   /**
    * update
    *

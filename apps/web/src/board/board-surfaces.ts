@@ -366,6 +366,11 @@ export class BoardSurfaces {
     gl.runners.contextChange.add(this);
   }
 
+  /** What it draws with, to be made ahead (board-programs.ts). */
+  get programs(): GlProgram[] {
+    return [this.program, flatProgram(), surfaceProgram()];
+  }
+
   /** The context lost and given back: PixiJS sends the buffers again, the pictures are to be made again. */
   contextChange(): void {
     for (const drawn of this.drawn.values()) {
@@ -684,6 +689,12 @@ export class BoardSurfaces {
   }
 }
 
+// PixiJS keeps one for the same sources
+const flatProgram = (): GlProgram =>
+  GlProgram.from({ vertex: FLAT_VERTEX, fragment: FLAT_FRAGMENT });
+const surfaceProgram = (): GlProgram =>
+  GlProgram.from({ vertex: SURFACE_VERTEX, fragment: SURFACE_FRAGMENT });
+
 // Four numbers written in a uniform, with no array made for them
 function four(into: Float32Array, a: number, b: number, c: number, d: number): void {
   into[0] = a;
@@ -721,7 +732,7 @@ function newStudio(flat: Float32Array<ArrayBuffer>): Studio {
       },
     }),
     shader: new Shader({
-      glProgram: GlProgram.from({ vertex: FLAT_VERTEX, fragment: FLAT_FRAGMENT }),
+      glProgram: flatProgram(),
       resources: { flatRoom: room },
     }),
     state: newState(),
@@ -745,7 +756,7 @@ function newPart(root: Container): Studio['parts'][number] {
   const mesh = new Mesh<Geometry, Shader>({
     geometry: new Geometry(),
     shader: new Shader({
-      glProgram: GlProgram.from({ vertex: SURFACE_VERTEX, fragment: SURFACE_FRAGMENT }),
+      glProgram: surfaceProgram(),
       resources: { surface: uniforms },
     }),
     state: newState(),

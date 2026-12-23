@@ -290,6 +290,11 @@ export class BoardImages {
     this.layer.addChild(this.flatMesh, this.fills.layer);
   }
 
+  /** What it draws the pictures with, to be made ahead (board-programs.ts). */
+  get programs(): GlProgram[] {
+    return [this.flatProgram, this.texturedProgram];
+  }
+
   /**
    * update
    *

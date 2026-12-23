@@ -47,7 +47,7 @@ describe('Programs', () => {
     const programs = new Programs();
     const { gl, finish, links } = context(true);
     const onReady = vi.fn();
-    programs.attach(gl, onReady);
+    programs.attach(gl, onReady, vi.fn());
 
     expect(programs.ready(PROGRAM)).toBe(false);
     vi.advanceTimersByTime(200);
@@ -64,7 +64,7 @@ describe('Programs', () => {
   it('lets every program draw where the browser cannot tell', () => {
     const programs = new Programs();
     const { gl, links } = context(false);
-    programs.attach(gl, vi.fn());
+    programs.attach(gl, vi.fn(), vi.fn());
 
     expect(programs.ready(PROGRAM)).toBe(true);
     expect(links()).toBe(0);
@@ -74,12 +74,69 @@ describe('Programs', () => {
     const programs = new Programs();
     const { gl, finish } = context(true);
     const onReady = vi.fn();
-    programs.attach(gl, onReady);
+    programs.attach(gl, onReady, vi.fn());
     programs.ready(PROGRAM);
     programs.detach();
     finish();
     vi.advanceTimersByTime(200);
 
     expect(onReady).not.toHaveBeenCalled();
+  });
+
+  it("makes PixiJS's own of each in a task of its own, and lets them draw together", () => {
+    const programs = new Programs();
+    const { gl, finish } = context(true);
+    const onReady = vi.fn();
+    const make = vi.fn();
+    const other = { ...PROGRAM };
+    programs.attach(gl, onReady, make);
+    programs.opened();
+    programs.prepare([PROGRAM, other]);
+    finish();
+    vi.advanceTimersToNextTimer();
+    expect(make).not.toHaveBeenCalled();
+
+    vi.advanceTimersToNextTimer();
+    expect(make.mock.calls).toEqual([[PROGRAM]]);
+    // Not before the other: a page that draws with both would show in pieces
+    expect(programs.ready(PROGRAM)).toBe(false);
+    expect(onReady).not.toHaveBeenCalled();
+
+    vi.advanceTimersToNextTimer();
+    expect(make.mock.calls).toEqual([[PROGRAM], [other]]);
+    expect(programs.ready(PROGRAM) && programs.ready(other)).toBe(true);
+    expect(onReady).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets each draw as soon as it is done while the board opens, and makes them after', () => {
+    const programs = new Programs();
+    const { gl, finish } = context(true);
+    const onReady = vi.fn();
+    const make = vi.fn();
+    programs.attach(gl, onReady, make);
+    programs.prepare([PROGRAM]);
+    finish();
+    vi.runAllTimers();
+    expect(programs.ready(PROGRAM)).toBe(true);
+    expect(onReady).toHaveBeenCalledTimes(1);
+    expect(make).not.toHaveBeenCalled();
+
+    programs.opened();
+    vi.runAllTimers();
+    expect(make.mock.calls).toEqual([[PROGRAM]]);
+  });
+
+  it('makes nothing for a board that is gone', () => {
+    const programs = new Programs();
+    const { gl, finish } = context(true);
+    const make = vi.fn();
+    programs.attach(gl, vi.fn(), make);
+    programs.opened();
+    programs.prepare([PROGRAM]);
+    finish();
+    vi.advanceTimersToNextTimer();
+    programs.detach();
+    vi.runAllTimers();
+    expect(make).not.toHaveBeenCalled();
   });
 });

@@ -20,12 +20,13 @@ import type { BrickFields } from '@applied/contracts/change';
 import { BOARD_BACKGROUND, CHUNK_SIZE } from '@applied/contracts/chunk';
 import {
   Container,
+  Mesh,
   RenderTexture,
   Sprite,
   Texture,
   WebGLRenderer,
   type Geometry,
-  type Mesh,
+  type GlProgram,
   type Shader,
 } from 'pixi.js';
 // PixiJS builds its uniforms' and shaders' upload code with `new Function`, which the page's
@@ -135,8 +136,8 @@ import { FrameGate } from './frame-gate.js';
 /** How often an open page asks for the board's description again, in ms. */
 const SYNC_EVERY_MS = 2_000;
 
-// How long after the board's start the programs of the bricks with a style are compiled, in ms
-const WARM_STYLES_MS = 1_500;
+// How long after the board's start the programs it has not drawn with yet are made, in ms
+const WARM_PROGRAMS_MS = 1_000;
 
 /**
  * The User Timing marks the renderer leaves, once each, for the benchmark: at the frame where every
@@ -311,7 +312,7 @@ export class BoardRenderer {
   private effectsAsked = false;
   // Whether the frame blurs what lies behind some boxes
   private blurred = false;
-  private stylesTimer: number | undefined;
+  private programsTimer: number | undefined;
   private readonly effectLayers = { bodies: new Container(), shadows: new Container() };
   private readonly effectsWaiting = new Map<
     string,
@@ -775,7 +776,7 @@ export class BoardRenderer {
     this.uploads.destroy();
     this.stage.destroy({ children: true, texture: true, textureSource: true });
     this.portals.destroy();
-    window.clearTimeout(this.stylesTimer);
+    window.clearTimeout(this.programsTimer);
     boardPrograms.detach();
     this.gl.destroy({ removeView: true });
   }
@@ -783,21 +784,29 @@ export class BoardRenderer {
   // PixiJS initialised: the canvas in the host, its size followed, the first frame asked for
   private start(): void {
     this.warmShaders();
-    boardPrograms.attach(this.gl.gl, () => {
-      this.requestFrame();
-    });
-    // Compiled once the board is open, so that a brick given its first style does not leave the screen
-    // while they are
-    this.stylesTimer = window.setTimeout(() => {
-      for (const program of [
+    boardPrograms.attach(
+      this.gl.gl,
+      () => {
+        this.requestFrame();
+      },
+      (glProgram) => {
+        // Not bound: what is bound goes with a draw
+        this.gl.shader._getProgramData(glProgram);
+      },
+    );
+    // Made once the board is open, so that a brick given its first style does not leave the screen while they
+    // are, nor a page opened wait for the first of its pictures or its icons
+    this.programsTimer = window.setTimeout(() => {
+      boardPrograms.opened();
+      boardPrograms.prepare([
         styledProgram(true),
         styledProgram(false),
         pictureFillProgram(true),
         pictureFillProgram(false),
-      ]) {
-        boardPrograms.ready(program);
-      }
-    }, WARM_STYLES_MS);
+        ...this.images.programs,
+        ...[this.grid?.mesh, this.icons.layer, this.overlay.layer].flatMap(programsIn),
+      ]);
+    }, WARM_PROGRAMS_MS);
     this.host.appendChild(this.gl.canvas);
     this.squareLayer.sortableChildren = true;
     // What hides what is under it of the styled bricks, before every brick (board-styled.ts)
@@ -825,6 +834,7 @@ export class BoardRenderer {
       if (code && !this.abort.signal.aborted) {
         this.plots = new code.BoardPlots();
         this.plotLayer.addChild(this.plots.layer);
+        boardPrograms.prepare(this.plots.programs);
         this.requestFrame();
       }
     });
@@ -836,6 +846,7 @@ export class BoardRenderer {
           this.requestFrame();
         });
         this.plotLayer.addChild(this.surfaces.layer);
+        boardPrograms.prepare(this.surfaces.programs);
         this.requestFrame();
       }
     });
@@ -2488,4 +2499,10 @@ const NO_RECTS: readonly Rect[] = [];
  */
 export function boundsOf(board: BoardDescription): Rect | undefined {
   return board.count > 0 ? board.bounds : undefined;
+}
+
+// The programs a part of the stage draws with, drawn yet or not
+function programsIn(part: Container | undefined): GlProgram[] {
+  const own = part instanceof Mesh ? (part as Mesh).shader?.glProgram : undefined;
+  return [...(own ? [own] : []), ...(part?.children.flatMap(programsIn) ?? [])];
 }
