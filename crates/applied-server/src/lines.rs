@@ -1161,14 +1161,17 @@ impl Engine {
 
                         match &quantity.known {
                             Some(applied_formulas::Known::Exactly(exact, asked)) => {
-                                let exact = applied_formulas::algebra::exact_text(exact);
-                                let read = applied_formulas::algebra::pretty(&exact);
+                                // One too long to write has its figures alone
+                                if let Some(exact) = applied_formulas::algebra::exact_text(exact) {
+                                    let read = applied_formulas::algebra::pretty(&exact);
 
-                                // 0.5 and 3 are exact already; a fraction asked of the algebra is told as one
-                                if read != shown.number && (*asked || quantity.value.fract() != 0.0)
-                                {
-                                    value["exact"] = json!(read);
-                                    value["typed"] = json!(exact);
+                                    // 0.5 and 3 are exact already; a fraction asked of the algebra is told as one
+                                    if read != shown.number
+                                        && (*asked || quantity.value.fract() != 0.0)
+                                    {
+                                        value["exact"] = json!(read);
+                                        value["typed"] = json!(exact);
+                                    }
                                 }
                             }
                             Some(applied_formulas::Known::Calculated) => {
@@ -1218,8 +1221,11 @@ impl Engine {
                     Worth::Law(_) | Worth::Tested(_) | Worth::Pairs(_) => {}
                     // Read and drawn as a number is, with what it is exactly beside its figures
                     Worth::Complex(own) => {
-                        if let Some(exact) = &own.known {
-                            let exact = applied_formulas::algebra::exact_text(exact);
+                        if let Some(exact) = own
+                            .known
+                            .as_ref()
+                            .and_then(|exact| applied_formulas::algebra::exact_text(exact))
+                        {
                             let read = applied_formulas::algebra::pretty(&exact);
 
                             if read != shown.number {
