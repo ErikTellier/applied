@@ -68,6 +68,7 @@ const ROUTES: Record<string, Record<string, string>> = {
     'DELETE /v1/pages/{id}': 'page_delete',
     'PATCH /v1/pages/{id}': 'page_update',
     'GET /v1/pages/{id}/database': 'database_get',
+    'GET /v1/pages/{id}/arrangement': 'arrangement_get',
     'GET /v1/pages/{id}/layers': 'layer_rows',
     'GET /v1/pages/{id}/layers/{what}': 'layer_facts',
     'GET /v1/project': 'project',
