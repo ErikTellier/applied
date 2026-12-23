@@ -2220,7 +2220,12 @@ pub fn set_sections(connection: &Connection, body: &Value) -> Result<Vec<i64>, D
                     .ok_or_else(|| fault("title: not a text"))?
                     .trim();
 
-                if title.chars().count() > 80 || title.contains('/') {
+                // A section given back whole, its page beside its id, is titled as it was: a name of before,
+                // "Tokens/Brand/Main", made one whose title no one could type
+                let back = entry.get("id").is_some_and(Value::is_number)
+                    && entry.get("page").is_some_and(Value::is_number);
+
+                if title.chars().count() > 80 || (!back && title.contains('/')) {
                     return Err(fault("title: up to 80 characters, without \"/\""));
                 }
 

@@ -953,3 +953,96 @@ fn lines_put_in_another_order_by_another_program_are_read_again() {
         assert_eq!(all().await, json!([2.0, 1.0]));
     });
 }
+
+// A name of before, "Tokens/Brand/Main", made a section titled "Tokens/Brand", which no title typed can be: it was
+// refused when an undo gave it back, and the page's deletion could not be undone
+#[test]
+fn a_section_titled_with_a_slash_is_given_back_as_it_was() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let page = variables_page(&app, "Tokens").await;
+        let outside = board.connect();
+        let section =
+            applied_server::lines::section_for(&outside, page, "Tokens/Brand").expect("a section");
+        set(
+            &app,
+            json!({ "variables": [{ "section": section, "line": "Main", "input": "1 mm" }] }),
+        )
+        .await;
+
+        let whole = saved(&board, page);
+        assert_eq!(whole, pairs(&[("Tokens/Brand/Main", "Tokens/Brand")]));
+
+        // The page deleted, then given back
+        let taken = send_json(&app, "DELETE", &format!("/v1/pages/{page}"), &json!({})).await;
+        assert_eq!(taken.status, StatusCode::OK);
+        let back = send_json(&app, "POST", "/v1/pages", &taken.json()).await;
+        assert_eq!(back.status, StatusCode::OK, "{:?}", back.json());
+        assert_eq!(saved(&board, page), whole);
+
+        // The section renamed, then the undo, which says the whole of what it was
+        let listed = set(&app, json!({})).await;
+        let before = listed["sections"]
+            .as_array()
+            .expect("the sections")
+            .iter()
+            .find(|section| section["title"] == "Tokens/Brand")
+            .expect("the section")
+            .clone();
+        set(
+            &app,
+            json!({ "sections": [{ "id": before["id"], "title": "Colours" }] }),
+        )
+        .await;
+        set(&app, json!({ "sections": [before] })).await;
+        assert_eq!(saved(&board, page), whole);
+    });
+}
+
+#[test]
+fn a_name_says_one_section_at_most() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let page = variables_page(&app, "Tokens").await;
+        let made = set(
+            &app,
+            json!({ "variables": [{ "home": page, "name": "Brand/Main", "input": "1 mm" }] }),
+        )
+        .await;
+
+        for change in [
+            json!({ "home": page, "name": "Brand/Button/Main", "input": "1 mm" }),
+            json!({ "id": made["created"][0], "name": "Brand/Button/Main" }),
+        ] {
+            let answer = send_json(
+                &app,
+                "POST",
+                "/v1/variables",
+                &json!({ "variables": [change] }),
+            )
+            .await;
+            assert_eq!(answer.status, StatusCode::BAD_REQUEST);
+            assert!(
+                answer.json()["message"]
+                    .as_str()
+                    .is_some_and(|message| message.contains("one section")),
+                "{:?}",
+                answer.json()
+            );
+        }
+
+        // A title typed keeps its rule
+        let section = made["variables"][0]["section"].clone();
+        let answer = send_json(
+            &app,
+            "POST",
+            "/v1/variables",
+            &json!({ "sections": [{ "id": section, "title": "Brand/Button" }] }),
+        )
+        .await;
+        assert_eq!(answer.status, StatusCode::BAD_REQUEST);
+        assert_eq!(saved(&board, page), pairs(&[("Brand/Main", "Brand")]));
+    });
+}
