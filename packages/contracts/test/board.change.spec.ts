@@ -81,6 +81,8 @@ describe('parseChanges', () => {
 
   it('refuses an unknown field or operation, a missing field, a bad id', () => {
     expect(refused([{ op: 'update', id: 1, fields: { colour: 1 } }])).toBe('0.fields.colour');
+    // A name every object has is no field either
+    expect(refused([{ op: 'update', id: 1, fields: { toString: 1 } }])).toBe('0.fields.toString');
     expect(refused([{ op: 'update', id: 1, fields: {} }])).toBe('0.fields');
     expect(refused([{ op: 'move', id: 1 }])).toBe('0.op');
     expect(refused([{ op: 'create', ref: 'a', brick: { ...brick, text: undefined } }])).toBe(

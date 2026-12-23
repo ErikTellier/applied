@@ -759,14 +759,17 @@ export function parseFields(value: unknown, path: string, all: boolean): Partial
   }
 
   for (const key of Object.keys(value)) {
-    if (!(key in FIELDS)) {
+    if (!Object.hasOwn(FIELDS, key)) {
       throw new ChangeError(`${path}.${key}`, 'unknown field');
     }
   }
 
   const fields: Partial<Record<keyof BrickFields, unknown>> = {};
 
-  for (const name of FIELD_NAMES) {
+  // An update gives a few fields of the 45, and an undo of 1 000 bricks reads 1 000 updates in a frame
+  const names = all ? FIELD_NAMES : (Object.keys(value) as (keyof BrickFields)[]);
+
+  for (const name of names) {
     if (value[name] === undefined) {
       // A create without a shape makes a rectangle, as every brick was before ellipses
       if (all && name === 'shape') {

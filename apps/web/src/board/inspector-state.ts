@@ -423,7 +423,9 @@ export function inspectorStateOf(
     align: common(bricks.map((brick) => brick.align)),
     shape: common(bricks.map((brick) => brick.shape)),
     form: common(bricks.map(formOf)),
-    boxes: bricks.every((brick) => formOf({ ...brick, look: NO_LOOK }) >= 0),
+    boxes: bricks.every(
+      ({ shape, width, height }) => formOf({ shape, width, height, look: NO_LOOK }) >= 0,
+    ),
     notes: bricks.some((brick) => brick.shape === SHAPE_NOTE),
     texts: bricks.every((brick) => brick.shape === SHAPE_TEXT),
     frames: bricks.every((brick) => brick.shape === SHAPE_FRAME),
@@ -440,7 +442,12 @@ export function inspectorStateOf(
     layout: bricks.every((brick) => brick.shape === SHAPE_FRAME && (brick.inside ?? 0) === 0)
       ? common(bricks.map((brick) => brick.layout ?? 0))
       : 0,
-    layoutMore: common(bricks.map((brick) => formatMore(frameMore(parseMore(brick.layoutMore))))),
+    layoutMore: common(
+      // Most have none: nothing to read then
+      bricks.map(({ layoutMore }) =>
+        layoutMore ? formatMore(frameMore(parseMore(layoutMore))) : '',
+      ),
+    ),
     styleMore: common(bricks.map((brick) => brick.styleMore ?? '')),
     looks: lookStateOf(bricks),
     portal: bricks.length === 1 && bricks[0]?.shape === SHAPE_CARD ? (bricks[0].inside ?? 0) : 0,
