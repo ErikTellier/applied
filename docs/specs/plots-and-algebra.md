@@ -72,8 +72,8 @@ previews and stay fluid among a million bricks.
    `[k^2, k = 1..10]`, as the ranges of `formulas.md` (item 10) are. A list has one unit for all its items;
    `[1 m, 2 s]` is refused in words. **What follows a list is read by the rule of a single number**
    (`formulas-for-people.md`, items 21 and 27; decided on 2026-12-23): `[100; 200] N` is in newtons as `100 N` is, even when
-   a line is named N, and to multiply by that line is written `[100; 200] * N`. A list may hold tests (`[true, false]`), not lists of lists (matrices are
-   item 54).
+   a line is named N, and to multiply by that line is written `[100; 200] * N`; `[1; 2] m/s`, `[10; 20] °C`
+   and `[10; 20] %` are read too. A list may hold tests (`[true, false]`), not lists of lists (matrices are item 54).
 3. **Operations go item by item:** `Times * 2`, `Load / Area`, `sin(Angles)`. Two lists of different
    lengths say so: "Load has 12 values and Area 11". `Times[1]` is the first item, `Times[-1]` the last,
    `Times[2..4]` a slice. Counting starts at 1, as on paper and in Excel.

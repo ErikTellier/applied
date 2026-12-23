@@ -17,7 +17,7 @@ pub use crate::lex::Cmp;
 use crate::lex::{Token, is_prime_sign, is_unseen, primes_at, token};
 use crate::plot::Marked;
 use crate::typed::{Called, Typing};
-use crate::unit::{Held, UnitFault, read_at, under_at};
+use crate::unit::{Held, Unit, UnitFault, read_at, under_at};
 
 // How deep signs may be put one in another (a minus of a minus…), past the brackets' own limit
 const MAX_NESTING: usize = 256;
@@ -1372,7 +1372,7 @@ impl Reader<'_> {
         }
     }
 
-    /// Passes the number where it stands, its unit or its percent sign with it.
+    /// Passes the number, or the list, where it stands, its unit or its percent sign with it.
     pub(crate) fn one_number(&mut self) -> Result<(), Fault> {
         self.atom().map(|_| ())
     }
@@ -1922,29 +1922,18 @@ impl Reader<'_> {
             });
         }
 
-        // [12.1, 11.8] s: the unit is told from a name as after one number (docs/specs/plots-and-algebra.md, item 2)
+        // [12.1, 11.8] s: the rule is that of one number (docs/specs/plots-and-algebra.md, item 2), but that values
+        // which have their unit take no other, and what follows them multiplies
         let end = self.at;
-        let is_name = match token(self.chars, end) {
-            (Token::Word(word), _, _) => {
-                is_keyword(&word)
-                    || self.is_step(&word)
-                    || self.own.contains(&word)
-                    || self.typed.is_some_and(|typed| {
-                        (self.unit_is_letter(open, end) || items.iter().any(has_unit))
-                            && typed.names.knows(&[word], typed.here)
-                    })
-            }
-            _ => true,
-        };
-        let unit = if is_name {
+        let multiplies = items.iter().any(has_unit)
+            && matches!((token(self.chars, end).0, self.typed), (Token::Word(word), Some(typed))
+                if typed.names.knows(std::slice::from_ref(&word), typed.here));
+        let unit = if multiplies {
             None
         } else {
-            match read_at(self.chars, end, false) {
-                Ok(Some((unit, after))) => {
-                    self.at = after;
-                    Some(Arc::new(unit))
-                }
-                _ => None,
+            match self.unit_after(open, end)? {
+                (_, true) => Unit::read("%")?.map(Arc::new),
+                (unit, _) => unit,
             }
         };
 
@@ -2008,6 +1997,17 @@ impl Reader<'_> {
 
     // A number, then its unit or its percent sign
     fn number(&mut self, value: f64, start: usize, end: usize) -> Result<Node, Fault> {
+        let (unit, percent) = self.unit_after(start, end)?;
+        Ok(Node::Number {
+            value,
+            unit,
+            percent,
+        })
+    }
+
+    // What follows a number or a list, from `start` to `end`, where the reader stands: its unit, or whether it is
+    // in per cent
+    fn unit_after(&mut self, start: usize, end: usize) -> Result<(Option<Held>, bool), Fault> {
         let no_unit = matches!(token(self.chars, end).0, Token::Word(ref word)
             if self.is_step(word) || self.own.contains(word));
         let unit = if no_unit || (self.typed.is_some() && self.unit_is_letter(start, end)) {
@@ -2036,19 +2036,11 @@ impl Reader<'_> {
         match unit {
             // "3 x": no unit, so a name it multiplies
             Err(ref fault) if self.typed.is_some() && self.unit_is_name(end, fault) => {
-                Ok(Node::Number {
-                    value,
-                    unit: None,
-                    percent: false,
-                })
+                Ok((None, false))
             }
             Ok(Some((unit, after))) => {
                 self.at = after;
-                Ok(Node::Number {
-                    value,
-                    unit: Some(Arc::new(unit)),
-                    percent: false,
-                })
+                Ok((Some(Arc::new(unit)), false))
             }
             Ok(None) => {
                 let percent = matches!(self.peek(), (Token::Percent, _, _));
@@ -2057,11 +2049,7 @@ impl Reader<'_> {
                     self.bump();
                 }
 
-                Ok(Node::Number {
-                    value,
-                    unit: None,
-                    percent,
-                })
+                Ok((None, percent))
             }
             Err(UnitFault::Unknown {
                 word,

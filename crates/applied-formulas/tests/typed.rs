@@ -298,6 +298,30 @@ fn a_list_takes_the_unit_a_number_would() {
 }
 
 #[test]
+fn every_unit_of_a_number_is_one_after_a_list() {
+    for unit in [
+        "m/s", "km/h", "/min", "m/s^2", "kg/m³", "°C", "°", "%", "mm", "kN·m", "Ω", "per s",
+    ] {
+        let number = back(&format!("2 {unit}"));
+        let list = back(&format!("[1; 2] {unit}"));
+        assert!(!number.starts_with('!'), "2 {unit}: {number}");
+        assert_eq!(list, number.replacen('2', "[1, 2]", 1), "{unit}");
+        // Written back, it is read again the same
+        assert_eq!(back(&list), list, "{unit}");
+        let kept = bind_typed(&list, &names(), &here(), false).map(|read| read.stored());
+        let kept = kept.expect("read");
+        assert_eq!(Formula::read(&kept).map(|read| read.stored()), Ok(kept));
+    }
+
+    assert_eq!(worth("[1; 2] m/s * 3 s"), "[3, 6] m");
+    assert_eq!(worth("[36; 72] km/h + 0 m/s"), worth("[36 km/h; 72 km/h] + 0 m/s"));
+    assert_eq!(worth("[10; 20] % * 50"), "[5, 10]");
+    assert_eq!(worth("[10; 20] %"), worth("[10 %; 20 %]"));
+    assert_eq!(worth("[20; 25] °C"), worth("[20 °C; 25 °C]"));
+    assert_eq!(back("[1; 2] N foo"), back("2 N foo").replacen("2 N", "[1, 2] N", 1));
+}
+
+#[test]
 fn a_piece_stands_for_its_line() {
     let twelve = piece(16, "12");
     let stored = |text: &str| {

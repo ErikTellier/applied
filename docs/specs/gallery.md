@@ -158,4 +158,4 @@ Approved by the user on 2026-12-20 ("Oui, construis"), and its look once they ha
 - **Seeded in 7.1, 7.4 and 10.8 s** (development build, a busy PC; 14.8 to 25 s in the same runs before), so near the 6.5 s of before the new pages: it had gone to 15.5 s, each
   formula written calculating every plot and surface again (`formulas.md`, "What a write says again"). About 4 s are the
   photos'. The pages are drawn in the tree's order but the first folder's, last: they show prefabs the others make.
-- In Flight log, the winds carry their unit each, as `[1; 2] m/s` is not read.
+- In Flight log, the winds carry their unit each, as `[1; 2] m/s` was not read; it is since the same day.

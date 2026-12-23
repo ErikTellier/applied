@@ -1657,6 +1657,10 @@ impl<'f> Run<'_, 'f> {
             match self.node(item)? {
                 Value::Number(quantity) => {
                     let quantity = match unit {
+                        // As 10 % is: a tenth, not a value shown in per cent
+                        Some(unit) if quantity.is_bare() && unit.is_percent() => {
+                            Quantity::plain(quantity.value * unit.factor)
+                        }
                         Some(unit) if quantity.is_bare() => {
                             self.let_go(Quantity::of(quantity.value, unit))
                         }

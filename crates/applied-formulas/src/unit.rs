@@ -313,6 +313,11 @@ impl Unit {
         text
     }
 
+    /// Whether it is per cent.
+    pub(crate) fn is_percent(&self) -> bool {
+        matches!(self.parts.as_slice(), [(symbol, 2)] if symbol == "%")
+    }
+
     /// typed_text
     ///
     /// Returns: the unit as a person types it after a number and typed.rs reads it: "m/s", "/min"; one that
