@@ -40,6 +40,7 @@ pub mod prefab_routes;
 pub mod prefabs;
 pub mod project;
 pub mod raster;
+pub mod readers;
 pub mod rebake;
 pub mod seed;
 pub mod session_routes;

@@ -39,6 +39,7 @@ use crate::notebook::{
     Outcome, create_page, create_section, delete_page, delete_section, update_page, update_section,
     write_order,
 };
+use crate::readers::Readers;
 use crate::session_routes::{record, session_routes};
 use crate::sessions::{LIMITS, Sessions};
 use crate::store::{
@@ -62,7 +63,8 @@ const IMMUTABLE: &str = "public, max-age=31536000, immutable";
 /// and what is kept in memory between requests.
 pub struct App {
     pub writer: Arc<Mutex<Connection>>,
-    pub(crate) reader: Mutex<Connection>,
+    /// The connections the routes read through, several at once.
+    pub reader: Readers,
     described: Mutex<Option<KnownBoard>>,
     // The project's lines calculated, and what they were calculated from (`App::engine`)
     lines: Mutex<Option<KeptLines>>,
@@ -94,9 +96,9 @@ pub struct App {
 
 // The project's lines calculated
 struct KeptLines {
-    // The file's version they were last known to be right at, as the reader counts them; none for lines a
-    // write just calculated
-    version: Option<i64>,
+    // The file's versions they are known to be right at, each as one of the readers counts them (its address:
+    // two connections count apart); none for lines a write just calculated
+    versions: Vec<(usize, i64)>,
     digest: u64,
     engine: Arc<crate::lines::Engine>,
 }
@@ -119,7 +121,7 @@ impl Drop for App {
 impl App {
     /// engine
     ///
-    /// Args:    connection: the reader, which writes nothing
+    /// Args:    connection: one of the readers, which write nothing
     /// Returns: the project's lines calculated, calculated again only when what they are read from changed
     /// Purpose: a slider dragged asks for a trial at each frame; a trial just after a save, or while the
     ///          board is written by others, waits for no calculation either
@@ -130,28 +132,30 @@ impl App {
         // Changed by every write of another connection; read first, so that a write while the lines
         // are read makes them read again
         let version: i64 = connection.query_row("PRAGMA data_version", [], |row| row.get(0))?;
+        let at = (std::ptr::from_ref(connection) as usize, version);
         let mut known = lock(&self.lines)?;
 
         if let Some(kept) = known.as_ref()
-            && kept.version == Some(version)
+            && kept.versions.contains(&at)
         {
             return Ok(kept.engine.clone());
         }
 
-        // One state of the file for both: the digest and the lines
-        let reading = connection.unchecked_transaction()?;
+        // One state of the file for both, the digest and the lines: the transaction it is in, or its own
+        let reading = crate::db::nested(connection)?;
         let digest = crate::lines::digest(&reading)?;
 
         if let Some(kept) = known.as_mut()
             && kept.digest == digest
         {
-            kept.version = Some(version);
+            kept.versions.retain(|(reader, _)| *reader != at.0);
+            kept.versions.push(at);
             return Ok(kept.engine.clone());
         }
 
         let engine = Arc::new(crate::lines::Engine::load(&reading)?);
         *known = Some(KeptLines {
-            version: Some(version),
+            versions: vec![at],
             digest,
             engine: engine.clone(),
         });
@@ -169,7 +173,7 @@ impl App {
         engine: crate::lines::Engine,
     ) -> Result<(), DbError> {
         *lock(&self.lines)? = Some(KeptLines {
-            version: None,
+            versions: Vec::new(),
             digest,
             engine: Arc::new(engine),
         });
@@ -249,7 +253,7 @@ impl App {
 
         Ok(Arc::new(App {
             writer,
-            reader: Mutex::new(open(path)?),
+            reader: Readers::open(path)?,
             described: Mutex::new(None),
             lines: Mutex::new(None),
             listed: Mutex::default(),

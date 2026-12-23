@@ -16,6 +16,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use rusqlite::Connection;
 
 use crate::db::DbError;
+use crate::readers::{Reader, Readers};
 
 /// The spans kept waiting to be written, at most: past it (a disk that does not answer), they are let go
 /// rather than fill the memory.
@@ -331,15 +332,15 @@ impl Drop for Mark {
 ///
 /// Usage:  a connection to the project's file, held: used as the connection; let go as it is dropped, which
 /// ends the step it was held for.
-pub struct Held<'a> {
+pub struct Held<G: DerefMut<Target = Connection>> {
     // Let go before the step ends: the fields are dropped in this order
-    guard: MutexGuard<'a, Connection>,
+    guard: G,
     step: Mark,
     // The rows the connection had written before
     before: u64,
 }
 
-impl Deref for Held<'_> {
+impl<G: DerefMut<Target = Connection>> Deref for Held<G> {
     type Target = Connection;
 
     fn deref(&self) -> &Connection {
@@ -347,13 +348,13 @@ impl Deref for Held<'_> {
     }
 }
 
-impl DerefMut for Held<'_> {
+impl<G: DerefMut<Target = Connection>> DerefMut for Held<G> {
     fn deref_mut(&mut self) -> &mut Connection {
         &mut self.guard
     }
 }
 
-impl Drop for Held<'_> {
+impl<G: DerefMut<Target = Connection>> Drop for Held<G> {
     fn drop(&mut self) {
         if self.step.0.is_none() {
             return;
@@ -374,25 +375,36 @@ impl Drop for Held<'_> {
 
 /// reading
 ///
-/// Args:    connection: the project's reader
-/// Returns: it, held: the wait for it and the time it is held are steps of the request (`db wait`, `db read`)
-pub fn reading(connection: &Mutex<Connection>) -> Result<Held<'_>, DbError> {
-    held(connection, "db read")
+/// Args:    readers: the project's
+/// Returns: one of them, held: the wait for it and the time it is held are steps of the request (`db wait`,
+///          `db read`)
+pub fn reading(readers: &Readers) -> Result<Held<Reader<'_>>, DbError> {
+    held(|| Ok(readers.take()), "db read")
 }
 
 /// writing
 ///
 /// Args:    connection: the project's writer
 /// Returns: as `reading`, the step named `db write`, with the rows written
-pub fn writing(connection: &Mutex<Connection>) -> Result<Held<'_>, DbError> {
-    held(connection, "db write")
+pub fn writing(
+    connection: &Mutex<Connection>,
+) -> Result<Held<MutexGuard<'_, Connection>>, DbError> {
+    held(
+        || {
+            connection
+                .lock()
+                .map_err(|_| DbError::from("A lock is poisoned."))
+        },
+        "db write",
+    )
 }
 
-fn held<'a>(connection: &'a Mutex<Connection>, name: &'static str) -> Result<Held<'a>, DbError> {
+fn held<G: DerefMut<Target = Connection>>(
+    take: impl FnOnce() -> Result<G, DbError>,
+    name: &'static str,
+) -> Result<Held<G>, DbError> {
     let wait = mark("db wait");
-    let guard = connection
-        .lock()
-        .map_err(|_| DbError::from("A lock is poisoned."))?;
+    let guard = take()?;
     drop(wait);
     let step = mark(name);
     let before = if step.0.is_some() {
