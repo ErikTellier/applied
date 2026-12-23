@@ -6,6 +6,13 @@ use applied_contracts::arrow::{ArrowEnd, ArrowFields, encode_arrows};
 use applied_contracts::brick::{Brick, Bricks};
 use applied_contracts::change::{BoardChange, BrickRef, parse_changes};
 use applied_contracts::chunk::{decode_chunk, encode_chunk};
+use applied_contracts::database::{
+    Column, Definition, Level, Table, holds_once, is_definition, linking_column, read_definition,
+    same_type,
+};
+use applied_contracts::database_layout::{
+    Placed, enum_size, relation_ends, table_size, text_width,
+};
 use applied_contracts::fold::fold;
 use applied_contracts::graph::{GraphLink, arrange_graph};
 use applied_contracts::layout::{
@@ -83,6 +90,161 @@ fn small(value: &Value) -> u8 {
 }
 
 #[test]
+fn reads_each_definition_and_sizes_its_block_as_recorded() {
+    let cases = &read("database")[0];
+    let list = |name: &str| cases[name].as_array().unwrap().iter();
+    let level_of = |case: &Value| Level::named(case["level"].as_str().unwrap()).unwrap();
+    let table_of = |case: &Value| match read_definition(case["definition"].as_str().unwrap()) {
+        Some(Definition::Table(table)) => table,
+        other => panic!("not a table: {other:?}"),
+    };
+
+    for case in list("definitions") {
+        let text = case["text"].as_str().unwrap();
+        assert_eq!(is_definition(text), case["valid"], "{text}");
+        assert_eq!(
+            read_definition(text).is_none(),
+            case["read"].is_null(),
+            "{text}"
+        );
+    }
+
+    for case in list("layouts") {
+        let table = table_of(case);
+        let size = table_size(&table, level_of(case), &ids_of(&case["linked"]));
+        let layout = &case["layout"];
+        assert_eq!(
+            f64::from(size.width),
+            number(&layout["width"]),
+            "{}",
+            table.name
+        );
+        assert_eq!(
+            f64::from(size.height),
+            number(&layout["height"]),
+            "{}",
+            table.name
+        );
+
+        let rows = layout["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), size.shown.len());
+
+        for (row, id) in rows.iter().zip(&size.shown) {
+            assert_eq!(row["column"], json!(id));
+            assert_eq!(
+                size.middle_of(*id),
+                number(&row["box"]["y"]) + number(&row["box"]["height"]) / 2.0
+            );
+        }
+    }
+
+    for case in list("enums") {
+        let Some(Definition::Enum(values)) = read_definition(case["definition"].as_str().unwrap())
+        else {
+            panic!("not an enum");
+        };
+        let (width, height) = enum_size(&values, level_of(case));
+        assert_eq!(f64::from(width), number(&case["layout"]["width"]));
+        assert_eq!(f64::from(height), number(&case["layout"]["height"]));
+    }
+
+    for case in list("drawn") {
+        let Some(Definition::Relation(relation)) =
+            read_definition(case["definition"].as_str().expect("a text"))
+        else {
+            panic!("not a relation: {case}");
+        };
+        let (from, to) = relation.drawn();
+        assert_eq!(json!([from, to]), case["pair"], "{case}");
+    }
+
+    for case in list("once") {
+        let columns: Vec<u32> = case["columns"]
+            .as_array()
+            .expect("columns")
+            .iter()
+            .map(|column| number(column) as u32)
+            .collect();
+        assert_eq!(
+            json!(holds_once(&table_of(case), &columns)),
+            case["once"],
+            "{case}"
+        );
+    }
+
+    for case in list("ends") {
+        let sized = |side: &Value| {
+            let column = number(&side["column"]) as u32;
+            (
+                table_size(&table_of(side), level_of(side), &[column]),
+                column,
+            )
+        };
+        let ((from, from_column), (to, to_column)) = (sized(&case["from"]), sized(&case["to"]));
+        let place = |side: &Value, size, column| Placed {
+            x: number(&side["x"]),
+            y: number(&side["y"]),
+            size,
+            column,
+        };
+        let (start, end) = relation_ends(
+            place(&case["from"], &from, from_column),
+            place(&case["to"], &to, to_column),
+        );
+
+        for (got, recorded) in [(start, &case["ends"]["start"]), (end, &case["ends"]["end"])] {
+            assert_eq!(
+                f64::from(got.side),
+                number(&recorded["side"]),
+                "{}",
+                case["name"]
+            );
+            assert_near(got.at, number(&recorded["at"]), "at");
+            assert_eq!(got.x, number(&recorded["x"]), "{}", case["name"]);
+            assert_eq!(got.y, number(&recorded["y"]), "{}", case["name"]);
+        }
+    }
+
+    for case in list("widths") {
+        let text = case["text"].as_str().unwrap();
+        assert_eq!(
+            f64::from(text_width(text, 13, false)),
+            number(&case["regular"]),
+            "{text}"
+        );
+        assert_eq!(
+            f64::from(text_width(text, 14, true)),
+            number(&case["bold"]),
+            "{text}"
+        );
+    }
+
+    for case in list("links") {
+        let text = |value: &Value| value.as_str().unwrap().to_owned();
+        let to = Table {
+            name: text(&case["table"]),
+            ..Table::default()
+        };
+        let key = Column {
+            kind: text(&case["type"]),
+            size: text(&case["size"]),
+            ..Column::default()
+        };
+        let taken: Vec<&str> = case["taken"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|name| name.as_str().unwrap())
+            .collect();
+        let made = linking_column(&to, &key, &taken);
+        assert_eq!(json!(made.name), case["column"]["name"]);
+        assert_eq!(json!(made.kind), case["column"]["type"]);
+        assert_eq!(made.size, key.size);
+        assert_eq!(json!(same_type(&key.kind, &made.kind)), case["same"]);
+    }
+}
+
+#[test]
 fn reads_each_look_past_the_columns_as_recorded() {
     for case in read("styles") {
         let text = case["text"].as_str().unwrap();
@@ -150,6 +312,7 @@ fn encodes_each_chunk_to_the_bytes_recorded() {
                 hidden: row["hidden"].as_u64().unwrap_or_default() as u8,
                 name: row["name"].as_str().unwrap_or_default().to_owned(),
                 style_more: row["styleMore"].as_str().unwrap_or_default().to_owned(),
+                definition: row["definition"].as_str().unwrap_or_default().to_owned(),
             });
         }
 
@@ -198,6 +361,8 @@ fn encodes_each_chunk_to_the_bytes_recorded() {
         assert_eq!(decoded.bricks.clip, bricks.clip, "{name}");
         assert_eq!(decoded.bricks.layout_more, bricks.layout_more, "{name}");
         assert_eq!(decoded.bricks.style_more, bricks.style_more, "{name}");
+        assert_eq!(decoded.bricks.definitions, bricks.definitions, "{name}");
+        assert_eq!(decoded.bricks.shape, bricks.shape, "{name}");
         assert_eq!(decoded.bricks.hidden, bricks.hidden, "{name}");
         assert_eq!(decoded.bricks.name, bricks.name, "{name}");
         assert_eq!(decoded.bricks.color, bricks.color, "{name}");
@@ -260,6 +425,7 @@ fn encodes_each_arrows_snapshot_to_the_bytes_recorded() {
                 order: arrow["order"].as_u64().map(|order| order as u32),
                 hidden: arrow["hidden"].as_bool().unwrap_or_default(),
                 name: arrow["name"].as_str().unwrap_or_default().to_owned(),
+                definition: arrow["definition"].as_str().unwrap_or_default().to_owned(),
             })
             .collect();
 
@@ -387,6 +553,9 @@ fn change_json(change: &BoardChange) -> Value {
             if !brick.style_more.is_empty() {
                 fields.insert("styleMore".into(), json!(brick.style_more));
             }
+            if !brick.definition.is_empty() {
+                fields.insert("definition".into(), json!(brick.definition));
+            }
             Value::Object(change)
         })
         .unwrap(),
@@ -445,6 +614,7 @@ fn change_json(change: &BoardChange) -> Value {
             put("hidden", fields.hidden.map(|v| json!(v)));
             put("name", fields.name.as_ref().map(|v| json!(v)));
             put("styleMore", fields.style_more.as_ref().map(|v| json!(v)));
+            put("definition", fields.definition.as_ref().map(|v| json!(v)));
 
             json!({ "op": "update", "id": id, "fields": patch })
         }
@@ -489,6 +659,9 @@ fn change_json(change: &BoardChange) -> Value {
             if !arrow.name.is_empty() {
                 fields.insert("name".into(), json!(arrow.name));
             }
+            if !arrow.definition.is_empty() {
+                fields.insert("definition".into(), json!(arrow.definition));
+            }
             Value::Object(change)
         })
         .unwrap(),
@@ -520,6 +693,7 @@ fn change_json(change: &BoardChange) -> Value {
             put("order", fields.order.map(|v| json!(v)));
             put("hidden", fields.hidden.map(|v| json!(v)));
             put("name", fields.name.as_ref().map(|v| json!(v)));
+            put("definition", fields.definition.as_ref().map(|v| json!(v)));
 
             json!({ "op": "update", "kind": "arrow", "id": id, "fields": patch })
         }

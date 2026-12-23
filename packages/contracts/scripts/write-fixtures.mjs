@@ -61,6 +61,14 @@ import { parseLines, richPlain, writeLines, writeRun } from '../dist/board.rich-
 import { encodeStroke } from '../dist/board.stroke.js';
 import { formatStyle, isStyleMore, parseStyle } from '../dist/board.style-more.js';
 import { parseTitle } from '../dist/board.title.js';
+import {
+  CUSTOMERS,
+  DATABASE_CASES,
+  GROUP,
+  ORDERS,
+  RELATION,
+  STATUS,
+} from './database-fixtures.mjs';
 import { FACES } from './faces.mjs';
 
 const FIXTURES = new URL('../fixtures/', import.meta.url);
@@ -373,6 +381,10 @@ export function chunkOf(name, cx, cy, rows) {
     bricks.name[i] = row.name ?? '';
     bricks.styleMore[i] = row.styleMore ?? '';
 
+    if (row.definition !== undefined) {
+      bricks.definitions.set(i, row.definition);
+    }
+
     bricks.text[i] = row.text;
     bricks.points[i] = Buffer.from(row.points, 'base64');
     bricks.groups[i] = row.groups;
@@ -541,6 +553,44 @@ const chunks = [
     true,
     true,
   ),
+  // The tables, the enums and the groups of a database page, among a note
+  // (docs/specs/database-diagram.md)
+  chunkOf(
+    'a database page',
+    0,
+    0,
+    [
+      { shape: 5, x: 40, y: 40, width: 900, height: 500, text: 'Sales', definition: GROUP },
+      { shape: 10, x: 80, y: 80, width: 236, height: 172, parent: 3, definition: CUSTOMERS },
+      { shape: 10, x: 480, y: 80, width: 260, height: 172, color: 4, definition: ORDERS },
+      { shape: 11, x: 480, y: 400, width: 190, height: 84, name: '', definition: STATUS },
+      { shape: 2, x: 1000, y: 80, width: 160, height: 160, text: 'To check', name: 'Note' },
+    ].map((row, i) => ({
+      id: 3 + i,
+      fill: 0,
+      color: 1,
+      border: 0,
+      dashed: 0,
+      textSize: 1,
+      align: 0,
+      handSized: 1,
+      order: (i + 1) * 1024,
+      angle: 0,
+      locked: 0,
+      image: '',
+      imageAverage: 0,
+      inside: 0,
+      insideScale: 1,
+      layout: 0,
+      look: 0,
+      borderWidth: 0,
+      textPx: 0,
+      text: '',
+      points: '',
+      groups: [],
+      ...row,
+    })),
+  ),
   // Chunks drawn at random, from a fixed seed so the file stays the same: Rust writes the same
   // bytes for each (docs/specs/faster-safer-development.md, item 7)
   ...(await fc.sample(chunkArbitrary(), { seed: 20_261_220, numRuns: 80 })).map(
@@ -552,7 +602,7 @@ const chunks = [
 const LABELS = ['', 'HTTPS', 'oui', `Requête${String.fromCharCode(10)}refusée`, '1..n 🙂'];
 
 // Arrows between free points and bricks, with and without bends, with and without a label
-function arrowsCase(name, count, seed, origin = 0) {
+function arrowsCase(name, count, seed, origin = 0, definition = '') {
   const next = random(seed);
   const point = () => origin + Math.round((next() - 0.5) * 200000 * 32) / 32;
   const end = () => ({
@@ -611,6 +661,10 @@ function arrowsCase(name, count, seed, origin = 0) {
     if (i % 8 === 3 || i % 8 === 6) {
       arrow.name = ['To the server', 'Réponse ✓'][(i >> 3) % 2];
     }
+
+    if (definition !== '' && i % 3 === 0) {
+      arrow.definition = definition;
+    }
   });
 
   // Free anchors (docs/specs/free-anchors.md): some starts on the arrow before, some free ends
@@ -633,6 +687,8 @@ const arrows = [
   arrowsCase('arrows of every kind', 40, 2),
   // In an inside's region (docs/specs/insides.md): the places exact past 2^30
   arrowsCase('arrows in an inside', 12, 3, 2 ** 30 + 2 ** 21),
+  // Relations of a database page among arrows (docs/specs/database-diagram.md)
+  arrowsCase('relations', 12, 4, 0, RELATION),
 ];
 
 const brick = {
@@ -665,6 +721,8 @@ const points = base64(
   }),
 );
 const stroke = { ...brick, shape: 6, fill: 0, border: 0, text: '', width: 1, points };
+const frame = { ...brick, shape: 5, width: 800, height: 600 };
+const block = { ...brick, shape: 10, fill: 0, border: 0, text: '', width: 236, height: 172 };
 const bodies = [
   {
     changes: [
@@ -1054,6 +1112,38 @@ const bodies = [
     ],
   },
   { changes: [{ op: 'update', kind: 'arrow', id: 3, fields: { name: null } }] },
+  // The tables, the enums, the groups and the relations of a database page
+  // (docs/specs/database-diagram.md)
+  {
+    changes: [
+      { op: 'create', ref: 'g', brick: { ...frame, text: 'Sales', definition: GROUP } },
+      { op: 'create', ref: 'f', brick: { ...frame, text: 'Sales', definition: '' } },
+      { op: 'create', ref: 't', brick: { ...block, parent: 'g', definition: CUSTOMERS } },
+      { op: 'create', ref: 'e', brick: { ...block, shape: 11, definition: STATUS } },
+      { op: 'update', id: 9, fields: { definition: ORDERS, width: 300 } },
+      { op: 'create', kind: 'arrow', ref: 'r', arrow: { ...arrow, definition: RELATION } },
+      { op: 'create', kind: 'arrow', ref: 's', arrow: { ...arrow, definition: '' } },
+      { op: 'update', kind: 'arrow', id: 3, fields: { definition: RELATION } },
+      { op: 'update', kind: 'arrow', id: 3, fields: { definition: '' } },
+    ],
+  },
+  ...[
+    { ...block },
+    { ...block, definition: STATUS },
+    { ...block, shape: 11, definition: CUSTOMERS },
+    { ...block, definition: CUSTOMERS, text: 'customers' },
+    { ...block, definition: CUSTOMERS, fill: 2 },
+    { ...block, definition: CUSTOMERS, name: 'customers' },
+    { ...block, definition: CUSTOMERS, angle: 0.25 },
+    { ...block, definition: RELATION },
+    { ...brick, definition: CUSTOMERS },
+    { ...brick, definition: GROUP },
+    { ...frame, definition: CUSTOMERS },
+    { ...block, shape: 12, definition: CUSTOMERS },
+  ].map((refused) => ({ changes: [{ op: 'create', ref: 't', brick: refused }] })),
+  update({ definition: 8 }),
+  update({ definition: 'customers' }),
+  { changes: [{ op: 'update', kind: 'arrow', id: 3, fields: { definition: CUSTOMERS } }] },
   { changes: [{ op: 'update', kind: 'arrow', id: 3, fields: { hidden: 'no' } }] },
   {
     changes: [
@@ -2421,6 +2511,7 @@ export const FIXTURE_CASES = {
   'rich-text': [...richTexts, ...unstable],
   faces: FACES,
   styles: styleCases,
+  database: DATABASE_CASES,
 };
 
 // Written when run as a script, not when the test reads the cases; formatted as the repository is,

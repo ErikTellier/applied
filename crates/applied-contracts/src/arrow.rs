@@ -37,6 +37,9 @@
 // their count (u32), their indexes (u32 each), their flags (u8 each: bit 0 hidden, bit 1 named),
 // zero to three bytes to a multiple of 4, then each name's length in bytes (u16) and its UTF-8, zero
 // to three bytes ending the snapshot on a multiple of 4. Version 12 and before are read with neither.
+// The same list holds a database page's relations (docs/specs/database-diagram.md): bit 2, the
+// definition after the name, its length on four bytes. A snapshot of a board without one holds what it
+// held before that bit, so the version did not change.
 
 use crate::brick::{FIRST_BOARD_COLOR, group_rule};
 
@@ -92,6 +95,8 @@ pub const ARROWS_VERSION_BEFORE_LAYERS: u32 = 12;
 // The flags of an arrow hidden, and of one with a name (version 13)
 const HIDDEN_ARROW: u8 = 1;
 const NAMED_ARROW: u8 = 2;
+// The flag of a relation, an arrow with a definition (docs/specs/database-diagram.md)
+const DEFINED_ARROW: u8 = 4;
 
 /// The version before the arrows' orders (docs/specs/layouts-without-limits.md, step 2): read with
 /// every arrow over the bricks.
@@ -197,6 +202,9 @@ pub struct ArrowFields<B = Option<u64>> {
     /// (docs/specs/layers-and-modes.md).
     pub hidden: bool,
     pub name: String,
+    /// A relation's definition (database.rs, docs/specs/database-diagram.md), empty for an arrow that
+    /// is none.
+    pub definition: String,
 }
 
 /// ArrowsError
@@ -258,7 +266,9 @@ pub fn encode_arrows(ids: &[u64], arrows: &[ArrowFields]) -> Result<Vec<u8>, Arr
     // The arrows hidden or named, after the orders (version 13)
     let layers_at = orders_at + 4 + ordered.len() * 8;
     let listed: Vec<usize> = (0..count)
-        .filter(|&i| arrows[i].hidden || !arrows[i].name.is_empty())
+        .filter(|&i| {
+            arrows[i].hidden || !arrows[i].name.is_empty() || !arrows[i].definition.is_empty()
+        })
         .collect();
     let names_at = layers_end(layers_at, listed.len());
     let names: usize = listed
@@ -266,6 +276,13 @@ pub fn encode_arrows(ids: &[u64], arrows: &[ArrowFields]) -> Result<Vec<u8>, Arr
         .map(|&i| arrows[i].name.len())
         .filter(|&length| length > 0)
         .map(|length| 2 + length)
+        .chain(
+            listed
+                .iter()
+                .map(|&i| arrows[i].definition.len())
+                .filter(|&length| length > 0)
+                .map(|length| 4 + length),
+        )
         .sum();
     let mut out = vec![0u8; (names_at + names).div_ceil(4) * 4];
     out[layers_at..layers_at + 4].copy_from_slice(&(listed.len() as u32).to_le_bytes());
@@ -274,14 +291,26 @@ pub fn encode_arrows(ids: &[u64], arrows: &[ArrowFields]) -> Result<Vec<u8>, Arr
     for (k, &i) in listed.iter().enumerate() {
         let index_at = layers_at + 4 + k * 4;
         let name = arrows[i].name.as_bytes();
+        let definition = arrows[i].definition.as_bytes();
         out[index_at..index_at + 4].copy_from_slice(&(i as u32).to_le_bytes());
         out[layers_at + 4 + listed.len() * 4 + k] = if arrows[i].hidden { HIDDEN_ARROW } else { 0 }
-            | if name.is_empty() { 0 } else { NAMED_ARROW };
+            | if name.is_empty() { 0 } else { NAMED_ARROW }
+            | if definition.is_empty() {
+                0
+            } else {
+                DEFINED_ARROW
+            };
 
         if !name.is_empty() {
             out[name_at..name_at + 2].copy_from_slice(&(name.len() as u16).to_le_bytes());
             out[name_at + 2..name_at + 2 + name.len()].copy_from_slice(name);
             name_at += 2 + name.len();
+        }
+
+        if !definition.is_empty() {
+            out[name_at..name_at + 4].copy_from_slice(&(definition.len() as u32).to_le_bytes());
+            out[name_at + 4..name_at + 4 + definition.len()].copy_from_slice(definition);
+            name_at += 4 + definition.len();
         }
     }
 
@@ -655,6 +684,7 @@ pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), Arrow
             order: None,
             hidden: false,
             name: String::new(),
+            definition: String::new(),
             groups: if grouped {
                 let from = u32_at(bytes, groups_at + i * 4) as usize;
                 let to = u32_at(bytes, groups_at + (i + 1) * 4) as usize;
@@ -684,13 +714,13 @@ pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), Arrow
         arrow.order = Some(u32_at(bytes, orders_at + 4 + (ordered + k) * 4));
     }
 
-    for (i, hidden, name) in layers.arrows {
+    for (i, hidden, name, definition) in layers.arrows {
         let Some(arrow) = arrows.get_mut(i) else {
             return Err(ArrowsError(
                 "An arrows snapshot whose names are of no arrow".into(),
             ));
         };
-        (arrow.hidden, arrow.name) = (hidden, name);
+        (arrow.hidden, arrow.name, arrow.definition) = (hidden, name, definition);
     }
 
     Ok((ids, arrows))
@@ -702,11 +732,11 @@ fn layers_end(layers_at: usize, layers: usize) -> usize {
     (layers_at + 4 + layers * 5).div_ceil(4) * 4
 }
 
-// The arrows hidden or named as a snapshot lists them: each one's index, whether it is hidden, its
-// name; and where the list ends
+// The arrows hidden, named or defined as a snapshot lists them: each one's index, whether it is
+// hidden, its name, its definition; and where the list ends
 #[derive(Default)]
 struct Layers {
-    arrows: Vec<(usize, bool, String)>,
+    arrows: Vec<(usize, bool, String, String)>,
     end: usize,
 }
 
@@ -740,10 +770,23 @@ fn layers_of(bytes: &[u8], at: usize) -> Result<Layers, ArrowsError> {
             String::from_utf8(name.to_vec())
                 .map_err(|_| ArrowsError("An arrow's name that is not UTF-8".into()))?
         };
+        let definition = if flags & DEFINED_ARROW == 0 {
+            String::new()
+        } else {
+            let from = name_at + 4;
+            let definition = (bytes.len() >= from)
+                .then(|| u32_at(bytes, name_at) as usize)
+                .and_then(|size| bytes.get(from..from.checked_add(size)?))
+                .ok_or_else(short)?;
+            name_at = from + definition.len();
+            String::from_utf8(definition.to_vec())
+                .map_err(|_| ArrowsError("A relation's definition that is not UTF-8".into()))?
+        };
         arrows.push((
             u32_at(bytes, at + 4 + k * 4) as usize,
             flags & HIDDEN_ARROW != 0,
             name,
+            definition,
         ));
     }
 
@@ -840,6 +883,7 @@ mod tests {
             order: None,
             hidden: false,
             name: String::new(),
+            definition: String::new(),
         }
     }
 
@@ -907,6 +951,7 @@ mod tests {
         let mut named = arrow(vec![]);
         named.name = "Réponse".into();
         named.order = Some(8);
+        named.definition = r#"{"kind":"relation"}"#.into();
         let arrows = vec![hidden, arrow(vec![]), named];
         let bytes = encode_arrows(&[1, 2, 3], &arrows).unwrap();
         assert_eq!(bytes.len() % 4, 0);

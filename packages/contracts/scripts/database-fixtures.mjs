@@ -1,0 +1,295 @@
+// The cases of a database page (docs/specs/database-diagram.md) for the shared fixtures: its
+// definitions as they are read and written, those refused, its blocks' boxes and its relations' ends;
+// and its bricks and arrows for the chunk's, the snapshot's and the changes' own cases.
+import {
+  enumLayout,
+  partAt,
+  relationEnds,
+  tableLayout,
+  textWidth,
+} from '../dist/board.database-layout.js';
+import {
+  drawnPair,
+  holdsOnce,
+  linkingColumn,
+  readDefinition,
+  sameType,
+  writeDefinition,
+} from '../dist/board.database.js';
+
+const column = (id, name, type, more = {}) => ({
+  id,
+  name,
+  type,
+  size: '',
+  key: false,
+  empty: false,
+  unique: false,
+  increment: false,
+  default: '',
+  check: '',
+  purpose: '',
+  state: 'inPlace',
+  ...more,
+});
+const table = (name, columns, more = {}) => ({
+  kind: 'table',
+  name,
+  purpose: '',
+  state: 'inPlace',
+  level: null,
+  next: Math.max(0, ...columns.map(({ id }) => id)) + 1,
+  columns,
+  indexes: [],
+  ...more,
+});
+
+const customers = table(
+  'customers',
+  [
+    column(1, 'id', 'bigint', { key: true, increment: true }),
+    column(2, 'email', 'varchar', { size: '320', unique: true, purpose: 'Where invoices go' }),
+    column(7, 'referred_by', 'bigint', { empty: true }),
+    column(4, 'nickname', 'text', { empty: true, unique: true, state: 'remove' }),
+  ],
+  { purpose: 'Whoever ordered once: "guests" too.\nNever deleted.', next: 9 },
+);
+const orders = table(
+  'orders',
+  [
+    column(1, 'id', 'bigint', { key: true }),
+    column(2, 'customer_id', 'bigint'),
+    column(3, 'total', 'numeric', { size: '12,2', default: '0', check: 'total >= 0' }),
+    column(4, 'état', 'order_status', { state: 'planned' }),
+  ],
+  {
+    state: 'planned',
+    level: 'keys',
+    indexes: [
+      { name: '', unique: false, columns: [2, 3] },
+      { name: 'orders_once', unique: true, columns: [4] },
+    ],
+  },
+);
+const wide = table('a_table_whose_name_is_longer_than_any_other_name_that_a_person_would_write', [
+  column(1, '顧客番号', 'timestamp with time zone and a very long word that goes on', {
+    size: '6',
+    empty: true,
+  }),
+]);
+const bare = table('t', []);
+const status = {
+  kind: 'enum',
+  name: 'order_status',
+  purpose: 'Where an order stands',
+  state: 'inPlace',
+  values: [
+    { name: 'paid', purpose: '' },
+    { name: 'shipped', purpose: 'It left the warehouse' },
+  ],
+};
+const group = { kind: 'group', purpose: 'All that is sold', state: 'planned' };
+const relation = {
+  kind: 'relation',
+  pairs: [[2, 1]],
+  fromEnd: 'many',
+  toEnd: 'one',
+  onDelete: 'cascade',
+  purpose: '',
+  state: 'inPlace',
+};
+
+// A key of two columns, a unique one and a unique index of two
+const ONCE = readDefinition(
+  '{"kind":"table","name":"grants","next":6,"columns":[{"id":1,"name":"tenant","key":true},{"id":2,"name":"code","key":true},{"id":3,"name":"rank"},{"id":4,"name":"place"},{"id":5,"name":"mail","unique":true}],"indexes":[{"unique":true,"columns":[3,4]},{"columns":[3]}]}',
+);
+
+const definitions = [
+  customers,
+  orders,
+  wide,
+  bare,
+  status,
+  { ...status, name: 'none', purpose: '', state: 'remove', values: [] },
+  group,
+  { kind: 'group', purpose: '', state: 'inPlace' },
+  relation,
+  { ...relation, fromEnd: 'one', onDelete: '', purpose: 'Who placed it', state: 'remove' },
+  {
+    ...relation,
+    pairs: [
+      [1, 3],
+      [4, 1],
+    ],
+  },
+  { ...relation, pairs: Array.from({ length: 32 }, (_, i) => [i + 1, 40 - i]) },
+].map(writeDefinition);
+
+// Read, but not as they are written: the server refuses them; or not definitions at all
+const others = [
+  '',
+  'text',
+  '[]',
+  '{"kind":"view","name":"a"}',
+  '{"kind":"table","name":"a","next":1}',
+  '{"kind":"table","name":"a","purpose":"","next":1,"columns":[]}',
+  '{"kind":"table","next":1,"name":"a","columns":[]}',
+  '{"kind":"table","name":"a","next":1,"columns":[],"colour":2}',
+  '{"kind":"table","name":"","next":1,"columns":[]}',
+  '{"kind":"table","name":"a\\nb","next":1,"columns":[]}',
+  '{"kind":"table","name":"a","next":0,"columns":[]}',
+  '{"kind":"table","name":"a","next":2,"columns":[{"id":2,"name":"b"}]}',
+  '{"kind":"table","name":"a","next":3,"columns":[{"id":2,"name":"b"},{"id":2,"name":"c"}]}',
+  '{"kind":"table","name":"a","next":3,"columns":[{"id":2,"name":"b","key":1}]}',
+  '{"kind":"table","name":"a","next":3,"columns":[{"id":2,"name":"b"}],"indexes":[{"columns":[1]}]}',
+  '{"kind":"table","name":"a","next":3,"columns":[{"id":2,"name":"b"}],"indexes":[{"columns":[]}]}',
+  '{"kind":"table","name":"a","level":"half","next":1,"columns":[]}',
+  '{"kind":"table","name":"a","state":"inPlace","next":1,"columns":[]}',
+  '{"kind":"enum","name":"a","values":[{"name":""}]}',
+  '{"kind":"enum","name":"a","values":["b"]}',
+  '{"kind":"relation","pairs":[[1,2]]}',
+  '{"kind":"relation","fromEnd":"many","toEnd":"one"}',
+  '{"kind":"relation","from":1,"to":2,"fromEnd":"many","toEnd":"one"}',
+  '{"kind":"relation","pairs":[],"fromEnd":"many","toEnd":"one"}',
+  '{"kind":"relation","pairs":[[0,2]],"fromEnd":"many","toEnd":"one"}',
+  '{"kind":"relation","pairs":[[1]],"fromEnd":"many","toEnd":"one"}',
+  '{"kind":"relation","pairs":[[1,2,3]],"fromEnd":"many","toEnd":"one"}',
+  '{"kind":"relation","pairs":[1,2],"fromEnd":"many","toEnd":"one"}',
+  '{"kind":"relation","pairs":[[1,2],[1,3]],"fromEnd":"many","toEnd":"one"}',
+  '{"kind":"relation","pairs":[[1,2],[3,2]],"fromEnd":"many","toEnd":"one"}',
+  `{"kind":"relation","pairs":${JSON.stringify(Array.from({ length: 33 }, (_, i) => [i + 1, i + 1]))},"fromEnd":"many","toEnd":"one"}`,
+  '{"kind":"relation","pairs":[[1,2]],"fromEnd":"many","toEnd":"one","onDelete":"drop"}',
+];
+
+const layouts = [
+  [customers, 'all', [1, 7]],
+  [customers, 'keys', [1, 7]],
+  [customers, 'names', [1, 7]],
+  [orders, 'all', []],
+  [orders, 'all', [2]],
+  [wide, 'all', []],
+  [bare, 'all', []],
+  [bare, 'keys', []],
+  [{ ...orders, level: null }, 'all', [2]],
+  [{ ...orders, level: 'names' }, 'all', [2]],
+].map(([definition, level, linked]) => {
+  const layout = tableLayout(definition, level, new Set(linked));
+  // What is under a few points, the handles shown then not
+  const points = [
+    [0, 2],
+    [40, 10],
+    [20, 40],
+    [30, 80],
+    [layout.width - 14, 66],
+    [layout.width + 3, 74],
+    [layout.width / 2, layout.height + 4],
+  ];
+
+  return {
+    definition: writeDefinition(definition),
+    level,
+    linked,
+    layout,
+    parts: points.map(([x, y]) => ({
+      x,
+      y,
+      shown: partAt(layout, x, y, true),
+      hidden: partAt(layout, x, y, false),
+    })),
+  };
+});
+
+const placed = (definition, level, x, y, of) => ({
+  x,
+  y,
+  layout: tableLayout(definition, level, new Set([of])),
+  column: of,
+});
+const ends = [
+  ['to the right', [orders, 'all', 0, 0, 2], [customers, 'all', 400, 64, 1]],
+  ['to the left', [orders, 'all', 900.5, 0, 2], [customers, 'all', -400, 64, 1]],
+  ['one above the other', [orders, 'all', 100, 0, 2], [customers, 'all', 0, 900, 1]],
+  ['a table to itself', [customers, 'all', 0, 0, 7], [customers, 'all', 0, 0, 1]],
+  ['a folded one', [orders, 'names', 0, 0, 3], [customers, 'names', 800, 0, 2]],
+].map(([name, from, to]) => {
+  const side = ([definition, level, x, y, of]) => ({
+    definition: writeDefinition(definition),
+    level,
+    x,
+    y,
+    column: of,
+  });
+
+  return {
+    name,
+    from: side(from),
+    to: side(to),
+    ends: relationEnds(placed(...from), placed(...to)),
+  };
+});
+
+/** The fixture `database`: one case a list, as the files hold lists. */
+export const DATABASE_CASES = [
+  {
+    definitions: [...definitions, ...others].map((text) => {
+      const read = readDefinition(text);
+
+      return {
+        text,
+        read,
+        // Whether the server takes it: read, and written the one way
+        valid: read !== null && writeDefinition(read) === text,
+      };
+    }),
+    layouts,
+    enums: ['all', 'keys', 'names'].map((level) => ({
+      definition: writeDefinition(status),
+      level,
+      layout: enumLayout(status, level),
+    })),
+    ends,
+    widths: ['', 'id', 'customer_id', 'Ünïcode', '顧客', 'Ω', '🙂'].map((text) => ({
+      text,
+      regular: textWidth(text, 13, false),
+      bold: textWidth(text, 14, true),
+    })),
+    // The pair a relation is drawn at, and whether columns hold their values once
+    drawn: definitions
+      .filter((text) => readDefinition(text).kind === 'relation')
+      .map((text) => ({ definition: text, pair: drawnPair(readDefinition(text)) })),
+    once: [[1], [2], [3], [5], [1, 2], [2, 3], [3, 4], [2, 3, 4], []].flatMap((columns) =>
+      [ONCE, orders].map((table) => ({
+        definition: writeDefinition(table),
+        columns,
+        once: holdsOnce(table, columns),
+      })),
+    ),
+    links: [
+      ['customers', 'bigserial', '', ['id']],
+      ['Categories', 'uuid', '', ['id', 'category_ID', 'category_id_2']],
+      ['addresses', 'varchar', '12', []],
+      ['order_statuses', ' SERIAL ', '', []],
+      ['status', 'smallserial', '', []],
+      ['news', '', '', []],
+      ['movies', 'int', '', []],
+      ['warehouses', 'integer', '', []],
+      ['boxes', 'text', '', []],
+      ['staff', 'text', '', []],
+      ['s', 'text', '', []],
+      ['é'.repeat(200), 'text', '', []],
+    ].map(([table, type, size, taken]) => {
+      const { name, type: given } = linkingColumn({ name: table }, { type, size }, taken);
+      return {
+        table,
+        type,
+        size,
+        taken,
+        column: { name, type: given },
+        same: sameType(type, given),
+      };
+    }),
+  },
+];
+
+/** The definitions the other formats' cases carry. */
+export const [CUSTOMERS, ORDERS, , , STATUS, , GROUP, , RELATION] = definitions;

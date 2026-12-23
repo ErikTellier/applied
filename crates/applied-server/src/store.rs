@@ -254,7 +254,8 @@ fn describe_board(
              clip, -- 0, a frame that hides nothing, for one before the clips
              layout_more, -- '', none, for one before the layouts' further settings
              hidden, name, -- 0 and '', shown with no name, for one before the layers
-             style_more -- '', none, for one before the looks past the columns
+             style_more, -- '', none, for one before the looks past the columns
+             definition -- '', none, for one before the database pages
              FROM brick_change WHERE seq > ?1 GROUP BY brick_id ORDER BY brick_id",
         )?
         .query_map([baked], |row| {
@@ -392,6 +393,13 @@ fn describe_board(
 
                 if !style.is_empty() {
                     fields.insert("styleMore".into(), json!(style));
+                }
+
+                // A table's, an enum's or a group's definition (docs/specs/database-diagram.md)
+                let definition: String = row.get(43)?;
+
+                if !definition.is_empty() {
+                    fields.insert("definition".into(), json!(definition));
                 }
             }
 
@@ -673,6 +681,11 @@ pub fn arrow_json(arrow: &ArrowFields) -> Value {
         if !arrow.name.is_empty() {
             fields.insert("name".into(), json!(arrow.name));
         }
+
+        // A relation's (docs/specs/database-diagram.md)
+        if !arrow.definition.is_empty() {
+            fields.insert("definition".into(), json!(arrow.definition));
+        }
     }
 
     value
@@ -839,8 +852,8 @@ pub fn replace_bricks(
 
     {
         let mut insert = transaction.prepare(
-            "INSERT INTO brick (id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image, inside, inside_scale, layout, look, rich, border_width, text_px, font, line_height, shadow, sizing, image_fit, stroke_color, parent, absolute, clip, layout_more, hidden, name, style_more, cell_x, cell_y)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42)",
+            "INSERT INTO brick (id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image, inside, inside_scale, layout, look, rich, border_width, text_px, font, line_height, shadow, sizing, image_fit, stroke_color, parent, absolute, clip, layout_more, hidden, name, style_more, definition, cell_x, cell_y)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43)",
         )?;
 
         for i in 0..bricks.len() {
@@ -887,6 +900,7 @@ pub fn replace_bricks(
                 bricks.hidden[i],
                 bricks.name[i],
                 bricks.style_more[i],
+                bricks.definition(i),
                 cell_of(x),
                 cell_of(y),
             ])?;

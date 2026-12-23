@@ -431,7 +431,7 @@ pub fn read_all_bricks(connection: &Connection) -> Bricks {
     let mut bricks = Bricks::default();
     let mut statement = connection
         .prepare(
-            "SELECT x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image, inside, inside_scale, layout, look, rich, border_width, text_px, font, line_height, shadow, sizing, image_fit, stroke_color, parent, absolute, clip, layout_more, hidden, name, style_more FROM brick ORDER BY id",
+            "SELECT x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image, inside, inside_scale, layout, look, rich, border_width, text_px, font, line_height, shadow, sizing, image_fit, stroke_color, parent, absolute, clip, layout_more, hidden, name, style_more, definition FROM brick ORDER BY id",
         )
         .expect("prepare");
     let mut rows = statement.query([]).expect("query");
@@ -495,6 +495,7 @@ pub fn read_all_bricks(connection: &Connection) -> Bricks {
             &row.get::<_, String>(37).expect("name"),
         );
         bricks.push_style(&row.get::<_, String>(38).expect("style_more"));
+        bricks.push_definition(&row.get::<_, String>(39).expect("definition"));
     }
 
     bricks

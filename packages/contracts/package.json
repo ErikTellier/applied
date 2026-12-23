@@ -70,6 +70,16 @@
       "types": "./dist/board.style-more.d.ts",
       "default": "./dist/board.style-more.js"
     },
+    "./database": {
+      "@applied/source": "./src/board.database.ts",
+      "types": "./dist/board.database.d.ts",
+      "default": "./dist/board.database.js"
+    },
+    "./database-layout": {
+      "@applied/source": "./src/board.database-layout.ts",
+      "types": "./dist/board.database-layout.d.ts",
+      "default": "./dist/board.database-layout.js"
+    },
     "./layout-more": {
       "@applied/source": "./src/board.layout-more.ts",
       "types": "./dist/board.layout-more.d.ts",

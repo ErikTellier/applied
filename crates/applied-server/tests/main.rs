@@ -18,6 +18,7 @@ mod clips;
 mod colours;
 mod containers;
 mod controller;
+mod database;
 mod every_layout;
 mod formula_agents;
 mod formulas_set;

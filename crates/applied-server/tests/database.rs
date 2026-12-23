@@ -1,0 +1,693 @@
+// A database page through the server (docs/specs/database-diagram.md, step DB1): a project of before
+// opens unchanged; a page of the kind, its level and its deletion; a table's and a relation's
+// definitions stored, logged, sent live and baked; the page's whole reading with its marks; and the
+// agents' two tools, whose edits are one step of the journal each and never overlap what they place.
+
+use crate::common;
+
+use std::sync::Arc;
+
+use applied_contracts::arrow::decode_arrows;
+use applied_contracts::chunk::decode_chunk;
+use applied_server::db::{MIGRATIONS, migrate, migrate_with};
+use applied_server::http::App;
+use axum::http::StatusCode;
+use common::{
+    Alone, TempBoard, describe, get, gunzip, plain, post_changes, request, send_json, serve,
+    stored_chunk,
+};
+use rusqlite::Connection;
+use serde_json::{Value, json};
+
+const CUSTOMERS: &str = r#"{"kind":"table","name":"customers","next":3,"columns":[{"id":1,"name":"id","type":"bigint","key":true},{"id":2,"name":"email","type":"text"}]}"#;
+const ORDERS: &str = r#"{"kind":"table","name":"orders","next":3,"columns":[{"id":1,"name":"id","type":"bigint","key":true},{"id":2,"name":"customer_id","type":"uuid"}]}"#;
+const RELATION: &str = r#"{"kind":"relation","pairs":[[2,1]],"fromEnd":"many","toEnd":"one"}"#;
+
+// A table's brick
+fn block(x: i64, y: i64, definition: &str) -> Value {
+    json!({
+        "x": x, "y": y, "width": 236, "height": 116, "fill": 0, "border": 0, "dashed": false,
+        "text": "", "textSize": 0, "shape": 10, "handSized": true, "color": 2,
+        "definition": definition,
+    })
+}
+
+// An agent's call: its answer, or what it was refused for
+async fn call(app: &Arc<App>, name: &str, arguments: Value) -> Result<Value, String> {
+    let token = format!("Bearer {}", app.agents.token());
+    let message = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": { "name": name, "arguments": arguments } });
+    let answer = request(
+        app,
+        "POST",
+        "/mcp",
+        &[
+            ("content-type", "application/json"),
+            ("authorization", token.as_str()),
+        ],
+        serde_json::to_vec(&message).expect("JSON"),
+    )
+    .await
+    .json();
+    let result = &answer["result"];
+    let text = result["content"][0]["text"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no answer: {answer}"));
+
+    if result["isError"] == json!(true) {
+        Err(text.to_owned())
+    } else {
+        Ok(serde_json::from_str(text).expect("JSON"))
+    }
+}
+
+async fn ok(app: &Arc<App>, name: &str, arguments: Value) -> Value {
+    call(app, name, arguments)
+        .await
+        .unwrap_or_else(|refused| panic!("{name} refused: {refused}"))
+}
+
+// A database page, agents let in
+async fn database_page(app: &Arc<App>) -> i64 {
+    send_json(app, "PUT", "/v1/agents", &json!({ "mode": "write" })).await;
+    ok(
+        app,
+        "create_page",
+        json!({ "title": "Shop", "kind": "database" }),
+    )
+    .await["page"]
+        .as_i64()
+        .expect("a page")
+}
+
+async fn undo(app: &Arc<App>) {
+    let answer = send_json(app, "POST", "/v1/agents/undo", &json!({})).await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.json());
+}
+
+#[test]
+fn opens_a_project_of_before_unchanged() {
+    let board = TempBoard::new();
+    let mut connection = board.connect();
+    let at = MIGRATIONS
+        .iter()
+        .position(|migration| migration.0 == "20270227000000_database_pages.sql")
+        .expect("the migration");
+    migrate_with(&mut connection, &MIGRATIONS[..at]).expect("migrated before it");
+    connection
+        .execute_batch(
+            "INSERT INTO section (id, name, ord) SELECT 9, 'Avant', 9 WHERE NOT EXISTS (SELECT 1 FROM section WHERE id = 9);
+             INSERT INTO page (section, ord, title, region, kind) VALUES (9, 0, 'Values', 77, 1);
+             INSERT INTO brick (x, y, width, height, fill, border, dashed, text, text_size, shape, color, cell_x, cell_y)
+             VALUES (0, 0, 200, 120, 4, 1, 1, 'Avant', 3, 9, 6, 0, 0);
+             INSERT INTO brick_change (seq, brick_id, op, x) VALUES (1, 1, 0, 0);",
+        )
+        .expect("a board of before");
+
+    migrate(&mut connection).expect("migrated");
+
+    let read = |sql: &str| -> Vec<String> {
+        connection
+            .prepare(sql)
+            .expect("prepared")
+            .query_map([], |row| row.get(0))
+            .expect("rows")
+            .collect::<Result<_, _>>()
+            .expect("texts")
+    };
+    assert_eq!(
+        read("SELECT text || shape || definition FROM brick"),
+        ["Avant9"]
+    );
+    assert_eq!(read("SELECT definition FROM brick_change"), [""]);
+    assert_eq!(
+        read("SELECT title || kind || level FROM page WHERE region = 77"),
+        ["Values10"]
+    );
+    assert_eq!(read("PRAGMA integrity_check"), ["ok"]);
+
+    // The checks widened hold in this connection and in the next ones
+    for connection in [connection, board.connect()] {
+        connection
+            .execute("UPDATE page SET kind = 2 WHERE region = 77", [])
+            .expect("a database page");
+        assert!(connection.execute("UPDATE page SET kind = 3", []).is_err());
+        assert!(
+            connection
+                .execute("UPDATE brick SET shape = 12", [])
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn makes_a_database_page_with_its_level_and_gives_it_back() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let made = send_json(
+            &app,
+            "POST",
+            "/v1/pages",
+            &json!({ "section": 1, "title": "Shop", "kind": "database" }),
+        )
+        .await
+        .json();
+        assert_eq!(
+            (&made["kind"], &made["level"]),
+            (&json!("database"), &json!("all"))
+        );
+        let url = format!("/v1/pages/{}", made["id"]);
+
+        for (level, status) in [("keys", StatusCode::OK), ("some", StatusCode::BAD_REQUEST)] {
+            let answer = send_json(&app, "PATCH", &url, &json!({ "level": level })).await;
+            assert_eq!(answer.status, status);
+        }
+
+        let read = get(&app, &format!("{url}/database"), &[]).await.json();
+        assert_eq!(read["level"], json!("keys"));
+        assert_eq!(read["tables"], json!([]));
+
+        let deleted = send_json(&app, "DELETE", &url, &json!({})).await.json();
+        let page = deleted.get("page").unwrap_or(&deleted).clone();
+        assert_eq!(
+            get(&app, &format!("{url}/database"), &[]).await.status,
+            StatusCode::NOT_FOUND
+        );
+        let back = send_json(&app, "POST", "/v1/pages", &page).await.json();
+        assert_eq!(
+            (&back["kind"], &back["level"]),
+            (&json!("database"), &json!("keys"))
+        );
+
+        let refused = json!({ "section": 1, "kind": "diagram" });
+        let answer = send_json(&app, "POST", "/v1/pages", &refused).await;
+        assert_eq!(answer.status, StatusCode::BAD_REQUEST);
+    });
+}
+
+#[test]
+fn stores_sends_and_bakes_a_table_and_a_relation() {
+    let board = TempBoard::seeded(&Default::default(), &[]);
+
+    serve(&board, async |app| {
+        let connection = board.connect();
+        let version: i64 = connection
+            .query_row("SELECT version FROM board", [], |row| row.get(0))
+            .expect("a version");
+        let mut alone = Alone::new(&app, &board);
+        let end = |brick: &str, side: u8, x: i64| json!({ "brick": brick, "side": side, "at": 0.5, "x": x, "y": 58 });
+        let saved = alone.save(
+            version,
+            json!([
+                { "op": "create", "ref": "a", "brick": block(0, 0, CUSTOMERS) },
+                { "op": "create", "ref": "b", "brick": block(400, 0, ORDERS) },
+                { "op": "create", "ref": "c", "brick": plain(800, 0) },
+                { "kind": "arrow", "op": "create", "ref": "r", "arrow": {
+                    "start": end("b", 3, 400), "end": end("a", 1, 236), "width": 1, "dashed": false,
+                    "startHead": 9, "endHead": 10, "route": 0, "bends": [], "text": "", "color": 1,
+                    "definition": RELATION,
+                } },
+            ]),
+        );
+        let id_of = |name: &str| {
+            saved
+                .ids
+                .iter()
+                .find(|(reference, _)| reference == name)
+                .map(|(_, id)| *id)
+                .expect("an id")
+        };
+        let (a, b, c, r) = (id_of("a"), id_of("b"), id_of("c"), id_of("r"));
+
+        let described = describe(&app).await;
+        let live = |id: i64| {
+            described["live"]
+                .as_array()
+                .expect("live")
+                .iter()
+                .find(|entry| entry["id"] == json!(id))
+                .expect("live")["brick"]
+                .clone()
+        };
+        assert_eq!(live(a)["definition"], json!(CUSTOMERS));
+        assert!(live(c).get("definition").is_none());
+
+        let logged: String = connection
+            .query_row(
+                "SELECT definition FROM arrow_change WHERE arrow_id = ?1",
+                [r],
+                |row| row.get(0),
+            )
+            .expect("logged");
+        assert_eq!(logged, RELATION);
+
+        // Baked the same, the page read whole and its slip told
+        alone.bake();
+        let chunk = decode_chunk(&gunzip(
+            &stored_chunk(&connection, 0, 0).expect("the chunk"),
+        ))
+        .expect("decoded");
+        let at = |id: i64| {
+            chunk
+                .ids
+                .iter()
+                .position(|&each| each == id as u64)
+                .expect("in the chunk")
+        };
+        assert_eq!(chunk.bricks.definition(at(b)), ORDERS);
+        assert_eq!(chunk.bricks.definition(at(c)), "");
+        let rev = describe(&app).await["arrows"]["rev"].clone();
+        let arrows = get(&app, &format!("/v1/board/{version}/arrows/{rev}"), &[]).await;
+        let (_, arrows) = decode_arrows(&arrows.body).expect("decoded");
+        assert_eq!(arrows[0].definition, RELATION);
+
+        let read = get(&app, "/v1/pages/1/database", &[]).await.json();
+        assert_eq!(read["tables"][0]["definition"], json!(CUSTOMERS));
+        assert_eq!(
+            read["relations"],
+            json!([{ "id": r, "from": b, "to": a, "definition": RELATION }])
+        );
+        let rules: Vec<&Value> = read["marks"]
+            .as_array()
+            .expect("marks")
+            .iter()
+            .map(|mark| &mark["rule"])
+            .collect();
+        assert_eq!(
+            rules,
+            [
+                &json!("noPurpose"),
+                &json!("noPurpose"),
+                &json!("typesDiffer")
+            ]
+        );
+        assert_eq!(read["marks"][0]["underlined"], json!(false));
+        assert_eq!(read["marks"][2]["arrow"], json!(r));
+
+        // Refused through the route: a table without its definition, or with one badly written
+        drop(alone);
+
+        for definition in ["", RELATION, r#"{"kind":"table","name":"a"}"#] {
+            let change =
+                json!([{ "op": "update", "id": a, "fields": { "definition": definition } }]);
+            let answer = post_changes(&app, &version.to_string(), change).await;
+            assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{definition}");
+        }
+    });
+}
+
+// How many bricks and arrows the board holds
+fn drawn(connection: &Connection) -> [i64; 2] {
+    ["brick", "arrow"].map(|table| {
+        connection
+            .query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+                row.get(0)
+            })
+            .expect("counted")
+    })
+}
+
+// The boxes of what a page's reading gives, by name
+fn boxes(read: &Value) -> Vec<(String, [f64; 4])> {
+    ["tables", "enums"]
+        .iter()
+        .flat_map(|what| read[*what].as_array().expect("a list"))
+        .map(|item| {
+            let side = |name: &str| item[name].as_f64().expect("a number");
+            (
+                item["name"].as_str().expect("a name").to_owned(),
+                [side("x"), side("y"), side("width"), side("height")],
+            )
+        })
+        .collect()
+}
+
+fn assert_apart(read: &Value) {
+    let all = boxes(read);
+
+    for (i, (name, a)) in all.iter().enumerate() {
+        for (other, b) in &all[i + 1..] {
+            assert!(
+                a[0] + a[2] <= b[0]
+                    || b[0] + b[2] <= a[0]
+                    || a[1] + a[3] <= b[1]
+                    || b[1] + b[3] <= a[1],
+                "{name} {a:?} over {other} {b:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn draws_forty_tables_in_one_call_undone_in_one_step() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let page = database_page(&app).await;
+        let mut changes: Vec<Value> = (0..40)
+            .map(|i| {
+                let mut columns = vec![json!({ "name": "id", "type": "bigserial", "key": true })];
+                columns.extend((0..i % 9).map(|k| json!({ "name": format!("c{k}"), "type": "varchar(80)", "empty": true })));
+
+                // One of three stands alone; the others point at a table given later or before
+                if i % 3 != 0 {
+                    columns.push(json!({ "name": "parent_id", "references": format!("t{}", (i * 7 + 5) % 40), "onDelete": "cascade" }));
+                }
+
+                json!({ "op": "add_table", "name": format!("t{i}"), "purpose": format!("Table {i}"), "columns": columns })
+            })
+            .collect();
+        changes.push(json!({ "op": "add_enum", "name": "status", "values": ["new", { "name": "paid", "purpose": "Money received" }] }));
+        changes.push(json!({ "op": "add_group", "name": "Sales", "tables": ["t1", "t2", "t30"], "color": "green" }));
+        let made = ok(
+            &app,
+            "edit_database",
+            json!({ "page": page, "changes": changes }),
+        )
+        .await;
+        assert_eq!(
+            made["added"],
+            json!({ "enums": 1, "groups": 1, "relations": 26, "tables": 40 })
+        );
+        assert_eq!(made["marks"], json!([]));
+
+        let read = ok(&app, "read_database", json!({ "page": page })).await;
+        assert_apart(&read);
+        let table = &read["tables"][1];
+        // Its row in the layers is called by its name
+        let layers = get(&app, &format!("/v1/pages/{page}/layers"), &[]).await;
+        assert!(
+            layers.json().to_string().contains(r#""text":"t39""#),
+            "{}",
+            layers.json()
+        );
+        assert_eq!(table["group"], json!("Sales"));
+        // A linking column takes the number its key counts
+        assert_eq!(table["columns"][2]["type"], json!("bigint"));
+        assert_eq!(read["relations"][0]["onDelete"], json!("cascade"));
+        assert_eq!(read["groups"][0]["tables"], json!(["t1", "t2", "t30"]));
+
+        // What is in the group's frame is the group's
+        let connection = board.connect();
+        let inside: i64 = connection
+            .query_row(
+                "SELECT count(*) FROM brick JOIN brick AS frame ON frame.shape = 5
+                 WHERE brick.shape IN (10, 11) AND brick.x < frame.x + frame.width AND frame.x < brick.x + brick.width
+                   AND brick.y < frame.y + frame.height AND frame.y < brick.y + brick.height",
+                [],
+                |row| row.get(0),
+            )
+            .expect("counted");
+        assert_eq!(inside, 3);
+
+        undo(&app).await;
+        assert_eq!(drawn(&connection), [0, 0]);
+    });
+}
+
+#[test]
+fn relates_by_several_columns_whatever_the_names() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let page = database_page(&app).await;
+        let edit = |changes: Value| {
+            let arguments = json!({ "page": page, "changes": changes });
+            let app = &app;
+            async move { call(app, "edit_database", arguments).await }
+        };
+        let read = async || ok(&app, "read_database", json!({ "page": page })).await;
+        let id = json!({ "name": "id", "type": "uuid", "key": true });
+        let tenant = json!({ "name": "tenant_id", "type": "uuid", "key": true });
+
+        // Rights over areas that hold others, each customer's apart; "grant" is a word SQL keeps
+        let answer = edit(json!([
+            { "op": "add_table", "name": "area", "columns": [tenant, id, { "name": "parent_id", "empty": true }] },
+            { "op": "add_table", "name": "badge", "columns": [tenant, id] },
+            { "op": "add_table", "name": "grant", "columns": [
+                tenant, { "name": "badge_id", "key": true }, { "name": "area_id", "key": true }, { "name": "code", "unique": true },
+            ] },
+            { "op": "relate", "from": "grant", "to": "badge", "pairs": [["tenant_id", "tenant_id"], ["badge_id", "id"]], "onDelete": "cascade" },
+            { "op": "relate", "from": "grant", "to": "area", "pairs": [["tenant_id", "tenant_id"], ["area_id", "id"]] },
+            { "op": "relate", "from": "area", "to": "area", "pairs": [["tenant_id", "tenant_id"], ["parent_id", "id"]] },
+        ]))
+        .await
+        .expect("made");
+        assert_eq!(answer["added"], json!({ "relations": 3, "tables": 3 }));
+        let made = read().await;
+        assert_eq!(
+            made["relations"],
+            json!([
+                { "from": "grant", "to": "badge", "pairs": [["tenant_id", "tenant_id"], ["badge_id", "id"]], "ends": "many to one", "onDelete": "cascade" },
+                { "from": "grant", "to": "area", "pairs": [["tenant_id", "tenant_id"], ["area_id", "id"]], "ends": "many to one" },
+                { "from": "area", "to": "area", "pairs": [["tenant_id", "tenant_id"], ["parent_id", "id"]], "ends": "many to one" },
+            ])
+        );
+        // The columns that pointed took the type of what they point at
+        assert_eq!(made["tables"][2]["columns"][1]["type"], json!("uuid"));
+
+        // One line each, on the row of its last pair
+        let connection = board.connect();
+        let rows = connection
+            .prepare("SELECT start_y - brick.y FROM arrow JOIN brick ON brick.id = start_brick ORDER BY arrow.id")
+            .expect("prepared")
+            .query_map([], |row| row.get::<_, f64>(0))
+            .expect("rows")
+            .collect::<Result<Vec<_>, _>>()
+            .expect("places");
+        let row = |at: f64| 34.0 + 26.0 + 28.0 * at + 14.0;
+        assert_eq!(rows, [row(1.0), row(2.0), row(2.0)]);
+
+        for (refused, why) in [
+            (
+                json!({ "op": "relate", "from": "grant", "to": "badge" }),
+                "several columns (tenant_id, id)",
+            ),
+            (
+                json!({ "op": "add_column", "table": "grant", "name": "b", "references": "badge" }),
+                "several columns",
+            ),
+            (
+                json!({ "op": "relate", "from": "grant", "to": "badge", "pairs": [["badge_id", "id"], ["tenant_id", "tenant_id"]] }),
+                "already",
+            ),
+            (
+                json!({ "op": "relate", "from": "grant", "to": "badge", "pairs": [["badge_id", "id"], ["badge_id", "tenant_id"]] }),
+                "once on each side",
+            ),
+            (
+                json!({ "op": "relate", "from": "grant.badge_id", "to": "badge", "pairs": [["badge_id", "id"]] }),
+                "the tables alone",
+            ),
+            (
+                json!({ "op": "relate", "from": "area", "to": "area", "pairs": [["id", "id"]] }),
+                "itself",
+            ),
+            (
+                json!({ "op": "relate", "from": "grant", "to": "badge", "pairs": [] }),
+                "1 to 32",
+            ),
+            (
+                json!({ "op": "relate", "from": "grant", "to": "badge", "pairs": [["nothing", "id"]] }),
+                "nothing",
+            ),
+        ] {
+            let error = edit(json!([refused])).await.expect_err("refused");
+            assert!(error.contains(why), "{error}");
+        }
+
+        // Changed by one of its columns' names, then deleted with one of them, whole, and given back
+        edit(json!([{ "op": "update_relation", "from": "grant.badge_id", "to": "badge", "pairs": [["code", "id"]], "ends": "one to one" }]))
+            .await
+            .expect("changed");
+        assert_eq!(
+            read().await["relations"][0],
+            json!({ "from": "grant.code", "to": "badge.id", "ends": "one to one", "onDelete": "cascade" })
+        );
+        undo(&app).await;
+        assert_eq!(read().await, made);
+        edit(json!([{ "op": "delete_column", "table": "grant", "column": "area_id" }]))
+            .await
+            .expect("deleted");
+        assert_eq!(read().await["relations"].as_array().map(Vec::len), Some(2));
+        undo(&app).await;
+        // An arrow given back has a new id, so it is read last
+        let back = read().await["relations"].clone();
+        for relation in made["relations"].as_array().expect("relations") {
+            assert!(
+                back.as_array().expect("relations").contains(relation),
+                "{relation}"
+            );
+        }
+    });
+}
+
+#[test]
+fn edits_what_is_there_by_name_and_undoes_it() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let page = database_page(&app).await;
+        let edit = |changes: Value| {
+            let app = &app;
+            async move {
+                call(
+                    app,
+                    "edit_database",
+                    json!({ "page": page, "changes": changes }),
+                )
+                .await
+            }
+        };
+        edit(json!([
+            { "op": "add_enum", "name": "status", "values": ["new"] },
+            { "op": "add_table", "name": "customers", "columns": [{ "name": "id", "type": "int", "key": true }] },
+            { "op": "add_table", "name": "orders", "columns": [
+                { "name": "id", "type": "int", "key": true }, { "name": "state", "type": "status" }, { "name": "note" },
+            ], "indexes": [{ "name": "by_state", "columns": ["state", "note"] }] },
+        ]))
+        .await
+        .expect("made");
+        let before = ok(&app, "read_database", json!({ "page": page })).await;
+
+        // A relation from a whole table makes its column; a rename keeps every tie
+        let answer = edit(json!([
+            { "op": "relate", "from": "orders", "to": "customers", "purpose": "Who ordered" },
+            { "op": "update_enum", "enum": "status", "name": "order_status" },
+            { "op": "update_table", "table": "customers", "name": "clients", "state": "planned" },
+            { "op": "update_column", "table": "clients", "column": "id", "name": "number" },
+            { "op": "update_column", "table": "orders", "column": "customer_id", "after": "id" },
+            { "op": "delete_column", "table": "orders", "column": "note" },
+        ]))
+        .await
+        .expect("edited");
+        assert_eq!(answer["added"], json!({ "relations": 1 }));
+        let read = ok(&app, "read_database", json!({ "page": page })).await;
+        assert_eq!(
+            read["relations"],
+            json!([{ "from": "orders.customer_id", "to": "clients.number", "ends": "many to one", "purpose": "Who ordered" }])
+        );
+        let orders = &read["tables"][1];
+        let names: Vec<&Value> = orders["columns"]
+            .as_array()
+            .expect("columns")
+            .iter()
+            .map(|c| &c["name"])
+            .collect();
+        assert_eq!(
+            names,
+            [&json!("id"), &json!("customer_id"), &json!("state")]
+        );
+        assert_eq!(orders["columns"][2]["type"], json!("order_status"));
+        assert_eq!(orders["indexes"][0]["columns"], json!(["state"]));
+
+        // Its end is in the middle of its column's row: header 34, purpose 26, the second row of 28
+        let connection = board.connect();
+        let (y, table, side): (f64, f64, i64) = connection
+            .query_row(
+                "SELECT start_y, brick.y, start_side FROM arrow JOIN brick ON brick.id = start_brick",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("the relation");
+        assert_eq!(y - table, 34.0 + 26.0 + 28.0 + 14.0);
+        assert!(side == 1 || side == 3);
+
+        undo(&app).await;
+        assert_eq!(
+            ok(&app, "read_database", json!({ "page": page })).await,
+            before
+        );
+
+        // At another level the blocks take their new size, the relation still on its row, and the first
+        // level gives everything back
+        edit(json!([{ "op": "relate", "from": "orders", "to": "customers" }]))
+            .await
+            .expect("related");
+        let url = format!("/v1/pages/{page}");
+        let drawn_now =
+            async || get(&app, &format!("{url}/database"), &[]).await.json()["tables"].clone();
+        let whole = drawn_now().await;
+        let start = || -> (f64, f64) {
+            connection
+                .query_row(
+                    "SELECT start_y - brick.y, brick.height FROM arrow JOIN brick ON brick.id = start_brick",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .expect("the relation")
+        };
+        let (first, _) = start();
+        connection
+            .execute("UPDATE brick SET locked = 1 WHERE definition <> ''", [])
+            .expect("locked");
+
+        for (level, y) in [
+            ("names", 17.0),
+            ("keys", 34.0 + 28.0 + 14.0),
+            ("all", first),
+        ] {
+            let answer = send_json(&app, "PATCH", &url, &json!({ "level": level })).await;
+            assert_eq!(answer.status, StatusCode::OK, "{level}");
+            let (row, height) = start();
+            assert_eq!(row, y, "{level}");
+            assert_eq!(height == 34.0, level == "names");
+        }
+
+        connection
+            .execute("UPDATE brick SET locked = 0", [])
+            .expect("unlocked");
+        assert_eq!(drawn_now().await, whole);
+        edit(json!([{ "op": "unrelate", "from": "orders", "to": "customers" }]))
+            .await
+            .expect("unrelated");
+
+        // A table deleted takes its relations; refused, nothing of the call is kept
+        edit(json!([{ "op": "relate", "from": "orders", "to": "customers" }]))
+            .await
+            .expect("related");
+        edit(json!([{ "op": "delete_table", "table": "customers" }]))
+            .await
+            .expect("deleted");
+        assert_eq!(drawn(&connection), [2, 0]);
+
+        for (change, words) in [
+            (json!({ "op": "add_table", "name": "Orders" }), "already"),
+            (
+                json!({ "op": "add_column", "table": "order", "name": "a" }),
+                "no table",
+            ),
+            (
+                json!({ "op": "relate", "from": "orders.what", "to": "orders" }),
+                "no column",
+            ),
+            (json!({ "op": "drop" }), "none of the changes"),
+        ] {
+            let refused = edit(json!([{ "op": "add_table", "name": "kept" }, change]))
+                .await
+                .expect_err("refused");
+            assert!(
+                refused.contains("changes[1]") && refused.contains(words),
+                "{refused}"
+            );
+        }
+
+        assert_eq!(drawn(&connection), [2, 0]);
+
+        // A whiteboard is none, and names its tables no box
+        let refused = call(&app, "read_database", json!({ "page": 1 }))
+            .await
+            .expect_err("refused");
+        assert!(refused.contains("create_page"), "{refused}");
+        let told = ok(&app, "read_whiteboard", json!({ "page": page })).await;
+        assert!(
+            told["bricks"]
+                .as_array()
+                .expect("bricks")
+                .iter()
+                .any(|b| b["kind"] == json!("table")),
+            "{told}"
+        );
+    });
+}

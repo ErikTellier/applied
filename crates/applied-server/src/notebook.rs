@@ -14,6 +14,7 @@
 
 use applied_contracts::brick::{INSIDE_COLUMNS, INSIDE_ORIGIN, INSIDE_SIDE, MAX_FONT, inside_at};
 use applied_contracts::chunk::cell_of;
+use applied_contracts::database::Level;
 use applied_contracts::numbers::json_number;
 use applied_contracts::title::{
     DEFAULT_PAGE_TITLE, DEFAULT_SECTION_NAME, DELETED_PAGE_TITLE, MAX_TITLE_LENGTH,
@@ -88,15 +89,28 @@ struct PageRow {
     dark: bool,
     // Its drawing's scale, the board units of a millimetre (docs/specs/formulas.md, item 23)
     mm: f64,
-    // A whiteboard, or a list of variables (docs/specs/variables-pages.md)
-    variables: bool,
+    // A whiteboard, a list of variables (docs/specs/variables-pages.md) or a database
+    // (docs/specs/database-diagram.md), by its place in KINDS
+    kind: usize,
+    // How much of its tables a database page shows, by its place in LEVELS
+    level: usize,
     colours: Vec<Value>,
     styles: Vec<Value>,
     // Its guides, `{ axis: "x" | "y", at }`, in their order
     guides: Vec<Value>,
 }
 
-const PAGE_COLUMNS: &str = "id, section, parent, ord, title, created, region, view_x, view_y, view_zoom, folded, background, grid, grid_step, snap, dark, kind, mm";
+const PAGE_COLUMNS: &str = "id, section, parent, ord, title, created, region, view_x, view_y, view_zoom, folded, background, grid, grid_step, snap, dark, kind, mm, level";
+
+// The pages' kinds as the API names them, each at the number the file keeps
+const KINDS: [&str; 3] = ["whiteboard", "variables", "database"];
+const VARIABLES: usize = 1;
+
+/// The kind of a database page (docs/specs/database-diagram.md), as the file keeps it.
+pub const DATABASE: i64 = 2;
+
+// The levels of detail of a database page, each at the number the file keeps
+const LEVELS: [Level; 3] = [Level::All, Level::Keys, Level::Names];
 
 fn page_row(row: &Row) -> rusqlite::Result<PageRow> {
     let view = match (
@@ -123,8 +137,9 @@ fn page_row(row: &Row) -> rusqlite::Result<PageRow> {
         grid_step: row.get(13)?,
         snap: row.get::<_, i64>(14)? != 0,
         dark: row.get::<_, i64>(15)? != 0,
-        variables: row.get::<_, i64>(16)? == 1,
+        kind: usize::from(row.get::<_, u8>(16)?).min(KINDS.len() - 1),
         mm: row.get(17)?,
+        level: usize::from(row.get::<_, u8>(18)?).min(LEVELS.len() - 1),
         colours: Vec::new(),
         styles: Vec::new(),
         guides: Vec::new(),
@@ -148,7 +163,8 @@ fn page_json(page: &PageRow) -> Value {
         "snap": page.snap,
         "dark": page.dark,
         "mm": json_number(page.mm),
-        "kind": if page.variables { "variables" } else { "whiteboard" },
+        "kind": KINDS[page.kind],
+        "level": LEVELS[page.level].name(),
         "colours": page.colours,
         "textStyles": page.styles,
         "guides": page.guides,
@@ -377,6 +393,7 @@ struct PageSettings {
     snap: Option<bool>,
     dark: Option<bool>,
     mm: Option<f64>,
+    level: Option<i64>,
     colours: Option<Vec<(String, i64)>>,
     styles: Option<Vec<(String, i64, i64, i64)>>,
     guides: Option<Vec<(i64, f64)>>,
@@ -390,6 +407,7 @@ impl PageSettings {
             && self.snap.is_none()
             && self.dark.is_none()
             && self.mm.is_none()
+            && self.level.is_none()
             && self.colours.is_none()
             && self.styles.is_none()
             && self.guides.is_none()
@@ -512,6 +530,33 @@ fn guides_field(body: &Value) -> Result<Option<Vec<(i64, f64)>>, Refused> {
         .map(Some)
 }
 
+// The kind a body names, as the file keeps it: a whiteboard without one, None for no kind there is
+fn kind_of(body: &Value) -> Option<i64> {
+    let Some(name) = body.get("kind").and_then(Value::as_str) else {
+        return Some(0);
+    };
+
+    KINDS
+        .iter()
+        .position(|kind| *kind == name)
+        .map(|kind| kind as i64)
+}
+
+// The level of detail a body names, as the file keeps it (docs/specs/database-diagram.md)
+fn level_field(body: &Value) -> Result<Option<i64>, Refused> {
+    match body.get("level") {
+        None | Some(Value::Null) => Ok(None),
+        Some(level) => LEVELS
+            .iter()
+            .position(|known| level.as_str() == Some(known.name()))
+            .map(|level| Some(level as i64))
+            .ok_or_else(|| Refused {
+                status: 400,
+                message: "level: all, keys or names".into(),
+            }),
+    }
+}
+
 // A page's scale, the board units of a millimetre: 0.001 to 1000 of them
 fn scale_field(body: &Value) -> Result<Option<f64>, Refused> {
     match body.get("mm") {
@@ -541,6 +586,7 @@ fn page_settings(body: &Value) -> Result<PageSettings, Refused> {
         snap: switch_field(body, "snap")?,
         dark: switch_field(body, "dark")?,
         mm: scale_field(body)?,
+        level: level_field(body)?,
         colours: named_list(body, "colours", MAX_PAGE_COLOURS, |entry, name| {
             Ok((name, needed(entry, "rgba", 0, rgba)?))
         })?,
@@ -569,7 +615,8 @@ fn write_settings(
     connection.execute(
         "UPDATE page SET background = coalesce(?2, background), grid = coalesce(?3, grid),
          grid_step = coalesce(?4, grid_step), snap = coalesce(?5, snap),
-         dark = coalesce(?6, dark), mm = coalesce(?7, mm) WHERE id = ?1",
+         dark = coalesce(?6, dark), mm = coalesce(?7, mm), level = coalesce(?8, level)
+         WHERE id = ?1",
         params![
             id,
             settings.background,
@@ -577,9 +624,15 @@ fn write_settings(
             settings.grid_step,
             settings.snap.map(i64::from),
             settings.dark.map(i64::from),
-            settings.mm
+            settings.mm,
+            settings.level
         ],
     )?;
+
+    // Its tables are as tall as what they show
+    if settings.level.is_some() {
+        crate::database::fit_page(connection, id)?;
+    }
 
     // What is linked to a length is drawn again
     if settings.mm.is_some() {
@@ -769,7 +822,7 @@ fn restore_page(connection: &Connection, page: &Value, section: i64) -> Outcome<
             view.and_then(|view| view.get("x")).and_then(Value::as_f64),
             view.and_then(|view| view.get("y")).and_then(Value::as_f64),
             view.and_then(|view| view.get("zoom")).and_then(Value::as_f64).filter(|zoom| *zoom > 0.0),
-            i64::from(page.get("kind").and_then(Value::as_str) == Some("variables")),
+            kind_of(page).unwrap_or(0),
         ],
     )?;
 
@@ -1042,10 +1095,8 @@ pub fn create_page(connection: &Connection, body: &Value) -> Outcome {
             Ok(parent) => parent.unwrap_or(0),
             Err(refusal) => return Ok(Err(refusal)),
         };
-        let kind = match body.get("kind").and_then(Value::as_str) {
-            None | Some("whiteboard") => 0,
-            Some("variables") => 1,
-            Some(_) => return refused(400, "kind: whiteboard or variables"),
+        let Some(kind) = kind_of(body) else {
+            return refused(400, format!("kind: {}", KINDS.join(", ")));
         };
         let pages = read_pages(&transaction, "section = ?1", section)?;
         let mut order: Vec<i64> = pages.iter().map(|page| page.id).collect();
@@ -1112,6 +1163,27 @@ fn is_under(pages: &[PageRow], id: i64, ancestor: i64) -> bool {
     false
 }
 
+/// page_level
+///
+/// Args:    connection; id: a page's
+/// Returns: its region and the level of detail of its tables (docs/specs/database-diagram.md, item
+///          14); None when there is no such page
+pub fn page_level(connection: &Connection, id: i64) -> Result<Option<(i64, Level)>, DbError> {
+    Ok(connection
+        .query_row(
+            "SELECT region, level FROM page WHERE id = ?1",
+            [id],
+            |row| {
+                let level: u8 = row.get(1)?;
+                Ok((
+                    row.get(0)?,
+                    LEVELS.get(usize::from(level)).copied().unwrap_or_default(),
+                ))
+            },
+        )
+        .optional()?)
+}
+
 /// read_page_settings
 ///
 /// Args:    connection; id: a page's
@@ -1122,16 +1194,17 @@ pub fn read_page_settings(connection: &Connection, id: i64) -> Result<Value, DbE
         .first()
         .map_or(Value::Null, |page| {
             json!({
-                    "background": page.background,
-                    "grid": page.grid,
-                    "gridStep": page.grid_step,
-                    "snap": page.snap,
-                    "dark": page.dark,
-            "mm": json_number(page.mm),
-                    "colours": page.colours,
-                    "textStyles": page.styles,
-                    "guides": page.guides,
-                })
+                "background": page.background,
+                "grid": page.grid,
+                "gridStep": page.grid_step,
+                "snap": page.snap,
+                "dark": page.dark,
+                "mm": json_number(page.mm),
+                "level": LEVELS[page.level].name(),
+                "colours": page.colours,
+                "textStyles": page.styles,
+                "guides": page.guides,
+            })
         }))
 }
 
@@ -1243,7 +1316,7 @@ pub fn delete_page(connection: &Connection, id: i64) -> Outcome {
     let transaction = crate::db::nested(connection)?;
     let mut value = deleted_json(&page, &[]);
     // A whiteboard's lines, its blocks', go with it too (docs/specs/formulas.md, step 3)
-    let lines = if page.variables || crate::lines::has_lines(&transaction, id)? {
+    let lines = if page.kind == VARIABLES || crate::lines::has_lines(&transaction, id)? {
         Some(crate::lines::take_page(&transaction, id)?)
     } else {
         None

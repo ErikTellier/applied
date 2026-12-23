@@ -226,6 +226,9 @@ export interface ArrowFields<B = number | null> {
    * (docs/specs/layers-and-modes.md); absent, false or '' for one shown, with none. */
   hidden?: boolean;
   name?: string;
+  /** A relation's definition (board.database.ts, docs/specs/database-diagram.md), absent or '' for an
+   * arrow that is none. */
+  definition?: string;
 }
 
 /**
@@ -273,13 +276,17 @@ export function encodeArrows(ids: readonly number[], arrows: readonly ArrowField
   // The arrows hidden or named, after the orders (version 13)
   const layersAt = ordersAt + 4 + ordered.length * 8;
   const listed = arrows.flatMap((arrow, i) =>
-    arrow.hidden === true || (arrow.name ?? '') !== '' ? [i] : [],
+    arrow.hidden === true || (arrow.name ?? '') !== '' || (arrow.definition ?? '') !== ''
+      ? [i]
+      : [],
   );
+  // The relations' definitions, each after its arrow's name (docs/specs/database-diagram.md)
+  const definitions = listed.map((i) => encoder.encode(arrows[i]?.definition ?? ''));
   const names = listed.map((i) => encoder.encode(arrows[i]?.name ?? ''));
   const namesAt = layersEnd(layersAt, listed.length);
   const namesLength = names.reduce(
     (sum, name) => sum + (name.byteLength === 0 ? 0 : 2 + name.byteLength),
-    0,
+    definitions.reduce((sum, text) => sum + (text.byteLength === 0 ? 0 : 4 + text.byteLength), 0),
   );
   const buffer = new ArrayBuffer(Math.ceil((namesAt + namesLength) / 4) * 4);
   const startArrow = new Uint32Array(buffer, hostsAt, count);
@@ -305,16 +312,25 @@ export function encodeArrows(ids: readonly number[], arrows: readonly ArrowField
   let nameAt = namesAt;
   listed.forEach((i, n) => {
     const name = names[n] ?? new Uint8Array(0);
+    const definition = definitions[n] ?? new Uint8Array(0);
     header.setUint32(layersAt + 4 + n * 4, i, true);
     header.setUint8(
       layersAt + 4 + listed.length * 4 + n,
-      (arrows[i]?.hidden === true ? HIDDEN_ARROW : 0) | (name.byteLength === 0 ? 0 : NAMED_ARROW),
+      (arrows[i]?.hidden === true ? HIDDEN_ARROW : 0) |
+        (name.byteLength === 0 ? 0 : NAMED_ARROW) |
+        (definition.byteLength === 0 ? 0 : DEFINED_ARROW),
     );
 
     if (name.byteLength !== 0) {
       header.setUint16(nameAt, name.byteLength, true);
       new Uint8Array(buffer, nameAt + 2).set(name);
       nameAt += 2 + name.byteLength;
+    }
+
+    if (definition.byteLength !== 0) {
+      header.setUint32(nameAt, definition.byteLength, true);
+      new Uint8Array(buffer, nameAt + 4).set(definition);
+      nameAt += 4 + definition.byteLength;
     }
   });
 
@@ -463,11 +479,16 @@ export interface ArrowColumns {
   /** Those hidden (1), and the names given, by index (docs/specs/layers-and-modes.md) */
   hidden: Uint8Array;
   names: ReadonlyMap<number, string>;
+  /** The relations' definitions, by index (docs/specs/database-diagram.md) */
+  definitions: ReadonlyMap<number, string>;
 }
 
 // The flags of an arrow hidden, and of one with a name (version 13)
 const HIDDEN_ARROW = 1;
 const NAMED_ARROW = 2;
+// The flag of a relation, an arrow with a definition: one more bit of the same list, so a snapshot
+// without one is what it was and the version did not change (docs/specs/database-diagram.md)
+const DEFINED_ARROW = 4;
 
 // Where the names of the arrows hidden or named start: their count, their indexes, their flags, to a
 // multiple of 4
@@ -481,12 +502,13 @@ function layerColumns(
   header: DataView,
   layersAt: number | undefined,
   count: number,
-): Pick<ArrowColumns, 'hidden' | 'names'> & { end: number } {
+): Pick<ArrowColumns, 'hidden' | 'names' | 'definitions'> & { end: number } {
   const hidden = new Uint8Array(count);
   const names = new Map<number, string>();
+  const definitions = new Map<number, string>();
 
   if (layersAt === undefined) {
-    return { hidden, names, end: 0 };
+    return { hidden, names, definitions, end: 0 };
   }
 
   const within = (end: number): void => {
@@ -516,9 +538,17 @@ function layerColumns(
       names.set(i, decoder.decode(new Uint8Array(header.buffer, nameAt + 2, length)));
       nameAt += 2 + length;
     }
+
+    if ((flags & DEFINED_ARROW) !== 0) {
+      within(nameAt + 4);
+      const length = header.getUint32(nameAt, true);
+      within(nameAt + 4 + length);
+      definitions.set(i, decoder.decode(new Uint8Array(header.buffer, nameAt + 4, length)));
+      nameAt += 4 + length;
+    }
   }
 
-  return { hidden, names, end: Math.ceil(nameAt / 4) * 4 };
+  return { hidden, names, definitions, end: Math.ceil(nameAt / 4) * 4 };
 }
 
 // The line's kind's bit marking a dotted line (version 11)
@@ -865,7 +895,7 @@ function pocsOf(
   i: number,
 ): Pick<
   ArrowFields,
-  'lineWidth' | 'textPx' | 'lineHeight' | 'dotted' | 'order' | 'hidden' | 'name'
+  'lineWidth' | 'textPx' | 'lineHeight' | 'dotted' | 'order' | 'hidden' | 'name' | 'definition'
 > {
   const values: ReturnType<typeof pocsOf> = {};
   const lineWidth = columns.lineWidths[i] ?? 0;
@@ -902,6 +932,12 @@ function pocsOf(
 
   if (name !== undefined) {
     values.name = name;
+  }
+
+  const definition = columns.definitions.get(i);
+
+  if (definition !== undefined) {
+    values.definition = definition;
   }
 
   return values;
@@ -1051,6 +1087,7 @@ type NarrowColumns = Omit<
   | 'orders'
   | 'hidden'
   | 'names'
+  | 'definitions'
   | 'x0'
   | 'y0'
   | 'x1'
@@ -1085,6 +1122,7 @@ function wideColumnsOf(
   | 'orders'
   | 'hidden'
   | 'names'
+  | 'definitions'
 > {
   let offset = ARROWS_HEADER_BYTES;
   const take = <T>(make: (at: number) => T, bytes: number): T => {

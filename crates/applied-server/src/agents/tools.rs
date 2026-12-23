@@ -44,7 +44,15 @@ pub fn outline(connection: &Connection, project: &str) -> ToolResult {
                     "id": id,
                     "title": page.get("title"),
                 });
+                let kind = page.get("kind").and_then(Value::as_str);
                 let below = nested(pages, section, id);
+
+                // What it is, unless it is a whiteboard, which most are
+                if let (Some(kind), Some(record)) = (kind, value.as_object_mut())
+                    && kind != "whiteboard"
+                {
+                    record.insert("kind".into(), json!(kind));
+                }
 
                 if !below.is_empty()
                     && let Some(record) = value.as_object_mut()
@@ -176,10 +184,10 @@ pub fn create_page_tool(connection: &Connection, args: &Value) -> ToolResult {
         connection,
         "create_page",
         Some(id),
-        &if kind == "variables" {
-            format!("Made the variables page “{title}”")
-        } else {
-            format!("Made the whiteboard “{title}”")
+        &match kind {
+            "variables" => format!("Made the variables page “{title}”"),
+            "database" => format!("Made the database page “{title}”"),
+            _ => format!("Made the whiteboard “{title}”"),
         },
         &json!({ "pages": [{ "op": "delete_page", "id": id }] }),
     )?;

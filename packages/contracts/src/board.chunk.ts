@@ -108,6 +108,8 @@ import {
   SHAPE_FRAME,
   SHAPE_IMAGE,
   SHAPE_STROKE,
+  SHAPE_TABLE,
+  isDatabaseBlock,
   SHAPE_TEXT,
   TEXT_SIZES,
 } from './board.brick.js';
@@ -423,13 +425,16 @@ export interface ChunkParents {
   readonly more: readonly string[];
   readonly name: readonly string[];
   readonly style: readonly string[];
+  readonly definition: readonly string[];
 }
 
 /**
  * ChunkParents' placing bits: a child its frame's layout leaves where it is; a frame that clips; a
  * brick with layout settings past the packed ones, kept after the parents (board.layout-more.ts); a
  * brick hidden; one with a name, kept after its settings; one whose look says more than its columns,
- * kept after its name (board.style-more.ts).
+ * kept after its name (board.style-more.ts); a table, an enum or a group with its definition, kept
+ * last, its length on four bytes (docs/specs/database-diagram.md). A chunk without one is byte for
+ * byte what it was before that bit, so the version did not change.
  */
 export const PLACING_ABSOLUTE = 1;
 export const PLACING_CLIP = 2;
@@ -437,6 +442,7 @@ export const PLACING_MORE = 4;
 export const PLACING_HIDDEN = 8;
 export const PLACING_NAMED = 16;
 export const PLACING_STYLED = 32;
+export const PLACING_DEFINED = 64;
 
 /**
  * ChunkLarge
@@ -644,6 +650,12 @@ export function shapeBytes(shape: number): {
   apart: number;
   bits: number;
 } {
+  // A table and an enum are both free and apart, a pair no other brick has; their style bits 0 and 2
+  // are those the shader draws no picture nor card for
+  if (isDatabaseBlock(shape)) {
+    return { free: 1, frame: 0, apart: 1, bits: (shape - SHAPE_TABLE) << 1 };
+  }
+
   if (shape >= SHAPE_STROKE) {
     return { free: 0, frame: 0, apart: 1, bits: shape - SHAPE_STROKE };
   }
@@ -665,6 +677,10 @@ export function shapeBytes(shape: number): {
  */
 export function letteringShape(lettering: number, style: number): number {
   if (((lettering >>> APART_BIT) & 1) !== 0) {
+    if (((lettering >>> FREE_TEXT_BIT) & 1) !== 0) {
+      return SHAPE_TABLE + ((style >>> (SHAPE_SHIFT + 1)) & 1);
+    }
+
     return SHAPE_STROKE + ((style >>> SHAPE_SHIFT) & SHAPE_MASK);
   }
 
@@ -906,13 +922,14 @@ export function encodeChunk(
   // (docs/specs/layouts-without-limits.md), the bricks hidden and the named ones
   // (docs/specs/layers-and-modes.md), in the chunk's order
   const parents: number[] = [];
-  const mores: Uint8Array[] = [];
+  const mores: { bytes: Uint8Array; size: 2 | 4 }[] = [];
   let moreLength = 0;
 
   for (let i = 0; i < count; i++) {
     const more = bricks.layoutMore[i] ?? '';
     const name = bricks.name[i] ?? '';
     const style = bricks.styleMore[i] ?? '';
+    const definition = bricks.definitions.get(i) ?? '';
 
     if (
       at(bricks.parent, i) !== 0 ||
@@ -920,16 +937,22 @@ export function encodeChunk(
       at(bricks.hidden, i) !== 0 ||
       more !== '' ||
       name !== '' ||
-      style !== ''
+      style !== '' ||
+      definition !== ''
     ) {
       parents.push(i);
     }
 
-    for (const text of [more, name, style]) {
+    for (const [text, size] of [
+      [more, 2],
+      [name, 2],
+      [style, 2],
+      [definition, 4],
+    ] as const) {
       if (text !== '') {
         const bytes = new TextEncoder().encode(text);
-        mores.push(bytes);
-        moreLength += 2 + bytes.length;
+        mores.push({ bytes, size });
+        moreLength += size + bytes.length;
       }
     }
   }
@@ -1144,14 +1167,20 @@ export function encodeChunk(
       (bricks.layoutMore[i] ? PLACING_MORE : 0) |
       (at(bricks.hidden, i) !== 0 ? PLACING_HIDDEN : 0) |
       (bricks.name[i] ? PLACING_NAMED : 0) |
-      (bricks.styleMore[i] ? PLACING_STYLED : 0);
+      (bricks.styleMore[i] ? PLACING_STYLED : 0) |
+      (bricks.definitions.has(i) ? PLACING_DEFINED : 0);
   });
   let moreAt = moresAt;
 
-  for (const bytes of mores) {
-    header.setUint16(moreAt, bytes.length, true);
-    new Uint8Array(buffer, moreAt + 2, bytes.length).set(bytes);
-    moreAt += 2 + bytes.length;
+  for (const { bytes, size } of mores) {
+    if (size === 4) {
+      header.setUint32(moreAt, bytes.length, true);
+    } else {
+      header.setUint16(moreAt, bytes.length, true);
+    }
+
+    new Uint8Array(buffer, moreAt + size, bytes.length).set(bytes);
+    moreAt += size + bytes.length;
   }
 
   return buffer;
@@ -1463,6 +1492,10 @@ export function chunkBricks(chunk: Chunk): Bricks {
     bricks.hidden[i] = (placing & PLACING_HIDDEN) !== 0 ? 1 : 0;
     bricks.name[i] = chunk.parents.name[n] ?? '';
     bricks.styleMore[i] = chunk.parents.style[n] ?? '';
+
+    if ((placing & PLACING_DEFINED) !== 0) {
+      bricks.definitions.set(i, chunk.parents.definition[n] ?? '');
+    }
   }
 
   chunkTexts(chunk).forEach((text, i) => {
@@ -1634,8 +1667,8 @@ function parentsEnd(parentsAt: number, parents: number): number {
 }
 
 // Where a chunk of version 24 with layout settings past the packed ones or names ends: after the
-// parents, for each flagged PLACING_MORE, PLACING_NAMED then PLACING_STYLED in their order, the text's length
-// (uint16) and its bytes, then up to three bytes, so it ends on a multiple of 4; the buffer's end and
+// parents, for each flagged PLACING_MORE, PLACING_NAMED, PLACING_STYLED then PLACING_DEFINED in their
+// order, the text's length (uint16, a definition's uint32) and its bytes, then up to three bytes, so it ends on a multiple of 4; the buffer's end and
 // one when it lacks some
 function moresEnd(view: DataView, parentsAt: number, parents: number): number {
   let end = parentsEnd(parentsAt, parents);
@@ -1643,16 +1676,18 @@ function moresEnd(view: DataView, parentsAt: number, parents: number): number {
   for (let n = 0; n < parents; n++) {
     const placing = view.getUint8(parentsAt + 4 + parents * 8 + n);
 
-    for (const bit of [PLACING_MORE, PLACING_NAMED, PLACING_STYLED]) {
+    for (const bit of [PLACING_MORE, PLACING_NAMED, PLACING_STYLED, PLACING_DEFINED]) {
       if ((placing & bit) === 0) {
         continue;
       }
 
-      if (end + 2 > view.byteLength) {
+      const size = bit === PLACING_DEFINED ? 4 : 2;
+
+      if (end + size > view.byteLength) {
         return view.byteLength + 1;
       }
 
-      end += 2 + view.getUint16(end, true);
+      end += size + (size === 4 ? view.getUint32(end, true) : view.getUint16(end, true));
     }
   }
 
@@ -1985,6 +2020,7 @@ function parentColumns(
       more: [],
       name: [],
       style: [],
+      definition: [],
     };
   }
 
@@ -1996,6 +2032,7 @@ function parentColumns(
   const more = new Array<string>(parents).fill('');
   const name = new Array<string>(parents).fill('');
   const style = new Array<string>(parents).fill('');
+  const definition = new Array<string>(parents).fill('');
   let textAt = parentsEnd(parentsAt, parents);
 
   // Nothing yet while a chunk is being written: its flags are still 0
@@ -2004,10 +2041,12 @@ function parentColumns(
       [PLACING_MORE, more],
       [PLACING_NAMED, name],
       [PLACING_STYLED, style],
+      [PLACING_DEFINED, definition],
     ] as const) {
       if ((bits & bit) !== 0) {
-        const from = textAt + 2;
-        textAt = from + view.getUint16(textAt, true);
+        const wide = bit === PLACING_DEFINED;
+        const from = textAt + (wide ? 4 : 2);
+        textAt = from + (wide ? view.getUint32(textAt, true) : view.getUint16(textAt, true));
         texts[n] = new TextDecoder().decode(new Uint8Array(buffer, from, textAt - from));
       }
     }
@@ -2020,6 +2059,7 @@ function parentColumns(
     more,
     name,
     style,
+    definition,
   };
 }
 

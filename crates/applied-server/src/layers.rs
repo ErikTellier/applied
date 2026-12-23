@@ -406,7 +406,9 @@ fn label(text: &str, rich: bool) -> String {
 fn brick_row(connection: &Connection, id: i64) -> Result<Option<Value>, DbError> {
     Ok(connection
         .prepare_cached(
-            "SELECT shape, look, layout, text, rich, name, hidden, locked, absolute,
+            "SELECT shape, look, layout,
+                    CASE WHEN shape IN (10, 11) THEN definition ->> '$.name' ELSE text END,
+                    rich, name, hidden, locked, absolute,
                     CASE WHEN shape = 5 THEN (SELECT count(*) FROM brick c WHERE c.parent = brick.id)
                          ELSE 0 END,
                     ord, x, y, width, height
@@ -432,7 +434,8 @@ fn brick_row(connection: &Connection, id: i64) -> Result<Option<Value>, DbError>
 
             let mut text = label(&row.get::<_, String>(3)?, row.get(4)?);
 
-            // An icon's text is its name in the library, whose last part says it
+            // An icon's text is its name in the library, whose last part says it; a table's and an
+            // enum's name is in their definition (docs/specs/database-diagram.md)
             if shape == SHAPE_ICON {
                 text = text.rsplit('/').next().unwrap_or_default().to_owned();
             }

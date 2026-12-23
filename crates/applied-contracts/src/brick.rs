@@ -482,8 +482,13 @@ pub const SHAPE_CARD: u8 = 9;
 /// The longest name an icon may have, in characters.
 pub const MAX_ICON_NAME: usize = 64;
 
+/// A table of a database page, and one of its enums (docs/specs/database-diagram.md): blocks of a kind
+/// of their own, that draw themselves from their definition (database.rs); no text, no fill, no border.
+pub const SHAPE_TABLE: u8 = 10;
+pub const SHAPE_ENUM: u8 = 11;
+
 /// The highest shape a brick may have.
-pub const MAX_SHAPE: u8 = SHAPE_CARD;
+pub const MAX_SHAPE: u8 = SHAPE_ENUM;
 
 /// is_icon_name
 ///
@@ -804,6 +809,10 @@ pub struct Bricks {
     /// What its look says past its columns (style_more.rs, docs/specs/inspector-looks.md), "" for
     /// none
     pub style_more: Vec<String>,
+    /// The definitions of the tables, the enums and the groups (database.rs,
+    /// docs/specs/database-diagram.md), each with its brick's index, ascending. The few bricks that have
+    /// one, not a column of them all, so that a board without tables holds and writes nothing more.
+    pub definitions: Vec<(u32, String)>,
 }
 
 impl Bricks {
@@ -865,6 +874,7 @@ impl Bricks {
             hidden: Vec::with_capacity(count),
             name: Vec::with_capacity(count),
             style_more: Vec::with_capacity(count),
+            definitions: Vec::new(),
         }
     }
 
@@ -921,6 +931,32 @@ impl Bricks {
     /// Returns: nothing
     pub fn push_style(&mut self, style_more: &str) {
         self.style_more.push(style_more.to_owned());
+    }
+
+    /// push_definition
+    ///
+    /// Args:    definition: the one of the brick pushed last on the other columns, "" for none
+    ///          (docs/specs/database-diagram.md)
+    /// Returns: nothing
+    pub fn push_definition(&mut self, definition: &str) {
+        if !definition.is_empty() {
+            self.definitions
+                .push((self.x.len() as u32 - 1, definition.to_owned()));
+        }
+    }
+
+    /// definition
+    ///
+    /// Args:    i: a brick
+    /// Returns: its definition, "" for none
+    pub fn definition(&self, i: usize) -> &str {
+        match self
+            .definitions
+            .binary_search_by_key(&(i as u32), |(index, _)| *index)
+        {
+            Ok(found) => &self.definitions[found].1,
+            Err(_) => "",
+        }
     }
 
     /// len
@@ -980,6 +1016,7 @@ impl Bricks {
         self.push_parent(brick.parent, brick.absolute, brick.clip, &brick.layout_more);
         self.push_layer(brick.hidden, &brick.name);
         self.push_style(&brick.style_more);
+        self.push_definition(&brick.definition);
     }
 
     /// subset_shapes
@@ -1046,6 +1083,7 @@ impl Bricks {
             );
             picked.push_layer(self.hidden[i], &self.name[i]);
             picked.push_style(&self.style_more[i]);
+            picked.push_definition(self.definition(i));
         }
 
         picked
@@ -1103,6 +1141,7 @@ impl Bricks {
             );
             picked.push_layer(self.hidden[i], &self.name[i]);
             picked.push_style(&self.style_more[i]);
+            picked.push_definition(self.definition(i));
         }
 
         picked
@@ -1156,6 +1195,8 @@ pub struct Brick {
     pub hidden: u8,
     pub name: String,
     pub style_more: String,
+    /// A table's, an enum's or a group's definition (database.rs), "" for none.
+    pub definition: String,
 }
 
 impl Default for Brick {
@@ -1201,6 +1242,7 @@ impl Default for Brick {
             hidden: 0,
             name: String::new(),
             style_more: String::new(),
+            definition: String::new(),
         }
     }
 }

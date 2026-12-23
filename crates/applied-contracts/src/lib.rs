@@ -11,6 +11,8 @@ pub mod brick;
 pub mod change;
 pub mod chunk;
 pub mod corners;
+pub mod database;
+pub mod database_layout;
 pub mod fold;
 pub mod graph;
 pub mod layout;
