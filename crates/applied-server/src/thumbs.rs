@@ -460,6 +460,23 @@ struct Level {
     png: Option<Vec<u8>>,
 }
 
+/// forget_thumbs
+///
+/// Args:    connection: in a write transaction
+/// Returns: once every thumbnail is to be looked at again, by the bake that follows:
+///          what they are all painted with changed. One the change does not show in keeps its revision
+pub fn forget_thumbs(connection: &Connection) -> Result<(), DbError> {
+    // No picture has this signature
+    connection.execute("UPDATE inside_thumb SET src = ''", [])?;
+    // A bake under way read the state of before: its counter moved, it writes nothing
+    connection.execute(
+        "UPDATE meta SET value = value + 1 WHERE key = 'thumb_seq'",
+        [],
+    )?;
+
+    Ok(())
+}
+
 // The thumbnail's rows written; the number of new revisions, None when the board or the counter
 // moved since the plan was read
 fn write_thumbs(connection: &Connection, bake: &ThumbBake) -> Result<Option<usize>, DbError> {
@@ -3065,6 +3082,21 @@ mod tests {
         };
         assert!(darkest(115.0) < 0xd0, "{}", darkest(115.0));
         assert_eq!(darkest(0.0), 0xff);
+    }
+
+    #[test]
+    fn a_bake_under_way_as_a_colour_changes_writes_nothing() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        crate::db::migrate(&mut connection).unwrap();
+        crate::store::ensure_board(&mut connection).unwrap();
+        let planned =
+            |connection: &Connection| plan_thumbs(connection, &Shown::default()).unwrap().unwrap();
+        let before = planned(&connection);
+        forget_thumbs(&connection).unwrap();
+        // It was painted in the colour of before
+        assert!(write_thumbs(&connection, &before).unwrap().is_none());
+        let after = planned(&connection);
+        assert!(write_thumbs(&connection, &after).unwrap().is_some());
     }
 
     #[test]

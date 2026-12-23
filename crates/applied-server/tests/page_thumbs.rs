@@ -8,7 +8,7 @@ use crate::common;
 use applied_contracts::brick::inside_origin;
 use applied_server::thumbs::Shown;
 use axum::http::StatusCode;
-use common::{Alone, TempBoard, describe, get, plain, send_json, serve};
+use common::{Alone, TempBoard, describe, get, plain, post_changes, send_json, serve};
 use serde_json::{Value, json};
 
 // The thumbnail the description lists for a region, if any
@@ -143,7 +143,7 @@ fn shows_every_change_of_a_page_in_its_thumbnail() {
         .await
         .json();
         let main = &colours["variables"][0];
-        let paint = main["colour"].clone();
+        let (variable, paint) = (main["id"].clone(), main["colour"].clone());
         let connection = board.connect();
         let version: i64 = connection
             .query_row("SELECT version FROM board", [], |row| row.get(0))
@@ -193,7 +193,8 @@ fn shows_every_change_of_a_page_in_its_thumbnail() {
             before = now;
         }
 
-        // This touches no brick: the page's background
+        // Neither of these touches a brick: the page's background, then the value of a colour drawn with
+        let refill = json!({ "variables": [{ "id": variable, "value": "#16A34A" }] });
         {
             let mut alone = Alone::new(&app, &board);
             alone.save(version, on_a(json!({ "fill": main["colour"] })));
@@ -209,6 +210,7 @@ fn shows_every_change_of_a_page_in_its_thumbnail() {
                 format!("/v1/pages/{page}"),
                 json!({ "background": 0x0f17_2aff_u32 }),
             ),
+            ("colour", "POST", "/v1/variables".to_owned(), refill),
         ] {
             // The writer held as the route answers would stop it: the bake that follows it may be the baker's
             assert_eq!(send_json(&app, method, &uri, &body).await.status, 200);
@@ -276,5 +278,60 @@ fn paints_nothing_when_nothing_shown_has_changed() {
         // Its signature was brought up to date all the same: a server started again paints nothing either
         assert_eq!(alone.bake_thumbs(), 0);
         assert_eq!(picture(&connection, region), [0]);
+    });
+}
+
+#[test]
+fn a_colour_changed_reaches_the_thumbnail_by_the_server_s_own_bakes() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let (_, region, (x, y)) = a_page(&app).await;
+        let made = send_json(
+            &app,
+            "POST",
+            "/v1/variables",
+            &json!({ "variables": [{ "name": "Main", "kind": "colour", "value": "#7C3AED" }] }),
+        )
+        .await
+        .json();
+        let main = &made["variables"][0];
+        let version = get(&app, "/v1/board", &[]).await.json()["version"].to_string();
+        let mut brick = plain(x + 40, y + 40);
+        brick["fill"] = main["colour"].clone();
+        let change = json!([{ "op": "create", "ref": "a", "brick": brick }]);
+        assert_eq!(post_changes(&app, &version, change).await.status, 200);
+        let connection = board.connect();
+        let shown = async |before: Option<Vec<u8>>| {
+            // About two seconds; far more on a busy PC
+            for _ in 0..200 {
+                let now: Option<Vec<u8>> = connection
+                    .query_row(
+                        "SELECT png FROM inside_thumb WHERE inside = ?1",
+                        [region],
+                        |row| row.get(0),
+                    )
+                    .unwrap_or_default();
+
+                if now.is_some() && now != before {
+                    return now;
+                }
+
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+
+            panic!("the thumbnail never changed");
+        };
+        let violet = shown(None).await;
+        // The bakes of the brick over, so that the colour is all there is to bake
+        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        let green = json!({ "variables": [{ "id": main["id"], "value": "#16A34A" }] });
+        assert_eq!(
+            send_json(&app, "POST", "/v1/variables", &green)
+                .await
+                .status,
+            200
+        );
+        shown(violet).await;
     });
 }
