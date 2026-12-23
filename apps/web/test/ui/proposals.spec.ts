@@ -28,7 +28,13 @@ describe('proposals', () => {
     // One letter finds a function by its name, not by what it is ("valeur absolue")
     expect(words('R = V')).toEqual(['Vs', 'Vf', 'var', 'values']);
     expect(words('g = sq')).toEqual(['sqrt', 'squared']);
-    expect(words('g = f')).toEqual(['fc', 'floor', 'factor']);
+    expect(words('g = f')).toEqual(['fc', 'filter', 'floor', 'factor']);
+  });
+
+  it('finds the parts of a complex number in both languages', () => {
+    // Each once, though the palette has them too
+    expect(words('g = conjug')).toEqual(['conj']);
+    expect(words('g = imagin').toSorted()).toEqual(['i', 'im']);
   });
 
   it('puts first those that start so, then those with a word that does, then those that hold it', () => {
@@ -38,7 +44,7 @@ describe('proposals', () => {
 
   it("puts this page's names before the functions, and the other pages' after", () => {
     const some: Choice[] = [...own('summit'), { name: 'Arm.sum of loads', page: 'Arm' }];
-    expect(words('= sum', some)).toEqual(['summit', 'sum', 'sum of', 'Arm.sum of loads']);
+    expect(words('= sum', some)).toEqual(['summit', 'sum', 'cumsum', 'sum of', 'Arm.sum of loads']);
   });
 
   it('puts the last one used first in its group', () => {
@@ -78,7 +84,7 @@ describe('proposals', () => {
   });
 
   it('finds a function by its name in Excel, French or English', () => {
-    expect(words('= somm', [])).toEqual(['sum', 'sum of']);
+    expect(words('= somm', [])).toEqual(['sum', 'cumsum', 'sum of']);
     expect(words('= arrondi', [])).toEqual(['round', 'floor', 'ceil']);
   });
 
@@ -93,6 +99,20 @@ describe('proposals', () => {
     expect(words('= nabla', [])).toEqual(['grad', 'div', 'curl']);
     // The word that found it is said
     expect(proposals('= aire', 6, []).rows[0]?.note).toBe('aire: Integral, with its bounds');
+  });
+
+  it('finds the list functions and the tests of hypotheses in English and French', () => {
+    const found = (text: string): string[] => words(`= ${text}`, []);
+    expect(found('trier')).toContain('sort');
+    expect(found('sans doublons')).toEqual(['unique']);
+    expect(found('filtrer')).toContain('filter');
+    expect(found('somme cumulée')).toEqual(['cumsum']);
+    // A word typed whole first, then those that go on from it
+    expect(found('somme')).toEqual(['sum', 'sum of', 'cumsum']);
+    expect(found('différences')).toEqual(['diff']);
+    expect(found('test de student')).toEqual(['ttest']);
+    expect(found('khi deux')).toEqual(expect.arrayContaining(['chi2', 'chi2test']));
+    expect(found('valeur p')).toEqual(['pvalue']);
   });
 
   it('leaves the letter of a range as it is', () => {
@@ -163,6 +183,9 @@ describe('callAt', () => {
     expect(at('= max(1; min(2; 3')).toBe('min 1');
     expect(at('= max(1; min(2; 3); ')).toBe('max 2');
     expect(at('= SOMME(1; ')).toBe('sum 1');
+    expect(at('= filter(Times; ')).toBe('filter 1');
+    expect(at('= diff(')).toBe('diff 0');
+    expect(at('= ttest(A; ')).toBe('ttest 1');
     expect(at('= (1 + ')).toBeUndefined();
     expect(at('= round(2)')).toBeUndefined();
     expect(at('= weighted mean(A; ')).toBe('weighted mean 1');

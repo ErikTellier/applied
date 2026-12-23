@@ -3,14 +3,9 @@
 import { readFileSync } from 'node:fs';
 import type { BrickFields } from '@applied/contracts/change';
 import { PLOT_MARK } from '@applied/contracts/rich-text';
+import { GlProgram } from 'pixi.js';
 import { BoardPlots } from '../../src/board/board-plots.js';
 import { LiveLayer } from '../../src/board/live-layer.js';
-
-// The programs are read by the GPU alone
-vi.mock('pixi.js', async (original) => {
-  const pixi = await original<typeof import('pixi.js')>();
-  return { ...pixi, GlProgram: { from: () => ({}) }, Shader: vi.fn() };
-});
 
 const [{ text }] = JSON.parse(
   readFileSync(
@@ -47,7 +42,7 @@ describe('BoardPlots', () => {
   it('draws the plot of a block just written on a page with no chunk yet', () => {
     const live = new LiveLayer();
     live.put('made', undefined, BLOCK, 0);
-    const plots = new BoardPlots();
+    const plots = new BoardPlots(() => Object.create(GlProgram.prototype) as GlProgram);
     expect(plots.update([], live, VIEW)).toBe(1);
     expect(plots.layer.children.map(({ renderable }) => renderable)).toEqual([true]);
     // Far out, where no brick is drawn as a square

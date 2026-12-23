@@ -645,6 +645,9 @@ export interface WorkerPort {
   terminate(): void;
 }
 
+// What a chunk decoded waits for before it is given
+type Ready = (chunk: LoadedChunk) => LoadedChunk | Promise<LoadedChunk>;
+
 /** The workers decoding chunks side by side: four, as a game streams its world on a few cores. */
 const CHUNK_WORKERS = 4;
 
@@ -653,18 +656,25 @@ const CHUNK_WORKERS = 4;
  *
  * Usage:  `load(url)` asks the least busy worker for a chunk and resolves with it, or rejects with
  * UnreadableChunk for a body it cannot decode, an Error otherwise; `destroy()` stops the workers,
- * and the loads still pending reject.
+ * and the loads still pending reject. `ready` gives a chunk once what draws it is there (plot-code.ts).
  */
 export class ChunkLoader {
   private readonly pending = new Map<
     number,
-    { worker: number; resolve: (chunk: LoadedChunk) => void; reject: (error: Error) => void }
+    {
+      worker: number;
+      resolve: (chunk: LoadedChunk | Promise<LoadedChunk>) => void;
+      reject: (error: Error) => void;
+    }
   >();
   // The loads each worker has under way
   private readonly busy: number[];
   private nextId = 0;
 
-  constructor(private readonly workers: readonly WorkerPort[]) {
+  constructor(
+    private readonly workers: readonly WorkerPort[],
+    private readonly ready: Ready = (chunk) => chunk,
+  ) {
     this.busy = workers.map(() => 0);
 
     for (const worker of workers) {
@@ -679,7 +689,7 @@ export class ChunkLoader {
         this.busy[request.worker] = (this.busy[request.worker] ?? 1) - 1;
 
         if ('chunk' in data) {
-          request.resolve(data.chunk);
+          request.resolve(this.ready(data.chunk));
         } else {
           request.reject(data.unreadable ? new UnreadableChunk(data.error) : new Error(data.error));
         }
@@ -716,13 +726,15 @@ export class ChunkLoader {
 /**
  * createChunkLoader
  *
+ * Args:    ready: as ChunkLoader's
  * Returns: a loader over CHUNK_WORKERS new workers, built by Vite from chunk.worker.ts
  */
-export function createChunkLoader(): ChunkLoader {
+export function createChunkLoader(ready?: Ready): ChunkLoader {
   return new ChunkLoader(
     Array.from(
       { length: CHUNK_WORKERS },
       () => new Worker(new URL('./chunk.worker.ts', import.meta.url), { type: 'module' }),
     ),
+    ready,
   );
 }

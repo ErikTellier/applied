@@ -367,7 +367,7 @@ impl<'a> Intervals<'a> {
                 Const::Pi => Span::of(std::f64::consts::PI, PLAIN, true),
                 Const::E => Span::of(std::f64::consts::E, PLAIN, true),
                 Const::G => Span::of(9.806_65, [2, 0, -4, 0, 0, 0, 0, 0, 0, 0], false),
-                Const::Infinity => return Err(Lost),
+                Const::Infinity | Const::I => return Err(Lost),
             })),
             Ref::Name(_) | Ref::Group(_) => Err(Lost),
         }
@@ -572,7 +572,20 @@ impl<'a> Intervals<'a> {
             | Func::Pdf
             | Func::Cdf
             | Func::Inverse
-            | Func::Sample => {
+            | Func::Sample
+            | Func::TTest
+            | Func::ZTest
+            | Func::Chi2Test
+            | Func::PValue
+            | Func::Statistic
+            | Func::Sort
+            | Func::Reverse
+            | Func::Unique
+            | Func::Filter
+            | Func::Map
+            | Func::CumSum
+            | Func::Diff
+            | Func::Zip => {
                 return Err(Lost);
             }
             Func::Round | Func::Floor | Func::Ceil if args.len() > 1 => return Err(Lost),

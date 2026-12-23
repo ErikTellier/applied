@@ -7,14 +7,24 @@ const formulas = (result: Partial<LineResult>): string[] =>
   nextSteps({ result: { text: '', ...result } }).map(({ formula }) => formula('A'));
 
 describe('nextSteps', () => {
-  it('sums up a list, its spread only from two values', () => {
+  it('sums up a list, its spread and its order only from two values', () => {
     const list = { count: 3, values: [4, 1, 3], tests: false };
-    expect(formulas({ list })).toEqual(['= mean(A)', '= sum(A)', '= median(A)', '= stdev(A)']);
+    expect(formulas({ list })).toEqual([
+      '= mean(A)',
+      '= sum(A)',
+      '= median(A)',
+      '= stdev(A)',
+      '= sort(A)',
+    ]);
     expect(formulas({ list: { ...list, count: 5 } }).slice(-2)).toEqual([
       '= histogram(A)',
       '= boxplot(A)',
     ]);
-    expect(formulas({ list: { ...list, count: 1 } })).not.toContain('= stdev(A)');
+    expect(formulas({ list: { ...list, count: 1 } })).toEqual([
+      '= mean(A)',
+      '= sum(A)',
+      '= median(A)',
+    ]);
     expect(formulas({ list: { ...list, count: 0 } })).toEqual([]);
     expect(formulas({ list: { ...list, tests: true } })).toEqual([]);
   });

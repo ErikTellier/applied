@@ -59,7 +59,13 @@ const CALLED: readonly Called[] = [
   called('if', 'test; then; else', 'One or the other', ['si'], 'condition'),
   called('round', 'value; digits', 'To the nearest', ['arrondi']),
   called('sqrt', 'value', 'Square root', ['racine'], 'square root, root, racine carrée'),
-  called('abs', 'value', 'Without its sign', [], 'absolute value, valeur absolue'),
+  called(
+    'abs',
+    'value',
+    'Without its sign; how far from 0 for a complex number',
+    ['module'],
+    'absolute value, modulus, valeur absolue',
+  ),
   called('count', 'value; value; …', 'How many', ['nb'], 'how many, number of, combien, nombre de'),
   called(
     'plot',
@@ -174,6 +180,35 @@ const CALLED: readonly Called[] = [
     [],
     'random, draw, tirage, hasard, aléatoire',
   ),
+  called(
+    'ttest',
+    'values; values or a mean',
+    'Whether two means differ, or a mean from a value',
+    [],
+    't-test, welch, student, hypothesis test, compare means, test de student, test d’hypothèse, comparer deux moyennes',
+  ),
+  called(
+    'ztest',
+    'values; mean; known stdev',
+    'Whether a mean differs from a value, the spread being known',
+    [],
+    'z-test, hypothesis test, test d’hypothèse',
+  ),
+  called(
+    'chi2test',
+    'observed counts; expected counts',
+    'Whether counts differ from those expected',
+    [],
+    'goodness of fit, hypothesis test, test du khi deux, test du khi carré, effectifs',
+  ),
+  called(
+    'pvalue',
+    'test',
+    'How likely a gap as large is by chance alone',
+    [],
+    'p-value, significance, valeur p, signification',
+  ),
+  called('statistic', 'test', 'The t, the z or the χ² of a test', [], 'statistique'),
   called('median', 'value; value; …', 'The middle one', ['mediane'], 'médiane, middle'),
   called(
     'stdev',
@@ -209,6 +244,50 @@ const CALLED: readonly Called[] = [
   ),
   called('pvar', 'value; value; …', 'Of a whole population', [], 'variance'),
   called('values', 'value; value; …', 'One list of all of them', [], 'valeurs'),
+  called(
+    'sort',
+    'values',
+    'From the smallest to the largest',
+    ['trier'],
+    'order, ascending, tri, ordonner, croissant',
+  ),
+  called('reverse', 'values', 'The last one first', [], 'descending, renverser, à l’envers'),
+  called(
+    'unique',
+    'values',
+    'Each value once',
+    [],
+    'distinct, without duplicates, sans doublons, distinctes',
+  ),
+  called(
+    'filter',
+    'values; t -> t < 12',
+    'Those for which a test is true',
+    ['filtrer', 'filtre'],
+    'choose, keep, where, garder, choisir',
+  ),
+  called(
+    'map',
+    'values; t -> t^2',
+    'A function of each value',
+    [],
+    'apply, transform, for each, appliquer, pour chaque',
+  ),
+  called(
+    'cumsum',
+    'values',
+    'Each added to those before it',
+    [],
+    'cumulative sum, running total, somme cumulée, cumul',
+  ),
+  called(
+    'diff',
+    'values',
+    'How far each is from the one before',
+    [],
+    'differences, steps, différences, écarts',
+  ),
+  called('zip', 'xs; ys', 'Two lists as pairs', [], 'pairs, couples, paires, assembler'),
   called('product', 'value; value; …', 'Multiplies them', ['produit']),
   called('floor', 'value; digits', 'Rounded down', ['ent', 'int', 'rounddown', 'arrondi.inf']),
   called('ceil', 'value; digits', 'Rounded up', ['roundup', 'arrondi.sup']),
@@ -276,6 +355,28 @@ const CALLED: readonly Called[] = [
   called('numerator', 'formula', 'What is over its line', [], 'numérateur'),
   called('denominator', 'formula', 'What is under its line', [], 'dénominateur'),
   called('substitute', 'formula; x = value', 'A letter replaced', [], 'replace, remplacer'),
+  called('re', 'value', 'Real part of a complex number', [], 'real part, partie réelle, complexe'),
+  called(
+    'im',
+    'value',
+    'Imaginary part of a complex number',
+    [],
+    'imaginary part, partie imaginaire, complexe',
+  ),
+  called(
+    'arg',
+    'value',
+    'Angle of a complex number, from -π to π',
+    ['argument'],
+    'phase, angle, complexe',
+  ),
+  called(
+    'conj',
+    'value',
+    'A complex number with its imaginary part turned over',
+    ['conjugate', 'conjugué'],
+    'complexe',
+  ),
 ];
 
 /**
@@ -473,9 +574,15 @@ const SHAPE_ROWS: readonly Findable[] = [
   ...SIGNS.map(({ aliases, ...row }) => findable(row, aliases ?? [])),
 ];
 
+// The group of the rows found by words that go on from the one typed whole, shown after the shapes
+const GOES_ON = 3;
+
 // Puts in `groups` the rows a word finds, by how well: a name that starts so, a word that does, one inside. The word
-// that found it is said before what it is, when its name does not show why. One letter finds names alone
+// that found it is said before what it is, when its name does not show why. One letter finds names alone. A word typed
+// whole is found before those that go on from it: "somme" is a sum before it is a "somme cumulée"
 function find(from: readonly Findable[], wanted: string, inside: boolean, groups: Row[][]): void {
+  const whole = from.some(({ by }) => by.some((one) => one.plain === wanted));
+
   for (const { row, by } of from) {
     const inName = fit(by[0]?.plain ?? '', wanted);
     const long = wanted.length >= INSIDE_FROM;
@@ -487,7 +594,10 @@ function find(from: readonly Findable[], wanted: string, inside: boolean, groups
     } else if (word ?? within) {
       const said = (word ?? within)?.shown ?? '';
       const same = plain(row.note ?? '').startsWith(plain(said));
-      groups[word ? 0 : 1]?.push(same ? row : { ...row, note: `${said}: ${row.note ?? ''}` });
+      const goesOn = whole && word?.plain.startsWith(`${wanted} `) === true;
+      groups[goesOn ? GOES_ON : word ? 0 : 1]?.push(
+        same ? row : { ...row, note: `${said}: ${row.note ?? ''}` },
+      );
     }
   }
 }
@@ -604,8 +714,8 @@ export function proposals(typed: string, caret: number, choices: readonly Choice
     }
   }
 
-  const functions: Row[][] = [[], [], []];
-  const shapes: Row[][] = [[], [], []];
+  const functions: Row[][] = [[], [], [], []];
+  const shapes: Row[][] = [[], [], [], []];
 
   if (from === start && !afterNumber) {
     const several = phraseStart(text, start, caret);
@@ -628,7 +738,10 @@ export function proposals(typed: string, caret: number, choices: readonly Choice
     }
   }
 
-  const rows = [...own, ...functions, ...shapes, ...others].flatMap((group) => group.sort(byUse));
+  const longer = [...functions.splice(GOES_ON), ...shapes.splice(GOES_ON)];
+  const rows = [...own, ...functions, ...shapes, ...longer, ...others].flatMap((group) =>
+    group.sort(byUse),
+  );
 
   // The name as it is typed first: nothing is to be taken, unless the word goes on
   if (whole) {

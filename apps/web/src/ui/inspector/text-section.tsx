@@ -18,7 +18,7 @@ import type { InspectorProperty } from '../../board/inspector-edits.js';
 import type { InspectorState } from '../../board/inspector-state.js';
 import type { LineStyle } from '../../board/rich-edits.js';
 import { drawnFace, faceFamily } from '../../board/text-faces.js';
-import { BoldIcon, ItalicIcon, StrikeIcon, UnderlineIcon } from '../icons.js';
+import { BoldIcon, ItalicIcon, StrikeIcon, UnderlineIcon } from '../action-icons.js';
 import {
   ColourRow,
   type ColourProps,

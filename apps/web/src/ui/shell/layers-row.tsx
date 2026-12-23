@@ -27,7 +27,6 @@ import {
   DiamondIcon,
   ElbowArrowIcon,
   EllipseIcon,
-  HideIcon,
   IconsIcon,
   ImageIcon,
   LayoutColumnIcon,
@@ -37,9 +36,9 @@ import {
   NoteIcon,
   PencilIcon,
   RectangleIcon,
-  ShowIcon,
   TextIcon,
-} from '../icons.js';
+} from '../action-icons.js';
+import { HideIcon, ShowIcon } from '../icons.js';
 import { PageIcon } from '../page-icon.js';
 import type { Shown } from './layers-actions.js';
 import { RenameField } from './page-tree.js';

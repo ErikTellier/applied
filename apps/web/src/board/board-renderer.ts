@@ -63,7 +63,7 @@ import { showsEffects } from './effect-kinds.js';
 import type { EffectsSource } from './effects.js';
 import { BoardIcons } from './board-icons.js';
 import { BoardImages } from './board-images.js';
-import { BoardPlots } from './board-plots.js';
+import type { BoardPlots } from './board-plots.js';
 import { UploadsLayer } from './uploads-layer.js';
 import {
   createStrokeMesh,
@@ -88,6 +88,7 @@ import { BoardEditor } from './board-editor.js';
 import { BoardGrid } from './board-grid.js';
 import type { NotebookPage } from '../api/notebook.js';
 import { DEFAULT_LOOK, mix, pageLook, type PageLook } from './page-look.js';
+import { plotCode, plotsArrived, withPlots } from './plot-code.js';
 import { BoardTexts } from './board-texts.js';
 import { cutPreview, loadPreview } from './board-tiles.js';
 import { installBrickFont, type BrickFont } from './brick-font.js';
@@ -262,8 +263,10 @@ export class BoardRenderer {
   private readonly strokesKit: StrokesKit;
   // The pictures (docs/specs/images.md), drawn over the bricks at their depths
   private readonly images: BoardImages;
-  // The blocks' plots (docs/specs/plots-and-algebra.md)
-  private readonly plots = new BoardPlots();
+  // The blocks' plots (docs/specs/plots-and-algebra.md): their place among the layers, and what draws them once
+  // its code is there (plot-code.ts)
+  private readonly plotLayer = new Container();
+  private plots: BoardPlots | undefined;
   private readonly icons: BoardIcons;
   /** The pictures being added: their waiting boxes, the drop outline, the messages. */
   readonly uploads: UploadsLayer;
@@ -271,6 +274,8 @@ export class BoardRenderer {
   // The chunks: waiting to be asked for, loading, arrived (to upload), and on the GPU with their
   // revisions
   private pending: ChunkPlace[];
+  // Those that failed at the revision the board gives: nothing changes before it is read again
+  private refused: ChunkPlace[] = [];
   private inFlight = 0;
   private readonly arrived: { key: string; place: ChunkPlace; chunk: LoadedChunk }[] = [];
   private readonly loaded = new Set<string>();
@@ -422,7 +427,7 @@ export class BoardRenderer {
     this.pencil.onChange = () => {
       this.requestFrame();
     };
-    this.loader = createChunkLoader();
+    this.loader = createChunkLoader(withPlots);
     this.pending = [...board.chunks];
     this.previewRev = board.preview.rev;
     this.live = new LiveLayer();
@@ -758,7 +763,7 @@ export class BoardRenderer {
     this.frames.stop();
     this.images.destroy();
     this.icons.destroy();
-    this.plots.destroy();
+    this.plots?.destroy();
     this.backdrop?.destroy();
     this.uploads.destroy();
     this.stage.destroy({ children: true, texture: true, textureSource: true });
@@ -805,8 +810,17 @@ export class BoardRenderer {
     this.squareLayer.addChild(this.styled.clear);
     this.icons.layer.zIndex = Number.MAX_SAFE_INTEGER;
     this.squareLayer.addChild(this.icons.layer);
-    this.plots.layer.zIndex = Number.MAX_SAFE_INTEGER;
-    this.squareLayer.addChild(this.plots.layer);
+    this.plotLayer.zIndex = Number.MAX_SAFE_INTEGER;
+    this.squareLayer.addChild(this.plotLayer);
+    void plotsArrived.then(() => {
+      const code = plotCode();
+
+      if (code && !this.abort.signal.aborted) {
+        this.plots = new code.BoardPlots();
+        this.plotLayer.addChild(this.plots.layer);
+        this.requestFrame();
+      }
+    });
     // The softened bodies and the inner shadows over those, then the shadows after every box,
     // picture and icon: each falls on those under its brick
     const { bodies, shadows } = this.effectLayers;
@@ -884,9 +898,10 @@ export class BoardRenderer {
         this.applyBoard(board);
       } else if (board === undefined && !this.abort.signal.aborted) {
         // Nothing changed: the description the page has is the board's as of now. What waited for
-        // one is done with it: the arrows that failed to load, a list set aside for a change under way
+        // one is done with it: the arrows and the chunks that failed to load, a list set aside for a change under way
         this.describedAt = asked;
         this.askArrows();
+        this.askRefused();
         this.onShell();
       }
     } catch {
@@ -973,6 +988,8 @@ export class BoardRenderer {
           !this.isLoadingNow(chunk),
       ),
     ];
+    // Those refused are among them, at the revision they have now
+    this.refused = [];
     this.chunksVersion += 1;
 
     if (board.preview.rev !== this.previewRev) {
@@ -986,6 +1003,23 @@ export class BoardRenderer {
     this.requestFrame();
     this.loadAsleep();
     this.onShell();
+  }
+
+  // The chunks that failed asked for once more, the board being read again and as it was
+  private askRefused(): void {
+    if (this.refused.length > 0) {
+      this.pending.push(
+        ...this.refused.filter(
+          (chunk) =>
+            !this.isPending(chunk) &&
+            !this.isLoadingNow(chunk) &&
+            this.loadedRevs.get(chunkKey(chunk.cx, chunk.cy)) !== chunk.rev,
+        ),
+      );
+      this.refused = [];
+      this.requestFrame();
+      this.loadAsleep();
+    }
   }
 
   // While asleep, the chunks baked again in view loaded (by the worker, not the GPU), as the
@@ -1407,7 +1441,8 @@ export class BoardRenderer {
     this.stats.pendingChanges = this.editor.pending;
     this.stats.gridAlpha = this.grid?.alpha ?? 0;
     this.askChunks();
-    this.stats.waitingChunks = this.pending.length + this.inFlight + this.arrived.length;
+    this.stats.waitingChunks =
+      this.pending.length + this.refused.length + this.inFlight + this.arrived.length;
 
     this.markProgress();
     this.stats.drawAt = performance.now();
@@ -1630,8 +1665,8 @@ export class BoardRenderer {
       this.gl.resolution,
     );
     this.placeAt(this.icons.layer, this.live.origin.x, this.live.origin.y, viewport, 1);
-    const plotDraws = this.plots.update(detailed ? squares : undefined, this.live, rect);
-    this.placeAt(this.plots.layer, this.live.origin.x, this.live.origin.y, viewport, 1);
+    const plotDraws = this.plots?.update(detailed ? squares : undefined, this.live, rect) ?? 0;
+    this.placeAt(this.plotLayer, this.live.origin.x, this.live.origin.y, viewport, 1);
     this.stats.iconsDrawn = this.icons.drawn;
     this.stats.iconCells = this.icons.cells;
     const arrowsShown = this.drawArrows(viewport);
@@ -2196,8 +2231,9 @@ export class BoardRenderer {
           this.loadAsleep();
         },
         (error: unknown) => {
-          // A chunk that fails (or a revision baked over meanwhile) is asked for again later, at
-          // the revision the board gives it then: its tile, or its older bytes, show meanwhile.
+          // A chunk that fails (or a revision baked over meanwhile) is asked for again once the
+          // board is read again, at the revision it gives it then, at once if it was read since:
+          // its tile, or its older bytes, show meanwhile.
           // One this front cannot read is not asked for again at that revision, and said.
           this.inFlight -= 1;
           this.loadingOver(key, chunk.rev);
@@ -2211,7 +2247,7 @@ export class BoardRenderer {
             );
 
             if (now && !this.isPending(now) && this.loadedRevs.get(key) !== now.rev) {
-              this.pending.push(now);
+              (now.rev === chunk.rev ? this.refused : this.pending).push(now);
             }
 
             this.requestFrame();

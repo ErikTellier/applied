@@ -21,7 +21,16 @@ fn version_of(board: &TempBoard) -> i64 {
         .expect("a version")
 }
 
-// A brick's look past its columns, and the one its last change logged
+// A brick's look past its columns
+fn style(connection: &Connection, id: i64) -> String {
+    connection
+        .query_row("SELECT style_more FROM brick WHERE id = ?1", [id], |row| {
+            row.get(0)
+        })
+        .expect("a brick")
+}
+
+// The same, and the one its last change logged: read while the baker cannot bake, as a bake empties the log
 fn styles(connection: &Connection, id: i64) -> (String, String) {
     connection
         .query_row(
@@ -143,6 +152,9 @@ fn stores_sends_and_bakes_a_look() {
             );
         }
 
-        assert_eq!(styles(&connection, styled).0, "");
+        // The writer given back, the baker may bake at any time and empty the log: the brick alone is read, and after a
+        // bake, so that a slow computer sees nothing that a fast one does not
+        Alone::new(&app, &board).bake();
+        assert_eq!(style(&connection, styled), "");
     });
 }

@@ -7,7 +7,8 @@
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 
-use crate::algebra::exactly;
+use crate::algebra::{exactly, exactly_complex};
+use crate::complex::is_meant;
 use crate::eval::{Lines, evaluate};
 use crate::fault::Fault;
 use crate::ids::{IdMap, IdSet};
@@ -462,11 +463,26 @@ impl Sheet {
                     own.known = exactly(formula, own.value, &|id| self.read(id).ok());
                 }
 
+                if let Value::Complex(own) = &mut value {
+                    own.meant = formula.root.writes_i()
+                        || formula
+                            .reads()
+                            .into_iter()
+                            .any(|id| self.read(id).is_ok_and(|read| is_meant(&read)));
+
+                    if own.known.is_none() {
+                        own.known = exactly_complex(formula, own.value, &|id| self.read(id).ok());
+                    }
+                }
+
                 value
             }
         };
 
         match (&line.chosen, value) {
+            (Some(_), Value::Complex(_)) => Err(Fault::Refused(
+                "A complex number has no unit: leave its unit empty".to_owned(),
+            )),
             (Some(chosen), Value::Number(quantity)) => {
                 in_chosen(quantity, chosen).map(Value::Number)
             }

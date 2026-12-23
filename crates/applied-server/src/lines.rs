@@ -427,6 +427,8 @@ pub struct Engine {
     copies: Vec<(HashMap<i64, i64>, HashSet<i64>)>,
     /// The formulas whose names were found since they were stored, to store again with ids.
     pub rebound: Vec<(i64, String)>,
+    /// Those kept as typed, for they could not be read then, that can be now: to store as any other.
+    pub reread: Vec<(i64, String)>,
 }
 
 /// Tried
@@ -586,6 +588,7 @@ impl Engine {
             tolerances: crate::cases::tolerances(connection)?,
             copies: copies_of(connection)?,
             rebound: Vec::new(),
+            reread: Vec::new(),
         };
 
         for (id, _, kind, number, unit, formula, _, _, loose, written, view, form) in rows {
@@ -617,7 +620,11 @@ impl Engine {
                         section: None,
                     });
                     let given = engine.given_formula(connection, id, &stored, &place)?;
-                    known.stored = Some(stored);
+                    // One read again shows as it will be stored
+                    known.stored = match engine.reread.last() {
+                        Some((last, text)) if *last == id => Some(text.clone()),
+                        _ => Some(stored),
+                    };
                     known.chosen = unit
                         .as_deref()
                         .filter(|_| kind == crate::variables::KIND_NUMBER)
@@ -662,7 +669,9 @@ impl Engine {
         Ok(engine)
     }
 
-    // A formula stored, its names found since bound now; a name still found nowhere says why
+    // A formula stored, its names found since bound now; a name still found nowhere says why. One the strict reader does
+    // not take was kept as typed (variables.rs, bind_formula): it is read as it was typed, so that it says what the trial
+    // said, and is calculated once what it lacked is made
     fn given_formula(
         &mut self,
         connection: &Connection,
@@ -672,7 +681,15 @@ impl Engine {
     ) -> Result<Given, DbError> {
         let formula = match Formula::read(stored) {
             Ok(formula) => formula,
-            Err(fault) => return Ok(Given::Fault(fault)),
+            Err(_) => {
+                return Ok(match self.read_typed(stored, id, place) {
+                    Ok((bound, settled)) => {
+                        self.reread.push((id, bound.stored()));
+                        Given::Formula(expanded(connection, settled, id)?)
+                    }
+                    Err(fault) => Given::Fault(fault),
+                });
+            }
         };
         let formula = self.flows.with_totals(formula, id);
 
@@ -692,6 +709,20 @@ impl Engine {
                 Err(fault) => Given::Fault(fault),
             },
         )
+    }
+
+    // A formula as typed: as it is stored, and with every name found, ready to be calculated. A name found nowhere is
+    // said with the one it looks like
+    fn read_typed(&self, text: &str, id: i64, place: &Place) -> Result<(Formula, Formula), Fault> {
+        let bound = bind_typed(text, &self.names, place, false)?;
+        let settled = self.flows.with_totals(bound.clone(), id).settle();
+
+        match settled {
+            Ok(settled) => Ok((bound, settled)),
+            Err(fault) => Err(bind_typed(text, &self.names, place, true)
+                .err()
+                .unwrap_or(fault)),
+        }
     }
 
     /// Where a line is, for the names its formula reads.
@@ -1021,7 +1052,19 @@ impl Engine {
                             self.comma
                         ));
                     }
-                    Worth::Law(_) => {}
+                    Worth::Law(_) | Worth::Tested(_) | Worth::Pairs(_) => {}
+                    // Read and drawn as a number is, with what it is exactly beside its figures
+                    Worth::Complex(own) => {
+                        if let Some(exact) = &own.known {
+                            let exact = applied_formulas::algebra::exact_text(exact);
+                            let read = applied_formulas::algebra::pretty(&exact);
+
+                            if read != shown.number {
+                                value["exact"] = json!(read);
+                                value["typed"] = json!(exact);
+                            }
+                        }
+                    }
                     // An answer is drawn as a formula is, the lines it holds by their names
                     Worth::Exact(answer) => {
                         let pieces =
@@ -1250,34 +1293,15 @@ impl Engine {
                     .map_err(|fault| fault.plain())
             }
             Input::Colour { .. } => Err("A colour is not calculated".to_owned()),
-            Input::Formula(text) => Ok(
-                match bind_typed(&text, &self.names, place, false)
-                    .map(|formula| self.flows.with_totals(formula, id))
-                {
-                    Ok(formula) => Line {
-                        id,
-                        given: match formula.clone().settle() {
-                            Ok(formula) => {
-                                Given::Formula(formula.expand(&|group| holds(group, id)))
-                            }
-                            // Said with the name it looks like
-                            Err(fault) => Given::Fault(
-                                bind_typed(&text, &self.names, place, true)
-                                    .err()
-                                    .unwrap_or(fault),
-                            ),
-                        },
-                        chosen,
-                        loose,
-                    },
-                    Err(fault) => Line {
-                        id,
-                        given: Given::Fault(fault),
-                        chosen,
-                        loose,
-                    },
+            Input::Formula(text) => Ok(Line {
+                id,
+                given: match self.read_typed(&text, id, place) {
+                    Ok((_, formula)) => Given::Formula(formula.expand(&|group| holds(group, id))),
+                    Err(fault) => Given::Fault(fault),
                 },
-            ),
+                chosen,
+                loose,
+            }),
         }
     }
 
@@ -1869,6 +1893,10 @@ pub fn recalculate(connection: &Connection) -> Result<(Engine, i64), DbError> {
             "UPDATE variable SET formula = ?2 WHERE id = ?1",
             params![id, stored],
         )?;
+    }
+
+    for (id, stored) in &engine.reread {
+        crate::variables::keep_formula(connection, *id, stored)?;
     }
 
     type Row = (i64, Option<f64>, Option<String>);

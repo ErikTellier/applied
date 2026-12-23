@@ -3,7 +3,8 @@ import { useState, type ReactElement } from 'react';
 import type { AlignEdge, DistributeAxis } from '../../board/align.js';
 import type { ShownInspector } from '../../board/inspector-state.js';
 import type { StackCommand } from '../../board/stacking.js';
-import { DeleteIcon, LockIcon, MoveToIcon, OrderIcon } from '../icons.js';
+import { LockIcon, OrderIcon } from '../action-icons.js';
+import { DeleteIcon, MoveToIcon } from '../icons.js';
 import {
   AlignBottomsIcon,
   AlignCentresIcon,

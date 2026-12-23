@@ -81,6 +81,7 @@ import {
   effectFlags,
 } from './gpu-layout.js';
 import type { LargeBricks } from './large-bricks.js';
+import { askPlots, holdsPlot } from './plot-code.js';
 import type { Rect } from './rect.js';
 import { KIND_HIDDEN, setStrokeKind, type ChunkStrokes } from './stroke-shape.js';
 import { drawnStyled } from './styled-bricks.js';
@@ -602,6 +603,12 @@ export class LiveLayer {
     this.children.hideLive(key, fields?.hidden === true);
     this.children.pinLive(key, fields?.layoutMore);
     this.strokesDirty ||= isStroke(brick.fields) || isStroke(fields);
+
+    // A plot's code is asked for as it is written, not at the frame that draws it
+    if (fields?.rich === true && fields.text !== brick.fields?.text && holdsPlot(fields.text)) {
+      void askPlots();
+    }
+
     brick.fields = fields;
     this.clips.setFrame(key, fields);
     this.textsDirty = true;

@@ -9,18 +9,21 @@
 
 pub mod algebra;
 pub mod charts;
+pub mod complex;
 pub mod doubt;
 pub mod eval;
 pub mod exact;
 pub mod fault;
 pub mod find;
 mod font;
+pub mod hypothesis;
 pub mod ids;
 mod interval;
 pub mod laws;
 pub mod layout;
 pub mod lex;
 pub mod names;
+mod orders;
 mod paper;
 pub mod parse;
 pub mod plot;
@@ -30,6 +33,7 @@ pub mod typed;
 pub mod unit;
 pub mod value;
 
+pub use complex::Complex;
 pub use doubt::{Doubt, Verdict, doubt};
 pub use fault::Fault;
 pub use find::{Search, find, nearest_part};

@@ -40,16 +40,28 @@ import { inked, nameColour, namesOn, writtenName } from '../../board/formula-nam
 import { asSeen } from '../../board/formula-pieces.js';
 import { boardSections, fieldOf, nameOf } from '../../board/lines.js';
 import { keyOf } from '../../board/live-layer.js';
+import { askPlots, holdsPlot, untilLoaded } from '../../board/plot-code.js';
 import { titleHolds } from '../../board/title-place.js';
 import { boardVariables } from '../../board/variables.js';
+import { loadedOnce } from '../loaded.js';
 import { holesOf } from '../variables-page/drawn-caret.js';
 import { FormulaField, type FieldHandle, type Way } from '../variables-page/formula-field.js';
 import { choicesOf, type Choice } from '../variables-page/proposals.js';
 import { UnitField } from '../variables-page/unit-field.js';
-import { PlotEntry } from './plot-entry.js';
-import { PlotPreview } from './plot-preview.js';
 import { SelectedBox } from './selected-box.js';
 import './blocks.css';
+
+// A plot's preview and the surface of one entered, fetched with the plots' code (plot-code.ts): as one is typed or
+// selected, so that they are there when they are needed
+const plotPreview = loadedOnce(() =>
+  untilLoaded(() => import('./plot-preview.js')).then((module) => module.PlotPreview),
+);
+const plotEntry = loadedOnce(() =>
+  untilLoaded(() => import('./plot-entry.js')).then((module) => module.PlotEntry),
+);
+
+// The functions that draw, as they are typed: no need to wait for the server's answer to fetch what draws it
+const DRAWS = /\b(?:plot|polar|points|line|scatter|histogram|bars|boxplot|pie)\s*\(/iu;
 
 /** What the layer uses of the engine (the engine itself fits). */
 type BlockEngine = Pick<
@@ -159,6 +171,19 @@ export function BlockLayer({ engine, hidden, page, pages }: BlockLayerProps): Re
   const busy = !off && (draft !== undefined || outlines.length > 0 || chosen !== undefined);
 
   const entered = useSyncExternalStore(blocks.subscribe, () => blocks.entered);
+  const drawing = draft !== undefined && DRAWS.test(draft.input);
+  const plotted = chosen !== undefined && holdsPlot(engine.editor.fieldsOf(chosen)?.text ?? '');
+
+  useEffect(() => {
+    if (drawing) {
+      void askPlots();
+      void plotPreview.load();
+    }
+
+    if (plotted) {
+      void plotEntry.load();
+    }
+  }, [drawing, plotted]);
 
   // Anything else selected, or opened, leaves the plot entered
   useEffect(() => {
@@ -316,7 +341,7 @@ export function BlockLayer({ engine, hidden, page, pages }: BlockLayerProps): Re
       )}
       {entered !== undefined && entered === chosen && (
         <div key={`plot-${entered}`} className="block-entered" data-brick={entered}>
-          <PlotEntry desk={blocks} brick={entered} />
+          <plotEntry.Slot desk={blocks} brick={entered} />
         </div>
       )}
       {draft && (
@@ -987,7 +1012,7 @@ function BlockEditor({
             data-unfinished={faulty && said && toFill ? '' : undefined}
             data-test={result?.test === undefined ? undefined : String(result.test)}
           >
-            {result?.plot === undefined ? gives : <PlotPreview plot={result.plot} />}
+            {result?.plot === undefined ? gives : <plotPreview.Slot plot={result.plot} />}
           </output>
           {measured && unitField}
         </div>

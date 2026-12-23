@@ -19,7 +19,7 @@ import {
   FormStarIcon,
   FormTerminalIcon,
   FormTriangleIcon,
-} from '../icons.js';
+} from '../action-icons.js';
 import { useSimplified } from '../shell/mode.js';
 import { MenuField, Section } from './controls.js';
 import {

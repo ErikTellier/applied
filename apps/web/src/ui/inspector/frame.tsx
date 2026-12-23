@@ -56,7 +56,7 @@ import {
   LayoutRadialIcon,
   LayoutRowIcon,
   LayoutTreeIcon,
-} from '../icons.js';
+} from '../action-icons.js';
 import {
   IconButton,
   IconChoices,

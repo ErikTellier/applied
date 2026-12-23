@@ -28,6 +28,7 @@ const OF_LIST: readonly NextStep[] = [
   call('median', 'Median', 'The value in the middle'),
 ];
 const SPREAD = call('stdev', 'Standard deviation', 'How far its values are from their mean');
+const SORT = call('sort', 'Sort', 'Its values from the smallest to the largest');
 // The least values a spread is drawn of (the engine's own limit)
 const LEAST_DRAWN = 5;
 const DRAWN: readonly NextStep[] = [
@@ -118,7 +119,7 @@ export function nextSteps(
 
   if (list && !list.tests && list.count > 0) {
     const again = drawnAgain(line?.formula);
-    // One value has no spread
+    // One value has no spread, nor an order
     return [
       ...(again === undefined
         ? []
@@ -131,7 +132,7 @@ export function nextSteps(
             },
           ]),
       ...OF_LIST,
-      ...(list.count > 1 ? [SPREAD] : []),
+      ...(list.count > 1 ? [SPREAD, SORT] : []),
       ...(list.count >= LEAST_DRAWN ? DRAWN : []),
     ];
   }

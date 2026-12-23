@@ -8,15 +8,17 @@ use std::sync::Arc;
 use num_rational::BigRational;
 use num_traits::{Signed, ToPrimitive, Zero};
 
+use crate::complex::Complex;
 use crate::exact::calculus::{derive, integrate, total};
+use crate::exact::complex::{self as imaginary, C, has_i, is_i};
 use crate::exact::limit::{At, Goes, Side, limit, series};
 use crate::exact::poly::{
     apart, coefficients, factor, from_coefficients, sides, simplify, tidy, together,
 };
 use crate::exact::solve::{Between, Solved, between, solve, system, turn};
 use crate::exact::tree::{
-    Ex, F, Halt, Rat, add, div, exp, expand, fun, int, letter, ln, mul, neg, number, pow, rat,
-    sqrt, sub, within,
+    Ex, F, Halt, Rat, add, brought, div, exp, expand, fun, int, letter, ln, mul, neg, number, pow,
+    rat, sqrt, sub, within,
 };
 use crate::fault::Fault;
 use crate::lex::Cmp;
@@ -57,9 +59,11 @@ pub enum Is {
         calculated: bool,
     },
     /// The values of several letters at once, a row each time.
+    /// `real` when only the real ones were looked for.
     Systems {
         letters: Vec<Ex>,
         rows: Vec<Vec<Ex>>,
+        real: bool,
     },
     /// Where an inequality holds.
     Between { letter: Ex, all: Vec<Between> },
@@ -68,6 +72,12 @@ pub enum Is {
     /// Without end, above zero or below.
     Far(bool),
 }
+
+/// What the solutions of an equation say, when they are read as a list and one is complex.
+pub(crate) const TAKE_ONE: &str = "Some of its solutions are complex: take one of them, as S[1]";
+const NO_ORDER: &str = "Complex numbers have no order: < and > take real ones";
+const PARTS: &str = "solve takes no abs, re, im, conj or arg of its letter when it may be complex";
+const NOT_KNOWN: &str = "This has no value known to the algebra for complex numbers";
 
 fn refused<T>(why: impl Into<String>) -> Result<T, Fault> {
     Err(Fault::Refused(why.into()))
@@ -86,6 +96,8 @@ struct Reading<'a> {
     letters: Vec<(String, Ex)>,
     decimal: bool,
     deep: u32,
+    /// Whether a part of a complex number with a letter in it was taken, that letter being held to be real.
+    parted: bool,
 }
 
 /// The number typed, as the fraction its figures say: 0.1 is 1/10.
@@ -148,12 +160,13 @@ impl Reading<'_> {
                 .map_or_else(|| letter(name), |(_, value)| value.clone())),
             Node::Ref(Ref::Id(id)) => match self.reads.get(id) {
                 Some(Value::Number(quantity)) => self.number(quantity, *id),
+                Some(Value::Complex(own)) => self.complex(own),
                 Some(Value::Exact(answer)) => match &answer.is {
                     Is::One(ex, _) => {
                         self.decimal |= answer.decimal;
-                        Ok(ex.clone())
+                        Ok(brought(ex))
                     }
-                    Is::Solutions { values, .. } if values.len() == 1 => Ok(values[0].clone()),
+                    Is::Solutions { values, .. } if values.len() == 1 => Ok(brought(&values[0])),
                     _ => refused("It has several values: algebra takes one at a time"),
                 },
                 // A function read by its name is its formula: derive(f), solve(f = 0)
@@ -169,6 +182,7 @@ impl Reading<'_> {
             },
             Node::Ref(Ref::Const(Const::Pi)) => Ok(Ex::Pi),
             Node::Ref(Ref::Const(Const::E)) => Ok(Ex::E),
+            Node::Ref(Ref::Const(Const::I)) => Ok(crate::exact::tree::imaginary()),
             Node::Ref(Ref::Const(Const::Infinity)) => {
                 refused("∞ is only a range's end, or where a limit goes")
             }
@@ -200,6 +214,17 @@ impl Reading<'_> {
                     Node::Ref(Ref::Const(Const::Infinity)) => None,
                     to => Some(self.read(to)?),
                 };
+
+                // The closed forms are those of real numbers: term by term
+                if has_i(&body) {
+                    return match (from.whole(), to.as_ref().and_then(Ex::whole)) {
+                        (Some(from), Some(to)) if to - from < 1_000 => {
+                            Ok(add((from..=to).map(|at| body.put(&k, &int(at))).collect()))
+                        }
+                        _ => refused("No closed form found for this sum"),
+                    };
+                }
+
                 total(&body, &k, &from, to.as_ref())
                     .ok_or_else(|| Fault::Refused("No closed form found for this sum".to_owned()))
             }
@@ -220,7 +245,13 @@ impl Reading<'_> {
                     Node::Ref(Ref::Id(id)) => match self.reads.get(id) {
                         Some(Value::Function(function)) => self.called(function, given),
                         Some(Value::Exact(answer)) => match (&answer.is, given.as_slice()) {
-                            (Is::One(ex, Some(own)), [value]) => Ok(ex.put(own, value)),
+                            (Is::One(ex, Some(own)), [value]) => {
+                                if has_i(value) && !is_entire(ex) {
+                                    return refused("This function takes a real number");
+                                }
+
+                                Ok(brought(ex).put(own, value))
+                            }
                             _ => refused("This is not a function of one letter"),
                         },
                         _ => refused("This is not a function"),
@@ -246,10 +277,82 @@ impl Reading<'_> {
             },
             Node::Lambda { body, .. } => self.read(body),
             Node::Not(_) => refused("Only solve takes an equation"),
+            // One of the solutions of an equation, S[1]
+            Node::Index(base, at) if self.solution(base, at).is_some() => {
+                self.solution(base, at).ok_or(Fault::TooLong)
+            }
             Node::List { .. } | Node::Build { .. } | Node::Span { .. } | Node::Index(..) => {
                 refused("Algebra takes one value at a time, not a list")
             }
         }
+    }
+
+    // A complex number of a line: exactly, or by the figures it was calculated to
+    fn complex(&mut self, own: &Complex) -> Result<Ex, Fault> {
+        if let Some(known) = &own.known {
+            return Ok(brought(known));
+        }
+
+        self.decimal = true;
+        let part = |value: f64| as_typed(value).map(Ex::Num).ok_or(Fault::TooLarge);
+        Ok(add(vec![
+            part(own.value.0)?,
+            mul(vec![part(own.value.1)?, crate::exact::tree::imaginary()]),
+        ]))
+    }
+
+    // A solution of a line's equation by its place, counted from 1, or from the end below 0
+    fn solution(&mut self, base: &Node, at: &Node) -> Option<Ex> {
+        let Node::Ref(Ref::Id(id)) = base else {
+            return None;
+        };
+        let Some(Value::Exact(answer)) = self.reads.get(id) else {
+            return None;
+        };
+        let Is::Solutions { values, .. } = &answer.is else {
+            return None;
+        };
+        let at = match at {
+            Node::Number {
+                value, unit: None, ..
+            } => *value as i64,
+            Node::Neg(inner) => match &**inner {
+                Node::Number {
+                    value, unit: None, ..
+                } => -(*value as i64),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let at = if at > 0 {
+            at - 1
+        } else {
+            values.len() as i64 + at
+        };
+        let value = values.get(usize::try_from(at).ok()?)?;
+        self.decimal |= answer.decimal;
+        Some(brought(value))
+    }
+
+    // A function of the parts of a complex number, its letters being real
+    fn part(&mut self, func: Func, of: &Ex) -> Result<Ex, Fault> {
+        self.parted |= of.letters().iter().any(|one| matches!(one, Ex::Letter(_)));
+        let Some((a, b)) = imaginary::parts(of) else {
+            return refused(format!(
+                "{} takes a number whose real part is known: is each of its letters real?",
+                func.name()
+            ));
+        };
+        Ok(match func {
+            Func::Re => a,
+            Func::Im => b,
+            Func::Conj => imaginary::joined(a, neg(b)),
+            Func::Abs => imaginary::size(&a, &b),
+            _ => match imaginary::angle(&a, &b) {
+                Some(angle) => angle,
+                None => return refused("arg takes a number other than 0, without a letter"),
+            },
+        })
     }
 
     fn primed(&mut self, id: i64, times: u8, given: Vec<Ex>) -> Result<Ex, Fault> {
@@ -272,6 +375,7 @@ impl Reading<'_> {
             letters: Vec::new(),
             decimal: self.decimal,
             deep: self.deep + 1,
+            parted: false,
         };
 
         if inner.deep > 16 {
@@ -288,17 +392,41 @@ impl Reading<'_> {
             .cloned()
             .zip(own.iter().cloned())
             .collect();
+        // What a letter that is real allows, √x² as |x|, does not hold once it is complex
+        let complex = given.iter().any(has_i);
+
+        if complex && function.order > 0 {
+            return refused("A derivative is taken at a real number");
+        }
+
+        if complex {
+            inner.letters = function.letters.iter().cloned().zip(given).collect();
+            let made = inner.read(&function.body)?;
+            self.decimal = inner.decimal;
+            self.parted |= inner.parted;
+            return Ok(made);
+        }
+
         let mut made = inner.read(&function.body)?;
         self.decimal = inner.decimal;
+        self.parted |= inner.parted;
 
         for _ in 0..function.order {
             made = simplify(&derive(&made, &own[0]));
         }
 
-        Ok(own
+        let made = own
             .iter()
             .zip(&given)
-            .fold(made, |made, (own, value)| made.put(own, value)))
+            .fold(made, |made, (own, value)| made.put(own, value));
+
+        // The same for a real letter that turns out to be under a root, below zero
+        if has_i(&made) && function.order == 0 {
+            inner.letters = function.letters.iter().cloned().zip(given).collect();
+            return inner.read(&function.body);
+        }
+
+        Ok(made)
     }
 
     fn with(&mut self, letters: &[String], given: Vec<Ex>, body: &Node) -> Result<Ex, Fault> {
@@ -324,6 +452,8 @@ impl Reading<'_> {
         };
         let of = self.read(of)?;
         Ok(match func {
+            Func::Re | Func::Im | Func::Conj | Func::Arg => return self.part(func, &of),
+            Func::Abs if has_i(&of) => return self.part(func, &of),
             Func::Sqrt => sqrt(of),
             Func::Abs => fun(F::Abs, of),
             Func::Sin => fun(F::Sin, of),
@@ -396,6 +526,11 @@ impl Reading<'_> {
         }
 
         let one = self.read(first)?;
+
+        if has_i(&one) && matches!(func, Func::Limit | Func::Series) {
+            return refused(format!("{} takes a formula of real numbers", func.name()));
+        }
+
         let mut about = None;
         let made = match func {
             Func::Simplify => simplify(&one),
@@ -435,6 +570,7 @@ impl Reading<'_> {
             }
             Func::Substitute => {
                 let mut made = one;
+                let mut given = Vec::new();
 
                 for arg in &args[1..] {
                     let Node::Binary(Op::Cmp(Cmp::Eq), own, value) = arg else {
@@ -446,6 +582,20 @@ impl Reading<'_> {
                     let own = self.about(func, Some(own), &made)?;
                     let value = self.read(value)?;
                     made = made.put(&own, &value);
+                    given.push((own, value));
+                }
+
+                // Read again with the values in place of the letters, which were held to be real until then
+                if has_i(&made) {
+                    let before = self.letters.len();
+                    self.letters
+                        .extend(given.iter().filter_map(|(own, value)| match own {
+                            Ex::Letter(name) => Some((name.to_string(), value.clone())),
+                            _ => None,
+                        }));
+                    let again = self.read(first);
+                    self.letters.truncate(before);
+                    made = again?;
                 }
 
                 simplify(&made)
@@ -472,15 +622,27 @@ impl Reading<'_> {
                 if let Some(Node::Binary(_, _, range)) = args.get(1)
                     && let Node::Span { from, to, .. } = &**range
                 {
+                    if has_i(&one) {
+                        return refused("An integral between two ends takes real numbers");
+                    }
+
                     return self.area(&one, &x, from, to);
                 }
 
-                let made = integrate(&one, &x).ok_or_else(|| {
+                let made = integrate(&one, &x);
+
+                // ln|x| is of a real x alone, and an integral of complex numbers has no bounds here
+                if has_i(&one) && made.as_ref().is_none_or(sizes_i) {
+                    return refused("No closed form found among the complex numbers");
+                }
+
+                let made = made.ok_or_else(|| {
                     Fault::Refused(
                         "No closed form found. With bounds, its value is calculated: x = 0..1"
                             .to_owned(),
                     )
                 })?;
+
                 about = Some(x);
                 made
             }
@@ -677,8 +839,40 @@ impl Reading<'_> {
                 return refused(format!("Say which letters it is about: {}", sample(func)));
             }
 
-            return match system(&all, &letters) {
-                Some(rows) => answer(Is::Systems { letters, rows }, self.decimal),
+            let flat = all.iter().all(|one| is_flat(one, &letters));
+            let complex = all.iter().any(has_i);
+
+            if self.parted {
+                return refused(PARTS);
+            }
+
+            if complex && !flat {
+                return refused(
+                    "Several equations that have i are solved when they are of the first degree",
+                );
+            }
+
+            let found = system(&all, &letters);
+            let found = if complex {
+                found.filter(|rows| !rows.is_empty()).and_then(|rows| {
+                    rows.iter()
+                        .map(|row| imaginary::row_settled(&all, &letters, row))
+                        .collect()
+                })
+            } else {
+                found
+            };
+
+            return match found {
+                Some(rows) => answer(
+                    Is::Systems {
+                        // Equations of the first degree have no solution, complex or not, when they have no real one
+                        real: !flat,
+                        letters,
+                        rows,
+                    },
+                    self.decimal,
+                ),
                 None => refused("No solution found exactly"),
             };
         }
@@ -686,9 +880,17 @@ impl Reading<'_> {
         let (one, cmp) = self.side(first)?;
         let x = self.about(func, second, &one)?;
 
+        if self.parted {
+            return refused(PARTS);
+        }
+
         if cmp != Cmp::Eq {
             if cmp == Cmp::Ne {
                 return refused("solve takes =, <, ≤, > or ≥");
+            }
+
+            if has_i(&one) {
+                return refused(NO_ORDER);
             }
 
             let (above, touch) = (
@@ -701,7 +903,32 @@ impl Reading<'_> {
             };
         }
 
-        match solve(&one, &x) {
+        // Real solutions are told alone, as they always were; the complex ones when there is none, or when the equation
+        // has i itself. Of i taken for a letter, they could not be told apart
+        let found = if has_i(&one) { None } else { solve(&one, &x) };
+        let none = match &found {
+            None => true,
+            Some(Solved::Values(values)) => values.is_empty(),
+            _ => false,
+        };
+
+        if none
+            && x != letter("i")
+            && self.is_the_same(first, &one, &x)
+            && let Some(found) = crate::exact::tree::attempt(|| imaginary::solutions(&one, &x))
+                .filter(|own| !own.values.is_empty())
+        {
+            return answer(
+                Is::Solutions {
+                    letter: x,
+                    values: found.values,
+                    calculated: found.calculated,
+                },
+                self.decimal || found.calculated || func == Func::Nsolve,
+            );
+        }
+
+        match found {
             Some(Solved::Values(values)) => {
                 let decimal = self.decimal || func == Func::Nsolve;
                 answer(
@@ -733,6 +960,43 @@ impl Reading<'_> {
         }
     }
 
+    // Whether what an equation was made for a real letter is it for a complex one too, |x|² being x² for a real x alone
+    fn is_the_same(&mut self, first: &Node, one: &Ex, x: &Ex) -> bool {
+        let Ex::Letter(name) = x else {
+            // A line asked for by its name: its equation is read by its number
+            return is_entire(one);
+        };
+        let (u, v) = (letter("\u{4}re"), letter("\u{4}im"));
+        let whole = imaginary::joined(u.clone(), v.clone());
+        let (parted, decimal) = (self.parted, self.decimal);
+        self.letters.push((name.to_string(), whole.clone()));
+        let again = self.side(first);
+        self.letters.pop();
+        (self.parted, self.decimal) = (parted, decimal);
+        let Ok((again, _)) = again else {
+            return false;
+        };
+        let made = one.put(x, &whole);
+        let letters: Vec<Ex> = made.letters().into_iter().chain(again.letters()).collect();
+        // Places on each side of both axes
+        [(0.7, 1.3), (-1.1, 0.6), (-0.4, -1.7), (1.9, -0.8)]
+            .iter()
+            .all(|place| {
+                let at = |own: &Ex| {
+                    if *own == u {
+                        place.0
+                    } else if *own == v {
+                        place.1
+                    } else {
+                        let nth = letters.iter().position(|one| one == own).unwrap_or(0);
+                        (nth as f64 * 0.7 + 0.9) * place.0
+                    }
+                };
+                let (a, b) = (imaginary::worth(&made, &at), imaginary::worth(&again, &at));
+                a.is_finite() && b.is_finite() && a.is_near(b)
+            })
+    }
+
     // An equation as what is to be zero; a formula alone is one
     fn side(&mut self, node: &Node) -> Result<(Ex, Cmp), Fault> {
         match node {
@@ -740,6 +1004,61 @@ impl Reading<'_> {
             node => Ok((self.read(node)?, Cmp::Eq)),
         }
     }
+}
+
+// Whether an expression of a real letter holds for a complex one too: powers, exponentials, sines
+fn is_entire(one: &Ex) -> bool {
+    let mut holds = true;
+    one.each(&mut |part| {
+        holds &= match part {
+            Ex::Fun(f, _) => matches!(f, F::Sin | F::Cos | F::Tan),
+            Ex::Pow(base, power) => power.whole().is_some() || base.letters().is_empty(),
+            _ => true,
+        }
+    });
+    holds
+}
+
+// Whether a size is taken of what has i
+fn sizes_i(one: &Ex) -> bool {
+    let mut found = false;
+    one.each(&mut |part| found |= matches!(part, Ex::Fun(F::Abs, of) if has_i(of)));
+    found
+}
+
+// Whether an equation is of the first degree in all its letters
+fn is_flat(one: &Ex, letters: &[Ex]) -> bool {
+    letters.iter().all(|x| {
+        coefficients(one, x).is_some_and(|of| {
+            of.len() <= 2
+                && of
+                    .get(1)
+                    .is_none_or(|own| letters.iter().all(|other| !own.has(other)))
+        })
+    })
+}
+
+// An answer with each of its complex numbers written a + b i
+fn told(answer: Answer) -> Result<Answer, Fault> {
+    let Is::One(ex, about) = &answer.is else {
+        return Ok(answer);
+    };
+
+    if !has_i(ex) {
+        return Ok(answer);
+    }
+
+    let made = imaginary::settled(ex).ok_or_else(|| Fault::Refused(NOT_KNOWN.to_owned()))?;
+
+    if has_i(&made) && made.letters().contains(&letter("i")) {
+        return refused("i is a letter here, and the square root of -1 too: take another letter");
+    }
+
+    let about = about.clone().filter(|own| made.has(own));
+    Ok(Answer {
+        is: Is::One(made, about),
+        ..answer
+    })
 }
 
 fn is_degree(factor: f64, dims: &crate::unit::Dims) -> bool {
@@ -956,14 +1275,18 @@ pub fn answered(
             letters,
             decimal: false,
             deep: 0,
+            parted: false,
         };
-        reading.algebra(func, args)
+        reading.algebra(func, args).and_then(told)
     });
     *steps = steps.saturating_sub((given - fuel) / 4);
     let answer = made.map_err(gives_up)??;
 
     // What has no letter is a number
     match &answer.is {
+        Is::One(ex, _) if has_i(ex) && ex.letters().is_empty() => {
+            number_of(ex, !answer.decimal).ok_or_else(|| Fault::Refused(NOT_KNOWN.to_owned()))
+        }
         Is::One(ex, _) if ex.letters().is_empty() => match ex.constant() {
             Some(value) => Ok(Value::Number(Quantity {
                 known: (!answer.decimal).then(|| Known::Exactly(ex.clone().into(), true)),
@@ -979,18 +1302,45 @@ pub fn answered(
             known: Some(Known::Calculated),
             ..Quantity::plain(values[0].constant().unwrap_or(0.0))
         })),
-        Is::One(ex, _) if has_no_real(ex) => refused("No real value"),
         _ => Ok(Value::Exact(Box::new(answer))),
     }
 }
 
-fn has_no_real(one: &Ex) -> bool {
-    let mut found = false;
-    one.each(&mut |part| {
-        found |= matches!(part, Ex::Pow(base, power)
-            if base.num().is_some_and(Signed::is_negative) && power.num().is_some_and(|p| !p.is_integer()));
-    });
-    found
+// An exact number as a value, real or not; `known` whether it is said to be exact
+fn number_of(one: &Ex, known: bool) -> Option<Value> {
+    let value = imaginary::known(one)?;
+    Some(if value.1 == 0.0 {
+        Value::Number(Quantity {
+            known: known.then(|| Known::Exactly(one.clone().into(), true)),
+            ..Quantity::plain(value.0)
+        })
+    } else {
+        Value::Complex(Box::new(Complex {
+            value,
+            known: known.then(|| one.clone().into()),
+            meant: false,
+        }))
+    })
+}
+
+/// each_solution
+///
+/// Args:    answer: the solutions of an equation, or of several
+/// Returns: each as a number, what it is exactly being left out
+pub(crate) fn each_solution(answer: &Answer) -> Result<Vec<Value>, Fault> {
+    let values = match &answer.is {
+        Is::Solutions { values, .. } => values,
+        Is::Systems { rows, .. } if rows.len() == 1 => &rows[0],
+        _ => return refused(TAKE_ONE),
+    };
+    values
+        .iter()
+        .map(|one| {
+            number_of(one, false).ok_or_else(|| {
+                Fault::Refused("Its solutions have letters: they are no numbers".to_owned())
+            })
+        })
+        .collect()
 }
 
 /// exactly
@@ -1015,7 +1365,8 @@ pub fn exactly(
 
         // A decimal makes the result one
         let plain = matches!(&own, Value::Number(own) if own.dims == PLAIN
-            && (own.value.fract() == 0.0 || matches!(own.known, Some(Known::Exactly(..)))));
+            && (own.value.fract() == 0.0 || matches!(own.known, Some(Known::Exactly(..)))))
+            || matches!(&own, Value::Complex(own) if own.known.is_some());
 
         if !plain {
             return None;
@@ -1031,8 +1382,9 @@ pub fn exactly(
             letters: Vec::new(),
             decimal: false,
             deep: 0,
+            parted: false,
         };
-        let made = tidy(&reading.read(&formula.root).ok()?);
+        let made = tidy(&imaginary::settled(&reading.read(&formula.root).ok()?)?);
         (!reading.decimal).then_some(made)
     })
     .ok()
@@ -1040,6 +1392,37 @@ pub fn exactly(
     let near = made.constant()?;
     ((near - value).abs() <= 1e-9 * (1.0 + value.abs()) && made.size() <= SHORT)
         .then(|| Known::Exactly(made.into(), false))
+}
+
+/// exactly_complex
+///
+/// Args:    as for `exactly`, of a formula that gave a complex number
+/// Returns: the number it is exactly, a + b i; None when a decimal was typed, or when it is too long to be read
+pub fn exactly_complex(
+    formula: &Formula,
+    value: C,
+    reads: &dyn Fn(i64) -> Option<Value>,
+) -> Option<Arc<Ex>> {
+    let held: Reads = formula
+        .reads()
+        .into_iter()
+        .map(|id| Some((id, reads(id)?)))
+        .collect::<Option<_>>()?;
+    let mut fuel = PLAIN_FUEL * 5;
+    let made = within(&mut fuel, &[], || {
+        let mut reading = Reading {
+            reads: &held,
+            letters: Vec::new(),
+            decimal: false,
+            deep: 0,
+            parted: false,
+        };
+        let made = imaginary::settled(&reading.read(&formula.root).ok()?)?;
+        (!reading.decimal && made.letters().is_empty()).then_some(made)
+    })
+    .ok()
+    .flatten()?;
+    (made.size() <= SHORT * 2 && imaginary::known(&made)?.is_near(value)).then(|| made.into())
 }
 
 fn may_be_exact(node: &Node) -> bool {
@@ -1055,7 +1438,7 @@ fn may_be_exact(node: &Node) -> bool {
                     .as_ref()
                     .is_none_or(|unit| is_degree(unit.factor, &unit.dims))
         }
-        Node::Ref(Ref::Id(_) | Ref::Const(Const::Pi | Const::E)) => true,
+        Node::Ref(Ref::Id(_) | Ref::Const(Const::Pi | Const::E | Const::I)) => true,
         Node::Neg(inner) => may_be_exact(inner),
         Node::Binary(Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Pow, a, b) => {
             may_be_exact(a) && may_be_exact(b)
@@ -1071,6 +1454,10 @@ fn may_be_exact(node: &Node) -> bool {
             | Func::Atan
             | Func::Ln
             | Func::Exp
+            | Func::Arg
+            | Func::Re
+            | Func::Im
+            | Func::Conj
             | Func::Fact,
             args,
         ) => args.iter().all(may_be_exact),
@@ -1087,6 +1474,7 @@ pub fn endless_sum(node: &Node, reads: &Reads, letters: Vec<(String, Ex)>) -> Re
             letters,
             decimal: false,
             deep: 0,
+            parted: false,
         };
         let made = reading.read(node)?;
         Ok((made, reading.decimal))
@@ -1129,6 +1517,7 @@ pub fn exact_marks(functions: &[Function], marks: &mut [crate::plot::Mark]) {
                     letters: Vec::new(),
                     decimal: false,
                     deep: 0,
+                    parted: false,
                 };
                 let made = reading.called(function, vec![x.clone()]).ok()?;
                 (!reading.decimal && made.letters().iter().all(|own| *own == x)).then_some(made)
@@ -1183,6 +1572,10 @@ pub fn exact_marks(functions: &[Function], marks: &mut [crate::plot::Mark]) {
 pub fn given(value: &Value) -> Option<Ex> {
     match value {
         Value::Number(own) if own.dims == PLAIN => as_typed(own.value).map(Ex::Num),
+        Value::Complex(own) => Some(imaginary::joined(
+            Ex::Num(as_typed(own.value.0)?),
+            Ex::Num(as_typed(own.value.1)?),
+        )),
         _ => None,
     }
 }
@@ -1196,6 +1589,13 @@ pub fn as_read(
     reads: &dyn Fn(i64) -> Result<Value, Fault>,
 ) -> Result<Value, Fault> {
     let numbers = |values: &[Ex]| -> Result<Value, Fault> {
+        if values.iter().any(has_i) {
+            return match each_solution(answer)?.as_slice() {
+                [one] => Ok(one.clone()),
+                _ => refused(TAKE_ONE),
+            };
+        }
+
         let made: Option<Vec<f64>> = values.iter().map(Ex::constant).collect();
 
         match made.as_deref() {
@@ -1238,6 +1638,7 @@ pub fn as_read(
                 )),
                 reads: lines.into(),
                 order: 0,
+                real: !is_entire(ex),
             }))
         }
         Is::Solutions { values, .. } => numbers(values),
@@ -1311,6 +1712,30 @@ fn node_of(one: &Ex, look: Look) -> Node {
 }
 
 fn drawn(one: &Ex, look: &Look) -> Node {
+    if is_i(one) {
+        return Node::Ref(Ref::Const(Const::I));
+    }
+
+    // Its real part first, then what it has of i
+    if has_i(one)
+        && matches!(one, Ex::Add(_))
+        && one.letters().is_empty()
+        && let Some((re, im)) = imaginary::written(one)
+    {
+        // A size said below zero by itself, cos(2), keeps its sign inside
+        let turned = expand(&neg(im.clone()));
+        let below =
+            im.constant().is_some_and(|value| value < 0.0) && !turned.split().0.is_negative();
+        let size = if below { turned } else { im };
+        let of = mul(vec![size, crate::exact::tree::imaginary()]);
+        let (op, re, of) = (
+            if below { Op::Sub } else { Op::Add },
+            drawn(&re, look),
+            product(&of, look),
+        );
+        return Node::Binary(op, Box::new(re), Box::new(of));
+    }
+
     if look.decimal
         && !matches!(one, Ex::Letter(_) | Ex::Line(_))
         && let Some(value) = one.constant()
@@ -1461,6 +1886,12 @@ fn product(one: &Ex, look: &Look) -> Node {
         let mut roots: Vec<(Rat, Rat)> = Vec::new();
 
         for part in one.factors() {
+            // i after the number and before the roots: "i√2", as √2i is read as the root of 2i
+            if is_i(part) {
+                parts.push((1, drawn(part, look)));
+                continue;
+            }
+
             if look.decimal && part.constant().is_some() {
                 fixed.push(part.clone());
                 continue;
@@ -1540,16 +1971,38 @@ fn product(one: &Ex, look: &Look) -> Node {
         (side(&above), side(&below))
     };
     let above = times(above);
+    let above_has_i = one.factors().iter().any(is_i);
+    // i (a + b)/2 rather than i ((a + b)/2)
+    let above = match above {
+        Node::Binary(Op::Mul, i, own) if above_has_i => match *own {
+            Node::Binary(Op::Div, top, under) => {
+                Node::Binary(Op::Div, Box::new(Node::Binary(Op::Mul, i, top)), under)
+            }
+            own => Node::Binary(Op::Mul, i, Box::new(own)),
+        },
+        above => above,
+    };
     let made = if below.is_empty() {
         above
     } else {
         Node::Binary(Op::Div, Box::new(above), Box::new(times(below)))
     };
 
-    if count.is_negative() && !count.is_zero() {
+    if count.is_negative() && above_has_i {
+        // -2i rather than -(2i)
+        minus(made)
+    } else if count.is_negative() && !count.is_zero() {
         Node::Neg(Box::new(made))
     } else {
         made
+    }
+}
+
+// A product or a quotient with its sign on what it starts with
+fn minus(of: Node) -> Node {
+    match of {
+        Node::Binary(op @ (Op::Mul | Op::Div), a, b) => Node::Binary(op, Box::new(minus(*a)), b),
+        of => Node::Neg(Box::new(of)),
     }
 }
 
@@ -1628,8 +2081,11 @@ impl Answer {
                 };
                 format!("{}{turns}", all.join(" or "))
             }
+            Is::Systems {
+                rows, real: true, ..
+            } if rows.is_empty() => "\"No real solution\"".to_owned(),
             Is::Systems { rows, .. } if rows.is_empty() => "\"No solution\"".to_owned(),
-            Is::Systems { letters, rows } => {
+            Is::Systems { letters, rows, .. } => {
                 let all: Vec<String> = rows
                     .iter()
                     .map(|row| {

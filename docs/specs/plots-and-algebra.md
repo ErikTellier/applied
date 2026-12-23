@@ -478,6 +478,8 @@ Faults found by an earlier build of this step, that this one still had:
   formula, whose own result changes with it, are not kept so.
 - **A plot is drawn at once on a page just made:** its curve waited for the first chunk of its page to come, some
   seconds on a busy PC, its numbers alone being seen until then.
+- **The exact maths' tests count steps, never time:** 160,000 at most for an integral, 750,000 for the list of them
+  (122,217 and 612,137 measured), the same on any computer however busy.
 
 ### Step 3, first piece: a curve in its block
 
@@ -550,6 +552,23 @@ Faults found by an earlier build of this step, that this one still had:
   is answered in 12 ms (91 at worst).
 - **Known limits:** a value read by 100 plots takes 89 ms a trial, so they follow the slider at about 11 moves a second.
   50 plots pasted at once in a project of 1 000 take 3 s to save.
+
+### Step 3, afterwards: the plots' code, out of the first script
+
+- **Why:** steps 2 to 6 took a whiteboard's first script to 450.3 KB gzipped, over the bench's 442.0 (440.0 before the
+  variables pages, and 2). Few boards have a plot, and every one loaded what draws them.
+- **What waits** (`plot-drawing.ts`): the plots' layer, their numbers and places, whether a pointer is over
+  one; and in chunks of their own the preview under the field and the surface of a plot entered.
+- **When it is asked for** (`plot-code.ts`), once a page: by a chunk that arrives with a plot in its texts, by a block written
+  with one, by `plot(`, `scatter(` and the others as they are typed, before the server has answered. Nothing is looked for at a frame.
+- **Until it is there** a chunk that holds a plot stays in its tile, two seconds at most, so that no block is seen empty first. A
+  plot met otherwise is left out, as a text whose font is loading, and laid out again when it comes.
+- **A failure** gives the chunk at once, its blocks without their curves, and the code is asked for again after 1 s, 2 s, and
+  so on to 30 s.
+- **The plots alone were not enough** (443.3 KB). Nothing else of steps 2 to 6 stands apart from what every board needs, so two
+  things only a panel uses left the first script too: the icons of the inspector, the menus and the commands
+  (`action-icons.tsx`), and the colour picker's pipette (`pipette-board.ts` keeps what the engine gives it).
+- **Measured** by the bench's own scenario: 450.3 KB before, 439.1 after.
 
 ### Step 4: statistics drawn, fits and laws of chance
 
@@ -634,3 +653,74 @@ Faults found by an earlier build of this step, that this one still had:
   past it, "Too long to calculate exactly".
 - **Tests:** a table of known answers typed as a person types them (`tests/algebra.rs`), 60 integrals derived back, and a
   thousand expressions made at random, simplified and expanded, worth the same at random points.
+
+### Step 7, first piece: tests of hypotheses, and the list functions
+
+Items 18 and 20, and Sort of item 37. The 3D is not in this piece.
+
+- **What a test answers.** Its block says the sentence, then the statistic: "The means differ (p = 0.003), t = 4.214". From
+  p = 0.05 it says "No difference shown", never that two means are equal. Under 0.001 it says "p < 0.001", and a p-value
+  near the threshold keeps the decimals that tell on which side it is (`p = 0.0496`).
+- **Used elsewhere, a test is its p-value:** `T < 0.05`, `if(T < 0.05, 1, 2)`. `pvalue(T)` says it in words, and
+  `statistic(T)` reads the t, the z or the χ², from the line of the test or from the test itself, as `R2(fit)` reads a fit.
+- **`ttest(a, b)`** is Welch's, two-sided, variances not taken as equal; `ttest(a, μ)` is Student's of one list.
+  **`ztest(a, μ, σ)`** takes the standard deviation known, so that one value is enough for it. Lists in two units of a same
+  measure are brought together, and a number alone takes the unit of the list.
+- **`chi2test(observed, expected)`** refuses rather than warns (item 42) when a count expected is under 5: the law no longer
+  says how likely the counts are, so the p-value would be a guess. It also refuses observed counts that are not whole (shares,
+  percentages), and totals that differ by more than a millionth.
+- **Refused in words:** one value, lists without any spread, different lengths, different units. One list without a spread
+  is still compared with one that has some.
+- **`sort reverse unique filter map cumsum diff zip`** keep the unit of their list. `unique` keeps the first of the values
+  that are equal, within a billionth as `=` does. `filter` takes a function, or tests already made:
+  `filter(Stretch, Load > 250 N)`. `diff` has one value less, and a difference of °C is in K.
+- **`zip` gives pairs,** a value of its own shown as `[(100 N, 2.1 mm), …]`: `points` and `line` draw them; `sort` (by the first
+  of each), `reverse`, `filter`, `map` and `count` take them, the function of a pair having two letters, `(x, y) -> x * y`. No
+  list of lists is made of them: `mean`, a list or a place, `Z[1]`, refuse them.
+- **`diff` was already `derive`** (step 6), and still is for a formula with a letter nobody has made, a function, or several
+  values: `diff(x^2; x)`. What may be a list, `diff(Times)`, is its differences.
+- **A line of the page keeps its name.** A line named `sort`, `map` or `filter` is multiplied or called as before, and may
+  still be made as `map(x) = …`; the function of that name is then out of reach on that page.
+- **A formula that could not be read when it was ended** is kept as typed, and says why as it did while it was typed, on its
+  block, on a variables page and to the agents. Once what it lacked is made, such as a function typed after it, it is
+  calculated and stored as any other.
+- **In the editor:** all are found by their names and their words in English and French, with their values said in turn; the
+  Statistics tab has those most used; a list of two values or more offers Sort.
+- **Checked** to a billionth (`src/hypothesis.rs`) against SciPy's two published chi-squared examples, and for the rest
+  against values worked out apart from the engine with 50 digits. These agree with what R is known to print for Student's
+  sleep data and Mendel's peas; R itself was not run.
+
+### Step 9: complex numbers
+
+- **A value of its own** (`src/complex.rs`): two decimals, then what it is exactly, found by the algebra
+  (`src/exact/complex.rs`) and kept only when it is near them. In the algebra `i` is the square root of -1, a power as
+  any other. `sqrt(-8)` shows `2i·√2 ≈ 2.828i`, `1/(1 + i)` shows `1/2 - i/2 ≈ 0.5 - 0.5i`; `i` is written before a root,
+  as `√2i` reads as the root of `2i`. A result that is real is a number, with its marks, its slider and its rest.
+- **`i` comes last:** a line named `i` on any page, or the letter of a sum, a list, a function or an equation, wins over
+  it. `solve(i^2 = 4)` and `derive(i^2)`, whose only letter is `i`, are still about that letter. A line named `re`, `im`,
+  `arg`, `conj`, `module`, `argument` or `conjugate` wins over the function: `Re(2 + 1)` multiplies a Reynolds number.
+- **`solve`** gives the complex solutions when an equation has no real one: `x = -i or x = i`, as it writes any two
+  solutions, and not `±i`. With at least one real solution the real ones are given alone, as before: `x^3 = 8` gives
+  `x = 2`. An equation that has `i` itself gives them all, real ones first. Only a polynomial, or a fraction of two, is
+  solved so; any other says "No real solution". Each solution is put back in the equation, and one whose letter is under
+  `abs`, `re`, `im`, `conj` or `arg` is not taken for a polynomial. Beyond the fourth degree, or when the exact form is
+  long, the solutions are decimals. Several equations with `i` are solved when they are of the first degree; without `i`
+  they give real solutions only, and say "No real solution" where they said "No solution", unless they are of the first
+  degree. One solution is read as `S[1]`; the whole is no list.
+- **Refused in words:** an order (`<`, `>`), a list, a range's end, a rounding, a chosen unit, a complex number with one
+  that has a unit, `asin`, `acos` and `atan` of a complex number (and `asin(2)`, as before), a limit, a series and an
+  integral between two ends of a formula with `i`. The root of a negative number with a unit is refused as before.
+- **What stood in for an error still does:** `iferror(sqrt(-1), 0)` is 0, and so is `iferror(z, 0)` of a line `z` that is
+  `sqrt(-4)`: a page written before keeps its answer. A number that has `i` written in its line, or in one it reads, is no
+  error: with `z` made as `3 - 4i`, `iferror(z, 0)` is `3 - 4i`. The solutions of an equation are taken as roots are. A
+  plot has a gap where a root or a logarithm in it is not real, even when the whole would be (`√x √x`).
+- **With the list functions and the tests of step 7:** a list and pairs hold real numbers, so `map([-4, 4], x -> sqrt(x))`
+  is refused in words, while `map` may give the `abs`, `re` or `im` of a complex number, and `filter` compare one by `=`.
+  `ttest`, `ztest` and `chi2test` take real numbers. `diff(i^2)` still derives by the letter `i`.
+- **The proposals say each function once:** `re`, `im`, `arg` and `conj` are in the palette too, and were offered twice. A
+  word typed whole comes before those that go on from it: `somme` gives `sum`, the large sign, then `cumsum`.
+- **In a formula the letters are real numbers:** `simplify(abs(x + i))` is `√(x² + 1)`. A function the algebra worked out
+  so, as the derivative of `|x|`, refuses a complex number.
+- **Checked against the engine before this step** on 12 000 formulas made at random without `i`: every number, test, list
+  and solution is the same. The eight answers written otherwise had the root or the logarithm of a negative number left
+  in them (`ln(-74)` is now `ln(74) + iπ`).

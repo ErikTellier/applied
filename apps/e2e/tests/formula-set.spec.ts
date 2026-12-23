@@ -430,6 +430,28 @@ test('a list and a function offer their next steps, each a block beside, joined 
   await expect.poll(async () => (await given(id)()).at(-1)).toBe('[0, 2, 4, … 6 values]');
 });
 
+test('a list is sorted by its next step, and a test of hypotheses says what it shows', async ({
+  page,
+}) => {
+  const id = await openOwn(page);
+  await box(page, await at(page, -160, -60));
+  await start(page);
+  await page.keyboard.type('[3; 1; 2]');
+  await page.keyboard.press('Enter');
+  const steps = page.getByRole('toolbar', { name: 'Next steps' });
+  await steps.getByRole('button', { name: 'Sort' }).click();
+  await expect.poll(given(id)).toEqual(['[3, 1, 2]', '[1, 2, 3]']);
+
+  await page.keyboard.press('Escape');
+  await box(page, await at(page, -160, 120));
+  await start(page);
+  await page.keyboard.type('ttest([1; 2; 3; 4]; [11; 12; 13; 15])');
+  await page.keyboard.press('Enter');
+  await expect
+    .poll(async () => (await given(id)()).at(-1))
+    .toBe('The means differ (p < 0.001), t = -9.576');
+});
+
 test('a rectangle that plots shows its curve, and is given back by one undo', async ({ page }) => {
   await openOwn(page);
   const middle = await at(page, -160, -60);
@@ -490,6 +512,78 @@ test('a plot is drawn as soon as it is kept, before any chunk of its page comes'
 
   await expect.poll(blue).toBeGreaterThan(60);
 });
+
+for (const { when, waits, before = 'undo' } of [
+  { when: 'once kept', waits: true },
+  { when: 'before the server answers', waits: false },
+  { when: 'and redone before the server answers', waits: false, before: 'redo' },
+]) {
+  test(`a plot undone ${when} is given back at its size, the same after a reload`, async ({
+    page,
+  }) => {
+    const id = await openOwn(page);
+    await box(page, await at(page, -160, -60));
+    await savedChanges(page);
+    // The server has written it, the page is told once it was undone
+    let written: () => void = () => undefined;
+    let answer: () => void = () => undefined;
+    const wrote = new Promise<void>((done) => (written = done));
+    const answered = new Promise<void>((done) => (answer = done));
+
+    if (!waits) {
+      await page.route('**/v1/blocks', async (route) => {
+        const response = await route.fetch();
+        written();
+        await answered;
+        await route.fulfill({ response });
+      });
+    }
+
+    await start(page);
+    await page.keyboard.type('plot(x)');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Escape');
+    const size = async (): Promise<unknown> => {
+      const brick = (await linesOf(id))[0]?.blocks?.[0]?.brick;
+      return page.evaluate(
+        (key) => {
+          const { __board } = window as unknown as {
+            __board?: {
+              fieldsOf: (key: string) => { width: number; height: number } | undefined;
+            };
+          };
+          const fields = __board?.fieldsOf(key);
+          return fields && [fields.width, fields.height];
+        },
+        `#${String(brick)}`,
+      );
+    };
+
+    if (waits) {
+      await expect.poll(size).toEqual([320, 220]);
+    } else {
+      await wrote;
+    }
+
+    // Twice, back and forth
+    for (let turn = 0; turn < 2; turn += 1) {
+      await page.keyboard.press('Control+z');
+
+      if (turn > 0 || before === 'undo') {
+        answer();
+        await expect.poll(async () => (await linesOf(id)).length).toBe(0);
+      }
+
+      await page.keyboard.press('Control+y');
+      answer();
+      await expect.poll(size).toEqual([320, 220]);
+    }
+
+    await savedChanges(page);
+    await page.reload();
+    await expect.poll(size).toEqual([320, 220]);
+  });
+}
 
 test('a box moved while the server writes its formula keeps the size its result needs', async ({
   page,
@@ -940,4 +1034,29 @@ test('an equation is solved exactly, and its answer goes on by its buttons', asy
   await start(page);
   await page.keyboard.type('sqrt(8)');
   await expect(page.locator('.block-result')).toHaveText(/2√2 ≈ 2[.,]828/u);
+});
+
+test('complex numbers are kept: a root of -4, and the two solutions of an equation', async ({
+  page,
+}) => {
+  const id = await openOwn(page);
+  await box(page, await at(page, -160, -100));
+  await start(page);
+  await page.keyboard.type('sqrt(-4)');
+  await expect(result(page)).toHaveText('2i');
+  await page.keyboard.press('Enter');
+  await savedChanges(page);
+  await page.keyboard.press('Escape');
+  await box(page, await at(page, -160, 60));
+  await start(page);
+  await page.keyboard.type('solve(x^2 = -1; x)');
+  await expect(result(page)).toHaveText('x = -i or x = i');
+  await page.keyboard.press('Enter');
+  await savedChanges(page);
+
+  const kept = ['2i', 'x = -i or x = i'];
+  await expect.poll(given(id)).toEqual(kept);
+  await page.reload();
+  await expect(drawn(page, 'x equals minus i or x equals i')).toBeVisible();
+  expect(await given(id)()).toEqual(kept);
 });

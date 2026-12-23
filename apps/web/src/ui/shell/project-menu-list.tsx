@@ -5,14 +5,12 @@ import { MAX_TITLE_LENGTH } from '@applied/contracts/title';
 import type { AppUpdate, ProjectCommand, ProjectInfo } from '../../api/project.js';
 import {
   AgentsIcon,
-  CheckIcon,
-  Icon,
   NewProjectIcon,
   OpenProjectIcon,
-  RenameIcon,
   SaveCopyIcon,
   UpdateIcon,
-} from '../icons.js';
+} from '../action-icons.js';
+import { CheckIcon, Icon, RenameIcon } from '../icons.js';
 import { ListMenu, type MenuEntry } from '../list-menu.js';
 
 // A drone, the product of the example project: Open the example

@@ -15,12 +15,14 @@ import { signedDistanceField } from './sdf.js';
 import { PAGE_STEP, type Glyph, type GlyphFont } from './text-glyphs.js';
 import type { Measure } from './text-layout.js';
 import { loadMathFont } from './math-font.js';
+import { askPlots } from './plot-code.js';
 import {
   centredByMetrics,
   drawnFace,
   FACE_COUNT,
   faceFont,
   MATH_FACE,
+  PLOT_FACE,
   thinningOf,
 } from './text-faces.js';
 
@@ -73,7 +75,11 @@ export interface BrickFont extends GlyphFont {
 export async function installBrickFont(): Promise<BrickFont> {
   // Inter 400 alone: nearly every text is in it, and it centres the lines of most faces
   const faces = new FaceLoads((face) =>
-    face === MATH_FACE ? loadMathFont() : document.fonts.load(faceFont(face, GLYPH_PX)),
+    face === MATH_FACE
+      ? loadMathFont()
+      : face === PLOT_FACE
+        ? askPlots()
+        : document.fonts.load(faceFont(face, GLYPH_PX)),
   );
   await faces.ask(0);
 

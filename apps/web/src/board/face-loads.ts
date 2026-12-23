@@ -5,13 +5,17 @@
 // keeps the faces it waits for, a bit a face, and draws it once one of them is loaded. The
 // widths that are saved (a brick grown to its text) wait for every face (complete): none is ever
 // measured in a fallback font. Kept apart from the browser's fonts, so it is tested without them.
-import { DRAWN_FACES, drawnFace, MATH_FACE } from './text-faces.js';
+import { DRAWN_FACES, drawnFace, MATH_FACE, PLOT_FACE } from './text-faces.js';
 
 // The maths font's bit: that of a face no font of its own draws (the hand in 500), there being 32 bits for
 // the texts' 32 faces
 const MATH_BIT = 1 << 7;
 
-const bitOf = (face: number): number => (face === MATH_FACE ? MATH_BIT : 1 << face);
+// The plots' code's: that of the hand in 600, which has none either
+const PLOT_BIT = 1 << 11;
+
+const bitOf = (face: number): number =>
+  face === MATH_FACE ? MATH_BIT : face === PLOT_FACE ? PLOT_BIT : 1 << face;
 
 // Every face a text may be in that has a font of its own, a bit a face: the maths font is not one, no width
 // saved being measured in it
