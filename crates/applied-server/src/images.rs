@@ -19,7 +19,8 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use crate::db::DbError;
-use crate::http::{Answer, App, HttpError, blocking, json_response, lock};
+use crate::http::{Answer, App, HttpError, blocking, json_response};
+use crate::trace::{reading, spawn_working, writing};
 
 /// The largest picture a page may send, in bytes (docs/specs/images.md).
 pub const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
@@ -306,12 +307,12 @@ pub async fn upload(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes
     let seen = {
         let writer = writer.clone();
         let hash = hash.clone();
-        blocking(move || known(&*lock(&writer)?, &hash)).await?
+        blocking(move || known(&*writing(&writer)?, &hash)).await?
     };
     let (width, height, average) = match seen {
         Some(seen) => seen,
         None => {
-            let decoded = tokio::task::spawn_blocking({
+            let decoded = spawn_working({
                 let body = body.clone();
                 move || decode_picture(&body, &mime)
             })
@@ -319,7 +320,7 @@ pub async fn upload(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes
             .map_err(|error| HttpError::from(DbError::from(error.to_string())))?;
             let picture = decoded.map_err(|message| HttpError::new(400, message))?;
             let kept = (picture.width, picture.height, picture.average);
-            blocking(move || keep_picture(&*lock(&writer)?, &picture, &body, &name)).await?;
+            blocking(move || keep_picture(&*writing(&writer)?, &picture, &body, &name)).await?;
             kept
         }
     };
@@ -348,7 +349,7 @@ pub async fn picture_info(State(app): State<Arc<App>>, UrlPath(hash): UrlPath<St
     }
 
     let found: Option<(String, u32, u32, u32)> = blocking(move || {
-        Ok(lock(&app.reader)?
+        Ok(reading(&app.reader)?
             .query_row(
                 "SELECT name, width, height, average FROM image WHERE hash = ?1",
                 [&hash],
@@ -389,7 +390,7 @@ pub async fn picture_file(
         digits => Some(digits.parse::<i64>().map_err(|_| missing())?),
     };
     let found: Option<(String, Vec<u8>, Option<String>)> = blocking(move || {
-        let connection = lock(&app.reader)?;
+        let connection = reading(&app.reader)?;
         let row = match level {
             None => connection
                 .query_row(

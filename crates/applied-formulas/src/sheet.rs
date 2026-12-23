@@ -106,6 +106,8 @@ pub struct Sheet {
     views: IdMap<Sight>,
     /// The plots whose height is held, with its bottom and its top.
     held: IdMap<(f64, f64)>,
+    /// How many lines the last `calculate` calculated.
+    calculated: usize,
 }
 
 impl Sheet {
@@ -381,6 +383,7 @@ impl Sheet {
         let mut changed: IdSet = IdSet::default();
         let mut changes = Vec::new();
         let mut left = CHANGE_STEPS;
+        self.calculated = 0;
 
         for ring in order {
             let looped = ring.len() > 1
@@ -422,6 +425,8 @@ impl Sheet {
                 found.push((id, outcome));
             }
 
+            self.calculated += found.len();
+
             for (id, outcome) in found {
                 if self.outcomes.get(&id) != Some(&outcome) {
                     changed.insert(id);
@@ -433,6 +438,12 @@ impl Sheet {
 
         self.dirty.clear();
         changes
+    }
+
+    /// How many lines the last `calculate` calculated, those that came out the same included, and none of those whose
+    /// outcome was kept.
+    pub fn calculated(&self) -> usize {
+        self.calculated
     }
 
     // The lines dirty and all that read them, near or far

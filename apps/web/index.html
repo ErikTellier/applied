@@ -9,12 +9,56 @@
          version, decoded off the main thread at once (the page finds it ready, instead of
          decoding it once WebGL is up); each taken once by the client (src/api/client.ts). A
          version's page (`?version=<id>`) asks the version's address, as src/api/versions.ts
-         does for the rest of its requests -->
+         does for the rest of its requests. With `?record`, the session's recording is started
+         first, and each request says which opening it is a part of (src/session/recorder.ts reads
+         `sessionBoot`) -->
     <script>
       (function () {
         var version = /[?&]version=(\d+)/.exec(window.location.search);
         var api = version ? '/v1/versions/' + version[1] + '/view/' : '/v1/';
-        window.boardDescription = fetch(api + 'board');
+        var ask = function (url) {
+          return fetch(url);
+        };
+
+        if (/[?&]record(?![^&=])/.test(window.location.search)) {
+          var id = function (bytes) {
+            var text = '';
+            crypto.getRandomValues(new Uint8Array(bytes)).forEach(function (byte) {
+              text += (byte + 256).toString(16).slice(1);
+            });
+            return text;
+          };
+          var boot = (window.sessionBoot = { trace: id(16), id: id(8), asked: [] });
+          boot.session = fetch('/v1/sessions', { method: 'POST' })
+            .then(function (response) {
+              return response.ok ? response.json() : undefined;
+            })
+            .catch(function () {})
+            .then(function (session) {
+              boot.ready = performance.now();
+              return session;
+            });
+          ask = function (url) {
+            var one = { id: id(8), url: url };
+            boot.asked.push(one);
+
+            return boot.session
+              .then(function () {
+                one.asked = performance.now();
+                return fetch(url, {
+                  headers: { traceparent: '00-' + boot.trace + '-' + one.id + '-01' },
+                });
+              })
+              .then(function (response) {
+                one.answered = performance.now();
+                one.status = response.status;
+                one.route = response.headers.get('x-applied-route');
+                return response;
+              });
+          };
+        }
+
+        window.boardDescription = ask(api + 'board');
         window.boardPreview = window.boardDescription
           .then(function (response) {
             return response.ok ? response.clone().json() : {};
@@ -26,7 +70,7 @@
 
             var path = '/v1/board/' + board.version + '/preview/' + board.preview.rev + '.png?v=2';
 
-            return fetch(api + path.slice('/v1/'.length))
+            return ask(api + path.slice('/v1/'.length))
               .then(function (response) {
                 return response.ok ? response.blob() : Promise.reject(new Error(path));
               })

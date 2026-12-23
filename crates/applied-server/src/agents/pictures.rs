@@ -14,8 +14,9 @@ use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
 use serde_json::{Value, json};
 
 use super::{ToolError, ToolResult, refuse, text_arg};
-use crate::http::{App, lock};
+use crate::http::App;
 use crate::images::{MAX_IMAGE_BYTES, decode_picture, keep_picture};
+use crate::trace::writing;
 
 /// The largest body a call may have: a picture at its most, in base64 (four bytes for three), and
 /// what is around it.
@@ -54,7 +55,7 @@ pub fn upload_image(app: &App, args: &Value) -> ToolResult {
     }
 
     let picture = decode_picture(&bytes, "").map_err(ToolError)?;
-    keep_picture(&*lock(&app.writer)?, &picture, &bytes, &name)?;
+    keep_picture(&*writing(&app.writer)?, &picture, &bytes, &name)?;
 
     Ok(json!({
         "image": picture.hash,

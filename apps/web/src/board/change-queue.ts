@@ -12,6 +12,7 @@ import {
   type BrickFields,
 } from '@applied/contracts/change';
 import { ChangesRefused } from '../api/client.js';
+import { probe } from '../session/probe.js';
 import { isArrowKey } from './arrows.js';
 
 /** The time between two requests at least, in ms. */
@@ -160,6 +161,7 @@ export class ChangeQueue {
   /** A brick changed: its state now is sent with the next request, SEND_EVERY_MS from now at
    * most, the changes of that time gathered in it. */
   mark(key: string): void {
+    probe.queued?.();
     this.waiting.add(key);
     this.schedule(SEND_EVERY_MS);
   }

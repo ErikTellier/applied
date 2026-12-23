@@ -140,6 +140,20 @@ pub fn read_board_since(
     connection: &mut Connection,
     known: Option<&KnownBoard>,
 ) -> Result<Option<KnownBoard>, DbError> {
+    read_board_with(connection, known, crate::variables::lines_json)
+}
+
+/// read_board_with
+///
+/// Args:    connection, known: as read_board_since; lines: gives the project's lines as
+///          crate::variables::lines_json does, from the description's snapshot
+/// Returns: as read_board_since
+/// Purpose: the server keeps the lines calculated from one description to the next (App::engine)
+pub fn read_board_with(
+    connection: &mut Connection,
+    known: Option<&KnownBoard>,
+    lines: impl FnOnce(&Connection) -> Result<Value, DbError>,
+) -> Result<Option<KnownBoard>, DbError> {
     let Some(state) = read_state(connection)? else {
         return Ok(None);
     };
@@ -148,7 +162,7 @@ pub fn read_board_since(
         return Ok(Some(known.clone()));
     }
 
-    read_board(connection)
+    describe_board(connection, lines)
 }
 
 /// read_board
@@ -158,6 +172,13 @@ pub fn read_board_since(
 /// its version even while a seed replaces the board), and the state it was read at; None when
 /// there is no board
 pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbError> {
+    describe_board(connection, crate::variables::lines_json)
+}
+
+fn describe_board(
+    connection: &mut Connection,
+    lines: impl FnOnce(&Connection) -> Result<Value, DbError>,
+) -> Result<Option<KnownBoard>, DbError> {
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
     let board = transaction
         .query_row(
@@ -442,7 +463,7 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
         crate::colours::colours_json(&transaction)?,
     );
     // The project's variables (docs/specs/variables-and-prefabs.md)
-    let mut lines = crate::variables::lines_json(&transaction)?;
+    let mut lines = lines(&transaction)?;
     let variables = Lines::of(&lines["variables"].take())?;
     // The variables pages' sections (docs/specs/variables-pages.md)
     body.insert("variableSections".into(), lines["sections"].take());

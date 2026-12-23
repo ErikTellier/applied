@@ -32,6 +32,7 @@ import {
   paintParts,
 } from '@applied/contracts/chunk';
 import { apiAddress } from '../api/versions.js';
+import { probe, type WorkerTimes } from '../session/probe.js';
 import { lineColorAt, toGpuLayout } from './gpu-layout.js';
 import { largeBricks, type LargeBricks } from './large-bricks.js';
 import { chunkStrokes, type ChunkStrokes } from './stroke-shape.js';
@@ -629,10 +630,13 @@ export function transfers(chunk: LoadedChunk): ArrayBuffer[] {
 export interface ChunkRequest {
   id: number;
   url: string;
+  /** The `traceparent` to ask with, while a session is recorded. */
+  trace?: string | undefined;
 }
 
-export type ChunkAnswer =
-  { id: number; chunk: LoadedChunk } | { id: number; error: string; unreadable: boolean };
+export type ChunkAnswer = { id: number; times?: WorkerTimes | undefined } & (
+  { chunk: LoadedChunk } | { error: string; unreadable: boolean }
+);
 
 /**
  * WorkerPort
@@ -665,6 +669,7 @@ export class ChunkLoader {
       worker: number;
       resolve: (chunk: LoadedChunk | Promise<LoadedChunk>) => void;
       reject: (error: Error) => void;
+      timed: ((times?: WorkerTimes) => void) | undefined;
     }
   >();
   // The loads each worker has under way
@@ -687,6 +692,7 @@ export class ChunkLoader {
         }
 
         this.busy[request.worker] = (this.busy[request.worker] ?? 1) - 1;
+        request.timed?.(data.times);
 
         if ('chunk' in data) {
           request.resolve(this.ready(data.chunk));
@@ -703,10 +709,12 @@ export class ChunkLoader {
     const index = this.busy.indexOf(Math.min(...this.busy));
     this.busy[index] = (this.busy[index] ?? 0) + 1;
 
+    const asked = probe.asked?.();
+
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { worker: index, resolve, reject });
+      this.pending.set(id, { worker: index, resolve, reject, timed: asked?.done });
       // A version's page reads the version's chunks: the workers' fetch is not the page's
-      this.workers[index]?.postMessage({ id, url: apiAddress(url) });
+      this.workers[index]?.postMessage({ id, url: apiAddress(url), trace: asked?.trace });
     });
   }
 

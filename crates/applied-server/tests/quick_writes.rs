@@ -379,6 +379,7 @@ impl Walk<'_> {
         let told = request(self.app, "GET", "/v1/variables", &[], Vec::new())
             .await
             .json();
+        let described = describe(self.app).await;
         let mut connection = self.board.connect();
         let transaction = connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -392,7 +393,14 @@ impl Walk<'_> {
         let whole: Value = serde_json::from_str(&whole.to_string()).expect("JSON");
         let short: Value = serde_json::from_str(&short.to_string()).expect("JSON");
 
-        for (one, other) in [(&told, "the page"), (&short, "the next write")] {
+        for (one, other) in [
+            (&told, "the page"),
+            (&described, "the board's description"),
+            (&short, "the next write"),
+        ] {
+            let count = |of: &Value| of["variables"].as_array().map(Vec::len);
+            assert_eq!(count(one), count(&whole), "{after}: the lines {other} has");
+
             for (is, should) in one["variables"]
                 .as_array()
                 .into_iter()

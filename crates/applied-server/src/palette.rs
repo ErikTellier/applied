@@ -377,17 +377,32 @@ fn reduced_palette(looks: &[u8], first: &[u8]) -> (Vec<u8>, Vec<u8>) {
         }
     }
 
+    // Each look once, by a pixel that has it, with how many of the sample do: a picture is mostly its
+    // background and a few inks, a look in ten or twenty pixels, and the search of the nearest centre is
+    // nearly all the time taken. The sums are of whole numbers, so they are the same to the last bit
+    let mut met: HashMap<u32, usize> = HashMap::new();
+    let mut alike: Vec<(usize, f64)> = Vec::new();
+
+    for &pixel in &sample {
+        let at = *met.entry(key(looks, pixel)).or_insert(alike.len());
+
+        match alike.get_mut(at) {
+            Some((_, times)) => *times += 1.0,
+            None => alike.push((pixel, 1.0)),
+        }
+    }
+
     for _ in 0..ITERATIONS {
         let mut sums = vec![0f64; fitted * (CHANNELS + 1)];
 
-        for &pixel in &sample {
+        for &(pixel, times) in &alike {
             let k = nearest(&centres, looks, pixel);
 
             for c in 0..CHANNELS {
-                sums[k * (CHANNELS + 1) + c] += f64::from(looks[pixel * CHANNELS + c]);
+                sums[k * (CHANNELS + 1) + c] += f64::from(looks[pixel * CHANNELS + c]) * times;
             }
 
-            sums[k * (CHANNELS + 1) + CHANNELS] += 1.0;
+            sums[k * (CHANNELS + 1) + CHANNELS] += times;
         }
 
         for k in 0..fitted {
@@ -482,6 +497,31 @@ mod tests {
         let reduced = to_palette_image(&many, 0);
         assert_eq!(reduced.palette.len(), 256 * 3);
         assert_eq!(reduced.indices.len(), 1000);
+    }
+
+    #[test]
+    fn a_picture_of_few_looks_costs_less_than_one_of_many() {
+        // As many pixels each, one mostly background with 600 looks, one with a look a pixel
+        let picture = |looks: u32| -> Vec<u8> {
+            (0..60_000u32)
+                .flat_map(|i| {
+                    let look = i % looks * 251;
+                    [look as u8, (look >> 8) as u8, (look >> 16) as u8, 255]
+                })
+                .collect()
+        };
+        let quickest = |pixels: &[u8]| {
+            (0..3)
+                .map(|_| {
+                    let began = std::time::Instant::now();
+                    assert_eq!(to_palette_image(pixels, 0).palette.len(), 256 * 3);
+                    began.elapsed()
+                })
+                .min()
+                .unwrap()
+        };
+        let (few, many) = (quickest(&picture(600)), quickest(&picture(60_000)));
+        assert!(few * 4 < many, "{few:?} for few looks, {many:?} for many");
     }
 
     #[test]

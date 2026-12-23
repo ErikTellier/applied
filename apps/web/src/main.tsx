@@ -50,9 +50,17 @@ const show = (Stats?: ComponentProps<typeof App>['Stats']): void => {
 
 // The stats overlay, with `?stats` alone: out of the first script, and there before the board is, as the tests and the
 // bench reach the engine through it. Not awaited at the top level, which would cut the first script in pieces
-if (new URLSearchParams(window.location.search).has('stats')) {
-  void import('./board/stats-overlay.js').then(({ StatsOverlay }) => {
-    show(StatsOverlay);
+const asked = new URLSearchParams(window.location.search);
+const stats = asked.has('stats') && import('./board/stats-overlay.js');
+// The session recorded from its opening, with `?record` alone (docs/specs/session-recorder.md): listening before
+// the board is asked for; the board opens all the same when it cannot start
+const recording =
+  asked.has('record') &&
+  import('./session/recorder.js').then((module) => module.startRecording()).catch(() => undefined);
+
+if (stats || recording) {
+  void Promise.all([stats, recording]).then(([overlay]) => {
+    show(overlay ? overlay.StatsOverlay : undefined);
   });
 } else {
   show();

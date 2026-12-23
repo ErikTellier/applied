@@ -151,6 +151,24 @@ describe('a surface seen', () => {
     expect(frameOf(seenOf(flat, { ends }), 360, 280).sides).toEqual([1, 1, 0.5]);
   });
 
+  it('writes a long name whole where there is room, else cut to its block', () => {
+    const name = '(2 + cos(v))·cos(u), (2 + cos(v))·sin(u), sin(v)';
+    const named = (width: number, names: string[]) => {
+      const seen = seenOf(names.flatMap((name) => flat.map((part) => ({ ...part, name }))));
+      const words = wordsOf(seen, frameOf(seen, width, 280), false);
+      return (words.at(-1)?.marks ?? []).slice(-names.length);
+    };
+    expect(named(500, [name])[0]?.text).toBe(name);
+    const [cut] = named(300, [name]);
+    expect(cut?.text).toMatch(/^\(2 \+ cos\(v\)\).*…$/u);
+    expect((cut?.x ?? 0) + (cut?.text.length ?? 0) * 6.7).toBeLessThan(300);
+
+    // Two on a line: each its half, and none over the other
+    const four = named(400, [name, 'f', name, 'g']);
+    expect(four.map(({ text }) => text.endsWith('…'))).toEqual([true, false, true, false]);
+    expect((four[0]?.x ?? 0) + (four[0]?.text.length ?? 0) * 6.7).toBeLessThan(four[2]?.x ?? 0);
+  });
+
   it('has its numbers and titles around it, none in a small block', () => {
     const seen = seenOf(flat, { titles: ['U (V)', 'y', 'P (W)'] }, ...SURFACE_TURN);
     const words = wordsOf(seen, frameOf(seen, 360, 280), false);

@@ -14,6 +14,7 @@ import {
 import {
   NUMBER_SIZE,
   plotAreaOf,
+  shortened,
   ticksOf,
   valueWords,
   type PlotArea,
@@ -373,7 +374,12 @@ export function wordsOf(seen: SeenSurface, frame: Frame, comma?: boolean): PlotW
   });
   const names = seen.surface.parts.map(({ name }, i): PlotMark => {
     const [x, y] = nameAt(seen, frame, i);
-    return { text: name, x: x + SWATCH.width + 6, y, anchor: 0 };
+    return {
+      text: shortened(name, nameRoom(seen, frame), TITLE_SIZE),
+      x: x + SWATCH.width + 6,
+      y,
+      anchor: 0,
+    };
   });
 
   return [
@@ -406,9 +412,30 @@ export function surfaceWords(
 // The colours before a surface's name
 const SWATCH = { x: 12, width: 22, height: 5 } as const;
 
+// How wide a surface's name may be: all there is beside its colour, or half of it with two of them on a line, unless
+// they all go in
+function nameRoom({ surface }: SeenSurface, { width }: Frame): number {
+  const lead = SWATCH.x + SWATCH.width + 6;
+  const wide = (nths: number[]): number =>
+    Math.max(...nths.map((nth) => widthOf(surface.parts[nth]?.name ?? '', TITLE_SIZE)), 0);
+
+  if (surface.parts.length < 3) {
+    return width - lead - 6;
+  }
+
+  const [ones, others] = [wide([0, 1]), wide([2, 3])];
+  return Math.max(width / 2, lead + Math.max(ones, others) + 18) + lead + others + 6 <= width
+    ? // A hair more, so that rounding cuts nothing
+      Math.max(ones, others) + 1
+    : width / 2 - lead - 6;
+}
+
 // Where a surface's colours start: two lines of them, over the upright axis, then a second column
-function nameAt({ surface }: SeenSurface, { width }: Frame, nth: number): Point {
-  const widest = Math.max(...surface.parts.map(({ name }) => widthOf(name, TITLE_SIZE)));
+function nameAt(seen: SeenSurface, frame: Frame, nth: number): Point {
+  const { surface } = seen;
+  const { width } = frame;
+  const names = Math.max(...surface.parts.map(({ name }) => widthOf(name, TITLE_SIZE)));
+  const widest = Math.min(names, nameRoom(seen, frame));
   const beside = Math.max(width / 2, SWATCH.x + SWATCH.width + widest + 24);
   return [SWATCH.x + (nth > 1 ? beside - SWATCH.x : 0), 14 + (nth % 2) * 17];
 }

@@ -363,6 +363,7 @@ export function connectArrow(
  *   - place:       the copy's place and the side the arrow ends on
  *   - nextRef:     the page's references
  *   - route:       the route the A tool draws on this page
+ *   - sides:       the copy's, the brick's own when left out
  * Returns: the batch: the copy created, then the arrow naming it by its reference; and the copy's
  * and the arrow's keys
  */
@@ -373,10 +374,12 @@ export function quickConnectChanges(
   place: Place,
   nextRef: () => string,
   route = ROUTE_ELBOW,
+  sides: { width: number; height: number } = fields,
 ): { changes: EditChange[]; brick: string; arrow: string } {
   const brick = nextRef();
   const arrow = `a:${nextRef()}`;
-  const copy = copyOf(fields, place.x, place.y);
+  const { width, height } = sides;
+  const copy = { ...copyOf(fields, place.x, place.y), width, height };
 
   return {
     changes: [

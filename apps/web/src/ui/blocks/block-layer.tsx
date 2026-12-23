@@ -41,6 +41,8 @@ import { asSeen } from '../../board/formula-pieces.js';
 import { boardSections, fieldOf, nameOf } from '../../board/lines.js';
 import { keyOf } from '../../board/live-layer.js';
 import {
+  drawsCurves,
+  drawsSurface,
   holdsPlot,
   holdsSurface,
   plotCode,
@@ -73,10 +75,6 @@ const surfacePreview = loadedOnce(() =>
 const surfaceEntry = loadedOnce(() =>
   untilLoaded(() => import('./surface-entry.js')).then((module) => module.SurfaceEntry),
 );
-
-// The functions that draw, as they are typed: no need to wait for the server's answer to fetch what draws it
-const DRAWS = /\b(?:plot|polar|points|line|scatter|histogram|bars|boxplot|pie)\s*\(/iu;
-const DRAWS_SURFACE = /\bplot3d\s*\(/iu;
 
 /** What the layer uses of the engine (the engine itself fits). */
 type BlockEngine = Pick<
@@ -183,11 +181,23 @@ export function BlockLayer({ engine, hidden, page, pages }: BlockLayerProps): Re
   // The box selected alone, for its title and its slider
   const alone = useSyncExternalStore(engine.inspector.subscribe, () => blocks.selected());
   const chosen = draft || alone === undefined || isArrowKey(alone) ? undefined : alone;
+  // A block just made goes from the page's reference to the server's number at the next reading of the board: it is the
+  // same box, whose slider keeps the hand on it and the keys pressed
+  const [mounted, setMounted] = useState(chosen);
+  const same =
+    mounted !== undefined &&
+    chosen !== undefined &&
+    engine.editor.keyNow(mounted) === engine.editor.keyNow(chosen);
+
+  if (mounted !== chosen && !same) {
+    setMounted(chosen);
+  }
+
   const busy = !off && (draft !== undefined || outlines.length > 0 || chosen !== undefined);
 
   const entered = useSyncExternalStore(blocks.subscribe, () => blocks.entered);
-  const drawing = draft !== undefined && DRAWS.test(draft.input);
-  const raising = draft !== undefined && DRAWS_SURFACE.test(draft.input);
+  const drawing = draft !== undefined && drawsCurves(draft.input);
+  const raising = draft !== undefined && drawsSurface(draft.input);
   const shown = chosen === undefined ? '' : (engine.editor.fieldsOf(chosen)?.text ?? '');
   const plotted = holdsPlot(shown);
   const raised = holdsSurface(shown);
@@ -356,7 +366,7 @@ export function BlockLayer({ engine, hidden, page, pages }: BlockLayerProps): Re
       ))}
       {chosen !== undefined && (
         <SelectedBox
-          key={chosen}
+          key={same ? mounted : chosen}
           desk={blocks}
           brick={chosen}
           namesHere={() => namesOn(page, lines, pages, sections)}

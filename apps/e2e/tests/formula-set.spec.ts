@@ -645,6 +645,7 @@ test('the letters of a plot are values at once, whose sliders move its curve', a
   const slider = page.getByRole('group', { name: 'Slider of a' }).getByRole('slider');
   await expect(slider).toBeVisible();
   await expect(page.getByRole('group', { name: 'Slider of b' })).toBeVisible();
+  const held = await slider.elementHandle();
   const value = async () => (await linesOf(id)).find((line) => line.line === 'a')?.input;
   expect(await value()).toBe('1');
 
@@ -675,6 +676,9 @@ test('the letters of a plot are values at once, whose sliders move its curve', a
   expect(await value()).toBe('1');
   await page.mouse.up();
   await expect.poll(async () => Number(await value())).toBeLessThan(0.7);
+
+  // The board read meanwhile may have named the plot by its number: its sliders are the same ones
+  expect(await held.evaluate((element) => element.isConnected)).toBe(true);
 
   // One step back for the drag, then one for the formula and its letters
   await page.keyboard.press('Control+z');
@@ -803,7 +807,8 @@ test('bars and a pie are drawn of a list, a bar read by its name, and a list off
   await page.keyboard.press('Enter');
   await page.keyboard.press('Escape');
   await savedChanges(page);
-  const right = { x: beside.x + 170, y: beside.y + 100, width: 30, height: 40 };
+  // Within the disc, which leaves room for its names around
+  const right = { x: beside.x + 140, y: beside.y + 80, width: 30, height: 40 };
   await expect.poll(() => count(0x3366d6, right)).toBeGreaterThan(1000);
   await page.mouse.dblclick(right.x + 10, right.y + 20);
   await expect(entered).toBeHidden();

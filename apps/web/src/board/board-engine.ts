@@ -4127,10 +4127,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
 
       // Ctrl+Alt+P: Play, in Advanced alone as its button is (docs/specs/variables-and-prefabs.md,
-      // item 34)
+      // item 34); elsewhere it says so
       if (pressed.alt && (letter === 'p' || pressed.code === 'KeyP')) {
         if (mode() === 'advanced') {
           play.start();
+        } else {
+          renderer.uploads.notice('Play is in Advanced: press Ctrl+Shift+A first.');
         }
 
         return true;
@@ -4448,6 +4450,63 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     play.prefabsMoved(prefabs.state.list?.rev);
   });
 
+  // A double click on the object selected alone that holds a plot, or is about to: its plot is entered, its formula being
+  // in the inspector and under Enter (docs/specs/plots-and-algebra.md, item 14). One not answered yet, or whose drawing's
+  // code is on its way, is waited for: the double click then does what it does on any plot, unless something else was
+  // done meanwhile
+  let doubleClicks = 0;
+  const onPlot = ({ x, y }: { x: number; y: number }): boolean => {
+    const mine = (doubleClicks += 1);
+    const key = shell.get().tool === 'select' ? blocks.selected() : undefined;
+    const shown = key && !isArrowKey(key) ? editor.fieldsOf(key) : undefined;
+
+    if (!key || !shown || selection.isLocked(key)) {
+      return false;
+    }
+
+    const again = (waited: Promise<unknown>): true => {
+      void waited.then(() => {
+        const now = blocks.selected();
+
+        if (
+          mine === doubleClicks &&
+          now &&
+          editor.keyNow(now) === editor.keyNow(key) &&
+          selection.editing === undefined &&
+          !selection.busy &&
+          blocks.entered === undefined &&
+          brickAt(renderer.hitSource, x, y)?.key === now &&
+          !onPlot({ x, y })
+        ) {
+          selection.doubleClick(input(boardToScreen(view, renderer.viewport, { x, y }), false));
+        }
+      });
+      return true;
+    };
+    const drawn = blocks.drawn(key);
+
+    if (drawn) {
+      return again(drawn);
+    }
+
+    if (!shown.rich || !holdsPlot(shown.text) || !blocks.of(key)) {
+      return false;
+    }
+
+    const code = codeOf(shown.text);
+
+    if (!code.now) {
+      return again(code.ask());
+    }
+
+    if (!code.now.overPlot(shown, x, y)) {
+      return false;
+    }
+
+    blocks.enter(key);
+    return true;
+  };
+
   const detach = attachControls(renderer.canvas, {
     pan: (dx, dy) => {
       setView(pan(view, dx, dy));
@@ -4520,24 +4579,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         return;
       }
 
-      // A plot is entered, its formula being in the inspector and under Enter
-      // (docs/specs/plots-and-algebra.md, item 14)
-      const alone = shell.get().tool === 'select' ? blocks.selected() : undefined;
-      const shown = alone === undefined ? undefined : editor.fieldsOf(alone);
-
-      if (
-        alone !== undefined &&
-        shown?.rich === true &&
-        holdsPlot(shown.text) &&
-        blocks.of(alone) &&
-        !selection.isLocked(alone) &&
-        codeOf(shown.text).now?.overPlot(
-          shown,
-          input(point, false).board.x,
-          input(point, false).board.y,
-        )
-      ) {
-        blocks.enter(alone);
+      if (onPlot(input(point, false).board)) {
         return;
       }
 
@@ -4622,6 +4664,31 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
     return refs;
   };
+  // The view as it was left on a block made beside another
+  let besideView: View | undefined;
+  // A brick seen whole, with its handles and what stands under it: the view moves by what is missing, and keeps its zoom.
+  // One larger than the board's window is seen from its top left corner
+  const seeWhole = (key: string): void => {
+    const fields = editor.fieldsOf(editor.keyNow(key));
+
+    if (!fields) {
+      return;
+    }
+
+    const { width, height } = renderer.viewport;
+    const corner = boardToScreen(view, renderer.viewport, fields);
+    const missing = (from: number, size: number, room: number): number =>
+      Math.min(
+        from - SELECTION_MARGIN_PX,
+        Math.max(from + size * view.scale + BESIDE_ROOM - room, 0),
+      ) / view.scale;
+
+    setView({
+      ...view,
+      centerX: view.centerX + missing(corner.x, fields.width, width),
+      centerY: view.centerY + missing(corner.y, fields.height, height),
+    });
+  };
   const blocks = new BlockDesk({
     page: () => page.id,
     fieldsOf: (key) => editor.fieldsOf(editor.keyNow(key)),
@@ -4697,7 +4764,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       selection.selectOnly([ref]);
       return ref;
     },
-    beside: (key) => {
+    beside: (key, least = { width: 0, height: 0 }) => {
       const from = editor.keyNow(key);
       const fields = editor.fieldsOf(from);
 
@@ -4705,14 +4772,24 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         return undefined;
       }
 
-      const place = renderer.quickPlaceOf(from, fields, SIDE_E, { x: 0, y: 0, side: 0 });
+      const width = Math.max(fields.width, least.width);
+      const height = Math.max(fields.height, least.height);
+      // Its place is looked for as a copy's, from a box of its own size at the same right side
+      const box = {
+        ...fields,
+        x: fields.x + fields.width - width,
+        y: fields.y + (fields.height - height) / 2,
+        width,
+        height,
+      };
       const { changes, brick } = quickConnectChanges(
         from,
         fields,
         SIDE_E,
-        place,
+        renderer.quickPlaceOf(from, box, SIDE_E, { x: 0, y: 0, side: 0 }),
         nextRef,
         arrowCreation.route,
+        box,
       );
 
       try {
@@ -4723,21 +4800,19 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
 
       selection.selectOnly([brick]);
-      // Seen whole: the view moves by what is missing, and keeps its zoom
-      const { width, height } = renderer.viewport;
-      const corner = boardToScreen(view, renderer.viewport, place);
-      const missing = (from: number, size: number, room: number): number =>
-        Math.max(from + size * view.scale + BESIDE_ROOM - room, 0) / view.scale;
-      const dx = missing(corner.x, fields.width, width);
-      const dy = missing(corner.y, fields.height, height);
-
-      if (dx > 0 || dy > 0) {
-        setView({ ...view, centerX: view.centerX + dx, centerY: view.centerY + dy });
-      }
-
+      seeWhole(brick);
+      besideView = view;
       // The button pressed goes with the selection: the keys are the board's again
       focusBoard();
       return brick;
+    },
+    reveal: (key) => {
+      // Not when the person moved the view, or went on elsewhere
+      const now = blocks.selected();
+
+      if (view === besideView && now && editor.keyNow(now) === editor.keyNow(key)) {
+        seeWhole(key);
+      }
     },
     drawBoxes: (point, places) => {
       const at = screenToBoard(view, renderer.viewport, point);

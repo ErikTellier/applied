@@ -707,6 +707,23 @@ fn a_plot_names_its_curves_and_titles_its_axes() {
         let two = plot("Block 2");
         assert!(two.contains("\u{E033}Way(1 s·x) / 1 m\u{E030}"), "{two}");
         assert!(two.ends_with("\u{E033}3x² - 1"), "{two}");
+
+        // A long name is whole: the page lays it in the room its block has
+        let answer = set(
+            &app,
+            json!([
+                { "brick": ids[1], "input": "= plot(sin(x) * cos(2 * x) + 3 * sin(x / 2) - cos(x)^2, x)" },
+                { "brick": ids[2], "input": "= plot(pdf(binomial(20, 0.3)), pdf(poisson(6)))" },
+            ]),
+        )
+        .await;
+        let shown = answer.to_string();
+        assert!(
+            shown.contains("sin(x)·cos(2x) + 3sin(x / 2) - cos(x)²"),
+            "{shown}"
+        );
+        // Bars of whole numbers bear theirs beside others
+        assert!(shown.contains("\u{E033}pdf(poisson(6))"), "{shown}");
     });
 }
 

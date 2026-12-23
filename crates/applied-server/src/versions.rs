@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 
 use crate::db::{DbError, migrate, next_board_version, open, to_migrate};
 use crate::http::{App, lock};
+use crate::trace::{mark, reading, writing};
 
 /// The longest name a version may have, in characters.
 pub const MAX_VERSION_NAME: usize = 100;
@@ -111,6 +112,7 @@ pub fn version_name(given: &str) -> Result<String, DbError> {
 ///          while a page saves); in WAL the project's writes go on meanwhile. It is written under
 ///          another name, then renamed, so a copy half made is never listed
 pub fn copy_project(project: &Path, source: &Connection) -> Result<(String, u64), DbError> {
+    let mut step = mark("version save");
     let folder = folder_of(project);
     std::fs::create_dir_all(&folder)?;
     let stamp = std::time::SystemTime::now()
@@ -133,6 +135,7 @@ pub fn copy_project(project: &Path, source: &Connection) -> Result<(String, u64)
     let path = folder.join(&file);
     std::fs::rename(&part, &path)?;
     let size = std::fs::metadata(&path)?.len();
+    step.count("bytes", size);
 
     Ok((file, size))
 }
@@ -232,7 +235,7 @@ pub fn save(app: &App, name: &str, by: SavedBy) -> Result<Value, DbError> {
     let source = open(&app.path)?;
     let (file, size) = copy_project(&app.path, &source)?;
     drop(source);
-    let writer = lock(&app.writer)?;
+    let writer = writing(&app.writer)?;
 
     record(&writer, &name, &file, size, by)
 }
@@ -303,7 +306,7 @@ fn view_of(path: &Path) -> PathBuf {
 /// Returns: once it is off the list and its file gone; refused (404) when there is none
 pub fn delete(app: &App, id: i64) -> Result<Value, DbError> {
     let row = {
-        let writer = lock(&app.writer)?;
+        let writer = writing(&app.writer)?;
         let Some(row) = found(&writer, id)? else {
             return Err(refused(404, "No such version."));
         };
@@ -344,7 +347,7 @@ fn remove_file(path: &Path) {
 /// Purpose: the writer is held from the copy of today's state to the end, so no page's save falls
 ///          between them and is lost; the open pages load again, the board's version having moved
 pub fn go_back(app: &App, id: i64) -> Result<Value, DbError> {
-    let Some(row) = found(&*lock(&app.reader)?, id)? else {
+    let Some(row) = found(&*reading(&app.reader)?, id)? else {
         return Err(refused(404, "No such version."));
     };
     let path = folder_of(&app.path).join(&row.file);
@@ -362,7 +365,7 @@ pub fn go_back(app: &App, id: i64) -> Result<Value, DbError> {
     }
 
     let saved = {
-        let writer = lock(&app.writer)?;
+        let writer = writing(&app.writer)?;
         let (file, size) = copy_project(&app.path, &writer)?;
         let saved = record(
             &writer,
@@ -500,7 +503,7 @@ impl Opened {
             }
         }
 
-        let Some(row) = found(&*lock(&project.reader)?, id)? else {
+        let Some(row) = found(&*reading(&project.reader)?, id)? else {
             return Err(refused(404, "No such version."));
         };
         let path = folder_of(&project.path).join(&row.file);

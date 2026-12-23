@@ -2,7 +2,7 @@
   "name": "@applied/contracts",
   "version": "0.0.0",
   "private": true,
-  "description": "What the API and the front exchange: the brick, the arrow, their changes, the chunk's binary format and its codec, the board's title, a stroke's points, a rich text's lines.",
+  "description": "What the API and the front exchange: the brick, the arrow, their changes, the chunk's binary format and its codec, the board's title, a stroke's points, a rich text's lines, and a session's recording read, summed up and compared.",
   "type": "module",
   "exports": {
     "./arrow": {
@@ -89,6 +89,36 @@
       "@applied/source": "./src/board.title.ts",
       "types": "./dist/board.title.d.ts",
       "default": "./dist/board.title.js"
+    },
+    "./session-recording": {
+      "@applied/source": "./src/session.recording.ts",
+      "types": "./dist/session.recording.d.ts",
+      "default": "./dist/session.recording.js"
+    },
+    "./session-figures": {
+      "@applied/source": "./src/session.figures.ts",
+      "types": "./dist/session.figures.d.ts",
+      "default": "./dist/session.figures.js"
+    },
+    "./session-points": {
+      "@applied/source": "./src/session.points.ts",
+      "types": "./dist/session.points.d.ts",
+      "default": "./dist/session.points.js"
+    },
+    "./session-compare": {
+      "@applied/source": "./src/session.compare.ts",
+      "types": "./dist/session.compare.d.ts",
+      "default": "./dist/session.compare.js"
+    },
+    "./session-report": {
+      "@applied/source": "./src/session.report.ts",
+      "types": "./dist/session.report.d.ts",
+      "default": "./dist/session.report.js"
+    },
+    "./session-otlp": {
+      "@applied/source": "./src/session.otlp.ts",
+      "types": "./dist/session.otlp.d.ts",
+      "default": "./dist/session.otlp.js"
     }
   },
   "files": [

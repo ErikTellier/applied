@@ -420,6 +420,23 @@ struct Last {
     said_with: HashMap<i64, u64>,
 }
 
+/// calculate
+///
+/// Args:    sheet: lines, some of them changed
+/// Returns: those whose outcome changed (`Sheet::calculate`), the time it took and the lines it really calculated kept
+///          while a session is recorded (docs/specs/session-recorder.md); a call that found nothing to do is no step
+pub fn calculate(sheet: &mut Sheet) -> Vec<i64> {
+    let mut step = crate::trace::mark("formulas calculate");
+    let changed = sheet.calculate();
+    step.count("lines", sheet.calculated());
+
+    if sheet.calculated() == 0 && step.elapsed_ms() < 1.0 {
+        step.forget();
+    }
+
+    changed
+}
+
 /// Engine
 ///
 /// Usage:  the project's lines calculated: `load` reads them, `result` says one, `trial` and
@@ -541,7 +558,7 @@ impl Engine {
             }
         }
 
-        engine.sheet.calculate();
+        calculate(&mut engine.sheet);
         *last = Some(Last {
             sheet: engine.sheet.clone(),
             told: engine.told.clone(),
@@ -1316,6 +1333,12 @@ impl Engine {
         Value::clone(said)
     }
 
+    /// Of how many lines the result is kept.
+    #[cfg(test)]
+    pub(crate) fn results_kept(&self) -> usize {
+        self.told.lock().map_or(0, |told| told.len())
+    }
+
     /// The same lines, in a case that is not in use: its sheet in the place of theirs.
     pub fn in_sheet(mut self, sheet: Sheet) -> Engine {
         self.sheet = sheet;
@@ -1676,7 +1699,7 @@ impl Engine {
             sheet.set(line);
         }
 
-        let mut changed = sheet.calculate();
+        let mut changed = calculate(&mut sheet);
         changed.extend(ids.iter().copied());
         let changed: HashSet<i64> = changed.into_iter().collect();
         // The ranges are worth a wait when few lines change, not while a slider moves a thousand
@@ -1835,6 +1858,9 @@ impl Engine {
         };
         let mut points = Vec::with_capacity(count);
 
+        let mut timed = crate::trace::mark("formulas calculate");
+        let mut calculated = 0;
+
         for step in 0..count {
             let x = from + (to - from) * step as f64 / (count - 1) as f64;
             let quantity = match &x_unit {
@@ -1843,8 +1869,12 @@ impl Engine {
             };
             sheet.set(Line::value(of, quantity));
             sheet.calculate();
+            calculated += sheet.calculated();
             points.push(json!([x, y(&sheet, line), y(&sheet, LIMIT_LINE)]));
         }
+
+        timed.count("lines", calculated);
+        drop(timed);
 
         Ok(json!({
             "points": points,

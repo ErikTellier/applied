@@ -26,6 +26,7 @@ use crate::bake::{
 };
 use crate::clips::Clips;
 use crate::db::DbError;
+use crate::trace::writing;
 
 /// ChunksBaked
 ///
@@ -69,9 +70,7 @@ pub fn bake_changes(
         }));
     }
 
-    let mut writer = writer
-        .lock()
-        .map_err(|_| "The writer's lock is poisoned.")?;
+    let mut writer = writing(writer)?;
     let transaction = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let now: Option<(i64, i64)> = rusqlite::OptionalExtension::optional(transaction.query_row(
         "SELECT version, baked FROM board",
@@ -416,9 +415,7 @@ pub fn bake_preview_again(
     let Some(preview) = preview else {
         return Ok(false);
     };
-    let mut writer = writer
-        .lock()
-        .map_err(|_| "The writer's lock is poisoned.")?;
+    let mut writer = writing(writer)?;
     let transaction = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
     if crate::db::board_version(&transaction)? != Some(state.version) {

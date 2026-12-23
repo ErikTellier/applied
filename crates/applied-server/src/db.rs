@@ -348,6 +348,47 @@ pub fn open(path: &Path) -> Result<Connection, DbError> {
     Ok(connection)
 }
 
+// The pages of the log past which it is copied into the file: SQLite's own measure
+const LOG_PAGES: i64 = 1_000;
+
+// The pages past which the writer copies it all the same, 64 MB: the baker is late, or its copies fail
+const LOG_PAGES_LATE: i64 = 16_000;
+
+/// leave_log
+///
+/// Args:    writer: the connection the requests write with
+/// Returns: once it leaves the log to `settle_log`
+/// Purpose: SQLite copies the log into the file at the end of the write that brings it to 1 000 pages, and
+///          that write waits for the disk twice: 7 to 40 ms and more on a busy one, the writer held, for a
+///          write of 0.3 ms. A request or a bake paid it, and all that waited behind
+pub fn leave_log(writer: &Connection) -> Result<(), DbError> {
+    writer.pragma_update(None, "wal_autocheckpoint", LOG_PAGES_LATE)?;
+
+    Ok(())
+}
+
+/// settle_log
+///
+/// Args:    connection: any but the writer's, outside a transaction
+/// Returns: whether the log was copied into the file: only once it holds LOG_PAGES not copied yet
+/// Purpose: done by the baker after its bakes. Neither a write nor a read waits for it (SQLite's PASSIVE), and
+///          what the log holds is as safe there as in the file if the server is killed
+pub fn settle_log(connection: &Connection) -> Result<bool, DbError> {
+    // NOOP counts and copies nothing: the pages in the log, and those of them in the file
+    let (pages, copied): (i64, i64) =
+        connection.query_row("PRAGMA wal_checkpoint(NOOP)", [], |row| {
+            Ok((row.get(1)?, row.get(2)?))
+        })?;
+
+    if pages - copied < LOG_PAGES {
+        return Ok(false);
+    }
+
+    connection.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(()))?;
+
+    Ok(true)
+}
+
 /// migrate
 ///
 /// Args:    connection: an open connection
@@ -514,6 +555,53 @@ fn checksum(sql: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The pages of a file's log, and those copied into the file
+    fn log_of(connection: &Connection) -> (i64, i64) {
+        connection
+            .query_row("PRAGMA wal_checkpoint(NOOP)", [], |row| {
+                Ok((row.get(1)?, row.get(2)?))
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn copies_the_log_from_another_connection_and_never_in_a_write() {
+        let path = std::env::temp_dir().join(format!("applied-log-{}", std::process::id()));
+        {
+            let writer = open(&path).unwrap();
+            leave_log(&writer).unwrap();
+            let baker = open(&path).unwrap();
+            writer
+                .execute_batch("CREATE TABLE big (id INTEGER PRIMARY KEY, bytes BLOB)")
+                .unwrap();
+            let write = |id: i64| {
+                writer
+                    .execute("INSERT INTO big VALUES (?1, zeroblob(400000))", [id])
+                    .unwrap();
+            };
+            write(0);
+            assert!(!settle_log(&baker).unwrap(), "a short log is left");
+
+            for id in 1..15 {
+                write(id);
+            }
+
+            let (pages, copied) = log_of(&baker);
+            assert!(pages > LOG_PAGES, "{pages}");
+            assert_eq!(copied, 0, "a write copied the log");
+
+            assert!(settle_log(&baker).unwrap());
+            assert_eq!(log_of(&baker), (pages, pages));
+            assert!(!settle_log(&baker).unwrap());
+        }
+
+        for end in ["", "-wal", "-shm"] {
+            let mut file = path.clone().into_os_string();
+            file.push(end);
+            let _ = std::fs::remove_file(file);
+        }
+    }
 
     #[test]
     fn migrates_once_and_refuses_an_edited_migration() {

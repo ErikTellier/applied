@@ -11,6 +11,7 @@
     "check:full": "node scripts/bootstrap.mjs && pnpm check && turbo run test:e2e",
     "quick": "node scripts/quick.mjs",
     "audit:deps": "node scripts/audit-deps.mjs",
+    "session": "node scripts/session.mjs",
     "stands": "node scripts/stands.mjs",
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",

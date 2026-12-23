@@ -3,6 +3,10 @@
 // open sections are kept in localStorage. A closed section keeps its figures in the page, hidden,
 // with their `data-stat`, for the tests and the bench.
 import { memo, useEffect, useRef, useState, type ReactElement } from 'react';
+import { probe } from '../session/probe.js';
+import { SESSION_KEY, sessionCommand, toggleSession } from '../session/commands.js';
+import { openSessions } from '../session/open.js';
+import { RecordIcon, SessionsIcon } from '../ui/action-icons.js';
 import {
   OPEN_KEY,
   readOpen,
@@ -102,6 +106,28 @@ export function StatsPanel({ sections }: { sections: readonly StatSection[] }): 
         <span>Stats</span>
         <button type="button" onClick={copy}>
           {copied ? 'Copied' : 'Copy'}
+        </button>
+        {/* The panel is drawn again four times a second: the button follows the recorder without being told */}
+        <button
+          type="button"
+          className="stats-record"
+          aria-pressed={probe.lap !== undefined}
+          aria-label={sessionCommand()}
+          title={`${sessionCommand()} (${SESSION_KEY})`}
+          onClick={toggleSession}
+        >
+          <RecordIcon />
+        </button>
+        <button
+          type="button"
+          className="stats-record"
+          aria-label="Recorded sessions"
+          title="Recorded sessions"
+          onClick={() => {
+            openSessions();
+          }}
+        >
+          <SessionsIcon />
         </button>
         <button
           type="button"
