@@ -17,6 +17,7 @@ import type { Rect } from '../board/rect.js';
 import type { Selection } from '../board/selection.js';
 import { BlockLayer, type PictureFrame } from './block-picture.js';
 import { eachBlock, type SeenBlock } from './blocks.js';
+import { PageCorner } from './corner.js';
 import { focusOf, keptLit, typesOf, type Focus, type Target, type TypeOf } from './focus.js';
 import {
   HANDLES_FROM,
@@ -31,6 +32,9 @@ import { HoverLayer, type Marked } from './hover-picture.js';
 import type { DatabaseModel } from './model.js';
 import { LevelSwitch } from './levels.js';
 import { cardOf, PurposeCard } from './purpose-card.js';
+import type { PageMark } from '../api/database.js';
+import type { Slips } from './slips.js';
+import { inState, type Shown } from './states.js';
 import { detailAt } from './table-paint.js';
 
 // How long the pointer rests before the rest is dimmed, and before it is lit again once it left: crossing a
@@ -62,6 +66,11 @@ export interface ViewHost {
   /** The page's level of detail, and some tables' own, null for the page's. */
   setLevel: (level: Level) => void;
   setTablesLevel: (keys: readonly string[], level: Level | null) => void;
+  /** The page's slips, the words they underline by block, and what a press on one does. */
+  marks: () => readonly PageMark[];
+  slips: () => ReadonlyMap<string, Slips>;
+  go: (mark: PageMark) => void;
+  arrange: () => Promise<unknown>;
 }
 
 /**
@@ -78,6 +87,11 @@ export class DatabaseView {
   private stage: DatabaseStage | undefined;
   private card: PurposeCard | undefined;
   private levels: LevelSwitch | undefined;
+  private corner: PageCorner | undefined;
+  private controls: HTMLElement | undefined;
+  // The one state shown, if one is, and how many things there are of each
+  private only: Shown | undefined;
+  private states: Record<Shown, number> = { planned: 0, remove: 0 };
   private readonly abort = new AbortController();
   // Where the pointer is on the canvas, in CSS pixels, undefined away from it; whether a button is held
   private pointer: { x: number; y: number } | undefined;
@@ -208,7 +222,34 @@ export class DatabaseView {
 
     if (canvas.parentElement) {
       this.card = new PurposeCard(canvas.parentElement);
-      this.levels = new LevelSwitch(canvas.parentElement, {
+      const controls = document.createElement('div');
+      this.controls = controls;
+      Object.assign(controls.style, {
+        position: 'absolute',
+        top: '8px',
+        right: '104px',
+        zIndex: '2',
+        display: 'none',
+        gap: '6px',
+        alignItems: 'flex-start',
+      });
+      // A press here is not one on the board under it
+      controls.addEventListener('pointerdown', (event) => {
+        event.stopPropagation();
+      });
+      canvas.parentElement.append(controls);
+      this.corner = new PageCorner({
+        marks: this.host.marks,
+        go: this.host.go,
+        states: () => this.states,
+        shown: () => this.only,
+        show: (state) => {
+          this.showOnly(state);
+        },
+        arrange: this.host.arrange,
+      });
+      controls.append(this.corner.element);
+      this.levels = new LevelSwitch(controls, {
         level: () => this.host.model().level,
         setLevel: this.host.setLevel,
         tables: () => this.tablesLevel(),
@@ -280,6 +321,21 @@ export class DatabaseView {
       });
     }
 
+    this.blocks.slips = this.host.slips();
+    const planned = inState(this.host.model(), 'planned').count;
+    this.states = { planned, remove: inState(this.host.model(), 'remove').count };
+
+    // Nothing of it is left: the page is whole again
+    if (this.only !== undefined && this.states[this.only] === 0) {
+      this.only = undefined;
+    }
+
+    this.refocus();
+  }
+
+  /** What is of one state shown alone, the rest left faint; undefined for the whole page. */
+  showOnly(state: Shown | undefined): void {
+    this.only = state;
     this.refocus();
   }
 
@@ -344,6 +400,8 @@ export class DatabaseView {
     clearTimeout(this.cardTimer);
     this.card?.destroy();
     this.levels?.destroy();
+    this.corner?.destroy();
+    this.controls?.remove();
     this.listeners.clear();
     this.blocks.destroy();
     this.marks.destroy();
@@ -427,14 +485,25 @@ export class DatabaseView {
   private refocus(): void {
     this.marksStale = true;
     const model = this.host.model();
-    this.levels?.update(model.tables.size + model.types.size > 0);
+    const some = model.tables.size + model.types.size > 0;
+
+    if (this.controls) {
+      this.controls.style.display = some ? 'flex' : 'none';
+    }
+
+    this.levels?.update(some);
+    this.corner?.update();
     const hovered = this.hoverTarget;
     const selected = this.selectedTargets(model);
     this.blocks.hinted = this.hushed ? undefined : this.unsaid(model, selected);
+    const { only } = this;
+    this.blocks.faint = only !== undefined;
     const next = this.hushed
       ? undefined
-      : (keptLit(hovered && focusOf([hovered], model, this.typeOf), selected) ??
-        focusOf(selected, model, this.typeOf));
+      : only !== undefined
+        ? keptLit(inState(model, only), selected)
+        : (keptLit(hovered && focusOf([hovered], model, this.typeOf), selected) ??
+          focusOf(selected, model, this.typeOf));
 
     if (next === undefined && this.focus === undefined) {
       return;

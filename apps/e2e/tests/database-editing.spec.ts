@@ -368,7 +368,14 @@ for (const [kind, tool, left] of [
 test('sees the whole page, a table made a moment ago with it', async ({ page }) => {
   await newDatabase(page);
   const frame = await boardFrame(page);
-  const { centerX, centerY } = await readStats(page);
+  // The page is far from the first one, whose centre the stats say until its first frame
+  await expect
+    .poll(async () => {
+      const at = await readStats(page);
+      return Math.hypot(at.centerX, at.centerY);
+    })
+    .toBeGreaterThan(1e6);
+  const { centerX, centerY } = await stillView(page);
   await page.keyboard.press('t');
   await page.mouse.click(frame.x + 200, frame.y + frame.height - 200);
   await page.keyboard.press('Escape');

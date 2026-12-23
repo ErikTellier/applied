@@ -91,6 +91,69 @@ const tableOf = (model: DatabaseModel, key: string): TableDef =>
   model.tables.get(key)?.def ?? newTable('?');
 
 describe('DatabaseDraft', () => {
+  it('grows the group of a table that grows, as little as it takes', () => {
+    const def = newTable('orders');
+    const size = sizeOf(def, 'all');
+    const group = {
+      key: '#5',
+      x: 0,
+      y: 0,
+      width: size.width + 64,
+      height: size.height + 64,
+      color: 2,
+      parent: undefined,
+      locked: false,
+      name: 'Sales',
+      def: { kind: 'group', purpose: '', state: 'inPlace' } as const,
+    };
+    const model: DatabaseModel = {
+      ...EMPTY,
+      tables: new Map([['#1', { ...block('#1', def, 32), y: 32, parent: '#5' }]]),
+      groups: new Map([['#5', group]]),
+    };
+    const draft = new DatabaseDraft(model, ref);
+    draft.setTable('#1', addColumn(def, { name: 'placed_on', type: 'date' })?.table ?? def);
+    expect(draft.changes()).toContainEqual({
+      op: 'update',
+      id: '#5',
+      fields: { height: size.height + 64 + 28 },
+    });
+
+    // Said of itself: its name, its tint with its colour, its dashes with its state
+    const said = new DatabaseDraft(model, ref);
+    said.setGroup('#5', { ...group.def, state: 'planned' }, 'Shop');
+    said.place('#5', { color: 3 });
+    expect(said.changes()).toEqual([
+      {
+        op: 'update',
+        id: '#5',
+        fields: {
+          color: 3,
+          fill: 3,
+          definition: '{"kind":"group","state":"planned"}',
+          dashed: true,
+          text: 'Shop',
+        },
+      },
+    ]);
+  });
+
+  it('takes the places the server gives, a free object of a group with them', () => {
+    const draft = new DatabaseDraft(shop(), ref);
+    draft.arrange({
+      blocks: [
+        { id: 1, x: 900, y: 40 },
+        { id: 7, x: 5, y: 6, from: [0, 0, 10, 10] },
+      ],
+      groups: [],
+    });
+    const changes = draft.changes() ?? [];
+    expect(changes).toContainEqual({ op: 'update', id: '#1', fields: { x: 900, y: 40 } });
+    expect(changes).toContainEqual({ op: 'update', id: '#7', fields: { x: 5, y: 6 } });
+    // Its relation leaves by the other side, now that customers is on the right of orders
+    expect(arrowOf(changes.find(isArrowEdit)).end).toMatchObject({ side: 3, x: 900 });
+  });
+
   it('makes tables and a relation that makes its column', () => {
     const draft = new DatabaseDraft(EMPTY, ref);
     const customers = draft.addTable(newTable('customers'), { x: 0, y: 0 });

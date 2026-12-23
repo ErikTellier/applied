@@ -4,7 +4,7 @@
 // it answers false: a table is still dragged, copied and deleted whole by the board's selection. What it
 // shows is drawn by layer.tsx, what it changes goes through the database's edits, one step of the
 // history each; where things are and what a drag comes to are pure (fields.ts, gestures.ts).
-import type { RelationDef, TableDef, TypeDef } from '@applied/contracts/database';
+import type { GroupDef, RelationDef, TableDef, TypeDef } from '@applied/contracts/database';
 import { HEADER, partAt } from '@applied/contracts/database-layout';
 import { isArrowKey } from '../../board/arrows.js';
 import type { KeyInput } from '../../board/board-controls.js';
@@ -56,11 +56,13 @@ export interface DeskHost {
   onObjects: (listener: () => void) => () => void;
   focus: () => void;
   notice: (message: string) => void;
+  /** The view moved to a box, then what is there selected. */
+  go: (key: string, box: { x: number; y: number; width: number; height: number }) => void;
 }
 
 /** What is selected alone, when it is of the database. */
 export interface Target {
-  kind: 'table' | 'type' | 'relation';
+  kind: 'table' | 'type' | 'relation' | 'group';
   key: string;
 }
 
@@ -132,6 +134,8 @@ export class DatabaseDesk {
   // The row pressed while the board's selection has the gesture: selected at the release, if its table
   // was selected already
   private pressed: { column: number | undefined; screen: Point } | undefined;
+  // A column found from elsewhere, selected once its table is
+  private expected: { key: string; column: number } | undefined;
   // The block just made, whose name written is of the same step of the history
   private naming: string | undefined;
   private page: number;
@@ -193,11 +197,27 @@ export class DatabaseDesk {
 
   // ---- What is where
 
+  /** The key the page's database has an object by, from any it had. */
+  keyOf(key: string): string {
+    return this.host.tables.keyOf(key);
+  }
+
   /** A table's or a type's block as it is now, by any key it had. */
   block(key: string): TableBlock | TypeBlock | undefined {
     const now = this.host.tables.keyOf(key);
     const { tables, types } = this.state.model;
     return tables.get(now) ?? types.get(now);
+  }
+
+  /**
+   * expect
+   *
+   * Args:    key: a table's; column: one of its columns
+   * Purpose: found by the search or in the marks: once the view is there and the table selected, its column is
+   */
+  expect(key: string, column: number): void {
+    this.expected = { key, column };
+    this.sync();
   }
 
   /** The columns of a table a relation joins. */
@@ -562,6 +582,11 @@ export class DatabaseDesk {
 
     if (target.kind === 'relation') {
       return pressed.key === 'Enter' && !pressed.shift;
+    }
+
+    // A group's name is its frame's, written as any frame's
+    if (target.kind === 'group') {
+      return false;
     }
 
     const block = this.block(target.key);
@@ -958,6 +983,27 @@ export class DatabaseDesk {
     }
   }
 
+  /** The view moved to a table, selected. */
+  goTo({ key, x, y, width, height }: TableBlock): void {
+    this.host.go(key, { x, y, width, height });
+  }
+
+  /** What a group says of itself; an empty name keeps its own. */
+  setGroup(key: string, fields: { name?: string } & Partial<Omit<GroupDef, 'kind'>>): void {
+    const { name, ...said } = fields;
+    this.edit((draft) => {
+      const now = this.host.tables.keyOf(key);
+      const def = draft.group(now);
+
+      if (!def || name === '') {
+        return false;
+      }
+
+      draft.setGroup(now, { ...def, ...said }, name);
+      return true;
+    });
+  }
+
   setColour(key: string, color: number): void {
     this.edit((draft) => {
       draft.place(this.host.tables.keyOf(key), { color });
@@ -1131,6 +1177,18 @@ export class DatabaseDesk {
       this.endNaming();
     }
 
+    const { expected } = this;
+    const found =
+      expected && target?.kind === 'table' && this.isKey(target.key, expected.key)
+        ? expected.column
+        : undefined;
+
+    if (found !== undefined) {
+      this.expected = undefined;
+    }
+
+    const column = found ?? (same ? was.column : undefined);
+
     this.set({
       model,
       target,
@@ -1139,8 +1197,7 @@ export class DatabaseDesk {
         [...selection.selected].some((key) => this.targetOf(key, model) !== undefined)
           ? selection.selected.size
           : 0,
-      column:
-        same && table?.def.columns.some(({ id }) => id === was.column) ? was.column : undefined,
+      column: table?.def.columns.some(({ id }) => id === column) === true ? column : undefined,
       field: lost ? undefined : field,
     });
   }
@@ -1155,7 +1212,9 @@ export class DatabaseDesk {
       ? { kind: 'table', key: block }
       : model.types.has(block)
         ? { kind: 'type', key: block }
-        : undefined;
+        : model.groups.has(block)
+          ? { kind: 'group', key: block }
+          : undefined;
   }
 
   // What is drawn follows: the ties of the column selected are the ones lit, and nothing is lit, dimmed nor

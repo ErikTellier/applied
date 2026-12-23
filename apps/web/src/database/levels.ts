@@ -34,7 +34,7 @@ export interface LevelHost {
 /**
  * LevelSwitch
  *
- * Usage:  made once in the board's element; update() when the page, its tables or the selection change;
+ * Usage:  made once in the corner's element; update() when the page, its tables or the selection change;
  *         `shown` false on a page without a table; destroy() with the board.
  */
 export class LevelSwitch {
@@ -48,14 +48,8 @@ export class LevelSwitch {
   ) {
     const { root } = this;
     Object.assign(root.style, {
-      position: 'absolute',
-      top: '8px',
-      right: '104px',
-      zIndex: '2',
       display: 'none',
-      flexDirection: 'column',
-      gap: '4px',
-      alignItems: 'flex-end',
+      position: 'relative',
     });
     this.page = line('Detail of the tables', 'Tables', false, (level) => {
       if (level !== null) {
@@ -63,11 +57,9 @@ export class LevelSwitch {
       }
     });
     this.tables = line('Detail of the selected table', 'Selected table', true, host.setTables);
+    // Under the page's, which stays where it is when a table is selected
+    Object.assign(this.tables.element.style, { position: 'absolute', top: '40px', right: '0' });
     root.append(this.page.element, this.tables.element);
-    // A press here is not one on the board under it
-    root.addEventListener('pointerdown', (event) => {
-      event.stopPropagation();
-    });
     parent.append(root);
   }
 
@@ -97,35 +89,9 @@ function line(
   own: boolean,
   choose: (level: Level | null) => void,
 ): Line {
-  const element = document.createElement('div');
-  element.setAttribute('role', 'group');
-  element.setAttribute('aria-label', label);
-  Object.assign(element.style, {
-    display: 'flex',
-    gap: '2px',
-    padding: '2px',
-    border: '1px solid var(--color-line)',
-    borderRadius: 'var(--radius-md)',
-    background: 'var(--color-surface)',
-  });
+  const element = lineBox(label);
   const buttons = CHOICES.filter(({ level }) => own || level !== null).map((choice) => {
-    const button = document.createElement('button');
-    const name = `${what}: ${choice.name}`;
-    button.type = 'button';
-    button.title = name;
-    button.setAttribute('aria-label', name);
-    Object.assign(button.style, {
-      display: 'grid',
-      placeItems: 'center',
-      width: '28px',
-      height: '26px',
-      padding: '0',
-      border: '0',
-      borderRadius: '6px',
-      cursor: 'pointer',
-    });
-    button.append(icon(choice.path));
-    button.addEventListener('click', () => {
+    const button = iconButton(`${what}: ${choice.name}`, choice.path, () => {
       choose(choice.level);
     });
     element.append(button);
@@ -138,13 +104,56 @@ function line(
       element.style.display = held === undefined ? 'none' : 'flex';
 
       for (const { button, level } of buttons) {
-        const on = level === held;
-        button.setAttribute('aria-pressed', String(on));
-        button.style.background = on ? 'var(--color-accent-soft)' : 'transparent';
-        button.style.color = on ? 'var(--color-accent)' : 'var(--color-muted)';
+        showPressed(button, level === held);
       }
     },
   };
+}
+
+/** A box of buttons, named for who hears the page. */
+export function lineBox(label: string): HTMLElement {
+  const element = document.createElement('div');
+  element.setAttribute('role', 'group');
+  element.setAttribute('aria-label', label);
+  Object.assign(element.style, {
+    display: 'flex',
+    gap: '2px',
+    padding: '2px',
+    border: '1px solid var(--color-line)',
+    borderRadius: 'var(--radius-md)',
+    background: 'var(--color-surface)',
+  });
+  return element;
+}
+
+/** A button of an icon alone, its name in its tooltip. */
+export function iconButton(name: string, path: string, press: () => void): HTMLButtonElement {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.title = name;
+  button.setAttribute('aria-label', name);
+  Object.assign(button.style, {
+    display: 'grid',
+    placeItems: 'center',
+    width: '28px',
+    height: '26px',
+    padding: '0',
+    border: '0',
+    borderRadius: '6px',
+    background: 'transparent',
+    color: 'var(--color-muted)',
+    cursor: 'pointer',
+  });
+  button.append(icon(path));
+  button.addEventListener('click', press);
+  return button;
+}
+
+/** A button shown pressed, or not. */
+export function showPressed(button: HTMLElement, on: boolean): void {
+  button.setAttribute('aria-pressed', String(on));
+  button.style.background = on ? 'var(--color-accent-soft)' : 'transparent';
+  button.style.color = on ? 'var(--color-accent)' : 'var(--color-muted)';
 }
 
 function icon(path: string): SVGSVGElement {

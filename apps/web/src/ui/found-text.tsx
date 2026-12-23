@@ -18,6 +18,8 @@ export interface Pick {
   page: number;
   object?: string;
   box?: { x: number; y: number; width: number; height: number };
+  /** Of a database's table, the column to select in it. */
+  column?: number;
 }
 
 /**
@@ -30,6 +32,15 @@ export function lineWith(text: string, words: string): string {
   const lines = text.split('\n');
   return lines.find((line) => foundIn(line, words) !== undefined) ?? lines[0] ?? '';
 }
+
+/**
+ * besideText
+ *
+ * Args:    of: what a database's text is said of, if anything; place: its frame or its page, '' for none
+ * Returns: what a result says of itself under or beside its text
+ */
+export const besideText = (of: string | undefined, place: string): string =>
+  [of ?? '', place].filter((one) => one !== '').join(' · ');
 
 /**
  * Marked

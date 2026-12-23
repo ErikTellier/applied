@@ -587,12 +587,14 @@ interface NotebookActions {
   /**
    * A search's result: its page opened, the view flown to the object found on it, if any, and that
    * object, a brick or an arrow by its key, selected once there. Several objects (the objects that
-   * use a line, docs/specs/variables-pages.md, item 11) are all selected, `box` holding them all.
+   * use a line, docs/specs/variables-pages.md, item 11) are all selected, `box` holding them all. Of a
+   * database's table, `column` is the one found.
    */
   find: (
     id: number,
     box?: { x: number; y: number; width: number; height: number },
     object?: string | readonly string[],
+    column?: number,
   ) => void;
 }
 
@@ -742,6 +744,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         setLevel: (to) => {
           notebookActions.setSettings(page.id, { level: to });
         },
+        saved,
+        go: (key, box, column) => {
+          notebookActions.find(page.id, box, key, column);
+        },
       });
       renderer.drawTables(tables);
       tables.show(page);
@@ -759,6 +765,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         focus: focusBoard,
         notice: (message) => {
           renderer.uploads.notice(message);
+        },
+        go: (key, box) => {
+          notebookActions.find(page.id, box, key);
         },
       });
       shell.set({ desk });
@@ -1638,8 +1647,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     addCard: (id, point) => {
       addCard(id, point);
     },
-    find: (id, box, object) => {
+    find: (id, box, object, column) => {
       openPage(id);
+
+      if (column !== undefined && typeof object === 'string') {
+        void databaseCode.arrived.then(() => desk?.expect(object, column));
+      }
 
       if (page.id === id && box) {
         fly(
@@ -1647,7 +1660,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
             { minX: box.x, minY: box.y, maxX: box.x + box.width, maxY: box.y + box.height },
             renderer.viewport,
             SELECTION_MARGIN_PX,
-            SELECTION_MAX_SCALE,
+            // A table is read with those around it, never as large as the screen
+            page.kind === 'database' ? 1 : SELECTION_MAX_SCALE,
           ),
           () => {
             // Selected once there, its chunk loaded by the flight, so it shows which one it was
@@ -1965,7 +1979,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
               .catch(() => undefined)
               // The server gives the tables their size at another level: once it has the edits made before
               .then(() => (to.level === undefined ? undefined : saved()))
-              .then(() => updatePage(id, to));
+              .then(() => updatePage(id, to))
+              .then(() => (to.level === undefined ? undefined : renderer.syncNow()));
             return settingsSent;
           });
         }

@@ -407,7 +407,9 @@ fn brick_row(connection: &Connection, id: i64) -> Result<Option<Value>, DbError>
     Ok(connection
         .prepare_cached(
             "SELECT shape, look, layout,
-                    CASE WHEN shape IN (10, 11) THEN definition ->> '$.name' ELSE text END,
+                    CASE WHEN shape IN (10, 11)
+                         THEN concat_ws('.', nullif(definition ->> '$.schema', ''), definition ->> '$.name')
+                         ELSE text END,
                     rich, name, hidden, locked, absolute,
                     CASE WHEN shape = 5 THEN (SELECT count(*) FROM brick c WHERE c.parent = brick.id)
                          ELSE 0 END,

@@ -10,11 +10,12 @@
 // is told in the answer and refuses nothing (database.rs, marks_of); a change is refused only when it
 // cannot be made: a name that is not there, or one already taken, since names are how the tools point.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use applied_contracts::arrow::{ARROW_THIN, HEAD_MANY, HEAD_ONE, ROUTE_ELBOW};
 use applied_contracts::brick::{SHAPE_ENUM, SHAPE_FRAME, SHAPE_TABLE};
 use applied_contracts::change::{BrickFields, BrickRef};
+use applied_contracts::chunk::cell_of;
 use applied_contracts::database::{
     Column, Definition, EnumValue, Group, Index, MAX_LINE, MAX_PAIRS, ON_DELETE, Relation, Rule,
     State, Table, TypeDef, TypeWhat, full_name, holds_once, linking_column, named_at,
@@ -24,7 +25,7 @@ use applied_contracts::database_layout::{
     Placed, RelationEnd, TableSize, relation_ends, table_size, type_size,
 };
 use applied_contracts::layout::LayoutBox;
-use rusqlite::Connection;
+use rusqlite::{Connection, params};
 use serde_json::{Map, Value, json};
 
 use super::board::{COLOR_NAMES, color_named, content_bounds, save_changes_json};
@@ -36,6 +37,7 @@ use super::{
 use crate::database::{Database, marks_of, read_database};
 use crate::store::arrow_json;
 
+mod arrange;
 mod place;
 
 /// The most changes one call holds.
@@ -372,6 +374,18 @@ struct Model {
     // The box of all the page holds, what is no part of the database too, for what is added to go
     // below it
     beside: Option<LayoutBox>,
+    // The page's other objects, read when all is to be arranged; whether it is
+    free: Vec<Free>,
+    arranged: bool,
+}
+
+// A note, a text, a drawing beside the tables: its box, what holds it
+struct Free {
+    id: i64,
+    was: LayoutBox,
+    at: LayoutBox,
+    parent: Option<i64>,
+    locked: bool,
 }
 
 fn empty_brick() -> BrickFields {
@@ -459,6 +473,8 @@ impl Model {
             types: items(&found.types),
             groups: items(&found.groups),
             beside: None,
+            free: Vec::new(),
+            arranged: false,
         }
     }
 
@@ -582,6 +598,13 @@ impl Model {
         }
     }
 
+    // The group a frame's id is, if it is one's
+    fn group_by_id(&self, id: Option<i64>) -> Option<usize> {
+        self.groups
+            .iter()
+            .position(|group| id.is_some() && group.id == id && !group.deleted)
+    }
+
     fn members(&self, group: &Item<Group>) -> Vec<usize> {
         let Some(at) = self
             .groups
@@ -633,6 +656,16 @@ impl Model {
         }
 
         for group in &mut self.groups {
+            // Planned, it is outlined in dashes as a table is; its outline is else the person's
+            let state = match read_definition(&group.brick.definition) {
+                Some(Definition::Group(was)) => was.state,
+                _ => State::InPlace,
+            };
+
+            if state != group.def.state {
+                group.brick.dashed = group.def.state == State::Planned;
+            }
+
             group.brick.definition = write_definition(&Definition::Group(group.def.clone()));
         }
 
@@ -1109,6 +1142,10 @@ fn apply(
         "unrelate" => {
             let at = relation_arg(model, change)?;
             model.links[at].deleted = true;
+            Ok(())
+        }
+        "arrange" => {
+            model.arranged = true;
             Ok(())
         }
         other => refuse(format!("op: \"{other}\" is none of the changes")),
@@ -1729,7 +1766,13 @@ impl Counts {
 // The model written: what differs alone, in one batch, one step of the journal
 fn write(connection: &Connection, page: &Page, region: &Region, mut model: Model) -> ToolResult {
     let sizes = model.fit();
-    let moved = place::place(&mut model, region);
+    let moved = if model.arranged {
+        model.free = free_objects(connection, region)?;
+        place::place_again(&mut model, &sizes, region);
+        Vec::new()
+    } else {
+        place::place(&mut model, &sizes, region)
+    };
     let (mut added, mut changed, mut deleted) =
         (Counts::default(), Counts::default(), Counts::default());
     let mut changes = Vec::new();
@@ -1840,6 +1883,10 @@ fn write(connection: &Connection, page: &Page, region: &Region, mut model: Model
         }
     }
 
+    for (id, (x, y)) in moved_free(&model.free) {
+        changes.push(json!({ "op": "update", "id": id, "fields": { "x": x, "y": y } }));
+    }
+
     // A frame deleted lets go of what else it held, a note put there by the person
     for group in model.groups.iter().filter(|group| group.deleted) {
         let Some(id) = group.id else { continue };
@@ -1888,6 +1935,126 @@ fn write(connection: &Connection, page: &Page, region: &Region, mut model: Model
     }
 
     Ok(answer)
+}
+
+// What the page holds beside its database, each with its box
+fn free_objects(connection: &Connection, region: &Region) -> Result<Vec<Free>, ToolError> {
+    let found = connection
+        .prepare_cached(
+            "SELECT id, x, y, width, height, parent, locked FROM brick
+             WHERE cell_y BETWEEN ?1 AND ?2 AND cell_x BETWEEN ?3 AND ?4
+               AND x >= ?5 AND x < ?6 AND y >= ?7 AND y < ?8 AND definition = ''",
+        )?
+        .query_map(
+            params![
+                cell_of(region.min.1),
+                cell_of(region.max.1),
+                cell_of(region.min.0),
+                cell_of(region.max.0),
+                region.min.0,
+                region.max.0,
+                region.min.1,
+                region.max.1
+            ],
+            |row| {
+                let at = LayoutBox {
+                    x: row.get(1)?,
+                    y: row.get(2)?,
+                    width: row.get(3)?,
+                    height: row.get(4)?,
+                };
+                Ok(Free {
+                    id: row.get(0)?,
+                    was: at,
+                    at,
+                    parent: row.get(5)?,
+                    locked: row.get(6)?,
+                })
+            },
+        )?
+        .collect::<Result<_, _>>()?;
+
+    Ok(found)
+}
+
+// The free objects a group took along, with what each holds: their new places
+fn moved_free(free: &[Free]) -> Vec<(i64, (f64, f64))> {
+    let index: HashMap<i64, usize> = free
+        .iter()
+        .enumerate()
+        .map(|(i, one)| (one.id, i))
+        .collect();
+
+    free.iter()
+        .filter_map(|one| {
+            // Its own move, or that of what holds it: a chain has as many links as there are objects at most
+            let mut at = one;
+
+            for _ in 0..free.len() {
+                match at.parent.and_then(|parent| index.get(&parent)) {
+                    Some(&holder) => at = &free[holder],
+                    None => break,
+                }
+            }
+
+            let (dx, dy) = (at.at.x - at.was.x, at.at.y - at.was.y);
+            (dx.abs() >= SAME || dy.abs() >= SAME)
+                .then_some((one.id, (one.was.x + dx, one.was.y + dy)))
+        })
+        .collect()
+}
+
+/// arranged_json
+///
+/// Args:    connection: in one reading of the file; page: a page's id
+/// Returns: where Arrange puts what the page holds, `{ blocks, groups }`: each block that moves, a free
+///          object that goes with its group too, with its brick's id and its corner; each group with its
+///          frame's box. None when the page is no database page. Nothing is written: the window makes
+///          it one step of its own history
+pub fn arranged_json(connection: &Connection, page: i64) -> Result<Option<Value>, ToolError> {
+    let Ok((page, found)) = database_page(connection, &json!({ "page": page })) else {
+        return Ok(None);
+    };
+    let region = Region::of(page.region);
+    let mut model = Model::new(&found);
+    let sizes = model.fit();
+    model.free = free_objects(connection, &region)?;
+    place::place_again(&mut model, &sizes, &region);
+    let mut blocks: Vec<Value> = Vec::new();
+    let mut add = |id: Option<i64>, was: Option<&BrickFields>, now: &BrickFields| {
+        if let (Some(id), Some(was)) = (id, was)
+            && ((was.x - now.x).abs() >= SAME || (was.y - now.y).abs() >= SAME)
+        {
+            blocks.push(json!({ "id": id, "x": now.x, "y": now.y }));
+        }
+    };
+
+    for table in &model.tables {
+        add(table.id, table.was.as_ref(), &table.brick);
+    }
+
+    for one in &model.types {
+        add(one.id, one.was.as_ref(), &one.brick);
+    }
+
+    for (id, (x, y)) in moved_free(&model.free) {
+        let from = model
+            .free
+            .iter()
+            .find(|one| one.id == id)
+            .map_or(json!(null), |one| {
+                json!([one.was.x, one.was.y, one.was.width, one.was.height])
+            });
+        blocks.push(json!({ "id": id, "x": x, "y": y, "from": from }));
+    }
+
+    Ok(Some(json!({
+        "blocks": blocks,
+        "groups": model.groups.iter().map(|group| {
+            let BrickFields { x, y, width, height, .. } = group.brick;
+            json!({ "id": group.id, "x": x, "y": y, "width": width, "height": height })
+        }).collect::<Vec<_>>(),
+    })))
 }
 
 // What a call's answer counts an enum or a named type under

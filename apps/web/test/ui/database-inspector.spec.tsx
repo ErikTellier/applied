@@ -3,6 +3,9 @@
 // a table, a column, an enum, a named type and a relation in the place of the whiteboard's sections, each
 // text one step of the history once it is left, Escape giving back what it said.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { SHAPE_FRAME } from '@applied/contracts/brick';
+import type { EditChange } from '../../src/board/board-editor.js';
+import { newBrick } from '../../src/board/creation.js';
 import type { ShownInspector } from '../../src/board/inspector-state.js';
 import type { DatabaseDraft } from '../../src/database/draft.js';
 import {
@@ -23,13 +26,23 @@ afterEach(() => {
 const ONE = { count: 1, locked: false } as unknown as ShownInspector;
 
 // A page made by a draft, one of its objects selected, and its panel
-async function shown(make: (draft: DatabaseDraft) => string | undefined, selection = ONE) {
+async function shown(
+  make: ((draft: DatabaseDraft) => string | undefined) | EditChange,
+  selection = ONE,
+) {
   const page = await opened();
   let key: string | undefined;
-  page.desk.edit((draft) => {
-    key = make(draft);
-    return true;
-  });
+
+  if (typeof make === 'function') {
+    page.desk.edit((draft) => {
+      key = make(draft);
+      return true;
+    });
+  } else {
+    page.history.apply([make]);
+    key = 'ref' in make ? make.ref : undefined;
+  }
+
   page.selection.selectOnly(key === undefined ? [] : [key]);
   render(
     <InspectorPanel
@@ -194,5 +207,31 @@ describe('the inspector of a database page', () => {
     press('button', /^Column of orders/);
     press('menuitemradio', 'placed_on');
     expect(relation()?.pairs).toEqual([[2, 1]]);
+  });
+
+  it("shows a group's own sections in the place of a frame's, each change a step", async () => {
+    const { tables, history, desk } = await shown({
+      op: 'create',
+      ref: 'g1',
+      brick: {
+        ...newBrick({ x: 0, y: 0 }, { x: 400, y: 300 }, true, SHAPE_FRAME),
+        text: 'Sales',
+        definition: '{"kind":"group"}',
+      },
+    });
+    expect(screen.getByRole('heading', { name: 'Sales' })).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Fill' })).toBeNull();
+    const group = () => [...tables.model.groups.values()][0];
+    const steps = history.undoCount;
+    write('Name', 'Shop');
+    write('What it is for', 'What is sold');
+    press('button', 'Planned');
+    expect(group()).toMatchObject({
+      name: 'Shop',
+      def: { purpose: 'What is sold', state: 'planned' },
+    });
+    expect(history.undoCount).toBe(steps + 3);
+    // Its keys are the board's: a letter typed is no column's
+    expect(desk.get().target?.kind).toBe('group');
   });
 });

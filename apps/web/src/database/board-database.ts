@@ -6,7 +6,7 @@ import { insideAt } from '@applied/contracts/brick';
 import { drawnPair, type Level } from '@applied/contracts/database';
 import { middleOf, tableLayout } from '@applied/contracts/database-layout';
 import type { Container } from 'pixi.js';
-import { readPageDatabase, type PageMark } from '../api/database.js';
+import { readArrangement, readPageDatabase, type PageMark } from '../api/database.js';
 import { arrowTarget } from '../board/arrows.js';
 import type { BoardEditor, EditChange } from '../board/board-editor.js';
 import type { LiveLayer } from '../board/live-layer.js';
@@ -14,11 +14,16 @@ import type { Rect } from '../board/rect.js';
 import { landedCopies, type Made } from './copies.js';
 import { DatabaseStore } from './database-store.js';
 import { DatabaseDraft } from './draft.js';
+import { Lanes } from './lanes.js';
 import { linkedColumns, type DatabaseModel } from './model.js';
+import { placeOfMark, slipsOf, type Slips } from './slips.js';
 import { DatabaseView } from './view.js';
 
 // How long after a failure the page is asked for again
 const RETRY_MS = 3_000;
+
+// How long after an edit the marks are asked for again: once it is saved, and the next is not begun
+const MARKS_MS = 350;
 
 /** What the board gives its database: its editor and its live layer, the history's apply (one step), a
  * reference for what is made, a brick far from the view waited for, and a frame asked for. */
@@ -31,6 +36,18 @@ export interface DatabaseHost {
   redraw: () => void;
   /** Sets the page's level of detail, as one step. */
   setLevel: (level: Level) => void;
+  /** Settles once every edit made is saved, or given up. */
+  saved: () => Promise<void>;
+  /** The view moved to a box of the page, then what is there selected, if anything is, with its column. */
+  go: (key: string | undefined, box: Box, column?: number) => void;
+}
+
+/** A box of the board. */
+interface Box {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
 /** The page shown, as the notebook has it. */
@@ -58,6 +75,10 @@ export class BoardDatabase {
   private readAt = 0;
   private baked = 0;
   private following = false;
+  private marksTimer: ReturnType<typeof setTimeout> | undefined;
+  private slipsFor:
+    | { marks: readonly PageMark[]; model: DatabaseModel; by: ReadonlyMap<string, Slips> }
+    | undefined;
   private linkedOf: { of: unknown; by: Map<string, Set<number>> } | undefined;
   /** Settles once the page shown is read whole: what an edit and a paste wait for. */
   ready: Promise<void> = Promise.resolve();
@@ -75,6 +96,7 @@ export class BoardDatabase {
       relationEdits: () => editor.arrows.relationEdits,
       regionAt: insideAt,
     });
+    editor.arrows.layLanes(new Lanes());
     this.view = new DatabaseView({
       editor,
       live,
@@ -96,6 +118,12 @@ export class BoardDatabase {
           return true;
         });
       },
+      marks: () => this.marks,
+      slips: () => this.slips(),
+      go: (mark) => {
+        this.goTo(mark);
+      },
+      arrange: () => this.arrange(),
     });
   }
 
@@ -169,7 +197,78 @@ export class BoardDatabase {
   changed(): void {
     if (this.store.refresh()) {
       this.tell();
+      this.marksSoon();
     }
+  }
+
+  // The marks after an edit, once it is saved: the server alone works them out
+  private marksSoon(): void {
+    clearTimeout(this.marksTimer);
+    const { page } = this;
+    this.marksTimer = setTimeout(() => {
+      void this.host
+        .saved()
+        .then(() => (page === this.page && page !== 0 ? this.readMarks() : undefined))
+        // Asked again at the next edit
+        .catch(() => undefined);
+    }, MARKS_MS);
+  }
+
+  private readonly arrowId = (key: string): number | undefined => this.host.editor.arrowIdOf(key);
+
+  // The words underlined, worked out again only when the marks or the page changed
+  private slips(): ReadonlyMap<string, Slips> {
+    const { marks, model } = this;
+
+    if (this.slipsFor?.marks !== marks || this.slipsFor.model !== model) {
+      this.slipsFor = { marks, model, by: slipsOf(marks, model, this.arrowId) };
+    }
+
+    return this.slipsFor.by;
+  }
+
+  // The view moved to a mark, what it is on selected
+  private goTo(mark: PageMark): void {
+    const { model } = this;
+    const place = placeOfMark(mark, model, this.arrowId);
+    const relation = place && model.relations.get(place.key);
+    const boxes = (relation ? [relation.from, relation.to] : [place?.key ?? '']).flatMap((key) => {
+      const table = model.tables.get(key);
+      return table ? [table] : [];
+    });
+
+    if (place && boxes.length > 0) {
+      this.host.go(place.key, around(boxes), place.column);
+    }
+  }
+
+  /**
+   * arrange
+   *
+   * Returns: whether the page changed
+   * Purpose: item 15: the blocks placed again by their relations, one step of the history, and the page
+   *          seen whole. The places come from the server, which places what an agent adds the same way
+   */
+  async arrange(): Promise<boolean> {
+    const { page } = this;
+    await this.ready;
+    await this.host.saved();
+    const to = await readArrangement(page).catch(() => undefined);
+    const done =
+      to !== undefined &&
+      page === this.page &&
+      (await this.edit((draft) => {
+        draft.arrange(to);
+        return true;
+      }));
+
+    if (done && page === this.page) {
+      // The database's own box: the page's is the server's, and comes with its next description
+      const { tables, types, groups } = this.model;
+      this.host.go(undefined, around([...tables.values(), ...types.values(), ...groups.values()]));
+    }
+
+    return done;
   }
 
   /**
@@ -241,7 +340,7 @@ export class BoardDatabase {
           return false;
         }
 
-        const away = this.away(changes);
+        const away = this.away(changes, draft);
 
         if (away.length === 0) {
           return changes.length === 0 || this.apply(changes);
@@ -249,12 +348,20 @@ export class BoardDatabase {
 
         // Far from the view, their chunks are not there: each is held as it comes, and the draft made
         // again on what the page is by then
-        for (const [key, box] of away) {
-          if (!(await this.host.reach(key, box)) || !this.host.editor.hold(key)) {
-            return false;
-          }
+        const reached = await Promise.all(
+          away.map(async ([key, box]) => {
+            const there = (await this.host.reach(key, box)) && this.host.editor.hold(key);
 
-          held.push(key);
+            if (there) {
+              held.push(key);
+            }
+
+            return there;
+          }),
+        );
+
+        if (reached.includes(false)) {
+          return false;
         }
       }
     } finally {
@@ -325,6 +432,7 @@ export class BoardDatabase {
   }
 
   destroy(): void {
+    clearTimeout(this.marksTimer);
     this.reading?.abort();
     this.listeners.clear();
     this.view.destroy();
@@ -367,7 +475,7 @@ export class BoardDatabase {
   }
 
   // The blocks to change that the page does not hold, with their boxes
-  private away(changes: readonly EditChange[]): [string, Rect][] {
+  private away(changes: readonly EditChange[], { free }: DatabaseDraft): [string, Rect][] {
     const away = new Map<string, Rect>();
 
     for (const change of changes) {
@@ -377,7 +485,12 @@ export class BoardDatabase {
 
       const key = String(change.id);
       const { tables, types, groups } = this.model;
-      const block = tables.get(key) ?? types.get(key) ?? groups.get(key);
+      const [x = 0, y = 0, width = 0, height = 0] = free.get(key)?.from ?? [];
+      const block =
+        tables.get(key) ??
+        types.get(key) ??
+        groups.get(key) ??
+        (free.has(key) ? { x, y, width, height } : undefined);
 
       if (block && this.host.editor.fieldsOf(key) === undefined) {
         const { x, y, width, height } = block;
@@ -418,4 +531,14 @@ export class BoardDatabase {
 
     this.host.redraw();
   }
+}
+
+// The box around some
+function around(boxes: readonly Box[]): Box {
+  const x = Math.min(...boxes.map((box) => box.x));
+  const y = Math.min(...boxes.map((box) => box.y));
+  const right = Math.max(...boxes.map((box) => box.x + box.width));
+  const bottom = Math.max(...boxes.map((box) => box.y + box.height));
+
+  return { x, y, width: right - x, height: bottom - y };
 }

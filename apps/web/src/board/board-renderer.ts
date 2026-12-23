@@ -407,6 +407,7 @@ export class BoardRenderer {
   // The description's poll: its timer, and whether a request is out
   private syncTimer: number | undefined;
   private syncing = false;
+  private asking = Promise.resolve();
   /** Called once chunks held were baked again, by another page or an agent: their bricks may have
    * moved under the pointer. */
   onBaked: () => void = () => undefined;
@@ -934,13 +935,30 @@ export class BoardRenderer {
     this.requestFrame();
   }
 
+  /**
+   * syncNow
+   *
+   * Purpose: the description asked for at once, for what this page asked the server to change (the sizes of
+   *          the tables at another level, docs/specs/database-diagram.md): it would else show at the next
+   *          poll, up to SYNC_EVERY_MS later. One asked for before the change may miss it: asked after it
+   */
+  async syncNow(): Promise<void> {
+    await this.asking;
+    await this.syncBoard();
+  }
+
   // The description asked again, when the page is visible and saves nothing (a description read
   // while a batch is in flight could miss it); applied when it changed
-  private async syncBoard(): Promise<void> {
+  private syncBoard(): Promise<void> {
     if (this.syncing || document.hidden || this.editor.busy) {
-      return;
+      return Promise.resolve();
     }
 
+    this.asking = this.askBoard();
+    return this.asking;
+  }
+
+  private async askBoard(): Promise<void> {
     this.syncing = true;
     const asked = performance.now();
 

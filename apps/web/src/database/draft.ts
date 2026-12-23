@@ -22,9 +22,11 @@ import {
   type TableDef,
 } from '@applied/contracts/database';
 import { relationEnds, type TableLayout } from '@applied/contracts/database-layout';
+import type { PageArrangement } from '../api/database.js';
 import type { PageArrow } from '../board/arrows.js';
 import type { EditChange } from '../board/board-editor.js';
 import type { Point } from '../board/camera.js';
+import { keyOf } from '../board/live-layer.js';
 import {
   layoutOf,
   linkedColumns,
@@ -39,6 +41,12 @@ import { freeName, sameName } from './table-edits.js';
 // The colour of a table and of an enum when none is chosen: blue, and violet
 const TABLE_COLOR = 2;
 const ENUM_COLOR = 7;
+
+// The colours that have a tint of their own among the fills, numbered as they are
+const THEME_COLORS = 8;
+
+// The room kept between a group's frame and a table that grows in it
+const GROUP_MARGIN = 32;
 
 // Two places closer than this are the same: the board keeps 1/32 of a unit
 const SAME = 1 / 64;
@@ -108,6 +116,8 @@ export class DatabaseDraft {
   private readonly links: Map<string, Relation>;
   // The tables whose relations' ends are set again though nothing else of them changed
   private readonly shaken = new Set<string>();
+  // The groups given another name
+  private readonly names = new Map<string, string>();
   // The blocks deleted, by key
   private readonly deleted = new Set<string>();
 
@@ -226,16 +236,57 @@ export class DatabaseDraft {
     }
   }
 
-  /** What a group is for, and its state; its name, its colour and its box are its frame's own. */
-  setGroup(key: string, def: GroupDef): void {
-    this.set(this.groups, key, { def });
+  /** A group's definition as the draft has it now. */
+  group(key: string): GroupDef | undefined {
+    return this.groups.get(key)?.now.def;
   }
 
-  /** A block's place or colour changed. */
-  place(key: string, to: Partial<Pick<Block<unknown>, 'x' | 'y' | 'color'>>): void {
-    this.set(this.tables, key, to);
-    this.set(this.types, key, to);
+  /** What a group is for, its state and its name; its colour and its box are place()'s. */
+  setGroup(key: string, def: GroupDef, name?: string): void {
+    this.set(this.groups, key, { def });
+
+    if (name !== undefined) {
+      this.names.set(key, name);
+    }
   }
+
+  /** A block's place or colour changed; a group's box too, the others having the size of what they say. */
+  place(
+    key: string,
+    to: Partial<Pick<Block<unknown>, 'x' | 'y' | 'width' | 'height' | 'color'>>,
+  ): void {
+    const block = { ...to };
+    delete block.width;
+    delete block.height;
+    this.set(this.tables, key, block);
+    this.set(this.types, key, block);
+    this.set(this.groups, key, to);
+  }
+
+  /**
+   * arrange
+   *
+   * Args:    to: where the server puts each block, a group's free objects too, and each group's frame
+   * Purpose: item 15: all of it placed, the relations choosing their sides again
+   */
+  arrange(to: PageArrangement): void {
+    for (const at of to.groups) {
+      this.place(keyOf(at.id), { x: at.x, y: at.y, width: at.width, height: at.height });
+    }
+
+    for (const at of to.blocks) {
+      const key = keyOf(at.id);
+
+      if (this.tables.has(key) || this.types.has(key)) {
+        this.place(key, { x: at.x, y: at.y });
+      } else {
+        this.free.set(key, at);
+      }
+    }
+  }
+
+  /** The page's other objects moved with their group, each with its box as it was. */
+  readonly free = new Map<string, PageArrangement['blocks'][number]>();
 
   /** A table or an enum deleted, with the relations of a table; the columns typed with an enum keep the
    * word. */
@@ -421,6 +472,8 @@ export class DatabaseDraft {
       }
     }
 
+    this.holdMembers(linked);
+
     for (const [key, { was, now }] of [...this.tables, ...this.types, ...this.groups]) {
       const { def } = now;
       const size = def.kind === 'group' ? now : sizeOf(def, level, linked.get(key));
@@ -440,6 +493,11 @@ export class DatabaseDraft {
       }
 
       const fields = brickDifference(was, now, at);
+      const name = this.names.get(key);
+
+      if (name !== undefined && name !== this.model.groups.get(key)?.name) {
+        fields.text = name;
+      }
 
       if (Object.keys(fields).length === 0) {
         continue;
@@ -461,6 +519,10 @@ export class DatabaseDraft {
             ]
           : [{ op: 'update', id: key, fields } as const]),
       );
+    }
+
+    for (const [key, { x, y }] of this.free) {
+      blocks.push({ op: 'update', id: key, fields: { x, y } });
     }
 
     const arrows: EditChange[] = [];
@@ -524,6 +586,34 @@ export class DatabaseDraft {
     return [...before, ...blocks, ...arrows];
   }
 
+  // A group whose table grew, its frame made to hold it still: the person's own room around it is kept
+  private holdMembers(linked: ReadonlyMap<string, ReadonlySet<number>>): void {
+    for (const [key, { was, now }] of [...this.tables, ...this.types]) {
+      const group = now.parent === undefined ? undefined : this.groups.get(now.parent);
+
+      if (!was || !group || group.now.locked || now.def === was.def) {
+        continue;
+      }
+
+      const size = sizeOf(now.def, this.model.level, linked.get(key));
+      const { x, y, width, height } = group.now;
+      const held = was.x >= x && was.y >= y && was.x < x + width && was.y < y + height;
+      const right = now.x + size.width + GROUP_MARGIN;
+      const bottom = now.y + size.height + GROUP_MARGIN;
+
+      if (
+        held &&
+        ((size.width > was.width && right > x + width) ||
+          (size.height > was.height && bottom > y + height))
+      ) {
+        this.set(this.groups, now.parent ?? key, {
+          width: Math.max(width, right - x),
+          height: Math.max(height, bottom - y),
+        });
+      }
+    }
+  }
+
   // What the enums and the named types are called, in the order of their map
   private called(): Named[] {
     return [...this.types.values()].map(({ now }) => now.def);
@@ -545,7 +635,7 @@ export class DatabaseDraft {
   private set<D>(
     blocks: Map<string, Drafted<D>>,
     key: string,
-    fields: Partial<Pick<Block<D>, 'x' | 'y' | 'color' | 'def'>>,
+    fields: Partial<Pick<Block<D>, 'x' | 'y' | 'width' | 'height' | 'color' | 'def'>>,
   ): void {
     const block = blocks.get(key);
 
@@ -586,6 +676,11 @@ function brickDifference(
 
   if (now.color !== was.color) {
     fields.color = now.color;
+
+    // A group's tint is its colour's own, the fills and the colours being in the same order
+    if (now.def.kind === 'group') {
+      fields.fill = now.color < THEME_COLORS ? now.color : 0;
+    }
   }
 
   if (now.def !== was.def) {
@@ -593,6 +688,11 @@ function brickDifference(
 
     if (definition !== writeDefinition(was.def)) {
       fields.definition = definition;
+
+      // A group planned is outlined in dashes, as a table is
+      if (now.def.kind === 'group' && now.def.state !== was.def.state) {
+        fields.dashed = now.def.state === 'planned';
+      }
     }
   }
 

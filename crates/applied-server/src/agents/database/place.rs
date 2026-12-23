@@ -1,68 +1,52 @@
-// Where edit_database puts what an agent adds without a place (docs/specs/database-diagram.md, item
-// 19): below what the page holds, the tables that are tied together side by side (the contracts' own
-// arrangement in layers), each group's together in its frame, and nothing over anything else.
-//
-// What the person placed stays where it is, but for one case: a group that takes a table more and
-// whose frame would then cover another table is moved whole below the rest, its tables as they were
-// among themselves.
+// Where a database's blocks go (docs/specs/database-diagram.md, items 15 and 19). What edit_database adds
+// without a place goes below what the page holds, and nothing over anything else: what the person placed
+// stays where it is, but for one case, a group that takes a table more and whose frame would then cover
+// another table, which is moved whole below the rest. Arrange places all of them again, but what is
+// locked, where they were as far as the page's free objects (notes, texts) leave the room. Both find the
+// places the same way (arrange.rs).
 
 use std::collections::{HashMap, HashSet};
 
 use applied_contracts::database::named_at;
-use applied_contracts::graph::{GraphLink, arrange_graph};
-use applied_contracts::layout::{
-    DEFAULT_LAYOUT, DIRECTION_RIGHT, LAYOUT_LAYERS, Layout, LayoutBox,
-};
-use applied_contracts::layout_more::LayoutMore;
+use applied_contracts::database_layout::TableSize;
+use applied_contracts::layout::LayoutBox;
 
 use super::super::Region;
-use super::Model;
+use super::arrange::{MARGIN, Piece, TITLE, Tie, arrange};
+use super::{Free, Model};
 
-// The room between two tables, a group's margin around its tables, and the room its title takes
+// The room between what is placed and what was there
 const GAP: f64 = 64.0;
-const MARGIN: f64 = 32.0;
-const TITLE: f64 = 40.0;
 
-// How wide a set of tables is beside its height, about a screen's
-const WIDE: f64 = 1.7;
+// How much an enum's tie to a table counts beside a relation: no line shows it
+const TYPED: f64 = 0.35;
 
-// The smallest frame, for a group of no table yet
-const EMPTY: (f64, f64) = (320.0, 200.0);
-
-// A block's place in the model: a table, or an enum or a named type
+// A block's place in the model: a table, an enum or a named type; a group moved as it is; or a free
+// object a group holds
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum At {
     Table(usize),
     Type(usize),
+    Whole(usize),
+    Free(usize),
 }
 
-// Boxes put together, each where it is from the corner of all
-struct Set {
-    width: f64,
-    height: f64,
-    places: Vec<(At, f64, f64)>,
-}
+// A set of blocks to place together: a group's, whose frame goes around them, or those of none
+type Set = (Option<usize>, Vec<At>);
 
 /// place
 ///
-/// Args:    model: its blocks with their sizes; region: the page's
+/// Args:    model: its blocks with their sizes; sizes: its tables' rows; region: the page's
 /// Returns: the names of the groups moved whole; every block has a place, every group's frame is
 ///          around its tables
-pub(super) fn place(model: &mut Model, region: &Region) -> Vec<String> {
+pub(super) fn place(model: &mut Model, sizes: &[TableSize], region: &Region) -> Vec<String> {
     let groups: Vec<Vec<usize>> = model
         .groups
         .iter()
         .map(|group| model.members(group))
         .collect();
     let grouped: HashSet<usize> = groups.iter().flatten().copied().collect();
-    let new_tables = |tables: &[usize], model: &Model| -> Vec<At> {
-        tables
-            .iter()
-            .filter(|at| !model.tables[**at].placed)
-            .map(|at| At::Table(*at))
-            .collect()
-    };
-    let mut sets: Vec<(Option<usize>, Set)> = Vec::new();
+    let mut sets: Vec<Set> = Vec::new();
     let mut moved = Vec::new();
 
     for (at, members) in groups.iter().enumerate() {
@@ -70,16 +54,14 @@ pub(super) fn place(model: &mut Model, region: &Region) -> Vec<String> {
             continue;
         }
 
-        let fresh = new_tables(members, model);
-        let settled: Vec<usize> = members
+        let (settled, fresh): (Vec<usize>, Vec<usize>) = members
             .iter()
-            .copied()
-            .filter(|table| model.tables[*table].placed)
-            .collect();
+            .partition(|table| model.tables[**table].placed);
+        let fresh: Vec<At> = fresh.into_iter().map(At::Table).collect();
 
         if settled.is_empty() {
             if !fresh.is_empty() || model.groups[at].id.is_none() {
-                sets.push((Some(at), arranged(model, &fresh)));
+                sets.push((Some(at), fresh));
             }
 
             continue;
@@ -87,9 +69,9 @@ pub(super) fn place(model: &mut Model, region: &Region) -> Vec<String> {
 
         // Its new tables under those it has, then its frame around them all
         if !fresh.is_empty() {
-            let set = arranged(model, &fresh);
             let held = around(settled.iter().map(|table| box_of(model, At::Table(*table))));
-            put(model, &set, held.x, held.y + held.height + GAP);
+            let corner = (held.x, held.y + held.height + GAP);
+            lay_out(model, sizes, &[(None, fresh)], |_, _| corner);
         }
 
         if !framed(model, at, members) {
@@ -105,37 +87,183 @@ pub(super) fn place(model: &mut Model, region: &Region) -> Vec<String> {
             .any(|table| model.tables[*table].brick.locked);
 
         if covers && !locked {
-            sets.push((Some(at), as_they_are(model, members, &frame)));
+            sets.push((None, vec![At::Whole(at)]));
             moved.push(model.groups[at].brick.text.clone());
         }
     }
 
-    let mut loose: Vec<usize> = (0..model.tables.len())
+    let mut loose: Vec<At> = (0..model.tables.len())
         .filter(|at| !grouped.contains(at) && !model.tables[*at].deleted)
+        .filter(|at| !model.tables[*at].placed)
+        .map(At::Table)
         .collect();
-    loose.retain(|at| !model.tables[*at].placed);
-    let mut fresh: Vec<At> = loose.into_iter().map(At::Table).collect();
-    fresh.extend(
+    loose.extend(
         (0..model.types.len())
             .filter(|at| !model.types[*at].deleted && !model.types[*at].placed)
             .map(At::Type),
     );
 
-    if !fresh.is_empty() {
-        sets.push((None, arranged(model, &fresh)));
+    if !loose.is_empty() {
+        sets.push((None, loose));
     }
 
-    lay_out(model, region, &sets);
+    if !sets.is_empty() {
+        let corner = below(model, region, &sets);
+        lay_out(model, sizes, &sets, |_, _| corner);
+    }
+
     moved
 }
 
-// The sets put in rows below what the page holds, each group's frame drawn around its own
-fn lay_out(model: &mut Model, region: &Region, sets: &[(Option<usize>, Set)]) {
-    let going: HashSet<At> = sets
+/// place_again
+///
+/// Args:    model: its blocks with their sizes, `free` the page's other objects; sizes: its tables' rows;
+///          region: the page's
+/// Purpose: every block given a new place, from the corner of where they were or as near it as the free
+///          objects leave the room; what is locked stays, a group that holds something locked too, and
+///          what a group holds beside its tables goes with it
+pub(super) fn place_again(model: &mut Model, sizes: &[TableSize], region: &Region) {
+    let mut sets: Vec<Set> = Vec::new();
+    let mut stays: Vec<LayoutBox> = Vec::new();
+    // What lies in something: in a frame that is no group, a table is that frame's
+    let mut held: HashMap<usize, Vec<At>> = HashMap::new();
+    let mut loose = Vec::new();
+
+    for at in blocks(model) {
+        let brick = match at {
+            At::Table(at) => &model.tables[at].brick,
+            At::Type(at) => &model.types[at].brick,
+            At::Whole(_) | At::Free(_) => continue,
+        };
+
+        match model.group_of(brick) {
+            Some(group) => held.entry(group).or_default().push(at),
+            None if brick.locked || brick.parent != super::BrickRef::None => {
+                stays.push(box_of(model, at));
+            }
+            None => loose.push(at),
+        }
+    }
+
+    for (at, free) in model.free.iter().enumerate() {
+        match model.group_by_id(free.parent) {
+            Some(group) => held.entry(group).or_default().push(At::Free(at)),
+            None if free.parent.is_none() => stays.push(free.at),
+            None => {}
+        }
+    }
+
+    for group in 0..model.groups.len() {
+        let own = held.remove(&group).unwrap_or_default();
+        let item = &model.groups[group];
+
+        if item.deleted {
+            continue;
+        }
+
+        let locked = item.brick.locked
+            || item.brick.parent != super::BrickRef::None
+            // A group in a group is left where it is, and so is the one it is in
+            || model.groups.iter().any(|other| {
+                !other.deleted && item.id.is_some() && model.group_of(&other.brick) == Some(group)
+            })
+            || own.iter().any(|at| match at {
+                At::Table(at) => model.tables[*at].brick.locked,
+                At::Type(at) => model.types[*at].brick.locked,
+                At::Free(at) => model.free[*at].locked,
+                At::Whole(_) => false,
+            });
+
+        if locked {
+            stays.push(with_title(frame_box(model, group)));
+        } else {
+            sets.push((Some(group), own));
+        }
+    }
+
+    if !loose.is_empty() {
+        sets.push((None, loose));
+    }
+
+    if sets.is_empty() {
+        return;
+    }
+
+    // Where they were: what the same call makes was nowhere yet
+    let was: Vec<LayoutBox> = sets
         .iter()
-        .flat_map(|(_, set)| set.places.iter().map(|(at, _, _)| *at))
+        .flat_map(|(group, own)| {
+            let frame = group
+                .filter(|at| model.groups[*at].id.is_some())
+                .map(|at| with_title(frame_box(model, at)));
+            let loose = own
+                .iter()
+                .filter(|_| group.is_none())
+                .filter(|at| match at {
+                    At::Table(at) => model.tables[*at].id.is_some(),
+                    At::Type(at) => model.types[*at].id.is_some(),
+                    At::Whole(_) | At::Free(_) => false,
+                })
+                .map(|at| box_of(model, *at));
+            frame.into_iter().chain(loose).collect::<Vec<_>>()
+        })
         .collect();
-    let leaving: HashSet<usize> = sets.iter().filter_map(|(group, _)| *group).collect();
+    let from = if was.is_empty() {
+        below(model, region, &sets)
+    } else {
+        let all = around(was.into_iter());
+        (all.x, all.y)
+    };
+    lay_out(model, sizes, &sets, |width, height| {
+        beside(from, (width, height), &stays)
+    });
+}
+
+// The corner nearest `from` where a box of this size is over none of those that stay
+fn beside(from: (f64, f64), (width, height): (f64, f64), stays: &[LayoutBox]) -> (f64, f64) {
+    let mut xs = vec![from.0];
+    let mut ys = vec![from.1];
+
+    for one in stays {
+        xs.extend([one.x + one.width + GAP, one.x - GAP - width]);
+        ys.extend([one.y + one.height + GAP, one.y - GAP - height]);
+    }
+
+    let clear = |x: f64, y: f64| {
+        let all = LayoutBox {
+            x: x - GAP / 2.0,
+            y: y - GAP / 2.0,
+            width: width + GAP,
+            height: height + GAP,
+        };
+        !stays.iter().any(|one| overlap(&all, one))
+    };
+    let away = |(x, y): (f64, f64)| (x - from.0).abs() + (y - from.1).abs();
+    let mut best: Option<(f64, f64)> = None;
+
+    for &x in &xs {
+        for &y in &ys {
+            if best.is_none_or(|best| away((x, y)) < away(best)) && clear(x, y) {
+                best = Some((x, y));
+            }
+        }
+    }
+
+    // There is always one: past the furthest of them
+    best.unwrap_or(from)
+}
+
+// Below all the page holds, from its left edge; the page's own corner when it holds nothing
+fn below(model: &Model, region: &Region, sets: &[Set]) -> (f64, f64) {
+    let going: HashSet<At> = sets.iter().flat_map(|(_, own)| own).copied().collect();
+    let leaving: HashSet<usize> = sets
+        .iter()
+        .filter_map(|(group, _)| *group)
+        .chain(going.iter().filter_map(|at| match at {
+            At::Whole(group) => Some(*group),
+            _ => None,
+        }))
+        .collect();
     let mut held: Vec<LayoutBox> = blocks(model)
         .into_iter()
         .filter(|at| !going.contains(at))
@@ -150,217 +278,129 @@ fn lay_out(model: &mut Model, region: &Region, sets: &[(Option<usize>, Set)]) {
             .map(|at| frame_box(model, at)),
     );
     held.extend(model.beside.iter().copied());
-    let (left, top) = if held.is_empty() {
+
+    if held.is_empty() {
         region.origin
     } else {
         let all = around(held.into_iter());
         (all.x, all.y + all.height + GAP * 2.0)
-    };
-    // Each set with its frame's room, then the rows as wide as a screen is beside its height
-    let rooms: Vec<(f64, f64)> = sets
-        .iter()
-        .map(|(group, set)| match group {
-            Some(_) => (set.width + MARGIN * 2.0, set.height + MARGIN * 2.0 + TITLE),
-            None => (set.width, set.height),
-        })
-        .collect();
-    let places = in_rows(&rooms, GAP * 1.5);
-
-    for ((group, set), (x, y)) in sets.iter().zip(places) {
-        let (x, y) = (left + x, top + y);
-
-        match group {
-            Some(at) => {
-                put(model, set, x + MARGIN, y + MARGIN + TITLE);
-                let frame = &mut model.groups[*at].brick;
-                (frame.x, frame.y) = (snapped(x), snapped(y + TITLE));
-                frame.width = set.width + MARGIN * 2.0;
-                frame.height = set.height + MARGIN * 2.0;
-            }
-            None => put(model, set, x, y),
-        }
     }
 }
 
-// Blocks without a place, put together: those tied by a relation or by an enum's type side by side in
-// layers, then the sets this gives in rows
-fn arranged(model: &Model, blocks: &[At]) -> Set {
-    let index: HashMap<At, usize> = blocks.iter().enumerate().map(|(i, at)| (*at, i)).collect();
-    let mut links: Vec<(usize, usize)> = model
+// The sets arranged, from the corner `corner` gives for their size, each group's frame around its own
+fn lay_out(
+    model: &mut Model,
+    sizes: &[TableSize],
+    sets: &[Set],
+    corner: impl Fn(f64, f64) -> (f64, f64),
+) {
+    let going: Vec<(At, usize)> = sets
+        .iter()
+        .enumerate()
+        .flat_map(|(set, (_, own))| own.iter().map(move |at| (*at, set)))
+        .collect();
+    let pieces: Vec<Piece> = going
+        .iter()
+        .map(|(at, set)| {
+            let LayoutBox { width, height, .. } = box_of(model, *at);
+            Piece {
+                width,
+                height,
+                set: *set,
+            }
+        })
+        .collect();
+    let places = arrange(
+        &pieces,
+        &ties(model, sizes, &going),
+        &sets.iter().map(|(at, _)| at.is_some()).collect::<Vec<_>>(),
+    );
+    let (left, top) = corner(places.width, places.height);
+
+    for ((group, _), (x, y, width, height)) in sets.iter().zip(&places.sets) {
+        if let Some(at) = group {
+            let frame = &mut model.groups[*at].brick;
+            (frame.x, frame.y) = (snapped(left + x), snapped(top + y));
+            (frame.width, frame.height) = (width.round(), height.round());
+        }
+    }
+
+    for ((at, _), (x, y)) in going.iter().zip(&places.pieces) {
+        put(model, *at, snapped(left + x), snapped(top + y));
+    }
+}
+
+// What ties the blocks placed: the relations, and the types of the columns
+fn ties(model: &Model, sizes: &[TableSize], going: &[(At, usize)]) -> Vec<Tie> {
+    let mut index: HashMap<At, usize> = HashMap::new();
+
+    for (i, (at, _)) in going.iter().enumerate() {
+        index.insert(*at, i);
+
+        // The tables of a group moved whole are tied by it
+        if let At::Whole(group) = at {
+            for table in model.members(&model.groups[*group]) {
+                index.insert(At::Table(table), i);
+            }
+        }
+    }
+
+    // How far down its piece a table's row is
+    let down = |table: usize, column: u32| {
+        let piece = box_of(model, going[index[&At::Table(table)]].0);
+        let own = box_of(model, At::Table(table));
+        let inside = if model.tables[table].placed && own.height < piece.height {
+            own.y - piece.y
+        } else {
+            0.0
+        };
+        inside + sizes[table].middle_of(column)
+    };
+    let mut ties: Vec<Tie> = model
         .links
         .iter()
         .filter(|link| !link.deleted && link.from != link.to)
         .filter_map(|link| {
-            Some((
-                *index.get(&At::Table(link.from))?,
-                *index.get(&At::Table(link.to))?,
-            ))
+            let from = *index.get(&At::Table(link.from))?;
+            let to = *index.get(&At::Table(link.to))?;
+            let (pointing, pointed) = link.def.drawn();
+
+            (from != to).then(|| Tie {
+                from,
+                from_y: down(link.from, pointing),
+                to,
+                to_y: down(link.to, pointed),
+                weight: 1.0,
+            })
         })
         .collect();
-
     let names = model.type_names();
 
-    for one in 0..model.types.len() {
-        let Some(to) = index.get(&At::Type(one)) else {
-            continue;
-        };
+    for (&at, &from) in &index {
+        let At::Table(table) = at else { continue };
 
-        // By the first table that uses it: one line is enough to bring it near
-        if let Some(from) = blocks.iter().position(|at| match at {
-            At::Table(table) => model.tables[*table]
-                .def
-                .columns
-                .iter()
-                .any(|column| named_at(&column.kind, &names) == Some(one)),
-            At::Type(_) => false,
-        }) {
-            links.push((from, *to));
-        }
-    }
-
-    // Each block's set: the lowest number among those it is tied to
-    let mut set: Vec<usize> = (0..blocks.len()).collect();
-
-    loop {
-        let before = set.clone();
-
-        for (from, to) in &links {
-            let low = set[*from].min(set[*to]);
-            (set[*from], set[*to]) = (low, low);
-        }
-
-        if set == before {
-            break;
-        }
-    }
-
-    let mut firsts = set.clone();
-    firsts.sort_unstable();
-    firsts.dedup();
-    let sets: Vec<Set> = firsts
-        .iter()
-        .map(|first| {
-            let own: Vec<usize> = (0..blocks.len()).filter(|i| set[*i] == *first).collect();
-            layered(model, blocks, &own, &links)
-        })
-        .collect();
-    let rooms: Vec<(f64, f64)> = sets.iter().map(|set| (set.width, set.height)).collect();
-    let mut all = Set {
-        width: 0.0,
-        height: 0.0,
-        places: Vec::with_capacity(blocks.len()),
-    };
-
-    for (set, (x, y)) in sets.iter().zip(in_rows(&rooms, GAP)) {
-        all.width = all.width.max(x + set.width);
-        all.height = all.height.max(y + set.height);
-        all.places
-            .extend(set.places.iter().map(|(at, dx, dy)| (*at, x + dx, y + dy)));
-    }
-
-    if blocks.is_empty() {
-        (all.width, all.height) = EMPTY;
-    }
-
-    all
-}
-
-// One set of tied blocks: the tables that point left of those pointed at
-fn layered(model: &Model, blocks: &[At], own: &[usize], links: &[(usize, usize)]) -> Set {
-    let boxes: Vec<LayoutBox> = own
-        .iter()
-        .map(|i| LayoutBox {
-            x: 0.0,
-            y: 0.0,
-            ..box_of(model, blocks[*i])
-        })
-        .collect();
-    let within = |i: usize| own.iter().position(|other| *other == i);
-    let links: Vec<GraphLink> = links
-        .iter()
-        .filter_map(|(from, to)| {
-            Some(GraphLink {
-                from: within(*from)?,
-                to: within(*to)?,
-            })
-        })
-        .collect();
-    let placed = if own.len() == 1 {
-        boxes
-    } else {
-        arrange_graph(
-            LayoutBox {
-                x: 0.0,
-                y: 0.0,
-                width: 1.0,
-                height: 1.0,
-            },
-            Layout {
-                mode: LAYOUT_LAYERS,
-                direction: DIRECTION_RIGHT,
-                ..DEFAULT_LAYOUT
-            },
-            &boxes,
-            &links,
-            &LayoutMore {
-                gap: Some(GAP as u32),
-                ..LayoutMore::default()
-            },
-        )
-        .children
-    };
-    let all = around(placed.iter().copied());
-
-    Set {
-        width: all.width,
-        height: all.height,
-        places: own
-            .iter()
-            .zip(&placed)
-            .map(|(i, at)| (blocks[*i], at.x - all.x, at.y - all.y))
-            .collect(),
-    }
-}
-
-// A group's tables as they are among themselves
-fn as_they_are(model: &Model, members: &[usize], frame: &LayoutBox) -> Set {
-    Set {
-        width: frame.width - MARGIN * 2.0,
-        height: frame.height - MARGIN * 2.0,
-        places: members
-            .iter()
-            .map(|table| {
-                let at = box_of(model, At::Table(*table));
-                (
-                    At::Table(*table),
-                    at.x - frame.x - MARGIN,
-                    at.y - frame.y - MARGIN,
-                )
-            })
-            .collect(),
-    }
-}
-
-// Boxes in rows, in their order, the whole about as wide as WIDE times its height: each one's corner
-fn in_rows(rooms: &[(f64, f64)], gap: f64) -> Vec<(f64, f64)> {
-    let area: f64 = rooms.iter().map(|(w, h)| (w + gap) * (h + gap)).sum();
-    let widest = rooms.iter().map(|(width, _)| *width).fold(0.0, f64::max);
-    let most = (area * WIDE).sqrt().max(widest);
-    let (mut x, mut y, mut row) = (0.0, 0.0, 0.0_f64);
-
-    rooms
-        .iter()
-        .map(|(width, height)| {
-            if x > 0.0 && x + width > most {
-                (x, y, row) = (0.0, y + row + gap, 0.0);
+        for column in &model.tables[table].def.columns {
+            if let Some(one) = named_at(&column.kind, &names)
+                && let Some(&to) = index.get(&At::Type(one))
+            {
+                ties.push(Tie {
+                    from,
+                    from_y: down(table, column.id),
+                    to,
+                    to_y: 16.0,
+                    weight: TYPED,
+                });
             }
+        }
+    }
 
-            let at = (x, y);
-            x += width + gap;
-            row = row.max(*height);
-            at
-        })
-        .collect()
+    // Read from a map: put in one order, for the same page to be arranged the same
+    ties.sort_by(|a, b| {
+        (a.from, a.to)
+            .cmp(&(b.from, b.to))
+            .then(a.from_y.total_cmp(&b.from_y))
+    });
+    ties
 }
 
 // A group's frame set around its tables; whether it changed. One the person drew larger than its
@@ -404,6 +444,7 @@ fn others(model: &Model, group: usize, members: &[usize]) -> Vec<LayoutBox> {
         .filter(|at| match at {
             At::Table(table) => model.tables[*table].placed && !members.contains(table),
             At::Type(list) => model.types[*list].placed,
+            At::Whole(_) | At::Free(_) => false,
         })
         .map(|at| box_of(model, at))
         .collect();
@@ -434,6 +475,8 @@ fn box_of(model: &Model, at: At) -> LayoutBox {
     let brick = match at {
         At::Table(at) => &model.tables[at].brick,
         At::Type(at) => &model.types[at].brick,
+        At::Whole(group) => return with_title(frame_box(model, group)),
+        At::Free(at) => return model.free[at].at,
     };
 
     LayoutBox {
@@ -441,6 +484,15 @@ fn box_of(model: &Model, at: At) -> LayoutBox {
         y: brick.y,
         width: brick.width,
         height: brick.height,
+    }
+}
+
+// A frame's box with its name's room above it
+fn with_title(frame: LayoutBox) -> LayoutBox {
+    LayoutBox {
+        y: frame.y - TITLE,
+        height: frame.height + TITLE,
+        ..frame
     }
 }
 
@@ -455,20 +507,34 @@ fn frame_box(model: &Model, at: usize) -> LayoutBox {
     }
 }
 
-fn put(model: &mut Model, set: &Set, x: f64, y: f64) {
-    for (at, dx, dy) in &set.places {
-        let (brick, placed) = match at {
-            At::Table(at) => {
-                let item = &mut model.tables[*at];
-                (&mut item.brick, &mut item.placed)
+// A block at its place; a group moved whole with its tables, as they were among themselves
+fn put(model: &mut Model, at: At, x: f64, y: f64) {
+    match at {
+        At::Table(at) => {
+            let item = &mut model.tables[at];
+            (item.brick.x, item.brick.y) = (x, y);
+            item.placed = true;
+        }
+        At::Type(at) => {
+            let item = &mut model.types[at];
+            (item.brick.x, item.brick.y) = (x, y);
+            item.placed = true;
+        }
+        At::Whole(group) => {
+            let members = model.members(&model.groups[group]);
+            let frame = &mut model.groups[group].brick;
+            let (dx, dy) = (x - frame.x, y + TITLE - frame.y);
+            (frame.x, frame.y) = (snapped(x), snapped(y + TITLE));
+
+            for table in members {
+                let brick = &mut model.tables[table].brick;
+                (brick.x, brick.y) = (snapped(brick.x + dx), snapped(brick.y + dy));
             }
-            At::Type(at) => {
-                let item = &mut model.types[*at];
-                (&mut item.brick, &mut item.placed)
-            }
-        };
-        (brick.x, brick.y) = (snapped(x + dx), snapped(y + dy));
-        *placed = true;
+        }
+        At::Free(at) => {
+            let Free { at, .. } = &mut model.free[at];
+            (at.x, at.y) = (x, y);
+        }
     }
 }
 

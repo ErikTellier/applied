@@ -1010,8 +1010,8 @@ fn edit_database_schema() -> Value {
         "op": { "type": "string", "enum": [
             "add_table", "update_table", "delete_table", "add_column", "update_column", "delete_column",
             "add_enum", "update_enum", "delete_enum", "add_type", "update_type", "delete_type", "add_group", "update_group", "delete_group",
-            "relate", "update_relation", "unrelate",
-        ] },
+            "relate", "update_relation", "unrelate", "arrange",
+        ], "description": "arrange, alone or with the others: places all the tables again by their relations, each group's together. After a database drawn in several calls, or when the person asks; it undoes the places they gave, so never without a reason." },
         "table": { "type": ["string", "integer"], "description": "The table changed, or whose column is: its name, or its id when two have the same." },
         "column": { "type": "string", "description": "update_column, delete_column: the column's name; \"name\" is its new one." },
         "after": { "type": "string", "description": "add_column, update_column: the column it goes after, \"\" for the first place." },

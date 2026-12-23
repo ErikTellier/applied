@@ -330,6 +330,10 @@ export class History implements SelectionEditor {
     return this.editor.isPrefab?.(key) ?? false;
   }
 
+  isTableGroup(key: string): boolean {
+    return this.editor.isTableGroup?.(key) ?? false;
+  }
+
   float(keys: ReadonlySet<string>, x: number, y: number): void {
     this.editor.float?.(keys, x, y);
   }

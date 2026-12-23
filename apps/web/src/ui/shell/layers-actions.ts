@@ -301,11 +301,20 @@ export class LayerActions {
         await database.edit((draft) => {
           const table = draft.table(block);
           const type = draft.typeOf(block);
+          // The row says "schema.name": what is written before a dot is the schema, which stays as it is
+          // when the name alone is written
+          const dot = given.indexOf('.');
+          const name = given.slice(dot + 1).trim();
+          const schema = dot < 0 ? (table ?? type)?.schema : given.slice(0, dot).trim();
 
-          if (table && table.name !== given) {
-            draft.setTable(block, { ...table, name: given });
-          } else if (type && type.name !== given) {
-            draft.setType(block, { ...type, name: given });
+          if (name === '' || schema === undefined) {
+            return false;
+          }
+
+          if (table && (table.name !== name || table.schema !== schema)) {
+            draft.setTable(block, { ...table, name, schema });
+          } else if (type && (type.name !== name || type.schema !== schema)) {
+            draft.setType(block, { ...type, name, schema });
           } else {
             return false;
           }
@@ -629,7 +638,11 @@ export class LayerActions {
 function firstLine(fields: BrickFields | PageArrow): string {
   // A table's and an enum's name is in their definition (docs/specs/database-diagram.md)
   if ('shape' in fields && isDatabaseBlock(fields.shape)) {
-    return (JSON.parse(fields.definition ?? '{}') as { name?: string }).name ?? '';
+    const { schema, name = '' } = JSON.parse(fields.definition ?? '{}') as {
+      schema?: string;
+      name?: string;
+    };
+    return schema ? `${schema}.${name}` : name;
   }
 
   const text = 'rich' in fields && fields.rich ? richPlain(fields.text) : fields.text;

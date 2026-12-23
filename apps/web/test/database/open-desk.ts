@@ -102,6 +102,8 @@ export async function opened(): Promise<OpenDesk> {
     reach: () => Promise.resolve(false),
     redraw: () => undefined,
     setLevel: () => undefined,
+    saved: () => Promise.resolve(),
+    go: () => undefined,
   });
   drawn(tables);
   editor.onChange = () => {
@@ -149,6 +151,7 @@ export async function opened(): Promise<OpenDesk> {
     },
     focus: () => undefined,
     notice: (message) => notices.push(message),
+    go: () => undefined,
   });
   const input = (x: number, y: number): PointerInput => ({
     board: { x, y },

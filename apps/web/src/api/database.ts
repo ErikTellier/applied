@@ -61,3 +61,26 @@ export async function readPageDatabase(page: number, signal?: AbortSignal): Prom
 
   return (await answer.json()) as PageDatabase;
 }
+
+/** Where Arrange puts a page's blocks (item 15): the corner of each that moves, with its size and where it was
+ * for one that is no block of the database; each group's frame. */
+export interface PageArrangement {
+  blocks: { id: number; x: number; y: number; from?: [number, number, number, number] }[];
+  groups: { id: number; x: number; y: number; width: number; height: number }[];
+}
+
+/**
+ * readArrangement
+ *
+ * Args:    page: a database page's id
+ * Returns: its blocks arranged by their relations, as it is saved; nothing is changed by asking
+ */
+export async function readArrangement(page: number): Promise<PageArrangement> {
+  const answer = await fetch(`/v1/pages/${String(page)}/arrangement`);
+
+  if (!answer.ok) {
+    throw new Error(`GET /v1/pages/:id/arrangement answered ${String(answer.status)}.`);
+  }
+
+  return (await answer.json()) as PageArrangement;
+}

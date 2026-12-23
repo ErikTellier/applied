@@ -40,6 +40,8 @@ function shown(tables?: object[]) {
     },
     redraw: () => undefined,
     setLevel: () => undefined,
+    saved: () => Promise.resolve(),
+    go: () => undefined,
   });
   editor.onChange = () => {
     database.changed();

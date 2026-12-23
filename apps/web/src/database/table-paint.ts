@@ -22,6 +22,7 @@ import {
   type TypeLayout,
 } from '@applied/contracts/database-layout';
 import { mix } from '../board/page-look.js';
+import type { Slips } from './slips.js';
 
 /** The part of a canvas's context used here, so that a test may give another. */
 export type Brush = Pick<
@@ -65,6 +66,7 @@ interface Tones {
   purpose: number;
   key: number;
   link: number;
+  slip: number;
   tint: number;
 }
 
@@ -76,6 +78,7 @@ const LIGHT: Tones = {
   purpose: 0x3b424e,
   key: 0xa16207,
   link: 0x2563eb,
+  slip: 0xd97706,
   tint: 0.12,
 };
 const DARK: Tones = {
@@ -86,6 +89,7 @@ const DARK: Tones = {
   purpose: 0xc8cdd6,
   key: 0xe3ab3f,
   link: 0x7aa7ff,
+  slip: 0xf0a63c,
   tint: 0.26,
 };
 
@@ -197,6 +201,8 @@ export interface Painted {
   colorOf: (type: string) => number | undefined;
   /** Whether a table that does not say what it is for shows where to write it. */
   hinted?: boolean;
+  /** The words underlined, as a slip. */
+  slips?: Slips | undefined;
 }
 
 const css = (color: number): string => `#${color.toString(16).padStart(6, '0')}`;
@@ -381,6 +387,11 @@ class Pen {
       this.strike(at, name.height / 2, written, headInk);
     }
 
+    if (block.slips?.has('name')) {
+      // On the header's colour, its own ink: an amber would be lost on half of them
+      this.wave(at, name.height / 2 + nominal * grow * 0.62, written, headInk);
+    }
+
     if (planned) {
       brush.fillStyle = css(headInk);
       brush.beginPath();
@@ -443,7 +454,7 @@ class Pen {
     const wide = row.type.width * grow * (own === undefined ? 1 : SEMI_WIDER) + 1;
     const width = Math.min(wide, right - row.name.x - 24);
     const type = { ...row.type, x: right - width, width };
-    this.text(
+    const typed = this.text(
       typeLabel(column),
       type,
       TYPE_SIZE * grow,
@@ -453,6 +464,16 @@ class Pen {
     );
     const name = { ...row.name, width: type.x - row.name.x - 8 };
     const written = this.text(column.name, name, NAME_SIZE * grow, ink, column.key ? 600 : 400);
+
+    const under = row.box.y + row.box.height / 2 + NAME_SIZE * grow * 0.62;
+
+    if (block.slips?.has(`c${String(column.id)}`)) {
+      this.wave(row.name.x, under, written, tones.slip);
+    }
+
+    if (block.slips?.has(`t${String(column.id)}`)) {
+      this.wave(right - typed, under, typed, tones.slip);
+    }
 
     if (column.state === 'remove') {
       this.strike(row.name.x, row.box.y + row.box.height / 2, written, ink);
@@ -527,6 +548,11 @@ class Pen {
 
         if (this.gone) {
           this.strike(pad, box.y + line / 2, written, this.headInk);
+        }
+
+        // From far, one line for all there is wrong in it
+        if (block.slips && block.slips.size > 0 && at === lines.length - 1) {
+          this.wave(pad, box.y + line * 0.98, written, this.headInk);
         }
       });
     }
@@ -673,6 +699,23 @@ class Pen {
     brush.beginPath();
     brush.moveTo(x, y);
     brush.lineTo(x + width, y);
+    brush.stroke();
+  }
+
+  // The line under a word that may be a slip
+  private wave(x: number, y: number, width: number, color: number): void {
+    const { brush, scale } = this;
+    const step = Math.max(2.5, 2.2 / scale);
+    const high = step * 0.45;
+    brush.strokeStyle = css(color);
+    brush.lineWidth = Math.max(1.2, 1.1 / scale);
+    brush.beginPath();
+    brush.moveTo(x, y);
+
+    for (let i = 1; i * step <= width; i += 1) {
+      brush.lineTo(x + i * step, y + (i % 2 === 1 ? high : -high));
+    }
+
     brush.stroke();
   }
 

@@ -30,7 +30,14 @@ import {
 } from './arrows.js';
 import { Obstacles } from './arrow-obstacles.js';
 import { ChangeQueue, type Keeping, type Send, type Timers } from './change-queue.js';
-import { dropFrame, isFrame, settled, type ContainerWorld, type StepEntry } from './containers.js';
+import {
+  dropFrame,
+  isFrame,
+  isTableGroup,
+  settled,
+  type ContainerWorld,
+  type StepEntry,
+} from './containers.js';
 import { parentAtIndex } from './chunk-load.js';
 import { MAX_DEPTH } from './clips.js';
 import { bricksMeeting, framesMeeting, topRankAt, type Met } from './hit-test.js';
@@ -1174,6 +1181,11 @@ export class BoardEditor {
     }
 
     this.onChange();
+  }
+
+  /** Whether a brick is a group of a database page. */
+  isTableGroup(key: string): boolean {
+    return isTableGroup(this.fieldsOf(key));
   }
 
   /**

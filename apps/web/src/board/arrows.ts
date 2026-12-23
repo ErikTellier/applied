@@ -42,6 +42,7 @@ import {
 } from '@applied/contracts/arrow';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { HEAD_BACK, HEAD_HALF, HEAD_REACH, headScale } from './arrow-heads.js';
+import type { Lanes } from '../database/lanes.js';
 import type { Obstacles } from './arrow-obstacles.js';
 import {
   anchorEnd,
@@ -658,6 +659,8 @@ export class ArrowStore {
   private readonly names = new Map<number, string>();
   // The relations of a database, by slot (docs/specs/database-diagram.md): what each one says
   private readonly definitions = new Map<number, string>();
+  // What keeps their lines apart, once a database page has its code
+  private lanes: Lanes | undefined;
   /** Grows whenever a relation may have changed, or the key of a table one is on. */
   relationEdits = 0;
   // Those lit up, and those made fainter, while something of the database is pointed at or selected
@@ -2373,6 +2376,15 @@ export class ArrowStore {
     this.setDefinition(slot, snapshot.definitions.get(i) ?? '');
   }
 
+  /** The relations' lines kept apart from now on (database/lanes.ts). */
+  layLanes(lanes: Lanes): void {
+    this.lanes = lanes;
+
+    for (const slot of this.definitions.keys()) {
+      this.stale.add(slot);
+    }
+  }
+
   // What a slot's relation says, '' for an arrow that is none: kept apart only for those that are
   private setDefinition(slot: number, definition: string): void {
     if (definition !== '') {
@@ -2381,6 +2393,7 @@ export class ArrowStore {
       return;
     }
 
+    this.lanes?.remove(slot);
     this.relationEdits += 1;
   }
 
@@ -2573,6 +2586,13 @@ export class ArrowStore {
       obstacleCount,
       search && now() <= this.deadline,
     );
+
+    if (bendCount === 0 && this.definitions.has(slot)) {
+      this.lanes?.place(slot, routeScratch, count, obstacles?.boxes, obstacleCount);
+    } else {
+      // Shaped by hand since, it leaves its lane to others
+      this.lanes?.remove(slot);
+    }
 
     // A search left for a later update: today's route drawn meanwhile
     if (takeDeferred()) {

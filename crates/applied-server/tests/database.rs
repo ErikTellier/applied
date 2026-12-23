@@ -838,3 +838,295 @@ fn edits_what_is_there_by_name_and_undoes_it() {
         );
     });
 }
+
+// Five subjects of a shop, eight tables each: a hub, those that point at it, and ties between the hubs
+fn shop() -> Vec<Value> {
+    let mut changes = Vec::new();
+
+    for subject in 0..5 {
+        for i in 0..8 {
+            let mut columns = vec![json!({ "name": "id", "type": "bigint", "key": true })];
+            columns.extend((0..i % 6).map(|k| json!({ "name": format!("c{k}"), "type": "text" })));
+
+            if i > 0 {
+                let to = if i % 3 == 0 { i - 1 } else { 0 };
+                columns.push(json!({ "name": "of_id", "references": format!("s{subject}_t{to}") }));
+            }
+
+            if i == 1 && subject > 0 {
+                columns.push(json!({ "name": "other_id", "references": "s0_t0" }));
+            }
+
+            changes.push(json!({ "op": "add_table", "name": format!("s{subject}_t{i}"), "columns": columns }));
+        }
+
+        let tables: Vec<String> = (0..8).map(|i| format!("s{subject}_t{i}")).collect();
+        changes.push(json!({ "op": "add_group", "name": format!("S{subject}"), "tables": tables }));
+    }
+
+    changes
+}
+
+// The whole's width beside its height, from the boxes read
+fn proportions(read: &Value) -> f64 {
+    let all = boxes(read);
+    let side = |from: usize, size: usize| {
+        let least = all.iter().map(|(_, at)| at[from]).fold(f64::MAX, f64::min);
+        let most = all
+            .iter()
+            .map(|(_, at)| at[from] + at[size])
+            .fold(f64::MIN, f64::max);
+        most - least
+    };
+    side(0, 2) / side(1, 3)
+}
+
+#[test]
+fn places_a_whole_database_as_a_screen_each_group_together() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let page = database_page(&app).await;
+        ok(
+            &app,
+            "edit_database",
+            json!({ "page": page, "changes": shop() }),
+        )
+        .await;
+        let read = ok(&app, "read_database", json!({ "page": page })).await;
+        assert_apart(&read);
+        let wide = proportions(&read);
+        assert!((1.0..2.4).contains(&wide), "{wide} times as wide as high");
+
+        // Without groups, one block still, and no column of all that points at the same table
+        let flat = database_page(&app).await;
+        let changes: Vec<Value> = shop()
+            .into_iter()
+            .filter(|change| change["op"] == "add_table")
+            .collect();
+        ok(
+            &app,
+            "edit_database",
+            json!({ "page": flat, "changes": changes }),
+        )
+        .await;
+        let read = ok(&app, "read_database", json!({ "page": flat })).await;
+        assert_apart(&read);
+        let wide = proportions(&read);
+        assert!((1.0..2.4).contains(&wide), "{wide} times as wide as high");
+    });
+}
+
+#[test]
+fn arranges_a_page_around_what_is_free_or_locked() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let page = database_page(&app).await;
+        // Drawn in several calls: each below the one before
+        for part in shop().chunks(9) {
+            ok(
+                &app,
+                "edit_database",
+                json!({ "page": page, "changes": part }),
+            )
+            .await;
+        }
+        let was = ok(&app, "read_database", json!({ "page": page })).await;
+        assert!(proportions(&was) < 1.0);
+
+        // A note in the middle of them, one in a group, and a table the person locked
+        let connection = board.connect();
+        let version: String = connection
+            .query_row("SELECT CAST(version AS TEXT) FROM board", [], |row| {
+                row.get(0)
+            })
+            .expect("a version");
+        let (x, y, parent): (f64, f64, i64) = connection
+            .query_row(
+                "SELECT x, y, id FROM brick WHERE shape = 5 ORDER BY id LIMIT 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("a group");
+        let note = |name: &str, x: f64, y: f64, parent: Option<i64>| {
+            let mut brick = block(x as i64, y as i64, "");
+            brick["shape"] = json!(2);
+            brick["parent"] = json!(parent);
+            json!({ "op": "create", "ref": name, "brick": brick })
+        };
+        let made = post_changes(
+            &app,
+            &version,
+            json!([
+                note("free", x + 300.0, y + 1500.0, None),
+                note("held", x + 40.0, y + 40.0, Some(parent)),
+            ]),
+        )
+        .await
+        .json();
+        let ids = ["free", "held"].map(|name| {
+            let id = made["ids"][name].as_i64();
+            id.unwrap_or_else(|| panic!("no id: {made}"))
+        });
+        let locked = was["tables"][39]["id"].as_i64().expect("an id");
+        post_changes(
+            &app,
+            &version,
+            json!([{ "op": "update", "id": locked, "fields": { "locked": true } }]),
+        )
+        .await;
+
+        let place = |id: i64| -> [f64; 4] {
+            connection
+                .query_row(
+                    "SELECT x, y, width, height FROM brick WHERE id = ?1",
+                    [id],
+                    |row| Ok([row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?]),
+                )
+                .expect("a brick")
+        };
+        let (free, held, kept) = (place(ids[0]), place(ids[1]), place(locked));
+
+        // Asked by the window: nothing is written
+        let asked = get(&app, &format!("/v1/pages/{page}/arrangement"), &[]).await;
+        assert_eq!(asked.status, StatusCode::OK);
+        let asked = asked.json();
+        assert_eq!(place(ids[1]), held);
+
+        ok(
+            &app,
+            "edit_database",
+            json!({ "page": page, "changes": [{ "op": "arrange" }] }),
+        )
+        .await;
+        let now = ok(&app, "read_database", json!({ "page": page })).await;
+        assert_apart(&now);
+        assert_eq!(place(ids[0]), free, "a free object stays");
+        assert_eq!(place(locked), kept, "a locked table stays");
+        assert_ne!(place(ids[1]), held, "what a group holds goes with it");
+
+        // The same places both ways
+        for one in asked["blocks"].as_array().expect("blocks") {
+            let at = place(one["id"].as_i64().expect("an id"));
+            assert_eq!(
+                [json!(at[0]), json!(at[1])],
+                [one["x"].clone(), one["y"].clone()]
+            );
+        }
+
+        for note in [ids[0], ids[1]] {
+            let at = place(note);
+            let over: i64 = connection
+                .query_row(
+                    "SELECT count(*) FROM brick WHERE shape = 10
+                     AND x < ?1 + ?3 AND ?1 < x + width AND y < ?2 + ?4 AND ?2 < y + height",
+                    at,
+                    |row| row.get(0),
+                )
+                .expect("counted");
+            assert_eq!(over, 0, "no table over a note");
+        }
+
+        undo(&app).await;
+        let back = ok(&app, "read_database", json!({ "page": page })).await;
+        assert_eq!(boxes(&back), boxes(&was));
+        assert_eq!(place(ids[1]), held);
+    });
+}
+
+#[test]
+fn finds_what_the_databases_say_and_tells_two_schemas_apart() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let page = database_page(&app).await;
+        ok(
+            &app,
+            "edit_database",
+            json!({ "page": page, "changes": [
+                { "op": "add_table", "name": "session", "schema": "auth",
+                  "purpose": "A person signed in", "columns": [
+                    { "name": "id", "type": "uuid", "key": true },
+                    { "name": "seen_at", "type": "timestamp", "purpose": "The last Zéphyr of it" }] },
+                { "op": "add_table", "name": "session", "schema": "admin", "columns": [
+                    { "name": "id", "type": "uuid", "key": true }] },
+                { "op": "add_enum", "name": "status", "values": ["open", "shut"] },
+                { "op": "add_group", "name": "Access", "purpose": "Who may come in",
+                  "tables": ["auth.session"] },
+            ] }),
+        )
+        .await;
+        let search = async |words: &str| {
+            get(&app, &format!("/v1/search?q={words}&page={page}"), &[])
+                .await
+                .json()["here"]["found"]
+                .as_array()
+                .expect("found")
+                .iter()
+                .map(|one| {
+                    let of = one["of"].as_str().unwrap_or("");
+                    let group = one["frame"].as_str().unwrap_or("");
+                    let text = one["text"].as_str().expect("a text");
+                    format!("{text}|{of}|{group}|{}", one["column"])
+                })
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(
+            search("session").await,
+            ["auth.session||Access|null", "admin.session|||null"]
+        );
+        assert_eq!(search("auth.session").await, ["auth.session||Access|null"]);
+        assert_eq!(search("seen").await, ["seen_at|auth.session|Access|2"]);
+        assert_eq!(
+            search("zephyr").await,
+            ["The last Zéphyr of it|auth.session.seen_at|Access|2"]
+        );
+        assert_eq!(search("shut").await, ["shut|status||null"]);
+        assert_eq!(search("come%20in").await, ["Who may come in|Access||null"]);
+        // The words of the definitions' own form find nothing
+        assert_eq!(search("inPlace").await, [""; 0]);
+
+        // Ctrl+K's too
+        let found = get(&app, "/v1/search?q=seen_at", &[]).await.json();
+        assert_eq!(found["bricks"][0]["of"], json!("auth.session"));
+        assert_eq!(found["bricks"][0]["page"], json!(page));
+    });
+}
+
+/// A group an agent plans is outlined in dashes, as the window outlines it; plain again once in place.
+#[test]
+fn outlines_a_planned_group_in_dashes() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let page = database_page(&app).await;
+        let mut seen = Vec::new();
+
+        for change in [
+            json!({ "op": "add_group", "name": "Later", "state": "planned" }),
+            json!({ "op": "update_group", "group": "Later", "purpose": "For next year" }),
+            json!({ "op": "update_group", "group": "Later", "state": "inPlace" }),
+        ] {
+            ok(
+                &app,
+                "edit_database",
+                json!({ "page": page, "changes": [change] }),
+            )
+            .await;
+            seen.push(
+                board
+                    .connect()
+                    .query_row(
+                        "SELECT dashed FROM brick WHERE definition LIKE '%\"group\"%'",
+                        [],
+                        |row| row.get::<_, bool>(0),
+                    )
+                    .expect("the group"),
+            );
+        }
+
+        assert_eq!(seen, [true, true, false]);
+    });
+}

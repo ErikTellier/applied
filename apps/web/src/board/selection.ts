@@ -303,6 +303,8 @@ export interface SelectionEditor {
   keyNow?: (key: string) => string;
   /** Whether a frame is a prefab's copy or original (docs/specs/variables-and-prefabs.md). */
   isPrefab?: (key: string) => boolean;
+  /** Whether a frame is a database page's group: a click on its ground selects it. */
+  isTableGroup?: (key: string) => boolean;
   /** A brick deleted made again under a reference: a brick of a prefab's copy stays one. */
   carryPart?: (from: string, to: string) => void;
   /** The arrows (docs/specs/arrows.md): one by key, the one whose line is within `reach` of a
@@ -389,7 +391,7 @@ type Gesture =
       to: Point;
       shift: boolean;
       /** The locked object pressed (docs/specs/lock.md): selected alone by a click. */
-      locked?: string[];
+      locked?: string[] | undefined;
     }
   | {
       // An end of the arrow selected alone dragged (anchored where it is dropped, or free)
@@ -945,6 +947,7 @@ export class Selection {
         from: input.board,
         to: input.board,
         shift: input.shift,
+        ...(input.shift ? {} : { locked: this.groupAt(input) }),
       };
       this.setHovered(undefined);
       return;
@@ -981,6 +984,13 @@ export class Selection {
     }
 
     this.startMove(input, click);
+  }
+
+  // The group of tables whose ground is under a pointer (docs/specs/database-diagram.md, item 10): a click
+  // there selects it, for its panel and to move it from anywhere, and a drag still draws a marquee
+  private groupAt({ board }: PointerInput): string[] | undefined {
+    const key = this.editor.isTableGroup ? frameInsideAt(this.source, board.x, board.y) : undefined;
+    return key !== undefined && this.editor.isTableGroup?.(key) === true ? [key] : undefined;
   }
 
   // The object under a pointer, as a press takes it: an arrow's line first, else the brick seen

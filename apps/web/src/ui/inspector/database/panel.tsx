@@ -1,5 +1,5 @@
 // The inspector of what is selected on a database page (docs/specs/database-diagram.md, item 8): a table,
-// one of its columns, an enum, a named type or a relation, each with its own sections in the place of the
+// one of its columns, an enum, a named type, a relation or a group, each with its own sections in the place of the
 // whiteboard's, whose fill, text and effects mean nothing here. Several objects have what they share:
 // their alignment and their order.
 import type { ReactElement } from 'react';
@@ -11,6 +11,7 @@ import { keepKeyboard } from '../controls.js';
 import { PanelHead } from '../head.js';
 import type { InspectorActions } from '../shared.js';
 import { ColumnPanel } from './column.js';
+import { GroupPanel } from './group.js';
 import { RelationPanel } from './relation.js';
 import { TablePanel } from './table.js';
 import { TypePanel } from './types.js';
@@ -40,6 +41,7 @@ export function DatabasePanel({
   const locked = 'locked' in selection && selection.locked === true;
   const block = target && target.kind !== 'relation' ? desk.block(target.key) : undefined;
   const relation = target?.kind === 'relation' ? model.relations.get(target.key) : undefined;
+  const group = target?.kind === 'group' ? model.groups.get(desk.keyOf(target.key)) : undefined;
   const named = [...model.types.values()].map(({ def }) => def);
   const table = block?.def.kind === 'table' ? { ...block, def: block.def } : undefined;
   const type = block && block.def.kind !== 'table' ? { ...block, def: block.def } : undefined;
@@ -58,10 +60,12 @@ export function DatabasePanel({
               name: `${model.tables.get(relation.from)?.def.name ?? ''} to ${model.tables.get(relation.to)?.def.name ?? ''}`,
               kind: 'Relation',
             }
-          : {
-              name: `${String(state.several)} objects`,
-              kind: 'Selection',
-            };
+          : group
+            ? { name: group.name, kind: 'Group' }
+            : {
+                name: `${String(state.several)} objects`,
+                kind: 'Selection',
+              };
 
   return (
     <div
@@ -91,6 +95,8 @@ export function DatabasePanel({
         <TypePanel key={at} desk={desk} block={type} named={named} />
       ) : relation ? (
         <RelationPanel desk={desk} relation={relation} model={model} />
+      ) : group ? (
+        <GroupPanel key={at} desk={desk} group={group} model={model} />
       ) : (
         <AlignSection actions={actions} />
       )}

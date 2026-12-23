@@ -9,7 +9,7 @@ import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { DEFAULT_PAGE_TITLE } from '@applied/contracts/title';
 import type { Notebook } from '../../api/notebook.js';
 import { searchTree, type FoundInTree, type TreeFound } from '../../api/project.js';
-import { lineWith, Marked, SEARCH_WAIT_MS, type Pick } from '../found-text.js';
+import { besideText, lineWith, Marked, SEARCH_WAIT_MS, type Pick } from '../found-text.js';
 import './tree-search.css';
 
 /**
@@ -52,14 +52,20 @@ const titled = (title: string | undefined): string =>
 
 // An object's row: under it its frame on the page shown, its page elsewhere
 function rowOf(found: FoundInTree, words: string, under: string): Row {
-  const { kind, id, x, y, width, height } = found;
+  const { kind, id, x, y, width, height, column, of } = found;
   const object = `${kind === 'arrow' ? 'a#' : '#'}${String(id)}`;
 
   return {
-    key: object,
+    // A table is found by several of its texts
+    key: of === undefined ? object : `${object}-${of}-${found.text}`.replace(/\s+/gu, '_'),
     label: lineWith(found.text, words),
-    under,
-    pick: { page: found.page, object, box: { x, y, width, height } },
+    under: besideText(of, under),
+    pick: {
+      page: found.page,
+      object,
+      box: { x, y, width, height },
+      ...(column === undefined ? {} : { column }),
+    },
   };
 }
 

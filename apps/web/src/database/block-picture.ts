@@ -20,6 +20,7 @@ import {
   UniformGroup,
 } from 'pixi.js';
 import { clippedFragment, clippedVertex, clipResources } from '../board/clips-glsl.js';
+import type { Slips } from './slips.js';
 import { DEPTH_GLSL } from '../board/depth.js';
 import { boardPaints, COLOR_ROW } from '../board/palette-glsl.js';
 import type { SeenBlock } from './blocks.js';
@@ -40,6 +41,8 @@ const MOST_PIXELS = 4_096;
 const BEYOND_PIXELS = 700;
 // How much is left of a block that is not lit up
 const DIMMED = 0.3;
+// And while the page shows one state alone
+const FAINT = 0.12;
 const FADE_MS = 130;
 
 // An instance: its box; its rank, its frame's slot and how lit it is; the part painted; whether it is sharp
@@ -157,6 +160,7 @@ interface Drawn {
   linked: ReadonlySet<number> | undefined;
   color: number;
   hinted: boolean;
+  slips: Slips | undefined;
   // The stamp its picture was painted at (types, theme, font), the scale, the detail and the part of it
   stamp: number;
   scale: number;
@@ -180,6 +184,10 @@ export class BlockLayer {
   lit: ReadonlySet<string> | undefined;
   /** The tables that show where to write what they are for: read at each frame. */
   hinted: ReadonlySet<string> | undefined;
+  /** The words underlined, by block: read at each frame. */
+  slips: ReadonlyMap<string, Slips> | undefined;
+  /** Whether what is not lit is left as a mere ground. */
+  faint = false;
   private host: PictureHost | undefined;
   private readonly drawn = new Map<string, Drawn>();
   private readonly waiting: Drawn[] = [];
@@ -309,6 +317,7 @@ export class BlockLayer {
         linked,
         color: -1,
         hinted: false,
+        slips: undefined,
         stamp: 0,
         scale: 0,
         detail: undefined,
@@ -321,7 +330,7 @@ export class BlockLayer {
     } else if (
       drawn.block.def !== block.def ||
       drawn.level !== level ||
-      !sameColumns(drawn.linked, linked)
+      !sameSet(drawn.linked, linked)
     ) {
       drawn.layout = layoutFor(block, level, linked);
       drawn.level = level;
@@ -346,6 +355,13 @@ export class BlockLayer {
       drawn.stamp = 0;
     }
 
+    const slips = this.slips?.get(key);
+
+    if (slips !== drawn.slips && !sameSet(slips, drawn.slips)) {
+      drawn.stamp = 0;
+    }
+
+    drawn.slips = slips;
     this.fade(drawn);
 
     if (this.wants(drawn)) {
@@ -557,6 +573,7 @@ export class BlockLayer {
         linked: drawn.linked,
         colorOf: this.colorOf,
         hinted: drawn.hinted,
+        slips: drawn.slips,
       },
       pixels,
       view.scale,
@@ -647,7 +664,8 @@ export class BlockLayer {
   // Its instance: where it is, its rank, its clip, how lit it is; sent only when one of them changed
   private place(drawn: Drawn): void {
     const { block, data, layout, buffer } = drawn;
-    const lit = DIMMED + (1 - DIMMED) * drawn.lit;
+    const least = this.faint ? FAINT : DIMMED;
+    const lit = least + (1 - least) * drawn.lit;
     const sharp = drawn.scale === this.scale && data[9] === Math.fround(this.scale) ? 1 : 0;
     const x = Math.fround(block.x - this.originX);
     const y = Math.fround(block.y - this.originY);
@@ -697,10 +715,7 @@ const layoutFor = (
 ): TableLayout | TypeLayout =>
   def.kind === 'table' ? layoutOf(def, level, linked) : typeLayout(def, level);
 
-function sameColumns(
-  a: ReadonlySet<number> | undefined,
-  b: ReadonlySet<number> | undefined,
-): boolean {
+function sameSet<T>(a: ReadonlySet<T> | undefined, b: ReadonlySet<T> | undefined): boolean {
   if (a === b) {
     return true;
   }
