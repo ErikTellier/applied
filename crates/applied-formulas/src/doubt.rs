@@ -62,7 +62,17 @@ pub(crate) struct Axis {
 /// Args:    sheet: the project's, left as it is; line: the line doubted; tolerances: how far each value
 ///          given may be, either way, in its base unit
 /// Returns: nothing when the line depends on none of them, or cannot be calculated
+/// Purpose: asked for every line of the project at each write: a line no tolerance reaches, and one whose result has
+///          no range to say, are told without calculating anything
 pub fn doubt(sheet: &Sheet, line: i64, tolerances: &HashMap<i64, f64>) -> Option<Doubt> {
+    if matches!(sheet.outcome(line), Some(Ok(worth)) if !has_range(worth))
+        || !sheet.reaches(line, &|id| {
+            tolerances.get(&id).is_some_and(|far| *far > 0.0)
+        })
+    {
+        return None;
+    }
+
     let behind = sheet.behind(line);
     let axes: Vec<Axis> = behind
         .given()
@@ -95,7 +105,14 @@ pub fn doubt(sheet: &Sheet, line: i64, tolerances: &HashMap<i64, f64>) -> Option
             Some(Doubt::Range { least, most })
         }
         Value::Test(_) => Some(test_doubt(&behind, line, &axes)),
-        // A list, a function, a plot or a law has no one range to say
+        _ => None,
+    }
+}
+
+// Whether a result has a range to say, or a verdict: a list, a function, a plot or a law has none
+fn has_range(worth: &Value) -> bool {
+    match worth {
+        Value::Number(_) | Value::Test(_) => true,
         Value::List(_)
         | Value::Function(_)
         | Value::Plot(_)
@@ -104,7 +121,7 @@ pub fn doubt(sheet: &Sheet, line: i64, tolerances: &HashMap<i64, f64>) -> Option
         | Value::Exact(_)
         | Value::Tested(_)
         | Value::Pairs(_)
-        | Value::Complex(_) => None,
+        | Value::Complex(_) => false,
     }
 }
 

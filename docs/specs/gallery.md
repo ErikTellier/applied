@@ -155,8 +155,7 @@ Approved by the user on 2026-12-20 ("Oui, construis"), and its look once they ha
 - A step's box may say which parts of its line it shows (`shown`), and show a line of a variables page (`show`): no agents'
   tool does it, the server's own function does (`gallery_steps.rs`).
 - Test 26 also reads every function of the formulas (`Func::names`), and an e2e test moves the dashboard's slider.
-- **Seeded in about 15.5 s against 6.5 s before** (development build, same PC, a busy one), so the sixth criterion is no longer
-  met. Each formula written says again what every block shows, every plot and surface included (`blocks.rs`, `write_blocks`):
-  about 150 ms a write once the surfaces are there. The pages that draw are therefore seeded last, which took it from 32 s to
-  15.5 s; the rest is the app's to correct.
+- **Seeded in 7.1, 7.4 and 10.8 s** (development build, a busy PC; 14.8 to 25 s in the same runs before), so near the 6.5 s of before the new pages: it had gone to 15.5 s, each
+  formula written calculating every plot and surface again (`formulas.md`, "What a write says again"). About 4 s are the
+  photos'. The pages are drawn in the tree's order but the first folder's, last: they show prefabs the others make.
 - In Flight log, the winds carry their unit each, as `[1; 2] m/s` is not read.

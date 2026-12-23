@@ -9,6 +9,7 @@
 // bricks that follow it, as a number changed by hand is. A trial calculates without writing: the
 // slider being dragged, the formula being typed, the curve of "Try a range".
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -390,6 +391,8 @@ struct Known {
     place: Option<Place>,
     /// Its formula as stored, or its unit given.
     stored: Option<String>,
+    /// That formula read, once for all that is asked of it; None when it cannot be, or is only written.
+    read: Option<Formula>,
     unit: Option<String>,
     chosen: Option<Unit>,
     formula: Option<Formula>,
@@ -403,7 +406,19 @@ struct Known {
 
 /// The lines last calculated, whatever the project: a line that is the same and reads the same is worth the same, so
 /// each reading of a project goes on from the one before (`Sheet::resume`) instead of drawing all its plots again.
-static LAST: Mutex<Option<Sheet>> = Mutex::new(None);
+static LAST: Mutex<Option<Last>> = Mutex::new(None);
+
+// What the lines are worth as they are sent and shown (`Engine::result`), by their ids
+type Told = Arc<Mutex<HashMap<i64, Arc<Value>>>>;
+
+// The lines last calculated, what was said of them, and what that reads beside the sheet: the numbers' sign, and
+// each line's name, title and tolerance as one number
+struct Last {
+    sheet: Sheet,
+    told: Told,
+    comma: bool,
+    said_with: HashMap<i64, u64>,
+}
 
 /// Engine
 ///
@@ -429,6 +444,59 @@ pub struct Engine {
     pub rebound: Vec<(i64, String)>,
     /// Those kept as typed, for they could not be read then, that can be now: to store as any other.
     pub reread: Vec<(i64, String)>,
+    /// What the lines are worth, as `result` said it: a write asks each twice, for the blocks and for its answer.
+    told: Told,
+}
+
+thread_local! {
+    // The lines a write has calculated, for the answer it ends with (`expect_engine`)
+    static HANDED: RefCell<Handed> = const { RefCell::new(Handed::Unwanted) };
+}
+
+enum Handed {
+    Unwanted,
+    Wanted,
+    // With what they were read from (`digest`)
+    Given(u64, Box<Engine>),
+}
+
+/// expect_engine
+///
+/// Returns: once the next lines calculated on this thread are kept for `handed_engine`, any of before forgotten
+/// Purpose: a write calculates the lines, then answers with them: they are not calculated again for that
+pub fn expect_engine() {
+    HANDED.with(|handed| *handed.borrow_mut() = Handed::Wanted);
+}
+
+/// hand_engine
+///
+/// Args:    connection; engine: what `recalculate` has just given
+/// Returns: once it is kept, when the write expects one; not when it stored a formula again, which its lines then do
+///          not know
+pub fn hand_engine(connection: &Connection, engine: Engine) -> Result<(), DbError> {
+    if HANDED.with(|handed| matches!(*handed.borrow(), Handed::Unwanted)) {
+        return Ok(());
+    }
+
+    let kept = if engine.rebound.is_empty() && engine.reread.is_empty() {
+        Handed::Given(digest(connection)?, Box::new(engine))
+    } else {
+        Handed::Wanted
+    };
+    HANDED.with(|handed| *handed.borrow_mut() = kept);
+
+    Ok(())
+}
+
+/// handed_engine
+///
+/// Args:    digest: of the project now
+/// Returns: the lines the write calculated, None when it did not or changed since what they are read from
+pub fn handed_engine(digest: u64) -> Option<Engine> {
+    match HANDED.with(|handed| handed.replace(Handed::Unwanted)) {
+        Handed::Given(of, engine) if of == digest => Some(*engine),
+        _ => None,
+    }
 }
 
 /// Tried
@@ -462,15 +530,93 @@ impl Engine {
     ) -> Result<Engine, DbError> {
         let mut engine = Self::read(connection, typed)?;
         crate::flows::set_flows(connection, &mut engine)?;
+        let said_with = engine.said_with();
         let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
 
         if let Some(last) = last.as_ref() {
-            engine.sheet.resume(last);
+            engine.sheet.resume(&last.sheet);
+
+            if last.comma == engine.comma {
+                engine.told = engine.still_told(last, &said_with);
+            }
         }
 
         engine.sheet.calculate();
-        *last = Some(engine.sheet.clone());
+        *last = Some(Last {
+            sheet: engine.sheet.clone(),
+            told: engine.told.clone(),
+            comma: engine.comma,
+            said_with,
+        });
         Ok(engine)
+    }
+
+    /// load_afresh
+    ///
+    /// Args:    connection
+    /// Returns: as `load`, everything calculated and said again, whatever was before: what `load` must always equal
+    /// Purpose: the tests compare the two
+    pub fn load_afresh(connection: &Connection) -> Result<Engine, DbError> {
+        let mut engine = Self::read(connection, None)?;
+        crate::flows::set_flows(connection, &mut engine)?;
+        engine.sheet.calculate();
+        Ok(engine)
+    }
+
+    // What the result of a line says of others beside what they are worth: how each is called, and its tolerance
+    fn said_with(&self) -> HashMap<i64, u64> {
+        use std::hash::{Hash, Hasher};
+
+        let mut hashers: HashMap<i64, std::hash::DefaultHasher> = HashMap::new();
+
+        for id in self.known.keys() {
+            if let Some(entry) = self.names.entry(*id) {
+                entry.name.hash(hashers.entry(*id).or_default());
+            }
+        }
+
+        for (id, title) in &self.titles {
+            (1u8, title).hash(hashers.entry(*id).or_default());
+        }
+
+        for (id, name) in &self.gone {
+            (2u8, name).hash(hashers.entry(*id).or_default());
+        }
+
+        for (id, tolerance) in &self.tolerances {
+            (3u8, format!("{tolerance:?}")).hash(hashers.entry(*id).or_default());
+        }
+
+        hashers
+            .into_iter()
+            .map(|(id, hasher)| (id, hasher.finish()))
+            .collect()
+    }
+
+    // What was said of the lines the change does not reach, asked before they are calculated. The arrows' values and
+    // totals, whose ids are given anew at each reading, are counted as changed, and so is all that reads them
+    fn still_told(&self, last: &Last, said_with: &HashMap<i64, u64>) -> Told {
+        let mut changed: Vec<i64> = said_with
+            .iter()
+            .filter(|(id, now)| last.said_with.get(id) != Some(now))
+            .map(|(id, _)| *id)
+            .collect();
+        changed.extend(
+            last.said_with
+                .keys()
+                .filter(|id| !said_with.contains_key(id)),
+        );
+        changed.extend(self.sheet.ids().filter(|id| *id < 0));
+
+        let reached = self.sheet.reached(&changed);
+        let told = last.told.lock().unwrap_or_else(PoisonError::into_inner);
+
+        Arc::new(Mutex::new(
+            told.iter()
+                .filter(|(id, _)| !reached.contains(id))
+                .map(|(id, said)| (*id, said.clone()))
+                .collect(),
+        ))
     }
 
     /// bound
@@ -589,6 +735,7 @@ impl Engine {
             copies: copies_of(connection)?,
             rebound: Vec::new(),
             reread: Vec::new(),
+            told: Told::default(),
         };
 
         for (id, _, kind, number, unit, formula, _, _, loose, written, view, form) in rows {
@@ -619,10 +766,16 @@ impl Engine {
                         page: String::new(),
                         section: None,
                     });
-                    let given = engine.given_formula(connection, id, &stored, &place)?;
+                    let read = Formula::read(&stored).ok();
+                    let given =
+                        engine.given_formula(connection, id, &stored, read.clone(), &place)?;
+                    known.read = read;
                     // One read again shows as it will be stored
                     known.stored = match engine.reread.last() {
-                        Some((last, text)) if *last == id => Some(text.clone()),
+                        Some((last, text)) if *last == id => {
+                            known.read = Formula::read(text).ok();
+                            Some(text.clone())
+                        }
                         _ => Some(stored),
                     };
                     known.chosen = unit
@@ -669,7 +822,7 @@ impl Engine {
         Ok(engine)
     }
 
-    // A formula stored, its names found since bound now; a name still found nowhere says why. One the strict reader does
+    // A formula stored, and read, its names found since bound now; a name still found nowhere says why. One the strict reader does
     // not take was kept as typed (variables.rs, bind_formula): it is read as it was typed, so that it says what the trial
     // said, and is calculated once what it lacked is made
     fn given_formula(
@@ -677,11 +830,12 @@ impl Engine {
         connection: &Connection,
         id: i64,
         stored: &str,
+        read: Option<Formula>,
         place: &Place,
     ) -> Result<Given, DbError> {
-        let formula = match Formula::read(stored) {
-            Ok(formula) => formula,
-            Err(_) => {
+        let formula = match read {
+            Some(formula) => formula,
+            None => {
                 return Ok(match self.read_typed(stored, id, place) {
                     Ok((bound, settled)) => {
                         self.reread.push((id, bound.stored()));
@@ -867,13 +1021,7 @@ impl Engine {
     /// Whether a line's formula draws a plot, once the letters it reads are known.
     pub fn plots(&self, id: i64) -> bool {
         self.known.get(&id).is_some_and(|known| {
-            !known.written
-                && known
-                    .stored
-                    .as_deref()
-                    // Read only when it may be one: every block changed is asked
-                    .filter(|stored| Formula::may_plot(stored))
-                    .is_some_and(|stored| Formula::read(stored).is_ok_and(|one| one.is_plot()))
+            !known.written && known.read.as_ref().is_some_and(Formula::is_plot)
         })
     }
 
@@ -896,10 +1044,8 @@ impl Engine {
             return Vec::new();
         };
 
-        match (&known.stored, &known.place) {
-            (Some(stored), Some(place)) => Formula::read(stored)
-                .map(|formula| applied_formulas::unknown(&formula, &self.names, place))
-                .unwrap_or_default(),
+        match (&known.read, &known.place) {
+            (Some(formula), Some(place)) => applied_formulas::unknown(formula, &self.names, place),
             _ => Vec::new(),
         }
     }
@@ -933,13 +1079,13 @@ impl Engine {
             return Some(stored.clone());
         }
 
-        Some(match Formula::read(stored) {
-            Ok(formula) => formula.written(&applied_formulas::Spelling {
+        Some(match &known.read {
+            Some(formula) => formula.written(&applied_formulas::Spelling {
                 line: &|read| name(read, place),
                 group: &|group| self.spell_group(group, place),
                 typed: true,
             }),
-            Err(_) => stored.clone(),
+            None => stored.clone(),
         })
     }
 
@@ -970,9 +1116,9 @@ impl Engine {
             return Some(stored.clone());
         }
 
-        Some(match Formula::read(stored) {
-            Ok(formula) => self.spelled(&formula, place),
-            Err(_) => stored.clone(),
+        Some(match &known.read {
+            Some(formula) => self.spelled(formula, place),
+            None => stored.clone(),
         })
     }
 
@@ -1162,7 +1308,19 @@ impl Engine {
     /// The result of a line, as `outcome_json` gives it, with its range or what a test is at worst when it
     /// depends on a value with a tolerance; null for a line that is no number.
     pub fn result(&self, id: i64) -> Value {
-        self.result_in(&self.sheet, id, &self.tolerances_in(&self.sheet))
+        let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
+        let said = told.entry(id).or_insert_with(|| {
+            Arc::new(self.result_in(&self.sheet, id, &self.tolerances_in(&self.sheet)))
+        });
+
+        Value::clone(said)
+    }
+
+    /// The same lines, in a case that is not in use: its sheet in the place of theirs.
+    pub fn in_sheet(mut self, sheet: Sheet) -> Engine {
+        self.sheet = sheet;
+        self.told = Told::default();
+        self
     }
 
     /// result_in

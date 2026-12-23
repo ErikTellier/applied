@@ -44,17 +44,6 @@ macro_rules! files {
     };
 }
 
-// What a formula that draws calls, but a surface
-const PLOTS: [&str; 7] = [
-    "plot(",
-    "polar(",
-    "scatter(",
-    "histogram(",
-    "boxplot(",
-    "bars(",
-    "pie(",
-];
-
 const FILES: [(&str, &str); 36] = files![
     "welcome",
     "presentation",
@@ -153,18 +142,12 @@ pub fn seed_gallery(
         lines_page(&transaction, page).map_err(|error| at(&page.title, &error))?;
     }
 
-    // Then the whiteboards, those that draw the least first and those with a surface last: each formula
-    // written says again what every block shows (blocks.rs), and a plot is long to say. The first folder's come
-    // after the others that draw as much: they show prefabs that these make
+    // Then the whiteboards, in the order of the tree but the first folder's, which show prefabs the others make
     let mut boards: Vec<_> = pages
         .iter()
         .filter(|page| page.kind != "variables")
         .collect();
-    boards.sort_by_cached_key(|page| {
-        let given = page.given.to_string();
-        let plots: usize = PLOTS.iter().map(|call| given.matches(call).count()).sum();
-        (given.contains("plot3d("), plots, page.first)
-    });
+    boards.sort_by_key(|page| page.first);
 
     for page in boards {
         draw_page(&transaction, page.id, &page.given, &titles)

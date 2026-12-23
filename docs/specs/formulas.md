@@ -381,3 +381,19 @@ Approved by the user on 2026-12-17, with the recommended answers and the two mod
   several frame intervals were 11 ms at the median, for 5.6 in the baseline of 2026-12-13, within the 16.7 ms
   the engine asks. The baseline was not changed.
 - Not yet measured: the frames with 10 000 objects that calculate on a board of 1 000 000.
+
+### What a write says again (2026-12-23)
+
+- **Found by measuring:** a write that touches a formula took 150 to 400 ms on the example. Almost all of it was the
+  tolerances: each of the 335 lines, plots and surfaces included, was calculated again to know whether a value with a
+  tolerance is behind it, twice a write, for two tolerances in the whole project.
+- **Now** a line no tolerance reaches is told by what it reads, nothing being calculated (`doubt.rs`). A formula is read
+  from its text once a write instead of about six times, the lines calculated by a write are handed to its answer, and
+  the result of a line the change does not reach is the one said before (`Engine::told`).
+- **Said again:** what reads, near or far, a line whose value, formula, unit, name, title or tolerance changed, or
+  that was deleted or given back; what reads the arrows' values and totals, always; everything when the decimal sign
+  changes. Nothing is kept from one run of the server to the next.
+- **Held by a test** (`quick_writes.rs`): changes drawn by chance on the example, 24 kinds and their undo, and after each
+  one what the page is told and what the blocks show beside the same calculated from nothing.
+- **Measured** (medians of 40, three runs, a busy PC): a value read by one block 369 to 414 ms before, 19 to 29 ms now, a slider of Test flights 354 to 392 before, 13 to 33 now,
+  a formula 349 to 382 before, 19 to 34 now, a plain box's text 171 to 184 before, 8 to 11 now. A box moved without its text takes 3 ms, as before.

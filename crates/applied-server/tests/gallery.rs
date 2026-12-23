@@ -45,7 +45,7 @@ static SEEDED: LazyLock<Vec<u8>> = LazyLock::new(|| {
 });
 
 // A board of the test's own holding the gallery as `seed_gallery` makes it
-fn seeded() -> TempBoard {
+pub(crate) fn seeded() -> TempBoard {
     TempBoard::copy_of(&SEEDED)
 }
 
