@@ -25,7 +25,7 @@
           "y": -92,
           "width": 1500,
           "height": 28,
-          "text": "Press Ctrl+Alt+P and fly: choose turbine B2, check, take off, photograph the crack. Escape stops.",
+          "text": "Press Ctrl+Shift+A, Ctrl+Alt+P and fly: choose turbine B2, check, take off, photograph the crack. Escape stops.",
           "textSize": 18,
           "color": "$Colours/Quiet",
           "align": "left"

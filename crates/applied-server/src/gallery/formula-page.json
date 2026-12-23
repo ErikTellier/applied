@@ -33,7 +33,7 @@
     {
       "name": "Never exact/Never too hot",
       "formula": "Heat < 300 mW",
-      "note": "True in the worst case",
+      "note": "True in the worst case; \"Check this page\" reads all its tests",
       "kind": "test"
     },
     {
@@ -59,21 +59,40 @@
       "formula": "sum(120; 45.5; 12)",
       "note": "Excel's names are read, in French too: SOMME(120;45,5;12)"
     },
-    { "name": "Functions/Middle", "formula": "average(3; 8; 13)" },
     { "name": "Functions/Rounded", "formula": "round(Costs / 7; 2)" },
+    { "name": "Functions/Rounded down", "formula": "floor(Costs / 7)" },
+    { "name": "Functions/Rounded up", "formula": "ceil(Costs / 7)" },
+    { "name": "Functions/Left over", "formula": "mod(17; 5)", "note": "17 is 3 times 5, and 2" },
     { "name": "Functions/Choice", "formula": "if(Costs > 150; 20; 10)" },
+    {
+      "name": "Functions/Otherwise",
+      "formula": "iferror(1 / 0; 0)",
+      "note": "What to say when it cannot be calculated"
+    },
+    { "name": "Functions/Without its sign", "formula": "abs(-12)" },
+    { "name": "Functions/Its sign", "formula": "sign(-12)", "note": "-1, 0 or 1" },
+    { "name": "Functions/Multiplied", "formula": "product(2; 3; 4)" },
+    { "name": "Functions/Orders of five books", "formula": "5!" },
+    { "name": "Angles and powers/Sine", "formula": "sin(30°)", "note": "In radians without the °" },
+    { "name": "Angles and powers/Cosine", "formula": "cos(60°)" },
+    { "name": "Angles and powers/Tangent", "formula": "tan(45°)" },
+    {
+      "name": "Angles and powers/Its angle",
+      "formula": "asin(0.5)",
+      "note": "Its unit chosen: °",
+      "unit": "°"
+    },
+    { "name": "Angles and powers/By the cosine", "formula": "acos(0.5)", "unit": "°" },
+    { "name": "Angles and powers/By the slope", "formula": "atan(1)", "unit": "°" },
+    { "name": "Angles and powers/Root", "formula": "sqrt(2)" },
+    { "name": "Angles and powers/Exponential", "formula": "exp(2)" },
+    { "name": "Angles and powers/And back", "formula": "ln(Exponential)" },
+    { "name": "Angles and powers/Zeros of a million", "formula": "log(1000000)" },
     {
       "name": "Lists and functions/Times",
       "formula": "[12.1; 11.8; 12.6; 13.0; 12.2] s",
       "note": "A list: double click to edit it as a column, or paste one"
     },
-    { "name": "Lists and functions/Mean", "formula": "mean(Times)" },
-    {
-      "name": "Lists and functions/Spread",
-      "formula": "stdev(Times)",
-      "note": "The sample's, as Excel's STDEV"
-    },
-    { "name": "Lists and functions/Fastest", "formula": "min(Times)" },
     { "name": "Lists and functions/Each doubled", "formula": "Times * 2", "note": "Item by item" },
     {
       "name": "Lists and functions/First",
@@ -82,7 +101,6 @@
     },
     { "name": "Lists and functions/Squares", "formula": "[k^2; k = 1..10]" },
     { "name": "Lists and functions/Steps", "formula": "0..1 step 0.25" },
-    { "name": "Lists and functions/Quartiles", "formula": "quantile(Squares; 25 %)" },
     {
       "name": "Lists and functions/f",
       "formula": "x -> x^3 - 2x",
@@ -99,28 +117,28 @@
     { "name": "Theorems/b", "value": 4 },
     { "name": "Theorems/c", "formula": "sqrt(a^2 + b^2)" },
     { "name": "Theorems/Pythagoras", "formula": "a^2 + b^2 = c^2", "kind": "test" },
-    { "name": "Theorems/N", "value": 50 },
+    { "name": "Theorems/Last", "value": 50 },
     {
       "name": "Theorems/Odd numbers add to squares",
-      "formula": "sum(2*k - 1, k = 1..n) = n^2, n = 1..N",
-      "note": "Checked for each n up to N",
+      "formula": "sum(2*k - 1, k = 1..n) = n^2, n = 1..Last",
+      "note": "Checked for each n up to Last",
       "kind": "test"
     },
     {
       "name": "Theorems/Euler's primes",
-      "formula": "isprime(n^2 + n + 41), n = 0..N",
+      "formula": "isprime(n^2 + n + 41), n = 0..Last",
       "note": "False on purpose: the first that fails is said",
       "kind": "test"
     },
-    { "name": "Faults, in words/U", "value": "5 V" },
-    { "name": "Faults, in words/Z", "value": "0 Ω" },
-    { "name": "Faults, in words/W", "value": "100 Ω" },
+    { "name": "Faults, in words/Supply", "value": "5 V" },
+    { "name": "Faults, in words/No load", "value": "0 Ω" },
+    { "name": "Faults, in words/Heater", "value": "100 Ω" },
     {
       "name": "Faults, in words/Units apart",
-      "formula": "U - W",
+      "formula": "Supply - Heater",
       "note": "Wrong on purpose, as the two under it"
     },
-    { "name": "Faults, in words/By zero", "formula": "U / Z" },
+    { "name": "Faults, in words/By zero", "formula": "Supply / No load" },
     {
       "name": "Faults, in words/Follows a fault",
       "formula": "'By zero' * 2",

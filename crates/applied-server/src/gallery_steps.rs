@@ -3,8 +3,8 @@
 // with the bricks named by keys instead of ids. A key given by a step is known to the steps after it, and
 // `"choose-dates/Label"` is the brick named Label within the copy (or the original) `choose-dates`,
 // found by reading that copy opened. What no tool does is asked of the server's own functions: pencil
-// strokes, locks and groups, the variants of a prefab, the screen a page's Play starts from, and a
-// formula among the words of a text. The check sheets are placed by gallery_sheets.rs.
+// strokes, locks and groups, the variants of a prefab, the screen a page's Play starts from, a formula
+// among the words of a text, and the parts a block shows. The check sheets are placed by gallery_sheets.rs.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -20,11 +20,13 @@ use crate::agents::formulas::with_formulas;
 use crate::agents::prefab_tools::make_prefab_tool;
 use crate::agents::variables::with_variables;
 use crate::agents::{Region, ToolError, page_of};
+use crate::blocks::set_blocks;
 use crate::changes::{apply_changes, read_brick};
 use crate::db::DbError;
 use crate::gallery_sheets::sheet_changes;
 use crate::play::write_start;
 use crate::prefabs::{add_variant, prefab_named, set_properties};
+use crate::variables::variable_named;
 
 // The fields of a change that name a brick, when they hold a string
 const NAMING: [&str; 4] = ["id", "frame", "from", "to"];
@@ -102,8 +104,15 @@ impl<'a> Drawing<'a> {
     fn edit(&mut self, mut changes: Vec<Value>) -> Result<(), ToolError> {
         // What a press opens may be added after the brick pressed, so the links are given last
         let mut links = Vec::new();
+        let mut faces = Vec::new();
+        // All at once when one says what it shows: they read one another
+        let chosen = changes.iter().any(|change| change.get("shown").is_some());
 
         for (index, change) in changes.iter_mut().enumerate() {
+            if chosen && let Some(face) = self.face(change, index)? {
+                faces.push(face);
+            }
+
             if change["op"] == json!("add")
                 && let Some(link) = change.as_object_mut().and_then(|one| one.remove("link"))
             {
@@ -144,11 +153,59 @@ impl<'a> Drawing<'a> {
             self.ids.extend(id.as_i64().map(|id| (key.clone(), id)));
         }
 
+        if !faces.is_empty() {
+            for face in &mut faces {
+                self.name(&mut face["brick"])?;
+            }
+
+            set_blocks(self.connection, &json!({ "blocks": faces }))?;
+        }
+
         if links.is_empty() {
             return Ok(());
         }
 
         self.edit(links)
+    }
+
+    // What a box calculates, taken out of the change that adds it, for no tool chooses what it shows of it:
+    // `shown`, the parts of its line, added (blocks.rs), and `show`, a line of a variables page put on the
+    // board, with its section. Set with its formula, so that the box is as large as what is seen of it
+    fn face(&self, change: &mut Value, index: usize) -> Result<Option<Value>, ToolError> {
+        if change["op"] != json!("add")
+            || !["formula", "value", "show"]
+                .iter()
+                .any(|field| change.get(*field).is_some())
+        {
+            return Ok(None);
+        }
+
+        if change["key"].is_null() {
+            change["key"] = json!(format!("shown-{}-{index}", self.ids.len()));
+        }
+
+        let mut face = json!({ "brick": change["key"] });
+
+        if let Some(one) = change.as_object_mut() {
+            for field in ["name", "unit", "shown", "written"] {
+                if let Some(value) = one.remove(field) {
+                    face[field] = value;
+                }
+            }
+
+            if let Some(typed) = one.remove("formula").or_else(|| one.remove("value")) {
+                let typed = typed.as_str().map_or(typed.to_string(), str::to_owned);
+                face["input"] = json!(format!("= {typed}"));
+            }
+
+            if let Some(name) = one.remove("show").as_ref().and_then(Value::as_str) {
+                let line = variable_named(self.connection, name)?
+                    .ok_or_else(|| ToolError(format!("no line {name}")))?;
+                face["show"] = json!(line.id);
+            }
+        }
+
+        Ok(Some(face))
     }
 
     // A key of an earlier step replaced by its brick's id; one of this very call left to the tool

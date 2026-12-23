@@ -780,7 +780,8 @@ pub fn set_variables(connection: &Connection, body: &Value) -> Result<VariablesS
     }
 
     // The formulas calculated again, the numbers whose result changed written on their followers
-    let (_, seq) = crate::lines::recalculate(connection)?;
+    let (engine, seq) = crate::lines::recalculate(connection)?;
+    crate::lines::hand_engine(connection, engine)?;
     done.seq = done.seq.max(seq);
     bump(connection)?;
 

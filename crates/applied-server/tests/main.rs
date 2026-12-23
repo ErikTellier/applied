@@ -50,6 +50,7 @@ mod prefab_agents;
 mod prefab_links;
 mod prefabs;
 mod project;
+mod quick_writes;
 mod rich_text;
 mod schema;
 mod sessions;

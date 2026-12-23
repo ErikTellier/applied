@@ -1,0 +1,206 @@
+{
+  "style": { "background": "#F4F5F8", "grid": "none" },
+  "steps": [
+    {
+      "tool": "check_sheet",
+      "name": "sheet",
+      "title": "Exact maths",
+      "lead": "Letters stay letters, √2 stays √2, and an answer the app cannot find is said, never guessed.",
+      "groups": [
+        {
+          "title": "The same, written otherwise",
+          "column": 0,
+          "columns": 3,
+          "with": {
+            "fill": "#FFFFFF",
+            "corners": 10,
+            "stroke": { "color": "#94A3B8", "width": 1.5 },
+            "color": "#111827"
+          },
+          "cell": [220, 76],
+          "samples": [
+            {
+              "name": "Shorter",
+              "height": 104,
+              "draw": { "formula": "simplify((x^2 - 1) / (x - 1))" }
+            },
+            {
+              "name": "Knowing that x > 0",
+              "try": "Take \"; x > 0\" away.",
+              "see": "|x|: x may be negative.",
+              "height": 104,
+              "draw": { "formula": "simplify(sqrt(x^2); x > 0)" }
+            },
+            {
+              "name": "Without brackets",
+              "height": 104,
+              "draw": { "formula": "expand((x + 2)^3)" }
+            },
+            { "name": "As a product", "height": 104, "draw": { "formula": "factor(x^3 - 8)" } },
+            {
+              "name": "By powers of x",
+              "height": 104,
+              "draw": { "formula": "collect(a x + b x + x^2; x)" }
+            },
+            {
+              "name": "One fraction",
+              "height": 104,
+              "draw": { "formula": "together(1/x + 1/(x + 1))" }
+            },
+            {
+              "name": "Simple fractions",
+              "height": 116,
+              "draw": { "formula": "apart((3 x + 5) / (x^2 - 1))" }
+            },
+            {
+              "name": "Over the line",
+              "height": 116,
+              "draw": { "formula": "numerator((x + 1) / (x - 2))" }
+            },
+            {
+              "name": "Under it",
+              "height": 116,
+              "draw": { "formula": "denominator((x + 1) / (x - 2))" }
+            },
+            {
+              "name": "A letter replaced",
+              "span": 2,
+              "draw": { "formula": "substitute(x^2 + y; x = a + 1)" }
+            }
+          ]
+        },
+        {
+          "title": "Numbers kept exact",
+          "column": 0,
+          "columns": 3,
+          "with": {
+            "fill": "#FFFFFF",
+            "corners": 10,
+            "stroke": { "color": "#94A3B8", "width": 1.5 },
+            "color": "#111827"
+          },
+          "cell": [220, 76],
+          "samples": [
+            {
+              "name": "A root",
+              "try": "Select it; in the inspector, choose Decimal.",
+              "see": "2.828 alone.",
+              "draw": { "formula": "sqrt(8)" }
+            },
+            { "name": "A fraction", "draw": { "formula": "1/3 + 1/7" } },
+            { "name": "An angle", "draw": { "formula": "sin(pi / 3)" } }
+          ]
+        },
+        {
+          "title": "Slopes, areas and limits",
+          "column": 1,
+          "columns": 3,
+          "with": {
+            "fill": "#FFFFFF",
+            "corners": 10,
+            "stroke": { "color": "#94A3B8", "width": 1.5 },
+            "color": "#111827"
+          },
+          "cell": [220, 76],
+          "samples": [
+            {
+              "name": "A derivative",
+              "try": "Press it, then Plot under it.",
+              "see": "Its curve, in the free room above.",
+              "height": 104,
+              "draw": { "formula": "d/dx (x^2 sin(x))" }
+            },
+            { "name": "Twice", "height": 104, "draw": { "formula": "derive(x^4; x; 2)" } },
+            { "name": "Back from it", "height": 104, "draw": { "formula": "integrate(x e^x)" } },
+            {
+              "name": "An area",
+              "height": 104,
+              "draw": { "formula": "int(1 / (1 + x^2); x = 0..1)" }
+            },
+            { "name": "A limit", "height": 104, "draw": { "formula": "lim(sin(x) / x; x -> 0)" } },
+            {
+              "name": "Added without end",
+              "height": 104,
+              "draw": { "formula": "sum(1/k^2; k = 1..infinity)" }
+            },
+            {
+              "name": "As powers of x",
+              "try": "Select it, press F2, change 6 to 10.",
+              "see": "Two terms more.",
+              "span": 2,
+              "height": 90,
+              "draw": { "formula": "series(cos(x); x = 0; 6)" }
+            }
+          ]
+        },
+        {
+          "title": "Equations",
+          "column": 1,
+          "columns": 3,
+          "with": {
+            "fill": "#FFFFFF",
+            "corners": 10,
+            "stroke": { "color": "#94A3B8", "width": 1.5 },
+            "color": "#111827"
+          },
+          "cell": [220, 76],
+          "samples": [
+            {
+              "name": "Any equation",
+              "try": "Press the box, then Solve under it.",
+              "see": "z = 2 or z = 3, in the same box.",
+              "height": 104,
+              "draw": { "formula": "z^2 - 5 z + 6 = 0" }
+            },
+            {
+              "name": "With letters",
+              "span": 2,
+              "height": 104,
+              "draw": { "formula": "solve(a x^2 + b x + c = 0; x)" }
+            },
+            { "name": "Less than", "height": 100, "draw": { "formula": "solve(x^2 < 4)" } },
+            {
+              "name": "All its solutions",
+              "span": 2,
+              "height": 100,
+              "draw": { "formula": "solve(sin(x) = 1/2)" }
+            },
+            { "name": "No exact answer", "draw": { "formula": "nsolve(cos(x) = x)" } },
+            {
+              "name": "Two at once",
+              "span": 2,
+              "draw": { "formula": "solve([x + y = 5; x - y = 1]; [x; y])" }
+            }
+          ]
+        },
+        {
+          "title": "Complex numbers",
+          "column": 2,
+          "columns": 2,
+          "with": {
+            "fill": "#FFFFFF",
+            "corners": 10,
+            "stroke": { "color": "#94A3B8", "width": 1.5 },
+            "color": "#111827"
+          },
+          "cell": [180, 76],
+          "samples": [
+            { "name": "i, the root of -1", "draw": { "formula": "sqrt(-8)" } },
+            { "name": "Calculated with", "draw": { "formula": "(3 + 4i) (1 - 2i)" } },
+            { "name": "How far from 0", "draw": { "formula": "abs(3 + 4i)" } },
+            { "name": "Its angle", "draw": { "formula": "arg(1 + i)" } },
+            { "name": "Its real part", "draw": { "formula": "re(3 + 4i)" } },
+            { "name": "Its imaginary part", "draw": { "formula": "im(3 + 4i)" } },
+            { "name": "Turned over", "draw": { "formula": "conj(3 + 4i)" } },
+            { "name": "A famous one", "draw": { "formula": "e^(i pi)" } },
+            {
+              "name": "An equation with no real answer",
+              "span": 2,
+              "draw": { "formula": "solve(x^2 - 2x + 5 = 0)" }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

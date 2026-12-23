@@ -106,6 +106,8 @@ pub struct Sheet {
     views: IdMap<Sight>,
     /// The plots whose height is held, with its bottom and its top.
     held: IdMap<(f64, f64)>,
+    /// How many lines the last `calculate` calculated.
+    calculated: usize,
 }
 
 impl Sheet {
@@ -186,9 +188,39 @@ impl Sheet {
         behind
     }
 
+    /// reaches
+    ///
+    /// Args:    id: a line; wanted: asked of each line it depends on, near or far, and of itself
+    /// Returns: whether one of them is wanted, nothing being calculated
+    pub fn reaches(&self, id: i64, wanted: &dyn Fn(i64) -> bool) -> bool {
+        let mut seen = IdSet::default();
+        let mut stack = vec![id];
+
+        while let Some(id) = stack.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+
+            if wanted(id) {
+                return true;
+            }
+
+            if let Some(held) = self.lines.get(&id) {
+                stack.extend(held.1.iter().copied());
+            }
+        }
+
+        false
+    }
+
     /// A line as it was set.
     pub fn line(&self, id: i64) -> Option<&Line> {
         self.lines.get(&id).map(|held| &held.0)
+    }
+
+    /// The lines' ids, in no order.
+    pub fn ids(&self) -> impl Iterator<Item = i64> + '_ {
+        self.lines.keys().copied()
     }
 
     /// The lines given a value, in the order of their ids.
@@ -351,6 +383,7 @@ impl Sheet {
         let mut changed: IdSet = IdSet::default();
         let mut changes = Vec::new();
         let mut left = CHANGE_STEPS;
+        self.calculated = 0;
 
         for ring in order {
             let looped = ring.len() > 1
@@ -392,6 +425,8 @@ impl Sheet {
                 found.push((id, outcome));
             }
 
+            self.calculated += found.len();
+
             for (id, outcome) in found {
                 if self.outcomes.get(&id) != Some(&outcome) {
                     changed.insert(id);
@@ -405,29 +440,46 @@ impl Sheet {
         changes
     }
 
+    /// How many lines the last `calculate` calculated, those that came out the same included, and none of those whose
+    /// outcome was kept.
+    pub fn calculated(&self) -> usize {
+        self.calculated
+    }
+
     // The lines dirty and all that read them, near or far
     fn affected(&self) -> Vec<i64> {
+        let mut affected: Vec<i64> = self
+            .reached(&[])
+            .into_iter()
+            .filter(|id| self.lines.contains_key(id))
+            .collect();
+        affected.sort_unstable();
+        affected
+    }
+
+    /// reached
+    ///
+    /// Args:    from: lines changed in what the sheet does not know, a name or a tolerance; none for the sheet's own
+    /// Returns: those, the lines the next `calculate` starts from, and all that read them, near or far: any other line
+    ///          is what it was, as is all it depends on
+    pub fn reached(&self, from: &[i64]) -> IdSet {
         let mut seen = IdSet::default();
-        let mut affected = Vec::new();
-        let mut stack: Vec<i64> = self.dirty.iter().copied().collect();
+        let mut stack: Vec<i64> = self.dirty.iter().chain(from).copied().collect();
 
         // A line the change left without steps tries again
         stack.extend(self.starved.iter().copied());
 
         while let Some(id) = stack.pop() {
-            if !seen.insert(id) || !self.lines.contains_key(&id) {
+            if !seen.insert(id) {
                 continue;
             }
-
-            affected.push(id);
 
             if let Some(readers) = self.readers.get(&id) {
                 stack.extend(readers.iter().copied());
             }
         }
 
-        affected.sort_unstable();
-        affected
+        seen
     }
 
     fn evaluate(&self, line: &Line, steps: &mut u64) -> Outcome {

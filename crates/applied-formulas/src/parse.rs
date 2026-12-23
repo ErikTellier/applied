@@ -17,7 +17,7 @@ pub use crate::lex::Cmp;
 use crate::lex::{Token, is_prime_sign, is_unseen, primes_at, token};
 use crate::plot::Marked;
 use crate::typed::{Called, Typing};
-use crate::unit::{Held, UnitFault, read_at, under_at};
+use crate::unit::{Held, Unit, UnitFault, read_at, under_at};
 
 // How deep signs may be put one in another (a minus of a minus…), past the brackets' own limit
 const MAX_NESTING: usize = 256;
@@ -286,6 +286,15 @@ const FUNCS: &[(&str, Func, usize, usize)] = &[
 ];
 
 impl Func {
+    /// names
+    ///
+    /// Args:    none
+    /// Returns: the name of every function, as a formula is stored
+    /// Purpose: the example project is checked to show each of them (applied-server, tests/gallery.rs)
+    pub fn names() -> impl Iterator<Item = &'static str> {
+        FUNCS.iter().map(|(name, _, _, _)| *name)
+    }
+
     /// The function of a name, as it is stored; n! is written by its sign.
     pub(crate) fn named(name: &str) -> Option<Func> {
         // The mean of the statistics is the average of the spreadsheets
@@ -692,6 +701,7 @@ impl Formula {
             bars: 0,
             spanning: false,
             own: Vec::new(),
+            drawn: false,
             typed,
             leaves: chars.contains(&'\n').then(Vec::new),
         };
@@ -1326,6 +1336,8 @@ pub(crate) struct Reader<'a> {
     pub(crate) spanning: bool,
     /// The letters of the functions around, which are never units: "t -> 2t" is twice t, not two tonnes.
     pub(crate) own: Vec<String>,
+    /// Whether what is read is drawn by a plot, whose letters leave "9.81 m/s^2" its unit.
+    drawn: bool,
     /// Set when a person types the formula: what is read then is told in typed.rs.
     pub(crate) typed: Option<Typing<'a>>,
     /// Where each value and name starts, when the formula has several lines.
@@ -1350,6 +1362,7 @@ impl<'a> Reader<'a> {
             bars: 0,
             spanning: false,
             own: Vec::new(),
+            drawn: false,
             typed: Some(typing),
             leaves: None,
         }
@@ -1363,7 +1376,7 @@ impl Reader<'_> {
         }
     }
 
-    /// Passes the number where it stands, its unit or its percent sign with it.
+    /// Passes the number, or the list, where it stands, its unit or its percent sign with it.
     pub(crate) fn one_number(&mut self) -> Result<(), Fault> {
         self.atom().map(|_| ())
     }
@@ -1392,6 +1405,7 @@ impl Reader<'_> {
             bars: self.bars,
             spanning: self.spanning,
             own: self.own.clone(),
+            drawn: self.drawn,
             typed: self.typed,
             leaves: None,
         }
@@ -1913,24 +1927,19 @@ impl Reader<'_> {
             });
         }
 
-        // [12.1, 11.8] s: a unit right after, unless it is a name a person multiplies by
-        let unit = match token(self.chars, self.at) {
-            (Token::Word(word), _, _)
-                if !is_keyword(&word)
-                    && !self.is_step(&word)
-                    && !self.typed.is_some_and(|typed| {
-                        typed.names.knows(std::slice::from_ref(&word), typed.here)
-                    }) =>
-            {
-                match read_at(self.chars, self.at, false) {
-                    Ok(Some((unit, after))) => {
-                        self.at = after;
-                        Some(Arc::new(unit))
-                    }
-                    _ => None,
-                }
+        // [12.1, 11.8] s: the rule is that of one number (docs/specs/plots-and-algebra.md, item 2), but that values
+        // which have their unit take no other, and what follows them multiplies
+        let end = self.at;
+        let multiplies = items.iter().any(has_unit)
+            && matches!((token(self.chars, end).0, self.typed), (Token::Word(word), Some(typed))
+                if typed.names.knows(std::slice::from_ref(&word), typed.here));
+        let unit = if multiplies {
+            None
+        } else {
+            match self.unit_after(open, end)? {
+                (_, true) => Unit::read("%")?.map(Arc::new),
+                (unit, _) => unit,
             }
-            _ => None,
         };
 
         Ok(Node::List { items, unit })
@@ -1993,8 +2002,45 @@ impl Reader<'_> {
 
     // A number, then its unit or its percent sign
     fn number(&mut self, value: f64, start: usize, end: usize) -> Result<Node, Fault> {
+        let (unit, percent) = self.unit_after(start, end)?;
+        Ok(Node::Number {
+            value,
+            unit,
+            percent,
+        })
+    }
+
+    // Whether a letter of its own that follows a number is a unit all the same, being over another one: "9.81 m/s^2" in
+    // what is drawn along a letter m (docs/specs/formulas-for-people.md, item 27). Not right after the number, 2t/h, nor
+    // over a letter or a line that divides
+    fn unit_over_another(&self, end: usize) -> bool {
+        let Ok(Some((unit, after))) = read_at(self.chars, end, false) else {
+            return false;
+        };
+
+        // "m per s", as it is kept: nothing else is written so
+        if self
+            .text(end, after)
+            .split_whitespace()
+            .any(|word| word == "per")
+        {
+            return true;
+        }
+
+        self.drawn
+            && self.chars.get(end).is_some_and(|c| c.is_whitespace())
+            && self.typed.is_some_and(|typed| {
+                under_at(self.chars, after, Some(&unit)).is_some_and(|(_, name, _)| {
+                    !self.own.contains(&name) && !typed.names.knows(&[name], typed.here)
+                })
+            })
+    }
+
+    // What follows a number or a list, from `start` to `end`, where the reader stands: its unit, or whether it is
+    // in per cent
+    fn unit_after(&mut self, start: usize, end: usize) -> Result<(Option<Held>, bool), Fault> {
         let no_unit = matches!(token(self.chars, end).0, Token::Word(ref word)
-            if self.is_step(word) || self.own.contains(word));
+            if self.is_step(word) || (self.own.contains(word) && !self.unit_over_another(end)));
         let unit = if no_unit || (self.typed.is_some() && self.unit_is_letter(start, end)) {
             Ok(None)
         } else {
@@ -2021,19 +2067,11 @@ impl Reader<'_> {
         match unit {
             // "3 x": no unit, so a name it multiplies
             Err(ref fault) if self.typed.is_some() && self.unit_is_name(end, fault) => {
-                Ok(Node::Number {
-                    value,
-                    unit: None,
-                    percent: false,
-                })
+                Ok((None, false))
             }
             Ok(Some((unit, after))) => {
                 self.at = after;
-                Ok(Node::Number {
-                    value,
-                    unit: Some(Arc::new(unit)),
-                    percent: false,
-                })
+                Ok((Some(Arc::new(unit)), false))
             }
             Ok(None) => {
                 let percent = matches!(self.peek(), (Token::Percent, _, _));
@@ -2042,11 +2080,7 @@ impl Reader<'_> {
                     self.bump();
                 }
 
-                Ok(Node::Number {
-                    value,
-                    unit: None,
-                    percent,
-                })
+                Ok((None, percent))
             }
             Err(UnitFault::Unknown {
                 word,
@@ -2178,11 +2212,13 @@ impl Reader<'_> {
         let mut range = None;
         let mut ranges = Vec::new();
         let outer = self.own.len();
+        let drawn = self.drawn;
 
         // "int(2x; x = 0..1)": the letters it is about are no units in it
-        if matches!(what, Called::Func(func) if func.is_algebra() || func == Func::Floor)
-            || (what == Called::Func(Func::Diff) && !matches!(self.peek().0, Token::Sign('[')))
-        {
+        let algebra = matches!(what, Called::Func(func) if func.is_algebra() || func == Func::Floor)
+            || (what == Called::Func(Func::Diff) && !matches!(self.peek().0, Token::Sign('[')));
+
+        if algebra {
             self.own.extend(self.letters_about());
         }
 
@@ -2194,6 +2230,7 @@ impl Reader<'_> {
                 }
 
                 let draws = matches!(what, Called::Func(Func::Plot | Func::Plot3d | Func::Polar));
+                self.drawn = draws || (drawn && !algebra);
 
                 // "x = 0..10" is a range, "x = 3" the line where it holds
                 if draws && !args.is_empty() && self.range_comes() && self.through_comes() {
@@ -2259,6 +2296,7 @@ impl Reader<'_> {
         }
 
         self.own.truncate(outer);
+        self.drawn = drawn;
 
         self.bars = bars;
         self.calls -= 1;
@@ -2630,6 +2668,15 @@ impl Reader<'_> {
 
         let to = self.sum()?;
         Ok(Range { name, from, to })
+    }
+}
+
+// Whether a value of a list is a number written with its unit, or its percent sign
+fn has_unit(item: &Node) -> bool {
+    match item {
+        Node::Number { unit, percent, .. } => unit.is_some() || *percent,
+        Node::Neg(inner) => has_unit(inner),
+        _ => false,
     }
 }
 

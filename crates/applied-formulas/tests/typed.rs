@@ -268,6 +268,103 @@ fn units_are_typed_as_they_are_written() {
     }
 }
 
+// Decided on 2026-12-23: 100 V was volts and [100; 200] V five thousand when a line was named V
+#[test]
+fn a_list_takes_the_unit_a_number_would() {
+    for (after, list) in [
+        // V, A and S are lines of the page
+        ("V", "[100, 200] V"),
+        ("A", "[100, 200] A"),
+        // A letter multiplied, as in "2 A R"
+        ("A n", "[100, 200] * A * n"),
+        ("V + 1", "[100, 200] V + 1"),
+        ("Width", "[100, 200] * Width"),
+        ("n", "[100, 200] * n"),
+        ("* V", "[100, 200] * V"),
+    ] {
+        assert_eq!(back(&format!("[100; 200] {after}")), list, "{after}");
+        // The rule is one: the same after a number
+        assert_eq!(
+            back(&format!("100 {after}")),
+            list.replace("[100, 200]", "100"),
+            "{after}"
+        );
+    }
+
+    // Values that have their unit take no other: as 100 m V, a product
+    assert_eq!(back("[1 m; 2 m] V"), "[1 m, 2 m] * V");
+    // A letter of its own is never a unit
+    assert_eq!(back("s -> [1; 2] s"), "s -> [1, 2] * s");
+}
+
+#[test]
+fn every_unit_of_a_number_is_one_after_a_list() {
+    for unit in [
+        "m/s", "km/h", "/min", "m/s^2", "kg/m³", "°C", "°", "%", "mm", "kN·m", "Ω", "per s",
+    ] {
+        let number = back(&format!("2 {unit}"));
+        let list = back(&format!("[1; 2] {unit}"));
+        assert!(!number.starts_with('!'), "2 {unit}: {number}");
+        assert_eq!(list, number.replacen('2', "[1, 2]", 1), "{unit}");
+        // Written back, it is read again the same
+        assert_eq!(back(&list), list, "{unit}");
+        let kept = bind_typed(&list, &names(), &here(), false).map(|read| read.stored());
+        let kept = kept.expect("read");
+        assert_eq!(Formula::read(&kept).map(|read| read.stored()), Ok(kept));
+    }
+
+    assert_eq!(worth("[1; 2] m/s * 3 s"), "[3, 6] m");
+    assert_eq!(
+        worth("[36; 72] km/h + 0 m/s"),
+        worth("[36 km/h; 72 km/h] + 0 m/s")
+    );
+    assert_eq!(worth("[10; 20] % * 50"), "[5, 10]");
+    assert_eq!(worth("[10; 20] %"), worth("[10 %; 20 %]"));
+    assert_eq!(worth("[20; 25] °C"), worth("[20 °C; 25 °C]"));
+    assert_eq!(
+        back("[1; 2] N foo"),
+        back("2 N foo").replacen("2 N", "[1, 2] N", 1)
+    );
+}
+
+// 9.81 m/s^2 was 9.81 times the mass drawn along the axis m, over a letter s
+#[test]
+fn a_unit_over_another_stays_one_beside_a_letter_drawn() {
+    for (text, read) in [
+        (
+            "plot3d(9.81 m/s^2 * m * h; m = 0 kg..2 kg; h = 0 m..3 m)",
+            "plot3d(9.81 m per s² * m * h, m = 0 kg..2 kg, h = 0 m..3 m)",
+        ),
+        (
+            "plot(0.5 kg * (3 m/s)^2 * m; m = 0..2)",
+            "plot(0.5 kg * (3 m per s)^2 * m, m = 0..2)",
+        ),
+        (
+            "plot3d(3 m per s * m; m = 0..2; y = 0..1)",
+            "plot3d(3 m per s * m, m = 0..2, y = 0..1)",
+        ),
+        // Alone the letter wins, as one of the page multiplied does; so does one right after its number
+        ("plot(5 m; m = 0..2)", "plot(5 * m, m = 0..2)"),
+        ("plot(5m/s; m = 0..2)", "plot(5 * m / s, m = 0..2)"),
+        // Over a letter drawn too, or a line of the page, it is a division
+        (
+            "plot3d(3 m/s; m = 0..2; s = 1..2)",
+            "plot3d(3 * m / s, m = 0..2, s = 1..2)",
+        ),
+        ("plot(3 m/A; m = 0..2)", "plot(3 * m / A, m = 0..2)"),
+        // The algebra calculates with letters, not units
+        ("derive(5 m/s; m)", "derive(5 * m / s, m)"),
+        ("plot(3 m^2; m = 0..2)", "plot(3 * m^2, m = 0..2)"),
+        ("plot(3 m^-2; m = 1..2)", "plot(3 * m^-2, m = 1..2)"),
+    ] {
+        assert_eq!(back(text), read, "{text}");
+        assert_eq!(back(read), read, "{read}");
+        let kept = bind_typed(text, &names(), &here(), false).map(|read| read.stored());
+        let kept = kept.expect("read");
+        assert_eq!(Formula::read(&kept).map(|read| read.stored()), Ok(kept));
+    }
+}
+
 #[test]
 fn a_piece_stands_for_its_line() {
     let twelve = piece(16, "12");

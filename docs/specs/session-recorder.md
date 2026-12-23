@@ -139,7 +139,7 @@ first.
 | `receive`, `decode`                              | the client's request | none: the first byte to the last; the answer read by the page                                                                         |
 | `GET /v1/…` (server)                             | the client's         | OpenTelemetry's own, and `bytes_in`, `bytes_out`                                                                                      |
 | `db wait`, `db read`, `db write`                 | the server's request | `rows`, when known                                                                                                                    |
-| `formulas calculate`                             | the server's request | `lines` (those whose result changed)                                                                                                  |
+| `formulas calculate`                             | the server's request | `lines` (those calculated, none whose result was kept)                                                                                |
 | `bake chunks`, `bake preview`, `bake thumbnails` | none                 | `count`                                                                                                                               |
 | `version save`                                   | the request          | `bytes`                                                                                                                               |
 

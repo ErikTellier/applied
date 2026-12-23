@@ -5,7 +5,7 @@
       "tool": "check_sheet",
       "name": "sheet",
       "title": "Layouts",
-      "lead": "Select several objects and press Shift+A: a frame that arranges what it holds. A double click goes one level in.",
+      "lead": "Select several objects and press Shift+A: a frame that arranges what it holds. Shift+Enter goes from an object to its frame.",
       "groups": [
         {
           "title": "Rows, columns and grids",
@@ -601,7 +601,7 @@
             },
             {
               "name": "Frames in frames",
-              "try": "Double-click \"One\" twice to reach it, then drag it to the other column.",
+              "try": "Double-click \"One\" to reach it, then drag it to the other column.",
               "see": "It changes frames: this is how a board of tasks is made.",
               "draw": [
                 {

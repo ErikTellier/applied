@@ -5,6 +5,7 @@
 mod common;
 
 use std::collections::HashMap;
+use std::time::Instant;
 
 use applied_formulas::{Doubt, Line, Quantity, Search, Value, Verdict, doubt, find, nearest_part};
 use common::Book;
@@ -221,4 +222,28 @@ fn keeps_to_its_budget_with_many_values() {
     near(most, -34.0);
     assert_eq!(verdict(&book, sure, &far).0, Verdict::Holds);
     assert_eq!(verdict(&book, reached, &far).0, Verdict::Fails);
+}
+
+#[test]
+fn a_line_no_tolerance_reaches_is_told_without_being_calculated() {
+    let mut book = Book::new();
+    let length = book.value(PAGE, "Length", "2", "m");
+    book.value(PAGE, "Other", "3", "m");
+    let reads = book.formula(PAGE, "Double", "Length * 2");
+    let heavy = book.formula(PAGE, "Heavy", "sum(sin(k) * Other, k = 1..90000)");
+    book.run();
+    let tolerances = HashMap::from([(length, 0.1)]);
+    assert!(doubt(&book.sheet, reads, &tolerances).is_some());
+
+    // Asked at each write of every line: it took as long as calculating the line, 150 ms for the example's plots
+    let start = Instant::now();
+    assert!(doubt(&book.sheet, heavy, &tolerances).is_none());
+    let without = start.elapsed();
+    let start = Instant::now();
+    book.sheet.behind(heavy);
+    let calculated = start.elapsed();
+    assert!(
+        without * 5 < calculated,
+        "{without:?} for a line no tolerance reaches, {calculated:?} to calculate it"
+    );
 }

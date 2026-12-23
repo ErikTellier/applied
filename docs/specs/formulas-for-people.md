@@ -179,7 +179,9 @@ H4 shows each case with how it is set.
 27. **A formula asks for none.** A plain number added to a value with a unit, or compared with it, takes the
     unit it is shown in: `10 + 5 kg` is 15 kg, `Width < 300` compares millimetres when Width is in mm.
     Whoever wants one after a number writes it as usual: `3 m/s`, `180 /min`. `per` is still read. A letter of the
-    page wins over a unit of the same name, except in one written without a space (`3 m/s`).
+    page wins over a unit of the same name, except in one written without a space (`3 m/s`). So does the letter of a
+    plot: along a mass `m`, `9.81 m/s^2` is still gravity, and `5 m` is five times the mass. `2t/h`, without a space
+    after the number, and `2 t/h` when `h` is a letter of the plot or a line, stay a division (2026-12-23).
 28. **A unit never stops a formula by itself,** but for one case: two units that do not go together, both given on
     purpose (volts less ohms). It is still said, since it finds real mistakes, with "Calculate without units"
     beside it. When units cannot be followed (a power of 2/3, as in Manning's), the result is the
