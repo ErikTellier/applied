@@ -648,8 +648,8 @@ export class Selection {
     const single = alone === undefined ? undefined : this.editor.fieldsOf(alone);
 
     if (single) {
-      // A frame has none
-      if (single.shape === SHAPE_FRAME) {
+      // A frame has none, nor a table, an enum or a named type
+      if (single.shape === SHAPE_FRAME || isDatabaseBlock(single.shape)) {
         return undefined;
       }
 
@@ -671,7 +671,9 @@ export class Selection {
       const fields = this.editor.fieldsOf(key);
       return fields !== undefined && fields.shape !== SHAPE_FRAME;
     });
-    const box = keys.length > 0 ? this.boxOf([...this.selected]) : undefined;
+    // Nor several with one of these among them: it would have to turn too
+    const tables = keys.some((key) => isDatabaseBlock(this.editor.fieldsOf(key)?.shape ?? 0));
+    const box = keys.length > 0 && !tables ? this.boxOf([...this.selected]) : undefined;
 
     if (!box) {
       return undefined;
@@ -2174,6 +2176,8 @@ export class Selection {
       key === undefined ||
       !fields ||
       fields.locked ||
+      // A table's size follows its content (docs/specs/database-diagram.md, item 4)
+      isDatabaseBlock(fields.shape) ||
       this.isHidden(key) ||
       input.scale < SQUARES_MIN_SCALE ||
       this.editing !== undefined

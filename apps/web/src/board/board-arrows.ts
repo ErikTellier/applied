@@ -73,7 +73,8 @@ void main() {
   // The line's half width on the screen, one pixel wide at least, fainter when thinner
   float pixels = aMore.w * scale;
   float halfWidth = max(pixels, 1.0) * 0.5 / scale;
-  float margin = halfWidth + 1.0 / scale;
+  // A relation's dots may be wider than its line (relationCover)
+  float margin = halfWidth + ((int(aKind.y + 0.5) & 16384) != 0 ? 2.5 : 1.0) / scale;
   vec2 low;
   vec2 high;
 
@@ -250,10 +251,43 @@ vec2 quadratic(vec2 p, vec2 a, vec2 b, vec2 c) {
   return dx < dy ? vec2(sqrt(dx), t.x) : vec2(sqrt(dy), t.y);
 }
 
+// How far past the ends of its piece a place is, negative between them
+float beyond;
+
+// A relation of a database: to come, in dashes; not enforced, in round dots; both, a dash then a dot
+// (docs/specs/database-diagram.md). Their pattern grows as the board is reduced, by steps, so that it never
+// blends into a plain line: the three are told apart at any zoom
+float relationCover(float cover, float along, float across, int flags) {
+  float unit = exp2(ceil(log2(max(0.8 / vScale, 1.0)) * 2.0) * 0.5);
+  bool planned = (flags & 8192) != 0;
+  bool loose = (flags & 16384) != 0;
+  float period = (planned && loose ? 19.0 : planned ? 13.0 : 5.5) * unit;
+  float at = mod(along, period);
+  float drawn = 0.0;
+
+  if (planned) {
+    float dash = 8.0 * unit;
+    drawn = cover * clamp(0.5 + (dash * 0.5 - abs(at - dash * 0.5)) * vScale, 0.0, 1.0);
+  }
+
+  if (loose) {
+    float centre = (planned ? 13.5 : 2.75) * unit;
+    float radius = max(vHalf, 0.5 / vScale) + 0.6 * unit;
+    float d = max(length(vec2(at - centre, across)) - min(radius, vHalf + 1.5 / vScale), beyond);
+    drawn = max(drawn, clamp(0.5 - d * vScale, 0.0, 1.0));
+  }
+
+  return drawn;
+}
+
 // What a line's kind leaves of its coverage at a place: along its route, across it from its
 // middle; its dots' period when it has some. The dashes and the dots too small for the screen
 // blend into their mean rather than shimmer
 float lineCover(float cover, float along, float across, float period, int flags) {
+  if ((flags & 24576) != 0) {
+    return relationCover(cover, along, across, flags);
+  }
+
   if ((flags & 1024) != 0) {
     float width = vMore.w;
     float from = mod(along + (period - width) * 0.5, period) - period * 0.5;
@@ -277,6 +311,7 @@ void main() {
   float d;
   float along = 0.0;
   float lateral = 0.0;
+  beyond = -1e6;
 
   if (kind == 0) {
     // A straight piece: the distance across it, and beyond its ends
@@ -289,7 +324,8 @@ void main() {
     float t = dot(p, dir);
     float across = abs(dot(p, vec2(-dir.y, dir.x)));
     lateral = across;
-    d = max(across - vHalf, max(-t, t - span));
+    beyond = max(-t, t - span);
+    d = max(across - vHalf, beyond);
     along = vMore.z + clamp(t, 0.0, span);
   } else if (kind == 1) {
     // A corner: the distance to its quarter circle, within the quarter
@@ -338,7 +374,8 @@ void main() {
 
   float cover = clamp(0.5 - d * vScale, 0.0, 1.0);
 
-  if (cover <= 0.0) {
+  // A relation's dots reach past its line
+  if (cover <= 0.0 && (kind == 2 || (flags & 16384) == 0)) {
     discard;
   }
 
@@ -368,7 +405,8 @@ void main() {
     drawn = lineCover(cover, along, lateral, vKind.w, flags) * vAlpha;
   }
 
-  float alpha = drawn * paint.a;
+  // Fainter while another relation is lit up
+  float alpha = drawn * paint.a * ((flags & 4096) != 0 ? 0.22 : 1.0);
   finalColor = vec4(paint.rgb * alpha, alpha);
 }
 `);
