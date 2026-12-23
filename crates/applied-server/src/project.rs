@@ -103,6 +103,12 @@ pub trait Desktop: Send + Sync {
     /// and writes where agents reach the server (agents.json), or removes it while they are off.
     fn agents_changed(&self, _link: &AgentLink) {}
 
+    /// Where the recordings of a session go (docs/specs/session-recorder.md), in the app's own data; None
+    /// for beside the project's file.
+    fn sessions(&self) -> Option<PathBuf> {
+        None
+    }
+
     /// The app's own program, which relays an MCP client started by it (`applied.exe mcp`).
     fn relay(&self) -> Option<PathBuf> {
         None

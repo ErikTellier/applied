@@ -43,6 +43,7 @@ import { toggleMode, useSimplified } from '../ui/shell/mode.js';
 import { ZoomMenu } from '../ui/zoom-menu.js';
 import { CARD_SIZE, startBoard, ZOOM_STEP, type BoardEngine } from './board-engine.js';
 import { settingsOf, type Notebook } from '../api/notebook.js';
+import { probe } from '../session/probe.js';
 import { PageDesignContext, type PageDesign } from '../ui/page-design.js';
 import { loadProjectMenu } from '../ui/shell/project-menu.js';
 import type { CardDrop } from './card-drop.js';
@@ -221,6 +222,7 @@ export function BoardPage({
         return;
       }
 
+      probe.engine = engine;
       setState({ kind: 'ready', engine });
     };
 

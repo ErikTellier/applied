@@ -21,7 +21,9 @@ use tokio::sync::Notify;
 use tokio::time::{Instant, sleep, sleep_until};
 
 use crate::rebake::{bake_changes, bake_preview_again};
+use crate::sessions::Sessions;
 use crate::thumbs::bake_thumbs;
+use crate::trace::Mark;
 
 /// The baker's delays.
 pub const AFTER_BATCH: Duration = Duration::from_millis(1_000);
@@ -70,9 +72,13 @@ impl Baker {
     /// start
     ///
     /// Args:    reader: a connection of the baker's own, for its snapshots; writer: the board's
-    ///          writing connection, shared with the routes
+    ///          writing connection, shared with the routes; sessions: the recordings, which time the bakes
     /// Returns: the baker, its task started (a bake of the chunks at once)
-    pub fn start(reader: Connection, writer: Arc<Mutex<Connection>>) -> Self {
+    pub fn start(
+        reader: Connection,
+        writer: Arc<Mutex<Connection>>,
+        sessions: Arc<Sessions>,
+    ) -> Self {
         let notify = Arc::new(Notify::new());
         let stopping = Arc::new(AtomicBool::new(false));
         let held = Arc::new(AtomicBool::new(false));
@@ -84,6 +90,7 @@ impl Baker {
             stopping.clone(),
             held.clone(),
             painted.clone(),
+            sessions,
         ));
 
         Self {
@@ -131,6 +138,7 @@ async fn run(
     stopping: Arc<AtomicBool>,
     held: Arc<AtomicBool>,
     painted: Arc<AtomicBool>,
+    sessions: Arc<Sessions>,
 ) {
     // What SQLite said of the file's writes by other connections when last asked
     let mut written = data_version(&reader);
@@ -205,11 +213,22 @@ async fn run(
             chunks_due = None;
             thumbs_due |= painted.swap(false, Ordering::AcqRel);
             let (chunk_reader, chunk_writer) = (reader.clone(), writer.clone());
+            let timing = sessions.clone();
             let baked = tokio::task::spawn_blocking(move || {
                 let mut reader = chunk_reader
                     .lock()
                     .map_err(|_| "The baker's lock is poisoned.")?;
-                bake_changes(&mut reader, &chunk_writer)
+                let work = timing.work("bake chunks");
+                let baked = bake_changes(&mut reader, &chunk_writer);
+                baked_so_many(
+                    work,
+                    baked
+                        .as_ref()
+                        .ok()
+                        .and_then(Option::as_ref)
+                        .map(|b| b.chunks),
+                );
+                baked
             })
             .await;
             last_bake = Some(Instant::now());
@@ -220,9 +239,13 @@ async fn run(
 
             if thumbs_due && matches!(baked, Ok(Ok(Some(_)))) {
                 let (reader, writer) = (reader.clone(), writer.clone());
+                let timing = sessions.clone();
                 let thumbs = tokio::task::spawn_blocking(move || {
                     let mut reader = reader.lock().map_err(|_| "The baker's lock is poisoned.")?;
-                    bake_thumbs(&mut reader, &writer)
+                    let work = timing.work("bake thumbnails");
+                    let baked = bake_thumbs(&mut reader, &writer);
+                    baked_so_many(work, baked.as_ref().ok().copied());
+                    baked
                 })
                 .await;
 
@@ -257,9 +280,13 @@ async fn run(
         } else if preview_due.is_some_and(|at| at <= now) {
             preview_due = None;
             let (reader, writer) = (reader.clone(), writer.clone());
+            let timing = sessions.clone();
             let baked = tokio::task::spawn_blocking(move || {
                 let mut reader = reader.lock().map_err(|_| "The baker's lock is poisoned.")?;
-                bake_preview_again(&mut reader, &writer)
+                let work = timing.work("bake preview");
+                let baked = bake_preview_again(&mut reader, &writer);
+                baked_so_many(work, baked.as_ref().ok().map(|baked| usize::from(*baked)));
+                baked
             })
             .await;
             last_preview = Some(Instant::now());
@@ -274,6 +301,22 @@ async fn run(
         // Batches saved during the bake were noticed by the notify: nothing more to do here
         sleep(Duration::ZERO).await;
     }
+}
+
+// A bake's step ended with how many it baked. One that found nothing to bake reads a row or two at each write:
+// a line only when that took a while
+fn baked_so_many(work: Option<Mark>, count: Option<usize>) {
+    let Some(mut work) = work else {
+        return;
+    };
+    let count = count.unwrap_or(0);
+
+    if count == 0 && work.elapsed_ms() < 1.0 {
+        work.forget();
+        return;
+    }
+
+    work.count("count", count);
 }
 
 // SQLite's count of the commits other connections made to the file, as this one sees it; None when

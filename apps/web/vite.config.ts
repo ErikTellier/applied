@@ -1,12 +1,26 @@
 // Vite for the front: React, the @/ alias of src/, the environment of the root .env (its VITE_*
 // variables exposed to the front), and in development the API behind the same origin (every
 // path under /v1 is proxied to it).
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
 import { defaultClientConditions, defineConfig, loadEnv } from 'vite';
 
 // The root of the repository, where .env lives
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
+
+// The commit built, which a session's recording names (src/session/recorder.ts); '' without git
+function commit(): string {
+  try {
+    return execFileSync('git', ['rev-parse', 'HEAD'], {
+      cwd: ROOT,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+  } catch {
+    return '';
+  }
+}
 
 export default defineConfig(({ mode }) => {
   // Every variable, not only VITE_*: the ports are read here, never sent to the front
@@ -17,6 +31,7 @@ export default defineConfig(({ mode }) => {
   return {
     envDir: ROOT,
     plugins: [react()],
+    define: { __COMMIT__: JSON.stringify(commit()) },
     resolve: {
       alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
       // @applied/contracts read from its sources: no build of it first, a change seen at once

@@ -20,7 +20,7 @@ use serde_json::{Map, Value, json};
 use crate::changes::{apply_changes, read_brick};
 use crate::db::DbError;
 use crate::http::{
-    Answer, App, HttpError, batch_error, blocking, integer, json_body, json_response, lock,
+    Answer, App, HttpError, batch_error, blocking, integer, json_body, json_response,
 };
 use crate::play::{EVENTS, parse_link, put_link};
 use crate::prefab_links::link_changed;
@@ -30,6 +30,7 @@ use crate::prefabs::{
     switch_variant, template_json, tree_of, unmake_prefab,
 };
 use crate::thumbs::paint_bricks;
+use crate::trace::{reading, spawn_working, writing};
 
 /// parts_of
 ///
@@ -62,8 +63,8 @@ async fn write(
     work: impl FnOnce(&Connection) -> Result<Value, DbError> + Send + 'static,
 ) -> Answer {
     let writer = app.writer.clone();
-    let done = tokio::task::spawn_blocking(move || -> Result<Value, DbError> {
-        let mut connection = lock(&writer)?;
+    let done = spawn_working(move || -> Result<Value, DbError> {
+        let mut connection = writing(&writer)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let value = work(&transaction)?;
         transaction.commit()?;
@@ -86,7 +87,7 @@ async fn read(
     work: impl FnOnce(&Connection) -> Result<Option<Value>, DbError> + Send + 'static,
 ) -> Answer {
     let app = app.clone();
-    let found = blocking(move || work(&*lock(&app.reader)?))
+    let found = blocking(move || work(&*reading(&app.reader)?))
         .await?
         .ok_or_else(|| HttpError::new(404, "No such prefab."))?;
 
@@ -230,7 +231,7 @@ pub async fn picture(
     let id = integer(&id)?;
     let app = app.clone();
     let png = blocking(move || -> Result<Option<Vec<u8>>, DbError> {
-        let connection = lock(&app.reader)?;
+        let connection = reading(&app.reader)?;
         let Some(original) = original_for(&connection, id, None)? else {
             return Ok(None);
         };

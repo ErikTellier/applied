@@ -576,6 +576,11 @@ export class Selection {
     private readonly editor: SelectionEditor,
   ) {}
 
+  /** What the press under way moves, for the session recorder; undefined while it moves nothing. */
+  get gestureKind(): string | undefined {
+    return this.gesture.kind !== 'none' && this.gesture.moved ? this.gesture.kind : undefined;
+  }
+
   /** Whether a press is under way (the hover then waits). */
   get busy(): boolean {
     return this.gesture.kind !== 'none';

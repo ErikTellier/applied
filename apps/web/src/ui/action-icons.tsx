@@ -3,6 +3,14 @@
 import type { ReactElement } from 'react';
 import { Icon } from './icons.js';
 
+// A dot in a ring: the session recorded (docs/specs/session-recorder.md)
+export const RecordIcon = (): ReactElement => (
+  <Icon>
+    <circle cx="10" cy="10" r="6.5" />
+    <circle cx="10" cy="10" r="2.8" fill="currentColor" />
+  </Icon>
+);
+
 export const SelectIcon = (): ReactElement => (
   <Icon>
     <path d="M5 3l11 6-5 1.5L8.5 16z" />

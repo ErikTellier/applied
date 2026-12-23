@@ -1,0 +1,56 @@
+/* The recorder's red dot and what it says (docs/specs/session-recorder.md): over the board, out of the way of
+   its tools; fetched with the recorder alone. */
+.session-dot {
+  position: fixed;
+  top: 10px;
+  left: 50%;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid rgb(0 0 0 / 12%);
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 18%);
+  transform: translateX(-50%);
+  cursor: pointer;
+}
+
+.session-dot::before {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #d92d20;
+  content: '';
+}
+
+/* What a press does: the dot is a square, as a stop button's */
+.session-dot:hover::before,
+.session-dot:focus-visible::before {
+  border-radius: 2px;
+}
+
+.session-dot:focus-visible {
+  outline: 2px solid #d92d20;
+  outline-offset: 2px;
+}
+
+.session-said {
+  position: fixed;
+  top: 10px;
+  left: 50%;
+  z-index: 40;
+  max-width: min(640px, calc(100vw - 32px));
+  margin: 0;
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: #1f2329;
+  color: #fff;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  transform: translateX(-50%);
+}

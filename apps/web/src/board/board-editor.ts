@@ -41,6 +41,16 @@ import { keyOf, type LiveLayer } from './live-layer.js';
 import { followed, PrefabParts, touchedMask } from './prefab-parts.js';
 import type { Measure } from './text-layout.js';
 import type { Rect } from './rect.js';
+import { LAYOUT, START, probe } from '../session/probe.js';
+
+// Containers laid out as a change is made, timed for the session recorder: the frame's work, outside its draw
+function laidOut<T>(work: () => T): T {
+  probe.lap?.(START);
+  const done = work();
+  probe.lap?.(LAYOUT);
+
+  return done;
+}
 
 /**
  * EditChange
@@ -502,7 +512,7 @@ export class BoardEditor {
     }
 
     if (deleted.size === 0 && deletedArrows.size === 0) {
-      return this.layouts.expand(changes, this.layoutWorld);
+      return laidOut(() => this.layouts.expand(changes, this.layoutWorld));
     }
 
     // The arrows with an end on a brick deleted, or on an arrow deleted (docs/specs/free-anchors.md,
@@ -573,13 +583,15 @@ export class BoardEditor {
     }
 
     // The ends freed before their host goes: the server never holds an end on an arrow deleted
-    return this.layouts.expand(
-      freed.length > 0
-        ? deletedArrows.size > 0
-          ? [...freed, ...changes]
-          : [...changes, ...freed]
-        : changes,
-      this.layoutWorld,
+    return laidOut(() =>
+      this.layouts.expand(
+        freed.length > 0
+          ? deletedArrows.size > 0
+            ? [...freed, ...changes]
+            : [...changes, ...freed]
+          : changes,
+        this.layoutWorld,
+      ),
     );
   }
 
@@ -627,7 +639,7 @@ export class BoardEditor {
   }
 
   land(): EditChange[] {
-    return this.layouts.land(this.layoutWorld);
+    return laidOut(() => this.layouts.land(this.layoutWorld));
   }
 
   /**

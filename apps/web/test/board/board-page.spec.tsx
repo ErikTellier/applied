@@ -83,6 +83,7 @@ function fakeEngine(): BoardEngine {
       totalSquares: 3,
       loadedChunks: 1,
       totalChunks: 1,
+      loadedObjects: 0,
       drawnTiles: 0,
       drawCalls: 1,
       gpuBytes: 2 * 1024 * 1024,

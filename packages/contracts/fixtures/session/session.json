@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "id": "2026-12-23T09-17-40-520",
+  "started": "2026-12-23T09:17:40.520Z",
+  "app": {
+    "version": "0.4.0",
+    "commit": "2123a171dedbb482025faab5cb3c062683678b8e"
+  },
+  "place": "browser",
+  "machine": {
+    "memory": 34359738368,
+    "cores": 16,
+    "rate": 182,
+    "width": 1500,
+    "height": 900,
+    "pixel_ratio": 1,
+    "gpu": "ANGLE (AMD, AMD Radeon RX 7900 XT (0x0000744C) Direct3D11 vs_5_0 ps_5_0, D3D11)"
+  },
+  "pinned": false,
+  "cost": 17.59,
+  "journey": {
+    "name": "fixture",
+    "play": 1,
+    "run": "a1"
+  },
+  "ended": "2026-12-23T09:17:44.611Z",
+  "stopped": "person"
+}

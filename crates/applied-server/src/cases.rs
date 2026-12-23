@@ -230,7 +230,7 @@ pub fn in_case(engine: &Engine, case: &Value) -> (Sheet, HashSet<i64>) {
         }
     }
 
-    let changed = sheet.calculate().into_iter().collect();
+    let changed = crate::lines::calculate(&mut sheet).into_iter().collect();
     (sheet, changed)
 }
 
@@ -338,6 +338,7 @@ pub fn find_value(engine: &Engine, body: &Value) -> Result<Value, String> {
     let (least, most) = around(now.value, factor);
     let from = number("from").map_or(least, |from| from * factor + offset);
     let to = number("to").map_or(most, |to| to * factor + offset);
+    let step = crate::trace::mark("formulas calculate");
     let found = find(
         &engine.sheet,
         &Search {
@@ -348,6 +349,7 @@ pub fn find_value(engine: &Engine, body: &Value) -> Result<Value, String> {
             to,
         },
     )?;
+    drop(step);
     let mut sheet = engine.sheet.behind(line);
     let mut gives = |quantity: &Quantity| {
         sheet.set(Line::value(by, quantity.clone()));
