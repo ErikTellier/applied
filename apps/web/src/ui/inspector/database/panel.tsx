@@ -5,6 +5,7 @@
 import type { ReactElement } from 'react';
 import type { ShownInspector } from '../../../board/inspector-state.js';
 import type { DatabaseDesk, DeskState } from '../../../database/editing/desk.js';
+import { columnIcon, ownKind, type IconName } from '../../../database/icons.js';
 import { SelectionIcon } from '../../shell/panel-icons.js';
 import { AlignSection, ArrangeSection, LockedSection } from '../arrange-section.js';
 import { keepKeyboard } from '../controls.js';
@@ -12,6 +13,7 @@ import { PanelHead } from '../head.js';
 import type { InspectorActions } from '../shared.js';
 import { ColumnPanel } from './column.js';
 import { GroupPanel } from './group.js';
+import { Glyph } from './parts.js';
 import { RelationPanel } from './relation.js';
 import { TablePanel } from './table.js';
 import { TypePanel } from './types.js';
@@ -49,23 +51,33 @@ export function DatabasePanel({
   // The key it was selected by: saved, a block has another, and what is being written stays there
   const at = target?.key;
 
-  const head = column
-    ? { name: column.name, kind: `Column of ${table?.def.name ?? ''}` }
+  const head: { name: string; kind: string; icon?: IconName } = column
+    ? {
+        name: column.name,
+        kind: `Column of ${table?.def.name ?? ''}`,
+        icon: columnIcon(
+          column,
+          desk.linked(table?.key ?? '')?.has(column.id) === true,
+          ownKind(column.type, named),
+        ),
+      }
     : table
-      ? { name: table.def.name, kind: 'Table' }
+      ? { name: table.def.name, kind: 'Table', icon: 'table' }
       : type
-        ? { name: type.def.name, kind: type.def.kind === 'enum' ? 'Enum' : 'Named type' }
+        ? {
+            name: type.def.name,
+            kind: type.def.kind === 'enum' ? 'Enum' : 'Named type',
+            icon: type.def.kind,
+          }
         : relation
           ? {
               name: `${model.tables.get(relation.from)?.def.name ?? ''} to ${model.tables.get(relation.to)?.def.name ?? ''}`,
               kind: 'Relation',
+              icon: 'relation',
             }
           : group
-            ? { name: group.name, kind: 'Group' }
-            : {
-                name: `${String(state.several)} objects`,
-                kind: 'Selection',
-              };
+            ? { name: group.name, kind: 'Group', icon: 'group' }
+            : { name: `${String(state.several)} objects`, kind: 'Selection' };
 
   return (
     <div
@@ -78,7 +90,12 @@ export function DatabasePanel({
       }}
       onMouseDown={keepKeyboard}
     >
-      <PanelHead icon={<SelectionIcon />} {...head} onHide={onHide} />
+      <PanelHead
+        icon={head.icon ? <Glyph name={head.icon} size={12} /> : <SelectionIcon />}
+        name={head.name}
+        kind={head.kind}
+        onHide={onHide}
+      />
       {locked ? (
         <LockedSection onLock={actions.onLock} />
       ) : column && table ? (
@@ -88,9 +105,10 @@ export function DatabasePanel({
           block={table}
           column={column}
           named={named}
+          model={model}
         />
       ) : table ? (
-        <TablePanel key={at} desk={desk} block={table} />
+        <TablePanel key={at} desk={desk} block={table} model={model} named={named} />
       ) : type ? (
         <TypePanel key={at} desk={desk} block={type} named={named} />
       ) : relation ? (

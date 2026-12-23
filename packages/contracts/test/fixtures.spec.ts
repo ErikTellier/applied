@@ -286,7 +286,13 @@ describe('the shared fixtures', () => {
         level: Level;
         linked: number[];
         layout: TableLayout;
-        parts: { x: number; y: number; shown: TablePart | null; hidden: TablePart | null }[];
+        parts: {
+          x: number;
+          y: number;
+          whole: TablePart | null;
+          first: TablePart | null;
+          none: TablePart | null;
+        }[];
       }[];
       names: { word: string; at: number }[];
       renames: { word: string; at: number; before: Named[]; after: Named[]; now: string | null }[];
@@ -319,9 +325,10 @@ describe('the shared fixtures', () => {
       const got = tableLayout(tableOf(definition), level, new Set(linked));
       expect(got, definition).toEqual(layout);
 
-      for (const { x, y, shown, hidden } of parts) {
-        expect(partAt(got, x, y, true)).toEqual(shown);
-        expect(partAt(got, x, y, false)).toEqual(hidden);
+      for (const { x, y, whole, first, none } of parts) {
+        expect(partAt(got, x, y, { column: null })).toEqual(whole);
+        expect(partAt(got, x, y, { column: got.rows[0]?.column ?? null })).toEqual(first);
+        expect(partAt(got, x, y)).toEqual(none);
       }
     }
 

@@ -32,24 +32,30 @@
   opacity: 1;
 }
 
-.shell-insp-body .insp-seg button > span {
-  font-size: 11px;
-  white-space: nowrap;
-}
-
 .db-insp-item {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
+/* The lists: their lines one under the other, as wide as the panel lets them */
+.db-insp-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 .db-insp-line {
   display: flex;
-  flex: 1;
   gap: 8px;
   align-items: center;
+  box-sizing: border-box;
+  width: calc(100% + 16px);
   min-width: 0;
   height: 28px;
+  margin: 0 -8px;
   padding: 0 8px;
   border: 0;
   border-radius: 6px;
@@ -63,8 +69,88 @@
   background: #f4f5f7;
 }
 
-.db-insp-words {
+.db-insp-line svg {
+  flex: none;
+  color: #6b7280;
+}
+
+.db-insp-line.key {
+  font-weight: 600;
+}
+
+.db-insp-line.key svg {
+  color: var(--color-text);
+}
+
+.db-insp-line.own svg,
+.db-insp-line.own .db-insp-said {
+  color: #6d4aff;
+}
+
+.db-insp-line.slip svg {
+  color: #c2570c;
+}
+
+.db-insp-said {
+  max-width: 60%;
+  margin-left: auto;
+  overflow: hidden;
+  color: #6b7280;
+  font-weight: 400;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* The mark that says a line opens */
+.db-insp-words + svg {
+  margin-left: auto;
+}
+
+.db-insp-field-icon {
+  display: flex;
+  flex: none;
+  color: #6b7280;
+}
+
+.db-insp-field-icon.own {
+  color: #6d4aff;
+}
+
+.db-insp-field-icon.link {
+  color: #2563eb;
+}
+
+.db-insp-size {
+  display: flex;
+  flex: 0 0 72px;
+}
+
+.db-insp-size > * {
   flex: 1;
+}
+
+.db-insp-wide {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+}
+
+.db-insp-wide:hover {
+  background: #eceef1;
+}
+
+.db-insp-wide svg {
+  color: #4b5563;
+}
+
+.db-insp-wide:disabled {
+  opacity: 0.4;
+}
+
+.db-insp-words {
+  flex: 0 1 auto;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -81,16 +167,15 @@
   height: 22px;
   padding: 0 8px;
   overflow: hidden;
-  border: 1px solid #e3e5e8;
-  border-radius: 11px;
-  background: #fff;
+  border: 0;
+  border-radius: 6px;
+  background: #f4f5f7;
   font: inherit;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
 .db-insp-columns button[aria-pressed='true'] {
-  border-color: #2563eb;
   background: #e8effe;
   color: #2563eb;
 }

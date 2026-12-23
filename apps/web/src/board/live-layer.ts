@@ -68,6 +68,7 @@ import {
   fillFlags,
   FILL_OFFSET,
   BORDER_OFFSET,
+  GROUP_FLAG,
   LOCKED_FLAG,
   INSTANCE_BYTES,
   letteringAt,
@@ -1021,6 +1022,7 @@ export function writeLiveInstance(
         drawnStyled(fields.shape, fields.look ?? 0, parseStyle(fields.styleMore)),
       ) |
       effectFlags(fields.shape, fields.image !== NO_IMAGE, fields.styleMore) |
+      (fields.definition ? GROUP_FLAG : 0) |
       ((fields.textPx ?? 0) << 8),
   ]);
   // The look (docs/specs/shape-settings.md, more-shapes.md)

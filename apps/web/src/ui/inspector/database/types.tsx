@@ -1,15 +1,15 @@
 // The panels of an enum and of a named type (docs/specs/database-diagram.md, item 8): an enum's values,
 // each with what it means; what a named type is made of and the rule its values keep; and what both have as
-// a table does, a schema, a colour, what it is for, a state.
+// a table does, a description, a schema, a state.
 import { useState, type ReactElement } from 'react';
 import type { EnumDef, NamedTypeDef, TypeDef } from '@applied/contracts/database';
 import type { DatabaseDesk } from '../../../database/editing/desk.js';
 import type { TypeBlock } from '../../../database/model.js';
 import { changeValue, moveValue } from '../../../database/table-edits.js';
 import { IconButton, PlusIcon, Section } from '../controls.js';
-import { TypeMenu } from './column.js';
-import { Arrow, Item, PurposeSection, StateSection, TextRow } from './parts.js';
-import { BlockColour } from './table.js';
+import { PathIcon } from '../../shell/dock-icons.js';
+import { TypeRow } from './column.js';
+import { Arrow, DescriptionSection, Item, None, StateRow, TextRow } from './parts.js';
 
 /** The panel of an enum or a named type selected; named: the page's, that one may be made of. */
 export function TypePanel({
@@ -25,17 +25,17 @@ export function TypePanel({
 
   return (
     <>
-      <PurposeSection
-        value={def.purpose}
-        set={(purpose) => {
-          desk.setNamed(key, { purpose });
-        }}
-      />
       {def.kind === 'enum' ? (
         <Values desk={desk} block={key} def={def} />
       ) : (
         <Made desk={desk} block={key} def={def} named={named.filter((one) => one !== def)} />
       )}
+      <DescriptionSection
+        value={def.purpose}
+        set={(purpose) => {
+          desk.setNamed(key, { purpose });
+        }}
+      />
       <Section title={def.kind === 'enum' ? 'Enum' : 'Named type'}>
         <TextRow
           label="Schema"
@@ -45,14 +45,13 @@ export function TypePanel({
             desk.setNamed(key, { schema });
           }}
         />
-        <BlockColour desk={desk} block={block} />
+        <StateRow
+          value={def.state}
+          set={(state) => {
+            desk.setNamed(key, { state });
+          }}
+        />
       </Section>
-      <StateSection
-        value={def.state}
-        set={(state) => {
-          desk.setNamed(key, { state });
-        }}
-      />
     </>
   );
 }
@@ -84,11 +83,18 @@ function Values({
         />
       }
     >
+      {def.values.length === 0 && !adding && <None />}
       {def.values.map(({ name, purpose }, at) => (
         <Item
           key={name}
           name={`value ${name}`}
-          face={<span className="db-insp-words">{name}</span>}
+          icon={<PathIcon d="M12 12h.01" size={14} width={5} />}
+          face={
+            <>
+              <span className="db-insp-words">{name}</span>
+              {purpose !== '' && <span className="db-insp-said">{purpose}</span>}
+            </>
+          }
           remove={() => {
             set((now) => changeValue(now, at, null));
           }}
@@ -121,9 +127,10 @@ function Values({
             }}
           />
           <TextRow
-            label="Means"
+            label="Description"
+            of={`value ${name}`}
             value={purpose}
-            hint="Not said yet"
+            hint="None"
             set={(said) => {
               set((now) => changeValue(now, at, { purpose: said }));
             }}
@@ -163,22 +170,7 @@ function Made({
 
   return (
     <Section title="Made of">
-      <TypeMenu
-        label="Type"
-        value={def.type}
-        named={named}
-        set={(type) => {
-          set({ type });
-        }}
-      />
-      <TextRow
-        label="Length"
-        value={def.size}
-        hint="None"
-        set={(size) => {
-          set({ size });
-        }}
-      />
+      <TypeRow type={def.type} size={def.size} named={named} set={set} />
       <TextRow
         label="Rule"
         value={def.check}

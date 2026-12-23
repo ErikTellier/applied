@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 use applied_contracts::change::BrickFields;
 use applied_contracts::database::named_at;
-use applied_contracts::database_layout::TableSize;
+use applied_contracts::database_layout::{HEADER, TableSize};
 use applied_contracts::layout::LayoutBox;
 
 use super::super::Region;
@@ -376,7 +376,7 @@ fn ties(model: &Model, sizes: &[TableSize], going: &[(At, usize)]) -> Vec<Tie> {
                     from,
                     from_y: down(table, column.id),
                     to,
-                    to_y: 16.0,
+                    to_y: f64::from(HEADER),
                     weight: TYPED,
                 });
             }

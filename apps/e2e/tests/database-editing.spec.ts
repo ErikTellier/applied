@@ -122,7 +122,8 @@ async function placeOf(
   const x = frame.x + frame.width / 2 + (table.x - centerX) * scale;
   const y = frame.y + frame.height / 2 + (table.y - centerY) * scale;
   const rows = (defOf(table).columns ?? []).length;
-  const first = table.height - rows * 28;
+  // Under its last row, the card's edge
+  const first = table.height - 5 - rows * 26;
 
   return {
     x,
@@ -131,7 +132,7 @@ async function placeOf(
     // From the left side, or from the right one when negative
     row: (at, dx) => [
       x + (dx < 0 ? table.width + dx : dx) * scale,
-      y + (first + at * 28 + 14) * scale,
+      y + (first + at * 26 + 13) * scale,
     ],
   };
 }
@@ -197,8 +198,8 @@ test('writes a text where it is read, at every zoom', async ({ page }) => {
     await expect(field).toBeFocused();
     const box = await field.boundingBox();
     // The text starts where the row's does, its middle on the row's
-    expect(Math.abs((box?.x ?? 0) + 5 * table.scale - table.row(1, 32)[0])).toBeLessThan(1.5);
-    expect(Math.abs((box?.y ?? 0) + (box?.height ?? 0) / 2 - table.row(1, 32)[1])).toBeLessThan(
+    expect(Math.abs((box?.x ?? 0) + 5 * table.scale - table.row(1, 33)[0])).toBeLessThan(1.5);
+    expect(Math.abs((box?.y ?? 0) + (box?.height ?? 0) / 2 - table.row(1, 33)[1])).toBeLessThan(
       1.5,
     );
     await page.keyboard.type(`at_${String(percent)}`);
@@ -258,7 +259,7 @@ test('changes, moves, adds and deletes columns, a step each', async ({ page }) =
 
   // The "+" at its foot
   table = await placeOf(page, id, 'customers');
-  await page.mouse.click(table.x + 118, table.row(2, 0)[1] + 14);
+  await page.mouse.click(table.x + 116, table.row(2, 0)[1] + 18);
   await expect(page.getByRole('textbox', { name: 'Column name' })).toBeFocused();
   await page.keyboard.type('phone');
   await page.keyboard.press('Enter');
@@ -297,20 +298,28 @@ test('the inspector and the layers say the rest of it', async ({ page }) => {
   const tickets = await placeOf(page, id, 'tickets');
   await page.locator('canvas').focus();
   await page.keyboard.press('r');
+  // Its settings stand above the dock, for what is drawn next
+  await expect(page.getByRole('button', { name: 'Many to one' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await page.getByRole('button', { name: 'One to one' }).click();
   await drag(page, [tickets.x + 100, tickets.y + 15], [seats.x + 100, seats.y + 15]);
   await expect.poll(async () => (await relations(id))[0]?.pairs.length).toBe(2);
+  expect((await relations(id))[0]).toMatchObject({ fromEnd: 'one', toEnd: 'one' });
+  await expect(page.getByRole('button', { name: 'Not enforced' })).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'tickets to seats' })).toBeVisible();
   await page.getByRole('button', { name: /^On delete/u }).click();
   await page.getByRole('menuitemradio', { name: 'Deletes these rows too' }).click();
   await expect.poll(async () => (await relations(id))[0]?.onDelete).toBe('cascade');
-  await page.getByRole('switch', { name: 'Not enforced' }).click();
+  await page.getByRole('switch', { name: 'Enforced' }).click();
   await expect.poll(async () => (await relations(id))[0]?.unenforced).toBe(true);
 
   // A table: what the whiteboard says of a shape is not there
   await page.mouse.click(tickets.x + 100, tickets.y + 15);
   await expect(page.getByRole('heading', { name: 'tickets' })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Fill' })).toHaveCount(0);
-  const purpose = page.getByRole('textbox', { name: 'What it is for' });
+  const purpose = page.getByRole('textbox', { name: 'Description', exact: true });
   await purpose.fill('One seat, one evening');
   await purpose.press('Enter');
   await page.getByRole('button', { name: 'Add an index' }).click();

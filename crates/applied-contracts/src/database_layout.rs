@@ -1,5 +1,5 @@
 // The size of a database page's blocks from their definitions (docs/specs/database-diagram.md): a
-// table's height follows its rows and its width its widest one, an enum's its values. The server
+// name over a card, whose height follows its rows and whose width its widest one. The server
 // needs the size, to make and change tables for an agent, and the height of each column's middle, to
 // put a relation's ends there; the front, which draws and points, needs every part's box too
 // (packages/contracts/src/board.database-layout.ts). The same fixtures hold both to the same numbers
@@ -11,32 +11,35 @@
 use crate::arrow::{SIDE_E, SIDE_W};
 use crate::database::{Column, Level, State, Table, TypeDef, TypeWhat};
 
-/// The parts' heights, the least and the most width, in board units, from the approved drawing.
-pub const HEADER: u32 = 34;
-pub const PURPOSE: u32 = 26;
-pub const ROW: u32 = 28;
-pub const MORE: u32 = 26;
-pub const MIN_WIDTH: u32 = 236;
-pub const MAX_WIDTH: u32 = 520;
-pub const ENUM_HEADER: u32 = 32;
-pub const ENUM_ROW: u32 = 26;
-pub const ENUM_MIN_WIDTH: u32 = 190;
+/// The parts' heights, the least and the most width, in board units, from the approved drawing (step
+/// DB6). A block is its name, HEADER high, then its card: EDGE of line and room, its rows, EDGE again. A
+/// block with no row to show is a card alone, BARE high, with its name in it.
+pub const HEADER: u32 = 22;
+const EDGE: u32 = 5;
+const ROW: u32 = 26;
+const BARE: u32 = 30;
+const MIN_WIDTH: u32 = 232;
+const BARE_MIN_WIDTH: u32 = 140;
+const MAX_WIDTH: u32 = 520;
 
-// The room at a row's sides, between its icon and its name, between its name and its type; the icons;
-// a mark's pill and the room before it
-const PAD: u32 = 10;
+// The letters' sizes: a name or a schema; a type, a mark, a state's word
+const NAME_SIZE: u32 = 12;
+const NOTE_SIZE: u32 = 11;
+
+// The icons and the "held once" mark; the room at a row's sides, its card's line included; between
+// its icon and its name; between its name and its type; between its type and its marks, the "may be
+// empty" one being a letter; between a name's icon and the name
+const ICON: u32 = 14;
+const ONCE: u32 = 12;
+const PAD: u32 = 11;
 const GAP: u32 = 8;
 const APART: u32 = 16;
-const HEADER_ICON: u32 = 15;
-const ROW_ICON: u32 = 14;
-const PILL: u32 = 16;
-const PILL_GAP: u32 = 4;
-const PILL_PAD: u32 = 6;
+const MARK_GAP: u32 = 5;
+const EMPTY: u32 = 6;
+const NAME_GAP: u32 = 5;
 const MAX_TYPE: u32 = 240;
-// The schema before a name: its letters' size, the most room it takes, and that after it
-const SCHEMA_SIZE: u32 = 11;
+// The most room a schema takes before a name
 const MAX_SCHEMA: u32 = 160;
-const SCHEMA_GAP: u32 = 2;
 
 // What a letter past the tables takes, in thousandths of the size: one of an alphabet, one of the
 // scripts written in squares
@@ -116,18 +119,18 @@ pub struct TableSize {
     pub width: u32,
     pub height: u32,
     pub shown: Vec<u32>,
-    first_row: u32,
 }
 
 impl TableSize {
     /// middle_of
     ///
     /// Args:    column: one of the table's
-    /// Returns: how far down the block its row's middle is; the header's for a column not shown
+    /// Returns: how far down the block its row's middle is; its card's for a column not shown
     pub fn middle_of(&self, column: u32) -> f64 {
         match self.shown.iter().position(|id| *id == column) {
-            Some(at) => f64::from(self.first_row + at as u32 * ROW + ROW / 2),
-            None => f64::from(HEADER) / 2.0,
+            Some(at) => f64::from(HEADER + EDGE + at as u32 * ROW + ROW / 2),
+            None if self.shown.is_empty() => f64::from(self.height) / 2.0,
+            None => f64::from(HEADER + self.height) / 2.0,
         }
     }
 }
@@ -148,43 +151,26 @@ pub fn table_size(table: &Table, level: Level, linked: &[u32]) -> TableSize {
             Level::Names => false,
         })
         .collect();
-    let pill = if table.state == State::Planned {
-        GAP + PILL_PAD * 2 + text_width("Planned", 11, true)
-    } else {
-        0
-    };
-    let header = PAD * 2
-        + HEADER_ICON
-        + GAP
-        + schema_room(&table.schema)
-        + text_width(&table.name, 14, true)
-        + pill;
-    let widest = shown
+    let rows: Vec<u32> = shown
         .iter()
         .map(|column| {
-            let marks = u32::from(column.empty) + u32::from(column.unique);
-
             PAD * 2
-                + ROW_ICON
+                + ICON
                 + GAP
-                + text_width(&column.name, 13, column.key)
+                + text_width(&column.name, NAME_SIZE, column.key)
                 + APART
-                + text_width(&type_label(&column.kind, &column.size), 12, false).min(MAX_TYPE)
-                + marks * (PILL_GAP + PILL)
+                + text_width(&type_label(&column.kind, &column.size), NOTE_SIZE, false)
+                    .min(MAX_TYPE)
+                + if column.empty { MARK_GAP + EMPTY } else { 0 }
+                + if column.unique { MARK_GAP + ONCE } else { 0 }
         })
-        .fold(header, u32::max);
-    let first_row = HEADER + if level == Level::All { PURPOSE } else { 0 };
-    let more = if level == Level::Keys && shown.len() < table.columns.len() {
-        MORE
-    } else {
-        0
-    };
+        .collect();
+    let (width, height) = block_size(&table.schema, &table.name, table.state, &rows);
 
     TableSize {
-        width: widest.clamp(MIN_WIDTH, MAX_WIDTH),
-        height: first_row + shown.len() as u32 * ROW + more,
+        width,
+        height,
         shown: shown.iter().map(|column| column.id).collect(),
-        first_row,
     }
 }
 
@@ -194,33 +180,50 @@ pub fn table_size(table: &Table, level: Level, linked: &[u32]) -> TableSize {
 ///          alone
 /// Returns: its block's width and height
 pub fn type_size(def: &TypeDef, level: Level) -> (u32, u32) {
-    // An enum's values; a named type's own type, then the first line of the check it keeps
-    let rows: Vec<String> = match &def.what {
+    let room = |text: &str| PAD * 2 + ICON + GAP + text_width(text, NAME_SIZE, false);
+    // An enum's values; a named type's own type, with the first line of the check it keeps
+    let rows: Vec<u32> = match &def.what {
         _ if level != Level::All => Vec::new(),
-        TypeWhat::Enum(values) => values.iter().map(|value| value.name.clone()).collect(),
-        TypeWhat::Named { kind, size, check } => std::iter::once(type_label(kind, size))
-            .chain((!check.is_empty()).then(|| check.split('\n').next().unwrap_or("").to_owned()))
-            .collect(),
-    };
-    let header =
-        PAD * 2 + HEADER_ICON + GAP + schema_room(&def.schema) + text_width(&def.name, 13, true);
-    let widest = rows
-        .iter()
-        .map(|row| PAD * 2 + text_width(row, 13, false))
-        .fold(header, u32::max);
+        TypeWhat::Enum(values) => values.iter().map(|value| room(&value.name)).collect(),
+        TypeWhat::Named { kind, size, check } => {
+            let note = check.split('\n').next().unwrap_or("");
+            let said = if note.is_empty() {
+                0
+            } else {
+                APART + text_width(note, NOTE_SIZE, false)
+            };
 
-    (
-        widest.clamp(ENUM_MIN_WIDTH, MAX_WIDTH),
-        ENUM_HEADER + rows.len() as u32 * ENUM_ROW,
-    )
+            vec![room(&type_label(kind, size)) + said]
+        }
+    };
+
+    block_size(&def.schema, &def.name, def.state, &rows)
 }
 
-// The room a schema takes before the name, in a smaller size, the space between them included
-fn schema_room(schema: &str) -> u32 {
-    if schema.is_empty() {
+// A block's size from the width each of its rows wants: its name over its card, or in it when there is
+// no row. A medium name is counted as a semi-bold one, a little wider
+fn block_size(schema: &str, name: &str, state: State, rows: &[u32]) -> (u32, u32) {
+    let schema = if schema.is_empty() {
         0
     } else {
-        text_width(&format!("{schema}."), SCHEMA_SIZE, false).min(MAX_SCHEMA) + SCHEMA_GAP
+        text_width(&format!("{schema}."), NAME_SIZE, false).min(MAX_SCHEMA)
+    };
+    let word = match state {
+        State::InPlace => 0,
+        State::Planned => GAP + text_width("Planned", NOTE_SIZE, false),
+        State::Remove => GAP + text_width("To remove", NOTE_SIZE, false),
+    };
+    let header = ICON + NAME_GAP + schema + text_width(name, NAME_SIZE, true) + word;
+
+    if rows.is_empty() {
+        ((header + PAD * 2).clamp(BARE_MIN_WIDTH, MAX_WIDTH), BARE)
+    } else {
+        (
+            rows.iter()
+                .fold(header, |widest, row| widest.max(*row))
+                .clamp(MIN_WIDTH, MAX_WIDTH),
+            HEADER + EDGE * 2 + rows.len() as u32 * ROW,
+        )
     }
 }
 

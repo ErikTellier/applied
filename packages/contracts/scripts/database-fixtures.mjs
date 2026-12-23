@@ -275,17 +275,22 @@ const layouts = [
   [far, 'names', []],
   [{ ...orders, level: null }, 'all', [2]],
   [{ ...orders, level: 'names' }, 'all', [2]],
+  [{ ...customers, schema: 'shop', state: 'remove' }, 'all', []],
 ].map(([definition, level, linked]) => {
   const layout = tableLayout(definition, level, new Set(linked));
-  // What is under a few points, the handles shown then not
+  // What is under a few points, with the handles of the whole table, then with its first column's, then
+  // with none
+  const first = layout.rows[0]?.column ?? null;
   const points = [
-    [0, 2],
+    [2, 2],
     [40, 10],
-    [20, 40],
-    [30, 80],
+    [18, 40],
+    [40, 66],
     [layout.width - 14, 66],
-    [layout.width + 3, 74],
+    [layout.width + 3, 40],
+    [layout.width - 3, layout.card.y + layout.card.height / 2],
     [layout.width / 2, layout.height + 4],
+    [layout.width / 2, layout.height - 2],
   ];
 
   return {
@@ -296,8 +301,9 @@ const layouts = [
     parts: points.map(([x, y]) => ({
       x,
       y,
-      shown: partAt(layout, x, y, true),
-      hidden: partAt(layout, x, y, false),
+      whole: partAt(layout, x, y, { column: null }),
+      first: partAt(layout, x, y, { column: first }),
+      none: partAt(layout, x, y),
     })),
   };
 });
@@ -345,7 +351,7 @@ export const DATABASE_CASES = [
       };
     }),
     layouts,
-    types: [status, amount, { ...amount, check: '' }].flatMap((def) =>
+    types: [status, { ...status, values: [] }, amount, { ...amount, check: '' }].flatMap((def) =>
       ['all', 'keys', 'names'].map((level) => ({
         definition: writeDefinition(def),
         level,

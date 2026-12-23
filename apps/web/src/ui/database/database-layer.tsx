@@ -1,6 +1,6 @@
 // What the hand does on a database page, over the board (docs/specs/database-diagram.md, items 5 to 7 and
 // 11): the text being written, exactly where it is read, with the types proposed; the column being added;
-// the column selected; the row that follows the pointer and the line that says where it lands; the
+// the row that follows the pointer and the line that says where it lands; the
 // relation to come and the column it would make. HTML over the canvas, placed again at each frame while
 // there is any of it; with none, no frame is asked for. What each does is the desk's (database/editing/).
 import {
@@ -14,12 +14,23 @@ import {
   type ReactNode,
 } from 'react';
 import type { ColumnDef } from '@applied/contracts/database';
-import { ROW, textWidth, typeLabel, type Box } from '@applied/contracts/database-layout';
+import {
+  BARE,
+  EDGE,
+  HEADER,
+  ROW,
+  textWidth,
+  typeLabel,
+  type Box,
+} from '@applied/contracts/database-layout';
 import { boardToScreen, type Point } from '../../board/camera.js';
 import type { DatabaseDesk, DeskState, Drag } from '../../database/editing/desk.js';
 import type { Face, Field, Way } from '../../database/editing/fields.js';
 import { splitType, typesOffered, type TypeChoice } from '../../database/editing/types-offered.js';
+import { ICONS, kindIcon } from '../../database/icons.js';
 import { layoutOf } from '../../database/model.js';
+import { PathIcon } from '../shell/dock-icons.js';
+import { RelationBar } from './relation-bar.js';
 import './database-layer.css';
 
 // What stands around a field's text: its border and its padding, so that the text stays where it is read
@@ -27,8 +38,9 @@ const AROUND = 5;
 // The least width of a type being typed, from the drawing, and of what starts empty
 const TYPE_MIN = 62;
 const EMPTY_MIN = 90;
-// The room kept under the list of types, in pixels
+// The room kept around the list of types, in pixels, and under it, where the dock is
 const EDGE_PX = 8;
+const DOCK_PX = 74;
 
 /**
  * DatabaseLayer
@@ -38,30 +50,26 @@ const EDGE_PX = 8;
  */
 export function DatabaseLayer({ desk }: { desk: DatabaseDesk }): ReactElement | null {
   const state = useSyncExternalStore(desk.subscribe, desk.get);
-  const { target, column, field, drag } = state;
-  const lit = target?.kind === 'table' && column !== undefined ? target.key : undefined;
+  const { field, drag, relating } = state;
+  const bar = relating && <RelationBar desk={desk} relating={relating} />;
 
-  if (lit === undefined && !field && !drag) {
-    return null;
+  if (!field && !drag) {
+    return bar ?? null;
   }
 
-  const row = lit !== undefined && column !== undefined ? rowOf(desk, state, lit, column) : null;
-
   return (
-    <div className={desk.dark ? 'db-layer dark' : 'db-layer'}>
-      {row && lit !== undefined && (
-        <OverBlock desk={desk} block={lit}>
-          <div className="db-selected" style={boxStyle(row)} />
-        </OverBlock>
-      )}
-      {field && 'column' in field && field.column === null && (
-        <NewRow desk={desk} field={field} state={state} />
-      )}
-      {field?.of === 'value' && <NewValue desk={desk} field={field} />}
-      {field && <FieldOver key={openedAs(field)} desk={desk} field={field} state={state} />}
-      {drag?.kind === 'column' && <MovedColumn desk={desk} drag={drag} state={state} />}
-      {drag?.kind === 'relation' && <ComingRelation desk={desk} drag={drag} state={state} />}
-    </div>
+    <>
+      {bar}
+      <div className="db-layer">
+        {field && 'column' in field && field.column === null && (
+          <NewRow desk={desk} field={field} state={state} />
+        )}
+        {field?.of === 'value' && <NewValue desk={desk} field={field} />}
+        {field && <FieldOver key={openedAs(field)} desk={desk} field={field} state={state} />}
+        {drag?.kind === 'column' && <MovedColumn desk={desk} drag={drag} state={state} />}
+        {drag?.kind === 'relation' && <ComingRelation desk={desk} drag={drag} state={state} />}
+      </div>
+    </>
   );
 }
 
@@ -172,17 +180,16 @@ function NewRow({
     column: null,
   });
 
-  return block ? (
+  const face = desk.face(field);
+
+  return block && face ? (
     <OverBlock desk={desk} block={field.key}>
-      <div
-        className="db-new-row"
-        style={boxStyle({ x: 0, y: block.height, width: block.width, height: ROW })}
-      />
+      <NewCard top={face.box.y} width={block.width} block={block.height} />
       {other && <Written face={other} />}
       {field.of === 'column' && state.row.type === '' && (
         <span
           className="db-hint"
-          style={{ top: block.height, height: ROW, right: -block.width + 10 }}
+          style={{ top: face.box.y, height: ROW, right: -block.width + 11 }}
         >
           type
         </span>
@@ -191,14 +198,30 @@ function NewRow({
   ) : null;
 }
 
+// The card made one row longer: over its last line, or under a card without a row yet
+const NewCard = ({
+  top,
+  width,
+  block,
+}: {
+  top: number;
+  width: number;
+  block: number;
+}): ReactElement => (
+  <div
+    className={top < block ? 'db-new-row' : 'db-new-row alone'}
+    style={boxStyle({ x: 0, y: top, width, height: ROW + EDGE })}
+  />
+);
+
 // The same for an enum: the value being added, under the last; nothing for one it has
 function NewValue({ desk, field }: { desk: DatabaseDesk; field: Field }): ReactElement | null {
   const block = desk.block(field.key);
   const face = desk.face(field);
 
-  return block && face && face.box.y >= block.height ? (
+  return block && face && face.box.y >= block.height - EDGE ? (
     <OverBlock desk={desk} block={field.key}>
-      <div className="db-new-row" style={boxStyle({ ...face.box, x: 0, width: block.width })} />
+      <NewCard top={face.box.y} width={block.width} block={block.height} />
     </OverBlock>
   ) : null;
 }
@@ -208,7 +231,7 @@ function Written({ face }: { face: Face }): ReactElement {
   return (
     <span
       className={face.right ? 'db-written right' : 'db-written'}
-      style={{ ...boxStyle(face.box), fontSize: face.size, fontWeight: face.bold ? 600 : 400 }}
+      style={{ ...boxStyle(face.box), fontSize: face.size, fontWeight: face.weight }}
     >
       {face.text}
     </span>
@@ -218,7 +241,6 @@ function Written({ face }: { face: Face }): ReactElement {
 const NAMES: Record<Field['of'], string> = {
   name: 'Name',
   schema: 'Schema',
-  purpose: 'What it is for',
   column: 'Column name',
   type: 'Column type',
   value: 'Value',
@@ -324,7 +346,9 @@ function FieldOver({
     event.stopPropagation();
   };
 
-  const { box, size, bold, right, lines } = face;
+  const { box, size, weight, right, lines } = face;
+  // The widths are known in two weights: the semi-bold's is enough for the medium
+  const bold = weight > 400;
   const line = Math.round(size * 1.3);
   const height = lines ? line + 2 * AROUND - 4 : Math.min(box.height - 2, line + 2 * AROUND - 2);
   const width =
@@ -344,7 +368,7 @@ function FieldOver({
     width,
     height,
     fontSize: size,
-    fontWeight: bold ? 600 : 400,
+    fontWeight: weight,
     lineHeight: `${String(line)}px`,
     // Several lines start at the top: the first is where the one line drawn is
     ...(lines ? { paddingTop: AROUND - 3.5, paddingBottom: AROUND - 3.5 } : {}),
@@ -354,7 +378,7 @@ function FieldOver({
     ref: element,
     className: 'db-field',
     'aria-label': NAMES[field.of],
-    spellCheck: field.of === 'purpose',
+    spellCheck: false,
     autoComplete: 'off',
     value: text,
     style,
@@ -443,14 +467,14 @@ function TypeList({
       list,
       {
         x: Math.max(EDGE_PX, right ? corner.x - list.offsetWidth : corner.x),
-        y: under + high + EDGE_PX > viewport.height && over >= EDGE_PX ? over : under,
+        y: under + high + DOCK_PX > viewport.height && over >= EDGE_PX ? over : under,
       },
       1,
     );
   });
 
   useLayoutEffect(() => {
-    const at = element.current?.children[taken];
+    const at = element.current?.querySelector(`#db-type-${String(taken)}`);
 
     if (at instanceof HTMLElement && element.current) {
       const list = element.current;
@@ -469,7 +493,9 @@ function TypeList({
           id={`db-type-${String(at)}`}
           role="option"
           aria-selected={at === taken}
-          className={choice.from === 'page' ? 'db-type own' : 'db-type'}
+          className={`db-type${choice.from === 'page' ? ' own' : ''}${
+            choice.from === 'page' && at > 0 && choices[at - 1]?.from !== 'page' ? ' apart' : ''
+          }`}
           onPointerDown={(event) => {
             // The keyboard stays in the field, which this press leaves by its choice
             event.preventDefault();
@@ -479,6 +505,7 @@ function TypeList({
             event.preventDefault();
           }}
         >
+          <PathIcon d={ICONS[kindIcon(choice.word, choice.own)]} size={14} />
           <span>{choice.word}</span>
           <span className="db-type-note">{choice.note}</span>
         </div>
@@ -512,7 +539,7 @@ function MovedColumn({
         <Row
           column={column}
           className="db-moved"
-          box={{ x: 12, y: drag.y - ROW / 2, width: block.width, height: ROW }}
+          box={{ x: 8, y: drag.y - ROW / 2, width: block.width, height: ROW }}
         />
       </OverBlock>
     )) ??
@@ -537,6 +564,12 @@ function Row({
     </div>
   );
 }
+
+// A block's card: where it starts under the name, nowhere for a name alone, and its middle
+const cardOf = ({ height }: { height: number }): { top: number; middle: number } => {
+  const top = height > BARE ? HEADER : 0;
+  return { top, middle: (top + height) / 2 };
+};
 
 // A relation on its way: its line, the table it goes to, and the columns it would make
 function ComingRelation({
@@ -565,7 +598,7 @@ function ComingRelation({
     const { view, viewport } = desk;
     const start = boardToScreen(view, viewport, {
       x: side === 'left' ? block.x : block.x + block.width,
-      y: block.y + (row ? row.y + row.height / 2 : 17),
+      y: block.y + (row ? row.y + row.height / 2 : cardOf(block).middle),
     });
     const end = boardToScreen(view, viewport, at);
     const middle = (start.x + end.x) / 2;
@@ -579,7 +612,15 @@ function ComingRelation({
     <>
       {over && (
         <OverBlock desk={desk} block={over.key}>
-          <div className="db-target" style={{ width: over.width, height: over.height }} />
+          <div
+            className="db-target"
+            style={boxStyle({
+              x: 0,
+              y: cardOf(over).top,
+              width: over.width,
+              height: over.height - cardOf(over).top,
+            })}
+          />
         </OverBlock>
       )}
       {adding && (
@@ -588,8 +629,13 @@ function ComingRelation({
             <Row
               key={column.id}
               column={column}
-              className="db-coming"
-              box={{ x: 0, y: adding.height + i * ROW, width: adding.width, height: ROW }}
+              className={i === adds.length - 1 ? 'db-coming last' : 'db-coming'}
+              box={{
+                x: 0,
+                y: adding.height - (cardOf(adding).top > 0 ? EDGE : 0) + i * ROW,
+                width: adding.width,
+                height: ROW + (i === adds.length - 1 ? EDGE : 0),
+              }}
             />
           ))}
         </OverBlock>

@@ -17,6 +17,7 @@ import { DatabaseDraft } from './draft.js';
 import { Lanes } from './lanes.js';
 import { linkedColumns, type DatabaseModel } from './model.js';
 import { placeOfMark, slipsOf, type Slips } from './slips.js';
+import type { Shown } from './states.js';
 import { DatabaseView } from './view.js';
 
 // How long after a failure the page is asked for again
@@ -104,26 +105,7 @@ export class BoardDatabase {
       model: () => this.model,
       stable: (key) => this.store.stable(key),
       linked: () => this.linked(),
-      setLevel: host.setLevel,
-      setTablesLevel: (keys, level) => {
-        void this.edit((draft) => {
-          for (const key of keys) {
-            const def = this.model.tables.get(key)?.def;
-
-            if (def) {
-              draft.setTable(key, { ...def, level });
-            }
-          }
-
-          return true;
-        });
-      },
-      marks: () => this.marks,
       slips: () => this.slips(),
-      go: (mark) => {
-        this.goTo(mark);
-      },
-      arrange: () => this.arrange(),
     });
   }
 
@@ -227,8 +209,31 @@ export class BoardDatabase {
     return this.slipsFor.by;
   }
 
-  // The view moved to a mark, what it is on selected
-  private goTo(mark: PageMark): void {
+  /** The page's level of detail set, as one step. */
+  setLevel(level: Level): void {
+    this.host.setLevel(level);
+  }
+
+  /** What is of one state shown alone, the rest left faint; undefined for the whole page. */
+  showOnly(state: Shown | undefined): void {
+    this.view.showOnly(state);
+    this.tell();
+  }
+
+  /** What a mark is on, as its line says it: `orders`, `orders.site_id`; '' once it is gone. */
+  nameOfMark(mark: PageMark): string {
+    const { tables, relations } = this.model;
+    const place = placeOfMark(mark, this.model, this.arrowId);
+    const relation = place && relations.get(place.key);
+    const table = place && tables.get(relation?.from ?? place.key)?.def;
+    const column = relation?.def.pairs[0]?.[0] ?? place?.column;
+    const name = table?.columns.find(({ id }) => id === column)?.name;
+
+    return table ? table.name + (name === undefined ? '' : `.${name}`) : '';
+  }
+
+  /** The view moved to a mark, what it is on selected. */
+  goTo(mark: PageMark): void {
     const { model } = this;
     const place = placeOfMark(mark, model, this.arrowId);
     const relation = place && model.relations.get(place.key);

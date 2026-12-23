@@ -4,23 +4,26 @@
 // text is drawn in (@applied/contracts/database-layout), so the two never disagree.
 import type { Level, TableDef, TypeDef } from '@applied/contracts/database';
 import {
-  ENUM_ROW,
+  EDGE,
+  HEADER,
+  NAME_SIZE,
+  NOTE_SIZE,
   partAt,
   ROW,
-  SCHEMA_SIZE,
+  textWidth,
   typeLabel,
   typeLayout,
   type Box,
   type TableLayout,
 } from '@applied/contracts/database-layout';
 import { layoutOf } from '../model.js';
-import { headGrown, lineGrown, rowsGrown, valueGrown } from '../table-paint.js';
+import { nameLine, rowsGrown, valueGrown } from '../table-paint.js';
 
-/** A text of a block: its name, its schema, what it is for; a column's name or its type, `column` null
+/** A text of a block: its name, its schema; a column's name or its type, `column` null
  * for the one being added; an enum's value, by its place, their count for a new one; what a named type
  * is made of, and the rule it keeps. */
 export type Field =
-  | { of: 'name' | 'schema' | 'purpose' | 'base' | 'check'; key: string }
+  | { of: 'name' | 'schema' | 'base' | 'check'; key: string }
   | { of: 'column' | 'type'; key: string; column: number | null }
   | { of: 'value'; key: string; at: number };
 
@@ -29,26 +32,27 @@ export type Field =
 export type Way = 'enter' | 'tab' | 'back' | 'up' | 'down';
 
 /** Where a field opens and how its text is drawn there: its box from the block's corner, its size in
- * board units, whether it is semi-bold, ends at its box's right side, or takes several lines. */
+ * board units, its letters' weight, whether it ends at its box's right side, or takes several lines. */
 export interface Face {
   box: Box;
   size: number;
-  bold: boolean;
+  weight: 400 | 500 | 600;
   right: boolean;
   lines: boolean;
   text: string;
 }
 
 // The room at a row's sides, before an enum's value and after a type
-const PAD = 10;
-// Where a column's name starts in a table without any row to read it from
-const NAME_AT = 32;
+const PAD = 11;
+// Where a row's text starts, after its icon, and the room between two
+const NAME_AT = 33;
+const APART = 12;
 
 const face = (box: Box, size: number, text: string, more: Partial<Face> = {}): Face => ({
   box,
   size,
   text,
-  bold: false,
+  weight: 400,
   right: false,
   lines: false,
   ...more,
@@ -70,27 +74,36 @@ export function faceOf(
 ): Face | undefined {
   if (def.kind !== 'table') {
     const layout = typeLayout(def, level);
+    // The one to come after the last, or under a card with no row yet
     const lineAt = (at: number): Box => ({
-      x: PAD,
-      y: layout.header.height + at * ENUM_ROW,
-      width: layout.width - 2 * PAD,
-      height: ENUM_ROW,
+      x: NAME_AT,
+      y: layout.rows.length === 0 ? layout.height : HEADER + EDGE + at * ROW,
+      width: layout.width - NAME_AT - PAD,
+      height: ROW,
     });
 
     switch (field.of) {
       case 'name':
-        return face(layout.name, 13, def.name, { bold: true });
+        return face(layout.name, NAME_SIZE, def.name, { weight: 500 });
       case 'schema':
-        return layout.schema ? face(layout.schema, SCHEMA_SIZE, def.schema) : undefined;
+        return layout.schema ? face(layout.schema, NAME_SIZE, def.schema) : undefined;
       case 'value':
         return def.kind === 'enum'
-          ? face(lineAt(field.at), 13, def.values[field.at]?.name ?? '')
+          ? face(lineAt(field.at), NAME_SIZE, def.values[field.at]?.name ?? '')
           : undefined;
       case 'base':
-        return def.kind === 'type' ? face(lineAt(0), 13, typeLabel(def)) : undefined;
-      case 'check':
-        return def.kind === 'type' ? face(lineAt(1), 13, def.check, { lines: true }) : undefined;
-      case 'purpose':
+        return def.kind === 'type' ? face(lineAt(0), NAME_SIZE, typeLabel(def)) : undefined;
+      case 'check': {
+        if (def.kind !== 'type') {
+          return undefined;
+        }
+
+        // In what the type leaves of the line, from where it is read
+        const line = lineAt(0);
+        const x = Math.min(checkAt(def), line.x + line.width - CHECK_MIN);
+        const box = { ...line, x, width: line.x + line.width - x };
+        return face(box, NOTE_SIZE, def.check, { lines: true });
+      }
       case 'column':
       case 'type':
         return undefined;
@@ -101,20 +114,18 @@ export function faceOf(
 
   switch (field.of) {
     case 'name':
-      return face(layout.name, 14, def.name, { bold: true });
+      return face(layout.name, NAME_SIZE, def.name, { weight: 500 });
     case 'schema':
-      return layout.schema ? face(layout.schema, SCHEMA_SIZE, def.schema) : undefined;
-    case 'purpose':
-      return layout.purpose ? face(layout.purpose, 12, def.purpose, { lines: true }) : undefined;
+      return layout.schema ? face(layout.schema, NAME_SIZE, def.schema) : undefined;
     case 'column':
     case 'type': {
       if (field.column === null) {
         const right = layout.width - PAD;
-        const y = layout.height;
+        const y = layout.rows.length === 0 ? layout.height : layout.height - EDGE;
 
         return field.of === 'column'
-          ? face({ x: NAME_AT, y, width: (right - NAME_AT) / 2, height: ROW }, 13, row.name)
-          : face({ x: right, y, width: 0, height: ROW }, 12, row.type, { right: true });
+          ? face({ x: NAME_AT, y, width: (right - NAME_AT) / 2, height: ROW }, NAME_SIZE, row.name)
+          : face({ x: right, y, width: 0, height: ROW }, NOTE_SIZE, row.type, { right: true });
       }
 
       const column = def.columns.find(({ id }) => id === field.column);
@@ -125,8 +136,8 @@ export function faceOf(
       }
 
       return field.of === 'column'
-        ? face(shown.name, 13, column.name, { bold: column.key })
-        : face(shown.type, 12, typeLabel(column), { right: true });
+        ? face(shown.name, NAME_SIZE, column.name, { weight: column.key ? 600 : 400 })
+        : face(shown.type, NOTE_SIZE, typeLabel(column), { right: true });
     }
     case 'value':
     case 'base':
@@ -135,13 +146,20 @@ export function faceOf(
   }
 }
 
+// The least room of a named type's check written in, and where it starts, after the type
+const CHECK_MIN = 100;
+const checkAt = (def: TypeDef): number =>
+  NAME_AT +
+  (def.kind === 'type' ? Math.max(textWidth(typeLabel(def), NAME_SIZE, false), 40) : 0) +
+  APART;
+
 /**
  * faceAt
  *
  * Args:    face, field: faceOf's, and what it is of; def: the block; level, linked: as faceOf's; scale: the
- *          view's; own: whether a type is one of the page's
+ *          view's
  * Returns: the same text as the painting writes it at that zoom (table-paint.ts): larger on a reduced
- *          board, as far as it has room, and a type of the page's semi-bold
+ *          board, as far as it has room
  */
 export function faceAt(
   face: Face,
@@ -150,41 +168,25 @@ export function faceAt(
   level: Level,
   linked: ReadonlySet<number> | undefined,
   scale: number,
-  own: (type: string) => boolean,
 ): Face {
   const { box, size } = face;
   const layout = def.kind === 'table' ? layoutOf(def, level, linked) : typeLayout(def, level);
 
   if (field.of === 'name' || field.of === 'schema') {
-    const grow = headGrown(def, layout, scale);
-    const { schema, name } = layout;
-    const width = (schema?.width ?? 0) * grow;
+    const { grow, schemaAt, nameAt } = nameLine(def, layout, scale);
+    const [x, end] =
+      field.of === 'schema' ? [schemaAt, nameAt] : [nameAt, layout.name.x + layout.name.width];
 
-    if (field.of === 'schema') {
-      return { ...face, size: size * grow, box: { ...box, width } };
-    }
-
-    // The schema before it takes more room too
-    const x = schema ? schema.x + width + 2 * grow : name.x;
-    return { ...face, size: size * grow, box: { ...box, x, width: name.x + name.width - x } };
+    return { ...face, size: size * grow, box: { ...box, x, width: end - x } };
   }
 
   const grow =
-    field.of === 'purpose'
-      ? lineGrown(scale)
-      : def.kind === 'table' && 'handles' in layout
-        ? rowsGrown(def, layout, scale, own)
-        : valueGrown(scale);
+    def.kind === 'table' && 'handles' in layout ? rowsGrown(def, layout, scale) : valueGrown(scale);
   const width = face.right ? box.width * grow : box.width;
-  const typed =
-    field.of === 'type' && def.kind === 'table'
-      ? def.columns.find(({ id }) => id === field.column)
-      : undefined;
 
   return {
     ...face,
     size: size * grow,
-    bold: face.bold || (typed !== undefined && own(typed.type)),
     box: { ...box, x: box.x + box.width - width, width },
   };
 }
@@ -247,7 +249,6 @@ export function fieldAfter(
 
       return made || def.type === '' ? { of: 'base', key } : undefined;
     case 'schema':
-    case 'purpose':
     case 'base':
     case 'check':
       return undefined;
@@ -259,7 +260,6 @@ function tableOrder(key: string, layout: TableLayout | undefined): Field[] {
   return [
     ...(layout?.schema ? [{ of: 'schema', key } as const] : []),
     { of: 'name', key },
-    ...(layout?.purpose ? [{ of: 'purpose', key } as const] : []),
     ...[...(layout?.rows.map(({ column }) => column) ?? []), null].flatMap((column) => [
       { of: 'column', key, column } as const,
       { of: 'type', key, column } as const,
@@ -319,18 +319,16 @@ export function fieldAt(
       ? undefined
       : def.kind === 'enum'
         ? { of: 'value', key, at }
-        : { of: at === 0 ? 'base' : 'check', key };
+        : { of: x < checkAt(def) - APART / 2 ? 'base' : 'check', key };
   }
 
   const layout = layoutOf(def, level, linked);
-  const on = partAt(layout, x, y, false);
+  const on = partAt(layout, x, y);
 
   switch (on?.part) {
     case 'title':
     case 'header':
       return { of: inSchema(layout.schema) ? 'schema' : 'name', key };
-    case 'purpose':
-      return { of: 'purpose', key };
     case 'name':
     case 'type':
     case 'icon':
@@ -342,7 +340,7 @@ export function fieldAt(
       const type = row !== undefined && x >= row.type.x - (row.type.width === 0 ? 60 : PAD);
       return { of: type ? 'type' : 'column', key, column: on.column };
     }
-    case 'more':
+    case 'card':
     case 'add':
     case 'handle':
     case undefined:

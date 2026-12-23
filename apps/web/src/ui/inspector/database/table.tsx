@@ -1,28 +1,35 @@
-// A table's panel (docs/specs/database-diagram.md, item 8): its schema and its colour, what it is for, how
-// much of it is shown, its state, its indexes with their order, the condition of those that hold not every row and
-// what they are for, and its rules. A condition and a rule are kept as they are written: nothing reads them.
+// A table's panel (docs/specs/database-diagram.md, item 8 and step DB6): its columns, a press on one
+// selecting it on the board; its description; its schema, how much of it is shown, its state and its
+// colour; its indexes with their order, the condition of those that hold not every row and what they are for;
+// its rules. A condition and a rule are kept as they are written: nothing reads them.
 import { useState, type ReactElement } from 'react';
-import type { IndexDef, Level, TableDef } from '@applied/contracts/database';
+import type { IndexDef, TableDef, TypeDef } from '@applied/contracts/database';
+import { typeLabel } from '@applied/contracts/database-layout';
 import type { DatabaseDesk } from '../../../database/editing/desk.js';
-import type { TableBlock } from '../../../database/model.js';
+import { columnIcon, ownKind } from '../../../database/icons.js';
+import type { DatabaseModel, TableBlock } from '../../../database/model.js';
 import { setIndex, setRule } from '../../../database/table-edits.js';
-import { IconButton, MenuField, PlusIcon, Section, Switch } from '../controls.js';
+import { IconButton, IconChoices, MinusIcon, PlusIcon, Section, Switch } from '../controls.js';
 import { colourOf } from '../shared.js';
 import { Swatches } from '../swatches.js';
-import { Item, PurposeSection, StateSection, TextRow } from './parts.js';
+import {
+  DescriptionSection,
+  Glyph,
+  Item,
+  Labelled,
+  levels,
+  None,
+  StateRow,
+  TextRow,
+} from './parts.js';
 
-const LEVELS: readonly { value: Level | null; label: string }[] = [
-  { value: null, label: 'As the page' },
-  { value: 'all', label: 'Every column' },
-  { value: 'keys', label: 'Keys and links' },
-  { value: 'names', label: 'Name alone' },
-];
+const LEVELS = levels('Name alone');
 
 /**
- * ColourRow
+ * BlockColour
  *
- * Args:    desk; block: a table, an enum or a named type
- * Returns: the colour of its header
+ * Args:    desk; block: a table or a group
+ * Returns: the colour of its icon, or of its ground
  */
 export function BlockColour({
   desk,
@@ -41,20 +48,24 @@ export function BlockColour({
   );
 }
 
-/** The panel of a table selected, none of its columns being. */
+/** The panel of a table selected, none of its columns being; named: the page's enums and named types. */
 export function TablePanel({
   desk,
   block,
+  model,
+  named,
 }: {
   desk: DatabaseDesk;
   block: TableBlock;
+  model: DatabaseModel;
+  named: readonly TypeDef[];
 }): ReactElement {
   const { key, def } = block;
-  const level = LEVELS.find(({ value }) => value === def.level) ?? LEVELS[0];
 
   return (
     <>
-      <PurposeSection
+      <Columns desk={desk} block={block} named={named} />
+      <DescriptionSection
         value={def.purpose}
         set={(purpose) => {
           desk.setNamed(key, { purpose });
@@ -69,32 +80,97 @@ export function TablePanel({
             desk.setNamed(key, { schema });
           }}
         />
-        <div className="insp-row">
-          <span className="db-insp-label">Shows</span>
-          <MenuField
+        <Labelled label="Shows">
+          <IconChoices
             label="Shows"
-            face={<span>{level?.label}</span>}
-            value={level?.label ?? ''}
-            entries={LEVELS.map((one) => ({
-              label: one.label,
-              chosen: one.value === def.level,
-              choose: () => {
-                desk.setTable(key, (now) => ({ ...now, level: one.value }));
-              },
-            }))}
+            value={def.level ?? model.level}
+            choices={LEVELS}
+            choose={(level) => {
+              desk.setTable(key, (now) => ({ ...now, level }));
+            }}
           />
-        </div>
+          {def.level !== null && (
+            <IconButton
+              label="Shown as the page"
+              icon={<MinusIcon />}
+              press={() => {
+                desk.setTable(key, (now) => ({ ...now, level: null }));
+              }}
+            />
+          )}
+        </Labelled>
+        <StateRow
+          value={def.state}
+          set={(state) => {
+            desk.setNamed(key, { state });
+          }}
+        />
         <BlockColour desk={desk} block={block} />
       </Section>
-      <StateSection
-        value={def.state}
-        set={(state) => {
-          desk.setNamed(key, { state });
-        }}
-      />
       <Indexes desk={desk} table={key} def={def} />
       <Rules desk={desk} table={key} def={def} />
     </>
+  );
+}
+
+// The table's columns as the board lists them, whatever of it is shown there
+function Columns({
+  desk,
+  block: { key, def },
+  named,
+}: {
+  desk: DatabaseDesk;
+  block: TableBlock;
+  named: readonly TypeDef[];
+}): ReactElement {
+  const linked = desk.linked(key);
+
+  return (
+    <Section
+      title="Columns"
+      actions={
+        <IconButton
+          label="Add a column"
+          icon={<PlusIcon />}
+          press={() => {
+            desk.open({ of: 'column', key, column: null });
+          }}
+        />
+      }
+    >
+      {def.columns.length === 0 ? (
+        <None />
+      ) : (
+        <ul className="db-insp-list" aria-label="Columns">
+          {def.columns.map((column) => {
+            const own = ownKind(column.type, named);
+
+            return (
+              <li key={column.id}>
+                <button
+                  type="button"
+                  className={`db-insp-line${column.key ? ' key' : own ? ' own' : ''}`}
+                  title={column.purpose === '' ? undefined : column.purpose}
+                  onClick={() => {
+                    desk.selectColumn(column.id);
+                  }}
+                >
+                  <Glyph
+                    name={columnIcon(column, linked?.has(column.id) === true, own)}
+                    size={14}
+                  />
+                  <span className="db-insp-words">{column.name}</span>
+                  <span className="db-insp-said">
+                    {typeLabel(column)}
+                    {column.empty ? '?' : ''}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Section>
   );
 }
 
@@ -139,6 +215,7 @@ function Indexes({
         />
       }
     >
+      {def.indexes.length === 0 && <None />}
       {def.indexes.map((index, at) => {
         const words = index.columns.map(nameOf).join(', ');
         const change = (fields: Partial<IndexDef>): void => {
@@ -151,21 +228,19 @@ function Indexes({
             key={`${String(at)} of ${String(def.indexes.length)}`}
             name={`index on ${words}`}
             open={at === fresh}
+            icon={<Glyph name={index.unique ? 'once' : 'enum'} size={14} />}
             face={
-              <>
-                <span className="db-insp-words">
-                  {index.columns
-                    .map((id) => `${nameOf(id)}${index.descending.includes(id) ? ' \u2193' : ''}`)
-                    .join(', ')}
-                </span>
-                {index.unique && <span className="insp-muted">unique</span>}
-              </>
+              <span className="db-insp-words">
+                {index.columns
+                  .map((id) => `${nameOf(id)}${index.descending.includes(id) ? ' \u2193' : ''}`)
+                  .join(', ')}
+              </span>
             }
             remove={() => {
               set(at, null);
             }}
           >
-            <Columns
+            <IndexColumns
               def={def}
               chosen={index.columns}
               set={(columns) => {
@@ -203,9 +278,10 @@ function Indexes({
               }}
             />
             <TextRow
-              label="For"
+              label="Description"
+              of="the index"
               value={index.purpose}
-              hint="Not said yet"
+              hint="None"
               set={(purpose) => {
                 change({ purpose });
               }}
@@ -218,7 +294,7 @@ function Indexes({
 }
 
 // An index's columns: pressed one after the other, in the order the index has them
-function Columns({
+function IndexColumns({
   def,
   chosen,
   set,
@@ -260,8 +336,7 @@ function Order({
   set: (descending: number[]) => void;
 }): ReactElement {
   return (
-    <div className="insp-row">
-      <span className="db-insp-label">Descending</span>
+    <Labelled label="Descending">
       <div role="group" aria-label="Descending" className="db-insp-columns">
         {index.columns.map((id) => {
           const down = index.descending.includes(id);
@@ -283,7 +358,7 @@ function Order({
           );
         })}
       </div>
-    </div>
+    </Labelled>
   );
 }
 
@@ -312,6 +387,7 @@ function Rules({
         />
       }
     >
+      {def.rules.length === 0 && !adding && <None />}
       {def.rules.map((rule, at) => {
         const change = (fields: Partial<typeof rule>): void => {
           desk.setTable(table, (now) => setRule(now, at, { ...rule, ...fields }));
@@ -321,6 +397,7 @@ function Rules({
           <Item
             key={`${String(at)} of ${String(def.rules.length)}`}
             name={`rule ${rule.name === '' ? rule.check : rule.name}`}
+            icon={<Glyph name="enforced" size={14} />}
             face={
               <span className="db-insp-words">{rule.name === '' ? rule.check : rule.name}</span>
             }
@@ -344,9 +421,10 @@ function Rules({
               }}
             />
             <TextRow
-              label="For"
+              label="Description"
+              of="the rule"
               value={rule.purpose}
-              hint="Not said yet"
+              hint="None"
               set={(purpose) => {
                 change({ purpose });
               }}

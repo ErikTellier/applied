@@ -1336,6 +1336,7 @@ function Shell({
                         set={(settings) => {
                           engine.notebook.setSettings(page.id, settings);
                         }}
+                        light={database}
                         agents={agents?.mode}
                         onAgents={() => {
                           setAgentsOpen(!agentsOpen);

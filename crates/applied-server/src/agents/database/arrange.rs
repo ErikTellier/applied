@@ -11,12 +11,12 @@
 const WIDE: f64 = 1.55;
 
 /// The room between two tables of a column, between two columns, and between two sets.
-const GAP: f64 = 48.0;
+const GAP: f64 = 32.0;
 const CHANNEL: f64 = 72.0;
-const APART: f64 = 88.0;
+const APART: f64 = 72.0;
 
 /// A group's margin around its tables, and the room its name takes above its frame.
-pub(super) const MARGIN: f64 = 32.0;
+pub(super) const MARGIN: f64 = 20.0;
 pub(super) const TITLE: f64 = 40.0;
 
 /// The frame of a group of nothing yet.

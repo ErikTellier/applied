@@ -7,21 +7,23 @@
 import {
   nextTint,
   type GroupDef,
+  type Level,
   type RelationDef,
   type TableDef,
   type TypeDef,
 } from '@applied/contracts/database';
-import { HEADER, partAt } from '@applied/contracts/database-layout';
+import { partAt } from '@applied/contracts/database-layout';
 import { isArrowKey } from '../../board/arrows.js';
 import type { KeyInput } from '../../board/board-controls.js';
 import type { BoardEditor } from '../../board/board-editor.js';
 import { boardToScreen, type Point, type View, type Viewport } from '../../board/camera.js';
 import { DRAG_THRESHOLD_PX, type PointerInput, type Selection } from '../../board/selection.js';
 import type { ShellStore, Tool } from '../../board/shell-store.js';
+import type { PageMark } from '../../api/database.js';
 import type { BoardDatabase } from '../board-database.js';
 import type { DatabaseDraft, Joined } from '../draft.js';
-import { typesOf, type TypeOf } from '../focus.js';
 import type { BlockPart } from '../hover.js';
+import type { Shown } from '../states.js';
 import {
   layoutOf,
   linkedColumns,
@@ -96,7 +98,16 @@ export interface DeskState {
   field?: Field | undefined;
   row: { name: string; type: string };
   drag?: Drag | undefined;
+  /** What may be a slip, how many things there are of each state, and the state shown alone. */
+  marks: readonly PageMark[];
+  states: Readonly<Record<Shown, number>>;
+  only: Shown | undefined;
+  /** What the Relation tool draws next, while it is the tool in use. */
+  relating?: Relating | undefined;
 }
+
+/** How a relation drawn with its tool is: its counts of rows and whether a foreign key guarantees it. */
+export type Relating = Pick<RelationDef, 'fromEnd' | 'toEnd' | 'unenforced'>;
 
 type Press =
   | { kind: 'place'; screen: Point }
@@ -113,6 +124,7 @@ type Press =
   | { kind: 'nothing' };
 
 const NO_ROW = { name: '', type: '' };
+const MANY_TO_ONE: Relating = { fromEnd: 'many', toEnd: 'one', unenforced: false };
 
 // How near an end of a relation is the board's grip that would pull it off its column
 const END_PX = 14;
@@ -137,6 +149,8 @@ export class DatabaseDesk {
   private readonly listeners = new Set<() => void>();
   private readonly stops: (() => void)[];
   private held: Press | undefined;
+  // The Relation tool's settings, kept as the other tools' are
+  private relating = MANY_TO_ONE;
   // The row pressed while the board's selection has the gesture: selected at the release, if its table
   // was selected already
   private pressed: { column: number | undefined; screen: Point } | undefined;
@@ -145,8 +159,6 @@ export class DatabaseDesk {
   // The block just made, whose name written is of the same step of the history
   private naming: string | undefined;
   private page: number;
-  // The page's types found by their name, kept while they are the same
-  private types: { of: DatabaseModel['types']; named: TypeOf } | undefined;
   // What the drawing was last told (tellView)
   private told: { key: string | undefined; column: number | undefined; quiet: boolean } = {
     key: undefined,
@@ -155,7 +167,15 @@ export class DatabaseDesk {
   };
 
   constructor(private readonly host: DeskHost) {
-    this.state = { model: host.tables.model, several: 0, row: NO_ROW };
+    const { model, marks, view } = host.tables;
+    this.state = {
+      model,
+      several: 0,
+      row: NO_ROW,
+      marks,
+      states: view.states,
+      only: view.only,
+    };
     this.page = host.shell.get().page;
     const sync = (): void => {
       this.sync();
@@ -186,11 +206,6 @@ export class DatabaseDesk {
 
   get viewport(): Viewport {
     return this.host.viewport();
-  }
-
-  /** Whether the page's background is dark, as its blocks are drawn. */
-  get dark(): boolean {
-    return this.host.tables.view.dark;
   }
 
   destroy(): void {
@@ -244,13 +259,7 @@ export class DatabaseDesk {
     const linked = this.linked(field.key);
     const face = faceOf(field, def, model.level, linked, row);
 
-    if (this.types?.of !== model.types) {
-      this.types = { of: model.types, named: typesOf(model.types) };
-    }
-
-    const { named } = this.types;
-    const own = (type: string): boolean => named(type) !== undefined;
-    return face && faceAt(face, field, def, model.level, linked, this.view.scale, own);
+    return face && faceAt(face, field, def, model.level, linked, this.view.scale);
   }
 
   // The part of a table there, as the drawing shows it: past its sides too when its handles are out
@@ -501,7 +510,7 @@ export class DatabaseDesk {
     let made: string | undefined;
     this.edit(
       (draft) => {
-        made = draft.relate(joining.from, joining.to);
+        made = draft.relate(joining.from, joining.to, held.tool ? this.said() : {});
         return made !== undefined;
       },
       () => {
@@ -510,6 +519,20 @@ export class DatabaseDesk {
         }
       },
     );
+  }
+
+  // What the Relation tool says of the next: many rows to one is only what is most common, and leaves the
+  // relation to be read from its columns, one to one when they hold each value once
+  private said(): Partial<Relating> {
+    const { fromEnd, toEnd, unenforced } = this.relating;
+    return fromEnd === 'many' && toEnd === 'one' ? { unenforced } : { fromEnd, toEnd, unenforced };
+  }
+
+  /** The Relation tool's settings changed: what is drawn next takes them. */
+  setRelating(fields: Partial<Relating>): void {
+    this.relating = { ...this.relating, ...fields };
+    this.set({ relating: this.relating });
+    this.host.focus();
   }
 
   /** A double click: the text under it opened; whether there was a block of the database there. */
@@ -800,9 +823,6 @@ export class DatabaseDesk {
       case 'schema':
         this.setNamed(field.key, { schema: said });
         break;
-      case 'purpose':
-        this.setNamed(field.key, { purpose: said });
-        break;
       case 'column':
       case 'type': {
         const { column } = field;
@@ -989,6 +1009,45 @@ export class DatabaseDesk {
     }
   }
 
+  // ---- The page's own panel
+
+  setLevel(level: Level): void {
+    this.host.tables.setLevel(level);
+  }
+
+  /** One state shown alone; undefined for the whole page. */
+  showOnly(state: Shown | undefined): void {
+    this.host.tables.showOnly(state);
+  }
+
+  /** The view moved to what a mark is on, selected. */
+  goToMark(mark: PageMark): void {
+    this.host.tables.goTo(mark);
+  }
+
+  /** What a mark is on, by its name: a table, a column, or the column a relation points by. */
+  nameOfMark(mark: PageMark): string {
+    return this.host.tables.nameOfMark(mark);
+  }
+
+  /** Every block placed again by its relations; settles once it is done. */
+  async arrange(): Promise<void> {
+    await this.host.tables.arrange();
+  }
+
+  /** A column of the table selected, or none, as a click on its row does; shown when it is out of view. */
+  selectColumn(column: number | undefined): void {
+    const { target } = this.state;
+
+    if (target?.kind === 'table') {
+      this.set({ column, field: undefined });
+
+      if (column !== undefined) {
+        this.see({ of: 'column', key: target.key, column });
+      }
+    }
+  }
+
   /** The view moved to a table, selected. */
   goTo({ key, x, y, width, height }: TableBlock | TypeBlock): void {
     this.host.go(key, { x, y, width, height });
@@ -1030,6 +1089,31 @@ export class DatabaseDesk {
     });
   }
 
+  /** A relation of one column made to go to another table's primary key, all it says kept. */
+  setTarget(key: string, table: string): void {
+    this.edit((draft) => {
+      const link = draft.relations.get(key);
+      const column = link?.def.pairs[0]?.[0];
+
+      if (!link || column === undefined) {
+        return false;
+      }
+
+      const { onDelete, unenforced, purpose, state } = link.def;
+      draft.unrelate(key);
+      const said = { onDelete, unenforced, purpose, state };
+      return draft.relate({ table: link.from, column }, { table }, said) !== undefined;
+    });
+  }
+
+  /** A relation deleted; its columns stay. */
+  deleteRelation(key: string): void {
+    this.edit((draft) => {
+      draft.unrelate(key);
+      return true;
+    });
+  }
+
   /** A column deleted, the one after it selected, or the one before the last. */
   deleteColumn(key: string, column: number): void {
     const block = this.block(key);
@@ -1063,7 +1147,7 @@ export class DatabaseDesk {
     const size = sizeOf(def, model.level);
     const { centerX: x, centerY: y } = this.host.view();
     const corner = at
-      ? { x: at.x - size.width / 2, y: at.y - HEADER / 2 }
+      ? { x: at.x - size.width / 2, y: at.y - size.height / 2 }
       : freePlace(model, { x, y }, size);
     // The group it will lie in, the innermost its middle is in, as the board puts it (containers.ts)
     const middle = { x: corner.x + size.width / 2, y: corner.y + size.height / 2 };
@@ -1127,7 +1211,7 @@ export class DatabaseDesk {
 
   private partIn(block: TableBlock, { x, y }: Point): BlockPart | undefined {
     const layout = layoutOf(block.def, this.state.model.level, this.linked(block.key));
-    return partAt(layout, x - block.x, y - block.y, false) ?? undefined;
+    return partAt(layout, x - block.x, y - block.y) ?? undefined;
   }
 
   // Near an end of the relation selected: it never leaves its column by being pulled
@@ -1172,6 +1256,12 @@ export class DatabaseDesk {
         this.host.setTool('select');
       }
     }
+
+    const relating = this.host.shell.get().tool === 'relation' ? this.relating : undefined;
+
+    if (relating !== this.state.relating) {
+      this.set({ relating });
+    }
   }
 
   // The page's database, and what of it is selected, read again
@@ -1214,6 +1304,9 @@ export class DatabaseDesk {
 
     this.set({
       model,
+      marks: tables.marks,
+      states: tables.view.states,
+      only: tables.view.only,
       target,
       several:
         alone === undefined &&

@@ -11,10 +11,17 @@ import {
 } from '@applied/contracts/database-layout';
 import type { SeenBlock } from './blocks.js';
 import type { Target } from './focus.js';
+import { FAR_UNDER } from './table-paint.js';
 
-/** The zoom (CSS pixels a board unit) from which a table pointed at shows what can be taken of it: smaller,
- * the hand could not tell a handle from a row. */
-export const HANDLES_FROM = 0.4;
+/** The zoom (CSS pixels a board unit) from which a table pointed at shows what can be taken of it: that from
+ * which its rows are painted. */
+export const HANDLES_FROM = FAR_UNDER;
+
+/** The handles shown of a table, with the button that adds a column: those of a row, or of the whole table. */
+export interface Held {
+  key: string;
+  column: number | null;
+}
 
 /** The grip that moves a row, left of it: how far it is from the table's side, and its width. */
 export const GRIP = { x: -20, width: 12 } as const;
@@ -50,15 +57,15 @@ const holds = (box: Box, x: number, y: number): boolean =>
 /**
  * partOf
  *
- * Args:    layout: a block's; x, y: a point from its corner; handles: whether it shows its handles, its
- *          grip and its button, which reach past its sides
+ * Args:    layout: a block's; x, y: a point from its corner; handles: whose it shows, a row's or the whole
+ *          table's, with its button and the row's grip, which reach past its sides; undefined for none
  * Returns: its part there, null outside it
  */
 export function partOf(
   layout: TableLayout | TypeLayout,
   x: number,
   y: number,
-  handles: boolean,
+  handles?: { column: number | null },
 ): BlockPart | null {
   if (!('handles' in layout)) {
     const at = layout.rows.findIndex((row) => holds(row, x, y));
@@ -72,7 +79,8 @@ export function partOf(
 
   const part = partAt(layout, x, y, handles);
 
-  if (part || !handles || x >= 0 || x < GRIP.x - 2) {
+  // The whole table's handles have no grip beside them: one is a row's, met from it
+  if (part || typeof handles?.column !== 'number' || x >= 0 || x < GRIP.x - 2) {
     return part;
   }
 
@@ -85,9 +93,9 @@ export function partOf(
 /**
  * pointedAt
  *
- * Args:    ground: the board; x, y: a point of it; scale: the view's, CSS pixels a board unit; held: the key
- *          of the table pointed at until now, whose handles are shown
- * Returns: what is there: the handles of that table first, as they are over everything, then the topmost
+ * Args:    ground: the board; x, y: a point of it; scale: the view's, CSS pixels a board unit; held: the tables
+ *          whose handles are shown, the one pointed at until now first, then those selected
+ * Returns: what is there: the handles of these tables first, as they are over everything, then the topmost
  *          block, unless something else covers it, then a relation
  */
 export function pointedAt(
@@ -95,18 +103,17 @@ export function pointedAt(
   x: number,
   y: number,
   scale: number,
-  held?: string,
+  held: readonly Held[] = [],
 ): Pointed | undefined {
-  const handles = scale >= HANDLES_FROM;
-  const last = held === undefined ? undefined : ground.block(held);
-  const at = ({ block, layout }: Placed, shown: boolean): Pointed | undefined => {
+  const at = ({ block, layout }: Placed, shown?: Held): Pointed | undefined => {
     const [inX, inY] = [x - block.x, y - block.y];
     const part = partOf(layout, inX, inY, shown);
     return part ? { kind: 'block', key: block.key, part, x: inX, y: inY } : undefined;
   };
 
-  if (last && handles) {
-    const kept = at(last, true);
+  for (const one of scale >= HANDLES_FROM ? held : []) {
+    const placed = ground.block(one.key);
+    const kept = placed && at(placed, one);
 
     if (kept?.kind === 'block' && ['handle', 'add', 'grip'].includes(kept.part.part)) {
       return kept;
@@ -127,7 +134,7 @@ export function pointedAt(
   }
 
   if (top) {
-    return ground.topAt(x, y) > top.block.rank ? undefined : at(top, handles);
+    return ground.topAt(x, y) > top.block.rank ? undefined : at(top);
   }
 
   const relation = ground.relationAt(x, y);

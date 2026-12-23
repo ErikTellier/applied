@@ -248,6 +248,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "20270227000000_database_pages.sql",
         include_str!("../migrations/20270227000000_database_pages.sql"),
     ),
+    (
+        "20270228000000_database_sizes.sql",
+        include_str!("../migrations/20270228000000_database_sizes.sql"),
+    ),
 ];
 
 // How long a statement waits for another connection's lock, in ms: a seed of a million bricks
@@ -396,10 +400,11 @@ pub fn settle_log(connection: &Connection) -> Result<bool, DbError> {
 /// migrate
 ///
 /// Args:    connection: an open connection
-/// Returns: once every migration is applied, each in its own transaction; an error when the
+/// Returns: once every migration is applied, and what they left to do in Rust done; an error when the
 /// applied ones do not match the files
 pub fn migrate(connection: &mut Connection) -> Result<(), DbError> {
-    migrate_with(connection, MIGRATIONS)
+    migrate_with(connection, MIGRATIONS)?;
+    crate::database::fit_old_pages(connection)
 }
 
 /// migrate_with

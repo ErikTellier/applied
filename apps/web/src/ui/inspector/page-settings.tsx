@@ -123,6 +123,7 @@ const GRIDS: readonly IconChoice<number>[] = [
  *   - set:      called with the settings changed, each whole
  *   - agents:   what agents may do in the notebook, undefined while it is not known
  *   - onAgents: opens the Agents panel
+ *   - light:    whether the page is always light, as a database's (docs/specs/database-diagram.md, DB6)
  *   - colours:  the Colours section the board gives (colours-section.tsx), in place of the page's
  *               list alone (a panel drawn without a board)
  *
@@ -134,12 +135,14 @@ export function PageSettingsSections({
   set,
   agents,
   onAgents,
+  light = false,
   colours,
 }: {
   settings: PageSettings;
   set: (settings: Partial<PageSettings>) => void;
   agents?: AgentMode | undefined;
   onAgents: () => void;
+  light?: boolean;
   colours?: ReactNode;
 }): ReactElement {
   const simplified = useSimplified();
@@ -148,14 +151,16 @@ export function PageSettingsSections({
     <>
       <Section title="Background">
         <BackgroundRow settings={settings} set={set} />
-        <Switch
-          label="Dark"
-          value={settings.dark}
-          tip="Colour variables take their dark values on this page"
-          set={(dark) => {
-            set({ dark });
-          }}
-        />
+        {!light && (
+          <Switch
+            label="Dark"
+            value={settings.dark}
+            tip="Colour variables take their dark values on this page"
+            set={(dark) => {
+              set({ dark });
+            }}
+          />
+        )}
       </Section>
       <Section title="Grid">
         <Row>

@@ -4,38 +4,40 @@
 // something is for (purpose-card.ts). board-database.ts holds one, and gives it each frame. What edits the
 // tables asks it what is under the pointer (`pointed`, partAtPoint()) and tells it the column selected
 // (selectColumn()).
-import type { Level } from '@applied/contracts/database';
 import type { ImageSource, Container as PixiContainer, GlProgram } from 'pixi.js';
 import { Container } from 'pixi.js';
+import { isDatabaseBlock } from '@applied/contracts/brick';
+import type { BrickFields } from '@applied/contracts/change';
+import { BARE, HEADER } from '@applied/contracts/database-layout';
 import type { BoardEditor } from '../board/board-editor.js';
 import { boardToScreen, screenToBoard, type View, type Viewport } from '../board/camera.js';
 import { topRankAt } from '../board/hit-test.js';
 import type { LiveLayer } from '../board/live-layer.js';
+import { exactBox, lineWidth, type CssRect, type Outline } from '../board/overlay-geometry.js';
 import { isDark } from '../board/page-look.js';
-import { boardPaints, COLOR_ROW } from '../board/palette-glsl.js';
 import type { Rect } from '../board/rect.js';
 import type { Selection } from '../board/selection.js';
 import { BlockLayer, type PictureFrame } from './block-picture.js';
 import { eachBlock, type SeenBlock } from './blocks.js';
-import { PageCorner } from './corner.js';
+import { FarTitles } from './far-titles.js';
 import { focusOf, keptLit, typesOf, type Focus, type Target, type TypeOf } from './focus.js';
 import {
+  columnOf,
   HANDLES_FROM,
   pointedAt,
   samePointed,
   targetOf,
   type Ground,
+  type Held,
   type Placed,
   type Pointed,
 } from './hover.js';
 import { HoverLayer, type Marked } from './hover-picture.js';
 import type { DatabaseModel } from './model.js';
-import { LevelSwitch } from './levels.js';
 import { cardOf, PurposeCard } from './purpose-card.js';
-import type { PageMark } from '../api/database.js';
 import type { Slips } from './slips.js';
 import { inState, type Shown } from './states.js';
-import { detailAt } from './table-paint.js';
+import { cornerAt, detailAt } from './table-paint.js';
 
 // How long the pointer rests before the rest is dimmed, and before it is lit again once it left: crossing a
 // table on the way to another makes nothing blink
@@ -45,6 +47,8 @@ const LEAVE_MS = 90;
 const CARD_MS = 380;
 // How far from a relation's line the pointer still is on it, in CSS pixels
 const REACH_PX = 6;
+// The selection's ring around a card, in CSS pixels
+const RING_PX = 1.5;
 
 /** What the renderer gives of the board: its canvas, its selection, and what it is drawing. */
 export interface DatabaseStage {
@@ -63,14 +67,8 @@ export interface ViewHost {
   model: () => DatabaseModel;
   stable: (key: string) => string;
   linked: () => ReadonlyMap<string, ReadonlySet<number>>;
-  /** The page's level of detail, and some tables' own, null for the page's. */
-  setLevel: (level: Level) => void;
-  setTablesLevel: (keys: readonly string[], level: Level | null) => void;
-  /** The page's slips, the words they underline by block, and what a press on one does. */
-  marks: () => readonly PageMark[];
+  /** The page's slips, the words they underline by block. */
   slips: () => ReadonlyMap<string, Slips>;
-  go: (mark: PageMark) => void;
-  arrange: () => Promise<unknown>;
 }
 
 /**
@@ -83,15 +81,13 @@ export class DatabaseView {
   readonly layer: PixiContainer = new Container();
   private readonly blocks = new BlockLayer();
   private readonly marks = new HoverLayer();
+  private readonly titles = new FarTitles();
   private readonly listeners = new Set<() => void>();
   private stage: DatabaseStage | undefined;
   private card: PurposeCard | undefined;
-  private levels: LevelSwitch | undefined;
-  private corner: PageCorner | undefined;
-  private controls: HTMLElement | undefined;
-  // The one state shown, if one is, and how many things there are of each
-  private only: Shown | undefined;
-  private states: Record<Shown, number> = { planned: 0, remove: 0 };
+  /** The one state shown, undefined for the whole page, and how many things there are of each. */
+  only: Shown | undefined;
+  states: Readonly<Record<Shown, number>> = { planned: 0, remove: 0 };
   private readonly abort = new AbortController();
   // Where the pointer is on the canvas, in CSS pixels, undefined away from it; whether a button is held
   private pointer: { x: number; y: number } | undefined;
@@ -99,8 +95,8 @@ export class DatabaseView {
   // Whether the hand is busy (quiet)
   private hushed = false;
   private under: Pointed | undefined;
-  // The table whose handles are shown
-  private held: string | undefined;
+  // The table pointed at, whose handles are shown, those of the row pointed at when there is one
+  private held: Held | undefined;
   // What is lit now, by the pointer or the selection
   private hoverTarget: Target | undefined;
   private focus: Focus | undefined;
@@ -111,17 +107,10 @@ export class DatabaseView {
   private typeOf: TypeOf = () => undefined;
   private typesSeen: readonly unknown[] = [];
   private viewSeen = { x: 0, y: 0, scale: 0 };
-  private readonly frame: PictureFrame = {
-    scale: 1,
-    ratio: 1,
-    minY: 0,
-    maxY: 0,
-    background: 0xffffff,
-    dark: false,
-  };
+  private readonly frame: PictureFrame = { scale: 1, ratio: 1, minY: 0, maxY: 0 };
 
   constructor(private readonly host: ViewHost) {
-    this.layer.addChild(this.blocks.layer, this.marks.layer);
+    this.layer.addChild(this.blocks.layer, this.marks.layer, this.titles.layer);
   }
 
   /** What is under the pointer now: a part of a block, or a relation. */
@@ -146,7 +135,26 @@ export class DatabaseView {
    */
   partAtPoint(x: number, y: number, handles = true): Pointed | undefined {
     const scale = handles ? (this.stage?.view().scale ?? 1) : 0;
-    return pointedAt(this.ground, x, y, scale, this.held);
+    return pointedAt(this.ground, x, y, scale, handles ? this.shown() : []);
+  }
+
+  // The handles shown: the table's pointed at, then those of one selected alone
+  private shown(): Held[] {
+    const { held } = this;
+    const alone = this.stage?.selection.alone;
+    const key = alone === undefined ? undefined : this.host.stable(alone);
+
+    return [
+      ...(held ? [held] : []),
+      ...(key !== undefined && key !== held?.key && !this.hushed && this.isOpen(key)
+        ? [{ key, column: null }]
+        : []),
+    ];
+  }
+
+  // Whether a table is one that can be changed
+  private isOpen(key: string): boolean {
+    return this.host.model().tables.get(key)?.locked === false;
   }
 
   /**
@@ -172,15 +180,40 @@ export class DatabaseView {
     this.host.redraw();
   }
 
-  /** Whether the page's background is dark, as last drawn. */
-  get dark(): boolean {
-    return this.frame.dark;
-  }
-
   /** The boxes of a block's parts as drawn, by its key, undefined out of the view. */
   placed(key: string): Placed | undefined {
     return this.ground.block(key);
   }
+
+  /**
+   * ringOf
+   *
+   * Args:    fields: a brick selected; rect: where it is on the screen, in CSS pixels
+   * Returns: the selection's ring around a block's card, in the device's pixels: around all of it from
+   *          afar, where its name is in it; undefined for any other brick
+   */
+  readonly ringOf = ({ shape, height }: BrickFields, rect: CssRect): Outline | undefined => {
+    if (!isDatabaseBlock(shape)) {
+      return undefined;
+    }
+
+    const scale = rect.height / height;
+    const top = detailAt(scale) === 'full' && height > BARE ? HEADER * scale : 0;
+    const { ratio } = this.frame;
+    const line = lineWidth(RING_PX, ratio);
+    const inner = exactBox({ ...rect, y: rect.y + top, height: rect.height - top }, ratio);
+
+    return {
+      box: {
+        x0: Math.round(inner.x0) - line,
+        y0: Math.round(inner.y0) - line,
+        x1: Math.round(inner.x1) + line,
+        y1: Math.round(inner.y1) + line,
+      },
+      radius: cornerAt(scale) * scale * ratio + line,
+      line,
+    };
+  };
 
   /**
    * selectColumn
@@ -222,41 +255,6 @@ export class DatabaseView {
 
     if (canvas.parentElement) {
       this.card = new PurposeCard(canvas.parentElement);
-      const controls = document.createElement('div');
-      this.controls = controls;
-      Object.assign(controls.style, {
-        position: 'absolute',
-        top: '8px',
-        right: '104px',
-        zIndex: '2',
-        display: 'none',
-        gap: '6px',
-        alignItems: 'flex-start',
-      });
-      // A press here is not one on the board under it
-      controls.addEventListener('pointerdown', (event) => {
-        event.stopPropagation();
-      });
-      canvas.parentElement.append(controls);
-      this.corner = new PageCorner({
-        marks: this.host.marks,
-        go: this.host.go,
-        states: () => this.states,
-        shown: () => this.only,
-        show: (state) => {
-          this.showOnly(state);
-        },
-        arrange: this.host.arrange,
-      });
-      controls.append(this.corner.element);
-      this.levels = new LevelSwitch(controls, {
-        level: () => this.host.model().level,
-        setLevel: this.host.setLevel,
-        tables: () => this.tablesLevel(),
-        setTables: (level) => {
-          this.host.setTablesLevel(this.selectedTables(), level);
-        },
-      });
     }
 
     canvas.addEventListener(
@@ -302,23 +300,20 @@ export class DatabaseView {
     );
   }
 
-  /** The model changed: the types' colours, and what is tied to what is lit, are worked out again. */
+  /** The model changed: its types, and what is tied to what is lit, are worked out again. */
   changed(): void {
     const types = this.host.model().types;
     const seen: unknown[] = [];
 
-    for (const { def, color } of types.values()) {
-      seen.push(def, color);
+    for (const { def } of types.values()) {
+      seen.push(def);
     }
 
     if (seen.length !== this.typesSeen.length || seen.some((one, i) => one !== this.typesSeen[i])) {
       this.typesSeen = seen;
       this.typeOf = typesOf(types);
       const typeOf = this.typeOf;
-      this.blocks.repaint((word) => {
-        const type = typeOf(word);
-        return type && boardPaints.rgba(COLOR_ROW, type.color) >>> 8;
-      });
+      this.blocks.repaint((word) => typeOf(word)?.def.kind);
     }
 
     this.blocks.slips = this.host.slips();
@@ -358,8 +353,6 @@ export class DatabaseView {
     frame.ratio = ratio;
     frame.minY = rect.minY;
     frame.maxY = rect.maxY;
-    frame.background = background;
-    frame.dark = isDark(background);
 
     if (stage && stage.selection.version !== this.selectionSeen) {
       this.selectionSeen = stage.selection.version;
@@ -372,6 +365,7 @@ export class DatabaseView {
     const linked = host.linked();
     this.level = level;
     this.linkedNow = linked;
+    this.onDark = isDark(background);
     eachBlock(squares, live, rect, this.show);
     const count = this.blocks.end();
 
@@ -390,6 +384,7 @@ export class DatabaseView {
     }
 
     this.mark();
+    this.titles.draw(host.model(), live.origin, frame.scale, ratio, this.pressed);
 
     return count;
   }
@@ -399,27 +394,38 @@ export class DatabaseView {
     clearTimeout(this.lightTimer);
     clearTimeout(this.cardTimer);
     this.card?.destroy();
-    this.levels?.destroy();
-    this.corner?.destroy();
-    this.controls?.remove();
     this.listeners.clear();
     this.blocks.destroy();
     this.marks.destroy();
+    this.titles.destroy();
     this.layer.destroy({ children: true });
   }
 
   private marked: { key: string; marked: Marked }[] = [];
   private marksStale = false;
-  private markZoom = 0;
-  private markDark = false;
+  private markNear = false;
   private level: DatabaseModel['level'] = 'all';
+  private onDark = false;
   private linkedNow: ReadonlyMap<string, ReadonlySet<number>> = new Map();
 
   // One block in view, given to the layer: made once, so that a frame makes no function
   private readonly show = (block: SeenBlock): void => {
     const key = block.key.startsWith('#') ? block.key : this.host.stable(block.key);
-    this.blocks.show(block, key, this.level, this.linkedNow.get(key));
+    this.blocks.show(
+      block,
+      key,
+      this.level,
+      this.linkedNow.get(key),
+      this.onDark && this.free(key),
+    );
   };
+
+  // Whether a block is in no group, its name on the page's own background: a group's ground is always pale
+  private free(key: string): boolean {
+    const { tables, types, groups } = this.host.model();
+    const parent = (tables.get(key) ?? types.get(key))?.parent;
+    return parent === undefined || !groups.has(parent);
+  }
 
   private readonly ground: Ground = {
     blocks: () => this.blocks.placed(),
@@ -453,7 +459,9 @@ export class DatabaseView {
     this.under = now;
     this.marksStale = true;
     this.held =
-      now?.kind === 'block' && this.host.model().tables.has(now.key) ? now.key : undefined;
+      now?.kind === 'block' && this.isOpen(now.key)
+        ? { key: now.key, column: columnOf(now.part) }
+        : undefined;
     this.lightSoon();
     this.cardSoon();
     this.refocus();
@@ -485,17 +493,8 @@ export class DatabaseView {
   private refocus(): void {
     this.marksStale = true;
     const model = this.host.model();
-    const some = model.tables.size + model.types.size > 0;
-
-    if (this.controls) {
-      this.controls.style.display = some ? 'flex' : 'none';
-    }
-
-    this.levels?.update(some);
-    this.corner?.update();
     const hovered = this.hoverTarget;
     const selected = this.selectedTargets(model);
-    this.blocks.hinted = this.hushed ? undefined : this.unsaid(model, selected);
     const { only } = this;
     this.blocks.faint = only !== undefined;
     const next = this.hushed
@@ -512,43 +511,6 @@ export class DatabaseView {
     this.focus = next;
     this.host.editor.arrows.light(next?.relations);
     this.host.redraw();
-  }
-
-  // The table pointed at and those selected, which say where what they are for is written when they do not
-  // say it; undefined for none
-  private unsaid(
-    model: DatabaseModel,
-    selected: readonly Target[],
-  ): ReadonlySet<string> | undefined {
-    const keys = selected.map(({ key }) => key);
-
-    if (this.held !== undefined) {
-      keys.push(this.held);
-    }
-
-    const silent = keys.filter((key) => {
-      const table = model.tables.get(key);
-      return table?.def.purpose === '' && !table.locked;
-    });
-
-    return silent.length > 0 ? new Set(silent) : undefined;
-  }
-
-  private selectedTables(): string[] {
-    const { tables } = this.host.model();
-
-    return [...(this.stage?.selection.selected ?? [])]
-      .map((key) => this.host.stable(key))
-      .filter((key) => tables.has(key));
-  }
-
-  // The level the tables selected say, for the switch
-  private tablesLevel(): Level | null | 'mixed' | undefined {
-    const { tables } = this.host.model();
-    const said = new Set(this.selectedTables().map((key) => tables.get(key)?.def.level ?? null));
-    const [level] = said;
-
-    return said.size > 1 ? 'mixed' : level;
   }
 
   private selectedTargets(model: DatabaseModel): Target[] {
@@ -573,16 +535,15 @@ export class DatabaseView {
   private mark(): void {
     const { marks, frame } = this;
     const { origin } = this.host.live;
-    const zoom = frame.scale >= HANDLES_FROM ? 2 : frame.scale >= HANDLES_FROM / 2 ? 1 : 0;
+    const near = frame.scale >= HANDLES_FROM;
 
-    if (this.marksStale || zoom !== this.markZoom || frame.dark !== this.markDark) {
+    if (this.marksStale || near !== this.markNear) {
       this.marksStale = false;
-      this.markZoom = zoom;
-      this.markDark = frame.dark;
+      this.markNear = near;
       this.gatherMarks();
     }
 
-    marks.begin();
+    marks.begin(frame.scale * frame.ratio);
 
     for (const one of this.marked) {
       const placed = this.blocks.placedAt(one.key);
@@ -599,18 +560,20 @@ export class DatabaseView {
     marks.end();
   }
 
-  // The rows lit, by their block, and the handles of the table under the pointer
+  // The rows lit, by their block, and the handles of the table under the pointer and of the one selected;
+  // from afar there is no row
   private gatherMarks(): void {
-    const { focus, under, pressed, markZoom, markDark } = this;
+    const { focus, under, pressed, linkedNow, column: selected } = this;
     const pointed = under?.kind === 'block' ? under : undefined;
     const rows = new Map<string, number[]>();
     this.marked = [];
 
-    if (markZoom === 0) {
+    if (!this.markNear) {
       return;
     }
 
-    for (const { key, column } of focus?.rows ?? []) {
+    // The column selected is lit whether or not it is tied to anything
+    for (const { key, column } of [...(focus?.rows ?? []), ...(selected ? [selected] : [])]) {
       const columns = rows.get(key);
 
       if (columns) {
@@ -620,20 +583,30 @@ export class DatabaseView {
       }
     }
 
-    if (pointed && !rows.has(pointed.key)) {
-      rows.set(pointed.key, []);
+    const shown = pressed || this.hushed ? [] : this.shown();
+
+    for (const { key } of pointed ? [pointed, ...shown] : shown) {
+      if (!rows.has(key)) {
+        rows.set(key, []);
+      }
     }
 
+    const tables = this.host.model().tables;
+
     for (const [key, columns] of rows) {
+      const def = tables.get(key)?.def;
+      const linked = linkedNow.get(key);
       this.marked.push({
         key,
         marked: {
           layout: undefined,
           columns,
+          // The columns whose icon is a link: joined, and no key
+          links:
+            linked &&
+            new Set([...linked].filter((id) => !def?.columns.find((one) => one.id === id)?.key)),
           part: pointed?.key === key ? pointed.part : undefined,
-          handles:
-            !pressed && markZoom === 2 && this.host.model().tables.get(key)?.locked === false,
-          dark: markDark,
+          handles: shown.find((one) => one.key === key),
         },
       });
     }
@@ -664,7 +637,7 @@ export class DatabaseView {
     const placed = under.kind === 'block' ? this.blocks.placedAt(under.key) : undefined;
     const view = stage.view();
     const near = detailAt(view.scale) === 'full';
-    const card = cardOf(under, this.host.model(), placed?.layout, near);
+    const card = cardOf(under, this.host.model(), near);
 
     if (!card) {
       return;

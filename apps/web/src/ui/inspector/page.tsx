@@ -26,7 +26,7 @@ export interface PanelFrame {
 }
 
 // The facts Simplified keeps (docs/specs/layers-and-modes.md, item 4)
-const EVERYDAY = new Set(['Folder', 'Created', 'Edited']);
+const EVERYDAY = new Set(['Folder', 'Created', 'Edited', 'Holds']);
 
 /**
  * PagePanel

@@ -159,6 +159,69 @@ pub fn fit_page(connection: &Connection, page: i64) -> Result<(), DbError> {
     let Some(database) = read_database(connection, page)? else {
         return Ok(());
     };
+    let sizes = sizes_of(&database);
+    let places = database
+        .tables
+        .iter()
+        .map(|table| (table.id, &table.brick))
+        .chain(database.types.iter().map(|one| (one.id, &one.brick)))
+        .map(|(id, brick)| (id, (brick.x, brick.y)))
+        .collect();
+
+    write_fit(connection, &database, &sizes, &places)
+}
+
+/// fit_old_pages
+///
+/// Args:    connection: on a file just migrated
+/// Purpose: the pages saved with the blocks' sizes of before step DB6 given those of now, once, where a
+///          migration left the mark. The mark goes in the same transaction, so an opening cut short does
+///          it again. Every table is smaller than it was and stays where it was; an enum or a named type
+///          is wider, and moves when it would then cover another block
+pub fn fit_old_pages(connection: &mut Connection) -> Result<(), DbError> {
+    let transaction =
+        connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+
+    if transaction.execute("DELETE FROM meta WHERE key = 'database_sizes_to_fit'", [])? == 0 {
+        return Ok(());
+    }
+
+    let pages: Vec<i64> = transaction
+        .prepare("SELECT id FROM page WHERE kind = 2")?
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+
+    for page in pages {
+        if let Some(database) = read_database(&transaction, page)? {
+            let sizes = sizes_of(&database);
+            let places = kept_apart(&database, &sizes);
+            write_fit(&transaction, &database, &sizes, &places)?;
+        }
+    }
+
+    transaction.commit()?;
+
+    Ok(())
+}
+
+// The size each block's definition calls for, by its brick: a table's with its rows
+enum BlockSize {
+    Table(TableSize),
+    Type(u32, u32),
+}
+
+impl BlockSize {
+    fn both(&self) -> (f64, f64) {
+        let (width, height) = match self {
+            BlockSize::Table(size) => (size.width, size.height),
+            BlockSize::Type(width, height) => (*width, *height),
+        };
+
+        (f64::from(width), f64::from(height))
+    }
+}
+
+fn sizes_of(database: &Database) -> HashMap<i64, BlockSize> {
     let mut linked: HashMap<i64, Vec<u32>> = HashMap::new();
 
     for link in &database.links {
@@ -168,46 +231,133 @@ pub fn fit_page(connection: &Connection, page: i64) -> Result<(), DbError> {
         }
     }
 
-    let sizes: HashMap<i64, (&BrickFields, TableSize)> = database
+    let tables = database.tables.iter().map(|table| {
+        let joined = linked.get(&table.id).map_or(&[][..], Vec::as_slice);
+        let size = table_size(&table.def, database.level, joined);
+        (table.id, BlockSize::Table(size))
+    });
+    let types = database.types.iter().map(|one| {
+        let (width, height) = type_size(&one.def, database.level);
+        (one.id, BlockSize::Type(width, height))
+    });
+
+    tables.chain(types).collect()
+}
+
+// How far down a block is moved at a time to find it room, a row's height, and how many times at most
+const STEP_DOWN: f64 = 26.0;
+const STEPS_DOWN: u32 = 400;
+
+// Where the blocks go at their new sizes: where they were, but for one grown over another, which grows to the
+// left instead when there is room there, in its group's frame, and goes down otherwise. One that lay over
+// another already is left as the person put it
+fn kept_apart(database: &Database, sizes: &HashMap<i64, BlockSize>) -> HashMap<i64, (f64, f64)> {
+    type Bounds = (f64, f64, f64, f64);
+    let of = |brick: &BrickFields| -> Bounds { (brick.x, brick.y, brick.width, brick.height) };
+    let over = |a: &Bounds, b: &Bounds| {
+        a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
+    };
+    let within = |a: &Bounds, b: &Bounds| {
+        a.0 >= b.0 && a.1 >= b.1 && a.0 + a.2 <= b.0 + b.2 && a.1 + a.3 <= b.1 + b.3
+    };
+    let was: Vec<(i64, Bounds)> = database
         .tables
         .iter()
-        .map(|table| {
-            let joined = linked.get(&table.id).map_or(&[][..], Vec::as_slice);
-            (
-                table.id,
-                (&table.brick, table_size(&table.def, database.level, joined)),
-            )
+        .map(|table| (table.id, of(&table.brick)))
+        .chain(database.types.iter().map(|one| (one.id, of(&one.brick))))
+        .collect();
+    let mut now: Vec<Bounds> = was
+        .iter()
+        .map(|(id, at)| {
+            let (width, height) = sizes[id].both();
+            (at.0, at.1, width, height)
         })
         .collect();
-    let mut changes: Vec<Value> = Vec::new();
-    let mut resize = |id: i64, brick: &BrickFields, (width, height): (u32, u32)| {
-        if (brick.width, brick.height) != (f64::from(width), f64::from(height)) {
-            let fields = json!({ "width": width, "height": height });
-            changes.extend(around_lock(false, id, brick.locked, fields));
-        }
-    };
 
-    for table in &database.tables {
-        let size = &sizes[&table.id].1;
-        resize(table.id, &table.brick, (size.width, size.height));
+    for (at, (_, old)) in was.iter().enumerate() {
+        let (x, y, width, height) = now[at];
+        let covered = |list: &[Bounds], one: &Bounds| {
+            list.iter()
+                .enumerate()
+                .any(|(other, its)| other != at && over(one, its))
+        };
+        let before: Vec<Bounds> = was.iter().map(|(_, its)| *its).collect();
+
+        if (width <= old.2 && height <= old.3) || covered(&before, old) {
+            continue;
+        }
+
+        let frame = database
+            .groups
+            .iter()
+            .map(|group| of(&group.brick))
+            .find(|frame| within(old, frame));
+        let more = width - old.2;
+        let aside = [0.0, (more / 2.0).round(), more]
+            .into_iter()
+            .map(|left| (x - left, y, width, height))
+            .find(|one| {
+                !covered(&now, one) && frame.as_ref().is_none_or(|frame| within(one, frame))
+            });
+        let down = || {
+            (0..STEPS_DOWN)
+                .map(|step| (x, y + f64::from(step) * STEP_DOWN, width, height))
+                .find(|one| !covered(&now, one))
+        };
+
+        if let Some(found) = aside.or_else(down) {
+            now[at] = found;
+        }
     }
 
-    for one in &database.types {
-        resize(one.id, &one.brick, type_size(&one.def, database.level));
+    was.iter()
+        .zip(&now)
+        .map(|((id, _), at)| (*id, (at.0, at.1)))
+        .collect()
+}
+
+// The blocks written at their sizes and their places, those that change, and the relations' ends on their rows
+fn write_fit(
+    connection: &Connection,
+    database: &Database,
+    sizes: &HashMap<i64, BlockSize>,
+    places: &HashMap<i64, (f64, f64)>,
+) -> Result<(), DbError> {
+    let mut changes: Vec<Value> = Vec::new();
+    let tables = database.tables.iter().map(|one| (one.id, &one.brick));
+    let types = database.types.iter().map(|one| (one.id, &one.brick));
+
+    for (id, brick) in tables.chain(types) {
+        let (width, height) = sizes[&id].both();
+        let (x, y) = places[&id];
+
+        if (brick.width, brick.height, brick.x, brick.y) != (width, height, x, y) {
+            let mut fields = json!({ "width": width, "height": height });
+
+            if (brick.x, brick.y) != (x, y) {
+                fields["x"] = json!(x);
+                fields["y"] = json!(y);
+            }
+
+            changes.extend(around_lock(false, id, brick.locked, fields));
+        }
     }
 
     for link in &database.links {
-        let placed = |table: i64, column: u32| {
-            let (brick, size) = &sizes[&table];
-            Placed {
-                x: brick.x,
-                y: brick.y,
-                size,
-                column,
-            }
+        let (BlockSize::Table(from_size), BlockSize::Table(to_size)) =
+            (&sizes[&link.from], &sizes[&link.to])
+        else {
+            continue;
+        };
+        let placed = |table: i64, size, column: u32| {
+            let (x, y) = places[&table];
+            Placed { x, y, size, column }
         };
         let (from, to) = link.def.drawn();
-        let (start, end) = relation_ends(placed(link.from, from), placed(link.to, to));
+        let (start, end) = relation_ends(
+            placed(link.from, from_size, from),
+            placed(link.to, to_size, to),
+        );
         let on = |table: i64, end: RelationEnd| json!({ "brick": table, "side": end.side, "at": end.at, "x": end.x, "y": end.y });
         let fields = json!({ "start": on(link.from, start), "end": on(link.to, end) });
         changes.extend(around_lock(true, link.id, link.arrow.locked, fields));

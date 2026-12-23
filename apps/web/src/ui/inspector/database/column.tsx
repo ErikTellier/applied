@@ -1,57 +1,97 @@
-// A column's panel (docs/specs/database-diagram.md, item 8), when one is selected in its table: what it is
-// for, its type and its length, its default, whether it is of the key, may be empty, is unique or counts by
-// itself, its state and its check; then its place among the others and its deletion.
+// A column's panel (docs/specs/database-diagram.md, item 8 and step DB6), when one is selected in its table:
+// its type and its size, whether it is of the key, may be empty, is unique or counts by itself, its default;
+// the relation it points by, when it has one; its description; its state and its check; then its place among
+// the others and its deletion.
 import type { ReactElement } from 'react';
 import type { ColumnDef, TypeDef } from '@applied/contracts/database';
 import type { DatabaseDesk } from '../../../database/editing/desk.js';
 import { typesOffered } from '../../../database/editing/types-offered.js';
-import type { TableBlock } from '../../../database/model.js';
+import { kindIcon, ownKind } from '../../../database/icons.js';
+import type { DatabaseModel, Relation, TableBlock } from '../../../database/model.js';
 import { changeColumn, moveColumn } from '../../../database/table-edits.js';
 import { DeleteIcon } from '../../icons.js';
-import { IconButton, MenuField, Section, Switch } from '../controls.js';
-import { Arrow, PurposeSection, StateSection, TextRow } from './parts.js';
+import {
+  IconButton,
+  IconChoices,
+  MenuField,
+  MinusIcon,
+  Section,
+  type IconChoice,
+} from '../controls.js';
+import { Arrow, DescriptionSection, Glyph, Labelled, StateRow, TextRow } from './parts.js';
+import { OnDeleteMenu } from './relation.js';
 
 /**
- * TypeMenu
+ * TypeRow
  *
- * Args:    label: its name; value: the type now; named: the page's enums and named types; set: called
- *          with the one chosen
- * Returns: the types proposed, the page's first; any other word is typed in the row itself
+ * Args:    type, size: what it is now; named: the page's enums and named types; set: called with what
+ *          changes
+ * Returns: the types proposed, the page's own last, and the size beside; any other word is typed in the
+ *          row itself
  */
-export function TypeMenu({
-  label,
-  value,
+export function TypeRow({
+  type,
+  size,
   named,
   set,
 }: {
-  label: string;
-  value: string;
+  type: string;
+  size: string;
   named: readonly TypeDef[];
-  set: (type: string) => void;
+  set: (fields: { type?: string; size?: string }) => void;
 }): ReactElement {
-  const { choices } = typesOffered('', named);
+  const { choices } = typesOffered('', named, true);
+  const own = ownKind(type, named);
 
   return (
     <div className="insp-row">
-      <span className="db-insp-label">{label}</span>
       <MenuField
-        label={label}
-        face={<span>{value === '' ? 'Not said yet' : value}</span>}
-        value={value}
-        entries={choices.map(({ word, note, from }, i) => ({
+        label="Type"
+        face={
+          <>
+            <i className={own ? 'db-insp-field-icon own' : 'db-insp-field-icon'}>
+              <Glyph name={kindIcon(type, own)} size={14} />
+            </i>
+            <span>{type === '' ? 'Not said yet' : type}</span>
+          </>
+        }
+        value={type}
+        entries={choices.map(({ word, note, from, own: kind }, i) => ({
           label: word,
           name: word,
           note,
-          chosen: word === value,
-          apart: from === 'list' && choices[i - 1]?.from === 'page',
+          icon: <Glyph name={kindIcon(word, kind)} size={14} />,
+          style: from === 'page' ? { color: '#6d4aff' } : undefined,
+          chosen: word === type,
+          apart: from === 'page' && choices[i - 1]?.from === 'list',
           choose: () => {
-            set(word);
+            set({ type: word });
           },
         }))}
       />
+      <span className="db-insp-size">
+        <TextRow
+          label="Size"
+          bare
+          value={size}
+          hint="Size"
+          set={(said) => {
+            set({ size: said });
+          }}
+        />
+      </span>
     </div>
   );
 }
+
+type Mark = 'key' | 'empty' | 'unique' | 'increment';
+
+const MARKS: readonly IconChoice<Mark>[] = [
+  { label: 'Primary key', value: 'key', keys: 'K', icon: <Glyph name="key" /> },
+  { label: 'May be empty', value: 'empty', keys: 'N', icon: <Glyph name="untyped" /> },
+  { label: 'Unique', value: 'unique', keys: 'U', icon: <Glyph name="once" /> },
+  { label: 'Counts by itself', value: 'increment', icon: <Glyph name="auto" /> },
+];
 
 /** The panel of a column selected. */
 export function ColumnPanel({
@@ -59,11 +99,13 @@ export function ColumnPanel({
   block,
   column,
   named,
+  model,
 }: {
   desk: DatabaseDesk;
   block: TableBlock;
   column: ColumnDef;
   named: readonly TypeDef[];
+  model: DatabaseModel;
 }): ReactElement {
   const { key, def } = block;
   const change = (fields: Partial<Omit<ColumnDef, 'id'>>): void => {
@@ -73,30 +115,21 @@ export function ColumnPanel({
   const move = (to: number) => () => {
     desk.setTable(key, (now) => moveColumn(now, column.id, to));
   };
+  const links = [...model.relations.values()].filter(
+    (link) => link.from === key && link.def.pairs.some(([pointing]) => pointing === column.id),
+  );
 
   return (
     <>
-      <PurposeSection
-        value={column.purpose}
-        set={(purpose) => {
-          change({ purpose });
-        }}
-      />
-      <Section title="Column">
-        <TypeMenu
-          label="Type"
-          value={column.type}
-          named={named}
-          set={(type) => {
-            change({ type });
-          }}
-        />
-        <TextRow
-          label="Length"
-          value={column.size}
-          hint="None"
-          set={(size) => {
-            change({ size });
+      <Section title="Type">
+        <TypeRow type={column.type} size={column.size} named={named} set={change} />
+        <IconChoices<Mark>
+          label="What it holds"
+          value={undefined}
+          choices={MARKS}
+          pressed={({ value }) => value !== undefined && column[value]}
+          choose={(mark) => {
+            change({ [mark]: !column[mark] });
           }}
         />
         <TextRow
@@ -107,50 +140,27 @@ export function ColumnPanel({
             change({ default: value });
           }}
         />
-        <Switch
-          label="Primary key"
-          tip="Primary key (K)"
-          value={column.key}
-          set={(on) => {
-            change({ key: on });
-          }}
-        />
-        <Switch
-          label="May be empty"
-          tip="May be empty (N)"
-          value={column.empty}
-          set={(empty) => {
-            change({ empty });
-          }}
-        />
-        <Switch
-          label="Unique"
-          tip="Unique (U)"
-          value={column.unique}
-          set={(unique) => {
-            change({ unique });
-          }}
-        />
-        <Switch
-          label="Counts by itself"
-          value={column.increment}
-          set={(increment) => {
-            change({ increment });
-          }}
-        />
       </Section>
-      <StateSection
-        value={column.state}
-        set={(state) => {
-          change({ state });
+      {links.map((link) => (
+        <Link key={link.key} desk={desk} link={link} column={column.id} model={model} />
+      ))}
+      <DescriptionSection
+        value={column.purpose}
+        set={(purpose) => {
+          change({ purpose });
         }}
       />
-      <Section title="Check">
+      <Section title="Column">
+        <StateRow
+          value={column.state}
+          set={(state) => {
+            change({ state });
+          }}
+        />
         <TextRow
           label="Check"
-          bare
           value={column.check}
-          hint="What its values keep, as you would say it"
+          hint="None"
           set={(check) => {
             change({ check });
           }}
@@ -182,5 +192,81 @@ export function ColumnPanel({
         </div>
       </Section>
     </>
+  );
+}
+
+// The relation the column points by: where it goes, among the tables with a key of one column, and what a
+// deletion there does. One of several columns is changed from its own panel, which holds them all
+function Link({
+  desk,
+  link,
+  column,
+  model,
+}: {
+  desk: DatabaseDesk;
+  link: Relation;
+  column: number;
+  model: DatabaseModel;
+}): ReactElement {
+  const { pairs } = link.def;
+  const to = model.tables.get(link.to)?.def;
+  const pointed = pairs.find(([pointing]) => pointing === column)?.[1];
+  const face = `${to?.name ?? ''}.${to?.columns.find(({ id }) => id === pointed)?.name ?? ''}`;
+
+  return (
+    <Section
+      title="Relation"
+      actions={
+        <IconButton
+          label="Remove the relation"
+          icon={<MinusIcon />}
+          press={() => {
+            desk.deleteRelation(link.key);
+          }}
+        />
+      }
+    >
+      <div className="insp-row">
+        <MenuField
+          label="Goes to"
+          face={
+            <>
+              <i className="db-insp-field-icon link">
+                <Glyph name="link" size={14} />
+              </i>
+              <span>{face}</span>
+            </>
+          }
+          value={face}
+          disabled={pairs.length > 1 ? 'It joins several columns: select its line' : undefined}
+          entries={[...model.tables.values()].flatMap(({ key, def }) => {
+            const [one, ...more] = def.columns.filter((held) => held.key);
+            const label = `${def.name}.${one?.name ?? ''}`;
+
+            return one && more.length === 0
+              ? [
+                  {
+                    label,
+                    name: label,
+                    note: one.type,
+                    chosen: key === link.to,
+                    choose: () => {
+                      desk.setTarget(link.key, key);
+                    },
+                  },
+                ]
+              : [];
+          })}
+        />
+      </div>
+      <Labelled label="On delete">
+        <OnDeleteMenu
+          def={link.def}
+          set={(onDelete) => {
+            desk.setRelation(link.key, { onDelete });
+          }}
+        />
+      </Labelled>
+    </Section>
   );
 }

@@ -24,8 +24,7 @@ import { cardOf } from '../../src/database/purpose-card.js';
 import {
   detailAt,
   fitted,
-  inkOn,
-  nameLines,
+  farName,
   paintBlock,
   type Brush,
 } from '../../src/database/table-paint.js';
@@ -212,7 +211,7 @@ describe('pointedAt', () => {
 
   it('finds the row, its grip and the handles past the sides', () => {
     const at = (x: number, y: number, scale = 1) => {
-      const one = pointedAt(ground([turbines]), x, y, scale, '#2');
+      const one = pointedAt(ground([turbines]), x, y, scale, [{ key: '#2', column: 2 }]);
       return one?.kind === 'block' ? one.part : one;
     };
     expect(at(60, middle)).toEqual({ part: 'name', column: 2 });
@@ -241,39 +240,48 @@ describe('pointedAt', () => {
     const type = model.types.get('#9');
     const layout = typeLayout(type?.def ?? (read({ kind: 'enum', name: 'x' }) as TypeDef), 'all');
     const row = layout.rows[1];
-    expect(partOf(layout, 20, (row?.y ?? 0) + 5, true)).toEqual({ part: 'value', at: 1 });
-    expect(partOf(layout, -5, 10, true)).toBeNull();
+    expect(partOf(layout, 20, (row?.y ?? 0) + 5)).toEqual({ part: 'value', at: 1 });
+    expect(partOf(layout, -5, 10)).toBeNull();
   });
 });
 
 describe('cardOf', () => {
-  const on = (key: string, part: Parameters<typeof cardOf>[0], near = true) =>
-    cardOf(part, model, key === '' ? undefined : placed(key, 0, 1).layout, near);
+  const on = (part: Parameters<typeof cardOf>[0], near = true) => cardOf(part, model, near);
 
   it('says a column in full, and nothing when the board shows it all', () => {
     const row = (column: number) =>
       ({ kind: 'block', key: '#2', part: { part: 'row', column }, x: 0, y: 0 }) as const;
-    expect(on('#2', row(2))).toMatchObject({ title: 'site_id', text: 'Where it stands' });
-    expect(on('#2', row(4))).toBeUndefined();
-    expect(on('#2', row(4), false)).toMatchObject({ title: 'height', detail: 'integer' });
+    expect(on(row(2))).toMatchObject({ title: 'site_id', text: 'Where it stands' });
+    expect(on(row(4))).toBeUndefined();
+    expect(on(row(4), false)).toMatchObject({ title: 'height', detail: 'integer' });
   });
 
-  it('leaves out a purpose the header already shows whole', () => {
+  it('says what a table is for, which the table itself does not', () => {
     const header = { kind: 'block', key: '#1', part: { part: 'header' }, x: 0, y: 0 } as const;
-    expect(on('#1', header)).toBeUndefined();
-    expect(on('#1', header, false)).toMatchObject({ text: 'A place with turbines' });
+    expect(on(header)).toMatchObject({ text: 'A place with turbines' });
+    const alone = { ...header, key: '#3' };
+    expect(on(alone)).toBeUndefined();
+    expect(on(alone, false)).toMatchObject({ title: 'alone' });
   });
 
   it('says which columns a relation joins, and that nothing enforces it', () => {
-    const card = on('', { kind: 'relation', key: '#7' });
+    const card = on({ kind: 'relation', key: '#7' });
     expect(card?.title).toBe('turbines.site_id → sites.id');
     expect(card?.facts.join()).toContain('Not enforced');
   });
 });
 
 describe('the painting', () => {
+  // An icon's path, which no canvas of a test knows
+  beforeAll(() => {
+    vi.stubGlobal('Path2D', vi.fn());
+  });
+  afterAll(() => {
+    vi.unstubAllGlobals();
+  });
+
   it('draws less as the board is reduced', () => {
-    expect([1, 0.56, 0.25, 0.16].map(detailAt)).toEqual(['full', 'full', 'bars', 'name']);
+    expect([1, 0.56, 0.25, 0.16].map(detailAt)).toEqual(['full', 'full', 'far', 'far']);
   });
 
   it('paints every state at every zoom, no radius under zero, which a canvas refuses', () => {
@@ -305,9 +313,8 @@ describe('the painting', () => {
             def,
             layout,
             color: 0x2563eb,
-            dark: false,
             linked: undefined,
-            colorOf: () => undefined,
+            ownOf: () => undefined,
           };
           paintBlock(brush, painted, scale, scale);
         }
@@ -318,40 +325,49 @@ describe('the painting', () => {
     expect(calls).toContain('fillText');
   });
 
-  it('says where a purpose is written on a table that has none, when asked alone', () => {
-    const written = (key: string, hinted: boolean): string[] => {
-      const words: string[] = [];
-      const brush = new Proxy(
-        {},
-        {
-          get:
-            (_, name) =>
-            (text = ''): object => {
-              words.push(...(name === 'fillText' ? [text] : []));
-              return { width: text.length };
-            },
-          set: () => true,
-        },
-      ) as Brush;
-      const def = defOf(key);
-      const layout = tableLayout(def, 'all', new Set());
-      const more = { color: 0x2563eb, dark: false, linked: undefined, colorOf: () => undefined };
-      paintBlock(brush, { def, layout, hinted, ...more }, 1, 1);
-      return words;
+  it('writes the name in a light ink on a dark page, what is in the card staying as it is', () => {
+    const def = [...model.tables.values()][0]?.def;
+
+    if (!def) {
+      throw new Error('no table');
+    }
+
+    const inks = (onDark: boolean, level: 'all' | 'names' = 'all'): Map<string, string> => {
+      const written = new Map<string, string>();
+      const held: Record<string, unknown> = {
+        measureText: (text: string) => ({ width: text.length * 7 }),
+        fillText: (text: string) => written.set(text, String(held['fillStyle'])),
+      };
+      const brush = new Proxy(held, {
+        get: (all, name) => all[String(name)] ?? (() => undefined),
+      }) as unknown as Brush;
+      const layout = tableLayout(def, level, new Set());
+      const ownOf = (): undefined => undefined;
+      paintBlock(brush, { def, layout, color: 0, linked: undefined, ownOf, onDark }, 1, 1);
+      return written;
     };
-    expect(written('#2', true)).toContain('What it is for');
-    expect(written('#2', false)).not.toContain('What it is for');
-    expect(written('#1', true)).not.toContain('What it is for');
+    const [light, dark] = [inks(false), inks(true)];
+    const column = def.columns[0]?.name ?? '';
+    expect(light.get(def.name)).toBe('#1d2128');
+    expect(dark.get(def.name)).toBe('#f3f4f6');
+    expect(dark.get(column)).toBe(light.get(column));
+    // Its name alone, it is in the card
+    expect(inks(true, 'names').get(def.name)).toBe('#1d2128');
   });
 
-  it('writes in white on a colour, in dark on one too light for it', () => {
-    expect(inkOn(0x2563eb)).toBe(0xffffff);
-    expect(inkOn(0xf5d76e)).not.toBe(0xffffff);
-  });
-
-  it('breaks a name at its underscores when it is read larger so', () => {
-    expect(nameLines('users', 100, 60, 40).lines).toEqual(['users']);
-    expect(nameLines('contract_sites', 100, 60, 40).lines).toEqual(['contract_', 'sites']);
+  it('writes the name in the card from afar, at one size for all the cards of a width', () => {
+    const lines = (name: string, width: number, height: number) => farName(name, width, height);
+    expect(lines('users', 90, 60)).toEqual({ lines: ['users'], size: 11 });
+    expect(lines('invoice_lines_archived', 90, 60)).toEqual({
+      lines: ['invoice_lines_', 'archived'],
+      size: 11,
+    });
+    // Narrower: smaller for every name of that width, the short as the long, which the painting cuts
+    expect(lines('ab', 46, 60).size).toBe(lines('calibrations', 46, 60).size);
+    expect(lines('calibrations', 46, 60).lines).toEqual(['calibrations']);
+    // What has no room under is on the last line, and nothing is written in what is a few pixels
+    expect(lines('order_line_history', 46, 28).lines).toEqual(['order_', 'line_history']);
+    expect(lines('users', 12, 9).lines).toEqual([]);
   });
 
   it('cuts a line to its room', () => {

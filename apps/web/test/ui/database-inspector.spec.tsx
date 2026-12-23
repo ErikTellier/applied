@@ -2,7 +2,7 @@
 // The inspector of a database page (docs/specs/database-diagram.md, item 8) over a real desk: the panels of
 // a table, a column, an enum, a named type and a relation in the place of the whiteboard's sections, each
 // text one step of the history once it is left, Escape giving back what it said.
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { SHAPE_FRAME } from '@applied/contracts/brick';
 import type { EditChange } from '../../src/board/board-editor.js';
 import { newBrick } from '../../src/board/creation.js';
@@ -10,11 +10,13 @@ import type { ShownInspector } from '../../src/board/inspector-state.js';
 import type { DatabaseDraft } from '../../src/database/draft.js';
 import {
   addColumn,
+  changeColumn,
   changeValue,
   newEnum,
   newNamedType,
   newTable,
 } from '../../src/database/table-edits.js';
+import { DatabasePageSections } from '../../src/ui/inspector/database/page.js';
 import { InspectorPanel } from '../../src/ui/shell/inspector-panel.js';
 import { opened } from '../database/open-desk.js';
 
@@ -80,13 +82,15 @@ const orders = (): ReturnType<typeof newTable> =>
 
 describe('the inspector of a database page', () => {
   it("shows a table's own sections, each text a step once it is left", async () => {
-    const { table, history } = await shown((draft) => draft.addTable(orders(), { x: 0, y: 0 }));
+    const { table, history, desk } = await shown((draft) =>
+      draft.addTable(orders(), { x: 0, y: 0 }),
+    );
     expect(screen.getByRole('heading', { name: 'orders' })).toBeTruthy();
     expect(screen.queryByRole('region', { name: 'Fill' })).toBeNull();
     expect(screen.queryByRole('region', { name: 'Text' })).toBeNull();
 
     const steps = history.undoCount;
-    write('What it is for', 'What was bought');
+    write('Description', 'What was bought');
     expect(table('orders')?.def.purpose).toBe('What was bought');
     expect(history.undoCount).toBe(steps + 1);
     write('Schema', 'shop', 'Escape');
@@ -94,12 +98,17 @@ describe('the inspector of a database page', () => {
     write('Schema', 'shop');
     press('button', 'Planned');
     press('button', 'Colour Green');
-    press('button', /^Shows/);
-    press('menuitemradio', 'Keys and links');
+    press('button', 'Keys and links');
     expect(table('orders')).toMatchObject({
       color: 3,
       def: { schema: 'shop', state: 'planned', level: 'keys' },
     });
+    press('button', 'Shown as the page');
+    expect(table('orders')?.def.level).toBeNull();
+    // A press on a column of the list selects it on the board
+    press('button', /^placed_on/);
+    expect(desk.get().column).toBe(2);
+    expect(screen.getByText('Column of orders')).toBeTruthy();
   });
 
   it('gives a table its indexes, their condition, and its rules', async () => {
@@ -109,7 +118,7 @@ describe('the inspector of a database page', () => {
     press('switch', 'Unique');
     write('Rows', 'placed_on is not null');
     press('button', 'placed_on descending');
-    write('For', 'The last orders first');
+    write('Description of the index', 'The last orders first');
     expect(table('orders')?.def.indexes).toEqual([
       {
         name: '',
@@ -150,7 +159,7 @@ describe('the inspector of a database page', () => {
     expect(screen.getByText('Column of orders')).toBeTruthy();
     write('Default', 'today');
     write('Check', 'not in the future');
-    press('switch', 'May be empty');
+    press('button', 'May be empty');
     press('button', /^Type/);
     press('menuitemradio', 'timestamptz');
     expect(table('orders')?.def.columns[1]).toMatchObject({
@@ -172,7 +181,7 @@ describe('the inspector of a database page', () => {
       draft.addType(changeValue(newEnum('state'), 0, { name: 'open' }), { x: 0, y: 0 }),
     );
     press('button', 'value open');
-    write('Means', 'Nobody deals with it');
+    write('Description of value open', 'Nobody deals with it');
     write('Name', 'new');
     press('button', 'Add a value');
     write('New value', 'closed');
@@ -188,7 +197,7 @@ describe('the inspector of a database page', () => {
     const { tables } = await shown((draft) => draft.addType(newNamedType('email'), { x: 0, y: 0 }));
     press('button', /^Type/);
     press('menuitemradio', 'varchar');
-    write('Length', '254');
+    write('Size', '254');
     write('Rule', 'has an @');
     expect([...tables.model.types.values()][0]?.def).toMatchObject({
       type: 'varchar',
@@ -209,9 +218,9 @@ describe('the inspector of a database page', () => {
     press('menuitemradio', 'Empties the column');
     expect(relation()?.onDelete).toBe('setNull');
     // Nothing guarantees it: a deletion does nothing there
-    press('switch', 'Not enforced');
+    press('switch', 'Enforced');
     expect(relation()).toMatchObject({ unenforced: true, onDelete: '' });
-    fireEvent.click(screen.getAllByRole('button', { name: 'One' })[0] ?? document.body);
+    press('button', 'One to one');
     expect(relation()?.fromEnd).toBe('one');
     press('button', /^Column of orders/);
     press('menuitemradio', 'placed_on');
@@ -233,7 +242,7 @@ describe('the inspector of a database page', () => {
     const group = () => [...tables.model.groups.values()][0];
     const steps = history.undoCount;
     write('Name', 'Shop');
-    write('What it is for', 'What is sold');
+    write('Description', 'What is sold');
     press('button', 'Planned');
     expect(group()).toMatchObject({
       name: 'Shop',
@@ -244,8 +253,97 @@ describe('the inspector of a database page', () => {
     act(() => {
       desk.edit((draft) => draft.addType(newEnum('states'), { x: 40, y: 60 }) !== '');
     });
-    expect(await screen.findByRole('region', { name: 'Types (1)' })).toBeTruthy();
+    expect(await screen.findByRole('region', { name: 'Types' })).toBeTruthy();
     // Its keys are the board's: a letter typed is no column's
     expect(desk.get().target?.kind).toBe('group');
+  });
+
+  it('sends the relation of a column to another table, and removes it', async () => {
+    const { tables, desk } = await shown((draft) => {
+      const from = draft.addTable(orders(), { x: 400, y: 0 });
+      const to = draft.addTable(newTable('customers'), { x: 0, y: 0 });
+      draft.addTable(newTable('sites'), { x: 0, y: 400 });
+      draft.relate({ table: from }, { table: to }, { onDelete: 'cascade', purpose: 'Who paid' });
+      return from;
+    });
+    const relations = () => [...tables.model.relations.values()].map(({ def }) => def);
+    const pointing = relations()[0]?.pairs[0]?.[0] ?? 0;
+    act(() => {
+      desk.selectColumn(pointing);
+    });
+    press('button', /^Goes to/);
+    press('menuitemradio', 'sites.id');
+    // What was said of it is kept
+    expect(relations()).toMatchObject([
+      { pairs: [[pointing, 1]], onDelete: 'cascade', purpose: 'Who paid' },
+    ]);
+    const to = [...tables.model.relations.values()][0]?.to ?? '';
+    expect(tables.model.tables.get(to)?.def.name).toBe('sites');
+    press('button', 'Remove the relation');
+    expect(relations()).toEqual([]);
+  });
+});
+
+describe('the panel of the page', () => {
+  it('chooses what is shown of the tables, arranges them, and goes to what is to check', async () => {
+    const { desk, tables } = await opened();
+    desk.edit((draft) => {
+      const keyless = changeColumn(newTable('events'), 1, { key: false });
+      draft.addTable({ ...keyless, state: 'planned' }, { x: 0, y: 0 });
+      return true;
+    });
+    const mark = { rule: 'noKey', text: 'events has no key', underlined: true, brick: 1 };
+    const more = {
+      rule: 'noPurpose',
+      text: 'events is not described',
+      underlined: false,
+      brick: 1,
+    };
+    const [setLevel, showOnly, arrange, goToMark] = [
+      vi.spyOn(desk, 'setLevel').mockReturnValue(undefined),
+      vi.spyOn(desk, 'showOnly').mockReturnValue(undefined),
+      vi.spyOn(desk, 'arrange').mockResolvedValue(undefined),
+      vi.spyOn(desk, 'goToMark').mockReturnValue(undefined),
+    ];
+    vi.spyOn(desk, 'nameOfMark').mockReturnValue('events');
+    const state = {
+      ...desk.get(),
+      model: tables.model,
+      marks: [mark, more],
+      states: { planned: 1, remove: 0 },
+    };
+    render(<DatabasePageSections desk={desk} state={state} />);
+
+    press('button', 'Keys and links');
+    expect(setLevel).toHaveBeenCalledWith('keys');
+    press('button', 'What is planned');
+    expect(showOnly).toHaveBeenCalledWith('planned');
+    press('button', 'All of them');
+    expect(showOnly).toHaveBeenLastCalledWith(undefined);
+    press('button', 'Arrange');
+    expect(arrange).toHaveBeenCalledOnce();
+    await waitFor(() => {
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Arrange' }).disabled).toBe(
+        false,
+      );
+    });
+
+    // The slip in a line of its own, in a word; what is only not described is folded, counted
+    const line = screen.getByRole('button', { name: 'events has no key' });
+    expect(line.textContent).toBe('eventsno key');
+    fireEvent.click(line);
+    expect(goToMark).toHaveBeenCalledWith(mark);
+    expect(screen.queryByRole('button', { name: 'events is not described' })).toBeNull();
+    press('button', /^Not described/);
+    press('button', 'events is not described');
+    expect(goToMark).toHaveBeenLastCalledWith(more);
+  });
+
+  it('leaves out what a page has nothing of', async () => {
+    const { desk } = await opened();
+    render(<DatabasePageSections desk={desk} state={desk.get()} />);
+    expect(screen.getByRole('region', { name: 'Tables' })).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'To check' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'What is planned' })).toBeNull();
   });
 });

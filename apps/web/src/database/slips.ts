@@ -1,7 +1,7 @@
 // Where the marks of a page are (docs/specs/database-diagram.md, item 18): the server says what is surely a
 // slip and on which brick, column or relation (api/database.ts, PageMark); here is which words of which
 // table are underlined for it, and where a press on it in the list goes. A slip whose table or relation is
-// gone meanwhile is neither. Pure: table-paint.ts underlines, corner.ts lists.
+// gone meanwhile is neither. Pure: table-paint.ts underlines, the page's panel lists.
 import type { PageMark } from '../api/database.js';
 import type { DatabaseModel } from './model.js';
 

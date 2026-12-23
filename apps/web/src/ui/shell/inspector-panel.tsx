@@ -21,6 +21,9 @@ import './inspector-panel.css';
 const databasePanel = loadedOnce(() =>
   import('../inspector/database/panel.js').then((module) => module.DatabasePanel),
 );
+const databasePage = loadedOnce(() =>
+  import('../inspector/database/page.js').then((module) => module.DatabasePageSections),
+);
 const nothing = (): (() => void) => () => undefined;
 
 export { selectionHead };
@@ -68,6 +71,13 @@ export interface InspectorPanelProps extends InspectorActions {
   desk?: DatabaseDesk | undefined;
 }
 
+// "40 tables, 6 types", the types left out when there are none
+const holdsOf = (tables: number, types: number): string => {
+  const said = (count: number, one: string): string =>
+    `${String(count)} ${one}${count === 1 ? '' : 's'}`;
+  return types === 0 ? said(tables, 'table') : `${said(tables, 'table')}, ${said(types, 'type')}`;
+};
+
 /**
  * InspectorPanel
  *
@@ -101,6 +111,7 @@ export function InspectorPanel({
   useEffect(() => {
     if (desk) {
       void databasePanel.load();
+      void databasePage.load();
     }
   }, [desk]);
 
@@ -111,6 +122,8 @@ export function InspectorPanel({
       </aside>
     );
   }
+
+  const holds = database && holdsOf(database.model.tables.size, database.model.types.size);
 
   return (
     <aside aria-label="Inspector" className="shell-inspector">
@@ -136,12 +149,17 @@ export function InspectorPanel({
         <PagePanel
           page={page}
           notebook={notebook}
-          facts={facts}
+          facts={holds === undefined ? facts : { ...facts, holds }}
           frames={frames}
           onFrame={onFrame}
           onOpenPage={onOpenPage}
           now={now()}
-          settings={pageSettings}
+          settings={
+            <>
+              {desk && database && <databasePage.Slot desk={desk} state={database} />}
+              {pageSettings}
+            </>
+          }
           hiddenCount={hiddenCount}
           onShowHidden={onShowHidden}
           onHide={onHide}

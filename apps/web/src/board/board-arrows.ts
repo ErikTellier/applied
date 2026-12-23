@@ -1,6 +1,6 @@
 // The arrows drawn (docs/specs/arrows.md, Front): one instanced mesh for every arrow of the page,
 // one draw call; an instance is a straight piece of a route, a rounded corner (a quarter circle),
-// a curve's quadratic piece, or a head of one of fourteen kinds (arrow-heads.ts, whose sizes the
+// a curve's quadratic piece, or a head of one of sixteen kinds (arrow-heads.ts, whose sizes the
 // head's distance below draws; docs/specs/arrow-heads-and-curves.md), written by the arrows' store (arrows.ts) in board units from its
 // origin, as the live bricks are. The quad of an instance is its piece's box, widened by the
 // line's half width and a pixel, and the fragment shader draws the line from the distance to the
@@ -35,6 +35,14 @@ const QUAD_CORNERS = Float32Array.of(0, 0, 1, 0, 1, 1, 0, 1);
 const QUAD_TRIANGLES = Uint16Array.of(0, 1, 2, 0, 2, 3);
 const INSTANCE_BYTES = ARROW_INSTANCE_FLOATS * 4;
 
+// What the shaders below draw of a database's relation (docs/specs/database-diagram.md), told here as a
+// comment inside them is sent with the first script:
+// - relationCover: to come, in dashes; not enforced, in round dots; both, a dash then a dot. The pattern
+//   grows as the board is reduced, by steps, so that it never blends into a plain line: the three are told
+//   apart at any zoom. Its dots may be wider than the line, so its quads and its cut leave them room;
+// - its two small heads, many rows (14) and one (15), left out from afar (0.45, FAR_UNDER in
+//   database/table-paint.ts), where the line alone is drawn, paler as there are more of them in view;
+// - it is fainter still while another relation is lit up.
 const VERTEX = clippedVertex(/* glsl */ `#version 300 es
 in vec2 aPosition;
 in vec4 aEnds;
@@ -73,7 +81,6 @@ void main() {
   // The line's half width on the screen, one pixel wide at least, fainter when thinner
   float pixels = aMore.w * scale;
   float halfWidth = max(pixels, 1.0) * 0.5 / scale;
-  // A relation's dots may be wider than its line (relationCover)
   float margin = halfWidth + ((int(aKind.y + 0.5) & 16384) != 0 ? 2.5 : 1.0) / scale;
   vec2 low;
   vec2 high;
@@ -118,11 +125,18 @@ void main() {
   vKind = aKind;
   vScale = scale;
   vHalf = halfWidth;
-  vAlpha = min(pixels, 1.0);
+  vAlpha = (int(aKind.y + 0.5) & 32768) != 0 ? 1.0 : min(pixels, 1.0);
 }
 `);
 
-// The colours premultiplied, as PixiJS blends
+// The colours premultiplied, as PixiJS blends. Told here rather than inside, for the same reason as above:
+// - quadratic: the distance from p to the piece from a to c through the control b, and the place along it
+//   nearest p (the closed form: the roots of a cubic), as (distance, t);
+// - lineCover: what a line's kind leaves of its coverage at a place, along its route, across it from its
+//   middle; its dots' period when it has some. The dashes and the dots too small for the screen blend into
+//   their mean rather than shimmer;
+// - the line under a see-through head, drawn before it, is left out of the head: its back from the tip (a
+//   dotted line's runs to the tip, its period in its place), its phase counted from the tip.
 const FRAGMENT = clippedFragment(/* glsl */ `#version 300 es
 in vec2 vPoint;
 flat in vec4 vEnds;
@@ -137,6 +151,7 @@ out vec4 finalColor;
 // The colours, and the selection's, #2563EB; the bricks' dash and its period, in board units
 ${PALETTES_GLSL}
 const vec3 SELECTED = vec3(37.0, 99.0, 235.0) / 255.0;
+const vec3 RELATION = vec3(154.0, 162.0, 175.0) / 255.0;
 const float DASH = 8.0;
 const float PERIOD = 14.0;
 // The share of a dot's square its disc covers
@@ -204,11 +219,15 @@ float headDistance(int head, vec2 p, float w) {
     return min(min(foot, ring), segment(q, vec2(0.0), vec2(19.0, 0.0))) - w;
   }
 
+  else if (head == 14) {
+    return segment(q, vec2(8.0, 0.0), vec2(0.0, 4.5)) - w;
+  } else if (head == 15) {
+    return segment(q, vec2(6.0, 0.0), vec2(6.0, 4.0)) - w;
+  }
+
   return 1e6;
 }
 
-// The distance from p to the quadratic piece from a to c through the control b, and the place
-// along it nearest p (the closed form: the roots of a cubic), as (distance, t)
 vec2 quadratic(vec2 p, vec2 a, vec2 b, vec2 c) {
   vec2 e = b - a;
   vec2 f = a - 2.0 * b + c;
@@ -254,14 +273,11 @@ vec2 quadratic(vec2 p, vec2 a, vec2 b, vec2 c) {
 // How far past the ends of its piece a place is, negative between them
 float beyond;
 
-// A relation of a database: to come, in dashes; not enforced, in round dots; both, a dash then a dot
-// (docs/specs/database-diagram.md). Their pattern grows as the board is reduced, by steps, so that it never
-// blends into a plain line: the three are told apart at any zoom
 float relationCover(float cover, float along, float across, int flags) {
   float unit = exp2(ceil(log2(max(0.8 / vScale, 1.0)) * 2.0) * 0.5);
   bool planned = (flags & 8192) != 0;
   bool loose = (flags & 16384) != 0;
-  float period = (planned && loose ? 19.0 : planned ? 13.0 : 5.5) * unit;
+  float period = (planned && loose ? 19.0 : planned ? 13.0 : 4.0) * unit;
   float at = mod(along, period);
   float drawn = 0.0;
 
@@ -271,8 +287,8 @@ float relationCover(float cover, float along, float across, int flags) {
   }
 
   if (loose) {
-    float centre = (planned ? 13.5 : 2.75) * unit;
-    float radius = max(vHalf, 0.5 / vScale) + 0.6 * unit;
+    float centre = (planned ? 13.5 : 2.0) * unit;
+    float radius = max(vHalf, 0.5 / vScale) + 0.15 * unit;
     float d = max(length(vec2(at - centre, across)) - min(radius, vHalf + 1.5 / vScale), beyond);
     drawn = max(drawn, clamp(0.5 - d * vScale, 0.0, 1.0));
   }
@@ -280,9 +296,6 @@ float relationCover(float cover, float along, float across, int flags) {
   return drawn;
 }
 
-// What a line's kind leaves of its coverage at a place: along its route, across it from its
-// middle; its dots' period when it has some. The dashes and the dots too small for the screen
-// blend into their mean rather than shimmer
 float lineCover(float cover, float along, float across, float period, int flags) {
   if ((flags & 24576) != 0) {
     return relationCover(cover, along, across, flags);
@@ -374,24 +387,28 @@ void main() {
 
   float cover = clamp(0.5 - d * vScale, 0.0, 1.0);
 
-  // A relation's dots reach past its line
   if (cover <= 0.0 && (kind == 2 || (flags & 16384) == 0)) {
     discard;
   }
 
   // A filled head keeps its full colour, however thin its line
   int head = int(vMore.z + 0.5);
+
+  if (kind == 2 && head > 13 && vScale < 0.45) {
+    discard;
+  }
+
   bool filled = kind == 2 && (head == 1 || head == 4 || head == 6);
   // A colour of the board's own may be see-through (docs/specs/free-values.md)
-  vec4 paint = (flags & 2) != 0 ? vec4(SELECTED, 1.0) : paintAt(COLOR_ROW, (flags >> 2) & 255);
+  vec4 paint = (flags & 2) != 0
+    ? vec4(SELECTED, 1.0)
+    : (flags & 32768) != 0 ? vec4(RELATION, clamp(vScale * 2.2, 0.45, 1.0)) : paintAt(COLOR_ROW, (flags >> 2) & 255);
   float drawn;
 
   if (kind == 2) {
     drawn = filled ? cover : cover * vAlpha;
 
     if (paint.a < 1.0) {
-      // The line under the head, drawn before it, left out of it: its back from the tip (a dotted
-      // line's runs to the tip, its period in its place), its phase counted from the tip
       bool dotted = (flags & 1024) != 0;
       vec2 p = vEnds.xy - vPoint;
       float back = dot(p, vEnds.zw);
@@ -405,8 +422,7 @@ void main() {
     drawn = lineCover(cover, along, lateral, vKind.w, flags) * vAlpha;
   }
 
-  // Fainter while another relation is lit up
-  float alpha = drawn * paint.a * ((flags & 4096) != 0 ? 0.22 : 1.0);
+  float alpha = drawn * paint.a * ((flags & 4096) != 0 ? 0.3 : 1.0);
   finalColor = vec4(paint.rgb * alpha, alpha);
 }
 `);

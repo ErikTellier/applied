@@ -1,24 +1,35 @@
-// A relation's panel (docs/specs/database-diagram.md, item 8): the columns it joins, one pair or more, how
-// many rows stand at each end, what a deletion of the row pointed at does, whether a foreign key
-// guarantees it, what it is for and its state.
-import type { ReactElement } from 'react';
+// A relation's panel (docs/specs/database-diagram.md, item 8 and step DB6): the columns it joins, one pair or
+// more, how many rows stand at each end, what a deletion of the row pointed at does, whether a foreign key
+// guarantees it, its state and its description.
+import { Fragment, type ReactElement } from 'react';
 import type {
+  ColumnDef,
   ColumnPair,
-  EndCount,
   OnDelete,
   RelationDef,
   TableDef,
 } from '@applied/contracts/database';
 import type { DatabaseDesk } from '../../../database/editing/desk.js';
 import type { DatabaseModel, Relation } from '../../../database/model.js';
-import { DeleteIcon } from '../../icons.js';
-import { IconButton, IconChoices, MenuField, PlusIcon, Section, Switch } from '../controls.js';
-import { PurposeSection, StateSection } from './parts.js';
+import { columnIcon } from '../../../database/icons.js';
+import { COUNTS } from '../../database/relation-bar.js';
+import {
+  IconButton,
+  IconChoices,
+  MenuField,
+  MinusIcon,
+  PlusIcon,
+  Section,
+  Switch,
+} from '../controls.js';
+import { DescriptionSection, Glyph, Labelled, StateRow } from './parts.js';
 
-const ENDS = [
-  { label: 'One', value: 'one' },
-  { label: 'Many', value: 'many' },
-] as const;
+// One row to many is never drawn by the hand, which goes from the row that points: only an agent says so
+const ONE_TO_MANY = {
+  label: 'One to many',
+  icon: 'oneToMany',
+  ends: { fromEnd: 'one', toEnd: 'many' },
+} as const;
 
 const ON_DELETED: readonly { value: OnDelete; label: string }[] = [
   { value: '', label: 'Not said' },
@@ -27,6 +38,33 @@ const ON_DELETED: readonly { value: OnDelete; label: string }[] = [
   { value: 'setNull', label: 'Empties the column' },
   { value: 'setDefault', label: 'Gives the default' },
 ];
+
+/** What a deletion of the row pointed at does; nothing to say when no foreign key guarantees it. */
+export function OnDeleteMenu({
+  def,
+  set,
+}: {
+  def: RelationDef;
+  set: (onDelete: OnDelete) => void;
+}): ReactElement {
+  const said = ON_DELETED.find(({ value }) => value === def.onDelete)?.label ?? '';
+
+  return (
+    <MenuField
+      label="On delete"
+      face={<span>{said}</span>}
+      value={said}
+      disabled={def.unenforced ? 'Nothing guarantees this relation' : undefined}
+      entries={ON_DELETED.map(({ value, label }) => ({
+        label,
+        chosen: value === def.onDelete,
+        choose: () => {
+          set(value);
+        },
+      }))}
+    />
+  );
+}
 
 /** The panel of a relation selected. */
 export function RelationPanel({
@@ -49,67 +87,60 @@ export function RelationPanel({
     return null;
   }
 
-  const onDelete = ON_DELETED.find(({ value }) => value === def.onDelete)?.label ?? '';
+  const counts = def.fromEnd === 'one' && def.toEnd === 'many' ? [...COUNTS, ONE_TO_MANY] : COUNTS;
 
   return (
     <>
-      <PurposeSection
-        value={def.purpose}
-        set={(purpose) => {
-          set({ purpose });
-        }}
-      />
-      <Pairs from={from} to={to} def={def} set={set} />
+      <Pairs desk={desk} relation={relation} from={from} to={to} set={set} />
       <Section title="Rows">
-        {(
-          [
-            ['fromEnd', from.name],
-            ['toEnd', to.name],
-          ] as const
-        ).map(([end, name]) => (
-          <div key={end} className="insp-row">
-            <span className="db-insp-label" title={name}>
-              {name}
-            </span>
-            <IconChoices<EndCount>
-              label={end === 'fromEnd' ? `Rows of ${name}` : `Rows of ${name} pointed at`}
-              value={def[end]}
-              choices={ENDS.map((one) => ({ ...one, icon: <span>{one.label}</span> }))}
-              choose={(count) => {
-                set({ [end]: count });
-              }}
-            />
-          </div>
-        ))}
-        <div className="insp-row">
-          <span className="db-insp-label">On delete</span>
-          <MenuField
-            label="On delete"
-            face={<span>{onDelete}</span>}
-            value={onDelete}
-            disabled={def.unenforced ? 'Nothing guarantees this relation' : undefined}
-            entries={ON_DELETED.map(({ value, label }) => ({
-              label,
-              chosen: value === def.onDelete,
-              choose: () => {
-                set({ onDelete: value });
-              },
-            }))}
-          />
-        </div>
-        <Switch
-          label="Not enforced"
-          tip="Its foreign key was left out of the database on purpose"
-          value={def.unenforced}
-          set={(unenforced) => {
-            set({ unenforced });
+        <IconChoices<string>
+          label="Rows"
+          value={
+            counts.find(({ ends }) => ends.fromEnd === def.fromEnd && ends.toEnd === def.toEnd)
+              ?.label
+          }
+          choices={counts.map(({ label, icon }) => ({
+            label,
+            value: label,
+            icon: <Glyph name={icon} />,
+          }))}
+          choose={(said) => {
+            const ends = counts.find(({ label }) => label === said)?.ends;
+
+            if (ends) {
+              set(ends);
+            }
           }}
         />
       </Section>
-      <StateSection
-        value={def.state}
-        set={(state) => {
-          set({ state });
+      <Section title="Relation">
+        <Labelled label="On delete">
+          <OnDeleteMenu
+            def={def}
+            set={(onDelete) => {
+              set({ onDelete });
+            }}
+          />
+        </Labelled>
+        <Switch
+          label="Enforced"
+          tip="Whether a foreign key guarantees it in the database"
+          value={!def.unenforced}
+          set={(enforced) => {
+            set({ unenforced: !enforced });
+          }}
+        />
+        <StateRow
+          value={def.state}
+          set={(state) => {
+            set({ state });
+          }}
+        />
+      </Section>
+      <DescriptionSection
+        value={def.purpose}
+        set={(purpose) => {
+          set({ purpose });
         }}
       />
     </>
@@ -118,17 +149,19 @@ export function RelationPanel({
 
 // The pairs of columns, a column once on a side
 function Pairs({
+  desk,
+  relation,
   from,
   to,
-  def,
   set,
 }: {
+  desk: DatabaseDesk;
+  relation: Relation;
   from: TableDef;
   to: TableDef;
-  def: RelationDef;
   set: (fields: { pairs: ColumnPair[] }) => void;
 }): ReactElement {
-  const { pairs } = def;
+  const { pairs } = relation.def;
   const free = (table: TableDef, side: 0 | 1): number | undefined =>
     table.columns.find(({ id }) => !pairs.some((pair) => pair[side] === id))?.id;
   const [next, pointed] = [free(from, 0), free(to, 1)];
@@ -152,46 +185,57 @@ function Pairs({
       }
     >
       {pairs.map((pair, at) => (
-        <div key={pair.join(' ')} className="insp-row">
+        <Fragment key={pair.join(' ')}>
           {([0, 1] as const).map((side) => {
             const table = side === 0 ? from : to;
-            const name = table.columns.find(({ id }) => id === pair[side])?.name ?? '';
+            const held = table.columns.find(({ id }) => id === pair[side]);
+            const name = held?.name ?? '';
+            const linked = desk.linked(side === 0 ? relation.from : relation.to);
+            const face = (column: ColumnDef): ReactElement => (
+              <Glyph name={columnIcon(column, linked?.has(column.id) === true)} size={14} />
+            );
 
             return (
-              <MenuField
-                key={side}
-                label={`Column of ${table.name}`}
-                face={<span title={name}>{name}</span>}
-                value={name}
-                entries={table.columns
-                  .filter(({ id }) => id === pair[side] || !pairs.some((one) => one[side] === id))
-                  .map((column) => ({
-                    label: column.name,
-                    name: column.name,
-                    note: column.type,
-                    chosen: column.id === pair[side],
-                    choose: () => {
-                      set({
-                        pairs: pairs.map((one, i) =>
-                          i !== at ? one : side === 0 ? [column.id, one[1]] : [one[0], column.id],
-                        ),
-                      });
-                    },
-                  }))}
-              />
+              <Labelled key={side} label={table.name}>
+                <MenuField
+                  label={`Column of ${table.name}`}
+                  face={
+                    <>
+                      <i className="db-insp-field-icon">{held && face(held)}</i>
+                      <span title={name}>{name}</span>
+                    </>
+                  }
+                  value={name}
+                  entries={table.columns
+                    .filter(({ id }) => id === pair[side] || !pairs.some((one) => one[side] === id))
+                    .map((column) => ({
+                      label: column.name,
+                      name: column.name,
+                      note: column.type,
+                      icon: face(column),
+                      chosen: column.id === pair[side],
+                      choose: () => {
+                        set({
+                          pairs: pairs.map((one, i) =>
+                            i !== at ? one : side === 0 ? [column.id, one[1]] : [one[0], column.id],
+                          ),
+                        });
+                      },
+                    }))}
+                />
+                {side === 1 && pairs.length > 1 && (
+                  <IconButton
+                    label="Remove the pair"
+                    icon={<MinusIcon />}
+                    press={() => {
+                      set({ pairs: pairs.filter((_, i) => i !== at) });
+                    }}
+                  />
+                )}
+              </Labelled>
             );
           })}
-          {pairs.length > 1 && (
-            <IconButton
-              label="Remove the pair"
-              icon={<DeleteIcon />}
-              danger
-              press={() => {
-                set({ pairs: pairs.filter((_, i) => i !== at) });
-              }}
-            />
-          )}
-        </div>
+        </Fragment>
       ))}
     </Section>
   );

@@ -6,7 +6,7 @@
 // - nothing lit nor said over a text being written, and the button that adds a column;
 // - a table selected keeps its ties lit, and has no handle to size or turn it;
 // - a table dragged takes its relation, and one undo puts it back;
-// - the switch at the corner shows less of the tables, the relations staying on them, and one table more.
+// - the page's panel shows less of the tables, the relations staying on them, and one table more.
 import type { Page } from '@playwright/test';
 import { E2E } from '../servers.js';
 import { call, reset } from '../support/agents.js';
@@ -182,7 +182,7 @@ test('lights the row under the pointer and what it is tied to', async ({ page })
   const box = await place(page, 'orders', 2);
   await page.mouse.move(box?.x ?? 0, row.y);
   await expect.poll(() => part(page)).toBe('handle');
-  await page.mouse.move((box?.x ?? 0) - 15 * ((box?.height ?? 28) / 28), row.y);
+  await page.mouse.move((box?.x ?? 0) - 15 * ((box?.height ?? 26) / 26), row.y);
   await expect.poll(() => part(page)).toBe('grip');
   await page.mouse.move((box?.x ?? 0) - 60, row.y);
   await expect.poll(() => part(page)).toBeUndefined();
@@ -199,7 +199,7 @@ test('leaves the board as it is while a text is written, and adds a column from 
   await expect.poll(() => lit(page)).toEqual(['customers', 'orders']);
   await expect(page.getByTestId('purpose-card')).toBeVisible();
   const box = await place(page, 'orders', 2);
-  await page.mouse.dblclick((box?.x ?? 0) + 45 * ((box?.height ?? 28) / 28), row.y);
+  await page.mouse.dblclick((box?.x ?? 0) + 45 * ((box?.height ?? 26) / 26), row.y);
   await expect(page.getByRole('textbox', { name: 'Column name' })).toHaveValue('customer_id');
   await expect.poll(() => lit(page)).toBeUndefined();
   await expect(page.getByTestId('purpose-card')).toBeHidden();
@@ -274,8 +274,8 @@ test('switches how much is shown, of the page then of one table', async ({ page 
         ({ key }) => database?.view.placed(key)?.layout.height,
       );
     });
-  await page.getByRole('button', { name: 'Tables: names only' }).click();
-  await expect.poll(heights).toEqual([34, 34, 34]);
+  await page.getByRole('button', { name: 'Names alone' }).click();
+  await expect.poll(heights).toEqual([30, 30, 30]);
   // At once on the tables' names, before the server has baked them, and after
   const at = async (): Promise<boolean> => {
     const [, y0 = 0, , y1 = 0] = await line(page);
@@ -285,7 +285,7 @@ test('switches how much is shown, of the page then of one table', async ({ page 
         ({ key }) => database?.view.placed(key)?.block.y ?? 0,
       );
     });
-    return [y0, y1].every((end) => tops.some((top) => Math.abs(end - (top + 17)) <= 1));
+    return [y0, y1].every((end) => tops.some((top) => Math.abs(end - (top + 15)) <= 1));
   };
   await expect.poll(at, { timeout: 900 }).toBe(true);
   await expect
@@ -299,13 +299,13 @@ test('switches how much is shown, of the page then of one table', async ({ page 
         }),
       { timeout: 20_000 },
     )
-    .toEqual([34, 34, 34]);
+    .toEqual([30, 30, 30]);
   expect(await at()).toBe(true);
 
   const header = await middle(page, 'orders');
   await page.mouse.click(header.x, header.y);
-  await page.getByRole('button', { name: 'Selected table: every column' }).click();
-  await expect.poll(async () => (await heights()).filter((one) => one === 34).length).toBe(2);
-  await page.getByRole('button', { name: 'Selected table: as the page' }).click();
-  await expect.poll(heights).toEqual([34, 34, 34]);
+  await page.getByRole('button', { name: 'Every column' }).click();
+  await expect.poll(async () => (await heights()).filter((one) => one === 30).length).toBe(2);
+  await page.getByRole('button', { name: 'Shown as the page' }).click();
+  await expect.poll(heights).toEqual([30, 30, 30]);
 });

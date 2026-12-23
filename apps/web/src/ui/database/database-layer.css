@@ -14,20 +14,10 @@
 .db-layer {
   --db-body: #fff;
   --db-ink: #1d2128;
-  --db-pale: #5b6270;
+  --db-pale: #6b7280;
   --db-line: #d5d9df;
   --db-accent: #2563eb;
   --db-tint: #e8effe;
-}
-
-/* On a dark page, as its blocks are painted (database/table-paint.ts) */
-.db-layer.dark {
-  --db-body: #1c2027;
-  --db-ink: #e8eaee;
-  --db-pale: #a7afbc;
-  --db-line: #434b58;
-  --db-accent: #7aa7ff;
-  --db-tint: #26324a;
 }
 
 .db-over {
@@ -46,11 +36,6 @@
   box-sizing: border-box;
 }
 
-.db-selected {
-  background: rgb(37 99 235 / 10%);
-  box-shadow: inset 2px 0 var(--db-accent);
-}
-
 .db-field {
   margin: 0;
   padding: 0 3.5px;
@@ -66,9 +51,16 @@
 }
 
 .db-new-row {
-  border: 1px solid var(--db-line);
   border-radius: 0 0 8px 8px;
   background: var(--db-body);
+  /* The selection's ring, taken down around it */
+  box-shadow: 0 0 0 1.5px var(--db-accent);
+  clip-path: inset(0 -2px -2px);
+}
+
+.db-new-row.alone {
+  border-radius: 8px;
+  clip-path: none;
 }
 
 .db-written {
@@ -85,15 +77,15 @@
   display: flex;
   align-items: center;
   color: var(--db-pale);
-  font-size: 12px;
+  font-size: 11px;
 }
 
 .db-row {
   display: flex;
-  gap: 12px;
+  gap: 16px;
   align-items: center;
-  padding: 0 10px 0 32px;
-  font-size: 13px;
+  padding: 0 11px 0 33px;
+  font-size: 12px;
   white-space: nowrap;
 }
 
@@ -102,15 +94,15 @@
 }
 
 .db-row-type {
-  font-size: 12px;
+  font-size: 11px;
   color: var(--db-pale);
 }
 
 .db-moved {
-  border: 1px solid var(--db-accent);
+  border: 1px solid var(--db-line);
   border-radius: 6px;
   background: var(--db-body);
-  box-shadow: 0 6px 18px rgb(29 33 40 / 18%);
+  box-shadow: 0 8px 24px rgb(29 33 40 / 14%);
 }
 
 .db-left-row {
@@ -120,8 +112,8 @@
 
 .db-landing {
   left: 0;
-  height: 3px;
-  border-radius: 2px;
+  height: 2px;
+  border-radius: 1px;
   background: var(--db-accent);
 }
 
@@ -130,20 +122,25 @@
   color: var(--db-accent);
 }
 
+.db-coming.last {
+  align-items: flex-start;
+  border-radius: 0 0 8px 8px;
+  line-height: 26px;
+}
+
 .db-coming .db-row-type {
   color: inherit;
 }
 
 .db-target {
   border-radius: 8px;
-  outline: 2px solid var(--db-accent);
+  outline: 1.5px solid var(--db-accent);
 }
 
 .db-line path {
   fill: none;
   stroke: var(--db-accent);
-  stroke-width: 2;
-  stroke-dasharray: 6 4;
+  stroke-width: 1.5;
   stroke-linejoin: round;
 }
 
@@ -154,7 +151,7 @@
   left: 0;
   box-sizing: border-box;
   width: 230px;
-  max-height: 236px;
+  max-height: 368px;
   padding: 4px;
   overflow-y: auto;
   border: 1px solid #e3e5e8;
@@ -168,16 +165,38 @@
 
 .db-type {
   display: flex;
-  gap: 10px;
-  justify-content: space-between;
+  gap: 8px;
+  align-items: center;
   padding: 0 8px;
-  border-radius: 5px;
+  border-radius: 4px;
   white-space: nowrap;
   cursor: pointer;
 }
 
-.db-type.own > :first-child {
-  color: #5a38c2;
+.db-type svg {
+  flex: none;
+  color: #6b7280;
+}
+
+.db-type.own svg,
+.db-type.own > :nth-child(2) {
+  color: #6d4aff;
+}
+
+/* The page's own, after the list */
+.db-type.apart {
+  position: relative;
+  margin-top: 9px;
+}
+
+.db-type.apart::before {
+  position: absolute;
+  top: -5px;
+  right: 8px;
+  left: 8px;
+  height: 1px;
+  background: #e3e5e8;
+  content: '';
 }
 
 .db-type:hover {
@@ -189,8 +208,9 @@
 }
 
 .db-type-note {
+  margin-left: auto;
   overflow: hidden;
-  color: #8a909b;
+  color: #6b7280;
   font-size: 11px;
   text-overflow: ellipsis;
 }

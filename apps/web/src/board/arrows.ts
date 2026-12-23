@@ -22,6 +22,7 @@ import {
   textUnits,
 } from '@applied/contracts/brick';
 import {
+  HEAD_MANY,
   ARROW_TEXT_SIZE,
   ARROW_THICK,
   ARROW_THIN,
@@ -41,7 +42,14 @@ import {
   type ArrowFields,
 } from '@applied/contracts/arrow';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
-import { HEAD_BACK, HEAD_HALF, HEAD_REACH, headScale } from './arrow-heads.js';
+import {
+  HEAD_BACK,
+  HEAD_HALF,
+  HEAD_REACH,
+  headScale,
+  SMALL_MANY,
+  SMALL_ONE,
+} from './arrow-heads.js';
 import type { Lanes } from '../database/lanes.js';
 import type { Obstacles } from './arrow-obstacles.js';
 import {
@@ -90,7 +98,7 @@ const ARROW_RADIUS = 8;
  * that chunk's corner; the flags: dashed (1), selected (2, drawn in the selection's colour), the
  * colour's index in the board's paints (bits 2–9, docs/specs/free-values.md), dotted (1024), the
  * end's head (2048: the line's phase falls from its tip, it rises from the start's), a database's
- * relation (4096 fainter, 8192 to come, 16384 not enforced); its depth; the
+ * relation (4096 fainter, 8192 to come, 16384 not enforced, 32768 every one); its depth; the
  * slot of the frame it is drawn within (clips.ts). */
 export const ARROW_INSTANCE_FLOATS = 16;
 
@@ -116,6 +124,13 @@ const END_HEAD_FLAG = 2_048;
 const FAINT_FLAG = 4_096;
 const PLANNED_FLAG = 8_192;
 const LOOSE_FLAG = 16_384;
+const RELATION_FLAG = 32_768;
+
+// A relation's own look: its line, wider when it is lit up or selected, its corners, and its two ends'
+// small heads (arrow-heads.ts)
+const RELATION_WIDTH = 1.25;
+const RELATION_LIT = 1.5;
+const RELATION_RADIUS = 6;
 
 // A head's distance to a line that never comes under it, for the shader
 const NO_STEM = 1e9;
@@ -3219,22 +3234,27 @@ export class ArrowStore {
       cutBox[3] = label.y + label.layout.height / 2 + LABEL_GAP;
     }
 
+    const relation = this.definitions.size === 0 ? 0 : this.relationFlags(slot);
     const count =
       this.states[slot] === HELD
         ? emit(
             this.routeData,
             base,
             this.counts[slot] ?? 0,
-            this.widthOf(slot),
+            relation === 0
+              ? this.widthOf(slot)
+              : (relation & 2) !== 0 || this.selected.has(slot)
+                ? RELATION_LIT
+                : RELATION_WIDTH,
             this.styles[slot * STYLE_BYTES + 1] ?? SOLID,
-            this.styles[slot * STYLE_BYTES + START_HEAD] ?? 0,
-            this.styles[slot * STYLE_BYTES + END_HEAD] ?? 0,
+            headDrawn(this.styles[slot * STYLE_BYTES + START_HEAD] ?? 0, relation),
+            headDrawn(this.styles[slot * STYLE_BYTES + END_HEAD] ?? 0, relation),
             this.styles[slot * STYLE_BYTES + ROUTE] ?? ROUTE_ELBOW,
             this.selected.has(slot),
             cut,
             this.colors[slot] ?? 0,
             this.orders.get(slot),
-            this.definitions.size === 0 ? 0 : this.relationFlags(slot),
+            relation,
           )
         : 0;
 
@@ -3273,7 +3293,8 @@ export class ArrowStore {
 
     return definition === undefined
       ? 0
-      : (this.lights.get(slot) ?? 0) |
+      : RELATION_FLAG |
+          (this.lights.get(slot) ?? 0) |
           (definition.includes('"state":"planned"') ? PLANNED_FLAG : 0) |
           (definition.includes('"unenforced":true') ? LOOSE_FLAG : 0);
   }
@@ -3486,6 +3507,10 @@ function put(
   emitted += 1;
 }
 
+// A relation's ends are its own small heads, whatever kind of many or of one they are
+const headDrawn = (head: number, relation: number): number =>
+  relation === 0 || head === 0 ? head : head === HEAD_MANY ? SMALL_MANY : SMALL_ONE;
+
 // An arrow's instances written into `scratch` from its route (`n` points from `base` in
 // `route`: an elbow's or a straight line's points, a curve's control points), positions from the
 // origin; `width` in board units, `line` its kind (SOLID, DASHED, DOTTED); their number
@@ -3513,7 +3538,7 @@ function emit(
   const own = (relation & (PLANNED_FLAG | LOOSE_FLAG)) !== 0;
   const dotted = line === DOTTED && !own;
   lineWidth = width;
-  cornerRadius = ARROW_RADIUS;
+  cornerRadius = relation === 0 ? ARROW_RADIUS : RELATION_RADIUS;
   lineFlags =
     (line === DASHED && !own ? 1 : 0) |
     relation |

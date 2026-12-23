@@ -141,6 +141,115 @@ fn opens_a_project_of_before_unchanged() {
 }
 
 #[test]
+fn gives_the_pages_saved_before_their_new_sizes_once() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let page = database_page(&app).await;
+        ok(
+            &app,
+            "edit_database",
+            json!({ "page": page, "summary": "Two tables, their tie, an enum", "changes": [
+                { "op": "add_table", "name": "customers", "columns": [{ "name": "id", "type": "bigint", "key": true }] },
+                { "op": "add_table", "name": "orders", "columns": [
+                    { "name": "id", "type": "bigint", "key": true },
+                    { "name": "customer_id", "type": "bigint", "references": "customers" },
+                ] },
+                { "op": "add_enum", "name": "state", "values": ["open", "closed"] },
+            ] }),
+        )
+        .await;
+    });
+
+    // As a file of before kept them: larger tables, a narrow enum with a table close at its right
+    let mut connection = board.connect();
+    // The page's own corner of the board, far from the first page's
+    let (left, top): (f64, f64) = connection
+        .query_row(
+            "SELECT x, y FROM brick WHERE definition LIKE '%\"customers\"%'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .expect("a corner");
+
+    for (name, x, y, width, height) in [
+        ("customers", 0.0, 0.0, 236.0, 88.0),
+        ("orders", 200.0, 400.0, 300.0, 116.0),
+        ("state", 40.0, 400.0, 150.0, 90.0),
+    ] {
+        connection
+            .execute(
+                "UPDATE brick SET x = ?1, y = ?2, width = ?3, height = ?4 WHERE definition LIKE ?5",
+                (
+                    left + x,
+                    top + y,
+                    width,
+                    height,
+                    format!("%\"name\":\"{name}\"%"),
+                ),
+            )
+            .expect("a block of before");
+    }
+
+    connection
+        .execute_batch(
+            "UPDATE arrow SET start_y = 1, end_y = 1;
+             INSERT INTO meta (key, value) VALUES ('database_sizes_to_fit', 1);",
+        )
+        .expect("a file of before");
+    migrate(&mut connection).expect("opened again");
+
+    let boxes = |connection: &Connection| -> Vec<(f64, f64, f64, f64)> {
+        connection
+            .prepare("SELECT x, y, width, height FROM brick WHERE definition <> '' ORDER BY id")
+            .expect("prepared")
+            .query_map([], |row| {
+                let (x, y): (f64, f64) = (row.get(0)?, row.get(1)?);
+                Ok((x - left, y - top, row.get(2)?, row.get(3)?))
+            })
+            .expect("rows")
+            .collect::<Result<_, _>>()
+            .expect("boxes")
+    };
+    let now = boxes(&connection);
+    assert_eq!(now[0], (0.0, 0.0, 232.0, 22.0 + 10.0 + 26.0));
+    assert_eq!(now[1].3, 22.0 + 10.0 + 2.0 * 26.0);
+    // The enum is wider than it was: it leaves the table beside it, which stays
+    assert_eq!((now[1].0, now[1].1), (200.0, 400.0));
+    assert!(now[2].2 > 150.0);
+
+    for (i, a) in now.iter().enumerate() {
+        for b in &now[i + 1..] {
+            assert!(
+                a.0 + a.2 <= b.0 || b.0 + b.2 <= a.0 || a.1 + a.3 <= b.1 || b.1 + b.3 <= a.1,
+                "{a:?} covers {b:?}"
+            );
+        }
+    }
+
+    // The relation is on its rows again: the second of orders, the first of customers
+    let ends: (f64, f64) = connection
+        .query_row("SELECT start_y, end_y FROM arrow", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .expect("the relation");
+    assert_eq!(
+        (ends.0 - top, ends.1 - top),
+        (400.0 + 22.0 + 5.0 + 39.0, 22.0 + 5.0 + 13.0)
+    );
+
+    // Once: a size given since is left alone
+    connection
+        .execute(
+            "UPDATE brick SET width = 500 WHERE id = (SELECT min(id) FROM brick)",
+            [],
+        )
+        .expect("another size");
+    migrate(&mut connection).expect("opened a third time");
+    assert_eq!(boxes(&connection)[0].2, 500.0);
+}
+
+#[test]
 fn makes_a_database_page_with_its_level_and_gives_it_back() {
     let board = TempBoard::new();
 
@@ -456,7 +565,7 @@ fn relates_by_several_columns_whatever_the_names() {
             .expect("rows")
             .collect::<Result<Vec<_>, _>>()
             .expect("places");
-        let row = |at: f64| 34.0 + 26.0 + 28.0 * at + 14.0;
+        let row = |at: f64| 22.0 + 5.0 + 26.0 * at + 13.0;
         assert_eq!(rows, [row(1.0), row(2.0), row(2.0)]);
 
         for (refused, why) in [
@@ -729,7 +838,7 @@ fn edits_what_is_there_by_name_and_undoes_it() {
         assert_eq!(orders["columns"][2]["type"], json!("order_status"));
         assert_eq!(orders["indexes"][0]["columns"], json!(["state"]));
 
-        // Its end is in the middle of its column's row: header 34, purpose 26, the second row of 28
+        // Its end is in the middle of its column's row: the name 22, the card's edge 5, the second row of 26
         let connection = board.connect();
         let (y, table, side): (f64, f64, i64) = connection
             .query_row(
@@ -738,7 +847,7 @@ fn edits_what_is_there_by_name_and_undoes_it() {
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .expect("the relation");
-        assert_eq!(y - table, 34.0 + 26.0 + 28.0 + 14.0);
+        assert_eq!(y - table, 22.0 + 5.0 + 26.0 + 13.0);
         assert!(side == 1 || side == 3);
 
         undo(&app).await;
@@ -771,15 +880,15 @@ fn edits_what_is_there_by_name_and_undoes_it() {
             .expect("locked");
 
         for (level, y) in [
-            ("names", 17.0),
-            ("keys", 34.0 + 28.0 + 14.0),
+            ("names", 15.0),
+            ("keys", 22.0 + 5.0 + 26.0 + 13.0),
             ("all", first),
         ] {
             let answer = send_json(&app, "PATCH", &url, &json!({ "level": level })).await;
             assert_eq!(answer.status, StatusCode::OK, "{level}");
             let (row, height) = start();
             assert_eq!(row, y, "{level}");
-            assert_eq!(height == 34.0, level == "names");
+            assert_eq!(height == 30.0, level == "names");
         }
 
         connection

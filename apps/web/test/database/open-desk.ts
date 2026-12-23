@@ -9,7 +9,7 @@ import type { PointerInput } from '../../src/board/selection.js';
 import { ShellStore, type ShellState, type Tool } from '../../src/board/shell-store.js';
 import { BoardDatabase } from '../../src/database/board-database.js';
 import { DatabaseDesk } from '../../src/database/editing/desk.js';
-import { pointedAt, type Placed } from '../../src/database/hover.js';
+import { pointedAt, type Placed, type Held } from '../../src/database/hover.js';
 import { layoutOf, linkedColumns, type TableBlock } from '../../src/database/model.js';
 
 /** A page opened: its parts, and what a test does with them. */
@@ -46,16 +46,24 @@ function drawn(tables: BoardDatabase): void {
     topAt: () => 0,
     relationAt: () => undefined,
   };
-  let held: string | undefined;
+  let held: Held | undefined;
   vi.spyOn(tables.view, 'partAtPoint').mockImplementation((x, y, handles = true) => {
-    held ??= placed().find(
+    const near = placed().find(
       ({ block, layout }) =>
         x >= block.x - 20 &&
         x < block.x + layout.width + 20 &&
         y >= block.y &&
         y < block.y + layout.height + 20,
-    )?.block.key;
-    const under = pointedAt(ground, x, y, handles ? 1 : 0, held);
+    );
+    const row =
+      near && 'handles' in near.layout
+        ? near.layout.rows.find(({ box }) => {
+            const inside = y - near.block.y;
+            return inside >= box.y && inside < box.y + box.height;
+          })
+        : undefined;
+    held ??= near && { key: near.block.key, column: row?.column ?? null };
+    const under = pointedAt(ground, x, y, handles ? 1 : 0, held ? [held] : []);
     held = undefined;
     return under;
   });

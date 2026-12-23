@@ -1,6 +1,6 @@
 // The types a column's field offers as they are typed (docs/specs/database-diagram.md, item 6): the
-// page's enums and named types first, then one list for every database, in no brand's words. Any other
-// word is accepted: what is typed is always one of the choices, and is never changed into another
+// common ones of one list for every database, in no brand's words, then the page's enums and named types;
+// the whole list is looked in as one types. Any other word is accepted: what is typed is always one of the choices, and is never changed into another
 // unless it begins it.
 import {
   fullName,
@@ -16,6 +16,8 @@ export interface TypeChoice {
   word: string;
   note: string;
   from: 'page' | 'list' | 'typed';
+  /** Of the page's, which of the two it is. */
+  own?: TypeDef['kind'];
 }
 
 /** The choices, and which one Enter takes: -1 for none. */
@@ -24,29 +26,43 @@ export interface TypesOffered {
   taken: number;
 }
 
+// Those offered before anything is typed: a longer list would hide the page's own
+const COMMON: ReadonlySet<string> = new Set([
+  'bigint',
+  'integer',
+  'numeric',
+  'text',
+  'varchar',
+  'timestamptz',
+  'date',
+  'boolean',
+  'uuid',
+  'jsonb',
+]);
+
 // What each is, for who does not know the word
 const NOTES: Readonly<Record<string, string>> = {
-  bigint: 'a large whole number',
-  integer: 'a whole number',
+  bigint: 'whole, very large',
+  integer: 'whole',
   text: 'any length',
   varchar: 'up to a length',
-  boolean: 'true or false',
+  boolean: 'yes or no',
   timestamptz: 'an instant',
-  timestamp: 'a date and an hour',
+  timestamp: 'a day and an hour',
   date: 'a day',
-  numeric: 'an exact number',
+  numeric: 'with decimals',
   uuid: 'an identifier',
   jsonb: 'a document',
-  smallint: 'a small whole number',
+  smallint: 'whole, small',
   char: 'a set length',
-  'double precision': 'a measured number',
-  real: 'a measured number',
-  decimal: 'an exact number',
-  float: 'a measured number',
+  'double precision': 'measured',
+  real: 'measured',
+  decimal: 'with decimals',
+  float: 'measured',
   money: 'an amount',
-  datetime: 'a date and an hour',
+  datetime: 'a day and an hour',
   time: 'hour of a day',
-  timetz: 'hour of a day, with its zone',
+  timetz: 'hour and its zone',
   interval: 'a duration',
   json: 'a document',
   xml: 'a document',
@@ -56,7 +72,7 @@ const NOTES: Readonly<Record<string, string>> = {
   varbinary: 'raw bytes',
   bit: 'zeros and ones',
   inet: 'a network address',
-  tinyint: 'a tiny whole number',
+  tinyint: 'whole, tiny',
   nvarchar: 'up to a length',
 };
 
@@ -83,18 +99,24 @@ export function splitType(text: string): Pick<ColumnDef, 'type' | 'size'> {
 /**
  * typesOffered
  *
- * Args:    typed: what is in the field, '' for nothing typed yet; named: the page's enums and named types
- * Returns: those that fit, the page's before the list's, each by how well it fits; the word as typed
- *          first when it begins none of them, else last
+ * Args:    typed: what is in the field, '' for nothing typed yet; named: the page's enums and named types;
+ *          whole: whether the whole list is given for nothing typed, where one cannot type
+ * Returns: those that fit, the list's then the page's, each by how well it fits; the word as typed first
+ *          when it begins none of them, else last. Of two that fit as well, Enter takes the page's
  */
-export function typesOffered(typed: string, named: readonly TypeDef[]): TypesOffered {
+export function typesOffered(
+  typed: string,
+  named: readonly TypeDef[],
+  whole = false,
+): TypesOffered {
   const said = splitType(typed).type;
   const wanted = said.toLowerCase();
   const page = named.map((def, at): TypeChoice => ({
     // A name two schemas have needs its schema to be told
     word: namedAt(def.name, named) === at ? def.name : fullName(def),
-    note: def.kind === 'enum' ? 'an enum of the page' : 'a type of the page',
+    note: 'of this page',
     from: 'page',
+    own: def.kind,
   }));
   const list = SQL_TYPES.map((word): TypeChoice => ({
     word,
@@ -103,10 +125,13 @@ export function typesOffered(typed: string, named: readonly TypeDef[]): TypesOff
   }));
 
   if (wanted === '') {
-    return { choices: [...page, ...list], taken: -1 };
+    return {
+      choices: [...list.filter(({ word }) => whole || COMMON.has(word)), ...page],
+      taken: -1,
+    };
   }
 
-  const choices = [page, list].flatMap((from) =>
+  const choices = [list, page].flatMap((from) =>
     from
       .map((choice) => ({ choice, fit: fitOf(choice.word.toLowerCase(), wanted) }))
       .filter(({ fit }) => fit < NO_FIT)
@@ -114,16 +139,18 @@ export function typesOffered(typed: string, named: readonly TypeDef[]): TypesOff
   );
   const best = Math.min(NO_FIT, ...choices.map(({ fit }) => fit));
   const offered = choices.map(({ choice }) => choice);
+  const own = choices.findIndex(({ choice, fit }) => fit === best && choice.from === 'page');
+  const taken = own >= 0 ? own : choices.findIndex(({ fit }) => fit === best);
 
   if (best === EXACT) {
-    return { choices: offered, taken: choices.findIndex(({ fit }) => fit === EXACT) };
+    return { choices: offered, taken };
   }
 
-  const own: TypeChoice = { word: said, note: 'as typed', from: 'typed' };
+  const word: TypeChoice = { word: said, note: 'as typed', from: 'typed' };
 
   return best === BEGINS
-    ? { choices: [...offered, own], taken: choices.findIndex(({ fit }) => fit === BEGINS) }
-    : { choices: [own, ...offered], taken: 0 };
+    ? { choices: [...offered, word], taken }
+    : { choices: [word, ...offered], taken: 0 };
 }
 
 const EXACT = 0;

@@ -1,15 +1,10 @@
 // The card that says in full what a table, a column, an enum's value or a relation is for, beside what the
-// pointer rests on (docs/specs/database-diagram.md, open question 1): the block shows one line of it at the
-// most, and a real comment has 170 letters or more. A plain element over the board, its texts set as texts:
+// pointer rests on (docs/specs/database-diagram.md, open question 1): the board shows none of
+// it, and a real comment has 170 letters or more. A plain element over the board, its texts set as texts:
 // they are what a person or an agent wrote. What it says is worked out apart from the page (cardOf), so that
 // it is unit tested.
 import { fullName, namedAt, type RelationDef } from '@applied/contracts/database';
-import {
-  textWidth,
-  typeLabel,
-  type TableLayout,
-  type TypeLayout,
-} from '@applied/contracts/database-layout';
+import { STATE_WORDS, typeLabel } from '@applied/contracts/database-layout';
 import type { Pointed } from './hover.js';
 import type { DatabaseModel } from './model.js';
 
@@ -21,7 +16,6 @@ export interface Card {
   facts: readonly string[];
 }
 
-const STATES = { inPlace: '', planned: 'Planned', remove: 'To remove' } as const;
 const DELETIONS = {
   '': '',
   restrict: 'A deletion is refused while a row points at it',
@@ -35,16 +29,11 @@ const said = (facts: readonly string[]): string[] => facts.filter((fact) => fact
 /**
  * cardOf
  *
- * Args:    pointed: what is under the pointer; model: the page's; layout: the block's; near: whether the
- *          block shows its texts at this zoom
+ * Args:    pointed: what is under the pointer; model: the page's; near: whether the block shows
+ *          its texts at this zoom
  * Returns: what the card says, undefined when the board already shows it all
  */
-export function cardOf(
-  pointed: Pointed,
-  model: DatabaseModel,
-  layout: TableLayout | TypeLayout | undefined,
-  near: boolean,
-): Card | undefined {
+export function cardOf(pointed: Pointed, model: DatabaseModel, near: boolean): Card | undefined {
   if (pointed.kind === 'relation') {
     return relationCard(pointed.key, model);
   }
@@ -58,7 +47,7 @@ export function cardOf(
 
     if (column) {
       const facts = said([
-        STATES[column.state],
+        STATE_WORDS[column.state],
         column.increment ? 'Counts by itself' : '',
         column.default === '' ? '' : `Default: ${column.default}`,
         column.check === '' ? '' : `Check: ${column.check}`,
@@ -69,17 +58,13 @@ export function cardOf(
         : { title: column.name, detail: typeLabel(column), text: column.purpose, facts };
     }
 
-    const room = layout && 'purpose' in layout ? (layout.purpose?.width ?? 0) : 0;
-    const whole =
-      near && !table.purpose.includes('\n') && textWidth(table.purpose, 12, false) <= room;
-
-    return whole || (near && table.purpose === '')
+    return near && table.purpose === ''
       ? undefined
       : {
           title: fullName(table),
           detail: `${String(table.columns.length)} columns`,
           text: table.purpose,
-          facts: said([STATES[table.state]]),
+          facts: said([STATE_WORDS[table.state]]),
         };
   }
 
@@ -97,7 +82,7 @@ export function cardOf(
       : { title: value.name, detail: fullName(type), text: value.purpose, facts: [] };
   }
 
-  const facts = said([STATES[type.state], type.kind === 'type' ? type.check : '']);
+  const facts = said([STATE_WORDS[type.state], type.kind === 'type' ? type.check : '']);
 
   return near && type.purpose === ''
     ? undefined
@@ -134,7 +119,7 @@ function relationCard(key: string, model: DatabaseModel): Card | undefined {
     detail: endsOf(def),
     text: def.purpose,
     facts: said([
-      STATES[def.state],
+      STATE_WORDS[def.state],
       def.unenforced ? 'Not enforced: no foreign key guarantees it' : '',
       DELETIONS[def.onDelete],
     ]),

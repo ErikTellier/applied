@@ -1,5 +1,5 @@
 // The boxes of a database page's blocks from their definitions (docs/specs/database-diagram.md): a
-// table's height follows its rows and its width its widest one, an enum's its values. One pure
+// name over a card, whose height follows its rows and whose width its widest one. One pure
 // function gives the block's size and each part's box, so what is drawn, what is under the pointer
 // and where a relation ends never disagree. The server computes the sizes and the rows' middles too
 // (crates/applied-contracts/src/database_layout.rs), held by the same fixtures
@@ -8,35 +8,41 @@
 // The letters' widths are a table written here rather than a font measured: the two sides then agree
 // to the unit, whatever font a computer draws with.
 import { SIDE_E, SIDE_W } from './board.arrow.js';
-import type { ColumnDef, Level, Named, TableDef, TypeDef } from './board.database.js';
+import type { ColumnDef, Level, Named, State, TableDef, TypeDef } from './board.database.js';
 
-/** The parts' heights, the least and the most width, in board units, from the approved drawing. */
-export const HEADER = 34;
-export const PURPOSE = 26;
-export const ROW = 28;
-export const MORE = 26;
-export const MIN_WIDTH = 236;
+/** The parts' heights, the least and the most width, in board units, from the approved drawing (step
+ * DB6). A block is its name, `HEADER` high, then its card: `EDGE` of line and room, its rows, `EDGE`
+ * again. A block with no row to show is a card alone, `BARE` high, with its name in it. */
+export const HEADER = 22;
+export const EDGE = 5;
+export const ROW = 26;
+export const BARE = 30;
+export const MIN_WIDTH = 232;
+export const BARE_MIN_WIDTH = 140;
 export const MAX_WIDTH = 520;
 export const RADIUS = 8;
-export const ENUM_HEADER = 32;
-export const ENUM_ROW = 26;
-export const ENUM_MIN_WIDTH = 190;
 
-// The room at a row's sides, between its icon and its name, between its name and its type; the icons;
-// a mark's pill and the room before it
-const PAD = 10;
+/** The letters' sizes, in board units: a name or a schema; a type, a mark, a state's word. */
+export const NAME_SIZE = 12;
+export const NOTE_SIZE = 11;
+
+/** The side of an icon, of the "held once" mark, and the dot's of an enum's value. */
+export const ICON = 14;
+export const ONCE = 12;
+
+// The room at a row's sides, its card's line included; between its icon and its name; between its
+// name and its type; between its type and its marks, the "may be empty" one being a letter; between a
+// name's icon and the name; the line the name is written on, over the card
+const PAD = 11;
 const GAP = 8;
 const APART = 16;
-const HEADER_ICON = 15;
-const ROW_ICON = 14;
-const PILL = 16;
-const PILL_GAP = 4;
-const PILL_PAD = 6;
+const MARK_GAP = 5;
+const EMPTY = 6;
+const NAME_GAP = 5;
+const NAME_LINE = 18;
 const MAX_TYPE = 240;
-// The schema before a name: its letters' size, the most room it takes, and that after it
-export const SCHEMA_SIZE = 11;
+// The most room a schema takes before a name
 const MAX_SCHEMA = 160;
-const SCHEMA_GAP = 2;
 
 // The side of a handle that starts a relation, and of the button that adds a column
 const HANDLE = 12;
@@ -78,8 +84,8 @@ const SEMI_BOLD: readonly number[] = [
   588,
 ];
 
-/** The word a planned table shows in its header, whose room is counted in its width. */
-export const PLANNED = 'Planned';
+/** The words a block shows at the right of its name, whose room is counted in its width. */
+export const STATE_WORDS = { inPlace: '', planned: 'Planned', remove: 'To remove' } as const;
 
 /** A part's box, from the block's top left corner, in board units. */
 export interface Box {
@@ -95,8 +101,8 @@ export interface Handles {
   right: Box;
 }
 
-/** A column's row: its box and its parts' boxes. `empty` and `unique` are the marks' pills, null for a
- * column without the mark; the icon's room is kept when there is none to show. */
+/** A column's row: its box and its parts' boxes. `empty` and `unique` are the marks', null for a column
+ * without: the "held once" one before the type, the "?" after it. */
 export interface RowLayout {
   column: number;
   box: Box;
@@ -108,33 +114,30 @@ export interface RowLayout {
   handles: Handles;
 }
 
-/** A table's block: its size and its parts' boxes. `schema` is null for a table without; `planned` is the pill of a planned table; `purpose`
- * is null but at the level "all"; `more` is the line that says how many columns are not shown
- * (`hidden`), at the level "keys"; `add` the button that adds a column, across the bottom side. */
-export interface TableLayout {
+/** The part of a block all of them have: its size, its `card`, and over it the line of its name (its icon, its
+ * schema, null without one, its name, and its state's word, null for one in place), which is in the card
+ * when there is no row to show. */
+interface BlockLayout {
   width: number;
   height: number;
+  card: Box;
   header: Box;
   icon: Box;
   schema: Box | null;
   name: Box;
-  planned: Box | null;
-  purpose: Box | null;
+  state: Box | null;
+}
+
+/** A table's block: its rows, the two handles of the whole table, at its card's middle, and `add`, the
+ * button that adds a column, across the bottom side. */
+export interface TableLayout extends BlockLayout {
   rows: RowLayout[];
-  more: Box | null;
-  hidden: number;
   handles: Handles;
   add: Box;
 }
 
-/** An enum's or a named type's block: its size, its header's parts and its rows (typeRows). */
-export interface TypeLayout {
-  width: number;
-  height: number;
-  header: Box;
-  icon: Box;
-  schema: Box | null;
-  name: Box;
+/** An enum's or a named type's block, and its rows (typeRows). */
+export interface TypeLayout extends BlockLayout {
   rows: Box[];
 }
 
@@ -185,91 +188,93 @@ export function tableLayout(
   const shown = table.columns.filter(
     (column) => own === 'all' || (own === 'keys' && (column.key || linked.has(column.id))),
   );
-  const pill = table.state === 'planned' ? PILL_PAD * 2 + textWidth(PLANNED, 11, true) : 0;
-  const wanted = shown.map(
-    (column) =>
-      PAD * 2 +
-      ROW_ICON +
-      GAP +
-      textWidth(column.name, 13, column.key) +
-      APART +
-      typeWidth(column) +
-      marksOf(column) * (PILL_GAP + PILL),
+  const block = blockLayout(
+    table,
+    shown.map(
+      (column) =>
+        PAD * 2 +
+        ICON +
+        GAP +
+        textWidth(column.name, NAME_SIZE, column.key) +
+        APART +
+        typeWidth(column) +
+        (column.empty ? MARK_GAP + EMPTY : 0) +
+        (column.unique ? MARK_GAP + ONCE : 0),
+    ),
   );
-  const room = schemaRoom(table);
-  const header =
-    PAD * 2 +
-    HEADER_ICON +
-    GAP +
-    room +
-    textWidth(table.name, 14, true) +
-    (pill === 0 ? 0 : GAP + pill);
-  const width = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, header, ...wanted));
-  const first = HEADER + (own === 'all' ? PURPOSE : 0);
-  const hidden = table.columns.length - shown.length;
-  const more = own === 'keys' && hidden > 0;
-  const moreAt = first + shown.length * ROW;
-  const height = moreAt + (more ? MORE : 0);
-  const nameAt = PAD + HEADER_ICON + GAP + room;
+  const { width, height, card } = block;
 
   return {
-    width,
-    height,
-    header: { x: 0, y: 0, width, height: HEADER },
-    icon: iconIn(0, HEADER, HEADER_ICON),
-    schema: schemaBox(room, HEADER),
-    name: {
-      x: nameAt,
-      y: 0,
-      width: width - nameAt - PAD - (pill === 0 ? 0 : GAP + pill),
-      height: HEADER,
-    },
-    planned:
-      pill === 0
-        ? null
-        : { x: width - PAD - pill, y: (HEADER - PILL) / 2, width: pill, height: PILL },
-    purpose: own === 'all' ? { x: PAD, y: HEADER, width: width - PAD * 2, height: PURPOSE } : null,
-    rows: shown.map((column, at) => rowLayout(column, first + at * ROW, width)),
-    more: more
-      ? {
-          x: PAD + ROW_ICON + GAP,
-          y: moreAt,
-          width: width - PAD * 2 - ROW_ICON - GAP,
-          height: MORE,
-        }
-      : null,
-    hidden,
-    handles: handlesAt(HEADER / 2, width),
+    ...block,
+    rows: shown.map((column, at) => rowLayout(column, rowTop(at), width)),
+    handles: handlesAt(card.y + card.height / 2, width),
     add: { x: (width - ADD) / 2, y: height - ADD / 2, width: ADD, height: ADD },
   };
 }
 
-// A column's row, its top at `y`: the marks at its right end, the type before them, the name in what
-// is left
-function rowLayout(column: ColumnDef, y: number, width: number): RowLayout {
-  let end = width - PAD;
-  const pill = (shown: boolean): Box | null => {
-    if (!shown) {
-      return null;
-    }
+// A block's card and the line of its name, for its rows' widths, one a row
+function blockLayout(called: Named & { state: State }, wanted: readonly number[]): BlockLayout {
+  const bare = wanted.length === 0;
+  const schema =
+    called.schema === ''
+      ? 0
+      : Math.min(MAX_SCHEMA, textWidth(schemaLabel(called), NAME_SIZE, false));
+  const word = STATE_WORDS[called.state];
+  const said = word === '' ? 0 : textWidth(word, NOTE_SIZE, false);
+  // Over the card the name begins at the card's side; in it, where a row does
+  const from = bare ? PAD : 0;
+  const nameAt = from + ICON + NAME_GAP + schema;
+  // A medium name is counted as a semi-bold one, a little wider
+  const header =
+    nameAt + textWidth(called.name, NAME_SIZE, true) + (said === 0 ? 0 : GAP + said) + from;
+  const width = Math.min(MAX_WIDTH, Math.max(bare ? BARE_MIN_WIDTH : MIN_WIDTH, header, ...wanted));
+  const line = bare ? BARE : NAME_LINE;
+  const height = bare ? BARE : HEADER + EDGE * 2 + wanted.length * ROW;
+  const box = (x: number, wide: number): Box => ({ x, y: 0, width: wide, height: line });
 
-    end -= PILL;
-    const box = { x: end, y: y + (ROW - PILL) / 2, width: PILL, height: PILL };
-    end -= PILL_GAP;
-
-    return box;
+  return {
+    width,
+    height,
+    card: bare ? box(0, width) : { x: 0, y: HEADER, width, height: height - HEADER },
+    header: { x: 0, y: 0, width, height: bare ? BARE : HEADER },
+    icon: iconIn(from, 0, line),
+    schema: schema === 0 ? null : box(from + ICON + NAME_GAP, schema),
+    name: box(nameAt, width - nameAt - from - (said === 0 ? 0 : GAP + said)),
+    state: said === 0 ? null : box(width - from - said, said),
   };
-  const unique = pill(column.unique);
-  const empty = pill(column.empty);
+}
+
+// The top of a card's row
+const rowTop = (at: number): number => HEADER + EDGE + at * ROW;
+
+// A column's row, its top at `y`: its type at the right between its marks, the name in what is left
+function rowLayout(column: ColumnDef, y: number, width: number): RowLayout {
   const type = typeWidth(column);
-  const nameAt = PAD + ROW_ICON + GAP;
+  let end = width - PAD;
+  let empty: Box | null = null;
+  let unique: Box | null = null;
+
+  if (column.empty) {
+    empty = { x: end - EMPTY, y, width: EMPTY, height: ROW };
+    end -= EMPTY + MARK_GAP;
+  }
+
+  end -= type;
+  const said = { x: end, y, width: type, height: ROW };
+
+  if (column.unique) {
+    end -= MARK_GAP + ONCE;
+    unique = { x: end, y: y + (ROW - ONCE) / 2, width: ONCE, height: ONCE };
+  }
+
+  const nameAt = PAD + ICON + GAP;
 
   return {
     column: column.id,
     box: { x: 0, y, width, height: ROW },
-    icon: iconIn(y, ROW, ROW_ICON),
-    name: { x: nameAt, y, width: end - type - APART - nameAt, height: ROW },
-    type: { x: end - type, y, width: type, height: ROW },
+    icon: iconIn(PAD, y, ROW),
+    name: { x: nameAt, y, width: end - APART - nameAt, height: ROW },
+    type: said,
     empty,
     unique,
     handles: handlesAt(y + ROW / 2, width),
@@ -277,16 +282,12 @@ function rowLayout(column: ColumnDef, y: number, width: number): RowLayout {
 }
 
 function typeWidth(column: ColumnDef): number {
-  return Math.min(MAX_TYPE, textWidth(typeLabel(column), 12, false));
+  return Math.min(MAX_TYPE, textWidth(typeLabel(column), NOTE_SIZE, false));
 }
 
-function marksOf(column: ColumnDef): number {
-  return (column.empty ? 1 : 0) + (column.unique ? 1 : 0);
-}
-
-// An icon at the start of a row, centred in its height
-function iconIn(y: number, height: number, side: number): Box {
-  return { x: PAD, y: y + (height - side) / 2, width: side, height: side };
+// An icon at `x`, centred in the height of a line
+function iconIn(x: number, y: number, height: number): Box {
+  return { x, y: y + (height - ICON) / 2, width: ICON, height: ICON };
 }
 
 function handlesAt(middle: number, width: number): Handles {
@@ -304,13 +305,13 @@ function handlesAt(middle: number, width: number): Handles {
  * typeRows
  *
  * Args:    def: an enum or a named type
- * Returns: what its rows say: an enum's values; a named type's own type, then the first line of the
- *          check it keeps
+ * Returns: what its rows say, and at their right, in small: an enum's values; the type a named type is
+ *          made of with the first line of the check it keeps
  */
-export function typeRows(def: TypeDef): string[] {
+export function typeRows(def: TypeDef): { text: string; note: string }[] {
   return def.kind === 'enum'
-    ? def.values.map(({ name }) => name)
-    : [typeLabel(def), ...(def.check === '' ? [] : [def.check.split('\n')[0] ?? ''])];
+    ? def.values.map(({ name }) => ({ text: name, note: '' }))
+    : [{ text: typeLabel(def), note: def.check.split('\n')[0] ?? '' }];
 }
 
 /**
@@ -322,76 +323,58 @@ export function typeRows(def: TypeDef): string[] {
  */
 export function typeLayout(def: TypeDef, level: Level): TypeLayout {
   const rows = level === 'all' ? typeRows(def) : [];
-  const room = schemaRoom(def);
-  const width = Math.min(
-    MAX_WIDTH,
-    Math.max(
-      ENUM_MIN_WIDTH,
-      PAD * 2 + HEADER_ICON + GAP + room + textWidth(def.name, 13, true),
-      ...rows.map((row) => PAD * 2 + textWidth(row, 13, false)),
+  const block = blockLayout(
+    def,
+    rows.map(
+      ({ text, note }) =>
+        PAD * 2 +
+        ICON +
+        GAP +
+        textWidth(text, NAME_SIZE, false) +
+        (note === '' ? 0 : APART + textWidth(note, NOTE_SIZE, false)),
     ),
   );
-  const nameAt = PAD + HEADER_ICON + GAP + room;
 
   return {
-    width,
-    height: ENUM_HEADER + rows.length * ENUM_ROW,
-    header: { x: 0, y: 0, width, height: ENUM_HEADER },
-    icon: iconIn(0, ENUM_HEADER, HEADER_ICON),
-    schema: schemaBox(room, ENUM_HEADER),
-    name: { x: nameAt, y: 0, width: width - nameAt - PAD, height: ENUM_HEADER },
-    rows: rows.map((_, at) => ({
-      x: 0,
-      y: ENUM_HEADER + at * ENUM_ROW,
-      width,
-      height: ENUM_ROW,
-    })),
+    ...block,
+    rows: rows.map((_, at) => ({ x: 0, y: rowTop(at), width: block.width, height: ROW })),
   };
 }
 
-// The room a schema takes before the name, in a smaller size, the space between them included; its box
-function schemaRoom(called: Named): number {
-  return called.schema === ''
-    ? 0
-    : Math.min(MAX_SCHEMA, textWidth(schemaLabel(called), SCHEMA_SIZE, false)) + SCHEMA_GAP;
-}
-
-function schemaBox(room: number, height: number): Box | null {
-  return room === 0 ? null : { x: PAD + HEADER_ICON + GAP, y: 0, width: room - SCHEMA_GAP, height };
-}
-
 /** What of a table is at a point: a handle that starts a relation (of a column, or of the whole table
- * when `column` is null), a column's part, the header's, the purpose or the line of hidden columns. */
+ * when `column` is null), a column's part, the name's line, the name on it, or the card around its rows. */
 export type TablePart =
   | { part: 'handle'; column: number | null; side: 'left' | 'right' }
   | { part: 'icon' | 'name' | 'type' | 'empty' | 'unique' | 'row'; column: number }
-  | { part: 'header' | 'title' | 'purpose' | 'more' | 'add' };
+  | { part: 'header' | 'title' | 'card' | 'add' };
 
 /**
  * partAt
  *
- * Args:    layout: a table's; x, y: a point from the block's top left corner; handles: whether the
- *          handles and the add button, which reach past the sides, are there to be met (a table
- *          pointed at shows them, another does not)
+ * Args:    layout: a table's; x, y: a point from the block's top left corner; handles: whose handles are
+ *          shown, a column's or the whole table's (null), and with them the button that adds a column:
+ *          they reach past the sides, and only what is shown is met. Undefined for none
  * Returns: the smallest part there, null outside the block
  */
 export function partAt(
   layout: TableLayout,
   x: number,
   y: number,
-  handles: boolean,
+  handles?: { column: number | null },
 ): TablePart | null {
   const within = (box: Box | null): boolean =>
     box !== null && x >= box.x && x < box.x + box.width && y >= box.y && y < box.y + box.height;
 
   if (handles) {
-    for (const [column, { left, right }] of [
-      [null, layout.handles] as const,
-      ...layout.rows.map((row) => [row.column, row.handles] as const),
-    ]) {
-      if (within(left) || within(right)) {
-        return { part: 'handle', column, side: within(left) ? 'left' : 'right' };
-      }
+    const row = layout.rows.find(({ column }) => column === handles.column);
+    const { left, right } = (row ?? layout).handles;
+
+    if (within(left) || within(right)) {
+      return {
+        part: 'handle',
+        column: row?.column ?? null,
+        side: within(left) ? 'left' : 'right',
+      };
     }
 
     if (within(layout.add)) {
@@ -413,23 +396,19 @@ export function partAt(
     return { part: within(layout.name) ? 'title' : 'header' };
   }
 
-  if (within(layout.purpose)) {
-    return { part: 'purpose' };
-  }
-
-  return within(layout.more) ? { part: 'more' } : null;
+  return within(layout.card) ? { part: 'card' } : null;
 }
 
 /**
  * middleOf
  *
  * Args:    layout: a table's; column: one of its columns
- * Returns: how far down the block its row's middle is; the header's for a column not shown
+ * Returns: how far down the block its row's middle is; its card's for a column not shown
  */
 export function middleOf(layout: TableLayout, column: number): number {
-  const row = layout.rows.find((one) => one.column === column);
+  const box = layout.rows.find((one) => one.column === column)?.box ?? layout.card;
 
-  return row === undefined ? HEADER / 2 : row.box.y + ROW / 2;
+  return box.y + box.height / 2;
 }
 
 /** A table's block on the board, and the column a relation holds there. */

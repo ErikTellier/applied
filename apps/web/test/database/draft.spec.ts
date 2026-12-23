@@ -7,6 +7,7 @@ import {
   writeDefinition,
   type TableDef,
 } from '@applied/contracts/database';
+import { EDGE, HEADER, ROW } from '@applied/contracts/database-layout';
 import { isArrowEdit, type EditChange } from '../../src/board/board-editor.js';
 import type { PageArrow } from '../../src/board/arrows.js';
 import { landedCopies, type Made } from '../../src/database/copies.js';
@@ -90,6 +91,9 @@ const arrowOf = (change: EditChange | undefined): Partial<PageArrow> =>
 const tableOf = (model: DatabaseModel, key: string): TableDef =>
   model.tables.get(key)?.def ?? newTable('?');
 
+// The middle of a table's row, from the top of its name
+const rowAt = (at: number): number => HEADER + EDGE + ROW * (at + 0.5);
+
 describe('DatabaseDraft', () => {
   it('grows the group of a table that grows, as little as it takes', () => {
     const def = newTable('orders');
@@ -98,8 +102,8 @@ describe('DatabaseDraft', () => {
       key: '#5',
       x: 0,
       y: 0,
-      width: size.width + 64,
-      height: size.height + 64,
+      width: size.width + 40,
+      height: size.height + 40,
       color: 2,
       parent: undefined,
       locked: false,
@@ -108,7 +112,7 @@ describe('DatabaseDraft', () => {
     };
     const model: DatabaseModel = {
       ...EMPTY,
-      tables: new Map([['#1', { ...block('#1', def, 32), y: 32, parent: '#5' }]]),
+      tables: new Map([['#1', { ...block('#1', def, 20), y: 20, parent: '#5' }]]),
       groups: new Map([['#5', group]]),
     };
     const draft = new DatabaseDraft(model, ref);
@@ -116,7 +120,7 @@ describe('DatabaseDraft', () => {
     expect(draft.changes()).toContainEqual({
       op: 'update',
       id: '#5',
-      fields: { height: size.height + 64 + 28 },
+      fields: { height: size.height + 40 + ROW },
     });
 
     // Said of itself: its name, its tint with its colour, its dashes with its state
@@ -166,8 +170,8 @@ describe('DatabaseDraft', () => {
     expect(changes.map(({ op }) => op)).toEqual(['create', 'create', 'create']);
     // Its start on the left of orders, in the middle of its second row; its end on the key's
     const { start, end, startHead, endHead } = arrowOf(changes[2]);
-    expect(start).toMatchObject({ brick: orders, side: 3, x: 400, y: 34 + 26 + 28 + 14 });
-    expect(end).toMatchObject({ brick: customers, side: 1, x: 236, y: 34 + 26 + 14 });
+    expect(start).toMatchObject({ brick: orders, side: 3, x: 400, y: rowAt(1) });
+    expect(end).toMatchObject({ brick: customers, side: 1, x: 232, y: rowAt(0) });
     expect([startHead, endHead]).toEqual([9, 10]);
   });
 
@@ -199,9 +203,8 @@ describe('DatabaseDraft', () => {
     ]);
     expect(draft.table(members)?.columns[2]).toMatchObject({ name: 'role_id', type: 'bigint' });
     expect(draft.relate({ table: members, column: 3 }, { table: roles })).toBe(link);
-    const row = (at: number): number => 34 + 26 + 28 * at + 14;
     const { start, end } = arrowOf(draft.changes()?.[2]);
-    expect([start?.y, end?.y]).toEqual([row(2), row(0)]);
+    expect([start?.y, end?.y]).toEqual([rowAt(2), rowAt(0)]);
 
     // To itself, by a column beside the shared one; one of its columns deleted, it goes whole
     const self = draft.relate({ table: roles }, { table: roles }) ?? '';
@@ -222,7 +225,7 @@ describe('DatabaseDraft', () => {
     );
     const changes = draft.changes() ?? [];
     expect(changes).toHaveLength(2);
-    expect(arrowOf(changes[1]).start?.y).toBe(34 + 26 + 14);
+    expect(arrowOf(changes[1]).start?.y).toBe(rowAt(0));
     expect(arrowOf(changes[1]).definition).toBeUndefined();
   });
 
@@ -375,8 +378,10 @@ describe('landedCopies', () => {
       '',
     ]);
     expect(defs[0]?.kind === 'table' && defs[0].columns[1]?.type).toBe('state_2');
-    expect('brick' in (landed[0] ?? {}) && landed[0]).toMatchObject({ brick: { height: 116 } });
-    expect(arrowOf(landed[3]).start).toMatchObject({ side: 3, x: 400, y: 34 + 26 + 28 + 14 });
+    expect('brick' in (landed[0] ?? {}) && landed[0]).toMatchObject({
+      brick: { height: HEADER + 2 * EDGE + 2 * ROW },
+    });
+    expect(arrowOf(landed[3]).start).toMatchObject({ side: 3, x: 400, y: rowAt(1) });
     expect(landedCopies([], model)).toEqual([]);
   });
 });

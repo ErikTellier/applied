@@ -106,6 +106,6 @@ test('shows less of the tables at another level of detail', async ({ page }) => 
     body: JSON.stringify({ level: 'names' }),
   });
   expect(response.ok).toBe(true);
-  expect(await heights()).toEqual([34, 34]);
+  expect(await heights()).toEqual([30, 30]);
   expect(Math.max(...whole)).toBeGreaterThan(100);
 });

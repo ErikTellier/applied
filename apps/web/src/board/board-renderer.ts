@@ -795,6 +795,7 @@ export class BoardRenderer {
 
     this.tables = tables;
     this.plotLayer.addChild(tables.layer);
+    this.overlay.ringOf = tables.view.ringOf;
     tables.view.attach({
       canvas: this.gl.canvas,
       selection: this.selection,

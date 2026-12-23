@@ -237,6 +237,9 @@ export class SelectionOverlay {
     this.drawn = '';
   }
 
+  /** The frame of a brick that has its own, a table's around its card: set with what draws it. */
+  ringOf: ((fields: BrickFields, rect: CssRect) => Outline | undefined) | undefined;
+
   /** Drawn again at the next update: the bricks came anew from the server, where none was edited. */
   again(): void {
     this.drawn = '';
@@ -377,7 +380,7 @@ export class SelectionOverlay {
 
       // Its frame turned with it (docs/specs/rotation.md); the common one holds the turned boxes
       const rect = screenRect(fields);
-      const frame = frameOutline(rect, ratio);
+      const frame = this.ringOf?.(fields, rect) ?? frameOutline(rect, ratio);
       const color =
         selection.isHidden(key) || selection.locked ? LOCKED : toneOf(bricks, key, SELECTED);
       frames.rounded(frame.box, frame.radius, frame.line, color, NONE, fields.angle);

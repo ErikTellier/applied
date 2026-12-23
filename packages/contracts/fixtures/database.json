@@ -1091,73 +1091,73 @@
         "level": "all",
         "linked": [1, 7],
         "layout": {
-          "width": 236,
-          "height": 172,
+          "width": 232,
+          "height": 136,
+          "card": {
+            "x": 0,
+            "y": 22,
+            "width": 232,
+            "height": 114
+          },
           "header": {
             "x": 0,
             "y": 0,
-            "width": 236,
-            "height": 34
+            "width": 232,
+            "height": 22
           },
           "icon": {
-            "x": 10,
-            "y": 9.5,
-            "width": 15,
-            "height": 15
+            "x": 0,
+            "y": 2,
+            "width": 14,
+            "height": 14
           },
           "schema": null,
           "name": {
-            "x": 33,
+            "x": 19,
             "y": 0,
-            "width": 193,
-            "height": 34
+            "width": 213,
+            "height": 18
           },
-          "planned": null,
-          "purpose": {
-            "x": 10,
-            "y": 34,
-            "width": 216,
-            "height": 26
-          },
+          "state": null,
           "rows": [
             {
               "column": 1,
               "box": {
                 "x": 0,
-                "y": 60,
-                "width": 236,
-                "height": 28
+                "y": 27,
+                "width": 232,
+                "height": 26
               },
               "icon": {
-                "x": 10,
-                "y": 67,
+                "x": 11,
+                "y": 33,
                 "width": 14,
                 "height": 14
               },
               "name": {
-                "x": 32,
-                "y": 60,
-                "width": 146,
-                "height": 28
+                "x": 33,
+                "y": 27,
+                "width": 143,
+                "height": 26
               },
               "type": {
-                "x": 194,
-                "y": 60,
-                "width": 32,
-                "height": 28
+                "x": 192,
+                "y": 27,
+                "width": 29,
+                "height": 26
               },
               "empty": null,
               "unique": null,
               "handles": {
                 "left": {
                   "x": -6,
-                  "y": 68,
+                  "y": 34,
                   "width": 12,
                   "height": 12
                 },
                 "right": {
-                  "x": 230,
-                  "y": 68,
+                  "x": 226,
+                  "y": 34,
                   "width": 12,
                   "height": 12
                 }
@@ -1167,45 +1167,45 @@
               "column": 2,
               "box": {
                 "x": 0,
-                "y": 88,
-                "width": 236,
-                "height": 28
+                "y": 53,
+                "width": 232,
+                "height": 26
               },
               "icon": {
-                "x": 10,
-                "y": 95,
+                "x": 11,
+                "y": 59,
                 "width": 14,
                 "height": 14
               },
               "name": {
-                "x": 32,
-                "y": 88,
-                "width": 83,
-                "height": 28
+                "x": 33,
+                "y": 53,
+                "width": 86,
+                "height": 26
               },
               "type": {
-                "x": 131,
-                "y": 88,
-                "width": 75,
-                "height": 28
+                "x": 152,
+                "y": 53,
+                "width": 69,
+                "height": 26
               },
               "empty": null,
               "unique": {
-                "x": 210,
-                "y": 94,
-                "width": 16,
-                "height": 16
+                "x": 135,
+                "y": 60,
+                "width": 12,
+                "height": 12
               },
               "handles": {
                 "left": {
                   "x": -6,
-                  "y": 96,
+                  "y": 60,
                   "width": 12,
                   "height": 12
                 },
                 "right": {
-                  "x": 230,
-                  "y": 96,
+                  "x": 226,
+                  "y": 60,
                   "width": 12,
                   "height": 12
                 }
@@ -1215,45 +1215,45 @@
               "column": 7,
               "box": {
                 "x": 0,
-                "y": 116,
-                "width": 236,
-                "height": 28
+                "y": 79,
+                "width": 232,
+                "height": 26
               },
               "icon": {
-                "x": 10,
-                "y": 123,
+                "x": 11,
+                "y": 85,
                 "width": 14,
                 "height": 14
               },
               "name": {
-                "x": 32,
-                "y": 116,
-                "width": 126,
-                "height": 28
+                "x": 33,
+                "y": 79,
+                "width": 132,
+                "height": 26
               },
               "type": {
-                "x": 174,
-                "y": 116,
-                "width": 32,
-                "height": 28
+                "x": 181,
+                "y": 79,
+                "width": 29,
+                "height": 26
               },
               "empty": {
-                "x": 210,
-                "y": 122,
-                "width": 16,
-                "height": 16
+                "x": 215,
+                "y": 79,
+                "width": 6,
+                "height": 26
               },
               "unique": null,
               "handles": {
                 "left": {
                   "x": -6,
-                  "y": 124,
+                  "y": 86,
                   "width": 12,
                   "height": 12
                 },
                 "right": {
-                  "x": 230,
-                  "y": 124,
+                  "x": 226,
+                  "y": 86,
                   "width": 12,
                   "height": 12
                 }
@@ -1263,151 +1263,203 @@
               "column": 4,
               "box": {
                 "x": 0,
-                "y": 144,
-                "width": 236,
-                "height": 28
+                "y": 105,
+                "width": 232,
+                "height": 26
               },
               "icon": {
-                "x": 10,
-                "y": 151,
+                "x": 11,
+                "y": 111,
                 "width": 14,
                 "height": 14
               },
               "name": {
-                "x": 32,
-                "y": 144,
-                "width": 116,
-                "height": 28
+                "x": 33,
+                "y": 105,
+                "width": 124,
+                "height": 26
               },
               "type": {
-                "x": 164,
-                "y": 144,
-                "width": 22,
-                "height": 28
+                "x": 190,
+                "y": 105,
+                "width": 20,
+                "height": 26
               },
               "empty": {
-                "x": 190,
-                "y": 150,
-                "width": 16,
-                "height": 16
+                "x": 215,
+                "y": 105,
+                "width": 6,
+                "height": 26
               },
               "unique": {
-                "x": 210,
-                "y": 150,
-                "width": 16,
-                "height": 16
+                "x": 173,
+                "y": 112,
+                "width": 12,
+                "height": 12
               },
               "handles": {
                 "left": {
                   "x": -6,
-                  "y": 152,
+                  "y": 112,
                   "width": 12,
                   "height": 12
                 },
                 "right": {
-                  "x": 230,
-                  "y": 152,
+                  "x": 226,
+                  "y": 112,
                   "width": 12,
                   "height": 12
                 }
               }
             }
           ],
-          "more": null,
-          "hidden": 0,
           "handles": {
             "left": {
               "x": -6,
-              "y": 11,
+              "y": 73,
               "width": 12,
               "height": 12
             },
             "right": {
-              "x": 230,
-              "y": 11,
+              "x": 226,
+              "y": 73,
               "width": 12,
               "height": 12
             }
           },
           "add": {
-            "x": 108,
-            "y": 162,
+            "x": 106,
+            "y": 126,
             "width": 20,
             "height": 20
           }
         },
         "parts": [
           {
-            "x": 0,
+            "x": 2,
             "y": 2,
-            "shown": {
+            "whole": {
               "part": "header"
             },
-            "hidden": {
+            "first": {
+              "part": "header"
+            },
+            "none": {
               "part": "header"
             }
           },
           {
             "x": 40,
             "y": 10,
-            "shown": {
+            "whole": {
               "part": "title"
             },
-            "hidden": {
+            "first": {
+              "part": "title"
+            },
+            "none": {
               "part": "title"
             }
           },
           {
-            "x": 20,
+            "x": 18,
             "y": 40,
-            "shown": {
-              "part": "purpose"
-            },
-            "hidden": {
-              "part": "purpose"
-            }
-          },
-          {
-            "x": 30,
-            "y": 80,
-            "shown": {
-              "part": "row",
+            "whole": {
+              "part": "icon",
               "column": 1
             },
-            "hidden": {
-              "part": "row",
+            "first": {
+              "part": "icon",
+              "column": 1
+            },
+            "none": {
+              "part": "icon",
               "column": 1
             }
           },
           {
-            "x": 222,
+            "x": 40,
             "y": 66,
-            "shown": {
-              "part": "type",
-              "column": 1
+            "whole": {
+              "part": "name",
+              "column": 2
             },
-            "hidden": {
-              "part": "type",
-              "column": 1
+            "first": {
+              "part": "name",
+              "column": 2
+            },
+            "none": {
+              "part": "name",
+              "column": 2
             }
           },
           {
-            "x": 239,
-            "y": 74,
-            "shown": {
+            "x": 218,
+            "y": 66,
+            "whole": {
+              "part": "type",
+              "column": 2
+            },
+            "first": {
+              "part": "type",
+              "column": 2
+            },
+            "none": {
+              "part": "type",
+              "column": 2
+            }
+          },
+          {
+            "x": 235,
+            "y": 40,
+            "whole": null,
+            "first": {
               "part": "handle",
               "column": 1,
               "side": "right"
             },
-            "hidden": null
+            "none": null
           },
           {
-            "x": 118,
-            "y": 176,
-            "shown": {
+            "x": 229,
+            "y": 79,
+            "whole": {
+              "part": "handle",
+              "column": null,
+              "side": "right"
+            },
+            "first": {
+              "part": "row",
+              "column": 7
+            },
+            "none": {
+              "part": "row",
+              "column": 7
+            }
+          },
+          {
+            "x": 116,
+            "y": 140,
+            "whole": {
               "part": "add"
             },
-            "hidden": null
+            "first": {
+              "part": "add"
+            },
+            "none": null
+          },
+          {
+            "x": 116,
+            "y": 134,
+            "whole": {
+              "part": "add"
+            },
+            "first": {
+              "part": "add"
+            },
+            "none": {
+              "part": "card"
+            }
           }
         ]
       },
@@ -1416,68 +1468,73 @@
         "level": "keys",
         "linked": [1, 7],
         "layout": {
-          "width": 236,
-          "height": 116,
+          "width": 232,
+          "height": 84,
+          "card": {
+            "x": 0,
+            "y": 22,
+            "width": 232,
+            "height": 62
+          },
           "header": {
             "x": 0,
             "y": 0,
-            "width": 236,
-            "height": 34
+            "width": 232,
+            "height": 22
           },
           "icon": {
-            "x": 10,
-            "y": 9.5,
-            "width": 15,
-            "height": 15
+            "x": 0,
+            "y": 2,
+            "width": 14,
+            "height": 14
           },
           "schema": null,
           "name": {
-            "x": 33,
+            "x": 19,
             "y": 0,
-            "width": 193,
-            "height": 34
+            "width": 213,
+            "height": 18
           },
-          "planned": null,
-          "purpose": null,
+          "state": null,
           "rows": [
             {
               "column": 1,
               "box": {
                 "x": 0,
-                "y": 34,
-                "width": 236,
-                "height": 28
+                "y": 27,
+                "width": 232,
+                "height": 26
               },
               "icon": {
-                "x": 10,
-                "y": 41,
+                "x": 11,
+                "y": 33,
                 "width": 14,
                 "height": 14
               },
               "name": {
-                "x": 32,
-                "y": 34,
-                "width": 146,
-                "height": 28
+                "x": 33,
+                "y": 27,
+                "width": 143,
+                "height": 26
               },
               "type": {
-                "x": 194,
-                "y": 34,
-                "width": 32,
-                "height": 28
+                "x": 192,
+                "y": 27,
+                "width": 29,
+                "height": 26
               },
               "empty": null,
               "unique": null,
               "handles": {
                 "left": {
                   "x": -6,
-                  "y": 42,
+                  "y": 34,
                   "width": 12,
                   "height": 12
                 },
                 "right": {
-                  "x": 230,
-                  "y": 42,
+                  "x": 226,
+                  "y": 34,
                   "width": 12,
                   "height": 12
                 }
@@ -1487,153 +1544,198 @@
               "column": 7,
               "box": {
                 "x": 0,
-                "y": 62,
-                "width": 236,
-                "height": 28
+                "y": 53,
+                "width": 232,
+                "height": 26
               },
               "icon": {
-                "x": 10,
-                "y": 69,
+                "x": 11,
+                "y": 59,
                 "width": 14,
                 "height": 14
               },
               "name": {
-                "x": 32,
-                "y": 62,
-                "width": 126,
-                "height": 28
+                "x": 33,
+                "y": 53,
+                "width": 132,
+                "height": 26
               },
               "type": {
-                "x": 174,
-                "y": 62,
-                "width": 32,
-                "height": 28
+                "x": 181,
+                "y": 53,
+                "width": 29,
+                "height": 26
               },
               "empty": {
-                "x": 210,
-                "y": 68,
-                "width": 16,
-                "height": 16
+                "x": 215,
+                "y": 53,
+                "width": 6,
+                "height": 26
               },
               "unique": null,
               "handles": {
                 "left": {
                   "x": -6,
-                  "y": 70,
+                  "y": 60,
                   "width": 12,
                   "height": 12
                 },
                 "right": {
-                  "x": 230,
-                  "y": 70,
+                  "x": 226,
+                  "y": 60,
                   "width": 12,
                   "height": 12
                 }
               }
             }
           ],
-          "more": {
-            "x": 32,
-            "y": 90,
-            "width": 194,
-            "height": 26
-          },
-          "hidden": 2,
           "handles": {
             "left": {
               "x": -6,
-              "y": 11,
+              "y": 47,
               "width": 12,
               "height": 12
             },
             "right": {
-              "x": 230,
-              "y": 11,
+              "x": 226,
+              "y": 47,
               "width": 12,
               "height": 12
             }
           },
           "add": {
-            "x": 108,
-            "y": 106,
+            "x": 106,
+            "y": 74,
             "width": 20,
             "height": 20
           }
         },
         "parts": [
           {
-            "x": 0,
+            "x": 2,
             "y": 2,
-            "shown": {
+            "whole": {
               "part": "header"
             },
-            "hidden": {
+            "first": {
+              "part": "header"
+            },
+            "none": {
               "part": "header"
             }
           },
           {
             "x": 40,
             "y": 10,
-            "shown": {
+            "whole": {
               "part": "title"
             },
-            "hidden": {
+            "first": {
+              "part": "title"
+            },
+            "none": {
               "part": "title"
             }
           },
           {
-            "x": 20,
+            "x": 18,
             "y": 40,
-            "shown": {
-              "part": "row",
+            "whole": {
+              "part": "icon",
               "column": 1
             },
-            "hidden": {
-              "part": "row",
+            "first": {
+              "part": "icon",
+              "column": 1
+            },
+            "none": {
+              "part": "icon",
               "column": 1
             }
           },
           {
-            "x": 30,
-            "y": 80,
-            "shown": {
-              "part": "row",
-              "column": 7
-            },
-            "hidden": {
-              "part": "row",
-              "column": 7
-            }
-          },
-          {
-            "x": 222,
+            "x": 40,
             "y": 66,
-            "shown": {
-              "part": "row",
+            "whole": {
+              "part": "name",
               "column": 7
             },
-            "hidden": {
-              "part": "row",
+            "first": {
+              "part": "name",
+              "column": 7
+            },
+            "none": {
+              "part": "name",
               "column": 7
             }
           },
           {
-            "x": 239,
-            "y": 74,
-            "shown": {
+            "x": 218,
+            "y": 66,
+            "whole": {
+              "part": "empty",
+              "column": 7
+            },
+            "first": {
+              "part": "empty",
+              "column": 7
+            },
+            "none": {
+              "part": "empty",
+              "column": 7
+            }
+          },
+          {
+            "x": 235,
+            "y": 40,
+            "whole": null,
+            "first": {
               "part": "handle",
-              "column": 7,
+              "column": 1,
               "side": "right"
             },
-            "hidden": null
+            "none": null
           },
           {
-            "x": 118,
-            "y": 120,
-            "shown": {
+            "x": 229,
+            "y": 53,
+            "whole": {
+              "part": "handle",
+              "column": null,
+              "side": "right"
+            },
+            "first": {
+              "part": "row",
+              "column": 7
+            },
+            "none": {
+              "part": "row",
+              "column": 7
+            }
+          },
+          {
+            "x": 116,
+            "y": 88,
+            "whole": {
               "part": "add"
             },
-            "hidden": null
+            "first": {
+              "part": "add"
+            },
+            "none": null
+          },
+          {
+            "x": 116,
+            "y": 82,
+            "whole": {
+              "part": "add"
+            },
+            "first": {
+              "part": "add"
+            },
+            "none": {
+              "part": "card"
+            }
           }
         ]
       },
@@ -1642,105 +1744,151 @@
         "level": "names",
         "linked": [1, 7],
         "layout": {
-          "width": 236,
-          "height": 34,
+          "width": 140,
+          "height": 30,
+          "card": {
+            "x": 0,
+            "y": 0,
+            "width": 140,
+            "height": 30
+          },
           "header": {
             "x": 0,
             "y": 0,
-            "width": 236,
-            "height": 34
+            "width": 140,
+            "height": 30
           },
           "icon": {
-            "x": 10,
-            "y": 9.5,
-            "width": 15,
-            "height": 15
+            "x": 11,
+            "y": 8,
+            "width": 14,
+            "height": 14
           },
           "schema": null,
           "name": {
-            "x": 33,
+            "x": 30,
             "y": 0,
-            "width": 193,
-            "height": 34
+            "width": 99,
+            "height": 30
           },
-          "planned": null,
-          "purpose": null,
+          "state": null,
           "rows": [],
-          "more": null,
-          "hidden": 4,
           "handles": {
             "left": {
               "x": -6,
-              "y": 11,
+              "y": 9,
               "width": 12,
               "height": 12
             },
             "right": {
-              "x": 230,
-              "y": 11,
+              "x": 134,
+              "y": 9,
               "width": 12,
               "height": 12
             }
           },
           "add": {
-            "x": 108,
-            "y": 24,
+            "x": 60,
+            "y": 20,
             "width": 20,
             "height": 20
           }
         },
         "parts": [
           {
-            "x": 0,
+            "x": 2,
             "y": 2,
-            "shown": {
+            "whole": {
               "part": "header"
             },
-            "hidden": {
+            "first": {
+              "part": "header"
+            },
+            "none": {
               "part": "header"
             }
           },
           {
             "x": 40,
             "y": 10,
-            "shown": {
+            "whole": {
               "part": "title"
             },
-            "hidden": {
+            "first": {
+              "part": "title"
+            },
+            "none": {
               "part": "title"
             }
           },
           {
-            "x": 20,
+            "x": 18,
             "y": 40,
-            "shown": null,
-            "hidden": null
+            "whole": null,
+            "first": null,
+            "none": null
           },
           {
-            "x": 30,
-            "y": 80,
-            "shown": null,
-            "hidden": null
-          },
-          {
-            "x": 222,
+            "x": 40,
             "y": 66,
-            "shown": null,
-            "hidden": null
+            "whole": null,
+            "first": null,
+            "none": null
           },
           {
-            "x": 239,
-            "y": 74,
-            "shown": null,
-            "hidden": null
+            "x": 126,
+            "y": 66,
+            "whole": null,
+            "first": null,
+            "none": null
           },
           {
-            "x": 118,
-            "y": 38,
-            "shown": {
+            "x": 143,
+            "y": 40,
+            "whole": null,
+            "first": null,
+            "none": null
+          },
+          {
+            "x": 137,
+            "y": 15,
+            "whole": {
+              "part": "handle",
+              "column": null,
+              "side": "right"
+            },
+            "first": {
+              "part": "handle",
+              "column": null,
+              "side": "right"
+            },
+            "none": {
+              "part": "header"
+            }
+          },
+          {
+            "x": 70,
+            "y": 34,
+            "whole": {
               "part": "add"
             },
-            "hidden": null
+            "first": {
+              "part": "add"
+            },
+            "none": null
+          },
+          {
+            "x": 70,
+            "y": 28,
+            "whole": {
+              "part": "add"
+            },
+            "first": {
+              "part": "add"
+            },
+            "none": {
+              "part": "title"
+            }
           }
         ]
       },
@@ -1749,169 +1897,218 @@
         "level": "all",
         "linked": [],
         "layout": {
-          "width": 236,
-          "height": 88,
+          "width": 232,
+          "height": 58,
+          "card": {
+            "x": 0,
+            "y": 22,
+            "width": 232,
+            "height": 36
+          },
           "header": {
             "x": 0,
             "y": 0,
-            "width": 236,
-            "height": 34
+            "width": 232,
+            "height": 22
           },
           "icon": {
-            "x": 10,
-            "y": 9.5,
-            "width": 15,
-            "height": 15
+            "x": 0,
+            "y": 2,
+            "width": 14,
+            "height": 14
           },
           "schema": null,
           "name": {
-            "x": 33,
+            "x": 19,
             "y": 0,
-            "width": 129,
-            "height": 34
+            "width": 162,
+            "height": 18
           },
-          "planned": {
-            "x": 170,
-            "y": 9,
-            "width": 56,
-            "height": 16
+          "state": {
+            "x": 189,
+            "y": 0,
+            "width": 43,
+            "height": 18
           },
-          "purpose": null,
           "rows": [
             {
               "column": 1,
               "box": {
                 "x": 0,
-                "y": 34,
-                "width": 236,
-                "height": 28
+                "y": 27,
+                "width": 232,
+                "height": 26
               },
               "icon": {
-                "x": 10,
-                "y": 41,
+                "x": 11,
+                "y": 33,
                 "width": 14,
                 "height": 14
               },
               "name": {
-                "x": 32,
-                "y": 34,
-                "width": 146,
-                "height": 28
+                "x": 33,
+                "y": 27,
+                "width": 143,
+                "height": 26
               },
               "type": {
-                "x": 194,
-                "y": 34,
-                "width": 32,
-                "height": 28
+                "x": 192,
+                "y": 27,
+                "width": 29,
+                "height": 26
               },
               "empty": null,
               "unique": null,
               "handles": {
                 "left": {
                   "x": -6,
-                  "y": 42,
+                  "y": 34,
                   "width": 12,
                   "height": 12
                 },
                 "right": {
-                  "x": 230,
-                  "y": 42,
+                  "x": 226,
+                  "y": 34,
                   "width": 12,
                   "height": 12
                 }
               }
             }
           ],
-          "more": {
-            "x": 32,
-            "y": 62,
-            "width": 194,
-            "height": 26
-          },
-          "hidden": 3,
           "handles": {
             "left": {
               "x": -6,
-              "y": 11,
+              "y": 34,
               "width": 12,
               "height": 12
             },
             "right": {
-              "x": 230,
-              "y": 11,
+              "x": 226,
+              "y": 34,
               "width": 12,
               "height": 12
             }
           },
           "add": {
-            "x": 108,
-            "y": 78,
+            "x": 106,
+            "y": 48,
             "width": 20,
             "height": 20
           }
         },
         "parts": [
           {
-            "x": 0,
+            "x": 2,
             "y": 2,
-            "shown": {
+            "whole": {
               "part": "header"
             },
-            "hidden": {
+            "first": {
+              "part": "header"
+            },
+            "none": {
               "part": "header"
             }
           },
           {
             "x": 40,
             "y": 10,
-            "shown": {
+            "whole": {
               "part": "title"
             },
-            "hidden": {
+            "first": {
+              "part": "title"
+            },
+            "none": {
               "part": "title"
             }
           },
           {
-            "x": 20,
+            "x": 18,
             "y": 40,
-            "shown": {
-              "part": "row",
+            "whole": {
+              "part": "icon",
               "column": 1
             },
-            "hidden": {
-              "part": "row",
+            "first": {
+              "part": "icon",
+              "column": 1
+            },
+            "none": {
+              "part": "icon",
               "column": 1
             }
           },
           {
-            "x": 30,
-            "y": 80,
-            "shown": null,
-            "hidden": null
-          },
-          {
-            "x": 222,
+            "x": 40,
             "y": 66,
-            "shown": {
-              "part": "more"
+            "whole": null,
+            "first": null,
+            "none": null
+          },
+          {
+            "x": 218,
+            "y": 66,
+            "whole": null,
+            "first": null,
+            "none": null
+          },
+          {
+            "x": 235,
+            "y": 40,
+            "whole": {
+              "part": "handle",
+              "column": null,
+              "side": "right"
             },
-            "hidden": {
-              "part": "more"
+            "first": {
+              "part": "handle",
+              "column": 1,
+              "side": "right"
+            },
+            "none": null
+          },
+          {
+            "x": 229,
+            "y": 40,
+            "whole": {
+              "part": "handle",
+              "column": null,
+              "side": "right"
+            },
+            "first": {
+              "part": "handle",
+              "column": 1,
+              "side": "right"
+            },
+            "none": {
+              "part": "row",
+              "column": 1
             }
           },
           {
-            "x": 239,
-            "y": 74,
-            "shown": null,
-            "hidden": null
-          },
-          {
-            "x": 118,
-            "y": 92,
-            "shown": {
+            "x": 116,
+            "y": 62,
+            "whole": {
               "part": "add"
             },
-            "hidden": null
+            "first": {
+              "part": "add"
+            },
+            "none": null
+          },
+          {
+            "x": 116,
+            "y": 56,
+            "whole": {
+              "part": "add"
+            },
+            "first": {
+              "part": "add"
+            },
+            "none": {
+              "part": "card"
+            }
           }
         ]
       },
@@ -1920,73 +2117,78 @@
         "level": "all",
         "linked": [2],
         "layout": {
-          "width": 236,
-          "height": 116,
+          "width": 232,
+          "height": 84,
+          "card": {
+            "x": 0,
+            "y": 22,
+            "width": 232,
+            "height": 62
+          },
           "header": {
             "x": 0,
             "y": 0,
-            "width": 236,
-            "height": 34
+            "width": 232,
+            "height": 22
           },
           "icon": {
-            "x": 10,
-            "y": 9.5,
-            "width": 15,
-            "height": 15
+            "x": 0,
+            "y": 2,
+            "width": 14,
+            "height": 14
           },
           "schema": null,
           "name": {
-            "x": 33,
+            "x": 19,
             "y": 0,
-            "width": 129,
-            "height": 34
+            "width": 162,
+            "height": 18
           },
-          "planned": {
-            "x": 170,
-            "y": 9,
-            "width": 56,
-            "height": 16
+          "state": {
+            "x": 189,
+            "y": 0,
+            "width": 43,
+            "height": 18
           },
-          "purpose": null,
           "rows": [
             {
               "column": 1,
               "box": {
                 "x": 0,
-                "y": 34,
-                "width": 236,
-                "height": 28
+                "y": 27,
+                "width": 232,
+                "height": 26
               },
               "icon": {
-                "x": 10,
-                "y": 41,
+                "x": 11,
+                "y": 33,
                 "width": 14,
                 "height": 14
               },
               "name": {
-                "x": 32,
-                "y": 34,
-                "width": 146,
-                "height": 28
+                "x": 33,
+                "y": 27,
+                "width": 143,
+                "height": 26
               },
               "type": {
-                "x": 194,
-                "y": 34,
-                "width": 32,
-                "height": 28
+                "x": 192,
+                "y": 27,
+                "width": 29,
+                "height": 26
               },
               "empty": null,
               "unique": null,
               "handles": {
                 "left": {
                   "x": -6,
-                  "y": 42,
+                  "y": 34,
                   "width": 12,
                   "height": 12
                 },
                 "right": {
-                  "x": 230,
-                  "y": 42,
+                  "x": 226,
+                  "y": 34,
                   "width": 12,
                   "height": 12
                 }
@@ -1996,148 +2198,193 @@
               "column": 2,
               "box": {
                 "x": 0,
-                "y": 62,
-                "width": 236,
-                "height": 28
+                "y": 53,
+                "width": 232,
+                "height": 26
               },
               "icon": {
-                "x": 10,
-                "y": 69,
+                "x": 11,
+                "y": 59,
                 "width": 14,
                 "height": 14
               },
               "name": {
-                "x": 32,
-                "y": 62,
-                "width": 146,
-                "height": 28
+                "x": 33,
+                "y": 53,
+                "width": 143,
+                "height": 26
               },
               "type": {
-                "x": 194,
-                "y": 62,
-                "width": 32,
-                "height": 28
+                "x": 192,
+                "y": 53,
+                "width": 29,
+                "height": 26
               },
               "empty": null,
               "unique": null,
               "handles": {
                 "left": {
                   "x": -6,
-                  "y": 70,
+                  "y": 60,
                   "width": 12,
                   "height": 12
                 },
                 "right": {
-                  "x": 230,
-                  "y": 70,
+                  "x": 226,
+                  "y": 60,
                   "width": 12,
                   "height": 12
                 }
               }
             }
           ],
-          "more": {
-            "x": 32,
-            "y": 90,
-            "width": 194,
-            "height": 26
-          },
-          "hidden": 2,
           "handles": {
             "left": {
               "x": -6,
-              "y": 11,
+              "y": 47,
               "width": 12,
               "height": 12
             },
             "right": {
-              "x": 230,
-              "y": 11,
+              "x": 226,
+              "y": 47,
               "width": 12,
               "height": 12
             }
           },
           "add": {
-            "x": 108,
-            "y": 106,
+            "x": 106,
+            "y": 74,
             "width": 20,
             "height": 20
           }
         },
         "parts": [
           {
-            "x": 0,
+            "x": 2,
             "y": 2,
-            "shown": {
+            "whole": {
               "part": "header"
             },
-            "hidden": {
+            "first": {
+              "part": "header"
+            },
+            "none": {
               "part": "header"
             }
           },
           {
             "x": 40,
             "y": 10,
-            "shown": {
+            "whole": {
               "part": "title"
             },
-            "hidden": {
+            "first": {
+              "part": "title"
+            },
+            "none": {
               "part": "title"
             }
           },
           {
-            "x": 20,
+            "x": 18,
             "y": 40,
-            "shown": {
-              "part": "row",
+            "whole": {
+              "part": "icon",
               "column": 1
             },
-            "hidden": {
-              "part": "row",
+            "first": {
+              "part": "icon",
+              "column": 1
+            },
+            "none": {
+              "part": "icon",
               "column": 1
             }
           },
           {
-            "x": 30,
-            "y": 80,
-            "shown": {
-              "part": "row",
-              "column": 2
-            },
-            "hidden": {
-              "part": "row",
-              "column": 2
-            }
-          },
-          {
-            "x": 222,
+            "x": 40,
             "y": 66,
-            "shown": {
+            "whole": {
+              "part": "name",
+              "column": 2
+            },
+            "first": {
+              "part": "name",
+              "column": 2
+            },
+            "none": {
+              "part": "name",
+              "column": 2
+            }
+          },
+          {
+            "x": 218,
+            "y": 66,
+            "whole": {
               "part": "type",
               "column": 2
             },
-            "hidden": {
+            "first": {
+              "part": "type",
+              "column": 2
+            },
+            "none": {
               "part": "type",
               "column": 2
             }
           },
           {
-            "x": 239,
-            "y": 74,
-            "shown": {
+            "x": 235,
+            "y": 40,
+            "whole": null,
+            "first": {
               "part": "handle",
-              "column": 2,
+              "column": 1,
               "side": "right"
             },
-            "hidden": null
+            "none": null
           },
           {
-            "x": 118,
-            "y": 120,
-            "shown": {
+            "x": 229,
+            "y": 53,
+            "whole": {
+              "part": "handle",
+              "column": null,
+              "side": "right"
+            },
+            "first": {
+              "part": "row",
+              "column": 2
+            },
+            "none": {
+              "part": "row",
+              "column": 2
+            }
+          },
+          {
+            "x": 116,
+            "y": 88,
+            "whole": {
               "part": "add"
             },
-            "hidden": null
+            "first": {
+              "part": "add"
+            },
+            "none": null
+          },
+          {
+            "x": 116,
+            "y": 82,
+            "whole": {
+              "part": "add"
+            },
+            "first": {
+              "part": "add"
+            },
+            "none": {
+              "part": "card"
+            }
           }
         ]
       },
@@ -2146,179 +2393,218 @@
         "level": "all",
         "linked": [],
         "layout": {
-          "width": 520,
-          "height": 88,
+          "width": 496,
+          "height": 58,
+          "card": {
+            "x": 0,
+            "y": 22,
+            "width": 496,
+            "height": 36
+          },
           "header": {
             "x": 0,
             "y": 0,
-            "width": 520,
-            "height": 34
+            "width": 496,
+            "height": 22
           },
           "icon": {
-            "x": 10,
-            "y": 9.5,
-            "width": 15,
-            "height": 15
+            "x": 0,
+            "y": 2,
+            "width": 14,
+            "height": 14
           },
           "schema": null,
           "name": {
-            "x": 33,
+            "x": 19,
             "y": 0,
             "width": 477,
-            "height": 34
+            "height": 18
           },
-          "planned": null,
-          "purpose": {
-            "x": 10,
-            "y": 34,
-            "width": 500,
-            "height": 26
-          },
+          "state": null,
           "rows": [
             {
               "column": 1,
               "box": {
                 "x": 0,
-                "y": 60,
-                "width": 520,
-                "height": 28
+                "y": 27,
+                "width": 496,
+                "height": 26
               },
               "icon": {
-                "x": 10,
-                "y": 67,
+                "x": 11,
+                "y": 33,
                 "width": 14,
                 "height": 14
               },
               "name": {
-                "x": 32,
-                "y": 60,
-                "width": 202,
-                "height": 28
+                "x": 33,
+                "y": 27,
+                "width": 185,
+                "height": 26
               },
               "type": {
-                "x": 250,
-                "y": 60,
+                "x": 234,
+                "y": 27,
                 "width": 240,
-                "height": 28
+                "height": 26
               },
               "empty": {
-                "x": 494,
-                "y": 66,
-                "width": 16,
-                "height": 16
+                "x": 479,
+                "y": 27,
+                "width": 6,
+                "height": 26
               },
               "unique": null,
               "handles": {
                 "left": {
                   "x": -6,
-                  "y": 68,
+                  "y": 34,
                   "width": 12,
                   "height": 12
                 },
                 "right": {
-                  "x": 514,
-                  "y": 68,
+                  "x": 490,
+                  "y": 34,
                   "width": 12,
                   "height": 12
                 }
               }
             }
           ],
-          "more": null,
-          "hidden": 0,
           "handles": {
             "left": {
               "x": -6,
-              "y": 11,
+              "y": 34,
               "width": 12,
               "height": 12
             },
             "right": {
-              "x": 514,
-              "y": 11,
+              "x": 490,
+              "y": 34,
               "width": 12,
               "height": 12
             }
           },
           "add": {
-            "x": 250,
-            "y": 78,
+            "x": 238,
+            "y": 48,
             "width": 20,
             "height": 20
           }
         },
         "parts": [
           {
-            "x": 0,
+            "x": 2,
             "y": 2,
-            "shown": {
+            "whole": {
               "part": "header"
             },
-            "hidden": {
+            "first": {
+              "part": "header"
+            },
+            "none": {
               "part": "header"
             }
           },
           {
             "x": 40,
             "y": 10,
-            "shown": {
+            "whole": {
               "part": "title"
             },
-            "hidden": {
+            "first": {
+              "part": "title"
+            },
+            "none": {
               "part": "title"
             }
           },
           {
-            "x": 20,
+            "x": 18,
             "y": 40,
-            "shown": {
-              "part": "purpose"
-            },
-            "hidden": {
-              "part": "purpose"
-            }
-          },
-          {
-            "x": 30,
-            "y": 80,
-            "shown": {
-              "part": "row",
+            "whole": {
+              "part": "icon",
               "column": 1
             },
-            "hidden": {
-              "part": "row",
+            "first": {
+              "part": "icon",
+              "column": 1
+            },
+            "none": {
+              "part": "icon",
               "column": 1
             }
           },
           {
-            "x": 506,
+            "x": 40,
             "y": 66,
-            "shown": {
-              "part": "empty",
-              "column": 1
-            },
-            "hidden": {
-              "part": "empty",
-              "column": 1
-            }
+            "whole": null,
+            "first": null,
+            "none": null
           },
           {
-            "x": 523,
-            "y": 74,
-            "shown": {
+            "x": 482,
+            "y": 66,
+            "whole": null,
+            "first": null,
+            "none": null
+          },
+          {
+            "x": 499,
+            "y": 40,
+            "whole": {
+              "part": "handle",
+              "column": null,
+              "side": "right"
+            },
+            "first": {
               "part": "handle",
               "column": 1,
               "side": "right"
             },
-            "hidden": null
+            "none": null
           },
           {
-            "x": 260,
-            "y": 92,
-            "shown": {
+            "x": 493,
+            "y": 40,
+            "whole": {
+              "part": "handle",
+              "column": null,
+              "side": "right"
+            },
+            "first": {
+              "part": "handle",
+              "column": 1,
+              "side": "right"
+            },
+            "none": {
+              "part": "row",
+              "column": 1
+            }
+          },
+          {
+            "x": 248,
+            "y": 62,
+            "whole": {
               "part": "add"
             },
-            "hidden": null
+            "first": {
+              "part": "add"
+            },
+            "none": null
+          },
+          {
+            "x": 248,
+            "y": 56,
+            "whole": {
+              "part": "add"
+            },
+            "first": {
+              "part": "add"
+            },
+            "none": {
+              "part": "card"
+            }
           }
         ]
       },
@@ -2327,114 +2613,151 @@
         "level": "all",
         "linked": [],
         "layout": {
-          "width": 236,
-          "height": 60,
+          "width": 140,
+          "height": 30,
+          "card": {
+            "x": 0,
+            "y": 0,
+            "width": 140,
+            "height": 30
+          },
           "header": {
             "x": 0,
             "y": 0,
-            "width": 236,
-            "height": 34
+            "width": 140,
+            "height": 30
           },
           "icon": {
-            "x": 10,
-            "y": 9.5,
-            "width": 15,
-            "height": 15
+            "x": 11,
+            "y": 8,
+            "width": 14,
+            "height": 14
           },
           "schema": null,
           "name": {
-            "x": 33,
+            "x": 30,
             "y": 0,
-            "width": 193,
-            "height": 34
+            "width": 99,
+            "height": 30
           },
-          "planned": null,
-          "purpose": {
-            "x": 10,
-            "y": 34,
-            "width": 216,
-            "height": 26
-          },
+          "state": null,
           "rows": [],
-          "more": null,
-          "hidden": 0,
           "handles": {
             "left": {
               "x": -6,
-              "y": 11,
+              "y": 9,
               "width": 12,
               "height": 12
             },
             "right": {
-              "x": 230,
-              "y": 11,
+              "x": 134,
+              "y": 9,
               "width": 12,
               "height": 12
             }
           },
           "add": {
-            "x": 108,
-            "y": 50,
+            "x": 60,
+            "y": 20,
             "width": 20,
             "height": 20
           }
         },
         "parts": [
           {
-            "x": 0,
+            "x": 2,
             "y": 2,
-            "shown": {
+            "whole": {
               "part": "header"
             },
-            "hidden": {
+            "first": {
+              "part": "header"
+            },
+            "none": {
               "part": "header"
             }
           },
           {
             "x": 40,
             "y": 10,
-            "shown": {
+            "whole": {
               "part": "title"
             },
-            "hidden": {
+            "first": {
+              "part": "title"
+            },
+            "none": {
               "part": "title"
             }
           },
           {
-            "x": 20,
+            "x": 18,
             "y": 40,
-            "shown": {
-              "part": "purpose"
+            "whole": null,
+            "first": null,
+            "none": null
+          },
+          {
+            "x": 40,
+            "y": 66,
+            "whole": null,
+            "first": null,
+            "none": null
+          },
+          {
+            "x": 126,
+            "y": 66,
+            "whole": null,
+            "first": null,
+            "none": null
+          },
+          {
+            "x": 143,
+            "y": 40,
+            "whole": null,
+            "first": null,
+            "none": null
+          },
+          {
+            "x": 137,
+            "y": 15,
+            "whole": {
+              "part": "handle",
+              "column": null,
+              "side": "right"
             },
-            "hidden": {
-              "part": "purpose"
+            "first": {
+              "part": "handle",
+              "column": null,
+              "side": "right"
+            },
+            "none": {
+              "part": "header"
             }
           },
           {
-            "x": 30,
-            "y": 80,
-            "shown": null,
-            "hidden": null
-          },
-          {
-            "x": 222,
-            "y": 66,
-            "shown": null,
-            "hidden": null
-          },
-          {
-            "x": 239,
-            "y": 74,
-            "shown": null,
-            "hidden": null
-          },
-          {
-            "x": 118,
-            "y": 64,
-            "shown": {
+            "x": 70,
+            "y": 34,
+            "whole": {
               "part": "add"
             },
-            "hidden": null
+            "first": {
+              "part": "add"
+            },
+            "none": null
+          },
+          {
+            "x": 70,
+            "y": 28,
+            "whole": {
+              "part": "add"
+            },
+            "first": {
+              "part": "add"
+            },
+            "none": {
+              "part": "title"
+            }
           }
         ]
       },
@@ -2443,105 +2766,151 @@
         "level": "keys",
         "linked": [],
         "layout": {
-          "width": 236,
-          "height": 34,
+          "width": 140,
+          "height": 30,
+          "card": {
+            "x": 0,
+            "y": 0,
+            "width": 140,
+            "height": 30
+          },
           "header": {
             "x": 0,
             "y": 0,
-            "width": 236,
-            "height": 34
+            "width": 140,
+            "height": 30
           },
           "icon": {
-            "x": 10,
-            "y": 9.5,
-            "width": 15,
-            "height": 15
+            "x": 11,
+            "y": 8,
+            "width": 14,
+            "height": 14
           },
           "schema": null,
           "name": {
-            "x": 33,
+            "x": 30,
             "y": 0,
-            "width": 193,
-            "height": 34
+            "width": 99,
+            "height": 30
           },
-          "planned": null,
-          "purpose": null,
+          "state": null,
           "rows": [],
-          "more": null,
-          "hidden": 0,
           "handles": {
             "left": {
               "x": -6,
-              "y": 11,
+              "y": 9,
               "width": 12,
               "height": 12
             },
             "right": {
-              "x": 230,
-              "y": 11,
+              "x": 134,
+              "y": 9,
               "width": 12,
               "height": 12
             }
           },
           "add": {
-            "x": 108,
-            "y": 24,
+            "x": 60,
+            "y": 20,
             "width": 20,
             "height": 20
           }
         },
         "parts": [
           {
-            "x": 0,
+            "x": 2,
             "y": 2,
-            "shown": {
+            "whole": {
               "part": "header"
             },
-            "hidden": {
+            "first": {
+              "part": "header"
+            },
+            "none": {
               "part": "header"
             }
           },
           {
             "x": 40,
             "y": 10,
-            "shown": {
+            "whole": {
               "part": "title"
             },
-            "hidden": {
+            "first": {
+              "part": "title"
+            },
+            "none": {
               "part": "title"
             }
           },
           {
-            "x": 20,
+            "x": 18,
             "y": 40,
-            "shown": null,
-            "hidden": null
+            "whole": null,
+            "first": null,
+            "none": null
           },
           {
-            "x": 30,
-            "y": 80,
-            "shown": null,
-            "hidden": null
-          },
-          {
-            "x": 222,
+            "x": 40,
             "y": 66,
-            "shown": null,
-            "hidden": null
+            "whole": null,
+            "first": null,
+            "none": null
           },
           {
-            "x": 239,
-            "y": 74,
-            "shown": null,
-            "hidden": null
+            "x": 126,
+            "y": 66,
+            "whole": null,
+            "first": null,
+            "none": null
           },
           {
-            "x": 118,
-            "y": 38,
-            "shown": {
+            "x": 143,
+            "y": 40,
+            "whole": null,
+            "first": null,
+            "none": null
+          },
+          {
+            "x": 137,
+            "y": 15,
+            "whole": {
+              "part": "handle",
+              "column": null,
+              "side": "right"
+            },
+            "first": {
+              "part": "handle",
+              "column": null,
+              "side": "right"
+            },
+            "none": {
+              "part": "header"
+            }
+          },
+          {
+            "x": 70,
+            "y": 34,
+            "whole": {
               "part": "add"
             },
-            "hidden": null
+            "first": {
+              "part": "add"
+            },
+            "none": null
+          },
+          {
+            "x": 70,
+            "y": 28,
+            "whole": {
+              "part": "add"
+            },
+            "first": {
+              "part": "add"
+            },
+            "none": {
+              "part": "title"
+            }
           }
         ]
       },
@@ -2550,179 +2919,218 @@
         "level": "all",
         "linked": [],
         "layout": {
-          "width": 236,
-          "height": 88,
+          "width": 232,
+          "height": 58,
+          "card": {
+            "x": 0,
+            "y": 22,
+            "width": 232,
+            "height": 36
+          },
           "header": {
             "x": 0,
             "y": 0,
-            "width": 236,
-            "height": 34
+            "width": 232,
+            "height": 22
           },
           "icon": {
-            "x": 10,
-            "y": 9.5,
-            "width": 15,
-            "height": 15
+            "x": 0,
+            "y": 2,
+            "width": 14,
+            "height": 14
           },
           "schema": {
-            "x": 33,
+            "x": 19,
             "y": 0,
-            "width": 26,
-            "height": 34
+            "width": 29,
+            "height": 18
           },
           "name": {
-            "x": 61,
+            "x": 48,
             "y": 0,
-            "width": 165,
-            "height": 34
+            "width": 184,
+            "height": 18
           },
-          "planned": null,
-          "purpose": {
-            "x": 10,
-            "y": 34,
-            "width": 216,
-            "height": 26
-          },
+          "state": null,
           "rows": [
             {
               "column": 1,
               "box": {
                 "x": 0,
-                "y": 60,
-                "width": 236,
-                "height": 28
+                "y": 27,
+                "width": 232,
+                "height": 26
               },
               "icon": {
-                "x": 10,
-                "y": 67,
+                "x": 11,
+                "y": 33,
                 "width": 14,
                 "height": 14
               },
               "name": {
-                "x": 32,
-                "y": 60,
-                "width": 153,
-                "height": 28
+                "x": 33,
+                "y": 27,
+                "width": 149,
+                "height": 26
               },
               "type": {
-                "x": 201,
-                "y": 60,
-                "width": 25,
-                "height": 28
+                "x": 198,
+                "y": 27,
+                "width": 23,
+                "height": 26
               },
               "empty": null,
               "unique": null,
               "handles": {
                 "left": {
                   "x": -6,
-                  "y": 68,
+                  "y": 34,
                   "width": 12,
                   "height": 12
                 },
                 "right": {
-                  "x": 230,
-                  "y": 68,
+                  "x": 226,
+                  "y": 34,
                   "width": 12,
                   "height": 12
                 }
               }
             }
           ],
-          "more": null,
-          "hidden": 0,
           "handles": {
             "left": {
               "x": -6,
-              "y": 11,
+              "y": 34,
               "width": 12,
               "height": 12
             },
             "right": {
-              "x": 230,
-              "y": 11,
+              "x": 226,
+              "y": 34,
               "width": 12,
               "height": 12
             }
           },
           "add": {
-            "x": 108,
-            "y": 78,
+            "x": 106,
+            "y": 48,
             "width": 20,
             "height": 20
           }
         },
         "parts": [
           {
-            "x": 0,
+            "x": 2,
             "y": 2,
-            "shown": {
+            "whole": {
               "part": "header"
             },
-            "hidden": {
+            "first": {
+              "part": "header"
+            },
+            "none": {
               "part": "header"
             }
           },
           {
             "x": 40,
             "y": 10,
-            "shown": {
+            "whole": {
               "part": "header"
             },
-            "hidden": {
+            "first": {
+              "part": "header"
+            },
+            "none": {
               "part": "header"
             }
           },
           {
-            "x": 20,
+            "x": 18,
             "y": 40,
-            "shown": {
-              "part": "purpose"
-            },
-            "hidden": {
-              "part": "purpose"
-            }
-          },
-          {
-            "x": 30,
-            "y": 80,
-            "shown": {
-              "part": "row",
+            "whole": {
+              "part": "icon",
               "column": 1
             },
-            "hidden": {
-              "part": "row",
+            "first": {
+              "part": "icon",
+              "column": 1
+            },
+            "none": {
+              "part": "icon",
               "column": 1
             }
           },
           {
-            "x": 222,
+            "x": 40,
             "y": 66,
-            "shown": {
-              "part": "type",
-              "column": 1
-            },
-            "hidden": {
-              "part": "type",
-              "column": 1
-            }
+            "whole": null,
+            "first": null,
+            "none": null
           },
           {
-            "x": 239,
-            "y": 74,
-            "shown": {
+            "x": 218,
+            "y": 66,
+            "whole": null,
+            "first": null,
+            "none": null
+          },
+          {
+            "x": 235,
+            "y": 40,
+            "whole": {
+              "part": "handle",
+              "column": null,
+              "side": "right"
+            },
+            "first": {
               "part": "handle",
               "column": 1,
               "side": "right"
             },
-            "hidden": null
+            "none": null
           },
           {
-            "x": 118,
-            "y": 92,
-            "shown": {
+            "x": 229,
+            "y": 40,
+            "whole": {
+              "part": "handle",
+              "column": null,
+              "side": "right"
+            },
+            "first": {
+              "part": "handle",
+              "column": 1,
+              "side": "right"
+            },
+            "none": {
+              "part": "row",
+              "column": 1
+            }
+          },
+          {
+            "x": 116,
+            "y": 62,
+            "whole": {
               "part": "add"
             },
-            "hidden": null
+            "first": {
+              "part": "add"
+            },
+            "none": null
+          },
+          {
+            "x": 116,
+            "y": 56,
+            "whole": {
+              "part": "add"
+            },
+            "first": {
+              "part": "add"
+            },
+            "none": {
+              "part": "card"
+            }
           }
         ]
       },
@@ -2732,114 +3140,160 @@
         "linked": [],
         "layout": {
           "width": 520,
-          "height": 34,
+          "height": 30,
+          "card": {
+            "x": 0,
+            "y": 0,
+            "width": 520,
+            "height": 30
+          },
           "header": {
             "x": 0,
             "y": 0,
             "width": 520,
-            "height": 34
+            "height": 30
           },
           "icon": {
-            "x": 10,
-            "y": 9.5,
-            "width": 15,
-            "height": 15
+            "x": 11,
+            "y": 8,
+            "width": 14,
+            "height": 14
           },
           "schema": {
-            "x": 33,
+            "x": 30,
             "y": 0,
             "width": 160,
-            "height": 34
+            "height": 30
           },
           "name": {
-            "x": 195,
+            "x": 190,
             "y": 0,
-            "width": 251,
-            "height": 34
+            "width": 268,
+            "height": 30
           },
-          "planned": {
-            "x": 454,
-            "y": 9,
-            "width": 56,
-            "height": 16
+          "state": {
+            "x": 466,
+            "y": 0,
+            "width": 43,
+            "height": 30
           },
-          "purpose": null,
           "rows": [],
-          "more": null,
-          "hidden": 0,
           "handles": {
             "left": {
               "x": -6,
-              "y": 11,
+              "y": 9,
               "width": 12,
               "height": 12
             },
             "right": {
               "x": 514,
-              "y": 11,
+              "y": 9,
               "width": 12,
               "height": 12
             }
           },
           "add": {
             "x": 250,
-            "y": 24,
+            "y": 20,
             "width": 20,
             "height": 20
           }
         },
         "parts": [
           {
-            "x": 0,
+            "x": 2,
             "y": 2,
-            "shown": {
+            "whole": {
               "part": "header"
             },
-            "hidden": {
+            "first": {
+              "part": "header"
+            },
+            "none": {
               "part": "header"
             }
           },
           {
             "x": 40,
             "y": 10,
-            "shown": {
+            "whole": {
               "part": "header"
             },
-            "hidden": {
+            "first": {
+              "part": "header"
+            },
+            "none": {
               "part": "header"
             }
           },
           {
-            "x": 20,
+            "x": 18,
             "y": 40,
-            "shown": null,
-            "hidden": null
+            "whole": null,
+            "first": null,
+            "none": null
           },
           {
-            "x": 30,
-            "y": 80,
-            "shown": null,
-            "hidden": null
+            "x": 40,
+            "y": 66,
+            "whole": null,
+            "first": null,
+            "none": null
           },
           {
             "x": 506,
             "y": 66,
-            "shown": null,
-            "hidden": null
+            "whole": null,
+            "first": null,
+            "none": null
           },
           {
             "x": 523,
-            "y": 74,
-            "shown": null,
-            "hidden": null
+            "y": 40,
+            "whole": null,
+            "first": null,
+            "none": null
+          },
+          {
+            "x": 517,
+            "y": 15,
+            "whole": {
+              "part": "handle",
+              "column": null,
+              "side": "right"
+            },
+            "first": {
+              "part": "handle",
+              "column": null,
+              "side": "right"
+            },
+            "none": {
+              "part": "header"
+            }
           },
           {
             "x": 260,
-            "y": 38,
-            "shown": {
+            "y": 34,
+            "whole": {
               "part": "add"
             },
-            "hidden": null
+            "first": {
+              "part": "add"
+            },
+            "none": null
+          },
+          {
+            "x": 260,
+            "y": 28,
+            "whole": {
+              "part": "add"
+            },
+            "first": {
+              "part": "add"
+            },
+            "none": {
+              "part": "title"
+            }
           }
         ]
       },
@@ -2848,78 +3302,78 @@
         "level": "all",
         "linked": [2],
         "layout": {
-          "width": 236,
-          "height": 172,
+          "width": 232,
+          "height": 136,
+          "card": {
+            "x": 0,
+            "y": 22,
+            "width": 232,
+            "height": 114
+          },
           "header": {
             "x": 0,
             "y": 0,
-            "width": 236,
-            "height": 34
+            "width": 232,
+            "height": 22
           },
           "icon": {
-            "x": 10,
-            "y": 9.5,
-            "width": 15,
-            "height": 15
+            "x": 0,
+            "y": 2,
+            "width": 14,
+            "height": 14
           },
           "schema": null,
           "name": {
-            "x": 33,
+            "x": 19,
             "y": 0,
-            "width": 129,
-            "height": 34
+            "width": 162,
+            "height": 18
           },
-          "planned": {
-            "x": 170,
-            "y": 9,
-            "width": 56,
-            "height": 16
-          },
-          "purpose": {
-            "x": 10,
-            "y": 34,
-            "width": 216,
-            "height": 26
+          "state": {
+            "x": 189,
+            "y": 0,
+            "width": 43,
+            "height": 18
           },
           "rows": [
             {
               "column": 1,
               "box": {
                 "x": 0,
-                "y": 60,
-                "width": 236,
-                "height": 28
+                "y": 27,
+                "width": 232,
+                "height": 26
               },
               "icon": {
-                "x": 10,
-                "y": 67,
+                "x": 11,
+                "y": 33,
                 "width": 14,
                 "height": 14
               },
               "name": {
-                "x": 32,
-                "y": 60,
-                "width": 146,
-                "height": 28
+                "x": 33,
+                "y": 27,
+                "width": 143,
+                "height": 26
               },
               "type": {
-                "x": 194,
-                "y": 60,
-                "width": 32,
-                "height": 28
+                "x": 192,
+                "y": 27,
+                "width": 29,
+                "height": 26
               },
               "empty": null,
               "unique": null,
               "handles": {
                 "left": {
                   "x": -6,
-                  "y": 68,
+                  "y": 34,
                   "width": 12,
                   "height": 12
                 },
                 "right": {
-                  "x": 230,
-                  "y": 68,
+                  "x": 226,
+                  "y": 34,
                   "width": 12,
                   "height": 12
                 }
@@ -2929,40 +3383,40 @@
               "column": 2,
               "box": {
                 "x": 0,
-                "y": 88,
-                "width": 236,
-                "height": 28
+                "y": 53,
+                "width": 232,
+                "height": 26
               },
               "icon": {
-                "x": 10,
-                "y": 95,
+                "x": 11,
+                "y": 59,
                 "width": 14,
                 "height": 14
               },
               "name": {
-                "x": 32,
-                "y": 88,
-                "width": 146,
-                "height": 28
+                "x": 33,
+                "y": 53,
+                "width": 143,
+                "height": 26
               },
               "type": {
-                "x": 194,
-                "y": 88,
-                "width": 32,
-                "height": 28
+                "x": 192,
+                "y": 53,
+                "width": 29,
+                "height": 26
               },
               "empty": null,
               "unique": null,
               "handles": {
                 "left": {
                   "x": -6,
-                  "y": 96,
+                  "y": 60,
                   "width": 12,
                   "height": 12
                 },
                 "right": {
-                  "x": 230,
-                  "y": 96,
+                  "x": 226,
+                  "y": 60,
                   "width": 12,
                   "height": 12
                 }
@@ -2972,40 +3426,40 @@
               "column": 3,
               "box": {
                 "x": 0,
-                "y": 116,
-                "width": 236,
-                "height": 28
+                "y": 79,
+                "width": 232,
+                "height": 26
               },
               "icon": {
-                "x": 10,
-                "y": 123,
+                "x": 11,
+                "y": 85,
                 "width": 14,
                 "height": 14
               },
               "name": {
-                "x": 32,
-                "y": 116,
+                "x": 33,
+                "y": 79,
                 "width": 100,
-                "height": 28
+                "height": 26
               },
               "type": {
-                "x": 148,
-                "y": 116,
-                "width": 78,
-                "height": 28
+                "x": 149,
+                "y": 79,
+                "width": 72,
+                "height": 26
               },
               "empty": null,
               "unique": null,
               "handles": {
                 "left": {
                   "x": -6,
-                  "y": 124,
+                  "y": 86,
                   "width": 12,
                   "height": 12
                 },
                 "right": {
-                  "x": 230,
-                  "y": 124,
+                  "x": 226,
+                  "y": 86,
                   "width": 12,
                   "height": 12
                 }
@@ -3015,141 +3469,193 @@
               "column": 4,
               "box": {
                 "x": 0,
-                "y": 144,
-                "width": 236,
-                "height": 28
+                "y": 105,
+                "width": 232,
+                "height": 26
               },
               "icon": {
-                "x": 10,
-                "y": 151,
+                "x": 11,
+                "y": 111,
                 "width": 14,
                 "height": 14
               },
               "name": {
-                "x": 32,
-                "y": 144,
+                "x": 33,
+                "y": 105,
                 "width": 107,
-                "height": 28
+                "height": 26
               },
               "type": {
-                "x": 155,
-                "y": 144,
-                "width": 71,
-                "height": 28
+                "x": 156,
+                "y": 105,
+                "width": 65,
+                "height": 26
               },
               "empty": null,
               "unique": null,
               "handles": {
                 "left": {
                   "x": -6,
-                  "y": 152,
+                  "y": 112,
                   "width": 12,
                   "height": 12
                 },
                 "right": {
-                  "x": 230,
-                  "y": 152,
+                  "x": 226,
+                  "y": 112,
                   "width": 12,
                   "height": 12
                 }
               }
             }
           ],
-          "more": null,
-          "hidden": 0,
           "handles": {
             "left": {
               "x": -6,
-              "y": 11,
+              "y": 73,
               "width": 12,
               "height": 12
             },
             "right": {
-              "x": 230,
-              "y": 11,
+              "x": 226,
+              "y": 73,
               "width": 12,
               "height": 12
             }
           },
           "add": {
-            "x": 108,
-            "y": 162,
+            "x": 106,
+            "y": 126,
             "width": 20,
             "height": 20
           }
         },
         "parts": [
           {
-            "x": 0,
+            "x": 2,
             "y": 2,
-            "shown": {
+            "whole": {
               "part": "header"
             },
-            "hidden": {
+            "first": {
+              "part": "header"
+            },
+            "none": {
               "part": "header"
             }
           },
           {
             "x": 40,
             "y": 10,
-            "shown": {
+            "whole": {
               "part": "title"
             },
-            "hidden": {
+            "first": {
+              "part": "title"
+            },
+            "none": {
               "part": "title"
             }
           },
           {
-            "x": 20,
+            "x": 18,
             "y": 40,
-            "shown": {
-              "part": "purpose"
-            },
-            "hidden": {
-              "part": "purpose"
-            }
-          },
-          {
-            "x": 30,
-            "y": 80,
-            "shown": {
-              "part": "row",
+            "whole": {
+              "part": "icon",
               "column": 1
             },
-            "hidden": {
-              "part": "row",
+            "first": {
+              "part": "icon",
+              "column": 1
+            },
+            "none": {
+              "part": "icon",
               "column": 1
             }
           },
           {
-            "x": 222,
+            "x": 40,
             "y": 66,
-            "shown": {
-              "part": "type",
-              "column": 1
+            "whole": {
+              "part": "name",
+              "column": 2
             },
-            "hidden": {
-              "part": "type",
-              "column": 1
+            "first": {
+              "part": "name",
+              "column": 2
+            },
+            "none": {
+              "part": "name",
+              "column": 2
             }
           },
           {
-            "x": 239,
-            "y": 74,
-            "shown": {
+            "x": 218,
+            "y": 66,
+            "whole": {
+              "part": "type",
+              "column": 2
+            },
+            "first": {
+              "part": "type",
+              "column": 2
+            },
+            "none": {
+              "part": "type",
+              "column": 2
+            }
+          },
+          {
+            "x": 235,
+            "y": 40,
+            "whole": null,
+            "first": {
               "part": "handle",
               "column": 1,
               "side": "right"
             },
-            "hidden": null
+            "none": null
           },
           {
-            "x": 118,
-            "y": 176,
-            "shown": {
+            "x": 229,
+            "y": 79,
+            "whole": {
+              "part": "handle",
+              "column": null,
+              "side": "right"
+            },
+            "first": {
+              "part": "row",
+              "column": 3
+            },
+            "none": {
+              "part": "row",
+              "column": 3
+            }
+          },
+          {
+            "x": 116,
+            "y": 140,
+            "whole": {
               "part": "add"
             },
-            "hidden": null
+            "first": {
+              "part": "add"
+            },
+            "none": null
+          },
+          {
+            "x": 116,
+            "y": 134,
+            "whole": {
+              "part": "add"
+            },
+            "first": {
+              "part": "add"
+            },
+            "none": {
+              "part": "card"
+            }
           }
         ]
       },
@@ -3158,110 +3664,543 @@
         "level": "all",
         "linked": [2],
         "layout": {
-          "width": 236,
-          "height": 34,
+          "width": 140,
+          "height": 30,
+          "card": {
+            "x": 0,
+            "y": 0,
+            "width": 140,
+            "height": 30
+          },
           "header": {
             "x": 0,
             "y": 0,
-            "width": 236,
-            "height": 34
+            "width": 140,
+            "height": 30
           },
           "icon": {
-            "x": 10,
-            "y": 9.5,
-            "width": 15,
-            "height": 15
+            "x": 11,
+            "y": 8,
+            "width": 14,
+            "height": 14
           },
           "schema": null,
           "name": {
-            "x": 33,
+            "x": 30,
             "y": 0,
-            "width": 129,
-            "height": 34
+            "width": 48,
+            "height": 30
           },
-          "planned": {
-            "x": 170,
-            "y": 9,
-            "width": 56,
-            "height": 16
+          "state": {
+            "x": 86,
+            "y": 0,
+            "width": 43,
+            "height": 30
           },
-          "purpose": null,
           "rows": [],
-          "more": null,
-          "hidden": 4,
           "handles": {
             "left": {
               "x": -6,
-              "y": 11,
+              "y": 9,
               "width": 12,
               "height": 12
             },
             "right": {
-              "x": 230,
-              "y": 11,
+              "x": 134,
+              "y": 9,
               "width": 12,
               "height": 12
             }
           },
           "add": {
-            "x": 108,
-            "y": 24,
+            "x": 60,
+            "y": 20,
             "width": 20,
             "height": 20
           }
         },
         "parts": [
           {
-            "x": 0,
+            "x": 2,
             "y": 2,
-            "shown": {
+            "whole": {
               "part": "header"
             },
-            "hidden": {
+            "first": {
+              "part": "header"
+            },
+            "none": {
               "part": "header"
             }
           },
           {
             "x": 40,
             "y": 10,
-            "shown": {
+            "whole": {
               "part": "title"
             },
-            "hidden": {
+            "first": {
+              "part": "title"
+            },
+            "none": {
               "part": "title"
             }
           },
           {
-            "x": 20,
+            "x": 18,
             "y": 40,
-            "shown": null,
-            "hidden": null
+            "whole": null,
+            "first": null,
+            "none": null
           },
           {
-            "x": 30,
-            "y": 80,
-            "shown": null,
-            "hidden": null
-          },
-          {
-            "x": 222,
+            "x": 40,
             "y": 66,
-            "shown": null,
-            "hidden": null
+            "whole": null,
+            "first": null,
+            "none": null
           },
           {
-            "x": 239,
-            "y": 74,
-            "shown": null,
-            "hidden": null
+            "x": 126,
+            "y": 66,
+            "whole": null,
+            "first": null,
+            "none": null
           },
           {
-            "x": 118,
-            "y": 38,
-            "shown": {
+            "x": 143,
+            "y": 40,
+            "whole": null,
+            "first": null,
+            "none": null
+          },
+          {
+            "x": 137,
+            "y": 15,
+            "whole": {
+              "part": "handle",
+              "column": null,
+              "side": "right"
+            },
+            "first": {
+              "part": "handle",
+              "column": null,
+              "side": "right"
+            },
+            "none": {
+              "part": "header"
+            }
+          },
+          {
+            "x": 70,
+            "y": 34,
+            "whole": {
               "part": "add"
             },
-            "hidden": null
+            "first": {
+              "part": "add"
+            },
+            "none": null
+          },
+          {
+            "x": 70,
+            "y": 28,
+            "whole": {
+              "part": "add"
+            },
+            "first": {
+              "part": "add"
+            },
+            "none": {
+              "part": "title"
+            }
+          }
+        ]
+      },
+      {
+        "definition": "{\"kind\":\"table\",\"schema\":\"shop\",\"name\":\"customers\",\"purpose\":\"Whoever ordered once: \\\"guests\\\" too.\\nNever deleted.\",\"state\":\"remove\",\"next\":9,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true,\"increment\":true},{\"id\":2,\"name\":\"email\",\"type\":\"varchar\",\"size\":\"320\",\"unique\":true,\"purpose\":\"Where invoices go\"},{\"id\":7,\"name\":\"referred_by\",\"type\":\"bigint\",\"empty\":true},{\"id\":4,\"name\":\"nickname\",\"type\":\"text\",\"empty\":true,\"unique\":true,\"state\":\"remove\"}]}",
+        "level": "all",
+        "linked": [],
+        "layout": {
+          "width": 232,
+          "height": 136,
+          "card": {
+            "x": 0,
+            "y": 22,
+            "width": 232,
+            "height": 114
+          },
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 232,
+            "height": 22
+          },
+          "icon": {
+            "x": 0,
+            "y": 2,
+            "width": 14,
+            "height": 14
+          },
+          "schema": {
+            "x": 19,
+            "y": 0,
+            "width": 32,
+            "height": 18
+          },
+          "name": {
+            "x": 51,
+            "y": 0,
+            "width": 116,
+            "height": 18
+          },
+          "state": {
+            "x": 175,
+            "y": 0,
+            "width": 57,
+            "height": 18
+          },
+          "rows": [
+            {
+              "column": 1,
+              "box": {
+                "x": 0,
+                "y": 27,
+                "width": 232,
+                "height": 26
+              },
+              "icon": {
+                "x": 11,
+                "y": 33,
+                "width": 14,
+                "height": 14
+              },
+              "name": {
+                "x": 33,
+                "y": 27,
+                "width": 143,
+                "height": 26
+              },
+              "type": {
+                "x": 192,
+                "y": 27,
+                "width": 29,
+                "height": 26
+              },
+              "empty": null,
+              "unique": null,
+              "handles": {
+                "left": {
+                  "x": -6,
+                  "y": 34,
+                  "width": 12,
+                  "height": 12
+                },
+                "right": {
+                  "x": 226,
+                  "y": 34,
+                  "width": 12,
+                  "height": 12
+                }
+              }
+            },
+            {
+              "column": 2,
+              "box": {
+                "x": 0,
+                "y": 53,
+                "width": 232,
+                "height": 26
+              },
+              "icon": {
+                "x": 11,
+                "y": 59,
+                "width": 14,
+                "height": 14
+              },
+              "name": {
+                "x": 33,
+                "y": 53,
+                "width": 86,
+                "height": 26
+              },
+              "type": {
+                "x": 152,
+                "y": 53,
+                "width": 69,
+                "height": 26
+              },
+              "empty": null,
+              "unique": {
+                "x": 135,
+                "y": 60,
+                "width": 12,
+                "height": 12
+              },
+              "handles": {
+                "left": {
+                  "x": -6,
+                  "y": 60,
+                  "width": 12,
+                  "height": 12
+                },
+                "right": {
+                  "x": 226,
+                  "y": 60,
+                  "width": 12,
+                  "height": 12
+                }
+              }
+            },
+            {
+              "column": 7,
+              "box": {
+                "x": 0,
+                "y": 79,
+                "width": 232,
+                "height": 26
+              },
+              "icon": {
+                "x": 11,
+                "y": 85,
+                "width": 14,
+                "height": 14
+              },
+              "name": {
+                "x": 33,
+                "y": 79,
+                "width": 132,
+                "height": 26
+              },
+              "type": {
+                "x": 181,
+                "y": 79,
+                "width": 29,
+                "height": 26
+              },
+              "empty": {
+                "x": 215,
+                "y": 79,
+                "width": 6,
+                "height": 26
+              },
+              "unique": null,
+              "handles": {
+                "left": {
+                  "x": -6,
+                  "y": 86,
+                  "width": 12,
+                  "height": 12
+                },
+                "right": {
+                  "x": 226,
+                  "y": 86,
+                  "width": 12,
+                  "height": 12
+                }
+              }
+            },
+            {
+              "column": 4,
+              "box": {
+                "x": 0,
+                "y": 105,
+                "width": 232,
+                "height": 26
+              },
+              "icon": {
+                "x": 11,
+                "y": 111,
+                "width": 14,
+                "height": 14
+              },
+              "name": {
+                "x": 33,
+                "y": 105,
+                "width": 124,
+                "height": 26
+              },
+              "type": {
+                "x": 190,
+                "y": 105,
+                "width": 20,
+                "height": 26
+              },
+              "empty": {
+                "x": 215,
+                "y": 105,
+                "width": 6,
+                "height": 26
+              },
+              "unique": {
+                "x": 173,
+                "y": 112,
+                "width": 12,
+                "height": 12
+              },
+              "handles": {
+                "left": {
+                  "x": -6,
+                  "y": 112,
+                  "width": 12,
+                  "height": 12
+                },
+                "right": {
+                  "x": 226,
+                  "y": 112,
+                  "width": 12,
+                  "height": 12
+                }
+              }
+            }
+          ],
+          "handles": {
+            "left": {
+              "x": -6,
+              "y": 73,
+              "width": 12,
+              "height": 12
+            },
+            "right": {
+              "x": 226,
+              "y": 73,
+              "width": 12,
+              "height": 12
+            }
+          },
+          "add": {
+            "x": 106,
+            "y": 126,
+            "width": 20,
+            "height": 20
+          }
+        },
+        "parts": [
+          {
+            "x": 2,
+            "y": 2,
+            "whole": {
+              "part": "header"
+            },
+            "first": {
+              "part": "header"
+            },
+            "none": {
+              "part": "header"
+            }
+          },
+          {
+            "x": 40,
+            "y": 10,
+            "whole": {
+              "part": "header"
+            },
+            "first": {
+              "part": "header"
+            },
+            "none": {
+              "part": "header"
+            }
+          },
+          {
+            "x": 18,
+            "y": 40,
+            "whole": {
+              "part": "icon",
+              "column": 1
+            },
+            "first": {
+              "part": "icon",
+              "column": 1
+            },
+            "none": {
+              "part": "icon",
+              "column": 1
+            }
+          },
+          {
+            "x": 40,
+            "y": 66,
+            "whole": {
+              "part": "name",
+              "column": 2
+            },
+            "first": {
+              "part": "name",
+              "column": 2
+            },
+            "none": {
+              "part": "name",
+              "column": 2
+            }
+          },
+          {
+            "x": 218,
+            "y": 66,
+            "whole": {
+              "part": "type",
+              "column": 2
+            },
+            "first": {
+              "part": "type",
+              "column": 2
+            },
+            "none": {
+              "part": "type",
+              "column": 2
+            }
+          },
+          {
+            "x": 235,
+            "y": 40,
+            "whole": null,
+            "first": {
+              "part": "handle",
+              "column": 1,
+              "side": "right"
+            },
+            "none": null
+          },
+          {
+            "x": 229,
+            "y": 79,
+            "whole": {
+              "part": "handle",
+              "column": null,
+              "side": "right"
+            },
+            "first": {
+              "part": "row",
+              "column": 7
+            },
+            "none": {
+              "part": "row",
+              "column": 7
+            }
+          },
+          {
+            "x": 116,
+            "y": 140,
+            "whole": {
+              "part": "add"
+            },
+            "first": {
+              "part": "add"
+            },
+            "none": null
+          },
+          {
+            "x": 116,
+            "y": 134,
+            "whole": {
+              "part": "add"
+            },
+            "first": {
+              "part": "add"
+            },
+            "none": {
+              "part": "card"
+            }
           }
         ]
       }
@@ -3271,38 +4210,45 @@
         "definition": "{\"kind\":\"enum\",\"name\":\"order_status\",\"purpose\":\"Where an order stands\",\"values\":[{\"name\":\"paid\"},{\"name\":\"shipped\",\"purpose\":\"It left the warehouse\"}]}",
         "level": "all",
         "layout": {
-          "width": 190,
+          "width": 232,
           "height": 84,
+          "card": {
+            "x": 0,
+            "y": 22,
+            "width": 232,
+            "height": 62
+          },
           "header": {
             "x": 0,
             "y": 0,
-            "width": 190,
-            "height": 32
+            "width": 232,
+            "height": 22
           },
           "icon": {
-            "x": 10,
-            "y": 8.5,
-            "width": 15,
-            "height": 15
+            "x": 0,
+            "y": 2,
+            "width": 14,
+            "height": 14
           },
           "schema": null,
           "name": {
-            "x": 33,
+            "x": 19,
             "y": 0,
-            "width": 147,
-            "height": 32
+            "width": 213,
+            "height": 18
           },
+          "state": null,
           "rows": [
             {
               "x": 0,
-              "y": 32,
-              "width": 190,
+              "y": 27,
+              "width": 232,
               "height": 26
             },
             {
               "x": 0,
-              "y": 58,
-              "width": 190,
+              "y": 53,
+              "width": 232,
               "height": 26
             }
           ]
@@ -3312,27 +4258,34 @@
         "definition": "{\"kind\":\"enum\",\"name\":\"order_status\",\"purpose\":\"Where an order stands\",\"values\":[{\"name\":\"paid\"},{\"name\":\"shipped\",\"purpose\":\"It left the warehouse\"}]}",
         "level": "keys",
         "layout": {
-          "width": 190,
-          "height": 32,
+          "width": 140,
+          "height": 30,
+          "card": {
+            "x": 0,
+            "y": 0,
+            "width": 140,
+            "height": 30
+          },
           "header": {
             "x": 0,
             "y": 0,
-            "width": 190,
-            "height": 32
+            "width": 140,
+            "height": 30
           },
           "icon": {
-            "x": 10,
-            "y": 8.5,
-            "width": 15,
-            "height": 15
+            "x": 11,
+            "y": 8,
+            "width": 14,
+            "height": 14
           },
           "schema": null,
           "name": {
-            "x": 33,
+            "x": 30,
             "y": 0,
-            "width": 147,
-            "height": 32
+            "width": 99,
+            "height": 30
           },
+          "state": null,
           "rows": []
         }
       },
@@ -3340,177 +4293,331 @@
         "definition": "{\"kind\":\"enum\",\"name\":\"order_status\",\"purpose\":\"Where an order stands\",\"values\":[{\"name\":\"paid\"},{\"name\":\"shipped\",\"purpose\":\"It left the warehouse\"}]}",
         "level": "names",
         "layout": {
-          "width": 190,
-          "height": 32,
+          "width": 140,
+          "height": 30,
+          "card": {
+            "x": 0,
+            "y": 0,
+            "width": 140,
+            "height": 30
+          },
           "header": {
             "x": 0,
             "y": 0,
-            "width": 190,
-            "height": 32
+            "width": 140,
+            "height": 30
           },
           "icon": {
-            "x": 10,
-            "y": 8.5,
-            "width": 15,
-            "height": 15
+            "x": 11,
+            "y": 8,
+            "width": 14,
+            "height": 14
           },
           "schema": null,
           "name": {
-            "x": 33,
+            "x": 30,
             "y": 0,
-            "width": 147,
-            "height": 32
+            "width": 99,
+            "height": 30
           },
+          "state": null,
           "rows": []
         }
       },
       {
-        "definition": "{\"kind\":\"type\",\"schema\":\"shop\",\"name\":\"amount\",\"purpose\":\"Money, never negative\",\"state\":\"planned\",\"type\":\"numeric\",\"size\":\"12,2\",\"check\":\"value >= 0\\nand value < 1000000000 and value is a very long rule that goes on\"}",
+        "definition": "{\"kind\":\"enum\",\"name\":\"order_status\",\"purpose\":\"Where an order stands\",\"values\":[]}",
         "level": "all",
         "layout": {
-          "width": 190,
-          "height": 84,
+          "width": 140,
+          "height": 30,
+          "card": {
+            "x": 0,
+            "y": 0,
+            "width": 140,
+            "height": 30
+          },
           "header": {
             "x": 0,
             "y": 0,
-            "width": 190,
-            "height": 32
+            "width": 140,
+            "height": 30
           },
           "icon": {
-            "x": 10,
-            "y": 8.5,
-            "width": 15,
-            "height": 15
+            "x": 11,
+            "y": 8,
+            "width": 14,
+            "height": 14
           },
-          "schema": {
-            "x": 33,
-            "y": 0,
-            "width": 29,
-            "height": 32
-          },
+          "schema": null,
           "name": {
-            "x": 64,
+            "x": 30,
             "y": 0,
-            "width": 116,
-            "height": 32
+            "width": 99,
+            "height": 30
           },
-          "rows": [
-            {
-              "x": 0,
-              "y": 32,
-              "width": 190,
-              "height": 26
-            },
-            {
-              "x": 0,
-              "y": 58,
-              "width": 190,
-              "height": 26
-            }
-          ]
+          "state": null,
+          "rows": []
         }
       },
       {
-        "definition": "{\"kind\":\"type\",\"schema\":\"shop\",\"name\":\"amount\",\"purpose\":\"Money, never negative\",\"state\":\"planned\",\"type\":\"numeric\",\"size\":\"12,2\",\"check\":\"value >= 0\\nand value < 1000000000 and value is a very long rule that goes on\"}",
+        "definition": "{\"kind\":\"enum\",\"name\":\"order_status\",\"purpose\":\"Where an order stands\",\"values\":[]}",
         "level": "keys",
         "layout": {
-          "width": 190,
-          "height": 32,
+          "width": 140,
+          "height": 30,
+          "card": {
+            "x": 0,
+            "y": 0,
+            "width": 140,
+            "height": 30
+          },
           "header": {
             "x": 0,
             "y": 0,
-            "width": 190,
-            "height": 32
+            "width": 140,
+            "height": 30
           },
           "icon": {
-            "x": 10,
-            "y": 8.5,
-            "width": 15,
-            "height": 15
+            "x": 11,
+            "y": 8,
+            "width": 14,
+            "height": 14
           },
-          "schema": {
-            "x": 33,
-            "y": 0,
-            "width": 29,
-            "height": 32
-          },
+          "schema": null,
           "name": {
-            "x": 64,
+            "x": 30,
             "y": 0,
-            "width": 116,
-            "height": 32
+            "width": 99,
+            "height": 30
           },
+          "state": null,
+          "rows": []
+        }
+      },
+      {
+        "definition": "{\"kind\":\"enum\",\"name\":\"order_status\",\"purpose\":\"Where an order stands\",\"values\":[]}",
+        "level": "names",
+        "layout": {
+          "width": 140,
+          "height": 30,
+          "card": {
+            "x": 0,
+            "y": 0,
+            "width": 140,
+            "height": 30
+          },
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 140,
+            "height": 30
+          },
+          "icon": {
+            "x": 11,
+            "y": 8,
+            "width": 14,
+            "height": 14
+          },
+          "schema": null,
+          "name": {
+            "x": 30,
+            "y": 0,
+            "width": 99,
+            "height": 30
+          },
+          "state": null,
           "rows": []
         }
       },
       {
         "definition": "{\"kind\":\"type\",\"schema\":\"shop\",\"name\":\"amount\",\"purpose\":\"Money, never negative\",\"state\":\"planned\",\"type\":\"numeric\",\"size\":\"12,2\",\"check\":\"value >= 0\\nand value < 1000000000 and value is a very long rule that goes on\"}",
-        "level": "names",
-        "layout": {
-          "width": 190,
-          "height": 32,
-          "header": {
-            "x": 0,
-            "y": 0,
-            "width": 190,
-            "height": 32
-          },
-          "icon": {
-            "x": 10,
-            "y": 8.5,
-            "width": 15,
-            "height": 15
-          },
-          "schema": {
-            "x": 33,
-            "y": 0,
-            "width": 29,
-            "height": 32
-          },
-          "name": {
-            "x": 64,
-            "y": 0,
-            "width": 116,
-            "height": 32
-          },
-          "rows": []
-        }
-      },
-      {
-        "definition": "{\"kind\":\"type\",\"schema\":\"shop\",\"name\":\"amount\",\"purpose\":\"Money, never negative\",\"state\":\"planned\",\"type\":\"numeric\",\"size\":\"12,2\"}",
         "level": "all",
         "layout": {
-          "width": 190,
+          "width": 232,
           "height": 58,
+          "card": {
+            "x": 0,
+            "y": 22,
+            "width": 232,
+            "height": 36
+          },
           "header": {
             "x": 0,
             "y": 0,
-            "width": 190,
-            "height": 32
+            "width": 232,
+            "height": 22
           },
           "icon": {
-            "x": 10,
-            "y": 8.5,
-            "width": 15,
-            "height": 15
+            "x": 0,
+            "y": 2,
+            "width": 14,
+            "height": 14
           },
           "schema": {
-            "x": 33,
+            "x": 19,
             "y": 0,
-            "width": 29,
-            "height": 32
+            "width": 32,
+            "height": 18
           },
           "name": {
-            "x": 64,
+            "x": 51,
             "y": 0,
-            "width": 116,
-            "height": 32
+            "width": 130,
+            "height": 18
+          },
+          "state": {
+            "x": 189,
+            "y": 0,
+            "width": 43,
+            "height": 18
           },
           "rows": [
             {
               "x": 0,
-              "y": 32,
-              "width": 190,
+              "y": 27,
+              "width": 232,
+              "height": 26
+            }
+          ]
+        }
+      },
+      {
+        "definition": "{\"kind\":\"type\",\"schema\":\"shop\",\"name\":\"amount\",\"purpose\":\"Money, never negative\",\"state\":\"planned\",\"type\":\"numeric\",\"size\":\"12,2\",\"check\":\"value >= 0\\nand value < 1000000000 and value is a very long rule that goes on\"}",
+        "level": "keys",
+        "layout": {
+          "width": 168,
+          "height": 30,
+          "card": {
+            "x": 0,
+            "y": 0,
+            "width": 168,
+            "height": 30
+          },
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 168,
+            "height": 30
+          },
+          "icon": {
+            "x": 11,
+            "y": 8,
+            "width": 14,
+            "height": 14
+          },
+          "schema": {
+            "x": 30,
+            "y": 0,
+            "width": 32,
+            "height": 30
+          },
+          "name": {
+            "x": 62,
+            "y": 0,
+            "width": 44,
+            "height": 30
+          },
+          "state": {
+            "x": 114,
+            "y": 0,
+            "width": 43,
+            "height": 30
+          },
+          "rows": []
+        }
+      },
+      {
+        "definition": "{\"kind\":\"type\",\"schema\":\"shop\",\"name\":\"amount\",\"purpose\":\"Money, never negative\",\"state\":\"planned\",\"type\":\"numeric\",\"size\":\"12,2\",\"check\":\"value >= 0\\nand value < 1000000000 and value is a very long rule that goes on\"}",
+        "level": "names",
+        "layout": {
+          "width": 168,
+          "height": 30,
+          "card": {
+            "x": 0,
+            "y": 0,
+            "width": 168,
+            "height": 30
+          },
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 168,
+            "height": 30
+          },
+          "icon": {
+            "x": 11,
+            "y": 8,
+            "width": 14,
+            "height": 14
+          },
+          "schema": {
+            "x": 30,
+            "y": 0,
+            "width": 32,
+            "height": 30
+          },
+          "name": {
+            "x": 62,
+            "y": 0,
+            "width": 44,
+            "height": 30
+          },
+          "state": {
+            "x": 114,
+            "y": 0,
+            "width": 43,
+            "height": 30
+          },
+          "rows": []
+        }
+      },
+      {
+        "definition": "{\"kind\":\"type\",\"schema\":\"shop\",\"name\":\"amount\",\"purpose\":\"Money, never negative\",\"state\":\"planned\",\"type\":\"numeric\",\"size\":\"12,2\"}",
+        "level": "all",
+        "layout": {
+          "width": 232,
+          "height": 58,
+          "card": {
+            "x": 0,
+            "y": 22,
+            "width": 232,
+            "height": 36
+          },
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 232,
+            "height": 22
+          },
+          "icon": {
+            "x": 0,
+            "y": 2,
+            "width": 14,
+            "height": 14
+          },
+          "schema": {
+            "x": 19,
+            "y": 0,
+            "width": 32,
+            "height": 18
+          },
+          "name": {
+            "x": 51,
+            "y": 0,
+            "width": 130,
+            "height": 18
+          },
+          "state": {
+            "x": 189,
+            "y": 0,
+            "width": 43,
+            "height": 18
+          },
+          "rows": [
+            {
+              "x": 0,
+              "y": 27,
+              "width": 232,
               "height": 26
             }
           ]
@@ -3520,31 +4627,43 @@
         "definition": "{\"kind\":\"type\",\"schema\":\"shop\",\"name\":\"amount\",\"purpose\":\"Money, never negative\",\"state\":\"planned\",\"type\":\"numeric\",\"size\":\"12,2\"}",
         "level": "keys",
         "layout": {
-          "width": 190,
-          "height": 32,
+          "width": 168,
+          "height": 30,
+          "card": {
+            "x": 0,
+            "y": 0,
+            "width": 168,
+            "height": 30
+          },
           "header": {
             "x": 0,
             "y": 0,
-            "width": 190,
-            "height": 32
+            "width": 168,
+            "height": 30
           },
           "icon": {
-            "x": 10,
-            "y": 8.5,
-            "width": 15,
-            "height": 15
+            "x": 11,
+            "y": 8,
+            "width": 14,
+            "height": 14
           },
           "schema": {
-            "x": 33,
+            "x": 30,
             "y": 0,
-            "width": 29,
-            "height": 32
+            "width": 32,
+            "height": 30
           },
           "name": {
-            "x": 64,
+            "x": 62,
             "y": 0,
-            "width": 116,
-            "height": 32
+            "width": 44,
+            "height": 30
+          },
+          "state": {
+            "x": 114,
+            "y": 0,
+            "width": 43,
+            "height": 30
           },
           "rows": []
         }
@@ -3553,31 +4672,43 @@
         "definition": "{\"kind\":\"type\",\"schema\":\"shop\",\"name\":\"amount\",\"purpose\":\"Money, never negative\",\"state\":\"planned\",\"type\":\"numeric\",\"size\":\"12,2\"}",
         "level": "names",
         "layout": {
-          "width": 190,
-          "height": 32,
+          "width": 168,
+          "height": 30,
+          "card": {
+            "x": 0,
+            "y": 0,
+            "width": 168,
+            "height": 30
+          },
           "header": {
             "x": 0,
             "y": 0,
-            "width": 190,
-            "height": 32
+            "width": 168,
+            "height": 30
           },
           "icon": {
-            "x": 10,
-            "y": 8.5,
-            "width": 15,
-            "height": 15
+            "x": 11,
+            "y": 8,
+            "width": 14,
+            "height": 14
           },
           "schema": {
-            "x": 33,
+            "x": 30,
             "y": 0,
-            "width": 29,
-            "height": 32
+            "width": 32,
+            "height": 30
           },
           "name": {
-            "x": 64,
+            "x": 62,
             "y": 0,
-            "width": 116,
-            "height": 32
+            "width": 44,
+            "height": 30
+          },
+          "state": {
+            "x": 114,
+            "y": 0,
+            "width": 43,
+            "height": 30
           },
           "rows": []
         }
@@ -3948,15 +5079,15 @@
         "ends": {
           "start": {
             "side": 1,
-            "at": 0.6551724137931034,
-            "x": 236,
-            "y": 76
+            "at": 0.7857142857142857,
+            "x": 232,
+            "y": 66
           },
           "end": {
             "side": 3,
-            "at": 0.43023255813953487,
+            "at": 0.29411764705882354,
             "x": 400,
-            "y": 138
+            "y": 104
           }
         }
       },
@@ -3979,15 +5110,15 @@
         "ends": {
           "start": {
             "side": 3,
-            "at": 0.6551724137931034,
+            "at": 0.7857142857142857,
             "x": 900.5,
-            "y": 76
+            "y": 66
           },
           "end": {
             "side": 1,
-            "at": 0.43023255813953487,
-            "x": -164,
-            "y": 138
+            "at": 0.29411764705882354,
+            "x": -168,
+            "y": 104
           }
         }
       },
@@ -4010,15 +5141,15 @@
         "ends": {
           "start": {
             "side": 1,
-            "at": 0.6551724137931034,
-            "x": 336,
-            "y": 76
+            "at": 0.7857142857142857,
+            "x": 332,
+            "y": 66
           },
           "end": {
             "side": 1,
-            "at": 0.43023255813953487,
-            "x": 236,
-            "y": 974
+            "at": 0.29411764705882354,
+            "x": 232,
+            "y": 940
           }
         }
       },
@@ -4041,15 +5172,15 @@
         "ends": {
           "start": {
             "side": 1,
-            "at": 0.7558139534883721,
-            "x": 236,
-            "y": 130
+            "at": 0.6764705882352942,
+            "x": 232,
+            "y": 92
           },
           "end": {
             "side": 1,
-            "at": 0.43023255813953487,
-            "x": 236,
-            "y": 74
+            "at": 0.29411764705882354,
+            "x": 232,
+            "y": 40
           }
         }
       },
@@ -4072,15 +5203,15 @@
         "ends": {
           "start": {
             "side": 1,
-            "at": 0.6551724137931034,
-            "x": 236,
-            "y": 76
+            "at": 0.7857142857142857,
+            "x": 232,
+            "y": 66
           },
           "end": {
             "side": 3,
             "at": 0.5,
             "x": 800,
-            "y": 17
+            "y": 15
           }
         }
       }

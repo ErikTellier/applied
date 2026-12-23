@@ -9,7 +9,7 @@ import type { Page } from '@playwright/test';
 import type { TableDef } from '@applied/contracts/database';
 import { E2E } from '../servers.js';
 import { call, reset } from '../support/agents.js';
-import { boardFrame } from '../support/board-view.js';
+import { boardFrame, zoomTo } from '../support/board-view.js';
 import { hideStats, readStats } from '../support/stats.js';
 import { expect, test } from '../support/test.js';
 import { tree } from '../support/tree.js';
@@ -62,7 +62,7 @@ async function drawn(page: Page, changes: object[]): Promise<number> {
   const done = await call('edit_database', { page: id, changes });
   expect(done.error, JSON.stringify(done.value)).toBe(false);
   await page.goto(`/?stats&page=${String(id)}`);
-  await expect(page.getByRole('button', { name: 'Arrange the tables' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Arrange', exact: true })).toBeVisible();
   await page.locator('canvas').focus();
   await page.keyboard.press('Shift+Digit1');
   await rest(page);
@@ -166,6 +166,9 @@ test('a group drawn round an enum holds it, each group with a tint of its own', 
     { op: 'add_enum', name: 'states', values: ['new', 'sent'] },
   ]);
   const { tables, types } = await stored(id);
+  await zoomTo(page, 100);
+  await page.locator('canvas').focus();
+  await rest(page);
 
   for (const { x, y, width, height } of [...types, ...tables]) {
     await page.keyboard.press('g');
@@ -208,7 +211,7 @@ test('arranges the tables by their relations in one step, undone in one', async 
     return side(0) / side(1);
   };
   expect(proportion(before)).toBeLessThan(0.2);
-  await page.getByRole('button', { name: 'Arrange the tables' }).click();
+  await page.getByRole('button', { name: 'Arrange', exact: true }).click();
   await expect.poll(async () => proportion(await boxes())).toBeGreaterThan(0.9);
   await rest(page);
   // Seen whole, larger than the column was
@@ -236,17 +239,27 @@ test('lists what may be a slip, goes there, and shows one state alone', async ({
       columns: [ID, { name: 'label' }, { name: 'user_id', references: 'users' }],
     },
   ]);
-  await page.getByRole('button', { name: 'What may be a slip: 1' }).click();
-  await expect(page.getByRole('button', { name: 'Nothing says what keys is for' })).toBeVisible();
+  const toCheck = page.getByRole('region', { name: 'To check' });
+  const unsaid = page.getByRole('button', { name: 'Nothing says what keys is for' });
+  await expect(unsaid).toBeHidden();
+  await toCheck.getByRole('button', { name: /^Not described/u }).click();
+  await expect(unsaid).toBeVisible();
   await page.getByRole('button', { name: 'keys.label has no type' }).click();
   await expect(page.getByRole('heading', { name: 'label', exact: true })).toBeVisible();
   await page.getByRole('button', { name: /^Type/u }).click();
   await page.keyboard.type('text');
   await page.keyboard.press('Enter');
+  await page.locator('canvas').focus();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
   // Put right, it is listed no more
-  await expect(page.getByRole('button', { name: 'What is not said yet' })).toBeVisible();
+  await expect(toCheck).toBeVisible();
+  await expect(page.getByRole('button', { name: 'keys.label has no type' })).toHaveCount(0);
+  // Always light: no Dark to choose, but the background is
+  await expect(page.getByRole('region', { name: 'Background' })).toBeVisible();
+  await expect(page.getByRole('switch', { name: 'Dark' })).toHaveCount(0);
 
-  const planned = page.getByRole('button', { name: 'Show only what is planned' });
+  const planned = page.getByRole('button', { name: 'What is planned' });
   await planned.click();
   await expect(planned).toHaveAttribute('aria-pressed', 'true');
   const lit = () =>
@@ -258,13 +271,9 @@ test('lists what may be a slip, goes there, and shows one state alone', async ({
           }
         ).__database?.()?.view.lit?.blocks.size,
     );
-  await page.locator('canvas').focus();
-  await page.keyboard.press('Escape');
-  await page.keyboard.press('Escape');
   await expect.poll(lit).toBe(1);
-  await planned.click();
+  await page.getByRole('button', { name: 'All of them' }).click();
   await expect.poll(lit).toBeUndefined();
-  await expect(page.getByRole('button', { name: /to be removed/u })).toBeHidden();
 });
 
 test('finds a column by the search, two schemas told apart', async ({ page }) => {
@@ -315,7 +324,7 @@ test('shows another level of detail in well under a second', async ({ page }) =>
       ].map(({ height }) => height);
     const [was] = heights();
     const start = performance.now();
-    document.querySelector<HTMLElement>('[aria-label="Tables: names only"]')?.click();
+    document.querySelector<HTMLElement>('[aria-label="Names alone"]')?.click();
 
     while (heights().some((height) => height === was) && performance.now() - start < 10_000) {
       await new Promise((resolve) => setTimeout(resolve, 10));

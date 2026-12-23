@@ -233,9 +233,9 @@ Answered on 2026-12-23 by the approval: the recommended answers are kept.
   own texture (`table-paint.ts`, `block-picture.ts`). It is painted again only when its definition, its colour, its
   types, the theme or the fonts change, or once a zoom rests (90 ms, or past 2.2 times stretched), 4 ms a frame at the
   most. A page of 200 tables holds 4 MB of textures.
-- **Three drawings by zoom:** every text from 45 %; from 20 %, the name written large and a bar a row; under it, the
+- **Three drawings by zoom** (two since DB6): every text from 45 %; from 20 %, the name written large and a bar a row; under it, the
   block filled with its colour and its name alone. Names grow as far as they have room when the board is reduced.
-- **Dark** follows the page's background, not the switch "Dark", which is the variables' alone.
+- **Dark** followed the page's background; there is no dark version since DB6.
 - **Relations:** planned in dashes, not enforced in round dots, both in a dash and a dot. The pattern grows by steps as
   the board is reduced, so that the three never blend into a plain line. Drawn by the arrows' own shader.
 - **What is lit:** a table lights its neighbours, their relations, the types of its columns and the rows that tie them; a
@@ -244,7 +244,7 @@ Answered on 2026-12-23 by the approval: the recommended answers are kept.
   selection. It waits 120 ms before the rest is dimmed; the whiteboard's own objects are never dimmed.
 - **The card** beside the pointer says in full what a table, a column, a value or a relation is for, with its state, its
   default and its check. It is not shown when the board already says it all.
-- **The levels** are a switch at the board's corner, beside the zoom: three icons for the page, and under them, while
+- **The levels** were a switch at the board's corner, in the page's panel since DB6: three icons for the page, and under them, while
   tables are selected, a second line for these. The server resizes the tables and the page shows them once it hears of it: the
   relations are drawn on the rows at once meanwhile (`expect`, board/arrows.ts), nothing being saved from here.
 - **No resize, turn nor connect handle** on a table, an enum or a named type, nor a turn handle on a selection with one.
@@ -302,7 +302,7 @@ What it shows is HTML over the canvas (`ui/database/database-layer.tsx`), in the
   of the definitions. A result says what it is of ("auth.session", "auth.session.seen_at") and its group or its page;
   a column found is selected. Ctrl+K and the agents' `search` find the same. A table is shown at 100 % at most.
 - **Layers:** `schema.name`. What is written before a dot there is the schema; without a dot, the name alone changes.
-- **The corner** (`corner.ts`), beside the levels: the marks, the two states, Arrange. What there is nothing of has no
+- **The corner**, beside the levels, in the page's panel since DB6: the marks, the two states, Arrange. What there is nothing of has no
   button. The marks are asked of the server 350 ms after the last edit, once it is saved: a slip is underlined in the
   table, its name included when the board is reduced; a purpose not said is listed only, in grey.
 - **One state alone** lights the tables, the columns and the relations of it, a planned group's tables with them, and
@@ -346,25 +346,53 @@ these were not, and are now.
 the order of a primary key's columns, and an index's method, its expressions and where it puts the empty values. An agent
 can only write them in "what it is for".
 
+### DB6: the new look
+
+- **Geometry** (`database-layout`, both sides, the same fixtures): the name 22, the card's edge 5 over and under, rows of 26,
+  232 wide at least; a table without a row to show is a card of 30, its name inside. The purpose no longer has a height.
+  A relation's end is still the middle of its row. Groups keep 20 around what they hold; Arrange leaves 32 between two
+  tables and 72 between columns of them. A group's title is a frame's, at a frame's size.
+- **Pages saved before:** the migration only marks the file; the server, right after it, gives every database page the
+  sizes of its definitions, with its relations' ends, in one transaction (`fit_old_pages`). Tables are smaller than they
+  were and stay in place; an enum or a named type may be wider: it then grows to its left if that is free, else goes down.
+  A page is not arranged again for it, so it keeps the wider gaps it had.
+- **Painting** is as before: a block painted once on a canvas, one textured rectangle. The card's shadow and the dark
+  painting are gone. What the pointer lights is laid over it (`hover-picture.ts`), as is the row selected; the handles,
+  the + and the links in blue come from one small picture painted by the browser, as the renderer smooths no edge.
+- **From afar,** the size of a name depends on its card's width alone, so a page reads evenly; what does not fit is cut.
+  Under a quarter, where the board leaves out texts of its smallest size, the groups' names are written by the
+  page (`far-titles.ts`), written again only when their words change. Relations pale as the board is reduced.
+- **In the shared engine,** four small things: a group and a relation known by a flag each in the board's shaders, two
+  small ends, the selection asking the page for a block's ring (`ringOf`), and no Play handle on what is of a database.
+- **The page's panel:** Only is shown when something is planned or to remove; what is just not described is folded under
+  one line of To check, counted apart, as a real page has hundreds. The marks' sentence is in the tooltip.
+- **Other than drawn:** a column is moved by its two arrows in the panel, by Alt and the arrows or by a drag on the board, the
+  panel's list having no drag; the lists of indexes and rules open in place; an enum and a named type have no colour to
+  choose, being violet; a relation from one row to many, which only an agent makes, has a fourth icon when it is so.
+- **A page's own background** may still be dark: its cards and groups stay light. Only a name that stands on that
+  background, its schema and its state's word, takes a light ink; in a group it stays dark.
+- **The first script** weighs what it did, 441.8 KB of 442: what the shaders say of the relations and of the groups is told
+  above them, as a comment written inside a shader is sent with it.
+
 ### For DB2 and DB3
 
 Everything of the page is in `apps/web/src/database/`, fetched in one piece (`databaseCode`, board/plot-code.ts). The
 engine holds one `BoardDatabase`, given as `engine.database`, undefined until the code is there.
 
-| Module                                       | What it gives                                                                                                                                                                                              | Whose                                   |
-| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
-| `@applied/contracts/database`                | `TableDef`, `ColumnDef`, `IndexDef`, `RuleDef`, `EnumDef`, `NamedTypeDef`, `GroupDef`, `RelationDef`, `readDefinition`, `writeDefinition`, `fullName`, `namedAt`, `drawnPair`, `holdsOnce`                 | settled, both read                      |
-| `@applied/contracts/database-layout`         | `tableLayout`, `typeLayout`, `typeRows`, `partAt`, `relationEnds`, `typeLabel`, `schemaLabel`                                                                                                              | settled, both read                      |
-| `view.ts`                                    | `DatabaseView`: the drawing, the pointer, what is lit, the card, the switch (see DB2)                                                                                                                      | DB2                                     |
-| `block-picture.ts`, `table-paint.ts`         | `BlockLayer`: `begin(frame, origin)`, `show(block, key, level, linked)`, `end()`, `placedAt`, `lit`; how a block is painted                                                                                | DB2                                     |
-| `hover.ts`, `hover-picture.ts`, `focus.ts`   | the part under the pointer, its marks, what it is tied to                                                                                                                                                  | DB2                                     |
-| `purpose-card.ts`, `levels.ts`               | the card; the switch of the levels                                                                                                                                                                         | DB2                                     |
-| `blocks.ts`                                  | `eachBlock`: the blocks in view, live and baked                                                                                                                                                            | DB2                                     |
-| `relations.ts`                               | `relationLook` (dashes, dots, heads), `relationArrow` (its ends)                                                                                                                                           | DB2                                     |
-| `table-edits.ts`                             | pure edits of one definition: `newTable`, `newEnum`, `newNamedType`, `addColumn`, `changeColumn`, `moveColumn`, `deleteColumn`, `setIndex`, `setRule`, `setValues`, `changeValue`, `moveValue`, `freeName` | DB3                                     |
-| `draft.ts`                                   | `DatabaseDraft`: `addTable`, `addType`, `setTable`, `setType`, `setGroup`, `place`, `remove`, `relate`, `setRelation`, `unrelate`, `settle`                                                                | DB3                                     |
-| `board-database.ts`                          | `BoardDatabase`: `model`, `onChange`, `edit`, `land`, `readMarks`, `keyOf`                                                                                                                                 | neither alone: agree before changing it |
-| `model.ts`, `database-store.ts`, `copies.ts` | the page's model, how it follows the board, copies                                                                                                                                                         | neither needs to change them            |
+| Module                                         | What it gives                                                                                                                                                                                              | Whose                                   |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
+| `@applied/contracts/database`                  | `TableDef`, `ColumnDef`, `IndexDef`, `RuleDef`, `EnumDef`, `NamedTypeDef`, `GroupDef`, `RelationDef`, `readDefinition`, `writeDefinition`, `fullName`, `namedAt`, `drawnPair`, `holdsOnce`                 | settled, both read                      |
+| `@applied/contracts/database-layout`           | `tableLayout`, `typeLayout`, `typeRows`, `partAt`, `relationEnds`, `typeLabel`, `schemaLabel`                                                                                                              | settled, both read                      |
+| `view.ts`                                      | `DatabaseView`: the drawing, the pointer, what is lit, the card, the selection's ring (see DB2)                                                                                                            | DB2                                     |
+| `block-picture.ts`, `table-paint.ts`           | `BlockLayer`: `begin(frame, origin)`, `show(block, key, level, linked)`, `end()`, `placedAt`, `lit`; how a block is painted                                                                                | DB2                                     |
+| `hover.ts`, `hover-picture.ts`, `focus.ts`     | the part under the pointer, its marks, what it is tied to                                                                                                                                                  | DB2                                     |
+| `purpose-card.ts`, `icons.ts`, `far-titles.ts` | the card; the icons' paths, one list for the board and the interface; the groups' names from very far                                                                                                      | DB2                                     |
+| `blocks.ts`                                    | `eachBlock`: the blocks in view, live and baked                                                                                                                                                            | DB2                                     |
+| `relations.ts`                                 | `relationLook` (dashes, dots, heads), `relationArrow` (its ends)                                                                                                                                           | DB2                                     |
+| `table-edits.ts`                               | pure edits of one definition: `newTable`, `newEnum`, `newNamedType`, `addColumn`, `changeColumn`, `moveColumn`, `deleteColumn`, `setIndex`, `setRule`, `setValues`, `changeValue`, `moveValue`, `freeName` | DB3                                     |
+| `draft.ts`                                     | `DatabaseDraft`: `addTable`, `addType`, `setTable`, `setType`, `setGroup`, `place`, `remove`, `relate`, `setRelation`, `unrelate`, `settle`                                                                | DB3                                     |
+| `board-database.ts`                            | `BoardDatabase`: `model`, `onChange`, `edit`, `land`, `readMarks`, `keyOf`                                                                                                                                 | neither alone: agree before changing it |
+| `model.ts`, `database-store.ts`, `copies.ts`   | the page's model, how it follows the board, copies                                                                                                                                                         | neither needs to change them            |
 
 - **DB2** adds the pointer's part (`partAt` on the block under it) and what is lit up in files of its own
   (`hover.ts`, for one), and is the only one to touch `board-renderer.ts`. **DB3** adds the fields, the type list and the

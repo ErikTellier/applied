@@ -1,6 +1,6 @@
 // What of a page is planned, or to be removed (docs/specs/database-diagram.md, item 17): what stays lit
 // when the page shows that alone, the rest being left as a faint ground, so that one still sees where a
-// thing to come goes. Pure: corner.ts has the two buttons, view.ts lights it.
+// thing to come goes. Pure: the page's panel has the switch (ui/inspector/database/page.tsx), view.ts lights it.
 import type { State } from '@applied/contracts/database';
 import type { Focus } from './focus.js';
 import type { DatabaseModel } from './model.js';

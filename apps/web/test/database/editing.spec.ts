@@ -2,9 +2,10 @@
 // which comes next, the types offered as they are typed, where a column dragged lands, which columns a
 // relation dragged joins, where a table made by the keyboard goes; then the desk itself over a real
 // editor and its history, the selection and the shell answered for.
-import { SHAPE_FRAME } from '@applied/contracts/brick';
+import { SHAPE_FRAME, SHAPE_TABLE } from '@applied/contracts/brick';
 import { writeDefinition, type ColumnDef, type TableDef } from '@applied/contracts/database';
-import { ROW, tableLayout, typeLabel } from '@applied/contracts/database-layout';
+import type { BrickFields } from '@applied/contracts/change';
+import { EDGE, ROW, tableLayout, typeLabel } from '@applied/contracts/database-layout';
 import { newBrick } from '../../src/board/creation.js';
 import {
   faceAt,
@@ -71,12 +72,12 @@ describe('the texts', () => {
 
   it('are written in the very box they are read in', () => {
     const name = faceOf({ of: 'column', key: 'a', column: 1 }, orders, 'all', undefined);
-    expect(name).toMatchObject({ box: layout.rows[0]?.name, size: 13, bold: true, text: 'id' });
+    expect(name).toMatchObject({ box: layout.rows[0]?.name, size: 12, weight: 600, text: 'id' });
     const type = faceOf({ of: 'type', key: 'a', column: 2 }, orders, 'all', undefined);
-    expect(type).toMatchObject({ size: 12, right: true, text: 'varchar(8)' });
+    expect(type).toMatchObject({ size: 11, right: true, text: 'varchar(8)' });
     // The column to come is a row under the last
     const next = faceOf({ of: 'column', key: 'a', column: null }, orders, 'all', undefined);
-    expect(next?.box).toMatchObject({ y: layout.height, height: ROW });
+    expect(next?.box).toMatchObject({ y: layout.height - EDGE, height: ROW });
     expect(faceOf({ of: 'column', key: 'a', column: 9 }, orders, 'all', undefined)).toBeUndefined();
   });
 
@@ -85,7 +86,6 @@ describe('the texts', () => {
       fieldAt('a', orders, 'all', undefined, x, y);
     const row = layout.rows[1]?.box.y ?? 0;
     expect(at(60, 10)).toEqual({ of: 'name', key: 'a' });
-    expect(at(60, 40)).toEqual({ of: 'purpose', key: 'a' });
     expect(at(40, row + 9)).toEqual({ of: 'column', key: 'a', column: 2 });
     expect(at(layout.width - 14, row + 9)).toEqual({ of: 'type', key: 'a', column: 2 });
   });
@@ -95,8 +95,7 @@ describe('the texts', () => {
       fieldAfter(field, way, orders, layout, made);
     const column = (id: number | null): Field => ({ of: 'column', key: 'a', column: id });
     const type = (id: number | null): Field => ({ of: 'type', key: 'a', column: id });
-    expect(after({ of: 'name', key: 'a' }, 'tab')).toEqual({ of: 'purpose', key: 'a' });
-    expect(after({ of: 'purpose', key: 'a' }, 'tab')).toEqual(column(1));
+    expect(after({ of: 'name', key: 'a' }, 'tab')).toEqual(column(1));
     expect(after(column(1), 'tab')).toEqual(type(1));
     expect(after(type(1), 'tab')).toEqual(column(2));
     expect(after(type(1), 'enter')).toEqual(column(2));
@@ -131,9 +130,16 @@ describe('the types offered', () => {
     return choices[taken]?.word;
   };
 
-  it("are the page's first, then the list, none taken before a letter is typed", () => {
+  it("are the usual ones, then the page's, none taken before a letter is typed", () => {
     const { choices, taken } = typesOffered('', named);
-    expect(choices.slice(0, 3).map(({ word }) => word)).toEqual(['text_kind', 'email', 'bigint']);
+    expect(choices[0]?.word).toBe('bigint');
+    expect(choices.slice(-2)).toMatchObject([
+      { word: 'text_kind', from: 'page', own: 'enum' },
+      { word: 'email', from: 'page', own: 'type' },
+    ]);
+    // The others come as they are typed, or in the menu of the panel
+    const listed = (all: typeof choices) => all.filter(({ from }) => from === 'list').length;
+    expect(listed(typesOffered('', named, true).choices)).toBeGreaterThan(listed(choices));
     expect(taken).toBe(-1);
   });
 
@@ -317,6 +323,41 @@ describe('DatabaseDesk', () => {
     expect(table('t')).toBeDefined();
   });
 
+  it("draws a relation with the tool's settings, kept for the next", async () => {
+    const { desk, shell, drag, tables } = await opened();
+    desk.edit((draft) => {
+      draft.addTable(newTable('customers'), { x: 0, y: 0 });
+      draft.addTable(newTable('orders'), { x: 400, y: 0 });
+      return true;
+    });
+    expect(desk.get().relating).toBeUndefined();
+    shell.set({ tool: 'relation' });
+    expect(desk.get().relating).toMatchObject({ fromEnd: 'many', toEnd: 'one', unenforced: false });
+    desk.setRelating({ fromEnd: 'one', toEnd: 'one' });
+    desk.setRelating({ unenforced: true });
+    drag([450, 10], [50, 10]);
+    expect([...tables.model.relations.values()][0]?.def).toMatchObject({
+      fromEnd: 'one',
+      toEnd: 'one',
+      unenforced: true,
+    });
+    expect(desk.get().relating).toBeUndefined();
+    shell.set({ tool: 'relation' });
+    expect(desk.get().relating).toMatchObject({ fromEnd: 'one', unenforced: true });
+  });
+
+  it('rings the card of a table, its name left out, and all of it from afar', async () => {
+    const { tables } = await opened();
+    const fields = { shape: SHAPE_TABLE, height: 84 } as BrickFields;
+    const rect = (scale: number) => ({ x: 100, y: 50, width: 232 * scale, height: 84 * scale });
+    const near = tables.view.ringOf(fields, rect(1));
+    expect(near?.box.x0).toBeCloseTo(100, -1);
+    // The name is 22 high over the card
+    expect(near?.box.y0).toBeGreaterThan(50 + 22 - 3);
+    expect(tables.view.ringOf(fields, rect(0.2))?.box.y0).toBeLessThanOrEqual(50);
+    expect(tables.view.ringOf({ ...fields, shape: SHAPE_FRAME }, rect(1))).toBeUndefined();
+  });
+
   it('draws a relation from one table to another, with its tool', async () => {
     const { desk, shell, drag, tables, notices } = await opened();
     desk.edit((draft) => {
@@ -366,9 +407,7 @@ describe('faceAt', () => {
   });
   const at = (field: Field, scale: number) => {
     const face = faceOf(field, def, 'all', undefined);
-    return (
-      face && faceAt(face, field, def, 'all', undefined, scale, (type) => type === 'order_state')
-    );
+    return face && faceAt(face, field, def, 'all', undefined, scale);
   };
 
   it('is the text as laid out from the zoom where it reads by itself', () => {
@@ -382,7 +421,5 @@ describe('faceAt', () => {
     const right = (face = near) => (face ? face.box.x + face.box.width : 0);
     expect(far?.size).toBeGreaterThan((near?.size ?? 0) * 1.2);
     expect(right(far)).toBeCloseTo(right(near));
-    // One of the page's types is painted semi-bold
-    expect(near?.bold).toBe(true);
   });
 });

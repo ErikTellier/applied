@@ -46,7 +46,7 @@ const ENUM_COLOR = 7;
 const THEME_COLORS = 8;
 
 // The room kept between a group's frame and a table that grows in it
-const GROUP_MARGIN = 32;
+const GROUP_MARGIN = 20;
 
 // Two places closer than this are the same: the board keeps 1/32 of a unit
 const SAME = 1 / 64;

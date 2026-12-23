@@ -1,4 +1,4 @@
-// The tables, the enums and the named types drawn on the board (docs/specs/database-diagram.md, look A):
+// The tables, the enums and the named types drawn on the board (docs/specs/database-diagram.md, step DB6):
 // each is painted once on a canvas (table-paint.ts), at the pixels it shows at, and drawn as one textured
 // rectangle at its brick's depth, so that a note laid over a table hides it. Moving the view or a table
 // paints and sends nothing: a texture is made again when its definition changes, or once the zoom has
@@ -17,7 +17,6 @@ import {
   Mesh,
   Shader,
   State,
-  UniformGroup,
 } from 'pixi.js';
 import { clippedFragment, clippedVertex, clipResources } from '../board/clips-glsl.js';
 import type { Slips } from './slips.js';
@@ -26,7 +25,7 @@ import { boardPaints, COLOR_ROW } from '../board/palette-glsl.js';
 import type { SeenBlock } from './blocks.js';
 import type { Placed } from './hover.js';
 import { layoutOf } from './model.js';
-import { detailAt, paintBlock, type Brush, type Detail } from './table-paint.js';
+import { detailAt, paintBlock, type Brush, type Detail, type Painted } from './table-paint.js';
 
 // What the painting of a frame may take; one block at least is painted
 const PAINT_MS = 4;
@@ -40,21 +39,22 @@ const KEPT_FRAMES = 240;
 const MOST_PIXELS = 4_096;
 const BEYOND_PIXELS = 700;
 // How much is left of a block that is not lit up
-const DIMMED = 0.3;
+const DIMMED = 0.32;
+// And of one to be removed
+const GOING = 0.5;
 // And while the page shows one state alone
 const FAINT = 0.12;
 const FADE_MS = 130;
 
-// An instance: its box; its rank, its frame's slot and how lit it is; the part painted; whether it is sharp
-const FLOATS = 13;
+// An instance: the box of the part painted; its rank, its frame's slot and how lit it is; whether it is sharp
+const FLOATS = 8;
 
-// The block's box widened for its shadow; its corner on a whole pixel when its picture is at the very
-// scale it shows at, so that each texel falls on one
+// The box's corner on a whole pixel when its picture is at the very scale it shows at, so that each texel
+// falls on one
 const VERTEX = clippedVertex(/* glsl */ `#version 300 es
 in vec2 aPosition;
 in vec4 aBox;
-in vec4 aLook;
-in vec4 aPart;
+in vec2 aLook;
 in float aSharp;
 
 uniform mat3 uProjectionMatrix;
@@ -62,20 +62,13 @@ uniform mat3 uWorldTransformMatrix;
 uniform mat3 uTransformMatrix;
 
 ${DEPTH_GLSL}
-const float REACH = 12.0;
-
-out vec2 vLocal;
-flat out vec2 vSize;
-flat out vec4 vPart;
+out vec2 vAt;
 flat out float vLit;
-flat out float vScale;
 
 void main() {
   mat3 model = uWorldTransformMatrix * uTransformMatrix;
-  float scale = length(model[0].xy);
-  vec2 local = mix(vec2(-REACH), aBox.zw + REACH, aPosition);
   vec2 corner = (uProjectionMatrix * model * vec3(aBox.xy, 1.0)).xy;
-  vec2 placed = (uProjectionMatrix * model * vec3(aBox.xy + local, 1.0)).xy;
+  vec2 placed = (uProjectionMatrix * model * vec3(aBox.xy + aPosition * aBox.zw, 1.0)).xy;
 
   if (aSharp > 0.5) {
     vec2 pixels = (corner * 0.5 + 0.5) * uClipPixels.xy * 2.0;
@@ -83,44 +76,22 @@ void main() {
   }
 
   gl_Position = vec4(placed, textDepth(aLook.x), 1.0);
-  vLocal = local;
-  vSize = aBox.zw;
-  vPart = aPart;
-  vLit = aLook.z;
-  vScale = scale;
+  vAt = aPosition;
+  vLit = aLook.y;
 }
 `);
 
+// What is around the card is clear in the picture, whose colours are premultiplied
 const FRAGMENT = clippedFragment(/* glsl */ `#version 300 es
-in vec2 vLocal;
-flat in vec2 vSize;
-flat in vec4 vPart;
+in vec2 vAt;
 flat in float vLit;
-flat in float vScale;
 
 uniform sampler2D uPicture;
-uniform vec4 uBoard;
 
 out vec4 finalColor;
 
-float edge(vec2 at, float radius) {
-  vec2 q = abs(at - vSize * 0.5) - vSize * 0.5 + radius;
-  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
-}
-
 void main() {
-  float d = edge(vLocal, 8.0);
-  float inside = clamp(0.5 - d * vScale, 0.0, 1.0);
-  float under = edge(vLocal - vec2(0.0, 2.0), 9.0);
-  float shadow = (1.0 - smoothstep(-3.0, 9.0, under)) * uBoard.a * vLit;
-  vec4 color = vec4(0.0, 0.0, 0.0, shadow);
-
-  if (inside > 0.0) {
-    // Its part painted: where it starts down the block, then the texture's pixels a unit, and its sides
-    vec2 at = vec2(vLocal.x, vLocal.y - vPart.x) * vPart.y / vPart.zw;
-    vec3 body = texture(uPicture, clamp(at, 0.0, 1.0)).rgb;
-    color = mix(color, vec4(mix(uBoard.rgb, body, vLit), 1.0), inside);
-  }
+  vec4 color = texture(uPicture, vAt) * vLit;
 
   if (color.a < 1.0 / 255.0) {
     discard;
@@ -130,15 +101,13 @@ void main() {
 }
 `);
 
-/** What the layer needs of a frame: the view's scale, the device's pixels a CSS pixel, the part of the
- * board in view from top to bottom, the page's background, and whether it is a dark one. */
+/** What the layer needs of a frame: the view's scale, the device's pixels a CSS pixel, and the part of the
+ * board in view from top to bottom. */
 export interface PictureFrame {
   scale: number;
   ratio: number;
   minY: number;
   maxY: number;
-  background: number;
-  dark: boolean;
 }
 
 /** What the layer asks of the board: a texture sent at once, and another frame. */
@@ -159,14 +128,16 @@ interface Drawn {
   level: Level;
   linked: ReadonlySet<number> | undefined;
   color: number;
-  hinted: boolean;
+  onDark: boolean;
   slips: Slips | undefined;
-  // The stamp its picture was painted at (types, theme, font), the scale, the detail and the part of it
+  // The stamp its picture was painted at (types, colours, font), the scale, the detail and the part of it
   stamp: number;
   scale: number;
   detail: Detail | undefined;
   from: number;
   to: number;
+  // The texels a board unit of its picture
+  pixels: number;
   seen: number;
   lit: number;
 }
@@ -182,8 +153,6 @@ export class BlockLayer {
   readonly layer = new Container();
   /** The blocks lit up, every one when undefined: read at each frame. */
   lit: ReadonlySet<string> | undefined;
-  /** The tables that show where to write what they are for: read at each frame. */
-  hinted: ReadonlySet<string> | undefined;
   /** The words underlined, by block: read at each frame. */
   slips: ReadonlyMap<string, Slips> | undefined;
   /** Whether what is not lit is left as a mere ground. */
@@ -194,14 +163,7 @@ export class BlockLayer {
   private frame = 0;
   private count = 0;
   private stamp = 1;
-  private view: PictureFrame = {
-    scale: 1,
-    ratio: 1,
-    minY: 0,
-    maxY: 0,
-    background: 0xffffff,
-    dark: false,
-  };
+  private view: PictureFrame = { scale: 1, ratio: 1, minY: 0, maxY: 0 };
   private originX = 0;
   private originY = 0;
   // The scale of the last frame, when it was first so, and whether the pictures may follow it
@@ -213,12 +175,10 @@ export class BlockLayer {
   private stepAt = 0;
   private step = 1;
   private moving = false;
-  private colorOf: (type: string) => number | undefined = () => undefined;
+  private ownOf: Painted['ownOf'] = () => undefined;
   private canvas: HTMLCanvasElement | undefined;
   private brush: Brush | null = null;
-  private readonly board = new Float32Array(4);
-  private shared:
-    { program: GlProgram; corners: Buffer; triangles: Buffer; look: UniformGroup } | undefined;
+  private shared: { program: GlProgram; corners: Buffer; triangles: Buffer } | undefined;
   private paints = -1;
 
   /** Given the board to draw on: before that, blocks are counted and laid out, and nothing is painted. */
@@ -226,7 +186,9 @@ export class BlockLayer {
     this.host = host;
     // Painted again in the right letters once they are there
     void Promise.all(
-      ['400 13px Inter', '600 13px Inter'].map((font) => document.fonts.load(font)),
+      ['400 12px Inter', '500 12px Inter', '600 12px Inter'].map((font) =>
+        document.fonts.load(font),
+      ),
     ).then(
       () => {
         this.repaint();
@@ -235,9 +197,9 @@ export class BlockLayer {
     );
   }
 
-  /** Every picture is made again, as the frames leave the time: the types' colours or the font changed. */
-  repaint(colorOf = this.colorOf): void {
-    this.colorOf = colorOf;
+  /** Every picture is made again, as the frames leave the time: the page's types or the font changed. */
+  repaint(ownOf = this.ownOf): void {
+    this.ownOf = ownOf;
     this.stamp += 1;
     this.host?.redraw();
   }
@@ -265,13 +227,12 @@ export class BlockLayer {
     this.originX = origin.x;
     this.originY = origin.y;
 
-    if (view.dark !== this.view.dark || boardPaints.revision !== this.paints) {
+    if (boardPaints.revision !== this.paints) {
       this.paints = boardPaints.revision;
       this.stamp += 1;
     }
 
     Object.assign(this.view, view);
-    this.setBoard();
     const scale = view.scale * view.ratio;
 
     if (scale !== this.scale) {
@@ -299,9 +260,15 @@ export class BlockLayer {
    *
    * Args:    block: one in view, whose fields may be read during the call alone; key: the one the model
    *          knows it by; level: the page's level of detail; linked: the columns of the table a relation
-   *          joins
+   *          joins; onDark: whether its name stands on a dark ground
    */
-  show(block: SeenBlock, key: string, level: Level, linked: ReadonlySet<number> | undefined): void {
+  show(
+    block: SeenBlock,
+    key: string,
+    level: Level,
+    linked: ReadonlySet<number> | undefined,
+    onDark: boolean,
+  ): void {
     let drawn = this.drawn.get(key);
 
     if (!drawn) {
@@ -316,13 +283,14 @@ export class BlockLayer {
         level,
         linked,
         color: -1,
-        hinted: false,
+        onDark,
         slips: undefined,
         stamp: 0,
         scale: 0,
         detail: undefined,
         from: 0,
         to: 0,
+        pixels: 0,
         seen: 0,
         lit: this.isLit(key) ? 1 : 0,
       };
@@ -343,15 +311,9 @@ export class BlockLayer {
     drawn.seen = this.frame;
     this.count += 1;
 
-    if (block.color !== drawn.color) {
+    if (block.color !== drawn.color || onDark !== drawn.onDark) {
       drawn.color = block.color;
-      drawn.stamp = 0;
-    }
-
-    const hinted = this.hinted?.has(key) === true;
-
-    if (hinted !== drawn.hinted) {
-      drawn.hinted = hinted;
+      drawn.onDark = onDark;
       drawn.stamp = 0;
     }
 
@@ -435,10 +397,6 @@ export class BlockLayer {
         data: Uint16Array.of(0, 1, 2, 0, 2, 3),
         usage: BufferUsage.INDEX,
       }),
-      look: new UniformGroup(
-        { uBoard: { value: this.board, type: 'vec4<f32>' } },
-        { isStatic: true },
-      ),
     };
 
     return this.shared;
@@ -446,24 +404,6 @@ export class BlockLayer {
 
   private isLit(key: string): boolean {
     return this.lit === undefined || this.lit.has(key);
-  }
-
-  // The board's colour, which a dimmed block is mixed with, and the strength of the shadows on it
-  private setBoard(): void {
-    const { background, dark } = this.view;
-    const { board } = this;
-    const red = Math.fround((background >>> 16) / 255);
-    const green = Math.fround(((background >>> 8) & 0xff) / 255);
-    const blue = Math.fround((background & 0xff) / 255);
-    const shadow = Math.fround(dark ? 0.34 : 0.1);
-
-    if (red !== board[0] || green !== board[1] || blue !== board[2] || shadow !== board[3]) {
-      board[0] = red;
-      board[1] = green;
-      board[2] = blue;
-      board[3] = shadow;
-      this.shared?.look.update();
-    }
   }
 
   private fade(drawn: Drawn): void {
@@ -535,7 +475,7 @@ export class BlockLayer {
     const { block, layout } = drawn;
     this.canvas ??= document.createElement('canvas');
     // On the processor: the picture is read back at once, to be sent to the GPU
-    this.brush ??= this.canvas.getContext('2d', { alpha: false, willReadFrequently: true });
+    this.brush ??= this.canvas.getContext('2d', { willReadFrequently: true });
 
     if (!this.brush) {
       return;
@@ -555,6 +495,8 @@ export class BlockLayer {
       MOST_PIXELS / layout.width,
       MOST_PIXELS / Math.max(1, to - from),
     );
+    // From a whole pixel, for the part painted to be where the whole would be
+    from = Math.round(from * pixels) / pixels;
     const width = Math.max(1, Math.ceil(layout.width * pixels));
     const height = Math.max(1, Math.ceil((to - from) * pixels));
 
@@ -568,11 +510,10 @@ export class BlockLayer {
       {
         def: block.def,
         layout,
-        color: boardPaints.rgba(COLOR_ROW, block.color) >>> 8,
-        dark: view.dark,
+        color: boardPaints.lightRgba(COLOR_ROW, block.color) >>> 8,
         linked: drawn.linked,
-        colorOf: this.colorOf,
-        hinted: drawn.hinted,
+        ownOf: this.ownOf,
+        onDark: drawn.onDark,
         slips: drawn.slips,
       },
       pixels,
@@ -588,12 +529,11 @@ export class BlockLayer {
     drawn.from = from;
     drawn.to = to;
     const { data } = drawn;
-    data[9] = pixels;
-    data[8] = from;
-    data[10] = width;
-    data[11] = height;
+    drawn.pixels = pixels;
+    data[2] = width / pixels;
+    data[3] = height / pixels;
     // Told apart from what place() writes, for the buffer to be sent
-    data[12] = NaN;
+    data[7] = NaN;
     this.place(drawn);
   }
 
@@ -608,7 +548,7 @@ export class BlockLayer {
 
     const source = new ImageSource({
       resource: canvas,
-      alphaMode: 'no-premultiply-alpha',
+      alphaMode: 'premultiply-alpha-on-upload',
       scaleMode: 'linear',
       autoGarbageCollect: false,
     });
@@ -625,12 +565,12 @@ export class BlockLayer {
   }
 
   private make(drawn: Drawn, source: ImageSource): void {
-    const { program, corners, triangles, look } = this.kit;
+    const { program, corners, triangles } = this.kit;
     const buffer = new Buffer({
       data: drawn.data,
       usage: BufferUsage.VERTEX | BufferUsage.COPY_DST,
     });
-    const instanced = (format: 'float32x4' | 'float32', at: number) => ({
+    const instanced = (format: 'float32x4' | 'float32x2' | 'float32', at: number) => ({
       buffer,
       format,
       stride: FLOATS * 4,
@@ -641,17 +581,16 @@ export class BlockLayer {
       attributes: {
         aPosition: { buffer: corners, format: 'float32x2' },
         aBox: instanced('float32x4', 0),
-        aLook: instanced('float32x4', 4),
-        aPart: instanced('float32x4', 8),
-        aSharp: instanced('float32', 12),
-        aClip: instanced('float32', 5),
+        aLook: instanced('float32x2', 4),
+        aClip: instanced('float32', 6),
+        aSharp: instanced('float32', 7),
       },
       indexBuffer: triangles,
       instanceCount: 1,
     });
     const shader = new Shader({
       glProgram: program,
-      resources: { uPicture: source, look, ...clipResources() },
+      resources: { uPicture: source, ...clipResources() },
     });
     const state = State.for2d();
     state.depthTest = true;
@@ -663,35 +602,31 @@ export class BlockLayer {
 
   // Its instance: where it is, its rank, its clip, how lit it is; sent only when one of them changed
   private place(drawn: Drawn): void {
-    const { block, data, layout, buffer } = drawn;
+    const { block, data, buffer } = drawn;
     const least = this.faint ? FAINT : DIMMED;
-    const lit = least + (1 - least) * drawn.lit;
-    const sharp = drawn.scale === this.scale && data[9] === Math.fround(this.scale) ? 1 : 0;
+    const going = block.def.state === 'remove' ? GOING : 1;
+    const lit = Math.fround((least + (1 - least) * drawn.lit) * going);
+    const sharp = drawn.scale === this.scale && drawn.pixels === this.scale ? 1 : 0;
     const x = Math.fround(block.x - this.originX);
-    const y = Math.fround(block.y - this.originY);
-    const bright = Math.fround(lit);
+    const y = Math.fround(block.y - this.originY + drawn.from);
 
     if (
       data[0] === x &&
       data[1] === y &&
-      data[2] === layout.width &&
-      data[3] === layout.height &&
       data[4] === Math.fround(block.rank) &&
-      data[5] === block.clip &&
-      data[6] === bright &&
-      data[12] === sharp
+      data[5] === lit &&
+      data[6] === block.clip &&
+      data[7] === sharp
     ) {
       return;
     }
 
     data[0] = x;
     data[1] = y;
-    data[2] = layout.width;
-    data[3] = layout.height;
     data[4] = block.rank;
-    data[5] = block.clip;
-    data[6] = bright;
-    data[12] = sharp;
+    data[5] = lit;
+    data[6] = block.clip;
+    data[7] = sharp;
     buffer?.update();
   }
 
