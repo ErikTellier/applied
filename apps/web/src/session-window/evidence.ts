@@ -152,6 +152,23 @@ const TOGETHER_SHOWN = 2;
 // As the report words the time of a request that the server did not take
 const BETWEEN = 'between the page and the server';
 
+// What a wait for the database is explained by: the longest read or write that held it meanwhile. Several read at once
+// and one alone writes, so a write that waited did so behind a write when there is one
+function holdOf(thread: readonly ThreadLine[], wait: ThreadLine): ThreadLine | undefined {
+  const next = thread.slice(thread.indexOf(wait) + 1).find(({ depth }) => depth <= wait.depth);
+  const meanwhile = thread
+    .filter(
+      ({ name, after, took }) =>
+        /^db (read|write)$/u.test(name) &&
+        after < wait.after + wait.took &&
+        after + took > wait.after,
+    )
+    .sort((a, b) => b.took - a.took);
+  const written = meanwhile.find(({ name }) => name === 'db write');
+
+  return next?.depth === wait.depth && next.name === 'db write' && written ? written : meanwhile[0];
+}
+
 /**
  * traceLines
  *
@@ -206,12 +223,8 @@ export function traceLines(
 
     return chain;
   };
-  // A wait for the database is explained by what held it meanwhile: the longest read or write
-  const holds =
-    main?.name === 'db wait'
-      ? heads.filter(({ name }) => /^db (read|write)$/u.test(name)).slice(0, 1)
-      : [];
-  const ranked = new Set([main, ...holds].flatMap((line) => (line ? chainOf(line) : [])));
+  const hold = main?.name === 'db wait' ? holdOf(thread, main) : undefined;
+  const ranked = new Set([main, hold].flatMap((line) => (line ? chainOf(line) : [])));
 
   for (const line of heads) {
     if (ranked.size < SHOWN && (line.took > longest * WORTH || line.name === 'db wait')) {

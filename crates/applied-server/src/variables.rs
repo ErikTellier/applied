@@ -633,15 +633,15 @@ pub fn bump(connection: &Connection) -> Result<(), DbError> {
 /// repaint_preview
 ///
 /// Args:    connection: in a write transaction
-/// Returns: once the preview is to be baked whole again: a colour's value changed, which no chunk
-///          tells, so its tiles and thumbnails are painted again behind
+/// Returns: once the preview is to be baked whole again, and every thumbnail looked at again: a colour's
+///          value changed, which no chunk tells and no thumbnail's signature names
 pub fn repaint_preview(connection: &Connection) -> Result<(), DbError> {
     connection.execute(
         "UPDATE board_preview SET rev = min(rev, (SELECT baked FROM board) - 1)",
         [],
     )?;
     connection.execute("DELETE FROM board_preview_dirty", [])?;
-    Ok(())
+    crate::thumbs::forget_thumbs(connection)
 }
 
 fn refused(message: impl Into<String>) -> DbError {

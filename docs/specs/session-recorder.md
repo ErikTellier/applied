@@ -127,21 +127,21 @@ first.
 - **Late:** a frame whose interval is over the lesser of 33 ms and three of the screen's refreshes (16.7 ms at 180 Hz, 33 ms at
   60 Hz). Its span goes from `at - interval` to `at`.
 
-| Span (kind)                                      | Parent               | Attributes of ours (`applied.`)                                                                                                       |
-| ------------------------------------------------ | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `action <kind>`                                  | none                 | `kind`, `objects`, `shown_ms` (the longest wait until the screen showed one of its events), `handled_ms` (the page's time on them)    |
-| `open board`, `open page`                        | none, or the action  | `page`, `page_kind`, `objects`, `preview_ms`, `complete_ms`                                                                           |
-| `draw`                                           | the opening          | none: from the last answer read to all of it shown                                                                                    |
-| `recorder start`                                 | `open board`         | none: what the recorder itself added to the opening                                                                                   |
-| `frame late`                                     | the action, if any   | the columns of `frames.bin`, by their names                                                                                           |
-| `long task`                                      | the action, if any   | `script`, `function`, when the browser says                                                                                           |
-| `GET /v1/…` (client), the route and not its ids  | the action or open   | `wait_ms` (until the first byte); OpenTelemetry's own: `http.request.method`, `http.route`, `http.response.status_code`, `error.type` |
-| `receive`, `decode`                              | the client's request | none: the first byte to the last; the answer read by the page                                                                         |
-| `GET /v1/…` (server)                             | the client's         | OpenTelemetry's own, and `bytes_in`, `bytes_out`                                                                                      |
-| `db wait`, `db read`, `db write`                 | the server's request | `rows`, when known                                                                                                                    |
-| `formulas calculate`                             | the server's request | `lines` (those calculated, none whose result was kept)                                                                                |
-| `bake chunks`, `bake preview`, `bake thumbnails` | none                 | `count`                                                                                                                               |
-| `version save`                                   | the request          | `bytes`                                                                                                                               |
+| Span (kind)                                      | Parent                          | Attributes of ours (`applied.`)                                                                                                       |
+| ------------------------------------------------ | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `action <kind>`                                  | none                            | `kind`, `objects`, `shown_ms` (the longest wait until the screen showed one of its events), `handled_ms` (the page's time on them)    |
+| `open board`, `open page`                        | none, or the action             | `page`, `page_kind`, `objects`, `preview_ms`, `complete_ms`                                                                           |
+| `draw`                                           | the opening                     | none: from the last answer read to all of it shown                                                                                    |
+| `recorder start`                                 | `open board`                    | none: what the recorder itself added to the opening                                                                                   |
+| `frame late`                                     | the action, if any              | the columns of `frames.bin`, by their names                                                                                           |
+| `long task`                                      | the action, if any              | `script`, `function`, when the browser says                                                                                           |
+| `GET /v1/…` (client), the route and not its ids  | the action or open              | `wait_ms` (until the first byte); OpenTelemetry's own: `http.request.method`, `http.route`, `http.response.status_code`, `error.type` |
+| `receive`, `decode`                              | the client's request            | none: the first byte to the last; the answer read by the page                                                                         |
+| `GET /v1/…` (server)                             | the client's                    | OpenTelemetry's own, and `bytes_in`, `bytes_out`                                                                                      |
+| `db wait`, `db read`, `db write`                 | the server's request, or a bake | `rows`, when known                                                                                                                    |
+| `formulas calculate`                             | the server's request            | `lines` (those calculated, none whose result was kept)                                                                                |
+| `bake chunks`, `bake preview`, `bake thumbnails` | none                            | `count`                                                                                                                               |
+| `version save`                                   | the request                     | `bytes`                                                                                                                               |
 
 - `db read` and `db write` last as long as the connection is held: a `formulas calculate` lies inside one, and is not added to it.
 - What is left of an opening or of a request between its parts is the page busy with something else. It is not hidden: the
@@ -329,7 +329,8 @@ the three open questions.
   - a number is the one the report gives, so that `--finding 3` is the 3 of the window. The group that holds the first is on top:
     most often "Felt", but a save of a second can come before a stutter;
   - the causes are said in the report's words, and what nothing explains has its own line;
-  - a cause that is a wait for the database shows the read or the write that held it;
+  - a cause that is a wait for the database shows the read or the write that held it meanwhile: for a write, a write, since
+    several connections read at once;
   - twelve lines of a thread are shown, the longest of each name; the others at a press;
   - "Export" copies the whole report, or the command that exports: the window writes no file.
 - **Measured** on this PC, two other builds running, the server and the front as released:
@@ -345,3 +346,36 @@ the three open questions.
 - **A slowness put in on purpose,** then taken out: 870 ms in the read of the board's description. The first finding is "The
   board was slow to open, 1.33 s waiting for the database", unfolded to the `db wait` and to the `db read` of 873 ms that
   held it.
+
+## As built: the loop's second lap, the waits for the database (2026-12-23)
+
+**What held it.** A recording said how long a request waited, not for whom: a bake's own waits and writes were not recorded. They
+are now steps of the bake (`Mark::around`). Each wait over 10 ms was then set beside what held the connection meanwhile:
+
+- **Readings wait for a reading.** There was one connection to read with, and `GET /v1/board` held it 90 to 1 400 ms. The bakes never
+  held it: they have their own.
+- **Changes wait for `POST /v1/blocks`,** the formulas' writes: another branch (`fix/formula-writes`).
+- **A bake holds the writer 1 to 4 ms, but up to 150 ms on a busy disk.** Part of that is SQLite copying its log into the file at the
+  end of whichever write brings it to 1 000 pages.
+
+**What changed:**
+
+- Four connections read (`readers.rs`): a reading waits only when all are held.
+- The plots, 10 to 30 ms each, are kept from one description to the next as long as the lines are the same: with the lines, as all
+  that is said of them (`Engine::result`, `App::engine`).
+- The log is copied by the baker after its bakes, off the writer (`db::settle_log`). The writer does it itself past 64 MB.
+- The thumbnails cost a tenth of what they did, and those that show no change are not painted: `page-thumbs.md`, "As built".
+
+No table, column or file format changed.
+
+**Measured,** the journey played three times a side, twice, in turn, two other builders at work (before, then after):
+
+| A play, of six                             | Before                | After              |
+| ------------------------------------------ | --------------------- | ------------------ |
+| Readings and trials that waited over 10 ms | 2 to 4, 89 ms at most | none               |
+| Changes behind `POST /v1/blocks`           | one, 108 to 422 ms    | one, 137 to 416 ms |
+| `bake thumbnails`, 7 of them, added up     | 1.4 to 1.8 s          | 0.14 to 0.64 s     |
+| `GET /v1/board`, added up                  | 0.44 to 0.90 s        | 0.11 to 0.25 s     |
+
+The changes themselves are no quicker: 103 ms at the middle on both servers, asked in turn on one board. All the lines are calculated again for each
+text written.

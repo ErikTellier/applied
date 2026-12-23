@@ -20,7 +20,7 @@ use applied_server::http::{App, router};
 use applied_server::png::decode_png;
 use applied_server::rebake::{ChunksBaked, bake_changes, bake_preview_again};
 use applied_server::store::{BoardSummary, replace_bricks};
-use applied_server::thumbs::bake_thumbs;
+use applied_server::thumbs::{Shown, bake_thumbs, bake_thumbs_since};
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};
 use http_body_util::BodyExt;
@@ -352,6 +352,14 @@ impl<'a> Alone<'a> {
     /// after the chunks (docs/specs/portals.md)
     pub fn bake_thumbs(&mut self) -> usize {
         bake_thumbs(&mut self.reader, &self.writer).expect("baked")
+    }
+
+    /// bake_thumbs_since
+    ///
+    /// Args:    shown: what the bakes before painted
+    /// Returns: as bake_thumbs, what has not changed since left alone, as the baker does
+    pub fn bake_thumbs_since(&mut self, shown: &mut Shown) -> usize {
+        bake_thumbs_since(&mut self.reader, &self.writer, shown).expect("baked")
     }
 }
 

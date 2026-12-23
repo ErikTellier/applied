@@ -110,6 +110,36 @@ describe('a request', () => {
     expect(folded).toBe(thread.length - lines.length);
   });
 
+  it('shows a write as what a write waited for, not the longer reading that ran beside it', () => {
+    const line = (name: string, depth: number, after: number, took: number) => ({
+      name,
+      service: 'applied-server',
+      depth,
+      after,
+      took,
+      usual: 1,
+      source: undefined,
+    });
+    const { lines } = traceLines(recording, {
+      thread: [
+        line('action type', 0, 0, 1_000),
+        line('GET /v1/board', 1, 0, 900),
+        line('db read', 2, 0, 890),
+        line('POST /v1/blocks', 1, 100, 500),
+        line('db write', 2, 100, 490),
+        line('POST /v1/variables', 1, 200, 420),
+        line('db wait', 2, 200, 390),
+        line('db write', 2, 591, 20),
+        // Longer than the one that held it, and after it
+        line('POST /v1/links', 1, 620, 700),
+        line('db write', 2, 620, 690),
+      ],
+      example: { play: 0, trace: 'none', at: 0 },
+      parts: [{ what: 'waiting for the database', ms: 390, made: 'db wait' }],
+    });
+    expect(lines.some(({ name, after }) => name === 'db write' && after === 100)).toBe(true);
+  });
+
   it('says how many lines are folded, and shows them all when asked', () => {
     const some = traceLines(recording, finding);
     const all = traceLines(recording, finding, true);

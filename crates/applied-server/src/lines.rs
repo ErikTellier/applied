@@ -1333,6 +1333,12 @@ impl Engine {
         Value::clone(said)
     }
 
+    /// Of how many lines the result is kept.
+    #[cfg(test)]
+    pub(crate) fn results_kept(&self) -> usize {
+        self.told.lock().map_or(0, |told| told.len())
+    }
+
     /// The same lines, in a case that is not in use: its sheet in the place of theirs.
     pub fn in_sheet(mut self, sheet: Sheet) -> Engine {
         self.sheet = sheet;

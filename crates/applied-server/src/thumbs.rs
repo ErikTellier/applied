@@ -29,6 +29,7 @@
 // and a box filled with a picture is painted in the picture's average colour, as a picture is.
 
 use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Mutex;
 
 use applied_contracts::arrow::{
@@ -48,6 +49,7 @@ use applied_contracts::stroke::{STROKE_HIGHLIGHTER, stroke_points};
 use applied_contracts::style_more::{EffectKind, Shade, StyleMore};
 use applied_contracts::surface::read_surface;
 use applied_formulas::charts::across;
+use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use crate::arrows::{ARROW_COLUMNS, fields_of};
@@ -67,6 +69,7 @@ use crate::raster::{
     HIGHLIGHTER_TINT, ICON_TINT, TEXT_BAR, is_pictured, is_rich, rich_bars, tint, title_bar,
 };
 use crate::surface_paint::surface_pixels;
+use crate::trace::writing;
 
 /// A thumbnail's long side, in pixels.
 pub const THUMB_SIDE: usize = 384;
@@ -245,28 +248,57 @@ pub fn thumb_rect(
     )
 }
 
+/// Shown
+///
+/// Usage:  what each inside's picture was painted from the last time, kept by the baker from one bake to the
+///         next: its revision, and a number told from all it was painted with.
+/// Purpose: a signature moves with every change of a region, seen or not (a brick locked or named, one
+///          moved and put back): what is read again but is the same as then is not painted again. Not kept in
+///          the file: a server started again paints once what it does not remember
+#[derive(Default)]
+pub struct Shown(HashMap<u32, (i64, u64)>);
+
 /// bake_thumbs
 ///
+/// Args:    as bake_thumbs_since
+/// Returns: as bake_thumbs_since, nothing remembered of the bakes before
+pub fn bake_thumbs(reader: &mut Connection, writer: &Mutex<Connection>) -> Result<usize, DbError> {
+    bake_thumbs_since(reader, writer, &mut Shown::default())
+}
+
+/// bake_thumbs_since
+///
 /// Args:    reader: a connection of the baker's own, for its snapshot; writer: the board's
-///          writing connection, taken only to write what was painted
+///          writing connection, taken only to write what was painted; shown: what the bakes before
+///          painted, brought up to date
 /// Returns: the thumbnails written with a new revision (0 when nothing changed, or when the board
 /// changed under the bake: tried again at the next one)
 /// Purpose: every inside's and whiteboard page's thumbnail made current, the innermost first; the
 /// rows of insides no longer held by any frame or page deleted
-pub fn bake_thumbs(reader: &mut Connection, writer: &Mutex<Connection>) -> Result<usize, DbError> {
+pub fn bake_thumbs_since(
+    reader: &mut Connection,
+    writer: &Mutex<Connection>,
+    shown: &mut Shown,
+) -> Result<usize, DbError> {
     let snapshot = reader.transaction_with_behavior(TransactionBehavior::Deferred)?;
-    let planned = plan_thumbs(&snapshot)?;
+    let planned = plan_thumbs(&snapshot, shown)?;
     snapshot.commit()?;
 
     let Some(bake) = planned.filter(|bake| !bake.rows.is_empty() || !bake.gone.is_empty()) else {
         return Ok(0);
     };
-    let mut writer = writer
-        .lock()
-        .map_err(|_| "The writer's lock is poisoned.")?;
+    let mut writer = writing(writer)?;
     let transaction = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let written = write_thumbs(&transaction, &bake)?;
+    let Some(written) = write_thumbs(&transaction, &bake)? else {
+        return Ok(0);
+    };
     transaction.commit()?;
+    // Only once written: the revisions of a bake refused are another picture's
+    shown.0.extend(bake.painted_from);
+
+    for inside in &bake.gone {
+        shown.0.remove(inside);
+    }
 
     Ok(written)
 }
@@ -278,8 +310,8 @@ pub fn bake_thumbs(reader: &mut Connection, writer: &Mutex<Connection>) -> Resul
 /// Purpose: bake_thumbs on one connection, read and written in the same transaction, so a board
 /// seeded with portals (the gallery) has their thumbnails as soon as it is written
 pub fn bake_thumbs_on(connection: &Connection) -> Result<usize, DbError> {
-    match plan_thumbs(connection)? {
-        Some(bake) => write_thumbs(connection, &bake),
+    match plan_thumbs(connection, &Shown::default())? {
+        Some(bake) => Ok(write_thumbs(connection, &bake)?.unwrap_or(0)),
         None => Ok(0),
     }
 }
@@ -324,7 +356,7 @@ pub fn paint_sharp(
     }
 
     let arrows = read_region_arrows(connection)?;
-    let (ids, bricks) = region_bricks(connection, inside)?;
+    let (ids, bricks) = region_bricks(connection, inside, None)?;
     let arrows = arrows.get(&inside).map_or(&[][..], Vec::as_slice);
     let clips = region_clips(connection, &bricks, &ids, arrows)?;
     let paints = board_paints(connection)?;
@@ -368,7 +400,7 @@ pub fn paint_bricks(
     bounds: [f64; 4],
     fill: u8,
 ) -> Result<Option<Vec<u8>>, DbError> {
-    let (ids, bricks) = region_bricks_kept(connection, inside, Some(keep))?;
+    let (ids, bricks) = region_bricks_kept(connection, inside, Some(keep), None)?;
     let clips = region_clips(connection, &bricks, &ids, &[])?;
     let paints = board_paints(connection)?;
     let background = paints.fill_rgb(fill);
@@ -403,6 +435,8 @@ struct ThumbBake {
     next: i64,
     rows: Vec<ThumbRow>,
     gone: Vec<u32>,
+    // What the pictures of `rows` are painted from, as Shown keeps it
+    painted_from: Vec<(u32, (i64, u64))>,
 }
 
 // One inside's thumbnail as it is stored; `painted` when it has a new revision
@@ -426,9 +460,26 @@ struct Level {
     png: Option<Vec<u8>>,
 }
 
-// The thumbnail's rows written; the number of new revisions, 0 when the board or the counter
+/// forget_thumbs
+///
+/// Args:    connection: in a write transaction
+/// Returns: once every thumbnail is to be looked at again, by the bake that follows:
+///          what they are all painted with changed. One the change does not show in keeps its revision
+pub fn forget_thumbs(connection: &Connection) -> Result<(), DbError> {
+    // No picture has this signature
+    connection.execute("UPDATE inside_thumb SET src = ''", [])?;
+    // A bake under way read the state of before: its counter moved, it writes nothing
+    connection.execute(
+        "UPDATE meta SET value = value + 1 WHERE key = 'thumb_seq'",
+        [],
+    )?;
+
+    Ok(())
+}
+
+// The thumbnail's rows written; the number of new revisions, None when the board or the counter
 // moved since the plan was read
-fn write_thumbs(connection: &Connection, bake: &ThumbBake) -> Result<usize, DbError> {
+fn write_thumbs(connection: &Connection, bake: &ThumbBake) -> Result<Option<usize>, DbError> {
     let now: Option<(i64, i64)> = connection
         .query_row(
             "SELECT version, (SELECT value FROM meta WHERE key = 'thumb_seq') FROM board",
@@ -438,7 +489,7 @@ fn write_thumbs(connection: &Connection, bake: &ThumbBake) -> Result<usize, DbEr
         .optional()?;
 
     if now != Some((bake.version, bake.seq)) {
-        return Ok(0);
+        return Ok(None);
     }
 
     for row in &bake.rows {
@@ -471,11 +522,11 @@ fn write_thumbs(connection: &Connection, bake: &ThumbBake) -> Result<usize, DbEr
         [bake.next],
     )?;
 
-    Ok(bake.rows.iter().filter(|row| row.painted).count())
+    Ok(Some(bake.rows.iter().filter(|row| row.painted).count()))
 }
 
 // The bake read and painted on one connection; None without a board
-fn plan_thumbs(connection: &Connection) -> Result<Option<ThumbBake>, DbError> {
+fn plan_thumbs(connection: &Connection, shown: &Shown) -> Result<Option<ThumbBake>, DbError> {
     let paints = board_paints(connection)?;
     let Some((version, seq)) = connection
         .query_row(
@@ -516,6 +567,7 @@ fn plan_thumbs(connection: &Connection) -> Result<Option<ThumbBake>, DbError> {
             .filter(|inside| !frames.contains_key(inside))
             .copied()
             .collect(),
+        painted_from: Vec::new(),
     };
     bake.gone.sort_unstable();
 
@@ -563,28 +615,58 @@ fn plan_thumbs(connection: &Connection) -> Result<Option<ThumbBake>, DbError> {
             continue;
         }
 
-        let (ids, bricks) = region_bricks(connection, inside)?;
-        let mut pictures: HashMap<u32, Option<Child>> = HashMap::new();
-        let mut count = bricks.len() as i64;
-
-        for child in &children {
-            let Some(level) = levels.get(child) else {
-                continue;
-            };
-            count += level.count;
-            pictures.insert(*child, child_picture(connection, *child, level)?);
-        }
-
+        let mut from = DefaultHasher::new();
+        let (ids, bricks) = region_bricks(connection, inside, Some(&mut from))?;
+        let clips = region_clips(connection, &bricks, &ids, region_arrows)?;
         let background = backgrounds
             .get(&inside)
             .copied()
             .unwrap_or_else(|| paints.fill_rgb(frame.fill));
+        let count = bricks.len() as i64
+            + children
+                .iter()
+                .filter_map(|child| levels.get(child))
+                .map(|level| level.count)
+                .sum::<i64>();
+        let within: Vec<(u32, Option<i64>)> = children
+            .iter()
+            .map(|child| (*child, levels.get(child).map(|level| level.rev)))
+            .collect();
+        (background, count, within).hash(&mut from);
+        tell(&mut from, &(region_arrows, &clips, &paints));
+        let from = from.finish();
+
+        // All it would be painted with is as it was when the picture stored was: it would come out the same
+        if let Some(kept) = kept.filter(|kept| shown.0.get(&inside) == Some(&(kept.rev, from))) {
+            levels.insert(inside, kept.level());
+            bake.rows.push(ThumbRow {
+                inside,
+                rev: kept.rev,
+                src,
+                png: None,
+                width: 0,
+                height: 0,
+                bounds: kept.bounds,
+                count,
+                painted: false,
+            });
+            continue;
+        }
+
+        let mut pictures: HashMap<u32, Option<Child>> = HashMap::new();
+
+        for child in &children {
+            if let Some(level) = levels.get(child) {
+                pictures.insert(*child, child_picture(connection, *child, level)?);
+            }
+        }
+
         let painted = paint_inside(
             inside,
             &bricks,
             &ids,
             region_arrows,
-            &region_clips(connection, &bricks, &ids, region_arrows)?,
+            &clips,
             &paints,
             &pictures,
             background,
@@ -617,6 +699,7 @@ fn plan_thumbs(connection: &Connection) -> Result<Option<ThumbBake>, DbError> {
                 bake.next
             }
         };
+        bake.painted_from.push((inside, (rev, from)));
         levels.insert(
             inside,
             Level {
@@ -812,10 +895,30 @@ fn read_region_arrows(
     Ok(arrows)
 }
 
+// What something holds, told to a hasher as its Debug writes it, without the text being made
+fn tell(hasher: &mut DefaultHasher, what: &impl std::fmt::Debug) {
+    struct Told<'a>(&'a mut DefaultHasher);
+
+    impl std::fmt::Write for Told<'_> {
+        fn write_str(&mut self, text: &str) -> std::fmt::Result {
+            self.0.write(text.as_bytes());
+            Ok(())
+        }
+    }
+
+    // A hasher refuses nothing
+    let _ = std::fmt::Write::write_fmt(&mut Told(hasher), format_args!("{what:?}"));
+}
+
 // The bricks of an inside's region, in drawing order (by order, then id), with their ids: those
-// whose corner lies in it, read through the cells' index, the hidden ones left out
-fn region_bricks(connection: &Connection, inside: u32) -> Result<(Vec<i64>, Bricks), DbError> {
-    region_bricks_kept(connection, inside, None)
+// whose corner lies in it, read through the cells' index, the hidden ones left out. `from` is told all that
+// is read of them
+fn region_bricks(
+    connection: &Connection,
+    inside: u32,
+    from: Option<&mut DefaultHasher>,
+) -> Result<(Vec<i64>, Bricks), DbError> {
+    region_bricks_kept(connection, inside, None, from)
 }
 
 // A region's bricks, those of `keep` alone when it is given
@@ -823,6 +926,7 @@ fn region_bricks_kept(
     connection: &Connection,
     inside: u32,
     keep: Option<&std::collections::HashSet<i64>>,
+    mut from: Option<&mut DefaultHasher>,
 ) -> Result<(Vec<i64>, Bricks), DbError> {
     let (left, top) = region_corner(inside);
     let (x0, y0) = (cell_of(left), cell_of(top));
@@ -835,6 +939,7 @@ fn region_bricks_kept(
          (SELECT average FROM image WHERE image.hash = brick.image), inside, align, look, rich, text_px, image, shadow, ord, parent, style_more FROM brick
          WHERE cell_y BETWEEN ?1 AND ?2 AND cell_x BETWEEN ?3 AND ?4 AND hidden = 0 ORDER BY ord, id",
     )?;
+    let columns = statement.column_count();
     let mut rows = statement.query(params![y0, y1, x0, x1])?;
     let mut ids = Vec::new();
     let mut bricks = Bricks::default();
@@ -844,6 +949,19 @@ fn region_bricks_kept(
 
         if keep.is_some_and(|keep| !keep.contains(&id)) {
             continue;
+        }
+
+        // Every column as SQLite gives it, so that one read later is never forgotten here
+        if let Some(from) = from.as_deref_mut() {
+            for column in 0..columns {
+                match row.get_ref(column)? {
+                    ValueRef::Null => 0u8.hash(from),
+                    ValueRef::Integer(value) => (1u8, value).hash(from),
+                    ValueRef::Real(value) => (2u8, value.to_bits()).hash(from),
+                    ValueRef::Text(value) => (3u8, value).hash(from),
+                    ValueRef::Blob(value) => (4u8, value).hash(from),
+                }
+            }
         }
 
         ids.push(id);
@@ -880,7 +998,7 @@ fn region_bricks_kept(
 // The clips a region's bricks and arrows are seen through (clips.rs), each by its place in its
 // list. An arrow is cut as a brick of the innermost frame holding both the bricks its ends are on; one
 // with an end elsewhere is cut by none (docs/specs/layouts-without-limits.md, item 13)
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct RegionClips {
     bricks: Clips,
     arrows: Vec<Vec<ClipBox>>,
@@ -2964,6 +3082,21 @@ mod tests {
         };
         assert!(darkest(115.0) < 0xd0, "{}", darkest(115.0));
         assert_eq!(darkest(0.0), 0xff);
+    }
+
+    #[test]
+    fn a_bake_under_way_as_a_colour_changes_writes_nothing() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        crate::db::migrate(&mut connection).unwrap();
+        crate::store::ensure_board(&mut connection).unwrap();
+        let planned =
+            |connection: &Connection| plan_thumbs(connection, &Shown::default()).unwrap().unwrap();
+        let before = planned(&connection);
+        forget_thumbs(&connection).unwrap();
+        // It was painted in the colour of before
+        assert!(write_thumbs(&connection, &before).unwrap().is_none());
+        let after = planned(&connection);
+        assert!(write_thumbs(&connection, &after).unwrap().is_some());
     }
 
     #[test]
