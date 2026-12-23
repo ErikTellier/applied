@@ -4,6 +4,7 @@
   https://claude.ai/artifact/Fp1Z8qXBbBLJMgSEH4U2Yk
 - **Extended by the user's word on 2026-12-23**, after a reading of real databases of theirs: relations on several
   columns, schemas, rules of a table, the condition of an index, named types, and links the database does not guarantee.
+- **New look approved by the user on 2026-12-23** (step DB6), in place of look A: https://claude.ai/artifact/4mKBqk9REoM75gyUuKeAn9
 - **What it adds, plainly:** a third kind of page beside Whiteboard and Variables, named **Database**. It shows
   tables, their columns and the relations between them, as dbdiagram does, but everything is made with the mouse and the
   keyboard: there is no code to write, read or copy, anywhere.
@@ -47,19 +48,19 @@ are there, and that sentence is as easy to write and to read as the name.
 
 4. **A table is a brick of the whiteboard, of a type of its own**, that answers to the hand. Pointing at it lights up the
    row under the pointer, shows the grip that moves it, the two handles that start a relation and a button that adds a
-   column. It is dragged, copied and deleted whole. It shows its name on its colour, the sentence that says
-   what it is for, and a row per column: key or link icon, name, type, and marks for "may be empty" and "unique". Its
-   size follows its content.
-5. **Every text is written where it is read:** a double click on the table's name, the sentence, a column or a type. In a
+   column. It is dragged, copied and deleted whole. It shows its name above its card and a row per column: an icon,
+   the name, the type, and marks for "may be empty" and "unique". What it is for is said in the inspector and in the card
+   shown on hover, never in the table. Its size follows its content.
+5. **Every text is written where it is read:** a double click on the table's name, a column or a type. In a
    column, the name, Tab, the type picked from a list as it is typed, Enter: the
    next column. Never a line of text to be parsed.
-6. **The type list** is one list of SQL types with the page's enums first, with no choice of database brand. Any other
+6. **The type list** is one list of SQL types, then the page's own, with no choice of database brand. Any other
    word is accepted.
 7. **The switches** of a selected column are keys and buttons: primary key (K), may be empty (N), unique (U).
    Alt and the arrows, or a drag of the row, change the order.
-8. **The inspector** has the rest: what it is for, default value, length or precision, auto-increment, check, indexes of
+8. **The inspector** has the rest: the description (what it is for), default value, length or precision, auto-increment, check, indexes of
    the table, colour, group, state.
-9. **An enum** is a small block of its values; a column typed with it shows its name in its colour. **A named type** is a
+9. **An enum** is a small block of its values; a column typed with it shows its name in violet, the page's own types' colour. **A named type** is a
    block like it: the type it is made of, its length, the rule its values keep, what it is for, its state. A column typed
    with its name shows it as it does an enum's, and the type list offers it.
    **A schema**, optional, is a field of a table, an enum and a named type, never a prefix of the name: it is shown small
@@ -87,6 +88,7 @@ are there, and that sentence is as easy to write and to read as the name.
 ### Reading a large one
 
 14. **Three levels for the page:** everything, keys and links only, names only; one table may differ from the page.
+    They are chosen in the page's panel, as are Arrange, the state shown and the marks.
 15. **Arrange** places the tables by their relations, in one undo step.
 16. **The project's search** finds tables, columns, enums and what is written about them, and goes there.
 
@@ -129,8 +131,35 @@ gap or refuses it, with the reason kept. This first spec prepares it (stable ide
 | DB2  | Tables, enums, named types and relations drawn, the schema before the name, a link not enforced dotted; moved, selected, lit up; the three levels          |
 | DB3  | Everything edited: in place, by keys, by drags, in the inspector (rules, indexes' conditions, "not enforced", schemas, named types)                        |
 | DB4  | Groups, arrange, search, states, marks; the example's page                                                                                                 |
+| DB6  | The new look of the board, of the tools and of the panels; what the page's corner held, in its panel; no dark version                                      |
 
-DB1 goes first; then DB2 and DB3 side by side where their files allow it; then DB4.
+DB1 goes first; then DB2 and DB3 side by side where their files allow it; then DB4. DB5 is what real databases showed
+(As built); DB6 comes after it.
+
+### DB6: the new look
+
+What the page does stays; how it looks changes, to sit in the application as the rest does. The approved drawing is
+https://claude.ai/artifact/4mKBqk9REoM75gyUuKeAn9 ; where it and a component of the application differ by a detail, the
+component is used.
+
+- **A table:** a white card, a 1 px line, corners of 8, no shadow, no coloured header, no description. Its name stands above
+  the card, after a small icon in the table's colour, its schema pale before it, its state's word at the right (Planned,
+  To remove). Rows of 26, an icon first: key, link, else the kind of the type; violet for a type of the page.
+- **The name is part of the brick.** The brick's box runs from the top of the name to the bottom of the card, so what
+  tells, moves, selects or lays out a brick needs no exception: the name is met, dragged and written where it is seen, and
+  two tables laid without overlap keep their names clear. Only the ring of the selection and the handles are the card's.
+  A table shown by its name alone is a card with the name inside.
+- **Groups:** a ground of 5 % of their hue, a line of 24 %, corners of 8. **Relations:** 1.25 px, grey, corners of 6; blue,
+  1.5 px when lit.
+- **From afar** (under 45 %): the card with its name inside, at a steady size, broken at "_"; the group's name steady above.
+- **The dock's Relation tool** has its settings in a bar above the dock: how many rows at each end, enforced or not.
+- **The page's panel** takes what the board's corner held: a section Tables (Shows, Only, Arrange) and a section To check,
+  each line going to its place.
+- **The panels** use icons for levels, states, rows and a column's switches, each named in its tooltip. "What it is for" is
+  called Description.
+- **No dark version:** the page does not offer it, and its cards are light on any background.
+- **Pages already saved** are given their new sizes once, when the server opens the project, and what would then overlap is
+  moved clear.
 
 ## Acceptance criteria
 
@@ -157,8 +186,8 @@ DB1 goes first; then DB2 and DB3 side by side where their files allow it; then D
 
 Answered on 2026-12-23 by the approval: the recommended answers are kept.
 
-1. **Is "what it is for" shown under each table's name?** Recommended: yes, one line, with the columns' in the inspector
-   and on hover. It makes the page a documentation rather than a drawing.
+1. **Is "what it is for" shown under each table's name?** No, by the user's word on 2026-12-23 after seeing it: it is in
+   the inspector and on hover (DB6). The first answer had been yes.
 2. **States: are Planned and To remove enough?** Recommended: yes; "changed" comes with the gap.
 3. **One relation dropped from table to table makes the column by itself?** Recommended: yes, it is the quickest way.
 
