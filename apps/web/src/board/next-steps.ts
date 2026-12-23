@@ -18,12 +18,6 @@ export interface NextStep {
 // so that its place and the view are chosen for what will be seen
 const PLOT_SIDES = { width: 320, height: 220 };
 
-// Whether a formula says something of its two sides, and not only in brackets: product(k; k = 1..5) is no equation
-function compares(formula: string): boolean {
-  const left = formula.replace(/\([^()]*\)/gu, '');
-  return left === formula ? /[=<>≤≥]/u.test(left) : compares(left);
-}
-
 // A function is derived this many times at most (the engine's own limit)
 const MOST_DERIVED = 4;
 
@@ -150,13 +144,12 @@ export function nextSteps(
   }
 
   // An equation whose letters nobody has made is only written: it may be solved, in its own block
-  const equation = written === true ? line?.formula?.replace(/^\s*=\s*/u, '').trim() : undefined;
+  const equation = (written ? line?.formula : undefined)?.replace(/^\s*=\s*/u, '').trim() ?? '';
 
-  if (
-    equation !== undefined &&
-    /^[^=<>≤≥≠]+(?:[=<>≤≥]|[<>]=)[^=<>≤≥≠]+$/u.test(equation) &&
-    compares(equation)
-  ) {
+  // Not one whose only relation is in brackets: product(k; k = 1..5) has a range, and no two sides
+  const [, left] = /^([^=<>≤≥≠]+)(?:[=<>≤≥]|[<>]=)[^=<>≤≥≠]+$/u.exec(equation) ?? [];
+
+  if (left && left.split('(').length <= left.split(')').length) {
     const own = `= solve(${equation})`;
     return [{ label: 'Solve', note: 'What its letter is worth', formula: () => own, own }];
   }

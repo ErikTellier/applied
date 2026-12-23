@@ -4458,9 +4458,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   const onPlot = ({ x, y }: { x: number; y: number }): boolean => {
     const mine = (doubleClicks += 1);
     const key = shell.get().tool === 'select' ? blocks.selected() : undefined;
-    const shown = key === undefined || isArrowKey(key) ? undefined : editor.fieldsOf(key);
+    const shown = key && !isArrowKey(key) ? editor.fieldsOf(key) : undefined;
 
-    if (key === undefined || !shown || selection.isLocked(key)) {
+    if (!key || !shown || selection.isLocked(key)) {
       return false;
     }
 
@@ -4470,7 +4470,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
         if (
           mine === doubleClicks &&
-          now !== undefined &&
+          now &&
           editor.keyNow(now) === editor.keyNow(key) &&
           selection.editing === undefined &&
           !selection.busy &&
@@ -4678,18 +4678,16 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     const { width, height } = renderer.viewport;
     const corner = boardToScreen(view, renderer.viewport, fields);
     const missing = (from: number, size: number, room: number): number =>
-      (from < 0
-        ? from - SELECTION_MARGIN_PX
-        : Math.min(
-            Math.max(from + size * view.scale + BESIDE_ROOM - room, 0),
-            Math.max(from - SELECTION_MARGIN_PX, 0),
-          )) / view.scale;
-    const dx = missing(corner.x, fields.width, width);
-    const dy = missing(corner.y, fields.height, height);
+      Math.min(
+        from - SELECTION_MARGIN_PX,
+        Math.max(from + size * view.scale + BESIDE_ROOM - room, 0),
+      ) / view.scale;
 
-    if (dx !== 0 || dy !== 0) {
-      setView({ ...view, centerX: view.centerX + dx, centerY: view.centerY + dy });
-    }
+    setView({
+      ...view,
+      centerX: view.centerX + missing(corner.x, fields.width, width),
+      centerY: view.centerY + missing(corner.y, fields.height, height),
+    });
   };
   const blocks = new BlockDesk({
     page: () => page.id,
@@ -4812,7 +4810,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       // Not when the person moved the view, or went on elsewhere
       const now = blocks.selected();
 
-      if (view === besideView && now !== undefined && editor.keyNow(now) === editor.keyNow(key)) {
+      if (view === besideView && now && editor.keyNow(now) === editor.keyNow(key)) {
         seeWhole(key);
       }
     },
