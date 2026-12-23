@@ -6,6 +6,7 @@
 use crate::common;
 
 use applied_contracts::brick::inside_origin;
+use applied_server::thumbs::Shown;
 use axum::http::StatusCode;
 use common::{Alone, TempBoard, describe, get, plain, send_json, serve};
 use serde_json::{Value, json};
@@ -99,5 +100,181 @@ fn bakes_a_whiteboard_page_no_portal_shows_and_describes_its_thumbnail() {
             )
             .expect("a count");
         assert_eq!(left, 0);
+    });
+}
+
+// A whiteboard page made by the route: its id, its region, and where its region begins
+async fn a_page(app: &std::sync::Arc<applied_server::http::App>) -> (i64, i64, (i64, i64)) {
+    let page = send_json(app, "POST", "/v1/pages", &json!({ "section": 1 }))
+        .await
+        .json();
+    let region = page["region"].as_i64().expect("a region");
+    let (x, y) = inside_origin(u32::try_from(region).expect("a region"));
+
+    (
+        page["id"].as_i64().expect("an id"),
+        region,
+        (x as i64, y as i64),
+    )
+}
+
+fn picture(connection: &rusqlite::Connection, region: i64) -> Vec<u8> {
+    connection
+        .query_row(
+            "SELECT png FROM inside_thumb WHERE inside = ?1",
+            [region],
+            |row| row.get(0),
+        )
+        .expect("a thumbnail")
+}
+
+#[test]
+fn shows_every_change_of_a_page_in_its_thumbnail() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let (page, region, (x, y)) = a_page(&app).await;
+        let colours = send_json(
+            &app,
+            "POST",
+            "/v1/variables",
+            &json!({ "variables": [{ "name": "Main", "kind": "colour", "value": "#7C3AED" }] }),
+        )
+        .await
+        .json();
+        let main = &colours["variables"][0];
+        let paint = main["colour"].clone();
+        let connection = board.connect();
+        let version: i64 = connection
+            .query_row("SELECT version FROM board", [], |row| row.get(0))
+            .expect("a version");
+        let mut one = plain(x + 40, y + 40);
+        one["fill"] = paint;
+        // What the baker remembers, from one bake to the next
+        let mut shown = Shown::default();
+        let made = {
+            let mut alone = Alone::new(&app, &board);
+            let made = alone.save(
+                version,
+                json!([
+                    { "op": "create", "ref": "a", "brick": one },
+                    { "op": "create", "ref": "b", "brick": plain(x + 400, y + 40) },
+                ]),
+            );
+            alone.bake();
+            // The variables' own page is given its picture too
+            assert!(alone.bake_thumbs_since(&mut shown) >= 1);
+            made
+        };
+        let (a, b) = (made.ids[0].1, made.ids[1].1);
+        let mut before = picture(&connection, region);
+        let on_a = |fields: Value| json!([{ "op": "update", "id": a, "fields": fields }]);
+
+        for (what, changes) in [
+            ("moved", on_a(json!({ "x": x + 60, "y": y + 300 }))),
+            ("widened", on_a(json!({ "width": 300, "height": 200 }))),
+            ("filled", on_a(json!({ "fill": 5 }))),
+            ("written", on_a(json!({ "text": "Quite another text" }))),
+            ("turned", on_a(json!({ "angle": 0.125 }))),
+            ("hidden", on_a(json!({ "hidden": true }))),
+            ("shown", on_a(json!({ "hidden": false }))),
+            (
+                "painted",
+                json!([{ "op": "update", "id": b, "fields": { "color": 4 } }]),
+            ),
+            ("deleted", json!([{ "op": "delete", "id": b }])),
+        ] {
+            let mut alone = Alone::new(&app, &board);
+            alone.save(version, changes);
+            alone.bake();
+            assert_eq!(alone.bake_thumbs_since(&mut shown), 1, "{what}");
+            let now = picture(&connection, region);
+            assert!(now != before, "{what}: the picture is the one of before");
+            before = now;
+        }
+
+        // This touches no brick: the page's background
+        {
+            let mut alone = Alone::new(&app, &board);
+            alone.save(version, on_a(json!({ "fill": main["colour"] })));
+            alone.bake();
+            assert_eq!(alone.bake_thumbs_since(&mut shown), 1);
+            before = picture(&connection, region);
+        }
+
+        for (what, method, uri, body) in [
+            (
+                "background",
+                "PATCH",
+                format!("/v1/pages/{page}"),
+                json!({ "background": 0x0f17_2aff_u32 }),
+            ),
+        ] {
+            // The writer held as the route answers would stop it: the bake that follows it may be the baker's
+            assert_eq!(send_json(&app, method, &uri, &body).await.status, 200);
+            let mut alone = Alone::new(&app, &board);
+            alone.bake_thumbs_since(&mut shown);
+            let now = picture(&connection, region);
+            assert!(now != before, "{what}: the picture is the one of before");
+            before = now;
+        }
+
+        // And each picture is the one a server that remembers nothing paints
+        let mut alone = Alone::new(&app, &board);
+        connection
+            .execute("UPDATE inside_thumb SET src = ''", [])
+            .expect("every signature forgotten");
+        assert_eq!(alone.bake_thumbs(), 0);
+    });
+}
+
+#[test]
+fn paints_nothing_when_nothing_shown_has_changed() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let (_, region, (x, y)) = a_page(&app).await;
+        let connection = board.connect();
+        let version: i64 = connection
+            .query_row("SELECT version FROM board", [], |row| row.get(0))
+            .expect("a version");
+        let mut shown = Shown::default();
+        let mut alone = Alone::new(&app, &board);
+        let made = alone.save(
+            version,
+            json!([{ "op": "create", "ref": "a", "brick": plain(x + 40, y + 40) }]),
+        );
+        let a = made.ids[0].1;
+        alone.bake();
+        assert_eq!(alone.bake_thumbs_since(&mut shown), 1);
+        // Another picture in its place: a bake that paints finds it different, and gives it a new revision
+        connection
+            .execute(
+                "UPDATE inside_thumb SET png = x'00' WHERE inside = ?1",
+                [region],
+            )
+            .expect("marked");
+        let on_a = |fields: Value| json!([{ "op": "update", "id": a, "fields": fields }]);
+
+        for changes in [
+            on_a(json!({ "name": "The first one" })),
+            on_a(json!({ "locked": true })),
+            on_a(json!({ "locked": false })),
+        ] {
+            alone.save(version, changes);
+            assert_eq!(alone.bake().map(|baked| baked.chunks), Some(1));
+            assert_eq!(alone.bake_thumbs_since(&mut shown), 0);
+        }
+
+        // Moved, then put back before the bake
+        alone.save(version, on_a(json!({ "x": x + 90, "y": y + 40 })));
+        alone.save(version, on_a(json!({ "x": x + 40, "y": y + 40 })));
+        alone.bake();
+        assert_eq!(alone.bake_thumbs_since(&mut shown), 0);
+        assert_eq!(picture(&connection, region), [0]);
+
+        // Its signature was brought up to date all the same: a server started again paints nothing either
+        assert_eq!(alone.bake_thumbs(), 0);
+        assert_eq!(picture(&connection, region), [0]);
     });
 }

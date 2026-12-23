@@ -22,7 +22,7 @@ use tokio::time::{Instant, sleep, sleep_until};
 
 use crate::rebake::{bake_changes, bake_preview_again};
 use crate::sessions::Sessions;
-use crate::thumbs::bake_thumbs;
+use crate::thumbs::{Shown, bake_thumbs_since};
 use crate::trace::Mark;
 
 /// The baker's delays.
@@ -149,6 +149,8 @@ async fn run(
     let mut preview_due: Option<Instant> = None;
     // The thumbnails are baked once at start, for what the last run left unbaked
     let mut thumbs_due = true;
+    // What the thumbnails show, from one bake to the next
+    let shown = Arc::new(Mutex::new(Shown::default()));
 
     loop {
         if stopping.load(Ordering::Acquire) {
@@ -239,11 +241,15 @@ async fn run(
 
             if thumbs_due && matches!(baked, Ok(Ok(Some(_)))) {
                 let (reader, writer) = (reader.clone(), writer.clone());
+                let shown = shown.clone();
                 let timing = sessions.clone();
                 let thumbs = tokio::task::spawn_blocking(move || {
                     let mut reader = reader.lock().map_err(|_| "The baker's lock is poisoned.")?;
+                    let mut shown = shown.lock().map_err(|_| "The baker's lock is poisoned.")?;
                     let work = timing.work("bake thumbnails");
-                    let baked = around(work.as_ref(), || bake_thumbs(&mut reader, &writer));
+                    let baked = around(work.as_ref(), || {
+                        bake_thumbs_since(&mut reader, &writer, &mut shown)
+                    });
                     baked_so_many(work, baked.as_ref().ok().copied());
                     baked
                 })

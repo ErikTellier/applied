@@ -128,3 +128,11 @@ portals already pay.
 - Tests: `crates/applied-server/tests/page_thumbs.rs`; `board-notes.spec.ts`, "shows the picture
   of a whiteboard no portal shows in its card"; the description's keys in `controller.rs`.
 - Region 0 stays without a picture (Out of scope, Open question 1).
+
+### Since 2026-12-23: painted only for what is seen
+
+- A signature moves with any change of a region's chunks, seen or not. The server now also remembers, in memory, what each
+  picture was painted from (`Shown`): a brick locked, named, or moved and put back before the bake only brings the signature up
+  to date. A server started again paints once what it no longer remembers. Nothing of it is in the file.
+- The picture's colours are chosen from its distinct looks and how many pixels have each, no longer pixel by pixel. The pictures
+  are the same to the byte (31 pages of the example compared), in 2 to 70 ms for about 200.
