@@ -12,5 +12,5 @@
     // packages/contracts/dist yet
     "customConditions": ["@applied/source"]
   },
-  "include": ["tests", "bench", "support", "*.ts"]
+  "include": ["tests", "bench", "session", "support", "*.ts"]
 }

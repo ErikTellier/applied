@@ -17,6 +17,8 @@ From the root; `pnpm bootstrap` (creates `.env`) runs by itself. No database ser
 | Run the app (front :4311, API :4310) | `pnpm dev`                                                      |
 | Fill the dev board                   | `pnpm seed --count 100000`, or `pnpm seed --kind diagrams`      |
 | Benchmark                            | `pnpm bench:merge` (see the `bench` skill)                      |
+| Where the time goes: play, compare   | `pnpm session`, `pnpm session --against <recording>`            |
+| A recording told, or exported (OTel) | `pnpm session report last`; `pnpm session export <recording>`   |
 | Desktop installer, release           | `pnpm desktop:build`; `pnpm release <patch\|minor\|major>`      |
 
 `pnpm quick` runs only the sides of the last edit (front: types, oxlint, related tests; server:

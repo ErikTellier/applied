@@ -109,6 +109,15 @@ export const BENCH_LINES = stand('bench-lines', '4326');
 /** The million bricks again, 10 000 of them formulas set as on paper (docs/specs/formulas-for-people.md, step 4). */
 export const BENCH_FORMULAS = stand('bench-formulas', '4325');
 
+/**
+ * The journey's stands (`pnpm session`, docs/specs/session-recorder.md), one a play so that each begins on the
+ * same board: scripts/journey-boards.mjs makes their files before each run. After the ports of the
+ * end-to-end workers, whose ten they end.
+ */
+export const JOURNEY_STANDS = [1, 2, 3].map((play) =>
+  stand(`journey-${String(play)}`, String(E2E_FIRST_PORT + 6 + play)),
+);
+
 // The server's binary and the built front it serves (turbo builds both before: @applied/server and
 // @applied/web are dependencies)
 const SERVER = fileURLToPath(

@@ -2,8 +2,8 @@
 
 - **Status:** Approved on 2026-12-23, with the recommended answers to its open questions. Being built.
 - **Depends on:** the stats overlay (`inspector.md`, item 11), the bench (the `bench` skill), the example (`gallery.md`).
-- **Design:** none yet. The Session window (items 9 to 14) is drawn on a canvas and chosen before step S3. Steps S1 and S2
-  show nothing new but a red dot while recording.
+- **Design:** the Session window (items 9 to 14) is design A, "Les constats", chosen by the user on 2026-12-23 on a
+  [canvas](https://claude.ai/artifact/VLaW8gwqEk1RbUkkCGGHGU). Steps S1 and S2 show nothing new but a red dot while recording.
 - **What it adds that is seen:** a command "Record this session", a red dot while it runs, and a **new window, "Session"**,
   that shows the recording. It is a tool for whoever makes the app: not a page of a project, nor in the page tree.
 
@@ -68,6 +68,20 @@ point, correct it, prove the gain.
 
 15. A recording is exported as OpenTelemetry files (`traces.jsonl`, `metrics.jsonl`), or sent to an address given by the person.
 
+### For the developer and for Claude
+
+16. `pnpm session report <recording> [--against <other>] [--json]`, which is also what `pnpm session` ends with: the session
+    told in Markdown, readable alone by someone who has not seen it. The first reader of a recording is the one who corrects
+    the app, a developer or a coding agent; Grafana comes after.
+    - What was recorded (machine, version, commit, length, journey), the figures, then the findings in the order they were
+      felt: the time lost, the cause in words, the thread cut in parts (took, and usual), how often it came back, and where to
+      look in the code.
+    - Short, about 150 lines whatever the session's length, with the command that gives one finding whole
+      (`--finding 3`) or one operation (`--operation "db write"`): the raw files are never to be read.
+    - `--json` gives the same content with stable names, for a script.
+    - What was not measured is said, and what is only a guess is said to be one.
+    - The same text is what the "copy" icon of the window's findings gives.
+
 ## Technical requirements and design
 
 - **The format is OpenTelemetry's from the start:** spans, parents, names and units are its own. Traces and metrics are two
@@ -125,12 +139,12 @@ Metrics, every second: `applied.page.memory`, `applied.server.memory` (By), `app
 
 ## Steps
 
-| Step | What                                                                                      | Shows                 | After             |
-| ---- | ----------------------------------------------------------------------------------------- | --------------------- | ----------------- |
-| S1   | The recorder: frames, actions, requests, server, the files kept                           | The red dot           | –                 |
-| S2   | `pnpm session`: the journey; the reading of a recording, its worst points, the comparison | Text, in the terminal | the files' format |
-| S3   | The Session window                                                                        | The window            | S2, the design    |
-| S4   | The export, tried with a real collector                                                   | One command           | the files' format |
+| Step | What                                                                                | Shows                 | After             |
+| ---- | ----------------------------------------------------------------------------------- | --------------------- | ----------------- |
+| S1   | The recorder: frames, actions, requests, server, the files kept                     | The red dot           | –                 |
+| S2   | `pnpm session`: the journey; the reading of a recording, its report, the comparison | Text, in the terminal | the files' format |
+| S3   | The Session window                                                                  | The window            | S2, the design    |
+| S4   | The export, tried with a real collector                                             | One command           | the files' format |
 
 S1 on one side, S2 and S4 on the other, are built at the same time against "The files of a recording", then joined. The
 design is drawn meanwhile.
@@ -179,3 +193,43 @@ design is drawn meanwhile.
 
 Approved by the user on 2026-12-23 ("implemente tout et le plus possible en parallele"), with the recommended answers to
 the three open questions.
+
+## As built: the journey, the report and the export (S2, S4)
+
+- **Where:** the reading, the figures, the points, the comparison, the report and OpenTelemetry's rules are in
+  `packages/contracts/src/session.*.ts`, with no I/O, for the terminal and the window alike. `scripts/session.mjs` is the
+  command, `apps/e2e/session/example.journey.ts` the journey.
+- **The journey** is played on three copies of one project, made and baked before anything is recorded: the example, a page of a
+  thousand objects and an empty one. The pages are read from the board, so that a page added to the example is opened too; two
+  recordings whose journeys differ are said not to be the same. About 55 s a play.
+- **The worst points are ranked by the time the person lost,** in ms added up over a play, the middle play's:
+  - a late frame loses what goes past one image of the screen;
+  - a wait loses what goes past its limit: 100 ms after an action, 1 s for a page. The late frames inside it are taken out, so
+    that nothing is counted twice;
+  - a request over 200 ms that goes on after the screen showed the action (a save) loses what goes past 100 ms, for half;
+  - the server's own work, and the requests nobody asked for: the same, for a twentieth;
+  - what the recorder itself took is left out, and said apart.
+
+  So what was felt comes before the same time unfelt, and a long bake after both, but a save of a second is not hidden under one
+  stutter. The limits are in one place (`LIMITS`, `session.figures.ts`).
+
+- **A cause** gives each instant once, to the last thing begun that still ran (the write, not the request around it), so that its
+  parts add up to the whole. What nothing explains is said "unaccounted for".
+- **Noise:** a change is told when the worst play of one side is better than the best of the other, when chance would give
+  one like it less than once in twenty comparisons, all figures together (a moderated t-test, Holm's method), and when it is over
+  5 %. Drawn 300 times on made-up sessions of three plays a side, a write 20 % slower, times shaking by 10 % inside a play:
+
+  | From a play to another     | Said changed, wrongly | 20 % seen | 50 % seen |
+  | -------------------------- | --------------------- | --------- | --------- |
+  | 2 % (the write itself 1 %) | 2 %                   | 95 %      | 100 %     |
+  | 4 % (2 %)                  | 4 %                   | 67 %      | 100 %     |
+  | 6 % (3 %)                  | 4 %                   | 26 %      | 100 %     |
+  | 10 % (5 %)                 | 6 %                   | 2 %       | 85 %      |
+
+  When nothing changed, the report says how large a change would have been told. With one play a side, only a large one is.
+
+- **Export:** without `--to`, `traces.jsonl` and `metrics.jsonl` are written in `<recording>/otlp`, checked against the rules of
+  OTLP's JSON. `frames.bin` becomes, a point a second, `applied.frame.worst` (the longest frame and the most each part
+  took), `applied.frame.time` (the same added up, whose rate says how busy the page is), `applied.frame.count` and
+  `applied.frame.late`. With `--to http://localhost:4318`, the same is sent, a megabyte a request.
+- **Not yet:** tried with a real OpenTelemetry Collector.
