@@ -27,6 +27,8 @@ const MADE: Record<string, Source> = {
   texts: { file: 'apps/web/src/board/board-texts.ts', name: 'BoardTexts' },
   arrows: { file: RENDERER, name: 'drawArrows' },
   plots: { file: 'apps/web/src/board/board-plots.ts', name: 'BoardPlots' },
+  'page interface': { file: 'apps/web/src/board/board-page.tsx', name: 'BoardPage' },
+  'page paint': { file: 'apps/web/src/session/recorder.ts', name: 'hold' },
   decode: { file: 'apps/web/src/board/chunk-load.ts', name: 'loadChunk' },
   'open board': { file: 'apps/web/src/board/board-engine.ts', name: 'startBoard' },
   'open page': { file: 'apps/web/src/board/board-engine.ts', name: 'startBoard' },

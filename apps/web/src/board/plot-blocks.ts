@@ -80,6 +80,10 @@ function plotsIn(chunk: BakedChunk): readonly Found[] {
   return found;
 }
 
+/** The texts of a chunk that hold surfaces. */
+export const surfacesIn = (chunk: BakedChunk): string[] =>
+  plotsIn(chunk).flatMap(({ surface, text }) => (surface ? [text] : []));
+
 /**
  * eachPlot
  *

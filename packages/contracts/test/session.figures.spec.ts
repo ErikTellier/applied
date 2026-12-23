@@ -12,6 +12,7 @@ import {
   refreshMs,
   sessionFigures,
   slowFrames,
+  tasksOf,
   timeline,
   unfold,
 } from '../src/session.figures.js';
@@ -138,6 +139,25 @@ describe('explain', () => {
     expect(parts(task({}))).toContainEqual(['a script the browser does not name', 30]);
     expect(parts(span('draw', 0, 60))).toContainEqual(['drawing the page', 30]);
     expect(parts(span('decode', 0, 60))).toContainEqual(['decoding the answer', 60]);
+  });
+
+  it("names the interface and the browser's own work, inside a long task or beside it", () => {
+    const spans = [
+      span('long task', 0, 60),
+      span('page interface', 10, 30),
+      span('page paint', 70, 20),
+      span('page paint', 200, 20),
+    ];
+    const inside = tasksOf(spans)(0, 100);
+    expect(inside.map(({ start }) => start).sort((a, b) => a - b)).toEqual([0, 10, 70]);
+    const { parts } = explain(recorded([{ at: 100, interval: 100, work: 10 }]), 0, 100, inside);
+    expect(parts.map((part) => [part.what, Math.round(part.ms)])).toEqual([
+      ['drawing the interface', 30],
+      ["the browser's layout and paint", 20],
+      ['a script the browser does not name', 20],
+      ['unaccounted for', 20],
+      ["the rest of the board's drawing", 10],
+    ]);
   });
 
   it('never gives the frames more than there is', () => {

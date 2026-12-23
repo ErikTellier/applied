@@ -23,7 +23,7 @@ import {
 } from 'pixi.js';
 import { clippedFragment, clippedVertex, clipResources } from './clips-glsl.js';
 import { DEPTH_GLSL } from './depth.js';
-import type { LiveLayer } from './live-layer.js';
+import type { BakedChunk, LiveLayer } from './live-layer.js';
 import {
   AREA_GLSL,
   areaOf,
@@ -33,6 +33,7 @@ import {
   place,
   PLACED_GLSL,
   placeUniforms,
+  surfacesIn,
   type PlaceUniforms,
   type PlotBlock,
 } from './plot-blocks.js';
@@ -57,6 +58,8 @@ const MOST_SIDE = 2048;
 const TARGET_STEP = 256;
 // The pictures made in a frame at most: the others keep the one they had until the next
 const MOST_MADE = 8;
+// The surfaces whose triangles are made before they are seen, about a megabyte each
+const MOST_AHEAD = 12;
 // Under these sides on the screen, in CSS pixels, a surface has no lines nor floor, then no thinner lines
 const LEAST_LINED = 44;
 const FINE_WIDTH = 200;
@@ -282,7 +285,7 @@ export function pointSurface(at: Pointed | undefined): void {
   }
 }
 
-// A surface's triangles on the GPU, and the last frame that drew them
+// A surface's triangles on the GPU, and the last frame that drew them: none can be after it for those made ahead
 interface Model {
   meshes: readonly SurfaceMesh[];
   geometries: readonly Geometry[];
@@ -364,6 +367,43 @@ export class BoardSurfaces {
   ) {
     ask = requestFrame;
     gl.runners.contextChange.add(this);
+  }
+
+  /** What it draws with, to be made ahead (board-programs.ts). */
+  get programs(): GlProgram[] {
+    return [this.program, flatProgram(), surfaceProgram()];
+  }
+
+  /**
+   * prepare
+   *
+   * Args:    chunks: those the page holds
+   * Returns: whether it made the triangles of a surface of theirs not seen yet: one a call, the longest part of
+   *          showing it. They are kept until it is seen, MOST_AHEAD at once
+   */
+  prepare(chunks: Iterable<BakedChunk>): boolean {
+    let ahead = 0;
+
+    for (const { seen } of this.models.values()) {
+      ahead += seen === Infinity ? 1 : 0;
+    }
+
+    if (ahead >= MOST_AHEAD) {
+      return false;
+    }
+
+    for (const chunk of chunks) {
+      for (const text of surfacesIn(chunk)) {
+        const seen = surfaceIn(text);
+
+        if (seen && !this.models.has(seen.body)) {
+          this.modelOf(seen).seen = Infinity;
+          return true;
+        }
+      }
+    }
+
+    return false;
   }
 
   /** The context lost and given back: PixiJS sends the buffers again, the pictures are to be made again. */
@@ -684,6 +724,12 @@ export class BoardSurfaces {
   }
 }
 
+// PixiJS keeps one for the same sources
+const flatProgram = (): GlProgram =>
+  GlProgram.from({ vertex: FLAT_VERTEX, fragment: FLAT_FRAGMENT });
+const surfaceProgram = (): GlProgram =>
+  GlProgram.from({ vertex: SURFACE_VERTEX, fragment: SURFACE_FRAGMENT });
+
 // Four numbers written in a uniform, with no array made for them
 function four(into: Float32Array, a: number, b: number, c: number, d: number): void {
   into[0] = a;
@@ -721,7 +767,7 @@ function newStudio(flat: Float32Array<ArrayBuffer>): Studio {
       },
     }),
     shader: new Shader({
-      glProgram: GlProgram.from({ vertex: FLAT_VERTEX, fragment: FLAT_FRAGMENT }),
+      glProgram: flatProgram(),
       resources: { flatRoom: room },
     }),
     state: newState(),
@@ -745,7 +791,7 @@ function newPart(root: Container): Studio['parts'][number] {
   const mesh = new Mesh<Geometry, Shader>({
     geometry: new Geometry(),
     shader: new Shader({
-      glProgram: GlProgram.from({ vertex: SURFACE_VERTEX, fragment: SURFACE_FRAGMENT }),
+      glProgram: surfaceProgram(),
       resources: { surface: uniforms },
     }),
     state: newState(),

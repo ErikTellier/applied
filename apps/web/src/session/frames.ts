@@ -67,6 +67,11 @@ export class Frames {
     private readonly draws: () => number,
   ) {}
 
+  /** When the last part was said: what comes after it in the frame is not the board's. */
+  get lastLap(): number {
+    return this.last;
+  }
+
   lap(part: number): void {
     const now = this.clock();
     this.laps += 1;

@@ -47,6 +47,9 @@ const CLOCK_MS = 200;
 /** The laps timed for one's cost. */
 const TRIAL_LAPS = 2_000;
 
+/** The least the interface or the browser's paint takes of a late frame to be told, in ms. */
+const TOLD_MS = 2;
+
 const OWN = '/v1/sessions';
 const HANDLED = [
   'click',
@@ -177,6 +180,13 @@ function own(path: string, method: string, body?: string, more?: RequestInit): P
   });
 }
 
+// What held the page, and when
+interface Held {
+  name: string;
+  start: number;
+  end: number;
+}
+
 class Recorder {
   private readonly frames = new Frames(
     () => performance.now(),
@@ -230,6 +240,12 @@ class Recorder {
   private readonly waiting: { part: number; body: string }[] = [];
   private sendingNow: Promise<void> | undefined;
   private ticks = 0;
+  // What held the page since the last look at the late frames, of which only theirs is told
+  private held: Held[] = [];
+  // Its message comes once the browser has laid the page out and painted it, when a frame's callbacks are over
+  private readonly afterPaint = new MessageChannel();
+  private ticked = 0;
+  private drawing = false;
   private raf = 0;
   private stopped: Promise<Kept> | undefined;
   private over = false;
@@ -249,6 +265,7 @@ class Recorder {
     probe.lap = (part) => {
       this.frames.lap(part);
     };
+    this.afterPaint.port1.onmessage = this.painted;
     probe.queued = () => {
       this.saving ??= this.actions.cause(performance.now());
     };
@@ -349,6 +366,7 @@ class Recorder {
     this.over = true;
     probe.lap = undefined;
     probe.queued = undefined;
+    this.afterPaint.port1.close();
     probe.asked = undefined;
     this.requests.rest();
     this.leave.abort();
@@ -383,8 +401,40 @@ class Recorder {
       this.watchOpening(this.opening, at);
     }
 
+    this.ticked = performance.now();
+    this.afterPaint.port2.postMessage(0);
     this.cost += performance.now() - began;
   };
+
+  // The frame's callbacks are over, the board's draw among them: what came after it was the browser's
+  private readonly painted = (): void => {
+    this.hold('page paint', Math.max(this.ticked, this.frames.lastLap));
+  };
+
+  // What the interface shows has changed: React draws it, its effects included, in a microtask asked for by now or
+  // by another listener of the same change, so that one asked for from the next is after it
+  private watchInterface(): void {
+    if (this.drawing) {
+      return;
+    }
+
+    this.drawing = true;
+    const start = performance.now();
+    queueMicrotask(() => {
+      queueMicrotask(() => {
+        this.drawing = false;
+        this.hold('page interface', start);
+      });
+    });
+  }
+
+  private hold(name: string, start: number): void {
+    const end = performance.now();
+
+    if (end - start >= TOLD_MS) {
+      this.held.push({ name, start, end });
+    }
+  }
 
   // The page shown, watched for the opening of another
   private follow(engine: BoardEngine | undefined): void {
@@ -403,6 +453,7 @@ class Recorder {
     }
 
     this.forget = engine.shell.subscribe(() => {
+      this.watchInterface();
       const shown = engine.shell.get().page;
 
       if (shown !== page) {
@@ -814,6 +865,8 @@ class Recorder {
   private lateFrames(): void {
     const late = lateAfter(this.refresh);
     const { at, columns, count } = this.frames;
+    const { held } = this;
+    const told = new Set<Held>();
     const names = ['interval', 'work', 'layout', 'uploads', 'texts', 'arrows', 'plots'];
 
     for (let row = 0; row < count; row += 1) {
@@ -826,6 +879,20 @@ class Recorder {
       const end = at[row] ?? 0;
       const cause = this.actions.during(end - interval, end);
       const facts: Record<string, Fact> = {};
+
+      for (const one of held) {
+        // A press is answered before its frame begins, and what holds the page may go on into the next: told once
+        if (one.start < end && one.end > end - interval && !told.has(one)) {
+          told.add(one);
+          this.spans.push({
+            trace: cause?.trace ?? newId(16),
+            id: newId(8),
+            parent: cause?.id,
+            ...one,
+            facts: {},
+          });
+        }
+      }
 
       names.forEach((name, column) => {
         facts[name] = { ms: columns[column]?.[row] ?? 0 };
@@ -841,6 +908,10 @@ class Recorder {
         facts,
       });
     }
+
+    // What a row still to come may hold is kept for it
+    const until = at[count - 1] ?? 0;
+    this.held = held.filter((one) => one.end > until && !told.has(one));
   }
 
   private longOnes(): void {

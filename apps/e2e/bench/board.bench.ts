@@ -257,7 +257,8 @@ async function ensureBoard(
     : {};
 
   if (
-    board.count !== count + strokes ||
+    (board.count !== count + strokes &&
+      board.count !== count + strokes + (response.ok ? await plotsBricks(on) : 0)) ||
     (board.arrows?.count ?? 0) !== arrows ||
     !(await currentFormat(on, board)) ||
     (arrows > 0 && !(await currentArrows(on, board))) ||
@@ -286,6 +287,19 @@ async function ensureBoard(
       blurs,
     );
   }
+}
+
+// The bricks of the page ensurePlots() adds beside a board, kept with it: counted as the board's own, they had its
+// million bricks seeded again at each run
+async function plotsBricks(on: Stand): Promise<number> {
+  const [row] = await query<{ count: number }>(
+    `SELECT count(DISTINCT brick_formula.brick) AS count FROM brick_formula
+     JOIN variable ON variable.id = brick_formula.line JOIN page ON page.id = variable.home
+     WHERE page.title = ?1`,
+    [PLOTS_TITLE],
+    on.database,
+  );
+  return row?.count ?? 0;
 }
 
 // The bricks of a shape on the stand's board (8: the icons, docs/specs/icon-library.md)

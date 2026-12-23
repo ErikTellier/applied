@@ -12,7 +12,7 @@ import {
   type PointerEvent,
   type ReactElement,
 } from 'react';
-import { byTrace, explain } from '@applied/contracts/session-figures';
+import { byTrace, explain, isTask } from '@applied/contracts/session-figures';
 import type { Recording } from '@applied/contracts/session-recording';
 import { frameParts } from './evidence.js';
 import { Dot, PLACE_COLOURS } from './findings.js';
@@ -571,7 +571,7 @@ function Cut({
     }
 
     const { span, lasts } = picked;
-    const family = (traces.get(span.trace) ?? []).filter((one) => one.name !== 'long task');
+    const family = (traces.get(span.trace) ?? []).filter((one) => !isTask(one));
 
     return explain(recording, span.start, span.start + lasts, [
       ...family,
