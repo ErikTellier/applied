@@ -10,7 +10,8 @@
   the formula), C (found by its name) and D (the answer offers the next step), chosen together on 2026-12-21;
   A's line stays as the formula's text. The plots' look was drawn on
   2026-12-22 in three styles, https://claude.ai/artifact/KXDZNsa39Uv6sGN1aZqVWd: C, the squared paper, was chosen
-  the same day (item 15b).
+  the same day (item 15b). The surfaces were drawn in three styles, https://claude.ai/artifact/NWPFuyiPNg4QC8eqoQXhnH:
+  A, the folded paper, was chosen on 2026-12-23 (item 15c).
 
 ## Objective
 
@@ -123,6 +124,23 @@ previews and stay fluid among a million bricks.
       name and value; a mark is a dot ringed in white with its value;
     - a surface keeps its floor without squares, coloured from light to dark blue by its height;
     - made smaller, a plot loses its numbers first, then its squares, and its curve last.
+
+    **15c. The look of a surface: folded paper.** The squared paper follows the surface:
+    - a line at each number of x and of y, a lighter one between; under a dull light, coloured by height. What
+      is hidden stays hidden, and the underside is greyed;
+    - the floor is bare; the axes, in ink, follow its two near edges and one upright, with their numbers and, as in 2D,
+      their titles and units;
+    - **the height fills the block** for z = f(x, y), whose units often differ; a parametric surface keeps
+      one scale on its three axes, so that a circle stays round, and its lines follow u and v;
+    - **no perspective:** two equal lengths stay equal, as on paper;
+    - **entered** (a double click), a ring lies on the floor with its two arrows, and a drag turns the surface: all
+      the way around, z always upright, from the level of the floor to the view from above, never from below. The arrow
+      keys turn it too. "Reset the view" shows only once it is turned or its range changed;
+    - **the wheel** changes the range of x and y, as in 2D, and the surface is calculated again; it never magnifies the picture;
+    - **under the pointer,** two cuts in ink, the curve along x and the curve along y, and the values read;
+    - **a second surface** takes the palette's orange, from light to dark, then green and violet; each bears its name.
+      Where two surfaces z = f(x, y) meet is a line in ink;
+    - made smaller, it loses its numbers first, then its squares, and its blue shape last.
 
 ### Statistics
 
@@ -364,7 +382,7 @@ Each has a recommended answer, taken unless the user says otherwise.
 ## Validation
 
 Approved by the user on 2026-12-21, with the recommended answers to the open questions and the editor
-B + C + D.
+B + C + D. The surfaces' look, A, was chosen by the user on 2026-12-23, with the design's recommended answers.
 
 ## As built
 
