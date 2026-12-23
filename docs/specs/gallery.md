@@ -47,7 +47,8 @@ One made-up product, so that every page has a reason to be there, and the pages 
 8. **The control app**: five phones made of prefabs, played through: a list that scrolls under a fixed bar, a switch, a
    dialog, transitions. Under it, **Design tokens** (variables) and **The control app, at night** (the same on a Dark page).
 9. **The system**: cloud services with their icons; page cards lead into one service, then into its table (three levels).
-10. **Its data**: tables, keys, and the crow's feet between them.
+10. **Its data** (a database page): twelve tables in four groups, one of them the workshop's own database, tied to the other
+    by links no foreign key guarantees; what is planned, what is to be removed, and what each thing is for.
 11. **In flight**: the states of the drone and the decisions of a landing (layers, figures, labels on the arrows).
 12. **The plan**: a board in columns, the team as a tree, what is late.
 13. **The handbook**: a written page: titles, lists, links, highlights, formulas in the sentences.

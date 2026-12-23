@@ -214,7 +214,7 @@ Answered on 2026-12-23 by the approval: the recommended answers are kept.
 - **The card** beside the pointer says in full what a table, a column, a value or a relation is for, with its state, its
   default and its check. It is not shown when the board already says it all.
 - **The levels** are a switch at the board's corner, beside the zoom: three icons for the page, and under them, while
-  tables are selected, a second line for these. The server resizes the tables and its bake takes 1 to 6 seconds: the
+  tables are selected, a second line for these. The server resizes the tables and the page shows them once it hears of it: the
   relations are drawn on the rows at once meanwhile (`expect`, board/arrows.ts), nothing being saved from here.
 - **No resize, turn nor connect handle** on a table, an enum or a named type, nor a turn handle on a selection with one.
 
@@ -242,13 +242,51 @@ What it shows is HTML over the canvas (`ui/database/database-layer.tsx`), in the
   table is what is meant. The column to come shows before the release.
 - **Moving a row:** by its grip, or by the row itself once it is selected; any other drag moves the table.
 - **Inspector:** a column has its own panel, without the board's order and lock. A rule, or an enum's value, is made once
-  it says something. A group still has a frame's panel (DB4).
+  it says something.
 - **Layers:** a rename goes to the definition; an empty name is refused.
 - **The first script:** the zoom menu's card is fetched once the board is shown, as the project's menu is; 441.4 KB of 442.
 - **With the drawing (DB2):** a press is asked of `view.partAtPoint`, so what is pressed is what is shown. While a text is
   written or something dragged, `view.quiet(true)` keeps the card, the handles and the dimming away. A field takes the
   size the letters are painted at on a reduced board (`headGrown`, `rowsGrown`, table-paint.ts). Under 45 %, where the
   tables show bars, opening a text brings the board to 100 % on it.
+
+### DB4: the page as a whole
+
+- **Groups** are frames with a definition, so moving them, their copies and their undo are the frames'. Three things
+  differ (`isTableGroup`, board/containers.ts): a table is of the group its **middle** is in, where a frame keeps what it
+  touches; a click on the tinted ground selects the group, and a drag there still draws a marquee, or moves the group
+  once it is selected; its panel says its name, what it is for, its colour, its state and its tables. A group planned is
+  outlined in dashes; one to be removed shows it in its panel and in the filter only.
+- **Arrange** is worked out by the server (`agents/database/arrange.rs`), once, for the window and for the agents: the
+  window asks `GET /v1/pages/:id/arrangement`, which writes nothing, and makes one step of its own history of the
+  answer. `edit_database` has it as the operation `arrange`, and places what it adds the same way, under what is there.
+  In each group the tables are put in columns, then the groups are packed into a block about 1.55 times as wide as high.
+  Both are looked for by simulated annealing, from a fixed seed, so that the same page is always arranged the same: the
+  cost is the length of the relations, what they cross and pass under, and the height. A free object of the page is
+  never covered nor moved, but with the group it is in; a locked table, and a group holding one, stay where they are.
+- **Lanes** (`lanes.ts`): two relations that would run on each other in a channel are drawn 10 apart. This is of the
+  drawing alone, nothing of it is saved: it is worked out again as a relation is routed. A relation shaped by hand keeps
+  its shape.
+- **Search:** what the definitions say is read as it reads, never as JSON (`database_search.rs`), through the small index
+  of the definitions. A result says what it is of ("auth.session", "auth.session.seen_at") and its group or its page;
+  a column found is selected. Ctrl+K and the agents' `search` find the same. A table is shown at 100 % at most.
+- **Layers:** `schema.name`. What is written before a dot there is the schema; without a dot, the name alone changes.
+- **The corner** (`corner.ts`), beside the levels: the marks, the two states, Arrange. What there is nothing of has no
+  button. The marks are asked of the server 350 ms after the last edit, once it is saved: a slip is underlined in the
+  table, its name included when the board is reduced; a purpose not said is listed only, in grey.
+- **One state alone** lights the tables, the columns and the relations of it, a planned group's tables with them, and
+  leaves the rest at 12 %. The pointer lights nothing else meanwhile.
+- **The level's change** waited for the board's poll, every 2 s, not for the bake: the window now asks what changed as
+  soon as the level is saved. 40 tables: 0.15 s (1.2 to 2.0 before); 200 tables: 0.24 s (1.2 to 2.2 before).
+- **Measured** on the development server: arranging, from the press to the page shown again, 0.12 s for 40 tables in 5
+  groups, 0.18 s for 40 without groups, 0.23 s for 200 in 25 groups. A whole database made by `edit_database`, arranging
+  included: 55, 77 and 273 ms (28, 27 and 93 before). 40 tables in 5 groups are seen whole at 48 % (29 % before),
+  40 without groups at 60 % (25 %, in one column).
+- **Left as it is:**
+  - on a page with a dark background a group's ground stays pastel, as every fill of a whiteboard does; a group given a
+    colour out of the eight has a white ground. Both want a see-through tint, which a fill's number does not hold;
+  - relations that leave the same column share their first steps, so a table tied to many has one thick line at its side;
+  - Arrange frames the tables, not a free note that stands apart.
 
 ### For DB2 and DB3
 
@@ -286,13 +324,13 @@ Traps met:
 - What an agent or another page makes may be baked before this page hears of it, and never be live here. The model reads
   the page again when its description says so (`described`): wait for `onChange`, never keep a definition aside.
 - The model is whole, the bricks held are those near the view: `edit()` waits for the far ones.
-- A table that grows (a column, a level) may cover its neighbour; nothing moves it away yet (DB4's Arrange).
+- A table that grows (a column, a level) may cover its neighbour; nothing moves it away by itself: Arrange does,
+  and a group's frame grows with a table that was wholly in it.
 - An arrow or a brick deleted and given back by an undo has another key. In the agents' journal this means that a step
   older than an undone deletion of the same block can no longer be undone (true of every brick, before this).
 - A plain move of a table keeps the side its relations leave by; `draft.settle(key)` chooses again.
 - A definition is stored without what is as in a new one: one that says more is refused by the server ("not a
   definition"). Write it with `writeDefinition`.
-- The Layers panel shows a table's name without its schema: `auth.session` and `admin.session` both read "session" (DB4).
 - React spaces out what `React.lazy` reveals: one more lazy piece shown with the board held back the inspector, moved
   the board's middle under the hand, and failed tests that have nothing to do with it. Fetch what comes with the board
   by `loadedOnce` (`ui/loaded.ts`), as Play's bar is.
