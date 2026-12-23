@@ -1,5 +1,5 @@
 // The gallery's pages drawn step by step (gallery.rs), as an agent draws one: each step is a call of the
-// MCP's own tools (edit_whiteboard, make_prefab, place_page_card), read from a page's file in gallery/
+// MCP's own tools (edit_whiteboard, edit_database, make_prefab, place_page_card), read from a page's file in gallery/
 // with the bricks named by keys instead of ids. A key given by a step is known to the steps after it, and
 // `"choose-dates/Label"` is the brick named Label within the copy (or the original) `choose-dates`,
 // found by reading that copy opened. What no tool does is asked of the server's own functions: pencil
@@ -16,6 +16,7 @@ use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use crate::agents::board::{edit_whiteboard, place_page_card, read_whiteboard};
+use crate::agents::database::edit_database_tool;
 use crate::agents::formulas::with_formulas;
 use crate::agents::prefab_tools::make_prefab_tool;
 use crate::agents::variables::with_variables;
@@ -61,6 +62,10 @@ impl<'a> Drawing<'a> {
         match step["tool"].as_str() {
             Some("edit_whiteboard") => {
                 self.edit(step["changes"].as_array().cloned().unwrap_or_default())?;
+            }
+            Some("edit_database") => {
+                let args = json!({ "page": self.page, "changes": step["changes"] });
+                edit_database_tool(self.connection, &args)?;
             }
             Some("make_prefab") => {
                 let mut args = step.clone();

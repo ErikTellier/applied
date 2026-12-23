@@ -17,6 +17,7 @@ use applied_formulas::parse::Func;
 use applied_server::agents::board::{
     BOX_SHAPES, HEAD_NAMES, LAYOUT_NAMES, ROUTE_NAMES, read_whiteboard,
 };
+use applied_server::agents::database::read_database_tool;
 use applied_server::agents::effects::EFFECT_NAMES;
 use applied_server::agents::looks::GRADIENT_NAMES;
 use applied_server::agents::visual::LINE_STYLES;
@@ -443,6 +444,31 @@ fn cuts_no_text_and_shows_no_fault_but_on_purpose() {
     );
     // Drawn as if it had always been there: no agent's step for the person to undo
     assert_eq!(count(&connection, "SELECT count(*) FROM agent_step"), 0);
+}
+
+#[test]
+fn shows_the_drone_s_data_as_a_database_with_all_a_page_of_it_holds() {
+    let board = seeded();
+    let connection = gallery_on(&board);
+    let page = pages(&connection)
+        .into_iter()
+        .find(|page| page.title == "Its data")
+        .expect("the page");
+    let read = read_database_tool(&connection, &json!({ "page": page.id }))
+        .unwrap_or_else(|error| panic!("{}", error.0));
+    let shown = read.to_string();
+    assert_eq!(read["groups"].as_array().map(Vec::len), Some(4));
+    assert_eq!(read["tables"].as_array().map(Vec::len), Some(12));
+
+    for said in [
+        "\"state\":\"planned\"",
+        "\"state\":\"remove\"",
+        "\"enforced\":false",
+    ] {
+        assert!(shown.contains(said), "nothing of it {said}");
+    }
+    // The example has no slip, and says what every table is for
+    assert_eq!(read["marks"], json!([]));
 }
 
 #[test]

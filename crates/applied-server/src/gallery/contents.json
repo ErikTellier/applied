@@ -89,6 +89,7 @@
       },
       {
         "title": "Its data",
+        "kind": "database",
         "file": "data"
       },
       {
