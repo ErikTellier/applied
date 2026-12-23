@@ -557,6 +557,7 @@ fn adopt(
 /// Purpose: the outer ones first, so that a copy within one is switched in what it then holds; a
 ///          switch whose copy is no longer there is passed over
 pub(crate) fn preview(connection: &Connection, switches: &[Switch]) -> Result<Value, DbError> {
+    let _copies = crate::blocks::Copies;
     let last_kept: i64 =
         connection.query_row("SELECT coalesce(max(id), 0) FROM brick", [], |row| {
             row.get(0)

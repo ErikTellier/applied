@@ -36,6 +36,8 @@ interface Entry {
   key: string;
   before: State | null;
   after: State | null;
+  /** The fields it changed, looked for at its first undo and kept: `changedIn`. */
+  changed?: readonly (keyof BrickFields)[];
 }
 
 /**
@@ -698,12 +700,7 @@ export class History implements SelectionEditor {
         // Changed by the step: its fields set back, the others left
         const fields: Partial<BrickFields> = {};
 
-        for (const field of FIELDS) {
-          // Most fields are not the step's: left out before anything is worked out
-          if (goal[field] === left[field]) {
-            continue;
-          }
-
+        for (const field of changedIn(entry, goal, left)) {
           const known = (state: BrickFields): unknown =>
             (field === 'parent' ? this.parentNow(state.parent) : state[field]) ?? ABSENT[field];
           const wanted = known(goal);
@@ -819,6 +816,21 @@ export class History implements SelectionEditor {
 // steps do not say all that was done to it: the size and the text the server gives a formula, another page's changes
 function keepLast(entry: Entry, towards: 'before' | 'after', now: State): void {
   entry[towards === 'before' ? 'after' : 'before'] = now;
+}
+
+// The fields a step changed on a brick there before and after it. Its two states are never replaced then (keepLast
+// replaces one that is null), so they are compared once, not at every undo: 45 fields of 1 000 bricks took a
+// millisecond of each frame while Ctrl+Z was held
+function changedIn(
+  entry: Entry,
+  goal: BrickFields,
+  left: BrickFields,
+): readonly (keyof BrickFields)[] {
+  entry.changed ??= FIELDS.filter(
+    (field) => !sameField(goal[field] ?? ABSENT[field], left[field] ?? ABSENT[field]),
+  );
+
+  return entry.changed;
 }
 
 // A step's arrows in the order they are put back: those made again first, each after the arrows

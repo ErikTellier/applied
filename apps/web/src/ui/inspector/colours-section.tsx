@@ -396,15 +396,14 @@ function ColourPopover({
     (candidate) => candidate.colour !== undefined && candidate.id !== variable?.id,
   );
   const title = variable ? variable.name : hexOf(row.rgba).slice(1);
-  // Its own name renamed, its group kept (the Variables panel moves it to another)
+  // Its own name renamed, sent without its group's: a section renamed meanwhile elsewhere keeps its new title
   const parts = variable ? groupOf(variable.name) : { group: '', own: '' };
   const rename = (): void => {
     const own = (typed ?? '').trim().replaceAll('/', ' ');
     setTyped(undefined);
-    const name = parts.group === '' ? own : `${parts.group}/${own}`;
 
-    if (variable && own !== '' && name !== variable.name) {
-      void actions.save([{ id: variable.id, name }]);
+    if (variable && own !== '' && own !== parts.own) {
+      void actions.save([{ id: variable.id, line: own }]);
     }
   };
 

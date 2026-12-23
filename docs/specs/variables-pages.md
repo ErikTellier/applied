@@ -261,3 +261,20 @@ Approved by the user on 2026-12-17, with the recommended answers.
   case asks only when its values differ. Undo gives a page's cases back whole.
 - **The gallery** has "Recipes", "Three tubes" (use case 5) and "Parts never exact" in "Calculations", and the
   whiteboard "A factory that calculates".
+
+### A line's whole name and its section (2026-12-23)
+
+- **A line is always named by the section that holds it,** "Brand/Main" in Brand. Two ways broke it since step 1. A
+  change with a name alone (an agent's `rename: "Primary"`) left the line in Brand without Brand's name; a "/" typed in
+  a line's name ("in/out") made "Brand/in" look like its section. Renaming the section then failed on a development
+  build, and elsewhere dropped what was before the "/", or failed when two lines came to one name.
+- **Now** a name alone keeps its section, a name with another section's ("Screen/Main") moves the line there, and a
+  "/" typed in a line's own name is refused in words, as it is for a block's or a section's.
+- **A name says one section at most.** "Tokens/Brand/Main" made a section titled "Tokens/Brand", which no title typed
+  can be: it is refused in words. A section of before with such a title keeps it, and is given back with it: deleting its
+  page, or renaming it, could not be undone.
+- **Held by** `quick_writes.rs`, which looks at every line's name after each change drawn by chance.
+- **Proposed, not built: repairing projects of before.** A damaged line is one whose name's group is not its section's
+  title. At opening, it would be renamed to its section's title and its own name, "Water/out", with a number when that
+  name is taken ("Water/out 2"). What a rename had already dropped ("in" of "in/out") is not in the file any more and
+  cannot be found again.

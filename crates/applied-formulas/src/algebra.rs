@@ -676,9 +676,11 @@ impl Reading<'_> {
                     Some(Goes::Apart(a, b)) => {
                         let told = |one: &Goes| match one {
                             Goes::To(value) => {
-                                pretty(&text_of(value, self.decimal, false, &|id| {
-                                    format!("{{{id}}}")
-                                }))
+                                let line = |id| format!("{{{id}}}");
+                                pretty(
+                                    &text_of(value, self.decimal, false, &line, WRITTEN)
+                                        .unwrap_or_else(|| near_text(value)),
+                                )
                             }
                             Goes::Far(true) => "∞".to_owned(),
                             Goes::Far(false) => "-∞".to_owned(),
@@ -1568,7 +1570,8 @@ pub fn exact_marks(functions: &[Function], marks: &mut [crate::plot::Mark]) {
         for ((words, value), near) in mark.exact.iter_mut().zip(exact).zip([mark.x, mark.y]) {
             *words = value
                 .filter(|value| value.size() <= SHORT && !told(value.constant().unwrap_or(near)))
-                .map(|value| pretty(&exact_text(&value)));
+                .and_then(|value| exact_text(&value))
+                .map(|text| pretty(&text));
         }
     }
 }
@@ -1577,10 +1580,11 @@ pub fn exact_marks(functions: &[Function], marks: &mut [crate::plot::Mark]) {
 pub fn given(value: &Value) -> Option<Ex> {
     match value {
         Value::Number(own) if own.dims == PLAIN => as_typed(own.value).map(Ex::Num),
-        Value::Complex(own) => Some(imaginary::joined(
-            Ex::Num(as_typed(own.value.0)?),
-            Ex::Num(as_typed(own.value.1)?),
-        )),
+        Value::Complex(own) => {
+            let (a, b) = (as_typed(own.value.0)?, as_typed(own.value.1)?);
+            let mut fuel = PLAIN_FUEL;
+            crate::exact::tree::here(&mut fuel, || imaginary::joined(Ex::Num(a), Ex::Num(b))).ok()
+        }
         _ => None,
     }
 }
@@ -1633,14 +1637,18 @@ pub fn as_read(
 
             Ok(Value::Function(Function {
                 letters: letters.into(),
-                body: Arc::new(node_of(
-                    ex,
-                    Look {
-                        decimal: false,
-                        rising: false,
-                        rounded: false,
-                    },
-                )),
+                body: Arc::new(
+                    node_of(
+                        ex,
+                        Look {
+                            decimal: false,
+                            rising: false,
+                            rounded: false,
+                        },
+                        WRITTEN,
+                    )
+                    .map_err(gives_up)?,
+                ),
                 reads: lines.into(),
                 order: 0,
                 real: !is_entire(ex),
@@ -1700,20 +1708,14 @@ fn degree(one: &Ex) -> f64 {
 // The steps writing an expression may take
 const WRITTEN: u64 = 4_000_000;
 
-// An expression as a formula. Its parts are multiplied and added on the way: that takes a budget, its own when no
-// calculation is under way
-fn node_of(one: &Ex, look: Look) -> Node {
-    if crate::exact::tree::busy() {
-        return drawn(one, &look);
-    }
-
-    let mut fuel = WRITTEN;
-    crate::exact::tree::here(&mut fuel, || drawn(one, &look))
-        .or_else(|_| {
-            let mut fuel = WRITTEN;
-            within(&mut fuel, &[], || drawn(one, &look))
-        })
-        .unwrap_or_else(|_| Node::Ref(Ref::Local("…".to_owned())))
+// An expression as a formula, or why it was given up. Its parts are multiplied and added on the way: that takes a
+// budget, `most`, its own even inside a calculation, whose steps it does not spend
+fn node_of(one: &Ex, look: Look, most: u64) -> Result<Node, Halt> {
+    let mut fuel = most;
+    crate::exact::tree::here(&mut fuel, || drawn(one, &look)).or_else(|_| {
+        let mut fuel = most;
+        within(&mut fuel, &[], || drawn(one, &look))
+    })
 }
 
 fn drawn(one: &Ex, look: &Look) -> Node {
@@ -2011,15 +2013,25 @@ fn minus(of: Node) -> Node {
     }
 }
 
-fn text_of(one: &Ex, decimal: bool, rising: bool, line: &dyn Fn(i64) -> String) -> String {
-    let node = node_of(
-        one,
-        Look {
-            decimal,
-            rising,
-            rounded: true,
-        },
-    );
+// An expression as it is typed, None when writing it takes more steps than `most`
+fn text_of(
+    one: &Ex,
+    decimal: bool,
+    rising: bool,
+    line: &dyn Fn(i64) -> String,
+    most: u64,
+) -> Option<String> {
+    let look = Look {
+        decimal,
+        rising,
+        rounded: true,
+    };
+    node_of(one, look, most)
+        .ok()
+        .map(|node| spelled(node, line))
+}
+
+fn spelled(node: Node, line: &dyn Fn(i64) -> String) -> String {
     Formula::from(node).written(&Spelling {
         line,
         group: &crate::parse::Group::stored,
@@ -2027,9 +2039,34 @@ fn text_of(one: &Ex, decimal: bool, rising: bool, line: &dyn Fn(i64) -> String) 
     })
 }
 
-/// An exact number as it is typed: "2 * sqrt(2)".
-pub fn exact_text(one: &Ex) -> String {
-    text_of(one, false, false, &|id| format!("{{{id}}}"))
+// What is said in the place of an expression too long to write: its decimal value, or that it is too long
+fn near_text(one: &Ex) -> String {
+    let rounded = |value: f64| plain_number(figures(value).parse().unwrap_or(value));
+    let Some(C(re, im)) = imaginary::known(one) else {
+        return "\"Too long to write\"".to_owned();
+    };
+    let node = if im == 0.0 {
+        rounded(re)
+    } else {
+        Node::Binary(
+            Op::Add,
+            Box::new(rounded(re)),
+            Box::new(Node::Binary(
+                Op::Mul,
+                Box::new(rounded(im)),
+                Box::new(Node::Ref(Ref::Const(Const::I))),
+            )),
+        )
+    };
+    spelled(node, &|id| format!("{{{id}}}"))
+}
+
+/// exact_text
+///
+/// Args:    one: an exact number
+/// Returns: it as it is typed, "2 * sqrt(2)"; None when it is too long to write, its decimal value being what is told
+pub fn exact_text(one: &Ex) -> Option<String> {
+    text_of(one, false, false, &|id| format!("{{{id}}}"), WRITTEN)
 }
 
 impl Answer {
@@ -2060,8 +2097,18 @@ impl Answer {
     ///
     /// Args:    line: how a line is written by its id
     /// Returns: it as a person would type it, to be set as a formula is: "x = 1 or x = 2"
+    /// Purpose: what is too long to write is said by its decimal value, or in words: never by another number
     pub fn typed(&self, line: &dyn Fn(i64) -> String) -> String {
-        let own = |one: &Ex| text_of(one, self.decimal, self.rising, line);
+        self.typed_within(line, WRITTEN)
+    }
+
+    // As typed, each expression written in at most so many steps
+    pub(crate) fn typed_within(&self, line: &dyn Fn(i64) -> String, most: u64) -> String {
+        let told = |one: &Ex| match text_of(one, self.decimal, self.rising, line, most) {
+            Some(text) => (text, true),
+            None => (near_text(one), false),
+        };
+        let own = |one: &Ex| told(one).0;
 
         match &self.is {
             Is::One(ex, _) => own(ex),
@@ -2074,10 +2121,13 @@ impl Answer {
                 values,
                 calculated,
             } => {
-                let sign = if *calculated { "≈" } else { "=" };
                 let all: Vec<String> = values
                     .iter()
-                    .map(|value| format!("{} {sign} {}", own(letter), own(value)))
+                    .map(|value| {
+                        let (text, whole) = told(value);
+                        let sign = if *calculated || !whole { "≈" } else { "=" };
+                        format!("{} {sign} {text}", own(letter))
+                    })
                     .collect();
                 let turns = if values.iter().any(|value| value.has(&turn())) {
                     ", k \"whole\""

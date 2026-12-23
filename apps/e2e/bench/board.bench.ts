@@ -6376,6 +6376,8 @@ test(
 const PLOTS_TITLE = 'Bench plots';
 const PLOTS = 1_000;
 const PLOTS_BATCH = 100;
+// How long the plots may take to be on the screen, once the view is fitted
+const PLOTS_WAIT_MS = 10_000;
 const PLOTS_COLUMNS = 40;
 const PLOT_TRIAL_MAX_MS = 20;
 
@@ -6472,8 +6474,14 @@ test(
     await markTime(page, SQUARES_MARK);
     await page.keyboard.press('Shift+1');
     await page.waitForTimeout(1_500);
+    // Its last chunks may come later on a busy PC: waited for, and too few after that is said below
+    const blocks = page.locator('[data-stat="drawn"]');
+    await expect
+      .poll(async () => Number(await blocks.getAttribute('data-value')), { timeout: PLOTS_WAIT_MS })
+      .toBeGreaterThanOrEqual(PLOTS)
+      .catch(() => undefined);
     await testInfo.attach('plots', { body: await page.screenshot(), contentType: 'image/png' });
-    const drawn = Number(await page.locator('[data-stat="drawn"]').getAttribute('data-value'));
+    const drawn = Number(await blocks.getAttribute('data-value'));
     const panned = await play(page, 0, false, 0);
     record(
       testInfo,

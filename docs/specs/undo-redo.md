@@ -250,6 +250,13 @@ Where the build departs from the design above, the departures in short:
   wide instead of 320. What the server answers once the brick is gone (undone or deleted while it wrote it) is kept
   for the turn that makes it again.
 
+- **What an undo of 1 000 bricks reads, 2026-12-23.** The fields a step changed are looked for once, at its first
+  undo, and kept with it (its two states never change where the brick is there in both). The inspector is read once
+  an undo, after its bricks are selected, not also after its change. An update's own fields alone are checked, not
+  the 45 a brick has. On a busy PC, in turn: 9.6 to 12.9 ms of the page's work a frame before, 6.9 to 7.8 ms after
+  (median frame 11.1 ms, then 5.6 ms). The code of 0.4.0 measured the same day was as slow as that of the day: the
+  figures of 2026-12-20 were of a calmer PC.
+
 ## Open questions
 
 1. **Where the buttons go.** Decided: shortcuts only for B3; P1 stays as it is.

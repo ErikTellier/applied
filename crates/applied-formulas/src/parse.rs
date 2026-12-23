@@ -698,6 +698,7 @@ impl Formula {
             nesting: 0,
             calls: 0,
             toward: false,
+            labels: false,
             bars: 0,
             spanning: false,
             own: Vec::new(),
@@ -1330,6 +1331,8 @@ pub(crate) struct Reader<'a> {
     pub(crate) calls: usize,
     /// Whether where a limit goes is read, whose side may come last: "x -> 0+".
     toward: bool,
+    /// Whether the list that comes may be the labels of bars or of a pie, where "and" is a word: "Salt and pepper".
+    labels: bool,
     /// The bars opened and not closed, |x|.
     pub(crate) bars: usize,
     /// Whether the end of a range is read, after which "step" is a word of the range, not of a name.
@@ -1359,6 +1362,7 @@ impl<'a> Reader<'a> {
             nesting: 0,
             calls,
             toward: false,
+            labels: false,
             bars: 0,
             spanning: false,
             own: Vec::new(),
@@ -1402,6 +1406,7 @@ impl Reader<'_> {
             nesting: self.nesting,
             calls: self.calls,
             toward: false,
+            labels: false,
             bars: self.bars,
             spanning: self.spanning,
             own: self.own.clone(),
@@ -1948,6 +1953,7 @@ impl Reader<'_> {
     // The values of a list up to its closing bracket, or its formula and its letter's range
     #[allow(clippy::type_complexity)]
     fn items(&mut self) -> Result<(Vec<Node>, Option<(String, Node)>), Fault> {
+        let labels = std::mem::take(&mut self.labels);
         let mut items = Vec::new();
 
         if matches!(self.peek(), (Token::Sign(']') | Token::End, _, _)) {
@@ -1964,12 +1970,42 @@ impl Reader<'_> {
                 return Ok((items, Some((name, over))));
             }
 
-            items.push(self.test()?);
+            items.push(match labels.then(|| self.label_comes()).flatten() {
+                Some((words, end)) => {
+                    self.leaf(self.peek().1);
+                    self.at = end;
+                    Node::Ref(Ref::Name(vec![words]))
+                }
+                None => self.test()?,
+            });
 
             match self.peek() {
                 (Token::Sign(','), _, end) => self.at = end,
                 _ => return Ok((items, None)),
             }
+        }
+    }
+
+    // A label with a word of logic, which is a word there: its words alone, up to the next one, and where it ends
+    fn label_comes(&self) -> Option<(String, usize)> {
+        let mut words = Vec::new();
+        let mut logic = false;
+        let mut at = self.at;
+
+        loop {
+            let (next, start, end) = token(self.chars, at);
+
+            match next {
+                Token::Word(word) => logic |= is_keyword(&word) || self.loud(&word),
+                Token::Number { whole: true, .. } if !words.is_empty() => {}
+                Token::Sign(',' | ';' | ']') | Token::End if logic => {
+                    return Some((words.join(" "), at));
+                }
+                _ => return None,
+            }
+
+            words.push(self.text(start, end));
+            at = end;
         }
     }
 
@@ -2273,8 +2309,12 @@ impl Reader<'_> {
                 }
 
                 self.toward = what == Called::Func(Func::Limit) && args.len() == 1;
+                self.labels = matches!(what, Called::Func(Func::Bars | Func::Pie))
+                    && args.is_empty()
+                    && matches!(self.peek().0, Token::Sign('['));
                 let arg = self.test();
                 self.toward = false;
+                self.labels = false;
                 args.push(arg?);
 
                 // "x -> 0+": from above
