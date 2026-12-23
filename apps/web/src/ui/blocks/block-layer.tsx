@@ -181,6 +181,18 @@ export function BlockLayer({ engine, hidden, page, pages }: BlockLayerProps): Re
   // The box selected alone, for its title and its slider
   const alone = useSyncExternalStore(engine.inspector.subscribe, () => blocks.selected());
   const chosen = draft || alone === undefined || isArrowKey(alone) ? undefined : alone;
+  // A block just made goes from the page's reference to the server's number at the next reading of the board: it is the
+  // same box, whose slider keeps the hand on it and the keys pressed
+  const [mounted, setMounted] = useState(chosen);
+  const same =
+    mounted !== undefined &&
+    chosen !== undefined &&
+    engine.editor.keyNow(mounted) === engine.editor.keyNow(chosen);
+
+  if (mounted !== chosen && !same) {
+    setMounted(chosen);
+  }
+
   const busy = !off && (draft !== undefined || outlines.length > 0 || chosen !== undefined);
 
   const entered = useSyncExternalStore(blocks.subscribe, () => blocks.entered);
@@ -354,7 +366,7 @@ export function BlockLayer({ engine, hidden, page, pages }: BlockLayerProps): Re
       ))}
       {chosen !== undefined && (
         <SelectedBox
-          key={chosen}
+          key={same ? mounted : chosen}
           desk={blocks}
           brick={chosen}
           namesHere={() => namesOn(page, lines, pages, sections)}
