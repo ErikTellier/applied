@@ -35,6 +35,17 @@
         "file": "flight-time"
       },
       {
+        "title": "Test flights",
+        "file": "test-flights",
+        "pages": [
+          {
+            "title": "Flight log",
+            "file": "flight-log",
+            "kind": "variables"
+          }
+        ]
+      },
+      {
         "title": "The assembly line",
         "file": "line",
         "pages": [
@@ -138,6 +149,22 @@
         "title": "Formulas on a page",
         "file": "formula-page",
         "kind": "variables"
+      },
+      {
+        "title": "Plots",
+        "file": "plots"
+      },
+      {
+        "title": "Statistics",
+        "file": "statistics"
+      },
+      {
+        "title": "Fits, chance and tests",
+        "file": "chance"
+      },
+      {
+        "title": "Exact maths",
+        "file": "exact"
       },
       {
         "title": "By hand",

@@ -201,8 +201,8 @@
             },
             {
               "name": "Letters nobody has made yet",
-              "try": "Double-click under m and type a number.",
-              "see": "Until then the result waits for m: it is no error.",
+              "try": "Double-click under mass and type a number.",
+              "see": "Until then the result waits for mass: it is no error.",
               "draw": [
                 {
                   "op": "add",
@@ -214,7 +214,7 @@
                   "corners": 10,
                   "stroke": { "color": "#94A3B8", "width": 1.5 },
                   "color": "#111827",
-                  "name": "m",
+                  "name": "mass",
                   "value": ""
                 },
                 {
@@ -241,7 +241,7 @@
                   "stroke": { "color": "#94A3B8", "width": 1.5 },
                   "color": "#111827",
                   "name": "E",
-                  "formula": "m c^2"
+                  "formula": "mass c^2"
                 }
               ]
             },
@@ -249,7 +249,7 @@
               "name": "One value drives many",
               "try": "Select Blades and drag its slider.",
               "see": "The three results at once.",
-              "height": 270,
+              "height": 296,
               "draw": [
                 {
                   "op": "add",
@@ -280,7 +280,7 @@
                 {
                   "op": "add",
                   "x": 190,
-                  "y": 88,
+                  "y": 100,
                   "width": 190,
                   "height": 78,
                   "fill": "#FFFFFF",
@@ -293,7 +293,7 @@
                 {
                   "op": "add",
                   "x": 190,
-                  "y": 176,
+                  "y": 200,
                   "width": 190,
                   "height": 90,
                   "fill": "#FFFFFF",
@@ -455,7 +455,7 @@
                 "corners": 10,
                 "stroke": { "color": "#94A3B8", "width": 1.5 },
                 "color": "#111827",
-                "formula": "x = (-b +- sqrt(b^2 - 4 a c)) / (2 a)",
+                "formula": "(-b +- sqrt(b^2 - 4 a c)) / (2 a)",
                 "written": true
               }
             }
@@ -500,88 +500,173 @@
           ]
         },
         {
-          "title": "Surfaces, turned by hand",
+          "title": "While you type",
           "column": 2,
           "columns": 2,
-          "cell": [420, 410],
+          "cell": [340, 90],
           "samples": [
             {
-              "name": "Heights over a floor",
-              "try": "Double click the surface, then drag it.",
-              "see": "It turns and tilts. Escape: the turn is kept.",
-              "draw": [
-                {
-                  "op": "add",
-                  "x": 0,
-                  "y": 0,
-                  "width": 420,
-                  "height": 340,
-                  "fill": "#FFFFFF",
-                  "corners": 10,
-                  "stroke": { "color": "#94A3B8", "width": 1.5 },
-                  "color": "#111827",
-                  "name": "Waves",
-                  "formula": "plot3d(sin(x) cos(y), x = -pi..pi, y = -pi..pi)"
-                }
-              ]
+              "name": "Drawn as it is typed",
+              "try": "Select the box, =, type 1/3 + sqrt(2), Enter.",
+              "see": "The bar and the root are drawn at once, the caret inside.",
+              "draw": {
+                "op": "add",
+                "x": 0,
+                "y": 0,
+                "width": 340,
+                "height": 90,
+                "fill": "#FFFFFF",
+                "corners": 10,
+                "stroke": { "color": "#4F46E5", "width": 2 },
+                "color": "#111827",
+                "text": ""
+              }
             },
             {
-              "name": "With units",
-              "try": "Double click it, then point at the surface.",
-              "see": "The place under the pointer, in its units.",
-              "draw": [
-                {
-                  "op": "add",
-                  "x": 0,
-                  "y": 0,
-                  "width": 420,
-                  "height": 340,
-                  "fill": "#FFFFFF",
-                  "corners": 10,
-                  "stroke": { "color": "#94A3B8", "width": 1.5 },
-                  "color": "#111827",
-                  "name": "Kinetic energy",
-                  "formula": "plot3d(0.5 m v^2, m = 0 kg..2 kg, v = 0 m/s..10 m/s)"
-                }
-              ]
+              "name": "Shapes to press",
+              "try": "Select the box, =, open Calculus, press the integral.",
+              "see": "Its empty boxes: Tab goes from one to the next.",
+              "draw": {
+                "op": "add",
+                "x": 0,
+                "y": 0,
+                "width": 340,
+                "height": 90,
+                "fill": "#FFFFFF",
+                "corners": 10,
+                "stroke": { "color": "#4F46E5", "width": 2 },
+                "color": "#111827",
+                "text": ""
+              }
             },
             {
-              "name": "Places given by two letters",
-              "try": "Double click it, then press the arrow keys.",
-              "see": "The ring turns, as long on its three axes.",
-              "draw": [
-                {
-                  "op": "add",
-                  "x": 0,
-                  "y": 0,
-                  "width": 420,
-                  "height": 340,
-                  "fill": "#FFFFFF",
-                  "corners": 10,
-                  "stroke": { "color": "#94A3B8", "width": 1.5 },
-                  "color": "#111827",
-                  "name": "Torus",
-                  "formula": "plot3d(((2 + cos(v)) cos(u), (2 + cos(v)) sin(u), sin(v)), u = 0..2pi, v = 0..2pi)"
-                }
-              ]
+              "name": "Found by its name",
+              "try": "Select the box, =, type racine, then Tab.",
+              "see": "A square root: its words are known in English and French.",
+              "draw": {
+                "op": "add",
+                "x": 0,
+                "y": 0,
+                "width": 340,
+                "height": 90,
+                "fill": "#FFFFFF",
+                "corners": 10,
+                "stroke": { "color": "#4F46E5", "width": 2 },
+                "color": "#111827",
+                "text": ""
+              }
             },
             {
-              "name": "Two that cross",
-              "try": "Double click it, then turn the wheel over it.",
-              "see": "Another range, worked out again; a line where they meet.",
+              "name": "The line behind the drawing",
+              "try": "Double-click the formula, press Ctrl+Shift+E, and again.",
+              "see": "The same formula as text, then drawn.",
+              "draw": {
+                "op": "add",
+                "x": 0,
+                "y": 0,
+                "width": 340,
+                "height": 90,
+                "fill": "#FFFFFF",
+                "corners": 10,
+                "stroke": { "color": "#94A3B8", "width": 1.5 },
+                "color": "#111827",
+                "formula": "sqrt(3^2 + 4^2) / (1 + 1/4)"
+              }
+            },
+            {
+              "name": "What a result offers",
+              "span": 2,
+              "try": "Press the box, then Derive under it.",
+              "see": "A box beside it, that reads the first by its name.",
+              "draw": {
+                "op": "add",
+                "x": 0,
+                "y": 0,
+                "width": 340,
+                "height": 90,
+                "fill": "#FFFFFF",
+                "corners": 10,
+                "stroke": { "color": "#94A3B8", "width": 1.5 },
+                "color": "#111827",
+                "name": "f",
+                "formula": "x -> x^2 - 4"
+              }
+            }
+          ]
+        },
+        {
+          "title": "All that a frame holds",
+          "column": 2,
+          "columns": 1,
+          "cell": [708, 130],
+          "samples": [
+            {
+              "name": "A box added counts",
+              "try": "Double-click Tools, press Ctrl+D.",
+              "see": "A copy in the frame, and more on the scales.",
               "draw": [
                 {
                   "op": "add",
+                  "kind": "frame",
+                  "key": "crate",
                   "x": 0,
-                  "y": 0,
-                  "width": 420,
-                  "height": 340,
+                  "y": 24,
+                  "width": 440,
+                  "height": 100,
+                  "text": "Crate",
+                  "layout": { "mode": "row", "gap": 12, "padding": 16 },
+                  "fill": "#F8FAFC",
+                  "corners": 12,
+                  "stroke": { "color": "#94A3B8", "width": 1.5 }
+                },
+                {
+                  "op": "add",
+                  "frame": "crate",
+                  "width": 112,
+                  "height": 64,
+                  "fill": "#FEF3C7",
+                  "corners": 10,
+                  "stroke": { "color": "#94A3B8", "width": 1.5 },
+                  "color": "#111827",
+                  "name": "Tools",
+                  "value": "3 kg"
+                },
+                {
+                  "op": "add",
+                  "frame": "crate",
+                  "width": 112,
+                  "height": 64,
+                  "fill": "#FEF3C7",
+                  "corners": 10,
+                  "stroke": { "color": "#94A3B8", "width": 1.5 },
+                  "color": "#111827",
+                  "name": "Cables",
+                  "value": "5 kg"
+                },
+                {
+                  "op": "add",
+                  "frame": "crate",
+                  "width": 112,
+                  "height": 64,
+                  "fill": "#FEF3C7",
+                  "corners": 10,
+                  "stroke": { "color": "#94A3B8", "width": 1.5 },
+                  "color": "#111827",
+                  "name": "Battery",
+                  "value": "1.3 kg"
+                },
+                {
+                  "op": "add",
+                  "x": 488,
+                  "y": 34,
+                  "width": 220,
+                  "height": 80,
                   "fill": "#FFFFFF",
                   "corners": 10,
                   "stroke": { "color": "#94A3B8", "width": 1.5 },
                   "color": "#111827",
-                  "name": "A bowl and a slope",
-                  "formula": "plot3d((x^2 + y^2) / 4, 2 + x / 2, x = -3..3, y = -3..3)"
+                  "name": "On the scales",
+                  "formula": "sum(Crate)"
                 }
               ]
             }

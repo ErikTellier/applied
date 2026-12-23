@@ -97,9 +97,13 @@ async fn write<T: Send + 'static>(
 
 // The lines as a write leaves them, at its end, for its answer: they are kept for the trials that follow
 fn answer_lines(app: &App, connection: &Connection) -> Result<(Value, Lines), DbError> {
-    let engine = crate::lines::Engine::load(connection)?;
+    let digest = crate::lines::digest(connection)?;
+    let engine = match crate::lines::handed_engine(digest) {
+        Some(engine) => engine,
+        None => crate::lines::Engine::load(connection)?,
+    };
     let mut lines = crate::variables::lines_json_with(connection, &engine)?;
-    app.keep_lines(crate::lines::digest(connection)?, engine)?;
+    app.keep_lines(digest, engine)?;
     let variables = Lines::of(&lines["variables"].take())?;
 
     Ok((lines, variables))
@@ -157,6 +161,7 @@ async fn variables_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
     let known = known_list(&body);
     let kept = app.clone();
     let (done, variables) = write(&app, move |connection| {
+        crate::lines::expect_engine();
         let before = variables_pages(connection)?;
         let done = set_variables(connection, &body)?;
         let made: Vec<i64> = variables_pages(connection)?
@@ -201,6 +206,7 @@ async fn blocks_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
     let known = known_list(&body);
     let kept = app.clone();
     let (done, variables) = write(&app, move |connection| {
+        crate::lines::expect_engine();
         let since = crate::agents::journal::change_counter(connection)?;
         let mut done = crate::blocks::set_blocks(connection, &body)?;
         done["changed"] = json!(crate::blocks::changed_since(connection, since)?);
@@ -269,9 +275,9 @@ async fn trial_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
                 .iter()
                 .find(|case| case["id"] == json!(id) && case["inUse"] == json!(false))
         {
-            let mut other = crate::lines::Engine::load(&connection)?;
-            other.sheet = crate::cases::in_case(&other, case).0;
-            engine = Arc::new(other);
+            let other = crate::lines::Engine::load(&connection)?;
+            let sheet = crate::cases::in_case(&other, case).0;
+            engine = Arc::new(other.in_sheet(sheet));
         }
 
         // What a block's arrows bring, read by the first formula that does

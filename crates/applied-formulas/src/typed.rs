@@ -86,6 +86,15 @@ impl<'a> Typing<'a> {
             Err(_) => (figures, figures),
         }
     }
+
+    /// list
+    ///
+    /// Args:    chars: a formula; at: where a list starts, at its bracket; calls: the brackets around
+    /// Returns: where the list ends, its unit with it; `at` when it cannot be read
+    pub(crate) fn list(self, chars: &[char], at: usize, calls: usize) -> usize {
+        let mut reader = Typing { ..self }.at(chars, at, calls);
+        reader.one_number().map_or(at, |()| reader.at)
+    }
 }
 
 // Other names of the functions: Excel's, the French ones and the usual ones, without capitals nor accents

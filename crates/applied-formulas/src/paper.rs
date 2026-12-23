@@ -642,9 +642,14 @@ impl PaperReader<'_> {
                 self.signs = true;
                 Set::Says(self.chars[start + 1..end].iter().collect())
             }
-            '(' | '[' => {
+            '(' => {
                 self.at += 1;
                 Set::Fence(c, Box::new(self.bracket(&[')', ']'])))
+            }
+            '[' => {
+                self.at += 1;
+                let list = Set::Fence(c, Box::new(self.bracket(&[')', ']'])));
+                return self.with_unit(part(list, start, self.at), start);
             }
             '|' => {
                 self.at += 1;
@@ -744,6 +749,30 @@ impl PaperReader<'_> {
         }
 
         one_or_row(held, start, end)
+    }
+
+    // A list, then its unit upright as a number's
+    fn with_unit(&mut self, list: Part, start: usize) -> Part {
+        let closed = self.at;
+        let end = self
+            .typing
+            .list(self.chars, start, usize::from(self.brackets > 0));
+        let unit: String = self
+            .chars
+            .get(closed..end)
+            .unwrap_or_default()
+            .iter()
+            .collect();
+        let unit = unit.trim();
+
+        if unit.is_empty() {
+            return list;
+        }
+
+        self.at = end;
+        let gap = if unit == "°" { "" } else { "\u{2009}" };
+        let unit = part(upright(format!("{gap}{unit}")), closed, end);
+        part(Set::Row(vec![list, unit]), start, end)
     }
 
     // ∂f, ∇f: the sign, then what it is of
@@ -1400,6 +1429,9 @@ mod tests {
             ("R_h' x'", "R_{h}|′|x|′"),
             ("f'(x)^2/g'(x)", "{f|′|(x)^{2}/g|′|(x)}"),
             ("int(x)", "floor|(x)"),
+            // The unit of a list, as a number's
+            ("[1; 2] m/s * a", "[1|;|2)| m/s|×|a"),
+            ("[1; 2] * a", "[1|;|2)|a"),
         ] {
             assert_eq!(paper(text), (set.to_owned(), false), "{text}");
         }

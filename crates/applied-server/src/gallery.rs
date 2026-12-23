@@ -44,13 +44,15 @@ macro_rules! files {
     };
 }
 
-const FILES: [(&str, &str); 30] = files![
+const FILES: [(&str, &str); 36] = files![
     "welcome",
     "presentation",
     "idea",
     "airframe",
     "numbers",
     "flight-time",
+    "test-flights",
+    "flight-log",
     "line",
     "station",
     "app",
@@ -73,6 +75,10 @@ const FILES: [(&str, &str); 30] = files![
     "play",
     "formulas",
     "formula-page",
+    "plots",
+    "statistics",
+    "chance",
+    "exact",
     "hand",
     "around"
 ];
@@ -136,13 +142,14 @@ pub fn seed_gallery(
         lines_page(&transaction, page).map_err(|error| at(&page.title, &error))?;
     }
 
-    // Then the whiteboards, the first folder's last: it shows prefabs that the others make
-    let boards = || pages.iter().filter(|page| page.kind != "variables");
+    // Then the whiteboards, in the order of the tree but the first folder's, which show prefabs the others make
+    let mut boards: Vec<_> = pages
+        .iter()
+        .filter(|page| page.kind != "variables")
+        .collect();
+    boards.sort_by_key(|page| page.first);
 
-    for page in boards()
-        .filter(|page| !page.first)
-        .chain(boards().filter(|page| page.first))
-    {
+    for page in boards {
         draw_page(&transaction, page.id, &page.given, &titles)
             .map_err(|error| at(&page.title, &error))?;
     }

@@ -276,6 +276,18 @@ fn each_axis_has_its_unit() {
     assert_eq!(all.axes[2].unit, "W");
 }
 
+// The energy of a mass m lifted by h: the m of 9.81 m/s^2 is the metre
+#[test]
+fn a_letter_named_like_a_unit_leaves_it_to_the_numbers() {
+    let all = drawn("plot3d(9.81 m/s^2 * m * h; m = 0 kg..2 kg; h = 0 m..3 m)");
+    assert_eq!(all.axes[2].unit, "J");
+    let highest = places(&all, 0)
+        .iter()
+        .map(|(at, _)| at[2])
+        .fold(0.0, f64::max);
+    assert!((highest - 9.81 * 6.0).abs() < 1e-6, "{highest}");
+}
+
 #[test]
 fn several_surfaces_share_the_box() {
     let all = drawn("plot3d(sin(x) cos(y), (x + y)/7, x = -pi..pi, y = -pi..pi)");
