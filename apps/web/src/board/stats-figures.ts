@@ -166,6 +166,11 @@ const TOOLS: Record<Tool, string> = {
   arrow: 'Elbow arrow',
   line: 'Line',
   pencil: 'Pencil',
+  table: 'Table',
+  relation: 'Relation',
+  enum: 'Enum',
+  type: 'Named type',
+  group: 'Group',
 };
 const MODES = { tiles: 'preview', squares: 'bricks' } as const;
 

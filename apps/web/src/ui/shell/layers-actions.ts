@@ -39,6 +39,7 @@ export type LayersEngine = Pick<
   | 'lockedOut'
   | 'level'
   | 'pageBounds'
+  | 'database'
 >;
 
 /**
@@ -286,6 +287,35 @@ export class LayerActions {
     }
 
     const given = name.trim();
+    const { database } = this.engine;
+    const block = database?.keyOf(key);
+
+    // A table, an enum or a named type has the name of its definition, which its columns and its
+    // relations follow (docs/specs/database-diagram.md)
+    if (
+      database &&
+      block !== undefined &&
+      (database.model.tables.has(block) || database.model.types.has(block))
+    ) {
+      if (given !== '') {
+        await database.edit((draft) => {
+          const table = draft.table(block);
+          const type = draft.typeOf(block);
+
+          if (table && table.name !== given) {
+            draft.setTable(block, { ...table, name: given });
+          } else if (type && type.name !== given) {
+            draft.setType(block, { ...type, name: given });
+          } else {
+            return false;
+          }
+
+          return true;
+        });
+      }
+
+      return;
+    }
 
     if ('shape' in fields && isFrame(fields)) {
       if (given !== fields.text) {

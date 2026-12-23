@@ -1,0 +1,198 @@
+// @vitest-environment jsdom
+// The inspector of a database page (docs/specs/database-diagram.md, item 8) over a real desk: the panels of
+// a table, a column, an enum, a named type and a relation in the place of the whiteboard's sections, each
+// text one step of the history once it is left, Escape giving back what it said.
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type { ShownInspector } from '../../src/board/inspector-state.js';
+import type { DatabaseDraft } from '../../src/database/draft.js';
+import {
+  addColumn,
+  changeValue,
+  newEnum,
+  newNamedType,
+  newTable,
+} from '../../src/database/table-edits.js';
+import { InspectorPanel } from '../../src/ui/shell/inspector-panel.js';
+import { opened } from '../database/open-desk.js';
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const ONE = { count: 1, locked: false } as unknown as ShownInspector;
+
+// A page made by a draft, one of its objects selected, and its panel
+async function shown(make: (draft: DatabaseDraft) => string | undefined, selection = ONE) {
+  const page = await opened();
+  let key: string | undefined;
+  page.desk.edit((draft) => {
+    key = make(draft);
+    return true;
+  });
+  page.selection.selectOnly(key === undefined ? [] : [key]);
+  render(
+    <InspectorPanel
+      selection={selection}
+      desk={page.desk}
+      page={undefined}
+      notebook={{ sections: [], pages: [] }}
+      onEdit={vi.fn()}
+      onMoveToPage={vi.fn()}
+      onDelete={vi.fn()}
+      onOrder={vi.fn()}
+      orderable={() => ({ front: true, forward: true, backward: true, back: true })}
+      onDone={vi.fn()}
+    />,
+  );
+  await screen.findByRole('heading', { level: 2 });
+
+  return page;
+}
+
+const write = (name: string, text: string, key = 'Enter'): void => {
+  const field = screen.getByRole<HTMLInputElement>('textbox', { name });
+  act(() => {
+    field.focus();
+  });
+  fireEvent.change(field, { target: { value: text } });
+  fireEvent.keyDown(field, { key });
+};
+const press = (role: string, name: string | RegExp): void => {
+  fireEvent.click(screen.getByRole(role, { name }));
+};
+
+const orders = (): ReturnType<typeof newTable> =>
+  addColumn(newTable('orders'), { name: 'placed_on', type: 'date' })?.table ?? newTable('orders');
+
+describe('the inspector of a database page', () => {
+  it("shows a table's own sections, each text a step once it is left", async () => {
+    const { table, history } = await shown((draft) => draft.addTable(orders(), { x: 0, y: 0 }));
+    expect(screen.getByRole('heading', { name: 'orders' })).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Fill' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Text' })).toBeNull();
+
+    const steps = history.undoCount;
+    write('What it is for', 'What was bought');
+    expect(table('orders')?.def.purpose).toBe('What was bought');
+    expect(history.undoCount).toBe(steps + 1);
+    write('Schema', 'shop', 'Escape');
+    expect(table('orders')?.def.schema).toBe('');
+    write('Schema', 'shop');
+    press('button', 'Planned');
+    press('button', 'Colour Green');
+    press('button', /^Shows/);
+    press('menuitemradio', 'Keys and links');
+    expect(table('orders')).toMatchObject({
+      color: 3,
+      def: { schema: 'shop', state: 'planned', level: 'keys' },
+    });
+  });
+
+  it('gives a table its indexes, their condition, and its rules', async () => {
+    const { table } = await shown((draft) => draft.addTable(orders(), { x: 0, y: 0 }));
+    press('button', 'Add an index');
+    press('button', 'id');
+    press('switch', 'Unique');
+    write('Rows', 'placed_on is not null');
+    expect(table('orders')?.def.indexes).toEqual([
+      { name: '', unique: true, columns: [2, 1], condition: 'placed_on is not null' },
+    ]);
+    // A rule that says nothing is not one yet
+    press('button', 'index on placed_on, id');
+    press('button', 'Add a rule');
+    expect(table('orders')?.def.rules).toEqual([]);
+    write('New rule', 'a sent order has a date');
+    press('button', 'rule a sent order has a date');
+    write('Name', 'sent');
+    expect(table('orders')?.def.rules).toEqual([
+      { name: 'sent', check: 'a sent order has a date', purpose: '' },
+    ]);
+    press('button', 'Delete rule sent');
+    expect(table('orders')?.def.rules).toEqual([]);
+  });
+
+  it('shows the column selected in its table', async () => {
+    const {
+      table,
+      desk,
+      press: hold,
+      key,
+    } = await shown((draft) => draft.addTable(orders(), { x: 0, y: 0 }));
+    expect(hold(60, 10)).toBe(false);
+    act(() => {
+      desk.open({ of: 'column', key: desk.get().target?.key ?? '', column: 2 });
+      desk.giveUp();
+    });
+    expect(screen.getByRole('heading', { name: 'placed_on' })).toBeTruthy();
+    expect(screen.getByText('Column of orders')).toBeTruthy();
+    write('Default', 'today');
+    write('Check', 'not in the future');
+    press('switch', 'May be empty');
+    press('button', /^Type/);
+    press('menuitemradio', 'timestamptz');
+    expect(table('orders')?.def.columns[1]).toMatchObject({
+      default: 'today',
+      check: 'not in the future',
+      empty: true,
+      type: 'timestamptz',
+    });
+    press('button', 'Move up (Alt+Up)');
+    expect(table('orders')?.def.columns.map(({ id }) => id)).toEqual([2, 1]);
+    act(() => {
+      key('Escape');
+    });
+    expect(screen.getByRole('heading', { name: 'orders' })).toBeTruthy();
+  });
+
+  it("keeps what an enum's value means when it is named again", async () => {
+    const { tables } = await shown((draft) =>
+      draft.addType(changeValue(newEnum('state'), 0, { name: 'open' }), { x: 0, y: 0 }),
+    );
+    press('button', 'value open');
+    write('Means', 'Nobody deals with it');
+    write('Name', 'new');
+    press('button', 'Add a value');
+    write('New value', 'closed');
+    expect([...tables.model.types.values()][0]?.def).toMatchObject({
+      values: [
+        { name: 'new', purpose: 'Nobody deals with it' },
+        { name: 'closed', purpose: '' },
+      ],
+    });
+  });
+
+  it('says what a named type is made of', async () => {
+    const { tables } = await shown((draft) => draft.addType(newNamedType('email'), { x: 0, y: 0 }));
+    press('button', /^Type/);
+    press('menuitemradio', 'varchar');
+    write('Length', '254');
+    write('Rule', 'has an @');
+    expect([...tables.model.types.values()][0]?.def).toMatchObject({
+      type: 'varchar',
+      size: '254',
+      check: 'has an @',
+    });
+  });
+
+  it('says how a relation joins two tables', async () => {
+    const { tables } = await shown((draft) => {
+      const from = draft.addTable(orders(), { x: 400, y: 0 });
+      const to = draft.addTable(newTable('customers'), { x: 0, y: 0 });
+      return draft.relate({ table: from }, { table: to });
+    });
+    const relation = () => [...tables.model.relations.values()][0]?.def;
+    expect(screen.getByRole('heading', { name: 'orders to customers' })).toBeTruthy();
+    press('button', /^On delete/);
+    press('menuitemradio', 'Empties the column');
+    expect(relation()?.onDelete).toBe('setNull');
+    // Nothing guarantees it: a deletion does nothing there
+    press('switch', 'Not enforced');
+    expect(relation()).toMatchObject({ unenforced: true, onDelete: '' });
+    fireEvent.click(screen.getAllByRole('button', { name: 'One' })[0] ?? document.body);
+    expect(relation()?.fromEnd).toBe('one');
+    press('button', /^Column of orders/);
+    press('menuitemradio', 'placed_on');
+    expect(relation()?.pairs).toEqual([[2, 1]]);
+  });
+});

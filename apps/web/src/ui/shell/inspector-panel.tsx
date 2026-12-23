@@ -5,15 +5,23 @@
 // (inspector/, docs/specs/inspector-figma.md). It is
 // loaded on first use, outside the first script (React.lazy). While icons are inserted it shows the
 // Insert mode instead (docs/specs/icon-sets.md, insert-panel.tsx), the icon library inside it.
-import type { ReactElement, ReactNode } from 'react';
+import { useEffect, useSyncExternalStore, type ReactElement, type ReactNode } from 'react';
 import type { Notebook, NotebookPage } from '../../api/notebook.js';
 import type { ShownInspector } from '../../board/inspector-state.js';
+import type { DatabaseDesk } from '../../database/editing/desk.js';
 import { Inspector, selectionHead, type InspectorActions } from '../inspector/index.js';
 import { PagePanel, type PanelFrame } from '../inspector/page.js';
 import { PrefabSection, type PrefabSectionProps } from '../inspector/prefab-section.js';
+import { loadedOnce } from '../loaded.js';
 import { InsertPanel, type InsertPanelProps } from './insert-panel.js';
 import type { PageFacts } from './page-info.js';
 import './inspector-panel.css';
+
+// A database page's panels, fetched with the first of them
+const databasePanel = loadedOnce(() =>
+  import('../inspector/database/panel.js').then((module) => module.DatabasePanel),
+);
+const nothing = (): (() => void) => () => undefined;
 
 export { selectionHead };
 export type { PanelFrame };
@@ -37,6 +45,8 @@ export type { PanelFrame };
  *   - onHide: the header's button that hides the panel pressed
  *   - prefab: the Prefab section's props (docs/specs/variables-and-prefabs.md), shown above the
  *     selection's inspector when the brick selected is a copy or an original
+ *   - desk: a database page's, whose tables, columns, enums, types and relations have their own panels
+ *     (docs/specs/database-diagram.md, item 8)
  */
 export interface InspectorPanelProps extends InspectorActions {
   selection: ShownInspector | null | undefined;
@@ -55,6 +65,7 @@ export interface InspectorPanelProps extends InspectorActions {
   onShowHidden?: () => void;
   onHide?: (() => void) | undefined;
   prefab?: PrefabSectionProps | undefined;
+  desk?: DatabaseDesk | undefined;
 }
 
 /**
@@ -81,8 +92,18 @@ export function InspectorPanel({
   onShowHidden,
   onHide,
   prefab,
+  desk,
   ...actions
 }: InspectorPanelProps): ReactElement {
+  const database = useSyncExternalStore(desk?.subscribe ?? nothing, () => desk?.get());
+
+  // There before the first table is selected
+  useEffect(() => {
+    if (desk) {
+      void databasePanel.load();
+    }
+  }, [desk]);
+
   if (insert) {
     return (
       <aside aria-label="Inspector" className="shell-inspector shell-inspector-insert">
@@ -93,7 +114,15 @@ export function InspectorPanel({
 
   return (
     <aside aria-label="Inspector" className="shell-inspector">
-      {selection ? (
+      {selection && desk && database && (database.target || database.several) ? (
+        <databasePanel.Slot
+          desk={desk}
+          state={database}
+          selection={selection}
+          actions={actions}
+          onHide={onHide}
+        />
+      ) : selection ? (
         <Inspector
           state={selection}
           onHide={onHide}

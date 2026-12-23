@@ -196,22 +196,43 @@ Answered on 2026-12-23 by the approval: the recommended answers are kept.
   `customer_id`); onto a key of several columns, one for each, a column of the same name and type being taken first.
 - **The first script** had to give 1.4 KB back: Play's bar and the rulers are now fetched when first used.
 
+### DB3: everything edited, by the hand and the keyboard
+
+All of it goes through `DatabaseDesk` (`database/editing/desk.ts`): the engine offers it each press, move, key and double
+click first, and goes on with its own when it answers false. What it decides is pure and tested without a board: where a
+text is and which comes next (`fields.ts`), the types offered (`types-offered.ts`), where a drag leads (`gestures.ts`).
+What it shows is HTML over the canvas (`ui/database/database-layer.tsx`), in the boxes the text is drawn in
+(`database-layout`), so a field is on its text at any zoom. The inspector's panels are in `ui/inspector/database/`.
+
+- **Tools:** T, R, E, Y (named type) and G; the Text tool's key is X on this page. A click places the block, or Enter does
+  in the nearest free place, so a table is made without the mouse. The block and the name it is given are one step.
+- **Columns:** a first click selects the table, a second the row under it; Escape goes back up. In a field, Enter goes to
+  the next column, and makes one after the last: name and type are one step, and an empty name ends the writing. A type
+  typed `varchar(80)` has its length kept apart, as an agent's is.
+- **Relations:** the foreign key is put where it has to be, whichever end the drag began at: dragged from a table's key
+  onto a table, the column is made in the table it is dropped on. Dropped on a row whose type could not be joined, the
+  table is what is meant. The column to come shows before the release.
+- **Moving a row:** by its grip, or by the row itself once it is selected; any other drag moves the table.
+- **Inspector:** a column has its own panel, without the board's order and lock. A rule, or an enum's value, is made once
+  it says something. A group still has a frame's panel (DB4).
+- **Layers:** a rename goes to the definition; an empty name is refused.
+
 ### For DB2 and DB3
 
 Everything of the page is in `apps/web/src/database/`, fetched in one piece (`databaseCode`, board/plot-code.ts). The
 engine holds one `BoardDatabase`, given as `engine.database`, undefined until the code is there.
 
-| Module                                       | What it gives                                                                                                                                                                              | Whose                                   |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------- |
-| `@applied/contracts/database`                | `TableDef`, `ColumnDef`, `IndexDef`, `RuleDef`, `EnumDef`, `NamedTypeDef`, `GroupDef`, `RelationDef`, `readDefinition`, `writeDefinition`, `fullName`, `namedAt`, `drawnPair`, `holdsOnce` | settled, both read                      |
-| `@applied/contracts/database-layout`         | `tableLayout`, `typeLayout`, `typeRows`, `partAt`, `relationEnds`, `typeLabel`, `schemaLabel`                                                                                              | settled, both read                      |
-| `block-picture.ts`                           | `BlockLayer`: `begin()`, `show(block, origin, level, linked)`, `end()`, `layer`. **Temporary: DB2 replaces this file, and keeps this face**                                                | DB2                                     |
-| `blocks.ts`                                  | `eachBlock`: the blocks in view, live and baked                                                                                                                                            | DB2                                     |
-| `relations.ts`                               | `relationLook` (dashes, dots, heads), `relationArrow` (its ends)                                                                                                                           | DB2                                     |
-| `table-edits.ts`                             | pure edits of one definition: `newTable`, `newEnum`, `newNamedType`, `addColumn`, `changeColumn`, `moveColumn`, `deleteColumn`, `setIndex`, `setRule`, `setValues`, `freeName`             | DB3                                     |
-| `draft.ts`                                   | `DatabaseDraft`: `addTable`, `addType`, `setTable`, `setType`, `setGroup`, `place`, `remove`, `relate`, `setRelation`, `unrelate`, `settle`                                                | DB3                                     |
-| `board-database.ts`                          | `BoardDatabase`: `model`, `onChange`, `edit`, `land`, `readMarks`, `keyOf`                                                                                                                 | neither alone: agree before changing it |
-| `model.ts`, `database-store.ts`, `copies.ts` | the page's model, how it follows the board, copies                                                                                                                                         | neither needs to change them            |
+| Module                                       | What it gives                                                                                                                                                                                              | Whose                                   |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
+| `@applied/contracts/database`                | `TableDef`, `ColumnDef`, `IndexDef`, `RuleDef`, `EnumDef`, `NamedTypeDef`, `GroupDef`, `RelationDef`, `readDefinition`, `writeDefinition`, `fullName`, `namedAt`, `drawnPair`, `holdsOnce`                 | settled, both read                      |
+| `@applied/contracts/database-layout`         | `tableLayout`, `typeLayout`, `typeRows`, `partAt`, `relationEnds`, `typeLabel`, `schemaLabel`                                                                                                              | settled, both read                      |
+| `block-picture.ts`                           | `BlockLayer`: `begin()`, `show(block, origin, level, linked)`, `end()`, `layer`. **Temporary: DB2 replaces this file, and keeps this face**                                                                | DB2                                     |
+| `blocks.ts`                                  | `eachBlock`: the blocks in view, live and baked                                                                                                                                                            | DB2                                     |
+| `relations.ts`                               | `relationLook` (dashes, dots, heads), `relationArrow` (its ends)                                                                                                                                           | DB2                                     |
+| `table-edits.ts`                             | pure edits of one definition: `newTable`, `newEnum`, `newNamedType`, `addColumn`, `changeColumn`, `moveColumn`, `deleteColumn`, `setIndex`, `setRule`, `setValues`, `changeValue`, `moveValue`, `freeName` | DB3                                     |
+| `draft.ts`                                   | `DatabaseDraft`: `addTable`, `addType`, `setTable`, `setType`, `setGroup`, `place`, `remove`, `relate`, `setRelation`, `unrelate`, `settle`                                                                | DB3                                     |
+| `board-database.ts`                          | `BoardDatabase`: `model`, `onChange`, `edit`, `land`, `readMarks`, `keyOf`                                                                                                                                 | neither alone: agree before changing it |
+| `model.ts`, `database-store.ts`, `copies.ts` | the page's model, how it follows the board, copies                                                                                                                                                         | neither needs to change them            |
 
 - **DB2** adds the pointer's part (`partAt` on the block under it) and what is lit up in files of its own
   (`hover.ts`, for one), and is the only one to touch `board-renderer.ts`. **DB3** adds the fields, the type list and the
@@ -237,9 +258,9 @@ Traps met:
   older than an undone deletion of the same block can no longer be undone (true of every brick, before this).
 - A plain move of a table keeps the side its relations leave by; `draft.settle(key)` chooses again.
 - The selection still offers the resize and turn handles on a table, and the inspector the whiteboard's sections (Fill,
-  Text); the server refuses an angle. DB2 takes the handles away, DB3 the sections.
-- The Layers panel's rename is refused for a table, whose name is in its definition: DB3 or DB4 sends it to the draft.
-- The dock still has the shapes on a database page (DB3).
+  Text); the server refuses an angle. DB2 takes the handles away (DB3 took the sections).
+- A definition is stored without what is as in a new one: one that says more is refused by the server (`not a
+definition`). Write it with `writeDefinition`.
 - The Layers panel shows a table's name without its schema: `auth.session` and `admin.session` both read "session" (DB4).
 - React spaces out what `React.lazy` reveals: one more lazy piece shown with the board held back the inspector, moved
   the board's middle under the hand, and failed tests that have nothing to do with it. Fetch what comes with the board

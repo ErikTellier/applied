@@ -36,6 +36,33 @@ describe('Dock', () => {
     expect(onTool.mock.calls).toEqual([['pencil'], ['ellipse']]);
   });
 
+  it("has a database page's tools in the place of the shapes, icons alone", async () => {
+    const onTool = vi.fn();
+    render(
+      <Dock
+        tool="table"
+        database
+        shape="rectangle"
+        onTool={onTool}
+        onImage={vi.fn()}
+        onIcons={vi.fn()}
+      />,
+    );
+
+    const table = await screen.findByRole('button', { name: 'Table (T)' });
+    expect(table.getAttribute('aria-pressed')).toBe('true');
+    expect(table.textContent).toBe('');
+    expect(screen.queryByRole('button', { name: /^(Shapes|Arrow|Frame)/ })).toBeNull();
+
+    for (const name of ['Relation (R)', 'Enum (E)', 'Named type (Y)', 'Group (G)', 'Text (X)']) {
+      expect(screen.getByRole('button', { name }).title).toBe(name);
+      fireEvent.click(screen.getByRole('button', { name }));
+    }
+
+    expect(onTool.mock.calls.flat()).toEqual(['relation', 'enum', 'type', 'group', 'text']);
+    expect(screen.getByRole('button', { name: 'Note (N)' })).toBeTruthy();
+  });
+
   it("takes the Rectangle's tool for an outline", () => {
     const onTool = vi.fn();
     render(

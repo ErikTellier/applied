@@ -120,6 +120,11 @@ const ContextMenu = lazy(() =>
 const playBar = loadedOnce(() =>
   import('../ui/shell/play-bar.js').then((module) => module.PlayBar),
 );
+// What is written and dragged on a database page (docs/specs/database-diagram.md, items 5 to 11), over its
+// board; not by React.lazy either, for the same reason
+const databaseLayer = loadedOnce(() =>
+  import('../ui/database/database-layer.js').then((module) => module.DatabaseLayer),
+);
 // Where the inspector's being shown is remembered
 const INSPECTOR_KEY = 'applied.inspector';
 
@@ -521,6 +526,8 @@ function Shell({
   const page = shell?.notebook.pages.find((candidate) => candidate.id === shell.page);
   // A variables page covers the board's area with its lines, its inspector in the inspector's place
   const variablesPage = page?.kind === 'variables';
+  // A database page: a board whose shapes give way to tables (docs/specs/database-diagram.md)
+  const database = page?.kind === 'database';
   const projectKey = shell?.title ?? '';
   // The variables page last used (docs/specs/variables-pages.md, items 15 and 16)
   const lastVariables = shell
@@ -1214,6 +1221,7 @@ function Shell({
                 pages={shell?.notebook.pages}
               />
             )}
+            {database && shell?.desk && !hidden && <databaseLayer.Slot desk={shell.desk} />}
             {engine && shell && (
               <ZoomMenu
                 zoom={shell.zoom}
@@ -1254,8 +1262,9 @@ function Shell({
             )}
             {shell?.empty && !hidden && !variablesPage && (
               <p className="empty-hint">
-                An empty whiteboard. Draw with the tools below, paste an image or a text, or press +
-                to insert a picture, an icon or a page card.
+                {database
+                  ? 'An empty database. Press T for a table, then write: Enter gives the next column. Drag from a column to another table to relate them.'
+                  : 'An empty whiteboard. Draw with the tools below, paste an image or a text, or press + to insert a picture, an icon or a page card.'}
               </p>
             )}
             {engine && shell && !hidden && !variablesPage && (
@@ -1270,6 +1279,7 @@ function Shell({
                 </PageDesignContext>
                 <Dock
                   tool={shell.tool}
+                  database={database}
                   shape={(toolSettings ?? engine.toolSettings.get()).shapes.shape}
                   onTool={chooseTool}
                   onImage={() => {
@@ -1407,6 +1417,7 @@ function Shell({
                     engine.focus();
                   }}
                   selection={inspector}
+                  desk={database ? shell.desk : undefined}
                   selectionColours={<ColoursSection selection />}
                   formula={
                     // Waited for alone: the inspector stays, and the board beside it with it

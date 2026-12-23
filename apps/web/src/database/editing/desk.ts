@@ -1,0 +1,1181 @@
+// The hand on a database page (docs/specs/database-diagram.md, items 4 to 7 and 11): which column is
+// selected, which text is being written, what a drag is about to make, and what the keys do then. The
+// board's engine offers it each press, move, key and double click first, and goes on with its own when
+// it answers false: a table is still dragged, copied and deleted whole by the board's selection. What it
+// shows is drawn by layer.tsx, what it changes goes through the database's edits, one step of the
+// history each; where things are and what a drag comes to are pure (fields.ts, gestures.ts).
+import type { RelationDef, TableDef, TypeDef } from '@applied/contracts/database';
+import { HEADER, partAt, type TablePart } from '@applied/contracts/database-layout';
+import { isArrowKey } from '../../board/arrows.js';
+import type { KeyInput } from '../../board/board-controls.js';
+import type { BoardEditor } from '../../board/board-editor.js';
+import { boardToScreen, type Point, type View, type Viewport } from '../../board/camera.js';
+import { DRAG_THRESHOLD_PX, type PointerInput, type Selection } from '../../board/selection.js';
+import type { ShellStore, Tool } from '../../board/shell-store.js';
+import type { BoardDatabase } from '../board-database.js';
+import type { DatabaseDraft, Joined } from '../draft.js';
+import {
+  layoutOf,
+  linkedColumns,
+  sizeOf,
+  type DatabaseModel,
+  type TableBlock,
+  type TypeBlock,
+} from '../model.js';
+import {
+  addColumn,
+  changeColumn,
+  changeValue,
+  deleteColumn,
+  freeName,
+  moveColumn,
+  newEnum,
+  newNamedType,
+  newTable,
+} from '../table-edits.js';
+import { faceOf, fieldAfter, fieldAt, type Face, type Field, type Way } from './fields.js';
+import { freePlace, joiningOf, landingOf, type Joining, type Landing } from './gestures.js';
+import { splitType } from './types-offered.js';
+
+/** What the desk needs of the board: the page's tables, the objects and what is selected of them, the
+ * shell's tool, the history's step, the view, what is seen on top at a point, the keyboard given back,
+ * a frame asked for and a word said. */
+export interface DeskHost {
+  tables: BoardDatabase;
+  editor: Pick<BoardEditor, 'keyNow' | 'arrowRoute'>;
+  selection: Pick<Selection, 'alone' | 'selected' | 'selectOnly' | 'busy' | 'editing' | 'isLocked'>;
+  shell: Pick<ShellStore, 'get' | 'subscribe'>;
+  history: { begin: () => void; end: () => void };
+  view: () => View;
+  viewport: () => Viewport;
+  setView: (view: View) => void;
+  setTool: (tool: Tool) => void;
+  brickAt: (x: number, y: number) => string | undefined;
+  onObjects: (listener: () => void) => () => void;
+  focus: () => void;
+  notice: (message: string) => void;
+}
+
+/** What is selected alone, when it is of the database. */
+export interface Target {
+  kind: 'table' | 'type' | 'relation';
+  key: string;
+}
+
+/** What a drag shows: a column following the pointer (`y` from its block's top) and where it lands; or
+ * a relation from an edge, `at` the pointer, with the table it is on and what a release makes. */
+export type Drag =
+  | { kind: 'column'; table: string; column: number; x: number; y: number; landing: Landing }
+  | {
+      kind: 'relation';
+      from: Joined;
+      side: 'left' | 'right';
+      at: Point;
+      over: string | undefined;
+      joining: Joining | undefined;
+    };
+
+/** What the desk shows: the page's database, what is selected, the column selected of a table, the text
+ * open, the column being added as typed so far, and the drag under way. `several` when more than one
+ * object is selected and one of them at least is the database's. */
+export interface DeskState {
+  model: DatabaseModel;
+  target?: Target | undefined;
+  several: boolean;
+  column?: number | undefined;
+  field?: Field | undefined;
+  row: { name: string; type: string };
+  drag?: Drag | undefined;
+}
+
+type Press =
+  | { kind: 'place'; screen: Point }
+  | { kind: 'add'; table: string; screen: Point }
+  | { kind: 'column'; table: string; column: number; screen: Point; moved: boolean }
+  | {
+      kind: 'relation';
+      from: Joined;
+      side: 'left' | 'right';
+      screen: Point;
+      moved: boolean;
+      tool: boolean;
+    }
+  | { kind: 'nothing' };
+
+// The part of a table under the pointer, the grip that moves a row beside its left side included
+type Part = TablePart | { part: 'grip'; column: number };
+
+const NO_ROW = { name: '', type: '' };
+
+// The grip of a row, before its left handle (6 units past the side), and how far past its sides a table
+// pointed at stays so: up to its grip and its handles
+const GRIP_FROM = -20;
+const GRIP_TO = -6;
+const MARGIN = 20;
+// Under this zoom the handles would leave nothing of a row to press
+const HANDLES_MIN_SCALE = 0.35;
+// How near an end of a relation is the board's grip that would pull it off its column
+const END_PX = 14;
+// What is kept clear around a text being written: the window's sides, and the dock at its foot
+const EDGE_PX = 24;
+const DOCK_PX = 96;
+
+const PLACED: ReadonlySet<Tool> = new Set<Tool>(['table', 'enum', 'type']);
+const OWN_TOOLS: ReadonlySet<Tool> = new Set<Tool>([...PLACED, 'relation', 'group']);
+
+/**
+ * DatabaseDesk
+ *
+ * Usage:  made once by the engine with the page's tables; press(), move(), release(), doubleClick() and
+ *         key() answer whether they took what the board was about to do; `get` and `subscribe` fit
+ *         useSyncExternalStore; edit() and the setters are the inspector's.
+ */
+export class DatabaseDesk {
+  /** The pointer's look over a part of a table, undefined where the board says it. */
+  cursor: string | undefined;
+  private state: DeskState;
+  private readonly listeners = new Set<() => void>();
+  private readonly stops: (() => void)[];
+  private held: Press | undefined;
+  // The row pressed while the board's selection has the gesture: selected at the release, if its table
+  // was selected already
+  private pressed: { column: number | undefined; screen: Point } | undefined;
+  // The table under the pointer, whose handles are there to be met
+  private pointed: string | undefined;
+  // The block just made, whose name written is of the same step of the history
+  private naming: string | undefined;
+  private page: number;
+
+  constructor(private readonly host: DeskHost) {
+    this.state = { model: host.tables.model, several: false, row: NO_ROW };
+    this.page = host.shell.get().page;
+    const sync = (): void => {
+      this.sync();
+    };
+    this.stops = [
+      host.tables.onChange(sync),
+      host.onObjects(sync),
+      host.shell.subscribe(() => {
+        this.shellChanged();
+      }),
+    ];
+    this.shellChanged();
+  }
+
+  readonly get = (): DeskState => this.state;
+
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  /** The board's view, for what is drawn over it. */
+  get view(): View {
+    return this.host.view();
+  }
+
+  get viewport(): Viewport {
+    return this.host.viewport();
+  }
+
+  destroy(): void {
+    this.close();
+    this.stops.forEach((stop) => {
+      stop();
+    });
+    this.listeners.clear();
+  }
+
+  // ---- What is where
+
+  /** A table's or a type's block as it is now, by any key it had. */
+  block(key: string): TableBlock | TypeBlock | undefined {
+    const now = this.host.tables.keyOf(key);
+    const { tables, types } = this.state.model;
+    return tables.get(now) ?? types.get(now);
+  }
+
+  /** The columns of a table a relation joins. */
+  linked(key: string): ReadonlySet<number> | undefined {
+    return linkedColumns(this.state.model.relations.values()).get(this.host.tables.keyOf(key));
+  }
+
+  /** Where a text is on its block and what it says; undefined for one not shown. */
+  face(field: Field): Face | undefined {
+    const block = this.block(field.key);
+    const { model, row } = this.state;
+    return block && faceOf(field, block.def, model.level, this.linked(field.key), row);
+  }
+
+  // The part of a table at a point: of the one on top there, or, past its sides, of the one pointed at
+  private partUnder({ x, y }: Point, scale: number): { block: TableBlock; part: Part } | undefined {
+    const { tables } = this.state.model;
+
+    // Another kind of page, once the code is there: nothing is asked at each move of the pointer
+    if (tables.size === 0) {
+      this.pointed = undefined;
+      return undefined;
+    }
+
+    const hit = this.host.brickAt(x, y);
+    const over = hit === undefined ? this.pointed : this.host.tables.keyOf(hit);
+    const block = over === undefined ? undefined : tables.get(this.host.tables.keyOf(over));
+    const near =
+      block !== undefined &&
+      x >= block.x - MARGIN &&
+      x <= block.x + block.width + MARGIN &&
+      y >= block.y - MARGIN &&
+      y <= block.y + block.height + MARGIN;
+    this.pointed = near ? block.key : undefined;
+
+    if (!near) {
+      return undefined;
+    }
+
+    const layout = layoutOf(block.def, this.state.model.level, this.linked(block.key));
+    const [dx, dy] = [x - block.x, y - block.y];
+    const handles = scale >= HANDLES_MIN_SCALE;
+    const part = partAt(layout, dx, dy, handles);
+
+    if (part) {
+      return { block, part };
+    }
+
+    const row =
+      handles && dx >= GRIP_FROM && dx < GRIP_TO
+        ? layout.rows.find(({ box }) => dy >= box.y && dy < box.y + box.height)
+        : undefined;
+    return row && { block, part: { part: 'grip', column: row.column } };
+  }
+
+  // ---- The pointer
+
+  /** The left button pressed; whether the desk takes it. */
+  press(input: PointerInput): boolean {
+    const { tool } = this.host.shell.get();
+    this.held = undefined;
+    this.pressed = undefined;
+
+    if (PLACED.has(tool)) {
+      this.held = { kind: 'place', screen: input.screen };
+      return true;
+    }
+
+    if (tool !== 'select' && tool !== 'relation') {
+      return false;
+    }
+
+    const on = this.partUnder(input.board, input.scale);
+
+    if (tool === 'relation') {
+      this.held = on
+        ? {
+            kind: 'relation',
+            from: joinedAt(on.block.key, on.part),
+            side: input.board.x < on.block.x + on.block.width / 2 ? 'left' : 'right',
+            screen: input.screen,
+            moved: false,
+            tool: true,
+          }
+        : { kind: 'nothing' };
+      return true;
+    }
+
+    if (!on) {
+      return this.onEnd(input);
+    }
+
+    if (
+      input.shift ||
+      input.ctrl === true ||
+      this.host.selection.isLocked(this.nameOf(on.block.key))
+    ) {
+      return false;
+    }
+
+    const { part, block } = on;
+    const { screen } = input;
+    const table = block.key;
+    const column = 'column' in part ? (part.column ?? undefined) : undefined;
+
+    if (part.part === 'handle') {
+      this.held = {
+        kind: 'relation',
+        from: { table, column },
+        side: part.side,
+        screen,
+        moved: false,
+        tool: false,
+      };
+      return true;
+    }
+
+    if (part.part === 'add') {
+      this.held = { kind: 'add', table, screen };
+      return true;
+    }
+
+    const selected =
+      this.state.target?.kind === 'table' && this.isKey(this.state.target.key, table);
+
+    // The row selected moves; any other row moves its table, as any press on a brick does
+    if (
+      column !== undefined &&
+      (part.part === 'grip' || (selected && this.state.column === column))
+    ) {
+      this.held = { kind: 'column', table, column, screen, moved: false };
+      return true;
+    }
+
+    this.pressed = selected ? { column, screen } : undefined;
+    return false;
+  }
+
+  /** The pointer moved; whether the desk follows it. */
+  move(input: PointerInput): boolean {
+    const { held } = this;
+    const { x, y } = input.board;
+
+    if (held?.kind === 'place' || held?.kind === 'add' || held?.kind === 'nothing') {
+      return true;
+    }
+
+    if (held) {
+      held.moved ||= beyond(held.screen, input.screen);
+      const block = this.block(held.kind === 'column' ? held.table : held.from.table);
+
+      if (!held.moved || block?.def.kind !== 'table') {
+        return true;
+      }
+
+      if (held.kind === 'column') {
+        const layout = layoutOf(block.def, this.state.model.level, this.linked(block.key));
+        const { table, column } = held;
+        const landing = landingOf(block.def, layout, column, y - block.y);
+        this.cursor = 'grabbing';
+        this.set({
+          drag: { kind: 'column', table, column, x: x - block.x, y: y - block.y, landing },
+        });
+        return true;
+      }
+
+      const hit = this.host.brickAt(x, y);
+      const over = hit === undefined ? undefined : this.host.tables.keyOf(hit);
+      const target = over === undefined ? undefined : this.state.model.tables.get(over);
+      const on = target && { block: target, part: this.partIn(target, input.board) };
+      const from = { ...held.from, table: block.key };
+      this.cursor = 'crosshair';
+      this.set({
+        drag: {
+          kind: 'relation',
+          from,
+          side: held.side,
+          at: { x, y },
+          over: target?.key,
+          joining: on && joiningOf(this.state.model, from, joinedAt(on.block.key, on.part)),
+        },
+      });
+      return true;
+    }
+
+    this.cursor = undefined;
+    const { tool } = this.host.shell.get();
+
+    if (tool !== 'select' || this.host.selection.busy) {
+      return false;
+    }
+
+    const on = this.partUnder(input.board, input.scale);
+    const locked = on && this.host.selection.isLocked(this.nameOf(on.block.key));
+    this.cursor =
+      on && !locked
+        ? on.part.part === 'handle'
+          ? 'crosshair'
+          : on.part.part === 'grip'
+            ? 'grab'
+            : on.part.part === 'add'
+              ? 'pointer'
+              : undefined
+        : undefined;
+
+    // The table stays the one pointed at while the pointer is on what stands past its sides
+    return this.cursor !== undefined;
+  }
+
+  /** The left button let go; whether the desk had it. */
+  release(input: PointerInput): boolean {
+    const { held, pressed } = this;
+    this.held = undefined;
+    this.pressed = undefined;
+
+    if (!held) {
+      if (pressed && !beyond(pressed.screen, input.screen)) {
+        this.set({ column: pressed.column });
+      }
+
+      return false;
+    }
+
+    const { drag } = this.state;
+    this.cursor = undefined;
+    this.set({ drag: undefined });
+
+    switch (held.kind) {
+      case 'place':
+        this.place(input.board);
+        break;
+      case 'add':
+        this.select(held.table);
+        this.open({ of: 'column', key: held.table, column: null });
+        break;
+      case 'column':
+        if (drag?.kind === 'column') {
+          this.setTable(held.table, (def) => moveColumn(def, held.column, drag.landing.to));
+        }
+
+        this.select(held.table);
+        this.set({ column: held.column });
+        break;
+      case 'relation':
+        this.drop(held, drag);
+        break;
+      case 'nothing':
+        break;
+    }
+
+    return true;
+  }
+
+  // A relation let go: made, and selected for the inspector to say more of it
+  private drop(held: Extract<Press, { kind: 'relation' }>, drag: Drag | undefined): void {
+    if (drag?.kind !== 'relation') {
+      // A click on a handle is a click on its row
+      if (!held.tool) {
+        this.select(held.from.table);
+        this.set({ column: held.from.column });
+      }
+
+      return;
+    }
+
+    if (held.tool) {
+      this.host.setTool('select');
+    }
+
+    const { joining, over } = drag;
+
+    if (!joining) {
+      const target = over === undefined ? undefined : this.state.model.tables.get(over)?.def;
+
+      if (target && over !== held.from.table && !target.columns.some(({ key }) => key)) {
+        this.host.notice(`${target.name} has no primary key for a relation to go to.`);
+      }
+
+      return;
+    }
+
+    let made: string | undefined;
+    this.edit(
+      (draft) => {
+        made = draft.relate(joining.from, joining.to);
+        return made !== undefined;
+      },
+      () => {
+        if (made !== undefined) {
+          this.select(made);
+        }
+      },
+    );
+  }
+
+  /** A double click: the text under it opened; whether there was a block of the database there. */
+  doubleClick(input: PointerInput): boolean {
+    if (this.host.shell.get().tool !== 'select') {
+      return false;
+    }
+
+    const { x, y } = input.board;
+    const hit = this.host.brickAt(x, y);
+    const block = hit === undefined ? undefined : this.block(hit);
+
+    if (!block) {
+      // A relation's line says nothing of its own: no label opens on it
+      return this.state.target?.kind === 'relation' && hit === undefined;
+    }
+
+    if (this.host.selection.isLocked(this.nameOf(block.key))) {
+      return true;
+    }
+
+    const { level } = this.state.model;
+    const field = fieldAt(
+      block.key,
+      block.def,
+      level,
+      this.linked(block.key),
+      x - block.x,
+      y - block.y,
+    );
+
+    if (field) {
+      this.select(block.key);
+      this.open(field);
+    }
+
+    return true;
+  }
+
+  /** The pointer left the board. */
+  leave(): void {
+    if (!this.held) {
+      this.pointed = undefined;
+      this.cursor = undefined;
+    }
+  }
+
+  // ---- The keys
+
+  /** A key pressed on the board; whether the desk takes it. */
+  key(pressed: KeyInput): boolean {
+    const { tool } = this.host.shell.get();
+
+    if (pressed.key === 'Escape' && this.held) {
+      this.held = { kind: 'nothing' };
+      this.set({ drag: undefined });
+      return true;
+    }
+
+    if (pressed.ctrl || this.held) {
+      return false;
+    }
+
+    if (pressed.key === 'Enter' && PLACED.has(tool)) {
+      this.place();
+      return true;
+    }
+
+    const { target, column } = this.state;
+    const { selection } = this.host;
+
+    if (tool !== 'select' || !target || selection.busy || selection.editing !== undefined) {
+      return false;
+    }
+
+    if (target.kind === 'relation') {
+      return pressed.key === 'Enter' && !pressed.shift;
+    }
+
+    const block = this.block(target.key);
+
+    if (!block || selection.isLocked(this.nameOf(block.key))) {
+      return false;
+    }
+
+    if ((pressed.key === 'Enter' && !pressed.shift) || pressed.key === 'F2') {
+      this.open(
+        column === undefined
+          ? { of: 'name', key: target.key }
+          : { of: 'column', key: target.key, column },
+      );
+      return true;
+    }
+
+    return column !== undefined && block.def.kind === 'table'
+      ? this.columnKey(pressed, target.key, block.def, column)
+      : false;
+  }
+
+  // A key on the column selected
+  private columnKey(pressed: KeyInput, table: string, def: TableDef, column: number): boolean {
+    const one = def.columns.find(({ id }) => id === column);
+
+    if (!one) {
+      return false;
+    }
+
+    const change = (fields: Parameters<typeof changeColumn>[2]): true => {
+      this.setTable(table, (now) => changeColumn(now, column, fields));
+      return true;
+    };
+    const step = pressed.key === 'ArrowUp' ? -1 : pressed.key === 'ArrowDown' ? 1 : 0;
+
+    if (step !== 0) {
+      const rows = this.rowsOf(table, def);
+      const next = rows[rows.indexOf(column) + step];
+
+      if (next === undefined) {
+        return true;
+      }
+
+      if (pressed.alt === true) {
+        // Past the next row shown, those hidden between them left where they are
+        const to = def.columns.findIndex(({ id }) => id === next);
+        this.setTable(table, (now) => moveColumn(now, column, to));
+      } else {
+        this.set({ column: next });
+        this.see({ of: 'column', key: table, column: next });
+      }
+
+      return true;
+    }
+
+    switch (pressed.key) {
+      case 'Escape':
+        this.set({ column: undefined });
+        return true;
+      case 'Tab':
+        this.open({ of: pressed.shift ? 'column' : 'type', key: table, column });
+        return true;
+      case 'Delete':
+      case 'Backspace':
+        this.deleteColumn(table, column);
+        return true;
+      case 'ArrowLeft':
+      case 'ArrowRight':
+        // They would move the table from under the column
+        return true;
+    }
+
+    if (pressed.shift || pressed.alt === true) {
+      return false;
+    }
+
+    switch (pressed.key.toLowerCase()) {
+      case 'k':
+        return change({ key: !one.key });
+      case 'n':
+        return change({ empty: !one.empty });
+      case 'u':
+        return change({ unique: !one.unique });
+      default:
+        return false;
+    }
+  }
+
+  private rowsOf(key: string, def: TableDef): number[] {
+    return layoutOf(def, this.state.model.level, this.linked(key)).rows.map(({ column }) => column);
+  }
+
+  // ---- The texts
+
+  /** A text opened where it is; the one open before is left as it is written. */
+  open(field: Field): void {
+    this.set({ field, row: NO_ROW, column: columnOf(field) });
+    this.see(field);
+  }
+
+  /**
+   * write
+   *
+   * Args:    field: the one left, as `get().field` gave it; text: what it says; way: where to go next,
+   *          nowhere when the keyboard went elsewhere
+   * Purpose: what was written is kept, one step of the history (a column added is one with its type), and
+   *          the next text opens. A name left empty is not one: what was there stays
+   */
+  write(field: Field, text: string, way?: Way): void {
+    // Already left: the browser tells of it once more as the field goes
+    if (this.state.field !== field) {
+      return;
+    }
+
+    const block = this.block(field.key);
+
+    if (!block) {
+      this.close();
+      return;
+    }
+
+    if ('column' in field && field.column === null) {
+      this.writeRow(field, text, way);
+      return;
+    }
+
+    this.keep(field, text);
+    const made = this.naming !== undefined;
+    this.endNaming();
+    this.go(field, way, made);
+  }
+
+  /** The text open given up: nothing changes, its column stays selected. */
+  giveUp(): void {
+    const { field } = this.state;
+
+    if (field) {
+      this.close(columnOf(field) ?? undefined);
+      this.host.focus();
+    }
+  }
+
+  // The column being added: its name then its type, written once whole
+  private writeRow(field: Field & { of: 'column' | 'type' }, text: string, way?: Way): void {
+    const row = { ...this.state.row, [field.of === 'column' ? 'name' : 'type']: text.trim() };
+    const other = field.of === 'column' ? 'type' : 'column';
+
+    // From one to the other, nothing is written yet
+    if ((way === 'tab' && field.of === 'column' && row.name !== '') || way === 'back') {
+      if (field.of === 'type' || row.name !== '') {
+        this.set({ row, field: { of: other, key: field.key, column: null } });
+        return;
+      }
+    }
+
+    if (row.name === '') {
+      const block = this.block(field.key);
+      const last =
+        block?.def.kind === 'table' ? this.rowsOf(field.key, block.def).at(-1) : undefined;
+      // An arrow or Shift+Tab goes back among those there are; else the writing ends here
+      if ((way === 'up' || way === 'back') && last !== undefined) {
+        this.open({ of: way === 'back' ? 'type' : 'column', key: field.key, column: last });
+      } else {
+        this.close(way === undefined ? undefined : last);
+
+        if (way !== undefined) {
+          this.host.focus();
+        }
+      }
+
+      return;
+    }
+
+    let made: number | undefined;
+    this.setTable(field.key, (def) => {
+      const added = addColumn(def, { name: row.name, ...splitType(row.type) });
+      made = added?.column;
+      return added?.table ?? def;
+    });
+
+    if (way === 'enter' || way === 'tab') {
+      this.open({ of: 'column', key: field.key, column: null });
+    } else {
+      this.close(way === undefined ? undefined : made);
+
+      if (way !== undefined) {
+        this.host.focus();
+      }
+    }
+  }
+
+  // What a text says from now on, when it changed and may be so
+  private keep(field: Field, text: string): void {
+    const said = text.trim();
+
+    if (this.face(field)?.text === text) {
+      return;
+    }
+
+    switch (field.of) {
+      case 'name':
+        this.rename(field.key, said);
+        break;
+      case 'schema':
+        this.setNamed(field.key, { schema: said });
+        break;
+      case 'purpose':
+        this.setNamed(field.key, { purpose: said });
+        break;
+      case 'column':
+      case 'type': {
+        const { column } = field;
+
+        if (column !== null && (said !== '' || field.of === 'type')) {
+          this.setTable(field.key, (def) =>
+            changeColumn(def, column, field.of === 'type' ? splitType(said) : { name: said }),
+          );
+        }
+
+        break;
+      }
+      case 'value':
+        this.setType(field.key, (def) =>
+          def.kind === 'enum' ? changeValue(def, field.at, { name: said }) : def,
+        );
+        break;
+      case 'base':
+      case 'check':
+        this.setType(field.key, (def) =>
+          def.kind === 'type'
+            ? { ...def, ...(field.of === 'base' ? splitType(said) : { check: said }) }
+            : def,
+        );
+        break;
+    }
+  }
+
+  // On to the next text, or the keyboard back to the board
+  private go(field: Field, way: Way | undefined, made: boolean): void {
+    const block = this.block(field.key);
+    const next =
+      way && block
+        ? fieldAfter(
+            field,
+            way,
+            block.def,
+            block.def.kind === 'table'
+              ? layoutOf(block.def, this.state.model.level, this.linked(field.key))
+              : undefined,
+            made,
+          )
+        : undefined;
+
+    // An empty value at the end of an enum ends the writing
+    const ended =
+      field.of === 'value' &&
+      next?.of === 'value' &&
+      block?.def.kind === 'enum' &&
+      next.at > block.def.values.length;
+
+    if (next && !ended) {
+      this.open(next);
+      return;
+    }
+
+    this.close(way === undefined ? undefined : (columnOf(field) ?? undefined));
+
+    if (way !== undefined) {
+      this.host.focus();
+    }
+  }
+
+  private close(column?: number): void {
+    this.endNaming();
+    this.set({ field: undefined, row: NO_ROW, column });
+  }
+
+  private endNaming(): void {
+    if (this.naming !== undefined) {
+      this.naming = undefined;
+      this.host.history.end();
+    }
+  }
+
+  // The view moved by what is missing for a text to be seen whole, its zoom kept
+  private see(field: Field): void {
+    const block = this.block(field.key);
+    const face = this.face(field);
+
+    if (!block || !face) {
+      return;
+    }
+
+    const [view, viewport] = [this.host.view(), this.host.viewport()];
+    const corner = boardToScreen(view, viewport, {
+      x: block.x + face.box.x,
+      y: block.y + face.box.y,
+    });
+    const missing = (from: number, size: number, room: number, foot: number): number =>
+      Math.min(from - EDGE_PX, Math.max(from + size * view.scale + foot - room, 0)) / view.scale;
+    const dx = missing(corner.x, face.box.width, viewport.width, EDGE_PX);
+    const dy = missing(corner.y, face.box.height, viewport.height, DOCK_PX);
+
+    if (dx !== 0 || dy !== 0) {
+      this.host.setView({ ...view, centerX: view.centerX + dx, centerY: view.centerY + dy });
+    }
+  }
+
+  // ---- The edits
+
+  /**
+   * edit
+   *
+   * Args:    make: changes the draft; then: called once the page is so, at once when it can be
+   * Purpose: one step of the history, as BoardDatabase.edit()
+   */
+  edit(make: (draft: DatabaseDraft) => boolean | undefined, then?: () => void): void {
+    const { tables } = this.host;
+    const before = tables.model;
+    const done = tables.edit(make);
+
+    if (tables.model !== before) {
+      this.sync();
+      then?.();
+      return;
+    }
+
+    void done.then((changed) => {
+      if (changed) {
+        then?.();
+      }
+    });
+  }
+
+  /** A table changed by an edit of its definition; nothing when it gives the same one. */
+  setTable(key: string, change: (def: TableDef) => TableDef): void {
+    this.edit((draft) => {
+      const now = this.host.tables.keyOf(key);
+      const def = draft.table(now);
+      const next = def && change(def);
+
+      if (!next || next === def) {
+        return false;
+      }
+
+      draft.setTable(now, next);
+      return true;
+    });
+  }
+
+  /** An enum or a named type, the same way. */
+  setType(key: string, change: (def: TypeDef) => TypeDef): void {
+    this.edit((draft) => {
+      const now = this.host.tables.keyOf(key);
+      const def = draft.typeOf(now);
+      const next = def && change(def);
+
+      if (!next || next === def) {
+        return false;
+      }
+
+      draft.setType(now, next);
+      return true;
+    });
+  }
+
+  /** What tables, enums and named types all have. */
+  setNamed(
+    key: string,
+    fields: Partial<Pick<TableDef, 'schema' | 'name' | 'purpose' | 'state'>>,
+  ): void {
+    this.setTable(key, (def) => ({ ...def, ...fields }));
+    this.setType(key, (def) => ({ ...def, ...fields }));
+  }
+
+  /** A block given another name, its own kept for an empty one. */
+  rename(key: string, name: string): void {
+    const said = name.trim();
+
+    if (said !== '' && said !== this.block(key)?.def.name) {
+      this.setNamed(key, { name: said });
+    }
+  }
+
+  setColour(key: string, color: number): void {
+    this.edit((draft) => {
+      draft.place(this.host.tables.keyOf(key), { color });
+      return true;
+    });
+  }
+
+  setRelation(key: string, fields: Partial<Omit<RelationDef, 'kind'>>): void {
+    this.edit((draft) => {
+      draft.setRelation(key, fields);
+      return true;
+    });
+  }
+
+  /** A column deleted, the one after it selected, or the one before the last. */
+  deleteColumn(key: string, column: number): void {
+    const block = this.block(key);
+
+    if (block?.def.kind !== 'table') {
+      return;
+    }
+
+    const rows = this.rowsOf(key, block.def);
+    const at = rows.indexOf(column);
+    this.setTable(key, (def) => deleteColumn(def, column));
+    this.set({ column: rows[at + 1] ?? rows[at - 1] });
+  }
+
+  /**
+   * place
+   *
+   * Args:    at: where the pointer is; the nearest free place to the view's middle without it
+   * Purpose: the block of the tool in use made there, its name open: one step of the history with the
+   *          name it is given
+   */
+  private place(at?: Point): void {
+    const { tool } = this.host.shell.get();
+    const def =
+      tool === 'table'
+        ? newTable('table')
+        : tool === 'enum'
+          ? newEnum('enum')
+          : newNamedType('type');
+    const { model } = this.state;
+    const size = sizeOf(def, model.level);
+    const { centerX: x, centerY: y } = this.host.view();
+    const corner = at
+      ? { x: at.x - size.width / 2, y: at.y - HEADER / 2 }
+      : freePlace(model, { x, y }, size);
+    let key: string | undefined;
+    this.close();
+    this.host.history.begin();
+    this.naming = '';
+    this.host.setTool('select');
+    this.edit(
+      (draft) => {
+        const names = def.kind === 'table' ? draft.tableNames() : draft.typeNames();
+        const free = freeName(def.name, names);
+        key =
+          def.kind === 'table'
+            ? draft.addTable({ ...def, name: free }, corner)
+            : draft.addType({ ...def, name: free }, corner);
+        return true;
+      },
+      () => {
+        if (key !== undefined) {
+          this.naming = key;
+          this.select(key);
+          this.open({ of: 'name', key });
+        }
+      },
+    );
+
+    // Not made at once (the page still being read, or refused): a step of its own then
+    if (this.naming === '') {
+      this.endNaming();
+    }
+  }
+
+  // ---- What it follows
+
+  // The key the board knows an object by now
+  private nameOf(key: string): string {
+    return isArrowKey(key) ? key : this.host.editor.keyNow(key);
+  }
+
+  // An object selected alone, and known here to be before anything else is asked of it
+  private select(key: string): void {
+    this.host.selection.selectOnly([this.nameOf(key)]);
+    this.sync();
+  }
+
+  // Whether two keys are one block's: saved, it has another than the one it was made by
+  private isKey(a: string, b: string): boolean {
+    const { tables } = this.host;
+    return tables.keyOf(a) === tables.keyOf(b);
+  }
+
+  private partIn(block: TableBlock, { x, y }: Point): TablePart | undefined {
+    const layout = layoutOf(block.def, this.state.model.level, this.linked(block.key));
+    return partAt(layout, x - block.x, y - block.y, false) ?? undefined;
+  }
+
+  // Near an end of the relation selected: it never leaves its column by being pulled
+  private onEnd(input: PointerInput): boolean {
+    const { target } = this.state;
+    const drawn = target?.kind === 'relation' ? this.host.editor.arrowRoute(target.key) : undefined;
+
+    if (!drawn || drawn.count < 2) {
+      return false;
+    }
+
+    const reach = END_PX / input.scale;
+    const last = (drawn.count - 1) * 2;
+    const near = [0, last].some(
+      (at) =>
+        Math.hypot(
+          input.board.x - (drawn.route[at] ?? 0),
+          input.board.y - (drawn.route[at + 1] ?? 0),
+        ) <= reach,
+    );
+
+    if (near) {
+      this.held = { kind: 'nothing' };
+    }
+
+    return near;
+  }
+
+  private shellChanged(): void {
+    const { page, tool, notebook } = this.host.shell.get();
+    this.cursor = undefined;
+
+    if (page !== this.page) {
+      this.page = page;
+      this.pointed = undefined;
+      this.held = undefined;
+      const kind = notebook.pages.find(({ id }) => id === page)?.kind;
+
+      // A tool one page has and the other has not
+      if (
+        kind === 'database' ? !KEPT_TOOLS.has(tool) && !OWN_TOOLS.has(tool) : OWN_TOOLS.has(tool)
+      ) {
+        this.host.setTool('select');
+      }
+    }
+  }
+
+  // The page's database, and what of it is selected, read again
+  private sync(): void {
+    const { selection, tables } = this.host;
+    const { model } = tables;
+    const { alone } = selection;
+    const was = this.state;
+    const now = alone === undefined ? undefined : this.targetOf(alone, model);
+    const same =
+      now?.kind === was.target?.kind &&
+      now !== undefined &&
+      was.target !== undefined &&
+      (now.key === was.target.key || this.isKey(now.key, was.target.key));
+    // A block saved meanwhile is the same: the key it is known by here stays the one it had, so that
+    // what is being written in the inspector is not begun again
+    const target = same ? was.target : now;
+    const table = target?.kind === 'table' ? model.tables.get(tables.keyOf(target.key)) : undefined;
+    const { field } = was;
+    const lost =
+      field !== undefined &&
+      !model.tables.has(tables.keyOf(field.key)) &&
+      !model.types.has(tables.keyOf(field.key));
+
+    if (lost) {
+      this.endNaming();
+    }
+
+    this.set({
+      model,
+      target,
+      several:
+        alone === undefined &&
+        [...selection.selected].some((key) => this.targetOf(key, model) !== undefined),
+      column:
+        same && table?.def.columns.some(({ id }) => id === was.column) ? was.column : undefined,
+      field: lost ? undefined : field,
+    });
+  }
+
+  private targetOf(key: string, model: DatabaseModel): Target | undefined {
+    if (isArrowKey(key)) {
+      return model.relations.has(key) ? { kind: 'relation', key } : undefined;
+    }
+
+    const block = this.host.tables.keyOf(key);
+    return model.tables.has(block)
+      ? { kind: 'table', key: block }
+      : model.types.has(block)
+        ? { kind: 'type', key: block }
+        : undefined;
+  }
+
+  private set(values: Partial<DeskState>): void {
+    const changed = (Object.keys(values) as (keyof DeskState)[]).some(
+      (name) => values[name] !== this.state[name],
+    );
+
+    if (!changed) {
+      return;
+    }
+
+    this.state = { ...this.state, ...values };
+
+    for (const listener of this.listeners) {
+      listener();
+    }
+  }
+}
+
+// The tools of a whiteboard a database page keeps
+const KEPT_TOOLS: ReadonlySet<Tool> = new Set<Tool>(['select', 'hand', 'pencil', 'note', 'text']);
+
+const beyond = (from: Point, to: Point): boolean =>
+  Math.hypot(to.x - from.x, to.y - from.y) >= DRAG_THRESHOLD_PX;
+
+const columnOf = (field: Field): number | undefined =>
+  'column' in field ? (field.column ?? undefined) : undefined;
+
+const joinedAt = (table: string, part: Part | undefined): Joined => ({
+  table,
+  column: part && 'column' in part ? (part.column ?? undefined) : undefined,
+});

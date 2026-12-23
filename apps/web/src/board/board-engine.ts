@@ -47,6 +47,7 @@ import { toBase64 } from '@applied/contracts/stroke';
 import { boardPaints, COLOR_ROW } from './palette-glsl.js';
 import { attachControls, type Ink, type KeyInput } from './board-controls.js';
 import type { BoardDatabase } from '../database/board-database.js';
+import type { DatabaseDesk } from '../database/editing/desk.js';
 import type { BoardEditor, EditChange } from './board-editor.js';
 import { iconBrick } from './icon-set.js';
 import { keyOf } from './live-layer.js';
@@ -298,6 +299,20 @@ const TOOL_KEYS: Record<string, Tool> = {
   p: 'pencil',
 };
 
+// Those of a database page, whose shapes give way to its tables (docs/specs/database-diagram.md, item 4)
+const DATABASE_KEYS: Record<string, Tool> = {
+  v: 'select',
+  h: 'hand',
+  p: 'pencil',
+  n: 'note',
+  x: 'text',
+  t: 'table',
+  r: 'relation',
+  e: 'enum',
+  y: 'type',
+  g: 'group',
+};
+
 // Whether a tool draws a brick (a rectangle, an ellipse, a diamond, a note, a free text or a
 // frame), and which shape
 const drawsBricks = (tool: Tool): boolean =>
@@ -306,15 +321,25 @@ const drawsBricks = (tool: Tool): boolean =>
   tool === 'diamond' ||
   tool === 'note' ||
   tool === 'text' ||
-  tool === 'frame';
+  tool === 'frame' ||
+  tool === 'group';
 const TOOL_SHAPES: Partial<Record<Tool, number>> = {
   ellipse: SHAPE_ELLIPSE,
   diamond: SHAPE_DIAMOND,
   note: SHAPE_NOTE,
   text: SHAPE_TEXT,
   frame: SHAPE_FRAME,
+  group: SHAPE_FRAME,
 };
 const shapeOf = (tool: Tool): number => TOOL_SHAPES[tool] ?? SHAPE_RECTANGLE;
+
+// What makes a frame a group of tables, as writeDefinition writes one that says nothing yet (it is not in
+// the first script): blue until it is given a colour
+const GROUP = {
+  fill: 2,
+  color: 2,
+  definition: '{"kind":"group"}',
+};
 
 // Whether a tool draws an arrow or a line
 const drawsArrows = (tool: Tool): boolean => tool === 'arrow' || tool === 'line';
@@ -697,6 +722,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
   // The tables of the page shown (docs/specs/database-diagram.md), once a page has some
   let tables: BoardDatabase | undefined;
+  let desk: DatabaseDesk | undefined;
   void databaseCode.arrived.then(() => {
     const code = databaseCode.now;
 
@@ -715,6 +741,24 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       });
       renderer.drawTables(tables);
       tables.show(page);
+      desk = new code.DatabaseDesk({
+        tables,
+        editor,
+        selection,
+        shell,
+        history,
+        view: () => view,
+        viewport: () => renderer.viewport,
+        setView,
+        setTool,
+        brickAt: (x, y) => brickAt(renderer.hitSource, x, y)?.key,
+        onObjects,
+        focus: focusBoard,
+        notice: (message) => {
+          renderer.uploads.notice(message);
+        },
+      });
+      shell.set({ desk });
     }
   });
 
@@ -2883,11 +2927,14 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   // free text's creation and its writing are one step of the history, so one left empty, removed
   // when its text closes, leaves no step (docs/specs/free-text.md)
   const create = (released: PointerInput): void => {
-    const brick = creation.release(released);
+    const drawn = creation.release(released);
 
-    if (!brick) {
+    if (!drawn) {
       return;
     }
+
+    // A frame drawn with the Group tool is a group of tables (docs/specs/database-diagram.md, item 4)
+    const brick = shell.get().tool === 'group' ? { ...drawn, ...GROUP } : drawn;
 
     const ref = nextRef();
 
@@ -4168,6 +4215,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   };
 
   const key = (pressed: KeyInput): boolean => {
+    if (desk?.key(pressed)) {
+      return true;
+    }
+
     const tool = shell.get().tool;
     const letter = pressed.key.toLowerCase();
 
@@ -4369,7 +4420,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
     }
 
-    const chosen = pressed.shift ? undefined : TOOL_KEYS[letter];
+    const keys = page.kind === 'database' ? DATABASE_KEYS : TOOL_KEYS;
+    const chosen = pressed.shift ? undefined : keys[letter];
 
     if (chosen && !creation.busy && !arrowCreation.busy && !selection.busy && !pencil.busy) {
       // R, O and D choose the Shapes tool's shape too (docs/specs/whiteboard-shell.md, §3)
@@ -4601,6 +4653,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     zoom: zoomed,
     leftPans: () => shell.get().tool === 'hand',
     press: (point, shift, ink, ctrl = false) => {
+      if (desk?.press(input(point, shift, false, ctrl))) {
+        return;
+      }
+
       if (shell.get().tool === 'pencil') {
         pencil.press(inkOf(ink ?? { ...point, pressure: undefined, time: performance.now() }));
       } else if (drawsBricks(shell.get().tool)) {
@@ -4624,6 +4680,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     move: (point, shift, alt, trail, ctrl = false) => {
       pointer = { point, shift };
 
+      if (desk?.move(input(point, shift, alt, ctrl))) {
+        return;
+      }
+
       if (shell.get().tool === 'pencil') {
         if (pencil.busy) {
           pencil.add(
@@ -4640,6 +4700,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
     },
     release: (point, shift, alt, ctrl = false) => {
+      if (desk?.release(input(point, shift, alt, ctrl))) {
+        return;
+      }
+
       if (shell.get().tool === 'pencil') {
         draw();
       } else if (drawsBricks(shell.get().tool)) {
@@ -4665,7 +4729,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         return;
       }
 
-      if (onPlot(input(point, false).board)) {
+      if (desk?.doubleClick(input(point, false)) || onPlot(input(point, false).board)) {
         return;
       }
 
@@ -4687,6 +4751,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     },
     leave: () => {
       pointer = undefined;
+      desk?.leave();
       selection.leave();
 
       if (!arrowCreation.busy) {
@@ -4694,7 +4759,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
     },
     key,
-    cursor: () => cursorOf(shell.get().tool, selection.cursor),
+    cursor: () => desk?.cursor ?? cursorOf(shell.get().tool, selection.cursor),
     copy,
     cut,
     paste,
@@ -5214,6 +5279,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     focus: focusBoard,
     stop: () => {
       play.dispose();
+      desk?.destroy();
       keepPageView();
       window.removeEventListener('popstate', onPop);
       host.removeEventListener('pointerdown', onPress, { capture: true });

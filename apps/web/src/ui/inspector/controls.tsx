@@ -45,7 +45,11 @@ export const named = (label: string, value: Common<unknown>): string =>
  * Purpose: a press keeps the keyboard where it is (an open text stays open), but a field's
  */
 export const keepKeyboard = (event: MouseEvent): void => {
-  if (!(event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement)) {
+  if (!(
+    event.target instanceof HTMLInputElement ||
+    event.target instanceof HTMLTextAreaElement ||
+    event.target instanceof HTMLSelectElement
+  )) {
     event.preventDefault();
   }
 };

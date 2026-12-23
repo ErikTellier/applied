@@ -5,6 +5,7 @@
 import type {
   ColumnDef,
   EnumDef,
+  EnumValueDef,
   IndexDef,
   NamedTypeDef,
   RuleDef,
@@ -250,4 +251,47 @@ export function setValues(list: EnumDef, names: readonly string[]): EnumDef {
       .slice(0, MAX_VALUES)
       .map((name) => list.values.find((value) => value.name === name) ?? { name, purpose: '' }),
   };
+}
+
+/**
+ * changeValue
+ *
+ * Args:    list: an enum; at: the place of a value, their count for a new one; fields: what changes, null
+ *          to delete it
+ * Returns: the enum with it; the same one for a value without a name, or of a name it has already
+ */
+export function changeValue(
+  list: EnumDef,
+  at: number,
+  fields: Partial<EnumValueDef> | null,
+): EnumDef {
+  const values = [...list.values];
+
+  if (fields === null) {
+    values.splice(at, 1);
+    return { ...list, values };
+  }
+
+  const value = { name: '', purpose: '', ...values[at], ...fields };
+  const name = value.name.trim();
+
+  if (
+    name === '' ||
+    at >= MAX_VALUES ||
+    values.some((one, place) => place !== at && one.name === name)
+  ) {
+    return list;
+  }
+
+  values.splice(at, 1, { ...value, name });
+
+  return { ...list, values };
+}
+
+/** A value of an enum moved to another place among them, kept within them. */
+export function moveValue(list: EnumDef, at: number, to: number): EnumDef {
+  const values = [...list.values];
+  values.splice(Math.min(Math.max(to, 0), values.length), 0, ...values.splice(at, 1));
+
+  return { ...list, values };
 }

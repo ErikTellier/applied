@@ -1,0 +1,176 @@
+/* What the hand does on a database page, over the board (docs/specs/database-diagram.md), as the approved
+   drawing has it. What is inside .db-over is in the board's units, scaled as the board is. */
+
+.db-layer,
+.db-line {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.db-over {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  transform-origin: 0 0;
+  font-family: var(--font-ui);
+  color: #1d2128;
+}
+
+.db-over > * {
+  position: absolute;
+  box-sizing: border-box;
+}
+
+.db-selected {
+  background: rgb(37 99 235 / 10%);
+  box-shadow: inset 2px 0 #2563eb;
+}
+
+.db-field {
+  margin: 0;
+  padding: 0 3.5px;
+  overflow: hidden;
+  border: 1.5px solid #2563eb;
+  border-radius: 5px;
+  outline: none;
+  background: #fff;
+  color: #1d2128;
+  font-family: inherit;
+  pointer-events: auto;
+  resize: none;
+}
+
+.db-new-row {
+  border: 1px solid #d8dbe0;
+  border-radius: 0 0 8px 8px;
+  background: #fff;
+}
+
+.db-written {
+  display: flex;
+  align-items: center;
+  white-space: pre;
+}
+
+.db-written.right {
+  justify-content: flex-end;
+}
+
+.db-hint {
+  display: flex;
+  align-items: center;
+  color: #a3a9b3;
+  font-size: 12px;
+}
+
+.db-row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 0 10px 0 32px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.db-row-name {
+  flex: 1;
+}
+
+.db-row-type {
+  font-size: 12px;
+  color: #5c6370;
+}
+
+.db-moved {
+  border: 1px solid #2563eb;
+  border-radius: 6px;
+  background: #fff;
+  box-shadow: 0 6px 18px rgb(29 33 40 / 18%);
+}
+
+.db-left-row {
+  background: rgb(255 255 255 / 60%);
+}
+
+.db-landing {
+  left: 0;
+  height: 3px;
+  border-radius: 2px;
+  background: #2563eb;
+}
+
+.db-coming {
+  background: #e8effe;
+  color: #2563eb;
+}
+
+.db-coming .db-row-type {
+  color: inherit;
+}
+
+.db-target {
+  border-radius: 8px;
+  outline: 2px solid #2563eb;
+}
+
+.db-line path {
+  fill: none;
+  stroke: #2563eb;
+  stroke-width: 2;
+  stroke-dasharray: 6 4;
+  stroke-linejoin: round;
+}
+
+/* The types proposed: the interface's size, whatever the zoom */
+.db-types {
+  position: absolute;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  width: 230px;
+  max-height: 236px;
+  padding: 4px;
+  overflow-y: auto;
+  border: 1px solid #e3e5e8;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 8px 24px rgb(29 33 40 / 14%);
+  color: #1d2128;
+  font: 12px / 28px var(--font-ui);
+  pointer-events: auto;
+}
+
+.db-type {
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+  padding: 0 8px;
+  border-radius: 5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.db-type.own > :first-child {
+  color: #5a38c2;
+}
+
+.db-type:hover {
+  background: #f3f4f6;
+}
+
+.db-type[aria-selected='true'] {
+  background: #e8effe;
+}
+
+.db-type-note {
+  overflow: hidden;
+  color: #8a909b;
+  font-size: 11px;
+  text-overflow: ellipsis;
+}

@@ -1,0 +1,96 @@
+/* The database page's sections of the inspector (docs/specs/database-diagram.md, item 8), over the
+   inspector's own look (shell/inspector-panel.css). */
+
+.db-insp-label {
+  flex: 0 0 72px;
+  overflow: hidden;
+  color: #6b7280;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.db-insp-lines .insp-field {
+  height: auto;
+  padding: 6px 8px;
+}
+
+.db-insp-lines textarea {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 16px;
+  resize: vertical;
+}
+
+.db-insp-lines textarea::placeholder {
+  color: #6b7280;
+  opacity: 1;
+}
+
+.shell-insp-body .insp-seg button > span {
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.db-insp-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.db-insp-line {
+  display: flex;
+  flex: 1;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font: inherit;
+  text-align: left;
+}
+
+.db-insp-line:hover,
+.db-insp-line[aria-expanded='true'] {
+  background: #f4f5f7;
+}
+
+.db-insp-words {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.db-insp-columns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.db-insp-columns button {
+  max-width: 100%;
+  height: 22px;
+  padding: 0 8px;
+  overflow: hidden;
+  border: 1px solid #e3e5e8;
+  border-radius: 11px;
+  background: #fff;
+  font: inherit;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.db-insp-columns button[aria-pressed='true'] {
+  border-color: #2563eb;
+  background: #e8effe;
+  color: #2563eb;
+}
